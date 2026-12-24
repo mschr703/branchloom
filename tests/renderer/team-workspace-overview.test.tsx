@@ -151,7 +151,7 @@ describe('team member overview', () => {
     expect(html).toContain('Alex Morgan');
     expect(html).toContain('Jo');
     expect(html).not.toContain('Former member');
-    expect(html).toContain('Mitarbeiten');
+    expect(html).toContain('Aufgaben verwalten');
     expect(html).toContain('Owner');
     expect(html).toContain('>Du<');
     expect(html).not.toContain('online');
@@ -184,7 +184,7 @@ describe('team member overview', () => {
     const html = renderToStaticMarkup(<TeamMemberOverview hosted={{ ...hosted, defaultMemberAccess: 'edit', members: [viewer] }} />);
     expect(html).toContain('Read Only');
     expect(html).toContain('Nur lesen');
-    expect(html).not.toContain('Mitarbeiten');
+    expect(html).not.toMatch(/Aufgaben verwalten|Entwürfe bearbeiten/);
   });
 
   it('sorts real host members by role, name, or effective project access without changing the source list', async () => {
@@ -193,24 +193,30 @@ describe('team member overview', () => {
       { id: 'owner', workspaceId: 'workspace', displayName: 'Zoe', role: 'owner', roleRevision: 0, revokedAt: null, projectAccess: null, extraCapabilities: [] },
       { id: 'developer', workspaceId: 'workspace', displayName: 'Bob', role: 'developer', roleRevision: 0, revokedAt: null, projectAccess: 'none', extraCapabilities: [] },
       { id: 'editor', workspaceId: 'workspace', displayName: 'Ada', role: 'editor', roleRevision: 0, revokedAt: null, projectAccess: 'edit', extraCapabilities: [] },
+      { id: 'second', workspaceId: 'workspace', displayName: 'Pia', role: 'viewer', roleRevision: 0, revokedAt: null, projectAccess: 'read', extraCapabilities: [] },
+      { id: 'third', workspaceId: 'workspace', displayName: 'Rio', role: 'viewer', roleRevision: 0, revokedAt: null, projectAccess: 'read', extraCapabilities: [] },
       { id: 'revoked', workspaceId: 'workspace', displayName: 'Former', role: 'admin', roleRevision: 0, revokedAt: '2026-11-27T00:00:00Z', projectAccess: 'edit', extraCapabilities: [] },
     ];
     const team = { ...hosted, members };
-    expect(sortTeamMembers(members, 'access', team.defaultMemberAccess).map((member) => member.displayName)).toEqual(['Ada', 'Zoe', 'Mae', 'Bob']);
+    expect(sortTeamMembers(members, 'access', team.defaultMemberAccess).map((member) => member.displayName)).toEqual(['Ada', 'Zoe', 'Mae', 'Pia', 'Rio', 'Bob']);
     expect(members[0]?.displayName).toBe('Mae');
     const host = document.createElement('div');
     document.body.append(host);
     const root = createRoot(host);
     const names = () => [...host.querySelectorAll('.team-member-identity strong')].map((element) => element.textContent);
     try {
-      await act(async () => { root.render(<TeamMemberOverview hosted={team} currentMemberId="owner" />); });
+      // A handful of people needs no sorting.
+      await act(async () => { root.render(<TeamMemberOverview hosted={{ ...team, members: members.slice(0, 4) }} currentMemberId="owner" />); });
       expect(names()).toEqual(['Zoe', 'Ada', 'Bob', 'Mae']);
+      expect(host.querySelector('select[aria-label="Mitglieder sortieren"]')).toBeNull();
+      await act(async () => { root.render(<TeamMemberOverview hosted={team} currentMemberId="owner" />); });
+      expect(names()).toEqual(['Zoe', 'Ada', 'Bob', 'Mae', 'Pia', 'Rio']);
       const select = host.querySelector<HTMLSelectElement>('select[aria-label="Mitglieder sortieren"]');
       expect(select).not.toBeNull();
       await act(async () => { select!.value = 'name'; select!.dispatchEvent(new Event('change', { bubbles: true })); });
-      expect(names()).toEqual(['Ada', 'Bob', 'Mae', 'Zoe']);
+      expect(names()).toEqual(['Ada', 'Bob', 'Mae', 'Pia', 'Rio', 'Zoe']);
       await act(async () => { select!.value = 'access'; select!.dispatchEvent(new Event('change', { bubbles: true })); });
-      expect(names()).toEqual(['Ada', 'Zoe', 'Mae', 'Bob']);
+      expect(names()).toEqual(['Ada', 'Zoe', 'Mae', 'Pia', 'Rio', 'Bob']);
       expect(host.textContent).not.toContain('Former');
       expect(host.textContent).not.toContain('online');
     } finally {

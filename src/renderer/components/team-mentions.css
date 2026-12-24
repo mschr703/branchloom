@@ -1,0 +1,23 @@
+.team-mention { border-radius: 4px; padding: 1px 3px; color: var(--focus); background: color-mix(in srgb, var(--focus) 10%, transparent); font-weight: 560; }
+.team-mention.is-me { color: var(--text); background: color-mix(in srgb, var(--focus) 26%, transparent); }
+.team-discussion-messages > li.is-mentioned { box-shadow: inset 3px 0 var(--focus); background: color-mix(in srgb, var(--focus) 6%, transparent); }
+
+.team-mention-list {
+  position: absolute; z-index: 3; inset: auto 0 calc(100% + 6px); margin: 0; padding: 4px; list-style: none;
+  max-height: min(40dvh, 264px); overflow-y: auto; scrollbar-width: thin;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: 0 6px 20px rgb(0 0 0 / 10%);
+  animation: team-mention-in 140ms ease-out;
+}
+@keyframes team-mention-in { from { opacity: 0; transform: translateY(4px); } }
+.team-mention-list li { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 4px 8px; border-radius: 6px; font-size: 14px; cursor: pointer; }
+.team-mention-list li[aria-selected="true"] { background: var(--surface-2); }
+.team-mention-list li:hover { background: color-mix(in srgb, var(--surface-2) 70%, transparent); }
+.team-mention-list li > span {
+  display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 7px;
+  color: var(--muted); background: var(--surface-2); font-size: 12px; font-weight: 600;
+}
+.team-mention-list li[aria-selected="true"] > span { background: var(--surface); }
+.team-mention-list bdi { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 540; }
+.team-mention-list small { min-width: 0; margin-left: auto; overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+@media (pointer: coarse) { .team-mention-list li { min-height: 44px; } }
+@media (prefers-reduced-motion: reduce) { .team-mention-list { animation: none; } }

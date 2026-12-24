@@ -39,9 +39,11 @@ function fixture({ selected = true, mayOrder }: { selected?: boolean; mayOrder?:
     expect(postTeamProjectMessage).not.toHaveBeenCalled();
     expect(projectPlanning).not.toHaveBeenCalled();
   });
+  const handed = new Map<string, { text: string }>();
+  const handOver = (text: string) => handed.get(text) ?? handed.set(text, { text }).get(text)!;
   const show = ({ active = true, memberId = scope.memberId, projectName = 'Waterwheel', initialQuestion = '' } = {}) =>
     act(async () => root.render(<CloudPrivateChat {...scope} memberId={memberId} projectName={projectName}
-      active={active} initialQuestion={initialQuestion} onPrivateWork={onPrivateWork} />));
+      active={active} initialQuestion={initialQuestion ? handOver(initialQuestion) : undefined} onPrivateWork={onPrivateWork} />));
   const field = () => host.querySelector<HTMLTextAreaElement>('#cloud-private-message')!;
   const click = (selector: string) => act(async () => document.querySelector<HTMLButtonElement>(selector)!.click());
   const select = (index: number, value: string) => act(async () => {

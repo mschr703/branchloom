@@ -6,7 +6,9 @@ import { ManagerGap, useSwitchedOn } from './ManagerGap';
 import { TeamManagerReason, teamManagerStop } from './TeamManagerReason';
 import { AgentModelFields, AgentSetupLine, levelNeedsProof, useCodexModels } from './AgentSetup';
 import { agentOptionLabel } from './AgentIdentity';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { MemberManagerCard, type AskManager } from './TeamManagerCard';
+import type { DeviceManagerScope } from '../../shared/device-manager';
 import { Bot, ChevronDown, X } from 'lucide-react';
 import './team-manager-settings.css';
 import type { TeamManagerSettings, TeamManagerInitiative } from '../../main/team-manager-settings';
@@ -31,11 +33,16 @@ interface SettingsProps {
   suggestedAgent?: AgentPreset;
   onSaved?: () => void;
   onBusyChange?: (busy: boolean) => void;
-  onQuestion?: () => void;
+  /** Opens the team chat with a question for the manager. */ onQuestion?: () => void;
+  /** Name of the owner, if this device knows it. */ host?: string;
+  /** Members who may let the team manager answer. */ hosts?: string[];
+  /** This person's own conversation with the manager in this project. */ onAskPrivately?: AskManager;
+  scope?: DeviceManagerScope;
+  children?: ReactNode;
 }
 
 export function TeamManagerSettingsPanel({ workspaceId, expectedMemberId, isOwner, localOwner = isOwner, profiles, suggestedAgent,
-  onSaved, onBusyChange, onQuestion }: SettingsProps) {
+  onSaved, onBusyChange, onQuestion, host, hosts, onAskPrivately, scope, children }: SettingsProps) {
   const language = useUiLanguage();
   const t = teamManagerText[language];
   const initiativeLabels: Record<TeamManagerInitiative, string> = {
@@ -159,6 +166,7 @@ export function TeamManagerSettingsPanel({ workspaceId, expectedMemberId, isOwne
       {error ? <p className="inline-error" role="alert">{shownFailure(language, error)}</p> : null}
     </div>;
   if (onSaved) return content;
+  if (memberEntry && scope) return <MemberManagerCard scope={scope} host={host} hosts={hosts} onAsk={onAskPrivately} onAskInTeam={onQuestion}>{children}</MemberManagerCard>;
   return <details className="team-manager-settings">
     <summary><span className="manager-picker-title"><Bot size={17} aria-hidden="true" />{t.teamManager}</span>
       <small>{currentSaved?.agentName ? <><AgentSetupLine {...teamManagerSetup(currentSaved, savedAgent)}

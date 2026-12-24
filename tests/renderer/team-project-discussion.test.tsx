@@ -210,7 +210,7 @@ it('marks a public question for owner review without contacting or impersonating
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, text);
       field.dispatchEvent(new Event('input', { bubbles: true }));
     };
-    const mark = () => view.host.querySelector<HTMLButtonElement>('.team-discussion-manager button')!.click();
+    const mark = () => view.host.querySelector<HTMLButtonElement>('.team-discussion-ask-button')!.click();
     await act(async () => mark());
     expect(view.host.querySelector<HTMLButtonElement>('.team-discussion-compose [type=submit]')?.disabled).toBe(true);
     await act(async () => set(field.value + 'Was braucht die Karte?'));
@@ -595,7 +595,9 @@ it.each([{ agentEnabled: false }, { repliesSupported: false }, { repliesSupporte
   try {
     await act(async () => { view.root.render(view.view()); });
     expect(view.host.querySelector('.team-discussion-manager')?.textContent).toContain('Mira');
-    expect(view.host.querySelector('.team-manager-configure, .team-discussion-ask-button')).toBeNull();
+    expect(view.host.querySelector('.team-manager-configure')).toBeNull();
+    // On a hosted team the button only addresses the message to the manager. A person lets it answer.
+    expect(view.host.querySelectorAll('.team-discussion-ask-button')).toHaveLength('repliesSupported' in state && state.repliesSupported === false ? 1 : 0);
     expect(view.host.textContent).not.toContain('Manager zu dieser Nachricht fragen');
     expect(view.host.querySelector<HTMLTextAreaElement>('#team-discussion-body')?.disabled).toBe(false);
   } finally { await view.unmount(); }
@@ -1213,7 +1215,7 @@ it('keeps card-topic messages and sends scoped to the selected card', async () =
     expect(view.host.textContent).toContain('Card planning');
     expect(view.host.textContent).not.toContain('General planning');
     await typeInto(view.host.querySelector('textarea')!, 'Let us inspect this card.');
-    await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-discussion-compose-actions button')!.click(); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-discussion-compose-actions [type=submit]')!.click(); });
     expect(postTeamProjectMessage).toHaveBeenCalledWith(expect.objectContaining({ topicCardId: cardId,
       body: 'Let us inspect this card.' }));
   } finally { await view.unmount(); }
@@ -1454,7 +1456,7 @@ it('keeps an uncertain send visible across tab navigation and retries exactly th
     await act(async () => { view.root.render(view.view()); });
     const textarea = view.host.querySelector<HTMLTextAreaElement>('textarea')!;
     await typeInto(textarea, '  Can we split this task?  ');
-    await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-discussion-compose-actions button')!.click(); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-discussion-compose-actions [type=submit]')!.click(); });
     expect(view.host.textContent).toContain('Die Antwort ist noch unklar.');
     expect(view.host.textContent).not.toContain('Nachricht gesendet.');
     expect(postTeamProjectMessage).toHaveBeenCalledTimes(1);
@@ -1518,7 +1520,7 @@ it('reconciles a lost reply from the host list without sending a second POST', a
   try {
     await act(async () => { view.root.render(view.view()); });
     await typeInto(view.host.querySelector('textarea')!, 'Review the wireframe.');
-    await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-discussion-compose-actions button')!.click(); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-discussion-compose-actions [type=submit]')!.click(); });
     expect(view.host.textContent).toContain('Die Antwort ist noch unklar.');
     await act(async () => { [...view.host.querySelectorAll<HTMLButtonElement>('.team-discussion-pending button')]
       .find((button) => button.textContent?.includes('Verlauf prüfen'))!.click(); });
@@ -1587,11 +1589,11 @@ it('preserves local unsent text during a failed refresh but disables send until 
     await act(async () => { view.host.querySelector<HTMLButtonElement>('[aria-label="Teamgespräch aktualisieren"]')!.click(); });
     expect(view.host.textContent).not.toContain('Let us review the plan together.');
     expect(view.host.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('Still editing this thought.');
-    expect(view.host.querySelector<HTMLButtonElement>('.team-discussion-compose-actions button')?.disabled).toBe(true);
+    expect(view.host.querySelector<HTMLButtonElement>('.team-discussion-compose-actions [type=submit]')?.disabled).toBe(true);
     expect(postTeamProjectMessage).not.toHaveBeenCalled();
     await act(async () => { view.host.querySelector<HTMLButtonElement>('[aria-label="Teamgespräch aktualisieren"]')!.click(); });
     expect(view.host.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('Still editing this thought.');
-    expect(view.host.querySelector<HTMLButtonElement>('.team-discussion-compose-actions button')?.disabled).toBe(false);
+    expect(view.host.querySelector<HTMLButtonElement>('.team-discussion-compose-actions [type=submit]')?.disabled).toBe(false);
   } finally { await view.unmount(); }
 });
 

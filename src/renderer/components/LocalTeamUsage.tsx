@@ -8,6 +8,7 @@ import { useTeamRunText, type TeamRunText } from './team-run-phrases-language';
 import './local-team-usage.css';
 
 type Props = LocalTeamUsageRequest & {
+  /** Shows nothing until this device has a run. */ quiet?: boolean;
   cardTitles?: ReadonlyMap<string, string>;
   refreshKey?: string | number;
   onCodexReceipt?: (runId: string | null) => void;
@@ -66,7 +67,7 @@ function TeamUsageRows({ page, cardTitles, cardId, runId }: Props & { page: Loca
 
 function LocalTeamUsageQuery(props: Props) {
   const t = useTeamRunText();
-  const { workspaceId, projectId, expectedMemberId, cardId, runId, onCodexReceipt } = props;
+  const { workspaceId, projectId, expectedMemberId, cardId, runId, onCodexReceipt, quiet } = props;
   const [page, setPage] = useState<LocalTeamUsagePage | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -102,6 +103,7 @@ function LocalTeamUsageQuery(props: Props) {
       .catch(() => { if (active) { setFailed(true); setPage(null); } });
     return () => { active = false; };
   }, [workspaceId, projectId, expectedMemberId, cardId, runId, attempt]);
+  if (quiet && !failed && !page?.runs.length) return null;
   return <section className="local-team-usage" aria-label={t('Lokaler Tokenverbrauch')}>
     <strong>{runId ? t('Verbrauch dieses Laufs') : cardId ? t('Verbrauch dieser Karte') : t('Projektverbrauch')} · {t('nur eigene Läufe auf diesem Gerät')}</strong>
     {failed ? <span role="status">{t('Lokale Daten nicht verfügbar.')} <button type="button" className="secondary-button small"

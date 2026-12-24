@@ -195,6 +195,14 @@ it('stays out of the way while an input method composes text', async () => {
 });
 const plain = (key: string) => ({ key, code: '', ctrlKey: false, metaKey: false, altKey: false, shiftKey: false });
 
+it('sends a chat message with Enter alone or the chosen key, never with Shift or while composing', async () => {
+  const s = await start({ send: ['Alt+S'] });
+  for (const event of [press('Enter'), press('s', { altKey: true })]) expect(s.sendsMessage(event)).toBe(true);
+  for (const event of [press('Enter', { shiftKey: true }), press('Enter', { altKey: true }), press('Enter', { isComposing: true }),
+    press('Enter', { keyCode: 229 }), { ...plain('Enter'), nativeEvent: press('Enter', { isComposing: true }) }, press('a')])
+    expect(s.sendsMessage(event)).toBe(false);
+});
+
 it('finds app shortcuts everywhere except inside a terminal', async () => {
   const s = await start({ 'open:board': ['F8'] });
   document.body.innerHTML = '<input><div class="xterm"><textarea></textarea></div>';

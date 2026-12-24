@@ -4,6 +4,14 @@
   flex-wrap: wrap;
   justify-content: flex-end;
 }
+/* The menu holds what somebody needs once in a while. All its entries look alike. */
+.team-workspace-content .team-workspace-header-actions .board-more-tools-content .secondary-button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 470;
+}
 .team-members-overview.team-people {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -15,38 +23,32 @@
   min-width: 0;
   container: people / inline-size;
 }
-.team-people-setup {
-  min-width: 0;
-  padding: 4px 0 16px;
-  scroll-margin-block: 20px;
-}
-.team-people-setup:focus-visible { outline: 2px solid var(--focus); outline-offset: 4px; }
-.team-people-setup .team-agent-setup {
-  margin: 0;
-  padding: 0;
-  border: none;
-  gap: 12px 20px;
-}
-.team-people-setup .team-agent-summary h3 { font-weight: 580; font-size: 15px; }
-.team-people-setup .team-agent-summary p + p { margin-top: 6px; }
+.team-people .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.team-people-setup { min-width: 0; margin-top: 12px; }
+.team-people-setup > h3 { margin: 0 0 12px; font-size: 17px; font-weight: 580; }
+.team-people-setup .team-agent-setup { margin: 0; padding: 14px 0 16px; border: 0; border-top: 1px solid var(--border); }
+.team-people-setup .team-agent-summary h3 { font-size: 15px; font-weight: 540; }
+.team-people-setup .team-agent-summary p { max-width: 62ch; }
+.team-people-setup .team-agent-summary p + p { margin-top: 4px; }
 .team-people-setup .team-agent-summary [role="status"] { color: var(--text); }
-.team-people .team-agent-request { margin-top: 16px; padding: 0; border: 0; max-width: 65ch; }
-.team-people .team-agent-request > p { margin: 0 0 12px; }
-.team-people .team-people-setup-jump {
-  gap: 4px;
-  padding: 4px;
-  min-height: 32px;
-  margin-left: auto;
-  font-weight: 500;
+.team-people .team-agent-request {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin: 16px 0 0;
+  padding: 0;
+  border: 0;
 }
-@container team (min-width: 1050px) {
-  .team-members-overview.team-people[data-setup="true"] { grid-template-columns: minmax(0, 1fr) clamp(264px, 24cqi, 300px); }
-  .team-people .team-people-setup-jump { display: none; }
-  .team-people-setup { padding: 8px 0 16px 24px; border-left: 1px solid var(--border); }
-  .team-people-setup .team-agent-setup { display: grid; grid-template-columns: minmax(0, 1fr); }
-  .team-people-setup .team-agent-summary h3 { margin-bottom: 12px; }
-  .team-people-setup .team-agent-options:has(.secondary-button + .secondary-button) .secondary-button { width: 100%; }
+.team-people .team-agent-request > p { margin: 0; max-width: 62ch; }
+.team-workspace-content > .team-members-overview ~ :is(.project-repositories, .github-deadlines, .managed-team-projects) {
+  margin-block: 0;
+  padding-block: 8px;
+  border-block: 0;
+  border-top: 1px solid var(--border);
 }
+.team-workspace-content > .team-members-overview ~ .managed-team-projects { padding-inline: 4px; }
+.team-workspace-content > .team-members-overview ~ .managed-team-projects > summary { font-size: 15px; }
 
 .team-people .team-section-heading { gap: 4px 16px; margin: 0 0 12px; }
 .team-people .team-section-heading h3 { font-weight: 580; }
@@ -59,14 +61,14 @@
 .team-people .team-member-search:focus-within { outline-offset: 1px; }
 .team-people .team-member-search svg { flex: none; }
 .team-people .team-people-directory :is(.team-member-columns, .team-members-list > li) {
-  grid-template-columns: 36px minmax(120px, 1fr) minmax(224px, 2.2fr) minmax(132px, .8fr) 76px;
-  column-gap: 12px;
+  grid-template-columns: 36px minmax(120px, 1.1fr) minmax(200px, 1.5fr) minmax(130px, 1fr) minmax(140px, .9fr) 40px;
+  column-gap: 16px;
   padding-inline: 4px;
 }
 .team-people .team-member-columns { font-size: 12px; font-weight: 490; }
 .team-people .team-people-connection { margin: -4px 0 12px; }
 .team-people .team-members-list > li {
-  grid-template-areas: "avatar name activity access actions";
+  grid-template-areas: "avatar name activity agents access actions";
   padding-block: 16px;
   row-gap: 8px;
 }
@@ -74,6 +76,18 @@
 .team-people-name { grid-area: name; display: flex; flex-direction: column; min-width: 0; gap: 4px; }
 .team-people .team-member-identity { gap: 8px; line-height: 1.35; }
 .team-people .team-member-identity strong { font-weight: 580; }
+/* Both buttons keep their name for screen readers and as a tooltip. */
+.team-people .team-people-name .profile-edit-link, .team-people .team-member-agents .team-providers > .text-button {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  min-height: 28px;
+  margin: -4px 0;
+  padding: 0;
+  color: var(--muted);
+}
+.team-people .profile-edit-link > span, .team-people .team-member-agents .text-button > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.team-people .team-member-agents { grid-area: agents; min-width: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
 .team-people .team-member-role { color: var(--muted); line-height: 1.35; }
 .team-people :is(.team-member-github, .team-member-access > small) {
   color: var(--muted);
@@ -93,47 +107,71 @@
 }
 .team-people .team-member-access .team-agent-start { margin: 0; }
 .team-people .team-member-actions { grid-area: actions; gap: 4px; align-self: center; }
-.team-people .team-member-actions details[open] {
-  box-sizing: border-box;
-  width: min(292px, calc(100cqi - 12px));
-  padding: 12px 16px 16px;
+.team-people .team-member-actions .team-member-menu { position: relative; }
+.team-people .team-member-menu > summary {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 6px;
+  list-style: none;
 }
-.team-people .team-member-actions details:not([open]) summary { width: 36px; height: 36px; }
-.team-people .team-member-actions select { min-width: 0; max-width: 100%; }
-.team-people .team-member-actions p { overflow-wrap: anywhere; }
-.team-people .team-member-role-control[open] {
-  max-height: min(500px, calc(100dvh - 40px));
+.team-people .team-member-menu[open] > summary { width: 36px; background: var(--surface-2); color: var(--text); }
+.team-people .team-member-menu[open] > summary::after { content: none; }
+/* The menu stays where its button is. The browser rule for open rows must not turn it into a sheet. */
+.team-people .team-member-actions .team-member-menu[open] { inset: auto; z-index: 5; width: auto; padding: 0; border: 0; background: none; box-shadow: none; }
+.team-people .team-member-menu-content {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  width: min(292px, calc(100cqi - 12px));
+  max-height: min(500px, calc(100dvh - 120px));
+  padding: 6px;
   overflow-y: auto;
   overscroll-behavior: contain;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: 0 8px 24px #0002;
+  color: var(--text);
+  font-size: 13px;
 }
-.team-people .team-member-role-control[open] p { margin: 0 0 12px; }
-.team-people .team-role-preview {
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
+.team-people .team-member-menu-content details, .team-people .team-member-menu-content details[open] {
+  position: static;
+  display: block;
+  width: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  box-shadow: none;
 }
+.team-people .team-member-menu-content details[open] { padding: 0 10px 12px; }
+.team-people .team-member-menu-content details > summary, .team-people .team-member-menu-content .team-agent-start {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  width: auto;
+  height: auto;
+  min-height: 36px;
+  margin: 0;
+  padding: 0 10px;
+  color: var(--text);
+  font-weight: 480;
+  list-style: none;
+}
+.team-people .team-member-menu-content details[open] > summary { margin-inline: -10px; font-weight: 550; }
+.team-people .team-member-menu-content summary > span { position: static; width: auto; height: auto; clip-path: none; }
+.team-people .team-member-menu-content .inline-error { padding-inline: 10px; }
+.team-people .team-member-actions select { min-width: 0; max-width: 100%; }
+.team-people .team-member-actions p { margin: 0 0 12px; overflow-wrap: anywhere; }
+.team-people .team-role-preview { padding-top: 12px; border-top: 1px solid var(--border); }
 .team-people .team-role-preview p { margin-top: 5px; }
-.team-people .team-member-role-control button { width: 100%; }
-@container people (width > 740px) {
-  .team-people .team-people-directory:has(.team-member-role-control) :is(.team-member-columns, .team-members-list > li) {
-    grid-template-columns: 36px minmax(120px, 1fr) minmax(224px, 2.2fr) minmax(132px, .8fr) 156px;
-  }
-}
-@container people (width > 380px) {
-  .team-people .team-member-actions details.team-member-role-control:not([open]) summary {
-    display: flex;
-    gap: 6px;
-    width: auto;
-    padding: 0 6px;
-    font-size: 13px;
-    white-space: nowrap;
-  }
-  .team-people .team-member-role-control:not([open]) summary > span {
-    position: static;
-    width: auto;
-    height: auto;
-    clip-path: none;
-  }
-}
+.team-people .team-member-menu-content details > button { width: 100%; }
 .team-people .team-member-evidence {
   grid-area: activity;
   min-width: 0;
@@ -178,9 +216,6 @@
 .team-people-more-runs summary:hover { color: var(--text); }
 .team-people-more-runs .team-people-report { margin-top: 4px; }
 
-@container team (width < 1050px) {
-  .team-people .team-people-setup-jump + .team-members-controls { margin-left: 0; }
-}
 @container people (max-width: 740px) {
   .team-people .team-member-columns { display: none; }
   .team-people .team-members-list { border-top: 1px solid var(--border); }
@@ -189,6 +224,7 @@
     grid-template-areas:
       "avatar name actions"
       ". activity activity"
+      ". agents agents"
       ". access access";
   }
   .team-people .team-members-list .team-member-access {
@@ -199,7 +235,7 @@
     max-width: none;
     color: var(--muted);
   }
-  .team-people .team-member-access :is(.inline-error, small) { flex-basis: 100%; }
+  .team-people .team-member-access .inline-error { flex-basis: 100%; }
   .team-people .team-member-access > small { margin-top: 0; }
   .team-people .team-members-controls { margin-left: 0; }
   .team-people .team-members-controls:has(.team-member-search) { flex: 1 1 100%; }
@@ -211,9 +247,10 @@
     grid-template-areas:
       "avatar name actions"
       "activity activity activity"
+      "agents agents agents"
       "access access access";
   }
-  .team-people .team-members-controls { flex: 1 1 100%; margin-top: 4px; }
+  .team-people .team-members-controls:has(label) { flex: 1 1 100%; margin-top: 4px; }
   .team-people .team-members-controls .icon-button { margin-left: auto; }
   .team-people .team-member-identity strong { white-space: normal; overflow-wrap: anywhere; }
   .team-people .team-members-controls:has(.team-member-search) {
@@ -228,16 +265,16 @@
 }
 @container team (max-width: 740px) {
   .team-workspace-content .team-workspace-header-actions { justify-content: flex-start; }
+  .team-workspace-content .team-workspace-header-actions .primary-button { margin-left: 0; }
 }
 @media (pointer: coarse), (max-width: 600px) {
   .team-people .team-members-controls :is(select, input, button),
   .team-people .team-member-actions summary,
-  .team-people .team-people-setup-jump,
   .team-people .team-member-evidence .team-member-card-link { min-height: 44px; }
-  .team-people .team-member-actions details:not([open]) summary,
+  .team-people .team-member-menu > summary,
   .team-people .team-members-controls .icon-button { width: 44px; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .team-people .team-member-actions summary { transition: background-color 140ms ease-out; }
-  .team-people :is(.team-people-setup-jump, .team-member-card-link, summary):active { transform: scale(.98); }
+  .team-people :is(.team-member-card-link, summary):active { transform: scale(.98); }
 }

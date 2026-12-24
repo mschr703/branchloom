@@ -47,9 +47,6 @@ export function planningLimitation(admin: boolean, rights: {
   return rights.canProposePlan ? 'proposal' : 'readOnly';
 }
 
-const boardMenuLabel = {
-  de: 'Board ordnen', en: 'Organize board', fr: 'Organiser le tableau', 'zh-CN': '整理看板', ru: 'Упорядочить доску',
-};
 const profileSources = { workflow: 'workflowManager', team: 'hostManager', device: 'deviceManager',
   ideas: 'ideaProfile', saved: 'savedProfile' } as const;
 
@@ -60,14 +57,15 @@ export function ProjectPlanningButton({ scope, language, disabled, limitation, c
   useRequestedPlanning(scope, !disabled && !limitation && !chatGoal, () => setOpened({ key }));
   if (typeof window === 'undefined' || typeof window.studio?.projectPlanning !== 'function') return null;
   const locale = language ?? uiLanguage;
-  const title = planningText(locale, scope.source === 'ideas')(organize ? 'organize' : chatGoal ? 'fromChat' : 'title');
+  const text = planningText(locale, scope.source === 'ideas');
+  const title = text(organize ? 'organize' : chatGoal ? 'fromChat' : 'title');
   return <>
-    <button className={className + ' pp-open'} type="button" disabled={disabled} aria-haspopup="dialog" title={boardMenu ? title : undefined}
+    <button className={className + ' pp-open'} type="button" disabled={disabled} aria-haspopup="dialog" title={boardMenu ? text('what') : undefined}
       onClick={event => {
         const menu = event.currentTarget.closest('details.board-more-tools');
         if (menu instanceof HTMLDetailsElement) { menu.open = false; menu.querySelector('summary')?.focus(); }
         setOpened({ key, goal: chatGoal });
-      }}>{!chatGoal && <ListTree size={16} aria-hidden />}{boardMenu ? boardMenuLabel[locale] : title}</button>
+      }}>{!chatGoal && <ListTree size={16} aria-hidden />}{title}</button>
     {opened?.key === key && opened.goal === chatGoal && createPortal(<PlanningDialog key={key} scope={scope} limitation={limitation} language={locale}
       chatGoal={chatGoal} chosen={chosen} close={() => setOpened(undefined)} onApplied={onApplied} onOpenCard={onOpenCard} />, document.body)}
   </>;
@@ -288,6 +286,7 @@ function PlanningDialog({ scope, language, onApplied, onOpenCard, limitation: ac
             </>}
           </>}
         </div>
+        {!ideas && !running && state?.status !== 'ready' && <p className="pp-what">{t('what')}</p>}
       </div>
       <button type="button" className="icon-button" disabled={saving} title={closeLabel} aria-label={closeLabel}
         onClick={dismiss}><X size={19} aria-hidden /></button>
@@ -415,9 +414,9 @@ function PlanningDialog({ scope, language, onApplied, onOpenCard, limitation: ac
                 onChange={event => setDescriptions(event.target.checked)} />{t('includeDescriptions')}</label>
               {includeDescriptions && <small>{t('descriptionLimit')}</small>}
             </div>
-            <section className="pp-advice"><b>{t('data')}</b>
+            <details className="pp-advice"><summary>{t('data')}</summary>
               {ideas && scope.team && <p>{t('sharedSource')}</p>}
-              <p>{t('privacy')}</p><p>{t('cost')}</p></section>
+              <p>{t('privacy')}</p><p>{t('cost')}</p></details>
             {state.cards.length > 0 && (state.ideaColumns?.length === 0 ?
               <p role="status">{t('noTarget')}</p> : readOnly && <p role="status">{t('unavailable')}</p>)}
           </>}

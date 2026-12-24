@@ -1,6 +1,7 @@
 import { useUiLanguage } from '../ui-language';
 import { shownFailure } from '../phrase-book';
 import { projectChatText } from './project-chat-language';
+import { isUnanswered } from '../failure-text';
 import { requireProjectMember } from '../project-member';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { TeamChatChannel } from './TeamChatChannel';
@@ -13,7 +14,7 @@ const messageOf = (reason: unknown) => reason instanceof Error ? reason.message 
 type Access = { workspaceId: string; projectId: string; memberId: string; deputyEligible: boolean; canPost: boolean; canPropose: boolean; canAskManager: boolean;
   canUseDescriptions: boolean;
   focusToken?: number; focusBoard?: CollaborativeTeamBoard;
-  deviceEligible: boolean; canDecide: boolean; archived: boolean; handoffs: boolean; topicCards: Array<{ id: string; title: string }> };
+  deviceEligible: boolean; canDecide: boolean; archived: boolean; topicCards: Array<{ id: string; title: string }> };
 function deviceEligible(project: { archived?: boolean; canAcceptPlan: boolean; canManageTask: boolean; canStartAgent: boolean }) {
   return !project.archived && project.canAcceptPlan && project.canManageTask && project.canStartAgent;
 }
@@ -31,30 +32,41 @@ interface Props {
   onDraftWork?: (held: boolean) => void;
   onBoardDiscussion?: () => void;
   onManagerNavigate?: ManagerNavigate;
+  /** Opens the private conversation with the manager. */ onAskPrivately?: (question: string, cardId: string | null) => void;
   onOpenCard?: (id: string) => void;
 }
 
 /** Never resolve a remote project through a potentially unrelated local project with the same ID. */
-export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedWorkspaceId, expectedMemberId, active, focusTopic, onDeviceManager, onPrivateChange, onOpenCard, onPrivateWork, onManagerNavigate, onQuestionWork, onDraftWork, onBoardDiscussion }: Props) {
+export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedWorkspaceId, expectedMemberId, active, focusTopic, onDeviceManager, onPrivateChange, onOpenCard, onPrivateWork, onManagerNavigate, onAskPrivately, onQuestionWork, onDraftWork, onBoardDiscussion }: Props) {
   const language = useUiLanguage();
   const t = projectChatText[language];
   const [access, setAccess] = useState<Access | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
+  const repeating = useRef(false);
   const handoff = useRef<{ token: number; projectId: string; workspaceId: string; memberId: string } | undefined>(undefined);
 
   useLayoutEffect(() => {
     if (!focusTopic?.intent && !focusTopic?.draft) handoff.current = undefined;
     if (!active) { setLoading(true); return; }
     let current = true;
-    setLoading(true); setError('');
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // An attempt after an outage runs in the background. The note stays until somebody answers.
+    if (repeating.current) repeating.current = false;
+    else { setLoading(true); setError(''); }
+    const later = () => {
+      timer = setTimeout(() => {
+        if (document.hidden) { later(); return; }
+        repeating.current = true; setRetry(value => value + 1);
+      }, 4_000);
+    };
     void (async () => {
       try {
         const workspaceId = remoteWorkspaceId ?? (await window.studio.teamProjectLink(projectId))?.workspaceId;
         if (!current) return;
         if (expectedWorkspaceId && workspaceId !== expectedWorkspaceId) throw new Error(t.accessChanged);
-        if (!workspaceId) { setAccess(null); setLoading(false); return; }
+        if (!workspaceId) { setAccess(null); setError(''); setLoading(false); return; }
         const workspace = await window.studio.teamWorkspace(workspaceId);
         if (!current) return;
         const project = workspace.projects.find((item) => item.id === projectId);
@@ -86,13 +98,18 @@ export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedWork
         setAccess({ workspaceId, projectId, memberId, canPost: project.canEditDraft, canPropose: project.canProposePlan,
           focusToken: focusTopic?.token, focusBoard: focusTopic?.intent && !project.archived ? board : undefined,
           archived: !!project.archived, canDecide: (owner || workspace.member.role === 'admin') && project.canAcceptPlan,
-          handoffs: board.projectPauseState === 'active' && !!board.cards.length && board.queueState !== 'running',
           deputyEligible: workspace.member.role === 'admin' && deviceEligible(project), deviceEligible: deviceEligible(project),
           canAskManager: owner, canUseDescriptions: project.canStartAgent, topicCards: board.cards.map(({ id, title }) => ({ id, title })) });
-        setLoading(false);
-      } catch (reason) { if (current) { setAccess(null); setError(messageOf(reason)); setLoading(false); } }
+        setError(''); setLoading(false);
+      } catch (reason) {
+        if (!current) return;
+        const message = messageOf(reason);
+        setAccess(null); setError(message); setLoading(false);
+        // A refusal is an answer. Only a server that did not answer is asked again.
+        if (isUnanswered(message)) later();
+      }
     })();
-    return () => { current = false; };
+    return () => { current = false; clearTimeout(timer); };
   }, [projectId, remoteWorkspaceId, expectedWorkspaceId, expectedMemberId, active, focusTopic?.token, retry]);
 
   // A conversation can remain open while the saved identity or the member's role changes.
@@ -150,8 +167,9 @@ export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedWork
         canPost={!access.archived && access.canPost} canPropose={!access.archived && access.canPropose} canAskManager={access.canAskManager}
         canUseDescriptions={!access.archived && access.canUseDescriptions}
         canPlanProject={access.canDecide && access.deviceEligible}
-        onPrivateWork={onPrivateWork} onQuestionWork={onQuestionWork} onDraftWork={onDraftWork} onBoardDiscussion={onBoardDiscussion} canDecide={access.canDecide} handoffs={access.handoffs}
+        onPrivateWork={onPrivateWork} onQuestionWork={onQuestionWork} onDraftWork={onDraftWork} onBoardDiscussion={onBoardDiscussion}
         onManagerNavigate={remoteWorkspaceId && !access.archived ? onManagerNavigate : undefined}
+        onAskPrivately={access.archived ? undefined : onAskPrivately}
         localOwner={!remoteWorkspaceId && access.canAskManager}
         focusTopic={access.focusToken === focusTopic?.token ? focusTopic : null} focusBoard={access.focusBoard}
         deviceDeputy={deputy.acting} deviceMode={remoteWorkspaceId && access.deviceEligible ? (onPrivateChange ? 'inline' : 'manage') : undefined}

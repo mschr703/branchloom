@@ -19,6 +19,7 @@ import { validManagerId } from '../shared/team-manager-check-validation';
 import type { TeamManagerCoordinationOverview, TeamManagerProposal } from '../shared/team-manager-coordination';
 import { cloudAccountOrigin } from './cloud-account-origin';
 import { CloudPrivateChat, runPrivateChat } from './cloud-private-chat';
+import { suggestedAdvisor } from './suggested-advisor';
 import type { PrivateChatRequest } from '../shared/cloud-private-chat';
 import { approvedDescription, cardsToOpen, OpenedCards } from './cloud-private-descriptions';
 import { checkedDeviceManagerField, checkedDeviceManagerResult, deviceManagerPromptSize, runDeviceManager } from './device-manager-cli';
@@ -216,6 +217,8 @@ function projectCards(board: CollaborativeTeamBoard, overview: TeamManagerCoordi
 /** Advice uses authenticated reads. Only the separate deputy command can change the appointment on the server. */
 export class DeviceManagerService {
   private readonly personalChat: CloudPrivateChat;
+  /** The same conversation for questions from the team chat. A person reads every answer before it goes there. */
+  private readonly teamAnswers: CloudPrivateChat;
   private readonly permissions: ManagerDelegations;
   private readonly secret = randomBytes(32);
   private preparing?: DeviceManagerScope;
@@ -269,9 +272,10 @@ export class DeviceManagerService {
   constructor(private readonly store: StudioStore, private readonly connections: Pick<TeamConnectionStore, 'get'>,
     private readonly remote: Remote, private readonly origin: string | null, private readonly run = runDeviceManager,
     private readonly platform: NodeJS.Platform = process.platform, private readonly review = runTeamSpecialist,
-    ask = runPrivateChat) {
+    ask = runPrivateChat, suggest = suggestedAdvisor) {
     this.permissions = new ManagerDelegations(store, origin);
-    this.personalChat = new CloudPrivateChat(store, remote, origin, {
+    const device: ConstructorParameters<typeof CloudPrivateChat>[3] = {
+      suggest: (scope, agents) => suggest(agents, store.db.prepare('SELECT agent_id FROM device_manager_profiles WHERE scope = ?').pluck().get(this.key(scope)) as string | null | undefined),
       connection: async scope => (await this.connection(scope, true)).token,
       budget: scope => this.chatBudget(scope),
       cancel: ticket => {
@@ -292,6 +296,12 @@ export class DeviceManagerService {
           return answer;
         } finally { this.active = undefined; }
       },
+    };
+    this.personalChat = new CloudPrivateChat(store, remote, origin, device);
+    this.teamAnswers = new CloudPrivateChat(store, remote, origin, device, async scope => {
+      const deputy = (await this.connection(scope)).owner ? undefined : await this.activeDeputy(scope);
+      const { agentId, revision } = this.local(scope, deputy);
+      return { agentId, proof: hash([deputy?.assignment?.id, deputy?.revision, agentId, revision]) };
     });
     store.db.exec(`CREATE TABLE IF NOT EXISTS device_manager_profiles (
       scope TEXT PRIMARY KEY, agent_id TEXT REFERENCES agents(id) ON DELETE SET NULL, revision INTEGER NOT NULL
@@ -350,7 +360,7 @@ export class DeviceManagerService {
   }
 
   async cloudPrivateChat(input: PrivateChatRequest) {
-    try { return await this.personalChat.handle(input); }
+    try { return await (input?.audience === 'team' ? this.teamAnswers : this.personalChat).handle(input); }
     catch (reason) { throw safeFailure(reason); }
   }
 
@@ -522,7 +532,7 @@ export class DeviceManagerService {
         return this.local(scope, deputy);
       }).immediate();
       if (input.delegation) this.cancelProject(scope.projectId);
-      else this.cancel(scope.workspaceId);
+      else this.cancel(scope.workspaceId, false);
       return saved;
     } catch (reason) { throw safeFailure(reason); }
   }
@@ -875,12 +885,14 @@ export class DeviceManagerService {
     if (this.pending && (this.pending.agentId === id || this.pending.offers.some(item => item.agentId === id)))
       this.pending = undefined;
   }
-  cancel(workspaceId?: string): void {
-    this.personalChat.clear(workspaceId);
+  /** `personal`: also ends the person's own conversation. Another team manager does not concern it. */
+  cancel(workspaceId?: string, personal = true): void {
+    if (personal) this.personalChat.clear(workspaceId);
+    this.teamAnswers.clear(workspaceId);
     this.followups.stop(workspaceId ? { workspaceId } : undefined);
     this.generation++;
     if (!workspaceId || this.preparing?.workspaceId === workspaceId) this.preparing = undefined;
-    if (!workspaceId || this.active?.scope.workspaceId === workspaceId) this.active?.controller.abort(errors.cancelled);
+    if ((personal || !this.active?.personal) && (!workspaceId || this.active?.scope.workspaceId === workspaceId)) this.active?.controller.abort(errors.cancelled);
     if (!workspaceId || this.pending?.scope.workspaceId === workspaceId) this.pending = undefined;
   }
   dispose(): void { this.cancel(); }

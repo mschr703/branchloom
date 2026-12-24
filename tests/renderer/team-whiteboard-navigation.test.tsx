@@ -105,9 +105,7 @@ it('routes a member board card link to the same team whiteboard node', async () 
     expect(mount.querySelector('.project-chat-host.dock:not([hidden])')?.textContent).toContain('Agenten');
     expect(mount.querySelector('.shared-design-rules')).not.toBeNull();
     const scopes = () => [...mount.querySelectorAll<HTMLButtonElement>('.project-chat-scope button')];
-    expect(scopes().map((button) => button.textContent)).toEqual(['Team', 'Agenten']);
-    expect(scopes()[1]?.getAttribute('aria-current')).toBe('page');
-    await act(async () => scopes()[0]!.click());
+    // Without a manager on this device the chat opens where a message can be written.
     expect(mount.querySelector('.project-chat-scope strong')?.textContent).toBe('Teamchat');
     expect(scopes().map((button) => button.textContent)).toEqual(['Agenten']);
     await act(async () => {

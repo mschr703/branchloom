@@ -66,6 +66,7 @@ import { requestPlanning } from './requested-planning';
 import { useVisibleTeamPresence } from './use-visible-team-presence';
 import { ProjectConflictMonitor } from './components/ProjectConflictBanner';
 import { ProjectSwitcher } from './components/ProjectSwitcher';
+import type { QuestionForManager } from './components/CloudPrivateChat';
 import { NotificationCenter, type TeamUnread } from './components/NotificationCenter';
 import { ProjectChatLauncher } from './components/ProjectChatLauncher';
 import { hasCompletedWork } from './components/CommunityNotice';
@@ -204,9 +205,10 @@ export function App() {
     if (!guards.current.chat || guards.current.chat()) { setResultChat(false); setChatDockOpen(false); }
   };
   const [workTarget, setWorkTarget] = useState<WorkTarget>();
-  const [chatScope, setChatScope] = useState<'private' | 'team' | 'agents'>('agents');
+  /** Null until the person or an event chooses a tab. */
+  const [pickedScope, setChatScope] = useState<'private' | 'team' | 'agents' | null>(null);
   const [teamUnread, setTeamUnread] = useState<TeamUnread | null>(null);
-  const [cloudQuestion, setCloudQuestion] = useState<{ workspaceId: string; projectId: string; memberId: string; text: string }>();
+  const [cloudQuestion, setCloudQuestion] = useState<{ workspaceId: string; projectId: string; memberId: string; question: QuestionForManager }>();
   const [chatCard, setChatCard] = useState<{
     cardId: string | null; runId?: string | null; token: number; memberId?: string; workspaceId?: string;
     draft?: string; intent?: 'revise' | 'why';
@@ -250,7 +252,7 @@ export function App() {
       remoteMemberId && row.memberId !== remoteMemberId) || (!teamProjects.loading && !teamProjects.unavailable &&
       !teamProjects.connections.some(row => row.workspaceId === remoteBoard.workspaceId && row.memberId === remoteMemberId))));
   useLayoutEffect(() => {
-    setPrivateManager(false); setChatDockOpen(false); setChatScope('agents'); setWorkTarget(undefined); setChatCard(null); setManagerFocus(0);
+    setPrivateManager(false); setChatDockOpen(false); setChatScope(null); setWorkTarget(undefined); setChatCard(null); setManagerFocus(0);
     setHandoffFocus(undefined); setProjectDetailsOpen(false);
   }, [projectId, remoteBoard?.workspaceId, remoteBoard?.projectId, remoteMemberId]);
   const [teamLink, setTeamLink] = useState<{ projectId: string; workspaceId?: string; error?: string } | null>(null);
@@ -276,6 +278,8 @@ export function App() {
     ? { workspaceId: connection.workspaceId, projectId: selectedProject, expectedMemberId: connection.memberId } : undefined,
     extensionProject, !!activeTeamProject?.archived);
   const cloudChat = !!(remoteBoard && showCloud && remoteMemberId && !accessLost && window.studio.supportsDeviceManager?.());
+  // The chat opens where a question can be asked right away. Without an own manager on this device that is the team.
+  const chatScope = pickedScope ?? (remoteBoard && !cloudChat ? 'team' : 'private');
   const teamRequest = useRef(0);
   const joining = useRef<{ workspaceId: string; token: number } | null>(null);
   const navigationProjectId = selectedProject ?? null;
@@ -882,11 +886,11 @@ export function App() {
   const teammates = navigationPresence?.workspaceId === selectedWorkspace && navigationPresence?.projectId === selectedProject
     ? navigationPresence?.members ?? [] : [];
   function openTeamDiscussion(target: { workspaceId: string; projectId: string; memberId: string;
-    topicCardId: string | null; runId?: string | null }) {
+    topicCardId: string | null; runId?: string | null; draft?: string }) {
     if (target.projectId !== selectedProject || target.workspaceId !== selectedWorkspace ||
         accessLost || (remoteMemberId && target.memberId !== remoteMemberId)) return;
     setChatCard(current => ({ cardId: target.topicCardId, runId: target.runId, token: (current?.token ?? 0) + 1,
-      memberId: target.memberId, workspaceId: target.workspaceId }));
+      memberId: target.memberId, workspaceId: target.workspaceId, ...(target.draft && { draft: target.draft }) }));
     setTeamFocusDiscussion(null);
     if (target.topicCardId) chatWindow.onBoardDiscussion();
     setChatScope('team');
@@ -910,7 +914,7 @@ export function App() {
         registerLeaveGuard={area === 'team' || area === 'calendar' || area === 'whiteboard' ? register[area] : undefined}
         onOpenCalendar={showCalendar} focusPlanRequest={teamFocusRequest} focusDiscussion={teamFocusDiscussion}
         focusCalendar={teamCalendarFocus} focusWhiteboard={teamWhiteboardFocus}
-        onManagerNavigate={remoteBoard && !accessLost ? managerNavigate : undefined}
+        onManagerNavigate={remoteBoard && !accessLost ? managerNavigate : undefined} onAskManager={cloudChat ? askManager : undefined}
         onOpenDiscussion={area === 'team' && selectedProject && selectedWorkspace && !accessLost ? openTeamDiscussion : undefined}
         handoffFocus={handoffFocus} focusManager={managerFocus} chatOverlayProjectId={chatDockOpen && chatScope === 'team' ? selectedProject : null} />
     </Suspense>;
@@ -931,6 +935,13 @@ export function App() {
     setHandoffFocus(undefined);
     setTeamFocusDiscussion(null);
     setManagerFocus(value => value + 1);
+  }
+  /** Leads to the private conversation with the manager of this project. */
+  function askManager(text: string, cardId: string | null = null, send = false) {
+    if (!cloudChat || !remoteBoard || !selectedProject || !remoteMemberId || (guards.current.chat && !guards.current.chat())) return false;
+    setCloudQuestion({ workspaceId: remoteBoard.workspaceId, projectId: selectedProject, memberId: remoteMemberId, question: { text, cardId, send } });
+    setChatScope('private'); setChatDockOpen(true);
+    return true;
   }
   const managerNavigate: ManagerNavigate = (target, scope) => {
     if (!remoteBoard || accessLost || scope.workspaceId !== remoteBoard.workspaceId ||
@@ -1306,7 +1317,7 @@ export function App() {
             title={resultPage ? viewName(view, language) : feedText('project')} aria-label={resultPage ? viewName(view, language) : feedText('project')}>
             <PanelsTopLeft size={16} aria-hidden /><span>{resultPage ? viewName(view, language) : feedText('project')}</span>
           </button>}
-          {selectedProject && <ProjectChatLauncher language={language} team={teamUnread?.count ?? 0} reports={feed.unread} expanded={view === 'chat' || chatVisible}
+          {selectedProject && <ProjectChatLauncher language={language} team={teamUnread?.count ?? 0} mentions={teamUnread?.mentions} reports={feed.unread} expanded={view === 'chat' || chatVisible}
             disabled={!remoteBoard && (!snapshot || snapshot.project.id !== projectId)} onClick={() => {
               if (openNewTeamMessage()) return;
               if (chatVisible) closeChat();
@@ -1403,7 +1414,7 @@ export function App() {
         onAgents={accessLost ? undefined : besideResults ? () => {
           if (chatScope !== 'agents' && guards.current.chat && !guards.current.chat()) return;
           setWorkTarget(undefined); setChatScope('agents');
-        } : showFeed} onReturnToTeam={() => setChatScope('team')} unread={feed.unread} teamUnread={teamUnread?.count}
+        } : showFeed} onReturnToTeam={() => setChatScope('team')} unread={feed.unread} teamUnread={teamUnread?.count} mentions={teamUnread?.mentions}
         privateManager={selectionChat.active || Boolean(remoteBoard && privateManager)} onScope={remoteBoard && (privateManager || (!cloudChat && (chatScope !== 'private' || selectionChat.active))) ? undefined : scope => {
           if (scope !== chatScope && (!guards.current.chat || guards.current.chat())) setChatScope(scope);
         }}>
@@ -1451,7 +1462,7 @@ export function App() {
             <CloudPrivateChat workspaceId={remoteBoard.workspaceId} projectId={selectedProject} memberId={remoteMemberId}
               projectName={remoteBoard.projectName}
               initialQuestion={cloudQuestion?.workspaceId === remoteBoard.workspaceId && cloudQuestion.projectId === selectedProject &&
-                cloudQuestion.memberId === remoteMemberId ? cloudQuestion.text : undefined}
+                cloudQuestion.memberId === remoteMemberId ? cloudQuestion.question : undefined}
               active={privateShown && !selectionChat.active} onPrivateWork={setCloudPrivateWork}
               onOpenCard={id => { if (openProjectCard(id) && !chatWindow.onSideChange) setChatDockOpen(false); }} />
           </Suspense> : <p role="alert">{projectChatText[language].accessChanged}</p>}
@@ -1463,7 +1474,7 @@ export function App() {
               expectedMemberId={remoteMemberId ?? chatCard?.memberId} focusTopic={chatCard}
               onPrivateChange={remoteBoard ? setPrivateManager : undefined}
               onPrivateWork={setPrivateChatWork} onQuestionWork={setPublicQuestionWork} onDraftWork={setTeamDraftWork}
-              onManagerNavigate={remoteBoard && !accessLost ? managerNavigate : undefined}
+              onManagerNavigate={remoteBoard && !accessLost ? managerNavigate : undefined} onAskPrivately={cloudChat ? askManager : undefined}
               onOpenCard={id => {
                 if (openProjectCard(id) && !chatWindow.onSideChange) setChatDockOpen(false);
               }}
@@ -1480,7 +1491,7 @@ export function App() {
             onPrivate={cloudChat && workTeam ? question => {
               if (guards.current.chat && !guards.current.chat()) return false;
               setCloudQuestion({ workspaceId: workTeam.workspaceId, projectId: workTeam.projectId,
-                memberId: workTeam.expectedMemberId, text: question });
+                memberId: workTeam.expectedMemberId, question: { text: question } });
               setChatScope('private'); return true;
             } : undefined}
             refresh={refresh} onTime={previewTime} onAsk={askPrivately} onCard={openFeedCard} onProject={showProject}

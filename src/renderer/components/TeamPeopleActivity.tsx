@@ -131,9 +131,9 @@ export function TeamPeopleActivity({ member, activity, onOpenCard, children }: {
         openId && onOpenCard ? link({ id: openId, title: t.loadCard }, t.loadOpen) : null}
     </div>}
     {member.lastCardChangeAt === undefined ? <span>{t.unavailable}</span>
-      : lastChange ? <div className="team-people-change">
-        <span>{t.lastChange} {lastChange}</span>
-        {changed && changed.id !== opened?.id && link(changed, t.openLast.replace('{card}', () => changed.title), true)}
+      : lastChange ? <div className="team-people-change" title={t.lastChange}>
+        {changed && changed.id !== opened?.id ? <>{link(changed, t.openLast.replace('{card}', () => changed.title), true)}
+          <span><span className="sr-only">{t.lastChange} </span>{lastChange}</span></> : <span>{t.lastChange} {lastChange}</span>}
       </div> : null}
     {reports[0] && report(reports[0])}
     {reports.length > 1 && <details className="team-people-more-runs">

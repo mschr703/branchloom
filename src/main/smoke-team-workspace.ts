@@ -80,8 +80,9 @@ function openOwnerDraft(cardId: string): string {
 }
 
 const openTeamRights = `(async () => {
-  const button = await wait(() => document.querySelector('.team-workspace-header-actions [aria-label="Zugriff verwalten"]'),
-    'owner access settings');
+  const tools = await wait(() => document.querySelector('.team-workspace-header-actions .board-more-tools'), 'team actions');
+  if (!tools.open) tools.querySelector('summary').click();
+  const button = await wait(() => tools.open && tools.querySelector('.team-manage-access'), 'owner access settings');
   if (!button.checkVisibility()) throw new Error('The owner access settings are hidden.');
   button.click();
   return wait(() => document.querySelector('dialog.team-access-dialog[open] .team-workspace-hosted'),
@@ -459,8 +460,10 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
       }
       throw new Error('Team role smoke timed out: ' + label);
     };
-    const roleControl = await wait(() => [...document.querySelectorAll('.team-members-list li')]
-      .find((item) => item.textContent?.includes('Guest'))?.querySelector('.team-member-role-control'), 'owner role control');
+    const menu = await wait(() => [...document.querySelectorAll('.team-members-list li')]
+      .find((item) => item.textContent?.includes('Guest'))?.querySelector('.team-member-menu'), 'member menu');
+    if (!menu.open) menu.querySelector(':scope > summary').click();
+    const roleControl = await wait(() => menu.open && menu.querySelector('.team-member-role-control'), 'owner role control');
     if (!roleControl.checkVisibility()) throw new Error('Owner role control is hidden.');
     roleControl.querySelector('summary').click();
     const select = roleControl.querySelector('select');
@@ -1587,7 +1590,7 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     team.click();
     await wait(() => document.querySelector('.project-chat-host .team-project-discussion')?.textContent
       ?.includes(${JSON.stringify(ownerMessage)}), 'shared team transcript in global chat');
-    const privateTab = scope('Privat');
+    const privateTab = scope('Manager');
     if (!(privateTab instanceof HTMLButtonElement)) throw new Error('Private scope is missing.');
     privateTab.click();
     const privateView = await wait(() => document.querySelector('.project-chat-host > div:not([hidden]) .project-chat'),

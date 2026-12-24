@@ -4,7 +4,7 @@ import { agentLabels } from './agent-language';
 import { projectChatText } from './project-chat-language';
 import { languageLocale } from '../language';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUpLeft, ArrowUpRight, ArrowUp, ChevronDown, History, Lightbulb, ListChecks, LockKeyhole, Plus, Trash2, Clock3 } from 'lucide-react';
+import { ArrowUpRight, ArrowUp, ChevronDown, History, Lightbulb, LockKeyhole, Plus, Trash2, Clock3 } from 'lucide-react';
 import type { ProjectSnapshot } from '../../shared/types';
 import type { DraftTurn } from '../../shared/task-draft';
 import { currentIdeaPlacement, type IdeaCategory, type IdeaReply } from '../../shared/ideas';
@@ -20,7 +20,8 @@ import { BranchloomMark } from './BranchloomMark';
 import { agentSetup } from './AgentSetup';
 import { ChatCardChange } from './ChatCardChange';
 import { cardChangeText } from './chat-card-change-language';
-import { IdeaAgentSetup } from './IdeaAgentSetup';
+import { IdeaAgentSetup, type AgentOffer } from './IdeaAgentSetup';
+import { managerExamples, privateChatText } from './cloud-private-chat-language';
 import { ModelAnswerText } from './ModelAnswerText';
 import { SketchBoxes } from './SketchBoxes';
 import { SketchTeamNote } from './TeamReplySketch';
@@ -33,7 +34,8 @@ import { ProjectPlanningButton } from './ProjectPlanning';
 import { ManagerPrompts, useManagerPromptChoice } from './ManagerPrompts';
 import { ConversationPlanButton } from './ConversationPlan';
 import { withShortcut } from '../shortcut-language';
-import { ariaShortcut, isShortcut } from '../shortcuts';
+import { ariaShortcut, sendsMessage } from '../shortcuts';
+import { useKeepsFocus } from '../use-keeps-focus';
 
 interface Props {
   snapshot: ProjectSnapshot;
@@ -94,6 +96,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
   const language = useUiLanguage();
   const t = projectChatText[language];
   const onTeam = teamSketchText.useText();
+  const phrase = privateChatText.useText();
   const locale = languageLocale(language);
   const kindName = { task: t.task, conversation: t.agentRun, commit: t.commit, code: t.code, idea: t.idea } as const;
   const overviewName = { board: t.boardOverview, ideas: t.ideasOverview, agents: t.agentsOverview, history: t.historyOverview } as const;
@@ -118,6 +121,8 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
     if (next) bindDraft(key => key ?? next.key);
   }, []);
   const [agentReady, setAgentReady] = useState(false);
+  /** Nobody has chosen an agent yet, but one can answer. Undefined while that is still being checked. */
+  const [offer, setOffer] = useState<AgentOffer | null>();
   const [queueOnly, setQueueOnly] = useState(false);
   const [reply, setReply] = useState<ProjectChatReply | null>(null);
   const [draft, setDraft] = useState<ProjectChatSuggestion | null>(null);
@@ -153,12 +158,14 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
   const cardIntro = card ? `Zur Karte „${card.title}“ (#${card.id.slice(0, 6)}): ` : '';
   const historyAvailable = typeof window !== 'undefined' && typeof window.studio?.listProjectChatThreads === 'function';
   const queueRequest = Boolean(!runScope && onQueueCommand && isQueueTimeCommand(message));
-  const locked = !agentReady && !(queueOnly && onQueueCommand);
+  const locked = !agentReady && offer === null && !(queueOnly && onQueueCommand);
+  useKeepsFocus(messageField, busy || locked);
+  const mayAnswer = agentReady ? recipient !== null : !!offer;
   const scopedCard = runScope && snapshot.cards.find(row => row.id === runScope.cardId && row.projectId === projectId);
   const separateDraft = !!message.trim() && !!(followRun || runScope);
   const latest = turns.at(-1);
   const fromIdeas = latest?.organizeFrom === 'ideas';
-  const showPrompts = active && agentReady && !runScope && !followRun && !queueRequest
+  const showPrompts = active && mayAnswer && !runScope && !followRun && !queueRequest
     && (workspaceId === undefined || workspaceId === snapshot.team?.workspaceId);
   const planningScope = useChatPlanningScope(projectId, snapshot.team, threadId, active && (!!latest?.organize || showPrompts));
   const promptChoice = useManagerPromptChoice(message, planningScope === undefined ? undefined :
@@ -166,7 +173,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
   // Legacy histories carry no recipient. Require consent before continuing them, too.
   const checkRecipient = !!recipient && ((!!message.trim() && draftKey !== recipient.key)
     || (!!latest && (historyKey ?? latest.recipientKey) !== recipient.key));
-  const canDiscuss = agentReady && recipient !== null && !checkRecipient;
+  const canDiscuss = mayAnswer && !checkRecipient;
   useLayoutEffect(() => { approveHistory(undefined); }, [projectId, threadId, turns.length, recipient?.key]);
 
   function reportChatError(reason: unknown) {
@@ -265,10 +272,11 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
     finally { if (epoch === projectEpoch.current) setBusy(false); }
   }
 
-  async function ask(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (busy || !message.trim()) return;
-    if (queueRequest && onQueueCommand) {
+  async function ask(example?: string) {
+    const question = example ?? message.trim();
+    if (busy || !question) return;
+    if (example) setMessage(example);
+    else if (queueRequest && onQueueCommand) {
       try {
         if (queueDurationHours(message) === null) parseQueueDeadline(message);
         if (onQueueCommand(message.trim()) === false) return;
@@ -278,27 +286,31 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
     }
     if (!canDiscuss) return;
     if (turns.length >= 200) { setProblem({ own: 'full' }); return; }
-    if (mentionsBoard(message)) onBoardDiscussion?.();
-    const next: ConversationTurn[] = [...(runScope ? [] : turns.slice(-10)), { role: 'user', text: message.trim() }];
+    if (mentionsBoard(question)) onBoardDiscussion?.();
+    const next: ConversationTurn[] = [...(runScope ? [] : turns.slice(-10)), { role: 'user', text: question }];
     while (next.length > 1 && next.reduce((size, turn) => size + turn.text.length, 0) > 16_000) next.splice(0, 2);
     const epoch = projectEpoch.current;
     setBusy(true); setProblem(undefined);
     try {
+      const receiver = agentReady ? recipient : await offer!.take();
+      if (epoch !== projectEpoch.current) return;
+      // An earlier part of this conversation may have gone to somebody else. Then the person decides first.
+      if (!agentReady && latest && (historyKey ?? latest.recipientKey) !== receiver?.key) return;
       const answer = await window.studio.discussProject({ projectId, language, ...(runScope && { run: runScope }),
-        ...(recipient && { recipientKey: recipient.key }),
+        ...(receiver && { recipientKey: receiver.key }),
         ...(sketch && draft && !saved && { sketch: { title: draft.title, ...sketch } }),
         ...(draft?.change && !saved && { change: { ...draft.change, body: draft.body } }),
         turns: next.map(({ role, text, basis }) => ({ role, text, ...(basis && { basis }) })) });
       if (epoch !== projectEpoch.current) return;
-      const completed: ConversationTurn[] = [...turns, { role: 'user', text: message.trim() },
+      const completed: ConversationTurn[] = [...turns, { role: 'user', text: question },
         { role: 'assistant', text: answer.answer, sources: answer.sources, indexedAt: answer.index.indexedAt,
           ...(answer.basis && { basis: answer.basis }), ...(answer.unproven && { unproven: true }), ...(answer.overview && { overview: answer.overview }), ...(answer.organize && { organize: answer.organize }),
           ...(answer.organizeFrom && { organizeFrom: answer.organizeFrom }), ...(answer.organizeIds && { organizeIds: answer.organizeIds }),
-          ...(recipient && { recipientKey: recipient.key }) }];
+          ...(receiver && { recipientKey: receiver.key }) }];
       setTurns(completed);
       setReply(answer);
       if (answer.suggestion) {
-        const proposal = { draft: answer.suggestion, reply: answer, request: message.trim() };
+        const proposal = { draft: answer.suggestion, reply: answer, request: question };
         if (draft && draftEdited && !saved) setPendingSuggestion(proposal);
         else openProposal(proposal);
       }
@@ -495,21 +507,17 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
                 : <small role="status">{t.organizeOffline}</small>}
             </div>}
           </article>) : !ideaDraft && !draft ? <div className="project-chat-empty">
-            <h3>{t.empty}</h3>
+            <h3>{phrase('Frag deinen Manager')}</h3>
             <p><LockKeyhole size={13} aria-hidden="true" />{t.privateHint}</p>
             <div className="project-chat-prompts" aria-label={t.examples}>
-              {!runScope && !snapshot.team && <ProjectPlanningButton scope={{ projectId }} disabled={busy} onApplied={onPlanApplied} />}
-              <button type="button" disabled={busy || !!message.trim()} onClick={() => suggestQuestion(t.decisionsPrompt)}>
-                <ListChecks size={17} aria-hidden="true" />{t.decisions}<ArrowUpLeft size={15} aria-hidden="true" />
-              </button>
-              <button type="button" disabled={busy || !!message.trim()} onClick={() => suggestQuestion(t.recentPrompt)}>
-                <History size={16} aria-hidden="true" />{t.recent}<ArrowUpLeft size={15} aria-hidden="true" />
-              </button>
+              {managerExamples.map(example => <button key={example} type="button" disabled={busy || !!message.trim() || offer === undefined && !agentReady}
+                onClick={() => canDiscuss ? void ask(phrase(example)) : suggestQuestion(phrase(example))}>{phrase(example)}</button>)}
             </div>
+            {!runScope && !snapshot.team && <ProjectPlanningButton scope={{ projectId }} disabled={busy} onApplied={onPlanApplied} />}
           </div> : null}
         </div>
         {!runScope && !queueRequest && <ConversationPlanButton scope={{ projectId }} disabled={busy}
-          goal={ideaDraft ? [ideaDraft.title, ideaDraft.body].join('\n\n') : message.trim() ||
+          goal={ideaDraft ? [ideaDraft.title, ideaDraft.body].join('\n\n') : !turns.length ? '' : message.trim() ||
             (latest?.role === 'assistant' && !latest.restored && !latest.organize && !draft?.change && latest.basis !== 'talk' && !latest.sources?.some(row => row.sessionId)
               ? [turns.at(-2)?.text, latest.text].join('\n\n') : '')} />}
         {(draft || ideaDraft) && <aside className="project-chat-preview" aria-label={t.evidence}>
@@ -574,7 +582,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
         </aside>}
         </div>
         {problem && <p className="inline-error" role="alert">{chatProblemText(problem, language)}</p>}
-        <form className={locked ? 'project-chat-compose is-locked' : 'project-chat-compose'} onSubmit={event => void ask(event)}>
+        <form className={locked ? 'project-chat-compose is-locked' : 'project-chat-compose'} onSubmit={event => { event.preventDefault(); void ask(); }}>
           {showPrompts && planningScope &&
             <ManagerPrompts key={JSON.stringify([projectId, threadId, planningScope.team?.workspaceId, planningScope.team?.expectedMemberId])}
               mode={snapshot.team ? 'host' : undefined} scope={planningScope} project={snapshot.project.name} choice={promptChoice}
@@ -591,9 +599,9 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
               suggestQuestion(cardIntro + message); setUsedFocus(focusCard.token);
             }}>{t.reference} {card.title}</button>}
           {active && (scopedCard || (!runScope && card)) && !snapshot.team && <CardCaptureCompare projectId={projectId} card={scopedCard || card!} language={language} />}
-          {recipient && !queueRequest && <div className="project-chat-destination">
-            <small className="project-chat-muted">{t.recipient} · {agentSetup(recipient, language)}</small>
-            {checkRecipient && <div role="alert">{t.checkRecipient}{' '}
+          {(recipient || offer) && !queueRequest && <div className="project-chat-destination">
+            <small className="project-chat-muted">{t.recipient} · {agentSetup(recipient ?? { name: offer!.agent.name, kind: offer!.agent.kind, model: offer!.agent.model, effort: null }, language)}</small>
+            {recipient && checkRecipient && <div role="alert">{t.checkRecipient}{' '}
               <button type="button" className="text-button" disabled={busy} onClick={() => {
                 bindDraft(recipient.key); approveHistory(recipient.key); setProblem(undefined); messageField.current?.focus();
               }}>{t.confirmRecipient}</button>
@@ -604,16 +612,16 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
             <textarea ref={messageField} id="project-chat-message" rows={1} maxLength={4_000}
               disabled={busy || locked} hidden={locked && !message} value={message}
               onChange={event => setMessage(event.target.value)} onKeyDown={event => {
-                if (isShortcut('send', event)) {
-                  event.preventDefault();
-                  event.currentTarget.form?.requestSubmit();
-                }
+                if (!sendsMessage(event)) return;
+                event.preventDefault();
+                // A key that is still held down from the list of prompts sends nothing.
+                if (!event.repeat) event.currentTarget.form?.requestSubmit();
               }} placeholder={!agentReady && queueOnly ? t.queue : t.privatePlaceholder} />
             <div className="project-chat-tools">
-              <IdeaAgentSetup key={recipientEpoch} agents={snapshot.agents} onReadyChange={setAgentReady} onOpenAgents={onOpenAgents} onRecipient={showRecipient}
+              <IdeaAgentSetup key={recipientEpoch} agents={snapshot.agents} onReadyChange={setAgentReady} onOpenAgents={onOpenAgents} onRecipient={showRecipient} onOffer={setOffer}
                 onConfigured={() => { setQueueOnly(false); messageField.current?.focus(); }}
                 disabled={busy} context="project" active={active} />
-              {!runScope && onQueueCommand && !agentReady && <button type="button" className="project-chat-queue" title={t.queue}
+              {!runScope && onQueueCommand && !agentReady && offer === null && <button type="button" className="project-chat-queue" title={t.queue}
                 aria-label={t.queue} aria-pressed={queueOnly} disabled={busy}
                 onClick={() => { setQueueOnly(!queueOnly); if (!queueOnly) requestAnimationFrame(() => messageField.current?.focus()); }}>
                 <Clock3 size={16} aria-hidden="true" />

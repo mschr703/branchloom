@@ -13,7 +13,7 @@ const snapshot = { project: { id: 'project-1', name: 'Synthetic workspace', path
 
 afterEach(() => { document.body.innerHTML = ''; });
 
-it('keeps suggested questions editable and sends only after Ctrl+Enter while sources and draft remain visible', async () => {
+it('keeps a question editable next to a card and sends only after Ctrl+Enter while sources and draft remain visible', async () => {
   const mount = document.createElement('div');
   document.body.append(mount);
   const root = createRoot(mount);
@@ -37,11 +37,11 @@ it('keeps suggested questions editable and sends only after Ctrl+Enter while sou
   } });
   try {
     await act(async () => { root.render(<ProjectChat snapshot={snapshot} onSaveTask={onSaveTask} onOpenCard={onOpenCard} />); });
-    const suggestion = [...mount.querySelectorAll('button')].find((button) => button.textContent === 'Offene Entscheidungen')!;
-    await act(async () => { suggestion.click(); });
     const field = mount.querySelector<HTMLTextAreaElement>('#project-chat-message')!;
-    expect(field.value).toContain('offenen Karten');
-    expect(document.activeElement).toBe(field);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'Welche offenen Karten warten?');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
     const card = { ...snapshot, cards: [{ id: 'task-1', title: 'Review navigation', archivedAt: null }] } as ProjectSnapshot;
     await act(async () => { root.render(<ProjectChat snapshot={card} focusCard={{ cardId: 'task-1', token: 1 }}
       onSaveTask={onSaveTask} onOpenCard={onOpenCard} onBoardDiscussion={onBoardDiscussion} />); });

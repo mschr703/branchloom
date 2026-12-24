@@ -29,7 +29,7 @@ export function TeamMemberProviders({ member, scope, onSaved }: { member: Member
       {usage && <UsageRest usage={usage} />}
     </li>)}</ul> : <span>{t(providersHidden ? 'hidden' : 'unknown')}</span>}
     {scope && <button type="button" className="text-button" aria-haspopup="dialog" title={t('changeVisibility')} aria-label={t('changeVisibility')}
-      onClick={() => setOpen(true)}>{providersHidden ? <EyeOff size={13} aria-hidden="true" /> : <Eye size={13} aria-hidden="true" />}{t('visibility')}</button>}
+      onClick={() => setOpen(true)}>{providersHidden ? <EyeOff size={13} aria-hidden="true" /> : <Eye size={13} aria-hidden="true" />}<span>{t('visibility')}</span></button>}
     {scope && open && createPortal(<VisibilityDialog key={Object.values(scope).join('/')} scope={scope} shown={!providersHidden}
       onSaved={onSaved} close={() => setOpen(false)} />, document.body)}
   </div>;

@@ -265,6 +265,22 @@ it('distinguishes proposals, review and read-only access without fetching any re
   expect(document.querySelector('.pp-dialog')).toBeNull();
 });
 
+it('says what the button does before anything is asked, under one name everywhere', async () => {
+  const what = 'Du prüfst den Vorschlag, vorher ändert sich nichts.';
+  await act(async () => root.render(<ProjectPlanningButton scope={local} language="de" boardMenu />));
+  expect(get('.pp-open').textContent).toBe('Board ordnen');
+  expect(get('.pp-open').title).toContain(what);
+  await open();
+  expect(get('.pp-open').textContent).toBe('Board ordnen');
+  expect(get('.pp-dialog h2').textContent).toBe('Board ordnen');
+  expect(get('.pp-what').textContent).toContain(what);
+  // Privacy and cost stay one click away.
+  expect(get<HTMLDetailsElement>('details.pp-advice').open).toBe(false);
+  state = running;
+  await click('footer .primary-button');
+  expect(document.querySelector('.pp-what')).toBeNull();
+});
+
 it('can stop while a poll is outstanding and ignores the late reply', async () => {
   state = running;
   await open();

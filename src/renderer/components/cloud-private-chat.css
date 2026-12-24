@@ -2,16 +2,36 @@
   display: flex; flex-direction: column; min-height: 0; min-width: 0; flex: 1;
   gap: 12px; padding: 16px; overflow: auto; color: var(--text);
 }
-.cloud-private-chat header :is(div, strong), .cloud-private-compose > div {
-  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: space-between;
+.cloud-private-chat header { display: flex; align-items: center; gap: 8px 12px; }
+.cloud-private-chat header select {
+  flex: 0 1 auto; width: auto; min-width: 0; max-width: min(62%, 340px); min-height: 36px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--surface); color: var(--text); font: inherit; font-size: 14px; font-weight: 600; text-overflow: ellipsis; cursor: pointer;
 }
-.cloud-private-chat header strong { justify-content: flex-start; }
-.cloud-private-chat header div { margin-bottom: 4px; }
+.cloud-private-chat header small { flex: none; display: inline-flex; align-items: center; gap: 5px; margin-right: auto; }
+.cloud-private-chat header .text-button { flex: none; }
+.cloud-private-compose > div:not([class]) { display: flex; align-items: center; gap: 8px; justify-content: flex-end; }
+.cloud-private-empty { display: grid; justify-items: center; align-content: center; min-height: 100%; text-align: center; }
+.cloud-private-empty h3 { margin: 0; font-size: 18px; font-weight: 620; }
+.cloud-private-log > .cloud-private-empty p:last-of-type { max-width: 46ch; margin: 6px 0 18px; color: var(--muted); font-size: 14px; }
+.cloud-private-empty > div { display: grid; gap: 6px; width: min(100%, 340px); }
+.cloud-private-empty button {
+  min-height: 42px; padding: 8px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface);
+  color: var(--text); font: inherit; font-size: 14px; text-align: left; cursor: pointer; transition: background-color 120ms ease-out, border-color 120ms ease-out;
+}
+.cloud-private-empty button:hover:enabled { background: var(--surface-2); border-color: color-mix(in srgb, var(--focus) 40%, var(--border)); }
+.cloud-private-empty button:disabled { opacity: .5; cursor: not-allowed; }
+.cloud-private-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px; }
+.cloud-private-foot > small { margin-left: auto; }
+/* An inline-size container has no width of its own between its neighbours. */
+.cloud-private-foot > .manager-prompts:not(:has([aria-expanded="true"])) { container-type: normal; }
+.cloud-private-foot > :is(details[open], .manager-prompts:has([aria-expanded="true"])) { flex: 1 0 100%; }
+.cloud-private-sent summary { width: fit-content; color: var(--muted); font-size: 13px; cursor: pointer; }
+.cloud-private-sent small { display: block; padding-top: 6px; max-width: 80ch; }
 .cloud-private-chat small { font-size: 13px; line-height: 1.45; color: var(--muted); }
 .cloud-private-log { flex: 1; min-height: 64px; overflow: auto; overflow-wrap: anywhere; }
 .cloud-private-log :is(div, li) > strong { font-size: 13px; }
 .cloud-private-log p { white-space: pre-wrap; line-height: 1.55; margin: 4px 0 16px; }
-.cloud-private-log > div { margin-bottom: 20px; }
+.cloud-private-log > .cloud-private-pair { margin-bottom: 20px; }
 .cloud-private-log > div > p:last-of-type { margin-bottom: 0; }
 .cloud-private-log ul { display: grid; gap: 4px; margin: 8px 0 0; padding: 0; list-style: none; }
 .cloud-private-log li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; min-width: 0; }
@@ -21,11 +41,11 @@
 }
 .cloud-private-log > div > small { display: block; margin-top: 8px; }
 .cloud-private-log .pp-open { margin-top: 12px; }
-.cloud-private-compose { display: grid; gap: 8px; }
+.cloud-private-compose { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .cloud-private-compose :is(select, textarea) {
   min-width: 0; padding: 8px; min-height: 40px; font: inherit; background: var(--surface);
   border: 1px solid var(--border); border-radius: 6px; color: var(--text);
 }
-.cloud-private-compose select { flex: 1 1 165px; max-width: 100%; }
+.cloud-private-compose select { flex: 0 1 auto; width: auto; max-width: 300px; min-height: 36px; padding: 4px 8px; margin-right: auto; font-size: 13px; text-overflow: ellipsis; }
 .cloud-private-compose textarea { resize: vertical; }
 .cloud-private-chat :is(button, select, textarea):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

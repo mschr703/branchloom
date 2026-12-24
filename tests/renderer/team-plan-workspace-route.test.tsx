@@ -200,7 +200,7 @@ it('opens an exact manager run in the discussion and delegates calendar navigati
   const calendar = vi.fn();
   await v.render(<TeamWorkspaceView {...scope} onOpenCalendar={calendar} />);
   expect(v.host.querySelector('[data-testid="open-manager-run"]')).toBeNull();
-  expect(v.host.querySelector('[aria-label="Zugriff verwalten"]')).not.toBeNull();
+  expect(v.host.querySelector('.team-manage-access')).not.toBeNull();
   await v.click('[data-area="manager"]');
   await v.click('[data-testid="open-manager-event"]');
   expect(calendar).toHaveBeenCalledWith({ id: 'meeting', startsAt: '2026-12-10T18:00:00.000Z' });
@@ -227,13 +227,14 @@ it.each(['owner', 'admin', 'viewer'] as const)('opens one scoped team dialog for
   await v.click('[data-area=manager]');
   if (role === 'admin') {
     await v.click('[data-testid=member-question]');
-    expect(open).toHaveBeenNthCalledWith(2, target);
+    expect(open).toHaveBeenNthCalledWith(2, { ...target, draft: '@Manager ' });
   } else expect(v.host.querySelector('[data-testid=member-question]')).toBeNull();
   await v.click('[data-testid=open-manager-run]');
   expect(open).toHaveBeenLastCalledWith({ ...target, topicCardId: 'card', runId: 'run-source' });
   await show(true);
   expect(v.host.querySelector('[data-area=discussion][aria-expanded=true]')).toBeTruthy();
   expect(v.host.querySelector('[data-testid=open-manager-run], [data-testid=focused-run]')).toBeNull();
+  expect(v.host.textContent).toContain('sobald du den Teamchat schließt');
   await show();
   expect(v.host.querySelector('[data-area=manager][aria-current=page]')).toBeTruthy();
   expect(v.host.querySelector('[data-testid=open-manager-run]')).toBeTruthy();

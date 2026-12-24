@@ -38,7 +38,7 @@ An accepted substitute uses their own agent and settings for the current term. R
 
 ### Private conversation in a connected project
 
-Open **Only you** in the project chat of a connected team project. Ordinary conversation and general knowledge questions send no project data. A question about the project adds the open board in short: title, column, priority, area and due date of up to 300 cards. Card descriptions, next steps, card IDs, the shared conversation and files are left out. If more cards are open, the answer shows how many were considered. A title with a recognized key or a personal file path is withheld before anything leaves the device, and the rest of the board stays available. The filter does not recognize every confidential text.
+Open **Manager** in the project chat of a connected team project, or type a question under **Team → Manager & Agenten**. Both lead to the same private conversation. Ordinary conversation and general knowledge questions send no project data. A question about the project adds the open board in short: title, column, priority, area and due date of up to 300 cards. Card descriptions, next steps, card IDs, the shared conversation and files are left out. If more cards are open, the answer shows how many were considered. A title with a recognized key or a personal file path is withheld before anything leaves the device, and the rest of the board stays available. The filter does not recognize every confidential text.
 
 The answer links the cards it relies on. Cards with the same title are told apart by column and number. If a cited card changes while the model is answering, the answer is discarded and the question can be sent again. An answer without evidence from the project is marked. The conversation keeps up to six earlier exchanges in the current view and ends when you leave the project. It is never sent to the team.
 
@@ -61,6 +61,18 @@ If you switch windows while drafting, choose **Check access and reopen specialis
 **Preview for team** shows the text, assignee, destination and source that everyone with project access will see. Only **Create team review task** creates the card. The private observation and consultation history stay on this device for the current view. Creating the task leaves the original cards, review decisions and workflow order unchanged and starts no agent.
 
 Use **Check receipt** if the connection drops during confirmation. This only looks up the previous request. A run can have one linked review task. Open it on the board to see the original handoff revision, event and run. The source link shows when the original card has changed. If the team service lacks this feature, update it before creating a linked task.
+
+## Mentioning a person or the manager
+
+Type `@` in the team chat, or press the button with that sign, and choose a member or **Manager** from the list. Arrow keys, Enter and Tab work as well as the mouse, Escape closes the list. A mention is ordinary text, so older versions and the team server read it without a change. The longest name wins. Two members with the same name cannot be told apart, and both are addressed. A renamed member is no longer recognized in older messages.
+
+The person who is addressed sees an `@` at the chat button instead of the number, the entry “… hat dich erwähnt” in the bell and a highlighted message. A muted topic stays quiet. There is no desktop notification for it.
+
+In a hosted team, a message with **@Manager** becomes a question to the team manager. It runs on the device of the owner or the deputy, who sees **Manager antworten lassen** below the message. Nothing starts before that click. The answer appears to this person only, with the cards it rests on, and goes to the team after **An das Team senden**. It can be edited or thrown away first. It never uses card descriptions, because not everyone in the team may open them. For an answer that needs them, **Privat mit Manager besprechen** leads to the protected way described below. Whoever asked sees who the question is waiting for and can ask their own agent privately meanwhile. If someone else has answered in the meantime, nothing is sent twice.
+
+**Team → Manager & Agenten** names the agent and model of the manager and the device it runs on. Other members see the agent of the last answer that was sent, with its time, because the team server does not hand out the current choice.
+
+A lost connection holds back only the sending. A started message stays in the field and can be continued. It is gone after closing Branchloom.
 
 ## Current Team conversation and Manager context
 

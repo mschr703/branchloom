@@ -67,6 +67,7 @@
   font-size: 12px;
   overflow-wrap: anywhere;
 }
+.manager-question-link .text-button { padding-inline: 0; font-weight: 500; }
 .manager-question-answer small { margin-bottom: 8px; }
 small.protected-message-audience { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12px; }
 @media (pointer: coarse) {

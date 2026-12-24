@@ -287,11 +287,11 @@ const labels = {
     ru: 'Менеджеру нужен активный стандартный профиль Codex или Claude Code на этом устройстве.',
   },
   privacy: {
-    de: 'Wähle dein Profil für dieses Team. Die Antwort ist privat. Absprachen teilst du separat.',
-    en: 'Choose your profile for this team. Replies are private. You share agreements separately.',
-    fr: 'Choisissez votre profil pour cette équipe. La réponse est privée. Le partage des accords est distinct.',
-    'zh-CN': '选择此团队所用的配置。回复仅自己可见，协作约定需单独分享。',
-    ru: 'Выберите профиль для команды. Ответы видны только вам. Договорённостями можно поделиться отдельно.',
+    de: 'Der gewählte Agent beantwortet Fragen aus dem Team. Jede Antwort siehst zuerst nur du.',
+    en: 'The chosen agent answers questions from the team. Only you see each answer at first.',
+    fr: 'L’agent choisi répond aux questions de l’équipe. Chaque réponse n’est d’abord visible que par vous.',
+    'zh-CN': '所选智能体回答团队的问题。每个回答起初只有你能看到。',
+    ru: 'Выбранный агент отвечает на вопросы команды. Каждый ответ сначала видите только вы.',
   },
   openChat: {
     de: 'Öffne die Sprechblase und wähle „',

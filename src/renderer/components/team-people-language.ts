@@ -194,11 +194,11 @@ const labels = {
     ru: 'Это заменит текущую версию проекта для всей команды.',
   },
   grantHint: {
-    de: 'Als Team-Owner gibst du „Agentenstart“ in der Mitgliederliste frei. Die eingeladene Person startet ihren Agenten selbst auf ihrem Gerät.',
-    en: 'As owner, enable agent starts in Members. The invited person starts their own agent on their device.',
-    fr: 'En tant que propriétaire, autorisez le lancement dans Membres. La personne invitée lance son agent sur son appareil.',
-    'zh-CN': '所有者可在成员列表中允许启动智能体。受邀者自行在其设备上启动智能体。',
-    ru: 'Как владелец, разрешите запуск в списке участников. Приглашённый запускает своего агента на своём устройстве.',
+    de: 'Wer eigene Agenten starten darf, legst du oben je Mitglied fest.',
+    en: 'Decide above for each member who may start their own agents.',
+    fr: 'Choisissez ci-dessus, pour chaque membre, qui peut lancer ses agents.',
+    'zh-CN': '可在上方为每位成员设置是否允许启动自己的智能体。',
+    ru: 'Кому разрешено запускать своих агентов, выбирается выше для каждого участника.',
   },
   startFor: { de: 'Agentenstart für', en: 'Agent starts for', fr: 'Lancement d’agents pour', 'zh-CN': '启动智能体：', ru: 'Запуск агентов для' },
   startAction: {

@@ -28,7 +28,7 @@ function fixture(live = false) {
     postProjectMessage: vi.fn(), listProjectMessages: vi.fn(), teamManagerSettings: vi.fn(), projectMembers: vi.fn() };
   const run = vi.fn<typeof runPrivateChat>().mockResolvedValue(talk('Synthetic advice'));
   const service = new DeviceManagerService(store, { get: async () => ({ ...secret }) }, remote as unknown as TeamRemoteClient,
-    origin, undefined, 'win32', undefined, live ? undefined : run);
+    origin, undefined, 'win32', undefined, live ? undefined : run, () => undefined);
   onTestFinished(() => { service.dispose(); store.close(); });
   const open = async () => (await service.cloudPrivateChat({ ...scope, action: 'open' }))!;
   const select = async () => (await service.cloudPrivateChat({ ...scope, action: 'select', agentId, ticket: (await open()).ticket }))!;

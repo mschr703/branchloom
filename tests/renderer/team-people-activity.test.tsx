@@ -150,14 +150,21 @@ it('keeps people without project access out of the online count and hides their 
   expect(row.textContent).toContain('Kein Projektzugang');
   expect(row.textContent).not.toMatch(/Release notes|Update navigation|Review design|Online · Board/);
   expect(row.querySelector('.team-member-color-control')).toBeNull();
+  await act(async () => { row.querySelector<HTMLElement>('.team-member-menu > summary')!.click(); });
   const toggle = row.querySelector<HTMLElement>('.team-member-role-control summary')!;
   expect(toggle.getAttribute('aria-label')).toContain('Bea');
   await act(async () => toggle.click());
   const select = row.querySelector('select')!;
   select.focus();
   await act(async () => { select.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })); });
-  expect(row.querySelector('details')?.open).toBe(false);
+  // The first Escape closes the inner choice, the second one the menu of the row.
+  const menu = row.querySelector<HTMLDetailsElement>('.team-member-menu')!;
+  expect(row.querySelector<HTMLDetailsElement>('.team-member-role-control')?.open).toBe(false);
   expect(document.activeElement).toBe(toggle);
+  expect(menu.open).toBe(true);
+  await act(async () => { toggle.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })); });
+  expect(menu.open).toBe(false);
+  expect(document.activeElement).toBe(menu.querySelector('summary'));
 });
 
 it('sorts by actual presence on demand, keeps search scoped to the roster and never mutates its input', async () => {

@@ -78,9 +78,21 @@ async function setup(projects = [{ id: 'project', name: 'Plan' }]) {
 
 const privateField = '#cloud-private-message', teamField = '#team-discussion-body';
 
+it('opens where a question to the manager can be asked right away', async () => {
+  const f = await setup();
+  await f.settle(() => f.visible(privateField));
+  expect(f.host.querySelector('.project-chat-scope [aria-current=page]')!.textContent).toBe('Manager');
+  // The chosen tab stays for the next time.
+  await f.tab('Team');
+  await f.click('.project-chat-launcher');
+  await f.click('.project-chat-launcher');
+  await f.settle(() => f.visible(teamField));
+  expect(f.host.querySelector('.project-chat-scope [aria-current=page]')!.textContent).toBe('Team');
+});
+
 it('keeps a private question running while the member writes to the team, and never mixes the two', async () => {
   const f = await setup();
-  await f.tab('Privat');
+  await f.tab('Manager');
   await f.settle(() => f.visible(privateField));
   await f.type(privateField, 'Private question');
   await f.enter(privateField);
@@ -95,7 +107,7 @@ it('keeps a private question running while the member writes to the team, and ne
   expect(f.postTeamProjectMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ body: 'Shared message', topicCardId: null }));
   expect(f.host.querySelector('.project-chat-team')!.textContent).not.toMatch(/Private question|Private answer/);
   await f.type(teamField, 'Unsent team draft');
-  await f.tab('Privat');
+  await f.tab('Manager');
   expect(f.confirm).not.toHaveBeenCalled();
   expect(f.visible('.cloud-private-log')!.textContent).toMatch(/Private question.*Private answer/s);
   expect(f.visible('.cloud-private-chat')!.textContent).not.toContain('Shared message');
@@ -108,7 +120,7 @@ it('keeps a private question running while the member writes to the team, and ne
 
 it('keeps the private conversation while the chat is closed and asks only before leaving the project', async () => {
   const f = await setup([{ id: 'project', name: 'Plan' }, { id: 'other', name: 'Other plan' }]);
-  await f.tab('Privat');
+  await f.tab('Manager');
   await f.settle(() => f.visible(privateField));
   await f.type(privateField, 'Private question');
   await f.enter(privateField);
@@ -134,7 +146,7 @@ it('keeps the private conversation while the chat is closed and asks only before
 
 it('forgets the private conversation when access ends while the team tab is open', async () => {
   const f = await setup();
-  await f.tab('Privat');
+  await f.tab('Manager');
   await f.settle(() => f.visible(privateField));
   await f.type(privateField, 'Private question');
   await f.enter(privateField);
@@ -143,7 +155,7 @@ it('forgets the private conversation when access ends while the team tab is open
   await f.settle(() => f.visible(teamField));
   f.cloudPrivateChat.mockRejectedValue(Error(codes.denied));
   await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
-  await f.tab('Privat');
+  await f.tab('Manager');
   expect(f.host.innerHTML).not.toMatch(/Private question|Private answer/);
   expect(f.visible('.cloud-private-chat [role=alert]')).toBeTruthy();
 });

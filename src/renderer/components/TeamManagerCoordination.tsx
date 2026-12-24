@@ -32,6 +32,7 @@ interface Props extends TeamManagerScope {
   deviceSuggestions?: TeamManagerProposal[];
   onOverview?: (value: TeamManagerCoordinationOverview | null) => void;
   standalone?: boolean;
+  /** One of several sections. It stays closed until somebody or a suggestion opens it. */ closed?: boolean;
   workflow?: boolean;
   canReorder?: boolean;
   onSaving?: (saving: boolean) => void;
@@ -240,12 +241,13 @@ export function TeamManagerCoordination(props: Props) {
 }
 
 function ProjectManager({ workspaceId, projectId, memberId, canManage: workspaceAllows, readsCode = true, board, offline, refresh, cardEditing, onEditing, onOpenCard,
-  onSelect, onSaved, onAccessDenied, deviceSuggestions, onOverview, review, standalone = false, workflow = false, canReorder = true, onSaving }: Props) {
+  onSelect, onSaved, onAccessDenied, deviceSuggestions, onOverview, review, standalone = false, closed = false, workflow = false, canReorder = true, onSaving }: Props) {
   const t = useTeamRunText();
   const panelId = useId();
   const language = useUiLanguage();
   const [joint, setJoint] = useState<string>();
-  const [expanded, setExpanded] = useState(standalone || workflow);
+  const startsOpen = workflow || standalone && !closed;
+  const [expanded, setExpanded] = useState(startsOpen);
   useEffect(() => { if (deviceSuggestions?.length) setExpanded(true); }, [deviceSuggestions]);
   const [more, setMore] = useState(false);
   const [report, setReport] = useState<TeamManagerCoordinationOverview | null>(null);
@@ -415,7 +417,7 @@ function ProjectManager({ workspaceId, projectId, memberId, canManage: workspace
       if (next.workspaceId !== workspaceId || next.projectId !== projectId || next.cardId !== cardId || !next.group)
         throw new Error('Unconfirmed change');
       analysis.current++; setAnalyzing(false); setResults(null);
-      setDraft(null); setReport(null); setState('loading'); setExpanded(standalone || workflow);
+      setDraft(null); setReport(null); setState('loading'); setExpanded(startsOpen);
       onSaved(cardId);
     } catch (reason) {
       if (request !== writes.current) return;

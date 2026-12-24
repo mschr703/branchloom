@@ -2,7 +2,7 @@ import { BranchloomMark } from './BranchloomMark';
 import { mentionsBoard } from './chat-board-context';
 import { useUiLanguage } from '../ui-language';
 import { teamManagerText } from './team-manager-language';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowUpRight, LockKeyhole, Square } from 'lucide-react';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
 import { deviceManagerErrors as codes } from '../../shared/device-manager';
@@ -42,6 +42,8 @@ import { agentQuestionLabel } from './agent-question-language';
 import { momentCopy } from './manager-moment-language';
 import type { ManagerFocus } from '../../shared/device-manager';
 import type { TeamManagerCoordinationOverview } from '../../shared/team-manager-coordination';
+import { ManagerAsk, ManagerCardHead, ManagerIdentity, type AskManager } from './TeamManagerCard';
+import { managerCardText } from './team-manager-card-language';
 import './device-team-manager.css';
 
 export type ReplySource = { agentId: string; revision: number; current: () => boolean;
@@ -67,6 +69,9 @@ interface Props extends DeviceManagerScope {
   mayProtect?: boolean;
   offline?: boolean;
   onEditing?: (editing: boolean) => void;
+  /** Only in the team area. Simple questions then go to the private chat, and everything else waits in one section. */
+  onAskPrivately?: AskManager;
+  /** Stands between the manager and its tools in the team area. */ children?: ReactNode;
   onOpenCard?: (id: string) => void;
   onOpenRun?: (cardId: string, runId: string) => void;
 }
@@ -163,15 +168,15 @@ function ConsultationUsage({ result, manager }: { result: DeviceManagerAnswer; m
 
 export function DeviceTeamManager(props: Props) {
   const t = teamManagerText[useUiLanguage()];
-  if (props.board.projectPauseState !== 'active') return <p className="team-workspace-muted" role="status">
+  if (props.board.projectPauseState !== 'active') return <><p className="team-workspace-muted" role="status">
     {t.paused}
-  </p>;
+  </p>{props.children}</>;
   return <Manager key={JSON.stringify([props.workspaceId, props.projectId, props.memberId, props.topicCardId, props.runId, props.agentQuestion?.ref,
     props.profileAssignment?.id, props.profileAssignment?.revision])} {...props} />;
 }
 
 function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAnswers, profileOnly, profileAssignment, initialQuestion, topicCardId, agentQuestion, runId,
-  onPrepareReply, mayProtect = false, onOpenCard, onOpenRun, onEditing, onPrivateWork, onFocusHandoffs, onManagerNavigate, onBoardDiscussion, onPlanApplied, offline = false }: Props) {
+  onPrepareReply, onAskPrivately, children, mayProtect = false, onOpenCard, onOpenRun, onEditing, onPrivateWork, onFocusHandoffs, onManagerNavigate, onBoardDiscussion, onPlanApplied, offline = false }: Props) {
   const language = useUiLanguage();
   const entry = managerEntry[language];
   const plan = managerPlanLabels(language);
@@ -448,6 +453,10 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
     catch { if (running.current) { setBusy('run'); setNotice(messages[codes.stop]); } }
   }
 
+  const compact = !!onAskPrivately && !profileOnly && !agentQuestion && !runId && !topicCardId;
+  // An event below asks for this section, and work inside it never disappears.
+  const [tools, setTools] = useState(!!onFocusHandoffs);
+  useLayoutEffect(() => { if (onFocusHandoffs) setTools(true); }, [!!onFocusHandoffs]);
   const inFlight = busy === 'run' || busy === 'stop';
   const previous = history.filter(entry => entry.result !== answer);
   const stageReply = onPrepareReply && settings && answer ? (text: string, usesDescriptions?: true) => {
@@ -458,229 +467,262 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
   } : undefined;
   const answers = answer?.references.filter(id => !answer.specialists?.some(reply => reply.cardId === id))
     .map(id => board.cards.find(c => c.id === id)).filter(c => c !== undefined) ?? [];
+  const navigation = onManagerNavigate && settings && !offline &&
+    <ManagerNavigation scope={scope} navigate={onManagerNavigate} manager decisions
+      topic={topic?.id} openCard={onOpenCard}
+      handoffs={!agentQuestion && !runId && !onOpenRun && !!available && !!board.cards.length && board.queueState !== 'running'} />;
+  const order = !profileOnly && !agentQuestion && !runId && !offline && !projection && !selectedTopic &&
+    <ProjectPlanningButton scope={{ projectId, team: { workspaceId, expectedMemberId: memberId } }} className={compact ? 'secondary-button' : undefined}
+      disabled={blocked} onApplied={onPlanApplied} />;
+  const change = available && !projection && <button type="button" className={compact ? 'secondary-button' : 'text-button'} disabled={blocked}
+    onClick={() => {
+      if ((answer || history.length) && !window.confirm(entry.change)) return;
+      clear(); setHistory([]); setIncludeText(false); setChoosing(true);
+    }}>{compact ? managerCardText.text(language, 'Agent ändern') : t.changeProfile}</button>;
+  // While somebody chooses, the saved agent still answers.
+  const saved = compact && settings ? settings.profiles.find(p => p.id === settings.agentId) : undefined;
+  const setup = compact ? saved && <ManagerIdentity name={saved.name} kind={saved.kind} model={saved.model} effort={settings?.effort} />
+    : available && <AgentSetupLine name={selected.name} kind={selected.kind} role="management" model={selected.model}
+    modelFrom={selected.model ? 'profile' : undefined} effort={effort ?? null} />;
+  const reading = !settings && (busy ? <p role="status">{t.loadingProfiles}</p>
+        : <button type="button" className="text-button" onClick={() => { clear(); setRetry(r => r + 1); }}>{t.reload}</button>);
+  const profile = settings && <>
+    {(settings.profiles.length > 0 || settings.agentId) && !(compact && available) && <div className="device-manager-profile">
+      {available ? <>
+        {setup}
+        {selected.role && selected.role !== 'management' && <span>{agentRoleName(selected.role, language)}</span>}
+        {change}
+      </> : <>
+      <label>{compact ? managerCardText.text(language, 'Agent') : t.fixedProfile}
+        <select ref={profileChoice} value={agentId} disabled={blocked || Boolean(projection)} onChange={event => {
+          const id = event.currentTarget.value;
+          clear(); setAgentId(id); setEffort(id === settings.agentId ? settings.effort : undefined);
+        }}>
+          <option value="">{t.noAgent}</option>
+          {agentId && !selected && <option value={agentId} disabled>{t.missingProfile}</option>}
+          {settings.profiles.map(p => <option key={p.id} value={p.id}>{withProgram(p.name, p.kind, language)}{p.role && <> · {agentRoleName(p.role, language)}</>}{p.model ? ' · ' + p.model : ''}</option>)}
+        </select>
+      </label>
+      {selected && <label className="device-manager-effort">{t.managerEffort}
+        <select value={effort ?? ''} disabled={blocked || Boolean(projection) || (!effort && !selected.efforts?.length)}
+          onChange={event => { clear(); setEffort(event.currentTarget.value as DeviceManagerEffort || undefined); }}>
+          <option value="">{t.default}</option>
+          {unsupported && effort && <option value={effort} disabled>{levelName(effort, language)}</option>}
+          {selected.efforts?.map(value => <option key={value} value={value}>{levelName(value, language)}</option>)}
+        </select>
+      </label>}
+      {dirty ? <button className="secondary-button small" type="button" disabled={blocked || unsupported}
+        onClick={() => void act('save')}>{!agentId ? t.removeManager : agentId === settings.agentId ? t.save : t.selectManager}</button>
+        : null}
+      {choosing && <button type="button" className="text-button" disabled={blocked} onClick={() => {
+        setChoosing(false); setAgentId(settings.agentId ?? ''); setEffort(settings.effort);
+      }}>{t.cancel}</button>}
+      {selected && (unsupported || !selected.efforts?.length) &&
+        <p className="device-manager-effort-hint" role={unsupported ? 'alert' : undefined}>
+          {unsupported ? t.effortChanged : selected.model ? t.noEfforts : t.noEffortModel}
+        </p>}
+      </>}
+    </div>}
+    {!offline && <ManagerGap agentId={settings.agentId} usable={settings.profiles.map(profile => profile.id)}
+      disabled={blocked} onChanged={() => { clear(); setRetry(value => value + 1); }} />}
+    {!settings.profiles.length ? <div className="device-manager-create">
+      <p role="status">{busy === 'load' ? t.checking
+        : t.needProfile}</p>
+      {!offline && typeof window.studio.saveAgent === 'function' && <MemberAgentProfile forManager disabled={blocked}
+        onSaved={({ id, name, kind, model }) => {
+          pendingProfile.current = { id, name, kind, model, revision: settings.revision,
+            assignmentId: settings.deputy?.id, assignmentRevision: settings.assignmentRevision };
+          clear(); setRetry(value => value + 1);
+        }} />}
+    </div> : !available && !settings.deputy && <p>{t.privacy}</p>}
+  </>;
+  const moments = settings && available && report && !runId && !blocked && !projection && !answer && !initialQuestion && !guided && question === defaultQuestion &&
+    <ManagerMoments key={settings.deputy?.id ?? memberId} scope={scope} settings={settings} report={report}
+      board={board} topicId={topicCardId} onOpenCard={onOpenCard}
+      onAsk={quota ? undefined : (focus, text) => { setTools(true); void act('preview', { focus, text }); }} />;
+  const work = settings && <>
+    {available && !settings.deputy && !projection && !agentQuestion && !runId &&
+      <ManagerDelegationControls key={[settings.revision, settings.delegation?.revision].join('/')} settings={settings}
+        disabled={blocked} save={policy => void act('save', undefined, policy)} />}
+    {!board.cards.length && available && !profileOnly && !topicCardId && <>
+      <p>{t.firstSteps}</p>
+      <div className="device-manager-actions">
+        {!question.trim() && !projection && !answer && <button type="button" className="text-button" disabled={blocked}
+          onClick={() => { setQuestion(entry.question); questionBox.current?.focus(); }}>{entry.start}</button>}
+        {onManagerNavigate && <button type="button" className="text-button" disabled={blocked}
+          onClick={() => onManagerNavigate('board', scope)}>{entry.board}<ArrowUpRight size={14} aria-hidden /></button>}
+      </div>
+    </>}
+    {!profileOnly && available && <>
+      {onOpenRun && report && !offline && !editing && !planning && !busy && !projection && !answer && !selectedTopic &&
+        board.queueState !== 'running' && typeof window.studio.deviceManagerFollowup === 'function' &&
+        <ManagerFollowups key={[settings.revision, settings.delegation?.revision].join('/')} settings={settings} board={board} onOpenRun={onOpenRun} onBusy={setFollowing}
+          members={members} onOpenCard={onOpenCard} onPrivateAnswers={onPrivateAnswers} onFocusHandoffs={onFocusHandoffs}
+          onBudget={(attempts, delegation) => setSettings(current => current ? { ...current, attempts, delegation } : current)} />}
+      {!compact && moments}
+      {guided && !projection && <div><button type="button" className="text-button" disabled={blocked}
+        onClick={() => { clear(); setGuided(undefined); setQuestion(defaultQuestion); }}>{label('clear')}</button></div>}
+      {selectedTopic && (topic ? <div><strong><bdi>{topic.title}</bdi> · {t.revision} {topic.revision}</strong>
+        {!agentQuestion && !runId && <p>{t.topicHint}</p>}</div> : <p role="alert">{t.topicMissing}</p>)}
+      {agentQuestion && !projection && <div className="device-manager-profile agent-question-controls">
+        <label>{clarify('topic')}
+          <select disabled={blocked} value={discipline} onChange={event => {
+            clear(); setDiscipline(event.currentTarget.value as AgentQuestionAdvice['topic']);
+          }}>
+            <option value="coordination">{clarify('coordination')}</option>
+            <option value="design">{t.designReview}</option>
+            <option value="disclosure">{t.securityReview}</option>
+          </select>
+        </label>
+        <label><input type="checkbox" checked={includeText} disabled={blocked}
+          onChange={event => { clear(); setIncludeText(event.currentTarget.checked); }} />{clarify('include')}</label>
+        <p>{clarify('privacy')}</p>
+      </div>}
+      {!agentQuestion && !runId && topic && !projection && !answer && <>
+        <DirectRunSupplement scope={scope} board={board} card={topic} settings={settings}
+          disabled={Boolean(busy || editing || offline)} onEditing={setPlanning} />
+        <TeamRunSupplement workspaceId={workspaceId} projectId={projectId} expectedMemberId={memberId}
+          cardId={topic.id} link={topic.supplement} offline={offline} />
+      </>}
+      {!agentQuestion && !runId && !selectedTopic && !offline && !projection && !answer &&
+        <ManagerPrompts scope={{projectId,team:{workspaceId,expectedMemberId:memberId}}}
+          project={board.projectName} hasCards={board.cards.some(card => !card.completedAt)} partial={board.truncated}
+          disabled={blocked || !!quota} text={question} pristine={!questionEdited && !initialQuestion && question === defaultQuestion}
+          onDraft={text => { clear(); setQuestionEdited(true); setQuestion(text); questionBox.current?.focus(); }}
+          onPlanApplied={onPlanApplied} />}
+      {projection ? <div tabIndex={-1} ref={previewPanel}><Projection preview={projection} /></div> : <label>{t.projectQuestion}
+        <textarea rows={2} ref={questionBox} maxLength={600} disabled={blocked}
+          placeholder={board.cards.length ? t.cardQuestion : t.help}
+          value={question} onChange={event => { clear(); setQuestionEdited(true); setQuestion(event.currentTarget.value); }} />
+      </label>}
+      {canDescribe && !projection && <DescriptionChoice checked={withDescriptions} disabled={blocked} shareable={mayProtect && !!onPrepareReply}
+        onChange={checked => { clear(); setWithDescriptions(checked); }} />}
+      {!agentQuestion && !runId && !offline && (!projection || answer) &&
+        <ManagerMeeting scope={scope} question={question} cardId={selectedTopic} disabled={blocked}
+          onEditing={setPlanning} />}
+      {canPlan && !projection && !answer && (initialQuestion || question !== defaultQuestion) &&
+        <ConversationPlanButton disabled={blocked} scope={{ projectId, team: { workspaceId, expectedMemberId: memberId } }}
+          goal={question} />}
+      {!!projection?.specialists?.length && <TeamSpecialistChoices offers={projection.specialists}
+        delegationBlocked={projection.delegationBlocked}
+        automatic={automatic} onAutomatic={value => { setApprovals([]); setAutomatic(value); }}
+        selected={approvals} change={setApprovals} disabled={blocked}
+        remaining={projection.limit - projection.attempts} />}
+      <div className="device-manager-actions">
+        {inFlight ? <>
+          <button type="button" className="secondary-button small" onClick={() => void stop()} disabled={busy === 'stop'}>
+            <Square size={13} aria-hidden="true" />{t.stop}</button>
+          <span role="status">{busy === 'stop' ? t.stopping : requests > 1
+            ? t.coordinating + ' · ' + t.upTo + ' ' + requests + ' ' + t.specialistCost
+            : board.cards.length ? t.reviewing : t.answering}</span>
+        </> : <>
+          {projection ? <>
+            <button type="button" className="primary-button small" disabled={blocked || Boolean(quota)}
+              onClick={() => void act('run')}>{t.send}</button>
+            <button type="button" className="text-button" disabled={blocked} onClick={() => {
+              clear(); requestAnimationFrame(() => questionBox.current?.focus());
+            }}>{t.editQuestion}</button>
+          </> : <button type="button" className="secondary-button small"
+            disabled={blocked || Boolean(quota) || !question.trim() || Boolean(selectedTopic && !topic)}
+            onClick={() => void act('preview')}>{busy === 'preview' ? t.loadingData : t.previewAction}</button>}
+          <span>{settings.attempts} {t.of} {settings.limit} {t.requests}</span>
+        </>}
+      </div>
+      {quota && <div>
+        <p role="status">{t.limitHint}</p>
+        <button type="button" className="text-button" disabled={blocked} onClick={() => {
+          setNotice(''); setRetry(r => r + 1);
+        }}>{t.refreshLimit}</button>
+      </div>}
+      {!answer && prerequisite ? <div role="status" className="device-manager-actions">
+        {prerequisite.state === 'created' ? <>
+          <strong>{plan('created')} · #{prerequisite.cardId.slice(0, 8)}</strong>
+          {onOpenCard && <button type="button" className="text-button"
+            onClick={() => onOpenCard(prerequisite.cardId)}>{plan('open')}</button>}
+        </> : prerequisite.state === 'saving' ? t.saving : plan(prerequisite.state)}
+      </div> : changed && <p role="status">{t.cardsChanged}</p>}
+      {!!previous.length && <section className="manager-consultations">
+        <button type="button" className="text-button" disabled={blocked} aria-expanded={historyOpen}
+          onClick={() => void showHistory()}>{t.adviceHistory} · {previous.length}</button>
+        {busy === 'history' && <p role="status">{t.checkingAccess}</p>}
+        {historyOpen && <>
+          <p>{t.ephemeral}</p>
+          {previous.map(({ question, manager, at, result }, index) => <details key={at + index}>
+          <summary><time dateTime={at}>{new Date(at).toLocaleTimeString()}</time> · {question}</summary>
+          <strong>{t.replyFrom} <bdi>{manager}</bdi></strong>
+          <p><ModelAnswerText text={result.answer} /></p>
+          {!!result.specialists?.length && <TeamSpecialistResults replies={result.specialists}
+            disabled={blocked} onOpenCard={onOpenCard} />}
+          <p>{result.references.map(id => board.cards.find(card => card.id === id)?.title).filter(Boolean).join(' · ')}</p>
+          <ConsultationUsage result={result} manager={manager} />
+        </details>)}
+          <button type="button" className="text-button" onClick={() => { setHistory([]); setHistoryOpen(false); }}>{t.clearHistory}</button>
+        </>}
+      </section>}
+      {answer && <div className="device-manager-answer">
+        <strong className="manager-reply-byline"><span aria-hidden="true"><BranchloomMark /></span>{t.replyFrom} {selected.name}</strong>
+        <p role="status"><ModelAnswerText text={answer.answer} /></p>
+        {canPlan &&
+          <ConversationPlanButton disabled={blocked} scope={{ projectId, team: { workspaceId, expectedMemberId: memberId } }}
+            goal={answer.usesDescriptions ? question : [question, answer.answer].join('\n\n')} />}
+        {!agentQuestion && !runId && <ManagerPlanAction board={board} scope={scope} settings={settings} answer={answer} topicCardId={selectedTopic}
+          onPrerequisite={update => setPrerequisite(previous => update.state === 'saving' ||
+            previous?.mutationId === update.mutationId ? update : previous)}
+          disabled={Boolean(busy || editing || offline)} onOpenCard={onOpenCard} onEditing={setPlanning} />}
+        {!!answer.specialists?.length && <TeamSpecialistResults replies={answer.specialists} disabled={blocked}
+          onOpenCard={onOpenCard} topicCardId={topicCardId} onPrepareReply={stageReply} />}
+        {answer.usesDescriptions && !(mayProtect && stageReply) ? <p>{describe('Die Antwort nutzt Kartenbeschreibungen. Nicht alle im Team dürfen sie lesen, deshalb bleibt sie bei dir.')}</p> : stageReply && <div>
+          <button type="button" className="secondary-button small" disabled={blocked}
+            onClick={() => stageReply(answer.answer, answer.usesDescriptions)}>{t.draftReply}</button>
+          <p>{answer.usesDescriptions ? describe('Den Text sehen im Team nur Mitglieder, die Agenten starten dürfen. Alle anderen sehen nur, dass es eine Antwort gibt.')
+            : t.draftHint}</p>
+        </div>}
+        {answers.length > 0 && <div className="device-manager-sources">
+          {answers.map(card => onOpenCard ? <button key={card.id} type="button" className="text-button"
+              disabled={editing || planning} onClick={() => onOpenCard(card.id)}>{card.title}<ArrowUpRight size={14} aria-hidden="true" /></button>
+            : <span key={card.id}>{card.title}</span>)}
+        </div>}
+        {!agentQuestion && !runId && board.cards.length > 0 && <p>{answer.proposals.length ? t.review
+          : t.noProposal}</p>}
+        <ConsultationUsage result={answer} manager={selected.name} />
+      </div>}
+    </>}
+  </>;
   return <>
-    <section className="device-manager" aria-label={t.device}>
+    {compact ? <>
+      <section className="team-manager-card device-manager-card" aria-label={t.device}>
+        <ManagerCardHead identity={setup} place={saved ? managerCardText.text(language, 'läuft auf diesem Gerät') : settings && managerCardText.text(language, 'Noch kein Agent gewählt')}>{order}{change}</ManagerCardHead>
+        {settings?.deputy && <p><DeputyIdentity assignment={settings.deputy} /> · {deputyLabels(language)('personal')}</p>}
+        <div className="device-manager">{profile}{reading}{notice && !tools && <p role="alert">{notice}</p>}</div>
+        {!!settings?.profiles.length && !choosing && !offline && <ManagerAsk onAsk={onAskPrivately} disabled={blocked} hint={managerCardText.text(language, 'Nur du siehst Frage und Antwort.')} />}
+        {moments && <div className="device-manager">{moments}</div>}
+      </section>
+      {children}
+      <h3 className="manager-tools-title">{managerCardText.text(language, 'Werkzeuge und Einstellungen')}</h3>
+      {available && <details className="manager-section" open={tools} onToggle={event => {
+        if (event.target === event.currentTarget) setTools(event.currentTarget.open);
+      }}>
+        <summary>{managerCardText.text(language, 'Fachfragen und Vorschau')}</summary>
+        <div className="device-manager">
+          <header><p>{managerCardText.text(language, 'Vor dem Senden sehen, was der Agent erhält, oder Design und Sicherheit prüfen lassen.')}</p>{navigation}</header>
+          {work}
+          {notice && tools && <p role="alert">{notice}</p>}
+        </div>
+      </details>}
+    </> : <section className="device-manager" aria-label={t.device}>
       <header>
         <h3>{profileOnly ? t.privateTeam : t.device}</h3>
         <span><LockKeyhole size={13} aria-hidden="true" /> {t.onlyYou}</span>
-        {onManagerNavigate && settings && !offline &&
-          <ManagerNavigation scope={scope} navigate={onManagerNavigate} manager decisions
-            topic={topic?.id} openCard={onOpenCard}
-            handoffs={!agentQuestion && !runId && !onOpenRun && !!available && !!board.cards.length && board.queueState !== 'running'} />}
+        {navigation}
       </header>
-      {!profileOnly && !agentQuestion && !runId && !offline && !projection && !selectedTopic &&
-        <ProjectPlanningButton scope={{ projectId, team: { workspaceId, expectedMemberId: memberId } }}
-          disabled={blocked} onApplied={onPlanApplied} />}
+      {order}
       {settings?.deputy && <p><DeputyIdentity assignment={settings.deputy} /> · {deputyLabels(language)('personal')}</p>}
-      {settings ? <>
-        {(settings.profiles.length > 0 || settings.agentId) && <div className="device-manager-profile">
-          {available ? <>
-            <AgentSetupLine name={selected.name} kind={selected.kind} role="management" model={selected.model}
-              modelFrom={selected.model ? 'profile' : undefined} effort={effort ?? null} />
-            {selected.role && selected.role !== 'management' && <span>{agentRoleName(selected.role, language)}</span>}
-            {!projection && <button type="button" className="text-button" disabled={blocked}
-              onClick={() => {
-                if ((answer || history.length) && !window.confirm(entry.change)) return;
-                clear(); setHistory([]); setIncludeText(false); setChoosing(true);
-              }}>{t.changeProfile}</button>}
-          </> : <>
-          <label>{t.fixedProfile}
-            <select ref={profileChoice} value={agentId} disabled={blocked || Boolean(projection)} onChange={event => {
-              const id = event.currentTarget.value;
-              clear(); setAgentId(id); setEffort(id === settings.agentId ? settings.effort : undefined);
-            }}>
-              <option value="">{t.noAgent}</option>
-              {agentId && !selected && <option value={agentId} disabled>{t.missingProfile}</option>}
-              {settings.profiles.map(p => <option key={p.id} value={p.id}>{withProgram(p.name, p.kind, language)}{p.role && <> · {agentRoleName(p.role, language)}</>}{p.model ? ' · ' + p.model : ''}</option>)}
-            </select>
-          </label>
-          {selected && <label className="device-manager-effort">{t.managerEffort}
-            <select value={effort ?? ''} disabled={blocked || Boolean(projection) || (!effort && !selected.efforts?.length)}
-              onChange={event => { clear(); setEffort(event.currentTarget.value as DeviceManagerEffort || undefined); }}>
-              <option value="">{t.default}</option>
-              {unsupported && effort && <option value={effort} disabled>{levelName(effort, language)}</option>}
-              {selected.efforts?.map(value => <option key={value} value={value}>{levelName(value, language)}</option>)}
-            </select>
-          </label>}
-          {dirty ? <button className="secondary-button small" type="button" disabled={blocked || unsupported}
-            onClick={() => void act('save')}>{!agentId ? t.removeManager : agentId === settings.agentId ? t.save : t.selectManager}</button>
-            : null}
-          {choosing && <button type="button" className="text-button" disabled={blocked} onClick={() => {
-            setChoosing(false); setAgentId(settings.agentId ?? ''); setEffort(settings.effort);
-          }}>{t.cancel}</button>}
-          {selected && (unsupported || !selected.efforts?.length) &&
-            <p className="device-manager-effort-hint" role={unsupported ? 'alert' : undefined}>
-              {unsupported ? t.effortChanged : selected.model ? t.noEfforts : t.noEffortModel}
-            </p>}
-          </>}
-        </div>}
-        {!offline && <ManagerGap agentId={settings.agentId} usable={settings.profiles.map(profile => profile.id)}
-          disabled={blocked} onChanged={() => { clear(); setRetry(value => value + 1); }} />}
-        {!settings.profiles.length ? <div className="device-manager-create">
-          <p role="status">{busy === 'load' ? t.checking
-            : t.needProfile}</p>
-          {!offline && typeof window.studio.saveAgent === 'function' && <MemberAgentProfile forManager disabled={blocked}
-            onSaved={({ id, name, kind, model }) => {
-              pendingProfile.current = { id, name, kind, model, revision: settings.revision,
-                assignmentId: settings.deputy?.id, assignmentRevision: settings.assignmentRevision };
-              clear(); setRetry(value => value + 1);
-            }} />}
-        </div> : !available && !settings.deputy && <p>{t.privacy}</p>}
+      {settings ? <>{profile}
         {profileOnly && available && <p>{t.openChat}{t.privateAction.replace('{name}', () => selected.name)}{t.privateSuffix}</p>}
-        {available && !settings.deputy && !projection && !agentQuestion && !runId &&
-          <ManagerDelegationControls key={[settings.revision, settings.delegation?.revision].join('/')} settings={settings}
-            disabled={blocked} save={policy => void act('save', undefined, policy)} />}
-        {!board.cards.length && available && !profileOnly && !topicCardId && <>
-          <p>{t.firstSteps}</p>
-          <div className="device-manager-actions">
-            {!question.trim() && !projection && !answer && <button type="button" className="text-button" disabled={blocked}
-              onClick={() => { setQuestion(entry.question); questionBox.current?.focus(); }}>{entry.start}</button>}
-            {onManagerNavigate && <button type="button" className="text-button" disabled={blocked}
-              onClick={() => onManagerNavigate('board', scope)}>{entry.board}<ArrowUpRight size={14} aria-hidden /></button>}
-          </div>
-        </>}
-        {!profileOnly && available && <>
-          {onOpenRun && report && !offline && !editing && !planning && !busy && !projection && !answer && !selectedTopic &&
-            board.queueState !== 'running' && typeof window.studio.deviceManagerFollowup === 'function' &&
-            <ManagerFollowups key={[settings.revision, settings.delegation?.revision].join('/')} settings={settings} board={board} onOpenRun={onOpenRun} onBusy={setFollowing}
-              members={members} onOpenCard={onOpenCard} onPrivateAnswers={onPrivateAnswers} onFocusHandoffs={onFocusHandoffs}
-              onBudget={(attempts, delegation) => setSettings(current => current ? { ...current, attempts, delegation } : current)} />}
-          {report && !runId && !blocked && !projection && !answer && !initialQuestion && !guided && question === defaultQuestion &&
-            <ManagerMoments key={settings.deputy?.id ?? memberId} scope={scope} settings={settings} report={report}
-              board={board} topicId={topicCardId} onOpenCard={onOpenCard}
-              onAsk={quota ? undefined : (focus, text) => void act('preview', { focus, text })} />}
-          {guided && !projection && <div><button type="button" className="text-button" disabled={blocked}
-            onClick={() => { clear(); setGuided(undefined); setQuestion(defaultQuestion); }}>{label('clear')}</button></div>}
-          {selectedTopic && (topic ? <div><strong><bdi>{topic.title}</bdi> · {t.revision} {topic.revision}</strong>
-            {!agentQuestion && !runId && <p>{t.topicHint}</p>}</div> : <p role="alert">{t.topicMissing}</p>)}
-          {agentQuestion && !projection && <div className="device-manager-profile agent-question-controls">
-            <label>{clarify('topic')}
-              <select disabled={blocked} value={discipline} onChange={event => {
-                clear(); setDiscipline(event.currentTarget.value as AgentQuestionAdvice['topic']);
-              }}>
-                <option value="coordination">{clarify('coordination')}</option>
-                <option value="design">{t.designReview}</option>
-                <option value="disclosure">{t.securityReview}</option>
-              </select>
-            </label>
-            <label><input type="checkbox" checked={includeText} disabled={blocked}
-              onChange={event => { clear(); setIncludeText(event.currentTarget.checked); }} />{clarify('include')}</label>
-            <p>{clarify('privacy')}</p>
-          </div>}
-          {!agentQuestion && !runId && topic && !projection && !answer && <>
-            <DirectRunSupplement scope={scope} board={board} card={topic} settings={settings}
-              disabled={Boolean(busy || editing || offline)} onEditing={setPlanning} />
-            <TeamRunSupplement workspaceId={workspaceId} projectId={projectId} expectedMemberId={memberId}
-              cardId={topic.id} link={topic.supplement} offline={offline} />
-          </>}
-          {!agentQuestion && !runId && !selectedTopic && !offline && !projection && !answer &&
-            <ManagerPrompts scope={{projectId,team:{workspaceId,expectedMemberId:memberId}}}
-              project={board.projectName} hasCards={board.cards.some(card => !card.completedAt)} partial={board.truncated}
-              disabled={blocked || !!quota} text={question} pristine={!questionEdited && !initialQuestion && question === defaultQuestion}
-              onDraft={text => { clear(); setQuestionEdited(true); setQuestion(text); questionBox.current?.focus(); }}
-              onPlanApplied={onPlanApplied} />}
-          {projection ? <div tabIndex={-1} ref={previewPanel}><Projection preview={projection} /></div> : <label>{t.projectQuestion}
-            <textarea rows={2} ref={questionBox} maxLength={600} disabled={blocked}
-              placeholder={board.cards.length ? t.cardQuestion : t.help}
-              value={question} onChange={event => { clear(); setQuestionEdited(true); setQuestion(event.currentTarget.value); }} />
-          </label>}
-          {canDescribe && !projection && <DescriptionChoice checked={withDescriptions} disabled={blocked} shareable={mayProtect && !!onPrepareReply}
-            onChange={checked => { clear(); setWithDescriptions(checked); }} />}
-          {!agentQuestion && !runId && !offline && (!projection || answer) &&
-            <ManagerMeeting scope={scope} question={question} cardId={selectedTopic} disabled={blocked}
-              onEditing={setPlanning} />}
-          {canPlan && !projection && !answer && (initialQuestion || question !== defaultQuestion) &&
-            <ConversationPlanButton disabled={blocked} scope={{ projectId, team: { workspaceId, expectedMemberId: memberId } }}
-              goal={question} />}
-          {!!projection?.specialists?.length && <TeamSpecialistChoices offers={projection.specialists}
-            delegationBlocked={projection.delegationBlocked}
-            automatic={automatic} onAutomatic={value => { setApprovals([]); setAutomatic(value); }}
-            selected={approvals} change={setApprovals} disabled={blocked}
-            remaining={projection.limit - projection.attempts} />}
-          <div className="device-manager-actions">
-            {inFlight ? <>
-              <button type="button" className="secondary-button small" onClick={() => void stop()} disabled={busy === 'stop'}>
-                <Square size={13} aria-hidden="true" />{t.stop}</button>
-              <span role="status">{busy === 'stop' ? t.stopping : requests > 1
-                ? t.coordinating + ' · ' + t.upTo + ' ' + requests + ' ' + t.specialistCost
-                : board.cards.length ? t.reviewing : t.answering}</span>
-            </> : <>
-              {projection ? <>
-                <button type="button" className="primary-button small" disabled={blocked || Boolean(quota)}
-                  onClick={() => void act('run')}>{t.send}</button>
-                <button type="button" className="text-button" disabled={blocked} onClick={() => {
-                  clear(); requestAnimationFrame(() => questionBox.current?.focus());
-                }}>{t.editQuestion}</button>
-              </> : <button type="button" className="secondary-button small"
-                disabled={blocked || Boolean(quota) || !question.trim() || Boolean(selectedTopic && !topic)}
-                onClick={() => void act('preview')}>{busy === 'preview' ? t.loadingData : t.previewAction}</button>}
-              <span>{settings.attempts} {t.of} {settings.limit} {t.requests}</span>
-            </>}
-          </div>
-          {quota && <div>
-            <p role="status">{t.limitHint}</p>
-            <button type="button" className="text-button" disabled={blocked} onClick={() => {
-              setNotice(''); setRetry(r => r + 1);
-            }}>{t.refreshLimit}</button>
-          </div>}
-          {!answer && prerequisite ? <div role="status" className="device-manager-actions">
-            {prerequisite.state === 'created' ? <>
-              <strong>{plan('created')} · #{prerequisite.cardId.slice(0, 8)}</strong>
-              {onOpenCard && <button type="button" className="text-button"
-                onClick={() => onOpenCard(prerequisite.cardId)}>{plan('open')}</button>}
-            </> : prerequisite.state === 'saving' ? t.saving : plan(prerequisite.state)}
-          </div> : changed && <p role="status">{t.cardsChanged}</p>}
-          {!!previous.length && <section className="manager-consultations">
-            <button type="button" className="text-button" disabled={blocked} aria-expanded={historyOpen}
-              onClick={() => void showHistory()}>{t.adviceHistory} · {previous.length}</button>
-            {busy === 'history' && <p role="status">{t.checkingAccess}</p>}
-            {historyOpen && <>
-              <p>{t.ephemeral}</p>
-              {previous.map(({ question, manager, at, result }, index) => <details key={at + index}>
-              <summary><time dateTime={at}>{new Date(at).toLocaleTimeString()}</time> · {question}</summary>
-              <strong>{t.replyFrom} <bdi>{manager}</bdi></strong>
-              <p><ModelAnswerText text={result.answer} /></p>
-              {!!result.specialists?.length && <TeamSpecialistResults replies={result.specialists}
-                disabled={blocked} onOpenCard={onOpenCard} />}
-              <p>{result.references.map(id => board.cards.find(card => card.id === id)?.title).filter(Boolean).join(' · ')}</p>
-              <ConsultationUsage result={result} manager={manager} />
-            </details>)}
-              <button type="button" className="text-button" onClick={() => { setHistory([]); setHistoryOpen(false); }}>{t.clearHistory}</button>
-            </>}
-          </section>}
-          {answer && <div className="device-manager-answer">
-            <strong className="manager-reply-byline"><span aria-hidden="true"><BranchloomMark /></span>{t.replyFrom} {selected.name}</strong>
-            <p role="status"><ModelAnswerText text={answer.answer} /></p>
-            {canPlan &&
-              <ConversationPlanButton disabled={blocked} scope={{ projectId, team: { workspaceId, expectedMemberId: memberId } }}
-                goal={answer.usesDescriptions ? question : [question, answer.answer].join('\n\n')} />}
-            {!agentQuestion && !runId && <ManagerPlanAction board={board} scope={scope} settings={settings} answer={answer} topicCardId={selectedTopic}
-              onPrerequisite={update => setPrerequisite(previous => update.state === 'saving' ||
-                previous?.mutationId === update.mutationId ? update : previous)}
-              disabled={Boolean(busy || editing || offline)} onOpenCard={onOpenCard} onEditing={setPlanning} />}
-            {!!answer.specialists?.length && <TeamSpecialistResults replies={answer.specialists} disabled={blocked}
-              onOpenCard={onOpenCard} topicCardId={topicCardId} onPrepareReply={stageReply} />}
-            {answer.usesDescriptions && !(mayProtect && stageReply) ? <p>{describe('Die Antwort nutzt Kartenbeschreibungen. Nicht alle im Team dürfen sie lesen, deshalb bleibt sie bei dir.')}</p> : stageReply && <div>
-              <button type="button" className="secondary-button small" disabled={blocked}
-                onClick={() => stageReply(answer.answer, answer.usesDescriptions)}>{t.draftReply}</button>
-              <p>{answer.usesDescriptions ? describe('Den Text sehen im Team nur Mitglieder, die Agenten starten dürfen. Alle anderen sehen nur, dass es eine Antwort gibt.')
-                : t.draftHint}</p>
-            </div>}
-            {answers.length > 0 && <div className="device-manager-sources">
-              {answers.map(card => onOpenCard ? <button key={card.id} type="button" className="text-button"
-                  disabled={editing || planning} onClick={() => onOpenCard(card.id)}>{card.title}<ArrowUpRight size={14} aria-hidden="true" /></button>
-                : <span key={card.id}>{card.title}</span>)}
-            </div>}
-            {!agentQuestion && !runId && board.cards.length > 0 && <p>{answer.proposals.length ? t.review
-              : t.noProposal}</p>}
-            <ConsultationUsage result={answer} manager={selected.name} />
-          </div>}
-        </>}
-      </> : busy ? <p role="status">{t.loadingProfiles}</p>
-        : <button type="button" className="text-button" onClick={() => { clear(); setRetry(r => r + 1); }}>{t.reload}</button>}
+        {work}</> : reading}
       {notice && <p role="alert">{notice}</p>}
-    </section>
-    {!agentQuestion && !runId && !profileOnly && settings && board.cards.length > 0 && <TeamManagerCoordination workspaceId={workspaceId} projectId={projectId} memberId={memberId} standalone
+    </section>}
+    {!agentQuestion && !runId && !profileOnly && settings && board.cards.length > 0 && <TeamManagerCoordination workspaceId={workspaceId} projectId={projectId} memberId={memberId} standalone closed={compact}
       deviceSuggestions={answer?.proposals} board={board} offline={offline} refresh={0} onOverview={setReport}
         cardEditing={Boolean(busy || projection || choosing || planning || following)} onEditing={setEditing} onOpenCard={onOpenCard}
       onSelect={id => onOpenCard?.(id)} onSaved={() => { clear(); setHistory([]); }} onAccessDenied={denied} />}

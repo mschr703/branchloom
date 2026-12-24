@@ -133,7 +133,7 @@ describe('event notices in the notification centre', () => {
     await show('en');
     await act(async () => document.querySelector<HTMLButtonElement>('.notification-trigger')!.click());
     expect([...document.querySelectorAll('.event-notice-item')].map((item) => [item.querySelector('.notification-item-meta span')!.textContent, item.querySelector('strong')!.textContent]))
-      .toEqual([['Plan is ready · Synthetic', 'Plan the project'], ['Plan is ready', 'Plan ideas']]);
+      .toEqual([['Plan is ready · Synthetic', 'Organize board'], ['Plan is ready', 'Plan ideas']]);
   });
 
   it('opens the card from a clicked notification and the list when it stood for several events', async () => {

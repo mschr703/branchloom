@@ -144,19 +144,19 @@ it.each(['legacy', 'same', 'different'] as const)('checks a restored %s history 
 
 const fromFeed = { followUp: 'Warum ist der Lauf gescheitert?', followRun: { cardId: 'c1', sessionId: 'run-1' }, onFollowUpUsed: () => undefined };
 
-it.each([
-  ['a feed question opening the chat', async (chat: Awaited<ReturnType<typeof setup>>) => { await chat.render(true, fromFeed); }, fromFeed.followUp],
-  ['an example question', async (chat: Awaited<ReturnType<typeof setup>>) => {
-    await chat.render();
-    await chat.click('.project-chat-prompts > button:last-child');
-  }, 'Was ist zu den letzten Änderungen belegt?'],
-])('sends %s to the first profile shown without a false warning', async (_name, begin, text) => {
+const enter = (field: HTMLElement, init: KeyboardEventInit = {}) => act(async () => {
+  field.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Enter', ...init }));
+});
+
+it('sends a feed question opening the chat to the first profile shown without a false warning', async () => {
   const chat = await setup(undefined, { active: false, hold: true });
-  await begin(chat);
+  const text = fromFeed.followUp;
+  await chat.render(true, fromFeed);
   // Nothing can leave while the recipient is unknown.
   expect(chat.field.value).toBe(text);
-  expect(chat.field.disabled).toBe(true);
   expect(chat.button('.chat-send').disabled).toBe(true);
+  await enter(chat.field);
+  expect(chat.api.discussProject).not.toHaveBeenCalled();
   expect(chat.host.querySelector('.project-chat-destination')).toBeNull();
   await chat.profileLoaded();
   expect(chat.host.querySelector('.project-chat-destination')?.textContent).toBe('Empfänger · Fritz · Codex · model-a · Low');
@@ -166,6 +166,51 @@ it.each([
   expect(chat.api.discussProject).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
     recipientKey: first.key, turns: [{ role: 'user', text }],
   }));
+});
+
+it('asks an example question with one click, but only once the recipient is known', async () => {
+  const chat = await setup(undefined, { active: false, hold: true });
+  await chat.render();
+  const example = '.project-chat-prompts > button';
+  expect(chat.button(example).disabled).toBe(true);
+  await chat.profileLoaded();
+  expect(chat.host.querySelector('.project-chat-destination')?.textContent).toBe('Empfänger · Fritz · Codex · model-a · Low');
+  expect(chat.api.discussProject).not.toHaveBeenCalled();
+  await chat.click(example);
+  expect(chat.api.discussProject).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    recipientKey: first.key, turns: [{ role: 'user', text: 'Was ist als Nächstes dran?' }],
+  }));
+});
+
+it('sends with Enter and starts a new line with Shift, but never while a character is still being composed', async () => {
+  const { api, field, type } = await setup();
+  await type('Was fehlt noch?');
+  await enter(field, { shiftKey: true });
+  await enter(field, { isComposing: true });
+  expect(api.discussProject).not.toHaveBeenCalled();
+  await enter(field);
+  expect(api.discussProject).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ turns: [{ role: 'user', text: 'Was fehlt noch?' }] }));
+});
+
+it('answers without an earlier choice, names the agent first and saves exactly that one', async () => {
+  const { api, host, field, button, type } = await setup(undefined, { saved: null });
+  expect(host.querySelector('.project-chat-destination')?.textContent).toContain('Empfänger · Fritz · Codex · model-a');
+  expect(field.disabled).toBe(false);
+  expect(api.saveWorkflowAgentSettings).not.toHaveBeenCalled();
+  await type('Was fehlt noch?');
+  expect(button('.chat-send').disabled).toBe(false);
+  await enter(field);
+  expect(api.saveWorkflowAgentSettings).toHaveBeenCalledExactlyOnceWith({ agentId: first.name, model: null, effort: null });
+  expect(api.discussProject).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ recipientKey: first.key }));
+});
+
+it('sends nothing when the offered agent cannot be saved, and keeps the question', async () => {
+  const { api, field, type } = await setup(undefined, { saved: null });
+  api.saveWorkflowAgentSettings.mockRejectedValueOnce(Error('Synthetic failure'));
+  await type('Was fehlt noch?');
+  await enter(field);
+  expect(api.discussProject).not.toHaveBeenCalled();
+  expect(field.value).toBe('Was fehlt noch?');
 });
 
 it('still asks when the profile changes after an early draft was shown with its recipient', async () => {
@@ -198,11 +243,10 @@ it('still asks before an early draft continues a conversation with another profi
 });
 
 it('takes the first deliberate agent choice as consent for the waiting question, but not a second one', async () => {
-  const { api, host, field, button, click, render, change } = await setup(undefined, { saved: null });
-  await click('.project-chat-prompts > button:last-child');
-  const text = field.value;
-  expect(text).not.toBe('');
-  expect(field.disabled).toBe(true);
+  const { api, host, field, button, click, type, render, change } = await setup(undefined, { saved: null });
+  const text = 'Was fehlt noch?';
+  await type(text);
+  await click('.project-agent-trigger');
   const select = document.querySelector<HTMLSelectElement>('.project-agent-picker select')!;
   await act(async () => {
     select.value = first.name;
@@ -226,4 +270,20 @@ it('names the profile as the origin of an inherited model and never calls a CLI 
     .toBe('Empfänger · Fritz · Codex · model-a (Profil) · Low');
   const open = await setup(undefined, { saved: { ...first, model: null, effort: null } as unknown as Profile });
   expect(open.host.querySelector('.project-chat-destination')?.textContent).toBe('Empfänger · Fritz · Codex · CLI-Standard');
+});
+
+it('gives the field back once the answer is there, so that the next question can follow right away', async () => {
+  const chat = await setup();
+  await act(async () => chat.field.focus());
+  await chat.type('Was ist dran?');
+  let done: ((value: unknown) => void) | undefined;
+  chat.api.discussProject.mockImplementationOnce(() => new Promise(resolve => { done = resolve; }) as never);
+  await act(async () => { chat.field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+  expect(chat.field.disabled).toBe(true);
+  // A browser takes the focus from a field that is locked. The test environment leaves it there.
+  await act(async () => { const other = document.body.appendChild(document.createElement('button')); other.focus(); other.remove(); });
+  expect(document.activeElement).toBe(document.body);
+  await act(async () => { done!({ answer: 'Die Räder.', sources: [], suggestion: null, index: { indexedAt: null } }); });
+  expect(chat.host.textContent).toContain('Die Räder.');
+  expect(document.activeElement).toBe(chat.field);
 });

@@ -1,26 +1,31 @@
 import { useUiLanguage } from '../ui-language';
-import { withShortcut } from '../shortcut-language';
-import { isShortcut } from '../shortcuts';
+import { sendsMessage } from '../shortcuts';
+import { useKeepsFocus } from '../use-keeps-focus';
 import { TeamTyping, useTypingSignals, type TypingSnapshot } from './TeamTyping';
 import { isAdviceProgram } from '../../shared/advice';
 import { visibleActivity } from '../../shared/team-typing';
 import { endedWithoutAnswer } from '../../shared/team-manager-failures';
-import { teamManagerText } from './team-manager-language';
 import { teamPeopleText } from './team-people-language';
 import { languageLocale } from '../language';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
-import { ArrowDown, Bell, BellOff, Bot, Hash, LockKeyhole, MessageSquare, MessageSquarePlus, RefreshCw, Send, Settings2, UsersRound } from 'lucide-react';
+import { ArrowDown, AtSign, Bell, BellOff, Bot, Hash, LockKeyhole, MessageSquare, MessageSquarePlus, RefreshCw, Send, Settings2, UsersRound } from 'lucide-react';
 import type { TeamManagerSettings } from '../../main/team-manager-settings';
 import { Portrait } from './TeamProfile';
 import { useChatPortraits } from './use-chat-portraits';
-import { AgentSetupLine } from './AgentSetup';
+import { AgentSetupLine, type AgentSetupValues } from './AgentSetup';
+import { ManagerIdentity } from './TeamManagerCard';
 import { TeamManagerDialog, teamManagerSetup } from './TeamManagerSettingsPanel';
-import { ManagerNavigation, managerEntry, type ManagerNavigate } from './ManagerNavigation';
+import { managerEntry, type ManagerNavigate } from './ManagerNavigation';
 import { TEAM_MESSAGE_LIMIT } from '../../shared/team-message';
 import { isManagerQuestion, markedForOwner, type TeamDiscussionCatalog, type TeamProjectMessage } from '../../shared/team-project-discussion';
 import { ManagerQuestions, type QuestionFocus } from './ManagerQuestions';
 import { managerDescriptionsText } from './manager-descriptions-language';
 import { MessageText, ProtectedReply } from './ProtectedReply';
+import { MentionList, useMentionList, useTeamPeople } from './TeamMentions';
+import { TeamManagerAnswer, type PreparedAnswers } from './TeamManagerAnswer';
+import { teamMentionText } from './team-mentions-language';
+import { forManager, mentions, mentionsManager, readManagerPost } from '../team-mentions';
+import { MAX_TEAM_CHAT_LINES, MAX_TEAM_QUESTION } from '../../shared/cloud-private-chat';
 import { questionLabel } from './manager-question-language';
 import type { TeamManagerReply } from '../../main/team-manager-replies';
 import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../../shared/team-whiteboard-ai';
@@ -64,7 +69,14 @@ const topicLabels = {
   ru: { start: 'Начать обсуждение карточки', choose: 'Выбрать карточку', search: 'Найти карточку', none: 'Нет подходящих карточек', draft: 'Черновик' },
 };
 const ownerMention = '@Manager ';
+const questionOf = (text: string) => forManager(text).slice(ownerMention.length).trim();
 const errorText = (reason: unknown): string => reason instanceof Error ? reason.message : String(reason);
+
+/** The narrow edge beside a continued message has no room for AM and PM. The full time stays in the tooltip. */
+const clock = (time: string, language: Parameters<typeof languageLocale>[0], narrow: boolean) => {
+  const text = new Date(time).toLocaleTimeString(languageLocale(language), { timeStyle: 'short' });
+  return narrow ? text.replace(/\s?[AP]M$/u, '') : text;
+};
 
 function initials(name: string): string {
   const words = name.trim().split(/\s+/).filter(Boolean);
@@ -85,11 +97,11 @@ type DiscussionProps = {
   topicCards?: Array<{ id: string; title: string }>;
   onDeviceManager?: () => void;
   onManagerNavigate?: ManagerNavigate;
+  /** Opens the private conversation with the manager. */ onAskPrivately?: (question: string, cardId: string | null) => void;
+  /** The team manager of this device was chosen here. */ onManagerChosen?: () => void;
   onOpenCard?: (id: string) => void;
-  canDecide?: boolean;
   canPlanProject?: boolean;
   onPlanApplied?: () => unknown;
-  handoffs?: boolean;
   deviceDeputy?: DeputyAssignment;
   deviceDeputyRevision?: number;
   onQuestionWork?: (held: boolean) => void;
@@ -99,7 +111,8 @@ type DiscussionProps = {
   onClarify?: (selection: import('../../shared/manager-agent-question').AgentQuestionSelection) => void;
   revealAgentQuestion?: import('../../shared/manager-agent-question').AgentQuestionRef;
   onRevealed?: () => void;
-  deviceManagerName?: string;
+  /** The manager that this person has chosen on this device. */
+  deviceManager?: AgentSetupValues;
   onDiscussMessage?: (message: TeamProjectMessage, mayProtect: boolean) => void;
   managerDraft?: ManagerDraft | null;
   onDraftHandled?: (result: 'ready' | 'retry' | 'denied') => void;
@@ -121,12 +134,13 @@ const accountDenied = (reason: unknown) =>
   /Team access was revoked|Team action is not permitted|Team account changed/.test(errorText(reason));
 const unanswered = (reason: unknown) => isUnanswered(errorText(reason));
 
-function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropose = false, canAskManager = false, canUseDescriptions = false, localOwner = canAskManager, active, topicCards: boardCards = [], focusTopic, onDeviceManager, deviceManagerName,
+function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropose = false, canAskManager = false, canUseDescriptions = false, localOwner = canAskManager, active, topicCards: boardCards = [], focusTopic, onDeviceManager, deviceManager,
   focusBoard, checkingDevice, runSettings, canPlanProject, onPlanApplied,
   onDiscussMessage, onDiscussCard, onClarify, managerDraft, onDraftHandled, deviceDeputy, deviceDeputyRevision,
-  onManagerNavigate, onOpenCard, canDecide, handoffs, onQuestionWork, onDraftWork, onBoardDiscussion, revealAgentQuestion, onRevealed }: DiscussionProps) {
+  onAskPrivately, onManagerChosen, onOpenCard, onQuestionWork, onDraftWork, onBoardDiscussion, revealAgentQuestion, onRevealed }: DiscussionProps) {
   const language = useUiLanguage();
   const t = teamPeopleText[language];
+  const mention = teamMentionText.useText();
   const describe = managerDescriptionsText.useText();
   const answerText = managerReplyLabel(language);
   const entryText = managerEntry[language];
@@ -164,6 +178,13 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
   const [notice, setNotice] = useState('');
   const [readError, setReadError] = useState('');
   const refused = Boolean(readError) && !unanswered(readError);
+  const people = useTeamPeople(active && !readError && !loading, workspaceId, projectId, memberId, messages);
+  const me = people.find(person => person.id === memberId);
+  const owner = people.find(person => person.owner);
+  const [answers, setAnswers] = useState<TeamProjectMessage[]>([]);
+  const [answerWorking, setAnswerWorking] = useState<string>();
+  const prepared = useRef<PreparedAnswers>(new Map());
+  const composer = useRef<HTMLTextAreaElement>(null);
   const portraits = useChatPortraits(active && !readError && !loading, workspaceId, projectId, memberId, messages);
   const [manager, setManager] = useState<TeamManagerSettings | null>(null);
   const [managerUnavailable, setManagerUnavailable] = useState<'denied' | 'offline' | null>(null);
@@ -275,17 +296,20 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     if (!mayAskManager) setManagerSelected(null);
   }, [mayAskManager]);
 
-  // A mention remains an ordinary, visible message. The private advisor cannot post on anyone’s behalf.
-  const ownerQuestion = manager?.repliesSupported === false && !canAskManager && !deviceDeputy && canPost;
+  // A mention remains an ordinary, visible message. It never makes the manager post by itself on a hosted team.
+  const hosted = manager?.repliesSupported === false;
+  const answersHere = hosted && managerRole && canPost && typeof window.studio.cloudPrivateChat === 'function' && window.studio.supportsDeviceManager?.() === true;
   // The outbox is shared with other windows. A pending send only overlays this window's draft.
   const composerBody = pending?.topicCardId === topicCardId ? pending.body : body;
   const trimmed = composerBody.trim();
-  const marked = ownerQuestion && markedForOwner(composerBody);
-  const incomplete = marked && (trimmed === ownerMention.trim() || trimmed.length > 600);
+  const marked = canPost && !!manager && mentionsManager(composerBody) && !readManagerPost(composerBody);
+  const questionLimit = hosted ? MAX_TEAM_QUESTION : 600;
+  const asked = marked ? questionOf(composerBody) : '';
+  const incomplete = marked && (hosted || mayAskManager) && (!asked || asked.length > questionLimit);
   // Flags are ordinary messages. Only index visible sources in this live topic,
   // never infer delivery, unread status or whether the owner has answered.
   const flagged = active && !loading && !readError && lastRead === generation.current &&
-    manager?.repliesSupported === false && (canAskManager || deviceDeputy) && !mutedTopics.includes(topicCardId)
+    hosted && (canAskManager || deviceDeputy) && !mutedTopics.includes(topicCardId)
     ? messages.filter(message => message.projectId === projectId && message.topicCardId === topicCardId &&
       message.authorId !== memberId && markedForOwner(message.body) && message.body.trim().length > ownerMention.length &&
       Number.isFinite(Date.parse(message.createdAt))) : [];
@@ -298,16 +322,22 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     source.scrollIntoView?.({ block: 'center' });
     source.focus({ preventScroll: true });
   }
-  function questionLink(id: string, label: string) {
-    const text = label + ' #' + id.slice(0, 8);
+  function questionLink(id: string, there: string, elsewhere: string) {
     return messages.some(message => message.id === id)
-      ? <button type="button" className="text-button" onClick={() => focusMessage(id)}>{text}</button> : text;
+      ? <button type="button" className="text-button" onClick={() => focusMessage(id)}>{there}</button> : `${elsewhere} #${id.slice(0, 8)}`;
   }
   function toggleMention() {
-    setBody(value => marked ? value.slice(ownerMention.length) : ownerMention + value);
+    setBody(value => mentionsManager(value) ? questionOf(value) : ownerMention + value);
     setError(''); setNotice('');
-    requestAnimationFrame(() => document.getElementById('team-discussion-body')?.focus());
+    requestAnimationFrame(() => composer.current?.focus());
   }
+
+  // A lost connection only holds back the sending. The text can go on, and it stays.
+  const writingLocked = busy || loading || refused || Boolean(pending), composeLocked = writingLocked || Boolean(readError);
+  useKeepsFocus(composer, writingLocked);
+  const list = useMentionList({ text: composerBody, people, me: memberId, field: composer, onChange: next => { setBody(next); setError(''); setNotice(''); },
+    managerNote: !hosted ? mention('antwortet im Chat') : managerRole ? deviceManager?.name ?? mention('antwortet im Chat')
+      : mention('antwortet über {0}', owner?.name ?? mention('den Team-Owner')) });
 
   const [planDirty, setPlanDirty] = useState(false);
   const draftWork = active && (planDirty || supplementEditing || managerBusy || (!!managerSelected && !!managerQuestion.trim()));
@@ -321,14 +351,13 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     {!managerInHeader && <span className="team-manager-heading">{!manager?.agentId && <Bot size={16} aria-hidden="true" />}{t.manager}</span>}
     {manager?.agentName && manager.agentId && <AgentSetupLine {...teamManagerSetup(manager)} />}
     {managerHostDisabled && deviceDeputy && <DeputyIdentity assignment={deviceDeputy} />}
-    {manager?.repliesSupported === false && onDeviceManager ? <button type="button" disabled={answering}
-      onClick={() => topicCardId && onDiscussCard ? onDiscussCard(topicCardId) : onDeviceManager()}>
-      <LockKeyhole size={13} aria-hidden="true" />{deviceManagerName ? teamManagerText[language].privateAction.replace('{name}', () => deviceManagerName) : t.private}</button>
+    {hosted && managerRole && deviceManager && <><ManagerIdentity {...deviceManager} /><span className="team-manager-where">{mention('auf diesem Gerät')}</span></>}
+    {hosted && !managerRole && <span className="team-manager-where">{owner ? mention('antwortet über {0}', owner.name) : mention('antwortet über {0}', mention('den Team-Owner'))}</span>}
+    {hosted && (onAskPrivately || onDeviceManager) ? <button type="button" disabled={answering}
+      onClick={() => onAskPrivately ? onAskPrivately('', topicCardId) : topicCardId && onDiscussCard ? onDiscussCard(topicCardId) : onDeviceManager!()}>
+      <LockKeyhole size={13} aria-hidden="true" />{mention('Privat fragen')}</button>
       : managerUnavailable ? <span>{t.noChoice}</span> : !manager ? <span>{t.loading}</span>
-      : ownerQuestion ? <button type="button" onClick={toggleMention} aria-pressed={marked}
-        disabled={busy || loading || Boolean(pending) || (!marked && composerBody.length + ownerMention.length > 600)}
-        title={t.flagHint}>
-        {marked ? t.unflag : t.flag}</button>
+      : hosted ? null
       : managerHostDisabled && !canAskManager && !canPost ? <span>{t.readOnly}</span>
       : managerHostDisabled ? <span>{t.noReplies}</span>
       : (manager.agentId || !canConfigure) && <TeamManagerReason settings={manager} owner={canAskManager}
@@ -344,11 +373,6 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
         {message.authorName} · {new Date(message.createdAt).toLocaleString(languageLocale(language), { dateStyle: 'short', timeStyle: 'short' })} · {message.body.slice(ownerMention.length, ownerMention.length + 60)}
       </option>)}
     </select>}
-    {onManagerNavigate && manager?.repliesSupported === false && !loading &&
-      <ManagerNavigation scope={{ workspaceId, projectId, memberId }} navigate={onManagerNavigate}
-        manager={!!onDeviceManager} handoffs={!!(deviceManagerName && handoffs)} decisions={!!canDecide}
-        topic={topicCards.some(item => item.id === topicCardId) ? topicCardId : null} openCard={onOpenCard}
-        blocked={busy || managerBusy || Boolean(pending || planningSource || body)} />}
   </div>;
 
   const hideConversation = useCallback((message: string) => {
@@ -358,6 +382,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     setTopicIds([]); setCardSearch(null);
     setCatalog(undefined); catalogVersion.current = undefined;
     setMessages([]); setManagerReplies([]); setManagerSelected(null); setMutedTopics([]);
+    setAnswers([]); prepared.current.clear();
     setPlanningSource(null);
     setLoading(false); setReadError(message);
   }, []);
@@ -525,7 +550,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
 
   useLayoutEffect(() => {
     if (nearBottom.current && listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight;
-  }, [messages, managerReplies, body, notice]);
+  }, [messages, managerReplies, body, notice, answers, answerWorking]);
 
   function jumpToLatest() {
     const list = listRef.current;
@@ -538,17 +563,26 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
 
   async function send(event?: FormEvent, askAfter = false) {
     event?.preventDefault();
-    if (!canPost || answering || busy || loading || readError || (!pendingRef.current && incomplete) || (askAfter && !mayAskManager)) return;
+    if (!pendingRef.current && (incomplete || (askAfter && !mayAskManager))) return;
+    // The server recognises a question for the manager only at the start of a message.
+    const text = marked && hosted ? forManager(body) : body.trim();
+    await post(text, askAfter || (marked && mayAskManager));
+  }
+
+  /** Sends one text. An uncertain earlier send always goes first, with its own text. */
+  async function post(text: string, askAfter = false, fromDraft = true) {
+    if (!canPost || answering || busy || loading || readError) return;
     const current = pendingRef.current;
     if (current?.body.startsWith(TEAM_WHITEBOARD_AI_MESSAGE_PREFIX)) return;
-    const text = current?.body ?? body.trim();
-    if (!text || text.length > MAX_BODY || (askAfter && text.length > 600)) return;
+    text = current?.body ?? text;
+    const question = mentionsManager(text) ? questionOf(text) : text;
+    if (!text || text.length > MAX_BODY || (askAfter && question.length > 600)) return;
     const attempt = current ?? { mutationId: crypto.randomUUID(), body: text, topicCardId };
     if (attempt.topicCardId !== topicCardId) return;
     typing.current(false);
     if (!current && (topicCardId || mentionsBoard(text))) onBoardDiscussion?.();
     const scope = generation.current;
-    if (!current) submittedDraft.current = attempt.mutationId;
+    if (!current && fromDraft) submittedDraft.current = attempt.mutationId;
     pendingRef.current = attempt; setPending(attempt); setBusy(true); setError(''); setNotice('');
     try {
       const result = await window.studio.postTeamProjectMessage({ workspaceId, projectId, expectedMemberId: memberId,
@@ -560,15 +594,24 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
         throw new Error(t.otherMessage);
       finishSend(attempt, t.sent);
       const refreshed = await load();
-      if (askAfter && refreshed && scope === generation.current) {
+      if (scope !== generation.current) return;
+      if (answersHere && isManagerQuestion(result.message.body)) letManagerAnswer(result.message);
+      if (askAfter && refreshed) {
         setManagerSelected(result.message);
-        setManagerQuestion(text);
-        await requestManagerFor(result.message, text);
+        setManagerQuestion(question);
+        await requestManagerFor(result.message, question);
       }
     } catch (reason) {
       if (scope === generation.current) showFailure(reason, t.retryHint);
     } finally { if (scope === generation.current) setBusy(false); }
   }
+  /** The answer appears below the question, only for this person. */
+  function letManagerAnswer(message: TeamProjectMessage) {
+    nearBottom.current = message.id === messages.at(-1)?.id || message.authorId === memberId;
+    setNotice('');
+    setAnswers(current => [...current.filter(item => item.id !== message.id), message]);
+  }
+  const endAnswer = (id: string) => setAnswers(current => current.filter(item => item.id !== id));
 
   useEffect(() => {
     if (!managerDraft || !active || loading) return;
@@ -625,8 +668,9 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
       busy || pending || answering || managerDraft || managerBusy || planningSource) return;
     const { intent, runId, token } = focusTopic;
     if (intent === 'why') return;
-    const draft = focusTopic.draft?.trim() ?? '';
-    if (!intent && !draft) return;
+    // Without a run this is a prepared message. The space after a name stays, so typing goes on there.
+    const draft = (intent ? focusTopic.draft?.trim() : focusTopic.draft?.trimStart()) ?? '';
+    if (!intent && !draft.trim()) return;
     if (intent && (checkingDevice || (!manager && !managerUnavailable))) return;
     handled.current = token;
     setDirect(undefined);
@@ -651,6 +695,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
       prepared = plan('reviseRun') + ' #' + runId + '\n' + draft;
     }
     if (!canPost || !prepared) return;
+    if (!intent && bodyRef.current.startsWith(prepared)) { document.getElementById('team-discussion-body')?.focus(); return; }
     if (bodyRef.current && bodyRef.current !== prepared) {
       setIncoming({ cardId: topicCardId, text: prepared });
       return;
@@ -749,6 +794,22 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
   const openPicker = (trigger: HTMLElement) => { searchTrigger.current = trigger; setPickerLimit(PICKER_PAGE); setCardSearch(''); };
   const closePicker = () => { setCardSearch(null); searchTrigger.current?.focus(); };
   const visibleMessageIds = new Set(messages.map((message) => message.id));
+  /** The owner cannot answer an own question through the server list. Their next answer of the manager belongs to it. */
+  const selfAnswer = (question: TeamProjectMessage) => !isManagerQuestion(question.body) ? undefined
+    : messages.find(message => message.authorId === question.authorId && message.topicCardId === question.topicCardId && !message.managerQuestionId &&
+      message.createdAt > question.createdAt && readManagerPost(message.body));
+  const shownAnswers = answers.filter(item => item.topicCardId === topicCardId && item.projectId === projectId);
+  const answerRow = (source: TeamProjectMessage) => <li key={'answer:' + source.id} className="team-manager-answer-row"><TeamManagerAnswer
+    scope={{ workspaceId, projectId, memberId }} source={source} question={questionOf(source.body)} prepared={prepared.current}
+    chat={messages.filter(message => message.createdAt < source.createdAt && !message.usesDescriptions).slice(-MAX_TEAM_CHAT_LINES)
+      .map(message => ({ author: message.authorName, text: message.body }))}
+    questions={source.authorId !== memberId && supportsQuestions ? { workspaceId, projectId, expectedMemberId: memberId,
+      ...(deviceDeputy ? { assignmentId: deviceDeputy.id, assignmentRevision: deviceDeputyRevision } : {}) } : undefined}
+    ready={answersHere && !readError && !loading && !busy && !pending} turn={!answerWorking || answerWorking === source.id}
+    onWorking={working => setAnswerWorking(current => working ? source.id : current === source.id ? undefined : current)}
+    onPost={text => { endAnswer(source.id); void post(text, false, false); }} onAnswered={() => { endAnswer(source.id); setNotice(t.sent); void load(); }}
+    onError={reason => { if (accountDenied(reason)) hideConversation(errorText(reason)); }} onClose={() => endAnswer(source.id)} onOpenCard={onOpenCard}
+    onManage={onDeviceManager} onPrivate={onAskPrivately && (question => onAskPrivately(question, topicCardId))} onProfile={onManagerChosen} /></li>;
   const entries = [
     ...messages.map((message) => ({ kind: 'human' as const, id: message.id, time: message.createdAt, message })),
     ...managerReplies.map((reply) => ({ kind: 'manager' as const, id: reply.id, time: reply.createdAt, reply })),
@@ -852,7 +913,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
         <MessageSquare size={24} aria-hidden="true" />
         <strong>{t.empty}</strong>
         <span>{topicCardId ? t.about : t.shared}</span>
-        {canPost && <span>{topicCardId ? t.next : t.question}</span>}
+        {canPost && <span>{mention('Mit @ sprichst du jemanden direkt an. Mit @Manager fragst du den Manager.')}</span>}
       </div> : null}
     {!loading && entries.length ? <ol className="team-discussion-messages" ref={listRef} tabIndex={0} aria-label={t.messages}
       title={topicCardId ? t.forCard : undefined}
@@ -868,6 +929,10 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
           entry.message.topicCardId === null && entry.message.body.trim();
         const day = dayOf(entry.time);
         const newDay = !previous || dayOf(previous.time) !== day;
+        const sent = entry.kind === 'human' ? entry.message : undefined;
+        const open = hosted && sent?.managerAnswerId === null && !selfAnswer(sent);
+        const addressed = !!sent && sent.authorId !== memberId && ((open && managerRole) ||
+          (!!me && mentions(sent.protectedBody ?? sent.body, me, people)));
         const compact = entry.kind === 'human' && previous?.kind === 'human' && !newDay &&
           previous.message.authorId === entry.message.authorId &&
           Date.parse(entry.time) - Date.parse(previous.time) < 5 * 60_000;
@@ -893,25 +958,31 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
             managerReplyId: entry.reply.id, topicCardId: entry.reply.topicCardId,
             author: entry.reply.agentName, body: entry.reply.body }) : undefined} />
         : <li tabIndex={-1} id={`team-message-${entry.id}`}
-          className={`${entry.message.authorId === memberId ? 'is-own' : ''} ${compact ? 'is-compact' : ''} ${manager?.repliesSupported === false && markedForOwner(entry.message.body) ? 'team-owner-question' : ''}`}>
+          className={`${entry.message.authorId === memberId ? 'is-own' : ''} ${compact ? 'is-compact' : ''} ${open && managerRole && entry.message.authorId !== memberId ? 'team-owner-question' : ''} ${addressed ? 'is-mentioned' : ''}`}>
         <span className="team-discussion-avatar" aria-hidden="true">
           {image && !compact ? <Portrait value={image} /> : initials(entry.message.authorName)}
         </span>
         <div className="team-discussion-entry"><div className="team-discussion-meta"><strong>{entry.message.authorId === memberId ? t.you : entry.message.authorName}</strong>
           <time dateTime={entry.message.createdAt} title={new Date(entry.time).toLocaleString(languageLocale(language))}>
-            {new Date(entry.time).toLocaleTimeString(languageLocale(language), { timeStyle: 'short' })}</time></div>
-          <MessageText message={entry.message} />
+            {clock(entry.time, language, compact)}</time></div>
+          <MessageText message={entry.message} people={people} me={memberId} />
           {entry.message.managerQuestionId && <small className="manager-question-link">
-            {questionLink(entry.message.managerQuestionId, q('replyTo'))}</small>}
-          {entry.message.managerAnswerId !== undefined && (manager?.repliesSupported === false || entry.message.managerAnswerId) &&
-            <small className="manager-question-link">
-            {q('source')} #{entry.id.slice(0, 8)} · {entry.message.managerAnswerId
-              ? questionLink(entry.message.managerAnswerId, q('answered')) : q('unanswered')}</small>}
-          {!answering && !readError && !entry.message.usesDescriptions && (mayAskManager || canPropose || projectGoal || onDiscussMessage || (mayAnswer && entry.message.managerAnswerId === null)) &&
-            !entry.message.body.startsWith(TEAM_WHITEBOARD_AI_MESSAGE_PREFIX) && <div className="team-message-actions">
-          {mayAnswer && entry.message.managerAnswerId === null && entry.message.authorId !== memberId && !muted &&
-            <button type="button" className="team-manager-ask-link" disabled={busy || !!pending || !!planningSource || muteBusy}
-              onClick={() => setQuestionFocus({ source: entry.message })}>{q('answer')}</button>}
+            {questionLink(entry.message.managerQuestionId, mention('Zur Frage'), q('replyTo'))}</small>}
+          {entry.message.managerAnswerId ? <small className="manager-question-link">{questionLink(entry.message.managerAnswerId, mention('Zur Antwort'), q('answered'))}</small>
+            : selfAnswer(entry.message) ? <small className="manager-question-link">{questionLink(selfAnswer(entry.message)!.id, mention('Zur Antwort'), q('answered'))}</small>
+            : open && (!managerRole || entry.message.authorId !== memberId) && !(managerRole && answersHere) && <small className="manager-question-link">
+              {owner ? mention('Wartet auf {0}', owner.name) : mention('Wartet auf den Team-Owner')}
+              {onAskPrivately && entry.message.authorId === memberId && <> · <button type="button" className="text-button"
+                onClick={() => onAskPrivately(questionOf(entry.message.body), entry.message.topicCardId)}>{mention('Sofort privat fragen')}</button></>}</small>}
+          {!answering && !readError && !entry.message.usesDescriptions && !entry.message.body.startsWith(TEAM_WHITEBOARD_AI_MESSAGE_PREFIX) && <>
+          {((answersHere && open) || (mayAnswer && entry.message.managerAnswerId === null)) && !muted && <div className="team-message-answer">
+            {answersHere && open && !answers.some(item => item.id === entry.id) && <button type="button" className="secondary-button small"
+              disabled={busy || !!pending || questionOf(entry.message.body).length > MAX_TEAM_QUESTION} onClick={() => letManagerAnswer(entry.message)}>
+              <Bot size={14} aria-hidden="true" />{mention('Manager antworten lassen')}</button>}
+            {mayAnswer && entry.message.managerAnswerId === null && entry.message.authorId !== memberId &&
+              <button type="button" className="team-manager-ask-link" disabled={busy || !!pending || !!planningSource || muteBusy}
+                onClick={() => setQuestionFocus({ source: entry.message })}>{q('answer')}</button>}</div>}
+          {(mayAskManager || canPropose || projectGoal || onDiscussMessage) && <div className="team-message-actions">
           {onDiscussMessage && manager?.repliesSupported === false && (canAskManager || deviceDeputy) && canPost &&
             entry.message.projectId === projectId && entry.message.topicCardId === topicCardId && entry.message.body.length <= 600 &&
             <button type="button" className="team-manager-ask-link" disabled={busy || Boolean(pending) || Boolean(body)}
@@ -932,8 +1003,10 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
           {canPropose ?
             <button type="button" className="team-manager-ask-link" onClick={() => setPlanningSource({
               messageId: entry.message.id, managerReplyId: null, topicCardId: entry.message.topicCardId,
-              author: entry.message.authorName, authorId: entry.message.authorId, body: entry.message.body })}>{projectGoal ? plan('oneCard') : t.plan}</button> : null}</div>}
-          </div></li>}</Fragment>; })}</ol> : null}
+              author: entry.message.authorName, authorId: entry.message.authorId, body: entry.message.body })}>{projectGoal ? plan('oneCard') : t.plan}</button> : null}</div>}</>}
+          </div></li>}
+          {entry.kind === 'human' && shownAnswers.filter(item => item.id === entry.id).map(answerRow)}</Fragment>; })}
+      {shownAnswers.filter(item => !visibleMessageIds.has(item.id)).map(answerRow)}</ol> : null}
     {readingEarlier && entries.length > 0 && !loading && <div className="team-chat-jump">
       <button type="button" onClick={jumpToLatest}><ArrowDown size={14} aria-hidden />{t.latest}</button>
     </div>}
@@ -974,28 +1047,44 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
           {plan('append')}</button>
         <button className="text-button" type="button" onClick={() => setIncoming(undefined)}>{t.cancel}</button>
       </div>}
-      <textarea id="team-discussion-body" value={composerBody} rows={2} maxLength={MAX_BODY}
-        placeholder={t.compose} disabled={busy || loading || Boolean(readError) || Boolean(pending)}
-        onBlur={() => typing.current(false)}
-        onChange={event => {
-          typing.current(!!event.currentTarget.value.trim());
-          setBody(event.currentTarget.value); setError(''); setNotice('');
-        }}
-        onKeyDown={(event) => { if (isShortcut('send', event)) { event.preventDefault(); void send(); } }} />
+      <div className="team-compose-field">
+        <MentionList list={list} />
+        <textarea id="team-discussion-body" ref={composer} value={composerBody} rows={2} maxLength={MAX_BODY} {...list.field}
+          placeholder={mention('Nachricht ans Team. Mit @ sprichst du jemanden an.')} disabled={writingLocked}
+          onBlur={() => { typing.current(false); list.close(); }} onSelect={list.look}
+          onChange={event => {
+            typing.current(!!event.currentTarget.value.trim());
+            setBody(event.currentTarget.value); setError(''); setNotice(''); list.look();
+          }}
+          onKeyDown={event => {
+            if (list.onKeyDown(event)) return;
+            if (!sendsMessage(event)) return;
+            event.preventDefault();
+            if (!event.repeat) void send();
+          }} />
+      </div>
       {!managerSelected && descriptionChoice}
       <div className="team-discussion-compose-actions">
-        <span>{composerBody.length > 500 ? `${composerBody.length} / ${MAX_BODY}` : withShortcut('send', t.shortcut, language)}</span>
+        <button type="button" className="team-discussion-at" aria-label={mention('Jemanden erwähnen')} title={mention('Jemanden erwähnen')}
+          disabled={writingLocked} onMouseDown={event => event.preventDefault()} onClick={list.start}><AtSign size={16} aria-hidden="true" /></button>
+        {hosted && <button type="button" className="team-discussion-ask-button" aria-pressed={marked} onClick={toggleMention}
+          disabled={writingLocked}><Bot size={16} aria-hidden="true" />{mention('Manager fragen')}</button>}
+        <span>{composerBody.length > 500 ? `${composerBody.length} / ${MAX_BODY}` : mention('Enter sendet, Umschalt + Enter macht eine neue Zeile')}</span>
         {mayAskManager ? <button type="button" className="team-discussion-ask-button" aria-describedby="team-manager-disclosure"
-          disabled={busy || managerBusy || loading || Boolean(readError) || Boolean(pending) || !trimmed || trimmed.length > 600}
+          disabled={busy || managerBusy || loading || Boolean(readError) || Boolean(pending) || !trimmed || (marked ? incomplete : trimmed.length > 600)}
           onClick={() => void send(undefined, true)}><Bot size={16} aria-hidden="true" />{t.askManager}</button> : null}
-        <button type="submit" data-dictation-send="team" data-dictation-field="team-discussion-body" disabled={busy || loading || Boolean(readError) || Boolean(pending) || !trimmed || incomplete || trimmed.length > MAX_BODY}>
+        <button type="submit" data-dictation-send="team" data-dictation-field="team-discussion-body" disabled={composeLocked || !trimmed || incomplete || trimmed.length > MAX_BODY}>
           <Send size={15} aria-hidden="true" />{busy ? t.sending : t.send}</button></div>
-      {marked && <small className="team-manager-privacy">
-        {trimmed.length > 600 ? t.shorten
-          : t.ownerDecides}
-      </small>}
+      {marked && <small className="team-manager-privacy" role="status">{!incomplete ? (hosted ? answersHere
+        ? mention('Dein Manager schreibt danach eine Antwort. Nur du siehst sie, bis du sie ans Team sendest.')
+        : managerRole ? mention('Der Manager antwortet nur in der Windows-App. Deine Nachricht geht trotzdem ans Team.')
+          : owner ? mention('Der Manager läuft bei {0}. Von dort kommt die Antwort, sobald jemand sie freigibt.', owner.name)
+            : mention('Der Manager läuft auf dem Gerät des Owners. Von dort kommt die Antwort, sobald jemand sie freigibt.')
+        : mayAskManager ? mention('Der Manager antwortet hier im Chat, für alle sichtbar.')
+          : mention('Der Manager kann hier gerade nicht antworten. Deine Nachricht geht trotzdem ans Team.'))
+        : !asked ? mention('Schreib nach @Manager deine Frage.') : mention('Eine Frage an den Manager darf höchstens {0} Zeichen haben.', questionLimit)}</small>}
       {mayAskManager && <small className="team-manager-privacy" id="team-manager-disclosure">
-        {trimmed.length > 600 ? t.managerLimit :
+        {!marked && trimmed.length > 600 ? t.managerLimit :
           describes ? answerText('describedHint') : t.shareHint}
       </small>}
       </> : <p className="team-discussion-readonly">{t.needDraft}</p>}

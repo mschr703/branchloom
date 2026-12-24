@@ -1,0 +1,108 @@
+.team-manager-card {
+  container: manager-card / inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  max-width: 820px;
+  margin: 0 0 20px;
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.team-manager-card :is(p, h3) { margin: 0; }
+.team-manager-card .device-manager { padding: 0; }
+.team-manager-card .device-manager:empty { display: none; }
+
+.manager-card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.manager-card-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.manager-card-head > div:not(.manager-card-actions) { flex: 1 1 260px; min-width: 0; }
+.manager-card-head h3 { font-size: 16px; font-weight: 600; line-height: 1.35; }
+.manager-card-head p { color: var(--muted); }
+.manager-card-head p strong { color: var(--text); font-weight: 550; }
+.manager-card-head p > * + .manager-card-place::before { content: ' · '; }
+.manager-identity svg { display: inline-block; width: 15px; height: 15px; margin-right: 6px; vertical-align: -2px; }
+.manager-identity > span::before { content: ' · '; }
+.manager-card-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.team-manager-card .secondary-button { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; font-size: 13px; }
+.manager-card-note { color: var(--muted); font-size: 13px; }
+
+.manager-ask { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.manager-ask form { display: flex; gap: 8px; }
+.manager-ask input {
+  flex: 1;
+  min-width: 0;
+  min-height: 42px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+.manager-ask input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.manager-ask .primary-button { display: inline-flex; align-items: center; gap: 7px; min-height: 42px; padding-inline: 16px; }
+.manager-ask [role="group"] { display: flex; flex-wrap: wrap; gap: 8px; }
+.manager-ask .secondary-button { font-weight: 470; }
+.manager-ask small { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
+.manager-ask small svg { flex: none; }
+
+.manager-card-team {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.manager-card-team p { flex: 1 1 260px; color: var(--muted); font-size: 13px; }
+.manager-card-team strong { display: block; color: var(--text); font-size: 14px; font-weight: 550; }
+
+/* Everything else of the manager area is a closed row until it is needed. */
+.team-manager-area { min-width: 0; max-width: 820px; }
+.manager-tools-title { margin: 20px 0 8px; font-size: 16px; font-weight: 600; }
+.manager-section { border-top: 1px solid var(--border); font-size: 14px; }
+.manager-section > .device-manager { padding: 4px 0 20px; }
+.manager-section > .device-manager > header > p { flex: 1 1 300px; }
+.team-manager-area > :is(.team-manager-coordination, .manager-deputy, .team-member-review-route, .team-run-order, .local-team-usage) {
+  max-width: none;
+  margin: 0;
+  padding-block: 0;
+  border-block: 0;
+  border-top: 1px solid var(--border);
+}
+.team-manager-area > .local-team-usage { padding-block: 12px; }
+.team-manager-area > :is(.manager-deputy, .team-member-review-route, .team-run-order):has(> strong, > p) { padding-block: 12px; }
+.team-manager-area .team-manager-coordination .manager-toggle { min-height: 45px; font-size: 14px; font-weight: 550; }
+.team-manager-area .team-manager-coordination .manager-toggle > svg:nth-of-type(2) { display: none; }
+.team-manager-area :is(.manager-section, .manager-deputy > details, .team-member-review-route, .team-run-order) > summary {
+  min-height: 21px;
+  padding: 12px 0;
+  font-size: 14px;
+  font-weight: 550;
+  cursor: pointer;
+}
+.team-manager-area :is(.manager-section, .manager-deputy > details, .team-member-review-route, .team-run-order) > summary::marker { color: var(--muted); font-size: 12px; }
+.manager-section > summary:hover { text-decoration: underline; text-underline-offset: 3px; }
+.manager-section > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+@container manager-card (max-width: 520px) {
+  .manager-ask form { flex-wrap: wrap; }
+  .manager-ask input { flex-basis: 100%; }
+  .manager-ask .primary-button { flex: 1; justify-content: center; }
+}
+@media (pointer: coarse) { .team-manager-card :is(button, input) { min-height: 44px; } }

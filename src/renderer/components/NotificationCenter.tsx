@@ -14,12 +14,14 @@ import type { AgentPreset } from '../../shared/types';
 import { languageLocale, russianCountForm, type LanguagePreference } from '../language';
 import { inboxEntry } from './inbox-entry-language';
 import { notificationCopy } from './notification-language';
+import { teamMentionText } from './team-mentions-language';
 import { eventNoticeCopy } from './event-notice-language';
 import { planningText } from './project-planning-language';
 import { EventNoticeSettings } from './EventNoticeSettings';
 import { eventNoticeItem, useEventNotices } from '../event-notices';
 import { INBOX_CHANGED_EVENT } from '../decision-navigation';
 import { scheduleVisibleInboxRefresh } from '../inbox-refresh';
+import { mentions } from '../team-mentions';
 import { useTeamMessageSignal } from '../team-message-signal';
 import { loadTeamCalendarNotices, type TeamCalendarNotice } from '../team-calendar-notices';
 import { loadTeamRunNotices, teamRunNoticeFingerprint, teamRunNoticeScopeKey,
@@ -47,10 +49,13 @@ const MAX_TEAM_SEEN = 2_000;
 const MAX_TEAM_CONNECTIONS = 12;
 
 type TeamDiscussionNotice = { workspaceId: string; projectId: string;
-  memberId: string; message: TeamProjectMessage };
+  memberId: string; message: TeamProjectMessage;
+  /** The message names this person, or it is an open question for the manager that this person runs. */
+  about?: 'me' | 'manager' };
 type TeamDiscussionScope = { workspaceId: string; projectId: string; memberId: string };
-/** How many messages of other members are new, and where the newest one was written. */
-export type TeamUnread = TeamDiscussionScope & { count: number; topicCardId: string | null };
+/** How many messages of other members are new, how many of them are meant for this person, and where the newest one was written.
+ * A message for this person comes first. */
+export type TeamUnread = TeamDiscussionScope & { count: number; mentions: number; topicCardId: string | null };
 
 function teamScopeKey(item: TeamDiscussionScope): string {
   return `${item.workspaceId}:${item.memberId}:${item.projectId}`;
@@ -121,11 +126,15 @@ export async function loadTeamDiscussionNotices(projectId: string): Promise<{ it
       typeof window.studio.listTeamTopicMutes === 'function'
         ? window.studio.listTeamTopicMutes({ workspaceId: connection.workspaceId, expectedMemberId: connection.memberId, projectId }) : Promise.resolve([]),
     ]);
+    const { id, displayName: name, role } = workspace.member;
+    const people = [{ id, name }, ...messages.map((message) => ({ id: message.authorId, name: message.authorName }))];
+    const about = ({ body, managerAnswerId }: TeamProjectMessage): TeamDiscussionNotice['about'] => mentions(body, people[0]!, people) ? 'me'
+      : role === 'owner' && managerAnswerId === null ? 'manager' : undefined;
     return { scope: { workspaceId: connection.workspaceId, projectId, memberId: connection.memberId },
       items: messages.filter((message) => message.projectId === projectId && message.authorId !== connection.memberId &&
         !muted.includes(message.topicCardId ?? null))
       .map((message) => ({ workspaceId: connection.workspaceId, projectId,
-        memberId: connection.memberId, message })) };
+        memberId: connection.memberId, message, about: about(message) })) };
   }));
   const successful = settled.flatMap((result) => result.status === 'fulfilled' && result.value ? [result.value] : []);
   const items = successful.flatMap((value) => value.items);
@@ -518,13 +527,15 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
     preferences.teamMessages &&
     teamBaselines.includes(teamScopeKey(item)) &&
     !teamSeen.includes(teamNoticeFingerprint(item));
-  const unreadTeam = teamNotices.filter(isNewMessage);
+  // A message for this person must not disappear behind five newer ones.
+  const unreadTeam = teamNotices.filter(isNewMessage).sort((a, b) => Number(!!b.about) - Number(!!a.about));
   const unreadChat = chatNotices.filter(isNewMessage);
-  const newest = unreadChat[0];
+  const forMe = unreadChat.filter(item => item.about);
+  const newest = forMe[0] ?? unreadChat[0];
   useEffect(() => {
-    onTeamUnread?.(newest ? { count: unreadChat.length, workspaceId: newest.workspaceId, projectId: newest.projectId,
+    onTeamUnread?.(newest ? { count: unreadChat.length, mentions: forMe.length, workspaceId: newest.workspaceId, projectId: newest.projectId,
       memberId: newest.memberId, topicCardId: newest.message.topicCardId ?? null } : null);
-  }, [newest && teamNoticeFingerprint(newest), unreadChat.length]);
+  }, [newest && teamNoticeFingerprint(newest), unreadChat.length, forMe.length]);
   const unreadRuns = runNotices.filter((item) => item.projectId === activeProjectId &&
     preferences.teamMessages && runBaselines.includes(teamRunNoticeScopeKey(item)) &&
     !runSeen.includes(teamRunNoticeFingerprint(item)));
@@ -811,7 +822,7 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
               .finally(() => setTeamOpening(''));
           }}>
           <span className="notification-item-meta"><span>{t.currentTeam}</span><span className="notification-new">{t.fresh}</span></span>
-          <strong>{t.newMessage}</strong>
+          <strong>{item.about ? teamMentionText.text(language, item.about === 'me' ? '{0} hat dich erwähnt' : '{0} fragt den Manager', item.message.authorName) : t.newMessage}</strong>
           <span className="notification-item-detail">{t.openDiscussion}</span><ArrowRight size={14} aria-hidden="true" />
         </button>)}
         {unreadTeam.length > 5 || teamLimited ? <p className="notification-more">{teamLimited

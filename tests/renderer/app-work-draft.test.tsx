@@ -51,6 +51,8 @@ it('protects unsent agent work on a project change, including when chat is hidde
       picker.dispatchEvent(new Event('change', { bubbles: true }));
     });
     await chat();
+    // The chat opens with the manager. Work of an agent is one tab further.
+    await act(async () => { [...document.querySelectorAll<HTMLButtonElement>('.project-chat-scope button')].find(item => item.textContent === 'Agenten')!.click(); });
     // Opening the host loads the hub and then its feed via separate Suspense boundaries.
     for (let i = 0; i < 4 && !text(); i++) await act(async () => { await vi.dynamicImportSettled(); });
     expect(text(), document.querySelector('.project-chat-host')?.textContent?.slice(-250)).toBeInstanceOf(HTMLTextAreaElement);

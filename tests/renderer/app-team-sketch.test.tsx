@@ -89,7 +89,6 @@ function team(projects: Shared[]) {
 it('leads from a drawing in the team chat to the shared whiteboard, and stays there while text is unsaved', async () => {
   const { host, settle, press, openChat, chatOpen, shown } = await team([plan]);
   await openChat();
-  await press('Team');
   await press('Auf dem Team-Whiteboard ansehen');
   await settle(() => host.querySelector('[data-testid=whiteboard]'));
   expect(shown()).toBe('Ablauf');
@@ -111,7 +110,6 @@ it('keeps a drawing in its own project', async () => {
   const { settle, press, openChat, choose, shown } = await team([plan, { ...plan, id: 'other', name: 'Zweites' }]);
   await choose('project');
   await openChat();
-  await press('Team');
   await press('Auf dem Team-Whiteboard ansehen');
   await settle(() => shown() === 'Ablauf');
   await choose('other');
@@ -129,7 +127,6 @@ it('shows a private drawing only while the project is shared the way the chat kn
       queue: { projectId: 'local', state: 'off', templateWorkflowId: null, activeWorkflowId: null, pauseReason: null, completedCount: 0, updatedAt: null } }) as unknown as ProjectSnapshot,
   });
   await openChat();
-  await press('Privat');
   await press('Show');
   await settle(() => shown() === 'Bauplan');
   link = { workspaceId: 'someone' };

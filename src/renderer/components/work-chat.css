@@ -54,6 +54,7 @@
 }
 .work-write button:disabled { opacity: .55; cursor: default; }
 .work-write [role="alert"], .work-write [role="status"], .work-consent { margin: 0 0 8px; overflow-wrap: anywhere; }
+.work-write .work-field + small { display: block; margin: 8px 0 0; }
 .work-write [role="alert"] { color: var(--danger, var(--text)); }
 .work-consent { align-items: flex-start; }
 .work-write input[type=checkbox] { width: 15px; height: 15px; margin: 2px 0; flex: none; accent-color: var(--accent); }

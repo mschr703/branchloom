@@ -11,18 +11,21 @@ import { teamAccessText, teamRoleName } from './team-access-language';
 import { shownFailure } from '../phrase-book';
 import { teamFailure } from '../team-failure';
 import { isTransportOutage } from '../failure-text';
-import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { HostedTeamWorkspace } from '../../main/team-local-service';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
 import type { AssignableTeamRole } from '../../main/team-workspace';
 import { TEAM_MEMBER_COLORS, memberColor, type TeamMemberColor } from '../../shared/team-member-color';
 import type { TeamPresenceMember } from '../../shared/team-presence';
-import { ArrowDown, ArrowUpDown, MessagesSquare, Palette, KeyRound, RefreshCw, Search, Settings2, UserCog, UserPlus, Users, Workflow } from 'lucide-react';
+import { ArrowUpDown, MessagesSquare, MonitorSmartphone, MoreHorizontal, Palette, KeyRound, RefreshCw, Search, Settings2, UserCog, UserPlus, Users, Workflow } from 'lucide-react';
 import { TeamPeopleActivity, useTeamPeopleActivity, type PeopleSnapshot } from './TeamPeopleActivity';
 import { TeamAccessDialog, TeamEntry } from './TeamAccess';
+import { MANAGER } from '../team-mentions';
 import { teamOffers, type TeamOffers } from '../team-offers';
 export { TeamAccessDialog } from './TeamAccess';
 import { TeamAccountButton } from './TeamAccountDialog';
+import { BoardTools } from './BoardTools';
+import type { AskManager } from './TeamManagerCard';
 import { ManagedTeamProjects } from './ManagedTeamProjects';
 import { ProjectRepositories } from './ProjectRepositories';
 import { TeamProjectProfile } from './TeamProjectProfile';
@@ -73,14 +76,14 @@ type MemberSort = 'role' | 'name' | 'access';
 const roleOrder: Record<HostedMember['role'], number> = { owner: 0, admin: 1, editor: 2, developer: 3, viewer: 4 };
 const memberCollator = (language: LanguagePreference) => new Intl.Collator(languageLocale(language), { sensitivity: 'base', numeric: true });
 
-type MemberAccessKey = 'read' | 'noProject' | 'additional' | 'draftPermissions' | 'editDraft' | 'collaborate';
+type MemberAccessKey = 'read' | 'noProject' | 'additional' | 'draftPermissions' | 'editDrafts' | 'manageTasks';
 
 function memberAccessKey(member: HostedMember, projectDefault: HostedTeamWorkspace['defaultMemberAccess']): MemberAccessKey {
   const access = member.role === 'owner' ? 'edit' : member.projectAccess ?? projectDefault;
   if (access !== 'edit') return access === 'read' ? 'read' : 'noProject';
   if (member.role === 'viewer') return member.extraCapabilities.some(capability => capability !== 'read') ? 'additional' : 'read';
-  if (member.role === 'developer') return member.extraCapabilities.some(capability => capability !== 'read' && capability !== 'edit_draft') ? 'draftPermissions' : 'editDraft';
-  return 'collaborate';
+  if (member.role === 'developer') return member.extraCapabilities.some(capability => capability !== 'read' && capability !== 'edit_draft') ? 'draftPermissions' : 'editDrafts';
+  return 'manageTasks';
 }
 
 function accessOrder(member: HostedMember, projectDefault: HostedTeamWorkspace['defaultMemberAccess']): number {
@@ -99,15 +102,10 @@ export function sortTeamMembers(members: HostedMember[], sort: MemberSort, proje
 
 export { memberMonogram };
 
-function projectMemberAccess(member: TeamProjectMember, language: LanguagePreference, showAgent = true): string {
+/** What this person may do with cards. The right to start agents always stands on its own line. */
+function projectMemberAccess(member: TeamProjectMember, language: LanguagePreference): string {
   const t = teamProjectText[language];
-  if (showAgent && member.canStartAgent) {
-    if (member.canManageTask) return t.tasksAgents;
-    return member.canEditDraft ? t.draftsAgents : t.runAgents;
-  }
-  if (member.canManageTask) return t.manageTasks;
-  if (member.canEditDraft) return t.editDrafts;
-  return t.read;
+  return member.canManageTask ? t.manageTasks : member.canEditDraft ? t.editDrafts : t.read;
 }
 
 const assignableRoles: AssignableTeamRole[] = ['admin', 'editor', 'developer', 'planner', 'viewer'];
@@ -232,7 +230,7 @@ export function TeamMemberRoleControl({ member, workspaceId, projectScope, offer
 }
 
 export function TeamMemberOverview({ hosted, projectMembers, rosterError, currentMemberId, fallbackMember, onRefresh,
-  workspaceId, projectId, onRoleChanged, agentAccess, canAssignColors = false, onOpenCard, offers, ...snapshot }: PeopleSnapshot & {
+  workspaceId, projectId, onRoleChanged, agentAccess, canAssignColors = false, onOpenCard, onAskGrant, offers, ...snapshot }: PeopleSnapshot & {
   hosted: HostedTeamWorkspace | null;
   projectMembers?: TeamProjectMember[] | null;
   rosterError?: string;
@@ -247,6 +245,8 @@ export function TeamMemberOverview({ hosted, projectMembers, rosterError, curren
   offers?: TeamOffers;
   canAssignColors?: boolean;
   onOpenCard?: (cardId: string) => void;
+  /** Prepares a message to the owner in the team chat. The person sends it. */
+  onAskGrant?: () => void;
 }) {
   const language = useUiLanguage();
   const t = teamProjectText[language];
@@ -256,8 +256,6 @@ export function TeamMemberOverview({ hosted, projectMembers, rosterError, curren
   const [sort, setSort] = useState<MemberSort | 'online'>('role');
   const [canManageAgents, setCanManageAgents] = useState(false);
   const [query, setQuery] = useState('');
-  const setup = useRef<HTMLDivElement>(null);
-  const setupId = useId();
   const activity = useTeamPeopleActivity(snapshot);
   const byId = new Map(projectMembers?.map((row) => [row.id, row]));
   const projectSetup = !hosted && workspaceId && projectId && (agentAccess === 'owner' || agentAccess === 'start');
@@ -287,36 +285,30 @@ export function TeamMemberOverview({ hosted, projectMembers, rosterError, curren
   const needle = query.trim().toLocaleLowerCase(languageLocale(language));
   const matches = people?.filter(({ member }) => member.displayName.toLocaleLowerCase(languageLocale(language)).includes(needle));
 
+  /** The owner gives the right to start agents to members who may at least edit drafts. */
+  const grants = (member: TeamProjectMember) => Boolean(workspaceId && projectId && onRoleChanged && agentAccess === 'owner' && canManageAgents &&
+    member.id !== currentMemberId && member.projectAccess === 'edit' && member.canEditDraft &&
+    !member.planningOnly && !member.codePaused && (member.role === 'developer' || member.role === 'editor'));
+
   function projectAccess(member: TeamProjectMember) {
-    if (!workspaceId || !projectId || !onRoleChanged || agentAccess !== 'owner' || !canManageAgents ||
-      member.id === currentMemberId || member.projectAccess !== 'edit' || !member.canEditDraft ||
-      member.planningOnly || member.codePaused || (member.role !== 'developer' && member.role !== 'editor')) {
-      if (remoteOwner && member.projectAccess === 'read' && member.role !== 'viewer' && member.role !== 'owner')
-        return t.separate;
-      return projectMemberAccess(member, language);
-    }
-    return <><span className="team-grant-description">{projectMemberAccess(member, language, false)}</span>
-      <TeamAgentStartControl key={`${workspaceId}:${projectId}:${member.id}:${member.roleRevision}`}
-        workspaceId={workspaceId} projectId={projectId} member={member} onSaved={onRoleChanged} />
-      {currentMemberId && <TeamShareSwitch workspaceId={workspaceId} projectId={projectId} memberId={currentMemberId}
-        member={member} onSaved={onRoleChanged} />}</>;
+    if (remoteOwner && member.projectAccess === 'read' && member.role !== 'viewer' && member.role !== 'owner') return t.separate;
+    return <><span>{projectMemberAccess(member, language)}</span>
+      {grants(member) ? <TeamAgentStartControl key={`${workspaceId}:${projectId}:${member.id}:${member.roleRevision}`}
+        workspaceId={workspaceId!} projectId={projectId!} member={member} onSaved={onRoleChanged!} />
+        : member.canStartAgent && <small>{t.runAgents}</small>}</>;
   }
 
-  return <section className="team-members-overview team-people" aria-label={t.members} data-setup={Boolean(projectSetup)}>
+  return <section className="team-members-overview team-people" aria-label={t.members}>
     <div className="team-people-directory">
       <div className="team-section-heading">
         <h3>{count !== undefined ? `${count} ${language === 'ru' ? russianCountForm(count, 'участник', 'участника', 'участников') : count === 1 ? t.member : t.members}` : t.members}</h3>
         {activity.status === 'live' && onlineCount !== undefined &&
           <span className="team-online-count" data-live={onlineCount > 0}>{onlineCount} {t.online}</span>}
-        {projectSetup && <button type="button" className="text-button team-people-setup-jump" aria-controls={setupId}
-          onClick={() => { setup.current?.focus(); setup.current?.scrollIntoView?.({ block: 'nearest' }); }}>
-          {t.status} <ArrowDown size={14} aria-hidden="true" />
-        </button>}
         <div className="team-members-controls">
           {people && (people.length > 5 || query) && <label className="team-member-search"><Search size={15} aria-hidden="true" />
             <input type="search" aria-label={t.searchMember} placeholder={t.searchMember} value={query} onChange={(event) => setQuery(event.target.value)} />
           </label>}
-          {people && <label><ArrowUpDown size={14} aria-hidden="true" /><select title={t.sortMembers} aria-label={t.sortMembers} value={sort}
+          {people && (people.length > 5 || sort !== 'role') && <label><ArrowUpDown size={14} aria-hidden="true" /><select title={t.sortMembers} aria-label={t.sortMembers} value={sort}
             onChange={(event) => setSort(event.currentTarget.value as typeof sort)}>
             <option value="role">{t.role}</option><option value="name">{t.name}</option><option value="access">{t.projectAccess}</option>
             {(activity.status === 'live' || sort === 'online') &&
@@ -330,7 +322,7 @@ export function TeamMemberOverview({ hosted, projectMembers, rosterError, curren
         {activity.status === 'loading' ? t.liveLoading : t.liveUnavailable}
       </p>}
       {matches?.length ? <div className="team-member-columns" aria-hidden="true">
-        <span>{t.nameRole}</span><span>{t.activity}</span><span>{t.projectAccess}</span><span />
+        <span>{t.nameRole}</span><span>{t.activity}</span><span>{t.agents}</span><span>{t.projectAccess}</span><span />
       </div> : null}
       {matches && !matches.length && <p className="team-workspace-muted" role="status">
         {needle ? t.noMatch : t.noneVisible}
@@ -340,7 +332,11 @@ export function TeamMemberOverview({ hosted, projectMembers, rosterError, curren
         const self = member.id === currentMemberId;
         const scope = workspaceId && projectId && currentMemberId && hasAccess
           ? { workspaceId, projectId, memberId: member.id, expectedMemberId: currentMemberId } : undefined;
-        const canColor = hasAccess && (local ? self || localOwner : (self || canAssignColors) && project?.colorRevision !== undefined);
+        const canColor = Boolean(workspaceId && projectId && onRoleChanged && hasAccess &&
+          (local ? self || localOwner : (self || canAssignColors) && project?.colorRevision !== undefined));
+        const roleHere = local && localOwner && workspaceId && onRoleChanged && !self && local.role !== 'owner';
+        const roleRemote = remoteOwner && workspaceId && onRoleChanged && project && !self && project.role !== 'owner';
+        const shares = Boolean(currentMemberId && project && grants(project));
         return <li key={member.id}>
           <span className="team-member-avatar" data-live={live}
             data-color={memberColor(member.id, profile.colorKey)} aria-hidden="true">{memberMonogram(member.displayName)}
@@ -356,40 +352,51 @@ export function TeamMemberOverview({ hosted, projectMembers, rosterError, curren
             {project?.githubDue && <small className="team-member-github">{githubDeadlineText(language)('until', {
               date: new Date(project.githubDue).toLocaleDateString(languageLocale(language), { dateStyle: 'medium' }) })}</small>}
           </div>
-          {hasAccess ? <TeamPeopleActivity member={profile} activity={activity} onOpenCard={onOpenCard}>
-            {project && <TeamMemberProviders member={project} onSaved={onRoleChanged}
-              scope={self && workspaceId && projectId && onRoleChanged ? { workspaceId, projectId, expectedMemberId: member.id } : undefined} />}
-          </TeamPeopleActivity>
+          {hasAccess ? <TeamPeopleActivity member={profile} activity={activity} onOpenCard={onOpenCard} />
             : <span className="team-member-evidence" />}
+          <div className="team-member-agents">{hasAccess && project && <TeamMemberProviders member={project} onSaved={onRoleChanged}
+            scope={self && workspaceId && projectId && onRoleChanged ? { workspaceId, projectId, expectedMemberId: member.id } : undefined} />}</div>
           <div className="team-member-access">
             {!hasAccess ? t.noProject : localAccess ? t[localAccess] : project && projectAccess(project)}
             {hasAccess && project?.codePaused && !self && <small>{g('paused')}</small>}
           </div>
-          <div className="team-member-actions" onKeyDown={(event) => {
-            if (event.key !== 'Escape') return;
-            const details = event.currentTarget.querySelector<HTMLDetailsElement>('details[open]');
-            if (details) { details.open = false; details.querySelector('summary')?.focus(); }
-          }}>
-            {local && localOwner && workspaceId && onRoleChanged && !self && local.role !== 'owner' &&
-              <TeamMemberRoleControl member={local} workspaceId={workspaceId} offers={offers} onSaved={onRoleChanged} />}
-            {remoteOwner && workspaceId && onRoleChanged && project && !self && project.role !== 'owner' &&
-              <TeamMemberRoleControl key={`${workspaceId}:${remoteOwner.projectId}:${remoteOwner.expectedMemberId}:${project.id}:${project.roleRevision}`}
-                member={project} workspaceId={workspaceId} projectScope={remoteOwner} offers={offers} onSaved={onRoleChanged} />}
-            {workspaceId && projectId && onRoleChanged && canColor &&
-              <TeamMemberColorControl key={`${workspaceId}:${projectId}:${member.id}`} member={profile}
-                workspaceId={workspaceId} projectId={projectId} onSaved={onRoleChanged} />}
+          <div className="team-member-actions">
+            {(roleHere || roleRemote || canColor || shares) && <details name="member-menu" className="team-member-menu"
+              onBlur={event => {
+                if (!event.currentTarget.contains(event.relatedTarget) && event.relatedTarget) event.currentTarget.open = false;
+              }}
+              onKeyDown={event => {
+                if (event.key !== 'Escape') return;
+                // An open choice inside closes first, then the menu.
+                const open = event.currentTarget.querySelector<HTMLDetailsElement>('details[open]') ?? event.currentTarget;
+                if (open.open) { open.open = false; open.querySelector('summary')?.focus(); }
+              }}>
+              <summary aria-label={`${t.rowMenu} ${member.displayName}`} title={`${t.rowMenu} ${member.displayName}`}><MoreHorizontal size={17} aria-hidden="true" /></summary>
+              <div className="team-member-menu-content">
+                {roleHere && <TeamMemberRoleControl member={local} workspaceId={workspaceId} offers={offers} onSaved={onRoleChanged} />}
+                {roleRemote && <TeamMemberRoleControl key={`${workspaceId}:${remoteOwner.projectId}:${remoteOwner.expectedMemberId}:${project.id}:${project.roleRevision}`}
+                  member={project} workspaceId={workspaceId} projectScope={remoteOwner} offers={offers} onSaved={onRoleChanged} />}
+                {canColor && <TeamMemberColorControl key={`${workspaceId}:${projectId}:${member.id}`} member={profile}
+                  workspaceId={workspaceId!} projectId={projectId!} onSaved={onRoleChanged!} />}
+                {shares && <TeamShareSwitch workspaceId={workspaceId!} projectId={projectId!} memberId={currentMemberId!}
+                  member={project!} onSaved={onRoleChanged!} />}
+              </div>
+            </details>}
           </div>
         </li>;
       })}</ul> : rosterError ? <p className="inline-error" role="alert">{t.membersError} {shownFailure(language, rosterError)}</p>
         : <p className="team-workspace-muted" role="status">{fallbackMember ? t.membersLoading : t.rosterLoading}</p>}
       {!hosted && (agentAccess === 'ask' || agentAccess === 'planning') &&
-        <p className="team-agent-request">{agentAccess === 'ask' ? t.approval : teamAccessText[language].plannerHint}</p>}
+        <div className="team-agent-request"><p>{agentAccess === 'ask' ? t.approval : teamAccessText[language].plannerHint}</p>
+          {agentAccess === 'ask' && onAskGrant && <button type="button" className="secondary-button small" onClick={onAskGrant}>{t.askGrant}</button>}
+        </div>}
       {!hosted && agentAccess === 'paused' && <div className="team-agent-request">
         <p>{g('youArePaused')}</p>
         {identity && <button type="button" className="secondary-button" onClick={() => identity.open({ page: 'github' })}>{g('connect')}</button>}
       </div>}
     </div>
-    {projectSetup && <div ref={setup} id={setupId} tabIndex={-1} className="team-people-setup">
+    {projectSetup && <div className="team-people-setup">
+      <h3>{t.setup}</h3>
       <TeamAgentSetupPanel key={`${currentMemberId}:${agentAccess}`} workspaceId={workspaceId} projectId={projectId} memberId={currentMemberId || undefined}
         owner={agentAccess === 'owner'} onGrantsAvailable={setCanManageAgents} />
     </div>}
@@ -410,7 +417,7 @@ interface Props {
   onSignedOut?: (workspaceId: string) => void;
   onOpenCard?: (cardId: string, requestId?: string) => void;
   onOpenDiscussion?: (target: { workspaceId: string; projectId: string; memberId: string;
-    topicCardId: string | null; runId?: string }) => void;
+    topicCardId: string | null; runId?: string; /** Text for the empty message field. */ draft?: string }) => void;
   onOpenWhiteboard?: (nodeId: string) => void;
   onOpenCalendar?: (event?: { id: string; startsAt: string }) => void;
   registerLeaveGuard?: (guard: () => boolean) => () => void;
@@ -421,6 +428,8 @@ interface Props {
   focusManager?: number;
   handoffFocus?: DeviceManagerScope;
   onManagerNavigate?: ManagerNavigate;
+  /** Opens the private conversation with the manager and, with `send`, asks there right away. */
+  onAskManager?: AskManager;
   chatOverlayProjectId?: string | null;
 }
 
@@ -438,7 +447,7 @@ export function TeamWorkspaceView(props: Props) {
 
 function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localOwner, area = 'team', onConnected, onSignedOut, onOpenDiscussion,
   onOpenCard, onOpenWhiteboard, onOpenCalendar, registerLeaveGuard, focusPlanRequest, focusDiscussion,
-  focusCalendar, focusWhiteboard, focusManager, handoffFocus, onManagerNavigate, chatOverlayProjectId }: Props & { workspaceId: string; projectId: string }) {
+  focusCalendar, focusWhiteboard, focusManager, handoffFocus, onManagerNavigate, onAskManager, chatOverlayProjectId }: Props & { workspaceId: string; projectId: string }) {
   const language = useUiLanguage();
   const t = teamProjectText[language];
   const [access, setAccess] = useState<'start' | 'invite' | 'rights' | null>(null);
@@ -530,16 +539,22 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
   // Keep the current tab and its drafts if the host becomes available while
   // a standalone conversation is already open.
   const modalChat = workArea !== 'discussion' && selectedProject && memberId && projectId ? onOpenDiscussion : undefined;
-  const openDiscussion = (topicCardId: string | null = null, runId?: string, fromNotification = false) => {
+  const openDiscussion = (topicCardId: string | null = null, runId?: string, fromNotification = false, draft?: string) => {
     if (!allowLeave()) return;
     if (modalChat) {
-      modalChat({ workspaceId, projectId, memberId, topicCardId, ...(topicCardId && runId ? { runId } : {}) });
+      modalChat({ workspaceId, projectId, memberId, topicCardId, ...(topicCardId && runId ? { runId } : {}), ...(draft && { draft }) });
       return;
     }
     setManagerRunFocus(current => !fromNotification && topicCardId && runId
       ? { cardId: topicCardId, runId, token: (current?.token ?? 0) + 1 } : null);
     setWorkArea('discussion');
   };
+  const host = members?.find(member => member.role === 'owner')?.displayName;
+  /** Both only prepare a message. Nothing goes to the team before the person sends it. */
+  const mayWrite = !archived && !managerOffline && !!selectedProject?.canEditDraft;
+  const askGrant = mayWrite && modalChat && host
+    ? () => openDiscussion(null, undefined, false, `@${host} ${t.grantMessage}`) : undefined;
+  const askInTeam = mayWrite ? () => openDiscussion(null, undefined, false, `@${MANAGER.name} `) : undefined;
   const openManagerRun = (cardId: string, runId: string) => openDiscussion(cardId, runId);
 
   useEffect(() => {
@@ -690,6 +705,11 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
     </>}</DecisionParts>
   </div>;
 
+  const managerActivity = <TeamManagerActivity {...scoped} expectedMemberId={memberId} isOwner={owner && !archived} coordinationCards={board?.cards} visibleCards={board?.cards.map((card) => card.id) ?? []}
+            onOpenCard={openCard} onOpenRun={openManagerRun}
+            onOpenCalendar={() => onOpenCalendar?.()} onOpenCalendarEvent={(event) => onOpenCalendar?.(event)} />;
+  const activityWithManager = !archived && deviceManager && board && (!managerOffline || managerEditing);
+
   return <div className="team-workspace-page standard-page">
     <div key={memberId} className="team-workspace-content">
       <header className="team-workspace-header">
@@ -702,20 +722,19 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
           </div>}
         </div>
         <div className="team-workspace-header-actions">
-          {selectedProject && memberId && !localOwner && !error && !archived && (workArea !== 'manager' || !deviceManager) &&
-            <ProjectPlanningButton scope={{ projectId, team: { workspaceId, expectedMemberId: memberId } }}
-              limitation={planningLimitation(admin, selectedProject)} onApplied={refreshMembers} />}
-          {identity && <button className="text-button" type="button" onClick={() => identity.open({ page: 'teams' })}>{a('teams')}</button>}
-          {identity && localOwner && owner && selectedProject && <button className="text-button" type="button"
-            onClick={() => identity.open({ page: 'devices', projectId })}>{a('devices')}</button>}
           {cloud && !identity?.personal?.teams.some(team => team.workspaceId === workspaceId) && onSignedOut && (!memberId || memberId === cloud.memberId) && <TeamAccountButton workspaceId={workspaceId}
             profileScope={selectedProject && !archived && memberId ? { workspaceId, projectId, memberId, expectedMemberId: memberId } : undefined}
             onProfileSaved={refreshMembers} displayName={cloud.displayName} onSignedOut={onSignedOut} onReconnected={onConnected} />}
-          <button type="button" className="text-button team-add-access" title={t.redeem} aria-label={t.redeem}
-            onClick={() => identity ? identity.open({ page: 'join' }) : setAccess('start')}><KeyRound size={16} /><span>{t.redeem}</span></button>
-          {owner && selectedProject && !archived ? <button type="button" className="text-button team-manage-access" title={t.manageAccess} aria-label={t.manageAccess}
-            onClick={() => setAccess('rights')}><Settings2 size={16} aria-hidden="true" /><span>{t.permissions}</span></button> : null}
           {owner && selectedProject && !archived ? <button type="button" className="primary-button" onClick={() => setAccess('invite')}><UserPlus size={16} />{t.invite}</button> : null}
+          <BoardTools language={language}>
+            {owner && selectedProject && !archived ? <button type="button" className="secondary-button team-manage-access"
+              onClick={() => setAccess('rights')}><Settings2 size={16} aria-hidden="true" />{t.manageAccess}</button> : null}
+            {identity && <button className="secondary-button" type="button" onClick={() => identity.open({ page: 'teams' })}><Users size={16} aria-hidden="true" />{a('teams')}</button>}
+            {identity && localOwner && owner && selectedProject && <button className="secondary-button" type="button"
+              onClick={() => identity.open({ page: 'devices', projectId })}><MonitorSmartphone size={16} aria-hidden="true" />{a('devices')}</button>}
+            <button type="button" className="secondary-button team-add-access"
+              onClick={() => identity ? identity.open({ page: 'join' }) : setAccess('start')}><KeyRound size={16} aria-hidden="true" />{t.redeem}</button>
+          </BoardTools>
         </div>
       </header>
       {status}
@@ -731,21 +750,22 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
             }}>
             <Icon aria-hidden="true" size={16} />{t[item]}</button>)}
         </nav>
-        {owner && !localOwner && (currentMember?.role === 'owner' && (archived || currentMember.projectAccess === 'edit') ||
-          !currentMember && Boolean(rosterError)) &&
-          <ManagedTeamProjects {...scoped} expectedMemberId={memberId} visible={membersVisible}
-            offline={managerOffline} onChanged={refreshMembers} />}
-        {workArea === 'members' && !managerOffline && !archived && memberId &&
-          <ProjectRepositories {...scoped} expectedMemberId={memberId} covered={!!access} />}
-        {workArea === 'members' && workspace.githubDeadlines && owner && !managerOffline && !archived &&
-          <TeamGithubDeadlines workspaceId={workspaceId} expectedMemberId={memberId} onChanged={refreshMembers} />}
         {workArea === 'members' && <TeamMemberOverview {...scoped} hosted={hosted} projectMembers={members}
           rosterError={rosterError} currentMemberId={memberId} fallbackMember={workspace.member}
           onRoleChanged={archived ? undefined : refreshMembers} onRefresh={refreshMembers} presence={presence} presenceState={presenceState}
           canAssignColors={owner && !archived} agentAccess={agentAccess} offers={teamOffers(workspace)} cards={board?.cards} recentMemberRuns={board?.recentMemberRuns}
-          observedAt={board?.observedAt} readStartedAt={readStartedAt} boardUnavailable={Boolean(error)} onOpenCard={onOpenCard} />}
+          observedAt={board?.observedAt} readStartedAt={readStartedAt} boardUnavailable={Boolean(error)} onOpenCard={onOpenCard} onAskGrant={askGrant} />}
+        {workArea === 'members' && !managerOffline && !archived && memberId &&
+          <ProjectRepositories {...scoped} expectedMemberId={memberId} covered={!!access} />}
+        {workArea === 'members' && workspace.githubDeadlines && owner && !managerOffline && !archived &&
+          <TeamGithubDeadlines workspaceId={workspaceId} expectedMemberId={memberId} onChanged={refreshMembers} />}
+        {owner && !localOwner && (currentMember?.role === 'owner' && (archived || currentMember.projectAccess === 'edit') ||
+          !currentMember && Boolean(rosterError)) &&
+          <ManagedTeamProjects {...scoped} expectedMemberId={memberId} visible={membersVisible}
+            offline={managerOffline} onChanged={refreshMembers} />}
         {/* Unmount the covered manager too. A modal on the same window doesn't trigger blur or visibilitychange. */}
-        {workArea === 'manager' && projectId !== chatOverlayProjectId && <>
+        {workArea === 'manager' && projectId === chatOverlayProjectId && <p className="team-workspace-muted">{t.chatOpen}</p>}
+        {workArea === 'manager' && projectId !== chatOverlayProjectId && <div className="team-manager-area">
           {archived ? <p className="team-workspace-muted">{t.openActive}</p> : deviceManager ? board && (!managerOffline || managerEditing)
             ? <DeviceTeamManager key={JSON.stringify([memberId, currentMember?.roleRevision, deputy.acting?.id])}
               {...scoped} memberId={memberId} board={board} onOpenCard={onOpenCard} onOpenRun={openManagerRun}
@@ -753,10 +773,15 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
               onPrivateWork={setPrivateWork} onManagerNavigate={onManagerNavigate} onPlanApplied={refreshMembers}
               onFocusHandoffs={openHandoffs && handoffFocus?.memberId === memberId ? () => setOpenHandoffs(false) : undefined}
               profileAssignment={deputy.acting && deputy.current ? { id: deputy.acting.id, revision: deputy.current.revision } : undefined}
-              offline={managerOffline} onEditing={setManagerEditing} />
+              offline={managerOffline} onEditing={setManagerEditing} onAskPrivately={onAskManager}>{managerActivity}</DeviceTeamManager>
             : <p className="team-workspace-muted" role="status">{t.needAccess}</p>
             : <TeamManagerSettingsPanel workspaceId={workspaceId} expectedMemberId={memberId} isOwner={owner} localOwner={Boolean(localOwner)}
-              onQuestion={!managerOffline && !owner && selectedProject.canEditDraft ? () => openDiscussion() : undefined} />}
+              scope={{ ...scoped, memberId }} host={host} hosts={members?.filter(member => member.role === 'owner' || member.role === 'admin').map(member => member.id)}
+              onAskPrivately={managerOffline ? undefined : onAskManager} onQuestion={owner ? undefined : askInTeam}>
+              {!localOwner && !managerOffline && !planningLimitation(admin, selectedProject) && <ProjectPlanningButton className="secondary-button"
+                scope={{ projectId, team: { workspaceId, expectedMemberId: memberId } }} onApplied={refreshMembers} />}
+            </TeamManagerSettingsPanel>}
+          {!activityWithManager && managerActivity}
           {!archived && !managerOffline && <TeamManagerDeputyPanel key={'deputy:' + memberId} state={deputy} owner={owner} members={members ?? []} />}
           {board && memberId && !managerOffline && !archived && !codeLimit && <TeamJointResults key={'joint:' + memberId} {...scoped} memberId={memberId}
             board={board} members={members} onCard={managerEditing ? undefined : onOpenCard} />}
@@ -767,21 +792,17 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
           {board && memberId && !localOwner && !managerOffline && currentMember?.canStartAgent && selectedProject.canStartAgent &&
             typeof window.studio.localTeamUsage === 'function' && <LocalTeamUsage key={'usage:' + memberId} {...scoped}
               expectedMemberId={memberId} cardTitles={new Map(board.cards.map(item => [item.id, item.title]))}
-              refreshKey={board.recentMemberRuns?.map(row => row.runId + row.state).join('|')} />}
-          <TeamManagerActivity {...scoped} expectedMemberId={memberId} isOwner={owner && !archived} coordinationCards={board?.cards} visibleCards={board?.cards.map((card) => card.id) ?? []}
-            onOpenCard={openCard} onOpenRun={openManagerRun}
-            onOpenCalendar={() => onOpenCalendar?.()} onOpenCalendarEvent={(event) => onOpenCalendar?.(event)} />
-        </>}
+              quiet refreshKey={board.recentMemberRuns?.map(row => row.runId + row.state).join('|')} />}
+        </div>}
         {memberId && !modalChat && <div hidden={workArea !== 'discussion'}>
           <TeamChatChannel {...scoped} memberId={memberId} canPost={!archived && selectedProject.canEditDraft}
             canPropose={!archived && selectedProject.canProposePlan} canAskManager={owner && !archived} localOwner={Boolean(localOwner)}
             canUseDescriptions={!archived && selectedProject.canStartAgent}
             canPlanProject={!archived && !planningLimitation(admin, selectedProject)} onPlanApplied={refreshMembers}
-            handoffs={deviceManager && board?.projectPauseState === 'active' && !!board.cards.length && board.queueState !== 'running'}
             deviceMode={deviceManager && !managerOffline ? 'inline' : undefined} deviceDeputy={deputy.acting}
             deviceDeputyRevision={deputy.acting ? deputy.current?.revision : undefined}
             onDeviceManager={() => { if (allowLeave()) setWorkArea('manager'); }} onOpenCard={onOpenCard} onRecheck={refreshMembers}
-            onPrivateWork={setPrivateWork} onQuestionWork={setQuestionWork} canDecide={admin && selectedProject.canAcceptPlan}
+            onPrivateWork={setPrivateWork} onQuestionWork={setQuestionWork} onAskPrivately={archived ? undefined : onAskManager}
             onManagerNavigate={!archived && !managerOffline ? onManagerNavigate : undefined}
             topicCards={board?.cards.map(({ id, title }) => ({ id, title })) ?? []}
             focusTopic={managerRunFocus ?? (focusDiscussion && isHere(focusDiscussion) ?

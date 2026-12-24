@@ -42,7 +42,7 @@ it('opens project planning from a teammate’s general request, keeping the card
       <TeamProjectChatPane projectId="remote" remoteWorkspaceId="team" expectedMemberId="admin" active />
     </ProjectChatHost>));
     const open = view.host.querySelector<HTMLButtonElement>('.team-message-actions .pp-open')!;
-    expect(open.textContent).toBe('Projekt aus Nachricht planen');
+    expect(open.textContent).toBe('Board nach dieser Nachricht ordnen');
     expect(projectPlanning).not.toHaveBeenCalled();
     open.focus();
     await act(async () => open.click());
@@ -219,7 +219,7 @@ it('opens an empty board in a private manager pane and keeps the channel draft u
     await act(async () => view.root.render(<TeamProjectChatPane projectId="remote" remoteWorkspaceId="team"
       onPrivateChange={onPrivateChange} active />));
     await input('#team-discussion-body', 'Team draft');
-    await click('Lou privat fragen');
+    await click('Privat fragen');
     expect(onPrivateChange).toHaveBeenLastCalledWith(true);
     expect(view.host.querySelector('.manager-in-chat')?.textContent).toContain('Nur für dich');
     expect(view.host.querySelector<HTMLTextAreaElement>('.manager-in-chat textarea')?.value).toBe('');
@@ -394,6 +394,54 @@ it.each(['active', 'reaccepted', 'different team', 'role lost', 'archived', 'pro
     } finally { await view.unmount(); vi.useRealTimers(); }
   });
 
+it.each([
+  ['Hosted team: Coordinator is unavailable.', true], ['Coordinator request failed (HTTP 503).', true],
+  ['Team access was revoked or is unavailable.', false],
+])('opens by itself once the team server answers again, but never repeats a refusal (%s)', async (reason, repeats) => {
+  vi.useFakeTimers();
+  let offline = true;
+  const teamWorkspace = vi.fn(async () => {
+    if (offline) throw Error("Error invoking remote method 'team-workspace': Error: " + reason);
+    return { member: { id: 'editor', role: 'editor' }, projects: [{ id: 'project', canEditDraft: true, canProposePlan: true }] };
+  });
+  const wait = (ms = 4_000) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  const visible = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  const view = await mount({ teamWorkspace, teamProjectLink: vi.fn().mockResolvedValue({ workspaceId: 'ws' }),
+    listTeamProjectMessages: vi.fn().mockResolvedValue([]), teamBoard: vi.fn().mockResolvedValue({ cards: [] }) });
+  try {
+    const notice = view.host.querySelector('[role=alert]')!;
+    expect(teamWorkspace).toHaveBeenCalledTimes(1);
+    await wait();
+    expect(teamWorkspace).toHaveBeenCalledTimes(repeats ? 2 : 1);
+    // The note stays put between two attempts.
+    expect(view.host.querySelector('[role=alert]')).toBe(notice);
+    expect(view.host.querySelector('[role=status]')).toBeNull();
+    visible.mockReturnValue(true);
+    await wait(20_000);
+    expect(teamWorkspace).toHaveBeenCalledTimes(repeats ? 2 : 1);
+    visible.mockReturnValue(false);
+    offline = false;
+    await wait();
+    expect(view.host.querySelector('#team-discussion-body') !== null).toBe(repeats);
+    expect(view.host.querySelector('[role=alert]') === null).toBe(repeats);
+    if (repeats) return;
+    // Only the person asks again after a refusal.
+    await act(async () => view.host.querySelector<HTMLButtonElement>('[role=alert] button')!.click());
+    expect(view.host.querySelector('#team-discussion-body')).not.toBeNull();
+  } finally { await view.unmount(); visible.mockRestore(); vi.useRealTimers(); }
+});
+
+it('stops trying when the chat is closed', async () => {
+  vi.useFakeTimers();
+  const teamWorkspace = vi.fn().mockRejectedValue(Error('Coordinator is unavailable.'));
+  const view = await mount({ teamWorkspace, teamProjectLink: vi.fn().mockResolvedValue({ workspaceId: 'ws' }) });
+  try {
+    await act(async () => view.root.render(<TeamProjectChatPane projectId="project" active={false} />));
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(teamWorkspace).toHaveBeenCalledTimes(1);
+  } finally { await view.unmount(); vi.useRealTimers(); }
+});
+
 it('loads one scoped portrait for repeated authors, keeping the name recorded with the message', async () => {
   const message = { id: 'one', projectId: 'project', authorId: 'other', authorName: 'Earlier', body: 'Shared plan',
     createdAt: '2026-01-03T08:30:00Z' };
@@ -428,9 +476,13 @@ it('keeps the private device manager separate from shared messages for a verifie
   try {
     await act(async () => view.root.render(<TeamProjectChatPane projectId="remote" remoteWorkspaceId="team"
       onDeviceManager={onDeviceManager} active />));
-    expect(view.host.querySelector('.team-manager-configure, .team-discussion-ask-button')).toBeNull();
-    const button = view.host.querySelector<HTMLButtonElement>('.team-discussion-manager button')!;
-    expect(button.textContent).toContain('Reviewer privat fragen');
+    expect(view.host.querySelector('.team-manager-configure')).toBeNull();
+    // The header says which agent answers and where it runs.
+    const header = view.host.querySelector('.team-discussion-manager')!;
+    expect(header.textContent).toContain('Reviewer');
+    expect(header.textContent).toContain('auf diesem Gerät');
+    const button = header.querySelector('button')!;
+    expect(button.textContent).toBe('Privat fragen');
     await act(async () => button.click());
     expect(onDeviceManager).toHaveBeenCalledOnce();
     expect(requestTeamManagerReply).not.toHaveBeenCalled();
@@ -461,7 +513,7 @@ it('updates permissions in an open dock and closes the old conversation on a sam
 });
 
 it.each(['owner', 'admin', 'editor', 'viewer', 'archived', 'paused', 'unconfigured', 'empty', 'host'] as const)(
-  'offers only scoped manager shortcuts and never shares an owner profile with a %s', async mode => {
+  'names the agent of the team manager only on its own device and never shares an owner profile with a %s', async mode => {
     const member = { id: 'm', workspaceId: 'ws', revokedAt: null, role: ['editor', 'viewer', 'admin'].includes(mode) ? mode : 'owner' };
     const scope = { workspaceId: 'ws', projectId: 'remote', memberId: member.id };
     const canManage = ['admin', 'owner'].includes(member.role);
@@ -483,30 +535,23 @@ it.each(['owner', 'admin', 'editor', 'viewer', 'archived', 'paused', 'unconfigur
     try {
       await act(async () => view.root.render(<TeamProjectChatPane projectId="remote" remoteWorkspaceId="ws"
         expectedMemberId={member.id} onPrivateChange={vi.fn()} onManagerNavigate={navigate} active />));
-      const menu = view.host.querySelector<HTMLSelectElement>('.manager-navigation');
+      // The channel holds the conversation only. The other areas are in the menu of the app.
+      expect(view.host.querySelector('.manager-navigation')).toBeNull();
+      const header = view.host.querySelector('.team-discussion-manager')!;
       if (mode === 'archived' || mode === 'host') {
-        expect(menu).toBeNull();
         expect(view.host.querySelector('.manager-marked-questions')).toBeNull();
+        expect(header.textContent).not.toContain('Privat fragen');
+      } else if (member.role !== 'owner') {
+        expect(settings).not.toHaveBeenCalled();
+        expect(header.textContent).not.toContain('Lou');
+        expect(header.textContent).toContain('antwortet über');
+        expect(header.querySelector('.manager-marked-questions')).toBeNull();
       } else {
-        const choices = [...menu!.options].map(option => option.value);
-        expect(choices).toEqual(['', 'board', 'activity', ...(mode === 'owner' ? ['handoffs'] : []),
-          ...(member.role === 'owner' ? ['agents'] : []), 'calendar', ...(canManage ? ['decisions'] : [])]);
-        const header = view.host.querySelector('.team-discussion-manager')!;
-        if (member.role !== 'owner') {
-          expect(settings).not.toHaveBeenCalled();
-          expect(header.textContent).not.toContain('Lou');
-          expect(header.querySelector('.manager-marked-questions')).toBeNull();
-          expect(header.textContent?.includes('Öffentliche Frage')).toBe(mode !== 'viewer');
-        } else {
-          expect(header.textContent).toContain(mode === 'unconfigured' ? 'Privaten Manager einrichten' : 'Lou privat fragen');
-          expect(header.querySelector('.manager-marked-questions')).toBeTruthy();
-        }
-        await act(async () => {
-          menu!.value = 'activity';
-          menu!.dispatchEvent(new Event('change', { bubbles: true }));
-        });
-        expect(navigate).toHaveBeenCalledExactlyOnceWith('activity', scope);
+        expect(header.textContent?.includes('Lou')).toBe(mode !== 'unconfigured');
+        expect(header.textContent).toContain('Privat fragen');
+        expect(header.querySelector('.manager-marked-questions')).toBeTruthy();
       }
+      expect(navigate).not.toHaveBeenCalled();
       expect(followup).not.toHaveBeenCalled();
       expect(post).not.toHaveBeenCalled();
     } finally { await view.unmount(); }

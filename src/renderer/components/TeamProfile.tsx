@@ -118,7 +118,7 @@ export function ProfileButton({ scope, onSaved, disabled, compact, avatar }: Pro
       <span aria-hidden="true">{avatar.picture ? <Portrait value={avatar.picture} /> : memberMonogram(avatar.displayName)}</span>
     </button> : <button type="button" className={compact ? 'text-button profile-edit-link' : 'profile-action'}
       disabled={disabled} onClick={() => setOpen(true)} aria-label={t.editMine} title={t.editName} aria-haspopup="dialog">
-      <Pencil size={compact ? 13 : 16} aria-hidden="true" />{compact ? t.profile : t.editProfile}
+      <Pencil size={compact ? 13 : 16} aria-hidden="true" />{compact ? <span>{t.profile}</span> : t.editProfile}
     </button>}
     {open && createPortal(<ProfileDialog key={[scope.workspaceId, scope.projectId, scope.expectedMemberId].join('/')}
       scope={scope} onSaved={onSaved} close={() => setOpen(false)} />, document.body)}

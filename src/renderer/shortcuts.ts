@@ -174,6 +174,12 @@ export function isShortcut(id: ShortcutId, event: AnyKeyPress): boolean {
   return combo !== null && active[id].includes(combo);
 }
 
+/** Enter sends a chat message, Shift + Enter starts a new line. The chosen key for sending works as well. */
+export function sendsMessage(event: AnyKeyPress): boolean {
+  return isShortcut('send', event) || (event.key === 'Enter' && !composing(event) &&
+    !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey);
+}
+
 export function isMouseShortcut(id: ShortcutId, event: Pick<MouseEvent, 'button'>): boolean {
   const combo = recording ? null : mouseCombo(event.button);
   return combo !== null && active[id].includes(combo);

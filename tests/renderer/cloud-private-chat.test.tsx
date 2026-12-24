@@ -2,14 +2,14 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
-import { CloudPrivateChat } from '../../src/renderer/components/CloudPrivateChat';
+import { CloudPrivateChat, type QuestionForManager } from '../../src/renderer/components/CloudPrivateChat';
 import { sendButton } from '../../src/renderer/dictation-chat';
 import type { LanguagePreference } from '../../src/renderer/language';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
 import type { PrivateChatRequest, PrivateChatView } from '../../src/shared/cloud-private-chat';
 import { deviceManagerErrors as codes } from '../../src/shared/device-manager';
 
-async function fixture(initialQuestion = '', selected = false, onOpenCard?: (id: string) => void, language: LanguagePreference = 'de') {
+async function fixture(initialQuestion: string | QuestionForManager = '', selected = false, onOpenCard?: (id: string) => void, language: LanguagePreference = 'de') {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const scope = { projectId: 'project', workspaceId: 'workspace', memberId: 'member' };
   const profile: PrivateChatView = { ...scope, ticket: 'ticket', agentId: selected ? 'agent' : null,
@@ -27,9 +27,13 @@ async function fixture(initialQuestion = '', selected = false, onOpenCard?: (id:
   const host = document.createElement('main');
   document.body.append(host);
   const root = createRoot(host);
+  // The app keeps one object per hand-over.
+  const handed = new Map<string, { text: string }>();
+  const handOver = (question: string | QuestionForManager) => typeof question !== 'string' ? question
+    : question ? handed.get(question) ?? handed.set(question, { text: question }).get(question) : undefined;
   const show = (memberId = scope.memberId, question = initialQuestion, active = true) => act(async () => root.render(
     <UiLanguageContext.Provider value={language}>
-      <CloudPrivateChat {...scope} memberId={memberId} initialQuestion={question} active={active} onPrivateWork={onPrivateWork} onOpenCard={onOpenCard} />
+      <CloudPrivateChat {...scope} memberId={memberId} initialQuestion={handOver(question)} active={active} onPrivateWork={onPrivateWork} onOpenCard={onOpenCard} />
     </UiLanguageContext.Provider>));
   onTestFinished(async () => {
     await act(async () => root.unmount());
@@ -398,4 +402,83 @@ it('names the program of each profile and what Claude Code itself says about a m
   await f.show('another');
   expect([...f.host.querySelector('select')!.options].slice(1).map(option => option.textContent))
     .toEqual(['Lou · Codex · synthetic', 'Mila · Claude Code · sonnet', 'Claude Code']);
+});
+
+const asks = (f: Awaited<ReturnType<typeof fixture>>) => f.api.mock.calls.map(([command]) => command).filter(command => command.action === 'ask');
+
+it('sends a question that was already sent elsewhere exactly once, with its card and only after the access check', async () => {
+  const waiting = Promise.withResolvers<PrivateChatView>();
+  const f = await fixture('', true);
+  const answer = f.api.getMockImplementation()!;
+  f.api.mockImplementation(async command => command.action === 'open' ? waiting.promise : answer(command));
+  await f.show('other', { text: 'Woran arbeite ich?', cardId: 'card', send: true });
+  expect(asks(f)).toHaveLength(0);
+  expect(f.field()).toBeNull();
+  await act(async () => waiting.resolve({ ...f.profile, memberId: 'other' }));
+  expect(asks(f)).toEqual([{ ...f.scope, memberId: 'other', action: 'ask', ticket: 'ticket', agentId: 'agent', cardId: 'card',
+    question: 'Woran arbeite ich?', confirmed: true, language: 'de' }]);
+  await f.poll();
+  await f.show('other', { text: '', cardId: null });
+  expect(asks(f)).toHaveLength(1);
+});
+
+it('leaves a handed over question to the person when no agent is chosen or another text is already there', async () => {
+  const f = await fixture({ text: 'Was fehlt noch?', send: true });
+  // Without an agent the question stays in the field. The choice sends it, because the person has already asked.
+  expect(asks(f)).toHaveLength(0);
+  expect(f.field().value).toBe('Was fehlt noch?');
+  await f.type('Was fehlt noch bei der Mühle?');
+  await f.type('agent', f.host.querySelector('select')!);
+  expect(asks(f)).toHaveLength(0);
+  expect(f.field().value).toBe('Was fehlt noch bei der Mühle?');
+  await f.show(undefined, { text: 'Wo hängt es gerade?', send: true });
+  expect(f.field().value).toBe('Was fehlt noch bei der Mühle?\n\nWo hängt es gerade?');
+  expect(asks(f)).toHaveLength(0);
+});
+
+it('asks an example question with one click and explains who can read it', async () => {
+  const f = await fixture('', true);
+  const empty = f.host.querySelector('.cloud-private-empty')!;
+  expect(empty.textContent).toContain('Deine Fragen und seine Antworten siehst nur du.');
+  const examples = [...empty.querySelectorAll('button')];
+  expect(examples.map(button => button.textContent)).toEqual(['Was ist als Nächstes dran?', 'Wo hängt es gerade?', 'Gib mir einen kurzen Überblick.']);
+  await act(async () => examples[1]!.click());
+  expect(asks(f)).toEqual([expect.objectContaining({ question: 'Wo hängt es gerade?', agentId: 'agent' })]);
+  expect(f.host.querySelector('.cloud-private-empty')).toBeNull();
+  expect(f.host.querySelector('.cloud-private-log')!.textContent).toContain('Only this reader');
+});
+
+it.each(['', 'A started question'])('starts an ended conversation again without a word while nothing would be lost (%s)', async draft => {
+  const f = await fixture('', true);
+  if (draft) await f.type(draft);
+  const opened = () => f.api.mock.calls.filter(([command]) => command.action === 'open').length, before = opened();
+  f.api.mockRejectedValueOnce(Error(codes.changed));
+  await f.poll();
+  expect(opened()).toBe(before + (draft ? 0 : 1));
+  expect(!!f.host.querySelector('[role=alert]')).toBe(!!draft);
+  if (!draft) { expect(f.field().disabled).toBe(false); return; }
+  await act(async () => { [...f.host.querySelectorAll('button')].find(button => button.textContent === 'Erneut versuchen')!.click(); });
+  expect(f.field().value).toBe(draft);
+});
+
+it.each([[codes.unavailable, true], [codes.denied, false], [codes.changed, false]] as const)('opens by itself after an outage, but never repeats a refusal (%s)', async (code, repeats) => {
+  vi.useFakeTimers();
+  try {
+    const f = await fixture('', true);
+    const opened = () => f.api.mock.calls.filter(([command]) => command.action === 'open').length;
+    f.api.mockImplementation(async command => {
+      if (command.action === 'open') throw Error(code);
+      return null;
+    });
+    await f.show('other');
+    const notice = f.host.querySelector('[role=alert]')!, before = opened();
+    await act(async () => { await vi.advanceTimersByTimeAsync(4_000); });
+    expect(opened()).toBe(before + (repeats ? 1 : 0));
+    expect(f.host.querySelector('[role=alert]')).toBe(notice);
+    expect(f.host.querySelector('[role=status]')).toBeNull();
+    f.api.mockImplementation(async command => command.action === 'open' ? { ...f.profile, memberId: 'other' } : null);
+    await act(async () => { await vi.advanceTimersByTimeAsync(4_000); });
+    expect(f.host.querySelector('#cloud-private-message') !== null).toBe(repeats);
+    expect(f.host.querySelector('[role=alert]') === null).toBe(repeats);
+  } finally { vi.useRealTimers(); }
 });

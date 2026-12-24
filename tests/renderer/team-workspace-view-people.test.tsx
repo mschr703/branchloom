@@ -59,10 +59,11 @@ async function setup() {
     }
   };
   const open = vi.fn();
-  await act(async () => root.render(<TeamWorkspaceView {...scope} onOpenCard={open} />));
+  const render = (extra: object = {}) => act(async () => root.render(<TeamWorkspaceView {...scope} onOpenCard={open} {...extra} />));
+  await render();
   const click = (selector: string) => act(async () => host.querySelector<HTMLButtonElement>(selector)!.click());
   const refresh = () => click('.team-members-controls [aria-label="Mitglieder aktualisieren"]');
-  return { api, host, click, refresh, open };
+  return { api, host, click, refresh, open, render };
 }
 
 const poll = () => act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
@@ -81,7 +82,7 @@ it('rechecks the selected project and member in the direct team invitation dialo
 
 it('keeps only the independent join form through repeated denied reads and clears it on a membership switch', async () => {
   const { host, api, click } = await setup();
-  await click('[aria-label="Einladung einlösen"]');
+  await click('.team-add-access');
   await click('[aria-label="Mit Konto anmelden"]');
   const username = host.querySelector<HTMLInputElement>('dialog input[name=username]')!;
   const password = host.querySelector<HTMLInputElement>('dialog input[type=password]')!;
@@ -94,7 +95,7 @@ it('keeps only the independent join form through repeated denied reads and clear
   expect(username.value).toBe('ReturningMember');
   expect(host.textContent).not.toContain('Bea');
   expect(host.textContent).not.toContain('Shared work');
-  expect(host.querySelector('.team-work-area-switch, [aria-label="Zugriff verwalten"], .team-agent-setup')).toBeNull();
+  expect(host.querySelector('.team-work-area-switch, .team-manage-access, .team-agent-setup')).toBeNull();
   api.teamWorkspace.mockResolvedValueOnce({ ...workspace, projects: [] });
   await poll();
   expect(host.querySelector('dialog input[name=username]')).toBe(username);
@@ -107,15 +108,15 @@ it('keeps only the independent join form through repeated denied reads and clear
 
 it('dismisses the owner controls on denial and never reopens them on a later successful read', async () => {
   const { api, host, click } = await setup();
-  expect(host.querySelector('[aria-label="Zugriff verwalten"]')?.textContent).toBe('Zugriff');
-  await click('[aria-label="Zugriff verwalten"]');
+  expect(host.querySelector('.team-manage-access')?.textContent).toBe('Zugriff verwalten');
+  await click('.team-manage-access');
   expect(host.querySelector('dialog h2')?.textContent).toBe('Zugriff verwalten');
   api.teamWorkspace.mockRejectedValueOnce(new Error('Team access was revoked or is unavailable.'));
   await poll();
-  expect(host.querySelector('dialog, [aria-label="Zugriff verwalten"], .team-member-actions')).toBeNull();
+  expect(host.querySelector('dialog, .team-manage-access, .team-member-actions')).toBeNull();
   expect(host.textContent).not.toContain('Bea');
   await poll();
-  expect(host.querySelector('[aria-label="Zugriff verwalten"]')).not.toBeNull();
+  expect(host.querySelector('.team-manage-access')).not.toBeNull();
   expect(host.querySelector('dialog')).toBeNull();
 });
 
@@ -133,9 +134,10 @@ it('keeps the existing project navigation and links a member report to the canon
   expect(member.querySelector('.team-people-report')?.textContent).toContain('Laufend gemeldet');
   await click('.team-people-report .team-member-card-link');
   expect(open).toHaveBeenCalledExactlyOnceWith('design');
-  await click('.team-people-setup-jump');
-  expect(document.activeElement).toBe(host.querySelector('.team-people-setup'));
-  expect(host.querySelector('.team-people-setup')?.textContent).toContain('Git-Ordner wählen');
+  // The people come first. What is set up once stands below them.
+  const below = host.querySelector('.team-people-setup')!;
+  expect(below.textContent).toContain('Git-Ordner wählen');
+  expect(member.compareDocumentPosition(below) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
 it('polls presence only on Members and keeps a single roster interval across Manager and Discussion', async () => {
@@ -215,12 +217,25 @@ it('passes what the service can enforce to the role change and tells planners an
   const closed = { ...project, canStartAgent: false, canManageTask: false };
   api.teamWorkspace.mockResolvedValue({ ...workspace, member: { ...own, workspaceId: scope.workspaceId }, projects: [closed] });
   for (const [state, text] of [[{ planningOnly: true }, 'Du kannst mitplanen'], [{ codePaused: true }, 'Deine Codeaktionen pausieren'],
-    [{}, 'Frag den Team-Owner nach der Freigabe']] as const) {
+    [{}, 'Um hier eigene Agenten zu starten, brauchst du eine Freigabe.']] as const) {
     api.teamProjectMembers.mockResolvedValue([owner, { ...own, ...state }]);
     await refresh();
     expect(host.querySelector('.team-agent-request')?.textContent).toContain(text);
     expect(host.querySelector('.team-people-setup')).toBeNull();
   }
+});
+
+it('prepares a request to the owner in the team chat and sends nothing by itself', async () => {
+  const { host, api, render, click } = await setup();
+  const own = { ...teammate, canStartAgent: false };
+  api.teamWorkspace.mockResolvedValue({ ...workspace, member: { ...own, workspaceId: scope.workspaceId }, projects: [{ ...project, canStartAgent: false, canManageTask: false }] });
+  api.teamProjectMembers.mockResolvedValue([owner, own]);
+  const discuss = vi.fn();
+  await render({ onOpenDiscussion: discuss });
+  await poll();
+  await click('.team-agent-request button');
+  expect(discuss).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ...scope, topicCardId: null, draft: expect.stringMatching(/^@Ada Gibst du mir bitte frei/) }));
+  expect(host.querySelector('.team-agent-request button')!.textContent).toBe('Freigabe anfragen');
 });
 
 it('lets a failed roster refresh recover without retaining removed members or inventing offline status', async () => {

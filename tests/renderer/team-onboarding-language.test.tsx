@@ -121,7 +121,7 @@ it('switches chat controls without rewriting a message, person, project card or 
   </UiLanguageContext.Provider>;
   await render(view('fr'));
   const field = host.querySelector<HTMLTextAreaElement>('#team-discussion-body')!;
-  expect(field.placeholder).toBe('Écrire à votre équipe…');
+  expect(field.placeholder).toBe('Message à l’équipe. Utilisez @ pour mentionner quelqu’un.');
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, draft);
     field.dispatchEvent(new Event('input', { bubbles: true }));
@@ -131,6 +131,6 @@ it('switches chat controls without rewriting a message, person, project card or 
   expect(host.querySelector('.team-discussion-channels')?.textContent).toContain('Einstellungen');
   expect(host.querySelector('.team-discussion-messages')?.textContent).toContain(message);
   expect(host.querySelector('.team-discussion-messages')?.textContent).toContain(input.authorName);
-  expect(field.placeholder).toBe('给团队发消息…');
+  expect(field.placeholder).toBe('给团队发消息。输入 @ 可提及某人。');
   expect(field.value).toBe(draft);
 });

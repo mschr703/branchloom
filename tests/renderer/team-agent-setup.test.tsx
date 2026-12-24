@@ -82,7 +82,7 @@ it('requires confirmation for an empty project and keeps subsequent changes behi
   const { api, host, render, click, button } = setup();
   await render();
   expect(host.querySelector('[aria-label="Gemeinsamer Projektstand"]')).not.toBeNull();
-  expect(host.textContent).toContain('Als Team-Owner gibst du „Agentenstart“ in der Mitgliederliste frei');
+  expect(host.textContent).toContain('Wer eigene Agenten starten darf, legst du oben je Mitglied fest.');
   await click('Ohne Code beginnen');
   expect(api.publishTeamAgentBase).not.toHaveBeenCalled();
   await click('Abbrechen');
@@ -159,7 +159,7 @@ it('keeps local hosting unchanged and directs unapproved members to the team own
   expect(local.api.teamAgentSetup).not.toHaveBeenCalled();
   const member = setup(unset, developer);
   await member.render();
-  expect(member.host.textContent).toContain('Frag den Team-Owner');
+  expect(member.host.textContent).toContain('brauchst du eine Freigabe');
   expect(member.host.querySelector('.team-agent-setup, [role="switch"]')).toBeNull();
   expect(member.api.teamAgentSetup).not.toHaveBeenCalled();
 });
@@ -199,7 +199,7 @@ it('reveals setup after a live grant and removes it on revocation without leavin
   api.prepareTeamAgentCheckout.mockResolvedValue({ ...ready, checkoutPath: folderId, canManage: false });
   await render();
   const membersTab = host.querySelector('[data-area="members"]');
-  expect(host.textContent).toContain('Frag den Team-Owner');
+  expect(host.textContent).toContain('brauchst du eine Freigabe');
   for (const canStartAgent of [true, false]) {
     const member = { ...developer, canStartAgent };
     api.teamWorkspace.mockResolvedValue({ member, projects: [{ ...member, id: scope.projectId, name: 'Project' }] });
@@ -208,13 +208,13 @@ it('reveals setup after a live grant and removes it on revocation without leavin
     expect(host.querySelector('[data-area="members"]')).toBe(membersTab);
     if (canStartAgent) {
       expect(button('Arbeitskopie anlegen')).toBeDefined();
-      expect(host.textContent).not.toContain('Frag den Team-Owner');
+      expect(host.textContent).not.toContain('brauchst du eine Freigabe');
       await click('Arbeitskopie anlegen');
       expect(host.textContent).toContain('Arbeitskopie auf diesem Gerät bereit');
       expect(host.textContent).not.toContain(folderId);
     } else {
       expect(host.querySelector('.team-agent-setup')).toBeNull();
-      expect(host.textContent).toContain('Frag den Team-Owner');
+      expect(host.textContent).toContain('brauchst du eine Freigabe');
     }
   }
   // The mounted panel also rechecks its base on the visibility event that refreshes rights.

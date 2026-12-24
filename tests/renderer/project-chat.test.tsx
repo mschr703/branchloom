@@ -11,7 +11,7 @@ describe('project chat surface', () => {
     expect(html).toContain('Deine Frage');
     expect(html).toContain('Synthetic');
     expect(html).toContain('Quellen');
-    expect(html).toContain('Offene Entscheidungen');
+    expect(html).toContain('Was ist als Nächstes dran?');
     expect(html).not.toContain('Karte erstellt');
   });
 });

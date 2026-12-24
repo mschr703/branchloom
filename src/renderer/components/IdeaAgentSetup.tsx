@@ -16,6 +16,8 @@ import type { ProjectChatRecipient } from '../../shared/project-chat';
 import './idea-agent-setup.css';
 
 type Agent = ProjectSnapshot['agents'][number];
+/** The agent that answers while nobody has chosen one. The first question makes the choice. */
+export interface AgentOffer { agent: Agent; take: () => Promise<ProjectChatRecipient> }
 
 export function usableIdeaAgent(agent: Agent | undefined): boolean {
   return Boolean(agent && canAdvise(agent));
@@ -92,9 +94,11 @@ function ProjectAgentPicker({ id, anchor, loading, dismiss, children }: {
   </div>, anchor.closest('dialog') ?? document.body);
 }
 
-export function IdeaAgentSetup({ agents: read, onReadyChange, onOpenAgents, onConfigured, onRecipient, disabled = false, context = 'ideas', active = true }: {
+export function IdeaAgentSetup({ agents: read, onReadyChange, onOpenAgents, onConfigured, onRecipient, onOffer, disabled = false, context = 'ideas', active = true }: {
   agents: Agent[]; onReadyChange: (ready: boolean) => void; onOpenAgents?: () => void; disabled?: boolean;
   onRecipient?: (recipient: ProjectChatRecipient | null | undefined) => void;
+  /** Undefined while the choice is still being read. */
+  onOffer?: (offer: AgentOffer | null | undefined) => void;
   context?: 'ideas' | 'project' | 'task'; active?: boolean; onConfigured?: () => void;
 }) {
   const language = useUiLanguage();
@@ -172,6 +176,34 @@ export function IdeaAgentSetup({ agents: read, onReadyChange, onOpenAgents, onCo
     return () => { live = false; generation.current++; };
   }, [active, agentKey, onReadyChange, context, retry]);
 
+  /** Saves the choice and reads back who receives the chat, so that nothing goes to anybody else. */
+  async function store(agentId: string, model: string | null, effort: WorkflowAgentSettings['effort']): Promise<NonNullable<typeof settings>> {
+    const saved = await window.studio.saveWorkflowAgentSettings({ agentId, model, effort });
+    if (project && saved.agentId !== agentId) throw new Error(t.workflowError);
+    if (!project || !settings || !('recipient' in settings)) return saved;
+    const current = await window.studio.workflowAgentSettings('private');
+    if (current.agentId !== agentId || !current.recipient) throw new Error(t.workflowError);
+    return current;
+  }
+  const waiting = project && active && !!onOffer && !loading && !!settings && !settings.agentId && 'recipient' in settings;
+  const offered = waiting ? available.find(agent => agent.role === 'management') ?? available[0] : undefined;
+  const take = useRef<AgentOffer['take']>(undefined);
+  take.current = async () => {
+    if (!offered) throw new Error(t.workflowError);
+    const request = generation.current;
+    setSaving(true); setError('');
+    try {
+      const current = await store(offered.id, null, null);
+      if (request !== generation.current) throw new Error(t.workflowError);
+      setSettings(current);
+      return current.recipient!;
+    } finally { if (request === generation.current) setSaving(false); }
+  };
+  const offeredKey = offered && JSON.stringify([offered.id, offered.name, offered.model]);
+  useLayoutEffect(() => {
+    onOffer?.(offered ? { agent: offered, take: () => take.current!() } : loading ? undefined : null);
+  }, [offeredKey, loading, onOffer]);
+
   async function save() {
     if (!chosen || !settings || saving || disabled || !active || needsProof) return;
     const selected = chosen;
@@ -179,20 +211,10 @@ export function IdeaAgentSetup({ agents: read, onReadyChange, onOpenAgents, onCo
     returnAfterSave.current = anchor;
     setSaving(true); setError('');
     try {
-      const saved = await window.studio.saveWorkflowAgentSettings({
-        agentId: selected.id,
-        // Only the picker of the chat shows both fields. Elsewhere they still hold what is saved for this agent.
-        model: model.trim() || null,
-        effort: (effort || null) as WorkflowAgentSettings['effort'],
-      });
+      // Only the picker of the chat shows both fields. Elsewhere they still hold what is saved for this agent.
+      const saved = await store(selected.id, model.trim() || null, (effort || null) as WorkflowAgentSettings['effort']);
       if (request !== generation.current) return;
-      if (project && saved.agentId !== selected.id) throw new Error(t.workflowError);
-      if (project && 'recipient' in settings) {
-        const current = await window.studio.workflowAgentSettings('private');
-        if (request !== generation.current) return;
-        if (current.agentId !== selected.id || !current.recipient) throw new Error(t.workflowError);
-        setSettings(current);
-      } else setSettings(saved);
+      setSettings(saved);
     } catch {
       if (request !== generation.current) return;
       returnAfterSave.current = null;
@@ -232,7 +254,7 @@ export function IdeaAgentSetup({ agents: read, onReadyChange, onOpenAgents, onCo
   </>;
 
   if (project) {
-    const agent = ready && available.find(item => item.id === settings?.agentId);
+    const agent = offered ?? (ready && available.find(item => item.id === settings?.agentId));
     const title = agent ? `${t.changeWorkflow} · ${agent.name} ${t.via.replace('{0}', agentKindName(agent.kind, language))}` : t.workflow;
     const open = active && !disabled && anchor;
     return <>

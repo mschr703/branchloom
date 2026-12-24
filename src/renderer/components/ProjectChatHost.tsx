@@ -3,7 +3,7 @@ import { feedCopy } from './agent-feed-copy';
 import { projectChatText } from './project-chat-language';
 import { chatWindowText } from './project-chat-window-language';
 import { useProjectChatWindow, type ChangeChatSide } from './useProjectChatWindow';
-import { shortCount } from './ProjectChatLauncher';
+import { chatCount, shortCount } from './ProjectChatLauncher';
 import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import { Bot, LockKeyhole, Maximize2, Minimize2, PanelRightClose, PanelRightOpen, UsersRound, X } from 'lucide-react';
 
@@ -20,6 +20,8 @@ interface Props {
   onAgents?: () => void;
   onReturnToTeam?: () => void;
   unread?: number;
+  /** New team messages that are meant for this person. */
+  mentions?: number;
   /** New messages of other members. */
   teamUnread?: number;
   onScope?: (scope: 'team' | 'private') => void;
@@ -28,7 +30,7 @@ interface Props {
 const keys = 'ArrowLeft ArrowRight ArrowUp ArrowDown Home';
 
 /** Keep one non-modal conversation mounted while the user works on the board. */
-export function ProjectChatHost({ page, open, side, onSideChange, onClose, children, scope, onScope, onAgents, onReturnToTeam, unread, teamUnread, projectName, privateManager }: Props) {
+export function ProjectChatHost({ page, open, side, onSideChange, onClose, children, scope, onScope, onAgents, onReturnToTeam, unread, teamUnread, mentions, projectName, privateManager }: Props) {
   const language = useUiLanguage();
   const t = projectChatText[language];
   const text = chatWindowText(language);
@@ -42,7 +44,7 @@ export function ProjectChatHost({ page, open, side, onSideChange, onClose, child
   const sideAction = text(attached ? 'float' : 'dock');
   const movable = floating && !frame.maximized;
   const maximize = text(frame.maximized ? 'restore' : 'maximize');
-  const news = !!teamUnread && <span className="chat-unread" aria-label={t.newTeamMessages + ' · ' + teamUnread}>{shortCount(teamUnread)}</span>;
+  const news = !!teamUnread && <span className="chat-unread" aria-label={t.newTeamMessages + ' · ' + teamUnread}>{chatCount(teamUnread, mentions)}</span>;
   useLayoutEffect(() => {
     const dialog = layer.current!;
     const previous = document.activeElement;
@@ -122,7 +124,7 @@ export function ProjectChatHost({ page, open, side, onSideChange, onClose, child
       <div className="project-chat-bar">
         {scope && <nav className="project-chat-scope" aria-label={t.chatScope}>
           {onScope ? <>
-            <button type="button" aria-current={scope === 'private' ? 'page' : undefined} onClick={() => onScope('private')}>
+            <button type="button" aria-current={scope === 'private' ? 'page' : undefined} title={t.privateTab} onClick={() => onScope('private')}>
               <LockKeyhole size={15} aria-hidden="true" />{t.private}</button>
             <button type="button" aria-current={scope === 'team' ? 'page' : undefined} onClick={() => onScope('team')}>
               <UsersRound size={16} aria-hidden="true" />{t.team}{news}</button>

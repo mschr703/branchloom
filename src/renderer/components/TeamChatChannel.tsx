@@ -29,6 +29,7 @@ function MemberChannel({ deviceMode, deviceDeputyRevision, onPrivateChange, onPr
   const manager = teamManagerText[language];
   const plan = planningText(language);
   const [device, setDevice] = useState<{ name?: string; settings: DeviceManagerSettings }>();
+  const manages = device?.settings.profiles.find(profile => profile.id === device.settings.agentId);
   const [checking, setChecking] = useState(false);
   const [question, setQuestion] = useState<{ source?: TeamProjectMessage; mayProtect?: boolean; topicCardId?: string;
     agent?: import('../../shared/manager-agent-question').AgentQuestionSelection }>();
@@ -137,7 +138,8 @@ function MemberChannel({ deviceMode, deviceDeputyRevision, onPrivateChange, onPr
       onClarify={available && device && deviceMode === 'inline'
         ? agent => setQuestion({ agent, topicCardId: agent.ref.cardId }) : undefined}
       onDiscussMessage={available && device?.name && deviceMode === 'inline' ? (message, mayProtect) => setQuestion({ source: message, mayProtect }) : undefined}
-      deviceManagerName={device?.name} managerDraft={draft}
+      deviceManager={manages && { name: manages.name, kind: manages.kind, model: manages.model, effort: device!.settings.effort ?? null }} managerDraft={draft}
+      onManagerChosen={() => setVersion(value => value + 1)}
       onDraftHandled={result => {
         setTransfer(undefined);
         if (result === 'retry') setRetry(true);

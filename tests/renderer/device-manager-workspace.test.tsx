@@ -116,7 +116,7 @@ it('opens the same team manager directly from Agents and waits for separate acce
   await click('.manager-deputy .secondary-button');
   expect(service.changeTeamManagerDeputy).toHaveBeenCalledExactlyOnceWith({ memberId: 'owner', projectId: 'game',
     workspaceId: 'ws', expectedRevision: 1, action: 'accept', assignmentId: 'key' });
-  expect(host.querySelector('.device-manager')?.textContent).toContain('Ada vertritt Jana');
+  expect(host.querySelector('.device-manager-card')?.textContent).toContain('Ada vertritt Jana');
   await click('.header-tools summary');
   await click('.header-tools-list button[aria-label="Agenten"]');
   expect(service.reviewSkills).toHaveBeenCalledExactlyOnceWith({ action: 'list', assignmentId: 'key', assignmentRevision: 2,
@@ -242,7 +242,8 @@ it('opens help from the current card without forwarding coordination messages or
 it('uses the same private profile and message action inside the team tab as in the project conversation', async () => {
   const { host, service, click } = await load('owner');
   await click('[data-area=discussion]');
-  expect(host.querySelector('.team-discussion-manager button')?.textContent).toContain('Lou privat fragen');
+  expect(host.querySelector('.team-discussion-manager')?.textContent).toContain('Lou');
+  expect(host.querySelector('.team-discussion-manager button')?.textContent).toBe('Privat fragen');
   await click('.team-manager-ask-link');
   expect(host.querySelector<HTMLTextAreaElement>('.manager-in-chat textarea')?.value).toBe('Wie planen wir den Hafen?');
   await click('.manager-in-chat nav button');
@@ -355,11 +356,11 @@ it.each([false, true])('opens handoffs from project chat and respects the projec
   await click(chatButton);
   await act(async () => vi.dynamicImportSettled());
   await switchToTeam(host);
-  await click('.team-discussion-manager button');
+  await click('.team-manager-ask-link');
   await chooseManagerDestination(host, 'handoffs');
   expect(host.querySelector('[data-area=manager]')?.getAttribute('aria-current')).toBe('page');
   expect(host.querySelector('.manager-in-chat')).toBeNull();
-  expect(host.querySelectorAll('.device-manager')).toHaveLength(1);
+  expect(host.querySelectorAll('.device-manager-card')).toHaveLength(1);
   expect(followup.mock.calls.map(([cmd]) => cmd.action)).toEqual(['inspect']);
   const toggle = host.querySelector('.manager-followups button');
   expect(document.activeElement).toBe(toggle);
@@ -389,8 +390,8 @@ it.each([false, true])('opens handoffs from project chat and respects the projec
   await click(chatButton);
   expect(followup.mock.calls.map(([cmd]) => cmd.action)).toEqual(['inspect', 'arm', 'stop']);
   expect(host.querySelector('.manager-followups')).toBeNull();
-  await click('.team-discussion-manager button');
-  expect(host.querySelectorAll('.device-manager')).toHaveLength(1);
+  await click('.team-manager-ask-link');
+  expect(host.querySelectorAll('.manager-in-chat .device-manager')).toHaveLength(1);
   await click('.project-chat-close');
   expect(host.querySelector('.manager-in-chat')).toBeNull();
   expect(host.querySelector('.manager-followups button')?.getAttribute('aria-expanded')).toBe('false');
@@ -404,7 +405,7 @@ it('guards the private question on Escape, close, manage and a same-project shor
   await click(chatButton);
   await act(async () => vi.dynamicImportSettled());
   await switchToTeam(host);
-  await click('.team-discussion-manager button');
+  await click('.team-manager-ask-link');
   const field = host.querySelector<HTMLTextAreaElement>('.manager-in-chat textarea')!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'Privater Entwurf');

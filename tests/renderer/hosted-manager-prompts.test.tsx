@@ -184,7 +184,7 @@ it('keeps commands out of inactive, unconfigured, run and queue contexts', async
   await render({ active: false });
   expect(button(toggle)).toBeNull();
   api.workflowAgentSettings.mockResolvedValueOnce({ agentId: null, recipient: null });
-  await render();
+  await render({ snapshot: { ...snapshot(), agents: [] } });
   expect(button(toggle)).toBeNull();
   await render({ active: false });
   await render({ followRun: { cardId: 'card', sessionId: 'run' } });

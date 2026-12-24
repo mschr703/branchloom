@@ -1,19 +1,28 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { LockKeyhole } from 'lucide-react';
+import { Bot, LockKeyhole } from 'lucide-react';
 import { sameMessageText, type TeamProjectMessage } from '../../shared/team-project-discussion';
 import { languageLocale } from '../language';
+import { readManagerPost, type Mentionable } from '../team-mentions';
 import { useUiLanguage } from '../ui-language';
 import { managerDescriptionsText } from './manager-descriptions-language';
 import { questionLabel } from './manager-question-language';
 import { managerReplyLabel } from './manager-reply-language';
+import { ModelAnswerText } from './ModelAnswerText';
+import { MentionText } from './TeamMentions';
+import { teamMentionText } from './team-mentions-language';
 import './manager-questions.css';
 
 /** A message as this member may see it. The server has already left out what the member must not read. */
-export function MessageText({ message }: { message: TeamProjectMessage }) {
-  const t = managerReplyLabel(useUiLanguage());
-  if (!message.usesDescriptions) return <p><bdi>{message.body}</bdi></p>;
+export function MessageText({ message, people = [], me = '' }: { message: TeamProjectMessage; people?: readonly Mentionable[]; me?: string }) {
+  const t = managerReplyLabel(useUiLanguage()), mention = teamMentionText.useText();
+  const byManager = message.usesDescriptions ? null : readManagerPost(message.body);
+  if (byManager) return <>
+    <small className="team-manager-post"><Bot size={13} aria-hidden />{mention('Antwort vom Manager')} · <bdi>{byManager.agent}</bdi></small>
+    <p dir="auto"><ModelAnswerText text={byManager.text} /></p>
+  </>;
+  if (!message.usesDescriptions) return <p><bdi><MentionText text={message.body} people={people} me={me} /></bdi></p>;
   return <>
-    <p>{message.protectedBody === undefined ? t('restricted') : <bdi>{message.protectedBody}</bdi>}</p>
+    <p>{message.protectedBody === undefined ? t('restricted') : <bdi><MentionText text={message.protectedBody} people={people} me={me} /></bdi>}</p>
     {message.protectedBody !== undefined && <small className="protected-message-audience"><LockKeyhole size={12} aria-hidden />{t('audience')}</small>}
   </>;
 }
