@@ -65,6 +65,38 @@ it('lists team, own and ready prompts and puts the chosen one into the private d
   expect(f.panel()).toBeNull();
 });
 
+it('keeps the panel inside both window edges and aligns it with the button when space permits', async () => {
+  const f = await setup();
+  const width = vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(420);
+  let buttonRight = 247;
+  // A native popover has no layout box until it is shown.
+  const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'showPopover');
+  let shown = false;
+  Object.defineProperty(HTMLElement.prototype, 'showPopover', { configurable: true, value() { shown = true; } });
+  onTestFinished(() => {
+    if (original) Object.defineProperty(HTMLElement.prototype, 'showPopover', original);
+    else Reflect.deleteProperty(HTMLElement.prototype, 'showPopover');
+  });
+  const bounds = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    if (this === f.trigger) return new DOMRect(buttonRight - 100, 10, 100, 32);
+    if (shown && this === f.panel()) return new DOMRect(0, 48, 400, 300);
+    return new DOMRect();
+  });
+  onTestFinished(() => { bounds.mockRestore(); width.mockRestore(); });
+  const resize = (viewport: number, right: number) => act(async () => {
+    width.mockReturnValue(viewport);
+    buttonRight = right;
+    window.dispatchEvent(new Event('resize'));
+  });
+
+  await f.open();
+  expect(f.panel()!.style.right).toBe('12px');
+  await resize(1200, 950);
+  expect(f.panel()!.style.right).toBe('250px');
+  await resize(1000, 997);
+  expect(f.panel()!.style.right).toBe('8px');
+});
+
 it('searches and picks with the keyboard and hands the focus back on Escape', async () => {
   const f = await setup();
   await f.open();

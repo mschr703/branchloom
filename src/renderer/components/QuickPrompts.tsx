@@ -89,11 +89,14 @@ export function QuickPrompts({ language, scope, project, runs, cards = [], label
     const node = panel.current!;
     const position = () => {
       const button = trigger.current?.getBoundingClientRect();
-      if (button) setPlace({ top: Math.round(button.bottom + 6), right: Math.max(8, Math.round(document.documentElement.clientWidth - button.right)) });
+      if (!button) return;
+      const width = document.documentElement.clientWidth;
+      const maxRight = width - node.getBoundingClientRect().width - 8;
+      setPlace({ top: Math.round(button.bottom + 6), right: Math.max(8, Math.min(maxRight, Math.round(width - button.right))) });
     };
-    position();
-    // The top layer keeps the list above the board, wherever the button sits.
+    // A native popover must be in the top layer before its width can be measured.
     node.showPopover?.();
+    position();
     const outside = (event: Event) => {
       const place = event.target as Node;
       if (!node.contains(place) && !trigger.current?.contains(place)) setOpen(false);
