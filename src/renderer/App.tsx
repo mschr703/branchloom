@@ -140,7 +140,7 @@ export function App() {
   const [projectId, setProjectId] = useState<string | null>(null);
   const [taskDraftReturn, setTaskDraftReturn] = useState<{ projectId: string; draft: TaskDraftState } | null>(null);
   const [remoteBoard, setRemoteBoard] = useState<SharedProjectTarget & {
-    focusCardId?: string; focusToken?: number } | null>(null);
+    focusCardId?: string; focusStart?: boolean; focusToken?: number } | null>(null);
   const activeRemoteBoard = useRef(remoteBoard);
   activeRemoteBoard.current = remoteBoard;
   const [snapshot, setSnapshot] = useState<ProjectSnapshot | null>(null);
@@ -285,7 +285,7 @@ export function App() {
     extensionProject, !!activeTeamProject?.archived);
   const cloudChat = !!(remoteBoard && showCloud && remoteMemberId && !accessLost && window.studio.supportsDeviceManager?.());
   // The chat opens where a question can be asked right away. Without an own manager on this device that is the team.
-  const chatScope = pickedScope ?? (remoteBoard && !cloudChat ? 'team' : 'private');
+  const chatScope = pickedScope ?? (remoteBoard ? 'team' : 'private');
   const teamRequest = useRef(0);
   const joining = useRef<{ workspaceId: string; token: number } | null>(null);
   const navigationProjectId = selectedProject ?? null;
@@ -498,10 +498,10 @@ export function App() {
   useEffect(() => { if (remoteBoard?.projectId && !accessLost) rememberProject({ ...remoteBoard, expectedMemberId: remoteMemberId }); },
     [remoteBoard?.workspaceId, remoteBoard?.projectId, remoteMemberId, accessLost]);
 
-  const openProjectCard = (cardId: string, requestId?: string) => {
+  const openProjectCard = (cardId: string, requestId?: string, start = false) => {
     if (!setView('board')) return false;
     setTeamReviewFocus((current) => requestId ? { cardId, requestId, token: (current?.token ?? 0) + 1 } : null);
-    if (remoteBoard) setRemoteBoard({ ...remoteBoard, focusCardId: cardId, focusToken: (remoteBoard.focusToken ?? 0) + 1 });
+    if (remoteBoard) setRemoteBoard({ ...remoteBoard, focusCardId: cardId, focusStart: start, focusToken: (remoteBoard.focusToken ?? 0) + 1 });
     else {
       void refresh().catch((reason) => setError(messageOf(reason)));
       setNavigationTarget((old) => ({ kind: 'card', id: cardId, token: (old?.token ?? 0) + 1 }));
@@ -1534,8 +1534,8 @@ export function App() {
               onPrivateChange={remoteBoard ? setPrivateManager : undefined}
               onPrivateWork={setPrivateChatWork} onQuestionWork={setPublicQuestionWork} onDraftWork={setTeamDraftWork}
               onManagerNavigate={remoteBoard && !accessLost ? managerNavigate : undefined} onAskPrivately={cloudChat ? askManager : undefined}
-              onOpenCard={id => {
-                if (openProjectCard(id) && !chatWindow.onSideChange) setChatDockOpen(false);
+              onOpenCard={(id, start) => {
+                if (openProjectCard(id, undefined, start) && !chatWindow.onSideChange) setChatDockOpen(false);
               }}
               active={chatScope === 'team' && (chatVisible || view === 'chat')}
               onDeviceManager={openTeamManager} />

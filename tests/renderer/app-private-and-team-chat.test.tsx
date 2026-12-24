@@ -78,16 +78,16 @@ async function setup(projects = [{ id: 'project', name: 'Plan' }]) {
 
 const privateField = '#cloud-private-message', teamField = '#team-discussion-body';
 
-it('opens where a question to the manager can be asked right away', async () => {
+it('opens with the conversation of the whole team', async () => {
   const f = await setup();
-  await f.settle(() => f.visible(privateField));
-  expect(f.host.querySelector('.project-chat-scope [aria-current=page]')!.textContent).toBe('Manager');
-  // The chosen tab stays for the next time.
-  await f.tab('Team');
-  await f.click('.project-chat-launcher');
-  await f.click('.project-chat-launcher');
   await f.settle(() => f.visible(teamField));
   expect(f.host.querySelector('.project-chat-scope [aria-current=page]')!.textContent).toBe('Team');
+  // The chosen tab stays for the next time.
+  await f.tab('Manager');
+  await f.click('.project-chat-launcher');
+  await f.click('.project-chat-launcher');
+  await f.settle(() => f.visible(privateField));
+  expect(f.host.querySelector('.project-chat-scope [aria-current=page]')!.textContent).toBe('Manager');
 });
 
 it('keeps a private question running while the member writes to the team, and never mixes the two', async () => {

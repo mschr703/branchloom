@@ -106,7 +106,7 @@ type Board = Awaited<ReturnType<Reader['board']>>;
 /** The service hands over this many ended runs at most. */
 const RECENT_RUNS = 5;
 /** Titles, saved planning and what holds a card back. Members see the same on the board. Descriptions are opened one by one. */
-const privateBoard = (board: Board, question: string, keep: readonly string[]) => boardContext(board.cards.map((card): Card =>
+export const privateBoard = (board: Board, question: string, keep: readonly string[]) => boardContext(board.cards.map((card): Card =>
   ({ id: card.id, columnId: card.columnId, title: card.title, priority: card.priority, planningArea: card.planningArea, plannedDueDate: card.plannedDueDate, completedAt: card.completedAt,
     description: '', archivedAt: null, updatedAt: board.observedAt }) as Card), board.columns, question,
 { keep, describe: () => '', states: boardCardStates(board), olderRuns: (board.recentMemberRuns?.length ?? 0) >= RECENT_RUNS, missing: !board.truncated ? 0 : board.totalCards === undefined ? 'unknown' : Math.max(0, board.totalCards - board.cards.length) });
@@ -136,7 +136,7 @@ type Session = {
 };
 
 /** `problem` tells the agent what to repair. The answer beside it is what remains if it cannot. */
-function checkedClaim(reply: PrivateAnswer, board: BoardContext, asked: boolean, language: ProjectChatInput['language']):
+export function checkedClaim(reply: PrivateAnswer, board: BoardContext, asked: boolean, language: ProjectChatInput['language']):
   { answer: string; finding: PrivateChatFinding; problem?: string } {
   const ids = [...new Set(reply.citedCards)];
   const cited = new Map(ids.flatMap(id => { const hit = board.hits.get(id); return hit ? [[id, hit] as const] : []; }));

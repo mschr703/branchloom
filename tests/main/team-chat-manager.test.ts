@@ -1,0 +1,280 @@
+import { randomUUID } from 'node:crypto';
+import { expect, it, onTestFinished, vi } from 'vitest';
+import { DeviceManagerService } from '../../src/main/device-manager';
+import { StudioStore } from '../../src/main/store';
+import { restingColumn } from '../../src/main/team-chat-manager';
+import type { ChatTurn } from '../../src/main/team-chat-prompt';
+import type { TeamConnectionSecret } from '../../src/main/team-connection-store';
+import type { TeamRemoteClient } from '../../src/main/team-remote-client';
+import { deviceManagerErrors as errors } from '../../src/shared/device-manager';
+import { managerPost, readCards, readManagerPost } from '../../src/shared/manager-post';
+import type { TeamProjectMessage } from '../../src/shared/team-project-discussion';
+
+const says = (reply: string, more: Partial<ChatTurn> = {}): ChatTurn => ({ reply, basis: 'talk', citedCards: [], newCards: [], ...more });
+const wish = 'Der Automat soll den Preis anzeigen.';
+const price = { from: 'N1', title: 'Preis am Automaten anzeigen', description: 'Am Automaten steht der Preis.\n\nFertig, wenn:\n- Der Preis ist lesbar.' };
+
+function fixture() {
+  let now = Date.parse('2026-12-24T10:00:00.000Z');
+  const store = new StudioStore(':memory:');
+  const scope = { workspaceId: randomUUID(), memberId: randomUUID(), projectId: randomUUID() }, colleague = randomUUID(), viewer = randomUUID();
+  const { workspaceId, memberId, projectId } = scope;
+  const agentId = store.agents().find(agent => agent.kind === 'claude')!.id;
+  const secret: TeamConnectionSecret = { workspaceId, memberId, role: 'owner', displayName: 'Mara', coordinatorUrl: 'https://synthetic.example/cloud', credential: 'x'.repeat(43) };
+  const project = { id: projectId, name: 'Synthetic', archived: false, canEditDraft: true, canManageTask: true, canStartAgent: true, canShareResult: true, canAcceptPlan: true, canProposePlan: true };
+  const names: Record<string, string> = { [memberId]: 'Mara', [colleague]: 'Nino', [viewer]: 'Vera' };
+  const columns = [{ id: randomUUID(), name: 'To Do', startsAgent: false }, { id: randomUUID(), name: 'Executing', startsAgent: true }, { id: randomUUID(), name: 'Done', startsAgent: false }];
+  const board = { projectPauseState: 'active', queueState: 'off', truncated: false, observedAt: new Date(now).toISOString(), columns, recentMemberRuns: [], cards: [] as { id: string; title: string; columnId: string; revision: number }[] };
+  const messages: TeamProjectMessage[] = [], activity = { people: [] as { id: string; name: string; visibleForMs: number }[], manager: false };
+  const commands = new Map<string, { body: string; answer: unknown }>();
+  /** Like the real service: one command counts once, and a different one with the same number is refused. */
+  const once = <T>(mutationId: string, body: unknown, work: () => T): T => {
+    const known = commands.get(mutationId);
+    if (known && known.body !== JSON.stringify(body)) throw Error('Coordinator request failed (HTTP 409).');
+    if (!known) commands.set(mutationId, { body: JSON.stringify(body), answer: work() });
+    return commands.get(mutationId)!.answer as T;
+  };
+  const say = (authorId: string, body: string, more: Partial<TeamProjectMessage> = {}) => {
+    now += 1_000;
+    const message: TeamProjectMessage = { id: randomUUID(), projectId, mutationId: randomUUID(), authorId, authorName: names[authorId]!, body, topicCardId: null, createdAt: new Date(now).toISOString(),
+      ...(/^@Manager\s/.test(body) && { managerAnswerId: null }), ...more };
+    messages.push(message);
+    return message;
+  };
+  const remote = {
+    workspace: vi.fn(async () => ({ workspaceName: 'Synthetic', member: { workspaceId, id: memberId, role: secret.role, revokedAt: null, displayName: 'Mara' }, projects: [structuredClone(project)] })),
+    board: vi.fn(async () => structuredClone(board)),
+    projectMembers: vi.fn(async () => [[memberId, 'owner', true], [colleague, 'admin', true], [viewer, 'viewer', false]].map(([id, role, may]) => ({ id, role, displayName: names[id as string], projectAccess: may ? 'edit' : 'read', canManageTask: may, canStartAgent: may }))),
+    discussionPage: vi.fn(async () => ({ messages: structuredClone(messages), activity: structuredClone(activity), supportsManagerQuestions: true })),
+    createCard: vi.fn(async (input: { title: string; columnId: string; mutationId: string; details: unknown }, _keep?: boolean) => once(input.mutationId, [input.title, input.columnId, input.details], () => {
+      const card = { id: randomUUID(), title: input.title, columnId: input.columnId, revision: 1 };
+      board.cards.push(card);
+      return { cardId: card.id, repeated: false };
+    })),
+    postProjectMessage: vi.fn(async (input: { body: string; mutationId: string }, _keep?: boolean) => once(input.mutationId, input.body, () => ({ message: say(memberId, input.body, { mutationId: input.mutationId }), repeated: false }))),
+    listManagerQuestions: vi.fn(async ({ source }: { source: string }) => ({ items: messages.filter(message => message.id === source).map(message => ({ source: message, sourceDigest: 'd'.repeat(64), topicTitle: null, answer: messages.find(item => item.managerQuestionId === source) ?? null })) })),
+    answerManagerQuestion: vi.fn(async (input: { body: string; mutationId: string; sourceMessageId: string }) => once(input.mutationId, input.body, () => ({ message: say(memberId, input.body, { mutationId: input.mutationId, managerQuestionId: input.sourceMessageId }), repeated: false }))),
+  };
+  const model = vi.fn<(agent: unknown, signal: AbortSignal, prompt: string) => Promise<ChatTurn>>().mockResolvedValue(says('Mache ich.'));
+  const start = () => {
+    const service = new DeviceManagerService(store, { get: async () => ({ ...secret }) }, remote as unknown as TeamRemoteClient, 'https://synthetic.example', undefined, 'win32', undefined, undefined, () => undefined, model);
+    (service.teamChat as unknown as { now: () => number }).now = () => now;
+    return service;
+  };
+  let service = start();
+  onTestFinished(() => { service.dispose(); store.close(); });
+  store.db.prepare('INSERT INTO device_manager_profiles(scope, agent_id, revision) VALUES (?, ?, 1)').run((service as unknown as { key(scope: unknown): string }).key(scope), agentId);
+  const look = async (times = 2, ms = 2_500) => { for (let i = 0; i < times; i++) { await service.teamChat.tick(); now += ms; } };
+  const posts = () => messages.flatMap(message => { const post = readManagerPost(message.body); return post ? [{ ...readCards(post.text), agent: post.agent, message }] : []; });
+  return { scope, colleague, viewer, store, columns, board, messages, activity, remote, model, secret, project, say, look, posts, agentId,
+    on: () => service.teamChat.handle({ ...scope, action: 'on', agentId, language: 'de' }), off: () => service.teamChat.handle({ ...scope, action: 'off' }),
+    status: () => service.teamChat.handle({ ...scope, action: 'status' }),
+    greet: (greeting: string) => service.teamChat.handle({ ...scope, action: 'on', agentId, language: 'de', greeting }),
+    pause: () => { store.db.prepare('INSERT INTO projects (id, name, path, created_at) VALUES (?, ?, ?, ?)').run(projectId, 'Synthetic', 'synthetic', new Date(now).toISOString());
+      store.db.prepare('INSERT INTO project_run_pauses(project_id, requested_at) VALUES (?, ?)').run(projectId, new Date(now).toISOString()); }, wait: (ms: number) => { now += ms; }, restart: () => { service.dispose(); service = start(); } };
+}
+
+it('turns a wish in the chat into a card and says so, without anybody clicking', async () => {
+  const f = fixture();
+  f.say(f.colleague, 'Das war vorher.');
+  expect(await f.on()).toMatchObject({ state: 'reading', agentId: f.agentId });
+  f.model.mockResolvedValue(says('Die Preisanzeige liegt jetzt auf dem Board.', { newCards: [price] }));
+  f.say(f.colleague, wish);
+  await f.look();
+  expect(f.board.cards).toMatchObject([{ title: price.title, columnId: f.columns[0]!.id }]);
+  expect(f.remote.createCard.mock.calls[0]).toMatchObject([{ details: { description: price.description, priority: 'none' } }, false]);
+  expect(f.posts()).toMatchObject([{ agent: 'Claude Code', text: 'Die Preisanzeige liegt jetzt auf dem Board.', cards: [{ id: f.board.cards[0]!.id.slice(0, 8), title: price.title }] }]);
+  const [, , prompt] = f.model.mock.calls[0]!;
+  expect(prompt).toContain(`"id":"N1","author":"Nino","text":"${wish}","mayAddCards":true`);
+  expect(prompt.slice(prompt.indexOf('New messages, oldest first'))).not.toContain('Das war vorher.');
+  // Its own message is no reason to speak again.
+  await f.look(4);
+  expect(f.model).toHaveBeenCalledOnce();
+  expect(await f.status()).toMatchObject({ state: 'reading', agentId: f.agentId });
+});
+
+it('does nothing before the owner switches it on, and nothing more after it was switched off', async () => {
+  const f = fixture();
+  f.say(f.colleague, wish);
+  await f.look();
+  await f.on();
+  await f.off();
+  f.say(f.colleague, wish);
+  await f.look();
+  expect(f.model).not.toHaveBeenCalled();
+  expect(await f.status()).toEqual({ state: 'off', agentId: f.agentId });
+});
+
+it('stays silent when people talk with each other, and does not read the same messages twice', async () => {
+  const f = fixture();
+  await f.on();
+  f.model.mockResolvedValue(says(''));
+  f.say(f.colleague, 'Bin kurz essen.');
+  await f.look(4);
+  expect(f.model).toHaveBeenCalledOnce();
+  expect(f.posts()).toEqual([]);
+});
+
+it('waits until a thought is complete and answers several messages at once', async () => {
+  const f = fixture();
+  await f.on();
+  f.say(f.colleague, 'Der Automat …');
+  await f.look(1);
+  f.activity.people.push({ id: f.colleague, name: 'Nino', visibleForMs: 5_000 });
+  await f.look(2);
+  f.say(f.colleague, '… soll den Preis anzeigen.');
+  await f.look(1);
+  expect(f.model).not.toHaveBeenCalled();
+  f.activity.people.length = 0;
+  await f.look(2);
+  expect(f.model).toHaveBeenCalledOnce();
+  expect(f.model.mock.calls[0]![2]).toMatch(/"id":"N1".*"id":"N2"/);
+});
+
+it('does not wait for ever for somebody who keeps typing', async () => {
+  const f = fixture();
+  await f.on();
+  f.activity.people.push({ id: f.colleague, name: 'Nino', visibleForMs: 5_000 });
+  f.say(f.colleague, wish);
+  await f.look(12);
+  expect(f.model).toHaveBeenCalledOnce();
+});
+
+it('adds no card for somebody who could not add one', async () => {
+  const f = fixture();
+  await f.on();
+  f.model.mockResolvedValue(says('Ist angelegt.', { newCards: [price] }));
+  f.say(f.viewer, wish);
+  await f.look(2);
+  expect(f.model.mock.calls[0]![2]).toContain('"mayAddCards":false');
+  expect(f.board.cards).toEqual([]);
+  expect(f.posts()).toEqual([]);
+  expect((await f.status()).failure).toBe(errors.invalidAnswer);
+});
+
+it('links the answer to the question of a colleague, so nothing keeps waiting for the owner', async () => {
+  const f = fixture();
+  await f.on();
+  const question = f.say(f.colleague, '@Manager Wie sieht es aus?');
+  await f.look();
+  expect(f.posts()).toMatchObject([{ text: 'Mache ich.', message: { managerQuestionId: question.id } }]);
+  expect(f.remote.postProjectMessage).not.toHaveBeenCalled();
+});
+
+it('finishes after a restart what it had begun, without a second card, message or question to the model', async () => {
+  const f = fixture();
+  await f.on();
+  f.model.mockResolvedValue(says('Beides liegt auf dem Board.', { newCards: [price, { ...price, title: 'Münze abziehen' }] }));
+  f.say(f.colleague, wish);
+  // The answer to the first card is lost, and the app closes.
+  const create = f.remote.createCard.getMockImplementation()!;
+  f.remote.createCard.mockImplementationOnce(async (input, keep) => { await create(input, keep); throw Error('Network connection lost.'); });
+  await f.look();
+  expect([f.board.cards.length, f.posts().length]).toEqual([1, 0]);
+  expect((await f.status()).state).toBe('waiting');
+  f.restart();
+  f.wait(20_000);
+  await f.look(1);
+  expect(f.board.cards.map(card => card.title)).toEqual([price.title, 'Münze abziehen']);
+  expect(f.posts()).toMatchObject([{ cards: [{ title: price.title }, { title: 'Münze abziehen' }] }]);
+  await f.look(3);
+  expect(f.model).toHaveBeenCalledOnce();
+  expect((await f.status()).state).toBe('reading');
+});
+
+it('asks a silent server only once at a time and answers soon after it is back', async () => {
+  const f = fixture();
+  await f.on(); f.say(f.colleague, wish);
+  const before = f.remote.discussionPage.mock.calls.length;
+  let lost!: (reason: Error) => void;
+  f.remote.discussionPage.mockImplementationOnce(() => new Promise((_, reject) => { lost = reject; }));
+  const first = f.look(1); await f.look(6);
+  expect(f.remote.discussionPage.mock.calls.length).toBe(before + 1);
+  lost(new TypeError('fetch failed')); await first;
+  expect(await f.status()).toMatchObject({ state: 'waiting', failure: errors.unavailable });
+  await f.look(5);
+  expect(f.posts().map(post => post.text)).toEqual(['Mache ich.']);
+  expect(await f.status()).toMatchObject({ state: 'reading' });
+});
+
+it('gives way to a second device of the same person', async () => {
+  const f = fixture();
+  await f.on();
+  f.say(f.colleague, wish);
+  f.remote.postProjectMessage.mockImplementationOnce(async input => { f.say(f.scope.memberId, managerPost('Codex', 'Schon erledigt.'), { mutationId: input.mutationId }); throw Error('Coordinator request failed (HTTP 409).'); });
+  await f.look(4);
+  expect(f.posts().map(post => post.text)).toEqual(['Schon erledigt.']);
+  expect((await f.status()).state).toBe('reading');
+});
+
+it('lets messages go after three unusable answers and takes the next ones', async () => {
+  const f = fixture();
+  await f.on();
+  f.model.mockRejectedValue(Error(errors.invalidAnswer));
+  f.say(f.colleague, wish);
+  for (let i = 0; i < 8; i++) { await f.look(2); f.wait(300_000); }
+  expect(f.model).toHaveBeenCalledTimes(3);
+  expect(f.posts()).toEqual([]);
+  f.model.mockResolvedValue(says('Bin wieder da.'));
+  f.say(f.colleague, 'Und jetzt?');
+  await f.look(2);
+  expect(f.posts().map(post => post.text)).toEqual(['Bin wieder da.']);
+});
+
+it.each(['revoked', 'paused', 'switched off'] as const)('says nothing when the project was %s during the answer', async change => {
+  const f = fixture();
+  await f.on();
+  f.model.mockImplementation(async () => {
+    if (change === 'revoked') f.project.canManageTask = false;
+    if (change === 'paused') f.pause();
+    if (change === 'switched off') await f.off();
+    return says('Zu spät.', { newCards: [price] });
+  });
+  f.say(f.colleague, wish);
+  await f.look(4);
+  expect([f.board.cards, f.posts()]).toEqual([[], []]);
+  expect((await f.status()).state).toBe({ revoked: 'failed', paused: 'paused', 'switched off': 'off' }[change]);
+});
+
+it('keeps a message with a secret and the text behind a protected one on this device', async () => {
+  const f = fixture();
+  await f.on();
+  f.say(f.colleague, 'Der Schlüssel ist ghp_' + 'a1B2'.repeat(9));
+  f.say(f.colleague, 'Hinweis', { usesDescriptions: true, protectedBody: 'Vertraulicher Text' });
+  await f.look(3);
+  expect(f.model).not.toHaveBeenCalled();
+  f.say(f.colleague, wish);
+  await f.look(3);
+  expect(f.model.mock.calls[0]![2]).not.toMatch(/ghp_|Vertraulicher Text/);
+});
+
+it('tells everybody once that it reads along', async () => {
+  const f = fixture();
+  await f.greet('Ich lese hier mit.');
+  await f.greet('Ich lese hier mit.');
+  await f.look(3);
+  expect(f.posts()).toMatchObject([{ text: 'Ich lese hier mit.', cards: [] }]);
+  expect(f.model).not.toHaveBeenCalled();
+});
+
+it('knows which result waits for a look, but not whose', async () => {
+  const f = fixture(), [todo, , done] = f.columns;
+  const card = (title: string, columnId = todo!.id) => { const id = randomUUID(); f.board.cards.push({ id, title, columnId, revision: 1 }); return id; };
+  const run = (cardId: string, state: string, minute: number) => f.board.recentMemberRuns.push({ runId: randomUUID(), cardId, actorId: f.colleague, actorName: 'Nino', state, updatedAt: `2026-12-24T09:0${minute}:00.000Z`, exitCode: 0 } as never);
+  const looked = card('Preis'), again = card('Münzen'), finished = card('Schild', done!.id);
+  run(looked, 'failed', 1); run(looked, 'succeeded', 2); run(again, 'succeeded', 1); run(again, 'failed', 2); run(finished, 'succeeded', 3);
+  await f.on();
+  f.say(f.scope.memberId, 'Wie sieht es aus?');
+  await f.look(2);
+  const prompt = f.model.mock.calls[0]![2];
+  expect(prompt).toContain('no person has marked them as finished: ["C1"]');
+  expect(prompt).not.toContain('Nino');
+});
+
+it('puts new cards where no agent takes them by itself', () => {
+  const column = (id: string, name: string, startsAgent = false) => ({ id, name, startsAgent });
+  const columns = [column('i', 'Ideen'), column('t', 'To Do'), column('p', 'Planning'), column('d', 'Done')] as never;
+  expect(restingColumn({ columns, queueState: 'off' })).toBe('t');
+  expect(restingColumn({ columns, queueState: 'running' })).toBe('i');
+  expect(restingColumn({ columns: [column('t', 'To Do', true), column('d', 'Fertig')] as never, queueState: 'off' })).toBeUndefined();
+});

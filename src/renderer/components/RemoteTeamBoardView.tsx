@@ -110,6 +110,7 @@ import { TeamMemberResultPreview } from './TeamMemberResultPreview';
 import { TeamStepStart } from './TeamStepStart';
 import { canOnlyRead } from '../../shared/phase-rules';
 import { readsOnly } from '../team-phase-view';
+import { bringIntoView } from '../bring-into-view';
 import { PhaseMark } from './PhaseRules';
 import { phaseRulesCopy } from './phase-rules-language';
 import { TeamPhaseNotice, TeamPhaseRulesSettings } from './TeamPhaseRules';
@@ -161,7 +162,7 @@ interface RemoteTeamBoardProps {
   onOpenHistory?: (cardId: string) => void;
   onOpenDesignProofs?: (cardId: string, memberId: string) => void;
   onTeam: (nodeId?: string) => void; onOpenWhiteboard?: () => void;
-  focusCardId?: string; focusToken?: number;
+  focusCardId?: string; focusToken?: number; /** Leads to the start of an agent on that card. */ focusStart?: boolean;
   teamReviewFocus?: { cardId: string; requestId: string; token: number } | null;
   /** The prompt list belongs to the app, its button to the board's own actions. */
   prompts?: ReactNode;
@@ -209,7 +210,7 @@ function RemoteProjectBoard(props: RemoteTeamBoardProps) {
 }
 
 function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId: pinnedReader, projectName, onTeam, onOpenChat, talk, onOpenBrowser, onOpenHistory, onOpenWhiteboard, teamPresence, onRefused,
-  focusCardId, focusToken, prompts, teamReviewFocus, initialCardId, restart, registerLeaveGuard, onOpenDesignProofs }: RemoteTeamBoardProps & {
+  focusCardId, focusToken, focusStart, prompts, teamReviewFocus, initialCardId, restart, registerLeaveGuard, onOpenDesignProofs }: RemoteTeamBoardProps & {
     initialCardId?: string; restart: (cardId?: string) => void;
   }) {
   const t = boardLabels(language), detailText = cardDetailLabels(language);
@@ -292,6 +293,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
     if (!target) return;
     selectCard(target);
     if (teamReviewFocus) setReviewFocus(teamReviewFocus);
+    else if (focusStart) setRunJump(value => value + 1);
   }, [focusToken, focusCardId, teamReviewFocus?.cardId, teamReviewFocus?.requestId, teamReviewFocus?.token, selectCard]);
 
   const news = useTeamNews();
@@ -498,7 +500,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
   useLayoutEffect(() => {
     if (!runJump) return;
     executionTitle.current?.focus({ preventScroll: true });
-    executionTitle.current?.scrollIntoView?.({ block: 'start' });
+    return executionTitle.current ? bringIntoView(executionTitle.current) : undefined;
   }, [runJump]);
   const agents = Array.isArray(agentList) ? agentList : [];
   const sharedAgent = board && selected ? teamAgentOf(board, selected) : null;

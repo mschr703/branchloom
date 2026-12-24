@@ -668,6 +668,8 @@ function installIpc(): void {
   bind('changeTeamManagerDeputy', (input: Parameters<StudioAPI['changeTeamManagerDeputy']>[0]) => deviceManager.deputy(input, input));
   bind('deviceManagerSettings', (input: Parameters<StudioAPI['deviceManagerSettings']>[0]) => deviceManager.settings(input));
   bind('cloudPrivateChat', (input: Parameters<StudioAPI['cloudPrivateChat']>[0]) => deviceManager.cloudPrivateChat(input));
+  bind('teamChatManager', (input: Parameters<StudioAPI['teamChatManager']>[0]) => deviceManager.teamChat.handle(input));
+  deviceManager.teamChat.start();
   bind('saveDeviceManager', (input: Parameters<StudioAPI['saveDeviceManager']>[0]) => deviceManager.save(input));
   bind('teamRunSupplement', async (input: Parameters<StudioAPI['teamRunSupplement']>[0]) => {
     checkSupplementAction(input);

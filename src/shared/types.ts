@@ -346,6 +346,7 @@ export interface StudioAPI {
   /** The Windows build, such as 19045 for Windows 10. Null on other systems. */
   windowsBuild(): number | null;
   cloudPrivateChat(input: import('./cloud-private-chat').PrivateChatRequest): Promise<import('./cloud-private-chat').PrivateChatView | null>;
+  teamChatManager(input: import('./team-chat-manager').TeamChatManagerRequest): Promise<import('./team-chat-manager').TeamChatManagerView>;
   deviceManagerSettings(input: import('./device-manager').DeviceManagerScope): Promise<import('./device-manager').DeviceManagerSettings>;
   saveDeviceManager(input: import('./device-manager').SaveDeviceManager): Promise<import('./device-manager').DeviceManagerSettings>;
   previewDeviceManager(input: import('./device-manager').DeviceManagerRequest): Promise<import('./device-manager').DeviceManagerPreview>;

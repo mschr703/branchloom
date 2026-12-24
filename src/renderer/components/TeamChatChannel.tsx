@@ -14,7 +14,8 @@ type Props = ComponentProps<typeof TeamProjectDiscussion> & {
   onPrivateChange?: (active: boolean) => void;
   onPrivateWork?: (held: boolean) => void;
   onRecheck?: () => void;
-  onOpenCard?: (id: string) => void;
+  /** `start` leads to the place on the card where an agent is started. */
+  onOpenCard?: (id: string, start?: boolean) => void;
 };
 
 /** Keep one channel composer while switching to the verified owner's private manager. */
