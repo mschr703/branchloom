@@ -299,13 +299,27 @@ export interface AtlasPlace { x: number; y: number; r: number }
 export interface AtlasRegion extends AtlasPlace { group: AtlasGroup }
 export interface AtlasLayout { places: Map<string, AtlasPlace>; regions: AtlasRegion[]; width: number; height: number }
 
-/** Finds the free place closest to a wish. The spiral is wider than high, because windows are. */
-function settle(circles: readonly AtlasPlace[], wish: { x: number; y: number }, r: number, gap: number, stride: number, wide = 1): AtlasPlace {
-  for (let step = 0; ; step++) {
-    const angle = step * 2.399963229728653, far = Math.sqrt(step) * Math.max(3, r * stride);
-    const x = wish.x + Math.cos(angle) * far * wide, y = wish.y + Math.sin(angle) * far;
-    if (circles.every(other => Math.hypot(other.x - x, other.y - y) >= other.r + r + gap)) return { x, y, r };
-  }
+const beside = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]] as const;
+
+/** Finds the free place closest to a wish, one circle after the other. The spiral is wider than high, because windows are.
+ * Hundreds of cards can stand in one column. So a grid names the few circles that can be in the way, and the next circle
+ * of the same size goes on where the last one with this wish ended: what was taken is still taken. */
+function settler(largest: number, gap: number, stride: number, wide = 1) {
+  const size = 2 * largest + gap, cells = new Map<number, AtlasPlace[]>(), ended = new Map<string, number>();
+  const cell = (column: number, row: number) => column * 0x100000 + row;
+  return (wish: { x: number; y: number }, r: number): AtlasPlace => {
+    const same = [wish.x, wish.y, r].join(' ');
+    for (let step = ended.get(same) ?? 0; ; step++) {
+      const angle = step * 2.399963229728653, far = Math.sqrt(step) * Math.max(3, r * stride);
+      const x = wish.x + Math.cos(angle) * far * wide, y = wish.y + Math.sin(angle) * far;
+      const column = Math.floor(x / size), row = Math.floor(y / size);
+      if (beside.some(([right, down]) => cells.get(cell(column + right, row + down))?.some(other => Math.hypot(other.x - x, other.y - y) < other.r + r + gap))) continue;
+      const place = { x, y, r }, own = cells.get(cell(column, row));
+      if (own) own.push(place); else cells.set(cell(column, row), [place]);
+      ended.set(same, step);
+      return place;
+    }
+  };
 }
 
 const sizeOf = (node: AtlasNode, children: number) => node.kind === 'run' ? 3.4 : node.kind === 'note' ? 6 : 6.5 + Math.min(4, Math.sqrt(children));
@@ -339,10 +353,10 @@ export function layoutAtlas(data: AtlasData, groups: readonly AtlasGroup[], alik
     const tops = group.members.flatMap(id => { const node = byId.get(id)!; return node.parent && byId.has(node.parent) ? [] : [{ node, ring: rings(id) }]; })
       .map(item => ({ ...item, r: item.ring.length ? Math.hypot(item.ring.at(-1)!.x, item.ring.at(-1)!.y) + 7 : 13 }))
       .sort((a, b) => b.r - a.r || (partners.get(b.node.id)?.length ?? 0) - (partners.get(a.node.id)?.length ?? 0) || a.node.id.localeCompare(b.node.id));
-    const own = new Map<string, AtlasPlace>();
+    const own = new Map<string, AtlasPlace>(), settle = settler(tops[0]?.r ?? 0, 9, .2);
     for (const { node, r } of tops) {
-      const beside = partners.get(node.id)?.map(id => own.get(id)).filter(place => !!place)[0];
-      own.set(node.id, settle([...own.values()], beside ?? { x: 0, y: 0 }, r, 9, .2));
+      const partner = partners.get(node.id)?.map(id => own.get(id)).filter(place => !!place)[0];
+      own.set(node.id, settle(partner ?? { x: 0, y: 0 }, r));
     }
     const circles = [...own.values()];
     const middle = (axis: 'x' | 'y') => (Math.min(...circles.map(place => place[axis] - place.r)) + Math.max(...circles.map(place => place[axis] + place.r))) / 2;
@@ -350,9 +364,8 @@ export function layoutAtlas(data: AtlasData, groups: readonly AtlasGroup[], alik
     return { group, tops, own, x, y, r: Math.max(...circles.map(place => Math.hypot(place.x - x, place.y - y) + place.r)) + 12 };
   });
 
-  const regions: AtlasRegion[] = [];
-  for (const item of [...drawn].sort((a, b) => b.r - a.r || a.group.id.localeCompare(b.group.id)))
-    regions.push({ group: item.group, ...settle(regions, { x: 0, y: 0 }, item.r, 34, .05, wide) });
+  const bySize = [...drawn].sort((a, b) => b.r - a.r || a.group.id.localeCompare(b.group.id)), settle = settler(bySize[0]?.r ?? 0, 34, .05, wide);
+  const regions = bySize.map((item): AtlasRegion => ({ group: item.group, ...settle({ x: 0, y: 0 }, item.r) }));
   const left = Math.min(0, ...regions.map(region => region.x - region.r)), top = Math.min(0, ...regions.map(region => region.y - region.r));
   const places = new Map<string, AtlasPlace>();
   for (const region of regions) {

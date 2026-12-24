@@ -125,6 +125,18 @@ describe('places', () => {
   });
 });
 
+it('stays quick when all cards stand in one column', () => {
+  const data = projectAtlas(project({ cards: Array.from({ length: 400 }, (_, index) => card('c' + index, 'Karte ' + index)) }));
+  const groups = atlasGroups(data, atlasWords(data.nodes), 'column', 'medium');
+  const related = Array.from({ length: 399 }, (_, index) => ({ from: 'task:c' + (index + 1), to: 'task:c' + (index >> 1), score: 1, words: [] }));
+  for (const alike of [[], related]) {
+    const start = performance.now(), places = [...layoutAtlas(data, groups, alike).places.values()];
+    expect(performance.now() - start).toBeLessThan(1_500);
+    expect(places).toHaveLength(400);
+    expect(places.some((place, index) => places.slice(0, index).some(other => Math.hypot(place.x - other.x, place.y - other.y) < 2 * 13 + 9 - 1e-6))).toBe(false);
+  }
+});
+
 it('stays quick with a large project', () => {
   const words = ['Theke', 'Suppe', 'Zug', 'Wagen', 'Kasse', 'Musik', 'Kunde', 'Lager', 'Karte', 'Licht', 'Tisch', 'Boden', 'Farbe', 'Signal', 'Gleis', 'Küche'];
   const data = projectAtlas(project({ cards: Array.from({ length: 600 }, (_, index) => card('c' + index, `${words[index % 16]} ${words[index * 7 % 13]}`, { description: `${words[index * 3 % 16]} ${words[index * 5 % 16]}` })),
