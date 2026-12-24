@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { readFileSync } from 'node:fs';
 import { beforeEach, expect, it, vi } from 'vitest';
 
 const state = vi.hoisted(() => ({ windows: [] as any[], listener: null as any, load: null as any, height: 160, native: null as any }));
@@ -48,6 +49,12 @@ it.each([['#yes', true], ['#no', false]])('returns the button %s as %s and close
   expect(event.returnValue).toBe(answer);
   expect(window.gone).toBe(true);
   expect(state.native).not.toHaveBeenCalled();
+});
+
+it('measures the text at its full width, because the page around it has no bar of its own', () => {
+  // The window is still too low when it is measured. A bar would take its width from the text, the text would wrap, and an empty strip would stay below it.
+  const page = readFileSync('src/renderer/question.css', 'utf8').match(/^html, body \{([^}]*)\}/m);
+  expect(page?.[1]).toMatch(/(?:^|;)\s*overflow: hidden;/);
 });
 
 it('takes a closed or crashed window as no', async () => {
