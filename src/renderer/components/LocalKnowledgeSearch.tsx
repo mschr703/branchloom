@@ -26,7 +26,7 @@ interface Props {
   onReveal: (hit: ProjectMemoryHit) => void;
 }
 
-interface PendingQuestion { target?: KnowledgeTarget }
+interface PendingQuestion { target?: KnowledgeTarget; recheck?: boolean }
 
 function stop(question: PendingQuestion | null) {
   if (question?.target) void window.studio.stopLocalKnowledge(question.target).catch(() => undefined);
@@ -182,6 +182,12 @@ function SearchPanel({ projectId, revision, localTaskComparison, onComparisonRev
 
   const refocus = useEffectEvent(() => {
     if (!expanded || document.hidden) return;
+    const pending = request.current;
+    if (pending && !pending.target) {
+      // Refresh before sending without superseding the check that owns the question.
+      pending.recheck = true;
+      return;
+    }
     if (comparing) setPreview(value => value + 1);
     if (!short) void load({});
   });
@@ -201,7 +207,10 @@ function SearchPanel({ projectId, revision, localTaskComparison, onComparisonRev
     setRunning(true); clearReply();
     try {
       // The visible selection can change between picking a source and pressing Send.
-      if (!await load({}) || request.current !== pending) return;
+      do {
+        pending.recheck = false;
+        if (!await load({}) || request.current !== pending) return;
+      } while (pending.recheck);
       pending.target = { projectId, requestId: crypto.randomUUID() };
       const answer = await window.studio.askLocalKnowledge({ ...pending.target, confirmed: true, model, query,
         question: question.trim(), sources: selected.map(({ kind, sourceId, title, snippet, updatedAt, archived, semantic }) =>
@@ -303,7 +312,7 @@ function SearchPanel({ projectId, revision, localTaskComparison, onComparisonRev
             onChange={event => { setQuestion(event.target.value); clearReply(); }} /></label>
           <p>{t('consent')}</p>
           {running ? <div>{!checking && <span role="status">{t('running')}</span>}
-            <button className="secondary-button small" type="button" onClick={cancel}>{t('stop')}</button></div> :
+            <button className="secondary-button small" type="button" autoFocus onClick={cancel}>{t('stop')}</button></div> :
             <button type="button" className="primary-button small" disabled={!canSend} onClick={() => void send()}>{t('send')}</button>}
         </>}
         {issue && <p role="status">{issue}</p>}
