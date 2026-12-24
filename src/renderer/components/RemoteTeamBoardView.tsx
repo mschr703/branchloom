@@ -9,7 +9,7 @@ import { teamFailure } from '../team-failure';
 import { memberRunReport } from '../member-run-report';
 import { ColumnCards } from './ColumnCards';
 import { BoardSizeButton } from './BoardSizeSettings';
-import { BoardStatusMenu } from './BoardStatusMenu';
+import { BoardStatusLine, BoardStatusMenu } from './BoardStatusMenu';
 import { BoardGlide } from './BoardGlide';
 import { BoardViewGlide } from './BoardViewGlide';
 import { ColumnFrame } from './ColumnFrame';
@@ -862,7 +862,12 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
       <span>{rights?.archived ? t('sharedArchived') : t('sharedProject')}{!refused && ' · '}{board ? <>
         {boardCount(language, 'cards', board.totalCards ?? board.cards.length, board.totalCards === undefined && board.truncated)}
         {' · '}{boardCount(language, 'columns', board.columns.length)}
-      </> : !refused && t('connection')}</span></div>
+      </> : !refused && t('connection')}</span>
+      {boardSize.statusBar && !offline && running.length > 0 ? <BoardStatusLine words={boardCount(language, 'reported', running.length)} count={running.length}>
+        {running.slice(0, 2).map((card, at) => {
+          const label = runLabel(card);
+          return <button type="button" key={card.id} className={at ? 'board-live-second' : undefined} title={label} onClick={() => selectCard(card.id)}>{label}</button>;
+        })}</BoardStatusLine> : null}</div>
       {board && ownMemberId && !error && !rights?.archived && <BoardAgentExchange language={language}
         workspaceId={workspaceId} projectId={projectId} expectedMemberId={ownMemberId} cards={board.cards}
         events={runEventsError ? [] : runEvents} observedAt={board.observedAt}
@@ -911,11 +916,6 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
           canCreate={rights.canCreateCard && !rights.archived} canPropose={rights.canProposePlan && !rights.archived}
           onOpenWhiteboard={() => onOpenWhiteboard?.()} onCreated={openCreated} onLabelsChanged={reload} /> : null}
     </div>
-    {boardSize.statusBar && !offline && running.length > 0 ? <div className="board-live-strip" role="status"><span className="board-live-summary"><i aria-hidden="true" />{boardCount(language, 'reported', running.length)}</span>
-      {running.slice(0, 2).map((card) => {
-        const label = runLabel(card);
-        return <button type="button" key={card.id} title={label} onClick={() => selectCard(card.id)}>{label}</button>;
-      })}</div> : null}
     {board && ownMemberId && <TeamFollowNotice key={'follow:' + ownMemberId + projectId} workspaceId={workspaceId}
       projectId={projectId} memberId={ownMemberId} cards={board.cards} onOpenCard={switchDetail} />}
     {!offline && board?.projectPauseState !== 'active' && board ? <p className="remote-team-board-pause" role="status">

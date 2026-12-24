@@ -21,7 +21,7 @@ Ein Klick öffnet die Spalte mit allen Knöpfen. **Wieder schmal zeigen** schlie
 
 | Schalter | Ohne ihn |
 | --- | --- |
-| Statusleiste über dem Board. Sie erscheint nur, solange ein Agent läuft. | Ein Knopf oben rechts nennt laufende Agenten und offene Entscheidungen. Sein Menü öffnet jeden Lauf, dort lässt er sich stoppen, und die Entscheidungen. |
+| Laufende Agenten neben der Kartenzahl. Sie stehen im Kopf des Boards, deshalb bleibt das Board an seinem Platz, wenn ein Lauf beginnt oder endet. Bei wenig Platz bleibt nur die Zahl. | Ein Knopf oben rechts nennt laufende Agenten und offene Entscheidungen. Sein Menü öffnet jeden Lauf, dort lässt er sich stoppen, und die Entscheidungen. |
 | Agentenläufe unter dem Board | Derselbe Knopf holt sie für diesen Besuch zurück. Gilt für lokale Boards, im Teamboard ist es schon ein schmaler Griff. |
 | Kurzbeschreibung auf den Karten | Die ganze Beschreibung steht in der geöffneten Karte. |
 
@@ -36,6 +36,6 @@ Branchloom öffnet das Fenster dort, wo es zuletzt stand, mit derselben Größe 
 ## Für die Entwicklung
 
 - `src/renderer/board-size.ts` hält die Auswahl (`localStorage`, `branchloom:board-size`). Die gemeinsame Breite steht als `--column-width` am Wurzelelement, eine eigene an der Spalte.
-- `ColumnFrame` ist in beiden Boards der äußere Rahmen einer Spalte. `BoardStatusMenu` ersetzt ausgeblendete Leisten.
+- `ColumnFrame` ist in beiden Boards der äußere Rahmen einer Spalte. `BoardStatusLine` zeigt die laufenden Agenten in der Zeile der Kartenzahl und darf dort keine Höhe dazugeben, `BoardStatusMenu` ersetzt ausgeblendete Angaben.
 - `SizeHandle` ist der gemeinsame Griff für Spalte, Karte und Terminal. Die Größe der beiden letzten steht als `--card-panel-width` und `--terminal-height` am Wurzelelement.
 - `src/main/window-place.ts` merkt sich mehrere Fenster unter eigenen Namen in `window-places.json`. Testläufe mit `--studio-smoke` merken sich nichts.

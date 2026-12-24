@@ -219,8 +219,8 @@ describe('board size settings', () => {
     await show(<BoardSizeSettings language="de" />);
     expect(radio('Normal').checked).toBe(true);
     expect(radio('Leere Spalten schmal').checked).toBe(false);
-    for (const label of ['Kurzbeschreibung', 'Statusleiste', 'Agentenläufe']) expect(radio(label).checked, label).toBe(true);
-    await click(radio('Breit')); await click(radio('Leere Spalten schmal')); await click(radio('Statusleiste'));
+    for (const label of ['Kurzbeschreibung', 'Laufende Agenten', 'Agentenläufe']) expect(radio(label).checked, label).toBe(true);
+    await click(radio('Breit')); await click(radio('Leere Spalten schmal')); await click(radio('Laufende Agenten'));
     expect(boardSize()).toMatchObject({ width: 340, narrowEmpty: true, statusBar: false, runs: true });
   });
 

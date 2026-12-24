@@ -174,6 +174,8 @@ it('points out the automatic continuation once and lets the person switch it off
   expect(api.deviceRuns).not.toHaveBeenCalled();
   await render(<LimitContinueNotice language="de" active />);
   expect(host.querySelector('[role=status]')!.textContent).toContain('Erreicht Codex oder Claude Code sein Nutzungslimit');
+  // The end of the run does not take it away again: the page would jump with every run.
+  await render(<LimitContinueNotice language="de" active={false} />);
   await click(button('Verstanden'));
   expect(host.textContent).toBe('');
   expect(api.setLimitContinue).not.toHaveBeenCalled();

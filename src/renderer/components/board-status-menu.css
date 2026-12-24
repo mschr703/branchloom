@@ -7,7 +7,8 @@
 }
 :root[data-theme] .board-project-masthead .board-status-entries > button:hover { background: var(--surface-2); }
 .board-status-short { display: none; }
-@media (max-width: 760px) {
+/* The whole sentence would break the row of buttons and move the board. */
+@media (max-width: 1180px) {
   :root[data-theme] .board-page .board-project-masthead .board-status-tools > summary { width: auto; min-width: 40px; font-size: 12px; }
   .board-status-full { display: none; }
   .board-status-short { display: inline; }
@@ -18,3 +19,43 @@
   .board-status-full { display: none; }
   .board-status-short { display: inline; }
 }
+
+/* Shares the line with the card count, whose row always keeps a little room for it. The margins give back
+   its height, so the board stays where it is when a run starts or ends. */
+:root[data-theme] .board-live-strip {
+  container: board-live / inline-size; display: flex; align-items: center; gap: 9px; min-width: 0; height: 28px; margin: -7px 0 -10px 14px;
+  color: var(--muted); font-size: 11px; white-space: nowrap; animation: board-live-appear .2s ease-out;
+}
+.board-live-summary { display: inline-flex; align-items: center; gap: 6px; flex: none; color: var(--text); font-weight: 600; }
+.board-live-summary i { width: 6px; height: 6px; border-radius: 50%; background: #75957c; }
+.board-live-divider { width: 1px; height: 12px; flex: none; background: var(--border); }
+:root[data-theme] .board-live-strip button {
+  overflow: hidden; flex: 0 1 auto; min-width: 0; max-width: 360px; padding: 6px 0; border: 0; background: none;
+  color: var(--muted); font: inherit; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;
+}
+:root[data-theme] .board-live-strip .board-live-run { display: inline-flex; align-items: center; gap: 4px; }
+.board-live-run .agent-identity { flex: none; }
+.board-live-title { overflow: hidden; min-width: 0; text-overflow: ellipsis; }
+:root[data-theme] .board-live-strip button:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+:root[data-theme] .board-live-strip .board-decision-link { display: inline-flex; align-items: center; gap: 4px; flex: none; color: var(--text); font-weight: 600; }
+.board-decision-short { display: none; }
+/* One name that can be read beats two cut ones. The number already says how many there are. */
+@container board-live (max-width: 640px) { :root[data-theme] .board-live-strip .board-live-second { display: none; } }
+@container board-live (max-width: 440px) {
+  .board-decision-full { display: none; }
+  .board-decision-short { display: inline; }
+}
+@container board-live (max-width: 290px) { :root[data-theme] .board-live-strip .board-decision-link { display: none; } }
+@container board-live (max-width: 200px) { :root[data-theme] .board-live-strip :is(button, .board-live-divider) { display: none; } }
+/* With hardly any room only the number stays. A longer wording gives way sooner. */
+@container board-live (max-width: 150px) {
+  .board-live-summary[data-long] .board-live-words { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .board-live-summary[data-long]::after { content: attr(data-count) / ''; }
+}
+@container board-live (max-width: 95px) {
+  .board-live-words { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .board-live-summary::after { content: attr(data-count) / ''; }
+}
+@media (max-width: 600px) { :root[data-theme] .board-live-strip { margin: -8px 0 -8px 10px; } }
+@keyframes board-live-appear { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { :root[data-theme] .board-live-strip { animation: none; } }

@@ -111,7 +111,10 @@ function seen(): boolean {
 /** The continuation is on without being asked for, so it is pointed out once, when it can matter for the first time. */
 export function LimitContinueNotice({ language, active }: { language: LanguagePreference; active: boolean }) {
   const [open, setOpen] = useState(() => !seen());
-  return active && open ? <LimitContinueNoticeRow language={language} onSeen={() => {
+  // Once shown it waits for an answer. Coming and going with every run would move the whole page each time.
+  const [shown, setShown] = useState(active);
+  if (active && !shown) setShown(true);
+  return shown && open ? <LimitContinueNoticeRow language={language} onSeen={() => {
     try { localStorage.setItem(SEEN, '1'); } catch { /* It is only shown again after the next start. */ }
     setOpen(false);
   }} /> : null;

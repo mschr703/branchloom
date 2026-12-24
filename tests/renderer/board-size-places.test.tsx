@@ -81,7 +81,8 @@ describe('on the local board', () => {
   it('looks as before until someone changes the size', async () => {
     await show();
     expect(narrow()).toEqual([]);
-    expect(host.querySelector('.board-live-strip')).not.toBeNull();
+    // Beside the card count: a row above the filters would push the board down with every run.
+    expect(host.querySelector('.board-live-strip')!.parentElement!.className).toBe('board-project-identity');
     expect(host.querySelector('.board-session-dock')).not.toBeNull();
     expect(host.querySelector('.board-status-tools')).toBeNull();
   });
@@ -175,6 +176,16 @@ describe('on the team board', () => {
       teamConnections: list(), teamWhiteboard: vi.fn().mockResolvedValue({ projectId, revision: 0, nodes: [], edges: [] }), onTeamMemberWorkerEvent: vi.fn().mockReturnValue(() => undefined) });
     await act(async () => root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Beispielprojekt" onTeam={() => undefined} />));
   };
+
+  it('names a run in the header and leaves the board where it is', async () => {
+    await show({ cards: [] });
+    const around = () => [...host.querySelector('.board-page')!.children].map(part => part.className);
+    const quiet = around();
+    await show();
+    await click(host.querySelector<HTMLElement>('.board-filters .text-button')!);
+    expect(host.querySelector('.board-project-identity .board-live-strip')!.textContent).toBe('1 Agentenlauf gemeldetSam · Karte eins');
+    expect(around()).toEqual(quiet);
+  });
 
   it('narrows an empty column', async () => {
     setBoardSize({ narrowEmpty: true });
