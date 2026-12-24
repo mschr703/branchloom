@@ -126,7 +126,7 @@ export function scanTeamMemberCommittedContent(input: {
     });
     if (ancestor.status !== 0) { add('[history]', 'invalid-history'); return finish(); }
 
-    const commits = git(['rev-list', '--reverse', `${input.baseCommit}..${input.headCommit}`])
+    const commits = git(['rev-list', '--reverse', `${input.baseCommit}..${input.headCommit}`, '--'])
       .toString('ascii').trim().split('\n').filter(Boolean);
     if (commits.length === 0 || commits.length > MAX_COMMITS || commits.some((id) => !HASH.test(id))) {
       add('[history]', 'inspection-limit'); return finish();

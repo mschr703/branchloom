@@ -43,7 +43,7 @@ export function previewPrDraft(store: StudioStore, cardId: string, language?: un
   const review = reviewCardWorktree(store, cardId);
   if (!review) return null;
   if (review.ahead < 1) throw new Error('Im Karten-Worktree gibt es noch keinen neuen Commit für einen PR-Entwurf.');
-  const commits = git(review.path, ['log', '--format=%h%x09%s', '-n', '20', `${review.targetHead}..${review.sourceHead}`])
+  const commits = git(review.path, ['log', '--format=%h%x09%s', '-n', '20', `${review.targetHead}..${review.sourceHead}`, '--'])
     .split(/\r?\n/).filter(Boolean).map((line) => {
       const tab = line.indexOf('\t');
       return tab < 0 ? oneLine(line) : `${code(line.slice(0, tab))} ${oneLine(line.slice(tab + 1))}`;

@@ -214,5 +214,5 @@ function readTeamMemberReviewDiff(input: ImportedReviewTarget & { imported: Team
   return { run, range, preview: { ...view, transferId: manifest.transferId, cardId: manifest.cardId,
     baseCommit: manifest.baseCommit, headCommit: manifest.headCommit, hostHeadNow,
     hostRelation, from, head, fingerprint, files, complete: complete && from === manifest.baseCommit,
-    commits: Number(git(checkout, hooks, ['rev-list', '--count', `${manifest.baseCommit}..${manifest.headCommit}`]).output) } };
+    commits: Number(git(checkout, hooks, ['rev-list', '--count', `${manifest.baseCommit}..${manifest.headCommit}`, '--']).output) } };
 }

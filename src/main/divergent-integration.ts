@@ -124,7 +124,7 @@ export function divergentIntegration(store: StudioStore, cardId: string): Diverg
     const clean = !git(row.path, ['status', '--porcelain', '--untracked-files=all']).output;
     const sourceIncluded = git(row.path, ['merge-base', '--is-ancestor', row.original_source_head, head], true).status === 0;
     const targetIncluded = git(row.path, ['merge-base', '--is-ancestor', row.target_head, head], true).status === 0;
-    const addedPaths = git(row.path, ['diff', '--no-renames', '--name-only', '-z', '--diff-filter=A', `${row.target_head}..${head}`], false, true)
+    const addedPaths = git(row.path, ['diff', '--no-renames', '--name-only', '-z', '--diff-filter=A', `${row.target_head}..${head}`, '--'], false, true)
       .output.split('\0').filter(Boolean);
     const overlapsLocalFile = Boolean(original && addedPaths.some((file) => {
       const destination = join(original.targetPath, file);

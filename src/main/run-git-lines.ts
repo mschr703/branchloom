@@ -63,7 +63,7 @@ export async function readRunGitLines(input: {
   const [numstat, prefix, merges] = await Promise.all([
     run(['diff', '--numstat', '-z', '--no-ext-diff', '--no-textconv', base, '--']),
     run(['rev-parse', '--show-prefix']),
-    head === base ? '0' : run(['rev-list', '--count', '--min-parents=2', `${base}..${head}`]),
+    head === base ? '0' : run(['rev-list', '--count', '--min-parents=2', `${base}..${head}`, '--']),
   ]);
   const entries = numstat === null ? null : readNumstat(numstat);
   if (!entries || prefix === null || merges === null) return null;

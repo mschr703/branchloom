@@ -170,7 +170,7 @@ function inspectReceivedBundle(verificationRepo: string, bundlePath: string,
     baseCommit: manifest.baseCommit, headCommit: manifest.headCommit });
   if (!scan.allowed) throw new Error('Member result failed the host content screen.');
   const metadata = git(verificationRepo, ['log', '--format=%B%x00%an%x00%ae%x00%cn%x00%ce%x00',
-    `${manifest.baseCommit}..${manifest.headCommit}`], hooksPath).output;
+    `${manifest.baseCommit}..${manifest.headCommit}`, '--'], hooksPath).output;
   if (containsKnownCredential(metadata)) {
     throw new Error('Member result commit metadata failed the host content screen.');
   }

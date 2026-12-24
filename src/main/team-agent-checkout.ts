@@ -64,7 +64,7 @@ export async function transferGitStatus(directory: string): Promise<TransferGit>
   const [remotes, status, count] = await Promise.all([
     git(directory, ['remote']).catch(() => ''),
     git(directory, ['status', '--porcelain=v1', '-z', '--no-renames', '--ignore-submodules=all', '--untracked-files=normal']).catch(() => null),
-    git(directory, ['rev-list', '--count', '@{upstream}..HEAD']).catch(() => ''),
+    git(directory, ['rev-list', '--count', '@{upstream}..HEAD', '--']).catch(() => ''),
   ]);
   const files = status?.split('\0').filter(Boolean) ?? [];
   return { head, remote: !!remotes.trim(), ahead: /^\d+$/.test(count) ? Number(count) : null,

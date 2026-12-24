@@ -89,7 +89,7 @@ export async function prepareTeamMemberBundle(input: {
   });
   if (!scan.allowed) throw new Error('The local result contains content or history that blocks sharing.');
   const commitMetadata = git(worktreePath, ['log', '--format=%B%x00%an%x00%ae%x00%cn%x00%ce%x00',
-    `${before.baseCommit}..${before.headCommit}`]);
+    `${before.baseCommit}..${before.headCommit}`, '--']);
   if (containsKnownCredential(commitMetadata)) {
     throw new Error('A commit message or identity contains a value that blocks sharing.');
   }

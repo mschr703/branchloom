@@ -148,7 +148,7 @@ export async function finishedWork(store: StudioStore, cardId: string, deadlineM
     if (base !== head) {
       await read(root, 'merge-base', '--is-ancestor', base, head);
       // A merge brings in work of others.
-      if (own && base === range.first) mixed ||= (await read(root, 'rev-list', '--count', '--min-parents=2', `${base}..${head}`)).trim() !== '0';
+      if (own && base === range.first) mixed ||= (await read(root, 'rev-list', '--count', '--min-parents=2', `${base}..${head}`, '--')).trim() !== '0';
     }
     return await changeOf(read, { cardId, scope: range.scope, root, prefix, base, now, end: range.end, mixed, earlier: range.runs < total }, signal);
   } catch { return { missing: 'unreadable' }; }
@@ -161,7 +161,7 @@ export async function folderWork(cardId: string, folder: string, base: string, d
     const root = (await read(folder, 'rev-parse', '--show-toplevel')).trim(), now = await revision(read, root, 'rev-parse', '--verify', 'HEAD');
     if (relative(await realpath(folder), await realpath(root))) return { missing: 'unreadable' };
     await read(root, 'merge-base', '--is-ancestor', base, now);
-    const mixed = (await read(root, 'rev-list', '--count', '--min-parents=2', `${base}..${now}`)).trim() !== '0';
+    const mixed = (await read(root, 'rev-list', '--count', '--min-parents=2', `${base}..${now}`, '--')).trim() !== '0';
     return await changeOf(read, { cardId, scope: 'card-worktree', root, prefix: '', base, now, end: null, mixed, earlier: false }, signal);
   } catch { return { missing: 'unreadable' }; }
 }

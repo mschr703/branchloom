@@ -136,11 +136,11 @@ export function reviewCardWorktree(store: StudioStore, cardId: string): Worktree
   const sourceStatus = sourceStatusText ? sourceStatusText.split(/\r?\n/).slice(0, 100) : [];
   const targetStatus = targetStatusText ? targetStatusText.split(/\r?\n/).slice(0, 100) : [];
   const uncommittedStat = git(record.path, ['diff', 'HEAD', '--no-ext-diff', '--no-textconv', '--stat']).slice(0, 6000);
-  const counts = git(targetPath, ['rev-list', '--left-right', '--count', `${targetHead}...${sourceHead}`]).trim().split(/\s+/).map(Number);
+  const counts = git(targetPath, ['rev-list', '--left-right', '--count', `${targetHead}...${sourceHead}`, '--']).trim().split(/\s+/).map(Number);
   const behind = counts[0] ?? 0;
   const ahead = counts[1] ?? 0;
   let committedStat = '';
-  try { committedStat = git(targetPath, ['diff', '--no-ext-diff', '--no-textconv', '--stat', `${targetHead}...${sourceHead}`]).slice(0, 6000); }
+  try { committedStat = git(targetPath, ['diff', '--no-ext-diff', '--no-textconv', '--stat', `${targetHead}...${sourceHead}`, '--']).slice(0, 6000); }
   catch { /* No common base; merge is blocked below. */ }
   const blockers: string[] = [];
   if (!targetBranch) blockers.push('Ziel-Checkout hat keinen aktiven Branch.');
@@ -168,7 +168,7 @@ export function reviewCardWorktree(store: StudioStore, cardId: string): Worktree
   // an ignored local file in the target checkout.
   // Treat renames as delete+add so an ignored target file at the new name is
   // checked exactly like any other newly committed path.
-  const addedPaths = git(targetPath, ['diff', '--no-renames', '--name-only', '-z', '--diff-filter=A', `${targetHead}..${sourceHead}`]).split('\0').filter(Boolean);
+  const addedPaths = git(targetPath, ['diff', '--no-renames', '--name-only', '-z', '--diff-filter=A', `${targetHead}..${sourceHead}`, '--']).split('\0').filter(Boolean);
   if (addedPaths.some((item) => within(targetPath, join(targetPath, item)) && pathPresent(join(targetPath, item)))) blockers.push('Ein neuer Commit-Pfad würde eine lokale Zieldatei überdecken.');
   const previewToken = createHash('sha256').update(JSON.stringify([cardId, record.branch, sourceHead, targetBranch, targetHead])).digest('hex');
   return { cardId, path: record.path, branch: record.branch, targetPath, targetBranch, sourceHead, targetHead, sourceStatus, targetStatus, uncommittedStat, committedStat, ahead, behind, canFastForward: blockers.length === 0 && ahead > 0, blockers, previewToken };
