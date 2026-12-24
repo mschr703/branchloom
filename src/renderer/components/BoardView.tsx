@@ -29,7 +29,7 @@ import { phaseRulesCopy } from './phase-rules-language';
 import { cardAgentCopy } from './card-agent-language';
 import { CardPriorityMark } from './CardPriorityMark';
 import { agentOfCard } from '../../shared/card-agent-choice';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Archive, ArrowDown, ArrowRight, ArrowUp, Columns3, FileJson2, GripVertical, MessageCircle, Pause, Pencil, Play, Plus, Search, Tag, X } from 'lucide-react';
 import { columnNameKey, type ColumnPlanEntry } from '../../shared/column-plan';
@@ -100,6 +100,8 @@ interface Props {
   onOpenHistory?: (cardId: string) => void;
   teamReviewFocus?: TeamReviewFocus | null;
   onTeamCardChanged?: () => Promise<void>;
+  /** The prompt list belongs to the app, its button to the board's own actions. */
+  prompts?: ReactNode;
   snapshot: ProjectSnapshot; mutate: Mutate; language?: LanguagePreference; openCard?: { id: string; token: number; reviewCommentId?: string; qaReportId?: string; designReviewId?: string; disclosureReviewId?: string; qaSetup?: boolean; worktree?: 'basis' | 'integration' } | null; decisionCount?: number | null; decisionHasMore?: boolean; onNavigate?: (view: 'ideas' | 'workflows' | 'decisions') => void; onOpenQueue?: () => void; onOpenIdea?: (id: string) => void; onOpenWhiteboard?: (nodeId: string) => void; onOpenDesignOverview?: () => void; onOpenDesign?: (cardId: string) => void; onOpenBrowser?: () => void; onOpenQaReport?: (cardId: string, reportId: string) => void; teamPresence?: TeamPresenceMember[]; onOpenWorkChat?: (cardId: string) => void; onOpenPrivateChat?: (cardId: string) => void; onOpenTeamCard?: (cardId: string) => void; resumeTaskDraft?: TaskDraftState | null; onResumeTaskDraftConsumed?: () => void; onTaskDraftOpenAgents?: (draft: TaskDraftState) => void
 }
 
@@ -120,7 +122,7 @@ export function boardEmptyMessage(index: number, hasActiveCards: boolean, filter
 
 const NO_LABELS: readonly ProjectLabel[] = [];
 
-export function BoardView({ snapshot, mutate, language = 'de', openCard, teamReviewFocus, onTeamCardChanged, decisionCount, decisionHasMore, onNavigate, onOpenQueue, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenDesignOverview, onOpenBrowser, onOpenQaReport, teamPresence, onOpenWorkChat, onOpenPrivateChat, onOpenTeamCard, onOpenHistory, resumeTaskDraft, onResumeTaskDraftConsumed, onTaskDraftOpenAgents }: Props) {
+export function BoardView({ snapshot, prompts, mutate, language = 'de', openCard, teamReviewFocus, onTeamCardChanged, decisionCount, decisionHasMore, onNavigate, onOpenQueue, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenDesignOverview, onOpenBrowser, onOpenQaReport, teamPresence, onOpenWorkChat, onOpenPrivateChat, onOpenTeamCard, onOpenHistory, resumeTaskDraft, onResumeTaskDraftConsumed, onTaskDraftOpenAgents }: Props) {
   const t = boardLabels(language);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [reviewTarget, setReviewTarget] = useState<TeamReviewFocus | null>(null);
@@ -541,6 +543,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
         }} />
       <QueueSwitchButton snapshot={snapshot} mutate={mutate} language={language} onOpenCard={openBoardCard} onOpenRules={onOpenQueue} />
       <button className="project-pause-button" type="button" aria-label={runPauseState === 'paused' ? t('resume') : runPauseState === 'requested' ? t('pauseRequested') : t('pause')} title={runPauseState === 'paused' ? t('resume') : t('pauseHint')} disabled={runPauseState === 'requested'} onClick={() => void mutate(() => window.studio.setProjectRunPause({ projectId: snapshot.project.id, paused: runPauseState === 'active' }))}>{runPauseState === 'paused' ? <Play size={15} aria-hidden="true" /> : <Pause size={15} aria-hidden="true" />}<span>{runPauseState === 'paused' ? t('resume') : runPauseState === 'requested' ? t('pauseRequested') : t('pause')}</span></button>
+        {prompts}
         <BoardTools language={language} pendingArchive={!!hostedScope && memberActivity?.pendingArchiveRequests}
           pendingTrash={!!hostedScope && memberActivity?.pendingTrashRequests}>
           <button type="button" className="secondary-button" aria-haspopup="dialog" onClick={event => {

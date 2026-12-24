@@ -942,7 +942,7 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
         throw new Error(`Team header actions exceed the window at width ${width}: ${JSON.stringify(topbar)}`);
       await window.webContents.executeJavaScript(`(async () => {
         const bar = document.querySelector('.topbar');
-        const selectors = ['.project-chat-launcher', '.project-terminal-launcher', '.header-tools summary', '.topbar-profile', '.project-pause-button'];
+        const selectors = ['.project-chat-launcher', '.project-terminal-launcher', '.header-tools summary', '.topbar-profile', '.project-pause-button', '.quick-prompts-button'];
         const controls = selectors.map(selector => bar.querySelector(selector));
         const visible = el => el && el.checkVisibility({ visibilityProperty: true }) && el.getBoundingClientRect().width > 0;
         if (!controls.every(visible)) throw new Error('Missing header control before project search at ' + innerWidth);

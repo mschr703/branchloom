@@ -2,6 +2,12 @@
 
 Open **Settings → Team → My prompts** in a shared project. The person hosting a local team opens the same controls from the original project. Members who joined it use the shared project entry. A project without a team keeps its personal library.
 
+## Use a prompt from the board
+
+**Prompts** sits with the board's own actions. In every other view the same button is in the top bar, next to the terminal. Search the list or use the arrow keys, then press Enter. Team templates come first, followed by your own prompts with favorites on top and the ready ones. **Manage prompts** opens your library.
+
+A prompt only fills a draft. Nothing is sent and no agent starts until you send the message. By default the draft opens in your private chat with the manager. In a team on its own server the chat has no private manager, so the list says that the draft opens in the team conversation. If agents are working, you can choose one of them instead. The draft then opens in the conversation of that agent's card, and the ready prompts change to questions for a running agent. If a prompt contains `{card}` or `{selection}`, fill in the details first. A running agent's card is already known.
+
 ## Draft a private question
 
 In the private project chat, choose an agent and open **Prompts**. Search by title or description, use the arrow keys to select a result and press Enter to put the question in the composer. Escape closes the list. An existing draft stays in place. The team conversation has no prompt picker.

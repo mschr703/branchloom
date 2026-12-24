@@ -14,6 +14,10 @@
   --field-width: min(568px, calc(100% - 2 * var(--side-room)));
 }
 .topbar:has(.project-pause-button) { --side-room: 320px; }
+@media (min-width: 1091px) {
+  .topbar:has(.quick-prompts) { --side-room: 322px; }
+  .topbar:has(.quick-prompts):has(.project-pause-button) { --side-room: 360px; }
+}
 .topbar:has(.topbar-search-slot) .topbar-title { max-width: calc((100% - var(--field-width)) / 2 - 32px); }
 .topbar-search-slot {
   font-family: 'IBM Plex Sans Variable', 'Segoe UI', sans-serif;
@@ -173,6 +177,7 @@
   .topbar-actions:has(.topbar-search-slot) > :is(.project-result-launcher, .project-chat-launcher, .notification-center) { order: -1; }
   .topbar-actions:has(.topbar-search-slot) > .notification-center { margin-right: auto; }
   .topbar:has(.topbar-search-slot) { --side-room: 178px; }
+  .topbar:has(.quick-prompts) { --side-room: 216px; }
   :root[data-theme] .topbar .topbar-search-slot .search-trigger { padding-inline: 10px; gap: 8px; }
 }
 @media (min-width: 601px) and (max-width: 1090px) {
@@ -183,6 +188,7 @@
   :root[data-theme] .topbar-actions:has(.topbar-search-slot) { gap: 2px; }
   .topbar:has(.topbar-search-slot) { --field-width: max(44px, calc(100% - 304px)); }
   .topbar:has(.project-pause-button) { --field-width: max(44px, calc(100% - 320px)); }
+  .topbar:has(.quick-prompts) { --field-width: max(44px, calc(100% - 360px)); }
   .topbar:has(.project-pause-button) .project-result-launcher { display: none; }
   .topbar-actions:has(.project-pause-button) > .project-terminal-launcher { order: -2; }
   :root[data-theme] .topbar-actions:has(.topbar-search-slot) .topbar-profile { margin: 0; }

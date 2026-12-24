@@ -155,6 +155,8 @@ interface RemoteTeamBoardProps {
   onTeam: (nodeId?: string) => void; onOpenWhiteboard?: () => void;
   focusCardId?: string; focusToken?: number;
   teamReviewFocus?: { cardId: string; requestId: string; token: number } | null;
+  /** The prompt list belongs to the app, its button to the board's own actions. */
+  prompts?: ReactNode;
 }
 
 export function SharedCardSummary({ card, members, observedAt, people, offline = false, language = 'de' }: {
@@ -199,7 +201,7 @@ function RemoteProjectBoard(props: RemoteTeamBoardProps) {
 }
 
 function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId: pinnedReader, projectName, onTeam, onOpenChat, talk, onOpenBrowser, onOpenHistory, onOpenWhiteboard, teamPresence,
-  focusCardId, focusToken, teamReviewFocus, initialCardId, restart, registerLeaveGuard, onOpenDesignProofs }: RemoteTeamBoardProps & {
+  focusCardId, focusToken, prompts, teamReviewFocus, initialCardId, restart, registerLeaveGuard, onOpenDesignProofs }: RemoteTeamBoardProps & {
     initialCardId?: string; restart: (cardId?: string) => void;
   }) {
   const t = boardLabels(language), detailText = cardDetailLabels(language);
@@ -859,6 +861,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
       <div className="board-header-tools">
         <BoardStatusMenu language={language} unit="reported" runs={boardSize.statusBar || offline ? [] : running.map(card => ({ id: card.id,
           label: runLabel(card), open: () => selectCard(card.id) }))} />
+        {prompts}
         <BoardTools language={language} team>
           <button type="button" className="secondary-button" onClick={event => {
             event.currentTarget.closest('details')!.open = false; onTeam();

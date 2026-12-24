@@ -27,7 +27,7 @@
 
   /* A menu comes from the button above it. */
   .project-switcher-panel, .notification-panel,
-  .card-quick-popover, .card-move-popover, .card-tabs-menu, .work-picker,
+  .quick-prompts-panel, .card-quick-popover, .card-move-popover, .card-tabs-menu, .work-picker,
   .project-actions[open] > .project-actions-menu,
   details[open] > :is(.board-more-tools-content, .board-filter-fields) {
     animation: menu-enter 140ms ease-out;
