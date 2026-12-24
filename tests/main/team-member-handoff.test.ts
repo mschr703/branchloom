@@ -11,7 +11,7 @@ import { composeStart } from '../../src/main/start-package';
 import { StudioStore } from '../../src/main/store';
 import { memberStartParts } from '../../src/main/team-start-package';
 import { previewMemberStart } from '../../src/main/team-start-preview';
-import { runLocalMemberProcess, runTeamMemberWorker } from '../../src/main/team-member-worker';
+import { runLocalMemberProcess, runTeamMemberWorker, type ChatReport } from '../../src/main/team-member-worker';
 import { changeMemberRunNotes } from '../../src/main/team-run-notes';
 import { setTeamCapabilityGrant } from '../../src/main/team-workspace';
 import type { AgentPreset } from '../../src/shared/types';
@@ -37,16 +37,17 @@ async function fixture() {
   answers(report);
   const profile = (kind: AgentPreset['kind']) => device.saveAgent({ name: 'Synthetic', kind, command: process.execPath,
     args: kind === 'custom' ? [script, '{prompt}'] : [script], model: null, enabled: true });
-  const start = async (who: typeof f.editor, more: { kind?: AgentPreset['kind']; leaveOut?: StartPartChoice[]; cardId?: string; beforeClaim?: () => void } = {}) => {
+  const start = async (who: typeof f.editor, more: { kind?: AgentPreset['kind']; leaveOut?: StartPartChoice[]; cardId?: string; beforeClaim?: () => void; chat?: true } = {}) => {
     const remote = f.client(who), agent = profile(more.kind ?? 'claude'), cardId = more.cardId ?? f.card.id;
     const input = { workspaceId: f.scope.workspaceId, projectId: f.projectId, cardId, ...(more.leaveOut && { leaveOut: more.leaveOut }),
       expectedRevision: f.store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').pluck().get(cardId) as number };
-    const preview = await previewMemberStart(device, remote, { ...input, expectedMemberId: who.member.id, agentId: agent.id }, async () => undefined, () => checkoutPath);
+    const preview = await previewMemberStart(device, remote, { ...input, expectedMemberId: who.member.id, agentId: agent.id }, async () => undefined, async () => checkoutPath, async () => more.chat === true);
+    const said: ChatReport[] = [];
     const send = vi.spyOn(remote, 'reportMemberRun'), claim = remote.claimMemberRun.bind(remote);
     remote.claimMemberRun = (request) => { more.beforeClaim?.(); return claim(request); };
-    const result = await runTeamMemberWorker({ ...input, remote, deviceId: randomUUID(), mutationId: randomUUID(), checkoutPath, worktreeBase: join(root, 'worktrees'), agent });
+    const result = await runTeamMemberWorker({ ...input, remote, deviceId: randomUUID(), mutationId: randomUUID(), checkoutPath, worktreeBase: join(root, 'worktrees'), agent, ...(more.chat && { chat: more.chat }), onReport: value => { said.push(value); } });
     const task = (await remote.cardBrief({ ...input, expectedMemberId: who.member.id, withTask: true }))!.task!;
-    return { result, preview: preview!, text: readFileSync(received, 'utf8'), sent: send.mock.calls.at(-1)![0], left: task.previous };
+    return { result, preview: preview!, text: readFileSync(received, 'utf8'), sent: send.mock.calls.at(-1)![0], left: task.previous, said };
   };
   return { ...f, git, checkoutPath, answers, start };
 }
@@ -69,6 +70,18 @@ it('asks the agent for a handoff and gives it to the next run on another device'
   expect(next.text).toContain('Its changes are only in this folder if someone took them over.');
   expect(next.text).toContain('- New: Haltestellen stehen auf der Karte.');
   expect(next.text).toContain('- Files: stops.ts');
+}, 30_000);
+
+it('hands the last words of an agent to the team chat only for a card from there', async () => {
+  const f = await fixture();
+  expect((await f.start(f.editor)).said).toEqual([]);
+  f.answers(report + '\nQuestion: Auch die Nachtlinien?');
+  const { text, preview, said } = await f.start(f.editor, { chat: true });
+  expect(text).toBe(preview.text);
+  expect(text).toContain('The first line under New also goes to the team chat.');
+  expect(said).toEqual([{ result: 'Haltestellen stehen auf der Karte.', question: 'Auch die Nachtlinien?' }]);
+  f.answers('Ich bin fertig.');
+  expect((await f.start(f.editor, { chat: true })).said).toEqual([{ result: null, question: null }]);
 }, 30_000);
 
 it('tells the next agent whether the commit of the earlier run is in its folder', async () => {

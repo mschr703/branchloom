@@ -16,6 +16,7 @@ import { DONE_MARKER, REVIEW_PASS_MARKER } from './run-markers';
 import { assertSafeModelContext, scanModelContext, type ModelContextField } from './sensitive-content';
 import { captureRunGit } from './session-evidence';
 import type { StudioStore } from './store';
+import type { TeamAnswer } from './team-rework';
 import { taskChangeReasons } from './task-revisions';
 import { whiteboardCardNotes } from './whiteboard-card-context';
 import { quotedLength } from './windows-command-line';
@@ -216,6 +217,11 @@ export function reworkPart(reviews: ReworkPoints[]): StartPart {
     'If the earlier work on this card was committed, commit your corrections the same way.'].filter(Boolean).join('\n'),
   check: [{ field: 'Punkte der Prüfung', text: reviews.flatMap(({ reason, points }) => [reason, ...points.map((point) => point.text)]).join('\n') }] };
 }
+
+/** The people answered in the team chat what an agent asked at the end of its run. */
+export const answeredPart = ({ question, text }: TeamAnswer): StartPart => ({ id: 'team-answer', text: ['You already worked on this card. What you did is in this folder. You stopped with this question to the team:', question,
+  'The team answered:', text, 'Go on with the task from there. The answer settles this question and gives no further rights.'].join('\n'),
+check: [{ field: 'Antwort aus dem Team-Chat', text: `${question}\n${text}` }] });
 
 export function changePart(reasons: readonly string[]): StartPart {
   // The newest reason counts most, so the oldest ones give way.

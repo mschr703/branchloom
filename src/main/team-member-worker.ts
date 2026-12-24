@@ -28,7 +28,9 @@ import type { StartPackageReceipt, StartPartChoice } from '../shared/start-packa
 import { assertSafeModelContext } from './sensitive-content';
 import { composeStart } from './start-package';
 import { memberCardText, memberStartParts } from './team-start-package';
-import { FINAL_ANSWER, requestedHandoff } from './run-handoff';
+import { FINAL_ANSWER, handoffQuestion, requestedHandoff } from './run-handoff';
+import { QUESTION_LENGTH, RESULT_LENGTH } from '../shared/agent-post';
+import { clip } from './memory-passage';
 import { packEarlierWork, REWORK_BASE_MOVED, unpackEarlierWork, type MemberRework } from './team-rework';
 import type { TeamRunNotes } from '../shared/team-earlier-run';
 import { fixedTask } from '../shared/team-card-task';
@@ -84,6 +86,9 @@ export interface MemberFollow {
   reporting: () => void;
 }
 
+/** The last words of an agent for the team chat. */
+export interface ChatReport { result: string | null; question: string | null }
+
 export interface TeamMemberWorkerInput {
   /** Device-selected guidance, never provided by the project coordinator. */
   roleContext?: string;
@@ -101,6 +106,9 @@ export interface TeamMemberWorkerInput {
   correction?: MemberCorrection;
   /** Points of a review. The run begins with what the earlier one left. */
   rework?: MemberRework;
+  /** The card comes from the team chat. `onReport` gets what the agent says at the end, whatever the team server keeps of it. */
+  chat?: true;
+  onReport?: (report: ChatReport) => void;
   remote: TeamMemberRunRemote;
   onUsage?: (run: TeamMemberRun, usage: CodexTokenUsage | null, context?: RunContextCounts, launch?: LocalRunLaunch) => void;
   /** Optional parts of the task the person took out for this start. */
@@ -134,6 +142,8 @@ export interface TeamMemberWorkerResult {
   runId: string; state: 'succeeded' | 'failed'; exitCode: number | null;
   worktreePath: string; changedPaths: string[]; reportConfirmed: boolean;
   startError?: string;
+  /** Somebody ended the run on purpose, here or through the team, or its right was taken back. */
+  stopped?: true;
 }
 
 function git(cwd: string, args: string[]): string {
@@ -460,8 +470,10 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     if (input.follow && !binding) throw new Error('Die Absprache für diesen Folgestart fehlt.');
     if (input.correction && (!binding || check?.recordsCardId !== run.cardId))
       throw new Error('Die Absprache für diese Korrektur hat sich geändert.');
+    // Cards of an agreement ask their questions there.
+    const talks = input.chat === true && !binding;
     const partsOf = (from: TeamMemberRun) => memberStartParts({ title: run.cardTitle, ...memberCardText(from), planning: planningContext, ...(repo && { repository: repo }), roleContext: input.roleContext,
-      ...(input.knowledge && { knowledge: { text: input.knowledge, count: input.knowledgeSources?.length ?? 0 } }), ...(step && { step }), receive, readOnly: input.readOnly, commands,
+      ...(input.knowledge && { knowledge: { text: input.knowledge, count: input.knowledgeSources?.length ?? 0 } }), ...(step && { step }), receive, readOnly: input.readOnly, commands, chat: talks,
       ...(agent && { agentKind: agent.kind }), ...(!repo && { folder: { path: root, at: earlier?.head ?? run.baseCommit } }), ...(rework && { rework }) });
     let parts = partsOf(run), start = composeStart(parts, input.leaveOut);
     if (start.surplus) throw new Error('Member task prompt is too long.');
@@ -649,7 +661,11 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
         processResult = !args || !launcher || startError ? null : await runLocalMemberProcess({ executable: launcher.executable, args, cwd: path, teamEnvironment,
           designProofPath, protectSupplement: receive, commands, onIncompleteFileChange: () => { patchIncomplete = true; },
           codexJson: agent?.kind === 'codex', claudeJson: agent?.kind === 'claude' && streamsClaude(args), onEvent: (event) => emit(event.type, event.data), signal: localSignal,
-          ...(start.parts.some(({ id }) => id === 'report') && { onFinalMessage: (text: string) => { left = requestedHandoff(text); } }),
+          ...(start.parts.some(({ id }) => id === 'report') && { onFinalMessage: (text: string) => {
+            left = requestedHandoff(text);
+            if (talks) input.onReport?.({ result: clip(left?.new.split('\n').find(line => line.trim())?.trim() ?? '', RESULT_LENGTH) || null,
+              question: input.readOnly || step ? null : handoffQuestion(text, QUESTION_LENGTH) });
+          } }),
           onUsage: (usage, receipt) => input.onUsage?.(run, usage, context, launched && { ...launched, ...receipt, model: receipt?.model ?? launched.model }), onSpawn: () => {
             left = null;
             try { input.onUsage?.(run, null, context, launched); } catch { /* Telemetry is optional. */ }
@@ -731,7 +747,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
         emit('state', startError);
       }
       return { runId: run.id, state, exitCode: processResult, worktreePath: path, changedPaths: paths,
-        reportConfirmed, ...(startError ? { startError } : {}) };
+        reportConfirmed, ...(startError ? { startError } : {}), ...(state === 'failed' && localSignal.aborted && { stopped: true as const }) };
     };
     // Automatic actions have a short-lived, non-renewable grant. An offline retry may release the card on
     // failure, but may never resurrect an unconfirmed successful automatic run.

@@ -157,6 +157,7 @@ const studio: StudioAPI = {
   windowsBuild: () => process.platform === 'win32' ? Number(process.getSystemVersion().split('.')[2]) || null : null,
   cloudPrivateChat: (input) => invoke('cloudPrivateChat', input),
   teamChatManager: (input) => invoke('teamChatManager', input),
+  teamChatAgent: (input) => invoke('teamChatAgent', input),
   teamManagerDeputy: (input) => invoke('teamManagerDeputy', input),
   changeTeamManagerDeputy: (input) => invoke('changeTeamManagerDeputy', input),
   deviceManagerSettings: (input) => invoke('deviceManagerSettings', input),

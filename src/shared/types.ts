@@ -349,6 +349,7 @@ export interface StudioAPI {
   windowsBuild(): number | null;
   cloudPrivateChat(input: import('./cloud-private-chat').PrivateChatRequest): Promise<import('./cloud-private-chat').PrivateChatView | null>;
   teamChatManager(input: import('./team-chat-manager').TeamChatManagerRequest): Promise<import('./team-chat-manager').TeamChatManagerView>;
+  teamChatAgent(input: import('./team-chat-agent').TeamChatAgentRequest): Promise<import('./team-chat-agent').TeamChatAgentView>;
   deviceManagerSettings(input: import('./device-manager').DeviceManagerScope): Promise<import('./device-manager').DeviceManagerSettings>;
   saveDeviceManager(input: import('./device-manager').SaveDeviceManager): Promise<import('./device-manager').DeviceManagerSettings>;
   previewDeviceManager(input: import('./device-manager').DeviceManagerRequest): Promise<import('./device-manager').DeviceManagerPreview>;

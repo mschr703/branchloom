@@ -1,8 +1,10 @@
 /** What the manager says in a team chat. It is an ordinary message, so older versions show it as plain text. */
 export const MANAGER_NAME = 'Manager';
+/** A program or profile name that cannot end the first line of a message early. */
+export const nameForPost = (name: string, otherwise: string) => name.replace(/[()\s]+/g, ' ').trim().slice(0, 60).trim() || otherwise;
 const post = /^Manager \(([^()\r\n]{1,60})\):\n/;
 export const managerPost = (agent: string, text: string) =>
-  `${MANAGER_NAME} (${agent.replace(/[()\s]+/g, ' ').trim().slice(0, 60).trim() || MANAGER_NAME}):\n${text.trim()}`;
+  `${MANAGER_NAME} (${nameForPost(agent, MANAGER_NAME)}):\n${text.trim()}`;
 /** The author is the person on whose device the manager runs. The first line only says that it was the manager. */
 export function readManagerPost(body: string): { agent: string; text: string } | null {
   const match = post.exec(body);

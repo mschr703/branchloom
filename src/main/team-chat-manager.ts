@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { deviceManagerErrors as errors, deviceManagerFailure, type DeviceManagerScope } from '../shared/device-manager';
+import { agentVoices, readAgentAnswer, readAgentPost } from '../shared/agent-post';
 import { MAX_POST_CARDS, managerPost, readCards, readManagerPost, withCards } from '../shared/manager-post';
+import { withOlderRuns } from '../shared/older-member-runs';
 import { finishedColumnName } from '../shared/review-destination';
 import { CARD_DETAILS_INVALID, CARD_DETAILS_PROTECTED, CARD_DETAILS_TOO_LARGE } from '../shared/new-card';
 import { isTodoColumn, queueTakesFrom } from '../shared/queue-route';
@@ -16,7 +18,7 @@ import type { StudioStore } from './store';
 import { chatTurnPrompt, type ChatLine, type ChatTurn, type NewChatLine } from './team-chat-prompt';
 import { scanModelContext } from './sensitive-content';
 
-type Remote = Pick<TeamRemoteClient, 'board' | 'projectMembers' | 'discussionPage' | 'createCard' | 'postProjectMessage' | 'listManagerQuestions' | 'answerManagerQuestion'>;
+type Remote = Pick<TeamRemoteClient, 'board' | 'memberRunEvents' | 'projectMembers' | 'discussionPage' | 'createCard' | 'postProjectMessage' | 'listManagerQuestions' | 'answerManagerQuestion'>;
 /** What the device lets the manager do. Every call checks the account, the role and the pause of the project again. */
 export interface TeamChatDevice {
   /** Refuses everyone who does not speak for the team here. `proof` changes with any right, choice or account. */
@@ -67,20 +69,33 @@ export function restingColumn(board: Pick<CollaborativeTeamBoard, 'columns' | 'q
   return (quiet.find(isTodoColumn) ?? quiet[0])?.id;
 }
 
-/** Cards of this list whose last run ended well and that nobody has finished yet. Who ran them stays out of it. */
-function endedCards(board: CollaborativeTeamBoard, context: ReturnType<typeof privateBoard>): string[] {
+/** Cards of this list whose last run ended like this and that nobody has finished yet. Who ran them stays out of it. */
+function endedCards(board: CollaborativeTeamBoard, context: ReturnType<typeof privateBoard>, state: 'succeeded' | 'failed'): string[] {
   const latest = new Map<string, CollaborativeTeamBoard['recentMemberRuns'][number]>();
   for (const run of board.recentMemberRuns ?? []) if ((latest.get(run.cardId)?.updatedAt ?? '') < run.updatedAt) latest.set(run.cardId, run);
-  const waiting = new Set(board.cards.filter(card => !card.completedAt && !card.memberRun && !card.runningSince && latest.get(card.id)?.state === 'succeeded'
+  const waiting = new Set(board.cards.filter(card => !card.completedAt && !card.memberRun && !card.runningSince && latest.get(card.id)?.state === state
     && !finishedColumnName(board.columns.find(column => column.id === card.columnId)?.name ?? '')).map(card => card.id));
   return [...context.hits].flatMap(([number, { cardId }]) => cardId && waiting.has(cardId) ? [number] : []);
 }
 
+/** Cards of this list whose agent stopped with a question that nobody has answered in the chat yet. */
+function askingCards(messages: readonly TeamProjectMessage[], context: ReturnType<typeof privateBoard>): string[] {
+  const asking = [...agentVoices(messages)].flatMap(([id, { post, answer }]) => post.kind === 'question' && !answer ? [id] : []);
+  return [...context.hits].flatMap(([number, { cardId }]) => cardId && asking.some(id => cardId.startsWith(id)) ? [number] : []);
+}
+
+/** Words between an agent and the people. The manager reads them, but they are not meant for it. */
+const withAgent = (message: TeamProjectMessage) => readAgentPost(message.body) !== null || readAgentAnswer(message.body) !== null;
+const agentWords = { done: 'has ended its run', failed: 'has stopped without a result', question: 'asks the team' };
 const secret = (text: string) => scanModelContext([{ field: 'chat', text }]).length > 0;
 function line(message: TeamProjectMessage): ChatLine | null {
   // The text behind this notice rests on descriptions that not everyone may read.
   if (message.usesDescriptions) return null;
-  const own = readManagerPost(message.body), text = (own ? readCards(own.text).text : message.body).slice(0, LINE);
+  // Whose agent it was is none of the model's business.
+  const agent = readAgentPost(message.body), said = agent && `On the card “${agent.card.title}” the agent ${agentWords[agent.kind]}${agent.text && `: ${agent.text}`}`;
+  if (said) return secret(said) ? null : { author: 'Agent', text: said.slice(0, LINE) };
+  const answer = readAgentAnswer(message.body);
+  const own = readManagerPost(message.body), text = (own ? readCards(own.text).text : answer ? `Answer to the agent on the card “${answer.card.title}”: ${answer.text}` : message.body).slice(0, LINE);
   return secret(text) || secret(message.authorName) ? null : own ? { author: 'Manager', text, manager: true } : { author: message.authorName, text };
 }
 
@@ -217,7 +232,7 @@ export class TeamChatManager {
     const last = news.at(-1);
     if (!last) return;
     const read = () => this.advance(row, last);
-    const asked = news.filter(message => !readManagerPost(message.body) && !message.managerQuestionId && !message.usesDescriptions).slice(-FRESH_LINES);
+    const asked = news.filter(message => !readManagerPost(message.body) && !withAgent(message) && !message.managerQuestionId && !message.usesDescriptions).slice(-FRESH_LINES);
     if (!asked.length) { read(); return; }
     if (this.stillTalking(row.scope, last.id, (page.activity?.people.length ?? 0) > 0)) return;
 
@@ -227,7 +242,7 @@ export class TeamChatManager {
     if (this.turns(row.scope) >= CHAT_TURNS_PER_DAY) throw Error(errors.limit);
     this.unanswered.set(row.scope, last);
     await this.whileWorking(row.scope, async () => {
-      const [board, members] = await Promise.all([this.remote.board({ ...target, cards: 'all' }), this.remote.projectMembers(target)]);
+      const [board, members] = await Promise.all([this.remote.board({ ...target, cards: 'all' }).then(board => withOlderRuns(board, () => this.remote.memberRunEvents(target))), this.remote.projectMembers(target)]);
       if (board.projectPauseState !== 'active') return;
       const mayAdd = new Set(members.filter(member => member.canManageTask && member.projectAccess === 'edit' && (member.role === 'owner' || member.role === 'admin')).map(member => member.id));
       const fresh = asked.flatMap((message, index): (NewChatLine & { message: TeamProjectMessage })[] => {
@@ -241,7 +256,8 @@ export class TeamChatManager {
       const question = fresh.map(item => item.text).join('\n');
       const context = privateBoard(board, question, []);
       const language = (row.language ?? undefined) as ProjectChatInput['language'];
-      const prompt = chatTurnPrompt({ board: context, ended: endedCards(board, context), earlier, language, fresh: fresh.map(({ message: _, ...rest }) => rest) });
+      const asking = askingCards(page.messages, context), over = (state: 'succeeded' | 'failed') => endedCards(board, context, state).filter(number => !asking.includes(number));
+      const prompt = chatTurnPrompt({ board: context, ended: over('succeeded'), failed: over('failed'), asking, earlier, language, fresh: fresh.map(({ message: _, ...rest }) => rest) });
       const started = this.store.db.prepare('INSERT INTO team_chat_turns(scope, started_at) VALUES (?, ?)').run(row.scope, this.now()).lastInsertRowid as number;
       this.store.db.prepare('DELETE FROM team_chat_turns WHERE started_at < ? AND plan IS NULL').run(this.now() - 2 * DAY);
 

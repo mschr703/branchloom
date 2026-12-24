@@ -12,9 +12,12 @@ export const REWORK_BASE_MOVED = TEAM_REWORK_MESSAGES.moved;
 
 /** The folder of an earlier run on this device and the commit that run began with. A card with a base of its own does not depend on what is checked out. */
 export interface EarlierWork { folder: string; base: string; ownBase: boolean }
+export interface TeamAnswer { question: string; text: string }
 /** Points of a review for the run that corrects them. Only the app itself supplies this, never a renderer or the team server. */
 export interface MemberRework {
   points: ReworkPoints[]; runId: string; from: EarlierWork;
+  /** The run stopped with a question. Then it goes on with its task instead of correcting points. */
+  answer?: TeamAnswer;
   /** The commit the team server would begin with now. Work in an own repository begins with the one confirmed there. */
   now?: string;
   claimed?: (runId: string) => void;

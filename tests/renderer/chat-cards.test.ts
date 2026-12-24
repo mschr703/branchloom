@@ -1,9 +1,11 @@
 import { expect, it } from 'vitest';
 import type { CollaborativeTeamBoard } from '../../src/main/team-remote-client';
 import { chatCardState } from '../../src/renderer/chat-card-state';
-import { chatStartAgent } from '../../src/renderer/chat-card-start';
+import { asksForCommands, chatStartAgent } from '../../src/renderer/chat-card-start';
 import { chatManagerText } from '../../src/renderer/components/team-chat-manager-language';
 import { managerPost, readCards, readManagerPost, withCards } from '../../src/shared/manager-post';
+import type { AgentPostKind, CardVoice } from '../../src/shared/agent-post';
+import type { OwnChatRun } from '../../src/shared/team-chat-agent';
 import type { AgentPreset } from '../../src/shared/types';
 
 const observedAt = '2026-12-24T10:00:00.000Z', t = chatManagerText.speak('de');
@@ -31,6 +33,42 @@ it.each([
   ['an earlier card', card(blocked), {}, 'waits', 'Wartet auf eine andere Karte', false],
 ] as const)('says one fact about %s', (_name, item, more, kind, label, open) => {
   expect(chatCardState(board([item], more), item, 'me', t)).toEqual({ kind, label, open });
+});
+
+const voice = (kind: AgentPostKind, more: Partial<CardVoice['post']> = {}, answer?: CardVoice['answer']): CardVoice =>
+  ({ post: { id: 'm1', agent: 'Claude Code', kind, text: 'Münzen oder Robux?', card: { id: 'aaaaaaaa', title: 'Preis anzeigen' }, by: 'Nino', byId: 'nino', at: '2026-12-24T09:30:00.000Z', ...more }, ...(answer && { answer }) });
+const own = (waits = true): OwnChatRun => ({ cardId: 'aaaaaaaa-1', kind: 'question', text: 'Münzen oder Robux?', shared: true, waits });
+const byMara = { id: 'm2', text: 'Münzen', by: 'Mara', byId: 'mara' }, ran = { recentMemberRuns: [ended('succeeded')] };
+it.each([
+  ['a colleague', 'mara', voice('question'), undefined, 'needs', 'Agent von Nino wartet auf eine Antwort', 'answer'],
+  ['the person at the device', 'nino', voice('question'), own(), 'needs', 'Dein Agent wartet auf eine Antwort', 'answer'],
+  ['somebody who may not read the question', 'mara', voice('question', { text: '' }), undefined, 'needs', 'Agent von Nino wartet auf eine Antwort', undefined],
+  ['the device that got an answer', 'nino', voice('question', {}, byMara), own(), 'needs', 'Mara hat geantwortet', 'continue'],
+  ['the device that answered itself', 'nino', voice('question', {}, { ...byMara, byId: 'nino' }), own(), 'needs', 'Deine Antwort ist da', 'continue'],
+  ['a device that goes on already', 'nino', voice('question', {}, byMara), own(false), 'waits', 'Die Antwort ist da', undefined],
+  ['a colleague after the answer', 'mara', voice('question', {}, byMara), undefined, 'waits', 'Die Antwort ist da. Weiter geht es bei Nino', undefined],
+] as const)('leads %s to the next step of a question', (_name, me, said, mine, kind, label, act) => {
+  const item = card(), state = chatCardState(board([item], ran), item, me, t, { voice: said, own: mine });
+  expect(state).toEqual({ kind, label, open: false, ...(act && { act }) });
+});
+it('trusts the newer of board and chat', () => {
+  const item = card(), later = { recentMemberRuns: [ended('failed', '2026-12-24T09:45:00.000Z')] };
+  expect(chatCardState(board([item], later), item, 'mara', t, { voice: voice('question') }).label).toBe('Lauf von Nino ist fehlgeschlagen');
+  // The board forgets older runs, the chat does not.
+  expect(chatCardState(board([item]), item, 'mara', t, { voice: voice('done') })).toEqual({ kind: 'ended', label: 'Agent von Nino ist fertig', open: false });
+  expect(chatCardState(board([item]), item, 'nino', t, { voice: voice('failed') })).toEqual({ kind: 'failed', label: 'Dein Lauf ist fehlgeschlagen', open: false });
+  const running = card(run('running'));
+  expect(chatCardState(board([running]), running, 'mara', t, { voice: voice('question', {}, byMara) }).label).toBe('Agent arbeitet bei Nino');
+  expect(chatCardState(board([running]), running, 'nino', t).label).toBe('Dein Agent arbeitet');
+});
+it('asks about commands only where the answer changes something', () => {
+  const scope = { workspaceId: 'w', projectId: 'p', memberId: 'm' }, agents = [{ id: 'claude', kind: 'claude', args: [] }, { id: 'reads', kind: 'claude', args: ['--permission-mode', 'plan'] }, { id: 'codex', kind: 'codex', args: [] }] as unknown as AgentPreset[];
+  const asks = (agentId: string, commands: object | null = { projectId: 'p', shared: true, allowed: false }) => asksForCommands(scope, { agents, commands: commands as never }, agentId);
+  expect(asks('claude')).toBe(true);
+  expect(['reads', 'codex', 'gone'].map(id => asks(id))).toEqual([false, false, false]);
+  expect(asks('claude', { projectId: 'p', shared: true, allowed: true })).toBe(false);
+  expect(asks('claude', { projectId: 'p', shared: false, allowed: false })).toBe(false);
+  expect(asks('claude', null)).toBe(false);
 });
 
 it('names the card that comes first, and a card that is gone', () => {

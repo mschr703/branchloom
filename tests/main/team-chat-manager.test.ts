@@ -7,7 +7,8 @@ import type { ChatTurn } from '../../src/main/team-chat-prompt';
 import type { TeamConnectionSecret } from '../../src/main/team-connection-store';
 import type { TeamRemoteClient } from '../../src/main/team-remote-client';
 import { deviceManagerErrors as errors } from '../../src/shared/device-manager';
-import { managerPost, readCards, readManagerPost } from '../../src/shared/manager-post';
+import { agentAnswer, agentPost } from '../../src/shared/agent-post';
+import { managerPost, readCards, readManagerPost, withCards } from '../../src/shared/manager-post';
 import type { TeamProjectMessage } from '../../src/shared/team-project-discussion';
 
 const says = (reply: string, more: Partial<ChatTurn> = {}): ChatTurn => ({ reply, basis: 'talk', citedCards: [], newCards: [], ...more });
@@ -44,6 +45,7 @@ function fixture() {
   const remote = {
     workspace: vi.fn(async () => ({ workspaceName: 'Synthetic', member: { workspaceId, id: memberId, role: secret.role, revokedAt: null, displayName: 'Mara' }, projects: [structuredClone(project)] })),
     board: vi.fn(async () => structuredClone(board)),
+    memberRunEvents: vi.fn(async () => ({ events: [] as { kind: string; runId: string; cardId: string; actorId: string; actorName: string; occurredAt: string }[], hasMore: false })),
     projectMembers: vi.fn(async () => [[memberId, 'owner', true], [colleague, 'admin', true], [viewer, 'viewer', false]].map(([id, role, may]) => ({ id, role, displayName: names[id as string], projectAccess: may ? 'edit' : 'read', canManageTask: may, canStartAgent: may }))),
     discussionPage: vi.fn(async () => ({ messages: structuredClone(messages), activity: structuredClone(activity), supportsManagerQuestions: true })),
     createCard: vi.fn(async (input: { title: string; columnId: string; mutationId: string; details: unknown }, _keep?: boolean) => once(input.mutationId, [input.title, input.columnId, input.details], () => {
@@ -268,7 +270,43 @@ it('knows which result waits for a look, but not whose', async () => {
   await f.look(2);
   const prompt = f.model.mock.calls[0]![2];
   expect(prompt).toContain('no person has marked them as finished: ["C1"]');
+  expect(prompt).toContain('a person has to look at them: ["C2"]');
   expect(prompt).not.toContain('Nino');
+});
+
+it('still knows a result that the board no longer lists', async () => {
+  const f = fixture(), cards = Array.from({ length: 6 }, (_, index) => ({ id: randomUUID(), title: `Karte ${index}`, columnId: f.columns[0]!.id, revision: 1 }));
+  f.board.cards.push(...cards);
+  for (const card of cards.slice(1)) f.board.recentMemberRuns.push({ runId: randomUUID(), cardId: card.id, actorId: f.colleague, actorName: 'Nino', state: 'succeeded', updatedAt: '2026-12-24T09:00:00.000Z', exitCode: 0 } as never);
+  f.remote.memberRunEvents.mockResolvedValue({ events: [{ kind: 'succeeded', runId: randomUUID(), cardId: cards[0]!.id, actorId: f.colleague, actorName: 'Nino', occurredAt: '2026-12-24T08:00:00.000Z' }], hasMore: false });
+  await f.on();
+  f.say(f.scope.memberId, 'Wie sieht es aus?');
+  await f.look(2);
+  expect(f.model.mock.calls[0]![2]).toContain('no person has marked them as finished: ["C1","C2","C3","C4","C5","C6"]');
+});
+
+it('leaves a question of an agent to the people, but says that it is open', async () => {
+  const f = fixture(), card = { id: randomUUID(), title: 'Preis anzeigen' };
+  f.board.cards.push({ ...card, columnId: f.columns[0]!.id, revision: 1 });
+  f.board.recentMemberRuns.push({ runId: randomUUID(), cardId: card.id, actorId: f.colleague, actorName: 'Nino', state: 'succeeded', updatedAt: '2026-12-24T09:00:00.000Z', exitCode: 0 } as never);
+  await f.on();
+  f.say(f.colleague, withCards(agentPost('Claude Code', 'question', 'Münzen oder Robux?'), [card]));
+  await f.look(3);
+  expect(f.model).not.toHaveBeenCalled();
+  f.say(f.scope.memberId, 'Wie sieht es aus?');
+  await f.look(2);
+  const [, , open] = f.model.mock.calls[0]!;
+  expect(open).toContain('waits for the people: ["C1"]');
+  expect(open).toContain('"author":"Agent","text":"On the card “Preis anzeigen” the agent asks the team: Münzen oder Robux?"');
+  expect(open).not.toContain('marked them as finished');
+  expect(open).not.toContain('Nino');
+  f.say(f.scope.memberId, withCards(agentAnswer('In Münzen.'), [card]));
+  await f.look(3);
+  expect(f.model).toHaveBeenCalledOnce();
+  f.say(f.scope.memberId, 'Und jetzt?');
+  await f.look(2);
+  expect(f.model.mock.calls[1]![2]).not.toContain('waits for the people');
+  expect(f.model.mock.calls[1]![2]).toContain('Answer to the agent on the card “Preis anzeigen”: In Münzen.');
 });
 
 it('puts new cards where no agent takes them by itself', () => {

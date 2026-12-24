@@ -112,6 +112,8 @@ import { chosenRunKnowledge } from './team-run-knowledge';
 import { TeamFollowPilot } from './team-follow-pilot';
 import { TeamRepairPilot } from './team-repair-pilot';
 import { TeamMemberActivityBuffer } from './team-member-activity-buffer';
+import { TeamChatAgent } from './team-chat-agent';
+import type { ChatReport } from './team-member-worker';
 import { activeTailnetIPv4, probeTeamTailnet, testTailnetListener } from './team-review-tailnet';
 import { bugScenarios, bugScenarioRuns, runBugScenario, saveBugScenario } from './bug-replay';
 import { qaCoverageRoutes, saveQaCoverageRoute, removeQaCoverageRoute, runQaCoverageCell } from './qa-coverage';
@@ -621,7 +623,9 @@ function installIpc(): void {
   app.once('before-quit', () => designReviews.dispose());
   const teamRunReviews = new TeamRunReviews(db, { remote: teamRemoteClient, device: teamMemberDevice, onFree: placeFree });
   const teamReviewAutomation = new TeamReviewAutomation(db, teamRunReviews, (start, rework) => startMemberWorker(start, undefined, undefined, undefined, rework));
-  app.once('before-quit', () => { teamReviewAutomation.dispose(); teamRunReviews.dispose(); });
+  const teamChatAgent = new TeamChatAgent(db, teamRemoteClient, (scope, runId) => teamRunReviews.handover(scope, runId), (start, rework) => startMemberWorker(start, undefined, undefined, undefined, rework));
+  teamChatAgent.start();
+  app.once('before-quit', () => { teamChatAgent.stop(); teamReviewAutomation.dispose(); teamRunReviews.dispose(); });
   const cardTests = new CardTests(db, { onFree: projectId => { placeFree(); queueEngine.onBoardChanged(projectId); } });
   app.once('before-quit', () => cardTests.dispose());
   const designAutomation = new DesignAutomation(db, designReviews, cardTests, input => runner!.start(input));
@@ -676,6 +680,7 @@ function installIpc(): void {
   bind('cloudPrivateChat', (input: Parameters<StudioAPI['cloudPrivateChat']>[0]) => deviceManager.cloudPrivateChat(input));
   bind('teamChatManager', (input: Parameters<StudioAPI['teamChatManager']>[0]) => deviceManager.teamChat.handle(input));
   deviceManager.teamChat.start();
+  bind('teamChatAgent', (input: Parameters<StudioAPI['teamChatAgent']>[0]) => teamChatAgent.handle(input));
   bind('saveDeviceManager', (input: Parameters<StudioAPI['saveDeviceManager']>[0]) => deviceManager.save(input));
   bind('teamRunSupplement', async (input: Parameters<StudioAPI['teamRunSupplement']>[0]) => {
     checkSupplementAction(input);
@@ -1068,7 +1073,9 @@ function installIpc(): void {
     if (cloudAccounts.changingSession) throw new Error('Das Konto wird gerade aktualisiert. Bitte versuche es erneut.');
     const release = holdMemberRun(db.db, { workspaceId: input.workspaceId, projectId: input.projectId, cardId: input.cardId }, agent !== null);
     memberWorkerControllers.set(key, controller);
-    if (!rework) teamReviewAutomation.begins(input.cardId);
+    // Whoever corrects points of a review goes on with a result the chat already knows.
+    const own = !correction && !follow && (!rework || rework.answer !== undefined);
+    if (!rework || rework.answer) teamReviewAutomation.begins(input.cardId);
     let ended: TeamMemberWorkerResult | null = null;
     try {
       const { checkoutPath: legacyPath, actor } = await agentSetup.localCheckout(input);
@@ -1084,7 +1091,9 @@ function installIpc(): void {
         !input.workflowStep) : '';
       const knowledge = input.knowledge && !correction && !follow
         ? await chosenRunKnowledge(teamRemoteClient, selectionScope, input.cardId, input.knowledge) : '';
-      const result = await runTeamMemberWorker({ remote: teamRemoteClient, correction, follow, rework, roleContext, knowledge, knowledgeSources: input.knowledge, leaveOut: input.leaveOut,
+      const chatTitle = own && agent && !input.workflowStep ? await teamChatAgent.concerns({ ...input, memberId: actor.memberId }, input.cardId) : null;
+      let report: ChatReport | null = null;
+      const result = await runTeamMemberWorker({ remote: teamRemoteClient, correction, follow, rework, roleContext, ...(chatTitle && { chat: true as const, onReport: said => { report = said; } }), knowledge, knowledgeSources: input.knowledge, leaveOut: input.leaveOut,
         onStartPackage: (run, receipt) => recordLocalTeamStart(db, run, receipt),
         ...(selected && { repository:selected.repo }),
         ...(!selected && input.allowSupplements === true && { allowSupplements: true, supplements }),
@@ -1105,7 +1114,10 @@ function installIpc(): void {
         },
       });
       await assertCurrent();
-      if (!correction && !follow && !rework && !input.readOnly) ended = result;
+      // A run that somebody stopped on purpose is no news. Work with an open question is not finished yet, so nobody reviews it.
+      const said = chatTitle && agent && !result.stopped ? teamChatAgent.ended({ workspaceId: input.workspaceId, projectId: input.projectId, memberId: actor.memberId, cardId: input.cardId, title: chatTitle,
+        agent, profile: { agentId: input.agentId, model: input.model, effort: input.effort }, result, report, repository: selected !== null }) : null;
+      if (own && !input.readOnly && said !== 'question') ended = result;
       return result;
     } finally {
       memberWorkerControllers.delete(key); release();
@@ -1114,7 +1126,8 @@ function installIpc(): void {
     }
   }
   bind('previewTeamMemberStart', (input: Parameters<StudioAPI['previewTeamMemberStart']>[0]) => previewMemberStart(db, teamRemoteClient, input,
-    async (scope) => (await (await repositories(scope)).selected(scope, false))?.repo, async (scope) => (await agentSetup.localCheckout(scope)).checkoutPath));
+    async (scope) => (await (await repositories(scope)).selected(scope, false))?.repo, async (scope) => (await agentSetup.localCheckout(scope)).checkoutPath,
+    async scope => await teamChatAgent.concerns({ ...scope, memberId: scope.expectedMemberId }, input.cardId) !== null));
   bind('teamRunHandoff', async (input: Parameters<StudioAPI['teamRunHandoff']>[0]) => (await teamRemoteClient.cardBrief({ ...input, withTask: true }))?.task?.previous ?? null);
   bind('deleteTeamRunHandoff', (input: Parameters<StudioAPI['deleteTeamRunHandoff']>[0]) => teamRemoteClient.deleteMemberRunNotes(input));
   bind('startTeamMemberAgent', (input: Parameters<StudioAPI['startTeamMemberAgent']>[0]) => startMemberWorker(input));

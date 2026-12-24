@@ -14,7 +14,8 @@ type Scope = Pick<MemberStartRequest, 'workspaceId' | 'projectId' | 'expectedMem
 /** What a start of this team card would hand over right now. It reads the same sources as the start and reserves nothing.
  * A team agreement is only read with the start, because it counts in the version of that moment. */
 export async function previewMemberStart(store: StudioStore, remote: Pick<TeamRemoteClient, 'cardBrief' | 'runKnowledge'>, input: MemberStartRequest,
-  selectedRepository: (scope: Scope) => Promise<ProjectRepository | undefined>, checkout: (scope: Scope) => Promise<string | null>): Promise<StartPackagePreview | null> {
+  selectedRepository: (scope: Scope) => Promise<ProjectRepository | undefined>, checkout: (scope: Scope) => Promise<string | null>,
+  fromChat: (scope: Scope) => Promise<boolean> = async () => false): Promise<StartPackagePreview | null> {
   const { workspaceId, projectId, expectedMemberId, cardId, expectedRevision, knowledge = [], workflowStep: step } = input;
   const scope = { workspaceId, projectId, expectedMemberId };
   const brief = await remote.cardBrief({ ...scope, cardId, expectedRevision, withTask: true });
@@ -27,6 +28,6 @@ export async function previewMemberStart(store: StudioStore, remote: Pick<TeamRe
   const agent = store.agent(input.agentId);
   return { ...composeStart(memberStartParts({ title, description: brief.description, task, ...(repository ? { repository } : { receive: input.allowSupplements }),
     roleContext: cardRoleContext(store, { projectId, team: { workspaceId, expectedMemberId } }, input.agentId, cardId, !step),
-    ...(text && { knowledge: { text, count: knowledge.length } }), step, readOnly: input.readOnly,
+    ...(text && { knowledge: { text, count: knowledge.length } }), step, readOnly: input.readOnly, chat: !step && await fromChat(scope),
     commands: runRights(agent, claudeCommands(store.db, projectId).allowed).type === 'commands', agentKind: agent.kind, ...(path && { folder: { path, ...(brief.base && { at: brief.base }) } }) }), input.leaveOut), attachments: 0 };
 }

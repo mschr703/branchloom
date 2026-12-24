@@ -5,7 +5,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { TeamProjectDiscussion } from '../../src/renderer/components/TeamProjectDiscussion';
 import { saveMemberAgentPreference } from '../../src/renderer/member-agent-preference';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
+import { agentAnswer, agentPost, type AgentPostKind } from '../../src/shared/agent-post';
 import { managerPost, withCards } from '../../src/shared/manager-post';
+import type { OwnChatRun, TeamChatAgentRequest } from '../../src/shared/team-chat-agent';
 import type { TeamChatManagerRequest, TeamChatManagerView } from '../../src/shared/team-chat-manager';
 import type { TeamProjectMessage } from '../../src/shared/team-project-discussion';
 
@@ -160,4 +162,112 @@ it('shows a refused start on the card and offers it again', async () => {
   await f.press('Starten: Preis anzeigen');
   await f.settle(() => f.host.querySelector('.chat-card-failure')?.textContent);
   expect(f.button('Starten: Preis anzeigen')).toBeTruthy();
+});
+
+const spoke = (kind: AgentPostKind, text: string, author = 'nino') => message(author, withCards(agentPost('Claude Code', kind, text), [{ id: cardId, title: 'Preis anzeigen' }]));
+const answered = (text: string, author = 'mara') => message(author, withCards(agentAnswer(text), [{ id: cardId, title: 'Preis anzeigen' }]));
+const ownRun = (more: Partial<OwnChatRun> = {}): OwnChatRun => ({ cardId, kind: 'question', text: 'Münzen oder Robux?', shared: true, waits: true, ...more });
+const agentApi = (...runs: OwnChatRun[]) => ({ teamChatAgent: vi.fn(async (input: TeamChatAgentRequest) => ({ runs: input.action === 'continue' ? runs.map(run => ({ ...run, waits: false })) : runs })) });
+
+it('shows what an agent achieved as the word of that agent', async () => {
+  const f = await show([answer(), spoke('done', 'Am Automaten steht jetzt der Preis.')]);
+  await f.settle(() => f.host.textContent!.includes('Am Automaten steht jetzt der Preis.'));
+  const rows = [...f.host.querySelectorAll('.team-discussion-messages > li')], row = rows.at(-1)!;
+  expect(row.querySelector('.team-discussion-meta')!.textContent).toMatch(/^Agent von NinoClaude Code/);
+  expect(row.textContent).not.toMatch(/#aaaaaaaa|ist fertig:/);
+  await f.settle(() => row.textContent!.includes('Agent von Nino ist fertig'));
+  await act(async () => [...row.querySelectorAll('button')].find(item => item.textContent === 'Ansehen')!.click());
+  expect(f.opened).toHaveBeenCalledWith(cardId, true);
+});
+
+it('sends an answer to the agent of a colleague, and nothing else to it', async () => {
+  const f = await show([spoke('question', 'Münzen oder Robux?')]);
+  await f.settle(() => f.button('Antworten: Preis anzeigen'));
+  await f.press('Antworten: Preis anzeigen');
+  expect(f.host.querySelector('.team-compose-answer')!.textContent).toBe('Antwort an den Agenten: Preis anzeigen');
+  // The person can change their mind and write to the team instead.
+  await f.press('Doch nicht an den Agenten');
+  await f.write('Weiß das jemand?');
+  await f.settle(() => f.service.postTeamProjectMessage.mock.calls.length === 1);
+  expect(f.service.postTeamProjectMessage.mock.calls[0]![0].body).toBe('Weiß das jemand?');
+  await f.settle(() => f.button('Antworten: Preis anzeigen'));
+  await f.press('Antworten: Preis anzeigen');
+  await f.write('In Münzen.');
+  await f.settle(() => f.service.postTeamProjectMessage.mock.calls.length === 2);
+  expect(f.service.postTeamProjectMessage.mock.calls[1]![0].body).toBe('Antwort an den Agenten:\nIn Münzen.\n\n#aaaaaaaa Preis anzeigen');
+  await f.settle(() => f.host.textContent!.includes('Weiter geht es bei Nino'));
+  expect(f.host.querySelector('.team-compose-answer')).toBeNull();
+  expect(f.button('Antworten: Preis anzeigen')).toBeUndefined();
+});
+
+it('lets the own agent go on with the answer of a colleague after one click', async () => {
+  const api = agentApi(ownRun()), reply = answered('In Münzen.');
+  const f = await show([{ ...spoke('question', 'Münzen oder Robux?'), createdAt: '2026-12-24T08:00:30.000Z' }, reply], { me: 'nino', api });
+  await f.settle(() => f.host.textContent!.includes('Mara hat geantwortet'));
+  await f.press('Weiterarbeiten lassen: Preis anzeigen');
+  expect(api.teamChatAgent).toHaveBeenCalledWith({ workspaceId, projectId, memberId: 'nino', action: 'continue', cardId, messageId: reply.id });
+});
+
+it('goes on at once when the person answers the own agent', async () => {
+  const api = agentApi(ownRun());
+  const f = await show([spoke('question', 'Münzen oder Robux?')], { me: 'nino', api });
+  await f.settle(() => f.host.textContent!.includes('Dein Agent wartet auf eine Antwort'));
+  await f.press('Antworten: Preis anzeigen');
+  await f.write('In Münzen.');
+  await f.settle(() => api.teamChatAgent.mock.calls.some(([input]) => input.action === 'continue'));
+  expect(api.teamChatAgent.mock.calls.filter(([input]) => input.action === 'continue')).toEqual([[expect.objectContaining({ cardId, messageId: 'message-2' })]]);
+});
+
+it('says why an agent cannot go on, and offers it again', async () => {
+  const api = { teamChatAgent: vi.fn(async (input: TeamChatAgentRequest) => { if (input.action === 'continue') throw Error('Den Agenten von damals gibt es auf diesem Gerät nicht mehr. Starte einen anderen direkt auf der Karte.'); return { runs: [ownRun()] }; }) };
+  const f = await show([spoke('question', 'Münzen oder Robux?'), answered('In Münzen.')], { me: 'nino', api });
+  await f.settle(() => f.button('Weiterarbeiten lassen: Preis anzeigen'));
+  await f.press('Weiterarbeiten lassen: Preis anzeigen');
+  await f.settle(() => f.host.querySelector('.chat-card-failure')?.textContent!.includes('gibt es auf diesem Gerät nicht mehr'));
+  expect(f.button('Weiterarbeiten lassen: Preis anzeigen')).toBeTruthy();
+});
+
+it('shows words that the chat may not have only at the device they come from', async () => {
+  const kept = agentApi(ownRun({ shared: false }));
+  const mine = await show([spoke('question', '')], { me: 'nino', api: kept });
+  await mine.settle(() => mine.host.textContent!.includes('Münzen oder Robux?'));
+  expect(mine.host.textContent).toContain('Das siehst nur du.');
+  expect(mine.button('Antworten: Preis anzeigen')).toBeTruthy();
+  await close!(); close = undefined;
+  const other = await show([spoke('question', '')]);
+  await other.settle(() => other.host.textContent!.includes('Hat eine Frage. Lesen kann sie nur Nino.'));
+  await other.settle(() => other.host.textContent!.includes('Agent von Nino wartet auf eine Antwort'));
+  expect(other.button('Antworten: Preis anzeigen')).toBeUndefined();
+});
+
+it('asks once whether Claude Code may run commands before the first start', async () => {
+  saveMemberAgentPreference(window.localStorage, workspaceId, projectId, 'nino', 'claude');
+  const agents = vi.fn(async () => [{ ...claude, args: [] }]), rights = { projectId, shared: true, allowed: false };
+  const api = { agents, claudeCommands: vi.fn(async () => ({ ...rights })), setClaudeCommands: vi.fn(async (input: typeof rights) => Object.assign(rights, input)) };
+  const f = await show([answer()], { me: 'nino', api });
+  await f.settle(() => f.button('Starten: Preis anzeigen') && !f.button('Starten: Preis anzeigen')!.disabled);
+  await f.press('Starten: Preis anzeigen');
+  expect(f.host.querySelector('.chat-card-choice')!.textContent).toContain('Gilt für alle Karten dieses Projekts, auch wenn andere sie schreiben.');
+  await f.press('Abbrechen');
+  expect(f.host.querySelector('.chat-card-choice')).toBeNull();
+  expect(f.service.startTeamMemberAgent).not.toHaveBeenCalled();
+  await f.press('Starten: Preis anzeigen');
+  await f.press('Ja, auch Befehle');
+  await f.settle(() => f.service.startTeamMemberAgent.mock.calls.length);
+  expect(api.setClaudeCommands).toHaveBeenCalledWith({ projectId, shared: true, allowed: true });
+  await close!(); close = undefined;
+  Object.assign(rights, { allowed: false });
+  // The decision is made, also when it was later taken back.
+  const again = await show([answer()], { me: 'nino', api });
+  await again.settle(() => again.button('Starten: Preis anzeigen') && !again.button('Starten: Preis anzeigen')!.disabled);
+  await again.press('Starten: Preis anzeigen');
+  await again.settle(() => again.service.startTeamMemberAgent.mock.calls.length);
+});
+
+it('says why the program of an agent never began', async () => {
+  saveMemberAgentPreference(window.localStorage, workspaceId, projectId, 'nino', 'claude');
+  const f = await show([answer()], { me: 'nino', api: { startTeamMemberAgent: vi.fn(async () => ({ state: 'failed', startError: 'Claude Code wurde nicht gefunden.' })) } });
+  await f.settle(() => f.button('Starten: Preis anzeigen') && !f.button('Starten: Preis anzeigen')!.disabled);
+  await f.press('Starten: Preis anzeigen');
+  await f.settle(() => f.host.querySelector('.chat-card-failure')?.textContent!.includes('Claude Code wurde nicht gefunden.'));
 });

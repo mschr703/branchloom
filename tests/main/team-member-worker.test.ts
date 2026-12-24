@@ -581,7 +581,7 @@ it.skipIf(process.platform !== 'win32')('stops the exact local process tree once
       onEvent: (event) => { if (event.type === 'state') events.push(event.data); } });
     const { child: childPid } = JSON.parse(readFileSync(childPidFile, 'utf8')) as { child: number };
     expect(childPid).toBeGreaterThan(0);
-    expect(result).toMatchObject({ state: 'failed', reportConfirmed: true });
+    expect(result).toMatchObject({ state: 'failed', reportConfirmed: true, stopped: true });
     expect(f.calls).toEqual(['reserve', 'claim', 'running', 'failed']);
     expect(events).toContain('Coordinator requested a stop; stopping this local agent.');
     expect(() => process.kill(childPid, 0)).toThrow();

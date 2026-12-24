@@ -86,6 +86,18 @@ Its messages are ordinary messages of that person with a first line such as `Man
 
 An answer is saved on the device before the first step, with fixed command numbers. After a restart or a lost connection the device ends it without asking the model again and without a second card or message. A connection that was lost is tried again after 5, 15 and then every 30 seconds. Three unusable answers in a row leave these messages unanswered, and the chat shows the owner why. At most 150 answers a day start by themselves. While the app of the owner is closed, nobody answers, and the messages wait.
 
+### Agents speak in the team chat
+
+When a card that the manager named in **Allgemein** has been worked on, the chat hears how it went. The device that ran the agent writes one message: the first line of its handoff as the result, or that the run ended without one. An agent that cannot go on without a decision ends its run with a question instead of guessing, and the question stands in the chat. A run that somebody stopped on purpose is not mentioned, and neither are steps of a workflow or cards of an agreement, which ask their questions there.
+
+**Antworten** below the question marks the next message as the answer. Everyone who may write in the chat can give it, and the first answer counts. If the person at the device answers, the agent goes on at once. If a colleague answers, the person at the device sees **Weiterarbeiten lassen**, because the run uses their account. The run continues in a new folder with everything the earlier one left, and gets the question and the answer with its task. The answer is read from the chat again before the start, so a click alone cannot invent one. It gives no further rights.
+
+What an agent writes rests on the description of its card. The chat therefore shows its words only if every member of the project may start agents. Otherwise everyone learns that there is a result or a question, and the words go into a protected message where the team service knows one, to the same members who can already read the handoff on the card. Without protected messages, and always for work in an own repository, the words stay on the device and are shown only there. A message that could not be sent is tried again for a day, also after a restart, and appears once.
+
+The board names only the latest five ended runs of a project. For the rows in the chat and for the answers of the manager the app adds older ones from the event list, so a finished card does not look untouched after a few other runs.
+
+Before the first start from the chat the app asks once whether Claude Code may also run commands in this project on this computer. In a team this is off until each person decides, and without the question nobody would know why their agent never tests anything. The answer can be changed in the project options.
+
 **Team → Manager & Agenten** names the agent and model of the manager and the device it runs on. Other members see the agent of the last answer that was sent, with its time, because the team server does not hand out the current choice.
 
 A lost connection holds back only the sending. A started message stays in the field and can be continued.

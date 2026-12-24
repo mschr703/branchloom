@@ -76,6 +76,16 @@ export function readHandoff(message: string | null | undefined): { notes: Handof
   return hasText(notes) ? { notes, rest: lines.slice(0, at).join('\n').trim() } : null;
 }
 
+const question = /^[\s*_-]*question[\s*_]*:[\s*_]*(.*)$/i;
+/** What an agent asks the team at the very end of its handoff. The line also stays part of the notes, so whoever continues sees it. */
+export function handoffQuestion(message: string | null | undefined, most: number): string | null {
+  const lines = (message ?? '').replace(/\r\n?/g, '\n').replace(markers, '').split('\n'), at = lines.map(line => question.test(line)).lastIndexOf(true);
+  if (at < 0 || !lines.slice(0, at).some(line => heading.test(line))) return null;
+  const rest = lines.slice(at + 1), next = rest.findIndex(line => label.test(line));
+  const text = safeReportText([question.exec(lines[at]!)![1]!, ...(next < 0 ? rest : rest.slice(0, next))].join('\n').trim());
+  return text ? clip(text, most) : null;
+}
+
 function save(store: StudioStore, sessionId: string, notes: HandoffNotes, bare = false): void {
   store.db.prepare(`INSERT INTO run_handoffs (session_id, notes_json, received_at) VALUES (?, ?, ?)
     ON CONFLICT(session_id) DO UPDATE SET notes_json = excluded.notes_json, received_at = excluded.received_at`)
