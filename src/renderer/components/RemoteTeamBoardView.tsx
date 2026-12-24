@@ -33,7 +33,7 @@ import { LocalTeamUsage } from './LocalTeamUsage';
 import { TeamCardStart } from './TeamCardStart';
 import { TeamRunHandoff } from './TeamRunHandoff';
 import { MemberAgentProfile } from './MemberAgentProfile';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useChatBesideCard } from './useChatPlacement';
 import { BoardCardLabels } from './BoardCardLabels';
 import { ProjectLabelsContext } from './LabelMark';
@@ -233,8 +233,8 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
   const [memberRun, setMemberRun] = useState<Omit<TeamMemberRun, 'cardBrief'> | null>(null);
   const [pendingReports, setPendingReports] = useState<Record<string, { runId: string; state: 'succeeded' | 'failed' } | null>>({});
   const [collisionAssessment, setCollisionAssessment] = useState<TeamMemberCollisionAssessment | null>(null);
-  const [memberNames, setMemberNames] = useState<Record<string, string>>({});
   const [members, setMembers] = useState<TeamProjectMember[] | null>(null);
+  const memberNames = useMemo(() => Object.fromEntries((members ?? []).map((member) => [member.id, member.displayName])), [members]);
   const [rosterError, setRosterError] = useState('');
   const [ownMemberId, setOwnMemberId] = useState<string | null>(null);
   const [busyWorkerCards, setBusyWorkerCards] = useState<string[]>([]);
@@ -434,23 +434,24 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
     return () => { live = false; };
   }, [workspaceId, projectId, ownMemberId]);
 
+  // Without a connection the names stay, like the board itself. An expired permission or any other answer removes them.
+  const loseRoster = (reason: unknown) => {
+    if (!isTransportOutage(errorText(reason))) setMembers(null);
+    setRosterError(teamFailure(reason, language));
+  };
   useEffect(() => {
     let live = true;
     let pending = false;
-    setMembers(null); setMemberNames({}); setRosterError('');
+    setMembers(null); setRosterError('');
     if (!ownMemberId) return;
     const loadRoster = async () => {
       if (pending || !live) return;
       pending = true;
       try {
         const value = await window.studio.teamProjectMembers({ workspaceId, projectId, expectedMemberId: ownMemberId });
-        if (live) {
-          setMembers(value); setRosterError('');
-          setMemberNames(Object.fromEntries(value.map((member) => [member.id, member.displayName])));
-        }
+        if (live) { setMembers(value); setRosterError(''); }
       } catch (reason) {
-        // An expired permission must not leave a previously resolved name visible.
-        if (live) { setMembers(null); setMemberNames({}); setRosterError(teamFailure(reason, language)); }
+        if (live) loseRoster(reason);
       } finally { pending = false; }
     };
     void loadRoster();
@@ -649,7 +650,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
       // Keep the encrypted draft mounted for transport outages only.
       if (!isTransportOutage(message)) {
         setBoard(null); setRights(null); setCanRequestStop(false); setCanApplyPlanning(false);
-        setOwnMemberId(null); selectCard(null); setMembers(null); setMemberNames({}); setQuery('');
+        setOwnMemberId(null); selectCard(null); setMembers(null); setQuery('');
       }
       if (!isUnanswered(message)) reportRefusal.current?.();
       throw reason;
@@ -678,15 +679,14 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
     if (!mounted.current || !ownMemberId || ownMemberId !== sessionMember.current) return;
     const boardRequest = readBoard();
     const generation = boardRead.current;
-    const [next, roster] = await Promise.all([
+    const [next, showRoster] = await Promise.all([
       boardRequest,
       window.studio.teamProjectMembers({ workspaceId, projectId, expectedMemberId: ownMemberId }).then(
-        (value) => ({ value, error: '' }),
-        (reason: unknown) => ({ value: null, error: errorText(reason) })),
+        (value) => () => { setMembers(value); setRosterError(''); },
+        (reason: unknown) => () => loseRoster(reason)),
     ]);
     if (!next || generation !== boardRead.current) return;
-    setMembers(roster.value); setRosterError(roster.error);
-    setMemberNames(Object.fromEntries((roster.value ?? []).map((member) => [member.id, member.displayName])));
+    showRoster();
   };
   const openCreated = async (cardId: string) => {
     const next = await readBoard(cardId);
@@ -1113,7 +1113,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
           </div>}
           <div className="team-card-fields">
             <TeamCardAssigneeControl key={`assignee:${selected.id}`} workspaceId={workspaceId} projectId={projectId}
-              card={selected} members={members} rosterError={offline ? '' : rosterError} canManageTask={rights.canManageTask && !offline} onReload={reload} />
+              card={selected} members={members} rosterError={offline || members ? '' : rosterError} canManageTask={rights.canManageTask && !offline} onReload={reload} />
             {rights.canManageTask && !offline ? <><TeamCardPriorityControl key={`priority:${selected.id}`} workspaceId={workspaceId} projectId={projectId} expectedMemberId={ownMemberId ?? undefined} card={selected} onReload={reload} onSaved={() => setNotice(t('savedPriority'))} />
               <TeamCardColumnControl canStartAgent={!!rights.canStartAgent}
                 disabled={!canManage || !!selected.runningSince || !!selected.memberRun || workerBusy || moving || positions.busy}

@@ -17,11 +17,18 @@ export const agentContextPhrases = phraseBook({
     'Ce serveur d’équipe ne prend pas encore ces informations en charge. Elles restent sur cet appareil. Vous pourrez les transmettre plus tard sous « {0} ».',
     '此团队服务器暂时无法接收这些内容。它们会留在此设备上，你可以稍后在“{0}”中补交。',
     'Этот сервер команды пока не принимает такие данные. Они остаются на этом устройстве, передать их можно позже в разделе «{0}».'],
-  '{0} {0|Regel oder Pfad bleibt|Regeln oder Pfade bleiben} hier. Möglicher Grund: vertrauliche Angaben, oder der Pfad fehlt im letzten Commit.': [
-    '{0} {0|rule or path stays|rules or paths stay} here. Possible reason: confidential details, or the path is missing from the last commit.',
-    '{0} {0|règle ou chemin reste|règles ou chemins restent} ici. Raison possible : des informations confidentielles, ou un chemin absent du dernier commit.',
-    '有 {0} 条规则或路径会留在这里。可能的原因：包含机密信息，或者路径不在最近一次提交中。',
-    'Здесь {0|остаётся|остаются|остаётся} {0} {0|правило или путь|правила или пути|правил или путей}. Возможная причина: конфиденциальные сведения, или пути нет в последнем коммите.'],
+  'Bleibt hier, weil es im letzten Commit fehlt:': [
+    'Stays here because it is missing from the last commit:',
+    'Reste ici, car absent du dernier commit :',
+    '留在这里，因为不在最近一次提交中：',
+    'Остаётся здесь, потому что этого нет в последнем коммите:'],
+  'Bleibt hier, weil es nach Zugangsdaten oder einem privaten Pfad aussieht:': [
+    'Stays here because it looks like access data or a private path:',
+    'Reste ici, car cela ressemble à des identifiants ou à un chemin privé :',
+    '留在这里，因为看起来像访问凭据或私人路径：',
+    'Остаётся здесь, потому что похоже на данные для входа или личный путь:'],
+  'Regel „{0}“': ['Rule “{0}”', 'Règle « {0} »', '规则“{0}”', 'Правило «{0}»'],
+  '{0} weitere': ['{0} more', '{0} de plus', '另有 {0} 项', 'Ещё {0}'],
   '{0} {0|älterer Eintrag bleibt|ältere Einträge bleiben} hier, weil sie nicht mehr in die Übertragung passen.': [
     '{0} older {0|entry stays|entries stay} here because the transfer is full.',
     '{0} {0|entrée plus ancienne reste|entrées plus anciennes restent} ici, car le transfert est plein.',

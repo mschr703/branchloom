@@ -1,21 +1,35 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { AgentContextReceipt } from '../../shared/team-agent-context';
-import type { TransferContext } from '../../shared/team-plan-transfer';
+import type { HeldContext, TransferContext } from '../../shared/team-plan-transfer';
 import { failureText } from '../failure-text';
 import { accountText } from './account-language';
 import { useAgentContextText } from './agent-context-language';
 import { HandoffFacts } from './RunHandoffPanel';
 import './agent-context-part.css';
 
+/** Rules and paths that stay here, by name. A long list opens on request. */
+function KeptHere({ reason, entries }: { reason: string; entries: HeldContext[] }) {
+  // One left over is shown as well instead of being announced.
+  const t = useAgentContextText(), few = entries.length > 6 ? 5 : 6;
+  const list = (items: HeldContext[]) => <ul>{items.map(({ kind, name }, index) =>
+    <li dir="auto" key={index}>{kind === 'rule' ? t('Regel „{0}“', name) : <code>{name}</code>}</li>)}</ul>;
+  return entries.length > 0 && <div className="agent-context-kept">
+    <p>{reason}</p>
+    {list(entries.slice(0, few))}
+    {entries.length > few && <details><summary>{t('{0} weitere', entries.length - few)}</summary>{list(entries.slice(few))}</details>}
+  </div>;
+}
+
 /** What agents here already get for the project. Every word is there to read before it leaves the device. */
 export function AgentContextPart({ data, children }: { data: TransferContext; children?: ReactNode }) {
   const t = useAgentContextText(), backups = accountText(t.language)('backup');
   const { rules, paths, runs } = data.context;
   const parts = [[t('Projektregeln'), rules.length], [t('Dateipfade an Karten'), paths.reduce((sum, { entries }) => sum + entries.length, 0)], [t('Laufberichte'), runs.length]] as const;
+  const some = parts.some(([, count]) => count > 0);
   return <section className="agent-context">
     <h3>{t('Für Agenten des Teams')}</h3>
     {parts.map(([label, count]) => count > 0 && <div className="transfer-stat" key={label}>{label}<b>{count}</b></div>)}
-    {parts.some(([, count]) => count > 0) && <details>
+    {some && <details>
       <summary>{t('Inhalt ansehen')}</summary>
       <div className="transfer-text">
         {rules.map((rule, index) => <p dir="auto" key={index}>{rule}</p>)}
@@ -24,10 +38,11 @@ export function AgentContextPart({ data, children }: { data: TransferContext; ch
           <HandoffFacts notes={notes} git={git} /></div>)}
       </div>
     </details>}
-    {data.held > 0 && <small>{t('{0} {0|Regel oder Pfad bleibt|Regeln oder Pfade bleiben} hier. Möglicher Grund: vertrauliche Angaben, oder der Pfad fehlt im letzten Commit.', data.held)}</small>}
+    {some && (data.supported ? <><small>{t('Lesen können das nur Mitglieder, die im Projekt Agenten starten dürfen. Von Dateien geht nur der Pfad mit. Deine Antworten an Agenten bleiben auf diesem Gerät.')}</small>{children}</>
+      : <p role="status">{t('Dieser Team-Server nimmt das noch nicht auf. Es bleibt auf diesem Gerät, du kannst es später unter „{0}“ nachreichen.', backups)}</p>)}
+    <KeptHere reason={t('Bleibt hier, weil es im letzten Commit fehlt:')} entries={data.held.filter(({ reason }) => reason === 'uncommitted')} />
+    <KeptHere reason={t('Bleibt hier, weil es nach Zugangsdaten oder einem privaten Pfad aussieht:')} entries={data.held.filter(({ reason }) => reason === 'private')} />
     {data.cut > 0 && <small>{t('{0} {0|älterer Eintrag bleibt|ältere Einträge bleiben} hier, weil sie nicht mehr in die Übertragung passen.', data.cut)}</small>}
-    {data.supported ? <><small>{t('Lesen können das nur Mitglieder, die im Projekt Agenten starten dürfen. Von Dateien geht nur der Pfad mit. Deine Antworten an Agenten bleiben auf diesem Gerät.')}</small>{children}</>
-      : <p role="status">{t('Dieser Team-Server nimmt das noch nicht auf. Es bleibt auf diesem Gerät, du kannst es später unter „{0}“ nachreichen.', backups)}</p>}
   </section>;
 }
 

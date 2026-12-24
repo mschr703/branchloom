@@ -143,7 +143,7 @@ export function CardContextPanel({ card, attachmentRequest, onChanged }: { card:
     onDragLeave={(event) => { if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDragActive(false); }}
     onDrop={onDrop}>
     <div className="section-heading"><Link2 size={18} aria-hidden="true" /><h3>{t('Kontextbezüge')}</h3></div>
-    <p className="section-copy">{t('Verknüpft Projektpfade, öffentliche Doku-Adressen oder gespeicherte Design-Belege mit dieser Karte. Dateiinhalte werden erst mit „Vorschau“ lokal gelesen; Ordnerinhalte, Webseiten und Live-Designseiten werden nicht abgerufen. Agenten erhalten diese Bezüge nicht automatisch.')}</p>
+    <p className="section-copy">{t('Dateien, Ordner, öffentliche Doku-Adressen und Design-Belege zu dieser Karte. Beim Start bekommt der Agent Pfad, Link und Notiz, den Inhalt liest er bei Bedarf selbst. Branchloom liest eine Datei erst bei „Vorschau“ und ruft keine Webseiten ab.')}</p>
     {!card.archivedAt ? <details className="card-context-whiteboard" onToggle={(event) => setWhiteboardOpen(event.currentTarget.open)}><summary>{t('Whiteboard-Dateien und Ordner auswählen')}</summary>
       {whiteboardOpen ? <WhiteboardContextSources projectId={card.projectId} disabled={busy || preparing} onPrepare={(id) => void prepareWhiteboard(id)} /> : null}
     </details> : null}
