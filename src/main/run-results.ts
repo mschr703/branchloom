@@ -4,6 +4,7 @@ import { RUN_COMMITS_LIMIT, RUN_RESULTS_LIMIT, type ExpandRunDiff, type RunDiffP
 import type { ExpandedCardDiff } from '../shared/diff-review';
 import { USAGE_DAYS } from '../shared/usage';
 import { checkedDiffPaths, expandChanges, readCommit, readFittingChanges, repositoryDiff, type DiffGit } from './diff-review';
+import { handoffNotes } from './run-handoff';
 import { RUN_SAVE } from './run-saves';
 import type { StudioStore } from './store';
 
@@ -49,6 +50,11 @@ function reachable(from: string, commits: Map<string, Commit>, without?: Set<str
   return { found, whole };
 }
 
+/** Runs whose card was tested after they ended. */
+const testedRuns = (store: StudioStore, ids: readonly string[]) => new Set(store.db.prepare(`SELECT s.id FROM sessions s
+  WHERE s.id IN (SELECT value FROM json_each(?)) AND EXISTS (SELECT 1 FROM card_test_runs t
+    WHERE t.card_id = s.card_id AND t.state IN ('passed', 'failed') AND t.started_at >= s.ended_at)`).pluck().all(JSON.stringify(ids)) as string[]);
+
 export async function runResults(store: StudioStore, input: { projectId: string; sessionIds: string[] }, read: ReadGit = readGit): Promise<RunResult[]> {
   if (!input || typeof input.projectId !== 'string' || !Array.isArray(input.sessionIds) || input.sessionIds.length > RUN_RESULTS_LIMIT
     || input.sessionIds.some(id => typeof id !== 'string')) throw new Error('Diese Abfrage der Ergebnisse ist ungültig.');
@@ -63,7 +69,7 @@ export async function runResults(store: StudioStore, input: { projectId: string;
   const runs = store.usageSessions({ projectId: project.id, since }).sessions.filter(run => ids.has(run.id));
   const git = runs.some(run => run.changes) ? await history(project.path, read) : null;
   const inHead = git && reachable(git.head, git.commits);
-  return runs.map(run => {
+  const inGit = (run: RunResult['run']): RunResult => {
     const { base, head } = run.changes ?? {};
     if (!git || !inHead || !base || !head || base === head) return { run, commits: run.changes && base === head ? [] : null, commitCount: 0, inProject: null };
     const inProject = inHead.found.has(head) ? true : git.commits.has(head) && inHead.whole ? false : null;
@@ -74,6 +80,11 @@ export async function runResults(store: StudioStore, input: { projectId: string;
     const order = new Map([...git.commits.keys()].map((hash, index) => [hash, index]));
     own.sort((a, b) => order.get(a.commit)! - order.get(b.commit)!);
     return { run, commits: own.slice(0, RUN_COMMITS_LIMIT).map(({ commit, subject, at }) => ({ commit, subject, at })), commitCount: own.length, inProject };
+  };
+  const known = runs.map(run => run.id), notes = handoffNotes(store.db, known), tested = testedRuns(store, known);
+  return runs.map((run): RunResult => {
+    const handoff = notes.get(run.id);
+    return { ...inGit(run), ...(handoff && { handoff }), ...(tested.has(run.id) && { tested: true as const }) };
   });
 }
 

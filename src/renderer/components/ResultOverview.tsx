@@ -1,33 +1,28 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { FileText } from 'lucide-react';
-import type { IntegrationItem } from '../../shared/integration-queue';
-import type { TeamHistory } from '../team-changelog';
+import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { ArrowLeft, FileText } from 'lucide-react';
 import { canReact } from '../manager-pulse';
-import { groupOf, resultGroups, resultStage, type ResultFacts, type ResultGroup, type ResultStage } from '../result-review';
-import { useRunResults } from '../use-run-results';
+import { groupOf, resultGroups, type ResultGroup } from '../result-review';
+import { useResultCards, type ResultCardSource } from '../use-result-cards';
 import { Stamp, type ResultActivity } from './ResultActivity';
-import { resultActivity, type ActivityRow } from './result-activity';
+import type { ActivityRow } from './result-activity';
 import { resultPreviewCopy } from './result-preview-copy';
 import { projectResultCopy } from './project-result-copy';
 import { feedCopy, reportTeaser } from './agent-feed-copy';
+import { ResultDay } from './ResultDay';
 import { LineCounts, ResultDetail } from './ResultDetail';
+import { resultDayText } from './result-day-language';
 import { groupText, resultReviewText, stageText } from './result-review-language';
-import { TeamRunReport } from './TeamRunReport';
 import { ResultStageIcon } from './ResultStageIcon';
 import './result-overview.css';
 
-export interface ResultReviewProps {
-  /** Changes with every refresh of the page. */
-  version?: number;
-  queue?: IntegrationItem[] | null;
+export interface ResultReviewProps extends Pick<ResultCardSource, 'version' | 'queue'> {
   /** Cards with a running local preview. */
   previews?: ReadonlySet<string>;
   onPreview?: (cardId: string) => void;
   onWorktree?: (cardId: string, draft?: string) => void;
   onAdopted?: () => void;
 }
-type Props = React.ComponentProps<typeof ResultActivity> & ResultReviewProps & { teamHistory?: TeamHistory };
-type Shown = { row: ActivityRow; facts: ResultFacts; stage: ResultStage };
+type Props = React.ComponentProps<typeof ResultActivity> & ResultReviewProps & Pick<ResultCardSource, 'teamHistory'>;
 
 export function ResultFiles({ files, label, total, limit = 4 }: {
   files?: string[]; label: string; total?: number; limit?: number;
@@ -86,43 +81,24 @@ function EarlierRun({ row, latest, props }: { row: ActivityRow; latest: Activity
   </>;
 }
 /** Reuse the feed's checked session and member projections. A run, a linked QA
- * report and a Git adoption each need their own evidence. */
+ * report and a Git adoption each need their own evidence. The page begins with
+ * the day in plain words. One card in full and the list of all come after a click. */
 export function ResultOverview(props: Props) {
-  const { language, snapshot, remote, projectId, teamHistory, queue, previews, onWork, onCheck, onOpenCard } = props;
-  const t = resultPreviewCopy(language), copy = projectResultCopy(language), r = resultReviewText(language);
+  const { language, snapshot, remote, projectId, teamHistory, previews, onWork, onCheck, onOpenCard, feed } = props;
+  const t = resultPreviewCopy(language), copy = projectResultCopy(language), r = resultReviewText(language), d = resultDayText(language);
   const [count, setCount] = useState(12);
   const [group, setGroup] = useState<ResultGroup | 'all'>('all');
   const [picked, setPicked] = useState<string | null>(null);
   const [opened, setOpened] = useState(false);
-  const [adoptions, setAdoptions] = useState(0);
+  const [place, setPlace] = useState<'day' | 'card' | 'list'>('day');
+  const [adopting, setAdopting] = useState(false);
+  const page = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const move = useRef<'detail' | 'list' | null>(null);
-  const foreign = !!remote && (!teamHistory || teamHistory.scope.projectId !== projectId ||
-    teamHistory.scope.workspaceId !== remote.workspaceId || teamHistory.scope.expectedMemberId !== remote.expectedMemberId);
-  const visible = new Set(teamHistory?.resultCards.map(card => card.id));
-  const seen = new Set<string>();
-  const { history } = resultActivity(props);
-  const rows = foreign ? [] : history.filter(({ item }) => {
-    if (item.superseded || item.canOpenCard === false || item.state === 'running' ||
-      (remote && !visible.has(item.cardId)) || seen.has(item.cardId)) return false;
-    seen.add(item.cardId);
-    return true;
-  });
-  const results = useRunResults(projectId, rows.flatMap(({ item }) => item.source === 'local' && item.sessionId ? [item.sessionId] : []),
-    (props.version ?? 0) + adoptions);
-  const sessions = new Map(snapshot?.sessions?.map(session => [session.id, session]));
-  const cards = new Map(snapshot?.cards.map(card => [card.id, card]));
-  const all = rows.map((row): Shown => {
-    const { item } = row;
-    const shared = item.source === 'team' ? teamHistory?.entries.filter(entry => entry.links.some(link =>
-      link.cardId === item.cardId && link.runId === item.runId)) : undefined;
-    const facts: ResultFacts = { row, session: item.sessionId ? sessions.get(item.sessionId) : undefined, card: cards.get(item.cardId),
-      result: item.sessionId ? results.get(item.sessionId) : undefined,
-      integration: item.source === 'local' ? queue?.find(entry => entry.cardId === item.cardId) : undefined,
-      teamAdopted: shared?.some(entry => entry.revision), teamCheckFailed: shared?.find(entry => !entry.revision)?.tone === 'failed' };
-    return { row, facts, stage: resultStage(facts) };
-  });
+  const move = useRef<'detail' | 'adopt' | 'list' | 'day' | null>(null);
+  const read = useRef(0);
+  const source = useResultCards(props, place === 'day' ? null : picked);
+  const { foreign, history, all } = source;
   const amounts = new Map(resultGroups.map(name => [name, all.filter(({ stage }) => groupOf(stage) === name).length]));
   const filters = resultGroups.filter(name => amounts.get(name));
   // A filter that no longer has any result would leave an empty page behind.
@@ -135,18 +111,41 @@ export function ResultOverview(props: Props) {
   useLayoutEffect(() => {
     const target = move.current;
     move.current = null;
-    if (target === 'detail' && list.current && getComputedStyle(list.current.parentElement!).display === 'none') heading.current?.focus();
+    if (!target) return;
+    const frame = page.current?.closest('.project-result-content');
+    if (target === 'day') {
+      // Back to where the person was reading.
+      if (frame) frame.scrollTop = read.current;
+      const card = [...page.current?.querySelectorAll<HTMLElement>('[data-card]') ?? []].find(entry => entry.dataset.card === picked);
+      (card?.querySelector('button') ?? page.current?.querySelector<HTMLElement>('.result-day-list'))?.focus({ preventScroll: true });
+      return;
+    }
+    if (frame) frame.scrollTop = 0;
+    if (target === 'detail' && (!list.current || getComputedStyle(list.current.parentElement!).display === 'none')) heading.current?.focus();
     if (target === 'list') list.current?.querySelector<HTMLElement>('[aria-current=true]')?.focus();
   });
-  useEffect(() => { setPicked(null); setOpened(false); setGroup('all'); setCount(12); }, [projectId, remote?.workspaceId]);
 
   if (foreign) return null;
+  const mayAsk = (entry: ActivityRow['item']) => !!onWork && canReact(entry, !snapshot?.team, !!feed?.unavailable);
+  const go = (next: typeof place, cardId: string | null, adopt = false) => {
+    if (place === 'day') read.current = page.current?.closest('.project-result-content')?.scrollTop ?? 0;
+    // The adoption takes the keyboard itself, once its question can be read.
+    move.current = next !== 'card' ? next : adopt ? 'adopt' : 'detail';
+    setPicked(cardId); setAdopting(adopt); setOpened(next === 'card'); setPlace(next);
+  };
+  const notice = feed?.unavailable ? feedCopy(language)('unavailable') : feed?.loading ? feedCopy(language)('waiting') : null;
+  const day = <div hidden={place !== 'day'}><ResultDay source={source} projectId={projectId} language={language} team={!!remote || !!snapshot?.team}
+    me={remote?.expectedMemberId ?? feed?.pulse?.team?.expectedMemberId} waitingFor={notice && <p className="result-quiet" role="status">{notice}</p>}
+    onMore={feed?.loadMore} onList={() => go('list', null)} actions={{
+      onOpen: (id, adopt) => go('card', id, adopt), onOpenCard, onQuestion: props.onQuestion, mayRevise: mayAsk,
+      onRevise: onWork && (entry => onWork(entry, 'revise')), mayAdopt: !remote && typeof window.studio.approveIntegration === 'function',
+    }} /></div>;
+  if (place === 'day') return <div className="result-pages" ref={page}>{day}</div>;
   if (!current) return <p className="result-overview result-quiet">{r('nothing')}</p>;
-  const { row, facts, stage } = current;
+  const { row } = current;
   const { item } = row;
   const local = item.source === 'local';
-  const teamCard = teamHistory?.resultCards.find(card => card.id === item.cardId);
-  const ask = onWork && canReact(item, !snapshot?.team, !!props.feed?.unavailable);
+  const ask = onWork && mayAsk(item);
   const earlier = item.state !== 'update' && history.find(({ item: prior }) =>
     prior.superseded && prior.canOpenCard !== false && prior.source === item.source && prior.cardId === item.cardId &&
     prior.state !== 'running' && prior.state !== 'update' && Date.parse(prior.at) < Date.parse(item.at) &&
@@ -159,8 +158,10 @@ export function ResultOverview(props: Props) {
     if (next) { event.preventDefault(); next.focus(); }
   }
 
-  return <section className="result-overview" data-opened={opened || undefined} aria-label={r('list')}>
-    <div className="result-list">
+  const single = place === 'card';
+  return <div className="result-pages" data-panes ref={page}>{day}<section className="result-overview" data-opened={opened || undefined} data-single={single || undefined} aria-label={r('list')}>
+    {!single && <div className="result-list">
+      <button type="button" className="text-button result-to-day" onClick={() => go('day', null)}><ArrowLeft size={16} aria-hidden />{d('back')}</button>
       {filters.length > 0 && (filters.length > 1 || amounts.get(filters[0]!) !== all.length) && <div className="result-filters" role="group" aria-label={r('list')}>
         {(['all', ...filters] as const).map(name => <button key={name} type="button" aria-pressed={active === name} onClick={() => { setGroup(name); setPicked(null); }}>
           {groupText(name, language)}<span>{name === 'all' ? all.length : amounts.get(name)}</span></button>)}
@@ -180,17 +181,15 @@ export function ResultOverview(props: Props) {
         setCount(previous => previous + 24);
         props.feed?.loadMore?.();
       }}>{copy.more}</button>}
-    </div>
-    <ResultDetail key={[item.cardId, item.sessionId, item.runId].join()} facts={facts} stage={stage} projectId={projectId} language={language} headingRef={heading}
-      teamReport={remote && item.source === 'team' && item.runId && teamCard ? <TeamRunReport scope={teamHistory!.scope} cardId={item.cardId} cardRevision={teamCard.revision}
-        runId={item.runId} language={language} /> : undefined} actions={{
-      onBack: () => { move.current = 'list'; setPicked(item.cardId); setOpened(false); },
+    </div>}
+    <ResultDetail key={[item.cardId, item.sessionId, item.runId].join()} card={current} adopting={adopting} projectId={projectId} language={language} headingRef={heading} actions={{
+      onBack: () => { if (single) { go('day', item.cardId); return; } move.current = 'list'; setPicked(item.cardId); setOpened(false); },
       onOpenCard: () => onOpenCard(item.cardId),
       onCheck: local && item.qaReportId && onCheck ? () => onCheck(item.cardId, item.qaReportId!) : undefined,
       onRevise: ask ? () => onWork(item, 'revise') : undefined,
       onPreview: props.onPreview && previews?.has(item.cardId) ? () => props.onPreview!(item.cardId) : undefined,
       onWorktree: props.onWorktree ? draft => props.onWorktree!(item.cardId, draft) : undefined,
-      onAdopted: () => { setPicked(item.cardId); setAdoptions(value => value + 1); props.onAdopted?.(); },
+      onAdopted: () => { setPicked(item.cardId); source.adopted(); props.onAdopted?.(); },
       canAdopt: local && !remote && typeof window.studio.approveIntegration === 'function',
     }}>
       <section>
@@ -203,5 +202,5 @@ export function ResultOverview(props: Props) {
         </details>}
       </section>
     </ResultDetail>
-  </section>;
+  </section></div>;
 }

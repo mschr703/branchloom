@@ -91,7 +91,7 @@ export async function readTeamHistory({ scope, canStartAgent, codeLimit }: Await
   if (changelog) events.sort((a, b) => b.at - a.at);
   const { runs, entries } = sources(board, events, scope.expectedMemberId);
   return {
-    resultCards: board.cards.map(({ id, title, revision }) => ({ id, title, revision })),
+    resultCards: board.cards.map(({ id, title, revision, completedAt }) => ({ id, title, revision, completedAt })),
     jointBoard: joint ? board : undefined,
     codeLimit, view, scope, canStartAgent, observedAt: board.observedAt, entries, runs: changelog && canStartAgent ? runs : [],
     current: setup && setup.kind !== 'unset' && setup.commit && validOid(setup.commit)

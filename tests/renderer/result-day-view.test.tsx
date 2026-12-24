@@ -1,0 +1,238 @@
+// @vitest-environment jsdom
+import { act, type ComponentProps } from 'react';
+import { createRoot } from 'react-dom/client';
+import { expect, it, onTestFinished, vi } from 'vitest';
+import type { AgentFeedItem } from '../../src/renderer/agent-feed-types';
+import { ResultOverview } from '../../src/renderer/components/ResultOverview';
+import { daySentence, periodText, reasonText, resultDayText, sectionText } from '../../src/renderer/components/result-day-language';
+import { runPictures } from '../../src/renderer/components/project-result-captures';
+import { resultPeriods } from '../../src/renderer/result-day';
+import type { RunResult } from '../../src/shared/run-results';
+import type { ProjectQaCapture, ProjectSnapshot, StudioApi } from '../../src/shared/types';
+
+type Props = ComponentProps<typeof ResultOverview>;
+const projectId = 'island', now = new Date(2026, 2, 4, 15, 0);
+/** Minutes before now, on the clock of this device. */
+const ago = (minutes: number) => new Date(now.getTime() - minutes * 60_000).toISOString();
+const DAY = 24 * 60;
+
+interface Run { id: string; title: string; end: number; state?: AgentFeedItem['state']; stage?: 'adopted'; said?: string; open?: string; question?: boolean; limit?: object; tested?: true; report?: string }
+const runs: Run[] = [
+  { id: 'music', title: 'Harbour music', end: 4, state: 'running', question: true },
+  { id: 'night', title: 'Day and night', end: 18, state: 'running' },
+  { id: 'hats', title: 'Shop system v2', end: 12, said: 'Players can buy hats in the shop now.\n- Eight hats\n- Worn at once\n- Own prices\n- Fourth point', open: 'The hats have no pictures yet', tested: true },
+  { id: 'rain', title: 'Rain effect', end: 40, state: 'attention', said: 'It rains now.', open: 'Thunder' },
+  { id: 'talk', title: 'NPC talk', end: 50, report: 'I added `src/npc.lua` with the lines.' },
+  { id: 'start', title: 'Start screen v3', end: 60, stage: 'adopted', said: 'The game opens with a picture of the island.' },
+  { id: 'boats', title: 'Boat physics', end: DAY, stage: 'adopted', said: 'Boats no longer tip over.' },
+  { id: 'save', title: 'Saving', end: 5 * DAY, stage: 'adopted' },
+];
+
+async function mount(options: Partial<Props> = {}, api: Partial<Record<keyof StudioApi, unknown>> = {}, given = runs, more: object[] = []) {
+  vi.useFakeTimers({ now, toFake: ['Date', 'setInterval', 'clearInterval'] });
+  const session = (run: Run) => ({ id: run.id, projectId, cardId: run.id, agentId: 'agent', state: run.state === 'running' ? 'running' : run.state === 'attention' ? 'failed' : 'exited',
+    exitCode: 0, startedAt: ago(run.end + 5), endedAt: run.state === 'running' ? null : ago(run.end), worktreePath: 'folder', limitWait: run.limit });
+  const snapshot = { project: { id: projectId }, agents: [], cards: [...given.map(({ id, title }) => ({ id, projectId, title, description: `Task of ${title}`, archivedAt: null })), ...more],
+    sessions: given.map(session) } as unknown as ProjectSnapshot;
+  const items = given.map((run): AgentFeedItem => ({ id: run.id, projectId, cardId: run.id, cardTitle: run.title, source: 'local', sessionId: run.id, agentName: 'Mira',
+    at: ago(run.end), state: run.state ?? 'finished', label: 'State', report: run.report, ...(run.limit && { limit: 'Continues at 15:40' }), ...(run.question && { questionId: 'ask', detail: 'Should it play at night?' }) }) as AgentFeedItem);
+  const results = given.filter(run => run.state !== 'running').map((run): RunResult => ({ commits: [], commitCount: 0, inProject: run.stage === 'adopted',
+    run: { id: run.id, changes: { base: 'a', head: 'b', open: false, files: 1, added: 1, removed: 0 } } as RunResult['run'],
+    ...(run.said && { handoff: { notes: { new: run.said, use: 'buyHat()', checked: 'npm test', open: run.open ?? '' } } }), ...(run.tested && { tested: true }) }));
+  const studio = { runResults: vi.fn(async () => results), approveIntegration: vi.fn(), designCheck: vi.fn(async () => ({ test: { state: 'passed', current: true } })), ...api };
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('studio', studio);
+  const host = document.body.appendChild(document.createElement('div')), root = createRoot(host);
+  onTestFinished(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+  const handlers = { onOpenCard: vi.fn(), onQuestion: vi.fn(), onWork: vi.fn() };
+  const render = (more: Partial<Props> = {}) => act(async () => root.render(<ResultOverview projectId={projectId} snapshot={snapshot} language="en" items={items}
+    feed={{ evidence: [] } as unknown as Props['feed']} {...handlers} {...options} {...more} />));
+  await render();
+  const one = (selector: string) => host.querySelector<HTMLElement>(selector)!;
+  const click = (selector: string, label?: string) => act(async () => {
+    const found = [...host.querySelectorAll<HTMLButtonElement>(selector)].find(entry => !label || entry.textContent!.includes(label));
+    if (!found) throw Error(`No ${selector} ${label ?? ''}`);
+    found.click();
+  });
+  const section = (group: string) => host.querySelector(`.result-day-sections [data-group=${group}]`)?.textContent ?? null;
+  const numbers = () => [...host.querySelectorAll('.result-day-numbers button')].map(entry => entry.textContent);
+  const card = (id: string) => one(`[data-card=${id}]`);
+  return { host, one, click, section, numbers, card, render, studio, items, ...handlers };
+}
+
+it('says in one sentence and three numbers what is finished, what runs and what waits', async () => {
+  const { one, numbers, section, card } = await mount();
+  expect(one('h3').textContent).toBe('1 card has been finished today. 4 need you.');
+  expect(numbers()).toEqual(['1Finished today', '1Running now', '4Needs you']);
+  expect(section('done')).toContain('The game opens with a picture of the island');
+  expect(section('done')).not.toMatch(/Boats|Saving/);
+  expect(section('running')).toContain('Mira has been working on it for 18 min');
+  expect(section('running')).toContain('Task of Day and night');
+  // The sentence leads, the title of the card stays readable below it.
+  const hats = card('hats');
+  expect(hats.querySelector('h5')!.textContent).toBe('Players can buy hats in the shop now');
+  for (const text of ['Shop system v2', 'Eight hats', 'Own prices', '+1', 'Still openThe hats have no pictures yet', 'Built, not in the project yet', 'Test passed']) expect(hats.textContent).toContain(text);
+  expect(hats.textContent).not.toMatch(/Fourth point|buyHat|npm test/);
+});
+
+it('names a test only after it ran on this work', async () => {
+  const stale = await mount({}, { designCheck: vi.fn(async () => ({ test: { state: 'passed', current: false } })) });
+  expect(stale.card('hats').textContent).not.toContain('Test');
+  expect(stale.studio.designCheck).toHaveBeenCalledExactlyOnceWith({ action: 'card', projectId, cardId: 'hats' });
+  const failed = await mount({}, { designCheck: vi.fn(async () => ({ test: { state: 'failed', current: true } })) });
+  expect(failed.card('hats').textContent).toContain('Test failed');
+  expect([...failed.card('hats').querySelectorAll('button')].map(entry => entry.textContent)).toEqual(['Take a look', 'Request a change']);
+});
+
+it('invents nothing where the agent left no plain sentence, and repeats no success of a run that broke off', async () => {
+  const { card } = await mount();
+  expect(card('talk').querySelector('h5')!.textContent).toBe('NPC talk');
+  expect(card('talk').querySelector('.result-day-teaser')!.textContent).toBe('I added src/npc.lua with the lines.');
+  expect(card('rain').textContent).toContain('The agent broke off before it was done');
+  expect(card('rain').textContent).toContain('Thunder');
+  expect(card('rain').textContent).not.toMatch(/It rains now|Adopt/);
+});
+
+it('says when a run at its usage limit goes on, and never calls its work finished', async () => {
+  const { one, card, section } = await mount({}, {}, [{ id: 'sea', title: 'Waves', end: 9, said: 'The sea moves now.', limit: { ask: null } }]);
+  expect(one('h3').textContent).toBe('Nothing has been finished today. Nothing needs you right now.');
+  expect(section('running')).toContain('Usage limit reached. Continues at 15:40');
+  expect(card('sea').textContent).not.toMatch(/The sea moves|Adopt/);
+});
+
+it('counts what a person finished without an agent and opens that card', async () => {
+  const { click, one, section, onOpenCard, host } = await mount({}, {}, runs, [{ id: 'sign', projectId, title: 'Order the sign', description: '', archivedAt: null, completedAt: ago(30) }]);
+  expect(one('h3').textContent).toBe('2 cards have been finished today. 4 need you.');
+  expect(section('done')).toMatch(/Order the signDone /);
+  await click('[data-card=sign] button');
+  expect(onOpenCard).toHaveBeenCalledExactlyOnceWith('sign');
+  expect(host.querySelector('.result-detail')).toBeNull();
+});
+
+it('puts a question first and leads to its answer', async () => {
+  const { one, click, onQuestion, onOpenCard } = await mount();
+  expect(one('.result-day-sections li').textContent).toContain('Should it play at night?Mira is asking you');
+  await click('[data-card=music] button', 'Answer');
+  expect(onQuestion).toHaveBeenCalledExactlyOnceWith('ask');
+  await click('[data-card=music] button', 'Open card');
+  expect(onOpenCard).toHaveBeenCalledExactlyOnceWith('music');
+});
+
+it('shows only the cards behind a number, and everything again after a second click', async () => {
+  const { click, section, host } = await mount();
+  await click('.result-day-numbers [data-group=needs]');
+  expect(section('needs')).toContain('Rain effect');
+  expect([section('done'), section('running')]).toEqual([null, null]);
+  expect(host.querySelectorAll('.result-day-numbers [aria-pressed=true]')).toHaveLength(1);
+  await click('.result-day-numbers [data-group=needs]');
+  expect(section('done')).toBeTruthy();
+});
+
+it('looks back at yesterday, this week and everything', async () => {
+  const { click, one, section, numbers } = await mount();
+  await click('.result-day-periods button', 'Yesterday');
+  expect(one('h3').textContent).toBe('1 card was finished yesterday.');
+  expect(section('done')).toContain('Boats no longer tip over');
+  expect(section('needs')).toBeNull();
+  await click('.result-day-periods button', 'This week');
+  expect(numbers()[0]).toBe('2Finished this week');
+  await click('.result-day-periods button', 'Older too');
+  // Older runs may be missing, so this is no total.
+  expect(one('h3').textContent).toBe('3 finished cards are listed here.');
+  // Without a sentence of the agent, the title of the card stays.
+  expect(section('done')).toContain('Saving');
+  await click('.result-day-numbers [data-group=done]');
+  expect(one('.result-day-periods [aria-pressed=true]').textContent).toBe('Today');
+});
+
+it('offers the last results on a day without any, and turns the day at midnight', async () => {
+  const { one, click, render } = await mount({}, {}, runs.filter(run => run.stage));
+  await act(async () => { vi.setSystemTime(new Date(2026, 2, 5, 0, 1)); vi.advanceTimersByTime(60_000); });
+  await render();
+  expect(one('h3').textContent).toBe('Nothing has been finished today. Nothing needs you right now.');
+  expect(one('.result-day-earlier').textContent).toBe('Finished yesterday: 1');
+  await click('.result-day-earlier button');
+  expect(one('.result-day-sections').textContent).toContain('The game opens with a picture of the island');
+});
+
+it('opens a card in full, keeps Git and code behind one click and returns to the same place', async () => {
+  const { click, one, host } = await mount();
+  await click('[data-card=hats] button', 'Take a look');
+  const detail = one('.result-detail'), technical = one('.result-technical') as HTMLDetailsElement;
+  expect(detail.querySelector('h3')!.textContent).toBe('Players can buy hats in the shop now');
+  expect(document.activeElement).toBe(detail.querySelector('h3'));
+  expect(technical.open).toBe(false);
+  expect(technical.textContent).toMatch(/View changes.*buyHat\(\).*npm test/);
+  const visible = detail.textContent!.replace(technical.textContent!, '');
+  expect(visible).toMatch(/Newaccording to Mira.*Fourth point.*Still open.*no pictures yet.*Test passed/);
+  expect(visible).not.toMatch(/buyHat|npm test/);
+  await click('.result-back');
+  expect(host.querySelector('.result-detail')).toBeNull();
+  expect(document.activeElement?.closest('[data-card]')?.getAttribute('data-card')).toBe('hats');
+});
+
+it('remembers who wants to see Git and code', async () => {
+  onTestFinished(() => localStorage.clear());
+  const first = await mount();
+  await first.click('[data-card=hats] button', 'Take a look');
+  await act(async () => first.one('.result-technical > summary').click());
+  await vi.waitFor(() => expect(localStorage.getItem('branchloom:result-details')).toBe('on'));
+  const second = await mount();
+  await second.click('[data-card=talk] button', 'Take a look');
+  expect((second.one('.result-technical') as HTMLDetailsElement).open).toBe(true);
+});
+
+it('waits for every source before it says that there is nothing', async () => {
+  const { host, render } = await mount({ feed: { evidence: [], loading: true } as unknown as Props['feed'] }, {}, []);
+  expect(host.textContent).not.toContain('No results yet');
+  expect(host.querySelector('[role=status]')).toBeTruthy();
+  await render({ feed: { evidence: [] } as unknown as Props['feed'] });
+  expect(host.textContent).toContain('No results yet');
+});
+
+it('separates what waits for this person from the rest of the team and filters by person', async () => {
+  const remote = { workspaceId: 'space', projectId, expectedMemberId: 'me' };
+  const run = (runId: string, personId: string, agentName: string, more: Partial<AgentFeedItem>) => ({ id: runId, source: 'team', runId, projectId, cardId: runId, cardTitle: `Card ${runId}`,
+    agentName, personId, at: ago(20), state: 'finished', label: 'Ended with an error', ...more }) as AgentFeedItem;
+  const items = [run('mine', 'me', 'Maja', { state: 'attention' }), run('theirs', 'nino', 'Nino', { state: 'attention' }), run('hats', 'nino', 'Nino', {}), run('secret', 'nino', 'Nino', { canOpenCard: false })];
+  const teamRunHandoff = vi.fn(async ({ cardId }: { cardId: string }) => ({ runId: cardId, notes: { new: `Sentence of ${cardId}.`, use: '', checked: '', open: '' }, git: null }));
+  const { section, click, one, numbers, host } = await mount({ remote, snapshot: null, items, feed: { evidence: [], pulse: { team: remote } } as unknown as Props['feed'],
+    teamHistory: { scope: remote, resultCards: items.map(({ cardId, cardTitle }) => ({ id: cardId, title: cardTitle, revision: 1 })), entries: [] as unknown[] } as Props['teamHistory'] }, { teamRunHandoff });
+  expect(section('needs')).toContain('Card mine');
+  expect(section('needs')).toContain('Ended with an error');
+  expect(section('others')).toContain('Card theirs');
+  expect(section('done')).toContain('Sentence of hats');
+  expect(host.textContent).not.toContain('secret');
+  expect(teamRunHandoff).toHaveBeenCalledTimes(3);
+  expect([...host.querySelectorAll('.filter-choice button')].map(entry => entry.textContent)).toEqual(expect.arrayContaining(['You', 'Nino']));
+  await click('.filter-choice button', 'Nino');
+  expect(section('needs')).toBeNull();
+  expect(numbers()).toEqual(['1Finished today', '0Running now', '0Needs you']);
+  await act(async () => one('.active-filter').click());
+  expect(section('needs')).toContain('Card mine');
+});
+
+it('pairs the page after the run with the same page before it', () => {
+  const shot = (id: string, minute: number, more: Partial<ProjectQaCapture> = {}) => ({ id, cardId: 'hats', requestedUrl: 'http://127.0.0.1:4173/shop?token=1', viewportWidth: 1280, viewportHeight: 800,
+    endedAt: new Date(Date.UTC(2026, 2, 4, 10, minute)).toISOString(), startedAt: '', screenshotAvailable: true, ...more }) as ProjectQaCapture;
+  const start = new Date(Date.UTC(2026, 2, 4, 10, 30)).toISOString(), ids = (rows: ProjectQaCapture[]) => { const found = runPictures(rows, start); return found && [found.before?.id, found.after.id]; };
+  expect(ids([shot('old', 10), shot('before', 20), shot('after', 40), shot('phone', 45, { viewportWidth: 430 })])).toEqual(['before', 'after']);
+  expect(ids([shot('other page', 20, { requestedUrl: 'http://127.0.0.1:4173/' }), shot('other size', 21, { viewportWidth: 1024 }), shot('after', 40)])).toEqual([undefined, 'after']);
+  expect(ids([shot('before', 20)])).toBeNull();
+  expect(ids([shot('login', 40, { requestedUrl: 'http://user:secret@127.0.0.1/' })])).toBeNull();
+});
+
+it('has every text in five languages', () => {
+  for (const language of ['de', 'en', 'fr', 'zh-CN', 'ru'] as const) {
+    for (const period of resultPeriods) {
+      expect(periodText(period, language)).toBeTruthy();
+      expect(sectionText('done', period, language)).toBeTruthy();
+      for (const count of [0, 1, 2, 5, 21]) expect(daySentence(language, period, count, count)).toMatch(count ? new RegExp(String(count)) : /[.。]$/);
+    }
+    expect(reasonText('failed', language)).toBeTruthy();
+    expect(resultDayText(language)('works', 'Mira', '4 min')).toMatch(/Mira.*4 min/);
+  }
+  expect(daySentence('de', 'today', 5, 2)).toBe('Heute sind 5 Karten fertig geworden. 2 brauchen dich.');
+  expect(daySentence('de', 'today', 1, 1)).toBe('Heute ist 1 Karte fertig geworden. 1 braucht dich.');
+  expect(daySentence('de', 'yesterday', 0, 3)).toBe('Gestern ist nichts fertig geworden.');
+});

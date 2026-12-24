@@ -43,14 +43,17 @@ function setup() {
     root.render(<ResultOverview projectId={projectId} snapshot={null} language="en" items={[]}
       onOpenCard={vi.fn()} onCheck={check} {...props} />);
   });
-  return { render, host, check };
+  /** Behind the day in plain words is the list, with the newest card already open. */
+  const list = () => act(() => host.querySelector<HTMLButtonElement>('.result-day-list')!.click());
+  return { render, host, check, list };
 }
 
 it('compares the nearest earlier run, distinguishes file lists from content, and opens the right QA report', () => {
-  const { render, host, check } = setup();
+  const { render, host, check, list } = setup();
   const { props, evidence } = local();
   render(props());
-  const earlier = host.querySelector('details')!;
+  list();
+  const earlier = host.querySelector<HTMLDetailsElement>('.result-run-comparison')!;
   expect(earlier.open).toBe(false);
   act(() => earlier.querySelector('summary')!.click());
   expect(earlier.open).toBe(true);
@@ -74,7 +77,7 @@ it('compares the nearest earlier run, distinguishes file lists from content, and
 
 it.each(['truncated', 'different start', 'other checkout', 'missing receipt'])(
   'keeps records separate without comparable Git evidence (%s)', reason => {
-    const { render, host } = setup();
+    const { render, host, list } = setup();
     const { props, evidence, snapshot } = local();
     const prior = evidence[1]!;
     if (reason === 'truncated') Object.assign(prior.gitResult!, { truncated: true, fileCount: 17 });
@@ -82,7 +85,8 @@ it.each(['truncated', 'different start', 'other checkout', 'missing receipt'])(
     if (reason === 'other checkout') snapshot.sessions[1]!.worktreePath = 'different';
     if (reason === 'missing receipt') prior.cardId = 'wrong';
     render(props());
-    const earlier = host.querySelector('details')!;
+    list();
+    const earlier = host.querySelector('.result-run-comparison')!;
     expect(earlier.textContent).not.toMatch(/File differences from|run only|Both file lists/);
     if (reason === 'missing receipt') {
       expect(earlier.textContent).not.toMatch(/earlier.ts|earlier answer|1 with errors/);
@@ -95,7 +99,7 @@ it.each(['truncated', 'different start', 'other checkout', 'missing receipt'])(
   });
 
 it('separates sources, filters hidden runs and uses only checks shared for each team run', () => {
-  const { render, host } = setup();
+  const { render, host, list } = setup();
   const data = local().props();
   const remote = { workspaceId: 'space', projectId, expectedMemberId: 'member' };
   const items = ['prior', 'current'].map((runId, i) => ({
@@ -112,13 +116,14 @@ it('separates sources, filters hidden runs and uses only checks shared for each 
       })) } as Props['teamHistory'],
   };
   render(options);
-  const earlier = host.querySelector('details')!;
+  list();
+  const earlier = host.querySelector('.result-run-comparison')!;
   expect(earlier.textContent).toContain('prior check');
   expect(earlier.textContent).not.toContain('current check');
   expect(host.textContent).toContain('current check');
   expect(host.textContent).not.toMatch(/answer|\.ts|unrelated|NOT SHARED|LOCAL CHECK/);
   render({ ...options, items: [{ ...items[0]!, canOpenCard: false }, items[1]!] });
-  expect(host.querySelector('details')).toBeNull();
+  expect(host.querySelector('.result-run-comparison')).toBeNull();
   render({ ...options, teamHistory: { ...options.teamHistory!, scope: { ...remote, workspaceId: 'other' } } });
   expect(host.textContent).toBe('');
   render({ ...options, remote: { ...remote, expectedMemberId: 'other' } });
@@ -127,45 +132,49 @@ it('separates sources, filters hidden runs and uses only checks shared for each 
 
 /** A finished run of a member as the results page of a shared project shows it. */
 function shared(answer: () => Promise<unknown>) {
-  const { render, host } = setup();
+  const { render, host, list } = setup();
   const teamRunHandoff = vi.fn(answer);
   vi.stubGlobal('studio', { teamRunHandoff });
   const remote = { workspaceId: 'space', projectId, expectedMemberId: 'member' };
   const items = [{ id: 'team:run', source: 'team' as const, runId: 'run', projectId, cardId, agentName: 'Nino', cardTitle: 'Map', at: at(1), state: 'finished' as const, label: 'Done' }];
   const show = async (revision = 4) => { render({ remote, items, language: 'de', feed: { evidence: [], pulse: { team: remote } } as unknown as Props['feed'],
     teamHistory: { scope: remote, resultCards: [{ id: cardId, title: 'Map', revision }], entries: [] as unknown[] } as Props['teamHistory'] }); await act(async () => undefined); };
-  return { host, show, teamRunHandoff };
+  return { host, show, list, teamRunHandoff };
 }
 const handoff = { runId: 'run', startedAt: at(0), endedAt: at(1), finished: true, edited: false,
   notes: { new: 'Die Karte hat jetzt Farben.', use: 'Farben stehen in colors.ts.', checked: 'Alle Tests laufen.', open: 'Nichts.' },
   git: { head: 'a'.repeat(40), committed: true, dirty: false, files: ['colors.ts'], fileCount: 1 } };
 
 it('shows the report of a team run with its four texts, the same that the card shows', async () => {
-  const { host, show, teamRunHandoff } = shared(async () => handoff);
+  const { host, show, list, teamRunHandoff } = shared(async () => handoff);
   await show();
-  expect(teamRunHandoff).toHaveBeenCalledWith({ workspaceId: 'space', projectId, expectedMemberId: 'member', cardId, expectedRevision: 4 });
+  list();
+  expect(teamRunHandoff).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'space', projectId, expectedMemberId: 'member', cardId, expectedRevision: 4 });
   for (const text of Object.values(handoff.notes)) expect(host.textContent).toContain(text);
   expect(host.textContent).toContain('colors.ts');
   expect(host.textContent).not.toContain('kein Bericht');
 });
 
 it('never shows the report of another run and does not claim that none was saved', async () => {
-  const { host, show } = shared(async () => ({ ...handoff, runId: 'other' }));
+  const { host, show, list } = shared(async () => ({ ...handoff, runId: 'other' }));
   await show();
+  list();
   expect(host.textContent).toContain('Zu diesem Lauf ist hier kein Bericht zu sehen.');
   expect(host.textContent).not.toMatch(/Farben|gespeichert/);
 });
 
 it('says who may read reports instead of calling them missing', async () => {
-  const { host, show } = shared(async () => { throw Error('Team action is not permitted.'); });
+  const { host, show, list } = shared(async () => { throw Error('Team action is not permitted.'); });
   await show();
+  list();
   expect(host.textContent).toContain('Berichte lesen nur Mitglieder, die in diesem Projekt Agenten starten dürfen.');
 });
 
 it('reads the report again after the card has changed', async () => {
   let known = 5;
-  const { host, show } = shared(async () => { if (known !== 4) throw Error('Card changed. Reload before applying this team action.'); return handoff; });
+  const { host, show, list } = shared(async () => { if (known !== 4) throw Error('Card changed. Reload before applying this team action.'); return handoff; });
   await show(3);
+  list();
   expect(host.textContent).toContain('kein Bericht zu sehen');
   known = 4;
   await show(4);

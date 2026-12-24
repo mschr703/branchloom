@@ -9,6 +9,10 @@ export interface AgentFeedItem {
   cardTitle: string;
   agentName: string;
   agentId?: string;
+  /** The member whose agent worked. Two members can have the same name. */
+  personId?: string;
+  /** Reserved or being handed over, but not working yet. */
+  starting?: boolean;
   sessionId?: string;
   runId?: string;
   /** Confirmed team transition, even if it is added after the original success event. */

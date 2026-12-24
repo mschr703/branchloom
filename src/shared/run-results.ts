@@ -1,4 +1,5 @@
 import type { DiffPreview, ExpandCardDiff } from './diff-review';
+import type { HandoffNotes } from './run-handoff';
 import type { UsageSession } from './usage';
 
 /** One request covers what the result page shows at once. */
@@ -17,6 +18,10 @@ export interface RunResult {
   commitCount: number;
   /** The end of the run is part of the project's current revision. Null when the run made no commit or nobody can tell. */
   inProject: boolean | null;
+  /** The report the agent left at the end. `bare` is its whole last message, which it did not write for others. */
+  handoff?: { notes: HandoffNotes; bare?: true };
+  /** A test of the project ended after this run. Whether it still belongs to the same work, only Git can say. */
+  tested?: true;
 }
 
 export interface RunDiffRequest { projectId: string; sessionId: string; ignoreWhitespace: boolean }

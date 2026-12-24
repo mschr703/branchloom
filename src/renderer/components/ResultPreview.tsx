@@ -309,7 +309,7 @@ export function ResultPreview(input: Props) {
       </div>
     </div>
     <div className="project-result-content" ref={content}>
-      <div {...panel('cards')} data-panes><ResultOverview {...props} /></div>
+      <div {...panel('cards')} data-panes><ResultOverview key={JSON.stringify([projectId, remote?.workspaceId])} {...props} /></div>
       <div {...panel('project')}>
         <div className="result-website">
           {website}

@@ -451,9 +451,10 @@ it('separates local run evidence from adoption and excludes other projects, team
     { ...item, cardId: 'card-b', projectId: 'another-project', cardTitle: 'Other project' },
     { ...item, cardId: 'card-b', source: 'team', cardTitle: 'Other scope' },
     { ...item, cardId: 'card-b', superseded: true, cardTitle: 'Earlier attempt' }] });
+  await act(async () => node('.result-day-list')!.click());
   expect(document.querySelectorAll('.result-item')).toHaveLength(1);
   expect(node('.result-item')?.textContent).toContain('Import');
-  expect(node('[data-stage]')?.dataset.stage).toBe('ended');
+  expect(node('.result-item [data-stage]')?.dataset.stage).toBe('ended');
   expect(node('.result-checks')?.textContent).toContain('Keine Übernahme');
   // A finished run has one place in the page. The list of checks does not repeat it as if it were an adoption.
   expect(node('.result-checks')?.textContent).not.toContain('Import');
@@ -664,7 +665,8 @@ it('shows a script without a website, image or Studio, separates agent claims fr
     snapshot: { ...snapshot, sessions: [{ id: 'session', cardId, projectId, state: 'exited', worktreePath: 'worktree' }] } as ProjectSnapshot,
     feed: { evidence: [{ projectId, sessionId: 'session', cardId, gitResult: { git: { head }, files: ['tools/loader.py'] } }] } as Props['feed'],
   });
-  expect(node('.result-stage')?.textContent).toBe('Zu prüfen');
+  await act(async () => node('.result-day-list')!.click());
+  expect(node('.result-stage')?.textContent).toBe('Fertig gebaut, noch nicht im Projekt');
   expect(node('.result-overview')?.textContent).toContain('Agent A');
   expect(node('.result-overview')?.textContent).toContain('tools/loader.py');
   expect(node('.result-overview')?.textContent).toContain('Bericht des AgentenAlle Tests bestanden.');
@@ -680,7 +682,7 @@ it('shows a script without a website, image or Studio, separates agent claims fr
   expect(api.openResultDirectory).toHaveBeenCalledWith(projectId);
   await render({ items: [{ ...item, qaReportId: 'qa', checks: 'QA mit Fehlern', checkFailed: true }] });
   expect(node('.result-overview')?.textContent).toContain('QA mit Fehlern');
-  expect(node('.result-stage')?.textContent).toBe('Prüfung mit Fehlern');
+  expect(node('.result-stage')?.textContent).toBe('Die Prüfung im Browser hat Fehler gefunden');
   await act(async () => node('.result-check')!.click());
   expect(onCheck).toHaveBeenCalledWith(cardId, 'qa');
 });

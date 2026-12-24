@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { recordFinalHandoff } from '../../src/main/run-handoff';
 import { expandRunDiff, previewRunDiff, runResults } from '../../src/main/run-results';
 import { recordSessionGitResult, recordSessionLaunch } from '../../src/main/session-evidence';
 import { StudioStore } from '../../src/main/store';
@@ -80,6 +81,27 @@ describe('what a run left behind', () => {
     expect(await runResults(f.store, { projectId: other.id, sessionIds: [run.id] })).toEqual([]);
     expect(() => previewRunDiff(f.store, { projectId: other.id, sessionId: run.id, ignoreWhitespace: false })).toThrow();
     await expect(runResults(f.store, { projectId: f.project.id, sessionIds: Array(201).fill(run.id) })).rejects.toThrow();
+  });
+
+  it('hands on the report of each run and names a test only if it ran after the run', async () => {
+    const f = fixture();
+    const [said, bare, silent] = [await f.run(() => undefined), await f.run(() => undefined), await f.run(() => undefined)];
+    const session = (id: string) => f.store.session(id);
+    recordFinalHandoff(f.store, session(said.id), 'Done.\n\nHandoff\nNew: The beds are watered at dawn.\n- Every bed\nOpen: The pump is loud');
+    recordFinalHandoff(f.store, session(bare.id), 'I watered the beds.');
+    const test = (id: string, sessionId: string, state: string, minutes: number) => {
+      const { cardId, endedAt } = session(sessionId), started = new Date(Date.parse(endedAt!) + minutes * 60_000).toISOString();
+      f.store.db.prepare(`INSERT INTO card_test_runs (id, card_id, project_id, origin, script, work, state, exit_code, output, started_at, finished_at)
+        VALUES (?, ?, ?, 'auto', 'test', 'work', ?, 0, '', ?, ?)`).run(id, cardId, f.project.id, state, started, started);
+    };
+    test('after', said.id, 'failed', 1); test('before', bare.id, 'passed', -1); test('none', silent.id, 'none', 1);
+    const rows = await f.read(said.id, bare.id, silent.id);
+    expect(rows.get(said.id)).toMatchObject({ tested: true, handoff: { notes: { new: 'The beds are watered at dawn.\n- Every bed', open: 'The pump is loud' } } });
+    expect(rows.get(said.id)!.handoff).not.toHaveProperty('bare');
+    expect(rows.get(bare.id)!.handoff).toMatchObject({ bare: true });
+    expect(rows.get(bare.id)).not.toHaveProperty('tested');
+    expect(rows.get(silent.id)).not.toHaveProperty('tested');
+    expect(rows.get(silent.id)).not.toHaveProperty('handoff');
   });
 
   it('reads the history once for all runs and keeps the numbers without Git', async () => {

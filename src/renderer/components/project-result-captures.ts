@@ -38,16 +38,30 @@ export interface CaptureSeries {
 
 // The project index records the requested route, not the page reached after redirects.
 // Never display credentials, query strings or fragments, or navigate to the route.
+function capturedPage({ requestedUrl, viewportWidth: width, viewportHeight: height }: ProjectQaCapture) {
+  if (![width, height].every(size => Number.isSafeInteger(size) && size > 0)) return null;
+  let url: URL;
+  try { url = new URL(requestedUrl); } catch { return null; }
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null;
+  return { route: url.origin + url.pathname, viewport: width + ' × ' + height + ' px' };
+}
+
+/** The page as this run left it and the same page in the same size before. The widest one says most. */
+export function runPictures(rows: ProjectQaCapture[], startedAt: string): { before?: ProjectQaCapture; after: ProjectQaCapture } | null {
+  const start = Date.parse(startedAt);
+  const shots = recentCaptures(rows).flatMap(shot => { const page = capturedPage(shot); return page ? [{ shot, ...page }] : []; });
+  const after = shots.filter(({ shot }) => Date.parse(shot.endedAt) >= start).sort((a, b) => b.shot.viewportWidth - a.shot.viewportWidth)[0];
+  if (!after) return null;
+  const before = shots.find(({ shot, route, viewport }) => Date.parse(shot.endedAt) < start && route === after.route && viewport === after.viewport);
+  return { after: after.shot, ...(before && { before: before.shot }) };
+}
+
 export function captureSeries(rows: ProjectQaCapture[]) {
   const groups = new Map<string, CaptureSeries>();
   for (const row of rows) {
-    const { cardId, viewportWidth: width, viewportHeight: height } = row;
-    if (![width, height].every(size => Number.isSafeInteger(size) && size > 0)) continue;
-    let url: URL;
-    try { url = new URL(row.requestedUrl); } catch { continue; }
-    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) continue;
-    const route = url.origin + url.pathname;
-    const viewport = width + ' × ' + height + ' px';
+    const { cardId } = row, page = capturedPage(row);
+    if (!page) continue;
+    const { route, viewport } = page;
     const key = JSON.stringify([cardId, route, viewport]);
     const series: CaptureSeries = groups.get(key) ?? { cardId, route, viewport, shots: [] };
     series.shots.push(row);

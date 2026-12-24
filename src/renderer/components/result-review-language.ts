@@ -49,6 +49,7 @@ const labels = {
     '同一文件夹中还有其他工作。这些数字不只属于此次运行。', 'В той же папке шла и другая работа. Числа относятся не только к этому запуску.'),
   adopt: line('Übernehmen', 'Adopt', 'Intégrer', '集成', 'Перенести'),
   view: line('Änderung ansehen', 'View changes', 'Voir les modifications', '查看更改', 'Посмотреть изменения'),
+  code: line('Code ansehen', 'Look at the code', 'Voir le code', '查看代码', 'Посмотреть код'),
   preview: line('Vorschau öffnen', 'Open preview', 'Ouvrir l’aperçu', '打开预览', 'Открыть просмотр'),
   reported: line('vom Programm gemeldet', 'reported by the program', 'indiqué par le programme', '由程序报告', 'по данным программы'),
   estimated: line('geschätzt nach Listenpreis', 'estimated from list prices', 'estimé au prix catalogue', '按标价估算', 'оценка по прайс-листу'),
