@@ -1287,7 +1287,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
             focusRequestId={reviewFocus?.cardId === selected.id ? reviewFocus.requestId : null}
             focusToken={reviewFocus?.cardId === selected.id ? reviewFocus.token : undefined} />
           <div className="remote-card-evidence">
-            <ReviewCardLink id={selected.id} />
+            <ReviewCardLink id={selected.id} worked={Boolean(visibleMemberRun)} />
             {onOpenDesignProofs && ownMemberId && !offline && !rights.archived && !rights.codeLimit && <TeamCardProofLink key={ownMemberId + selected.id}
               workspaceId={workspaceId} projectId={projectId} expectedMemberId={ownMemberId} cardId={selected.id} revision={selected.revision}
               active={part === 'review'} language={language} onOpen={() => onOpenDesignProofs(selected.id, ownMemberId)} />}

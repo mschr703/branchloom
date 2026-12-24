@@ -2,6 +2,7 @@ import type { AnswerLanguage } from './answer-language';
 import type { CardTest, TestApproval, TestCommand } from './card-test';
 import type { DesignReview, DesignReviewer, DesignReviewMark, PageProblem, PreviewApproval, ReviewedImage, ReviewerLevel, ReviewKind } from './design-review';
 import type { DesignDecision, DesignMode, SurfaceLimits, SurfaceRules, SurfaceSize } from './design-surface';
+import type { TeamShownReview } from './team-card-check';
 
 export interface DesignCheckSettings {
   /** Null follows the reviewer: larger work once one is chosen on this device, before that only suggestions. */
@@ -61,6 +62,8 @@ export interface CardDesignCheck {
   review: DesignReview | null;
   /** The latest look at the tests of this card. */
   testReview: DesignReview | null;
+  /** The last word of a kind when it came from the device of a member of the team. */
+  team: TeamShownReview[];
   /** The latest test of this card outside the queue. */
   test: CardTest | null;
   /** What a click would run. Null without finished work or a chosen script. */

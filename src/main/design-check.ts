@@ -1,6 +1,7 @@
 import { DEFAULT_REVIEW_RULES, MAX_REVIEWS_PER_DAY, MAX_SURFACE_FILES, MAX_SURFACE_LINES, type CardDesignCheck, type DesignCheckAnswer, type DesignCheckRequest, type DesignCheckSettings, type DesignCheckSettingsView } from '../shared/design-check';
 import { checkedSurfaceRules, DEFAULT_SURFACE, DEFAULT_SURFACE_LIMITS, designDecision, surfaceSize, type DesignMode } from '../shared/design-surface';
 import type { DesignReviewMark, ReviewerLevel, ReviewKind } from '../shared/design-review';
+import { shownReview } from '../shared/team-card-check';
 import type { Card } from '../shared/types';
 import { deviceManagerEfforts } from '../shared/device-manager';
 import { boardReviewProfiles, chooseBoardReviewer } from './board-review-service';
@@ -9,8 +10,10 @@ import { previewApproval } from './page-pictures';
 import type { DesignAutomation } from './design-automation';
 import { canReviewDesign } from './design-review-cli';
 import { plainImages, reviewImages } from './design-review-material';
-import { DesignReviews, latestReview, nobodyReviews, reviewMarks, reviewRoles } from './design-reviews';
+import { DesignReviews, latestReview, nobodyReviews, reviewRoles } from './design-reviews';
 import { finishedWork, type FinishedWork } from './finished-work';
+import { reviewMarks } from './review-marks';
+import { memberCardReviews } from './team-card-reviews';
 import type { StudioStore } from './store';
 import { surfaceState } from './surface-state';
 
@@ -144,7 +147,7 @@ export class DesignChecks {
     const usedUp = reviewer && work && !review && decision.action === 'review' && automation?.usedUp(projectId);
     return { cardId, projectId, missing: 'missing' in found ? found.missing : null, declined, decision,
       surface: surface && { ...surface, paths: surface.paths.slice(0, MAX_NAMED_FILES) },
-      mixed: work?.mixed ?? false, earlier: work?.earlier ?? false, fingerprint: work?.fingerprint ?? null, review, testReview, reviewer, testReviewer, reviewers,
+      mixed: work?.mixed ?? false, earlier: work?.earlier ?? false, fingerprint: work?.fingerprint ?? null, review, testReview, team: memberCardReviews(this.store.db, cardId).map(shownReview), reviewer, testReviewer, reviewers,
       test: latestTest(this.store.db, cardId, work?.fingerprint), testable: work && tests.command,
       pages: this.reviews.pageCall(cardId), images: work ? plainImages(reviewImages(this.store, cardId)) : [], next: automation?.next(cardId) ?? (usedUp ? 'limit' : null), correctable: automation?.correctable(cardId, [testReview, review]).map(item => item.kind) ?? [] };
   }

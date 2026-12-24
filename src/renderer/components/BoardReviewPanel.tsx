@@ -6,6 +6,7 @@ import { languageLocale } from '../language';
 import type { CardDesignCheck as DesignCheck } from '../../shared/design-check';
 import { CardDesignCheck } from './CardDesignCheck';
 import { roleCopy } from './role-copy';
+import { TeamCardCheck } from './TeamCardCheck';
 import { reviewProfile, type ReviewCard, type ReviewData } from './useBoardReviewData';
 
 export function ReviewIcon({ kind, size = 18 }: { kind: ReviewDiscipline; size?: number }) {
@@ -171,6 +172,8 @@ export function BoardReviewPanel({ model, panel, show, cards, columns, suggestio
             if (check && design?.cardId === check.cardId && (design.missing !== check.missing || design.review?.state !== check.review?.state || design.testReview?.state !== check.testReview?.state)) model.refresh();
             setDesign(check); void model.reloadMarks();
           }} onStarted={() => void model.request({ action: 'list' })} />}
+        {model.teamScope && <TeamCardCheck scope={model.teamScope} cardId={card.id} revision={card.revision ?? 0} stamp={[card.revision, card.updatedAt, card.completedAt, roles.get('design')?.agentId, roles.get('qa')?.agentId].join()}
+          writable={!card.archivedAt && !model.paused && !pending} onChange={model.refresh} />}
         <h3>{t('checks')}</h3>
         {!checks.length && <p>{t('empty')}</p>}
         {checks.map(item => <RecordEditor item={item} card={card} model={model}
@@ -207,6 +210,6 @@ export function BoardReviewPanel({ model, panel, show, cards, columns, suggestio
     {pending?.action === 'consult' && !(writable && checks.some(r => r.id === pending.id)) &&
       <button type="button" className="secondary-button small" onClick={() => void model.request({ action: 'stop', id: pending.id })}>{t('stop')}</button>}
     {model.error && <ReviewError model={model} />}
-    <footer>{t(writable ? 'noRun' : 'readOnly')}</footer>
+    <footer>{t(writable ? 'noRun' : model.teamScope && !data?.canEdit ? 'adminsPlan' : 'readOnly')}</footer>
   </dialog>;
 }

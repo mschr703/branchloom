@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { BoardReview, BoardReviewRequest, BoardReviewState } from '../../src/shared/board-reviews';
+import type { TeamCardCheck } from '../../src/shared/team-card-check';
 import type { ProjectSnapshot } from '../../src/shared/types';
 import { BoardView } from '../../src/renderer/components/BoardView';
 import { RemoteTeamBoardView } from '../../src/renderer/components/RemoteTeamBoardView';
@@ -60,13 +61,13 @@ const select = (selector: string, value: string) => act(async () => {
   field.value = value;
   field.dispatchEvent(new Event('change', { bubbles: true }));
 });
-const mount = async (team = false, admin = true) => {
+const mount = async (team = false, admin = true, pause = 'active') => {
   const teamWorkspace = vi.fn().mockResolvedValue({
     member: { id: memberId, displayName: 'Alex', role: admin ? 'owner' : 'viewer' },
     projects: [{ id: projectId, name: 'Example', canEditDraft: false, canManageTask: admin,
       canStartAgent: false, canShareResult: false, canProposePlan: false, canAcceptPlan: false }],
   });
-  const teamBoard = vi.fn().mockResolvedValue({ projectName: 'Example', observedAt: stamp, projectPauseState: 'active',
+  const teamBoard = vi.fn().mockResolvedValue({ projectName: 'Example', observedAt: stamp, projectPauseState: pause,
     queueState: 'off', recentMemberRuns: [], truncated: false, columns, cards });
   Object.defineProperty(window, 'studio', { configurable: true, value: {
     boardReviews: api, teamWorkspace, teamBoard, teamMemberCheckout: vi.fn().mockResolvedValue(null),
@@ -115,14 +116,16 @@ it.each([
   { name: 'a card without a reviewer', cardId: 'card-0', canEdit: true, row: ['Prüfer hinzufügen', 'Fachprüfung'] },
   { name: 'a card with a reviewer', cardId: 'card-2', canEdit: true, row: ['Funktion', 'Fachprüfung'] },
   { name: 'somebody who only reads', cardId: 'card-0', canEdit: false, row: ['Fachprüfung'] },
-])('shows the other checks next to the reviewers for $name', async ({ cardId, canEdit, row }) => {
+  { name: 'a card that the device of a member had reviewed', cardId: 'card-0', canEdit: true, row: ['Design2', 'Fachprüfung'],
+    marks: [{ cardId: 'card-0', kind: 'design', state: 'done', verdict: 'improve', points: 2, member: true }] },
+])('shows the other checks next to the reviewers for $name', async ({ cardId, canEdit, row, marks = [] }) => {
   state = { ...state, canEdit };
   const Host = () => {
     const model = useBoardReviewData({ projectId }, cards, 'de', false);
     return <BoardReviews model={model} cards={cards} visible={cards} columns={columns} preferenceId={projectId} blocked={false}>
       <dl><ReviewCardLink id={cardId} asFact><button type="button">Fachprüfung</button></ReviewCardLink></dl></BoardReviews>;
   };
-  Object.defineProperty(window, 'studio', { configurable: true, value: { boardReviews: api } });
+  Object.defineProperty(window, 'studio', { configurable: true, value: { boardReviews: api, designCheck: vi.fn().mockResolvedValue(marks) } });
   await act(async () => root.render(<Host />));
   expect(element('dl').querySelectorAll('.card-overview-reviewers > dt')).toHaveLength(1);
   expect([...element('dl').querySelectorAll('button')].map(button => button.textContent)).toEqual(row);
@@ -408,7 +411,7 @@ it('reads what the reviewers below are waiting for as soon as a design review ha
   try {
     const seen = { id: 'r', origin: 'auto', follows: false, rework: null, state: 'running', startedAt: '2026-12-23T10:00:00.000Z', finishedAt: null, reviewer: { id: 'claude', name: 'Claude Code', kind: 'claude', model: null, effort: null },
       files: [], images: [], page: null, answer: null, problem: null, current: true };
-    let next: object = { cardId: 'card-0', projectId, missing: null, mixed: false, earlier: false, declined: false, fingerprint: 'a', review: seen, next: null, pages: null, images: [], testReview: null, testReviewer: null, correctable: [], test: null, testable: null, reviewer: null, reviewers: [],
+    let next: object = { cardId: 'card-0', projectId, missing: null, mixed: false, earlier: false, declined: false, fingerprint: 'a', review: seen, next: null, pages: null, images: [], testReview: null, team: [], testReviewer: null, correctable: [], test: null, testable: null, reviewer: null, reviewers: [],
       decision: { action: 'review', reason: 'larger' }, surface: { size: 'larger', files: 3, lines: 200, models: 0, paths: ['a.css'] } };
     Object.assign(window.studio, { designCheck: vi.fn(async ({ action }: { action: string }) => action === 'reviews' ? [] : next) });
     await click('.review-mark');
@@ -423,7 +426,7 @@ it('reads what the reviewers below are waiting for as soon as a design review ha
 
 it('replaces the guess from the title by what the finished work really changed', async () => {
   await mount();
-  const answer = { cardId: 'card-0', projectId, missing: null, mixed: false, earlier: false, declined: false, fingerprint: 'a', review: null, testReview: null, testReviewer: null, correctable: [], next: null, reviewer: null, reviewers: [], pages: null, images: [], test: null, testable: null,
+  const answer = { cardId: 'card-0', projectId, missing: null, mixed: false, earlier: false, declined: false, fingerprint: 'a', review: null, testReview: null, team: [], testReviewer: null, correctable: [], next: null, reviewer: null, reviewers: [], pages: null, images: [], test: null, testable: null,
     decision: { action: 'none', reason: 'no-surface' }, surface: { size: 'none', files: 0, lines: 0, models: 0, paths: [] as string[] } };
   let next = answer;
   const designCheck = vi.fn(async ({ action }: { action: string }) => action === 'reviews' ? [] : next);
@@ -441,11 +444,65 @@ it('replaces the guess from the title by what the finished work really changed',
   expect(api).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'assign', role: 'design', cardIds: ['card-0'] }));
 });
 
-it('does not read local work for a card of a team', async () => {
+it('does not read local work for a card of a team, and asks an older team server for nothing new', async () => {
   await mount(true);
-  const designCheck = vi.fn();
-  Object.assign(window.studio, { designCheck });
+  const designCheck = vi.fn(), teamCardCheck = vi.fn();
+  Object.assign(window.studio, { designCheck, teamCardCheck });
   await click('.review-tools button'); await click('.review-suggestion .text-button');
   expect(document.querySelector('.review-body h2')!.textContent).toBe('Label color');
   expect(designCheck).not.toHaveBeenCalled();
+  expect(teamCardCheck).not.toHaveBeenCalled();
+});
+
+const teamCheck = (change: Partial<TeamCardCheck> = {}): TeamCardCheck => ({ projectId, cardId: 'card-0', missing: null, mixed: false, surface: { size: 'small', files: 1, lines: 4, models: 0, paths: ['page.css'] }, code: { files: 1, untested: null },
+  reviews: [], reviewer: null, testReviewer: null, reviewers: [{ id: 'profile', name: 'Ada', kind: 'codex', model: null }], ...change });
+
+it('shows every member what the reviewer of a member said, also when nobody planned a review', async () => {
+  state.marks = [{ cardId: 'card-0', kind: 'design', state: 'done', verdict: 'improve', points: 2, member: true }, { cardId: 'card-1', kind: 'test', state: 'running', verdict: null, points: 0, member: true },
+    { cardId: 'card-2', kind: 'design', state: 'done', verdict: 'fits', points: 0 }, { cardId: 'card-2', kind: 'test', state: 'done', verdict: 'fits', points: 0, member: true }];
+  await mount(true, false);
+  const teamCardCheck = vi.fn().mockResolvedValue(teamCheck());
+  Object.assign(window.studio, { teamCardCheck });
+  const marks = (id: string) => [...document.querySelectorAll<HTMLElement>(`[data-card-id="${id}"] .review-mark`)];
+  expect(marks('card-0').map(mark => mark.title.replace(/\u00a0/g, ' '))).toEqual(['Design · Prüfer: Nachbessern, 2 Punkte']);
+  expect(marks('card-1').map(mark => mark.title)).toEqual(['Funktion · Prüfer: wird geprüft']);
+  // A review of the other device stands at its reviewer, and nobody planned that one here.
+  expect(marks('card-2').map(mark => mark.title.split(' · ')[0])).toEqual(['Funktion']);
+  await act(async () => marks('card-0')[0]!.click());
+  expect(teamCardCheck).toHaveBeenCalledWith({ action: 'card', projectId, team: { workspaceId, expectedMemberId: memberId }, cardId: 'card-0' });
+  expect(element('.review-drawer footer').textContent).toBe('Prüfer vormerken und freigeben dürfen nur Owner und Admins.');
+  const start = [...document.querySelectorAll<HTMLButtonElement>('.card-design-check-actions button')].find(item => item.textContent === 'Jetzt prüfen')!;
+  await act(async () => start.click());
+  expect(teamCardCheck).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'review', kind: 'design', revision: 0, agentId: 'profile' }));
+  // The marks on the board come from the same list.
+  expect(api.mock.calls.filter(([request]) => request.action === 'list').length).toBeGreaterThan(1);
+});
+
+it('starts no review from a paused team project', async () => {
+  state.marks = [{ cardId: 'card-0', kind: 'design', state: 'done', verdict: 'fits', points: 0, member: true }];
+  await mount(true, false, 'paused');
+  Object.assign(window.studio, { teamCardCheck: vi.fn().mockResolvedValue(teamCheck()) });
+  await click('[data-card-id="card-0"] .review-mark');
+  expect(element('.card-design-check').textContent).toContain('geändert');
+  expect(document.querySelector('.card-design-check-actions')).toBeNull();
+});
+
+it('offers the reviewers of a team card to a member as soon as an agent has worked on it', async () => {
+  const link = (props: { marks?: BoardReviewState['marks']; worked?: boolean }) => {
+    function Link() {
+      const model = useBoardReviewData({ projectId, team: { workspaceId, expectedMemberId: memberId } }, cards, 'de', false);
+      return <BoardReviews model={model} cards={cards} visible={cards} columns={columns} preferenceId="x" blocked={false}><ReviewCardLink id="card-0" worked={props.worked} /></BoardReviews>;
+    }
+    state = { ...state, canEdit: false, marks: props.marks };
+    return act(async () => root.render(<Link key={JSON.stringify(props)} />));
+  };
+  Object.defineProperty(window, 'studio', { configurable: true, value: { boardReviews: api } });
+  await link({ worked: true });
+  expect(document.querySelector('button')).toBeNull();
+  await link({ marks: [] });
+  expect(document.querySelector('button')).toBeNull();
+  await link({ marks: [], worked: true });
+  expect(element('button').textContent).toBe('Prüfer');
+  await link({ marks: [{ cardId: 'card-0', kind: 'test', state: 'done', verdict: 'fits', points: 0, member: true }] });
+  expect(element('button').textContent).toBe('Prüfer · 1');
 });

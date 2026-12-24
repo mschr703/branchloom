@@ -70,4 +70,6 @@ export interface DesignReviewMark { cardId: string; kind: ReviewKind; state: Des
   /** Why somebody looked at the tests. */
   cause?: TestCause;
   /** The page is being called, the reviewer has not begun yet. */
-  pages?: true }
+  pages?: true;
+  /** From the device of a member of the team. Nobody has to have planned such a review. */
+  member?: true }

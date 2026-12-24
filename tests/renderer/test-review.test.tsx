@@ -20,7 +20,7 @@ const about: ReviewedTest = { cause: 'failed', script: 'test', state: 'failed', 
 const review = (change: Partial<DesignReview> = {}): DesignReview => ({ id: 'r', kind: 'test', test: about, origin: 'auto', follows: false, rework: null, state: 'done', startedAt: '2026-12-23T10:02:00.000Z', finishedAt: '2026-12-23T10:03:00.000Z',
   reviewer: codex, files: [{ path: 'src/price.ts', seen: 'whole' }], images: [], page: null, answer: improve, problem: null, current: true, ...change });
 const design = (change: Partial<DesignReview> = {}) => review({ id: 'd', kind: 'design', test: null, answer: { ...improve, reason: 'Zu blass.' }, ...change });
-const check = (change: Partial<Check> = {}): Check => ({ cardId, projectId, missing: null, mixed: false, earlier: false, declined: false, fingerprint: 'w', review: null, testReview: null, next: null, pages: null, images: [], correctable: [],
+const check = (change: Partial<Check> = {}): Check => ({ cardId, projectId, missing: null, mixed: false, earlier: false, declined: false, fingerprint: 'w', review: null, testReview: null, team: [], next: null, pages: null, images: [], correctable: [],
   test: failed, testable: command, reviewer: codex, testReviewer: codex, reviewers: [codex, claude], decision: { action: 'none', reason: 'no-surface' }, surface: { size: 'none', files: 0, lines: 0, models: 0, paths: [] }, ...change });
 
 let root: Root, api: ReturnType<typeof vi.fn>, answer: Check, turn = 0;
@@ -57,6 +57,12 @@ describe('what somebody says about the test of a card', () => {
     expect(other().querySelector('.design-review')).toBeNull();
     await press('Nachbessern lassen');
     expect(sent('rework')).toEqual([{ action: 'rework', projectId, cardId }]);
+  });
+
+  it('hands no older points over once the reviewer of a member has looked at later work', async () => {
+    await show(check({ testReview: review(), correctable: ['test'], team: [{ ...review({ id: 'm' }), memberName: 'Alex', verdict: 'improve', points: 1, seen: { files: 1, images: 0 }, unsent: false }] }));
+    expect(part()!.textContent).toContain('auf dem Gerät von Alex');
+    expect(buttons()).not.toContain('Nachbessern lassen');
   });
 
   it.each([

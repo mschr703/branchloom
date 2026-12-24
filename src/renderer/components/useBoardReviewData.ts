@@ -38,10 +38,7 @@ function useDesignMarks(projectId: string | null, stamp: string) {
     const timer = setInterval(() => { if (!document.hidden) void read(); }, running ? 3_000 : 12_000);
     return () => clearInterval(timer);
   }, [read, running]);
-  const byKey = new Map(marks?.map(mark => [markKey(mark.cardId, mark.kind), mark]));
-  /** The design stands at the reviewer for the design, the tests at the one for the function. */
-  const markOf = (cardId: string, role: ReviewDiscipline | undefined) => role === 'design' ? byKey.get(markKey(cardId, 'design')) : role === 'qa' ? byKey.get(markKey(cardId, 'test')) : undefined;
-  return { markOf, reloadMarks: read };
+  return { marks, reloadMarks: read };
 }
 
 export type ReviewData = ReturnType<typeof useBoardReviewData>;
@@ -116,7 +113,12 @@ export function useBoardReviewData(scope: RoleScope | null, cards: ReviewCard[],
   }, [identity, error, refresh]);
 
   const localProjectId = identity && !team ? identity.projectId : null;
-  const { markOf, reloadMarks } = useDesignMarks(localProjectId, marker + (data?.revision ?? ''));
+  const { marks, reloadMarks } = useDesignMarks(localProjectId, marker + (data?.revision ?? ''));
+  // An older team server knows no marks, and then nothing about reviewers of members either.
+  const teamScope = identity?.team && data?.marks ? { projectId: identity.projectId, team: identity.team } : null;
+  const byKey = new Map((localProjectId ? marks : data?.marks)?.map(mark => [markKey(mark.cardId, mark.kind), mark]));
+  /** The design stands at the reviewer for the design, the tests at the one for the function. */
+  const markOf = (cardId: string, role: ReviewDiscipline | undefined) => role === 'design' ? byKey.get(markKey(cardId, 'design')) : role === 'qa' ? byKey.get(markKey(cardId, 'test')) : undefined;
 
   const t = reviewCopy(language);
   const byCard = new Map<string, BoardReview[]>();
@@ -136,6 +138,6 @@ export function useBoardReviewData(scope: RoleScope | null, cards: ReviewCard[],
     return [names.get(check.role), agent && reviewProfile(agent, language)].filter(Boolean).join(' ')
       .toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
   });
-  return { data, paused, error, localProjectId, markOf, reloadMarks, pending, request, refresh, ready: Boolean(identity), language, t, byCard, roles, agents, names,
+  return { data, paused, error, localProjectId, teamScope, markOf, reloadMarks, pending, request, refresh, ready: Boolean(identity), language, t, byCard, roles, agents, names,
     filter: data ? filter : '', setFilter, matches, matchesQuery };
 }

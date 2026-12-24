@@ -117,6 +117,8 @@ import { TEAM_PHASE_APPROVAL, TEAM_READ_ONLY, TEAM_RULE_REFUSED, TEAM_RULES_BYTE
 import { changeTeamPhaseRules, sharedCardPhases, sharedColumnRules, sharedPhaseRefusal } from './team-phase-rules';
 import { teamManagerCoordination } from './team-manager-coordination';
 import { boardReviewData, reviewContext } from './board-reviews';
+import { reviewMarks } from './review-marks';
+import { reportTeamCardReview, REVIEW_OUTDATED, teamCardReviews } from './team-card-reviews';
 import { PLANNING_CHANGED, planningDigest, projectPlanningData } from './project-planning-store';
 import type { PlanningChange } from '../shared/project-planning';
 import type { BoardReviewChange } from '../shared/board-reviews';
@@ -1363,7 +1365,17 @@ export class TeamCoordinatorHttp {
           assertProjectCanStart(this.store, id);
           return reply(response, 200, reviewContext(this.store.db,id,input));
         }
-        return reply(response, 200, boardReviewData(this.store.db,id,input as BoardReviewChange,canEdit,member.id));
+        return reply(response, 200, { ...boardReviewData(this.store.db,id,input as BoardReviewChange,canEdit,member.id), marks: reviewMarks(this.store.db, id) });
+      }
+      const agentReviews = /^\/v1\/projects\/([0-9a-f-]{36})\/card-reviews$/.exec(path);
+      if (agentReviews && request.method === 'POST') {
+        const projectId = agentReviews[1]!;
+        if (!UUID.test(projectId) || requestUrl.search) throw Error('Invalid request body');
+        const { action, cardId, runId, deviceId, review } = await body(request, 32 * 1024);
+        if (action === 'read') return reply(response, 200, { reviews: teamCardReviews(this.store, actorCredential, projectId, cardId) });
+        if (action !== 'report') throw Error('Invalid request body');
+        reportTeamCardReview(this.store, { credential: actorCredential, projectId, runId: runId as string, deviceId: deviceId as string, review });
+        return reply(response, 200, { kept: true });
       }
       const workAreas = /^\/v1\/projects\/([0-9a-f-]{36})\/work-areas$/.exec(path);
       if (workAreas && request.method === 'POST') {
@@ -1784,6 +1796,8 @@ export class TeamCoordinatorHttp {
       } else if (Object.values<string>(PROJECT_LABEL_REFUSED).includes(message)) {
         reply(response, 409, { error: message });
       } else if (message === TEAM_COLUMN_CONFLICT) {
+        reply(response, 409, { error: message });
+      } else if (message === REVIEW_OUTDATED) {
         reply(response, 409, { error: message });
       } else if (message === 'Card changed. Reload before applying this team action.') {
         reply(response, 409, { error: 'Card changed. Reload before applying this team action.' });

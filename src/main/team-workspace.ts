@@ -821,7 +821,7 @@ export function assertNoTeamMemberRun(db: Database.Database, cardId: string): vo
 }
 
 /** A device may still say how its started run ended while the member's code access is paused. */
-function ownedMemberRun(db: Database.Database, input: { credential: string; projectId: string; runId: string; deviceId: string },
+export function ownedMemberRun(db: Database.Database, input: { credential: string; projectId: string; runId: string; deviceId: string },
   finishing = true): TeamMemberRunRow {
   const actor = requireTeamProjectCapability(db, input.credential, input.projectId, 'start_agent', finishing);
   const row = db.prepare('SELECT * FROM team_member_runs WHERE id = ? AND project_id = ?')

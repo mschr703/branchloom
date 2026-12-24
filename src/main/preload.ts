@@ -777,6 +777,7 @@ const studio: StudioAPI = {
   projectPlanning: input => invoke('projectPlanning', input),
   boardReviews: input => invoke('boardReviews', input),
   designCheck: input => invoke('designCheck', input),
+  teamCardCheck: input => invoke('teamCardCheck', input),
   customRoles: input => invoke('customRoles', input),
   extensionCatalog: () => invoke('extensionCatalog'),
   changeExtension: input => invoke('changeExtension', input),

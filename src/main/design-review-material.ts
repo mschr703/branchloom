@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import { answerLanguage, type AnswerLanguage } from '../shared/answer-language';
 import type { ReviewedFile, ReviewedImage, ReviewPoint } from '../shared/design-review';
 import { surfaceKind, type SurfaceRules } from '../shared/design-surface';
+import type { HandoffNotes } from '../shared/run-handoff';
 import { cardCriteria } from './card-acceptance';
 import { checkedRules, designGuide } from './design-guide';
 import type { FinishedFile, FinishedWork } from './finished-work';
@@ -97,7 +98,7 @@ export async function shownFiles(work: FinishedWork, files: FinishedFile[], name
   });
 }
 
-function picture(png: Buffer | null): { png: Buffer; width: number; height: number } | null {
+export function picture(png: Buffer | null): { png: Buffer; width: number; height: number } | null {
   if (!Buffer.isBuffer(png) || png.length < 45 || png.length > MAX_IMAGE_BYTES || png.subarray(0, 16).toString('hex') !== '89504e470d0a1a0a0000000d49484452') return null;
   const width = png.readUInt32BE(16), height = png.readUInt32BE(20);
   return width > 0 && height > 0 && width <= 8192 && height <= 8192 ? { png, width, height } : null;
@@ -124,22 +125,29 @@ export function reviewImages(store: StudioStore, cardId: string): ReviewImage[] 
 }
 
 /** What the card asks for, and what the building agent said about its work. */
-export function reviewTask(store: StudioStore, cardId: string): ReviewTask {
-  const card = store.card(cardId), notes = previousRun(store, card.id)?.notes;
-  const task = { title: card.title, description: card.description.slice(0, MAX_DESCRIPTION), criteria: cardCriteria(store, card.id).map(item => item.text) };
+export function aboutTask({ title, description, criteria }: ReviewTask['task'], notes: HandoffNotes | null | undefined): ReviewTask {
+  const task = { title, description: description.slice(0, MAX_DESCRIPTION), criteria };
   const report = notes ? [notes.new, notes.checked && 'Checked: ' + notes.checked, notes.open && 'Open: ' + notes.open].filter(Boolean).join('\n') : '';
   assertSafeModelContext([{ field: 'Titel', text: task.title }, { field: 'Beschreibung', text: task.description },
     { field: 'Abnahmekriterien', text: task.criteria.join('\n') }, { field: 'Übergabe', text: report }]);
   return { task, report };
 }
 
+export function reviewTask(store: StudioStore, cardId: string): ReviewTask {
+  const { id, title, description } = store.card(cardId);
+  return aboutTask({ title, description, criteria: cardCriteria(store, id).map(item => item.text) }, previousRun(store, id)?.notes);
+}
+
 /** Only what a design reviewer needs. No conversation, no other card and no other code. */
+export async function surfaceMaterial(work: FinishedWork, surface: SurfaceRules, about: ReviewTask, more: Pick<ReviewMaterial, 'images' | 'rules'>): Promise<ReviewMaterial> {
+  const change = await shownFiles(work, work.files.filter(file => surfaceKind(file.path, surface)).sort(largestFirst));
+  return { ...about, files: change.map(({ path, seen }) => ({ path, seen })), change, ...more };
+}
+
 export async function designReviewMaterial(store: StudioStore, work: FinishedWork, rules: SurfaceRules): Promise<ReviewMaterial> {
   const { approved, workspaceId } = designGuide(store, store.card(work.cardId).projectId);
-  const about = reviewTask(store, work.cardId);
-  const change = await shownFiles(work, work.files.filter(file => surfaceKind(file.path, rules)).sort(largestFirst));
-  return { ...about, files: change.map(({ path, seen }) => ({ path, seen })), images: reviewImages(store, work.cardId), change,
-    rules: approved && approved.workspaceId === workspaceId ? checkedRules(approved).text : '' };
+  return surfaceMaterial(work, rules, reviewTask(store, work.cardId), { images: reviewImages(store, work.cardId),
+    rules: approved && approved.workspaceId === workspaceId ? checkedRules(approved).text : '' });
 }
 
 const languages: Record<AnswerLanguage, string> = { de: 'German', en: 'English', fr: 'French', 'zh-CN': 'Simplified Chinese', ru: 'Russian' };

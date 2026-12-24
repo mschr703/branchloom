@@ -59,7 +59,7 @@ export function CardDesignCheck({ projectId, cardId, stamp, assigned, testerAssi
   /** A free place starts the next step without a click. */
   const due = Boolean(check?.next && check.next !== 'limit');
   const calling = check?.pages === 'running';
-  const waiting = due || calling || check?.missing === 'running';
+  const waiting = due || calling || check?.missing === 'running' || check?.team.some(item => item.state === 'running');
   useEffect(() => {
     if (!waiting) return;
     const timer = setInterval(() => { if (!document.hidden) void ask({ action: 'card', projectId, cardId }); }, 12_000);
@@ -95,7 +95,9 @@ export function CardDesignCheck({ projectId, cardId, stamp, assigned, testerAssi
     return () => clearInterval(timer);
   }, [ask, reviewing, calling, projectId, cardId]);
 
-  if (check?.missing === 'no-run') return null;
+  if (check?.missing === 'no-run' && !check.team.length) return null;
+  // An own one is older then.
+  const theirs = check?.team.find(item => item.kind === 'design');
   const { surface, missing, decision, review, reviewers = [] } = check ?? {};
   const reviewer = check?.reviewer ?? reviewers.find(item => item.id === chosen) ?? (reviewers.length === 1 ? reviewers[0] : undefined);
   const offered = !assigned && !review && (decision?.action === 'suggest' || decision?.action === 'review');
@@ -105,7 +107,7 @@ export function CardDesignCheck({ projectId, cardId, stamp, assigned, testerAssi
     if (await ask({ action: 'review', projectId, cardId, language, ...(!check?.reviewer && reviewer && { agentId: reviewer.id }) })) onStarted?.();
   };
   const rest = surface ? surface.files - surface.paths.length : 0;
-  const correct = Boolean(writable && check?.correctable.includes('design') && !due);
+  const correct = Boolean(writable && check?.correctable.includes('design') && !due && !theirs);
   const stop = (id: string, action: 'stop' | 'stop-test' = 'stop') => { setStopped(id); void ask({ action, projectId, cardId }); };
   const decline = (declined: boolean) => void ask({ action: 'decline', projectId, cardId, declined });
   return <>
@@ -130,7 +132,7 @@ export function CardDesignCheck({ projectId, cardId, stamp, assigned, testerAssi
     {check && <DesignPagePictures cardId={cardId} images={check.images} />}
     {check?.pages && !reviewing && (check.pages === 'running' ? <p className="design-review-running" role="status"><LoaderCircle size={16} aria-hidden="true" />{r('Die Seite wird in drei Fenstergrößen aufgerufen …')}</p>
       : <p>{r(pageProblemText[check.pages])}</p>)}
-    {review && <DesignReviewResult review={review} calling={calling} stopping={stopped === review.id}
+    {theirs ? <DesignReviewResult review={theirs} stopping={false} /> : review && <DesignReviewResult review={review} calling={calling} stopping={stopped === review.id}
       onStop={writable ? () => stop(review.id) : undefined} />}
     {check?.next === 'limit' && <p>{r('Für heute ist die Zahl der Prüfungen erreicht, die von selbst starten.')}</p>}
     {check?.next === 'rework' && handsOver(review) && <p>{r('Das Nachbessern startet von selbst, sobald ein Platz frei ist.')}</p>}

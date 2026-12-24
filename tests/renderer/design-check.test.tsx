@@ -8,7 +8,7 @@ import type { CardDesignCheck as Check, DesignCheckRequest, DesignCheckSettingsV
 
 const projectId = 'project', cardId = 'card';
 let root: Root, api: ReturnType<typeof vi.fn>;
-const check = (change: Partial<Check> = {}): Check => ({ cardId, projectId, missing: null, mixed: false, earlier: false, declined: false, fingerprint: 'a', review: null, next: null, pages: null, images: [], testReview: null, testReviewer: null, correctable: [], test: null, testable: null, reviewer: null, reviewers: [],
+const check = (change: Partial<Check> = {}): Check => ({ cardId, projectId, missing: null, mixed: false, earlier: false, declined: false, fingerprint: 'a', review: null, next: null, pages: null, images: [], testReview: null, team: [], testReviewer: null, correctable: [], test: null, testable: null, reviewer: null, reviewers: [],
   decision: { action: 'suggest', reason: 'larger' }, surface: { size: 'larger', files: 4, lines: 300, models: 0, paths: ['a.css', 'b.css', 'c.tsx', 'd.html'] }, ...change });
 const view = (change: Partial<DesignCheckSettingsView> = {}): DesignCheckSettingsView => ({ projectId, revision: 2, mode: 'suggest', reviewer: null, testReviewer: null, ownTestReviewer: false, reviewers: [],
   settings: { mode: null, rules: { also: ['src/gui/'], except: [] }, limits: { files: 3, lines: 120 }, rework: 'once', perDay: 10, pages: null, tests: null, testReview: 'any' }, pages: { state: 'none', preview: null }, tests: { state: 'off', script: null, command: null, scripts: [] }, ...change });

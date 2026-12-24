@@ -70,8 +70,8 @@ export class BoardReviewService {
     const data = team ? await this.remote.boardReviews({ projectId, workspaceId:team.workspaceId, expectedMemberId:team.expectedMemberId },change) :
       boardReviewData(this.store.db,projectId,change,true,null,localRoles.map(r=>r.id));
     if (this.closed) throw Error(changed);
-    // Claude Code only looks at the finished work of local cards. The short text opinions stay with Codex.
-    const agents = this.store.agents().filter(agent => isVisualReviewer(agent) || (!team && canReviewDesign(agent))).map(({ id,name,kind,model }) => ({ id,name,kind,model }));
+    // Claude Code only looks at finished work. The short text opinions stay with Codex.
+    const agents = this.store.agents().filter(agent => isVisualReviewer(agent) || canReviewDesign(agent)).map(({ id,name,kind,model }) => ({ id,name,kind,model }));
     const mappings = boardReviewProfiles(this.store,scope);
     const reviewers: BoardReviewer[] = boardRoles.map(kind => {
       const id = mappings.find(m=>m.role===kind)?.agent_id;

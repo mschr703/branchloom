@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
-import { Check, CheckCheck, Clock3, Lightbulb, Play, RotateCw, Settings2, Square, SquareCheck, Undo2, UserRoundCheck, X } from 'lucide-react';
+import { Check, CheckCheck, CircleSlash, Clock3, Lightbulb, Play, RotateCw, Settings2, Square, SquareCheck, Undo2, UserRoundCheck, X } from 'lucide-react';
+import type { BoardReview, BoardReviewer } from '../../shared/board-reviews';
 import { boardLabels, boardCount } from '../board-language';
 import { useUiLanguage } from '../ui-language';
 import { boardPreferenceStorage } from '../board-view-preference';
@@ -39,11 +40,11 @@ export function ReviewFilter({ model }: { model: ReviewData }) {
 }
 
 /** As a fact of the card, the other checks of the card stand next to its reviewers, also where nobody may assign one. */
-export function ReviewCardLink({ id, asFact, children }: { id: string; asFact?: boolean; children?: ReactNode }) {
+export function ReviewCardLink({ id, asFact, worked, children }: { id: string; asFact?: boolean; /** An agent of a member has worked on this shared card, so its device can have it reviewed. */ worked?: boolean; children?: ReactNode }) {
   const ui = useContext(Reviews);
   const t = reviewCopy(useUiLanguage());
-  const count = ui?.model.byCard.get(id)?.length;
-  const shown = ui?.model.data && (count || ui.model.data.canEdit) ? ui : null;
+  const count = ui ? (ui.model.byCard.get(id)?.length ?? 0) + unplanned(ui.model, id).length : 0;
+  const shown = ui?.model.data && (count || ui.model.data.canEdit || ui.model.teamScope && worked) ? ui : null;
   if (asFact) return (shown || children) && <div className="card-overview-reviewers">
     <dt>{t('reviewers')}</dt><dd>{shown && (count ? <ReviewMarks id={id} /> :
       <button type="button" className="text-button" aria-haspopup="dialog" onClick={() => shown.open(id)}>
@@ -53,30 +54,36 @@ export function ReviewCardLink({ id, asFact, children }: { id: string; asFact?: 
     <UserRoundCheck size={16} aria-hidden />{t('reviewers')}{count ? ' · ' + count : ''}</button>;
 }
 
+/** What reviewers of members said although nobody planned that review here. */
+const unplanned = (model: ReviewData, id: string) => (model.data?.reviewers ?? []).flatMap(role => {
+  const mark = model.markOf(id, role.kind);
+  return mark?.member && !model.byCard.get(id)?.some(item => item.role === role.id) ? [{ role, mark }] : [];
+});
+
 const statusIcons = { planned: Clock3, ready: Play, approved: Check, stale: RotateCw };
 
 export function ReviewMarks({ id, table }: { id: string; table?: boolean }) {
   const ui = useContext(Reviews);
   const r = useDesignReviewText();
-  const items = ui?.model.byCard.get(id);
-  if (!ui || !items?.length) return null;
-  const { t, roles, names, agents, markOf } = ui.model;
-  return <span className="review-marks">{items.map(item => {
-    const role = roles.get(item.role);
-    // Once a person has approved, the advice before does not matter any more.
-    const mark = item.status !== 'approved' ? markOf(id, role?.kind) : undefined;
-    const Icon = mark?.state === 'running' ? LoaderCircle : mark?.verdict ? verdictIcon(mark.verdict, mark.cause) : statusIcons[item.status];
-    const said = mark?.state === 'running' ? r('wird geprüft') : mark?.verdict && [r(reviewTitles(mark.cause)[mark.verdict]), mark.points > 0 && r('{0} {0|Punkt|Punkte}', mark.points)].filter(Boolean).join(', ');
-    const name = names.get(item.role) ?? item.role;
-    const profile = role?.agentId && agents.get(role.agentId);
-    const label = [name, profile && profile.name, t(item.status), said && r('Prüfer: {0}', said), t(item.required ? 'required' : 'optional')].filter(Boolean).join(' · ');
-    return <button key={item.id} type="button" data-review-kind={role?.kind ?? 'custom'} title={label}
+  if (!ui) return null;
+  const { t, roles, names, agents, markOf, byCard } = ui.model;
+  const planned = byCard.get(id) ?? [], more = unplanned(ui.model, id);
+  if (!planned.length && !more.length) return null;
+  const entry = (key: string, role: BoardReviewer | undefined, name: string, mark: ReturnType<typeof markOf>, item?: BoardReview) => {
+    const Icon = mark?.state === 'running' ? LoaderCircle : mark?.verdict ? verdictIcon(mark.verdict, mark.cause) : item ? statusIcons[item.status] : CircleSlash;
+    const said = mark?.state === 'running' ? r('wird geprüft') : mark?.verdict ? [r(reviewTitles(mark.cause)[mark.verdict]), mark.points > 0 && r('{0} {0|Punkt|Punkte}', mark.points)].filter(Boolean).join(', ') : !item && r('Nicht geprüft');
+    const profile = item && role?.agentId && agents.get(role.agentId);
+    const label = [name, profile && profile.name, item && t(item.status), said && r('Prüfer: {0}', said), item && t(item.required ? 'required' : 'optional')].filter(Boolean).join(' · ');
+    return <button key={key} type="button" data-review-kind={role?.kind ?? 'custom'} title={label}
       className="review-mark" aria-label={label} tabIndex={ui.role ? -1 : undefined} aria-haspopup="dialog"
       onClick={() => ui.open(id)}>
       <ReviewIcon kind={role?.kind ?? 'custom'} size={14} /><span>{name}</span>
-      {table ? ' · ' + (said || t(item.status)) : <>{!!mark?.points && <b>{mark.points}</b>}<Icon size={13} aria-hidden /></>}
+      {table ? ' · ' + (said || item && t(item.status)) : <>{!!mark?.points && <b>{mark.points}</b>}<Icon size={13} aria-hidden /></>}
     </button>;
-  })}</span>;
+  };
+  // Once a person has approved, the advice before does not matter any more.
+  return <span className="review-marks">{planned.map(item => entry(item.id, roles.get(item.role), names.get(item.role) ?? item.role, item.status !== 'approved' ? markOf(id, roles.get(item.role)?.kind) : undefined, item))}
+    {more.map(({ role, mark }) => entry('said ' + role.id, role, names.get(role.id) ?? role.name, mark))}</span>;
 }
 
 /** Cards keep their normal open and drag handlers outside explicit reviewer selection. */

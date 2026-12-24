@@ -1,4 +1,5 @@
 import { pendingReview, teamReviewPayload } from './board-reviews';
+import { checkedCardReviews, checkedReviewMarks, checkedReviewReport, TEAM_REVIEW_MESSAGES, type TeamCardReview, type TeamReviewReport } from '../shared/team-card-review';
 import { checkedTeamIdeaList, checkedTeamIdeaSplit, checkedTeamIdeaSplitUndo, checkedTeamIdeaText, checkedTeamTrelloChange, checkedTeamTrelloResult } from './team-trello-ideas';
 import type { TeamIdeaList, TeamIdeaOrder, TeamIdeaSplit, TeamIdeaSplitUndo, TeamIdeaText, TeamTrelloChange, TeamTrelloResult, TeamTrelloScope } from '../shared/team-trello';
 import type { IdeaSplitResult } from '../shared/idea-split';
@@ -2619,7 +2620,26 @@ export class TeamRemoteClient {
     if (![input.workspaceId, input.expectedMemberId, input.projectId].every(coordinationId)) throw Error(invalidCoordination);
     const data = await this.projectRead(input, '/v1/projects/' + input.projectId + '/board-reviews',
       teamReviewPayload(change), 15_000, 1_500_000);
-    return checkedBoardReviewData(data);
+    const marks = checkedReviewMarks(record(data)?.marks);
+    return { ...checkedBoardReviewData(data), ...(marks && { marks }) };
+  }
+
+  private askCardReviews(input: PlanningScope, command: Record<string, unknown>) {
+    if (![input.workspaceId, input.expectedMemberId, input.projectId].every(coordinationId)) throw Error(invalidCoordination);
+    return this.projectRead(input, '/v1/projects/' + input.projectId + '/card-reviews', command, 15_000, 64 * 1024);
+  }
+
+  /** What reviewers said last about the work on this card. The words are missing for whoever may not read them. */
+  async cardReviews(input: PlanningScope & { cardId: string }): Promise<TeamCardReview[]> {
+    if (!coordinationId(input.cardId)) throw Error(invalidCoordination);
+    return checkedCardReviews(await this.askCardReviews(input, { action: 'read', cardId: input.cardId }));
+  }
+
+  /** A review that still runs is reported again and again. The server refuses as soon as it has to end. */
+  async reportCardReview({ runId, deviceId, review, ...scope }: PlanningScope & { runId: string; deviceId: string; review: TeamReviewReport }): Promise<void> {
+    if (![runId, deviceId].every(coordinationId)) throw Error(invalidCoordination);
+    const answer = record(await this.askCardReviews(scope, { action: 'report', runId, deviceId, review: checkedReviewReport(review) }));
+    if (answer?.kept !== true) throw Error('Coordinator did not confirm this change.');
   }
 
   async teamCoordination(input: TeamCoordinationTarget): Promise<TeamCoordinationSnapshot> {
@@ -3863,6 +3883,10 @@ export class TeamRemoteClient {
     if (!response.ok && path.endsWith('/board/columns/rules') && [404, 405, 409, 501].includes(response.status)) {
       const reason = record(await limitedJson(response, 2_048).catch(() => null))?.error;
       throw Error(TEAM_RULES_ANSWERS.includes(reason) ? reason as string : response.status === 409 ? 'Team data changed. Reload before retrying.' : TEAM_RULES_UNSUPPORTED);
+    }
+    if (path.endsWith('/card-reviews')) {
+      if ([404, 405, 501].includes(response.status)) throw Error(TEAM_REVIEW_MESSAGES.unsupported);
+      if (response.status === 409) throw Error(TEAM_REVIEW_MESSAGES.outdated);
     }
     if ([404,405,501].includes(response.status) && path.endsWith('/board-reviews'))
       throw Error('Bitte den Teamserver aktualisieren.');

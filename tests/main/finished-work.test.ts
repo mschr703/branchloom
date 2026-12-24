@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { finishedWork, type FinishedWork } from '../../src/main/finished-work';
+import { finishedWork, folderWork, type FinishedWork } from '../../src/main/finished-work';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
 import { captureRunGit, recordSessionGitResult, recordSessionLaunch } from '../../src/main/session-evidence';
 import { StudioStore } from '../../src/main/store';
@@ -208,5 +208,60 @@ describe('what a card really changed', () => {
     const before = git(path, 'status', '--porcelain') + readFileSync(join(repo, '.git', 'HEAD'), 'utf8') + git(repo, 'count-objects');
     await read();
     expect(git(path, 'status', '--porcelain') + readFileSync(join(repo, '.git', 'HEAD'), 'utf8') + git(repo, 'count-objects')).toBe(before);
+  });
+});
+
+describe('what the run of a member changed in its own folder', () => {
+  let root: string, repo: string, folder: string, base: string;
+  const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid', '-c', 'core.autocrlf=false', ...args],
+    { cwd, encoding: 'utf8', windowsHide: true }).trim();
+  const commit = (cwd: string) => { git(cwd, 'add', '-A'); git(cwd, 'commit', '-qm', 'change'); };
+  const read = async () => {
+    const found = await folderWork('card', folder, base);
+    if ('missing' in found) throw new Error('missing: ' + found.missing);
+    return found;
+  };
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'branchloom-folder-work-'));
+    repo = join(root, 'repo'); folder = join(root, 'run');
+    mkdirSync(repo);
+    git(repo, 'init', '-q', '-b', 'main');
+    git(repo, 'config', 'core.autocrlf', 'false');
+    writeFileSync(join(repo, 'page.css'), 'line\n'.repeat(5)); writeFileSync(join(repo, 'old.css'), 'line\n');
+    commit(repo);
+    base = git(repo, 'rev-parse', 'HEAD');
+    git(repo, 'worktree', 'add', '-q', '-b', 'member', folder, base);
+  });
+  afterEach(() => { rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); });
+
+  it('reads committed, open and new files since the reserved commit', async () => {
+    const untouched = await read();
+    expect(untouched).toMatchObject({ cardId: 'card', scope: 'card-worktree', base, head: base, open: false, mixed: false, earlier: false, files: [] });
+    writeFileSync(join(folder, 'page.css'), 'line\n'.repeat(7)); commit(folder);
+    writeFileSync(join(folder, 'old.css'), 'other\n'); writeFileSync(join(folder, 'new.css'), 'a\nb\n');
+    const work = await read();
+    expect(work.files.map(file => [file.path, file.status, file.added, file.removed])).toEqual([['new.css', 'added', 2, 0], ['old.css', 'modified', 1, 1], ['page.css', 'modified', 2, 0]]);
+    expect(work).toMatchObject({ base, head: git(folder, 'rev-parse', 'HEAD'), open: true });
+    expect(work.fingerprint).not.toBe(untouched.fingerprint);
+    writeFileSync(join(folder, 'new.css'), 'a\nc\n');
+    expect((await read()).fingerprint).not.toBe(work.fingerprint);
+  });
+
+  it('says when a merge brought in the work of others', async () => {
+    writeFileSync(join(repo, 'theirs.css'), 'line\n'); commit(repo);
+    writeFileSync(join(folder, 'mine.css'), 'line\n'); commit(folder);
+    git(folder, 'merge', '-q', '--no-edit', 'main');
+    expect((await read()).mixed).toBe(true);
+  });
+
+  it('reads nothing when the folder no longer comes from the reserved commit, is a part of another one or leads elsewhere', async () => {
+    git(folder, 'checkout', '-q', '--orphan', 'fresh'); writeFileSync(join(folder, 'other.css'), 'line\n'); commit(folder);
+    expect(await folderWork('card', folder, base)).toEqual({ missing: 'unreadable' });
+    mkdirSync(join(repo, 'part'));
+    expect(await folderWork('card', join(repo, 'part'), base)).toEqual({ missing: 'unreadable' });
+    expect(await folderWork('card', join(root, 'gone'), base)).toEqual({ missing: 'unreadable' });
+    expect(await folderWork('card', repo, base, 0)).toEqual({ missing: 'unreadable' });
+    expect(await folderWork('card', repo, base)).toMatchObject({ files: [] });
   });
 });

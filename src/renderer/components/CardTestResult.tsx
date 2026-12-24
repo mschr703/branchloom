@@ -34,6 +34,8 @@ export function CardTestResult({ check, assigned, writable, busy, stopped, ask, 
   const r = useDesignReviewText();
   const language = useUiLanguage();
   const [chosen, setChosen] = useState('');
+  // One from the device of a member is newer than an own one.
+  const theirs = check.team.find(item => item.kind === 'test');
   const { projectId, cardId, test, testable: command, testReview: review, review: design, testReviewer, reviewers, correctable, next, decision } = check;
   const at = (value: string) => new Date(value).toLocaleString(languageLocale(language), new Date(value).toDateString() === new Date().toDateString()
     ? { timeStyle: 'short' } : { dateStyle: 'short', timeStyle: 'short' });
@@ -45,7 +47,7 @@ export function CardTestResult({ check, assigned, writable, busy, stopped, ask, 
   const possible = free && reviewers.length > 0 && (failed || assigned || review !== null);
   const nobody = free && assigned && !reviewers.length;
   const answered = review?.answer && review.current !== false && failed === (review.test?.cause === 'failed');
-  if (!test && !command && !review && !possible && !nobody && next !== 'test-review') return null;
+  if (!test && !command && !review && !theirs && !possible && !nobody && next !== 'test-review') return null;
   const reviewer = testReviewer ?? reviewers.find(item => item.id === chosen) ?? (reviewers.length === 1 ? reviewers[0] : undefined);
   const start = async () => {
     if (await ask({ action: 'review', kind: 'test', projectId, cardId, language, ...(!testReviewer && reviewer && { agentId: reviewer.id }) })) onStarted?.();
@@ -54,7 +56,7 @@ export function CardTestResult({ check, assigned, writable, busy, stopped, ask, 
   const output = ended && readableSessionOutput(ended.output).trim();
   // A design review would have followed by itself.
   const blocks = decision.action === 'review' && !follows && !looking && test?.current !== false && !(design && design.current !== false);
-  const correct = writable && !follows && correctable.includes('test') && !correctable.includes('design');
+  const correct = writable && !follows && !theirs && correctable.includes('test') && !correctable.includes('design');
   const again = writable && !running && next !== 'test' && command;
   return <section className="card-design-check card-test" data-test-state={test?.state} aria-label={t('Test')} aria-busy={busy || undefined}>
     <h3><FlaskConical size={16} aria-hidden="true" />{t('Test')}</h3>
@@ -73,7 +75,7 @@ export function CardTestResult({ check, assigned, writable, busy, stopped, ask, 
     </div>}
     {next === 'test' && <p>{t('Der Test startet von selbst, sobald ein Platz frei ist.')}</p>}
     {again && !ended && <TestSteps command={command} />}
-    {review && <DesignReviewResult review={review} stopping={stopped === review.id} onStop={writable ? () => onStop(review.id, 'stop') : undefined} />}
+    {theirs ? <DesignReviewResult review={theirs} stopping={false} /> : review && <DesignReviewResult review={review} stopping={stopped === review.id} onStop={writable ? () => onStop(review.id, 'stop') : undefined} />}
     {next === 'test-review' && <p>{r('Die Prüfung startet von selbst, sobald ein Platz frei ist.')}</p>}
     {next === 'rework' && review && !handsOver(design) && handsOver(review) && <p>{r('Das Nachbessern startet von selbst, sobald ein Platz frei ist.')}</p>}
     {possible && !testReviewer && reviewers.length > 1 && <ReviewerPick reviewers={reviewers} value={chosen} busy={busy} onPick={setChosen} />}

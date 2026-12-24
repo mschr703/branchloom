@@ -111,10 +111,29 @@ Das Urteil ist ein Rat. Es gibt keine Karte frei, und auf dem Board trägt es ke
 
 Ein Prüflauf belegt einen Platz im Projekt und auf diesem Gerät und steht in der Liste der laufenden Agenten. Er ist kein Lauf der Karte, eine Freigabe bleibt also gültig. Beginnt neue Arbeit an der Karte, wird sie archiviert oder das Projekt angehalten, endet die Prüfung ohne Urteil. Das gilt auch, wenn Branchloom beendet wird.
 
-Alles bleibt auf diesem Gerät. Teamkarten zeigen die Prüfung noch nicht.
+Unterlagen, Bilder und Ausgaben bleiben auf diesem Gerät. In einem geteilten Projekt sieht das Team das Urteil, siehe unten.
+
+## Auf Teamkarten
+
+Auch die Arbeit an einer Teamkarte lässt sich prüfen. Das geht nur auf dem Gerät, dessen Agent zuletzt an ihr gearbeitet hat, denn nur dort liegt der Arbeitsordner. Der Knopf steht im Fenster **Prüfer** der Karte, sobald dieser Lauf fertig ist. Ein vorgemerkter Prüfer ist dafür nicht nötig. Wer prüft, wählt jedes Mitglied für sein eigenes Gerät, und die Prüfung läuft mit dessen Konto.
+
+Der Prüfer bekommt dieselben Unterlagen wie bei einer eigenen Karte, mit drei Unterschieden: Der npm-Test läuft nicht, die Seite wird nicht in drei Größen aufgerufen, und statt der eigenen Projekteinstellungen gelten die üblichen Regeln für Designdateien. Hat der Agent ein Bild gespeichert, geht es mit.
+
+Das Gerät meldet dem Teamserver nur das Ergebnis: Urteil, Begründung und Punkte, das Programm mit Modell und wie viele Dateien und Bilder der Prüfer hatte. Dateien, Bilder und der Name des Profils bleiben dort. Dateien, die ein Mitglied auch sonst nicht teilen kann, werden im Ergebnis nicht genannt.
+
+| Wer | Sieht |
+| --- | --- |
+| Mitglieder, die im Projekt Agenten starten und den Code lesen dürfen | Alles, was gemeldet wurde |
+| Alle anderen Mitglieder des Projekts | Urteil und Zahl der Punkte. Begründung und Punkte können aus der Beschreibung oder dem Code stammen |
+
+Hat ein Mitglied mit einem eigenen Repository gearbeitet, bekommt niemand den Wortlaut. Prüfungen, die der Owner auf seinem Gerät macht, sieht das Team nach denselben Regeln.
+
+Es zählt immer nur der letzte Lauf der Karte. Startet jemand einen neuen, wird das Projekt angehalten oder verliert das Mitglied sein Recht, endet die Prüfung ohne Urteil. Fehlt nur kurz die Verbindung, läuft sie weiter, und das Ergebnis geht später zum Team. Bis dahin steht das am Ergebnis. Meldet sich ein Gerät drei Minuten nicht, gilt seine Prüfung für die anderen als abgebrochen.
+
+Der Teamserver muss Prüfungen auf Teamkarten kennen. Bei einem älteren sieht das Fenster aus wie bisher.
 
 ## Im Code
 
-`src/shared/design-surface.ts` enthält die Regeln, `src/main/finished-work.ts` liest Git, und `src/main/design-check.ts` führt beides zusammen. `src/main/design-review-material.ts` und `src/main/test-review-material.ts` stellen die Unterlagen zusammen, `src/main/design-review-cli.ts` ruft das Programm auf und prüft die Antwort, `src/main/design-reviews.ts` hält Platz, Stopp und Ergebnis. `src/main/page-pictures.ts` startet die Vorschau und nimmt die Bilder mit der Browserprüfung aus `src/main/card-qa.ts` auf. `src/main/design-automation.ts` entscheidet, was von selbst folgt. `src/main/pending-reviews.ts` sagt anderen Karten, dass sie noch warten. `src/main/card-tests.ts` führt den Test aus, `src/main/card-test-copy.ts` legt die Kopie dafür an und räumt sie weg.
+`src/shared/design-surface.ts` enthält die Regeln, `src/main/finished-work.ts` liest Git, und `src/main/design-check.ts` führt beides zusammen. `src/main/design-review-material.ts` und `src/main/test-review-material.ts` stellen die Unterlagen zusammen, `src/main/design-review-cli.ts` ruft das Programm auf und prüft die Antwort, `src/main/design-reviews.ts` hält Platz, Stopp und Ergebnis. `src/main/page-pictures.ts` startet die Vorschau und nimmt die Bilder mit der Browserprüfung aus `src/main/card-qa.ts` auf. `src/main/design-automation.ts` entscheidet, was von selbst folgt. `src/main/pending-reviews.ts` sagt anderen Karten, dass sie noch warten. `src/main/team-run-reviews.ts` prüft Teamkarten auf dem Gerät des Mitglieds, `src/main/team-card-reviews.ts` nimmt das Ergebnis auf dem Teamserver an und zeigt jedem nur, was er lesen darf. `src/main/card-tests.ts` führt den Test aus, `src/main/card-test-copy.ts` legt die Kopie dafür an und räumt sie weg.
 
 Die Tests arbeiten mit nachgebauten Programmen. Claude Code braucht eine Version mit `--safe-mode`, ältere enden mit „Der Prüfer hat nicht geantwortet“.

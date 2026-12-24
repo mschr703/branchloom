@@ -11,7 +11,7 @@ const projectId = 'project', cardId = 'card', fingerprint = 'a'.repeat(64);
 const codex = { id: 'codex', name: 'Codex', kind: 'codex', model: null, effort: null };
 const command = { name: 'test', steps: ['node prepare.js', 'vitest run'], fingerprint };
 const test = (change: Partial<CardTest> = {}): CardTest => ({ id: 't', origin: 'auto', script: 'test', state: 'passed', problem: null, timeout: false, exitCode: 0, output: 'price ok', startedAt: '2026-12-23T10:00:00.000Z', finishedAt: '2026-12-23T10:01:00.000Z', current: true, ...change });
-const check = (change: Partial<Check> = {}): Check => ({ cardId, projectId, missing: null, mixed: false, earlier: false, declined: false, fingerprint: 'w', review: null, next: null, pages: null, images: [], testReview: null, testReviewer: null, correctable: [],
+const check = (change: Partial<Check> = {}): Check => ({ cardId, projectId, missing: null, mixed: false, earlier: false, declined: false, fingerprint: 'w', review: null, next: null, pages: null, images: [], testReview: null, team: [], testReviewer: null, correctable: [],
   test: null, testable: command, reviewer: codex, reviewers: [codex], decision: { action: 'none', reason: 'no-surface' }, surface: { size: 'none', files: 0, lines: 0, models: 0, paths: [] }, ...change });
 let root: Root, api: ReturnType<typeof vi.fn>, choose: ReturnType<typeof vi.fn>, answer: Check;
 const text = () => document.body.textContent!.replace(/\u00a0/g, ' ');

@@ -1,4 +1,5 @@
 import type { RoleScope } from './custom-roles';
+import type { DesignReviewMark } from './design-review';
 
 export type ReviewDiscipline = 'design' | 'ux' | 'qa' | 'security' | 'custom';
 export interface BoardReviewer {
@@ -28,6 +29,8 @@ export interface BoardReviewData {
   canEdit: boolean;
   reviews: BoardReview[];
   suggestions: { cardId: string; role: string; reason: 'visual' | 'interaction' | 'contract' | 'access' }[];
+  /** What reviewers said about finished work, only on a team board. Missing when the team server is older. */
+  marks?: DesignReviewMark[];
 }
 export interface BoardReviewState extends BoardReviewData {
   reviewers: BoardReviewer[];

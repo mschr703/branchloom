@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3';
 import { randomUUID } from 'node:crypto';
 import type { AnswerLanguage } from '../shared/answer-language';
-import type { DesignReview, DesignReviewer, DesignReviewMark, PageProblem, ReviewAnswer, ReviewedFile, ReviewedTest, ReviewKind, ReviewProblem, TestCause } from '../shared/design-review';
+import type { DesignReview, DesignReviewer, PageProblem, ReviewAnswer, ReviewedFile, ReviewedTest, ReviewKind, ReviewProblem } from '../shared/design-review';
 import type { SurfaceRules } from '../shared/design-surface';
 import { boardReviewData } from './board-reviews';
 import { endedTest } from './card-tests';
@@ -35,16 +35,6 @@ export function latestReview(db: Database.Database, cardId: string, kind: Review
   const { surface, follows, reviewer, files, images, answer, test, ...rest } = row;
   return { ...rest, test: test && JSON.parse(test), follows: follows !== null, reviewer: JSON.parse(reviewer), files: JSON.parse(files), images: JSON.parse(images), answer: answer && JSON.parse(answer),
     current: surface && now ? surface === now : null };
-}
-
-export function reviewMarks(db: Database.Database, projectId: string): DesignReviewMark[] {
-  const rows = db.prepare(`SELECT r.card_id cardId, r.kind, r.state, r.answer_json answer, json_extract(r.test_json, '$.cause') cause FROM design_reviews r WHERE r.project_id = ?
-    AND r.rowid = (SELECT rowid FROM design_reviews WHERE card_id = r.card_id AND kind = r.kind ORDER BY started_at DESC, rowid DESC LIMIT 1)
-    AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.card_id = r.card_id AND s.started_at > r.started_at)`).all(projectId) as { cardId: string; kind: ReviewKind; state: DesignReview['state']; answer: string | null; cause: TestCause | null }[];
-  return rows.map(({ cardId, kind, state, answer, cause }) => {
-    const given = answer ? JSON.parse(answer) as ReviewAnswer : null;
-    return { cardId, kind, state, verdict: given?.verdict ?? null, points: given?.points.length ?? 0, ...(cause && { cause }) };
-  });
 }
 
 /** How the latest run of this card ended, if it worked on the points of a review. */

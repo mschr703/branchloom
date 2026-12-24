@@ -86,6 +86,7 @@ import { CardTests } from './card-tests';
 import { DesignAutomation } from './design-automation';
 import { DesignChecks } from './design-check';
 import { DesignReviews } from './design-reviews';
+import { TeamRunReviews } from './team-run-reviews';
 import type { DesignCheckRequest } from '../shared/design-check';
 import { CustomRoles, cardRoleContext } from './custom-roles';
 import { DeviceExtensions } from './extensions';
@@ -581,6 +582,8 @@ function installIpc(): void {
   const previewControls = installPreviewControls(db, agentBrowserBridge, devRunner, id => runner?.hasLiveProcess(id) === true);
   const designReviews = new DesignReviews(db, { pages: new PagePictures(db, devRunner), onFree: projectId => { queueEngine.resumeWaiting(); queueEngine.onBoardChanged(projectId); } });
   app.once('before-quit', () => designReviews.dispose());
+  const teamRunReviews = new TeamRunReviews(db, { remote: teamRemoteClient, device: teamMemberDevice, onFree: () => queueEngine.resumeWaiting() });
+  app.once('before-quit', () => teamRunReviews.dispose());
   const cardTests = new CardTests(db, { onFree: projectId => { queueEngine.resumeWaiting(); queueEngine.onBoardChanged(projectId); } });
   app.once('before-quit', () => cardTests.dispose());
   const designAutomation = new DesignAutomation(db, designReviews, cardTests, input => runner!.start(input));
@@ -1775,7 +1778,7 @@ function installIpc(): void {
   });
   bind('saveAgent', (input: Omit<AgentPreset, 'id'> & { id?: string }) => {
     const saved = db.saveAgent(input);
-    if (input.id) { specialists.cancelReviewer(input.id); visualChecks.cancelReviewer(input.id); designReviews.cancelReviewer(input.id); deviceManager.cancelReviewer(input.id); }
+    if (input.id) { specialists.cancelReviewer(input.id); visualChecks.cancelReviewer(input.id); designReviews.cancelReviewer(input.id); teamRunReviews.cancelReviewer(input.id); deviceManager.cancelReviewer(input.id); }
     return saved;
   });
   bind('previewCardMemory', (input: Parameters<StudioAPI['previewCardMemory']>[0]) => previewCardMemoryForCheckout(db, input));
@@ -1896,6 +1899,7 @@ function installIpc(): void {
       specialists.cancelProject(input.projectId);
       visualChecks.cancelProject(input.projectId);
       designReviews.cancelProject(input.projectId);
+      teamRunReviews.cancelProject(input.projectId);
       cardTests.cancelProject(input.projectId);
       disclosures.cancelProject(input.projectId);
       deviceManager.cancelProject(input.projectId);
@@ -2052,6 +2056,7 @@ function installIpc(): void {
   const roles = new CustomRoles(db, teamRemoteClient);
   const designChecks = new DesignChecks(db, designReviews, designAutomation, cardTests);
   bind('designCheck', (input: DesignCheckRequest) => designChecks.handle(input));
+  bind('teamCardCheck', (input: Parameters<StudioAPI['teamCardCheck']>[0]) => teamRunReviews.handle(input));
   bind('boardReviews', (input: Parameters<StudioAPI['boardReviews']>[0]) => boardReviewService.handle(input));
   bind('customRoles', (request: Parameters<StudioAPI['customRoles']>[0]) => roles.handle(request));
   const extensions = new DeviceExtensions(db);

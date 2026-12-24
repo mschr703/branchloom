@@ -130,24 +130,22 @@ it('round trips the same assignments between two profiles, rejects guest changes
   } finally {await server.close();}
 });
 
-it('offers Claude Code for the design and for the tests of local cards and nowhere else',async()=>{
+it('offers Claude Code only for looking at finished work, on local cards and on cards of a team',async()=>{
   const {store,projectId}=fixture();
   const claude=store.saveAgent({name:'Claude review',kind:'claude',command:'claude',args:[],model:null,enabled:true}).id;
   store.saveAgent({name:'Claude with options',kind:'claude',command:'claude',args:['--settings','x.json'],model:null,enabled:true});
   const board={projectId,revision:0,canEdit:true,reviews:[],suggestions:[]};
   const service=new BoardReviewService(store,{boardReviews:async()=>board} as never);
-  const local=await service.handle({projectId,action:'list'});
-  expect(local.agents.filter(agent=>agent.kind==='claude').map(agent=>agent.name)).toEqual(['Claude Code','Claude review']);
-  for (const role of ['design','qa'] as const) {
-    const chosen=await service.handle({projectId,action:'profile',role,agentId:claude});
-    expect(chosen.reviewers.find(entry=>entry.id===role)!.agentId).toBe(claude);
+  for (const team of [undefined,{workspaceId:randomUUID(),expectedMemberId:randomUUID()}]) {
+    const listed=await service.handle({projectId,team,action:'list'});
+    expect(listed.agents.filter(agent=>agent.kind==='claude').map(agent=>agent.name)).toEqual(['Claude Code','Claude review']);
+    for (const role of ['design','qa'] as const) {
+      const chosen=await service.handle({projectId,team,action:'profile',role,agentId:claude});
+      expect(chosen.reviewers.find(entry=>entry.id===role)!.agentId).toBe(claude);
+    }
+    // The short opinions on a plan only come from Codex.
+    await expect(service.handle({projectId,team,action:'profile',role:'security',agentId:claude})).rejects.toThrow();
   }
-  // The short opinions on a plan only come from Codex.
-  await expect(service.handle({projectId,action:'profile',role:'security',agentId:claude})).rejects.toThrow();
-  const team={workspaceId:randomUUID(),expectedMemberId:randomUUID()};
-  expect((await service.handle({projectId,team,action:'list'})).agents.map(agent=>agent.kind)).not.toContain('claude');
-  for (const role of ['design','qa'] as const)
-    await expect(service.handle({projectId,team,action:'profile',role,agentId:claude})).rejects.toThrow();
   service.dispose();
 });
 

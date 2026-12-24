@@ -63,8 +63,8 @@ export async function codeWithoutTest(work: FinishedWork): Promise<number | null
 }
 
 /** Only what is needed to judge the test of this card. No conversation, no other card and no code that did not change. */
-export async function testReviewMaterial(store: StudioStore, work: FinishedWork, test: EndedTest | null): Promise<TestReviewMaterial> {
-  const about = reviewTask(store, work.cardId), failed = test?.state === 'failed';
+export async function testMaterial(work: FinishedWork, test: EndedTest | null, about: ReviewTask): Promise<TestReviewMaterial> {
+  const failed = test?.state === 'failed';
   const text = test ? cleanTestOutput(test.output) : '';
   const named = (path: string) => failed && text.includes(fileName(path)) ? 0 : 1;
   // A text matters only when the failed test names it.
@@ -77,6 +77,8 @@ export async function testReviewMaterial(store: StudioStore, work: FinishedWork,
     output: test && (withheld(test.output) ? { text: '', seen: 'withheld' } : { text, seen: 'whole' }),
     tests: failed ? [] : (await knownTests(work)).sort((a, b) => near(a) - near(b) || a.localeCompare(b)) };
 }
+
+export const testReviewMaterial = async (store: StudioStore, work: FinishedWork, test: EndedTest | null) => testMaterial(work, test, reviewTask(store, work.cardId));
 
 const jobs: Record<'failed' | 'missing', string> = {
   failed: `Find out from the output and the change why the test fails.

@@ -48,15 +48,15 @@ export function DeviceRunsDialog({ language, onClose, onOpen }: {
   const running = (run: DeviceRunning) => {
     const title = run.title ?? t.memberRun;
     const own = run.kind === 'session';
-    const review = run.kind === 'review' && run.cardId;
+    const review = run.kind === 'review';
     return entry(run.id, title,
-      <>{[review ? run.look === 'npm' ? cardTestText.text(language, 'Test') : run.look === 'test' ? cardTestText.text(language, 'Testprüfung') : designCheckText.text(language, 'Designprüfung') : run.title && !own ? t.memberRun : null, run.projectName, run.agentName].filter(Boolean).join(' · ')}{own || run.projectName ? ' · ' : ''}{t.since} {time(run.startedAt)}</>,
+      <>{[review ? run.look === 'npm' ? cardTestText.text(language, 'Test') : run.look === 'test' ? cardTestText.text(language, 'Testprüfung') : designCheckText.text(language, 'Designprüfung') : run.title && !own ? t.memberRun : null, run.projectName, run.agentName].filter(Boolean).join(' · ')}{own || review || run.projectName ? ' · ' : ''}{t.since} {time(run.startedAt)}</>,
       <>{run.stopping ? <span>{t.stopping}</span>
         : run.question ? <span className="device-run-attention">{t.question}, {t.since} {time(run.question.askedAt)}</span>
-          : !own && !review && !run.title ? <span>{t.memberHint}</span> : null}
+          : !own && !run.title ? <span>{t.memberHint}</span> : null}
       {own && !run.stopping ? <small>{run.lastOutputAt ? <>{t.output} {time(run.lastOutputAt)}</> : t.noOutput}{run.wait?.pauseAt ? <> · {pause.planned} {time(run.wait.pauseAt)}</> : null}</small> : null}
       {run.wait?.kept && !run.stopping ? <small>{pause.kept[run.wait.kept]}</small> : null}</>,
-      review ? open(t.open, title, { kind: 'card', projectId: run.projectId, sourceId: review }) : !own ? null : run.question
+      review && run.title ? open(t.open, title, { kind: 'card', projectId: run.projectId, sourceId: run.cardId }) : !own ? null : run.question
         ? open(t.answer, title, { kind: 'question', projectId: run.projectId, sourceId: run.question.id }, true)
         : open(t.open, title, { kind: 'session', projectId: run.projectId, sourceId: run.id }));
   };

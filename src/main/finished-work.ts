@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { lstat, readFile, readlink } from 'node:fs/promises';
-import { join } from 'node:path';
+import { lstat, readFile, readlink, realpath } from 'node:fs/promises';
+import { join, relative } from 'node:path';
 import { promisify } from 'node:util';
 import type { MissingWork } from '../shared/design-check';
 import type { ChangedPath } from '../shared/design-surface';
@@ -79,6 +79,47 @@ function folderRange(store: StudioStore, cardId: string, projectId: string, own:
     ? { scope: 'card-worktree', cwd: store.project(projectId).path, base: first, end: last.head, mixed: false, runs: own.length, first } : null;
 }
 
+type Git = (cwd: string, ...args: string[]) => Promise<string>;
+function gitReader(signal: AbortSignal): Git {
+  return async (cwd, ...args) => (await execFileAsync('git', ['-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false', ...args], {
+    cwd, encoding: 'utf8', signal, maxBuffer: MAX_OUTPUT, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' },
+  })).stdout;
+}
+async function revision(read: Git, cwd: string, ...args: string[]): Promise<string> {
+  const id = (await read(cwd, ...args)).trim();
+  if (!COMMIT.test(id)) throw new Error('Unexpected Git answer');
+  return id;
+}
+
+/** `end` is null while the checkout itself is the end, with everything that is not committed yet. */
+interface Change { cardId: string; scope: FinishedWork['scope']; root: string; prefix: string; base: string; now: string; end: string | null; mixed: boolean; earlier: boolean }
+async function changeOf(read: Git, { cardId, scope, root, prefix, base, now, end, mixed, earlier }: Change, signal: AbortSignal): Promise<FinishedWork | { missing: MissingWork }> {
+  const head = end ?? now, compared = end ? [base, head] : [base];
+  const options = ['--no-ext-diff', '--no-textconv', '--find-renames', '-z'];
+  const [numstat, names, touched, unknown] = await Promise.all([
+    read(root, 'diff', '--numstat', ...options, ...compared, '--'), read(root, 'diff', '--name-status', ...options, ...compared, '--'),
+    end ? '' : read(root, 'diff', '--name-only', '--no-ext-diff', '-z', 'HEAD', '--'),
+    end ? '' : read(root, 'ls-files', '--others', '--exclude-standard', '-z', '--'),
+  ]);
+  const counted = readNumstat(numstat);
+  if (!counted) return { missing: 'unreadable' };
+  const status = statusByPath(names);
+  const inProject = (gitPath: string) => prefix && gitPath.startsWith(prefix) ? gitPath.slice(prefix.length) : gitPath;
+  const files: FinishedFile[] = counted.map(({ path, added, removed }) => ({ path: inProject(path), gitPath: path, status: status.get(path) ?? 'modified', added, removed }));
+  const untracked = unknown.split('\0').filter(Boolean);
+  const budget = { bytes: MAX_COUNTED_BYTES };
+  for (const path of untracked) {
+    if (signal.aborted) return { missing: 'unreadable' };
+    files.push({ path: inProject(path), gitPath: path, status: 'added', added: await countNewLines(join(root, path), budget) ?? 0, removed: 0 });
+  }
+  files.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+  const openPaths = [...new Set([...touched.split('\0').filter(Boolean), ...untracked])].sort();
+  const contents = await openContents(root, openPaths, signal);
+  if (await revision(read, root, 'rev-parse', '--verify', 'HEAD') !== now) return { missing: 'unreadable' };
+  return { cardId, scope, root, base, head, open: openPaths.length > 0, mixed, earlier, files,
+    fingerprint: createHash('sha256').update(JSON.stringify([cardId, scope, base, head, contents])).digest('hex') };
+}
+
 /** Reads what this card changed, from Git and never from what an agent says about it. Nothing is written and no link is followed. */
 export async function finishedWork(store: StudioStore, cardId: string, deadlineMs = DEADLINE_MS): Promise<FinishedWork | { missing: MissingWork }> {
   const card = store.card(cardId);
@@ -88,27 +129,19 @@ export async function finishedWork(store: StudioStore, cardId: string, deadlineM
   const own = latest?.worktreePath === null ? null : folderRuns(store, cardId, latest?.worktreePath ?? null);
   const shared = own ? null : projectRange(store, cardId, card.projectId);
   const { total } = store.db.prepare('SELECT COUNT(*) total FROM sessions WHERE card_id = ?').get(cardId) as { total: number };
-  const signal = AbortSignal.timeout(deadlineMs);
-  const read = async (cwd: string, ...args: string[]) => (await execFileAsync('git', ['-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false', ...args], {
-    cwd, encoding: 'utf8', signal, maxBuffer: MAX_OUTPUT, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' },
-  })).stdout;
-  const revision = async (cwd: string, ...args: string[]) => {
-    const id = (await read(cwd, ...args)).trim();
-    if (!COMMIT.test(id)) throw new Error('Unexpected Git answer');
-    return id;
-  };
+  const signal = AbortSignal.timeout(deadlineMs), read = gitReader(signal);
   try {
     const project = store.project(card.projectId);
     const range = own ? folderRange(store, cardId, project.id, own) : shared;
     if (!range) return { missing: 'unreadable' };
     const root = (await read(range.cwd, 'rev-parse', '--show-toplevel')).trim();
     const prefix = (await read(project.path, 'rev-parse', '--show-prefix')).trim();
-    const now = await revision(root, 'rev-parse', '--verify', 'HEAD');
+    const now = await revision(read, root, 'rev-parse', '--verify', 'HEAD');
     const head = range.end ?? now;
     let { base, mixed } = range;
     if (!base) {
-      const target = cardBase(store, project.id, cardId)?.commit ?? await revision(project.path, 'rev-parse', '--verify', 'HEAD');
-      base = await revision(root, 'merge-base', target, head);
+      const target = cardBase(store, project.id, cardId)?.commit ?? await revision(read, project.path, 'rev-parse', '--verify', 'HEAD');
+      base = await revision(read, root, 'merge-base', target, head);
       // After a take-over both branches meet at the end. The start of the first run still tells the change.
       if (base === head && range.first) base = range.first;
     }
@@ -117,30 +150,19 @@ export async function finishedWork(store: StudioStore, cardId: string, deadlineM
       // A merge brings in work of others.
       if (own && base === range.first) mixed ||= (await read(root, 'rev-list', '--count', '--min-parents=2', `${base}..${head}`)).trim() !== '0';
     }
-    const compared = range.end ? [base, head] : [base];
-    const options = ['--no-ext-diff', '--no-textconv', '--find-renames', '-z'];
-    const [numstat, names, touched, unknown] = await Promise.all([
-      read(root, 'diff', '--numstat', ...options, ...compared, '--'), read(root, 'diff', '--name-status', ...options, ...compared, '--'),
-      range.end ? '' : read(root, 'diff', '--name-only', '--no-ext-diff', '-z', 'HEAD', '--'),
-      range.end ? '' : read(root, 'ls-files', '--others', '--exclude-standard', '-z', '--'),
-    ]);
-    const counted = readNumstat(numstat);
-    if (!counted) return { missing: 'unreadable' };
-    const status = statusByPath(names);
-    const inProject = (gitPath: string) => prefix && gitPath.startsWith(prefix) ? gitPath.slice(prefix.length) : gitPath;
-    const files: FinishedFile[] = counted.map(({ path, added, removed }) => ({ path: inProject(path), gitPath: path, status: status.get(path) ?? 'modified', added, removed }));
-    const untracked = unknown.split('\0').filter(Boolean);
-    const budget = { bytes: MAX_COUNTED_BYTES };
-    for (const path of untracked) {
-      if (signal.aborted) return { missing: 'unreadable' };
-      files.push({ path: inProject(path), gitPath: path, status: 'added', added: await countNewLines(join(root, path), budget) ?? 0, removed: 0 });
-    }
-    files.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
-    const openPaths = [...new Set([...touched.split('\0').filter(Boolean), ...untracked])].sort();
-    const contents = await openContents(root, openPaths, signal);
-    if (await revision(root, 'rev-parse', '--verify', 'HEAD') !== now) return { missing: 'unreadable' };
-    return { cardId, scope: range.scope, root, base, head, open: openPaths.length > 0, mixed, earlier: range.runs < total, files,
-      fingerprint: createHash('sha256').update(JSON.stringify([cardId, range.scope, base, head, contents])).digest('hex') };
+    return await changeOf(read, { cardId, scope: range.scope, root, prefix, base, now, end: range.end, mixed, earlier: range.runs < total }, signal);
+  } catch { return { missing: 'unreadable' }; }
+}
+
+/** The same for the folder that the run of a member has for itself. It holds nothing else, so the reserved commit is the beginning. */
+export async function folderWork(cardId: string, folder: string, base: string, deadlineMs = DEADLINE_MS): Promise<FinishedWork | { missing: MissingWork }> {
+  const signal = AbortSignal.timeout(deadlineMs), read = gitReader(signal);
+  try {
+    const root = (await read(folder, 'rev-parse', '--show-toplevel')).trim(), now = await revision(read, root, 'rev-parse', '--verify', 'HEAD');
+    if (relative(await realpath(folder), await realpath(root))) return { missing: 'unreadable' };
+    await read(root, 'merge-base', '--is-ancestor', base, now);
+    const mixed = (await read(root, 'rev-list', '--count', '--min-parents=2', `${base}..${now}`)).trim() !== '0';
+    return await changeOf(read, { cardId, scope: 'card-worktree', root, prefix: '', base, now, end: null, mixed, earlier: false }, signal);
   } catch { return { missing: 'unreadable' }; }
 }
 

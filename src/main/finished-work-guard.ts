@@ -1,13 +1,10 @@
 import type { MissingWork } from '../shared/design-check';
+import { MISSING_TEAM_WORK } from '../shared/team-card-check';
 import { cardSessionOccupied } from './local-session-occupancy';
 import { assertProjectCanStart, projectPauseRequested } from './project-pause';
 import type { StudioStore } from './store';
 
-export const missingWork: Record<MissingWork, string> = {
-  'no-run': 'Auf dieser Karte hat noch kein Agent gearbeitet.',
-  running: 'Auf dieser Karte arbeitet gerade ein Agent.',
-  unreadable: 'Die Änderung dieser Karte lässt sich nicht aus Git lesen.',
-};
+export const missingWork: Record<MissingWork, string> = MISSING_TEAM_WORK;
 
 /** A test or a review looks at work that has come to rest. */
 export function assertAtRest(store: StudioStore, projectId: string, cardId: string): void {

@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
 
-/** All of it stays on this device. A project package and a team never carry them. */
+/** All of it stays on this device and is in no project package. The team of a shared project only sees what the reviewer said. */
 export function installDesignChecks(db: Database.Database): void {
   db.exec(`CREATE TABLE IF NOT EXISTS project_design_checks (
     project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE, revision INTEGER NOT NULL, settings_json TEXT NOT NULL);

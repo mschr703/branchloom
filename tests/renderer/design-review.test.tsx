@@ -7,12 +7,13 @@ import { DesignCheckSettings } from '../../src/renderer/components/DesignCheckSe
 import { designReviewMessages, designReviewText } from '../../src/renderer/components/design-review-language';
 import type { CardDesignCheck as Check, DesignCheckRequest, DesignCheckSettingsView } from '../../src/shared/design-check';
 import type { DesignReview, ReviewProblem } from '../../src/shared/design-review';
+import type { TeamShownReview } from '../../src/shared/team-card-check';
 
 const projectId = 'project', cardId = 'card';
 const codex = { id: 'codex', name: 'Codex', kind: 'codex', model: 'gpt-test' }, claude = { id: 'claude', name: 'Claude Code', kind: 'claude', model: null };
 const review = (change: Partial<DesignReview> = {}): DesignReview => ({ kind: 'design', test: null, id: 'r', origin: 'person', follows: false, rework: null, state: 'done', startedAt: '2026-12-23T10:00:00.000Z', finishedAt: '2026-12-23T10:01:00.000Z',
   reviewer: { ...codex, effort: null }, files: [{ path: 'page.css', seen: 'whole' }], images: [], page: null, answer: { verdict: 'fits', reason: 'Alles passt.', points: [] }, problem: null, current: true, ...change });
-const check = (change: Partial<Check> = {}): Check => ({ cardId, projectId, missing: null, mixed: false, earlier: false, declined: false, fingerprint: 'a', review: null, next: null, pages: null, images: [], testReview: null, testReviewer: null, correctable: [], test: null, testable: null, reviewer: { ...codex, effort: null }, reviewers: [codex, claude],
+const check = (change: Partial<Check> = {}): Check => ({ cardId, projectId, missing: null, mixed: false, earlier: false, declined: false, fingerprint: 'a', review: null, team: [], next: null, pages: null, images: [], testReview: null, testReviewer: null, correctable: [], test: null, testable: null, reviewer: { ...codex, effort: null }, reviewers: [codex, claude],
   decision: { action: 'suggest', reason: 'larger' }, surface: { size: 'larger', files: 4, lines: 300, models: 0, paths: ['page.css'] }, ...change });
 let root: Root, api: ReturnType<typeof vi.fn>, answer: Check, marks: unknown[], started: Mock<() => void>, plan: Mock<() => void>;
 const text = () => document.body.textContent!.replace(/\u00a0/g, ' ');
@@ -21,9 +22,10 @@ const press = (name: string) => act(async () => button(name)!.click());
 const sent = (action: string) => api.mock.calls.map(([input]) => input as DesignCheckRequest).filter(input => input.action === action);
 const show = async (next: Check, props: { assigned?: boolean; writable?: boolean } = {}) => {
   answer = next;
-  await act(async () => root.render(<CardDesignCheck projectId={projectId} cardId={cardId} stamp="1" assigned={false} writable onPlan={plan} onStarted={started} {...props} />));
+  await act(async () => root.render(<CardDesignCheck projectId={projectId} cardId={cardId} stamp={String(++stamp)} assigned={false} writable onPlan={plan} onStarted={started} {...props} />));
 };
 
+let stamp = 0;
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   marks = []; started = vi.fn(); plan = vi.fn();
@@ -312,5 +314,30 @@ describe('what follows by itself', () => {
     await again(check({ review: review() }), { assigned: true });
     expect(text()).not.toContain('vorigen Prüfung');
     expect(text()).not.toContain('von selbst gestartet');
+  });
+});
+
+describe('what the reviewer of a member said, on the device that holds the project', () => {
+  const said = (change: Partial<TeamShownReview> = {}): TeamShownReview => ({ ...review(), memberName: 'Alex', reviewer: { id: '', name: '', kind: 'codex', model: 'gpt-test', effort: null }, files: [], answer: { verdict: 'improve', reason: 'Zu klein.', points: [{ place: null, text: 'Größer.' }] },
+    verdict: 'improve', points: 1, seen: { files: 2, images: 1 }, unsent: false, ...change });
+  it('shows it although no agent of this device has worked on the card', async () => {
+    await show(check({ missing: 'no-run', surface: null, team: [said(), said({ id: 't', kind: 'test', test: { cause: 'asked', script: null, state: null, lines: null, output: null } })] }), { assigned: true });
+    expect(document.querySelectorAll('.design-review')).toHaveLength(2);
+    expect(text()).toContain('Zu klein.'); expect(text()).toContain('auf dem Gerät von Alex');
+    expect(document.querySelector('.card-design-check button')).toBeNull();
+    await show(check({ missing: 'no-run', surface: null }));
+    expect(text()).toBe('');
+  });
+  it('shows it instead of an older one from here', async () => {
+    await show(check({ review: review({ answer: { verdict: 'fits', reason: 'Früher war es gut.', points: [] } }), team: [said()] }));
+    expect(text()).toContain('Zu klein.');
+    expect(text()).not.toContain('Früher war es gut.');
+  });
+  it('hands no older points over once a member has gone on', async () => {
+    const older = check({ review: review(), correctable: ['design'] });
+    await show(older);
+    expect(text()).toContain('Nachbessern lassen');
+    await show({ ...older, fingerprint: 'b', team: [said()] });
+    expect(text()).not.toContain('Nachbessern lassen');
   });
 });

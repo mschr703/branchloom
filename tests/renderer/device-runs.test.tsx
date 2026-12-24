@@ -87,6 +87,15 @@ it('names a running design review and leads to its card', async () => {
   expect(row('Fahrplan zeigen').textContent).not.toContain('Designprüfung');
 });
 
+it('says that a reviewer looks at a card of the team, and leads nowhere because the card is not on this device', async () => {
+  deviceRuns.mockResolvedValue({ ...empty, occupied: 1, running: [{ id: 'r2', kind: 'review' as const, look: 'test' as const, projectId: 'p9', projectName: null, cardId: 'c9', title: null, agentName: 'Claude Code',
+    startedAt: at, stopping: false, lastOutputAt: null, question: null, wait: null }] });
+  await show();
+  expect(row('Teamlauf').textContent).toContain('Testprüfung · Claude Code · seit');
+  expect(row('Teamlauf').textContent).toContain('Die Karte gehört zu einem Teamprojekt');
+  expect(row('Teamlauf').querySelector('button')).toBeNull();
+});
+
 it('shows what a run left behind instead of claiming that nothing is going on', async () => {
   deviceRuns.mockResolvedValue({ ...empty, leftovers: [{ sessionId: 's9', projectId: 'p1', projectName: 'Beispielprojekt', cardId: 'c9', title: 'Signal bauen', certain: true,
     processes: [{ pid: 4711, program: 'codex', startedAt: at }] }] });
