@@ -45,7 +45,8 @@
 .team-calendar-month button:hover { background: var(--surface-2); }
 .team-calendar-agenda { margin-top: 20px; }
 .team-calendar-agenda-head { padding-bottom: 8px; border-bottom: 1px solid var(--border); }
-.team-calendar-agenda-head small, .team-calendar-agenda li small, .team-calendar-agenda ol { list-style: none; padding: 0; margin: 0; }
+.team-calendar-agenda-head small, .team-calendar-agenda li small { color: var(--muted); font-size: 12px; }
+.team-calendar-agenda ol { list-style: none; padding: 0; margin: 0; }
 .team-calendar-agenda li { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--border); }
 .team-calendar-agenda li.cancelled { opacity: .7; }
 .team-calendar-agenda li:is(.planned, .completed) { padding-left: 10px; border-left: 3px solid #9b7746; }

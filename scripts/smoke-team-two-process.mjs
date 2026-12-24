@@ -371,6 +371,13 @@ try {
     ?.textContent.includes('Termin gespeichert') &&
     document.querySelector('.team-calendar-agenda')?.textContent.includes(${JSON.stringify(meetingTitle)})`),
   'owner meeting saved and shown in agenda');
+  const agendaNotes = await owner.page.evaluate(`(() => {
+    const look = (item) => { const style = getComputedStyle(item); return style.fontSize + ' ' + style.color; };
+    const row = document.querySelector('.team-calendar-agenda li');
+    return { time: look(row.querySelector('time')), kind: look(row.querySelector('small')), summary: look(document.querySelector('.team-calendar-agenda-head small')) };
+  })()`);
+  if (agendaNotes.kind !== agendaNotes.time || agendaNotes.summary !== agendaNotes.time)
+    throw new Error(`The notes in the agenda of the team calendar do not look like its times: ${JSON.stringify(agendaNotes)}`);
   const calendarOwnerId = hosted.members.find((entry) => entry.role === 'owner')?.id;
   if (!calendarOwnerId) throw new Error('The calendar owner is unavailable.');
   const sharedMeeting = await owner.page.evaluate(`window.studio.teamCalendarEvents({
