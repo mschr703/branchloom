@@ -79,7 +79,7 @@ export async function prepareTeamMemberBundle(input: {
   if (compare(appData) !== compare(worktreeParent)) throw new Error('Bundle output is outside the member app profile.');
 
   const before = previewTeamMemberResult({ run: input.run, worktreeBase: input.worktreeBase });
-  if (!before.eligibleForContentReview || before.headCommit !== input.confirmedHeadCommit) {
+  if (!before.eligibleForContentReview || before.open || before.headCommit !== input.confirmedHeadCommit) {
     throw new Error('The local member result changed or is not ready to share.');
   }
   const worktreePath = localMemberWorktreePath(input.worktreeBase, input.run.projectId, input.run.id);
@@ -118,7 +118,7 @@ export async function prepareTeamMemberBundle(input: {
       throw new Error('The member result bundle exceeds the transfer limit.');
     }
     const after = previewTeamMemberResult({ run: input.run, worktreeBase: input.worktreeBase });
-    if (!after.eligibleForContentReview || after.headCommit !== before.headCommit ||
+    if (!after.eligibleForContentReview || after.open || after.headCommit !== before.headCommit ||
         after.baseCommit !== before.baseCommit) {
       throw new Error('The local member result changed while preparing the bundle.');
     }

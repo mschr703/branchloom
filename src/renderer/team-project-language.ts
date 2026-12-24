@@ -146,6 +146,7 @@ const labels = {
   noSubject: ['Ohne Betreff', 'No subject', 'Sans objet', '无标题', 'Без темы'],
   loaded: ['Geladene Commits', 'Commits loaded', 'Commits chargés', '已加载提交', 'Загружено коммитов'],
   files: ['Geänderte Dateien', 'Changed files', 'Fichiers modifiés', '已更改的文件', 'Изменённые файлы'],
+  openFiles: ['Noch ohne Commit. Branchloom sichert diese Dateien, wenn du das Ergebnis weitergibst.', 'Not committed yet. Branchloom saves these files when you share the result.', 'Pas encore de commit. Branchloom enregistre ces fichiers quand vous transmettez le résultat.', '尚未提交。转交结果时，Branchloom 会保存这些文件。', 'Коммита пока нет. Branchloom сохранит эти файлы, когда вы передадите результат.'],
   noCommits: ['Keine Commits seit dem Startstand.', 'No commits since the starting revision.', 'Aucun commit depuis la révision initiale.', '起始版本之后没有提交。', 'После исходной ревизии нет коммитов.'],
   private: ['Die Vorschau bleibt auf diesem Gerät. Sie bestätigt weder eine Übernahme noch einen Push.', 'This preview stays on this device. It does not confirm adoption or a push.', 'L’aperçu reste sur cet appareil. Il ne confirme ni adoption ni envoi Git.', '预览仅保留在此设备上，不代表结果已被采纳或推送。', 'Просмотр доступен только на этом устройстве. Он не подтверждает принятие изменений или отправку в Git.'],
   ownRuns: ['Eigene Läufe', 'My runs', 'Mes exécutions', '我的运行', 'Мои запуски'],

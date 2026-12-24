@@ -245,14 +245,15 @@ it('names a conflict and leads to the card with a draft for its agent', async ()
     integrationQueue: vi.fn(async () => calls.includes('enqueue') ? [item({ state: 'blocked' })] : []),
     divergentIntegration: vi.fn(async () => attempt), joinDivergentIntegration: vi.fn(async () => attempt = conflict),
     prepareIntegration: vi.fn(async () => item({ state: 'blocked', reason: attempt?.reason ?? diverged })),
+    startCardMerge: vi.fn(async () => { calls.push('begin'); return { branch: 'main', open: ['src/Beds.ts'], whole: [], worked: false }; }),
   });
   await click('Adopt');
   expect(bar(host).textContent).toContain('This card and main change the same places.');
   expect(host.querySelector('.adoption-more')!.textContent).toContain('src/Beds.ts');
   expect(onWorktree).not.toHaveBeenCalled();
   await answer('Let the agent resolve it');
-  expect(calls).toEqual(['enqueue', 'withdraw']);
-  expect(onWorktree).toHaveBeenCalledExactlyOnceWith('Beds', expect.stringContaining('git merge main'));
+  expect(calls).toEqual(['enqueue', 'begin']);
+  expect(onWorktree).toHaveBeenCalledExactlyOnceWith('Beds', expect.stringContaining('the same places in these files: src/Beds.ts.'));
 });
 
 it('runs the required test by itself and stops at a failed one', async () => {

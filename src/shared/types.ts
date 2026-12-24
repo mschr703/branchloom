@@ -143,7 +143,9 @@ export interface TrelloIdeaComparison {
 }
 export interface TrelloBoardSummary { id: string; name: string }
 export interface TrelloConnectionStatus { connected: boolean; memberName: string | null }
-export interface WorktreeReview { cardId: string; path: string; branch: string; targetPath: string; targetBranch: string | null; sourceHead: string; targetHead: string; sourceStatus: string[]; targetStatus: string[]; uncommittedStat: string; committedStat: string; ahead: number; behind: number; canFastForward: boolean; blockers: string[]; previewToken: string }
+export interface WorktreeReview { cardId: string; path: string; branch: string; targetPath: string; targetBranch: string | null; sourceHead: string; targetHead: string; sourceStatus: string[]; targetStatus: string[]; uncommittedStat: string; committedStat: string; ahead: number; behind: number; canFastForward: boolean; blockers: string[]; previewToken: string;
+  /** Commit that is being merged into the folder of the card right now. */
+  mergeHead?: string }
 export interface PrDraftPreview { cardId: string; sourceHead: string; targetHead: string; text: string; reportCount: number }
 
 export type TeamDraftWindowEvent = { watchId: string; event: import('../main/team-remote-client').TeamDraftStreamEvent }
@@ -384,7 +386,7 @@ export interface StudioAPI {
   teamMemberRunForCard(input: { workspaceId: string; projectId: string; cardId: string }): Promise<import('../main/team-workspace').TeamMemberRunSummary | null>;
   requestTeamMemberRunStop(input: { workspaceId: string; projectId: string; runId: string; mutationId: string }): Promise<{ run: import('../main/team-workspace').TeamMemberRunSummary; repeated: boolean }>;
   previewTeamMemberResult(input: { workspaceId: string; projectId: string; cardId: string; runId: string; expectedMemberId?: string }): Promise<import('../main/team-member-result-preview').TeamMemberResultPreview>;
-  prepareTeamMemberResultShare(input: { workspaceId: string; projectId: string; cardId: string; runId: string; confirmedHeadCommit: string }): Promise<import('../main/team-member-transfer-store').MemberTransferManifest>;
+  prepareTeamMemberResultShare(input: { workspaceId: string; projectId: string; cardId: string; runId: string; confirmedHeadCommit: string; confirmedOpen?: string }): Promise<import('../main/team-member-transfer-store').MemberTransferManifest>;
   pendingTeamMemberResultShare(input: { workspaceId: string; projectId: string; cardId: string; runId: string }): Promise<import('../main/team-member-transfer-store').MemberTransferManifest | null>;
   sendTeamMemberResultShare(input: { workspaceId: string; projectId: string; cardId: string; runId: string; transferId: string }): Promise<import('../main/team-member-transfer-store').MemberTransferReceipt>;
   checkTeamMemberResultShareReceipt(input: { workspaceId: string; projectId: string; cardId: string; runId: string; transferId: string }): Promise<import('../main/team-member-transfer-store').MemberTransferReceipt | null>;
@@ -1031,6 +1033,8 @@ export interface StudioAPI {
   enqueueIntegration(cardId: string): Promise<IntegrationItem>;
   /** Commits the open work of a card on its own branch, so that it can be adopted. */
   saveCardWork(input: import('./integration-queue').SaveCardWork): Promise<import('./integration-queue').SavedCardWork>;
+  startCardMerge(input: { cardId: string }): Promise<import('./diff-review').CardMerge | null>;
+  stopCardMerge(input: { cardId: string }): Promise<void>;
   /** Takes a card out of the line that is not adopted yet. Nothing in Git changes. */
   withdrawIntegration(cardId: string): Promise<void>;
   /** Gives a place back that was only taken to look at the card. Answers whether there was one. */

@@ -15,12 +15,16 @@ Der Commit trägt deine Git-Identität. Ist keine eingerichtet, steht dort Branc
 
 ## Konflikt
 
-Ändern Karte und Projekt dieselben Stellen, nennt die Leiste die Dateien.
+Ändern Karte und Projekt dieselben Stellen, nennt die Leiste die Dateien. Gelöst wird im Ordner der Karte: Branchloom beginnt dort das Zusammenführen und sichert am Ende den Commit. Dazwischen müssen nur Dateien bearbeitet werden. Kein Agent braucht dafür Rechte für Git.
 
-- **Vom Agenten lösen lassen** nimmt die Karte aus der Reihe und legt einen Auftrag als Entwurf ins Feld der Karte. Du schickst ihn selbst ab. Der Agent holt darin den Projektstand in den Kartenbranch. Dafür braucht er `git merge` und `git commit`. Claude Code darf das in einem automatischen Lauf nur, wenn das Projekt ihm [Befehle erlaubt](WORKFLOW_STEPS.md#rechte-von-claude-code).
-- Wer selbst löst, nimmt **Ordner öffnen**, behebt die Konflikte dort, stagt die Dateien und klickt **Gelöst, weiter**. Committen kannst du selbst, sonst macht es Branchloom. Stehen noch Konfliktmarken in einer Datei oder ist etwas nicht gestagt, geht es nicht weiter.
+- **Vom Agenten lösen lassen** legt einen Auftrag als Entwurf ins Feld der Karte. Du schickst ihn selbst ab.
+- **Selbst lösen** nennt die Dateien. **Ordner öffnen**, die markierten Stellen bearbeiten, speichern und **Gelöst, weiter** klicken. Git-Befehle braucht es nicht.
 
-Kein Agent startet von selbst, und Branchloom wählt nie eine der beiden Seiten aus.
+Danach zeigt die Leiste, was aus beiden Ständen geworden ist, und **Übernehmen** geht den üblichen Weg mit Vergleich, Test und Bestätigung. Stehen noch Konfliktstellen in einer Datei, sagt die Leiste das und lässt nichts durch, auch wenn der Agent sich fertig gemeldet hat.
+
+Manche Dateien kann Git nicht zusammenführen, etwa Bilder oder eine Datei, die eine Seite gelöscht hat. Die Leiste nennt sie und sagt, wessen Fassung gerade gilt. Soll die andere gelten, tausch die Datei im Ordner aus.
+
+Kein Agent startet von selbst, und Branchloom hält bei jeder Konfliktstelle an, bis jemand sie gelöst hat.
 
 ## Abbruch, Neustart und neue Stände
 
@@ -28,6 +32,8 @@ Kein Agent startet von selbst, und Branchloom wählt nie eine der beiden Seiten 
 - **Abbrechen** entfernt den Ordner samt Branch, wenn darin nur steht, was Git selbst aus beiden Commits macht. Hat dort jemand etwas geändert, bleibt beides liegen.
 - Der Versuch steht in der lokalen SQLite-Datei. Nach einem Neustart macht derselbe Klick dort weiter, wo es stehen blieb. Ein zweiter Ordner für dieselbe Karte entsteht nicht.
 - Kommt vor der Bestätigung im Projekt oder an der Karte ein Commit dazu, gelten Bestätigung und Test nicht mehr. Der nächste Klick auf **Übernehmen** nimmt den neuen Stand dazu und behält, was du schon gelöst hast.
+- **Zusammenführen abbrechen** bringt den Ordner der Karte auf ihren letzten Commit zurück. Hat schon jemand darin gearbeitet, fragt die Leiste vorher. Das bis dahin Gelöste bleibt in Git unter `refs/branchloom/stopped-merges/<Karten-ID>` liegen, dort steht immer der letzte Abbruch.
+- Wird die App mitten im Lösen geschlossen, macht die Karte danach an derselben Stelle weiter. Hatte Git erst einen Teil geschrieben, räumt Branchloom ihn beim nächsten Start weg, und die Karte ist wie vorher.
 - Passt ein Ordner nicht mehr, etwa weil ein Commit aus der Karte oder dem Projekt verschwunden ist, bietet die Leiste **Neu zusammenführen** an.
 - Nach der Übernahme verschwinden Ordner und Branch, sofern nichts anderes darin liegt. Was unter Windows gerade noch offen ist, räumt der nächste Start weg. Der Branch der Karte bleibt.
 

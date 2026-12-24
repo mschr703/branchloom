@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Check, GitMerge } from 'lucide-react';
 import type { LanguagePreference } from '../language';
 import { adoptionBusy, reasonText, type AdoptionStep, type useAdoption } from '../use-adoption';
+import type { CardMerge } from '../../shared/diff-review';
 import type { JoinedChange } from '../../shared/divergent-integration';
 import { adoptionText } from './adoption-language';
 import { useCheckText } from './check-phrases-language';
@@ -28,8 +29,11 @@ const asks = (step: AdoptionStep) => ['testFailed', 'confirm', 'merge'].includes
 
 /** Says where the work of a card stands on its way into the project, and offers the one step that comes next. */
 export function AdoptionBar({ adoption, language, branch, running, onShowAll, onDraft, onOpenPart, onCard, onCancel }: Props) {
-  const { step, item, inLine, complete } = adoption;
+  const { step, item, inLine, complete, joining } = adoption;
   const t = adoptionText(language), checks = useCheckText();
+  /** The person wants to stop a merge that somebody already worked on. */
+  const [stopping, setStopping] = useState(false);
+  useEffect(() => setStopping(false), [step, joining]);
   const bar = useRef<HTMLDivElement>(null);
   const [answerable, setAnswerable] = useState(false);
   // Where stepping back leads out again, a click opened it.
@@ -59,6 +63,11 @@ export function AdoptionBar({ adoption, language, branch, running, onShowAll, on
   const other = (label: string, onClick: () => void) => <button type="button" className="text-button" disabled={busy}
     onClick={() => { clicked.current = true; onClick(); }}>{label}</button>;
   const again = () => void adoption.check();
+  const cardFolder = () => void window.studio.openCardWorktree({ projectId: adoption.projectId, cardId: adoption.cardId }).catch(adoption.fail);
+  const taken = ({ whole, branch: from }: CardMerge) => whole.map(file => t(file.from === 'card' ? 'fromCard' : 'fromBranch', file.path, from));
+  /** Edits are all it takes. Many agents may not use Git, and Branchloom does that part itself. */
+  const askAgent = (merge: CardMerge) => onDraft?.([t('joinDraft', merge.branch), merge.open.length > 0 && t('joinDraftMarks', merge.branch, merge.open.join(', ')),
+    merge.whole.length > 0 && t('joinDraftWhole', taken(merge).join(', ')), t('joinDraftEnd')].filter(Boolean).join('\n\n'));
 
   let text: ReactNode, note: ReactNode, warning: ReactNode, buttons: ReactNode, more: ReactNode, alert = false, wrong = false;
   switch (step.kind) {
@@ -72,6 +81,30 @@ export function AdoptionBar({ adoption, language, branch, running, onShowAll, on
       break;
     case 'open':
       if (running) { text = t('running'); break; }
+      if (joining && stopping) {
+        text = t('stopJoinAsk'); alert = true;
+        buttons = <>{main(t('stopJoin'), () => void adoption.leaveJoin())}{other(t('back'), () => setStopping(false))}</>;
+        break;
+      }
+      if (joining) {
+        const stop = !joining.committed && other(t('stopJoin'), () => { if (joining.worked) setStopping(true); else void adoption.leaveJoin(); });
+        const byAgent = onDraft && (() => askAgent(joining));
+        const whole = joining.whole.length > 0 && <><p>{t('whole')}</p><ul>{taken(joining).map(name => <li key={name}><code>{name}</code></li>)}</ul></>;
+        if (joining.open.length) {
+          alert = true;
+          text = joining.worked ? t('marksLeft', joining.branch) : t('conflicts', joining.branch); wrong = joining.worked;
+          if (byAgent) { note = t('solveHint'); buttons = <>{main(t('solve'), byAgent)}{stop}</>; } else buttons = stop || null;
+          more = <div className="adoption-more"><ul>{joining.open.map(path => <li key={path}><code>{path}</code></li>)}</ul>{whole}
+            <p>{t('solveAlone')} {other(t('folder'), cardFolder)}{other(t('solved'), adoption.reread)}</p></div>;
+          break;
+        }
+        if (whole) more = <div className="adoption-more">{whole}<p>{byAgent && !joining.worked && other(t('solve'), byAgent)}{other(t('folder'), cardFolder)}</p></div>;
+        if (complete) {
+          text = target ? t('open', target) : t('openProject'); note = t('joinedHere', joining.branch);
+          buttons = <>{main(t('adopt'), again, <GitMerge size={16} aria-hidden />)}{stop}</>;
+          break;
+        }
+      }
       if (!complete) { text = t('partial'); buttons = main(t('showAll'), onShowAll); break; }
       text = target ? t('open', target) : t('openProject');
       buttons = main(t('adopt'), again, <GitMerge size={16} aria-hidden />);
@@ -110,11 +143,13 @@ export function AdoptionBar({ adoption, language, branch, running, onShowAll, on
       alert = true;
       if (attempt.conflicts.length && !problem) {
         text = t('conflicts', target ?? '');
-        // The agent works in the folder of the card and joins both states there, so the prepared folder is given up.
-        const byAgent = onDraft && inLine && (() => void adoption.cancel().then(free => { if (free) onDraft(t('conflictDraft', target ?? '', attempt.conflicts.join(', '))); }));
-        if (byAgent) { note = t('solveHint'); buttons = main(t('solve'), byAgent); }
-        more = <div className="adoption-more"><ul>{attempt.conflicts.map(path => <li key={path}><code>{path}</code></li>)}</ul>
-          <p>{t('solveAlone')} {folder}{other(t('solved'), again)}</p></div>;
+        // Both ways go on in the folder of the card, where the agent works anyway. The prepared folder is given up.
+        const alone = () => void adoption.joinHere();
+        if (onDraft) {
+          note = t('solveHint');
+          buttons = <>{main(t('solve'), () => void adoption.joinHere().then(merge => { if (merge && merge.open.length + merge.whole.length) askAgent(merge); }))}{other(t('solveSelf'), alone)}</>;
+        } else buttons = main(t('solveSelf'), alone);
+        more = <div className="adoption-more"><ul>{attempt.conflicts.map(path => <li key={path}><code>{path}</code></li>)}</ul></div>;
       } else {
         // Someone still works in the folder, or it does not fit any more. A new one never costs the work in the old one.
         const unfinished = !!problem || attempt.state === 'merging' || /in the integration worktree before review/.test(attempt.reason ?? '');
@@ -131,7 +166,7 @@ export function AdoptionBar({ adoption, language, branch, running, onShowAll, on
       text = obstacle === 'order' ? t('order', target ?? '') : obstacle === 'agent' ? t('running') : obstacle === 'commit' ? t('uncommitted')
         : obstacle === 'target' ? t('openProjectFiles') : reasonText(reason) ? checks.message(reason) : t('stopped');
       const solve = obstacle === 'target' && item ? main(t('projectFolder'), () => void window.studio.openResultDirectory(item.projectId).catch(adoption.fail))
-        : obstacle === 'files' ? main(t('folder'), () => void window.studio.openCardWorktree({ projectId: adoption.projectId, cardId: adoption.cardId }).catch(adoption.fail))
+        : obstacle === 'files' ? main(t('folder'), cardFolder)
           : obstacle === 'rerun' && onOpenPart ? main(t('rerun'), () => onOpenPart('agent'))
             : obstacle === 'qa' && onOpenPart ? main(t('checks'), () => onOpenPart('test'))
               : ['rerun', 'qa'].includes(obstacle) && onCard ? main(t('onCard'), () => { adoption.keep(); onCard(); }) : null;

@@ -7,6 +7,7 @@ import type Database from 'better-sqlite3';
 import { FULL_CARD_DIFF, type CardDiffFile, type CardDiffPreview, type CardDiffView, type CreateReviewComment, type DiffFile, type DiffLine, type DiffPreview, type DiffScope,
   type ExpandCardDiff, type ExpandedCardDiff, type ReviewComment } from '../shared/diff-review';
 import type { StudioStore } from './store';
+import { installCardMerges, openMerge, shownMerge } from './card-merge';
 import { cardBase } from './git-defaults';
 import { reviewCardWorktree } from './git-worktree';
 import { beforeSaves } from './run-saves';
@@ -40,6 +41,7 @@ export class DiffTooLarge extends Error {}
 type CommentRow = { id: string; card_id: string; fingerprint: string; file_path: string; side: 'old' | 'new'; line: number; body: string; created_at: string };
 
 export function installReviewComments(db: Database.Database): void {
+  installCardMerges(db);
   db.exec(`
     CREATE TABLE IF NOT EXISTS review_comments (
       id TEXT PRIMARY KEY,
@@ -250,19 +252,23 @@ export function checkedDiffPaths(paths: string[]): void {
 
 /**
  * New files belong to the work before anybody has committed them. They are noted in a copy of the index, which only lives
- * as long as this comparison is read, so looking changes nothing in the folder of the card.
+ * as long as this comparison is read, so looking changes nothing in the folder of the card. The same goes for solved conflicts.
  */
-function withNewFiles<T>(path: string, files: string[], work: (env: NodeJS.ProcessEnv, noted: boolean) => T): T {
-  if (!files.length || files.length > MAX_NEW_FILES) return work({}, false);
+function withNewFiles<T>(path: string, files: string[], solved: string[], work: (env: NodeJS.ProcessEnv, noted: boolean) => T): T {
+  if (files.length > MAX_NEW_FILES) files = [];
+  if (!files.length && !solved.length) return work({}, false);
   const folder = mkdtempSync(join(tmpdir(), 'branchloom-diff-index-'));
   try {
     const env = { GIT_INDEX_FILE: join(folder, 'index') };
-    let noted = true;
+    let used = {}, noted = false;
     try {
       copyFileSync(git(path, ['rev-parse', '--path-format=absolute', '--git-path', 'index']).trim(), env.GIT_INDEX_FILE);
-      git(path, ['--literal-pathspecs', 'add', '--intent-to-add', '--pathspec-from-file=-', '--pathspec-file-nul'], undefined, files.join('\0'), env);
-    } catch { noted = false; /* Then they are only named. */ }
-    return work(noted ? env : {}, noted);
+      if (solved.length) git(path, ['--literal-pathspecs', 'add', '--all', '--pathspec-from-file=-', '--pathspec-file-nul'], undefined, solved.join('\0'), env);
+      used = env;
+      if (files.length) git(path, ['--literal-pathspecs', 'add', '--intent-to-add', '--pathspec-from-file=-', '--pathspec-file-nul'], undefined, files.join('\0'), env);
+      noted = files.length > 0;
+    } catch { /* Then they are only named. */ }
+    return work(used, noted);
   } finally { removeFolder(folder); }
 }
 const showable = (path: string) => { try { return safePath(path) === path; } catch { return false; } };
@@ -283,29 +289,33 @@ function readCardDiff<T>(store: StudioStore, cardId: string, input: CardDiffView
   const view = checkedDiffView(input);
   const review = reviewCardWorktree(store, cardId);
   if (!review) return null;
-  const { path, sourceHead } = review;
+  const { path, sourceHead, mergeHead } = review, merge = openMerge(store.db, review);
   const base = cardBase(store, store.card(cardId).projectId, cardId);
   const targetBranch = base?.name ?? review.targetBranch, targetHead = base?.commit ?? review.targetHead;
-  const baseHead = git(path, ['merge-base', targetHead, sourceHead]).trim();
+  // What a merge brings in from the project is not the work of the card, also before it is committed.
+  const baseHead = git(path, ['merge-base', targetHead, sourceHead, ...(mergeHead ? [mergeHead] : [])]).trim();
   if (!/^[a-f0-9]{40,64}$/.test(baseHead)) throw new Error('Gemeinsamer Git-Ausgangspunkt nicht gefunden. Bitte direkt in Git prüfen.');
   // A commit cannot contain them. Everywhere else the reader could miss a new file.
   const untracked = view.scope === 'commit' ? [] : git(path, ['ls-files', '--others', '--exclude-standard', '-z'], MAX_DIFF_BYTES * 8).split('\0').filter(Boolean);
   const named = untracked.filter(showable);
-  return withNewFiles(path, named, (env, noted) => {
+  return withNewFiles(path, named, merge?.solved ?? [], (env, noted) => {
     const run: DiffGit = (args, maxBuffer) => git(path, args, maxBuffer, undefined, env);
     const { head, parent } = readCommit(run, sourceHead);
     const from = view.scope === 'base' ? baseHead : view.scope === 'working' ? sourceHead : parent;
     const start = from ?? git(path, ['hash-object', '-t', 'tree', '--stdin'], undefined, '').trim();
     const range = view.scope === 'commit' ? [start, sourceHead] : [start];
 
-    const { raw, files } = readFittingChanges(run, range, view.ignoreWhitespace, folderContents(path));
+    const { raw, files: changes } = readFittingChanges(run, range, view.ignoreWhitespace, folderContents(path));
+    // Git calls a file with both versions in it changed, like any other.
+    const files = changes.map((file) => merge?.open.includes(file.path) ? { ...file, status: 'conflict' as const } : file);
     const missing = noted ? untracked.filter((file) => !named.includes(file)) : untracked;
     // White space only changes the display, so both displays share their comments. Saving the open work as a commit changes nothing either.
     // A chosen base branch moves with every fetch. Only the common base decides about the comparison then.
     const fingerprint = createHash('sha256').update(JSON.stringify([cardId, view.scope === 'base' ? beforeSaves(store.db, sourceHead) : sourceHead, base ? baseHead : targetHead, baseHead, raw,
       ...(view.scope === 'base' ? [] : [view.scope])])).digest('hex');
     return work({ raw, run, range, preview: { ...view, cardId, sourceHead, targetHead, targetBranch, baseHead, from, head,
-      fingerprint, files, open: review.sourceStatus.length > 0, untracked: { count: missing.length, paths: missing.slice(0, MAX_UNTRACKED_NAMES) } } });
+      fingerprint, files, open: review.sourceStatus.length > 0 || !!merge,
+      ...(merge && { merge: shownMerge(merge) }), untracked: { count: missing.length, paths: missing.slice(0, MAX_UNTRACKED_NAMES) } } });
   });
 }
 

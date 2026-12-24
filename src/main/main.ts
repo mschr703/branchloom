@@ -239,6 +239,7 @@ import { deviceRunOverview, markWaitingWorkflows } from './device-run-overview';
 import { linkInterruptedConversations } from './interrupted-conversations';
 import { LeftoverMonitor } from './leftover-processes';
 import { agentForEntry } from './card-agent-choice';
+import { recoverCardMerges, startCardMerge, stopCardMerge } from './card-merge-steps';
 import { saveCardWork } from './card-work-commit';
 import { cardWorkspaceView } from './card-workspace-view';
 import { setPhaseRules } from './phase-rules';
@@ -2279,6 +2280,8 @@ function installIpc(): void {
   };
   bind('enqueueIntegration', (cardId: string) => enqueueIntegration(db, cardId));
   bind('saveCardWork', (input: Parameters<StudioAPI['saveCardWork']>[0]) => saveCardWork(db, input));
+  bind('startCardMerge', (input: Parameters<StudioAPI['startCardMerge']>[0]) => startCardMerge(db, input));
+  bind('stopCardMerge', (input: Parameters<StudioAPI['stopCardMerge']>[0]) => stopCardMerge(db, input));
   bind('withdrawIntegration', (cardId: string) => { withdrawIntegration(db, cardId); void sweepAttempts(db).catch(() => undefined); });
   bind('releaseIntegration', (cardId: string) => releaseIntegration(db, cardId));
   bind('enqueueHostedTeamMemberIntegration', async (input: Parameters<StudioAPI['enqueueHostedTeamMemberIntegration']>[0]) => {
@@ -7287,6 +7290,7 @@ else if (ownsSharedProfile) app.whenReady().then(async () => {
   const directory = app.getPath('userData');
   mkdirSync(directory, { recursive: true });
   store = new StudioStore(join(directory, 'studio.sqlite'));
+  recoverCardMerges(store);
   projectStaticPreviewManager = new ProjectStaticPreviewManager(store);
   agentCardMetadataBridge = new AgentCardMetadataBridge(store, (sessionId, cardId, kind) => {
     if (window && !window.isDestroyed()) window.webContents.send('studio:session-event', {

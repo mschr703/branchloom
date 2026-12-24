@@ -10,12 +10,12 @@ export function installRunSaves(db: Database.Database): void {
   CREATE INDEX IF NOT EXISTS idx_run_saves_session ON session_run_saves(session_id);`);
 }
 
-/** Only a commit right behind the recorded end of a run belongs to it. Somebody may have committed in between. */
-export function recordRunSave(db: Database.Database, { sessionId, parent, head, contents }: { sessionId: string; parent: string; head: string; contents: Record<string, string> }): void {
+/** Only a commit right behind the recorded end of a run belongs to it. Somebody may have committed in between, and a merge holds the work of others. */
+export function recordRunSave(db: Database.Database, { sessionId, parent, head, merge, contents }: { sessionId: string; parent: string; head: string; merge: boolean; contents: Record<string, string> }): void {
   db.prepare(`INSERT OR IGNORE INTO session_run_saves (head, parent, session_id, follows_run, saved_at, contents_json) VALUES (@head, @parent, @sessionId,
-    EXISTS (SELECT 1 FROM session_run_git_result WHERE session_id = @sessionId AND git_head = @parent)
-      OR EXISTS (SELECT 1 FROM session_run_saves WHERE session_id = @sessionId AND head = @parent AND follows_run = 1), @at, @contents)`)
-    .run({ sessionId, parent, head, at: new Date().toISOString(), contents: JSON.stringify(contents) });
+    @merge = 0 AND (EXISTS (SELECT 1 FROM session_run_git_result WHERE session_id = @sessionId AND git_head = @parent)
+      OR EXISTS (SELECT 1 FROM session_run_saves WHERE session_id = @sessionId AND head = @parent AND follows_run = 1)), @at, @contents)`)
+    .run({ sessionId, parent, head, merge: merge ? 1 : 0, at: new Date().toISOString(), contents: JSON.stringify(contents) });
 }
 
 /** What the saved files held in the folder. Git for Windows may write them with other line ends later, and they are still the same work. */
@@ -26,6 +26,9 @@ export function savedContents(db: Database.Database, head: string): Map<string, 
 
 /** The commit that holds the work of a run, for a query that names the session `s`. Null as long as nobody saved it. */
 export const RUN_SAVE = `(SELECT head FROM session_run_saves WHERE session_id = s.id AND follows_run = 1 ORDER BY rowid DESC LIMIT 1)`;
+
+/** In the folder of a member run: the commit it stood on before Branchloom saved its open files. Git keeps this for one folder and drops it with the folder. */
+export const BEFORE_FOLDER_SAVE = 'refs/worktree/branchloom-before-save';
 
 /** The commit an agent or a person made last. Saving the same files as a commit does not make other work of them. */
 export function beforeSaves(db: Database.Database, head: string): string {

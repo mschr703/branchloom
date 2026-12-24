@@ -109,7 +109,7 @@ export function TeamMemberResultPreview({ workspaceId, projectId, cardId, runId,
       <p>{t('Branchloom prüft zuerst den committed Inhalt und bereitet ein begrenztes Git-Paket vor. Bekannte Geheimnisse sperren die Weitergabe; die Prüfung kann unbekannte Geheimnisse nicht ausschließen.')}</p>
       {canShareResult ? <button type="button" className="text-button" disabled={shareBusy} onClick={() => void shareAction(async () => {
         const manifest = await window.studio.prepareTeamMemberResultShare({ workspaceId, projectId, cardId, runId,
-          confirmedHeadCommit: preview.headCommit });
+          confirmedHeadCommit: preview.headCommit, confirmedOpen: preview.open?.seen });
         setPending(manifest);
       })}>{shareBusy ? t('Prüfe…') : t('Weitergabe vorbereiten')}</button> : <p>{t('Der Owner kann dir unter „Team → Mitglieder“ das Teilen von Ergebnissen erlauben.')}</p>}
     </div> : null}

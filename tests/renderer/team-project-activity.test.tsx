@@ -547,6 +547,17 @@ it('previews the latest own success for a card outside the last five project res
     expect(call).not.toHaveBeenCalled();
 });
 
+it('shows the files of a run that made no commit, and says who saves them', async () => {
+  const api = resultStudio();
+  api.previewTeamMemberResult.mockResolvedValue({ ...previewData, headCommit: previewData.baseCommit, commitCount: 0, commits: [],
+    open: { paths: ['src/local.ts'], more: false, seen: '5'.repeat(40) } });
+  await mount(api);
+  await click(find('.tpa-inspect'));
+  expect(find('dialog')?.textContent).toContain('src/local.ts');
+  expect(find('dialog')?.textContent).toContain('Branchloom sichert diese Dateien');
+  expect(find('dialog')?.textContent).not.toContain('Keine Commits');
+});
+
 it('withdraws the preview on an active run, newer event, ambiguous actor, mismatched result or permission loss', async () => {
   const api = resultStudio();
   const { render } = await mount(api);

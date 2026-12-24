@@ -1,10 +1,11 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmdirSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import type { WorktreeReview } from '../shared/types';
 import type { WorktreeCleanupPreview } from '../shared/worktree-cleanup';
+import { cardMergeRow, committedConflicts } from './card-merge';
 import { cardBase } from './git-defaults';
 import type { CardWorktree, StudioStore } from './store';
 import { applyFolderExtras, standingExtras, withoutLinks } from './worktree-extras';
@@ -147,6 +148,8 @@ export function reviewCardWorktree(store: StudioStore, cardId: string): Worktree
   if (sourceStatusText) blockers.push('Worktree hat nicht committete Änderungen.');
   if (targetStatusText) blockers.push('Ziel-Checkout ist nicht sauber.');
   if (sourceHead === targetHead) blockers.push('Keine neuen Commits im Worktree.');
+  const merge = cardMergeRow(store.db, cardId);
+  if (merge && committedConflicts(record.path, merge)) blockers.push('In dieser Karte ist noch ein Git-Konflikt offen.');
   if (behind > 0) blockers.push('Branches sind auseinander gelaufen; nur Fast-Forward ist erlaubt.');
   const running = store.db.prepare(`SELECT s.card_id, s.worktree_path, p.path AS project_path FROM sessions s
     JOIN projects p ON p.id = s.project_id WHERE s.state = 'running' AND (s.card_id = ? OR s.worktree_path IS NULL)`)
@@ -158,11 +161,14 @@ export function reviewCardWorktree(store: StudioStore, cardId: string): Worktree
     catch { return false; }
   }))
     blockers.push('Auf dieser Karte oder im Ziel-Checkout läuft noch ein Agent.');
+  let mergeHead: string | undefined;
   for (const [checkout, label] of [[targetPath, 'Ziel-Checkout'], [record.path, 'Worktree']] as const) {
     const gitDirectory = git(checkout, ['rev-parse', '--path-format=absolute', '--git-dir']);
     for (const marker of ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply', 'index.lock']) {
       if (existsSync(join(gitDirectory, marker))) { blockers.push(`Im ${label} läuft bereits ein Git-Vorgang.`); break; }
     }
+    if (checkout === record.path && existsSync(join(gitDirectory, 'MERGE_HEAD')))
+      mergeHead = /^([a-f0-9]{40,64})\s*$/.exec(readFileSync(join(gitDirectory, 'MERGE_HEAD'), 'utf8'))?.[1];
   }
   // Git status hides ignored paths. An added committed file must not replace
   // an ignored local file in the target checkout.
@@ -171,7 +177,7 @@ export function reviewCardWorktree(store: StudioStore, cardId: string): Worktree
   const addedPaths = git(targetPath, ['diff', '--no-renames', '--name-only', '-z', '--diff-filter=A', `${targetHead}..${sourceHead}`, '--']).split('\0').filter(Boolean);
   if (addedPaths.some((item) => within(targetPath, join(targetPath, item)) && pathPresent(join(targetPath, item)))) blockers.push('Ein neuer Commit-Pfad würde eine lokale Zieldatei überdecken.');
   const previewToken = createHash('sha256').update(JSON.stringify([cardId, record.branch, sourceHead, targetBranch, targetHead])).digest('hex');
-  return { cardId, path: record.path, branch: record.branch, targetPath, targetBranch, sourceHead, targetHead, sourceStatus, targetStatus, uncommittedStat, committedStat, ahead, behind, canFastForward: blockers.length === 0 && ahead > 0, blockers, previewToken };
+  return { cardId, path: record.path, branch: record.branch, targetPath, targetBranch, sourceHead, targetHead, sourceStatus, targetStatus, uncommittedStat, committedStat, ahead, behind, canFastForward: blockers.length === 0 && ahead > 0, blockers, previewToken, ...(mergeHead && { mergeHead }) };
 }
 
 export function assertCleanWorktreeBase(path: string): void {

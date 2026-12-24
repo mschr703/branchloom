@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { CardDiffPreview } from '../shared/diff-review';
+import type { CardDiffPreview, CardMerge } from '../shared/diff-review';
 import type { DivergentIntegration, JoinedChange } from '../shared/divergent-integration';
 import type { IntegrationItem } from '../shared/integration-queue';
 import { mayHoldSecrets } from '../shared/worktree-extras';
@@ -74,6 +74,8 @@ export function useAdoption({ projectId, cardId, shown, startAtOnce, onStarted, 
   /** The card that got its place in the line only through a click here. */
   const place = useRef<string>(undefined);
   const complete = !!shown && shown.scope === 'base' && shown.files.every(file => !file.hidden);
+  /** The project is being merged into the folder of the card. */
+  const joining = shown?.merge;
 
   const own = (queue: IntegrationItem[]) => queue.find(row => row.cardId === cardId);
   const readQueue = () => window.studio.integrationQueue(projectId);
@@ -235,8 +237,17 @@ export function useAdoption({ projectId, cardId, shown, startAtOnce, onStarted, 
     if (!startAtOnce || started.current || !complete || step.kind !== 'open') return;
     started.current = true;
     onStarted?.();
-    void check();
+    // Here a person decides first, and a click goes on from there.
+    if (!joining?.open.length && !joining?.whole.length) void check();
   }, [startAtOnce, complete, step.kind]);
+  // Git changed the folder, so the next step comes with the new comparison.
+  const awaited = useRef(false);
+  useEffect(() => {
+    if (!awaited.current) return;
+    awaited.current = false;
+    setStep(old => adoptionBusy(old) ? { kind: 'open' } : old);
+  }, [shown]);
+  function readFolder() { place.current = undefined; awaited.current = true; setItem(undefined); setMergeDiff(undefined); reread(); }
   // An answer given for an older comparison does not count for the new one.
   const heads = shown ? shown.sourceHead + shown.targetHead : '';
   const answered = useRef(heads);
@@ -290,6 +301,16 @@ export function useAdoption({ projectId, cardId, shown, startAtOnce, onStarted, 
       setMergeDiff(undefined);
       await prepare(go);
     }),
+    joining,
+    /** Brings the project into the folder of the card, where an agent or a person only has to edit files then. Says what is open there. */
+    joinHere: async () => {
+      let begun: CardMerge | null = null;
+      await run('merging', async () => { begun = await window.studio.startCardMerge({ cardId }); readFolder(); });
+      return begun as CardMerge | null;
+    },
+    /** The card is then as it was before. */
+    leaveJoin: () => run('checking', async () => { await window.studio.stopCardMerge({ cardId }); readFolder(); }),
+    reread,
     /** Stepping back takes the card out of the line and leaves nothing behind that nobody worked on. Says whether that worked. */
     cancel: async () => {
       let free = false;
