@@ -294,6 +294,42 @@ it.each([['Kein Zugriff.', 'Kein Zugriff.'], ['Coordinator is unavailable.', 'De
   expect(onCheckoutChange).toHaveBeenLastCalledWith(null);
 });
 
+it('reads the base again on its own once the team server answers, and never after a refusal', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  cleanups.push(async () => { vi.useRealTimers(); });
+  const { api, host, render } = setup(ready);
+  const onCheckoutChange = vi.fn();
+  const panel = (disabled: boolean) => render(<TeamAgentSetupPanel {...scope} compact disabled={disabled} onCheckoutChange={onCheckoutChange} />);
+  const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  const alert = () => host.querySelector('[role="alert"]')?.textContent;
+  const gone = new Error("Error invoking remote method 'studio:teamAgentSetup': Error: Coordinator is unavailable.");
+  // The card was opened without a connection.
+  api.teamAgentSetup.mockRejectedValue(gone);
+  await panel(true);
+  expect(alert()).toContain('Der Teamserver ist nicht erreichbar.');
+  api.teamAgentSetup.mockResolvedValue(ready);
+  await panel(false);
+  expect(alert()).toBeUndefined();
+  expect(onCheckoutChange).toHaveBeenLastCalledWith(checkoutPath);
+
+  // The connection is lost while the card is open.
+  api.teamAgentSetup.mockRejectedValue(gone);
+  await tick(15_000);
+  expect(alert()).toContain('Der Teamserver ist nicht erreichbar.');
+  expect(onCheckoutChange).toHaveBeenLastCalledWith(null);
+  api.teamAgentSetup.mockResolvedValue(ready);
+  await tick(5_000);
+  expect(alert()).toBeUndefined();
+  expect(onCheckoutChange).toHaveBeenLastCalledWith(checkoutPath);
+
+  api.teamAgentSetup.mockRejectedValue(new Error('Kein Zugriff.'));
+  await tick(15_000);
+  expect(alert()).toContain('Kein Zugriff.');
+  const asked = api.teamAgentSetup.mock.calls.length;
+  await tick(60_000);
+  expect(api.teamAgentSetup).toHaveBeenCalledTimes(asked);
+});
+
 it('confirms the exact peer copy locally and never republishes the project base', async () => {
   const next = 'e'.repeat(40);
   const old: TeamAgentSetup = { ...ready, kind: 'commit', revision: 3, commit: next, ready: false, canManage: false };

@@ -31,7 +31,7 @@ import { TeamManagerReason } from './TeamManagerReason';
 import { TeamCardChange } from './TeamCardChange';
 import { useTeamCardChanges } from './use-team-card-changes';
 import { shownFailure } from '../phrase-book';
-import { isTransportOutage } from '../failure-text';
+import { isTransportOutage, isUnanswered } from '../failure-text';
 import { OfflineHelp } from './OfflineHelp';
 import { managerReplyLabel } from './manager-reply-language';
 import type { DeputyAssignment } from '../../shared/team-manager-deputy';
@@ -119,8 +119,7 @@ function withoutManager(snapshot?: TypingSnapshot) {
 
 const accountDenied = (reason: unknown) =>
   /Team access was revoked|Team action is not permitted|Team account changed/.test(errorText(reason));
-/** The team server did not answer, so nothing was refused. */
-const unanswered = (reason: unknown) => isTransportOutage(errorText(reason)) || /Coordinator request failed \(HTTP 5\d\d\)\.$/.test(errorText(reason));
+const unanswered = (reason: unknown) => isUnanswered(errorText(reason));
 
 function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropose = false, canAskManager = false, canUseDescriptions = false, localOwner = canAskManager, active, topicCards: boardCards = [], focusTopic, onDeviceManager, deviceManagerName,
   focusBoard, checkingDevice, runSettings, canPlanProject, onPlanApplied,

@@ -1,7 +1,7 @@
 import type { LanguagePreference } from '../language';
 import { BoardTools, ResetBoardFilters } from './BoardTools';
 import { boardLabels, boardCount } from '../board-language';
-import { failureText, isTransportOutage } from '../failure-text';
+import { failureText, isTransportOutage, isUnanswered } from '../failure-text';
 import { teamFailure } from '../team-failure';
 import { memberRunReport } from '../member-run-report';
 import { ColumnCards } from './ColumnCards';
@@ -223,6 +223,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
   const [busyWorkerCards, setBusyWorkerCards] = useState<string[]>([]);
   const [workerActivity, setWorkerActivity] = useState<Record<string, { actorId: string; runId: string; output: string; raw: string; state: string }>>({});
   const [workerErrors, setWorkerErrors] = useState<Record<string, string>>({});
+  const [ownRunError, setOwnRunError] = useState('');
   const [runEvents, setRunEvents] = useState<TeamMemberRunEvent[]>([]);
   const [runEventsError, setRunEventsError] = useState(false);
   const [teamEditing, setTeamEditing] = useState(false);
@@ -484,11 +485,13 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
   const runModel = runSetup.model ?? start.model, runEffort = runSetup.effort ?? start.effort;
   useEffect(() => { setRunSetup({}); }, [workspaceId, projectId, agentKey, selectedAgentId, start.model, start.effort, rights?.canStartAgent]);
   useEffect(() => {
-    setAgentList(null);
+    setAgentList(null); setOwnRunError('');
     if (!selectedId || !selected || !ownMemberId) return;
     let live = true;
+    let unanswered = false, reading = false;
     setMemberRun(null); setCollisionAssessment(null);
     const load = async () => {
+      reading = true;
       try {
         const [available, run, pending] = await Promise.all([
           rights?.canStartAgent ? window.studio.agents().catch(() => null) : [],
@@ -498,6 +501,8 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
         if (!live) return;
         const enabled = available?.filter((agent) => agent.enabled);
         setAgentList(enabled ?? 'error');
+        setOwnRunError('');
+        unanswered = false;
         if (enabled && rights?.canStartAgent) {
           const saved = readMemberAgentPreference(boardPreferenceStorage(), workspaceId, projectId, ownMemberId);
           setPreferredAgentId((current) => {
@@ -516,20 +521,26 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
         }
       } catch (reason) {
         if (live) {
+          unanswered = isUnanswered(failureText(reason));
           setAgentList('error');
-          setWorkerErrors((current) => ({ ...current, [selectedId]: memberRunReport(language, failureText(reason)) }));
+          setOwnRunError(memberRunReport(language, failureText(reason)));
         }
-      }
+      } finally { reading = false; }
     };
     void load();
-    const timer = setInterval(() => { if (!document.hidden) void Promise.all([
-      window.studio.teamMemberRunForCard({ workspaceId, projectId, cardId: selectedId }),
-      window.studio.pendingTeamMemberReportForCard({ workspaceId, projectId, cardId: selectedId }).catch(() => null),
-    ]).then(async ([run, pending]) => {
+    const timer = setInterval(() => {
+      if (document.hidden || reading) return;
+      // Nothing is known yet, so everything is asked again and not only the run.
+      if (unanswered) return void load();
+      void Promise.all([
+        window.studio.teamMemberRunForCard({ workspaceId, projectId, cardId: selectedId }),
+        window.studio.pendingTeamMemberReportForCard({ workspaceId, projectId, cardId: selectedId }).catch(() => null),
+      ]).then(async ([run, pending]) => {
         const assessment = run && !rights?.codeLimit ? await window.studio.teamMemberRunCollisions({ workspaceId, projectId,
           runId: run.id }).catch(() => null) : null;
         if (live) { setMemberRun(run); setPendingReports((current) => ({ ...current, [selectedId]: pending })); setCollisionAssessment(assessment); }
-      }).catch(() => undefined); }, 3_000);
+      }).catch(() => undefined);
+    }, 3_000);
     return () => { live = false; clearInterval(timer); };
   }, [workspaceId, projectId, selectedId, selected?.id, ownMemberId, rights?.canStartAgent, rights?.codeLimit, reloadToken]);
 
@@ -1244,7 +1255,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
                 typeof window.studio.localTeamUsage === 'function' && <LocalTeamUsage key={visibleMemberRun.id}
                   workspaceId={workspaceId} projectId={projectId} expectedMemberId={ownMemberId}
                   cardId={selected.id} runId={visibleMemberRun.id} refreshKey={visibleMemberRun.state} />}
-              {workerError ? <p className="inline-error" role="alert">{workerError}</p> : null}
+              {workerError || ownRunError ? <p className="inline-error" role="alert">{workerError || ownRunError}</p> : null}
               {selectedWorkerActivity?.state ? <p className="inline-note" role="status">{memberRunReport(language, selectedWorkerActivity.state)}</p> : null}
               {selectedWorkerActivity?.output ? <pre className="remote-member-worker-output" aria-label={t('localOutput')}>{selectedWorkerActivity.output}</pre> : null}
             </section> : null}

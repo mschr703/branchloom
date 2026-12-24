@@ -808,6 +808,32 @@ it('refreshes earlier group receipts in one scheduled poll without overlap or re
   } finally { release(); await view.cleanup(); vi.useRealTimers(); }
 });
 
+it('checks the own agents again on its own when the connection is back', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  const view = setup(false, true);
+  const worker = () => view.host.querySelector('.remote-member-worker')?.textContent;
+  const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
+      projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+    view.teamMemberRunForCard.mockRejectedValue(new Error("Error invoking remote method 'studio:teamMemberRunForCard': Error: Coordinator is unavailable."));
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
+    expect(worker()).toContain('Agentenstart konnte nicht geprüft werden.');
+    expect(worker()).toContain('Der Teamserver ist gerade nicht erreichbar.');
+    await tick();
+    expect(worker()).toContain('Agentenstart konnte nicht geprüft werden.');
+    view.teamMemberRunForCard.mockResolvedValue(null);
+    await tick();
+    expect(worker()).not.toContain('Agentenstart konnte nicht geprüft werden.');
+    expect(worker()).not.toContain('nicht erreichbar');
+    expect(view.host.querySelector('.remote-member-worker-agent select')?.textContent).toContain('Local Codex');
+    // What was chosen stays, because nothing is read again after that.
+    const read = vi.mocked(window.studio.agents).mock.calls.length;
+    await tick();
+    expect(window.studio.agents).toHaveBeenCalledTimes(read);
+  } finally { await view.cleanup(); vi.useRealTimers(); }
+});
+
 it('shows authenticated member transitions with their card source in the shared activity dock', async () => {
   const view = setup(false);
   view.teamMemberRunEvents.mockResolvedValue({ events: [{ sequence: 1, projectId, cardId,

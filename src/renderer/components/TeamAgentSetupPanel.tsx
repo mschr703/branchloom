@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useState } from 'react';
 import type { TeamProjectMember } from '../../main/team-remote-client';
 import type { TeamAgentScope, TeamAgentSetup } from '../../shared/team-agent-setup';
 import { reviewBaseMessage } from '../review-base-message';
+import { failureText, isUnanswered } from '../failure-text';
 import { shownFailure } from '../phrase-book';
 import { ChangelogRevision } from './ChangelogInspector';
 import './team-agent-setup.css';
@@ -88,6 +89,8 @@ function ProjectSetup({ workspaceId, projectId, memberId, compact = false, owner
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [refresh, setRefresh] = useState(0);
+  // The last reading got no answer. That settles itself once the team server is there again.
+  const [unread, setUnread] = useState(false);
   const canGrant = Boolean(owner && !compact && setup && setup.kind !== 'legacy');
   const required = setup && setup.kind !== 'legacy' && setup.repositoryRequired;
   const connected = setup && setup.kind !== 'legacy' && setup.repositoryName;
@@ -104,12 +107,15 @@ function ProjectSetup({ workspaceId, projectId, memberId, compact = false, owner
     return () => onGrantsAvailable?.(false);
   }, [canGrant, onGrantsAvailable]);
 
+  function readFailed(reason: unknown) {
+    setSetup(null); setError(messageOf(reason, t)); setUnread(isUnanswered(failureText(reason)));
+  }
   useEffect(() => {
     let active = true;
-    setSetup(null); setStep('overview'); setError('');
+    setSetup(null); setStep('overview'); setError(''); setUnread(false);
     void readSetup({ workspaceId, projectId, expectedMemberId: memberId }, compact).then((value) => {
       if (active) setSetup(value);
-    }).catch((reason) => { if (active) setError(messageOf(reason, t)); });
+    }).catch((reason) => { if (active) readFailed(reason); });
     return () => { active = false; };
   }, [workspaceId, projectId, compact, refresh]);
 
@@ -121,22 +127,23 @@ function ProjectSetup({ workspaceId, projectId, memberId, compact = false, owner
 
   // A different device can change the project base. Never replace an open confirmation.
   useEffect(() => {
-    if (step !== 'overview' || locked || !setup || setup.kind === 'legacy' || error) return;
+    if (step !== 'overview' || locked || !unread && (!setup || setup.kind === 'legacy' || error)) return;
     let active = true;
     let reading = false;
     const check = () => {
       if (document.hidden || reading) return;
       reading = true;
       void readSetup({ workspaceId, projectId, expectedMemberId: memberId }, compact).then((next) => {
-        if (active) setSetup(next);
+        if (active) { setSetup(next); if (unread) { setUnread(false); setError(''); } }
       }).catch((reason) => {
-        if (active) { setSetup(null); setError(messageOf(reason, t)); }
+        if (active) readFailed(reason);
       }).finally(() => { reading = false; });
     };
-    const timer = setInterval(check, 15_000);
+    if (unread) check();
+    const timer = setInterval(check, unread ? 5_000 : 15_000);
     document.addEventListener('visibilitychange', check);
     return () => { active = false; clearInterval(timer); document.removeEventListener('visibilitychange', check); };
-  }, [workspaceId, projectId, compact, step, locked, setup, error]);
+  }, [workspaceId, projectId, compact, step, locked, setup, error, unread]);
 
   async function run(label: string, operation: () => Promise<Checkout | null>, share = false) {
     if (locked || !setup) return;
