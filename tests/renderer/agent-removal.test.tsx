@@ -14,7 +14,7 @@ const profile = (id: string, name: string, extra: Partial<AgentPreset> = {}): Ag
 const snapshot = (agents: AgentPreset[]) => ({
   project: { id: 'p1', name: 'Musterprojekt', path: '/tmp/p1' }, agents, cards: [], columns: [], sessions: [], comments: [], workflows: [],
 }) as unknown as ProjectSnapshot;
-const studio = { removeAgent: vi.fn(), restoreAgent: vi.fn(), 
+const studio = { removeAgent: vi.fn(), restoreAgent: vi.fn(),
   agentCardMetadataEnabled: async () => false, agentCardMetadataAvailable: async () => false, agentCardMetadataAudit: async () => [],
   agentCapabilityEvidence: async () => [], locateAgents: async () => [], detectAgents: async () => [], apiContractOverview: async () => ({ versions: [] }),
   deviceRuns: vi.fn(), agents: vi.fn(), saveAgent: vi.fn(), setKeepAwake: vi.fn(), onSessionEvent: () => () => undefined };
