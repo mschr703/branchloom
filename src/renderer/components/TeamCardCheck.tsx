@@ -3,6 +3,7 @@ import { FlaskConical, PenTool } from 'lucide-react';
 import type { RoleScope } from '../../shared/custom-roles';
 import type { ReviewKind } from '../../shared/design-review';
 import { MISSING_TEAM_WORK, type TeamCardCheck as Check, type TeamCheckRequest } from '../../shared/team-card-check';
+import { isUnanswered } from '../failure-text';
 import { useUiLanguage } from '../ui-language';
 import { useCardTestText } from './card-test-language';
 import { DesignReviewResult, handsOver, ReviewerPick } from './DesignReviewResult';
@@ -38,30 +39,35 @@ export function TeamCardCheck({ scope: { projectId, team: { workspaceId, expecte
 
   const ask = useCallback(async (step: Step) => {
     const own = ++turn.current;
-    setBusy(true); setError('');
+    setBusy(true);
+    // While it only looks again, the last answer stands until the next one is there.
+    if (step.action !== 'card') setError('');
     try {
       const answer = await window.studio.teamCardCheck({ projectId, team: { workspaceId, expectedMemberId }, cardId, ...step });
       if (own !== turn.current || answer.cardId !== cardId) return;
       const now = answer.reviews.map(({ id, state }) => id + state).join(), before = states.current;
-      setCheck(answer); states.current = now;
+      setCheck(answer); setError(''); states.current = now;
       if (step.action !== 'card' || (before && before !== now)) changed.current?.();
     } catch (reason) {
       if (own !== turn.current) return;
-      setError(reason instanceof Error ? reason.message : String(reason));
-      // A refused start says nothing about what was read before.
-      if (step.action === 'card') setCheck(undefined);
+      const said = reason instanceof Error ? reason.message : String(reason);
+      setError(said);
+      // Neither a refused start nor a team server that does not answer says anything about what was read before.
+      if (step.action === 'card' && !isUnanswered(said)) setCheck(undefined);
     } finally { if (own === turn.current) setBusy(false); }
   }, [projectId, workspaceId, expectedMemberId, cardId]);
 
   useEffect(() => {
-    setCheck(old => old?.cardId === cardId ? old : undefined);
+    setCheck(old => old?.cardId === cardId ? old : undefined); setError('');
     void ask({ action: 'card' });
     return () => { turn.current++; };
   }, [ask, cardId, stamp]);
 
   const running = check?.reviews.find(review => review.state === 'running');
   const due = check?.next && check.next !== 'limit' ? check.next : null;
-  const every = due || running?.memberName === null ? 5_000 : running || check?.missing === 'running' ? 12_000 : null;
+  // The team gets a result later when it could not be sent at once.
+  const unsettled = isUnanswered(error) || check?.reviews.some(review => review.memberName === null && review.unsent);
+  const every = due || unsettled || running?.memberName === null ? 5_000 : running || check?.missing === 'running' ? 12_000 : null;
   useEffect(() => {
     if (!every) return;
     const timer = setInterval(() => { if (!document.hidden) void ask({ action: 'card' }); }, every);

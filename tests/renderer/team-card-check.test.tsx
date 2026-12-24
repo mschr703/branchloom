@@ -145,6 +145,45 @@ describe('a review of work on a team card', () => {
     expect(api.mock.calls).toHaveLength(asked);
   });
 
+  it('looks again until the team knows the result', async () => {
+    vi.useFakeTimers();
+    await show(check({ reviews: [own({ unsent: true })] }));
+    expect(text()).toContain('Das Team sieht dieses Ergebnis noch nicht.');
+    answer = check({ reviews: [own()] });
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(text()).toContain('Der Knopf ist zu klein.');
+    expect(text()).not.toContain('Das Team sieht dieses Ergebnis noch nicht.');
+    const asked = api.mock.calls.length;
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(api.mock.calls).toHaveLength(asked);
+  });
+
+  it('keeps what it knows while the team server does not answer and reads again on its own', async () => {
+    vi.useFakeTimers();
+    const gone = new Error("Error invoking remote method 'studio:teamCardCheck': Error: Coordinator is unavailable."), pass = () => act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    // Opened without a connection.
+    api.mockRejectedValue(gone);
+    await show(check({ reviews: [own({ unsent: true })] }));
+    expect(text()).toContain('Der Teamserver ist gerade nicht erreichbar.');
+    api.mockImplementation(async () => answer);
+    await pass();
+    expect(text()).not.toContain('nicht erreichbar.');
+    expect(text()).toContain('Der Knopf ist zu klein.');
+    // Lost while it is open.
+    api.mockRejectedValue(gone);
+    await pass();
+    expect(text()).toContain('Der Teamserver ist gerade nicht erreichbar.');
+    expect(text()).toContain('Der Knopf ist zu klein.');
+    // Whoever may no longer read the card sees nothing of it and is not asked for again.
+    api.mockRejectedValue(new Error('Team action is not permitted for this project.'));
+    await pass();
+    expect(text()).toContain('Dafür hast du in diesem Projekt kein Recht.');
+    expect(text()).not.toContain('Der Knopf ist zu klein.');
+    const asked = api.mock.calls.length;
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(api.mock.calls).toHaveLength(asked);
+  });
+
   it('reads again when the card has new work and ignores the answer about another card', async () => {
     await show(check());
     let late!: (value: Check) => void;
