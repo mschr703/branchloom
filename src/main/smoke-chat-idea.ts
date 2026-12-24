@@ -16,13 +16,15 @@ export async function runChatIdeaSmoke(window: BrowserWindow, store: StudioStore
   const column = store.snapshot(project.id).columns[0]!;
   const predecessor = store.createCard({ projectId: project.id, columnId: column.id, title: 'Review setup flow' });
   store.createCard({ projectId: project.id, columnId: column.id, title: 'Document setup flow' });
-  const agent = store.saveAgent({ name: 'Synthetic idea executor', kind: 'codex',
-    command: process.execPath, args: [], model: null, enabled: true });
+  // Without any profile that is switched on there is nobody to offer, whatever is installed on this computer.
+  for (const other of store.agents()) store.saveAgent({ ...other, enabled: false });
+  const profile = store.saveAgent({ name: 'Synthetic idea executor', kind: 'codex',
+    command: process.execPath, args: [], model: null, enabled: false });
   if (store.workflowAgentSettings().agentId !== null) throw new Error('First-user chat smoke needs an unconfigured workflow agent.');
   if (listIdeas(store, project.id).length !== 0 || existsSync(join(root, 'chat-idea-executor-called')))
     throw new Error('The synthetic idea smoke was not empty before its visible click.');
   await new Promise<void>((resolve) => { window.webContents.once('did-finish-load', () => resolve()); window.webContents.reload(); });
-  await window.webContents.executeJavaScript(`(async () => {
+  const openChat = `
     const wait = async (predicate, label) => {
       for (let attempt = 0; attempt < 120; attempt++) { const item = predicate(); if (item) return item;
         await new Promise((resolve) => setTimeout(resolve, 50)); }
@@ -38,21 +40,25 @@ export async function runChatIdeaSmoke(window: BrowserWindow, store: StudioStore
     const privateScope = await wait(() => document.querySelector('.project-chat-host:not([hidden]) .project-chat-scope button:first-child'), 'private scope');
     privateScope.click();
     const chat = await wait(() => document.querySelector('.project-chat[aria-label="Projektgespräch"]'), 'private project chat');
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+    const type = (field) => { setter.call(field, 'My first idea should stay here.'); field.dispatchEvent(new Event('input', { bubbles: true })); };`;
+  await window.webContents.executeJavaScript(`(async () => {${openChat}
     const field = chat.querySelector('#project-chat-message');
-    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
-    if (!(field instanceof HTMLTextAreaElement) || !setter) throw new Error('Private chat editor is unavailable.');
-    setter.call(field, 'My first idea should stay here.');
-    field.dispatchEvent(new Event('input', { bubbles: true }));
-    const setup = await wait(() => chat.querySelector('.project-agent-choose'), 'agent setup guidance');
+    if (!(field instanceof HTMLTextAreaElement)) throw new Error('Private chat editor is unavailable.');
+    type(field);
+    await wait(() => chat.querySelector('.project-agent-choose'), 'agent setup guidance');
     if (!field.disabled || !chat.querySelector('.project-chat-compose-actions[hidden]') ||
       !chat.querySelector('.project-chat-compose-actions button[type="submit"]')?.disabled ||
       field.value !== 'My first idea should stay here.')
       throw new Error('Unconfigured chat did not preserve the question and block model actions.');
     return true;
   })()`);
-  if (listIdeas(store, project.id).length || store.snapshot(project.id).sessions.length ||
-    existsSync(join(root, 'chat-idea-executor-called')))
-    throw new Error('Unconfigured project chat changed an idea or started an agent.');
+  const untouched = (when: string) => {
+    if (listIdeas(store, project.id).length || store.snapshot(project.id).sessions.length ||
+      existsSync(join(root, 'chat-idea-executor-called')) || store.workflowAgentSettings().agentId !== null)
+      throw new Error(`Project chat ${when} changed an idea, saved a choice or started an agent.`);
+  };
+  untouched('without an agent');
   const originalSize = window.getSize();
   window.showInactive();
   try {
@@ -97,8 +103,22 @@ export async function runChatIdeaSmoke(window: BrowserWindow, store: StudioStore
       writeFileSync(join(output, file), (await window.capturePage()).toPNG());
     }
   } finally { window.setSize(originalSize[0]!, originalSize[1]!); window.hide(); }
+  // The one profile that is switched on is offered at once. Nothing reaches it before the person sends.
+  const agent = store.saveAgent({ ...profile, enabled: true });
+  await new Promise<void>((resolve) => { window.webContents.once('did-finish-load', () => resolve()); window.webContents.reload(); });
+  await window.webContents.executeJavaScript(`(async () => {${openChat}
+    const offer = await wait(() => chat.querySelector('.project-chat-recipient'), 'offered agent');
+    if (!offer.getAttribute('aria-label').includes('Synthetic idea executor') || chat.querySelector('.project-agent-choose'))
+      throw new Error('Project chat does not name the agent it offers.');
+    const field = await wait(() => chat.querySelector('#project-chat-message:enabled'), 'editor for the offered agent');
+    type(field);
+    await wait(() => chat.querySelector('.project-chat-compose-actions button[type="submit"]:enabled'), 'question that can be sent');
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    if (field.value !== 'My first idea should stay here.') throw new Error('The offered agent took the question before it was sent.');
+  })()`);
+  untouched('with an offered agent');
   await window.webContents.executeJavaScript(`(async () => {
-    document.querySelector('.project-agent-choose').click();
+    document.querySelector('.project-chat .project-chat-recipient').click();
     const wait = async (probe) => {
       for (let n = 0; n < 100; n++) { if (probe()) return; await new Promise(resolve => setTimeout(resolve, 50)); }
       throw Error('Agent setup did not persist');
