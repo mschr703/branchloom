@@ -17,19 +17,25 @@ export function windowsLoopbackListenerPid(output: string, port: number): number
   return owners.size === 1 ? [...owners][0]! : null;
 }
 
+/** ID, parent ID and start time of every process. */
+const PROCESS_TABLE = "Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate | ForEach-Object { '{0},{1},{2}' -f $_.ProcessId,$_.ParentProcessId,$(if ($_.CreationDate) { $_.CreationDate.ToUniversalTime().Ticks } else { 0 }) }";
+
+/** Windows gives the ID of an ended process to a new one, and the children of the ended one keep naming it as their parent.
+ * So a parent counts only when it started before its child. */
 export function windowsProcessDescendsFrom(output: string, listenerPid: number, rootPid: number): boolean {
-  const parents = new Map<number, number>();
+  const processes = new Map<number, { parent: number; started: bigint }>();
   for (const line of output.split(/\r?\n/u)) {
-    const match = /^(\d+),(\d+)$/u.exec(line.trim());
-    if (match) parents.set(Number(match[1]), Number(match[2]));
+    const match = /^(\d+),(\d+),(\d+)$/u.exec(line.trim());
+    if (match) processes.set(Number(match[1]), { parent: Number(match[2]), started: BigInt(match[3]!) });
   }
   const seen = new Set<number>();
   let current = listenerPid;
   for (let depth = 0; depth < 32 && !seen.has(current); depth++) {
     if (current === rootPid) return true;
     seen.add(current);
-    current = parents.get(current) ?? 0;
-    if (current < 1) break;
+    const child = processes.get(current), parent = child && processes.get(child.parent);
+    if (!child || !parent?.started || parent.started > child.started) break;
+    current = child.parent;
   }
   return false;
 }
@@ -44,8 +50,7 @@ export function previewListenerOwnership(port: number, rootPid: number): Preview
     const listenerPid = windowsLoopbackListenerPid(sockets, port);
     if (!listenerPid) return 'unverified';
     if (listenerPid === rootPid) return 'owned';
-    const processes = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-      "Get-CimInstance Win32_Process | ForEach-Object { '{0},{1}' -f $_.ProcessId,$_.ParentProcessId }"], {
+    const processes = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', PROCESS_TABLE], {
       encoding: 'utf8', timeout: 6000, windowsHide: true, maxBuffer: 2_000_000,
     });
     return windowsProcessDescendsFrom(processes, listenerPid, rootPid) ? 'owned' : 'foreign';
@@ -62,8 +67,7 @@ export async function previewListenerOwnershipAsync(port: number, rootPid: numbe
     const listenerPid = windowsLoopbackListenerPid(sockets, port);
     if (!listenerPid) return 'unverified';
     if (listenerPid === rootPid) return 'owned';
-    const { stdout: processes } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-      "Get-CimInstance Win32_Process | ForEach-Object { '{0},{1}' -f $_.ProcessId,$_.ParentProcessId }"], {
+    const { stdout: processes } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', PROCESS_TABLE], {
       encoding: 'utf8', timeout: 6000, windowsHide: true, maxBuffer: 2_000_000,
     });
     if (!windowsProcessDescendsFrom(processes, listenerPid, rootPid)) return 'foreign';
