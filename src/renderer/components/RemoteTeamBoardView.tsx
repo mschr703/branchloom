@@ -1,7 +1,7 @@
 import type { LanguagePreference } from '../language';
 import { BoardTools, ResetBoardFilters } from './BoardTools';
 import { boardLabels, boardCount } from '../board-language';
-import { failureText } from '../failure-text';
+import { failureText, isTransportOutage } from '../failure-text';
 import { teamFailure } from '../team-failure';
 import { memberRunReport } from '../member-run-report';
 import { ColumnCards } from './ColumnCards';
@@ -59,6 +59,7 @@ import { useTeamBoardPositions, TeamCardActions } from './TeamBoardPositions';
 import { useTeamBoardMoves } from './TeamBoardMoves';
 import { useTeamBoardLive } from '../use-team-board-live';
 import { BoardScroll } from './BoardScroll';
+import { OfflineHelp } from './OfflineHelp';
 import { ColumnGrip, ColumnOrder } from './ColumnGrip';
 import { BoardAgentExchange } from './BoardAgentExchange';
 import { CardTabs } from './CardTabs';
@@ -128,31 +129,6 @@ import { viewName } from '../project-views';
 const errorText = failureText;
 const isActive = (run: Pick<TeamMemberRun, 'state'> | null) => run !== null && ['reserved', 'dispatching', 'running'].includes(run.state);
 type CardPart = 'details' | 'talk' | 'review' | 'history';
-const isTransportOutage = (message: string) => /(?:^|: )Coordinator is unavailable\.$/.test(message);
-
-function OfflineHelp({ workspaceId, memberId, hasBoard, language }: {
-  language: LanguagePreference;
-  workspaceId: string; memberId: string | null; hasBoard: boolean;
-}) {
-  const t = boardLabels(language);
-  const [hint, setHint] = useState('');
-  useEffect(() => {
-    let active = true;
-    setHint('');
-    void Promise.resolve().then(() => window.studio.teamConnections?.()).then(rows => {
-      if (!active || !rows) return;
-      const url = rows.find(row => row.workspaceId === workspaceId && (!memberId || row.memberId === memberId))?.coordinatorUrl;
-      if (!url) return;
-      // The connection store only accepts HTTP on loopback or a validated Tailscale address.
-      if (url.startsWith('http://100.')) setHint(t('tailscale'));
-      else if (url.startsWith('http://127.0.0.1:')) setHint(t('checkLocal'));
-      else if (url.startsWith('https://') && url.endsWith('/cloud')) setHint(t('checkCloud'));
-      else setHint(t('checkServer'));
-    }).catch(() => { /* Keep the retry message if the saved connection is unavailable. */ });
-    return () => { active = false; };
-  }, [workspaceId, memberId, language]);
-  return <>{t('disconnected')} {hint} {t('retrying')} {hasBoard && t('lastConfirmed')}</>;
-}
 
 const noLabels: TeamLabel[] = [];
 
@@ -926,7 +902,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
         reset={() => { setQuery(''); chooseAssigneeFilter('all'); metadata.reset(); }} />}
       {refresh}</div>}
     {error ? <p className="inline-error remote-team-board-error" role="alert">{offline
-      ? <OfflineHelp language={language} key={ownMemberId} workspaceId={workspaceId} memberId={ownMemberId} hasBoard={Boolean(board)} />
+      ? <OfflineHelp language={language} key={ownMemberId} workspaceId={workspaceId} memberId={ownMemberId} showsEarlier={Boolean(board)} />
       : refusal}</p> : null}
     {refused && refresh}
     {!selected && moveFeedback}{control}

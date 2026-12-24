@@ -31,6 +31,8 @@ import { TeamManagerReason } from './TeamManagerReason';
 import { TeamCardChange } from './TeamCardChange';
 import { useTeamCardChanges } from './use-team-card-changes';
 import { shownFailure } from '../phrase-book';
+import { isTransportOutage } from '../failure-text';
+import { OfflineHelp } from './OfflineHelp';
 import { managerReplyLabel } from './manager-reply-language';
 import type { DeputyAssignment } from '../../shared/team-manager-deputy';
 import { DeputyIdentity } from './TeamManagerDeputy';
@@ -117,6 +119,8 @@ function withoutManager(snapshot?: TypingSnapshot) {
 
 const accountDenied = (reason: unknown) =>
   /Team access was revoked|Team action is not permitted|Team account changed/.test(errorText(reason));
+/** The team server did not answer, so nothing was refused. */
+const unanswered = (reason: unknown) => isTransportOutage(errorText(reason)) || /Coordinator request failed \(HTTP 5\d\d\)\.$/.test(errorText(reason));
 
 function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropose = false, canAskManager = false, canUseDescriptions = false, localOwner = canAskManager, active, topicCards: boardCards = [], focusTopic, onDeviceManager, deviceManagerName,
   focusBoard, checkingDevice, runSettings, canPlanProject, onPlanApplied,
@@ -160,6 +164,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [readError, setReadError] = useState('');
+  const refused = Boolean(readError) && !unanswered(readError);
   const portraits = useChatPortraits(active && !readError && !loading, workspaceId, projectId, memberId, messages);
   const [manager, setManager] = useState<TeamManagerSettings | null>(null);
   const [managerUnavailable, setManagerUnavailable] = useState<'denied' | 'offline' | null>(null);
@@ -358,6 +363,18 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     setLoading(false); setReadError(message);
   }, []);
 
+  /** Keeps what was read. Actions wait until a fresh read answers, which the next poll tries by itself. */
+  const interrupt = useCallback((reason: unknown) => {
+    setActivity(undefined);
+    setLoading(false); setReadError(errorText(reason));
+  }, []);
+
+  function showFailure(reason: unknown, hint?: string) {
+    if (accountDenied(reason)) hideConversation(errorText(reason));
+    else if (unanswered(reason)) interrupt(reason);
+    else setError([shownFailure(language, reason), hint].filter(Boolean).join(' '));
+  }
+
   const finishSend = useCallback((attempt: PendingSend, notice: string) => {
     if (pendingRef.current && pendingRef.current.mutationId !== attempt.mutationId) return;
     if (submittedDraft.current === attempt.mutationId) {
@@ -467,9 +484,10 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     } catch (reason) {
       if (scope !== generation.current || sequence !== fetchSequence.current) return;
       // Keep local drafts until a fresh authorized read makes the composer available again.
-      hideConversation(`${t.chatOffline}: ${errorText(reason)}`);
+      if (unanswered(reason)) interrupt(reason);
+      else hideConversation(errorText(reason));
     }
-  }, [workspaceId, projectId, memberId, topicCardId, canPost, hideConversation, finishSend]);
+  }, [workspaceId, projectId, memberId, topicCardId, canPost, hideConversation, interrupt, finishSend]);
 
   useLayoutEffect(() => {
     generation.current += 1;
@@ -499,7 +517,12 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
   useLayoutEffect(() => {
     nearBottom.current = true;
     setReadingEarlier(false);
-  }, [active, topicCardId, loading, readError]);
+  }, [active, topicCardId, loading, refused]);
+
+  // The manager has its own, slower clock. Ask again as soon as the conversation is back.
+  useEffect(() => {
+    if (!readError && managerUnavailable === 'offline') setManagerReload(n => n + 1);
+  }, [readError]);
 
   useLayoutEffect(() => {
     if (nearBottom.current && listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight;
@@ -544,8 +567,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
         await requestManagerFor(result.message, text);
       }
     } catch (reason) {
-      if (scope === generation.current && accountDenied(reason)) hideConversation(errorText(reason));
-      else if (scope === generation.current) setError(`${errorText(reason)} ${t.retryHint}`);
+      if (scope === generation.current) showFailure(reason, t.retryHint);
     } finally { if (scope === generation.current) setBusy(false); }
   }
 
@@ -654,10 +676,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
       window.dispatchEvent(new CustomEvent('branchloom:team-topic-mute-changed',
         { detail: { workspaceId, projectId } }));
     } catch (reason) {
-      if (scope === generation.current) {
-        if (accountDenied(reason)) hideConversation(errorText(reason));
-        else setError(errorText(reason));
-      }
+      if (scope === generation.current) showFailure(reason);
     } finally { if (scope === generation.current) setMuteBusy(false); }
   };
   function clearManagerActivity() {
@@ -826,7 +845,9 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
       cardId={topicCardId} active={active}
       focusRun={focusTopic?.cardId === topicCardId && focusTopic.runId
         ? { runId: focusTopic.runId, token: focusTopic.token } : null} /> : null}
-    {readError ? <p className="team-discussion-error" role="alert">{readError}</p> : null}
+    {readError ? <p className="team-discussion-error" role="alert">{isTransportOutage(readError)
+      ? <OfflineHelp language={language} workspaceId={workspaceId} memberId={memberId} showsEarlier={entries.length > 0} />
+      : `${t.chatOffline}: ${shownFailure(language, readError)}`}</p> : null}
     {loading ? <p className="team-discussion-empty" role="status">{t.loadingMessages}</p>
       : !readError && entries.length === 0 ? <div className="team-discussion-empty">
         <MessageSquare size={24} aria-hidden="true" />
@@ -834,7 +855,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
         <span>{topicCardId ? t.about : t.shared}</span>
         {canPost && <span>{topicCardId ? t.next : t.question}</span>}
       </div> : null}
-    {!loading && !readError && entries.length ? <ol className="team-discussion-messages" ref={listRef} tabIndex={0} aria-label={t.messages}
+    {!loading && entries.length ? <ol className="team-discussion-messages" ref={listRef} tabIndex={0} aria-label={t.messages}
       title={topicCardId ? t.forCard : undefined}
       onScroll={(event) => {
         const list = event.currentTarget;
@@ -865,11 +886,11 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
           onOpenCard={onOpenCard}
           change={<TeamCardChange reply={entry.reply} changes={cardChanges} newest={entry.id === newestReply} onOpenCard={onOpenCard} onChanged={onPlanApplied} />}
           sketch={<TeamReplySketch reply={entry.reply} newest={entry.id === newestReply} mayEdit={canPost} />}
-          organize={entry.reply.organize && entry.id === newestReply && (mayOrder
+          organize={entry.reply.organize && !readError && entry.id === newestReply && (mayOrder
             ? <ProjectPlanningButton organize className="secondary-button small" chatGoal={entry.reply.organize} scope={{ projectId, team: { workspaceId, expectedMemberId: memberId } }}
               onApplied={onPlanApplied} disabled={busy || !!pending || !!planningSource || managerBusy || muteBusy} />
             : <small>{answerText('organizeAdmin')}</small>)}
-          onPropose={canPropose && !entry.reply.restricted ? () => setPlanningSource({ messageId: entry.reply.sourceMessageId,
+          onPropose={canPropose && !readError && !entry.reply.restricted ? () => setPlanningSource({ messageId: entry.reply.sourceMessageId,
             managerReplyId: entry.reply.id, topicCardId: entry.reply.topicCardId,
             author: entry.reply.agentName, body: entry.reply.body }) : undefined} />
         : <li tabIndex={-1} id={`team-message-${entry.id}`}
@@ -887,7 +908,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
             <small className="manager-question-link">
             {q('source')} #{entry.id.slice(0, 8)} · {entry.message.managerAnswerId
               ? questionLink(entry.message.managerAnswerId, q('answered')) : q('unanswered')}</small>}
-          {!answering && !entry.message.usesDescriptions && (mayAskManager || canPropose || projectGoal || onDiscussMessage || (mayAnswer && entry.message.managerAnswerId === null)) &&
+          {!answering && !readError && !entry.message.usesDescriptions && (mayAskManager || canPropose || projectGoal || onDiscussMessage || (mayAnswer && entry.message.managerAnswerId === null)) &&
             !entry.message.body.startsWith(TEAM_WHITEBOARD_AI_MESSAGE_PREFIX) && <div className="team-message-actions">
           {mayAnswer && entry.message.managerAnswerId === null && entry.message.authorId !== memberId && !muted &&
             <button type="button" className="team-manager-ask-link" disabled={busy || !!pending || !!planningSource || muteBusy}
@@ -898,7 +919,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
               title={body ? t.finish : t.privateCheck}
               onClick={() => onDiscussMessage(entry.message, protects)}>{t.discuss}</button>}
           {mayAskManager ?
-            <button type="button" className="team-manager-ask-link" disabled={managerBusy || Boolean(readError)}
+            <button type="button" className="team-manager-ask-link" disabled={managerBusy}
               onClick={() => { const attempt = managerAttempt.current;
                 if (!attempt || attempt.sourceMessageId !== entry.message.id || attempt.topicCardId !== topicCardId) {
                   managerAttempt.current = null;
@@ -914,7 +935,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
               messageId: entry.message.id, managerReplyId: null, topicCardId: entry.message.topicCardId,
               author: entry.message.authorName, authorId: entry.message.authorId, body: entry.message.body })}>{projectGoal ? plan('oneCard') : t.plan}</button> : null}</div>}
           </div></li>}</Fragment>; })}</ol> : null}
-    {readingEarlier && entries.length > 0 && !readError && !loading && <div className="team-chat-jump">
+    {readingEarlier && entries.length > 0 && !loading && <div className="team-chat-jump">
       <button type="button" onClick={jumpToLatest}><ArrowDown size={14} aria-hidden />{t.latest}</button>
     </div>}
     {direct && canPost && runSettings && !readError && !loading && focusBoard && focusedCard &&
@@ -995,9 +1016,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
                 if (pendingRef.current?.mutationId !== pending.mutationId) return;
                 finishSend(pending, t.discarded);
               }).catch((reason) => {
-                if (scope !== generation.current) return;
-                if (accountDenied(reason)) hideConversation(errorText(reason));
-                else setError(errorText(reason));
+                if (scope === generation.current) showFailure(reason);
               }).finally(() => { if (scope === generation.current) setBusy(false); });
           }}>{t.confirmDiscard}</button><button type="button" onClick={() => setDiscardConfirm(false)}>{t.cancel}</button></>
             : <button type="button" disabled={busy} onClick={() => setDiscardConfirm(true)}>{t.discard}</button>}</div></div> : null}

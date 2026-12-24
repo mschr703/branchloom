@@ -1595,6 +1595,97 @@ it('preserves local unsent text during a failed refresh but disables send until 
   } finally { await view.unmount(); }
 });
 
+const unreachable = (channel: string) => new Error(`Error invoking remote method 'studio:${channel}': Error: Coordinator is unavailable.`);
+
+it.each([
+  ['https://team.example.com/cloud', 'Prüfe deine Internetverbindung.'],
+  ['http://100.64.0.8:43127', 'Prüfe Tailscale'],
+])('keeps the read conversation while %s is unreachable and drops the notice once it answers again', async (coordinatorUrl, advice) => {
+  const down = unreachable('teamDiscussionPage');
+  const page = { messages: [sample()], supportsManagerQuestions: false, activity: undefined };
+  const teamDiscussionPage = vi.fn().mockResolvedValueOnce(page).mockRejectedValueOnce(down).mockResolvedValue(page);
+  const { host, root, view, unmount } = mount({ teamDiscussionPage,
+    teamConnections: vi.fn().mockResolvedValue([{ workspaceId, memberId, coordinatorUrl }]) });
+  const refresh = () => act(async () => { host.querySelector<HTMLButtonElement>('.team-discussion-refresh')!.click(); });
+  try {
+    await act(async () => { root.render(view()); });
+    await typeInto(host.querySelector('textarea')!, 'Still editing this thought.');
+    await refresh();
+    expect(host.querySelector('.team-discussion-messages')?.textContent).toContain('Let us review the plan together.');
+    const notice = host.querySelector('[role="alert"]')?.textContent;
+    expect(notice).toContain('Verbindung unterbrochen.');
+    expect(notice).toContain(advice);
+    expect(notice).toContain('Du siehst den letzten bestätigten Stand.');
+    expect(host.textContent).not.toMatch(/invoking|Coordinator/);
+    expect(host.querySelector<HTMLButtonElement>('[type="submit"]')?.disabled).toBe(true);
+
+    await refresh();
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('Still editing this thought.');
+    expect(host.querySelector<HTMLButtonElement>('[type="submit"]')?.disabled).toBe(false);
+  } finally { await unmount(); }
+});
+
+it('shows one connection notice for a message sent without a connection and drops it before anything is sent again', async () => {
+  const queue: Array<Record<string, unknown>> = [];
+  const postTeamProjectMessage = vi.fn(async (input: { mutationId: string; body: string }) => {
+    queue.push({ workspaceId, projectId, memberId, mutationId: input.mutationId, body: input.body, topicCardId: null });
+    throw unreachable('postTeamProjectMessage');
+  });
+  const { host, root, view, unmount } = mount({ listTeamProjectMessages: vi.fn().mockResolvedValue([sample()]),
+    postTeamProjectMessage, pendingTeamProjectMessages: vi.fn(async () => [...queue]) });
+  try {
+    await act(async () => { root.render(view()); });
+    await typeInto(host.querySelector('textarea')!, 'Can we split this task?');
+    await act(async () => { host.querySelector<HTMLButtonElement>('[type="submit"]')!.click(); });
+    expect(host.textContent).not.toMatch(/invoking|Coordinator/);
+    expect([...host.querySelectorAll('[role="alert"]')].map(alert => alert.textContent)).toEqual([expect.stringContaining('Verbindung unterbrochen.')]);
+    expect(host.querySelector('.team-discussion-messages')?.textContent).toContain('Let us review the plan together.');
+    expect(host.textContent).toContain('Diese Nachricht wurde nicht als gesendet markiert.');
+
+    await act(async () => { host.querySelector<HTMLButtonElement>('.team-discussion-refresh')!.click(); });
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain('Dieselbe Nachricht erneut senden');
+    expect(postTeamProjectMessage).toHaveBeenCalledOnce();
+  } finally { await unmount(); }
+});
+
+it('keeps the reading position and asks for the manager again after a short outage', async () => {
+  const listTeamProjectMessages = vi.fn().mockResolvedValueOnce([sample()])
+    .mockRejectedValueOnce(unreachable('listTeamProjectMessages')).mockResolvedValue([sample()]);
+  const teamManagerSettings = vi.fn().mockResolvedValueOnce(fixedManager)
+    .mockRejectedValueOnce(unreachable('teamManagerSettings')).mockResolvedValue(fixedManager);
+  const { host, root, view, unmount } = mount({ listTeamProjectMessages, teamManagerSettings }, true, [], true);
+  const refresh = () => act(async () => { host.querySelector<HTMLButtonElement>('.team-discussion-refresh')!.click(); });
+  try {
+    await act(async () => { root.render(view()); });
+    const messages = host.querySelector<HTMLElement>('.team-discussion-messages')!;
+    Object.defineProperties(messages, { scrollHeight: { value: 800 }, clientHeight: { value: 300 } });
+    messages.scrollTop = 120;
+    await act(async () => { messages.dispatchEvent(new Event('scroll', { bubbles: true })); });
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    await refresh();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Verbindung unterbrochen.');
+    expect(host.querySelector('.team-chat-jump')).not.toBeNull();
+    await refresh();
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.querySelector('.team-discussion-messages')).toBe(messages);
+    expect(messages.scrollTop).toBe(120);
+    expect(teamManagerSettings).toHaveBeenCalledTimes(3);
+    expect(host.textContent).not.toContain('Auswahl nicht erreichbar');
+  } finally { await unmount(); }
+});
+
+it('says plainly that a conversation cannot be opened without a connection', async () => {
+  const { host, root, view, unmount } = mount({ listTeamProjectMessages: vi.fn().mockRejectedValue(unreachable('listTeamProjectMessages')) });
+  try {
+    await act(async () => { root.render(view()); });
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Verbindung unterbrochen.');
+    expect(host.textContent).not.toMatch(/invoking|Coordinator|letzten bestätigten Stand/);
+    expect(host.querySelector('.team-discussion-messages, .team-discussion-empty')).toBeNull();
+  } finally { await unmount(); }
+});
+
 it('hides a cached transcript before a reopened tab can verify access', async () => {
   let rejectRead!: (error: Error) => void;
   const delayed = new Promise<TeamProjectMessage[]>((_, reject) => { rejectRead = reject; });

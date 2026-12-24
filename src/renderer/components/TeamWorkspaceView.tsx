@@ -10,6 +10,7 @@ import { TeamGithubDeadlines } from './TeamGithubDeadlines';
 import { teamAccessText, teamRoleName } from './team-access-language';
 import { shownFailure } from '../phrase-book';
 import { teamFailure } from '../team-failure';
+import { isTransportOutage } from '../failure-text';
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { HostedTeamWorkspace } from '../../main/team-local-service';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
@@ -63,7 +64,6 @@ const teamAreas = [
 type TeamArea = typeof teamAreas[number][0];
 
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
-const isTransportOutage = (message: string) => /(?:^|: )Coordinator is unavailable\.$/.test(message);
 type RemoteWorkspace = Awaited<ReturnType<Window['studio']['teamWorkspace']>>;
 
 type HostedMember = HostedTeamWorkspace['members'][number];
