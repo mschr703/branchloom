@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
 import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
-import { ActiveFilters, FilterChoice, FilterMenu } from '../../src/renderer/components/FilterMenu';
+import { ActiveFilters, FilterBar, FilterChoice, FilterMenu } from '../../src/renderer/components/FilterMenu';
 import { ideaFilters } from '../../src/renderer/components/IdeaFilters';
 import type { LanguagePreference } from '../../src/renderer/language';
 
@@ -27,11 +28,11 @@ function Board({ labels = [], start = '', language = 'en' }: { labels?: string[]
   const active = [{ field: 'Priority', name: priority, clear: () => setPriority('') }, { field: 'Label', name: label, clear: () => setLabel('') }].filter(item => item.name);
   return <div className="board-filters">
     <input value={query} onChange={event => setQuery(event.target.value)} />
+    <FilterBar active={active.length > 0 && <ActiveFilters language={language} count={3} active={active} reset={() => { setPriority(''); setLabel(''); }} />}>
     <FilterMenu language={language} count={active.length}>
       <FilterChoice language={language} name="Priority" label="Filter by priority" value={priority} onChange={setPriority} options={priorities} />
       <FilterChoice language={language} name="Label" label="Filter by label" value={label} onChange={setLabel} options={labels.map(value => ({ value, name: value }))} />
-    </FilterMenu>
-    {active.length > 0 && <ActiveFilters language={language} count={3} active={active} reset={() => { setPriority(''); setLabel(''); }} />}
+    </FilterMenu></FilterBar>
   </div>;
 }
 
@@ -69,6 +70,25 @@ it('names what is active and removes one filter or all of them', async () => {
   await f.click(f.get('[aria-label="Clear all filters"]'));
   expect(f.host.querySelector('.board-active-filters')).toBeNull();
   expect(document.activeElement).toBe(f.get('summary'));
+});
+
+it('keeps the place for active filters beside the menu, so that a filter moves nothing', async () => {
+  const f = await mount(<Board labels={['Shop']} />);
+  const place = f.get('.board-filter-options + .board-filter-place');
+  expect(place.childElementCount).toBe(0);
+  await f.click(f.chip('high'));
+  expect(f.get('.board-filter-options + .board-filter-place')).toBe(place);
+  expect(place.querySelector('[role=status]')!.textContent).toBe('3 matches');
+  // The short chip names its filter for the mouse too.
+  expect(f.all('.active-filter').map(item => item.title)).toEqual(['Priority: high']);
+  // The board shows the icon, the backlog has the room for the word.
+  expect(f.get('.board-active-filters > .text-button').textContent).toBe('Clear');
+  await f.click(f.chip('high'));
+  expect(place.childElementCount).toBe(0);
+  // What stands in the place never makes it wider or higher than it was when empty.
+  const css = readFileSync('src/renderer/components/filter-menu.css', 'utf8');
+  expect(css).toMatch(/\.board-filter-place \{[^}]*contain: inline-size;[^}]*\}/);
+  expect(css).toMatch(/\.board-filter-place \.active-filters \{[^}]*overflow: hidden;[^}]*\}/);
 });
 
 it('keeps a long list short, but never hides what is chosen', async () => {

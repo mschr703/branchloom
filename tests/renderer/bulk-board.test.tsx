@@ -288,6 +288,34 @@ describe('bulk board controls', () => {
     }
   });
 
+  it('keeps the selection button in its place while a filter hides every card', async () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => { root.render(<BoardView snapshot={base} mutate={mutate} />); });
+      const toggle = () => host.querySelector<HTMLButtonElement>('.board-selection-toggle')!;
+      const search = async (value: string) => act(async () => {
+        const field = host.querySelector<HTMLInputElement>('.board-search input')!;
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value);
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await search('gibt es nicht');
+      expect(host.querySelector('.task-card')).toBeNull();
+      expect(toggle().disabled).toBe(true);
+      await search('');
+      await act(async () => { toggle().click(); });
+      await search('gibt es nicht');
+      // Leaving the selection stays possible.
+      expect(toggle().disabled).toBe(false);
+      await act(async () => { toggle().click(); });
+      expect(toggle().getAttribute('aria-pressed')).toBe('false');
+    } finally {
+      await act(async () => { root.unmount(); });
+      host.remove(); vi.unstubAllGlobals();
+    }
+  });
+
   it('shows a bounded priority confirmation with the affected count and cancel path', () => {
     const confirmation = renderToStaticMarkup(createElement(BulkPriorityConfirmation, { selectedCount: 3, changeCount: 2, priorityLabel: 'Hoch', busy: false, onConfirm: () => undefined, onCancel: () => undefined }));
     expect(confirmation).toContain('3 Karten auf „Hoch“ setzen?');

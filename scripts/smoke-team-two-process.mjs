@@ -594,7 +594,7 @@ try {
   })()`), 'enabled Whiteboard add tool');
   await waitFor(() => owner.page.evaluate(`(() => {
     const tool = [...document.querySelectorAll('.team-wb-tool-palette button')]
-      .find((button) => button.textContent.trim() === 'Bereich');
+      .find((button) => button.textContent.trim() === 'Box');
     if (!tool?.checkVisibility() || tool.disabled) return false;
     tool.click();
     return true;
@@ -604,7 +604,7 @@ try {
   await waitFor(() => owner.page.evaluate(`(() => {
     const form = document.querySelector('.team-wb-inspector form');
     const title = form?.querySelector('input');
-    if (!document.querySelector('.team-wb-new-draft') || !form?.querySelector('h4')?.textContent.includes('Bereich') ||
+    if (!document.querySelector('.team-wb-new-draft') || !form?.querySelector('h4')?.textContent.includes('Box') ||
       !(title instanceof HTMLInputElement) || title.disabled || title.value) return false;
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(title, ${JSON.stringify(sharedBoxTitle)});
     title.dispatchEvent(new Event('input', { bubbles: true }));

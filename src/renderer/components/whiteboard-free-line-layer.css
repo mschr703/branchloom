@@ -9,3 +9,5 @@
 .wb-free-line-hit:focus-visible { stroke: var(--focus); stroke-opacity: .25; outline: none; }
 @keyframes wb-free-line-arrive { from { opacity: 0; } to { opacity: .65; } }
 @media (prefers-reduced-motion: reduce) { .wb-free-line.is-draft { animation: none; } }
+.wb-line-place > summary { padding: 6px 0; color: var(--muted); font-size: 13px; cursor: pointer; }
+.wb-line-place > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }

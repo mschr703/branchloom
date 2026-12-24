@@ -72,7 +72,7 @@
 .trello-import-result > svg { flex: none; }
 .trello-import-dialog :is(.trello-preview-head p, .trello-selection-row, .trello-card-row small, .trello-card-row em) { font-size: 13px; }
 .trello-import-dialog :is(.trello-card-row strong, .trello-destination button) { font-size: 14px; }
-.trello-import-dialog .trello-card-list { max-height: 320px; }
+.trello-import-dialog .trello-card-list { max-height: none; overflow: hidden; scroll-margin-top: 12px; }
 .trello-import-dialog .trello-advanced-body { display: grid; gap: 12px; padding-top: 16px; }
 .trello-import-dialog .trello-advanced-body > label { display: grid; gap: 6px; max-width: 520px; }
 .trello-import-dialog .trello-advanced-body > button { justify-self: start; }
@@ -107,8 +107,6 @@
 .trello-import-dialog .trello-list-mapping-rows {
   display: grid;
   gap: 8px;
-  max-height: 220px;
-  overflow-y: auto;
 }
 
 .trello-import-dialog .trello-list-mapping-rows > label {

@@ -14,6 +14,28 @@ function noteFields(value: string): TextFields {
   return { title: first.slice(0, 120), description: rest.join('\n').slice(0, 2000) };
 }
 
+/** React Flow hides unmeasured nodes. The browser ignores focus until
+ * measurement completes, which can take more than one frame.
+ * Whoever went on to something else meanwhile keeps their focus. */
+export function focusWhenShown(field: Editor, focused: () => void) {
+  const previous = document.activeElement;
+  const box = field.closest('.react-flow__node');
+  let frame = 0;
+  let attempts = 0;
+  function reveal() {
+    if (!field.isConnected) return;
+    if (document.activeElement !== previous && document.activeElement !== document.body && document.activeElement !== field) return;
+    if (box && getComputedStyle(box).visibility === 'hidden' && attempts++ < 15) {
+      frame = requestAnimationFrame(reveal);
+      return;
+    }
+    field.focus({ preventScroll: true });
+    focused();
+  }
+  reveal();
+  return () => cancelAnimationFrame(frame);
+}
+
 // The new box and the confirmed draft have different IDs. Only transfer focus
 // if the user was still typing on the canvas when the save finished.
 export function useSketchEditor(flow: RefObject<ReactFlowInstance | null>, draftId: string, changeSaved: OnNodesChange) {
@@ -47,21 +69,9 @@ export function useSketchEditor(flow: RefObject<ReactFlowInstance | null>, draft
     if (!field) return;
     const resume = caret.current;
     caret.current = null;
-    const previous = document.activeElement;
     const wrap = field.closest('.react-flow');
     const box = field.closest('.react-flow__node');
-    let frame = 0;
-    let attempts = 0;
-    function reveal() {
-      if (!field?.isConnected) return;
-      if (document.activeElement !== previous && document.activeElement !== document.body && document.activeElement !== field) return;
-      // React Flow hides unmeasured nodes. The browser ignores focus until
-      // measurement completes, which can take more than one frame.
-      if (box && getComputedStyle(box).visibility === 'hidden' && attempts++ < 15) {
-        frame = requestAnimationFrame(reveal);
-        return;
-      }
-      field.focus({ preventScroll: true });
+    const stop = focusWhenShown(field, () => {
       if (resume) field.setSelectionRange(...resume);
       if (!flow.current || !wrap || !box || resume) return;
       // Leave the model coordinates untouched, even when details open.
@@ -80,11 +90,10 @@ export function useSketchEditor(flow: RefObject<ReactFlowInstance | null>, draft
         y: view.y + dy + (bounds.top - area.top - view.y) * (1 - ratio),
         zoom: view.zoom * ratio,
       });
-    }
-    reveal();
+    });
     return () => {
       if (input.current === field) input.current = null;
-      if (frame) cancelAnimationFrame(frame);
+      stop();
     };
   }, [flow]);
   return { editing, setEditing, focusEditor, continueEditing, editAll, typed, onNodesChange, measured, moving };

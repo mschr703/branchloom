@@ -1,8 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { GripVertical, Pencil, Plus } from 'lucide-react';
 import { useWorkspaceText } from '../workspace-language';
 import { NodeResizer, type Node, type NodeProps } from '@xyflow/react';
 import type { WhiteboardNode, WhiteboardSection } from '../../shared/types';
+import type { SectionNames } from '../whiteboard-names';
+import { focusWhenShown } from './SketchTextEditor';
 import { whiteboardPhrases, type WhiteboardPhrases } from './whiteboard-phrases-language';
 import './whiteboard-section-layer.css';
 
@@ -10,6 +12,11 @@ export type WhiteboardSectionData = {
   section: WhiteboardSection;
   itemCount: number;
   insertAt?: number;
+  /** A name that is typed, but not saved yet. */
+  title?: string;
+  /** This one was just made. Its name opens to be typed over. */
+  naming?: boolean;
+  onNaming?: () => void;
   onRename?: (section: WhiteboardSection, title: string) => void;
   onNote?: (section: WhiteboardSection) => void;
   disabled?: boolean;
@@ -18,9 +25,13 @@ export type WhiteboardSectionData = {
 
 export type WhiteboardSectionFlowNode = Node<WhiteboardSectionData, 'whiteboardSection'>;
 
+/** What a section needs to show and take its name. */
+export const nameData = (id: string, names?: SectionNames) => names && ({ title: names.titles.get(id), naming: names.naming === id,
+  onNaming: () => names.startNaming(''), onRename: names.rename });
+
 /** Sections mark a place on the board; the store moves members atomically with a section. */
-export function createWhiteboardSectionNodes({ sections, nodes, selectedSectionId, onResize, onRename, onNote, disabled, columnLabel, t = whiteboardPhrases.speak('de') }: {
-  onRename?: WhiteboardSectionData['onRename'];
+export function createWhiteboardSectionNodes({ sections, nodes, selectedSectionId, onResize, names, onNote, disabled, columnLabel, t = whiteboardPhrases.speak('de') }: {
+  names?: SectionNames;
   onNote?: WhiteboardSectionData['onNote'];
   disabled?: boolean;
   columnLabel?: string;
@@ -46,59 +57,84 @@ export function createWhiteboardSectionNodes({ sections, nodes, selectedSectionI
       selectable: true,
       selected,
       zIndex: -1,
-      data: { section, itemCount, onResize, onRename, onNote, disabled },
+      data: { section, itemCount, onResize, ...nameData(section.id, names), onNote, disabled },
     };
   });
 }
 
-export function WhiteboardSectionSurface({ title, itemCount }: { title: string; itemCount: number }) {
+/** The name is written where it stands. A new area or column opens it by itself. */
+function useNameField({ section, title = section.title, naming, disabled, onNaming, onRename }: WhiteboardSectionData, label: string) {
+  const [editing, setEditing] = useState<WhiteboardSection | null>(null);
+  const field = useRef<HTMLInputElement>(null);
+  const open = () => setEditing({ ...section, title });
+  useEffect(() => {
+    if (!naming) return;
+    open();
+    onNaming?.();
+  }, [naming]);
+  useEffect(() => {
+    const input = field.current;
+    return editing && input ? focusWhenShown(input, () => input.select()) : undefined;
+  }, [editing]);
+  function finish(commit: boolean) {
+    const input = field.current;
+    if (!editing || !input || input.readOnly) return;
+    input.readOnly = true;
+    setEditing(null);
+    const name = input.value.trim();
+    if (commit && name && name !== editing.title) onRename?.(editing, name);
+  }
+  const name = editing ? <input ref={field} className="wb-section-name nodrag nopan" maxLength={120} aria-label={label} defaultValue={editing.title}
+    onClick={event => event.stopPropagation()}
+    onKeyDown={event => {
+      event.stopPropagation();
+      if (event.nativeEvent.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return;
+      event.preventDefault();
+      const box = event.currentTarget.closest<HTMLElement>('.react-flow__node');
+      finish(event.key === 'Enter');
+      box?.focus({ preventScroll: true });
+    }}
+    onBlur={() => finish(true)} /> :
+    <strong title={title} onDoubleClick={event => {
+      if (!onRename) return;
+      event.stopPropagation();
+      if (!disabled) open();
+    }}>{title}</strong>;
+  return { name, open, editing: !!editing };
+}
+
+export function WhiteboardSectionSurface({ title, itemCount, name = <strong>{title}</strong> }: {
+  title: string; itemCount: number; name?: ReactNode }) {
   return <div className="wb-section-surface">
     <div className="wb-section-heading">
-      <strong>{title}</strong>
+      {name}
       <span>{itemCount}</span>
     </div>
   </div>;
 }
 
+function AreaSurface({ data }: { data: WhiteboardSectionData }) {
+  const tx = useWorkspaceText();
+  const { name } = useNameField(data, tx('Bereich umbenennen'));
+  return <WhiteboardSectionSurface title={data.section.title} itemCount={data.itemCount} name={name} />;
+}
+
 function ColumnSurface({ data }: { data: WhiteboardSectionData }) {
   const tx = useWorkspaceText();
   const { section, itemCount, insertAt, disabled } = data;
-  const [editing, setEditing] = useState<WhiteboardSection | null>(null);
-  function finishEditing(field: HTMLInputElement, commit: boolean) {
-    if (!editing || field.readOnly) return;
-    field.readOnly = true;
-    setEditing(null);
-    const title = field.value.trim();
-    if (commit && title && title !== editing.title) data.onRename?.(editing, title);
-  }
+  const { name, open, editing } = useNameField(data, tx('Spalte umbenennen'));
   return <div className="wb-section-surface wb-column-surface" data-drop={insertAt !== undefined || undefined}>
     <div className="wb-column-heading" title={tx('Spalte verschieben')}>
       <GripVertical size={18} aria-hidden="true" />
-      {editing ? <input autoFocus className="wb-column-name nodrag nopan" maxLength={120}
-        aria-label={tx('Spalte umbenennen')} defaultValue={editing.title}
-        onFocus={event => event.currentTarget.select()}
-        onClick={event => event.stopPropagation()}
-        onKeyDown={event => {
-          event.stopPropagation();
-          if (event.nativeEvent.isComposing) return;
-          if (event.key === 'Enter' || event.key === 'Escape') {
-            event.preventDefault();
-            finishEditing(event.currentTarget, event.key === 'Enter');
-          }
-        }}
-        onBlur={event => finishEditing(event.currentTarget, true)} /> :
-        <strong title={section.title} onDoubleClick={event => {
-          event.stopPropagation();
-          if (!disabled) setEditing(section);
-        }}>{section.title}</strong>}
+      {name}
       <span>{itemCount}</span>
       <button type="button" className="wb-rename-column nodrag nopan" title={tx('Spalte umbenennen')}
-        aria-label={tx('Spalte umbenennen')} disabled={disabled || !!editing}
-        onClick={event => { event.stopPropagation(); setEditing(section); }}>
+        aria-label={tx('Spalte umbenennen')} disabled={disabled || editing}
+        onClick={event => { event.stopPropagation(); open(); }}>
         <Pencil size={14} aria-hidden="true" />
       </button>
       <button type="button" className="nodrag nopan" title={tx('Notiz hinzufügen')} aria-label={tx('Notiz hinzufügen')}
-        disabled={disabled || !!editing} onClick={event => { event.stopPropagation(); data.onNote?.(section); }}>
+        disabled={disabled || editing} onClick={event => { event.stopPropagation(); data.onNote?.(section); }}>
         <Plus size={17} aria-hidden="true" />
       </button>
     </div>
@@ -112,6 +148,6 @@ export function WhiteboardSectionNode({ data, selected }: NodeProps<WhiteboardSe
   return <>
     <NodeResizer isVisible={selected} minWidth={260} minHeight={180} maxWidth={1400} maxHeight={1800}
       onResizeEnd={(_, size) => data.onResize(data.section.id, Math.round(size.width), Math.round(size.height), Math.round(size.x), Math.round(size.y))} />
-    <WhiteboardSectionSurface title={data.section.title} itemCount={data.itemCount} />
+    <AreaSurface data={data} />
   </>;
 }

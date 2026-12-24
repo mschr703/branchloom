@@ -180,7 +180,7 @@
   :root[data-theme] .board-page .board-filters:has(.review-toggle) .board-search {
     min-width: 90px; flex: 1 1 140px; width: auto;
   }
-  :root[data-theme] .board-page .board-filters:has(.review-toggle) .board-table-sort { min-width: 0; flex: 1 1 148px; }
+  :root[data-theme] .board-page .board-filters:has(.review-toggle) .board-table-sort { min-width: 0; flex: 1 1 118px; }
   :root[data-theme] .board-page .board-filters:has(.review-toggle) .board-table-sort select {
     min-width: 0; width: 100%; max-width: 145px;
   }

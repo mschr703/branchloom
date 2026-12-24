@@ -365,6 +365,7 @@ describe('Whiteboard planning surface', () => {
     const priorStudio = Object.getOwnPropertyDescriptor(window, 'studio');
     const priorAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
     let board: WhiteboardSnapshot = { nodes: [], edges: [], sections: [] };
+    const createWhiteboardFreeLine = vi.fn(async (input: object) => ({ id: 'line', ...input }));
     const createWhiteboardSection = vi.fn(async (input: Pick<WhiteboardSection, 'x' | 'y' | 'title' | 'layout'>) => {
       const section = { id: input.layout ? 'c1' : 's1', projectId: 'p', ...input, width: input.layout ? 372 : 340, height: input.layout ? 180 : 400,
         createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' };
@@ -380,7 +381,7 @@ describe('Whiteboard planning surface', () => {
     });
     const whiteboardImage = vi.fn(async () => 'data:image/png;base64,AAAA');
     Object.defineProperty(window, 'studio', { configurable: true, value: { whiteboard: vi.fn(async () => board), whiteboardFreeLines: vi.fn(async () => []),
-      previewRepoMap: vi.fn(async () => ({ nodes: [], edges: [] })), createWhiteboardSection, chooseWhiteboardImage, replaceWhiteboardImage, whiteboardImage } });
+      previewRepoMap: vi.fn(async () => ({ nodes: [], edges: [] })), createWhiteboardSection, createWhiteboardFreeLine, chooseWhiteboardImage, replaceWhiteboardImage, whiteboardImage } });
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     const drop = async (selector: string) => {
       if (selector.startsWith('.wb-tool-palette') && !host.querySelector('.wb-tool-palette'))
@@ -446,7 +447,7 @@ describe('Whiteboard planning surface', () => {
       expect(createWhiteboardSection).toHaveBeenLastCalledWith(expect.objectContaining({ layout: 'column', x: 314, y: 338 }));
       await act(async () => { host.querySelector<HTMLButtonElement>('.wb-selection-clear')!.click(); });
       await drop('.wb-tool-shortcut[aria-label="Linie zeichnen"]');
-      expect(host.querySelector<HTMLInputElement>('.wb-line-coordinates input')?.value).toBe('430');
+      expect(createWhiteboardFreeLine).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ x1: 430, x2: 570 }));
     } finally {
       await act(async () => { root.unmount(); });
       if (priorStudio) Object.defineProperty(window, 'studio', priorStudio); else Reflect.deleteProperty(window, 'studio');
@@ -1196,7 +1197,7 @@ describe('Whiteboard columns', () => {
     const { host } = await renderBoard(() => ({ nodes: [], edges: [], sections: [saved] }), { updateWhiteboardSection });
     const rename = async (key: 'Escape' | 'Enter') => {
       await act(async () => { host.querySelector('.wb-column-heading strong')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); });
-      const field = host.querySelector<HTMLInputElement>('.wb-column-name')!;
+      const field = host.querySelector<HTMLInputElement>('.wb-section-name')!;
       expect(document.activeElement).toBe(field);
       expect(field.value).toBe(column.title);
       await act(async () => {
@@ -1209,6 +1210,56 @@ describe('Whiteboard columns', () => {
     await rename('Enter');
     expect(updateWhiteboardSection).toHaveBeenCalledExactlyOnceWith({ projectId: 'p', id: column.id, title: 'Review notes', expectedUpdatedAt: column.updatedAt });
     expect(host.querySelector('.wb-column-heading strong')?.textContent).toBe('Review notes');
+  });
+
+  it.each([['column', '.wb-tool-shortcut[data-tool="column"]', 'Neue Spalte'],
+    ['area', '.wb-tool-palette [data-wb-tool="section"]', 'Neuer Bereich']])('lets the name of a new %s be typed at once', async (kind, tool, given) => {
+    let sections: WhiteboardSection[] = [];
+    const createWhiteboardSection = vi.fn(async (input: Partial<WhiteboardSection>) => {
+      const saved = { ...column, layout: undefined, ...input }; sections = [saved]; return saved;
+    });
+    const updateWhiteboardSection = vi.fn(async (input: Partial<WhiteboardSection>) => {
+      sections = [{ ...sections[0]!, ...input, updatedAt: '2026-01-02T00:00:00.000Z' }]; return sections[0]!;
+    });
+    const { host } = await renderBoard(() => ({ nodes: [], edges: [], sections }), { createWhiteboardSection, updateWhiteboardSection });
+    if (kind === 'area') await act(async () => host.querySelector<HTMLButtonElement>('.wb-tool-add')!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>(tool)!.click());
+    const field = host.querySelector<HTMLInputElement>('.wb-section-name')!;
+    expect(document.activeElement).toBe(field);
+    expect([field.value, field.selectionStart, field.selectionEnd]).toEqual([given, 0, given.length]);
+    await act(async () => { setText(field, 'Material'); field.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })); });
+    expect(updateWhiteboardSection).toHaveBeenCalledExactlyOnceWith({ projectId: 'p', id: column.id, title: 'Material', expectedUpdatedAt: column.updatedAt });
+    expect(host.querySelector('.wb-section-name')).toBeNull();
+    expect(host.querySelector('.wb-section-node strong')?.textContent).toBe('Material');
+    expect(host.querySelector<HTMLInputElement>('.wb-inspector [data-wb-field="title"]')?.value).toBe(kind === 'area' ? 'Material' : undefined);
+  });
+
+  it('starts the next column with the click that ends the typing, and saves the name after it', async () => {
+    let sections = [column];
+    let made = () => {};
+    const createWhiteboardSection = vi.fn((input: Partial<WhiteboardSection>) => new Promise(done => { made = () => {
+      const next = { ...column, ...input, id: 'next' }; sections = [...sections, next]; done(next);
+    }; }));
+    const updateWhiteboardSection = vi.fn();
+    const { host } = await renderBoard(() => ({ nodes: [], edges: [], sections }), { createWhiteboardSection, updateWhiteboardSection });
+    await act(async () => host.querySelector<HTMLButtonElement>('.wb-rename-column')!.click());
+    const field = host.querySelector<HTMLInputElement>('.wb-section-name')!;
+    const tool = host.querySelector<HTMLButtonElement>('.wb-tool-shortcut[data-tool="column"]')!;
+    await act(async () => { setText(field, 'Material'); tool.dispatchEvent(new Event('pointerdown', { bubbles: true })); field.blur(); });
+    await act(async () => { tool.dispatchEvent(new Event('pointerup', { bubbles: true })); tool.click(); await vi.advanceTimersByTimeAsync(1); });
+    expect(createWhiteboardSection).toHaveBeenCalledTimes(1);
+    expect(updateWhiteboardSection).not.toHaveBeenCalled();
+    await act(async () => made());
+    expect(updateWhiteboardSection).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: column.id, title: 'Material' }));
+    expect(host.querySelector<HTMLInputElement>('.wb-section-name')?.value).toBe('Spalte 2');
+  });
+
+  it('sets a new column below everything when there is no room beside it', async () => {
+    const wall = makeNode({ id: 'wall', x: -2_000, y: -2_000, width: 4_000, height: 4_100 });
+    const createWhiteboardSection = vi.fn(async (input: Partial<WhiteboardSection>) => ({ ...column, ...input }));
+    const { host } = await renderBoard(() => ({ nodes: [wall], edges: [], sections: [] }), { createWhiteboardSection });
+    await act(async () => host.querySelector<HTMLButtonElement>('.wb-tool-shortcut[data-tool="column"]')!.click());
+    expect(createWhiteboardSection).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ y: 2_132 }));
   });
 
   it('lets an empty note started from the heading leave the column before its first save', async () => {

@@ -176,7 +176,7 @@ export function WhiteboardBatchPreview<T>(props: BatchProps<T>) {
           </section>;
         })}
         {!candidates.length && !disabled && <p>{mode === 'local' ? tx('Für neue Aufgaben wähle freie Boxen oder Prozesse.')
-          : tx('Für neue Aufgaben wähle freie Bereiche oder Schritte.')}</p>}
+          : tx('Für neue Aufgaben wähle freie Boxen oder Schritte.')}</p>}
       </>}
     </div>
     {error || stale || (disabled && !done) ? <p role="alert">{stale ? changedText : failure || props.status || tx('Vorschau derzeit nicht verfügbar.')}</p> : null}

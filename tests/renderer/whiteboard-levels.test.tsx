@@ -169,8 +169,7 @@ describe('sub-boards on the local Whiteboard', () => {
     expect(whiteboardSnapshot(store, projectId).sections).toMatchObject([{ boardId: inner }]);
     await press(host.querySelector<HTMLElement>('[data-testid="pane"]')!);
     await press(host.querySelector<HTMLElement>('[data-tool="line"]')!);
-    await press(button('Linie in der Mitte entwerfen'));
-    await press(button('Linie übernehmen'));
+    await press(button('Linie in der Mitte anlegen'));
     expect(whiteboardFreeLines(store, projectId)).toMatchObject([{ boardId: inner }]);
     await press(button('Zurück zu Whiteboard'));
     expect(host.querySelectorAll('.wb-free-line')).toHaveLength(0);

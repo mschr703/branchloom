@@ -822,7 +822,7 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     return true;
   })()`);
 
-  // Draw a free annotation on the real Flow canvas. It must remain local until accepted.
+  // Draw a free annotation on the real Flow canvas. It is saved with the end of the drag, not before.
   const freeLineDrag = await runRenderer(`(async () => {
     const wait = async (predicate, label) => {
       for (let attempt = 0; attempt < 80; attempt++) {
@@ -869,36 +869,38 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
       modifiers: ['leftbuttondown'] });
     await pause(35);
   }
+  if (whiteboardFreeLines(store, project.id).length) throw new Error('Free-line drag wrote before the end of the drag.');
   window.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', x: freeLineDrag.x2, y: freeLineDrag.y2, clickCount: 1 });
-  const draftBounds = await runRenderer(`(async () => {
+  const lineBounds = await runRenderer(`(async () => {
     let lastBounds = null;
     for (let attempt = 0; attempt < 80; attempt++) {
-      const draft = document.querySelector('.wb-free-line.is-draft .wb-free-line-stroke');
-      const save = [...document.querySelectorAll('.wb-inspector button')].find((button) => button.textContent?.includes('Linie übernehmen'));
-      if (draft) {
-        if (!/^M[^MLCQZ]+L[^MLCQZ]+$/i.test(draft.getAttribute('d') ?? '')) throw new Error('Free line is not straight.');
-        const box = draft.getBoundingClientRect();
+      const line = document.querySelector('.wb-free-line.is-selected .wb-free-line-stroke');
+      if (line) {
+        if (!/^M[^MLCQZ]+L[^MLCQZ]+$/i.test(line.getAttribute('d') ?? '')) throw new Error('Free line is not straight.');
+        const box = line.getBoundingClientRect();
         lastBounds = { left: box.left, top: box.top, right: box.right, bottom: box.bottom };
       }
-      if (draft && save && !save.disabled) {
+      if (line && !document.querySelector('.wb-free-line.is-draft')) {
         if (Math.abs(lastBounds.left - ${freeLineDrag.x1}) <= 18 && Math.abs(lastBounds.top - ${freeLineDrag.y1}) <= 18
           && Math.abs(lastBounds.right - ${freeLineDrag.x2}) <= 18 && Math.abs(lastBounds.bottom - ${freeLineDrag.y2}) <= 18) return lastBounds;
       }
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
-    throw new Error('Pointer drag did not produce an aligned free-line draft: ' + JSON.stringify({ expected: ${JSON.stringify(freeLineDrag)}, lastBounds,
-      path: document.querySelector('.wb-free-line.is-draft .wb-free-line-stroke')?.getAttribute('d'),
+    throw new Error('Pointer drag did not produce an aligned free line: ' + JSON.stringify({ expected: ${JSON.stringify(freeLineDrag)}, lastBounds,
+      path: document.querySelector('.wb-free-line .wb-free-line-stroke')?.getAttribute('d'),
       inspector: document.querySelector('.wb-inspector')?.textContent?.slice(0, 300),
       pointerTrace: window.__whiteboardPointerTrace }));
   })()`);
-  if (Math.abs(draftBounds.left - freeLineDrag.x1) > 18 || Math.abs(draftBounds.top - freeLineDrag.y1) > 18
-    || Math.abs(draftBounds.right - freeLineDrag.x2) > 18 || Math.abs(draftBounds.bottom - freeLineDrag.y2) > 18)
-    throw new Error('Free-line draft is not aligned with the pointer path: ' + JSON.stringify({ draftBounds, freeLineDrag }));
+  if (Math.abs(lineBounds.left - freeLineDrag.x1) > 18 || Math.abs(lineBounds.top - freeLineDrag.y1) > 18
+    || Math.abs(lineBounds.right - freeLineDrag.x2) > 18 || Math.abs(lineBounds.bottom - freeLineDrag.y2) > 18)
+    throw new Error('Free line is not aligned with the pointer path: ' + JSON.stringify({ lineBounds, freeLineDrag }));
   const pointerTrace = await runRenderer('window.__whiteboardPointerTrace');
   if (!pointerTrace.some((event: { type: string; buttons: number }) => event.type === 'pointermove' && event.buttons === 1)
     || !pointerTrace.some((event: { type: string }) => event.type === 'pointerup'))
     throw new Error('Pointer drag was not completed with the left button held: ' + JSON.stringify(pointerTrace));
-  if (whiteboardFreeLines(store, project.id).length) throw new Error('Free-line drag wrote before acceptance.');
+  const drawn = whiteboardFreeLines(store, project.id);
+  if (drawn.length !== 1 || ![drawn[0]!.x1, drawn[0]!.y1, drawn[0]!.x2, drawn[0]!.y2].every(Number.isInteger))
+    throw new Error('The drawn line was not saved on whole coordinates: ' + JSON.stringify(drawn));
   await runRenderer(`(async () => {
     const group = (name) => document.querySelector('.wb-inspector [role="group"][aria-label="' + name + '"]');
     [...group('Linienstil').querySelectorAll('button')].find((button) => button.textContent?.includes('Gestrichelt'))?.click();
@@ -906,17 +908,13 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     for (let attempt = 0; attempt < 80; attempt++) {
       const dashed = [...group('Linienstil').querySelectorAll('button')].find((button) => button.textContent?.includes('Gestrichelt'));
       const arrow = [...group('Pfeilende').querySelectorAll('button')].find((button) => button.textContent?.includes('Mit Pfeil'));
-      if (dashed?.getAttribute('aria-pressed') === 'true' && arrow?.getAttribute('aria-pressed') === 'true') break;
+      if (dashed?.getAttribute('aria-pressed') === 'true' && arrow?.getAttribute('aria-pressed') === 'true'
+        && document.querySelector('.wb-free-line-stroke[stroke-dasharray]') && document.querySelector('.wb-free-line-arrow')) return true;
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
-    const save = [...document.querySelectorAll('.wb-inspector button')].find((button) => button.textContent?.includes('Linie übernehmen'));
-    save?.click();
-    for (let attempt = 0; attempt < 80; attempt++) {
-      if (!document.querySelector('.wb-free-line.is-draft') && document.querySelector('.wb-free-line-hit')) return true;
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-    throw new Error('Free-line save did not finish.');
+    throw new Error('Free-line style did not change on the canvas.');
   })()`);
+  for (let attempt = 0; attempt < 80 && whiteboardFreeLines(store, project.id)[0]?.endMarker !== 'arrow'; attempt++) await pause(50);
   const savedFreeLines = whiteboardFreeLines(store, project.id);
   if (savedFreeLines.length !== 1 || savedFreeLines[0]?.lineStyle !== 'dashed' || savedFreeLines[0]?.endMarker !== 'arrow')
     throw new Error('Free line style did not persist.');
@@ -944,8 +942,6 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     const group = document.querySelector('.wb-inspector [role="group"][aria-label="Linienstil"]');
     [...group.querySelectorAll('button')].find((button) => button.textContent?.includes('Durchgezogen'))?.click();
     await wait(() => [...group.querySelectorAll('button')].find((button) => button.textContent?.includes('Durchgezogen'))?.getAttribute('aria-pressed') === 'true', 'solid line selection');
-    const update = [...document.querySelectorAll('.wb-inspector button')].find((button) => button.textContent?.includes('Änderung speichern'));
-    update?.click();
     await wait(() => document.querySelector('.wb-free-line-stroke')?.getAttribute('stroke-dasharray') !== '6 4', 'updated line style');
     return true;
   })()`);

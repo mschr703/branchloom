@@ -45,10 +45,12 @@ import { WHITEBOARD_MAX_HEIGHT, WHITEBOARD_MAX_WIDTH, WHITEBOARD_MIN_HEIGHT, WHI
 import { RepoMapPreview } from './RepoMapPreview';
 import { repoMapOverview } from '../repo-map-overview';
 import { discussionNotePosition } from '../whiteboard-selection';
+import { useSectionNames } from '../whiteboard-names';
 import { keepMeasured, useBesideDetails, useCanvasGlide, useSoftSwap, motionTime } from '../whiteboard-motion';
 import { useWhiteboardFull } from '../whiteboard-full';
 import { discussionConnectionsCurrent, discussionIdeaSourceState, discussionSourceState, stageWhiteboardRevision, type StagedWhiteboardRevision, type WhiteboardRevisionParts } from '../whiteboard-proposal';
 import { WhiteboardImpactResult } from './WhiteboardImpactResult';
+import { WhiteboardLineDetails } from './WhiteboardLineDetails';
 import { WhiteboardFreeLineLayer, type WhiteboardFreeLineDraftView } from './WhiteboardFreeLineLayer';
 import { WHITEBOARD_COLUMN_PADDING, WHITEBOARD_COLUMN_WIDTH, WHITEBOARD_COLUMN_MIN_HEIGHT,
   whiteboardColumnNodeSize } from '../../shared/whiteboard-geometry';
@@ -240,7 +242,6 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
   const [lineMode, setLineMode] = useState(false);
   const [freeLineDraft, setFreeLineDraft] = useState<WhiteboardFreeLineDraftView | null>(null);
   const [selectedFreeLineId, setSelectedFreeLineId] = useState<string | null>(null);
-  const [freeLineEdit, setFreeLineEdit] = useState<WhiteboardFreeLineDraftView | null>(null);
   const [flowNodes, setFlowNodes, changeSaved] = useNodesState<Node>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [insertion, setInsertion] = useState<ColumnDrop | null>(null);
@@ -351,6 +352,8 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
   const focusedOpenNode = useRef<string | null>(null);
   const [flowReady, setFlowReady] = useState(false);
   const linePointer = useRef<number | null>(null);
+  const lineSaves = useRef(Promise.resolve());
+  const lineVersions = useRef(new Map<string, string>());
   const latestProjectId = useRef(projectId);
   latestProjectId.current = projectId;
   const latestDiscussionEvidence = useRef({ board, snapshot });
@@ -412,7 +415,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
     setEditing(''); setToolPaletteOpen(false); setBatchOpen(false);
     setSelected(null); setSelectedSectionId(null); setAreaHistory([]); setPendingRevision(null); setRevisionNotice(false);
     setNodeQuery(''); setNodeFocusId(null);
-    setFreeLines([]); setFreeLineDraft(null); setSelectedFreeLineId(null); setFreeLineEdit(null); setLineMode(false); linePointer.current = null;
+    setFreeLines([]); setFreeLineDraft(null); setSelectedFreeLineId(null); setLineMode(false); linePointer.current = null;
     setSelectedEdge(null);
     connectionIndexFocus.current = false;
     promotionRequest.current++; setCardDraft(null); setPromoteOpen(false); setPromoteColumnId(''); setPromotionPreview(null); setPromotionError(''); setPromotionBusy(false);
@@ -487,6 +490,8 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
     [showRepository, automaticProposalProjectId, projectId, automaticProposal]);
   const previewNode = overview?.nodes.find((node) => node.id === selectedProposal) ?? null;
 
+  const names = useSectionNames(whole.sections ?? [], !busy && !autoSaving && !loading, (section, title) =>
+    run(() => window.studio.updateWhiteboardSection({ projectId, id: section.id, title, expectedUpdatedAt: section.updatedAt })));
   useEffect(() => {
     if (showRepository) {
       setFlowNodes(overview?.nodes.map((item) => ({ id: item.id, position: { x: item.x, y: item.y }, data: {
@@ -496,8 +501,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
     }
     const sectionNodes = createWhiteboardSectionNodes({ sections: board.sections ?? [], nodes: board.nodes, selectedSectionId,
       t, columnLabel: tx('Spalte'), disabled: busy || autoSaving || hasNodeDraft || selectArea || sketching || !!newEdgeDraft || lineMode,
-      onRename: (section, title) => void run(() => window.studio.updateWhiteboardSection({
-        projectId, id: section.id, title, expectedUpdatedAt: section.updatedAt })),
+      names,
       onNote: section => { if (!newNodeDraft && mayLeaveNode()) addNode('note', undefined, 340, section); },
       onResize: (id, width, height, x, y) => { const section = board.sections?.find((item) => item.id === id); if (!section) return;
         void run(() => window.studio.updateWhiteboardSection({ projectId, id, width, height, x, y, expectedUpdatedAt: section.updatedAt })); } });
@@ -549,7 +553,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
         {inside && <SubBoardFoot title={item.title} inside={inside} />}</div></>,
     }, className: `wb-node${inColumn ? ' wb-column-member' : ''} wb-node-${item.materialUrl ? 'material' : item.reference?.kind ?? 'note'} wb-shape-${item.shape}${inside ? ' wb-node-board' : item.contentKind === 'checklist' ? ' wb-node-checklist' : item.contentKind === 'image' ? ' wb-node-image' : ''}${item.reference ? ' wb-node-linked' : ''}${item.planState === 'draft' ? ' wb-node-draft' : ''}${areaFocusId === item.id ? ' wb-node-discussion-focus' : ''}${nodeFocusId === item.id ? ' wb-node-search-focus' : ''}` };
     })]));
-  }, [t, tx, shapeOptions, board.nodes, board.edges, newEdgeDraft, lineMode, board.sections, overview, showRepository, snapshot.cards, snapshot.columns, selected, editing, focusEditor, typed, selectedSectionId, busy, autoSaving, selectArea, hasNodeDraft, areaIds, areaFocusId, nodeFocusId, draft, moveDraft, dropped, sizeFields, imageUrls, imageErrors, contents, levelText]);
+  }, [t, tx, shapeOptions, board.nodes, board.edges, newEdgeDraft, lineMode, board.sections, names, overview, showRepository, snapshot.cards, snapshot.columns, selected, editing, focusEditor, typed, selectedSectionId, busy, autoSaving, selectArea, hasNodeDraft, areaIds, areaFocusId, nodeFocusId, draft, moveDraft, dropped, sizeFields, imageUrls, imageErrors, contents, levelText]);
 
   const expectedIds = useMemo(() => showRepository ? (overview?.nodes ?? []).map((node) => node.id)
     : [...(board.sections ?? []).map((section) => `whiteboard-section:${section.id}`), ...board.nodes.map((node) => node.id)],
@@ -672,8 +676,6 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
     connectionIndexFocus.current = false;
   }, [edge?.id]);
   const selectedFreeLine = freeLines.find((item) => item.id === selectedFreeLineId) ?? null;
-  useEffect(() => { setFreeLineEdit(selectedFreeLine ? { x1: selectedFreeLine.x1, y1: selectedFreeLine.y1, x2: selectedFreeLine.x2, y2: selectedFreeLine.y2,
-    lineStyle: selectedFreeLine.lineStyle, endMarker: selectedFreeLine.endMarker, label: selectedFreeLine.label } : null); }, [selectedFreeLine?.id, selectedFreeLine?.updatedAt]);
   useEffect(() => { setEdgeAppearance(edge ? { label: edge.label, lineStyle: edge.lineStyle, endMarker: edge.endMarker } : { label: '', lineStyle: 'solid', endMarker: 'none' }); }, [edge?.id, edge?.updatedAt]);
   useEffect(() => { edgeDependencyRequest.current++; setEdgeDependencyDirection('source-before-target'); setEdgeDependencyPreview(null); setEdgeDependencyError(''); setEdgeDependencyBusy(false); }, [edge?.id, edge?.updatedAt]);
   const edgeAppearanceDirty = Boolean(edge && (edgeAppearance.label !== edge.label || edgeAppearance.lineStyle !== edge.lineStyle || edgeAppearance.endMarker !== edge.endMarker));
@@ -688,18 +690,14 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
   useBesideDetails(inspectorVisible, selected, flowApi, canvasRef);
   const sectionDirty = Boolean(selectedSection && (sectionFields.title !== selectedSection.title
     || sectionFields.width !== String(selectedSection.width) || sectionFields.height !== String(selectedSection.height)));
-  const freeLineDirty = Boolean(selectedFreeLine && freeLineEdit && (freeLineEdit.x1 !== selectedFreeLine.x1
-    || freeLineEdit.y1 !== selectedFreeLine.y1 || freeLineEdit.x2 !== selectedFreeLine.x2 || freeLineEdit.y2 !== selectedFreeLine.y2
-    || freeLineEdit.label !== selectedFreeLine.label || freeLineEdit.lineStyle !== selectedFreeLine.lineStyle
-    || freeLineEdit.endMarker !== selectedFreeLine.endMarker));
-  const canMove = !snapshot.team && !busy && !loading && !areaBusy && !autoSaving && !contentDirty && !geometryPending && !sectionDirty && !freeLineDirty
+  const canMove = !snapshot.team && !busy && !loading && !areaBusy && !autoSaving && !contentDirty && !geometryPending && !sectionDirty
     && !newNodeDraft && !newEdgeDraft && !freeLineDraft && !review.open && !showRepository;
   const wbLabels = useWhiteboardLabels();
   const extraDraft = Boolean(newNodeDraft && (newNodeDraft.description.trim() || newNodeDraft.materialUrl.trim()
     || newNodeDraft.checklistItems.some(item => item.text.trim()) || newNodeDraft.referenceKind !== 'none'));
   const readyForCanvasAction = !busy && !loading && !autoSaving && !showRepository && !selectArea && !sketching && !lineMode
     && !newNodeDraft && !newEdgeDraft && !freeLineDraft && !contentDirty && !geometryPending
-    && !edgeAppearanceDirty && !sectionDirty && !freeLineDirty && !cardDraft && !impactCardDraft;
+    && !edgeAppearanceDirty && !sectionDirty && !cardDraft && !impactCardDraft;
   /** Text that is still open is saved or asked about when a card is placed. These edits have to end first. */
   const inboxBlocked = loading || areaBusy || lineMode || batchOpen || review.open || !!levelMove.open
     || Boolean(newEdgeDraft || freeLineDraft || cardDraft || impactCardDraft);
@@ -716,7 +714,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
       if ((!newEdgeDraft.label.trim() && newEdgeDraft.lineStyle === 'solid' && newEdgeDraft.endMarker === 'none') || window.confirm(tx('Entwurf verwerfen') + '?')) cancelConnection();
     } : undefined,
   });
-  const unsavedWhiteboardWorkOutsideCardDraft = Boolean(extraDraft || (contentDirty && revisionNotice) || geometryPending || edgeAppearanceDirty || sectionDirty || freeLineDirty
+  const unsavedWhiteboardWorkOutsideCardDraft = Boolean(extraDraft || (contentDirty && revisionNotice) || geometryPending || edgeAppearanceDirty || sectionDirty
     || (newNodeDraft && newNodeDraft.title.trim()) || newEdgeDraft || freeLineDraft);
   const unsavedWhiteboardWork = Boolean(unsavedWhiteboardWorkOutsideCardDraft || cardDraft || impactCardDraft);
   useArrivingPlaces(places, readyForCanvasAction && !inboxBlocked && !unsavedWhiteboardWork && !editing && !connector.picking);
@@ -1137,18 +1135,20 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
       node.x < candidate.x + width + 20 && node.x + (node.width ?? 220) > candidate.x - 20
       && node.y < candidate.y + height + 20 && node.y + (node.height ?? 110) > candidate.y - 20)
       && !(board.sections ?? []).some((section) => section.x < candidate.x + width + 20 && section.x + section.width > candidate.x - 20
-        && section.y < candidate.y + height + 20 && section.y + section.height > candidate.y - 20)) ?? base;
+        && section.y < candidate.y + height + 20 && section.y + section.height > candidate.y - 20))
+      // Never on top of what is there already.
+      ?? (dropPoint ? base : { x: base.x, y: Math.max(...[...board.nodes, ...board.sections ?? []].map(item => item.y + (item.height ?? 110))) + 32 });
     await run(async () => {
       const existing = board.sections?.filter(item => item.layout === 'column').length ?? 0;
       const created = await window.studio.createWhiteboardSection(column
         ? { projectId, layout: 'column', title: existing ? tx('Spalte') + ' ' + (existing + 1) : tx('Neue Spalte'), ...location, ...onLevel }
         : { projectId, title: t('Neuer Bereich'), ...location, ...onLevel });
       if (latestProjectId.current !== projectId) return;
-      if (column) {
-        setToolPaletteOpen(false);
-        if (!dropPoint) follow({ x: location.x + width / 2, y: location.y + 20 }, { x: location.x + width / 2, y: location.y + height / 2 });
-      }
+      setToolPaletteOpen(false);
+      const middle = location.x + width / 2;
+      if (!dropPoint) for (const y of [location.y + 20, location.y + height]) follow({ x: middle, y }, { x: middle, y: location.y + height / 2 });
       setSelectedSectionId(created.id); setSelected(null); setSelectedEdge(null); setCanvasMode('board');
+      names.startNaming(created.id);
     });
   }
 
@@ -1268,15 +1268,15 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
   }
 
   function startLineAt(dropPoint: { x: number; y: number }) {
-    const center = flowApi.current?.screenToFlowPosition(dropPoint);
-    const x = Math.round(center?.x ?? 0);
-    const y = Math.round(center?.y ?? 0);
-    setFreeLineDraft({ x1: x - 70, y1: y, x2: x + 70, y2: y, lineStyle: 'solid', endMarker: 'none', label: '' });
-    setLineMode(false);
+    const { x, y } = onGrid(flowApi.current?.screenToFlowPosition(dropPoint) ?? { x: 0, y: 0 });
+    void addFreeLine({ x1: x - 70, y1: y, x2: x + 70, y2: y, lineStyle: 'solid', endMarker: 'none', label: '' });
   }
 
+  function onGrid({ x, y }: { x: number; y: number }) { return { x: Math.round(x), y: Math.round(y) }; }
+
   function linePoint(event: React.PointerEvent<HTMLDivElement>) {
-    return flowApi.current?.screenToFlowPosition({ x: event.clientX, y: event.clientY });
+    const point = flowApi.current?.screenToFlowPosition({ x: event.clientX, y: event.clientY });
+    return point && onGrid(point);
   }
 
   function startLinePointer(event: React.PointerEvent<HTMLDivElement>) {
@@ -1302,40 +1302,55 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
     const point = linePoint(event);
     const next = freeLineDraft && point ? { ...freeLineDraft, x2: point.x, y2: point.y } : null;
     if (!next || !validFreeLine(next)) { setFreeLineDraft(null); setError(t('Linie zu kurz oder zu lang. Erlaubt sind 8–{0} px.', MAX_WHITEBOARD_FREE_LINE_LENGTH)); return; }
-    setFreeLineDraft(next); setLineMode(false); setError('');
+    void addFreeLine(next);
   }
 
-  async function saveFreeLine() {
-    if (!freeLineDraft || !validFreeLine(freeLineDraft) || busy) return;
-    const pending = freeLineDraft;
+  /** A line is there as soon as it is drawn. The drawn one stays in sight until the saved one takes its place. */
+  async function addFreeLine(line: WhiteboardFreeLineDraftView) {
+    if (busy) return;
+    let saved = false;
+    setFreeLineDraft(line); setLineMode(false);
     await run(async () => {
-      const created = await window.studio.createWhiteboardFreeLine({ projectId, ...pending, ...onLevel });
-      if (latestProjectId.current === projectId) { setFreeLineDraft(null); setSelectedFreeLineId(created.id); }
+      const { id } = await window.studio.createWhiteboardFreeLine({ projectId, ...line, ...onLevel });
+      saved = true;
+      if (latestProjectId.current === projectId) setSelectedFreeLineId(id);
     });
+    if (saved && latestProjectId.current === projectId) setFreeLineDraft(null);
   }
 
-  async function updateFreeLine() {
-    if (!selectedFreeLine || !freeLineEdit || !validFreeLine(freeLineEdit) || busy) return;
-    const id = selectedFreeLine.id;
-    const expectedUpdatedAt = selectedFreeLine.updatedAt;
-    setBusy(true); setError('');
-    try { await window.studio.updateWhiteboardFreeLine({ projectId, id, expectedUpdatedAt, ...freeLineEdit }); await reload(); }
-    catch (reason) { setError(message(reason)); if (message(reason).includes('changed since the draft')) { try { await reload(); } catch { /* Keep the original error visible. */ } } }
-    finally { if (latestProjectId.current === projectId) setBusy(false); }
+  /** Shown at once and saved one after the other, so that a quick second change does not collide with the first. */
+  function updateFreeLine(patch: Partial<WhiteboardFreeLineDraftView>): boolean {
+    if (!selectedFreeLine) return false;
+    const { id } = selectedFreeLine;
+    if (!validFreeLine({ ...selectedFreeLine, ...patch })) { setError(t('Linie zu kurz oder zu lang. Erlaubt sind 8–{0} px.', MAX_WHITEBOARD_FREE_LINE_LENGTH)); return false; }
+    setFreeLines(lines => lines.map(line => line.id === id ? { ...line, ...patch } : line)); setError('');
+    const version = lineVersions.current.get(id) ?? selectedFreeLine.updatedAt;
+    lineVersions.current.set(id, version);
+    lineSaves.current = lineSaves.current.then(async () => {
+      try {
+        const saved = await window.studio.updateWhiteboardFreeLine({ projectId, id, expectedUpdatedAt: lineVersions.current.get(id) ?? version, ...patch });
+        lineVersions.current.set(id, saved.updatedAt);
+      } catch (reason) { if (latestProjectId.current === projectId) setError(message(reason)); }
+    });
+    const last = lineSaves.current;
+    void last.then(async () => {
+      if (lineSaves.current !== last || latestProjectId.current !== projectId) return;
+      await reload().catch(() => { /* Keep the original error visible. */ });
+      if (lineSaves.current === last) lineVersions.current.clear();
+    });
+    return true;
   }
 
   async function deleteFreeLine() {
     if (!selectedFreeLine || busy || !window.confirm(t('Freie Linie entfernen?'))) return;
     const id = selectedFreeLine.id;
-    const expectedUpdatedAt = selectedFreeLine.updatedAt;
     setBusy(true); setError('');
+    // Leaving a field for this button saves the field first.
+    await lineSaves.current;
+    const expectedUpdatedAt = lineVersions.current.get(id) ?? selectedFreeLine.updatedAt;
     try { await window.studio.deleteWhiteboardFreeLine({ projectId, id, expectedUpdatedAt }); setSelectedFreeLineId(null); await reload(); }
     catch (reason) { setError(message(reason)); if (message(reason).includes('changed since the draft')) { try { await reload(); } catch { /* Keep the original error visible. */ } } }
     finally { if (latestProjectId.current === projectId) setBusy(false); }
-  }
-
-  function freeLineCoordinates(value: WhiteboardFreeLineDraftView, onChange: (next: WhiteboardFreeLineDraftView) => void) {
-    return <div className="wb-line-coordinates" role="group" aria-label={t('Linienkoordinaten')} data-wb-field="coordinates" tabIndex={-1}>{(['x1', 'y1', 'x2', 'y2'] as const).map((key) => <label key={key}>{key.toUpperCase()}<input type="number" min={-100000} max={100000} step="1" value={value[key]} onChange={(event) => onChange({ ...value, [key]: Number(event.target.value) })} /></label>)}</div>;
   }
 
   function clearAreaSelection() {
@@ -1664,12 +1679,13 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
 
   function focusDetail(field: string) {
     const target = inspectorRef.current?.querySelector<HTMLElement>(`[data-wb-field="${field}"]`);
+    target?.closest('details')?.setAttribute('open', '');
     target?.scrollIntoView?.({ block: 'nearest' });
     target?.focus();
   }
 
   function mayLeaveNode(nextNodeId: string | null = null): boolean {
-    if (newEdgeDraft || edgeAppearanceDirty || sectionDirty || freeLineDirty || cardDraft || impactCardDraft) {
+    if (newEdgeDraft || edgeAppearanceDirty || sectionDirty || cardDraft || impactCardDraft) {
       if (busy || !window.confirm(t('Ungespeicherte Whiteboard-Änderungen verwerfen?'))) return false;
       if (newEdgeDraft) cancelConnection();
       setCardDraft(null); setImpactCardDraft(null);
@@ -1949,7 +1965,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
     column: shortcutsEnabled && !snapshot.team ? () => void addSection(undefined, true) : undefined,
     line: shortcutsEnabled ? toggleLineMode : undefined,
     connect: connector.available && !toolPaletteOpen ? toggleConnector : undefined,
-    escape: selectArea && !areaBusy ? toggleAreaMode : undefined,
+    escape: selectArea && !areaBusy ? toggleAreaMode : lineMode ? toggleLineMode : undefined,
     undo: stepsEnabled && board.history?.undo ? () => void step('undo') : undefined,
     redo: stepsEnabled && board.history?.redo ? () => void step('redo') : undefined,
     full: full.toggle,
@@ -2102,7 +2118,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
             if (!subBoard && event.target instanceof HTMLElement && (event.target.tagName === 'STRONG' || event.detail === 2)) setEditing(node.id);
             setSelected(node.id); setSelectedSectionId(null); setRevisionNotice(false); } setSelectedEdge(null); setSelectedFreeLineId(null); setCardDraft(null); }}
           onEdgeClick={(_event, clicked) => { if (overview || newEdgeDraft || review.open || !leaveNewDraft() || !mayLeaveNode()) return; connector.stop(); discardMoveDraft(); setSelectedEdge(clicked.id); setSelected(null); setSelectedSectionId(null); setSelectedFreeLineId(null); setCardDraft(null); }}
-          onPaneClick={(event) => { setToolPaletteOpen(false); if (connector.picking) { connector.stop(); return; } if (!leaveNewDraft()) return; if (!selectArea && !mayLeaveNode()) return; if (event.detail === 2 && !busy && !showRepository && !selectArea && !freeLineDraft && !lineMode) { addNode('note', { x: event.clientX, y: event.clientY }); return; } if (!selectArea) { discardMoveDraft(); setSelected(null); setSelectedSectionId(null); setSelectedEdge(null); setSelectedProposal(null); setCardDraft(null); } }}
+          onPaneClick={(event) => { setToolPaletteOpen(false); if (connector.picking) { connector.stop(); return; } if (!leaveNewDraft()) return; if (!selectArea && !mayLeaveNode()) return; if (event.detail === 2 && !busy && !showRepository && !selectArea && !freeLineDraft && !lineMode) { addNode('note', { x: event.clientX, y: event.clientY }); return; } if (!selectArea) { discardMoveDraft(); setSelected(null); setSelectedSectionId(null); setSelectedEdge(null); setSelectedFreeLineId(null); setSelectedProposal(null); setCardDraft(null); } }}
           onSelectionChange={({ nodes }) => {
             // The canvas repeats its old selection before it shows the boxes of a new one.
             if (!selectArea || showRepository || batchOpen || review.open || areaIds.some(id => !flowApi.current?.getNode(id))) return;
@@ -2150,7 +2166,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
             onBusyChange={setBusy} onReload={async (focus) => { if (focus) fittedCanvas.current = null; await reload(); }} />}</>}
         </WhiteboardInbox> : null}
         {!loading && overview && overview.nodes.length > 0 ? <div className="wb-source-banner" role="status"><strong>{t('Vorschau aus Git')}</strong><span>{t('{0} von {1} Pfaden', overview.nodes.length, automaticProposal?.nodes.length ?? 0)} · {t('nicht gespeichert')}</span></div> : null}
-        {!loading && !showRepository && !review.open && !board.nodes.length && !(board.sections?.length ?? 0) && !newNodeDraft && !freeLineDraft && !(boardId && (freeLines.length || lineMode)) ? <div className="wb-welcome"><strong>{boardId ? levelText.emptyTitle(levels.path.at(-1)!.title) : tx('Hier beginnt der Plan.')}</strong><p>{boardId ? levelText.emptyText : tx('Eine Notiz reicht. Ordne Gedanken frei an, verbinde sie später oder besprich einen ausgewählten Bereich.')}</p><div><button type="button" className="primary-button" onClick={() => addNode('note')}><Plus size={16} aria-hidden="true" /> {t('Notiz beginnen')}</button>{!boardId && <button type="button" className="text-button" onClick={switchCanvasMode}>{tx('Git-Struktur ansehen')}</button>}</div><small>{t('Doppelklick auf die Fläche fügt ebenfalls eine Notiz hinzu.')}</small></div> : null}
+        {!loading && !showRepository && !review.open && !board.nodes.length && !(board.sections?.length ?? 0) && !newNodeDraft && !freeLineDraft && !freeLines.length && !lineMode ? <div className="wb-welcome"><strong>{boardId ? levelText.emptyTitle(levels.path.at(-1)!.title) : tx('Hier beginnt der Plan.')}</strong><p>{boardId ? levelText.emptyText : tx('Eine Notiz reicht. Ordne Gedanken frei an, verbinde sie später oder besprich einen ausgewählten Bereich.')}</p><div><button type="button" className="primary-button" onClick={() => addNode('note')}><Plus size={16} aria-hidden="true" /> {t('Notiz beginnen')}</button>{!boardId && <button type="button" className="text-button" onClick={switchCanvasMode}>{tx('Git-Struktur ansehen')}</button>}</div><small>{t('Doppelklick auf die Fläche fügt ebenfalls eine Notiz hinzu.')}</small></div> : null}
         {!loading && showRepository && !overview?.nodes.length ? <div className="wb-empty"><strong>{automaticMapBusy ? t('Git-Struktur wird gelesen…') : automaticMapError ? t('Git-Struktur nicht verfügbar.') : t('Keine geeigneten Git-Pfade.')}</strong><span>{automaticMapError ? t('Die Arbeitsfläche bleibt erhalten. Du kannst zu ihr zurückkehren oder eigene Boxen anlegen.') : t('Nur versionierte Projektpfade erscheinen in dieser Vorschau. Es wird nichts gespeichert.')}</span></div> : null}
       </div>
       {inspectorVisible ? <aside ref={inspectorRef} className="wb-inspector" aria-label={t('Whiteboard-Details')}>
@@ -2169,17 +2185,11 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
           onCancel={() => { levelMove.close(); canvasRef.current?.querySelector<HTMLElement>('[data-wb-move]')?.focus(); }}
           boards={board.nodes.filter(node => node.subBoard && !markedItems.nodeIds.includes(node.id)).map(({ id, title }) => ({ id, title, holds: levelText.count(contents.get(id)!) }))}
           above={boardId ? { id: levels.path.at(-2)?.id ?? null, title: levels.path.at(-2)?.title ?? 'Whiteboard' } : undefined} />
-        : lineMode ? <><h3>{tx('Linie zeichnen')}</h3><p>{t('Ziehe eine gerade Linie auf der Arbeitsfläche. Die Linie bleibt Entwurf, bis du sie übernimmst. Für die Tastatur kannst du eine Linie in der Mitte anlegen und ihre Koordinaten anpassen.')}</p><button type="button" className="secondary-button" onClick={startKeyboardLine}>{t('Linie in der Mitte entwerfen')}</button><button type="button" className="text-button" onClick={() => { setLineMode(false); setFreeLineDraft(null); }}>{t('Zeichnen beenden')}</button></>
-        : freeLineDraft ? <><h3>{t('Freie Linie')} · {tx('Entwurf')}</h3><p>{t('Nur auf dieser Arbeitsfläche sichtbar, noch nicht gespeichert. Eine freie Linie erzeugt keine Aufgabenabhängigkeit.')}</p>
-          {freeLineCoordinates(freeLineDraft, setFreeLineDraft)}
-          <label>{t('Bezeichnung, optional')}<input data-wb-field="title" maxLength={120} value={freeLineDraft.label} onChange={(event) => setFreeLineDraft({ ...freeLineDraft, label: event.target.value })} /></label>
-          <EdgeAppearancePicker value={freeLineDraft} onChange={(patch) => setFreeLineDraft((current) => current ? { ...current, ...patch } : null)} disabled={busy} />
-          <div className="wb-actions"><button className="primary-button" type="button" disabled={busy || !validFreeLine(freeLineDraft)} onClick={() => void saveFreeLine()}>{t('Linie übernehmen')}</button><button className="text-button" type="button" onClick={() => setFreeLineDraft(null)}>{tx('Entwurf verwerfen')}</button></div></>
-        : selectedFreeLine && freeLineEdit ? <><h3>{t('Freie Linie')}</h3><p>{t('Unabhängige Skizzenlinie. Sie verknüpft keine Boxen oder Board-Karten.')}</p>
-          {freeLineCoordinates(freeLineEdit, setFreeLineEdit)}
-          <label>{t('Bezeichnung, optional')}<input data-wb-field="title" maxLength={120} value={freeLineEdit.label} onChange={(event) => setFreeLineEdit({ ...freeLineEdit, label: event.target.value })} /></label>
-          <EdgeAppearancePicker value={freeLineEdit} onChange={(patch) => setFreeLineEdit((current) => current ? { ...current, ...patch } : null)} disabled={busy} />
-          <div className="wb-actions"><button className="primary-button" type="button" disabled={busy || !validFreeLine(freeLineEdit)} onClick={() => void updateFreeLine()}>{tx('Änderung speichern')}</button><button className="secondary-button wb-danger" type="button" disabled={busy} onClick={() => void deleteFreeLine()}><Trash2 size={14} /> {t('Linie entfernen')}</button></div></>
+        : lineMode ? <><h3>{tx('Linie zeichnen')}</h3><p>{t('Ziehe eine gerade Linie auf der Fläche.')}</p>
+          <button type="button" className="secondary-button" onClick={startKeyboardLine}>{t('Linie in der Mitte anlegen')}</button><button type="button" className="text-button" onClick={() => { setLineMode(false); setFreeLineDraft(null); }}>{t('Zeichnen beenden')}</button></>
+        : freeLineDraft ? <><h3>{t('Freie Linie')}</h3>{!busy && <><p>{t('Die Linie ist noch nicht gespeichert.')}</p>
+          <div className="wb-actions"><button className="primary-button" type="button" onClick={() => void addFreeLine(freeLineDraft)}>{tx('Erneut versuchen')}</button><button className="text-button" type="button" onClick={() => setFreeLineDraft(null)}>{tx('Entwurf verwerfen')}</button></div></>}</>
+        : selectedFreeLine ? <WhiteboardLineDetails key={selectedFreeLine.id} line={selectedFreeLine} disabled={busy} onSave={updateFreeLine} onRemove={() => void deleteFreeLine()} />
         : newNodeDraft ? <><h3>{newNodeDraft.contentKind === 'checklist' ? tx('Aufgabenliste') : newNodeDraft.shape === 'note' ? tx('Notiz') : tx('Neues Element')} · {tx('Entwurf')}</h3><p>{newNodeDraft.requiresReview ? t('Prüfe den Vorschlag. Erst beim Speichern entsteht eine Notiz auf dem Whiteboard.') : t('Schreibe direkt auf der Fläche. Dein Inhalt wird automatisch als Entwurf gespeichert. Die Übernahme in den Plan bleibt eine eigene Entscheidung.')}</p>
           {newNodeDraft.contentKind === 'checklist' ? null : newNodeDraft.shape === 'note' ? <label>{tx('Gedanke')}<NoteText data-wb-field="title" rows={6} value={newNodeDraft} onChange={(fields) => setNewNodeDraft({ ...newNodeDraft, ...fields })} placeholder={t('Ein Gedanke genügt. Weitere Zeilen bleiben in derselben Notiz.')} /></label> : <><label>{tx('Titel')}<input data-wb-field="title" maxLength={120} value={newNodeDraft.title} onChange={(event) => setNewNodeDraft({ ...newNodeDraft, title: event.target.value })} /></label><label>{tx('Beschreibung')}<textarea maxLength={2000} rows={4} value={newNodeDraft.description} onChange={(event) => setNewNodeDraft({ ...newNodeDraft, description: event.target.value })} /></label></>}
           {newNodeDraft.requiresReview && (

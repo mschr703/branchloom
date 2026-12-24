@@ -1,6 +1,6 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
-import { ListFilter, X } from 'lucide-react';
+import { FilterX, ListFilter, X } from 'lucide-react';
 import type { CardPriority } from '../../shared/types';
 import { boardCount, boardLabels } from '../board-language';
 import type { LanguagePreference } from '../language';
@@ -67,6 +67,10 @@ const priorityColors = { urgent: 'red', high: 'orange', medium: 'lilac', low: 'd
 export const PriorityMark = ({ priority }: { priority: CardPriority }) => priority === 'none' ? null
   : <i className="label-mark" data-label-color={priorityColors[priority]} aria-hidden="true" />;
 
+/** The place for what is filtered stays free beside the buttons. So a filter moves neither them nor the board below. */
+export const FilterBar = ({ active, children }: { active: ReactNode; children: ReactNode }) =>
+  <div className="board-filter-bar">{children}<div className="board-filter-place">{active}</div></div>;
+
 export interface ActiveFilter { field: string; name: string; clear: () => void }
 
 /** What is filtered right now. Every filter goes away on its own, or all of them together with the search. */
@@ -79,8 +83,9 @@ export function ActiveFilters({ language, count, active, reset }: { language: La
   };
   return <span className="board-filter-count board-active-filters">
     <span role="status" aria-live="polite">{boardCount(language, 'matches', count)}</span>
-    {active.map(({ field, name, clear }) => <button key={field} type="button" className="active-filter" aria-label={t.remove.replace('{name}', () => field + ': ' + name)}
-      onClick={event => change(event.currentTarget, clear)}><bdi>{field}: <b>{name}</b></bdi><X size={13} aria-hidden /></button>)}
-    <button type="button" className="text-button" aria-label={t.reset} title={t.reset} onClick={event => change(event.currentTarget, reset)}>{t.clear}</button>
+    <span className="active-filters">{active.map(({ field, name, clear }) => <button key={field} type="button" className="active-filter"
+      title={field + ': ' + name} aria-label={t.remove.replace('{name}', () => field + ': ' + name)}
+      onClick={event => change(event.currentTarget, clear)}><bdi><span>{field}: </span><b>{name}</b></bdi><X size={13} aria-hidden /></button>)}</span>
+    <button type="button" className="text-button" aria-label={t.reset} title={t.reset} onClick={event => change(event.currentTarget, reset)}><FilterX size={16} aria-hidden /><span>{t.clear}</span></button>
   </span>;
 }

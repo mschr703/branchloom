@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Check, FileJson2, LoaderCircle, Upload, X } from 'lucide-react';
 import type { Column, TrelloBoardSummary, TrelloConnectionStatus, TrelloImportCard, TrelloImportPreview, TrelloImportResult } from '../../shared/types';
 import type { TrelloIdeaComparison, TrelloIdeaImportResult } from '../../shared/types';
@@ -99,7 +100,11 @@ export function TrelloImportPanel({ projectId, columns, mutate, onClose, destina
 
   const same = useMemo(() => preview && !ideasTarget ? sameLabels(preview, selectedIds) : [], [preview, ideasTarget, selectedIds]);
 
-  useEffect(() => { if (cardListRef.current) cardListRef.current.scrollTop = 0; }, [currentPage, filter, preview]);
+  /** The buttons stand below the list. The next page is read from its first card. */
+  function turnPage(next: number) {
+    flushSync(() => setPage(next));
+    cardListRef.current?.scrollIntoView?.({ block: 'start' });
+  }
 
   useEffect(() => {
     function escape(event: KeyboardEvent) { if (event.key === 'Escape' && busy === null) onClose(); }
@@ -310,7 +315,7 @@ export function TrelloImportPanel({ projectId, columns, mutate, onClose, destina
           <TrelloCardRow card={card} checked={selectedIds.includes(card.sourceId)} disabled={busy !== null} onToggle={() => toggle(card.sourceId)} />
           {ideasTarget && card.importedIdeaId && card.sourceChange ? <button className="text-button" type="button" disabled={busy !== null} onClick={() => void compareSource(card.sourceId)}>{t('compare')}</button> : null}
         </div>)}{matchingCount === 0 ? <p className="list-empty">{t('noMatches')}</p> : null}</div>
-        {matchingCount > PAGE_SIZE ? <nav className="trello-preview-pages" aria-label={t('pages')}><span>{t('pageOf', { from: currentPage * PAGE_SIZE + 1, to: Math.min((currentPage + 1) * PAGE_SIZE, matchingCount), total: matchingCount, page: currentPage + 1, pages: pageCount })}</span><div><button className="text-button" type="button" disabled={busy !== null || currentPage === 0} onClick={() => setPage(currentPage - 1)}>{t('back')}</button><button className="text-button" type="button" disabled={busy !== null || currentPage >= pageCount - 1} onClick={() => setPage(currentPage + 1)}>{t('next')}</button></div></nav> : null}
+        {matchingCount > PAGE_SIZE ? <nav className="trello-preview-pages" aria-label={t('pages')}><span>{t('pageOf', { from: currentPage * PAGE_SIZE + 1, to: Math.min((currentPage + 1) * PAGE_SIZE, matchingCount), total: matchingCount, page: currentPage + 1, pages: pageCount })}</span><div><button className="text-button" type="button" disabled={busy !== null || currentPage === 0} onClick={() => turnPage(currentPage - 1)}>{t('back')}</button><button className="text-button" type="button" disabled={busy !== null || currentPage >= pageCount - 1} onClick={() => turnPage(currentPage + 1)}>{t('next')}</button></div></nav> : null}
         {comparison ? <section className="trello-source-comparison" aria-label={t('comparison')}>
           <div className="trello-compare-heading"><div><h4>{t('comparisonTitle')}</h4><p>{t(comparison.sourceChange === 'changed' ? 'sourceChanged' : comparison.sourceChange === 'same' ? 'sourceSame' : 'sourceUnknown')} {comparison.localChange === 'changed' ? t('localChanged') : comparison.localChange === 'unknown' ? t('localUnknown') : ''}</p></div><button className="text-button" type="button" disabled={busy !== null} onClick={() => setComparison(null)}>{t('closeComparison')}</button></div>
           <div className="trello-compare-columns"><div><h5>{t('trelloNow')}</h5><strong>{comparison.sourceTitle}</strong><pre>{comparison.sourceBody}</pre></div><div><h5>{t('localIdea')}</h5><strong>{comparison.localTitle}</strong><pre>{comparison.localBody}</pre></div></div>

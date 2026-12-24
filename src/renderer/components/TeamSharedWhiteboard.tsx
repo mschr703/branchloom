@@ -23,6 +23,7 @@ import type { WhiteboardNode, WhiteboardNodeShape, WhiteboardSection } from '../
 import { whiteboardColumnNodeSize } from '../../shared/whiteboard-geometry';
 import { useWorkspaceText } from '../workspace-language';
 import { whiteboardStatus } from '../whiteboard-surface';
+import { useSectionNames } from '../whiteboard-names';
 import { keepMeasured, useBesideDetails, useCanvasGlide, useSoftSwap, motionTime } from '../whiteboard-motion';
 import { useWhiteboardFull } from '../whiteboard-full';
 import { columnMembers, previewColumns, type ColumnDrop, type ColumnMove } from '../whiteboard-column';
@@ -62,7 +63,7 @@ import '@xyflow/react/dist/style.css';
 import './team-shared-whiteboard.css';
 import './team-member-color.css';
 const shapes: Array<{ id: WhiteboardNodeShape; label: TeamWhiteboardPhrase; write: TeamWhiteboardPhrase }> = [
-  { id: 'card', label: 'Bereich', write: 'Bereich beschriften' }, { id: 'step', label: 'Schritt', write: 'Schritt beschriften' },
+  { id: 'card', label: 'Box', write: 'Box beschriften' }, { id: 'step', label: 'Schritt', write: 'Schritt beschriften' },
   { id: 'decision', label: 'Entscheidung', write: 'Entscheidung beschriften' }, { id: 'document', label: 'Dokument', write: 'Dokument beschriften' },
   { id: 'note', label: 'Notiz', write: 'Notiz schreiben' }, { id: 'text', label: 'Text', write: 'Text schreiben' },
 ];
@@ -753,14 +754,12 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
           onChange={(event) => setNewTitle(event.currentTarget.value)} /> } }] : editableNodes,
     [highlightedNodes, editableNodes, focusEditor, measured, moving, newShape, newPosition, newTitle, newDescription, writable, busy, pending, draftColumn, snapshot, t, writing]);
   const canChangeColumns = !!snapshot?.columnsEnabled && writable && !unsaved && !busy && !connector.picking && !outboxBusyId;
+  const names = useSectionNames(whole?.sections ?? [], !!whole?.columnsEnabled && writable && !busy && !pending && !connector.picking && !outboxBusyId,
+    (column, title) => submit({ kind: 'update-column', id: column.id, expectedUpdatedAt: column.updatedAt, title }));
   const geometry = snapshot ? sharedGeometry(snapshot, {
     label: tx('Spalte'), selectedId: selectedColumnId, locked: lockedColumns, disabled: !canChangeColumns,
     onNote: column => placeShape('note', undefined, column),
-    onRename: (column, title) => {
-      if (!canChangeColumns || pendingRef.current) return;
-      chooseColumn(column);
-      void submit({ kind: 'update-column', id: column.id, expectedUpdatedAt: column.updatedAt, title });
-    },
+    names,
   }) : [];
   const flowBoxes = useMemo(() => {
     const links = snapshot?.edges ?? [];
@@ -1383,6 +1382,8 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     if (!writable || busy) return;
     if (unsupported(operation)) return;
     const submittedText = operation.kind === 'create-node' ? newDraftRef.current : draftRef.current;
+    // The person may already be writing the next box while the name of a column is saved.
+    const aside = operation.kind === 'update-column';
     const next = pendingRef.current?.operation.kind === operation.kind && JSON.stringify(pendingRef.current.operation) === JSON.stringify(operation)
       ? pendingRef.current : { mutationId: crypto.randomUUID(), operation };
     pendingRef.current = next; setPending(next); setBusy(true); setError(''); setNotice('');
@@ -1391,13 +1392,14 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
         mutationId: next.mutationId, operation: next.operation });
       if (generation.current !== scope) return;
       if (operation.kind !== 'sync-board-cards' || result.added) keepStep(operation, result, next.mutationId);
-      setPending(null); pendingRef.current = null; setNewShape(null); setEdgeDraft(null);
+      setPending(null); pendingRef.current = null;
+      if (!aside) { setNewShape(null); setEdgeDraft(null); }
       if (operation.kind === 'update-edge' || operation.kind === 'delete-edge') setSelectedEdgeId('');
       if (operation.kind === 'delete-column') clearColumnSelection();
       if (operation.kind === 'create-column' && result.section) {
         const section = result.section, middle = section.x + section.width / 2;
-        chooseColumn(section);
-        follow({ x: middle, y: section.y + 22 }, { x: middle, y: section.y + section.height / 2 });
+        chooseColumn(section); names.startNaming(section.id);
+        for (const y of [section.y + 22, section.y + section.height]) follow({ x: middle, y }, { x: middle, y: section.y + section.height / 2 });
       }
       if (operation.kind === 'place-node' && result.node) {
         draftRef.current = nodeDraft(result.node); setDraft(draftRef.current);
@@ -1423,7 +1425,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
           }, result.node) : nodeDraft(result.node);
           draftRef.current = rebased; setDraft(rebased);
         }
-      } else { draftRef.current = null; setDraft(null); }
+      } else if (!aside) { draftRef.current = null; setDraft(null); }
       if (operation.kind === 'sync-board-cards') {
         if (!automatic) {
           if (result.added) setMapRevision(result.revision);
@@ -1444,8 +1446,11 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
           // visible here without resending or overwriting that mutation ID.
           setUnsentText({ title: latest.title, description: latest.description });
         }
-        setPending(null); pendingRef.current = null; setDraft(null); setNewShape(null); setEdgeDraft(null);
-        clearColumnSelection(); setSelectedId(''); setSelectedIds([]); setSelectedEdgeId('');
+        setPending(null); pendingRef.current = null;
+        if (!aside) {
+          setDraft(null); setNewShape(null); setEdgeDraft(null);
+          clearColumnSelection(); setSelectedId(''); setSelectedIds([]); setSelectedEdgeId('');
+        }
         setError(UNCONFIRMED);
       } else setError({ reason: message(reason), wording: '{0} Eine geschützte lokale Kopie ist nicht bestätigt. Der Entwurf bleibt hier; erneut senden oder bewusst verwerfen.' });
     }

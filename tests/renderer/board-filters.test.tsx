@@ -57,7 +57,7 @@ describe('board filters and archive visibility', () => {
     const menu = host.querySelector<HTMLDetailsElement>('.board-project-masthead .board-more-tools')!;
     expect(menu.open).toBe(false);
     expect(host.querySelector('.board-project-masthead .board-new-task')?.textContent).toBe('New card');
-    expect(host.querySelector('.board-active-filters')?.textContent).toContain('Review');
+    expect(host.querySelector('.board-filter-options ~ .board-filter-place > .board-active-filters')?.textContent).toContain('Review');
     await act(async () => menu.querySelector('summary')!.click());
     expect(menu.open).toBe(true);
     expect(menu.querySelector('.qa-coverage')).toBeTruthy();
@@ -67,6 +67,7 @@ describe('board filters and archive visibility', () => {
     expect(host.querySelector('.board-active-filters')?.textContent).toContain('Archive');
     await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Clear all filters"]')!.click());
     expect(host.querySelector('.board-active-filters')).toBeNull();
+    expect(host.querySelector('.board-filter-place')).not.toBeNull();
     expect(filter.value).toBe('');
     expect(host.querySelector('.board-new-task')).toBeTruthy();
     expect(createCard).not.toHaveBeenCalled();

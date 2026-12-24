@@ -89,7 +89,7 @@
 }
 .wb-column-heading:active { cursor: grabbing; }
 .wb-column-heading > svg { flex: none; }
-.wb-column-heading strong, .wb-column-name {
+.wb-column-heading strong, .wb-section-name {
   min-width: 0;
   flex: 1;
   color: var(--text);
@@ -102,7 +102,8 @@
   text-overflow: ellipsis;
   overflow: hidden;
 }
-.wb-column-name { padding: 3px 5px; background: var(--surface); border-radius: 4px; border: 1px solid var(--border); }
+.wb-section-name { padding: 3px 5px; background: var(--surface); border-radius: 4px; border: 1px solid var(--border); }
+.wb-section-heading .wb-section-name { margin: -4px 0 -4px -6px; field-sizing: content; }
 .wb-column-heading > span { font-size: 13px; font-variant-numeric: tabular-nums; margin-inline: 5px; }
 .wb-column-heading button {
   display: grid;
@@ -118,7 +119,7 @@
 }
 .wb-column-heading button:hover:not(:disabled) { background: var(--surface); color: var(--text); }
 .wb-column-heading button:disabled { opacity: .45; cursor: default; }
-.wb-column-heading button:focus-visible, .wb-column-name:focus { outline: 2px solid var(--focus); }
+.wb-column-heading button:focus-visible, .wb-section-name:focus { outline: 2px solid var(--focus); }
 .wb-column-empty {
   position: absolute;
   inset: 52px 16px 16px;

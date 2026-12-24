@@ -5,6 +5,7 @@ import { BoardDesignPreview } from './BoardDesignPreview';
 import { PageWindow } from './PageWindow';
 import '@fontsource-variable/ibm-plex-sans/wght.css';
 import './styles.css';
+import './dialog-scroll.css';
 import './navigation.css';
 import './entry-motion.css';
 

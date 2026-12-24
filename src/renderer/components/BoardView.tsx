@@ -88,7 +88,7 @@ import { ColumnGrip, ColumnOrder } from './ColumnGrip';
 import type { ProjectLabel } from '../../shared/project-labels';
 import { BoardCardLabels } from './BoardCardLabels';
 import { CardLabelAssignment } from './CardLabelAssignment';
-import { ActiveFilters, FilterChoice, FilterMenu, PriorityMark, type ActiveFilter } from './FilterMenu';
+import { ActiveFilters, FilterBar, FilterChoice, FilterMenu, PriorityMark, type ActiveFilter } from './FilterMenu';
 import { NamedLabelMark, ProjectLabelsContext } from './LabelMark';
 import { projectLabelText } from './project-label-language';
 import { ProjectLabelManager } from './ProjectLabelManager';
@@ -583,7 +583,9 @@ export function BoardView({ snapshot, prompts, mutate, language = 'de', openCard
       <BoardLayoutSwitch value={boardLayout} onChange={chooseBoardLayout} language={language} />
       <label className="board-search"><Search size={16} aria-hidden="true" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('searchHint')} aria-label={t('search')} aria-describedby="board-filter-help" /></label>
       {boardLayout === 'table' ? <div className="board-group-switch" role="group" aria-label={t('group')}><button type="button" aria-pressed={groupBy === 'area'} onClick={() => chooseGrouping('area')}>{t('area')}</button><button type="button" aria-pressed={groupBy === 'stage'} onClick={() => chooseGrouping('stage')}>{t('stage')}</button></div> : null}
-      {boardLayout === 'table' ? <label className="board-table-sort">{t('sort')}<select value={tableSort} onChange={(event) => chooseTableSort(event.target.value as BoardTableSort)} aria-label={t('sortTable')} title={t('sortHint')}><option value="board">{t('boardOrder')}</option><option value="due">{t('dueSoon')}</option></select></label> : null}
+      {boardLayout === 'table' ? <label className="board-table-sort"><span>{t('sort')}</span><select value={tableSort} onChange={(event) => chooseTableSort(event.target.value as BoardTableSort)} aria-label={t('sortTable')} title={t('sortHint')}><option value="board">{t('boardOrder')}</option><option value="due">{t('dueSoon')}</option></select></label> : null}
+      <FilterBar active={filtersActive && <ActiveFilters language={language} count={visibleCards.length} active={activeFilters}
+        reset={() => { setQuery(''); for (const filter of activeFilters) filter.clear(); }} />}>
       <FilterMenu language={language} count={activeFilters.length}>
         <FilterChoice language={language} name={t('priority')} label={t('byPriority')} value={filterPriority} onChange={setFilterPriority}
           options={CARD_PRIORITIES.map(({ value }) => ({ value, name: t(value), mark: <PriorityMark priority={value} /> }))} />
@@ -597,10 +599,8 @@ export function BoardView({ snapshot, prompts, mutate, language = 'de', openCard
             .filter(value => value !== 'references' || references.size || visibility === value).map(value => ({ value, name: statusName(value) }))} />
         <ReviewFilter model={reviews} />
       </FilterMenu>
-      <ReviewToggle />
-      {filtersActive && <ActiveFilters language={language} count={visibleCards.length} active={activeFilters}
-        reset={() => { setQuery(''); for (const filter of activeFilters) filter.clear(); }} />}
-      {boardLayout === 'kanban' && selectableCards.length > 0 ? <button className="board-selection-toggle secondary-button" type="button" aria-pressed={bulkMode} onClick={() => { setBulkMode((current) => !current); setBulkIds(new Set()); setConfirmBulkArchive(false); setConfirmBulkPriority(null); setBulkNotice(''); }}>{bulkMode ? t('selectDone') : t('selectCards')}</button> : null}
+      <ReviewToggle /></FilterBar>
+      {boardLayout === 'kanban' && (selectableCards.length > 0 || filtersActive) ? <button className="board-selection-toggle secondary-button" type="button" aria-pressed={bulkMode} disabled={!bulkMode && !selectableCards.length} onClick={() => { setBulkMode((current) => !current); setBulkIds(new Set()); setConfirmBulkArchive(false); setConfirmBulkPriority(null); setBulkNotice(''); }}>{bulkMode ? t('selectDone') : t('selectCards')}</button> : null}
       {workflowEvidenceError ? <span className="board-workflow-error" role="status">{t('partialWorkflow')} <button type="button" onClick={() => setWorkflowEvidenceRetry((value) => value + 1)}>{t('reload')}</button></span> : null}
       <span id="board-filter-help" className="sr-only">{boardLayout === 'kanban'
         ? t('kanbanHelp')

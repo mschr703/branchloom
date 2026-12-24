@@ -98,6 +98,15 @@ it('lists only visible movable cards, previews unchanged cards and commits one b
   expect(find('input')).toBeNull();
 });
 
+it('keeps the button in its place while a filter hides every card', () => {
+  render({ visibleCards: [], filtered: true });
+  expect(find<HTMLButtonElement>(toggle).disabled).toBe(true);
+  render({ visibleCards: [first], filtered: true });
+  expect(find<HTMLButtonElement>(toggle).disabled).toBe(false);
+  render({ visibleCards: [], filtered: false });
+  expect(find(toggle)).toBeNull();
+});
+
 it.each([
   ['different scope or filter', { scopeKey: 'other' }],
   ['hidden or deleted', { visibleCards: [second, alreadyThere] }],

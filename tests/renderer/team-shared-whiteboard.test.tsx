@@ -249,13 +249,13 @@ it('shows the compact tool palette, drops an empty canvas draft and automaticall
     expect(view.host.querySelector('.team-wb-tool-add')).toBeTruthy();
     await act(async () => view.host.querySelector<HTMLButtonElement>('.team-wb-tool-add')!.click());
     await act(async () => view.host.querySelector<HTMLButtonElement>('.team-wb-tool-palette button[data-shape="card"]')!.click());
-    expect(view.host.querySelector<HTMLInputElement>('[aria-label="Bereich beschriften"]')).toBeTruthy();
+    expect(view.host.querySelector<HTMLInputElement>('[aria-label="Box beschriften"]')).toBeTruthy();
     await act(async () => view.host.querySelector<HTMLButtonElement>('[data-pane]')!.click());
-    expect(view.host.querySelector<HTMLInputElement>('[aria-label="Bereich beschriften"]')).toBeNull();
+    expect(view.host.querySelector<HTMLInputElement>('[aria-label="Box beschriften"]')).toBeNull();
     expect(view.mutate).not.toHaveBeenCalled();
     await act(async () => view.host.querySelector<HTMLButtonElement>('.team-wb-tool-add')!.click());
     await act(async () => view.host.querySelector<HTMLButtonElement>('.team-wb-tool-palette button[data-shape="card"]')!.click());
-    const title = view.host.querySelector<HTMLInputElement>('[aria-label="Bereich beschriften"]')!;
+    const title = view.host.querySelector<HTMLInputElement>('[aria-label="Box beschriften"]')!;
     await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(title, 'Shared direction');
       title.dispatchEvent(new Event('input', { bubbles: true })); });
     await waitForAutoSave();

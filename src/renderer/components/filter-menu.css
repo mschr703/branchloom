@@ -35,6 +35,25 @@
 
 .board-active-filters { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; max-width: 100%; margin-left: 0; color: var(--muted); font-size: 13px; }
 .board-active-filters > [role='status'] { flex: none; margin-right: 2px; }
+.active-filters { display: contents; }
+.board-filter-bar { display: flex; flex: 1 1 auto; align-items: center; gap: 8px; min-width: 0; }
+/* Always as wide as the number and the reset need. More room goes to the names, and one without room is still in the menu.
+   While no filter is on, it also holds the 25px for the count on the button. */
+.board-filter-place { flex: 1 1 0; min-width: 165px; min-height: 36px; contain: inline-size; }
+.board-filter-options:has(> summary > b) ~ .board-filter-place { min-width: 140px; }
+.board-filter-place > .board-active-filters { display: flex; flex-wrap: nowrap; }
+.board-filter-place .active-filters { display: flex; flex-wrap: wrap; gap: 6px; box-sizing: border-box; min-width: 0; height: 36px; margin: 0 -3px; padding: 3px; overflow: hidden; }
+/* Holds the first row. A name that does not fit goes to the next one as a whole, out of sight, instead of shrinking to a letter. */
+.board-filter-place .active-filters::before { content: ''; height: 30px; margin-right: -6px; }
+.board-filter-place .active-filter { flex: none; max-width: 20ch; }
+.board-filter-place .active-filter > bdi > span { display: none; }
+.board-filter-place .active-filters:has(:focus-visible) { position: relative; z-index: 2; overflow: visible; }
+.board-filter-place .active-filters:has(:focus-visible) > .active-filter { background: var(--surface); }
+.board-filter-place .text-button { display: inline-grid; flex: none; place-items: center; min-width: 32px; color: var(--muted); }
+.board-filter-place .text-button:hover { color: var(--text); }
+.board-filter-place .text-button > span, :not(.board-filter-place) > .board-active-filters > .text-button > svg { display: none; }
+.board-refresh { display: inline-grid; flex: none; place-items: center; width: 40px; min-height: 38px; padding: 0; color: var(--muted); }
+.board-refresh:hover { color: var(--text); }
 .active-filter {
   display: inline-flex; align-items: center; gap: 6px; box-sizing: border-box; min-width: 0; max-width: 30ch; min-height: 30px; padding: 3px 8px 3px 10px;
   border: 1px solid color-mix(in srgb, var(--focus) 36%, var(--border)); border-radius: 6px; background: color-mix(in srgb, var(--focus) 8%, var(--surface));
@@ -49,14 +68,37 @@
 
 :is(.board-filter-options > summary, .filter-choice button, .board-filter-fields > label > select, .board-active-filters > button):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
+/* The search gives way first. It would otherwise push the buttons into a second row. */
+@media (min-width: 761px) {
+  :root[data-theme] .board-page .board-filters .board-search { flex: 100 1 132px; min-width: 132px; }
+}
+@media (min-width: 661px) and (max-width: 760px) {
+  .board-filter-bar { flex-basis: 100%; grid-column: 1 / -1; }
+  .board-filters > .board-layout-switch { order: -2; }
+  .board-filters > .board-selection-toggle { order: -1; margin-left: auto; }
+}
+/* The choice says what it does. The word before it stays for wide windows. */
+@media (max-width: 1500px) {
+  .board-filters .board-table-sort:not(.remote-team-assignee-filter) > span { display: none; }
+}
 /* There the panel takes the width of the whole row, below everything in it. */
 @media (max-width: 700px) {
   :is(.board-filters, .ideas-shelf-controls, .team-idea-filter) { position: relative; }
   .board-filter-options { position: static; }
   .board-filter-options > .board-filter-fields { top: calc(100% + 5px); right: 0; left: 0; width: auto; }
-  .board-filters > .board-filter-options > .board-filter-fields { top: calc(100% - 8px); }
+  .board-filters .board-filter-options > .board-filter-fields { top: calc(100% - 8px); }
+  .board-filter-place { min-height: 50px; }
+  .board-filter-place .text-button { min-width: 44px; }
+  .board-filter-place .active-filters { height: 50px; }
+  .board-filter-place .active-filters::before { height: 44px; }
   .board-filter-options > summary, .filter-choice button, .active-filter, .board-active-filters > .text-button { min-height: 44px; }
   .filter-choice > span, .board-filter-fields > label > span { padding-top: 13px; }
+}
+/* A window like a phone keeps the row for the cards. What is filtered then gets one row below the buttons. */
+@media (max-width: 660px) {
+  .board-filter-bar { display: contents; }
+  .board-filters > .board-filter-bar > .board-filter-place { order: 1; flex: 1 0 100%; grid-column: 1 / -1; }
+  .board-filter-place:empty { display: none; }
 }
 @media (max-width: 480px) {
   .filter-choice, .board-filter-fields > label { grid-template-columns: minmax(0, 1fr); }

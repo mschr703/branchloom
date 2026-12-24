@@ -1,8 +1,8 @@
 import { phraseBook } from '../phrase-book';
 
 export const teamWhiteboardPhrases = phraseBook({
-  Bereich: ['Section', 'Zone', '区域', 'Область'],
-  'Bereich beschriften': ['Name the section', 'Nommer la zone', '命名区域', 'Назвать область'],
+  Box: ['Box', 'Bloc', '框', 'Блок'],
+  'Box beschriften': ['Name the box', 'Nommer le bloc', '命名框', 'Назвать блок'],
   Schritt: ['Step', 'Étape', '步骤', 'Этап'],
   'Schritt beschriften': ['Name the step', 'Nommer l’étape', '命名步骤', 'Назвать этап'],
   Entscheidung: ['Decision', 'Décision', '决策', 'Решение'],

@@ -124,7 +124,7 @@ it.each(languages)('says everything about the tools and what is selected in %s',
 
 it.each(languages)('starts every kind of box in %s', async language => {
   const host = await open(language);
-  const kinds: Record<string, TeamWhiteboardPhrase> = { card: 'Bereich', step: 'Schritt', decision: 'Entscheidung', document: 'Dokument', note: 'Notiz', text: 'Text' };
+  const kinds: Record<string, TeamWhiteboardPhrase> = { card: 'Box', step: 'Schritt', decision: 'Entscheidung', document: 'Dokument', note: 'Notiz', text: 'Text' };
   for (const [shape, label] of Object.entries(kinds)) {
     await press(host, '.team-wb-tool-add');
     expect(rest(host, language)).toEqual([]);

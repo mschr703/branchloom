@@ -148,13 +148,14 @@ it('keeps rights and planning in their menus and clears search, assignee and pri
       search.dispatchEvent(new Event('input', { bubbles: true }));
     });
     await priority.choose('Urgent');
-    expect(view.host.querySelector('.board-active-filters')?.textContent).toContain('Unassigned');
+    expect(view.host.querySelector('.board-filter-options ~ .board-filter-place > .board-active-filters')?.textContent).toContain('Unassigned');
     expect(view.host.querySelector('.board-active-filters')?.textContent).toContain('Urgent');
     await act(async () => view.host.querySelector<HTMLButtonElement>('button[aria-label="Clear all filters"]')!.click());
     expect(select.value).toBe('all');
     expect(priority.value).toBe('');
     expect(search.value).toBe('');
     expect(view.host.querySelector('.board-active-filters')).toBeNull();
+    expect(view.host.querySelector('.board-filter-place')).not.toBeNull();
     expect(projectPlanning).not.toHaveBeenCalled();
   } finally { await view.cleanup(); }
 });
@@ -2672,6 +2673,16 @@ it('limits bulk moves to the visible cards across both layouts and clears a draf
     await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
       projectId={projectId} projectName="Board" onTeam={() => undefined} />));
     const button = (sel: string) => view.host.querySelector<HTMLButtonElement>(sel)!;
+    // A search without a hit leaves the button where it is, only without anything to select.
+    const search = view.host.querySelector<HTMLInputElement>('.board-search input')!;
+    const typeSearch = (value: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, value);
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await typeSearch('Nothing has this name');
+    expect(view.host.querySelectorAll('.task-card')).toHaveLength(0);
+    expect(button('.board-selection-toggle').disabled).toBe(true);
+    await typeSearch('');
     await act(async () => button('.board-selection-toggle').click());
     await act(async () => button('.team-selection-tools input').click());
     expect(view.host.querySelectorAll('.team-selection-card input:checked')).toHaveLength(2);

@@ -106,7 +106,7 @@ export function WhiteboardTools(props: ToolProps) {
       <hr />
       {tool('note', tx('Notiz hinzufügen'), tx('Notiz'), <StickyNote />, () => onShape('note'))}
       {tool('text', tx('Text hinzufügen'), tx('Text'), <TextCursorInput />, () => onShape('text'))}
-      {team ? tool('card', tx('Bereich hinzufügen'), tx('Bereich'), <Square />, () => onShape('card'))
+      {team ? tool('card', tx('Box hinzufügen'), tx('Box'), <Square />, () => onShape('card'))
         : tool('checklist', tx('Aufgabenliste hinzufügen'), tx('Liste'), <CheckSquare2 />, props.onChecklist)}
       {team ? tool('step', tx('Schritt hinzufügen'), tx('Schritt'), <Workflow />, () => onShape('step'))
         : tool('image', tx('Bild hinzufügen'), tx('Bild'), <Image />, props.onImage)}

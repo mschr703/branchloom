@@ -14,6 +14,7 @@ type Cards = CollaborativeTeamBoard['cards'];
 type Column = CollaborativeTeamBoard['columns'][number];
 type Options = {
   scopeKey: string; visibleCards: Cards; columns: Column[]; language: LanguagePreference;
+  /** The button then keeps its place, even with nothing to select. */ filtered?: boolean;
   enabled: boolean; busy: boolean; busyCardIds?: readonly string[];
   onMove: (cards: Cards, columnId: string) => Promise<boolean>;
 };
@@ -96,7 +97,7 @@ function MovePreview({ cards, columns, all, target, busy, language, choose, canc
   </dialog>;
 }
 
-export function useTeamBoardSelection({ scopeKey, visibleCards, columns, enabled, language, busy, busyCardIds = [], onMove }: Options) {
+export function useTeamBoardSelection({ scopeKey, visibleCards, filtered, columns, enabled, language, busy, busyCardIds = [], onMove }: Options) {
   const t = boardLabels(language);
   const [state, setState] = useState<State | null>(null);
   const sending = useRef(false);
@@ -158,8 +159,8 @@ export function useTeamBoardSelection({ scopeKey, visibleCards, columns, enabled
         onChange={() => select(selected ? cards.filter(item => item.id !== card.id) : [...cards, card])} />
     </label>;
   }
-  const toggle = enabled && (movable.length || selecting) ? <button type="button" className="board-selection-toggle secondary-button"
-    aria-pressed={selecting} disabled={locked} onClick={() => selecting ? setState(null) : select([])}>
+  const toggle = enabled && (movable.length || selecting || filtered) ? <button type="button" className="board-selection-toggle secondary-button"
+    aria-pressed={selecting} disabled={locked || !movable.length} onClick={() => selecting ? setState(null) : select([])}>
     {selecting ? t('selectDone') : t('selectCards')}
   </button> : null;
   const toolbar = !expired && <>

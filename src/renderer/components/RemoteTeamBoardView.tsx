@@ -1,6 +1,6 @@
 import type { LanguagePreference } from '../language';
 import { BoardTools } from './BoardTools';
-import { ActiveFilters } from './FilterMenu';
+import { ActiveFilters, FilterBar } from './FilterMenu';
 import { boardLabels, boardCount } from '../board-language';
 import { failureText, isTransportOutage, isUnanswered } from '../failure-text';
 import { teamFailure } from '../team-failure';
@@ -39,7 +39,7 @@ import { ProjectLabelManager } from './ProjectLabelManager';
 import { TeamCardLabels } from './TeamCardLabels';
 import { projectLabelText } from './project-label-language';
 import type { TeamLabel, TeamLabelAction } from '../../shared/team-labels';
-import { AlignLeft, ClipboardCheck, Columns3, Files, History, LockKeyhole, MessageCircle, Pencil, Pin, Plus, Search, Tag } from 'lucide-react';
+import { AlignLeft, ClipboardCheck, Columns3, Files, History, LockKeyhole, MessageCircle, Pencil, Pin, Plus, RefreshCw, Search, Tag } from 'lucide-react';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
 import type { TeamMemberRun, TeamMemberRunEvent } from '../../main/team-workspace';
 import type { TeamMemberCollisionAssessment } from '../../main/team-member-collisions';
@@ -777,7 +777,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
     enabled: canArrange });
   const selection = useTeamBoardSelection({
     scopeKey: JSON.stringify([viewPreferenceId, search, effectiveAssigneeFilter, metadata.scopeKey]),
-    visibleCards: matching, columns: board?.columns ?? [], language, busyCardIds: busyWorkerCards,
+    visibleCards: matching, filtered, columns: board?.columns ?? [], language, busyCardIds: busyWorkerCards,
     enabled: canArrange, busy: moving || positions.busy, onMove: positions.move,
   });
   const { drag, movable, allowed, control, feedback: moveFeedback, onKeyDown, openMove, moveNow, movedId } = useTeamBoardMoves({
@@ -915,17 +915,15 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
       <BoardLayoutSwitch language={language} value={boardLayout} onChange={chooseBoardLayout} saving={tableSaving} />
       <label className="board-search"><Search size={16} aria-hidden="true" /><input value={query} onChange={(event) => setQuery(event.currentTarget.value)} placeholder={t('peopleSearch')} aria-label={t('search')} title={t('peopleHint')} /></label>
       {boardLayout === 'table' ? <div className="board-group-switch" role="group" aria-label={t('group')}><button type="button" aria-pressed={groupBy === 'area'} onClick={() => chooseGrouping('area')}>{t('area')}</button><button type="button" aria-pressed={groupBy === 'stage'} onClick={() => chooseGrouping('stage')}>{t('stage')}</button></div> : null}
-      {boardLayout === 'table' ? <label className="board-table-sort">{t('sort')}<select value={tableSort} onChange={(event) => chooseTableSort(event.target.value as BoardTableSort)} aria-label={t('sortTeam')} title={t('sortHint')}><option value="board">{t('boardOrder')}</option><option value="due">{t('dueSoon')}</option></select></label> : null}
-      {metadata.controls}
-      <ReviewToggle />
+      {boardLayout === 'table' ? <label className="board-table-sort"><span>{t('sort')}</span><select value={tableSort} onChange={(event) => chooseTableSort(event.target.value as BoardTableSort)} aria-label={t('sortTeam')} title={t('sortHint')}><option value="board">{t('boardOrder')}</option><option value="due">{t('dueSoon')}</option></select></label> : null}
+      <FilterBar active={filtered && <ActiveFilters language={language} count={matching.length} active={metadata.activeFilters}
+        reset={() => { setQuery(''); for (const filter of metadata.activeFilters) filter.clear(); }} />}>{metadata.controls}<ReviewToggle /></FilterBar>
       {board && ownMemberId && <TeamManagerAttention members={members} canManage={!!rights?.canCreateCard}
         onWorkAreas={editable ? setAreas : undefined} areaRefresh={areaRefresh}
         roleRevision={members?.find(member => member.id === ownMemberId)?.roleRevision} key={ownMemberId + projectId} workspaceId={workspaceId}
         projectId={projectId} memberId={ownMemberId} board={board} offline={offline} onOpenCard={switchDetail} />}
       {selection.toggle}
-      {filtered && <ActiveFilters language={language} count={matching.length} active={metadata.activeFilters}
-        reset={() => { setQuery(''); for (const filter of metadata.activeFilters) filter.clear(); }} />}
-      {refresh}</div>}
+      <button className="text-button board-refresh" type="button" title={t('refresh')} onClick={() => setReloadToken((value) => value + 1)}><RefreshCw size={16} aria-hidden="true" /><span className="sr-only">{t('refresh')}</span></button></div>}
     {error ? <p className="inline-error remote-team-board-error" role="alert">{offline
       ? <OfflineHelp language={language} key={ownMemberId} workspaceId={workspaceId} memberId={ownMemberId} showsEarlier={Boolean(board)} />
       : refusal}</p> : null}

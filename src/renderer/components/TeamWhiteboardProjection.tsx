@@ -3,7 +3,8 @@ import type { TeamWhiteboardNode, TeamWhiteboardSnapshot } from '../../shared/te
 import type { WhiteboardChecklistItem, WhiteboardNode } from '../../shared/types';
 import { useUiLanguage } from '../ui-language';
 import { whiteboardColumnNodeSize } from '../../shared/whiteboard-geometry';
-import { WhiteboardSectionNode, WhiteboardSectionSurface, type WhiteboardSectionData } from './WhiteboardSectionLayer';
+import type { SectionNames } from '../whiteboard-names';
+import { nameData, WhiteboardSectionNode, WhiteboardSectionSurface, type WhiteboardSectionData } from './WhiteboardSectionLayer';
 
 const copy = {
   de: { list: 'Aufgabenliste', invalid: 'Liste nicht lesbar', empty: 'Leere Liste', local: 'Lokaler Anhang' },
@@ -38,8 +39,8 @@ function Section({ data }: NodeProps<Node<{ title: string; itemCount: number }>>
 export const sharedGeometryTypes = { sharedSection: Section, whiteboardSection: WhiteboardSectionNode, lineBounds: () => null };
 const passive = { draggable: false, connectable: false, selectable: false, focusable: false, deletable: false, zIndex: -1 };
 
-type ColumnControls = Pick<WhiteboardSectionData, 'onRename' | 'onNote' | 'disabled'> & {
-  label: string; selectedId: string; locked: Set<string>;
+type ColumnControls = Pick<WhiteboardSectionData, 'onNote' | 'disabled'> & {
+  names?: SectionNames; label: string; selectedId: string; locked: Set<string>;
 };
 
 /** Coordinates on the host are absolute. Columns have a separate selection so
@@ -58,7 +59,7 @@ export function sharedGeometry(snapshot: Pick<TeamWhiteboardSnapshot, 'sections'
       className: 'team-wb-section team-wb-column' + (columns?.selectedId === section.id ? ' is-selected' : ''),
       ariaLabel: `${columns?.label ?? 'Spalte'} ${section.title}, ${itemCount}`,
       focusable: true, dragHandle: '.wb-column-heading', draggable: !disabled && !columns?.locked.has(section.id),
-      data: { section, itemCount, disabled, onNote: columns?.onNote, onRename: columns?.onRename, onResize: () => {} },
+      data: { section, itemCount, disabled, onNote: columns?.onNote, ...nameData(section.id, columns?.names), onResize: () => {} },
     };
   });
   // React Flow only considers nodes when fitting. Two inert points include free lines,

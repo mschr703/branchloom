@@ -495,10 +495,10 @@ it('creates a team column with the shared tools, then renames and removes just t
   await click('[data-tool=column]');
   expect(mutate.mock.calls[0]![0].operation).toEqual({ kind: 'create-column', title: 'Neue Spalte', x: -36, y: 10 });
   expect(find('.team-wb-column-details').textContent).toContain('Review');
+  await pressKey('Escape');
   await click('.wb-rename-column');
-  const input = find<HTMLInputElement>('.wb-column-name');
-  input.value = 'Tomorrow';
-  await act(async () => { input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })); });
+  await typeName('Tomorrow');
+  await pressKey('Enter');
   expect(mutate.mock.calls[1]![0].operation).toEqual({
     kind: 'update-column', id: column.id, expectedUpdatedAt: column.updatedAt, title: 'Tomorrow',
   });
@@ -509,6 +509,147 @@ it('creates a team column with the shared tools, then renames and removes just t
   await click('.team-wb-remove .team-wb-danger');
   expect(mutate.mock.calls[2]![0].operation).toEqual({ kind: 'delete-column', id: column.id, expectedUpdatedAt: column.updatedAt });
   expect(flow.current.nodes?.map(item => item.id)).toEqual(['first', 'second', 'free']);
+});
+
+const nameField = () => find<HTMLInputElement>('.wb-section-name');
+const typeName = async (title: string) => act(async () => { nameField().value = title; });
+const pressKey = async (key: string) => act(async () => { nameField().dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key })); });
+/** What a click with the mouse does in this order: the field loses the focus first, the button hears of it last. */
+const pressWithMouse = async (selector: string) => {
+  const button = find(selector);
+  await act(async () => { button.dispatchEvent(new Event('pointerdown', { bubbles: true })); nameField().blur(); });
+  await act(async () => { button.dispatchEvent(new Event('pointerup', { bubbles: true })); button.click(); });
+  await act(async () => { await new Promise(done => setTimeout(done)); });
+};
+async function newColumn() {
+  const kit = await setup({ ...board, nodes: [], sections: [] });
+  kit.mutate.mockResolvedValueOnce({ revision: 9, section: column });
+  kit.load.mockResolvedValue({ ...board, nodes: [] });
+  await click('[data-tool=column]');
+  return kit;
+}
+
+it('lets the name of a new column be typed at once', async () => {
+  const { mutate, load } = await newColumn();
+  expect(document.activeElement).toBe(nameField());
+  expect([nameField().selectionStart, nameField().selectionEnd]).toEqual([0, column.title.length]);
+  await typeName('Material');
+  load.mockResolvedValue({ ...board, nodes: [], sections: [{ ...column, title: 'Material' }] });
+  await pressKey('Enter');
+  expect(mutate).toHaveBeenLastCalledWith(expect.objectContaining({ operation: {
+    kind: 'update-column', id: column.id, expectedUpdatedAt: column.updatedAt, title: 'Material' } }));
+  expect(nameField()).toBeNull();
+  expect(find('.wb-column-heading strong').textContent).toBe('Material');
+  // The next key moves the column or adds something. It does not get lost on the page.
+  expect((document.activeElement as HTMLElement).dataset.id).toBe(columnId);
+});
+
+it('keeps the given name of a new column with Escape', async () => {
+  const { mutate, load, stream } = await newColumn();
+  await typeName('Material');
+  await pressKey('Escape');
+  expect(nameField()).toBeNull();
+  expect(mutate).toHaveBeenCalledTimes(1);
+  expect(find('.wb-column-heading strong').textContent).toBe('Review');
+  // Drawn again later, for example after a look into a sub-board, it is a column like any other.
+  load.mockResolvedValueOnce({ ...board, revision: 10, nodes: [], sections: [] });
+  await stream('connected');
+  expect(find('.wb-column-heading')).toBeNull();
+  await stream('connected');
+  expect(find('.wb-column-heading')).toBeTruthy();
+  expect(nameField()).toBeNull();
+});
+
+it('counts the click on the next tool that ends the typing, and saves the name after it', async () => {
+  const { mutate } = await newColumn();
+  await typeName('Material');
+  let confirm = (_result: unknown) => {};
+  mutate.mockImplementationOnce(() => new Promise(done => { confirm = done; }));
+  await pressWithMouse('[data-tool=note]');
+  expect(find('.team-wb-new-draft')).toBeTruthy();
+  expect(mutate).toHaveBeenLastCalledWith(expect.objectContaining({ operation: expect.objectContaining({ kind: 'update-column', title: 'Material' }) }));
+  // The name shows at once, not only after the answer.
+  expect(find('.wb-column-heading strong').textContent).toBe('Material');
+  await act(async () => confirm({ projectId: 'p', revision: 10, repeated: false }));
+  expect(find('.team-wb-new-draft')).toBeTruthy();
+});
+
+it('saves both names when the next column is started while the first name is still open', async () => {
+  const { mutate, load } = await newColumn();
+  const next = { ...column, id: 'next', title: 'Spalte 2', x: 420 };
+  await typeName('Material');
+  mutate.mockResolvedValueOnce({ revision: 10, section: next });
+  load.mockResolvedValue({ ...board, nodes: [], sections: [column, next] });
+  await pressWithMouse('[data-tool=column]');
+  expect(mutate.mock.calls.slice(1).map(([call]) => [call.operation.kind, call.operation.title])).toEqual([
+    ['create-column', 'Spalte 2'], ['update-column', 'Material']]);
+  // The first name is saved on the side. The new column keeps the field and stays the chosen one.
+  expect(nameField().value).toBe('Spalte 2');
+  expect(document.activeElement).toBe(nameField());
+  expect(find('.team-wb-column-details').textContent).toContain('Spalte 2');
+  await typeName('Zeitplan');
+  await pressKey('Enter');
+  expect(mutate).toHaveBeenLastCalledWith(expect.objectContaining({ operation: expect.objectContaining({ id: 'next', title: 'Zeitplan' }) }));
+});
+
+it('keeps a typed name until the next column is saved for good', async () => {
+  const { mutate } = await newColumn();
+  await typeName('Material');
+  mutate.mockRejectedValueOnce(new Error('Offline'));
+  await pressWithMouse('[data-tool=column]');
+  expect(find('.team-wb-unsaved')).toBeTruthy();
+  expect(mutate).toHaveBeenCalledTimes(2);
+  expect(find('.wb-column-heading strong').textContent).toBe('Material');
+  mutate.mockResolvedValueOnce({ revision: 10, section: { ...column, id: 'next', title: 'Spalte 2' } });
+  await click('.team-wb-unsaved button');
+  expect(mutate).toHaveBeenLastCalledWith(expect.objectContaining({ operation: expect.objectContaining({ kind: 'update-column', title: 'Material' }) }));
+});
+
+it('leaves the text that is being written alone when a name cannot be saved', async () => {
+  const { mutate, pending } = await newColumn();
+  await typeName('Material');
+  let refuse = () => {};
+  mutate.mockImplementationOnce(({ mutationId, operation }) => new Promise((_, fail) => { refuse = () => {
+    pending.mockResolvedValue([{ workspaceId: 'ws', projectId: 'p', memberId: 'person', mutationId, operation, state: 'uncertain' }]);
+    fail(new Error('Offline'));
+  }; }));
+  await pressWithMouse('[data-tool=note]');
+  const note = find<HTMLTextAreaElement>('.team-wb-new-draft textarea');
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(note, 'Preise fragen');
+    note.dispatchEvent(new Event('input', { bubbles: true })); });
+  await act(async () => refuse());
+  expect(find('.team-wb-outbox')).toBeTruthy();
+  expect(find<HTMLTextAreaElement>('.team-wb-new-draft textarea').value).toBe('Preise fragen');
+});
+
+it('keeps the chosen box when a column gets another name', async () => {
+  const { mutate } = await setup();
+  await click('[data-id="free"]');
+  const title = () => find<HTMLInputElement>('.team-wb-inspector input').value;
+  expect(title()).toBe('free');
+  await click('.wb-rename-column');
+  await typeName('Material');
+  await pressKey('Enter');
+  expect(mutate).toHaveBeenCalledTimes(1);
+  expect(title()).toBe('free');
+});
+
+it('saves a name for a column that was filled meanwhile, but not over the name of somebody else', async () => {
+  const { mutate, load, stream } = await setup();
+  const rename = async (title: string) => {
+    await click('.wb-rename-column');
+    await typeName(title);
+  };
+  await rename('Material');
+  load.mockResolvedValue({ ...board, revision: 9, sections: [{ ...column, height: 420, updatedAt: '2026-01-05' }] });
+  await stream('connected');
+  await pressKey('Enter');
+  expect(mutate).toHaveBeenLastCalledWith(expect.objectContaining({ operation: expect.objectContaining({ title: 'Material', expectedUpdatedAt: '2026-01-05' }) }));
+  await rename('Zeitplan');
+  load.mockResolvedValue({ ...board, revision: 10, sections: [{ ...column, title: 'Einkauf', updatedAt: '2026-01-06' }] });
+  await stream('connected');
+  await pressKey('Enter');
+  expect(mutate).toHaveBeenLastCalledWith(expect.objectContaining({ operation: expect.objectContaining({ title: 'Zeitplan', expectedUpdatedAt: '2026-01-05' }) }));
 });
 
 it('previews a group drag in absolute coordinates, stores once and retries with the original ID', async () => {

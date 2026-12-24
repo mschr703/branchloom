@@ -42,13 +42,17 @@ describe('Trello preview pagination', () => {
       await click('Auswahl leeren');
       expect(host.textContent).toContain('0 insgesamt ausgewählt');
       const list = host.querySelector<HTMLElement>('.trello-card-list')!;
-      list.scrollTop = 80;
+      const shown: number[] = [];
+      const toTop = vi.fn(() => { shown.push(host.querySelectorAll('.trello-preview-item').length); }); list.scrollIntoView = toTop;
       await click('Weiter');
-      expect(list.scrollTop).toBe(0);
+      // The dialog is the only thing that scrolls. The next page starts at its first card.
+      expect(toTop).toHaveBeenCalledExactlyOnceWith({ block: 'start' });
       expect(host.textContent).toContain('41–80 von 85 Karten');
       await click('Weiter');
       expect(host.textContent).toContain('81–85 von 85 Karten');
       expect(host.querySelectorAll('.trello-preview-item')).toHaveLength(5);
+      // It only moves there once the new cards stand in the list, five on the last page.
+      expect(shown).toEqual([40, 5]);
       await click('Seite auswählen');
       expect(host.textContent).toContain('5 insgesamt ausgewählt · 5 auf dieser Seite');
       await click('Zurück');
@@ -56,6 +60,8 @@ describe('Trello preview pagination', () => {
       const filter = host.querySelector<HTMLInputElement>('#trello-filter')!;
       await act(async () => { const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!; setter.call(filter, 'Unique source detail'); filter.dispatchEvent(new Event('input', { bubbles: true })); });
       expect(host.querySelectorAll('.trello-preview-item')).toHaveLength(1);
+      // Typing keeps the field in sight.
+      expect(toTop).toHaveBeenCalledTimes(3);
       expect(host.textContent).toContain('Task 85');
       expect(host.textContent).toContain('5 insgesamt ausgewählt · 1 auf dieser Seite');
       expect(host.textContent).toContain('Außerhalb des Filters ausgewählt · 4');

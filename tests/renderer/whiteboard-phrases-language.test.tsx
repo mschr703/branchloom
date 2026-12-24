@@ -131,7 +131,7 @@ it.each(languages)('says everything about lines, sections and connections in %s'
   expect(host.textContent).toContain(say(language, 'Bereich speichern'));
   expect(rest(host, language)).toEqual([]);
   await selectLine(host);
-  expect(host.textContent).toContain(say(language, 'Unabhängige Skizzenlinie. Sie verknüpft keine Boxen oder Board-Karten.'));
+  expect(host.textContent).toContain(say(language, 'Genaue Lage'));
   expect(rest(host, language)).toEqual([]);
 });
 
@@ -183,8 +183,8 @@ it.each(languages)('draws, lists and connects in %s', async language => {
   let host = await open(language);
   await press(host, '[data-tool="line"]');
   expect(rest(host, language)).toEqual([]);
-  await pressText(host, say(language, 'Linie in der Mitte entwerfen'));
-  expect(host.textContent).toContain(say(language, 'Nur auf dieser Arbeitsfläche sichtbar, noch nicht gespeichert. Eine freie Linie erzeugt keine Aufgabenabhängigkeit.'));
+  await pressText(host, say(language, 'Linie in der Mitte anlegen'));
+  expect(host.textContent).toContain(say(language, 'Die Linie ist noch nicht gespeichert.'));
   expect(rest(host, language)).toEqual([]);
   await clearShown();
   for (const name of ['checklist', 'note']) {
