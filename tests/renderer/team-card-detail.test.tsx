@@ -77,6 +77,11 @@ async function open({ role = 'owner', layout = 'kanban', cards = board.cards as 
     panel: () => sheet().querySelector<HTMLElement>('[role="tabpanel"]:not([hidden])')! };
 }
 
+const typeTitle = (field: HTMLInputElement, value: string) => act(async () => {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value);
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+});
+
 it('names column and person in the head and sorts everything else into one bar', async () => {
   const f = await open();
   await f.openCard(price);
@@ -190,10 +195,7 @@ it('keeps an unsent title across the tabs and starts the next card at its detail
   const f = await open();
   await f.openCard(price);
   const title = f.sheet().querySelector<HTMLInputElement>('.team-card-title-control input')!;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(title, 'Unsent');
-    title.dispatchEvent(new Event('input', { bubbles: true }));
-  });
+  await typeTitle(title, 'Unsent');
   await f.click(f.tabs()[2]);
   expect(f.active()).toBe('Prüfung');
   await f.click(f.tabs()[0]);
@@ -203,6 +205,24 @@ it('keeps an unsent title across the tabs and starts the next card at its detail
   await f.click(f.sheet().querySelector('header [aria-label="Karte schließen"]'));
   await f.openCard(shop);
   expect(f.active()).toBe('Details');
+});
+
+it('tells the conversation of a card whether the person stays for an unsent title', async () => {
+  let answer: unknown;
+  const talk = (cardId: string, _active: boolean, openChat?: (cardId: string, draft: string) => unknown) =>
+    <button type="button" className="to-chat" onClick={() => { answer = openChat!(cardId, 'Started'); }}>Chat</button>;
+  const f = await open({ props: { talk } });
+  await f.openCard(price);
+  await typeTitle(f.sheet().querySelector<HTMLInputElement>('.team-card-title-control input')!, 'Unsent');
+  await f.click(f.tabs()[1]);
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+  await f.click(f.panel().querySelector('.to-chat'));
+  expect(f.onOpenChat).not.toHaveBeenCalled();
+  expect(answer).toBe(false);
+  await f.click(f.panel().querySelector('.to-chat'));
+  expect(confirm).toHaveBeenCalledTimes(2);
+  expect(f.onOpenChat).toHaveBeenCalledExactlyOnceWith(price, 'Started');
+  expect(answer).not.toBe(false);
 });
 
 it('opens a linked request directly in the review part', async () => {

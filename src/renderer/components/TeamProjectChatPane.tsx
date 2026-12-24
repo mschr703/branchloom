@@ -37,7 +37,7 @@ interface Props {
   /** Shows only the conversation of this card, inside the card itself. */
   onlyCard?: string;
   /** Leads from the card to the whole team chat. Unsent text goes along. */
-  onOpenChat?: (topicCardId: string | null, draft?: string) => void;
+  onOpenChat?: (topicCardId: string | null, draft?: string) => void | false;
 }
 
 /** Never resolve a remote project through a potentially unrelated local project with the same ID. */

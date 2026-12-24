@@ -101,7 +101,7 @@ type DiscussionProps = {
   /** Shows only the conversation of this card, inside the card itself. */
   onlyCard?: string;
   /** Leads from the card to the whole team chat. Unsent text goes along. */
-  onOpenChat?: (topicCardId: string | null, draft?: string) => void;
+  onOpenChat?: (topicCardId: string | null, draft?: string) => void | false;
   onDeviceManager?: () => void;
   onManagerNavigate?: ManagerNavigate;
   /** Opens the private conversation with the manager. */ onAskPrivately?: (question: string, cardId: string | null) => void;
@@ -876,7 +876,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
       <div className="team-discussion-main">
         {onlyCard ? <header className="team-card-talk-heading">
           <h4>{t.teamChat}</h4>{muteButton}
-          {onOpenChat && <button type="button" className="text-button" disabled={!!pending} onClick={() => { onOpenChat(onlyCard, body.trim() ? body : undefined); setBody(''); }}>
+          {onOpenChat && <button type="button" className="text-button" disabled={!!pending} onClick={() => { if (onOpenChat(onlyCard, body.trim() ? body : undefined) !== false) setBody(''); }}>
             {mention('Im Chat öffnen')}<ArrowUpRight size={14} aria-hidden="true" /></button>}
         </header> : <header className="team-discussion-heading">
           <div className="team-discussion-topic">

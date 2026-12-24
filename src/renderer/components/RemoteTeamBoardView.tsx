@@ -148,7 +148,7 @@ interface RemoteTeamBoardProps {
   /** A draft waits in the conversation until the person sends it. */
   onOpenChat?: (cardId: string | null, draft?: string) => void;
   /** The team conversation of a card, shown in the card itself. */
-  talk?: (cardId: string, active: boolean, openChat?: (cardId: string | null, draft?: string) => void) => ReactNode;
+  talk?: (cardId: string, active: boolean, openChat?: (cardId: string | null, draft?: string) => void | false) => ReactNode;
   onOpenBrowser?: () => void;
   onOpenHistory?: (cardId: string) => void;
   onOpenDesignProofs?: (cardId: string, memberId: string) => void;
@@ -287,7 +287,9 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
   }, [focusToken, focusCardId, teamReviewFocus?.cardId, teamReviewFocus?.requestId, teamReviewFocus?.token, selectCard]);
 
   const news = useTeamNews();
-  const openChat = onOpenChat && ((cardId: string | null, draft?: string) => { if (!hasDraft || window.confirm(t('discard'))) onOpenChat(cardId, draft); });
+  /** Answers with `false` when the person stays for other changes on the card. */
+  const openChat = onOpenChat && ((cardId: string | null, draft?: string): void | false =>
+    hasDraft && !window.confirm(t('discard')) ? false : onOpenChat(cardId, draft));
   const talkAbout = onOpenChat && rights?.canEditDraft && !rights.archived && !(error && isTransportOutage(error)) ? onOpenChat : undefined;
   const preview = useTeamCardPreview({ workspaceId, projectId, memberId: ownMemberId, card: board?.cards.find(card => card.id === selectedId) }, {
     talk: talkAbout && selectedId ? text => talkAbout(selectedId, text) : undefined,

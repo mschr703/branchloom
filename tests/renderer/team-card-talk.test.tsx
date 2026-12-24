@@ -92,6 +92,17 @@ it('keeps a started message when the card closes and takes it along into the cha
   expect(f.field().value).toBe('');
 });
 
+it('keeps a started message when the person stays on the card after all', async () => {
+  const f = await show([]);
+  await f.type('Noch nicht fertig');
+  f.onOpenChat.mockReturnValueOnce(false);
+  await f.press('Im Chat öffnen');
+  expect(f.onOpenChat).toHaveBeenCalledExactlyOnceWith(cardId, 'Noch nicht fertig');
+  expect(f.field().value).toBe('Noch nicht fertig');
+  await f.reopen();
+  expect(f.field().value).toBe('Noch nicht fertig');
+});
+
 it('leaves a message of another conversation with an unknown result to the chat', async () => {
   const pending = { workspaceId, projectId, memberId, mutationId: 'open', body: 'Von vorhin', topicCardId: null };
   const f = await show([], { pendingTeamProjectMessages: vi.fn().mockResolvedValue([pending]) });
