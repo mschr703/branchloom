@@ -202,6 +202,15 @@ class ProcessStopUnconfirmedError extends Error {
 const WINDOWS_TREE_STOP_MS = 30_000;
 const WINDOWS_AGENT_CLOSE_MS = 10_000;
 
+/** Without its parent a child often ends by itself before taskkill reaches it, which then counts as a failure. Its report is translated, only the IDs are not. */
+function endedByThemselves(report: string, agent: number): boolean {
+  const failed = report.split('\n').flatMap(line => /\d+/.exec(line) ?? []).map(Number);
+  // Without the agent taskkill has not looked for its children.
+  return failed.length > 0 && !failed.includes(agent) && failed.every(pid => {
+    try { process.kill(pid, 0); return false; } catch (error) { return (error as NodeJS.ErrnoException).code === 'ESRCH'; }
+  });
+}
+
 function stopLocalProcessTree(child: ChildProcess, exited: boolean): Promise<void> {
   const pid = child.pid;
   if (process.platform !== 'win32') {
@@ -217,12 +226,14 @@ function stopLocalProcessTree(child: ChildProcess, exited: boolean): Promise<voi
     let helper: ChildProcess;
     try {
       helper = spawn('taskkill.exe', ['/PID', String(pid), '/T', '/F'], {
-        shell: false, windowsHide: true, stdio: 'ignore',
+        shell: false, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'],
       });
     } catch {
       rejectStop(new ProcessStopUnconfirmedError('taskkill konnte nicht gestartet werden.'));
       return;
     }
+    let report = '';
+    helper.stderr?.on('data', (chunk: Buffer) => { report += chunk.toString('latin1'); });
     const timer = setTimeout(() => {
       rejectStop(new ProcessStopUnconfirmedError('Zeitlimit für taskkill erreicht.'));
       // Stop only this helper through its own handle. Its timeout proves nothing about the agent.
@@ -236,7 +247,7 @@ function stopLocalProcessTree(child: ChildProcess, exited: boolean): Promise<voi
     });
     helper.once('close', code => {
       clearTimeout(timer);
-      if (code === 0) resolveStop();
+      if (code === 0 || code !== null && endedByThemselves(report, pid)) resolveStop();
       else rejectStop(new ProcessStopUnconfirmedError(code == null ? 'taskkill wurde abgebrochen.' : `taskkill meldete Exitcode ${code}.`));
     });
   });

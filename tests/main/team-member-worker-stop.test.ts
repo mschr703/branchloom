@@ -17,7 +17,7 @@ vi.mock('node:child_process', async original => ({
 // No OS processes are involved. Simulate both completion orders, delayed pipes and stale PIDs.
 function syntheticChild(pid: number) {
   return Object.assign(new EventEmitter(), {
-    pid, exitCode: null as number | null, signalCode: null as NodeJS.Signals | null, kill: vi.fn(),
+    pid, exitCode: null as number | null, signalCode: null as NodeJS.Signals | null, kill: vi.fn(), stderr: new EventEmitter(),
   });
 }
 
@@ -135,7 +135,7 @@ describe.skipIf(process.platform !== 'win32')('Windows team member stop confirma
     controller.abort();
     controller.abort();
     expect(launch).toHaveBeenLastCalledWith('taskkill.exe', ['/PID', '1234', '/T', '/F'],
-      { shell: false, windowsHide: true, stdio: 'ignore' });
+      { shell: false, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
     if (first === 'agent') agent.emit('close', 1);
     else helper.emit('close', 0);
     await vi.advanceTimersByTimeAsync(9_000);
@@ -189,6 +189,22 @@ describe.skipIf(process.platform !== 'win32')('Windows team member stop confirma
     agent.emit('close', 0);
     helper.emit('close', 128);
     await expect(result).rejects.toThrow('taskkill meldete Exitcode 128');
+  });
+
+  const gone = 2_147_483_640, failure = (pid: number, parent: number) =>
+    `FEHLER: Der Prozess mit PID ${pid} (untergeordneter Prozess von PID ${parent}) konnte nicht beendet werden.\r\nGrund: Es läuft keine Instanz.\r\n`;
+  it.each([
+    ['confirms a stop when a child had already ended by itself', failure(gone, 1234) + failure(gone - 4, gone), true],
+    ['keeps a child that still runs unconfirmed', failure(gone, 1234) + failure(process.pid, 1234), false],
+    ['cannot tell what a missing agent has left', 'FEHLER: Der Prozess "1234" wurde nicht gefunden.\r\n', false],
+  ])('%s', async (_name, report, confirmed) => {
+    const { agent, helper, controller, result } = start();
+    controller.abort();
+    helper.stderr.emit('data', Buffer.from(report, 'latin1'));
+    helper.emit('close', 128);
+    agent.emit('close', 1);
+    if (confirmed) await expect(result).resolves.toBe(1);
+    else await expect(result).rejects.toThrow('taskkill meldete Exitcode 128');
   });
 
   it('does not expose local diagnostics or mistake a launch error for a stop', async () => {
