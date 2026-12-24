@@ -187,23 +187,33 @@ export class LocalKnowledge {
   }
 
   async models(signal?: AbortSignal): Promise<KnowledgeModel[]> {
-    return (await this.installed(signal)).map(({ name, digest }) => ({ name, digest }));
+    return (await this.modelsFor('completion', signal)).map(({ name, digest }) => ({ name, digest }));
   }
 
-  async searchModels(): Promise<SearchModel[]> {
-    const deadline = AbortSignal.timeout(15_000);
+  searchModels(): Promise<SearchModel[]> {
+    return this.modelsFor('embedding');
+  }
+
+  private async modelsFor(capability: Capability, signal?: AbortSignal): Promise<SearchModel[]> {
+    const timeout = AbortSignal.timeout(15_000);
+    const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout;
     const candidates = await this.installed(deadline);
     const available: SearchModel[] = [];
+    let incomplete = false;
     for (let i = 0; i < candidates.length; i += 4) {
       const batch = await Promise.all(candidates.slice(i, i + 4).map(async model => {
         const info = await this.request('show', { model: model.name, verbose: false }, deadline).catch(() => undefined);
-        if (!info || !localBlob(info, model, 'embedding')) return;
+        if (!info) { incomplete = true; return; }
+        if (!localBlob(info, model, capability)) return;
+        if (capability === 'completion') return model;
         const license = searchLicense(info.license);
         return license ? { ...model, license } : model;
       }));
       if (deadline.aborted) throw Error('KNOWLEDGE_UNAVAILABLE');
       for (const model of batch) if (model) available.push(model);
     }
+    // A failed inspection cannot establish that the person needs to install a model.
+    if (!available.length && incomplete) throw Error('KNOWLEDGE_UNAVAILABLE');
     return available;
   }
 
