@@ -81,6 +81,8 @@
 .local-knowledge-citation { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
 .local-knowledge-citation > button:first-child { flex: 1 1 180px; min-width: 0; }
 .local-knowledge-citation svg { flex: none; }
+.ollama-hint { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 8px; }
+.local-knowledge-panel .ollama-hint p { flex: 1 0 100%; max-width: 60ch; color: var(--text); font-size: 13px; }
 @container (max-width: 620px) {
   .local-knowledge-bar { flex-wrap: wrap; }
   .local-knowledge-bar label { flex: 1 0 100%; }

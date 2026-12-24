@@ -34,7 +34,7 @@ import { VoiceInputSettings } from './VoiceInputSettings';
 import './app-language-settings.css';
 
 const deviceSections = ['app', 'board', 'runs', 'changes', 'terminal', 'notices', 'shortcuts', 'voice', 'updates'] as const;
-const localSections = ['project', 'prompts', 'agents', 'workflows', 'browser', 'team'] as const;
+const localSections = ['rights', 'browser', 'checks', 'git', 'prompts', 'agents', 'workflows', 'team'] as const;
 const sharedSections = ['team', 'prompts', 'agents', 'workflows'] as const;
 export type SettingsSection = typeof deviceSections[number] | typeof localSections[number];
 
@@ -156,12 +156,12 @@ export function ProjectSettingsView({ project, teamLinked, sharedProject, langua
               key={JSON.stringify([sharedProject.workspaceId, sharedProject.projectId, sharedProject.expectedMemberId])}
               project={sharedProject} section={section} language={language} onOpen={destinations[section]} />}
           </section>) : project ? <>
-          {panel('project', <>
-            <ProjectAgentRights key={`rights-${project.id}`} projectId={project.id} language={language} />
+          {panel('rights', <ProjectAgentRights key={project.id} projectId={project.id} language={language} onOpenAgents={onOpenAgents} />, 'project')}
+          {panel('checks', active === 'checks' && <>
+            <DesignCheckSettings key={`design-${project.id}`} projectId={project.id} />
             <ProjectDirectReviewRoute key={`direct-review-${project.id}`} projectId={project.id} language={language} />
-            {active === 'project' && <DesignCheckSettings key={`design-${project.id}`} projectId={project.id} />}
-            {active === 'project' && <ProjectGitDefaults key={`git-${project.id}`} projectId={project.id} language={language} />}
-          </>, 'project', t.permissionsHint)}
+          </>, 'project')}
+          {panel('git', active === 'git' && <ProjectGitDefaults key={project.id} projectId={project.id} language={language} />, 'project')}
           {panel('agents', active === 'agents' && <AgentSettings language={language} onOpen={onOpenAgents} onChanged={onAgentsChanged} />)}
           <section id="settings-panel-workflows" className="app-settings-panel" role="tabpanel" aria-labelledby="settings-tab-workflows" hidden={active !== 'workflows'}>
             {active === 'workflows' && <LocalWorkflowSettings key={project.id} projectId={project.id} path={project.path} language={language}

@@ -10,6 +10,8 @@ import { useUiLanguage } from '../ui-language';
 import { knowledgeText } from './local-knowledge-language';
 import { semanticText } from './local-semantic-language';
 import { LocalSemanticSearch } from './LocalSemanticSearch';
+import { OllamaHint } from './OllamaHint';
+import { useOllamaModels } from '../ollama-models';
 import './local-knowledge.css';
 
 type Source = ProjectMemoryHit & KnowledgeSource;
@@ -68,8 +70,7 @@ function SearchPanel({ projectId, revision, localTaskComparison, onComparisonRev
   const [ranked, setRanked] = useState<Source[]>([]);
   const previous = useRef({ revision, mayCompare });
   const [checked, setChecked] = useState<string[]>([]);
-  const [models, setModels] = useState<KnowledgeModel[]>([]);
-  const [loadingModels, setLoadingModels] = useState(false);
+  const { models, loading: loadingModels, problem, check, lose } = useOllamaModels(asking, (): Promise<KnowledgeModel[]> => window.studio.localKnowledgeModels());
   const [modelName, setModelName] = useState('');
   const [question, setQuestion] = useState('');
   const [running, setRunning] = useState(false);
@@ -194,16 +195,6 @@ function SearchPanel({ projectId, revision, localTaskComparison, onComparisonRev
     };
   }, []);
 
-  async function checkModels() {
-    if (loadingModels || running) return;
-    setLoadingModels(true); setModelName(''); setModels([]); clearReply();
-    try {
-      const available = await window.studio.localKnowledgeModels();
-      setModels(available);
-      if (!available.length) setIssue(t('noModels'));
-    } catch { setIssue(t('unavailable')); }
-    finally { setLoadingModels(false); }
-  }
   async function send() {
     if (!canSend || !model || request.current) return;
     const pending: PendingQuestion = {};
@@ -231,9 +222,7 @@ function SearchPanel({ projectId, revision, localTaskComparison, onComparisonRev
         discardHits(); setChanged(true);
         return;
       }
-      if (code.includes('KNOWLEDGE_MODEL') || code.includes('KNOWLEDGE_UNAVAILABLE')) {
-        setModelName(''); setModels([]);
-      }
+      if (/KNOWLEDGE_(MODEL|UNAVAILABLE|OFFLINE)/.test(code)) { setModelName(''); lose(code); return; }
       setIssue(t(code.includes('KNOWLEDGE_BLOCKED') ? 'blocked' :
         code.includes('KNOWLEDGE_BUSY') ? 'busy' : code.includes('KNOWLEDGE_ANSWER') ? 'invalid' : 'unavailable'));
     } finally {
@@ -304,18 +293,20 @@ function SearchPanel({ projectId, revision, localTaskComparison, onComparisonRev
           })}</ul>}
       </div>
       {asking && <div className="local-knowledge-question">
-        <div><button type="button" className="secondary-button small" disabled={running || loadingModels}
-          onClick={() => void checkModels()}>{loadingModels ? t('loading') : t('check')}</button>
-          {!!models.length && <select aria-label={t('model')} disabled={running} value={modelName}
+        {loadingModels && <p role="status">{t('loading')}</p>}
+        {!loadingModels && problem && <OllamaHint problem={problem} onCheck={() => void check()} />}
+        {!!models.length && <>
+          <div><select aria-label={t('model')} disabled={running} value={modelName}
             onChange={event => { setModelName(event.target.value); clearReply(); }}>
             <option value="">{t('model')}</option>{models.map(item => <option key={item.name} value={item.name}>{item.name}</option>)}
-          </select>}</div>
-        <label>{t('question')}<textarea value={question} maxLength={MAX_KNOWLEDGE_QUESTION} rows={2} disabled={running}
-          onChange={event => { setQuestion(event.target.value); clearReply(); }} /></label>
-        <p>{t('consent')}</p>
-        {running ? <div>{!checking && <span role="status">{t('running')}</span>}
-          <button className="secondary-button small" type="button" onClick={cancel}>{t('stop')}</button></div> :
-          <button type="button" className="primary-button small" disabled={!canSend} onClick={() => void send()}>{t('send')}</button>}
+          </select></div>
+          <label>{t('question')}<textarea value={question} maxLength={MAX_KNOWLEDGE_QUESTION} rows={2} disabled={running}
+            onChange={event => { setQuestion(event.target.value); clearReply(); }} /></label>
+          <p>{t('consent')}</p>
+          {running ? <div>{!checking && <span role="status">{t('running')}</span>}
+            <button className="secondary-button small" type="button" onClick={cancel}>{t('stop')}</button></div> :
+            <button type="button" className="primary-button small" disabled={!canSend} onClick={() => void send()}>{t('send')}</button>}
+        </>}
         {issue && <p role="status">{issue}</p>}
         {!checking && !running && reply && <section aria-label={t('answer')}><strong>{t('answer')} · {modelName}</strong>
           <p role="status">{reply.answer}</p>

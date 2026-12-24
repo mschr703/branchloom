@@ -31,7 +31,7 @@ async function fixture() {
     searchProjectMemoryIndex: vi.fn(async ({ kind }: { kind: string }) => ({
       status, hits: kind === 'task' ? [{ ...task, cardId: 't' }] : [{ ...run, cardId: 't', sessionId: 's' }],
     })),
-    localKnowledgeModels: vi.fn().mockResolvedValue([model]),
+    localKnowledgeModels: vi.fn().mockResolvedValue([model]), openOllamaPage: vi.fn(async () => undefined),
     askLocalKnowledge: vi.fn<(input: KnowledgeRequest) => Promise<KnowledgeAnswer>>()
       .mockResolvedValue({ answer: 'Sample reply', citations: [1] }),
     stopLocalKnowledge: vi.fn().mockResolvedValue(undefined),
@@ -56,8 +56,6 @@ async function fixture() {
   const prepare = async () => {
     await setValue(search, 'Marker');
     await click(button('Lokal fragen'));
-    expect(api.localKnowledgeModels).not.toHaveBeenCalled();
-    await click(button('Ollama-Modelle prüfen'));
     const picker = host.querySelector<HTMLSelectElement>('[aria-label="Lokales Modell wählen"]')!;
     expect(picker.value).toBe('');
     await setValue(host.querySelector('textarea')!, 'What marker?');
@@ -92,16 +90,23 @@ it('searches tasks and agent runs above the graph, filters and navigates to eith
 
 it('keeps search and navigation available when no local model is installed or Ollama is offline', async () => {
   const { host, api, button, search, card } = await fixture();
-  api.localKnowledgeModels.mockResolvedValueOnce([]).mockRejectedValueOnce(Error());
+  api.localKnowledgeModels.mockRejectedValueOnce(Error('KNOWLEDGE_OFFLINE')).mockResolvedValueOnce([]).mockRejectedValueOnce(Error());
   await click(button('Lokal fragen'));
-  await click(button('Ollama-Modelle prüfen'));
-  expect(host.textContent).toContain('Kein lokales Modell');
-  await click(button('Ollama-Modelle prüfen'));
+  expect(host.textContent).toContain('Ollama läuft auf diesem Gerät nicht. Starte es oder installiere es zuerst. Die Suche geht auch ohne.');
+  await click(button('Ollama laden'));
+  // Whoever started Ollama comes back to this window. Nobody has to press anything for that.
+  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  expect(host.textContent).toContain('Ollama läuft, hat aber noch kein Sprachmodell.');
+  await click(button('Modelle ansehen'));
+  expect(api.openOllamaPage.mock.calls).toEqual([['download'], ['models']]);
+  await click(button('Erneut prüfen'));
   expect(host.textContent).toContain('Die Suche bleibt verfügbar');
   await setValue(search, 'Marker');
   await click(button('Quelle öffnen'));
   expect(card).toHaveBeenCalledWith('t');
-  expect(button('An Ollama senden').disabled).toBe(true);
+  // Without a model there is nothing to fill in.
+  expect(button('An Ollama senden')).toBeUndefined();
+  expect(host.querySelector('textarea')).toBeNull();
   expect(api.askLocalKnowledge).not.toHaveBeenCalled();
 });
 
@@ -123,9 +128,12 @@ it('clears an invalid model instead of silently retrying the question', async ()
   api.askLocalKnowledge.mockRejectedValueOnce(Error('KNOWLEDGE_MODEL'));
   await prepare();
   expect(host.textContent).toContain('Lokales Modell nicht bestätigt');
-  expect(button('An Ollama senden').disabled).toBe(true);
+  expect(button('An Ollama senden')).toBeUndefined();
   expect(host.querySelector('[aria-label="Lokales Modell wählen"]')).toBeNull();
   expect(api.askLocalKnowledge).toHaveBeenCalledTimes(1);
+  // The question is still there once a model is.
+  await click(button('Erneut prüfen'));
+  expect(host.querySelector('textarea')!.value).toBe('What marker?');
 });
 
 it.each(['stop', 'leave'])('stops only the pending question on %s and ignores a late answer', async mode => {

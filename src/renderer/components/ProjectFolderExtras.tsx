@@ -4,6 +4,7 @@ import { languageLocale, type LanguagePreference } from '../language';
 import { shownFailure } from '../phrase-book';
 import { folderExtrasText } from './folder-extras-language';
 import { messageOf } from './git-defaults-language';
+import { SettingGroup, SettingRow, SettingSaved } from './SettingRows';
 
 export function ProjectFolderExtras({ projectId, language = 'de' }: { projectId: string; language?: LanguagePreference }) {
   const t = folderExtrasText(language);
@@ -66,24 +67,20 @@ export function ProjectFolderExtras({ projectId, language = 'de' }: { projectId:
   const free = view.candidates.filter(item => !view.chosen.some(({ path: taken }) => item.path === taken || item.path.startsWith(`${taken}/`)));
   const options = (folder: boolean) => free.filter(item => item.folder === folder).map(item => <option key={item.path} value={item.path}>{item.path}</option>);
 
-  return <section className="project-folder-extras" aria-labelledby={`folder-extras-${projectId}`} aria-busy={busy || undefined}>
-    <header><div><h4 id={`folder-extras-${projectId}`}>{t('title')}</h4><p>{t('hint')}</p></div><span role="status">{saved ? t('saved') : ''}</span></header>
-    {error ? <p className="inline-error" role="alert">{shownFailure(language, error)}</p> : null}
+  return <SettingGroup title={t('title')} hint={t('hint')} className="project-folder-extras" action={<SettingSaved>{saved ? t('saved') : ''}</SettingSaved>}>
+    {error ? <p role="alert">{shownFailure(language, error)}</p> : null}
     {view.chosen.length ? <ul className="project-folder-extras-list">{view.chosen.map(item => <li key={item.path} data-extra={item.path}>
       <div><strong><bdi>{item.path}</bdi></strong><p>{t(item.kind === 'copy' ? 'copied' : 'linked')}{item.problem === 'missing' ? '' : ` · ${amount(item)}`}</p>
         {item.problem ? <p className="project-folder-extras-warning">{t(item.problem)} {t(item.problem === 'missing' ? 'without' : 'stops')}</p> : <><p>{t(item.kind === 'copy' ? 'copyMeans' : 'linkMeans')}</p>{details(item)}</>}</div>
       <button type="button" className="secondary-button" aria-label={t('removeOne', item.path)} disabled={busy} onClick={() => void save(extras(item.path))}>{t('remove')}</button>
     </li>)}</ul> : null}
     {linked ? <p className="project-folder-extras-warning">{t('linkWindows')}</p> : null}
-    {free.length ? <div className="project-git-defaults-field">
-      <label htmlFor={`folder-extras-add-${projectId}`}>{t('choose')}</label>
+    {free.length ? <SettingRow label={<label htmlFor={`folder-extras-add-${projectId}`}>{t('choose')}</label>} hint={view.moreCandidates ? t('more') : undefined}>
       <select id={`folder-extras-add-${projectId}`} value={path} disabled={busy} onChange={event => void choose(event.target.value)}>
         <option value="">{t('empty')}</option>
         {free.some(item => item.folder) ? <optgroup label={t('folders')}>{options(true)}</optgroup> : null}
         {free.some(item => !item.folder) ? <optgroup label={t('files')}>{options(false)}</optgroup> : null}
-      </select>
-      {view.moreCandidates ? <p>{t('more')}</p> : null}
-    </div> : view.chosen.length ? null : <p>{t('nothing')}</p>}
+      </select></SettingRow> : view.chosen.length ? null : <p>{t('nothing')}</p>}
     {path && !preview && !error ? <p role="status">{t('reading')}</p> : null}
     {preview ? <div className="project-folder-extras-preview">
       <p>{amount(preview)}</p>
@@ -95,5 +92,5 @@ export function ProjectFolderExtras({ projectId, language = 'de' }: { projectId:
           <dd id={`folder-extras-link-${projectId}`}>{t(preview.linkProblem ?? 'linkMeans')}{preview.linkProblem || linked ? '' : ` ${t('linkWindows')}`}</dd></div>
       </dl>
     </div> : null}
-  </section>;
+  </SettingGroup>;
 }

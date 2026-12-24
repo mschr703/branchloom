@@ -69,6 +69,20 @@ it('omits remote and unverified models and refuses a changed digest, a remote al
   expect(transport.mock.calls.some(([url]) => String(url).endsWith('/chat'))).toBe(false);
 });
 
+it('tells an Ollama that does not run from one that gives no usable answer', async () => {
+  const { service, input, transport } = fixture();
+  const refused = Object.assign(new TypeError('fetch failed'), { cause: Object.assign(Error('connect ECONNREFUSED 127.0.0.1:11434'), { code: 'ECONNREFUSED' }) });
+  transport.mockRejectedValueOnce(refused);
+  await expect(service.models()).rejects.toThrow('KNOWLEDGE_OFFLINE');
+  transport.mockRejectedValueOnce(refused);
+  await expect(service.searchModels()).rejects.toThrow('KNOWLEDGE_OFFLINE');
+  // It was closed between choosing the model and asking.
+  transport.mockRejectedValueOnce(refused);
+  await expect(service.ask(input)).rejects.toThrow('KNOWLEDGE_OFFLINE');
+  transport.mockResolvedValueOnce(new Response('busy', { status: 503 }));
+  await expect(service.models()).rejects.toThrow('KNOWLEDGE_UNAVAILABLE');
+});
+
 it('rejects unconfirmed, sensitive, unrelated or stale excerpts before any model request', async () => {
   const { service, input, card, transport, store } = fixture();
   const first = input.sources[0]!;

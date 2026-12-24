@@ -1,4 +1,4 @@
-import { fold, subjectWords, type AtlasData, type AtlasDetail, type AtlasGroup, type AtlasGrouping, type AtlasNode } from './knowledge-atlas';
+import type { AtlasData, AtlasDetail, AtlasGroup, AtlasGrouping, AtlasNode } from './knowledge-atlas';
 
 export type AtlasColour = 'group' | 'kind' | 'agent' | 'state';
 export interface AtlasDisplay { grouping: AtlasGrouping | null; detail: AtlasDetail; colour: AtlasColour; labels: boolean; links: boolean; alike: boolean }
@@ -50,18 +50,3 @@ export function toneOf(node: AtlasNode, colour: AtlasColour, group: AtlasTone | 
 }
 export const toneOfKind = (kind: AtlasNode['kind']): AtlasTone => kindTones[kind];
 export const toneOfState = (state: NonNullable<AtlasNode['state']>): AtlasTone => stateTones[state];
-
-/** Every word has to occur. A whole question rarely does, so its subject words decide then. Titles come before texts, then the newest. */
-export function searchAtlas(nodes: readonly AtlasNode[], query: string): AtlasNode[] {
-  const texts = nodes.map(node => {
-    // The title of a run is the one of its card. Counting it would list each card many times.
-    const title = fold(node.kind === 'run' ? node.agent?.name ?? '' : node.title);
-    return { node, title, all: `${title}\n${fold([node.area ?? '', ...node.labels, node.text].join('\n'))}` };
-  });
-  const find = (words: string[], least: number) => words.length ? texts.flatMap(({ node, title, all }) => {
-    const found = words.filter(word => all.includes(word)).length;
-    return found >= least ? [{ node, score: found + words.filter(word => title.includes(word)).length }] : [];
-  }).sort((a, b) => b.score - a.score || b.node.date.localeCompare(a.node.date)).map(({ node }) => node) : [];
-  const typed = fold(query).split(/\s+/).filter(Boolean), exact = find(typed, typed.length);
-  return exact.length || typed.length < 2 ? exact : find(subjectWords(query), 1);
-}

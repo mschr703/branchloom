@@ -37,7 +37,7 @@ Solange die Karte ihren eigenen Ordner hat und noch nicht übernommen ist, zeigt
 3. Verlangt das Projekt einen Test, läuft er jetzt. Ohne bestandenen Test geht es nicht weiter.
 4. **Geprüft, jetzt übernehmen** nennt den Zielbranch und führt die Übernahme aus.
 
-Es ist dieselbe Leiste mit denselben Regeln wie [an der Karte](INTEGRATION_QUEUE.md). Bei einem Konflikt legt **Vom Agenten lösen lassen** den Auftrag als Entwurf auf die Karte und öffnet sie. **Abbrechen** nimmt die Karte wieder aus der Reihe. Mehrere fertige Karten kannst du nacheinander übernehmen, ohne auf eine hängende zu warten.
+Es ist dieselbe Leiste mit denselben Regeln wie [an der Karte](INTEGRATION_QUEUE.md). Bei einem Konflikt legt **Vom Agenten lösen lassen** den Auftrag als Entwurf auf die Karte und öffnet sie, auch im selbst gehosteten Teamprojekt. **Abbrechen** nimmt die Karte wieder aus der Reihe. Mehrere fertige Karten kannst du nacheinander übernehmen, ohne auf eine hängende zu warten.
 
 **Änderung wünschen** öffnet den Chat des Laufs neben der Seite. Von selbst öffnet sich der Chat nicht.
 
@@ -49,4 +49,4 @@ Es ist dieselbe Leiste mit denselben Regeln wie [an der Karte](INTEGRATION_QUEUE
 
 ## Im Teamprojekt
 
-Die Liste zeigt Karten, die das Mitglied sehen darf, mit den gemeldeten Läufen aller Mitglieder. Berichte, Commits und Vergleiche aus Läufen anderer bleiben auf deren Gerät.
+Die Liste zeigt Karten, die das Mitglied sehen darf, mit den gemeldeten Läufen aller Mitglieder. Berichte, Commits und Vergleiche aus Läufen anderer bleiben auf deren Gerät. Ein eingereichtes Ergebnis eines Mitglieds übernimmt der Gastgeber unter **Entscheidungen → Eingegangene Ergebnisse**.

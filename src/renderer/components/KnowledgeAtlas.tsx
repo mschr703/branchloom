@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 import { MessageCircleQuestion, Search, SlidersHorizontal, X } from 'lucide-react';
 import { atlasAlike, atlasAround, atlasGroups, atlasKinds, atlasWords, emptyAtlasFilter, filterAtlas, layoutAtlas, usualGrouping, type AtlasData, type AtlasFilter, type AtlasNode } from '../knowledge-atlas';
-import { agentTones, groupTones, readAtlasDisplay, saveAtlasDisplay, searchAtlas, toneOf, toneOfKind, toneOfState, type AtlasDisplay, type AtlasTone } from '../knowledge-atlas-view';
+import { agentTones, groupTones, readAtlasDisplay, saveAtlasDisplay, toneOf, toneOfKind, toneOfState, type AtlasDisplay, type AtlasTone } from '../knowledge-atlas-view';
+import { searchAtlas, searchPlace } from '../knowledge-search';
 import { languageLocale } from '../language';
 import { useUiLanguage } from '../ui-language';
 import { KnowledgeAtlasCanvas, type AtlasCanvasHandle } from './KnowledgeAtlasCanvas';
@@ -14,7 +15,7 @@ import './knowledge-atlas.css';
 export interface AtlasSession { filter: AtlasFilter; query: string; selected: string | null; around: string | null }
 const newSession: AtlasSession = { filter: emptyAtlasFilter, query: '', selected: null, around: null };
 const noAlike: never[] = [];
-const groupsShown = 10;
+const groupsShown = 10, hitsShown = 5, hitsMore = 20;
 
 // The same width as in the styles. Below it the details stand under the map.
 const narrowWindow = () => typeof window === 'undefined' ? undefined : window.matchMedia?.('(max-width: 860px)');
@@ -71,6 +72,12 @@ export function KnowledgeAtlas({ projectId, data: source, team = false, session,
 
   const node = selected ? data.nodes.find(item => item.id === selected) : undefined;
   const hits = useMemo(() => searchAtlas(data.nodes, query), [data, query]);
+  const [longer, setLonger] = useState({ query: '', count: hitsShown });
+  const count = longer.query === query ? longer.count : hitsShown;
+  const listed = useMemo(() => hits.slice(0, count).map(hit => ({ hit, place: searchPlace(hit, query) })), [hits, count, query]);
+  const list = useRef<HTMLUListElement>(null);
+  // The button that asked for more moves away. The keyboard goes on at the first new result.
+  useEffect(() => { if (longer.count > hitsShown) list.current?.querySelectorAll<HTMLElement>('button')[longer.count - hitsMore]?.focus(); }, [longer]);
   const near = useMemo(() => node ? [...data.links.filter(link => link.from === node.id || link.to === node.id), ...alike.filter(pair => pair.from === node.id || pair.to === node.id).map(({ from, to }) => ({ from, to, alike: true }))] : [], [data, alike, node?.id]);
   const lit = useMemo(() => node ? new Set([node.id, ...near.flatMap(link => [link.from, link.to])]) : query.trim() ? new Set(hits.map(hit => hit.id))
     : group ? new Set(groups.find(item => item.id === group)?.members) : null, [node?.id, near, query, hits, group, groups]);
@@ -104,8 +111,10 @@ export function KnowledgeAtlas({ projectId, data: source, team = false, session,
           {query && <button type="button" aria-label={t('clear')} title={t('clear')} onClick={() => change({ query: '' })}><X size={15} aria-hidden="true" /></button>}</label>
         <button type="button" className="secondary-button atlas-toggle" aria-expanded={controls} onClick={() => setControls(old => !old)}><SlidersHorizontal size={15} aria-hidden="true" />{t('controls')}</button>
         {query.trim() && <div className="atlas-hits"><p role="status">{hits.length ? t('hits', hits.length) : t('noHits')}</p>
-          <ul>{hits.slice(0, 5).map(hit => <li key={hit.id}><button type="button" aria-current={hit.id === selected || undefined} onClick={() => select(hit.id, true)}>
-            <i className="atlas-dot" data-kind={hit.kind} data-tone={tones.get(hit.id)} data-state={hit.state} aria-hidden="true" /><span>{nameOf(hit)}</span></button></li>)}</ul>
+          <ul ref={list}>{listed.map(({ hit, place }) => <li key={hit.id}><button type="button" aria-current={hit.id === selected || undefined} onClick={() => select(hit.id, true)}>
+            <i className="atlas-dot" data-kind={hit.kind} data-tone={tones.get(hit.id)} data-state={hit.state} aria-hidden="true" /><span>{nameOf(hit)}{place && <small>{place}</small>}</span></button></li>)}</ul>
+          {hits.length > count && <button type="button" className="text-button" onClick={() => setLonger({ query, count: count + hitsMore })}>{t('more', Math.min(hitsMore, hits.length - count))}</button>}
+          {!hits.length && changed && searchAtlas(everything.nodes, query).length > 0 && <button type="button" className="text-button" onClick={() => change({ filter: emptyAtlasFilter })}>{t('reset')}</button>}
           {onAsk && <button type="button" className="secondary-button" onClick={() => onAsk(query.trim())}><MessageCircleQuestion size={15} aria-hidden="true" />{t('ask')}</button>}</div>}
       </div>
       <div className="atlas-controls">

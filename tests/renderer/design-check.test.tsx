@@ -148,14 +148,14 @@ describe('what counts as design in this project', () => {
   it('saves the choice at once, over the version that was shown', async () => {
     await show();
     api.mockResolvedValue(view({ revision: 3, mode: 'off', settings: { ...view().settings, mode: 'off' } }));
-    await type('select', 'off');
+    await type('select[name=mode]', 'off');
     expect(api).toHaveBeenLastCalledWith({ action: 'save', projectId, revision: 2, settings: { ...view().settings, mode: 'off' } });
-    expect(document.querySelector('select')!.value).toBe('off');
+    expect(document.querySelector<HTMLSelectElement>('select[name=mode]')!.value).toBe('off');
     expect(document.querySelector('input[type=number]')).toBeNull();
   });
 
   it('starts by itself only once somebody can review, and says so', async () => {
-    const options = () => [...document.querySelectorAll<HTMLOptionElement>('.design-check-mode option')].map(({ value, disabled }) => [value, disabled]);
+    const options = () => [...document.querySelectorAll<HTMLOptionElement>('select[name=mode] option')].map(({ value, disabled }) => [value, disabled]);
     await show();
     expect(options()).toEqual([['larger', true], ['any', true], ['suggest', false], ['off', false]]);
     expect(text()).toContain('Von selbst startet erst etwas, wenn du gewählt hast, wer prüft.');
@@ -163,8 +163,8 @@ describe('what counts as design in this project', () => {
     await act(async () => root.unmount()); root = createRoot(document.getElementById('root')!);
     await show(view({ mode: 'larger', reviewer }));
     expect(options().every(([, disabled]) => !disabled)).toBe(true);
-    expect(document.querySelector<HTMLSelectElement>('.design-check-mode select')!.value).toBe('larger');
-    expect(text()).toContain('Karten mit dem Prüfer oder Label „Design“ werden immer geprüft. Jede Prüfung zählt als laufender Agent.');
+    expect(document.querySelector<HTMLSelectElement>('select[name=mode]')!.value).toBe('larger');
+    expect(text()).toContain('Karten mit dem Prüfer oder Label „Design“ werden immer geprüft.');
     expect(text()).not.toContain('Von selbst startet');
   });
 
@@ -196,7 +196,7 @@ describe('what counts as design in this project', () => {
     expect(api).toHaveBeenLastCalledWith({ action: 'save', projectId, revision: 2,
       settings: { mode: null, rules: { also: ['src/gui/', 'src/menus/'], except: ['*.stories.tsx'] }, limits: { files: 5, lines: 120 }, rework: 'once', perDay: 10, pages: null, tests: null, testReview: 'any' } });
     expect(button('Speichern')).toBeUndefined();
-    expect(document.querySelector('.design-check-settings:not(.card-test-settings) [role=status]')!.textContent).toBe('Gespeichert');
+    expect(document.querySelector('.project-design-check [role=status]')!.textContent).toBe('Gespeichert');
   });
 
   it('discards what was typed', async () => {

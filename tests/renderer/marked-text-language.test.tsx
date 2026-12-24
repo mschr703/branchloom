@@ -73,7 +73,8 @@ describe('the excerpt of a card', () => {
   });
 
   it.each(excerpts)('shows it in %s among the similar cards', async (language, priority) => {
-    const host = await show(language, studio, <LocalSemanticSearch projectId="p" query="Bretter" short={false} onRevoked={vi.fn()} onResults={vi.fn()} />);
+    const models = async () => [{ name: 'embed-fixture', size: 1e9, license: null, digest: 'a'.repeat(64) }];
+    const host = await show(language, { ...studio, localKnowledgeSearchModels: models }, <LocalSemanticSearch projectId="p" query="Bretter" short={false} onRevoked={vi.fn()} onResults={vi.fn()} />);
     expect(plain(host.textContent!)).toContain(`Bretter holen ${priority}`);
   });
 

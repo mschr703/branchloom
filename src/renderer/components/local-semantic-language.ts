@@ -3,7 +3,6 @@ import type { LanguagePreference } from '../language';
 const line = (de: string, en: string, fr: string, zh: string, ru: string) => ({ de, en, fr, 'zh-CN': zh, ru });
 const copy = {
   similar: line('Ähnliche Karten', 'Similar cards', 'Cartes similaires', '相似卡片', 'Похожие карточки'),
-  check: line('Suchmodelle prüfen', 'Check search models', 'Vérifier les modèles de recherche', '检查搜索模型', 'Проверить модели поиска'),
   model: line('Suchmodell wählen', 'Select search model', 'Choisir un modèle de recherche', '选择搜索模型', 'Выбрать модель поиска'),
   device: line('Gerät', 'Device', 'Appareil', '设备', 'Устройство'),
   auto: line('Auto', 'Auto', 'Auto', '自动', 'Авто'),
@@ -24,15 +23,6 @@ const copy = {
     'При сравнении Ollama на этом устройстве получит запрос, заголовок и отрывок каждой выбранной карточки.'),
   start: line('Mit Ollama vergleichen', 'Compare with Ollama', 'Comparer avec Ollama', '用 Ollama 比较', 'Сравнить с помощью Ollama'),
   running: line('Ollama vergleicht Karten …', 'Ollama is comparing cards …', 'Ollama compare les cartes…', 'Ollama 正在比较卡片…', 'Ollama сравнивает карточки…'),
-  noModels: line('Kein lokales Suchmodell gefunden. Die Wortsuche bleibt verfügbar.',
-    'No local search model found. Keyword search is still available.',
-    'Aucun modèle de recherche local trouvé. La recherche par mot-clé reste disponible.',
-    '未找到本地搜索模型。仍可使用关键词搜索。', 'Локальных моделей поиска нет. Поиск по словам доступен.'),
-  unavailable: line('Suchmodell nicht verfügbar. Prüfe die installierten Modelle erneut oder nutze die Wortsuche.',
-    'Search model unavailable. Check installed models again or use keyword search.',
-    'Modèle de recherche indisponible. Revérifiez les modèles installés ou utilisez la recherche par mot-clé.',
-    '搜索模型不可用。请重新检查已安装的模型或使用关键词搜索。',
-    'Модель поиска недоступна. Проверьте установленные модели ещё раз или воспользуйтесь поиском по словам.'),
   failed: line('Vergleich fehlgeschlagen. Die Wortsuche bleibt verfügbar.', 'Comparison failed. Keyword search is still available.',
     'Échec de la comparaison. La recherche par mot-clé reste disponible.', '比较失败。仍可使用关键词搜索。', 'Не удалось сравнить карточки. Поиск по словам доступен.'),
   blocked: line('Möglicherweise vertraulicher Text. Prüfe Suchtext und Kartenauswahl.',

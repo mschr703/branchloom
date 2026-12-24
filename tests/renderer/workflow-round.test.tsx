@@ -49,7 +49,7 @@ function setup() {
     mutate={fn => fn()} pauseCopy={() => ({ action: 'Allow', description: 'Confirm' })} />));
   const button = (name: string) => Array.from(host.querySelectorAll('button')).find(item => item.textContent?.trim() === name);
   const click = (name: string) => act(async () => button(name)!.click());
-  const board = (token: number, worktree: 'basis' | 'integration') => act(async () => root.render(
+  const board = (token: number, worktree: 'basis' | 'integration' | 'adopt') => act(async () => root.render(
     <BoardView snapshot={snapshot} mutate={action => action()} openCard={{ id: 'logic', token, worktree }} />));
   return { host, snapshot, workflowRound, render, click, button, openCard, openSession, openWorktree, board };
 }
@@ -178,7 +178,7 @@ it('navigates older rounds and filters current tasks without manufacturing an in
   expect(f.workflowRound).not.toHaveBeenCalled();
 });
 
-it('focuses the requested checkout panel only once and never carries that jump into team mode', async () => {
+it('focuses the requested checkout panel only once and carries nothing but an adoption into team mode', async () => {
   const f = ended();
   vi.stubGlobal('studio', { ...window.studio, hostedTeamMemberActivity: async () => null });
   await f.board(1, 'basis');
@@ -190,6 +190,9 @@ it('focuses the requested checkout panel only once and never carries that jump i
   f.snapshot.team = { workspaceId: 'w', revisions: {} };
   await f.board(3, 'integration');
   expect(f.host.querySelector('.fixture-drawer')?.textContent).toBe('logic//');
+  // Results adopt in a hosted project as well, and go on at the card.
+  await f.board(4, 'adopt');
+  expect(f.host.querySelector('.fixture-drawer')?.textContent).toBe('logic/adopt/4');
   expect(f.workflowRound).not.toHaveBeenCalled();
   expect(f.review).not.toHaveBeenCalled();
 });

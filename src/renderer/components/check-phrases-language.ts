@@ -380,7 +380,7 @@ export const checkText = phraseBook({
   'Team-Ergebnis': ['Team result', 'Résultat d’équipe', '团队结果', 'Результат команды'],
   'Diese Karte hat ein Ergebnis von einem Mitglied.': ['This card has a result from a member.', 'Cette carte a un résultat d’un membre.', '此卡片有一位成员提交的结果。', 'У этой карточки есть результат от участника.'],
   'Prüfung, Test und bewusste Übernahme laufen über {0}.': ['Review, testing and deliberate integration happen under {0}.', 'La vérification, le test et l’intégration volontaire se font sous {0}.', '检查、测试和有意识的并入在 {0} 中进行。', 'Проверка, тест и осознанное принятие выполняются в разделе {0}.'],
-  'Team → Eingegangene Ergebnisse': ['Team → Received results', 'Équipe → Résultats reçus', '团队 → 收到的结果', 'Команда → Полученные результаты'],
+  'Entscheidungen → Eingegangene Ergebnisse': ['Decisions → Received results', 'Décisions → Résultats reçus', '决策 → 收到的成果', 'Решения → Полученные результаты'],
   'Ziel {0}': ['Target {0}', 'Cible {0}', '目标 {0}', 'Цель {0}'],
   Commit: ['Commit', 'Commit', '提交', 'Коммит'],
   Paket: ['Package', 'Paquet', '包', 'Пакет'],

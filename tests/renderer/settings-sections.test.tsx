@@ -4,7 +4,8 @@ import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ProjectSettingsView } from '../../src/renderer/components/ProjectSettingsView';
-import type { LanguagePreference } from '../../src/renderer/language';
+import { sectionName } from '../../src/renderer/components/settings-section-language';
+import { LANGUAGE_OPTIONS, type LanguagePreference } from '../../src/renderer/language';
 
 afterEach(() => { document.body.replaceChildren(); });
 
@@ -12,7 +13,7 @@ describe('settings sections', () => {
   it('groups existing project controls without duplicating them in the visible panel', () => {
     const html = renderToStaticMarkup(<ProjectSettingsView project={{ id: 'p', name: 'Fixture project', path: 'fixture', createdAt: '' }} onOpenAgents={() => undefined} />);
     expect(html).toContain('aria-label="Einstellungsbereiche"');
-    for (const section of ['project', 'prompts', 'agents', 'workflows', 'browser', 'team', 'app', 'board', 'runs', 'changes', 'terminal', 'notices', 'shortcuts', 'voice', 'updates']) {
+    for (const section of ['rights', 'checks', 'git', 'prompts', 'agents', 'workflows', 'browser', 'team', 'app', 'board', 'runs', 'changes', 'terminal', 'notices', 'shortcuts', 'voice', 'updates']) {
       expect(html).toContain(`id="settings-tab-${section}"`);
       expect(html).toContain(`id="settings-panel-${section}"`);
     }
@@ -21,6 +22,15 @@ describe('settings sections', () => {
     expect(html).toContain('aria-label="Browser-Automation für Agenten"');
     expect(html).toContain('aria-label="Projektboard teilen"');
     expect(renderToStaticMarkup(<ProjectSettingsView project={{ id: 'p', name: 'Fixture project', path: 'fixture', createdAt: '' }} initialSection="agents" onOpenAgents={() => undefined} />)).toContain('Agenten öffnen');
+  });
+
+  it('names rights, checks and Git separately in every language', () => {
+    for (const { value } of LANGUAGE_OPTIONS) {
+      const names = (['rights', 'checks', 'git'] as const).map(section => sectionName(section, value));
+      expect(new Set(names).size).toBe(3);
+      expect(names[2]).toBe('Git');
+    }
+    expect((['rights', 'checks', 'git'] as const).map(section => sectionName(section, 'de'))).toEqual(['Rechte', 'Prüfungen', 'Git']);
   });
 
   it('opens browser settings directly when routed from an agent or browser check', () => {

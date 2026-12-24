@@ -253,11 +253,11 @@ describe('who looks at the tests, and when, in the project settings', () => {
     expect(sent('save').at(-1)).toMatchObject({ testReviewer: null });
     await settings(view({ reviewer: null, testReviewer: null, mode: 'suggest' }));
     expect(field('testReviewer')!.options[0]!.textContent).toBe('Wie bei der Designprüfung: Noch niemand');
-    expect(place().textContent).toContain('Von selbst startet erst etwas, wenn du gewählt hast, wer prüft.');
+    expect(place().textContent).not.toContain('werden immer geprüft');
   });
 
   it('says that the reviewer on a card always counts, except when it is off', async () => {
-    const wording = 'Karten mit dem Prüfer „Funktion“ werden immer geprüft. Jede Prüfung zählt als laufender Agent.';
+    const wording = 'Karten mit dem Prüfer „Funktion“ werden immer geprüft.';
     await settings(view());
     expect(place().textContent).toContain(wording);
     await settings(view({ settings: { ...view().settings, testReview: 'off' } }));
@@ -273,7 +273,7 @@ describe('who looks at the tests, and when, in the project settings', () => {
 
   it('asks once for both reviews what follows and how many there are a day', async () => {
     await settings(view());
-    expect(both()!.querySelector('h3')!.textContent).toBe('Für beide Prüfungen');
+    expect(both()!.querySelector('h4')!.textContent).toBe('Für beide Prüfungen');
     expect(document.querySelectorAll('select[name=rework], input[name=perDay]')).toHaveLength(2);
     expect(both()!.contains(field('rework'))).toBe(true);
     await pick('select[name=rework]', 'ask');

@@ -76,7 +76,6 @@ async function fixture() {
   const checkboxes = () => Array.from(host.querySelectorAll<HTMLInputElement>('input[type=checkbox]'));
   const prepare = async () => {
     await click(button('Ähnliche Karten'));
-    await click(button('Suchmodelle prüfen'));
     await edit(select('Suchmodell wählen'), model.name);
     await click(button('Alle auswählen'));
   };
@@ -94,8 +93,6 @@ it('previews at most 24 distinct active tasks and only compares explicitly selec
   expect(preview.textContent).not.toMatch(/archived|Run text|Card 25/);
   expect(checkboxes()).toHaveLength(24);
   expect(checkboxes().every(item => !item.checked)).toBe(true);
-  expect(api.localKnowledgeSearchModels).not.toHaveBeenCalled();
-  await click(button('Suchmodelle prüfen'));
   expect(select('Suchmodell wählen').textContent).toMatch(/123\s*MB · MIT/);
   expect(select('Suchmodell wählen').value).toBe('');
   await edit(select('Suchmodell wählen'), model.name);
@@ -167,7 +164,6 @@ it('merges ranked cards once, keeps runs and requires a separate source and mode
   expect(open).toHaveBeenCalledWith('2');
   await click(button('Lokal fragen'));
   expect(checkboxes().every(item => !item.checked)).toBe(true);
-  await click(button('Ollama-Modelle prüfen'));
   await edit(select('Lokales Modell wählen'), answerModel.name);
   await edit(host.querySelector('textarea')!, 'Sample question');
   expect(button('An Ollama senden').disabled).toBe(true);
@@ -185,13 +181,14 @@ it('merges ranked cards once, keeps runs and requires a separate source and mode
 
 it('keeps keyword navigation available with missing, offline or unverified search models', async () => {
   const { host, api, button, open, select, checkboxes } = await fixture();
-  api.localKnowledgeSearchModels.mockResolvedValueOnce([]).mockRejectedValueOnce(Error());
+  api.localKnowledgeSearchModels.mockRejectedValueOnce(Error('KNOWLEDGE_OFFLINE')).mockResolvedValueOnce([]).mockRejectedValueOnce(Error());
   await click(button('Ähnliche Karten'));
-  await click(button('Suchmodelle prüfen'));
-  expect(host.textContent).toContain('Kein lokales Suchmodell');
-  await click(button('Suchmodelle prüfen'));
-  expect(host.textContent).toContain('Suchmodell nicht verfügbar');
-  await click(button('Suchmodelle prüfen'));
+  expect(host.textContent).toContain('Ollama läuft auf diesem Gerät nicht.');
+  await click(button('Erneut prüfen'));
+  expect(host.textContent).toContain('Lade dort ein Embedding-Modell');
+  await click(button('Erneut prüfen'));
+  expect(host.textContent).toContain('Lokales Modell nicht bestätigt');
+  await click(button('Erneut prüfen'));
   await edit(select('Suchmodell wählen'), model.name);
   await click(checkboxes()[0]!);
   api.searchLocalKnowledge.mockRejectedValueOnce(Error('KNOWLEDGE_MODEL'));
@@ -284,7 +281,6 @@ it.each(['completed', 'pending'])('drops %s answers, citations and source choice
   await prepare();
   await click(button('Mit Ollama vergleichen'));
   await click(button('Lokal fragen'));
-  await click(button('Ollama-Modelle prüfen'));
   await edit(select('Lokales Modell wählen'), answerModel.name);
   await edit(host.querySelector('textarea')!, 'Sample question');
   await click(checkboxes()[1]!); // The same task also exists as a keyword match with a different excerpt.

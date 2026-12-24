@@ -1,58 +1,64 @@
 import { useEffect, useState } from 'react';
+import { ArrowRight } from 'lucide-react';
 import type { CodexWorkflowAccessMode } from '../../shared/project-agent-rights';
 import type { LanguagePreference } from '../language';
 import { shownFailure } from '../phrase-book';
 import { projectSettingsCopy } from './project-settings-language';
-import './project-agent-rights.css';
+import { SettingChoice, SettingGroup, SettingSaved } from './SettingRows';
+import { settingsCopy } from './settings-language';
 
 const messageOf = (reason: unknown): string => reason instanceof Error ? reason.message : String(reason);
 
-export function ProjectAgentRights({ projectId, language = 'de' }: { projectId: string; language?: LanguagePreference }) {
+/** Going back to less access takes one click. Full access starts only after somebody has read and agreed to what it means. */
+export function ProjectAgentRights({ projectId, language = 'de', onOpenAgents }: { projectId: string; language?: LanguagePreference; onOpenAgents?: () => void }) {
   const t = projectSettingsCopy[language];
-  const [savedMode, setSavedMode] = useState<CodexWorkflowAccessMode>('workspace');
   const [mode, setMode] = useState<CodexWorkflowAccessMode>('workspace');
-  const [acknowledged, setAcknowledged] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const [agreed, setAgreed] = useState(false);
+  const [busy, setBusy] = useState(true);
+  const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState<'' | 'fullSaved' | 'modeSaved'>('');
 
   useEffect(() => {
     let active = true;
-    setLoading(true); setError(''); setNotice(''); setAcknowledged(false);
+    setBusy(true); setError(''); setSaved(false); setAsking(false);
     void window.studio.projectCodexWorkflowAccess(projectId)
-      .then((saved) => { if (active) { setSavedMode(saved.mode); setMode(saved.mode); } })
+      .then(current => { if (active) setMode(current.mode); })
       .catch((reason: unknown) => { if (active) setError(messageOf(reason)); })
-      .finally(() => { if (active) setLoading(false); });
+      .finally(() => { if (active) setBusy(false); });
     return () => { active = false; };
   }, [projectId]);
 
-  async function save(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (loading || saving || mode === savedMode || (mode === 'full' && !acknowledged)) return;
-    setSaving(true); setError(''); setNotice('');
+  async function save(next: CodexWorkflowAccessMode) {
+    if (busy) return;
+    setBusy(true); setError(''); setSaved(false);
     try {
-      const saved = await window.studio.setProjectCodexWorkflowAccess({ projectId, mode, acknowledgeFullAccess: mode === 'full' && acknowledged });
-      setSavedMode(saved.mode);
-      setMode(saved.mode);
-      setAcknowledged(false);
-      setNotice(saved.mode === 'full' ? 'fullSaved' : 'modeSaved');
+      const kept = await window.studio.setProjectCodexWorkflowAccess({ projectId, mode: next, acknowledgeFullAccess: next === 'full' && agreed });
+      setMode(kept.mode); setAsking(false); setSaved(true);
     } catch (reason) { setError(messageOf(reason)); }
-    finally { setSaving(false); }
+    finally { setBusy(false); }
+  }
+  function choose(next: CodexWorkflowAccessMode) {
+    setError(''); setSaved(false); setAgreed(false);
+    if (next === mode) setAsking(false);
+    else if (next === 'full') setAsking(true);
+    else void save(next);
   }
 
-  return <section className="project-agent-rights" aria-label={t.codexRights}>
-    <header><div><h3>{t.codexRights}</h3><p>{t.codexHint}</p></div><span>{mode === savedMode ? savedMode === 'full' ? t.fullAccess : t.projectMode : t.unsaved}</span></header>
-    <form onSubmit={(event) => void save(event)}>
-      <label className="project-agent-rights-choice"><input type="radio" name={`codex-access-${projectId}`} checked={mode === 'workspace'} disabled={loading || saving} onChange={() => { setMode('workspace'); setAcknowledged(false); }} /><span><strong>{t.projectMode}</strong><small>{t.projectModeHint}</small></span></label>
-      <label className="project-agent-rights-choice"><input type="radio" name={`codex-access-${projectId}`} checked={mode === 'full'} disabled={loading || saving} onChange={() => { setMode('full'); setAcknowledged(false); }} /><span><strong>{t.fullCli}</strong><small>{t.fullCliHint}</small></span></label>
-      {mode === 'full' ? <div className="project-agent-rights-warning">
+  const shown = asking ? 'full' : mode;
+  return <>
+    <SettingGroup title={t.codexRights} hint={t.codexHint} className="project-agent-rights" action={<SettingSaved>{saved ? t.saved : ''}</SettingSaved>}>
+      <SettingChoice label={t.access} hint={shown === 'full' ? t.fullCliHint : t.projectModeHint} value={shown} disabled={busy}
+        options={[['workspace', t.projectMode], ['full', t.fullAccess]]} onChange={choose} />
+      {asking && <form className="setting-more" onSubmit={event => { event.preventDefault(); if (agreed) void save('full'); }}>
         <p>{t.fullWarning}</p>
-        {savedMode !== 'full' ? <label><input type="checkbox" checked={acknowledged} disabled={loading || saving} onChange={(event) => setAcknowledged(event.currentTarget.checked)} /><span>{t.acknowledge}</span></label> : null}
-      </div> : null}
-      <div className="project-agent-rights-actions"><button type="submit" className="secondary-button" disabled={loading || saving || mode === savedMode || (mode === 'full' && !acknowledged)}>{saving ? t.saving : t.saveRights}</button><small>{t.pauseQueue}</small></div>
-    </form>
-    {error ? <p className="inline-error" role="alert">{shownFailure(language, error)}</p> : null}
-    {notice ? <p className="inline-note" role="status">{t[notice]}</p> : null}
-  </section>;
+        <label><input type="checkbox" checked={agreed} disabled={busy} onChange={event => setAgreed(event.currentTarget.checked)} /><span>{t.acknowledge}</span></label>
+        <div className="setting-actions"><button type="submit" className="secondary-button small" disabled={busy || !agreed}>{t.allowFull}</button>
+          <button type="button" className="text-button" disabled={busy} onClick={() => choose(mode)}>{t.cancel}</button></div>
+      </form>}
+      {error && <p role="alert">{shownFailure(language, error)}</p>}
+    </SettingGroup>
+    <SettingGroup title={t.otherAgents} hint={t.otherAgentsHint} action={<button type="button" className="secondary-button" onClick={onOpenAgents} disabled={!onOpenAgents}>
+      {settingsCopy[language].openAgents} <ArrowRight size={15} aria-hidden="true" /></button>} />
+  </>;
 }

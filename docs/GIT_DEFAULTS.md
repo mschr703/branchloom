@@ -1,6 +1,6 @@
 # Git-Vorgaben je Repository
 
-Unter **Einstellungen → Projekt → Git-Vorgaben** legst du fest, wie Branchloom mit einem Repository arbeitet. Die Vorgaben gelten für dieses Repository auf diesem Gerät, auch für weitere Projekte im selben Repository. Sie werden nicht mit dem Team geteilt und nicht aus Teamdaten oder Projektdateien übernommen. Liegt später ein anderes Repository am selben Ort, beginnt es ohne Vorgaben.
+Unter **Einstellungen → Git** legst du fest, wie Branchloom mit einem Repository arbeitet. Die Vorgaben gelten für dieses Repository auf diesem Gerät, auch für weitere Projekte im selben Repository. Sie werden nicht mit dem Team geteilt und nicht aus Teamdaten oder Projektdateien übernommen. Liegt später ein anderes Repository am selben Ort, beginnt es ohne Vorgaben.
 
 ## Basisbranch
 

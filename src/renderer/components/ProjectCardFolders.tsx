@@ -5,11 +5,12 @@ import { shownFailure } from '../phrase-book';
 import { CardScriptRun } from './CardScriptRun';
 import { cardFoldersText } from './card-folders-language';
 import { messageOf } from './git-defaults-language';
+import { SettingGroup } from './SettingRows';
 
 const RECENT = 5;
 
 /** Looks only on request, because every folder needs several Git checks. */
-export function ProjectCardFolders({ projectId, language = 'de', children }: { projectId: string; language?: LanguagePreference; children?: ReactNode }) {
+export function ProjectCardFolders({ projectId, language = 'de', status, children }: { projectId: string; language?: LanguagePreference; status?: ReactNode; children?: ReactNode }) {
   const t = cardFoldersText(language);
   const [view, setView] = useState<CardFoldersView | null>(null);
   const [asked, setAsked] = useState<string | null>(null);
@@ -41,10 +42,10 @@ export function ProjectCardFolders({ projectId, language = 'de', children }: { p
   });
   const day = (value: string) => new Date(value).toLocaleDateString(languageLocale(language), { dateStyle: 'long' });
 
-  return <section className="project-card-folders" aria-labelledby={`card-folders-${projectId}`} aria-busy={busy !== null || undefined}>
-    <header><div><h4 id={`card-folders-${projectId}`}>{t('title')}</h4><p>{t('hint')}</p></div>
-      <button type="button" className="secondary-button" disabled={busy !== null} onClick={() => void run('check', async () => { await look(); return ''; })}>{t(busy === 'check' ? 'checking' : view ? 'again' : 'check')}</button></header>
-    {error ? <p className="inline-error" role="alert">{shownFailure(language, error)}</p> : null}
+  return <SettingGroup title={t('title')} hint={t('hint')} className="project-card-folders" action={<span className="setting-actions">{status}
+    <button type="button" className="secondary-button" disabled={busy !== null} onClick={() => void run('check', async () => { await look(); return ''; })}>{t(busy === 'check' ? 'checking' : view ? 'again' : 'check')}</button></span>}>
+    {children}
+    {error ? <p role="alert">{shownFailure(language, error)}</p> : null}
     {view && !view.folders.length ? <p role="status">{t('none')}</p> : null}
     {view?.folders.length ? <ul className="project-folder-extras-list">{view.folders.map(item => <li key={item.cardId} data-card={item.cardId}>
       <div><strong><bdi>{item.title}</bdi></strong><p>{t(item.keep ?? 'free')}</p>{!item.keep && item.uploaded === false ? <p>{t('local')}</p> : null}{item.keep === 'unfinished' ? <p><bdi>{item.path}</bdi></p> : null}<p>{t('used', day(item.lastUsedAt))}</p>
@@ -60,6 +61,5 @@ export function ProjectCardFolders({ projectId, language = 'de', children }: { p
       {!item.token || asked === item.cardId ? null : <button type="button" className="secondary-button" aria-label={t('removeOne', item.title)} disabled={busy !== null} onClick={() => { setError(''); setFailed(null); setAsked(item.cardId); }}>{t('remove')}</button>}
     </li>)}</ul> : null}
     {view?.removed.length ? <div className="project-card-folders-removed"><h5>{t('removed')}</h5><ul>{view.removed.slice(0, RECENT).map(item => <li key={item.cardId}>{t(item.automatic ? 'removedAuto' : 'removedAt', item.title, item.at ? day(item.at) : '')}</li>)}</ul></div> : null}
-    {children}
-  </section>;
+  </SettingGroup>;
 }

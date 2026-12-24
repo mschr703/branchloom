@@ -5,12 +5,8 @@ type Copy = [de: string, en: string, fr: string, zh: string, ru: string];
 const order: LanguagePreference[] = ['de', 'en', 'fr', 'zh-CN', 'ru'];
 
 const copy = {
-  title: ['Arbeitsordner von Karten aufräumen', 'Clean up card folders', 'Nettoyer les dossiers des cartes', '清理卡片文件夹', 'Очистка папок карточек'],
-  hint: ['Entfernen geht nur, wenn alles aus dem Ordner übernommen ist und nichts mehr läuft. Startet die Karte später wieder, legt Branchloom den Ordner neu an.',
-    'A folder can be removed only if everything in it has been integrated and nothing is running any more. If the card starts again later, Branchloom creates the folder anew.',
-    'Un dossier ne peut être supprimé que si tout son contenu a été intégré et que rien n’y tourne plus. Si la carte redémarre plus tard, Branchloom recrée le dossier.',
-    '只有当文件夹中的所有内容都已合入且不再有任何运行时，才能移除。如果卡片之后再次启动，Branchloom 会重新创建文件夹。',
-    'Удалить папку можно, только если всё из неё перенесено и ничего больше не запущено. Если карточка запустится снова, Branchloom создаст папку заново.'],
+  title: ['Arbeitsordner aufräumen', 'Clean up card folders', 'Nettoyer les dossiers des cartes', '清理卡片文件夹', 'Очистка папок карточек'],
+  hint: ['Entfernt nur Ordner, aus denen alles übernommen ist.', 'Only removes folders whose work has all been integrated.', 'Ne supprime que les dossiers dont tout a été intégré.', '只移除所有内容都已合入的文件夹。', 'Удаляет только папки, из которых всё перенесено.'],
   check: ['Ordner prüfen', 'Check folders', 'Vérifier les dossiers', '检查文件夹', 'Проверить папки'],
   again: ['Erneut prüfen', 'Check again', 'Vérifier à nouveau', '重新检查', 'Проверить снова'],
   checking: ['Prüfe…', 'Checking…', 'Vérification…', '正在检查…', 'Проверка…'],

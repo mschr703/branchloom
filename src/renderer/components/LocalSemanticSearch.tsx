@@ -5,6 +5,8 @@ import type { ProjectMemoryHit } from '../../shared/project-memory-index';
 import { languageLocale } from '../language';
 import { shownExcerpt } from '../marked-text-language';
 import { useUiLanguage } from '../ui-language';
+import { useOllamaModels } from '../ollama-models';
+import { OllamaHint } from './OllamaHint';
 import { knowledgeText } from './local-knowledge-language';
 import { semanticText } from './local-semantic-language';
 
@@ -40,8 +42,7 @@ export function LocalSemanticSearch({ projectId, query, short, refreshToken = 0,
   const checking = snapshot?.projectId !== projectId || snapshot.token !== refreshToken;
   const cards = Array.isArray(preview) ? preview : [];
   const [checked, setChecked] = useState<string[]>([]);
-  const [models, setModels] = useState<SearchModel[]>([]);
-  const [loadingModels, setLoadingModels] = useState(false);
+  const { models, loading: loadingModels, problem, check, lose } = useOllamaModels(cards.length > 0, (): Promise<SearchModel[]> => window.studio.localKnowledgeSearchModels());
   const [modelName, setModelName] = useState('');
   const [device, setDevice] = useState<SemanticSearchRequest['device']>('auto');
   const [issue, setIssue] = useState('');
@@ -122,16 +123,6 @@ export function LocalSemanticSearch({ projectId, query, short, refreshToken = 0,
     return stop;
   }, [projectId, query]);
 
-  async function checkModels() {
-    setLoadingModels(true); setIssue(''); setModels([]); setModelName('');
-    try {
-      const available = await window.studio.localKnowledgeSearchModels();
-      setModels(available);
-      if (!available.length) setIssue(s('noModels'));
-    } catch { setIssue(s('unavailable')); }
-    finally { setLoadingModels(false); }
-  }
-
   async function compare() {
     if (!canSearch || !model || request.current) return;
     const target = { projectId, requestId: crypto.randomUUID() };
@@ -163,8 +154,8 @@ export function LocalSemanticSearch({ projectId, query, short, refreshToken = 0,
       else setIssue(s('nothing'));
     } else {
       const code = response.error;
-      if (code.includes('KNOWLEDGE_MODEL') || code.includes('KNOWLEDGE_UNAVAILABLE')) {
-        setModels([]); setModelName(''); setIssue(s('unavailable'));
+      if (/KNOWLEDGE_(MODEL|UNAVAILABLE|OFFLINE)/.test(code)) {
+        setModelName(''); lose(code);
       } else if (code.includes('KNOWLEDGE_STALE')) {
         setSnapshot({ projectId, token: refreshToken, value: 'stale' }); setChecked([]);
       } else {
@@ -174,21 +165,21 @@ export function LocalSemanticSearch({ projectId, query, short, refreshToken = 0,
   }, [response, checking]);
 
   return <section ref={panel} tabIndex={-1} className="local-semantic-search" aria-label={s('similar')}>
-    <div>
-      <button type="button" className="secondary-button small" disabled={!cards.length || checking || running || loadingModels}
-        onClick={() => void checkModels()}>{loadingModels ? t('loading') : s('check')}</button>
+    {!!cards.length && loadingModels && <p role="status">{t('loading')}</p>}
+    {!!cards.length && !loadingModels && problem && <OllamaHint problem={problem} search onCheck={() => void check()} />}
+    {!!cards.length && !!models.length && <div>
+      <select aria-label={s('model')} value={modelName} disabled={running}
+        title={model && modelLabel(model, languageLocale(language))}
+        onChange={event => { setModelName(event.target.value); setIssue(''); }}>
+        <option value="">{s('model')}</option>
+        {models.map(item => <option key={item.name} value={item.name}>{modelLabel(item, languageLocale(language))}</option>)}
+      </select>
       <label>{s('device')} <select aria-label={s('device')} value={device} disabled={running}
         onChange={event => setDevice(event.target.value as SemanticSearchRequest['device'])}>
         <option value="auto">{s('auto')}</option><option value="cpu">CPU</option>
       </select></label>
-    </div>
-    {!!models.length && <select aria-label={s('model')} value={modelName} disabled={running}
-      title={model && modelLabel(model, languageLocale(language))}
-      onChange={event => { setModelName(event.target.value); setIssue(''); }}>
-      <option value="">{s('model')}</option>
-      {models.map(item => <option key={item.name} value={item.name}>{modelLabel(item, languageLocale(language))}</option>)}
-    </select>}
-    {cards.length ? <>
+    </div>}
+    {cards.length ? !!models.length && <>
       <div><span>{checking ? t('loading') : <>{s('preview')} · {selected.length} / {selectable.length}</>}</span>
         <button type="button" className="text-button" disabled={checking || running || !selectable.length}
           onClick={() => setChecked(allSelected ? [] : selectable.map(card => card.sourceId))}>

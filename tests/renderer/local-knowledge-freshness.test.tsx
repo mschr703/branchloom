@@ -65,7 +65,6 @@ async function fixture() {
   };
   const prepareQuestion = async (second = 1) => {
     await click(button('Lokal fragen'));
-    await click(button('Ollama-Modelle prüfen'));
     await edit(select('Lokales Modell wählen'), model.name);
     await edit(host.querySelector('textarea')!, 'Which marker?');
     const boxes = host.querySelectorAll<HTMLInputElement>('input[type=checkbox]');
@@ -275,7 +274,6 @@ it.each(['project', 'revision', 'permission'])('ignores a delayed jump across a 
 it('cannot use a keyword hit to confirm a newly blocked comparison excerpt', async () => {
   const { host, api, index, button, select, reveal, ask } = await fixture();
   await click(button('Ähnliche Karten'));
-  await click(button('Suchmodelle prüfen'));
   await edit(select('Suchmodell wählen'), model.name);
   await click(button('Alle auswählen'));
   await click(button('Mit Ollama vergleichen'));

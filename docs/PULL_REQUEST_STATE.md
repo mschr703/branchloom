@@ -31,11 +31,11 @@ Darunter steht, ob der Arbeitsordner der Karte denselben Commit hat und ob dort 
 
 ## Ausnahmen
 
-In den Git-Vorgaben lässt sich **Zusätzlich zeigen, ob für mich eine Ausnahme möglich ist** einschalten. Oben steht weiter **Review fehlt**. Darunter steht, ob dein Konto die fehlende Zustimmung übergehen dürfte. Branchloom fragt das bei jedem Abruf neu und nur, wenn sonst nichts fehlt. Zeigt GitHub deinem Konto die Regeln nicht, steht das dort, statt dass Branchloom rät. Eine Ausnahme ersetzt kein Review.
+Unter **Einstellungen → Git** lässt sich **Zeigen, ob für mich eine Ausnahme möglich ist** einschalten. Oben steht weiter **Review fehlt**. Darunter steht, ob dein Konto die fehlende Zustimmung übergehen dürfte. Branchloom fragt das bei jedem Abruf neu und nur, wenn sonst nichts fehlt. Zeigt GitHub deinem Konto die Regeln nicht, steht das dort, statt dass Branchloom rät. Eine Ausnahme ersetzt kein Review.
 
 ## Automatisch erneuern
 
-Mit **Pull Requests automatisch erneuern** liest Branchloom den Stand alle zwei Minuten, solange die Karte offen und das Fenster sichtbar ist. Voreingestellt ist das aus.
+Mit **Stand automatisch erneuern** in denselben Einstellungen liest Branchloom den Stand alle zwei Minuten, solange die Karte offen und das Fenster sichtbar ist. Voreingestellt ist das aus.
 
 ## Prüfung
 

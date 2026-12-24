@@ -6,15 +6,18 @@ import { gitDefaultsText, messageOf } from './git-defaults-language';
 import { ProjectCardFolders } from './ProjectCardFolders';
 import { ProjectCardScripts } from './ProjectCardScripts';
 import { ProjectFolderExtras } from './ProjectFolderExtras';
+import { SettingGroup, SettingRow, SettingSaved, SettingSelect, SettingSwitch } from './SettingRows';
 import './project-git-defaults.css';
 
 const problems = { 'no-remote': 'no-remote', 'sign-in': 'sign-in', offline: 'offline', missing: 'missing-remote', program: 'program', failed: 'unknown' } as const satisfies Record<GitFetchProblem, string>;
+
+type Part = 'cards' | 'commits' | 'pullRequests' | 'cleanup';
 
 export function ProjectGitDefaults({ projectId, language = 'de' }: { projectId: string; language?: LanguagePreference }) {
   const t = gitDefaultsText(language);
   const [view, setView] = useState<GitDefaultsView | null>(null);
   const [busy, setBusy] = useState<'save' | 'fetch' | null>(null);
-  const [saved, setSaved] = useState(false);
+  const [saved, setSaved] = useState<Part | null>(null);
   const [error, setError] = useState('');
   const open = useRef(true);
   const autoFetch = view?.defaults.autoFetch ?? false;
@@ -32,12 +35,12 @@ export function ProjectGitDefaults({ projectId, language = 'de' }: { projectId: 
     return () => clearInterval(timer);
   }, [projectId, autoFetch, busy]);
 
-  async function run(kind: 'save' | 'fetch', action: () => Promise<GitDefaultsView>) {
+  async function run(kind: 'save' | 'fetch', part: Part, action: () => Promise<GitDefaultsView>) {
     if (busy) return;
-    setBusy(kind); setError(''); setSaved(false);
+    setBusy(kind); setError(''); setSaved(null);
     try {
       const next = await action();
-      if (open.current) { setView(next); setSaved(kind === 'save'); }
+      if (open.current) { setView(next); setSaved(kind === 'save' ? part : null); }
     } catch (reason) {
       if (!open.current) return;
       setError(messageOf(reason));
@@ -46,46 +49,45 @@ export function ProjectGitDefaults({ projectId, language = 'de' }: { projectId: 
     } finally { if (open.current) setBusy(null); }
   }
 
-  const change = (part: Partial<GitDefaults>) => view && void run('save', () => window.studio.saveGitDefaults({ projectId, repositoryId: view.repositoryId, defaults: { ...view.defaults, ...part } }));
+  const change = (part: Part, next: Partial<GitDefaults>) => view && void run('save', part, () => window.studio.saveGitDefaults({ projectId, repositoryId: view.repositoryId, defaults: { ...view.defaults, ...next } }));
   const time = (value: string) => new Date(value).toLocaleString(languageLocale(language), { dateStyle: 'long', timeStyle: 'short' });
   const branches = (remote: boolean) => view!.branches.filter(item => item.remote === remote).map(item => <option key={item.ref} value={item.ref}>{item.name}</option>);
-
-  const check = (key: 'ownFolder' | 'autoFetch' | 'autoCleanup' | 'prRefresh' | 'prException', label: 'own' | 'auto' | 'cleanup' | 'pulls' | 'exception', hint: 'ownHint' | 'autoHint' | 'cleanupHint' | 'pullsHint' | 'exceptionHint') => <label className="project-git-defaults-check">
-    <input type="checkbox" checked={view!.defaults[key]} disabled={busy === 'save'} onChange={event => change({ [key]: event.target.checked })} />
-    <span><strong>{t(label)}</strong><small>{t(hint)}</small></span></label>;
+  const status = (part: Part) => <SettingSaved>{saved === part ? t('saved') : ''}</SettingSaved>;
+  const toggle = (part: Part, key: 'ownFolder' | 'autoFetch' | 'autoCleanup' | 'prRefresh' | 'prException', label: 'own' | 'auto' | 'cleanup' | 'pulls' | 'exception') =>
+    <SettingSwitch name={key} label={t(label)} hint={t(`${label}Hint`)} checked={view!.defaults[key]} disabled={busy === 'save'} onChange={on => change(part, { [key]: on })} />;
 
   const defaults = view?.defaults, fetch = view?.fetch;
   const missing = view?.baseMissing ? defaults!.baseRef!.replace(/^refs\/(?:heads|remotes)\//, '') : null;
-  return <section className="project-git-defaults" aria-labelledby={`git-defaults-${projectId}`} aria-busy={busy !== null || undefined}>
-    <header><div><h3 id={`git-defaults-${projectId}`}>{t('title')}</h3><p>{t('hint')}</p></div><span role="status">{saved ? t('saved') : ''}</span></header>
+  return <section className="project-git-defaults" aria-label={t('title')} aria-busy={busy !== null || undefined}>
     {error ? <p className="inline-error" role="alert">{shownFailure(language, error)}</p> : null}
     {!view && !error ? <p>{t('loading')}</p> : null}
     {view && defaults && fetch ? <>
-      <div className="project-git-defaults-field">
-        <label htmlFor={`git-base-${projectId}`}>{t('base')}</label>
-        <select id={`git-base-${projectId}`} aria-describedby={`git-base-hint-${projectId}`} value={defaults.baseRef ?? ''} disabled={busy === 'save'} onChange={event => change({ baseRef: event.target.value || null })}>
-          <option value="">{view.checkedOut ? t('follow', view.checkedOut) : t('followNone')}</option>
-          {missing ? <option value={defaults.baseRef!}>{t('missingOption', missing)}</option> : null}
-          {view.branches.some(item => !item.remote) ? <optgroup label={t('local')}>{branches(false)}</optgroup> : null}
-          {view.branches.some(item => item.remote) ? <optgroup label={t('remote')}>{branches(true)}</optgroup> : null}
-        </select>
-        <p id={`git-base-hint-${projectId}`}>{t('baseHint')}</p>
-        {missing ? <p className="inline-error" role="alert">{t('missing', missing)}</p> : null}
-      </div>
-      {check('ownFolder', 'own', 'ownHint')}
-      {check('autoFetch', 'auto', 'autoHint')}
-      {autoFetch ? <label className="project-git-defaults-interval">{t('every')}<select value={defaults.fetchMinutes} disabled={busy === 'save'} onChange={event => change({ fetchMinutes: Number(event.target.value) as GitDefaults['fetchMinutes'] })}>
-        {FETCH_MINUTES.map(value => <option key={value} value={value}>{value === 60 ? t('hour') : t('minutes', String(value))}</option>)}</select></label> : null}
-      <div className="project-git-defaults-fetch">
-        <div><p>{fetch.lastSuccessAt ? t('last', time(fetch.lastSuccessAt)) : t('lastNever')}{fetch.lastSuccessAt && fetch.remote ? <> · <bdi>{fetch.remote}</bdi></> : null}</p>
-          {fetch.problem && fetch.lastAttemptAt ? <p className="project-git-defaults-problem">{t('failed', time(fetch.lastAttemptAt), t(problems[fetch.problem]))}{autoFetch && fetch.nextAt ? ` ${t('next', time(fetch.nextAt))}` : ''}</p> : null}</div>
-        <button type="button" className="secondary-button" disabled={busy !== null} onClick={() => void run('fetch', () => window.studio.fetchGitRemote(projectId))}>{t(busy === 'fetch' ? 'fetching' : 'now')}</button>
-      </div>
-      {check('prRefresh', 'pulls', 'pullsHint')}
-      {check('prException', 'exception', 'exceptionHint')}
+      <SettingGroup title={t('cards')} action={status('cards')}>
+        <SettingRow label={<label htmlFor={`git-base-${projectId}`}>{t('base')}</label>} hint={<span id={`git-base-hint-${projectId}`}>{t('baseHint')}</span>}>
+          <select id={`git-base-${projectId}`} aria-describedby={`git-base-hint-${projectId}`} value={defaults.baseRef ?? ''} disabled={busy === 'save'} onChange={event => change('cards', { baseRef: event.target.value || null })}>
+            <option value="">{view.checkedOut ? t('follow', view.checkedOut) : t('followNone')}</option>
+            {missing ? <option value={defaults.baseRef!}>{t('missingOption', missing)}</option> : null}
+            {view.branches.some(item => !item.remote) ? <optgroup label={t('local')}>{branches(false)}</optgroup> : null}
+            {view.branches.some(item => item.remote) ? <optgroup label={t('remote')}>{branches(true)}</optgroup> : null}
+          </select></SettingRow>
+        {missing ? <p role="alert">{t('missing', missing)}</p> : null}
+        {toggle('cards', 'ownFolder', 'own')}
+      </SettingGroup>
+      <SettingGroup title={t('commits')} action={status('commits')}>
+        {toggle('commits', 'autoFetch', 'auto')}
+        {autoFetch ? <SettingSelect name="fetchMinutes" label={t('every')} value={defaults.fetchMinutes} disabled={busy === 'save'} onChange={fetchMinutes => change('commits', { fetchMinutes })}
+          options={FETCH_MINUTES.map(value => [value, value === 60 ? t('hour') : t('minutes', String(value))] as const)} /> : null}
+        <SettingRow className="project-git-defaults-fetch" label={fetch.lastSuccessAt ? <>{t('last', time(fetch.lastSuccessAt))}{fetch.remote ? <> · <bdi>{fetch.remote}</bdi></> : null}</> : t('lastNever')}
+          hint={fetch.problem && fetch.lastAttemptAt ? `${t('failed', time(fetch.lastAttemptAt), t(problems[fetch.problem]))}${autoFetch && fetch.nextAt ? ` ${t('next', time(fetch.nextAt))}` : ''}` : undefined}>
+          <button type="button" className="secondary-button" disabled={busy !== null} onClick={() => void run('fetch', 'commits', () => window.studio.fetchGitRemote(projectId))}>{t(busy === 'fetch' ? 'fetching' : 'now')}</button></SettingRow>
+      </SettingGroup>
+      <SettingGroup title={t('pullRequests')} action={status('pullRequests')}>
+        {toggle('pullRequests', 'prRefresh', 'pulls')}
+        {toggle('pullRequests', 'prException', 'exception')}
+      </SettingGroup>
       <ProjectFolderExtras key={view.repositoryId} projectId={projectId} language={language} />
       <ProjectCardScripts key={`scripts-${view.repositoryId}`} projectId={projectId} language={language} />
-      <ProjectCardFolders projectId={projectId} language={language}>{check('autoCleanup', 'cleanup', 'cleanupHint')}</ProjectCardFolders>
+      <ProjectCardFolders projectId={projectId} language={language} status={status('cleanup')}>{toggle('cleanup', 'autoCleanup', 'cleanup')}</ProjectCardFolders>
     </> : null}
   </section>;
 }

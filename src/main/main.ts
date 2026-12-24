@@ -20,6 +20,7 @@ import { isReminderCheck, type ReminderDesktop } from './background-reminder-des
 import { checkRemindersWithoutWindow, claimReminderProfile, createReminderDesktop, reminderTest, reminderTestProfile } from './background-reminder-app';
 import { readTeamInviteCode } from '../shared/team-invite-code';
 import { communityPageUrl } from '../shared/community-page';
+import { ollamaPageUrl } from '../shared/ollama-page';
 import { githubVerification } from '../shared/account-github';
 import { StudioBrowser } from './browser';
 import { projectMemoryMapSources, readProjectMemorySource, refreshProjectMemoryIndex, searchProjectMemoryIndex } from './project-memory-index';
@@ -1898,6 +1899,7 @@ function installIpc(): void {
   bind('searchProjectMemoryIndex', (input: Parameters<StudioAPI['searchProjectMemoryIndex']>[0]) => searchProjectMemoryIndex(db, input));
   const localKnowledge = new LocalKnowledge(db);
   bind('localKnowledgeModels', () => localKnowledge.models());
+  bind('openOllamaPage', async (page: unknown) => { await shell.openExternal(ollamaPageUrl(page)); });
   bind('localKnowledgeSearchModels', () => localKnowledge.searchModels());
   bind('searchLocalKnowledge', (input: Parameters<StudioAPI['searchLocalKnowledge']>[0]) => localKnowledge.search(input));
   bind('askLocalKnowledge', (input: Parameters<StudioAPI['askLocalKnowledge']>[0]) => localKnowledge.ask(input));

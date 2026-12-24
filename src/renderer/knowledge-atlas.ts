@@ -143,13 +143,9 @@ export const fold = (word: string) => word.normalize('NFKD').replace(/\p{M}/gu, 
 const root = (word: string) => word.length > 5 ? word.replace(/(?:ungen|enden|ern|en|er|es|em|e|n|s|а|я|ы|и|у|ю|ов|ам|ах|ой)$/u, '') : word;
 const segmenter = typeof Intl !== 'undefined' && 'Segmenter' in Intl ? new Intl.Segmenter(undefined, { granularity: 'word' }) : null;
 
-function wordsOf(text: string): string[] {
-  const found = segmenter ? [...segmenter.segment(text)].flatMap(part => part.isWordLike ? [part.segment] : []) : text.match(/[\p{L}\p{N}]+/gu) ?? [];
-  return found.filter(word => (/\p{Script=Han}/u.test(word) ? word.length > 1 : word.length > 3) && !/\d/.test(word) && !common.has(word.toLowerCase()));
-}
-
-/** The words of a question that say what it is about. */
-export const subjectWords = (text: string) => [...new Set(wordsOf(text).map(word => root(fold(word))))];
+export const splitWords = (text: string): string[] => segmenter ? [...segmenter.segment(text)].flatMap(part => part.isWordLike ? [part.segment] : []) : text.match(/[\p{L}\p{N}]+/gu) ?? [];
+export const isCommonWord = (word: string) => common.has(word.toLowerCase());
+const wordsOf = (text: string) => splitWords(text).filter(word => (/\p{Script=Han}/u.test(word) ? word.length > 1 : word.length > 3) && !/\d/.test(word) && !isCommonWord(word));
 
 export interface AtlasAlike { from: string; to: string; score: number; words: string[] }
 interface WordIndex { vectors: Map<string, Map<string, number>>; written: Map<string, string>; documents: Map<string, string[]> }

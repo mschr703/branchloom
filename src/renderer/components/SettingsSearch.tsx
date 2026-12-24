@@ -93,7 +93,7 @@ export function revealSetting(page: HTMLElement, { section, target }: Extract<Se
   if (!block) return;
   const usable = [...block.querySelectorAll<HTMLInputElement>('input, select, textarea, button')].filter(item => !item.disabled);
   const control = target ? usable.find(item => item.type === 'radio' && item.checked) ?? usable[0] : undefined;
-  const goal = control ?? block.querySelector<HTMLElement>('h3') ?? block;
+  const goal = control ?? block.querySelector<HTMLElement>('h3, h4') ?? block;
   if (!control) goal.tabIndex = -1;
   // On narrow windows the section tabs scroll sideways.
   page.querySelector(`#settings-tab-${section}`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });

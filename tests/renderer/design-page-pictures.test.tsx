@@ -148,7 +148,7 @@ describe('the approval in the project settings', () => {
     await settings(view('off'));
     expect(box()!.checked).toBe(false);
     expect(document.querySelector('.design-check-pages code')!.textContent).toBe(command);
-    expect(text()).toContain('Dabei läuft der Code der Karte auf diesem Gerät. Ein KI-Modell ist nicht beteiligt.');
+    expect(text()).toContain('Dabei läuft der Code der Karte auf diesem Gerät:');
     api.mockImplementation(async () => view('on', { revision: 3 }));
     await act(async () => box()!.click());
     expect(saved()).toBe(fingerprint);
@@ -167,7 +167,7 @@ describe('the approval in the project settings', () => {
   it('is asked for again once the command was changed, and can be taken back instead', async () => {
     await settings(view('changed'));
     expect(box()).toBeNull();
-    expect(text()).toContain('Die Vorschau wurde seit deiner Freigabe geändert. Bis zu einer neuen Freigabe wird keine Seite aufgerufen.');
+    expect(text()).toContain('Die Vorschau hat sich geändert. Die Seite wird erst aufgerufen, wenn du sie neu freigibst.');
     expect(document.querySelector('.design-check-pages code')!.textContent).toBe(command);
     await press('Neu freigeben');
     expect(saved()).toBe(fingerprint);

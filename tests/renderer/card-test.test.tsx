@@ -131,7 +131,7 @@ describe('the test in the project settings', () => {
 
   it('names everything that will run and saves exactly that', async () => {
     await settings(view());
-    expect(place().querySelector('h3')!.textContent).toBe('Test nach der Arbeit');
+    expect(place().querySelector('h4')!.textContent).toBe('Test nach der Arbeit');
     expect(box()!.checked).toBe(false);
     expect([...place().querySelectorAll('code')].map(item => item.textContent)).toEqual(['npm run test', 'node prepare.js', 'vitest run']);
     api.mockImplementation(async () => view({ state: 'on' }, { revision: 3 }));
@@ -145,7 +145,7 @@ describe('the test in the project settings', () => {
   it('is asked for again once the command was changed, and can be switched off instead', async () => {
     await settings(view({ state: 'changed' }));
     expect(box()).toBeNull();
-    expect(place().textContent).toContain('Der Testbefehl ist ein anderer als der freigegebene. Bis zu einer neuen Freigabe läuft kein Test von selbst.');
+    expect(place().textContent).toContain('Der Testbefehl hat sich geändert. Von selbst läuft er erst, wenn du ihn neu freigibst.');
     await press('Neu freigeben');
     expect(saved()).toBe(fingerprint);
     await press('Nicht mehr von selbst');

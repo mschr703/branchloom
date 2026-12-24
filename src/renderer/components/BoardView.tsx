@@ -339,7 +339,7 @@ export function BoardView({ snapshot, prompts, mutate, language = 'de', openCard
     openBoardCard(openCard.id);
     if (openCard.designReviewId) setCheckTarget({ kind: 'design', cardId: openCard.id, id: openCard.designReviewId, token: openCard.token });
     else if (openCard.disclosureReviewId) setCheckTarget({ kind: 'disclosure', cardId: openCard.id, id: openCard.disclosureReviewId, token: openCard.token });
-    else if (openCard.worktree && !snapshot.team)
+    else if (openCard.worktree && (!snapshot.team || openCard.worktree === 'adopt'))
       setCheckTarget({ kind: 'worktree', cardId: openCard.id, target: openCard.worktree, token: openCard.token, draft: openCard.draft });
   }, [openCard?.id, openCard?.token, snapshot.project.id, requestedCardAvailable]);
   useEffect(() => {
@@ -697,7 +697,7 @@ export function BoardView({ snapshot, prompts, mutate, language = 'de', openCard
       teamReviewFocus={reviewTarget?.cardId === selected.id ? reviewTarget : null} onTeamCardChanged={onTeamCardChanged}
       ownerMemberId={memberActivity?.ownerMemberId}
       onClose={closeBoardCard} onOpenCard={openBoardCard} onOpenWorktree={openCardWorktree} onOpenIdea={onOpenIdea} onOpenWhiteboard={onOpenWhiteboard} onOpenDesign={onOpenDesign} onOpenDesignOverview={onOpenDesignOverview} onOpenBrowser={onOpenBrowser} focusSession={focusSession} focusSessionId={focusSessionId} focusReviewComment={openCard?.id === selected.id && openCard.reviewCommentId ? { id: openCard.reviewCommentId, token: openCard.token } : null}
-      focusWorktree={checkTarget?.cardId === selected.id && checkTarget.kind === 'worktree' && !snapshot.team && !selected.archivedAt
+      focusWorktree={checkTarget?.cardId === selected.id && checkTarget.kind === 'worktree' && (!snapshot.team || checkTarget.target === 'adopt') && !selected.archivedAt
         ? checkTarget : undefined}
       focusQaSetup={openCard?.id === selected.id && openCard.qaSetup ? openCard.token : undefined} focusQaReport={openCard?.id === selected.id && openCard.qaReportId ? { id: openCard.qaReportId, token: openCard.token } : null} /></ViewBoundary> : null}
     {managedColumn !== undefined && columns.length > 0 && snapshot.columnOrderRevision ? <ColumnManager key={'columns-' + snapshot.project.id} language={language} source={snapshot.project.name} team={Boolean(snapshot.team)}

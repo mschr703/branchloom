@@ -5,12 +5,8 @@ type Copy = [de: string, en: string, fr: string, zh: string, ru: string];
 const order: LanguagePreference[] = ['de', 'en', 'fr', 'zh-CN', 'ru'];
 
 const copy = {
-  title: ['Zusätzliche Dateien für neue Arbeitsordner', 'Additional files for new card folders', 'Fichiers en plus pour les nouveaux dossiers de cartes', '新卡片文件夹的附加文件', 'Дополнительные файлы для новых папок карточек'],
-  hint: ['Was Git ignoriert, fehlt in einem neuen Arbeitsordner. Hier wählst du, was jede neue Karte beim ersten Start zusätzlich bekommt. Vorhandene Arbeitsordner bleiben unverändert.',
-    'Whatever Git ignores is missing in a new card folder. Choose here what every new card gets in addition at its first start. Existing folders stay as they are.',
-    'Ce que Git ignore manque dans un nouveau dossier. Choisis ici ce que chaque nouvelle carte reçoit en plus au premier démarrage. Les dossiers existants restent inchangés.',
-    'Git 忽略的内容不会出现在新的卡片文件夹中。在这里选择每张新卡片首次启动时额外获得的内容。已有文件夹保持不变。',
-    'То, что Git игнорирует, отсутствует в новой папке. Выберите, что каждая новая карточка дополнительно получит при первом запуске. Существующие папки не меняются.'],
+  title: ['Zusätzliche Dateien', 'Additional files', 'Fichiers en plus', '附加文件', 'Дополнительные файлы'],
+  hint: ['Was Git ignoriert, fehlt in neuen Arbeitsordnern, zum Beispiel installierte Pakete.', 'What Git ignores is missing in new card folders, for example installed packages.', 'Ce que Git ignore manque dans les nouveaux dossiers, par exemple les paquets installés.', 'Git 忽略的内容不会出现在新的卡片文件夹中，例如已安装的软件包。', 'В новых папках нет того, что Git игнорирует, например установленных пакетов.'],
   choose: ['Hinzufügen', 'Add', 'Ajouter', '添加', 'Добавить'],
   empty: ['Datei oder Ordner wählen', 'Choose a file or folder', 'Choisir un fichier ou un dossier', '选择文件或文件夹', 'Выберите файл или папку'],
   nothing: ['Git ignoriert hier zurzeit nichts, das sich mitnehmen lässt.', 'Git currently ignores nothing here that could be added.', 'Git n’ignore actuellement rien ici qui puisse être ajouté.', 'Git 目前在此没有忽略任何可添加的内容。', 'Git здесь сейчас не игнорирует ничего, что можно добавить.'],

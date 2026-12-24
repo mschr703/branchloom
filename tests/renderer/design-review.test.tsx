@@ -146,7 +146,7 @@ describe('the reviewer in the project settings', () => {
 
   it('does not touch the reviewer when something else is saved', async () => {
     await settings(view({ reviewer: { ...codex, effort: null, model: null } }));
-    await set('.design-check-mode select', 'off');
+    await set('select[name=mode]', 'off');
     expect(api.mock.lastCall![0]).not.toHaveProperty('reviewer');
     expect(document.querySelector<HTMLSelectElement>('select[name=reviewer]')!.value).toBe('codex');
   });

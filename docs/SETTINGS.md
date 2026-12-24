@@ -12,7 +12,7 @@ Links stehen zwei Gruppen, in schmalen Fenstern eine Auswahlliste.
 
 | Gruppe | Rubriken |
 | --- | --- |
-| Projekt | Rechte, Prüfung & Git · Prompts · Agenten · Workflows · Browserzugriff · Teilen & Team. In einem gemeinsamen Projekt nur Team, Prompts, Agenten und Workflows. |
+| Projekt | Rechte · Browserzugriff · Prüfungen · Git · Prompts · Agenten · Workflows · Teilen & Team. In einem gemeinsamen Projekt nur Team, Prompts, Agenten und Workflows. |
 | Dieses Gerät | Darstellung & Sprache · Board · Agentenläufe · Änderungen · Terminal · Mitteilungen · Tastenkürzel · Spracheingabe · Updates |
 
 **Mein Konto** darunter öffnet Profil und Teams.
@@ -25,6 +25,21 @@ Links stehen zwei Gruppen, in schmalen Fenstern eine Auswahlliste.
 | Dieses Projekt auf diesem Gerät | Nur dieses Projekt, mit seinem Ordnerpfad. Der Pfad bleibt lokal. |
 | Gemeinsam im Team | Alle Mitglieder des Teamprojekts |
 | Mein Konto | Dein Profil und deine Teams |
+
+Eine Auswahl und ein Schalter gelten sofort. **Speichern** steht nur dort, wo du etwas eintippst, und beim Prüfer, weil Modell und Denkstufe dazugehören.
+
+## Rechte
+
+**Codex in Workflows** legt fest, was neue Codex-Schritte in Workflows und der Warteschlange dürfen. Im **Projektmodus** prüft Codex jede Aktion selbst und bleibt in seiner Sandbox. **Voller Zugriff** beginnt erst, wenn du die Warnung gelesen und zugestimmt hast. Der Weg zurück ist ein Klick. Eine laufende Warteschlange muss vorher pausiert sein. Was andere Agenten dürfen, steht in ihrem Profil. Einzelheiten beschreibt [Workflow-Schritte](WORKFLOW_STEPS.md).
+
+## Prüfungen
+
+- **Test nach der Arbeit** und **Designprüfung**: Befehl, Prüfer und Zeitpunkt, siehe [Design- und Testprüfung](DESIGN_CHECK.md). **Für beide Prüfungen** erscheint, sobald jemand prüft.
+- **Nach einem einzelnen Codex-Lauf** verschiebt eine Karte in die gewählte Spalte. Das geschieht nur, wenn der Lauf belegt beendet ist, einen Commit oder geänderte Dateien hinterlassen hat und die Karte seitdem unverändert ist. Spalten mit automatischem Start, die letzte Spalte und Abschluss-Spalten wie „Fertig“ stehen nicht zur Wahl, die Karte wird dadurch also nie abgeschlossen. Eine Regel der Spalte geht vor. Wurde die gewählte Spalte gelöscht, bleibt die Karte stehen und die Rubrik sagt es.
+
+## Git
+
+Basisbranch, eigener Arbeitsordner, Abrufen, Pull Requests, zusätzliche Dateien, eigene Skripte und das Aufräumen, siehe [Git-Vorgaben](GIT_DEFAULTS.md).
 
 ## Prompts
 

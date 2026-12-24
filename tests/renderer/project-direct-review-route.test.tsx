@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { act } from 'react';
-import { createRoot } from 'react-dom/client';
-import { afterEach, expect, it, vi } from 'vitest';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ProjectDirectReviewRoute } from '../../src/renderer/components/ProjectDirectReviewRoute';
+import type { DirectReviewRoute } from '../../src/shared/direct-auto-review';
 import type { ProjectSnapshot } from '../../src/shared/types';
 
 const snapshot = { columns: [
@@ -10,51 +11,60 @@ const snapshot = { columns: [
   { id: 'review', projectId: 'project', name: 'Review', position: 3, autoStart: false },
   { id: 'automatic', projectId: 'project', name: 'Automatic', position: 4, autoStart: true },
   { id: 'done', projectId: 'project', name: 'Done', position: 5, autoStart: false },
+  { id: 'foreign', projectId: 'other', name: 'Foreign', position: 1, autoStart: false },
 ] } as ProjectSnapshot;
+const route = (change: Partial<DirectReviewRoute> = {}): DirectReviewRoute => ({ projectId: 'project', enabled: false, targetColumnId: null, revision: 0, updatedAt: null, ...change });
 
-afterEach(() => vi.unstubAllGlobals());
-
-it('keeps auto Review off until the person selects a non-autostart column and saves it', async () => {
+let host: HTMLDivElement, root: Root, read: ReturnType<typeof vi.fn>, write: ReturnType<typeof vi.fn>;
+beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  const saved = { projectId: 'project', enabled: false, targetColumnId: null, revision: 0, updatedAt: null };
-  const calls: unknown[] = [];
-  vi.stubGlobal('studio', {
-    directReviewRoute: async () => saved,
-    snapshot: async () => snapshot,
-    setDirectReviewRoute: async (input: unknown) => { calls.push(input); return { ...saved, enabled: true, targetColumnId: 'review', revision: 1, updatedAt: '2026-12-12T12:00:00Z' }; },
-  });
-  const host = document.createElement('div');
-  const root = createRoot(host);
-  try {
-    await act(async () => { root.render(<ProjectDirectReviewRoute projectId="project" language="de" />); });
-    const select = host.querySelector<HTMLSelectElement>('select')!;
-    const checkbox = host.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
-    const save = host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
-    expect(checkbox.checked).toBe(false);
-    expect(save.disabled).toBe(true);
-    expect([...select.options].map((option) => option.value)).toEqual(['', 'execute', 'review']);
-    await act(async () => { checkbox.click(); });
-    expect(save.disabled).toBe(true);
-    await act(async () => { select.value = 'review'; select.dispatchEvent(new Event('change', { bubbles: true })); });
-    expect(save.disabled).toBe(false);
-    await act(async () => { host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
-    expect(calls).toEqual([{ projectId: 'project', enabled: true, targetColumnId: 'review', expectedRevision: 0 }]);
-    expect(save.disabled).toBe(true);
-    expect(host.textContent).toContain('nur zur Prüfung verschoben');
-    expect(host.textContent).toContain('letzte Spalte und Abschluss-Spalten');
-  } finally { await act(async () => { root.unmount(); }); }
+  read = vi.fn(async () => route());
+  write = vi.fn(async ({ enabled, targetColumnId, expectedRevision }) => route({ enabled, targetColumnId, revision: expectedRevision + 1 }));
+  vi.stubGlobal('studio', { directReviewRoute: read, setDirectReviewRoute: write, snapshot: async () => snapshot });
+  host = document.body.appendChild(document.createElement('div')); root = createRoot(host);
+});
+afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
+
+const render = () => act(async () => root.render(<ProjectDirectReviewRoute projectId="project" language="de" />));
+const select = () => host.querySelector('select')!;
+const choose = (value: string) => act(async () => { select().value = value; select().dispatchEvent(new Event('change', { bubbles: true })); });
+
+it('moves nothing until somebody chooses a column, and leaves out the ones that start agents or end the work', async () => {
+  await render();
+  expect(select().value).toBe('');
+  expect([...select().options].map(option => option.textContent)).toEqual(['Nicht verschieben', 'Executing', 'Review']);
+  await choose('review');
+  expect(write).toHaveBeenCalledWith({ projectId: 'project', enabled: true, targetColumnId: 'review', expectedRevision: 0 });
+  expect(select().value).toBe('review');
+  expect(host.querySelector('[role=status]')!.textContent).toBe('Gespeichert');
+  await choose('');
+  expect(write).toHaveBeenLastCalledWith({ projectId: 'project', enabled: false, targetColumnId: null, expectedRevision: 1 });
 });
 
-it('shows a visible warning when the saved Review destination was deleted', async () => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  vi.stubGlobal('studio', {
-    directReviewRoute: async () => ({ projectId: 'project', enabled: true, targetColumnId: null, revision: 1, updatedAt: '2026-12-12T12:00:00Z' }),
-    snapshot: async () => snapshot,
-  });
-  const host = document.createElement('div');
-  const root = createRoot(host);
-  try {
-    await act(async () => { root.render(<ProjectDirectReviewRoute projectId="project" language="de" />); });
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Review-Ziel wurde gelöscht');
-  } finally { await act(async () => { root.unmount(); }); }
+it('warns when the chosen column was deleted, and can be switched off from there', async () => {
+  read.mockResolvedValue(route({ enabled: true, revision: 1 }));
+  await render();
+  expect(host.querySelector('[role=alert]')!.textContent).toBe('Die gewählte Spalte wurde gelöscht. Wähle eine neue.');
+  expect(select().selectedOptions[0]!.textContent).toBe('Bisherige Spalte');
+  await choose('');
+  expect(write).toHaveBeenCalledWith({ projectId: 'project', enabled: false, targetColumnId: null, expectedRevision: 1 });
+  expect(host.querySelector('[role=alert]')).toBeNull();
+});
+
+it('names a chosen column that can no longer be the destination', async () => {
+  read.mockResolvedValue(route({ enabled: true, targetColumnId: 'automatic', revision: 1 }));
+  await render();
+  expect(select().selectedOptions[0]!.textContent).toBe('Automatic');
+  expect(host.querySelector('[role=alert]')!.textContent).toBe('Diese Spalte geht nicht mehr. Wähle eine andere.');
+});
+
+it('continues from the newest version after somebody else saved', async () => {
+  await render();
+  write.mockRejectedValueOnce(new Error('Review-Route wurde inzwischen geändert. Lade die Einstellungen neu.'));
+  read.mockResolvedValue(route({ enabled: true, targetColumnId: 'execute', revision: 4 }));
+  await choose('review');
+  expect(host.querySelector('[role=alert]')).not.toBeNull();
+  expect(select().value).toBe('execute');
+  await choose('review');
+  expect(write).toHaveBeenLastCalledWith({ projectId: 'project', enabled: true, targetColumnId: 'review', expectedRevision: 4 });
 });

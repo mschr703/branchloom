@@ -4,6 +4,7 @@ import { languageLocale, type LanguagePreference } from '../language';
 import { shownFailure } from '../phrase-book';
 import { cardScriptsText } from './card-scripts-language';
 import { messageOf } from './git-defaults-language';
+import { SettingGroup, SettingRow } from './SettingRows';
 
 interface Draft { kind: ScriptKind; text: string; card?: WaitingCard; review?: ScriptReview }
 
@@ -60,8 +61,10 @@ export function ProjectCardScripts({ projectId, language = 'de' }: { projectId: 
   const part = (kind: ScriptKind) => {
     const script = view[kind], own = draft?.kind === kind ? draft : null, id = `card-script-${kind}-${projectId}`;
     return <div key={kind} className="project-card-scripts-part" data-script={kind}>
-      <h5>{t(kind)}</h5><p id={`${id}-hint`}>{t(`${kind}Hint`)}</p>
-      {script && (!own || own.card) ? <><pre tabIndex={0}>{script.text}</pre><p>{t('approved', day(script.approvedAt))}</p></> : null}
+      <SettingRow label={t(kind)} hint={t(`${kind}Hint`)}>
+        {own ? null : <span className="setting-actions"><button type="button" className="secondary-button small" aria-label={`${t(kind)}: ${t(script ? 'change' : 'add')}`} disabled={busy} onClick={() => edit(kind)}>{t(script ? 'change' : 'add')}</button>
+          {script ? <button type="button" className="text-button" aria-label={`${t(kind)}: ${t('remove')}`} disabled={busy} onClick={() => void remove(kind)}>{t('remove')}</button> : null}</span>}</SettingRow>
+      {script && (!own || own.card) ? <><pre tabIndex={0}>{script.text}</pre><p>{t('approved', day(script.approvedAt))}. {t(`${kind}Note`)}</p></> : null}
       {own?.review ? question(own, own.review) : own && !own.card ? <div className="project-card-scripts-edit">
         <label htmlFor={id}>{t('field', t(kind))}</label>
         <textarea id={id} rows={4} spellCheck={false} autoFocus value={own.text} aria-describedby={`${id}-field`} disabled={busy} onChange={event => setDraft({ kind, text: event.target.value })} />
@@ -71,13 +74,10 @@ export function ProjectCardScripts({ projectId, language = 'de' }: { projectId: 
       </div> : null}
       {view.waiting.filter(item => item.kind === kind && own?.card?.cardId !== item.cardId).map(item => <div key={item.cardId} className="project-card-scripts-waiting"><p>{t('waiting', item.title, item.files.join(', '))}</p>
         <button type="button" className="secondary-button" disabled={busy} aria-label={`${t('check')}: ${item.title}`} onClick={() => void check({ kind, text: script!.text, card: item })}>{t('check')}</button></div>)}
-      {own ? null : <div><button type="button" className="secondary-button" aria-label={`${t(kind)}: ${t(script ? 'change' : 'add')}`} disabled={busy} onClick={() => edit(kind)}>{t(script ? 'change' : 'add')}</button>
-        {script ? <button type="button" className="secondary-button" aria-label={`${t(kind)}: ${t('remove')}`} disabled={busy} onClick={() => void remove(kind)}>{t('remove')}</button> : null}</div>}
     </div>;
   };
-  return <section className="project-card-scripts" aria-labelledby={`card-scripts-${projectId}`} aria-busy={busy || undefined}>
-    <header><div><h4 id={`card-scripts-${projectId}`}>{t('title')}</h4><p>{t('hint')}</p></div></header>
-    {error ? <p className="inline-error" role="alert">{shownFailure(language, error)}</p> : null}
+  return <SettingGroup title={t('title')} hint={t('hint')} className="project-card-scripts">
+    {error ? <p role="alert">{shownFailure(language, error)}</p> : null}
     {part('prepare')}{part('stop')}
-  </section>;
+  </SettingGroup>;
 }

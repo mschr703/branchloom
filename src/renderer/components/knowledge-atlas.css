@@ -35,12 +35,15 @@
 .atlas-search label { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 8px 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--muted); }
 .atlas-search label:focus-within { outline: 2px solid var(--focus); outline-offset: 1px; }
 :root[data-theme] .atlas-search input { flex: 1; min-width: 0; padding: 0; border: 0; outline: 0; background: none; color: var(--text); font: inherit; font-size: 14px; }
+:root[data-theme] .atlas-search input:is(:focus, :focus-visible) { outline: 0; box-shadow: none; }
 .atlas-search input::-webkit-search-cancel-button { display: none; }
 .atlas-search label button { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; }
 .atlas-search label button:hover { background: var(--surface-3); color: var(--text); }
 .atlas-toggle { display: none; }
 .atlas-hits { display: grid; gap: 6px; }
 .atlas-hits > p { margin: 0; color: var(--muted); }
+.atlas-hits small { display: -webkit-box; overflow: hidden; color: var(--muted); font-size: 12px; font-weight: 400; line-height: 1.4; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.atlas-hits li .atlas-dot { align-self: start; margin-top: 5px; }
 .atlas-hits > .secondary-button { justify-content: center; min-height: 34px; gap: 7px; font-size: 13px; }
 
 .atlas-controls { display: grid; gap: 22px; }

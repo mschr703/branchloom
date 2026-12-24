@@ -413,7 +413,7 @@ it('does not promise the last step after a reason that will not pass by itself',
 
 it('sends the result of a member to the team review and reads nothing local for it', async () => {
   const view = await mount({ queue: [row({ state: 'ready', sourceKind: 'member-transfer', transferId: 'c'.repeat(36) })] });
-  expect(view.bar()!.textContent).toContain('Team → Eingegangene Ergebnisse');
+  expect(view.bar()!.textContent).toContain('Entscheidungen → Eingegangene Ergebnisse');
   expect(view.buttons()).toEqual([]);
   expect(view.studio.integrationEvidence).not.toHaveBeenCalled();
   expect(view.studio.divergentIntegration).not.toHaveBeenCalled();

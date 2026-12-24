@@ -648,6 +648,7 @@ const studio: StudioAPI = {
   refreshProjectMemoryIndex: (projectId, force) => invoke('refreshProjectMemoryIndex', projectId, force),
   searchProjectMemoryIndex: (input) => invoke('searchProjectMemoryIndex', input),
   localKnowledgeModels: () => invoke('localKnowledgeModels'),
+  openOllamaPage: (page) => invoke('openOllamaPage', page),
   localKnowledgeSearchModels: () => invoke('localKnowledgeSearchModels'),
   searchLocalKnowledge: (input) => invoke('searchLocalKnowledge', input),
   askLocalKnowledge: (input) => invoke('askLocalKnowledge', input),

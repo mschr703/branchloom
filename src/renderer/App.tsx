@@ -705,7 +705,7 @@ export function App() {
   }
 
   function navigateToWorktree(cardId: string, worktree: 'basis' | 'integration' | 'adopt', draft?: string) {
-    if (!snapshot || snapshot.team || activeProjectId.current !== snapshot.project.id ||
+    if (!snapshot || (snapshot.team && worktree !== 'adopt') || activeProjectId.current !== snapshot.project.id ||
       !snapshot.cards.some(card => card.id === cardId && !card.archivedAt) || !setView('board')) return;
     setTeamReviewFocus(null);
     setNavigationTarget(old => ({ kind: 'card', id: cardId, token: (old?.token ?? 0) + 1, worktree, draft }));
@@ -1458,7 +1458,7 @@ export function App() {
       onBrowser={() => goFromResults(() => setView('browser'))}
       onChanges={() => goFromResults(() => setView('changelog'))}
       onDesign={() => goFromResults(() => setView('design'))}
-      onWorktree={localSnapshot && !localSnapshot.team ? (id, draft) => goFromResults(() => { navigateToWorktree(id, 'adopt', draft); return true; }) : undefined} /></Suspense></ViewBoundary>}
+      onWorktree={localSnapshot ? (id, draft) => goFromResults(() => { navigateToWorktree(id, 'adopt', draft); return true; }) : undefined} /></Suspense></ViewBoundary>}
       {selectedProject && (remoteBoard || localSnapshot) ? <ProjectChatHost key={'chat:' + pageKey}
         page={view === 'chat' && !resultPage} open={chatVisible} onClose={closeChat}
         side={chatWindow.side || besideResults} onSideChange={besideResults ? undefined : chatWindow.onSideChange}

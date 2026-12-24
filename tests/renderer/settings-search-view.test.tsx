@@ -69,21 +69,21 @@ it('opens a hit by mouse and focuses its first usable control', async () => {
 });
 
 it('finds the Git defaults and focuses the base branch', async () => {
-  await render({ project, initialSection: 'project' });
+  await render({ project, initialSection: 'git' });
   await search('Basisbranch');
   await act(async () => options()[0]!.click());
-  expect(panel().id).toBe('settings-panel-project');
+  expect(panel().id).toBe('settings-panel-git');
   expect(document.activeElement).toBe(host.querySelector('#git-base-p'));
 });
 
 it('finds the test after the work and the design review in the same panel', async () => {
-  await render({ project, initialSection: 'project' });
+  await render({ project, initialSection: 'checks' });
   await search('Testbefehl');
   await act(async () => options()[0]!.click());
   expect(document.activeElement).toBe(host.querySelector('.card-test-settings select[name=script]'));
   await search('Designprüfung');
   await act(async () => options()[0]!.click());
-  expect(host.querySelector('.design-check-settings:not(.card-test-settings)')!.contains(document.activeElement)).toBe(true);
+  expect(host.querySelector('.project-design-check')!.contains(document.activeElement)).toBe(true);
 });
 
 it('still lands on the section when its controls cannot be used yet', async () => {
@@ -91,7 +91,7 @@ it('still lands on the section when its controls cannot be used yet', async () =
   await render({ project });
   await search('Sandbox');
   await key('Enter');
-  expect(document.activeElement).toBe(host.querySelector('.project-agent-rights h3'));
+  expect(document.activeElement).toBe(host.querySelector('.project-agent-rights h4'));
 });
 
 it('moves through the hits with the arrow keys and clears with Escape', async () => {
@@ -150,8 +150,7 @@ it('separates device, project folder and team rules in the panels', async () => 
   await render({ project });
   const scope = (section: string) => host.querySelector(`#settings-panel-${section} .settings-scope`)?.textContent;
   expect(scope('app')).toBe('Dieses Gerät');
-  expect(scope('project')).toBe('Dieses Projekt auf diesem Gerät · ' + project.path);
-  expect(scope('browser')).toBe('Dieses Projekt auf diesem Gerät · ' + project.path);
+  for (const section of ['rights', 'browser', 'checks', 'git']) expect(scope(section)).toBe('Dieses Projekt auf diesem Gerät · ' + project.path);
   expect(scope('agents')).toBe('Dieses Gerät');
   await render({ sharedProject, project });
   await act(async () => host.querySelector<HTMLButtonElement>('#settings-tab-team')!.click());

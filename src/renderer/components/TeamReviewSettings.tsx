@@ -52,7 +52,7 @@ export function TeamReviewSettings({ scope: { projectId, team: { workspaceId, ex
       <label className="design-check-mode">{d('Designprüfung')}
         <select name="mode" value={view.mode} disabled={busy} onChange={event => void save({ mode: event.currentTarget.value as DesignMode })}>
           {(Object.keys(designModes) as DesignMode[]).map(mode => <option key={mode} value={mode} disabled={!view.reviewer && (mode === 'larger' || mode === 'any')}>{d(designModes[mode])}</option>)}</select></label>
-      {view.mode !== 'off' && <p>{d(view.reviewer ? 'Karten mit dem Prüfer oder Label „Design“ werden immer geprüft. Jede Prüfung zählt als laufender Agent.' : 'Von selbst startet erst etwas, wenn du gewählt hast, wer prüft.')}</p>}
+      {view.mode !== 'off' && <p>{d(view.reviewer ? 'Karten mit dem Prüfer oder Label „Design“ werden immer geprüft.' : 'Von selbst startet erst etwas, wenn du gewählt hast, wer prüft.')}</p>}
       <label className="design-check-mode">{c('Testprüfung')}
         <select name="testReview" value={view.settings.testReview} disabled={busy} onChange={event => void save({ testReview: event.currentTarget.value as Settings['testReview'] })}>
           <option value="any">{r('Bei viel neuem Code ohne Test')}</option><option value="off">{d('Aus')}</option></select></label>

@@ -1,0 +1,31 @@
+.card-test-settings code, .project-design-check code { color: var(--text); font-size: 12px; overflow-wrap: anywhere; }
+
+/* Model and level are fields of the reviewer above, so they line up with it. */
+.project-checks-model { display: grid; gap: 8px; padding: 0 0 12px; }
+.project-checks-model label { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 330px); align-items: center; gap: 4px 28px; color: var(--muted); font-size: 13px; }
+.project-checks-model :is(input, select) { width: 100%; min-height: 34px; font: inherit; font-size: 13px; }
+.project-checks-model p.agent-setup-hint { margin: 0; }
+
+.setting-row input[type='number'] { width: 84px; min-height: 34px; font: inherit; font-size: 13px; }
+.project-checks-size { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.project-checks-size label { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
+
+@media (min-width: 601px) {
+  :is(.card-test-settings, .project-design-check, .review-both-settings, .project-direct-review-route) .setting-row select { width: 330px; }
+}
+
+.project-checks-rules { padding: 6px 0; font-size: 14px; }
+.setting-row + .project-checks-rules { border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+.project-checks-rules summary { display: flex; align-items: center; width: fit-content; min-height: 32px; color: var(--text); cursor: pointer; list-style: none; }
+.project-checks-rules summary::-webkit-details-marker { display: none; }
+.project-checks-rules summary::after { content: ''; width: 6px; height: 6px; margin-left: 9px; transform: translateY(-2px) rotate(45deg); border: solid currentColor; border-width: 0 1px 1px 0; }
+.project-checks-rules[open] > summary::after { transform: translateY(1px) rotate(225deg); }
+.project-checks-rules summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.project-checks-rules label { display: grid; gap: 5px; margin: 12px 0; color: var(--text); font-size: 13px; }
+.project-checks-rules textarea { width: 100%; padding: 7px 9px; resize: vertical; font-family: var(--font-mono, monospace); font-size: 13px; line-height: 1.6; }
+.project-checks-rules small { color: var(--muted); font-size: 12px; line-height: 1.5; }
+
+@media (max-width: 600px) {
+  .project-checks-model label { grid-template-columns: minmax(0, 1fr); }
+  .project-checks-model :is(input, select), .setting-row input[type='number'] { min-height: 44px; }
+}

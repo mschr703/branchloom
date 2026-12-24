@@ -86,7 +86,7 @@ describe('settings search', () => {
       }
     }
     expect(findSettings('Nachtmodus', 'local', 'de')[0]).toMatchObject({ scope: 'device', place: 'Darstellung & Sprache' });
-    expect(findSettings('Sandbox', 'local', 'de')[0]).toMatchObject({ scope: 'project', place: 'Rechte, Prüfung & Git' });
+    expect(findSettings('Sandbox', 'local', 'de')[0]).toMatchObject({ scope: 'project', place: 'Rechte' });
     expect(findSettings('Mitglieder', 'shared', 'de')[0]).toMatchObject({ scope: 'team', place: 'Teilen & Team' });
   });
 

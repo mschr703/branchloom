@@ -47,7 +47,7 @@ Hält jemand die Warteschlange an, enden Prüfung und Nachbessern mit ihr. Die P
 
 ## Test nach der Arbeit
 
-Hat das Projekt in seiner `package.json` einen Testbefehl, kann er nach jeder Arbeit am Code von selbst laufen, auch bei einzeln gestarteten Karten. Ein Modell ist nicht beteiligt. Gewählt und freigegeben wird er in den Projekteinstellungen unter **Test nach der Arbeit**, dort steht alles, was npm dabei ausführt. Ändert sich der Befehl, läuft er bis zu einer neuen Freigabe nicht mehr von selbst. Hat jemand denselben Befehl schon für die Warteschlange freigegeben, gilt das hier auch, bis er hier ausgeschaltet wird.
+Hat das Projekt in seiner `package.json` einen Testbefehl, kann er nach jeder Arbeit am Code von selbst laufen, auch bei einzeln gestarteten Karten. Ein Modell ist nicht beteiligt. Gewählt und freigegeben wird er unter **Einstellungen → Prüfungen → Test nach der Arbeit**, dort steht alles, was npm dabei ausführt. Ändert sich der Befehl, läuft er bis zu einer neuen Freigabe nicht mehr von selbst. Hat jemand denselben Befehl schon für die Warteschlange freigegeben, gilt das hier auch, bis er hier ausgeschaltet wird.
 
 Der Test läuft in einer Kopie der Karte, mit allem, was noch nicht committet ist, und mit den installierten Paketen der Karte oder des Projekts. Was er in der Kopie schreibt, verschwindet mit ihr. Von der übrigen Festplatte trennt sie ihn nicht, er kann dort dasselbe wie ein von Hand gestarteter Test. Nach zehn Minuten wird er beendet und gilt als fehlgeschlagen. Er belegt einen Platz wie ein Agent.
 
@@ -71,7 +71,7 @@ Ein Modell startet hier nur, wenn es etwas zu lesen gibt:
 | Prüfer „Funktion“ auf der Karte | Er liest die Tests nach jeder Änderung am Code |
 | Alles andere | Nichts |
 
-Wann er von selbst startet, steht in den Projekteinstellungen unter **Test nach der Arbeit**: bei Fehlschlag oder viel neuem Code ohne Test, nur bei Fehlschlag oder gar nicht. „Aus“ gilt auch für Karten mit dem Prüfer „Funktion“, ein Klick geht dann weiterhin. Wer die Tests prüft, lässt sich eigens wählen. Ohne Wahl ist es der Prüfer fürs Design.
+Wann er von selbst startet, steht unter **Einstellungen → Prüfungen → Test nach der Arbeit**: bei Fehlschlag oder viel neuem Code ohne Test, nur bei Fehlschlag oder gar nicht. „Aus“ gilt auch für Karten mit dem Prüfer „Funktion“, ein Klick geht dann weiterhin. Wer die Tests prüft, lässt sich eigens wählen. Ohne Wahl ist es der Prüfer fürs Design.
 
 Ein roter Test wird zuerst behoben. Die Designprüfung wartet, bis er besteht. Fehlende Tests warten dagegen auf die Designprüfung, damit ein einziger Lauf beides nachbessert. Schlägt der Test danach noch einmal fehl, bleibt die Karte mit der Ausgabe stehen.
 
@@ -79,7 +79,7 @@ In der Warteschlange gilt dasselbe für ihren eigenen Test: Sie legt eine Karte 
 
 ## Bilder der Seite
 
-Hat das Projekt eine **Karten-Vorschau**, kann Branchloom die Seite vor der Prüfung selbst aufrufen. Das ist am Anfang aus, denn dabei läuft der Code der Karte auf diesem Gerät. Freigegeben wird es in den Projekteinstellungen unter **Designprüfung**, zusammen mit genau dem Befehl, der dort steht. Ändert jemand Befehl, Prüfpfad oder Erkennungstext, wird bis zu einer neuen Freigabe keine Seite aufgerufen.
+Hat das Projekt eine **Karten-Vorschau**, kann Branchloom die Seite vor der Prüfung selbst aufrufen. Das ist am Anfang aus, denn dabei läuft der Code der Karte auf diesem Gerät. Freigegeben wird es unter **Einstellungen → Prüfungen → Designprüfung**, zusammen mit genau dem Befehl, der dort steht. Ändert jemand Befehl, Prüfpfad oder Erkennungstext, wird bis zu einer neuen Freigabe keine Seite aufgerufen.
 
 Branchloom startet die Vorschau im Arbeitsordner der Karte, nimmt die Seite in 1280 × 800, 768 × 1024 und 390 × 844 auf und beendet die Vorschau wieder. Lief sie schon, bleibt sie offen. Ein Modell ist nicht beteiligt. Der Prüfer bekommt diese neuen Bilder, und an der Karte stehen sie unter der Änderung. Dort zeigt ein Klick eines davon größer. Es sind nur Bilder von nach der letzten Arbeit zu sehen.
 
@@ -87,7 +87,7 @@ Karten ohne eigenen Arbeitsordner bekommen keine Bilder, weil im Projektordner a
 
 ## Der Prüflauf
 
-Prüfen können Codex und Claude Code, sofern ihr Profil unter **Agenten** keine eigenen Startoptionen hat. Wer prüft, mit welchem Modell und welcher Denkstufe, steht in den Projekteinstellungen unter **Designprüfung**. Ohne Wahl fragt die Karte beim ersten Start.
+Prüfen können Codex und Claude Code, sofern ihr Profil unter **Agenten** keine eigenen Startoptionen hat. Wer prüft, mit welchem Modell und welcher Denkstufe, steht unter **Einstellungen → Prüfungen → Designprüfung**. Ohne Wahl fragt die Karte beim ersten Start.
 
 Jeder Prüfer beginnt neu und bekommt Titel, Beschreibung und Abnahmekriterien der Karte und den letzten Bericht des Agenten. Dazu kommt nur, was zu seiner Prüfung gehört:
 

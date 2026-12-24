@@ -13,9 +13,13 @@ import './card-test.css';
 const icons = { passed: CircleCheck, failed: CircleX, none: CircleSlash } as const;
 
 /** Everything that runs, its pre and post scripts as well. */
-export function TestSteps({ command: { name, steps } }: { command: TestCommand }) {
+export function useTestSteps() {
   const t = useCardTestText();
-  return <p className="card-test-steps">{t.rich('{0} führt aus: {1}', <code>{`npm run ${name}`}</code>, steps.map((step, index) => <Fragment key={index}>{index > 0 && ', '}<code>{step}</code></Fragment>))}</p>;
+  return ({ name, steps }: TestCommand) => t.rich('{0} führt aus: {1}', <code>{`npm run ${name}`}</code>, steps.map((step, index) => <Fragment key={index}>{index > 0 && ', '}<code>{step}</code></Fragment>));
+}
+export function TestSteps({ command }: { command: TestCommand }) {
+  const steps = useTestSteps();
+  return <p className="card-test-steps">{steps(command)}</p>;
 }
 
 /** What the test of the project said about the work of this card, without any model, and what somebody said who read it. */

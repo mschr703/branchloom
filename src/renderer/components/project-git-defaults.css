@@ -1,36 +1,15 @@
-.project-git-defaults { margin: 26px 0; padding: 18px 0 0; border-top: 1px solid var(--border); }
-.project-git-defaults > header { display: flex; align-items: start; justify-content: space-between; gap: 18px; margin-bottom: 14px; }
-.project-git-defaults h3 { margin: 0 0 4px; color: var(--text); font-size: 17px; font-weight: 620; }
-.project-git-defaults p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
-.project-git-defaults > header > span { flex: none; color: var(--muted); font-size: 12px; }
-.project-git-defaults .inline-error { margin: 0 0 12px; color: var(--danger); }
-.project-git-defaults-field { display: grid; gap: 6px; margin-bottom: 12px; }
-.project-git-defaults-field > label, .project-git-defaults-interval { color: var(--text); font-size: 14px; font-weight: 600; }
-.project-git-defaults select { width: 100%; max-width: 440px; min-height: 36px; padding: 6px 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font-family: inherit; font-size: 14px; font-weight: 400; }
-.project-git-defaults-field > p { max-width: 68ch; }
-.project-git-defaults-check { display: flex; align-items: flex-start; gap: 10px; padding: 10px 0; cursor: pointer; }
-.project-git-defaults-check input { flex: none; width: 16px; height: 16px; margin: 3px 0 0; accent-color: var(--accent); }
-.project-git-defaults-check > span { display: grid; gap: 2px; max-width: 68ch; }
-.project-git-defaults-check strong { color: var(--text); font-size: 14px; font-weight: 600; }
-.project-git-defaults-check small { color: var(--muted); font-size: 12px; line-height: 1.5; }
-.project-git-defaults-interval { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 0 10px 26px; }
-.project-git-defaults-interval select { width: auto; }
-.project-git-defaults-fetch { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 18px; padding-top: 12px; border-top: 1px solid var(--border); }
-.project-git-defaults-fetch > div { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-.project-git-defaults p.project-git-defaults-problem { margin-top: 4px; color: var(--text); }
-.project-git-defaults input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.project-folder-extras, .project-card-folders, .project-card-scripts { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--border); }
-.project-folder-extras > header, .project-card-folders > header, .project-card-scripts > header { display: flex; align-items: start; justify-content: space-between; gap: 18px; margin-bottom: 14px; }
-.project-folder-extras > header > span { flex: none; color: var(--muted); font-size: 12px; }
-.project-folder-extras h4, .project-card-folders h4, .project-card-scripts h4 { margin: 0 0 4px; color: var(--text); font-size: 15px; font-weight: 620; }
-.project-folder-extras p, .project-folder-extras dd, .project-card-folders p, .project-card-scripts p { max-width: 68ch; overflow-wrap: anywhere; }
+.project-git-defaults > p { margin: 16px 0 0; color: var(--muted); font-size: 13px; }
+.project-git-defaults > .inline-error { color: var(--danger); }
+@media (min-width: 601px) { .project-git-defaults .setting-row > select { width: 330px; } }
+.project-git-defaults-fetch { font-variant-numeric: tabular-nums; }
+.project-git-defaults-fetch small { color: var(--text); }
 .project-folder-extras-list, .project-folder-extras details ul { margin: 0; padding: 0; list-style: none; }
-.project-folder-extras-list { margin-bottom: 16px; }
+.project-folder-extras-list + .setting-row { border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
 .project-folder-extras > .project-folder-extras-list + p { margin-bottom: 16px; }
 .project-folder-extras-list > li { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 10px 18px; padding: 12px 0; border-top: 1px solid var(--border); }
 .project-folder-extras-list > li > div { display: grid; flex: 1 1 260px; gap: 3px; min-width: 0; }
 .project-folder-extras strong, .project-card-folders strong { color: var(--text); font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
-.project-git-defaults p.project-folder-extras-warning { color: var(--text); }
+.project-folder-extras p.project-folder-extras-warning { color: var(--text); }
 .project-folder-extras details { color: var(--muted); font-size: 13px; }
 .project-folder-extras summary { width: fit-content; padding: 4px 0; cursor: pointer; }
 .project-folder-extras details ul { max-height: 180px; overflow: auto; padding: 4px 0 4px 18px; color: var(--text); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
@@ -41,8 +20,6 @@
 .project-folder-extras-preview dd { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
 .project-folder-extras summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 @media (max-width: 560px) { .project-folder-extras-preview dl > div { grid-template-columns: minmax(0, 1fr); } .project-folder-extras-preview dt button { width: auto; } }
-.project-card-folders > header { flex-wrap: wrap; }
-.project-card-folders > header > div { flex: 1 1 260px; }
 .project-card-folders-question { display: grid; gap: 6px; margin-top: 8px; padding: 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
 .project-card-folders-question > p { color: var(--text); }
 .project-card-folders-question > div { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
@@ -50,12 +27,12 @@
 .project-card-folders-removed { margin-bottom: 12px; color: var(--muted); font-size: 13px; line-height: 1.6; }
 .project-card-folders-removed h5 { margin: 0 0 2px; color: var(--text); font-size: 13px; font-weight: 600; }
 .project-card-folders-removed ul { margin: 0; padding: 0; list-style: none; overflow-wrap: anywhere; }
-.project-card-folders > .inline-error, .project-card-scripts > .inline-error { white-space: pre-wrap; }
-.project-card-scripts-part { display: grid; gap: 6px; padding: 12px 0; border-top: 1px solid var(--border); }
-.project-card-scripts-part h5 { margin: 0; color: var(--text); font-size: 14px; font-weight: 600; }
-.project-card-scripts-part > div { display: flex; flex-wrap: wrap; gap: 8px; }
-.project-card-scripts-part > .project-card-scripts-edit, .project-card-scripts-part > .project-card-folders-question { display: grid; }
-.project-card-scripts-part > .project-card-scripts-waiting { align-items: center; justify-content: space-between; }
+.project-card-folders > [role='alert'], .project-card-scripts > [role='alert'] { white-space: pre-wrap; }
+.project-card-scripts-part { display: grid; gap: 6px; }
+.project-card-scripts-part:not(:has(> :only-child)) { padding-bottom: 14px; }
+.project-card-scripts-part + .project-card-scripts-part { border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+.project-card-scripts-edit { display: grid; gap: 8px; }
+.project-card-scripts-waiting { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .project-card-scripts-waiting > p { flex: 1 1 260px; color: var(--text); }
 .project-card-scripts-edit > div { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
 .project-card-scripts-edit label { color: var(--text); font-size: 13px; font-weight: 600; }

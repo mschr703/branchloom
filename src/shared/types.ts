@@ -843,6 +843,7 @@ export interface StudioAPI {
   refreshProjectMemoryIndex(projectId: string, force?: boolean): Promise<ProjectMemoryIndexStatus>;
   searchProjectMemoryIndex(input: ProjectMemorySearchInput): Promise<ProjectMemorySearch>;
   localKnowledgeModels(): Promise<import('./local-knowledge').KnowledgeModel[]>;
+  openOllamaPage(page: import('./ollama-page').OllamaPage): Promise<void>;
   localKnowledgeSearchModels(): Promise<import('./local-knowledge').SearchModel[]>;
   searchLocalKnowledge(input: import('./local-knowledge').SemanticSearchRequest): Promise<import('./local-knowledge').SemanticSearchResult>;
   askLocalKnowledge(input: import('./local-knowledge').KnowledgeRequest): Promise<import('./local-knowledge').KnowledgeAnswer>;

@@ -53,7 +53,6 @@ button + .app-settings-group { margin-top: 14px; }
 .app-settings-panel-heading { padding: 0 0 16px; border-bottom: 1px solid var(--border); }
 .app-settings-panel-heading h3 { margin: 0; color: var(--text); font-size: 18px; font-weight: 650; }
 .app-settings-panel-heading p { margin: 5px 0 0; max-width: 68ch; color: var(--muted); font-size: 13px; line-height: 1.5; }
-.app-settings-panel > .project-agent-rights,
 .app-settings-panel > .agent-browser-settings,
 .app-settings-panel > .team-board-share { margin-top: 0; padding-top: 16px; border-top: 0; }
 .app-settings-panel > .secondary-button { margin-top: 18px; }

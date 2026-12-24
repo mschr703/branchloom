@@ -161,12 +161,18 @@ export class LocalKnowledge {
     const active = signal ? AbortSignal.any([signal, deadline]) : deadline;
     try {
       active.throwIfAborted();
-      const response = await this.transport(endpoint + api, { redirect: 'error', credentials: 'omit', signal: active,
-        ...(data ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) } : { method: 'GET' }) });
+      let response: Response;
+      // No answer at all means that Ollama is not running. That is for the person to change, so it gets a word of its own.
+      try { response = await this.transport(endpoint + api, { redirect: 'error', credentials: 'omit', signal: active,
+        ...(data ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) } : { method: 'GET' }) }); }
+      catch { throw Error(!active.aborted && api === 'tags' ? 'KNOWLEDGE_OFFLINE' : 'KNOWLEDGE_UNAVAILABLE'); }
       const result = await boundedJSON(response, api === 'embed' ? 4_000_000 : api === 'chat' ? 24_000 : 512_000);
       active.throwIfAborted();
       return result;
-    } catch { throw Error(inference ? 'KNOWLEDGE_ANSWER' : 'KNOWLEDGE_UNAVAILABLE'); }
+    } catch (reason) {
+      if (reason instanceof Error && reason.message === 'KNOWLEDGE_OFFLINE') throw reason;
+      throw Error(inference ? 'KNOWLEDGE_ANSWER' : 'KNOWLEDGE_UNAVAILABLE');
+    }
   }
 
   private async installed(signal?: AbortSignal): Promise<SearchModel[]> {

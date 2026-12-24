@@ -6,7 +6,17 @@
 
 .setting-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 28px; min-height: 44px; padding: 9px 0; font-size: 14px; line-height: 1.4; }
 label.setting-row { cursor: pointer; }
-.setting-row + .setting-row { border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+.setting-saved { flex: none; color: var(--muted); font-size: 12px; line-height: 20px; }
+
+/* What belongs to a row only sometimes: text to agree to, longer fields, buttons to save. */
+.setting-more { display: grid; justify-items: start; gap: 10px; padding: 4px 0 14px; color: var(--text); font-size: 13px; line-height: 1.5; }
+.setting-more > p { margin: 0; }
+.setting-more > p:not([role='alert']) { color: var(--text); }
+.setting-more > label:has(> input[type='checkbox']) { display: flex; align-items: flex-start; gap: 9px; cursor: pointer; }
+.setting-more input[type='checkbox'] { flex: none; margin: 2px 0 0; }
+.setting-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.setting-row + .setting-row, .setting-group > form + .setting-row, .setting-group > .setting-row + form > .setting-row:first-child,
+.setting-group > .setting-more + .setting-row { border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
 .setting-row:has(input:disabled) { cursor: default; }
 .setting-row-label { min-width: 0; color: var(--text); }
 .setting-row small { display: block; max-width: 62ch; margin-top: 2px; color: var(--muted); font-size: 13px; line-height: 1.45; }

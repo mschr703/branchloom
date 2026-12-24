@@ -31,7 +31,7 @@ const render = (language: LanguagePreference = 'de', projectId = 'p1') => act(as
 const text = () => host.textContent!;
 const base = () => host.querySelector<HTMLSelectElement>('select')!;
 const box = (name: string) => [...host.querySelectorAll('label')].find(label => label.textContent!.startsWith(name))!.querySelector('input')!;
-const auto = () => box('Neue Commits automatisch abrufen');
+const auto = () => box('Automatisch abrufen');
 const button = () => host.querySelector<HTMLButtonElement>('button')!;
 const choose = (select: HTMLSelectElement, value: string) => act(async () => {
   Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, value); select.dispatchEvent(new Event('change', { bubbles: true }));
@@ -43,7 +43,7 @@ describe('Git defaults of a project', () => {
     await render();
     expect(base().selectedOptions[0]!.textContent).toBe('Branch im Projektordner, zurzeit main');
     expect([...base().querySelectorAll('optgroup')].map(group => [group.label, group.textContent])).toEqual([['Auf diesem Gerät', 'main'], ['Vom Server abgerufen', 'origin/main']]);
-    expect(text()).toContain('noch nichts erfolgreich abgerufen');
+    expect(text()).toContain('noch nichts abgerufen');
     expect(host.querySelectorAll('select')).toHaveLength(1);
   });
 
@@ -52,13 +52,17 @@ describe('Git defaults of a project', () => {
     await choose(base(), 'refs/remotes/origin/main');
     expect(write).toHaveBeenCalledWith({ projectId: 'p1', repositoryId: 'r1', defaults: { baseRef: 'refs/remotes/origin/main', autoFetch: false, fetchMinutes: 15, ownFolder: false, autoCleanup: false, prRefresh: false, prException: false } });
     expect(base().value).toBe('refs/remotes/origin/main');
-    expect(host.querySelector('[role=status]')!.textContent).toBe('Gespeichert');
+    const kept = () => [...host.querySelectorAll('[role=status]')].map(item => item.textContent);
+    expect(kept()).toEqual(['Gespeichert', '', '', '']);
     await click(auto());
     expect(write.mock.lastCall![0].defaults).toEqual({ baseRef: 'refs/remotes/origin/main', autoFetch: true, fetchMinutes: 15, ownFolder: false, autoCleanup: false, prRefresh: false, prException: false });
     await choose(host.querySelectorAll('select')[1]!, '60');
     expect(write.mock.lastCall![0].defaults.fetchMinutes).toBe(60);
-    await click(box('Neue Karten im eigenen Arbeitsordner starten'));
+    await click(box('Im eigenen Arbeitsordner starten'));
     expect(write.mock.lastCall![0].defaults.ownFolder).toBe(true);
+    await click(box('Ordner fertiger Karten automatisch entfernen'));
+    expect(write.mock.lastCall![0].defaults.autoCleanup).toBe(true);
+    expect(kept()).toEqual(['', '', '', 'Gespeichert']);
   });
 
   it('keeps the old choice after a failed save and shows what is there now', async () => {
@@ -86,14 +90,14 @@ describe('Git defaults of a project', () => {
     expect(button().disabled).toBe(true); expect(text()).toContain('Rufe ab…');
     await act(async () => done(view({ fetch: { ...never, remote: 'origin', lastSuccessAt: '2026-03-01T10:00:00.000Z', lastAttemptAt: '2026-03-01T10:00:00.000Z' } })));
     expect(fetchNow).toHaveBeenCalledTimes(1);
-    expect(text()).toContain('Zuletzt erfolgreich abgerufen'); expect(text()).toContain('origin');
+    expect(text()).toContain('Zuletzt abgerufen'); expect(text()).toContain('origin');
   });
 
   it('shows a failed attempt next to the last successful one', async () => {
     read.mockResolvedValue(view({ defaults: { baseRef: null, autoFetch: true, fetchMinutes: 5, ownFolder: false, autoCleanup: false, prRefresh: false, prException: false },
       fetch: { remote: 'origin', lastSuccessAt: '2026-03-01T10:00:00.000Z', lastAttemptAt: '2026-03-02T10:00:00.000Z', problem: 'sign-in', nextAt: '2026-03-02T10:10:00.000Z' } }));
     await render();
-    expect(text()).toMatch(/Zuletzt erfolgreich abgerufen: 1\. März 2026/);
+    expect(text()).toMatch(/Zuletzt abgerufen: 1\. März 2026/);
     expect(text()).toMatch(/Letzter Versuch 2\. März 2026.*Der Server verlangt eine Anmeldung/);
     expect(text()).toContain('Nächster Versuch');
   });

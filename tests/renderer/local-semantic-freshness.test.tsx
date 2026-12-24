@@ -54,7 +54,6 @@ async function fixture(panel = false) {
     });
     await click(button('Ähnliche Karten'));
   } else await refresh();
-  await click(button('Suchmodelle prüfen'));
   for (const [label, value] of [['Suchmodell wählen', model.name], ['Gerät', 'cpu']] as const) {
     await act(async () => {
       select(label).value = value;

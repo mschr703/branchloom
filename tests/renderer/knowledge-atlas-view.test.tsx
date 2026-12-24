@@ -4,7 +4,8 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KnowledgeAtlas } from '../../src/renderer/components/KnowledgeAtlas';
 import type { AtlasData, AtlasNode } from '../../src/renderer/knowledge-atlas';
-import { agentTones, groupTones, readAtlasDisplay, searchAtlas } from '../../src/renderer/knowledge-atlas-view';
+import { agentTones, groupTones, readAtlasDisplay } from '../../src/renderer/knowledge-atlas-view';
+import { searchAtlas } from '../../src/renderer/knowledge-search';
 import type { LanguagePreference } from '../../src/renderer/language';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
 
@@ -152,6 +153,38 @@ describe('knowledge map', () => {
     expect(host.querySelector('.atlas-controls h3')?.textContent).toBe(topics);
     expect(host.querySelector('.atlas-kinds label')?.textContent).toBe(tasks + '4');
     expect(host.textContent).not.toMatch(/Themen|Darstellung|\{n\}/);
+  });
+});
+
+describe('results of the search', () => {
+  const many: AtlasData = { columns: [], links: [], nodes: [...Array.from({ length: 28 }, (_, index) => node('task', 'm' + index, 'Boot ' + (index + 1))),
+    node('task', 'hand', 'Steuerung am Handy', { text: 'Zwei Daumen genügen.\nDer Gast lenkt das Boot mit einem Finger.' }), node('task', 'zu', 'Boot im Archiv versenken', { archived: true })] };
+
+  it('reaches every result and goes on where the list ended', async () => {
+    await render({ data: many }); await type('Boot');
+    const results = () => all('.atlas-hits li button');
+    expect(host.querySelector('.atlas-hits p')?.textContent).toBe('29 Treffer'); expect(results()).toHaveLength(5);
+    await press(button('20 weitere anzeigen'));
+    expect(results()).toHaveLength(25); expect(document.activeElement).toBe(results()[5]);
+    await press(button('4 weitere anzeigen'));
+    expect(results()).toHaveLength(29); expect(document.activeElement).toBe(results()[25]);
+    expect(all('.atlas-hits .text-button')).toEqual([]);
+    // Another question starts with a short list again.
+    await type('Boot 1'); expect(results()).toHaveLength(5);
+  });
+
+  it('shows the place in the text when the title does not say why', async () => {
+    await render({ data: many }); await type('Finger');
+    expect(all('.atlas-hits li button').map(item => item.textContent)).toEqual(['Steuerung am HandyDer Gast lenkt das Boot mit einem Finger.']);
+    await type('Handy'); expect(host.querySelector('.atlas-hits small')).toBeNull();
+  });
+
+  it('says that filters hide the results and shows them on request', async () => {
+    await render({ data: many }); await press(kind('Aufgaben')); await type('Handy');
+    expect(host.querySelector('.atlas-hits p')?.textContent).toBe('Kein Treffer auf der Karte');
+    await press(all('.atlas-hits .text-button').find(item => item.textContent === 'Filter zurücksetzen'));
+    expect(host.querySelector('.atlas-hits p')?.textContent).toBe('1 Treffer');
+    await type('Xylophon'); expect(all('.atlas-hits button').map(item => item.textContent)).toEqual(['Manager fragen']);
   });
 });
 

@@ -7,24 +7,11 @@
 .review-body .design-check-settings :is(h3, p) { margin: 0; }
 .design-check-settings form { display: grid; gap: 14px; }
 .design-check-settings label { display: grid; gap: 5px; color: var(--text); font-size: 13px; font-weight: 600; }
-.design-check-mode, .design-check-reviewer > label, .design-check-settings details > label { max-width: 440px; }
-.design-check-settings .design-check-reviewer { padding-bottom: 18px; border-bottom: 1px solid var(--border); }
-.design-check-settings :is(select, input, textarea) { width: 100%; min-height: 36px; padding: 6px 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font-size: 14px; font-weight: 400; }
-.design-check-settings textarea { resize: vertical; font-family: var(--font-mono, monospace); font-size: 13px; line-height: 1.6; }
+.design-check-mode { max-width: 440px; }
+.design-check-settings :is(select, input) { width: 100%; min-height: 36px; padding: 6px 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font-size: 14px; font-weight: 400; }
 .design-check-settings small { color: var(--muted); font-size: 12px; font-weight: 400; line-height: 1.5; }
-.design-check-settings fieldset { display: flex; flex-wrap: wrap; gap: 8px 16px; min-width: 0; margin: 0; padding: 0; border: 0; }
-.design-check-settings legend { margin-bottom: 8px; padding: 0; color: var(--text); font-size: 13px; font-weight: 600; }
-.design-check-settings fieldset label { width: 140px; font-weight: 400; }
 .design-check-day { width: 140px; }
-.design-check-pages { display: grid; gap: 6px; }
-.design-check-settings .design-check-pages > label { display: flex; align-items: center; gap: 9px; width: fit-content; }
-.design-check-pages > label input { margin: 0; }
-.design-check-pages code { color: var(--text); font-size: 12px; overflow-wrap: anywhere; }
-.design-check-settings fieldset p { flex-basis: 100%; }
-.design-check-settings details[open] { display: grid; gap: 12px; }
-.design-check-settings details > label { margin-top: 12px; }
-.design-check-settings summary { width: fit-content; padding: 4px 0; color: var(--text); font-size: 13px; font-weight: 600; cursor: pointer; }
-.design-check-settings :is(select, input, textarea, summary):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.design-check-settings :is(select, input):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .design-check-actions, .card-design-check-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 
 .review-body .card-design-check { margin: 20px 0; padding-top: 16px; border-top: 1px solid var(--border); }
@@ -61,7 +48,7 @@
 .team-review-settings > summary { width: fit-content; padding: 4px 0; font-weight: 500; cursor: pointer; }
 .team-review-settings > .design-check-settings { margin-top: 6px; padding-top: 0; border-top: 0; }
 .team-review-settings > .design-check-settings > header:has(> :empty:only-child) { display: none; }
-:is(.design-check-settings, .team-review-settings, .review-body .card-design-check) summary { list-style: none; }
-:is(.design-check-settings, .team-review-settings, .review-body .card-design-check) summary::-webkit-details-marker { display: none; }
-:is(.design-check-settings, .team-review-settings, .review-body .card-design-check) summary::after { content: ''; display: inline-block; width: 6px; height: 6px; margin-left: 8px; transform: translateY(-2px) rotate(45deg); border: solid currentColor; border-width: 0 1px 1px 0; }
-:is(.team-review-settings[open], .design-check-settings details[open], .review-body .card-design-check details[open]) > summary::after { transform: translateY(1px) rotate(225deg); }
+:is(.team-review-settings, .review-body .card-design-check) summary { list-style: none; }
+:is(.team-review-settings, .review-body .card-design-check) summary::-webkit-details-marker { display: none; }
+:is(.team-review-settings, .review-body .card-design-check) summary::after { content: ''; display: inline-block; width: 6px; height: 6px; margin-left: 8px; transform: translateY(-2px) rotate(45deg); border: solid currentColor; border-width: 0 1px 1px 0; }
+:is(.team-review-settings[open], .review-body .card-design-check details[open]) > summary::after { transform: translateY(1px) rotate(225deg); }

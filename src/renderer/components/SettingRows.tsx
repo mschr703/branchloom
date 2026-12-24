@@ -3,7 +3,7 @@ import './setting-rows.css';
 
 /** One subject of the settings. What it changes stands on the left, its control on the right. */
 export function SettingGroup({ title, hint, id, className = '', action, children, ref }: {
-  title: string; hint?: string; id?: string; className?: string; action?: ReactNode; children: ReactNode; ref?: Ref<HTMLDivElement>;
+  title: string; hint?: string; id?: string; className?: string; action?: ReactNode; children?: ReactNode; ref?: Ref<HTMLDivElement>;
 }) {
   const own = useId(), heading = id ?? own;
   return <div className={`setting-group ${className}`.trim()} role="group" aria-labelledby={heading} ref={ref}>
@@ -21,12 +21,13 @@ export function SettingSwitch({ label, hint, checked, disabled, name, className 
     <input type="checkbox" className="setting-switch" name={name} checked={checked} disabled={disabled} onChange={event => onChange(event.target.checked)} /></label>;
 }
 
+/** The third value of an option stands for one that cannot be chosen right now. */
 export function SettingSelect<T extends string | number>({ label, hint, value, options, name, disabled, onChange }: {
-  label: string; hint?: string; value: T; options: readonly (readonly [T, string])[]; name?: string; disabled?: boolean; onChange: (value: T) => void;
+  label: string; hint?: ReactNode; value: T; options: readonly (readonly [value: T, text: string, disabled?: boolean])[]; name?: string; disabled?: boolean; onChange: (value: T) => void;
 }) {
   return <label className="setting-row"><Label label={label} hint={hint} />
     <select name={name} value={value} disabled={disabled} onChange={event => { const chosen = options.find(([item]) => String(item) === event.target.value); if (chosen) onChange(chosen[0]); }}>
-      {options.map(([item, text]) => <option key={item} value={item}>{text}</option>)}
+      {options.map(([item, text, unusable]) => <option key={item} value={item} disabled={unusable}>{text}</option>)}
     </select></label>;
 }
 
@@ -36,13 +37,16 @@ export function SettingRow({ label, hint, id, className = '', children }: { labe
 }
 
 /** A few choices that are worth seeing side by side. */
-export function SettingChoice<T extends string>({ label, hint, value, options, onChange }: {
-  label: string; hint?: string; value: T; options: readonly (readonly [T, string])[]; onChange: (value: T) => void;
+export function SettingChoice<T extends string>({ label, hint, value, options, disabled, onChange }: {
+  label: string; hint?: string; value: T; options: readonly (readonly [T, string])[]; disabled?: boolean; onChange: (value: T) => void;
 }) {
   const id = useId();
   return <div className="setting-row" role="radiogroup" aria-labelledby={id}>
     <span className="setting-row-label" id={id}>{label}{hint && <small>{hint}</small>}</span>
     <span className="setting-choice">{options.map(([item, text]) => <label key={item}>
-      <input type="radio" name={id} value={item} checked={value === item} onChange={() => onChange(item)} /><span>{text}</span></label>)}</span>
+      <input type="radio" name={id} value={item} checked={value === item} disabled={disabled} onChange={() => onChange(item)} /><span>{text}</span></label>)}</span>
   </div>;
 }
+
+/** Stands at the title of a group and says that its last change was kept. Render it empty before that, or a screen reader misses it. */
+export const SettingSaved = ({ children }: { children: ReactNode }) => <span role="status" className="setting-saved">{children}</span>;
