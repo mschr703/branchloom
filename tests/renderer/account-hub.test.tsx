@@ -333,13 +333,90 @@ async function openBetaPreview() {
 
 async function lostBetaConfirmation() {
   const hub = await openBetaPreview();
-  const { api, click, host, actions } = hub;
+  const { api, click, host, actions, button, activation } = hub;
   api.personalAccount.mockRejectedValueOnce(new Error('CLOUD_UNAVAILABLE'));
-  await click(t('betaStart'));
+  const start = button(t('betaStart'));
+  start.focus();
+  expect(document.activeElement).toBe(start);
+  await click(start);
   expect(host.querySelector('[role="alert"]')?.textContent).toBe(t('betaRetry'));
+  expect(document.activeElement).toBe(host.querySelector('.account-form .account-primary[tabindex="-1"]'));
+  expect(api.personalAccount).toHaveBeenCalledExactlyOnceWith(activation);
   expect(actions.reload).toHaveBeenCalledOnce();
   return hub;
 }
+
+it('focuses the trial code on entry and returns to it after an invalid or failed check', async () => {
+  const { host, api, render, click, button } = setup();
+  await render();
+  button(t('redeemBeta')).focus();
+  await click(t('redeemBeta'));
+  const input = host.querySelector<HTMLInputElement>('input[type="password"]')!;
+  expect(document.activeElement).toBe(input);
+  api.inspectAccountInvitation.mockRejectedValueOnce(new Error('CLOUD_UNAVAILABLE'))
+    .mockRejectedValueOnce(new Error('CLOUD_LIMIT'));
+  for (const [prefix, issue, checks] of [
+    ['BLC1.', 'betaWrongCode', 0], ['BLB1.', 'betaCheckFailed', 1], ['BLB1.', 'betaLimit', 2],
+  ] as const) {
+    input.value = prefix + randomBytes(32).toString('base64url');
+    button(t('betaCheck')).focus();
+    await click(t('betaCheck'));
+    const alert = host.querySelector('[role="alert"]')!;
+    expect(alert.textContent).toBe(t(issue));
+    expect(alert.id).toBeTruthy();
+    expect(input.getAttribute('aria-describedby')?.split(/\s+/)).toContain(alert.id);
+    expect(input.getAttribute('aria-invalid') === 'true').toBe(issue === 'betaWrongCode');
+    expect(api.inspectAccountInvitation).toHaveBeenCalledTimes(checks);
+    expect(input.value).toBe('');
+    expect(document.activeElement).toBe(input);
+  }
+  expect(api.personalAccount).not.toHaveBeenCalled();
+});
+
+it('focuses the trial summary before confirmation and the empty field when changing codes', async () => {
+  const { host, api, click, button } = await openBetaPreview();
+  const summary = host.querySelector<HTMLElement>('.account-form .account-primary')!;
+  expect(summary.getAttribute('tabindex')).toBe('-1');
+  expect(summary.matches('button, [role="button"], a[href]')).toBe(false);
+  expect(document.activeElement).toBe(summary);
+  button(a.changeCode).focus();
+  await click(a.changeCode);
+  const input = host.querySelector<HTMLInputElement>('input[type="password"]')!;
+  expect(input.value).toBe('');
+  expect(document.activeElement).toBe(input);
+  expect(api.personalAccount).not.toHaveBeenCalled();
+});
+
+it.each(['preview', 'failure'])('keeps focus in the header when a pending trial check finishes with %s', async mode => {
+  const { host, api, click, button, preview } = await openBetaPreview();
+  await click(a.changeCode);
+  const check = Promise.withResolvers<typeof preview>();
+  api.inspectAccountInvitation.mockReturnValueOnce(check.promise);
+  host.querySelector<HTMLInputElement>('input[type="password"]')!.value = 'BLB1.' + randomBytes(32).toString('base64url');
+  button(t('betaCheck')).focus();
+  await click(t('betaCheck'));
+  const back = button(t('back'));
+  back.focus();
+  await act(async () => {
+    if (mode === 'preview') check.resolve(preview);
+    else check.reject(new Error('CLOUD_UNAVAILABLE'));
+  });
+  expect(host.textContent).toContain(t(mode === 'preview' ? 'betaTerms' : 'betaCheckFailed'));
+  expect(document.activeElement).toBe(back);
+  expect(api.personalAccount).not.toHaveBeenCalled();
+});
+
+it.each(['start', 'header'])('moves focus only when the focused trial action expires (%s)', async mode => {
+  const { host, api, button, advance, preview } = await openBetaPreview();
+  const back = button(t('back'));
+  const target = mode === 'start' ? button(t('betaStart')) : back;
+  target.focus();
+  expect(document.activeElement).toBe(target);
+  await advance(Date.parse(preview.redeemBy) - Date.now());
+  expect(host.textContent).toContain(t('betaExpired'));
+  expect(document.activeElement).toBe(mode === 'start' ? button(a.changeCode) : back);
+  expect(api.personalAccount).not.toHaveBeenCalled();
+});
 
 it.each(['timer', 'delayed click'])('prevents starting an open trial at the redemption deadline (%s)', async mode => {
   const { host, api, button, click, advance, preview } = await openBetaPreview();
