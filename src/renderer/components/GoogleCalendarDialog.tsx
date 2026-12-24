@@ -41,6 +41,7 @@ function CalendarWindow({ snapshot, stale, tab, dismiss }: Props & {
   const dialog = useRef<HTMLDialogElement>(null);
   const [connection, setConnection] = useState<GoogleCalendarState | null>(null);
   const [selection, setSelection] = useState<{ id: string; revision: number } | null>(null);
+  const [rejected, setRejected] = useState<{ id: string; revision: number; observedAt: string } | null>(null);
   const [confirm, setConfirm] = useState<Confirmation | null>(null);
   const [pending, setPending] = useState<GoogleCalendarRequest['action'] | null>('status');
   const [issue, setIssue] = useState<GoogleCalendarIssue | null>(null);
@@ -53,6 +54,8 @@ function CalendarWindow({ snapshot, stale, tab, dismiss }: Props & {
   const links = new Map(connection?.links.map(link => [link.eventId, link]));
   const invited = (event: TeamCalendarEvent) => !event.cancelledAt && event.participantIds.includes(tab.expectedMemberId);
   const choices = snapshot.events.filter(event => event.projectId === tab.projectId && (invited(event) || links.has(event.id)));
+  const needsRefresh = (event: TeamCalendarEvent) => rejected?.id === event.id &&
+    rejected.revision === event.revision && rejected.observedAt === snapshot.observedAt;
   const selected = choices.find(event => event.id === selection?.id && event.revision === selection.revision);
   const link = selected && links.get(selected.id);
   const staleSelection = selection !== null && !selected;
@@ -83,17 +86,25 @@ function CalendarWindow({ snapshot, stale, tab, dismiss }: Props & {
     const current = ++generation.current;
     setIssue(null); setNotice(null); setConfirm(null); setPending(action);
     try {
-      const result = await window.studio.googleCalendar(request);
+      const result = await window.studio.googleCalendar(request)
+        .catch(() => ({ ok: false, issue: 'unavailable' } as const));
       if (current !== generation.current) return;
       if (!result.ok) {
         setIssue(result.issue);
+        if (result.issue === 'stale') {
+          setSelection(null);
+          if (action === 'publish' && selected) {
+            setRejected({ id: selected.id, revision: selected.revision, observedAt: snapshot.observedAt });
+          }
+        }
+        const checksLink = action === 'remove' || action === 'forget';
+        const uncertain = ['uncertain', 'offline', 'storage', 'unavailable'].includes(result.issue);
         if (result.issue === 'missingCalendar') setMissingCalendar(true);
         if (action === 'resetCalendar' && result.issue === 'conflict') setMissingCalendar(false);
         if (result.issue === 'expired' || result.issue === 'access') {
           setConnection(null); setSelection(null);
-        } else if ((action === 'publish' || action === 'remove') &&
-            ['uncertain', 'offline', 'storage', 'unavailable'].includes(result.issue)) {
-          // A lost response can leave a pending local receipt. Never retry a write on its own.
+        } else if ((checksLink && result.issue === 'stale') || ((checksLink || action === 'publish') && uncertain)) {
+          // A stale link or a lost response can invalidate the local receipt. Never retry a write on its own.
           const check = await window.studio.googleCalendar({ ...tab, action: 'status' }).catch(() => null);
           if (current !== generation.current) return;
           if (check?.ok) {
@@ -157,7 +168,7 @@ function CalendarWindow({ snapshot, stale, tab, dismiss }: Props & {
   const status = selected && (selected.cancelledAt ? t.cancelledEvent : !invited(selected) ? t.noParticipation :
     link?.pending ? t.pending : link && (link.revision === selected.revision ? t.current : t.changed));
   const select = (id: string) => {
-    const next = choices.find(event => event.id === id);
+    const next = choices.find(event => event.id === id && !needsRefresh(event));
     setSelection(next ? { id, revision: next.revision } : null);
     setNotice(null); setIssue(null); setConfirm(null);
   };
@@ -180,7 +191,7 @@ function CalendarWindow({ snapshot, stale, tab, dismiss }: Props & {
         <label>{t.choose}
           <select value={selected?.id ?? ''} disabled={!!pending || blocked} onChange={event => select(event.target.value)}>
             <option value="">{t.choose}</option>
-            {choices.map(event => <option key={event.id} value={event.id}>
+            {choices.map(event => <option key={event.id} value={event.id} disabled={needsRefresh(event)}>
               {date(event.startsAt, event.timeZone)} · {event.title}
             </option>)}
           </select>
