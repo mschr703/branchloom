@@ -44,6 +44,7 @@ import { viewForSearchKind, type ProjectSearchResult, type SearchKind } from './
 import { themeColorScheme, useTheme } from './theme';
 import './motion';
 import { UiLanguageContext } from './ui-language';
+import { boardLabels } from './board-language';
 import { currentLanguage, languageText, persistLanguage, shellText, type LanguageKey, type LanguagePreference } from './language';
 import { failureMessage } from './failure-message';
 import { shownFailure } from './phrase-book';
@@ -51,6 +52,7 @@ import { failureText } from './failure-text';
 import { FailureBanner } from './components/FailureBanner';
 import { GithubDeadlineNotice } from './components/GithubDeadlineNotice';
 import { SignedOutNotice } from './components/SignedOutNotice';
+import { closeFloatingMenus } from './floating-menus';
 import { isLastProject, lastProject, rememberProject, startProject } from './last-project';
 import type { BrowserOwner } from '../shared/browser-space';
 import { decisionNavigationStatus, useDecisionInboxIndicator } from './decision-navigation';
@@ -263,6 +265,7 @@ export function App() {
   const navigationProjectId = selectedProject ?? null;
   const navigationWorkspaceId = selectedWorkspace ?? null;
   const navigationPresence = useVisibleTeamPresence(navigationWorkspaceId, navigationProjectId, teamEpoch);
+  useEffect(() => closeFloatingMenus(document), []);
   useEffect(() => { setWhiteboardOpenNodeId(null); }, [projectId]);
   const [designCardId, setDesignCardId] = useState<string | null>(null);
   const [teamProofFocus, setTeamProofFocus] = useState<{ workspaceId: string; projectId: string; memberId: string; cardId: string }>();
@@ -1276,7 +1279,7 @@ export function App() {
               : localSnapshot && <SearchPalette snapshot={localSnapshot} onClose={closeSearch} onNavigate={navigateToResult} />)}
           </div>}
           {projectId && view !== 'board' ? <button className="project-pause-button" type="button"
-            title={pauseLabel} aria-label={pauseLabel} disabled={!snapshot || snapshot.project.id !== projectId || snapshot.runPause.state === 'requested'} onClick={() => snapshot && void mutate(() => window.studio.setProjectRunPause({ projectId: snapshot.project.id, paused: snapshot.runPause.state === 'active' }))}>{snapshot?.runPause.state === 'paused' ? <Play size={15} aria-hidden="true" /> : <Pause size={15} aria-hidden="true" />}<span>{pauseLabel}</span></button> : null}
+            title={snapshot?.runPause.state === 'paused' ? pauseLabel : pauseLabel + ': ' + boardLabels(language)('pauseHint')} aria-label={pauseLabel} disabled={!snapshot || snapshot.project.id !== projectId || snapshot.runPause.state === 'requested'} onClick={() => snapshot && void mutate(() => window.studio.setProjectRunPause({ projectId: snapshot.project.id, paused: snapshot.runPause.state === 'active' }))}>{snapshot?.runPause.state === 'paused' ? <Play size={15} aria-hidden="true" /> : <Pause size={15} aria-hidden="true" />}<span>{pauseLabel}</span></button> : null}
           {selectedProject && (localSnapshot || shared) && !accessLost && <button type="button" className="project-result-launcher" aria-haspopup="dialog" aria-expanded={resultPage}
             onClick={resultPage ? closeResults : showProject}
             title={resultPage ? viewName(view, language) : feedText('project')} aria-label={resultPage ? viewName(view, language) : feedText('project')}>

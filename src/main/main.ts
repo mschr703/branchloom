@@ -2867,9 +2867,9 @@ async function runBoardActualSmoke(smokeWindow: BrowserWindow, smokeStore: Studi
         if (!(scroll instanceof HTMLElement) || scroll.scrollWidth - scroll.clientWidth < 150) throw new Error('Kanban has no horizontal scroll range.');
         const bounds = scroll.getBoundingClientRect();
         const x = bounds.left + Math.min(500, bounds.width / 2);
-        const y = bounds.bottom - 60;
+        const y = bounds.bottom - 100;
         const blank = document.elementFromPoint(x, y);
-        if (blank !== scroll && blank !== scroll.firstElementChild) throw new Error('No empty Kanban surface below the columns.');
+        if (!scroll.contains(blank) || !blank.matches('.board-scroll, .board-columns, .column-body')) throw new Error('No empty Kanban surface next to the cards.');
         const capture = scroll.setPointerCapture;
         const hasCapture = scroll.hasPointerCapture;
         scroll.setPointerCapture = () => {};

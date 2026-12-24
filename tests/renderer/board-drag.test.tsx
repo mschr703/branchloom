@@ -74,6 +74,22 @@ describe('board card drag feedback', () => {
       expect(scroll.classList.contains('is-panning')).toBe(true);
       await act(async () => { scroll.dispatchEvent(pointerEvent('pointercancel', 220, 500, 'mouse')); });
       expect(scroll.classList.contains('is-panning')).toBe(false);
+
+      // The empty part of a column moves the board as well, its own scrollbar does not.
+      const body = host.querySelector<HTMLElement>('.column-body')!;
+      Object.defineProperty(body, 'clientWidth', { configurable: true, value: 330 });
+      capture.mockClear();
+      await act(async () => {
+        body.dispatchEvent(pointerEvent('pointerdown', 335, 500, 'mouse'));
+        scroll.dispatchEvent(pointerEvent('pointermove', 235, 500, 'mouse'));
+      });
+      expect(capture).not.toHaveBeenCalled();
+      await act(async () => {
+        body.dispatchEvent(pointerEvent('pointerdown', 320, 500, 'mouse'));
+        scroll.dispatchEvent(pointerEvent('pointermove', 270, 500, 'mouse'));
+      });
+      expect(scroll.scrollLeft).toBe(150);
+      await act(async () => { scroll.dispatchEvent(pointerEvent('pointerup', 270, 500, 'mouse')); });
       expect(release).toHaveBeenCalledWith(7);
     } finally {
       await act(async () => root.unmount());

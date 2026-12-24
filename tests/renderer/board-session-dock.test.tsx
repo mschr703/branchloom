@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 import { BoardSessionDock, sessionOutputPreview } from '../../src/renderer/components/BoardSessionDock';
 import { observedSessionActivity, observedSessionSteps, readableSessionOutput } from '../../src/renderer/activity-transcript';
 import { CardPanel } from '../../src/renderer/components/CardPanel';
@@ -24,6 +24,8 @@ const base = {
   workflows: [],
   notes: [],
 } as ProjectSnapshot;
+
+beforeEach(() => localStorage.clear());
 
 it('counts active and at most three recent saved local runs in the collapsed header', () => {
   const finished = Array.from({ length: 5 }, (_, index): Session => ({ ...session, id: `finished-${index}`,
@@ -116,7 +118,7 @@ it('follows a new saved card run of the selected agent without inventing progres
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const nextCard = { ...base.cards[0]!, id: 'next-card', title: 'Verify the next flow' };
   try {
-    await act(async () => { root.render(<BoardSessionDock snapshot={{ ...base, sessions: [session], cards: [...base.cards, nextCard] }} onOpenSession={() => undefined} onShowCard={onShowCard} />); });
+    await act(async () => { root.render(<BoardSessionDock startOpen snapshot={{ ...base, sessions: [session], cards: [...base.cards, nextCard] }} onOpenSession={() => undefined} onShowCard={onShowCard} />); });
     await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.board-session-follow button')].find((button) => button.textContent === 'Agent folgen')!.click(); });
     expect(onShowCard).toHaveBeenLastCalledWith('card');
     const later = { ...session, id: 'later-run', cardId: 'next-card', startedAt: '2026-01-01T12:40:00.000Z' };
@@ -170,7 +172,7 @@ it('keeps recently completed runs inspectable while another agent is active', as
   const older = { ...finished, id: 'older', startedAt: '2026-01-01T11:00:00.000Z',
     endedAt: '2026-01-01T11:30:00.000Z', output: 'Older result' };
   try {
-    await act(async () => { root.render(<BoardSessionDock snapshot={{ ...base, sessions: [older, session, finished] }} onOpenSession={onOpenSession} />); });
+    await act(async () => { root.render(<BoardSessionDock startOpen snapshot={{ ...base, sessions: [older, session, finished] }} onOpenSession={onOpenSession} />); });
     const rows = [...host.querySelectorAll<HTMLButtonElement>('.board-session-agent')];
     expect(rows).toHaveLength(3);
     expect(rows.map((row) => row.textContent)).toEqual([
@@ -201,7 +203,7 @@ it('shows only the selected finished run Git snapshot and opens its card for cur
   const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   try {
-    await act(async () => { root.render(<BoardSessionDock snapshot={{ ...base, sessions: [session] }} onOpenSession={onOpenSession} />); });
+    await act(async () => { root.render(<BoardSessionDock startOpen snapshot={{ ...base, sessions: [session] }} onOpenSession={onOpenSession} />); });
     expect(host.querySelector('.board-session-git-result')).toBeNull();
     const finished = { ...session, state: 'exited' as const, endedAt: '2026-01-01T12:40:00.000Z' };
     await act(async () => { root.render(<BoardSessionDock snapshot={{ ...base, sessions: [finished] }} onOpenSession={onOpenSession} />); });
@@ -317,7 +319,7 @@ it('does not show a QA result when the evidence belongs to another card', async 
   }
 });
 
-it('opens a newly active run and keeps the finished session visible', async () => {
+it('stays closed for a new run and keeps the finished session visible once it is open', async () => {
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
@@ -332,7 +334,9 @@ it('opens a newly active run and keeps the finished session visible', async () =
     expect(host.textContent).toContain('Noch keine Agentensitzung');
     await act(async () => { host.querySelector<HTMLButtonElement>('.board-session-toggle')!.click(); });
     await act(async () => { root.render(<BoardSessionDock snapshot={{ ...base, sessions: [session] }} onOpenSession={onOpenSession} />); });
-    expect(host.querySelector('.board-session-toggle')?.getAttribute('aria-expanded')).toBe('true');
+    // A run that starts by itself never takes room from the board.
+    expect(host.querySelector('.board-session-toggle')?.getAttribute('aria-expanded')).toBe('false');
+    await act(async () => { host.querySelector<HTMLButtonElement>('.board-session-toggle')!.click(); });
     expect(host.textContent).toContain('Review invitation flow');
     expect(host.textContent).toContain('Codex');
     expect(host.querySelector('.board-session-detail pre')?.textContent).toContain('Noch keine Ausgabe');
@@ -372,7 +376,7 @@ it('offers live input only after verified interactive launch evidence', async ()
   const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   try {
-    await act(async () => { root.render(<BoardSessionDock snapshot={{ ...base, sessions: [session] }} onOpenSession={() => undefined} />); });
+    await act(async () => { root.render(<BoardSessionDock startOpen snapshot={{ ...base, sessions: [session] }} onOpenSession={() => undefined} />); });
     expect(host.querySelector<HTMLButtonElement>('.board-session-detail header button')?.textContent).toBe('Sitzung öffnen');
     const later = { ...session, id: 'later-run', startedAt: '2026-01-01T12:40:00.000Z' };
     await act(async () => { root.render(<BoardSessionDock snapshot={{ ...base, sessions: [later] }} onOpenSession={() => undefined} />); });
@@ -401,7 +405,7 @@ it('shows only a recorded output timestamp and keeps historical output time unkn
   try {
     const output = 'Read synthetic route\n';
     const lastOutputAt = '2026-01-01T12:32:00.000Z';
-    await act(async () => { root.render(<BoardSessionDock snapshot={{ ...base, sessions: [{ ...session, output, lastOutputAt }] }} onOpenSession={() => undefined} />); });
+    await act(async () => { root.render(<BoardSessionDock startOpen snapshot={{ ...base, sessions: [{ ...session, output, lastOutputAt }] }} onOpenSession={() => undefined} />); });
     expect(host.querySelector('.board-session-agent-copy .board-session-output-time time')?.getAttribute('datetime')).toBe(lastOutputAt);
     expect(host.querySelector('.board-session-timeline-heading time')?.getAttribute('datetime')).toBe(lastOutputAt);
     expect(host.querySelector('.board-session-timeline')?.textContent).toContain('keinen gespeicherten Einzelzeitpunkt');
@@ -467,7 +471,7 @@ it('keeps local output separate from owner-visible coordinator member reports', 
     truncated: false, runs: [{ runId: 'member-run', cardId: 'card', actorId: 'member',
       actorName: 'Colleague', state: 'running', updatedAt: startedAt, stopRequestedAt: null }], recent: [] };
   try {
-    await act(async () => { root.render(<BoardSessionDock snapshot={{ ...base, sessions: [{ ...session, output: 'edited local.ts' }] }}
+    await act(async () => { root.render(<BoardSessionDock startOpen snapshot={{ ...base, sessions: [{ ...session, output: 'edited local.ts' }] }}
       memberActivity={memberActivity} onOpenSession={onOpenSession} onOpenMemberCard={onOpenMemberCard} />); });
     expect(host.textContent).toContain('1 lokal aktiv · 0 lokal zuletzt · 1 Team-Meldung');
     expect(host.textContent).toContain('edited local.ts');
@@ -506,13 +510,36 @@ it('shows an old owner-visible running report as uncertain while retaining its c
       state: 'running', updatedAt: startedAt, stopRequestedAt: null }],
     recent: [{ runId: 'finished-run', cardId: 'card', actorId: 'member', actorName: 'Colleague',
       state: 'failed', updatedAt: startedAt, exitCode: 1 }] };
-  const html = renderToStaticMarkup(<BoardSessionDock snapshot={{ ...base, sessions: [session] }} memberActivity={memberActivity}
+  const html = renderToStaticMarkup(<BoardSessionDock startOpen snapshot={{ ...base, sessions: [session] }} memberActivity={memberActivity}
     onOpenSession={() => undefined} onOpenMemberCard={() => undefined} />);
   expect(html).toContain('Zustand ungewiss · keine aktuelle Meldung');
   expect(html).toContain('data-freshness="stale"');
   expect(html).toContain('Review invitation flow');
   expect(html).toContain('Fehlgeschlagen gemeldet');
   expect(html).toContain('Abschluss gemeldet');
+});
+
+it('opens again only for someone who left it open', async () => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.body.appendChild(document.createElement('div'));
+  const toggle = () => host.querySelector<HTMLButtonElement>('.board-session-toggle')!;
+  const visit = async (check: () => Promise<void>) => {
+    const root = createRoot(host);
+    await act(async () => { root.render(<BoardSessionDock snapshot={{ ...base, sessions: [session] }} onOpenSession={() => undefined} />); });
+    try { await check(); } finally { await act(async () => { root.unmount(); }); }
+  };
+  try {
+    await visit(async () => {
+      expect(toggle().getAttribute('aria-expanded')).toBe('false');
+      expect(toggle().textContent).toContain('1 aktiv');
+      await act(async () => { toggle().click(); });
+    });
+    await visit(async () => {
+      expect(toggle().getAttribute('aria-expanded')).toBe('true');
+      await act(async () => { toggle().click(); });
+    });
+    await visit(async () => { expect(toggle().getAttribute('aria-expanded')).toBe('false'); });
+  } finally { host.remove(); }
 });
 
 it('filters real running sessions by agent and opens the selected exact run', async () => {
@@ -525,7 +552,7 @@ it('filters real running sessions by agent and opens the selected exact run', as
   const other: Session = { ...session, id: 'other-run', agentId: 'other-agent', output: 'edit dashboard.tsx', startedAt: '2026-01-01T12:31:00.000Z' };
   const snapshot = { ...base, sessions: [session, other], agents: [...base.agents, { ...base.agents[0]!, id: 'other-agent', name: 'Claude' }] } as ProjectSnapshot;
   try {
-    await act(async () => { root.render(<BoardSessionDock snapshot={snapshot} onOpenSession={onOpenSession} />); });
+    await act(async () => { root.render(<BoardSessionDock startOpen snapshot={snapshot} onOpenSession={onOpenSession} />); });
     expect(host.querySelectorAll('.board-session-agent')).toHaveLength(2);
     expect(host.querySelector('.board-session-detail pre')?.textContent).toContain('edit dashboard.tsx');
     await act(async () => { host.querySelectorAll<HTMLButtonElement>('.board-session-agent')[1]!.click(); });

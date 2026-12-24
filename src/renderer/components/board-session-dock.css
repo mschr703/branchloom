@@ -142,8 +142,8 @@
 }
 
 /* Session workspace: observed activity first, raw CLI available on demand. */
-:root[data-theme] .board-session-list.board-session-workspace { max-height: min(460px, 58vh); padding: 0 0 8px; }
-:root[data-theme] .board-session-list.has-member-reports { max-height: min(580px, 68vh); }
+:root[data-theme] .board-session-list.board-session-workspace { max-height: min(460px, 46vh); padding: 0 0 8px; }
+:root[data-theme] .board-session-list.has-member-reports { max-height: min(520px, 48vh); }
 :root[data-theme] .board-session-list.has-member-reports .board-session-layout { max-height: 360px; }
 :root[data-theme] .board-session-filters { padding-inline: 12px; }
 :root[data-theme] .board-session-layout { grid-template-columns: minmax(185px, 245px) minmax(300px, 1fr) minmax(220px, 260px); gap: 0; padding-top: 0; min-height: 170px; }

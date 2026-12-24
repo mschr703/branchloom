@@ -129,7 +129,7 @@
   box-shadow: 0 8px 26px rgb(0 0 0 / 13%); display: grid;
 }
 :root[data-theme] .topbar .header-tools-list button {
-  display: flex; width: 100%; justify-content: flex-start; padding-inline: 10px;
+  display: flex; width: 100%; align-items: center; justify-content: flex-start; padding-inline: 10px;
   gap: 12px; height: 36px; border: 0; border-radius: 6px;
   font: inherit; font-size: 13px; white-space: nowrap; color: var(--text); background: transparent;
 }

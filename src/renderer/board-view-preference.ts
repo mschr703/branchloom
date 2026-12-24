@@ -17,13 +17,25 @@ export function readBoardLayout(storage: Pick<Storage, 'getItem'> | null, projec
 }
 
 export function readBoardGrouping(storage: Pick<Storage, 'getItem'> | null, projectId: string): 'area' | 'stage' {
-  try { return storage?.getItem(groupingKey(projectId)) === 'stage' ? 'stage' : 'area'; }
-  catch { return 'area'; }
+  try { return storage?.getItem(groupingKey(projectId)) === 'area' ? 'area' : 'stage'; }
+  catch { return 'stage'; }
 }
 
 export function readBoardTableSort(storage: Pick<Storage, 'getItem'> | null, projectId: string): BoardTableSort {
   try { return storage?.getItem(tableSortKey(projectId)) === 'due' ? 'due' : 'board'; }
   catch { return 'board'; }
+}
+
+const agentBarKey = 'branchloom:agent-bar-open:v1';
+
+/** The bar with the agent sessions takes room from the board, so it opens only for someone who left it open. */
+export function readAgentBarOpen(storage: Pick<Storage, 'getItem'> | null): boolean {
+  try { return storage?.getItem(agentBarKey) === 'open'; }
+  catch { return false; }
+}
+
+export function saveAgentBarOpen(storage: Pick<Storage, 'setItem'> | null, open: boolean): void {
+  try { storage?.setItem(agentBarKey, open ? 'open' : 'closed'); } catch { /* The current session still keeps the choice. */ }
 }
 
 export function saveBoardLayout(storage: Pick<Storage, 'setItem'> | null, projectId: string, layout: BoardLayout): void {

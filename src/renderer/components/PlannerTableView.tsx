@@ -76,6 +76,9 @@ export function PlannerTableView({ commands, reportedRuns, coordinationByCard, c
   const reviewTarget = useReviewTargets();
   const groups = groupPlannerCards(cards, columns, groupBy, sortBy);
   const t = boardLabels(language);
+  /** The heading names one of the two, every row the other. */
+  const place = (card: Card) => groupBy === 'stage' ? cardPlanningArea(card)
+    : columns.find((column) => column.id === card.columnId)?.name ?? t('otherStage');
   const [editing, setEditing] = useState<PlanningDraft | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -150,7 +153,7 @@ export function PlannerTableView({ commands, reportedRuns, coordinationByCard, c
                 coordinationByCard?.[card.id]?.openQuestions ? `team-question-${card.id}` : null,
                 report ? `team-run-${card.id}` : null,
                 commands && shownWaitStage(commands.snapshot, card) ? `board-card-waits-${card.id}` : null,
-              ].filter(Boolean).join(' ') || undefined} onClick={() => onOpenCard(card.id)} aria-label={`${card.title} · ${t('openDetails')}`} {...review.button}><span className="planner-table-id">{review.check}#{card.id.slice(0, 6)}</span><strong>{card.title}</strong>
+              ].filter(Boolean).join(' ') || undefined} onClick={() => onOpenCard(card.id)} aria-label={`${card.title} · ${t('openDetails')}`} {...review.button}><span className="planner-table-id">{review.check}#{card.id.slice(0, 6)}{place(card) && ' · ' + place(card)}</span><strong>{card.title}</strong>
                 <BoardCardLabels labels={card.labels} id={`planner-labels-${card.id}`} />
                 <TeamQuestionHint cardId={card.id} link={coordinationByCard?.[card.id]} language={language} />
                 {commands?.snapshot.references?.includes(card.id) && <ReferenceMark language={language} />}

@@ -34,6 +34,8 @@ it('loads owner-authenticated member reports into the same board session dock', 
     await act(async () => { root.render(<BoardView snapshot={snapshot}
       mutate={async <T,>(action: () => Promise<T>) => action()} />); });
     expect(hostedTeamMemberActivity).toHaveBeenCalledWith('project');
+    expect(host.querySelector('.board-session-toggle')?.textContent).toContain('1 Team-Meldung');
+    await act(async () => host.querySelector<HTMLButtonElement>('.board-session-toggle')!.click());
     expect(host.querySelector('.board-session-member-reports')?.textContent).toContain('Colleague');
     expect(host.querySelector('.board-session-member-reports')?.textContent).toContain('Review invitation flow');
     expect(host.querySelector('.board-session-member-reports')?.textContent).toContain('Die letzte Meldung bestätigt nur den damaligen Zustand');

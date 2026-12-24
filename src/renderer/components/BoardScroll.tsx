@@ -14,7 +14,9 @@ export function BoardScroll({ scrollRef, columnsLabel, children }: {
   function beginBoardPan(event: React.PointerEvent<HTMLDivElement>) {
     const scroll = event.currentTarget;
     if (event.pointerType !== 'mouse' || event.button !== 0 || boardPan.current || scroll.scrollWidth <= scroll.clientWidth) return;
-    if (event.target !== scroll && event.target !== scroll.firstElementChild) return;
+    const column = event.target instanceof HTMLElement && event.target.matches('.column-body') ? event.target : null;
+    if (event.target !== scroll && event.target !== scroll.firstElementChild && !column) return;
+    if (column && event.clientX >= column.getBoundingClientRect().left + column.clientLeft + column.clientWidth) return;
     const bounds = scroll.getBoundingClientRect();
     const horizontalScrollbarHeight = scroll.offsetHeight - scroll.clientHeight;
     const verticalScrollbarWidth = scroll.offsetWidth - scroll.clientWidth;

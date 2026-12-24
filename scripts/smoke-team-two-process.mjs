@@ -659,7 +659,7 @@ try {
       row.textContent.includes(${JSON.stringify(sharedNextStep)})))`),
     'same canonical planning visible in member table', 20_000);
   await member.page.evaluate(`([...document.querySelectorAll('.remote-team-board .board-group-switch button')]
-    .find((button) => button.textContent.trim() === 'Bearbeitungsstufe')).click()`);
+    .find((button) => button.textContent.trim() === 'Spalte')).click()`);
   await waitFor(() => member.page.evaluate(`document.querySelector('.remote-team-board .team-planner-table-group h3')
     ?.textContent.includes('To Do')`), 'member table grouped by work stage');
   await member.page.evaluate(`(() => {

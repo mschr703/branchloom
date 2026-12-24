@@ -17,6 +17,7 @@ import { requireProjectMember } from '../project-member';
 import { teamCardNumbers } from '../team-card-numbers';
 import { AgentIdentity, agentKindName } from './AgentIdentity';
 import { levelName } from './AgentSetup';
+import { CardPriorityMark } from './CardPriorityMark';
 import { cardAgentCopy } from './card-agent-language';
 import { MemberRunModel } from './MemberRunModel';
 import { TeamCardAgentControl } from './TeamCardAgentControl';
@@ -159,7 +160,7 @@ export function SharedCardSummary({ card, members, observedAt, people, offline =
   const report = reportedCardState(card, observedAt, offline);
   const showReport = Boolean(card.completedAt || card.memberRun || card.runningSince || card.coordination?.openQuestions);
   return <>
-    <span className="task-card-kicker"><span>#{card.id.slice(0, 6)}</span>{card.priority !== 'none' ? <span className={`task-card-priority-text priority-${card.priority}`}>{t(card.priority)}</span> : null}</span>
+    <span className="task-card-kicker"><span>#{card.id.slice(0, 6)}</span><CardPriorityMark priority={card.priority} label={t(card.priority)} /></span>
     <strong>{shownText(language, card.title)}</strong>
     <BoardCardLabels labels={card.labels} id={'team-labels-' + card.id} />
     <TeamQuestionHint language={language} cardId={card.id} link={card.coordination} />

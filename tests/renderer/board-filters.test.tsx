@@ -422,7 +422,7 @@ describe('board filters and archive visibility', () => {
     const html = renderToStaticMarkup(createElement(BoardView, { snapshot, mutate: async <T,>(action: () => Promise<T>) => action() }));
     expect(html).toContain('Aktive Suche');
     expect(html).toContain('board-project-masthead');
-    expect(html).toContain('1 Aufgabe · 2 Spalten');
+    expect(html).toContain('1 Karte · 2 Spalten');
     expect(html).toContain('board-view-tabs');
     expect(html).toContain('aria-label="Ohne Spaltenagent"');
     expect(html).toContain('aria-label="Agent startet automatisch"');
@@ -437,7 +437,9 @@ describe('board filters and archive visibility', () => {
     expect(html).toContain('Dringend');
     expect(html).toContain('#active');
     expect(html).toContain('Kundenmail');
-    expect(html).toContain('Kein Agent zugewiesen');
+    // A card without agent and run has nothing to say about either.
+    expect(html).not.toContain('Kein Agent zugewiesen');
+    expect(html).not.toContain('task-card-footer');
     expect(html).toContain('Spalte filtern');
     expect(html).toContain('role="search"');
     expect(html).toContain('aria-live="polite"');

@@ -25,6 +25,7 @@ import { moveApproval, type PhaseApproval } from '../../shared/phase-rules';
 import { PhaseMark, PhaseMoveHint } from './PhaseRules';
 import { phaseRulesCopy } from './phase-rules-language';
 import { cardAgentCopy } from './card-agent-language';
+import { CardPriorityMark } from './CardPriorityMark';
 import { agentOfCard } from '../../shared/card-agent-choice';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -523,7 +524,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
     preferenceId={snapshot.project.id} blocked={bulkMode || bulkBusy}>
     <div className="board-page">
     <div className="board-project-masthead">
-      <div className="board-project-identity"><h2>{snapshot.project.name}</h2><span>{boardCount(language, 'tasks', activeCardCount)} · {boardCount(language, 'columns', columns.length)}</span></div>
+      <div className="board-project-identity"><h2>{snapshot.project.name}</h2><span>{boardCount(language, 'cards', activeCardCount)} · {boardCount(language, 'columns', columns.length)}</span></div>
       {memberActivity && snapshot.team && <HostedAgentExchange language={language} snapshot={snapshot}
         activity={memberActivity} animate={boardLayout === 'kanban' && !selected && !draggingCardId}
         onOpenCard={openBoardCard} />}
@@ -536,7 +537,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
           flushSync(() => setRunsShown(true));
           document.querySelector<HTMLElement>('.board-session-toggle')?.focus();
         }} />
-      <button className="project-pause-button" type="button" aria-label={runPauseState === 'paused' ? t('resume') : runPauseState === 'requested' ? t('pauseRequested') : t('pause')} title={runPauseState === 'paused' ? t('resume') : runPauseState === 'requested' ? t('pauseRequested') : t('pause')} disabled={runPauseState === 'requested'} onClick={() => void mutate(() => window.studio.setProjectRunPause({ projectId: snapshot.project.id, paused: runPauseState === 'active' }))}>{runPauseState === 'paused' ? <Play size={15} aria-hidden="true" /> : <Pause size={15} aria-hidden="true" />}<span>{runPauseState === 'paused' ? t('resume') : runPauseState === 'requested' ? t('pauseRequested') : t('pause')}</span></button>
+      <button className="project-pause-button" type="button" aria-label={runPauseState === 'paused' ? t('resume') : runPauseState === 'requested' ? t('pauseRequested') : t('pause')} title={runPauseState === 'paused' ? t('resume') : t('pauseHint')} disabled={runPauseState === 'requested'} onClick={() => void mutate(() => window.studio.setProjectRunPause({ projectId: snapshot.project.id, paused: runPauseState === 'active' }))}>{runPauseState === 'paused' ? <Play size={15} aria-hidden="true" /> : <Pause size={15} aria-hidden="true" />}<span>{runPauseState === 'paused' ? t('resume') : runPauseState === 'requested' ? t('pauseRequested') : t('pause')}</span></button>
         <BoardTools language={language} pendingArchive={!!hostedScope && memberActivity?.pendingArchiveRequests}
           pendingTrash={!!hostedScope && memberActivity?.pendingTrashRequests}>
           <button type="button" className="secondary-button" aria-haspopup="dialog" onClick={event => {
@@ -673,7 +674,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
     <BoardDependencyTrace language={language} projectId={snapshot.project.id} cards={snapshot.cards} onOpenCard={openBoardCard} />
     {(boardSize.runs || runsShown) && <BoardSessionDock language={language} key={snapshot.project.id} snapshot={snapshot} memberActivity={memberActivity}
       memberActivityError={memberActivityError}
-      teamPresence={teamPresence} workflowEvidence={workflowEvidence}
+      teamPresence={teamPresence} workflowEvidence={workflowEvidence} startOpen={runsShown}
       onOpenSession={(cardId, sessionId) => openBoardCard(cardId, true, sessionId)}
       onOpenMemberCard={(cardId) => openBoardCard(cardId)} onShowCard={showBoardCard} onOpenTeamCard={onOpenTeamCard}
       onOpenQaReport={onOpenQaReport} />}
@@ -831,6 +832,9 @@ function BoardCard({ reportedRun, coordination, language, card, column, columns,
   const limit = latestSession?.limitWait;
   const cardAgent = agentOfCard(snapshot, card);
   const assignedAgent = snapshot.agents.find((item) => item.id === (runningSession?.agentId ?? (card.archivedAt ? null : cardAgent?.agentId)));
+  // An empty card stays quiet. Its last line is there for an agent, a run or something in their way.
+  const hasRunLine = sessions.length > 0 || Boolean(assignedAgent || reference || reportedRun || snapshot.phaseWaits?.[card.id])
+    || cardAgent?.problem === 'unreleased';
   const destination = destinations.find((item) => item.id === destinationId);
   const onEntry = destination ? agentOfCard(snapshot, card, destination.id) : null;
   const starts = Boolean(destination?.autoStart && destination.agentId) && !reference;
@@ -887,7 +891,7 @@ function BoardCard({ reportedRun, coordination, language, card, column, columns,
       {review.check}
       <span className="task-card-grip" aria-hidden="true">{card.archivedAt ? <Archive size={15} /> : <GripVertical size={15} />}</span>
       {workflowSignal ? <BoardWorkflowMarkers language={language} cardId={card.id} signal={workflowSignal} /> : null}
-      <span className="task-card-kicker"><span title={t('cardId', card.id)}>#{card.id.slice(0, 6)}</span>{card.priority !== 'none' ? <span className={`task-card-priority-text priority-${card.priority}`}>{card.priority === 'low' ? <ArrowDown size={12} aria-hidden="true" /> : card.priority === 'medium' ? null : <ArrowUp size={12} aria-hidden="true" />}{t(card.priority)}</span> : null}</span>
+      <span className="task-card-kicker"><span title={t('cardId', card.id)}>#{card.id.slice(0, 6)}</span><CardPriorityMark priority={card.priority} label={t(card.priority)} /></span>
       <strong>{card.title}</strong>
       <TeamQuestionHint cardId={card.id} link={coordination} language={language} />
       <CardWaitsLine language={language} snapshot={snapshot} card={card} />
@@ -895,7 +899,7 @@ function BoardCard({ reportedRun, coordination, language, card, column, columns,
       <BoardCardLabels labels={card.labels} />
       {card.description ? <span className="task-card-description" id={`board-card-description-${card.id}`}>{cardExcerpt(card.description)}</span> : null}
       {card.assigneeMemberId ? <span id={`board-card-assignee-${card.id}`} className="task-card-assignee-row"><TeamCardAssigneeIdentity language={language} memberId={card.assigneeMemberId} members={projectMembers} /></span> : null}
-      {!card.archivedAt || sessions.length > 0 ? <span className="task-card-footer">
+      {hasRunLine ? <span className="task-card-footer">
         <span><span className="task-card-agent-state" title={reportedRun ?? (limit ? limitReason(language, limit) : pause?.saved)} id={`board-card-agent-${card.id}`}>{active
           ? <>{assignedAgent ? <AgentIdentity agent={assignedAgent} /> : t('agent')} {t('working')}</>
           : reference ? <ReferenceMark language={language} />
@@ -907,7 +911,7 @@ function BoardCard({ reportedRun, coordination, language, card, column, columns,
             ? <>{latestAgent ? <AgentIdentity agent={latestAgent} /> : t('agent')} · {latestSession.state === 'failed' ? t('failed') : t('stopped')}</>
             : cardAgent?.problem === 'unreleased' ? `${agentKindName(cardAgent.kind!, language)} · ${cardAgentCopy(language)('unreleasedShort')}`
             : assignedAgent ? <><AgentIdentity agent={assignedAgent} /> {cardAgent?.source === 'card' ? '· ' + cardAgentCopy(language)(cardAgent.problem ? 'unavailable' : 'fixedShort') : column.autoStart ? '· ' + t('onMove') : '· ' + t('ready')}</>
-              : sessions.length ? t('ended') : t('noAgent')}</span></span>
+              : t('ended')}</span></span>
         {!active && sessions.length > 0 ? <span className="task-card-run-count">{boardCount(language, 'runs', sessions.length)}</span> : null}
       </span> : null}
     </button>

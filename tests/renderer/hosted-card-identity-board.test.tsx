@@ -49,7 +49,7 @@ it('shows the saved human assignee separately from the configured CLI agent', as
     expect(card?.querySelector('[aria-label="Zuständig: Marcel K."]')?.textContent).toContain('Marcel K.');
     expect(card?.getAttribute('aria-describedby')?.split(' ')).toContain('board-card-assignee-card');
     expect(view.host.querySelector('#board-card-assignee-card')?.textContent).toContain('Marcel K.');
-    expect(card?.querySelector('.task-card-agent-state')?.textContent).toBe('Kein Agent zugewiesen');
+    expect(card?.querySelector('.task-card-agent-state')).toBeNull();
   } finally { await act(async () => { view.root.unmount(); }); view.host.remove(); }
 });
 

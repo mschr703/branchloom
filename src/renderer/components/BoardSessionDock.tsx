@@ -13,6 +13,7 @@ import { observedSessionActivity, observedSessionSteps, readableSessionOutput } 
 import { cardWorkflowSignal } from '../board-workflow-signals';
 import { memberRunFreshness, memberRunReportLabel } from '../member-run-freshness';
 import { agentCardHistory, sessionAttention, workflowAttentionForSession } from '../session-dock-model';
+import { boardPreferenceStorage, readAgentBarOpen, saveAgentBarOpen } from '../board-view-preference';
 import { useSessionInputMode } from '../session-input-mode';
 import './board-session-dock.css';
 
@@ -28,6 +29,8 @@ interface Props {
   onOpenQaReport?: (cardId: string, reportId: string) => void;
   teamPresence?: TeamPresenceMember[];
   workflowEvidence?: Record<string, WorkflowRunEvidence>;
+  /** Someone asked for the runs just now. */
+  startOpen?: boolean;
 }
 
 /** Quote recorded output only. Structured protocol frames belong in the full session. */
@@ -39,7 +42,7 @@ export function sessionOutputPreview(output: string, maxLines = 3, maxChars = 48
 
 export function BoardSessionDock({ language = 'de', snapshot, onOpenSession, memberActivity = null,
   memberActivityError = false, onOpenMemberCard, onShowCard, onOpenTeamCard, onOpenQaReport,
-  teamPresence = [], workflowEvidence = {} }: Props) {
+  teamPresence = [], workflowEvidence = {}, startOpen = false }: Props) {
   const t = boardLabels(language);
   const stateLabel = (session: Session) => heldRunLabel(language, session) ?? t(session.state === 'running' ? 'running' : session.state === 'failed' ? 'error' : session.state === 'stopped' ? 'stoppedState' : 'exited');
   const outputTime = (session: Session) => session.lastOutputAt && Number.isFinite(Date.parse(session.lastOutputAt))
@@ -56,13 +59,12 @@ export function BoardSessionDock({ language = 'de', snapshot, onOpenSession, mem
       .sort((a, b) => b.startedAt.localeCompare(a.startedAt)).slice(0, 3);
   const visible = followedLatest && !baseVisible.some((session) => session.id === followedLatest.id)
     ? [...baseVisible, followedLatest] : baseVisible;
-  const [expanded, setExpanded] = useState(running.length > 0);
+  const [expanded, setExpanded] = useState(() => startOpen || readAgentBarOpen(boardPreferenceStorage()));
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const [sourceFilter, setSourceFilter] = useState<'all' | 'local' | 'team'>('all');
   const [detailTab, setDetailTab] = useState<'result' | 'cards' | 'team' | 'notices'>('result');
   const [evidenceRefresh, setEvidenceRefresh] = useState(0);
   const [runEvidence, setRunEvidence] = useState<{ sessionId: string; value: SessionRunEvidence | null; error: boolean } | null>(null);
-  const previousCount = useRef(running.length);
   const followedCardId = useRef<string | null>(null);
   const agentOptions = [...new Set(snapshot.sessions.map((session) => session.agentId))].map((id) => {
     const agent = snapshot.agents.find((item) => item.id === id);
@@ -89,21 +91,16 @@ export function BoardSessionDock({ language = 'de', snapshot, onOpenSession, mem
   const memberRuns = [...(memberActivity?.runs ?? []), ...(memberActivity?.recent ?? [])];
   const localSummary = t('localSummary', running.length, recent.length);
   const reports = boardCount(language, 'reports', memberRuns.length, memberActivity?.truncated);
-  const summary = memberActivity ? t('teamSummary', running.length, recent.length) + ' · ' + reports
+  const summary = memberActivity ? t('teamSummary', running.length, recent.length) + (memberRuns.length ? ' · ' + reports : '')
     : memberActivityError ? localSummary + ' · ' + t('teamUnavailable') : localSummary;
   const accessibleSummary = boardCount(language, 'localActive', running.length) + ', ' + boardCount(language, 'localRecent', recent.length);
-  const accessibleTeamSummary = memberActivity ? ', ' + (language === 'de' && memberActivity.truncated ? reports.replace('+', ' oder mehr') : reports)
-    : memberActivityError ? ', ' + t('teamUnavailable') : '';
+  const accessibleTeamSummary = memberActivity && memberRuns.length ? ', ' + (language === 'de' && memberActivity.truncated ? reports.replace('+', ' oder mehr') : reports)
+    : memberActivityError && !memberActivity ? ', ' + t('teamUnavailable') : '';
   const showLocal = !memberActivity || sourceFilter !== 'team';
   const showTeam = Boolean(memberActivity && sourceFilter !== 'local');
   const fetchedRunEvidence = runEvidence?.sessionId === selected?.id ? runEvidence : null;
   const gitResult = selected?.state !== 'running' ? fetchedRunEvidence?.value?.gitResult : null;
 
-  useEffect(() => {
-    if (running.length > previousCount.current) setExpanded(true);
-    previousCount.current = running.length;
-  }, [running.length]);
-  useEffect(() => { if (memberRuns.length) setExpanded(true); }, [memberRuns.length]);
   useEffect(() => { if (!memberActivity) setSourceFilter('all'); }, [memberActivity?.ownerMemberId]);
   useEffect(() => {
     if (agentFilter !== 'all' && !agentOptions.some((agent) => agent.id === agentFilter)) setAgentFilter('all');
@@ -142,7 +139,7 @@ export function BoardSessionDock({ language = 'de', snapshot, onOpenSession, mem
   return <section className="board-session-dock" aria-label={t('sessions')}>
     <button type="button" className="board-session-toggle" aria-expanded={expanded} aria-controls={expanded ? 'board-session-list' : undefined}
       aria-label={t('sessions') + ': ' + accessibleSummary + accessibleTeamSummary + '; ' + t(expanded ? 'collapse' : 'expand')}
-      onClick={() => setExpanded((value) => !value)}>
+      onClick={() => { setExpanded(!expanded); saveAgentBarOpen(boardPreferenceStorage(), !expanded); }}>
       <Terminal size={15} aria-hidden="true" />
       <span>{t('sessions')}</span>
       <strong>{summary}</strong>
@@ -245,7 +242,7 @@ export function BoardSessionDock({ language = 'de', snapshot, onOpenSession, mem
           {detailTab === 'notices' ? <div className="board-session-context-body"><h3>{t('runNotices')}</h3>{attention ? <><div className="board-session-notice"><Bell size={14} aria-hidden="true" /><strong>{attention.title}</strong></div><p>{attention.detail}</p><p>{attention.next}</p></> : <p>{t('noNotices')}</p>}<p className="board-session-evidence-note">{t('bell')}</p></div> : null}
         </aside></> : null}
       </div> : showLocal ? <p className="board-session-empty">{memberActivity ? t('noLocalSessions') : t('noSessions')}</p> : null}
-      {showTeam ? <div className="board-session-member-reports" aria-label={t('memberRuns')}>
+      {showTeam && (memberRuns.length > 0 || sourceFilter === 'team') ? <div className="board-session-member-reports" aria-label={t('memberRuns')}>
         <div className="board-session-member-heading"><strong>{t('reportedBy')}</strong><span>{t('asOf')} {new Date(memberActivity!.observedAt).toLocaleTimeString(languageLocale(language), { hour: '2-digit', minute: '2-digit' })}</span></div>
         {memberRuns.length ? <div className="board-session-member-list">{memberRuns.map((run) => {
           const card = snapshot.cards.find((item) => item.id === run.cardId);

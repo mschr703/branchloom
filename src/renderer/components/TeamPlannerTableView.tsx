@@ -100,6 +100,8 @@ export function TeamPlannerTableView({ checkbox, actions, board, allCards = boar
   const reviewTarget = useReviewTargets();
   const references = useTeamReferences();
   const groups = groupTeamPlannerCards(board, groupBy, sortBy);
+  const place = (card: CollaborativeTeamBoard['cards'][number]) => groupBy === 'stage' ? card.planningArea?.trim() || null
+    : board.columns.find((column) => column.id === card.columnId)?.name ?? null;
   const edits = useTeamTableEditing(board.supportsTableEdits ? edit : undefined, allCards, language, registerLeaveGuard);
   return <section className="team-planner-table" aria-label={t('teamTasksTable')}>
     {edits.feedback}
@@ -132,7 +134,7 @@ export function TeamPlannerTableView({ checkbox, actions, board, allCards = boar
                   waits && shown && shownWaitStage(waits, shown) ? 'board-card-waits-' + card.id : null,
                   card.coordination?.openQuestions ? 'team-question-' + card.id : null,
                   people?.length ? 'team-card-presence-' + card.id : null,
-                ].filter(Boolean).join(' ') || undefined} onClick={() => onOpenCard(card.id)} aria-label={`${shownText(language, card.title)} · ${t('openDetails')}`} {...review.button}><span className="team-planner-table-id">{review.check}#{card.id.slice(0, 6)}</span><strong>{shownText(language, card.title)}</strong>
+                ].filter(Boolean).join(' ') || undefined} onClick={() => onOpenCard(card.id)} aria-label={`${shownText(language, card.title)} · ${t('openDetails')}`} {...review.button}><span className="team-planner-table-id">{review.check}#{card.id.slice(0, 6)}{place(card) && <> · {shownText(language, place(card)!)}</>}</span><strong>{shownText(language, card.title)}</strong>
                   <BoardCardLabels labels={card.labels} id={'team-labels-' + card.id} />
                   <TeamReferenceMark cardId={card.id} />
                   {waits && shown && <CardWaitsLine language={language} snapshot={waits} card={shown} />}
