@@ -431,7 +431,7 @@ export function AccountHub({ target, personal, ended, replace, reload, projects,
     if (page === 'redeemBeta') return person ?
       <AccountBeta key={person.id} profile={person} busy={busy}
         submit={(action, workspaceId) => submit(action, undefined, workspaceId)}
-        clearError={clearError} join={() => go('join')} /> :
+        clearError={clearError} join={invitation => { if (invitation) onCode(invitation); else go('join'); }} /> :
       <div className="account-form">
         <p>{t('betaSignIn')}</p>
         <button type="button" className="primary-button" onClick={() => { setBetaLogin(true); go('login'); }}>{t('login')}</button>
@@ -446,6 +446,7 @@ export function AccountHub({ target, personal, ended, replace, reload, projects,
           onConnectionChange={onConnected} onSignedOut={refresh} />
       </>;
       return <PersonalLogin key={page} busy={busy} submit={submit} register={page === 'register'} known={ended?.username}
+        invited={!!code}
         reset={input => run(async () => {
           const result = await window.studio.personalMfa(input);
           if (result.action !== 'reset') throw new Error('CLOUD_INVALID');

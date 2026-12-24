@@ -10,7 +10,7 @@ import { usePreviewExpiry } from './useAccountExpiry';
 export function AccountBeta({ profile, busy, submit, clearError, join }: {
   profile: PersonalProfile; busy: boolean;
   submit: (action: Extract<AccountAction, { action: 'activateBeta' }>, workspaceId: string) => Promise<boolean>;
-  clearError: () => void; join: () => void;
+  clearError: () => void; join: (invitation: string | null) => void;
 }) {
   const language = useUiLanguage();
   const t = accountText(language);
@@ -20,6 +20,8 @@ export function AccountBeta({ profile, busy, submit, clearError, join }: {
   const [checking, setChecking] = useState(false);
   const [expired, setExpired] = useState(false);
   const withinDeadline = usePreviewExpiry(preview?.redeemBy, () => setExpired(true));
+  // An invitation entered here goes on to joining, so nobody has to paste it twice.
+  const [invitation, setInvitation] = useState<string | null>(null);
   const [issue, setIssue] = useState<'' | 'betaWrongCode' | 'betaUnavailable' | 'betaCheckFailed' | 'betaLimit'>('');
 
   async function check(event: FormEvent) {
@@ -29,7 +31,9 @@ export function AccountBeta({ profile, busy, submit, clearError, join }: {
     const code = input.current.value.trim();
     input.current.value = '';
     if (!betaTeamCode(code)) {
-      setIssue(normalizeCloudInviteCode(code) || code.startsWith('BL1.') ? 'betaWrongCode' : 'betaUnavailable');
+      const invited = normalizeCloudInviteCode(code);
+      setInvitation(invited);
+      setIssue(invited || code.startsWith('BL1.') ? 'betaWrongCode' : 'betaUnavailable');
       return;
     }
     setChecking(true);
@@ -51,7 +55,7 @@ export function AccountBeta({ profile, busy, submit, clearError, join }: {
         disabled={checking} onChange={() => setIssue('')} />
     </label>
     {issue && <p role="alert">{t(issue)}</p>}
-    {issue === 'betaWrongCode' && <button className="text-button" type="button" onClick={join}>{t('join')}</button>}
+    {issue === 'betaWrongCode' && <button className="text-button" type="button" onClick={() => join(invitation)}>{t('join')}</button>}
     <button className="secondary-button" disabled={checking || busy} type="submit">{checking ? t('checking') : t('betaCheck')}</button>
   </form>;
 

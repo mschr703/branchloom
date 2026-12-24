@@ -17,8 +17,8 @@ import { makePortrait, memberMonogram, Portrait } from './TeamProfile';
 
 type Action = { busy: boolean; submit: (action: AccountAction, challenge?: () => void) => Promise<boolean> };
 
-export function PersonalLogin({ register, change, busy, submit, reset, clearError, known }: Action & {
-  known?: string | null;
+export function PersonalLogin({ register, change, busy, submit, reset, clearError, known, invited }: Action & {
+  known?: string | null; invited: boolean;
   register: boolean; change: () => void; clearError: () => void;
   reset: (action: Extract<PersonalMfaAction, { action: 'reset' }>) => Promise<boolean>;
 }) {
@@ -57,6 +57,7 @@ export function PersonalLogin({ register, change, busy, submit, reset, clearErro
     }
   }
   return <section className="team-workspace-settings account-form">
+    {invited && stage === 'login' && <p>{t('inviteSignIn')}</p>}
     {stage === 'done' && <p role="status">{f('done')}</p>}
     <form key={stage === 'reset' ? 'reset' : 'login'} method="post" className="team-workspace-form" noValidate onSubmit={event => void connect(event)}>
       <TeamCloudAccountFields origin={origin} busy={busy} signingIn={!register} rejoin={false} known={known}

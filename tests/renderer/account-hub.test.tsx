@@ -567,9 +567,14 @@ it('returns from sign-in to the pending role preview without joining or showing 
   const { host, api, field, render, click, cancel, actions } = setup({ page: 'join', code }, null);
   await render();
   expect(api.inspectAccountInvitation).not.toHaveBeenCalled();
+  expect(host.textContent).toContain(t('inviteSignIn'));
+  await click(t('register'));
+  expect(host.textContent).toContain(t('inviteSignIn'));
+  await click(t('login'));
   field('username').value = 'alex_1';
   field('password').value = password;
   await click(a.login);
+  expect(host.textContent).not.toContain(t('inviteSignIn'));
   expect(api.inspectAccountInvitation).toHaveBeenCalledExactlyOnceWith('alex-id', code);
   expect(host.textContent).toContain(invite.workspaceName);
   expect(host.textContent).toContain(a.viewerHint);
@@ -590,11 +595,36 @@ it('keeps a dismissed invitation closed after refresh and a later sign-in', asyn
   expect(host.querySelector('h2')?.textContent).toBe(t('profileTeams'));
   expect(field('username')).toBeNull();
   await click(t('login'));
+  expect(host.textContent).not.toContain(t('inviteSignIn'));
   field('username').value = signedIn.account.username;
   field('password').value = password;
   await click(a.login);
   expect(host.querySelector('.account-directory')?.textContent).toContain('@alex_1');
   expect(api.inspectAccountInvitation).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['an account code', 'BLC1.' + randomBytes(32).toString('base64url'), true],
+  ['the code of a self-hosted server', 'BL1.' + randomBytes(32).toString('base64url'), false],
+])('takes %s from the beta form on to joining', async (_, typed, carried) => {
+  const { api, host, render, click } = setup();
+  await render();
+  await click(t('redeemBeta'));
+  const input = host.querySelector<HTMLInputElement>('input[type="password"]')!;
+  input.value = typed;
+  await click(t('betaCheck'));
+  expect(api.inspectAccountInvitation).not.toHaveBeenCalled();
+  expect(host.innerHTML).not.toContain(typed);
+  await click(t('join'));
+  expect(host.innerHTML).not.toContain(typed);
+  if (carried) {
+    expect(api.inspectAccountInvitation).toHaveBeenCalledExactlyOnceWith('alex-id', typed);
+    expect(host.querySelector('.team-code-summary')!.textContent).toContain(invite.projectName);
+  } else {
+    expect(api.inspectAccountInvitation).not.toHaveBeenCalled();
+    expect(host.querySelector('.team-code-field input')).toBeTruthy();
+  }
+  expect(api.personalAccount).not.toHaveBeenCalled();
 });
 
 it.each([
