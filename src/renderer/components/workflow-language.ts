@@ -399,13 +399,6 @@ const labels = {
   enableQueue: { de: 'Queue aktivieren', en: 'Enable queue', fr: 'Activer la file', 'zh-CN': '启用队列', ru: 'Включить очередь' },
   pauseQueue: { de: 'Queue pausieren', en: 'Pause queue', fr: 'Suspendre la file', 'zh-CN': '暂停队列', ru: 'Приостановить очередь' },
   disable: { de: 'Ausschalten', en: 'Turn off', fr: 'Désactiver', 'zh-CN': '关闭', ru: 'Выключить' },
-  skipBlocked: {
-    de: 'Bleibt eine Karte blockiert, kannst du sie mit Begründung überspringen. Der Verlauf bleibt erhalten. Die nächste Karte startet erst nach ausdrücklichem Aktivieren der Queue.',
-    en: 'If a card stays blocked, you can give a reason and skip it. The history is kept. The next card waits until you explicitly enable the queue.',
-    fr: 'Si une carte reste bloquée, vous pouvez indiquer le motif et l’ignorer. L’historique est conservé. La carte suivante attendra la réactivation explicite de la file.',
-    'zh-CN': '如果卡片仍然受阻，你可以填写原因并跳过它。历史记录会保留。只有明确启用队列后，下一张卡片才会启动。',
-    ru: 'Если карточка остаётся заблокированной, укажите причину и пропустите её. История сохранится. Следующая карточка запустится только после явного включения очереди.',
-  },
   saved: { de: 'Gespeicherte Workflows', en: 'Saved workflows', fr: 'Flux enregistrés', 'zh-CN': '已保存的工作流', ru: 'Сохранённые процессы' },
   empty: { de: 'Noch kein Workflow', en: 'No workflows yet', fr: 'Aucun flux pour le moment', 'zh-CN': '暂无工作流', ru: 'Процессов пока нет' },
   emptyHint: {

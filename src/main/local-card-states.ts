@@ -35,7 +35,7 @@ export function localCardStates(store: StudioStore, { project, phaseWaits = {}, 
   for (const [id, { kind }] of Object.entries(phaseWaits)) need(id, NEEDS[kind]);
   for (const id of waitingQuestionCards(store, project.id)) need(id, NEEDS.answer);
   const limited = new Set(db.prepare(limitedWorkflows).pluck().all());
-  for (const flow of workflows) if (needsPerson(flow) && !limited.has(flow.id)) for (const id of flow.cardIds) need(id, STEPS[flow.pauseReason as keyof typeof STEPS]);
+  for (const flow of workflows) if (needsPerson(flow) && !flow.queueReturned && !limited.has(flow.id)) for (const id of flow.cardIds) need(id, STEPS[flow.pauseReason as keyof typeof STEPS]);
   for (const id of db.prepare(`SELECT q.card_id FROM card_qa_reports q WHERE q.project_id = ? AND q.status IN ('failed','error')
     AND q.rowid = (SELECT rowid FROM card_qa_reports WHERE card_id = q.card_id ORDER BY ended_at DESC, rowid DESC LIMIT 1)
     AND NOT EXISTS (SELECT 1 FROM qa_inbox_acknowledgements a WHERE a.project_id = q.project_id AND a.report_id = q.id)`).pluck().all(project.id) as string[]) need(id, NEEDS.check);

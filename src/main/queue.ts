@@ -23,7 +23,7 @@ import { askAboutLimitWait, limitWaits } from './usage-limit-wait';
 import { branchHeads, queueCanWaitForAutomaticIntegration, WAITING_GIT_INTEGRATION } from './queue-git-dependencies';
 import { agentForStep } from './card-agent-choice';
 import { goesOnWithQueue, keepsQueuePlace, needsPerson, queueTakesSeveral } from './queue-outlook';
-import { PROJECT_FOLDER_BUSY, PROJECT_FOLDER_NEXT, queueWorkflowIds, WAITING_FOR_APPROVAL, WAITING_FOR_CARDS, WAITING_FOR_LIMIT } from '../shared/queue-cards';
+import { PROJECT_FOLDER_BUSY, PROJECT_FOLDER_NEXT, queueWorkflowIds, triesAgain, type QueueRetry, WAITING_FOR_APPROVAL, WAITING_FOR_CARDS, WAITING_FOR_LIMIT } from '../shared/queue-cards';
 import { queueGivesOwnFolder, queueWidth, usesProjectFolder, wantsProjectFolder } from './queue-width';
 
 const RETRY_DELAYS_MS = [5_000, 20_000] as const;
@@ -50,10 +50,13 @@ export async function testCompletedQueueCard(store: StudioStore, projectId: stri
   const policy = store.db.prepare('SELECT auto_test_script_hash AS hash FROM project_queues WHERE project_id = ?')
     .get(projectId) as { hash: string | null } | undefined;
   if (!policy?.hash) throw new Error('Der freigegebene npm-Skriptstand fehlt. Automatische Tests neu aktivieren.');
-  const existing = store.db.prepare('SELECT id FROM integration_items WHERE card_id = ?').get(cardId);
+  const existing = store.db.prepare('SELECT state, source_kind AS source, created_at AS at FROM integration_items WHERE card_id = ?')
+    .get(cardId) as { state: string; source: string; at: string } | undefined;
+  // The card was put back into To Do since, and this is new work.
+  const earlier = existing !== undefined && existing.source !== 'member-transfer' && existing.at < store.workflow(workflowId).createdAt;
   // Corrections after a review belong to the same card, so its prepared state is renewed.
-  if (!existing) enqueueIntegration(store, cardId);
-  else if (correctionsAfterReview(store.db, cardId) !== 'done') throw new Error('Für diese Karte existiert bereits ein Integrationsstand. Ihn zuerst manuell prüfen.');
+  if (!existing || (earlier && existing.state === 'integrated')) enqueueIntegration(store, cardId);
+  else if (!earlier && correctionsAfterReview(store.db, cardId) !== 'done') throw new Error('Für diese Karte existiert bereits ein Integrationsstand. Ihn zuerst manuell prüfen.');
   const prepared = prepareIntegration(store, cardId);
   if (prepared.state !== 'ready') throw new Error(prepared.reason ?? 'Git-Stand ist für den Test nicht bereit.');
   if (store.projectQueue(projectId).state !== 'running' || !queueWorkflowIds(store.projectQueue(projectId)).includes(workflowId)) return;
@@ -127,6 +130,7 @@ export class ProjectQueueEngine {
   }
 
   setState(input: { projectId: string; state: QueueState; templateWorkflowId?: string; runUntil?: string | null; requestStopAtDeadline?: true }): ProjectQueue {
+    if (input.state === 'running') this.store.releaseReturnedQueueCards(input.projectId);
     const current = this.store.projectQueue(input.projectId);
     const templateWorkflowId = input.templateWorkflowId ?? current.templateWorkflowId;
     if (input.state === 'running') {
@@ -208,6 +212,22 @@ export class ProjectQueueEngine {
       if (taken) this.store.holdQueuedCard({ projectId, workflowId, reason: 'Von dir angehalten. Setze die Karte fort, wenn sie weiterlaufen soll.', kind: 'route' });
       this.pump(projectId);
     }
+    return this.store.workflow(workflowId);
+  }
+
+  /** A person starts the step again that failed or was interrupted. The queue looks after the card from then on, but does not begin to run for it. */
+  retryCard({ projectId, workflowId, expected }: QueueRetry): Workflow {
+    const flow = this.store.workflow(workflowId);
+    if (flow.projectId !== projectId || !triesAgain(flow) || this.limited().has(workflowId)
+      || !this.store.db.prepare('SELECT 1 FROM queue_runs WHERE workflow_id = ?').get(workflowId)) throw new Error('Workflow changed. Review the current step before continuing.');
+    if (this.store.queueLaunchRetry(projectId)?.workflowId === workflowId) this.clearLaunchRetry(projectId);
+    this.store.followQueueRoute(workflowId);
+    this.failedInARow.delete(projectId);
+    try { this.workflows.setState({ id: workflowId, state: 'running', expected }); }
+    finally {
+      if (['running', 'done'].includes(this.store.workflow(workflowId).state)) this.store.takeBackQueueCards(projectId, [workflowId]);
+    }
+    this.pump(projectId);
     return this.store.workflow(workflowId);
   }
 
@@ -570,6 +590,7 @@ export class ProjectQueueEngine {
 
   /** Looks after the cards the queue has already taken. False when the queue stopped. */
   private settle(projectId: string, width: number): boolean {
+    this.store.releaseReturnedQueueCards(projectId);
     for (const id of this.store.takeBackHeldQueueCards(projectId)) if (this.store.workflow(id).state === 'done') this.due.add(id);
     const together = queueTakesSeveral(this.store, projectId, width), limited = this.limited();
     for (const id of queueWorkflowIds(this.store.projectQueue(projectId))) {

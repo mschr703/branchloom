@@ -8,7 +8,7 @@ Ist nirgends etwas offen, steht dort nur ein Block **Nichts zu entscheiden**. Ag
 
 - pausierte Workflows mit Grund **Freigabe**, **manueller Schritt**, **Review** oder **vom Nutzer pausiert**;
 - eine pausierte To-Do-Warteschlange mit ihrem gespeicherten Pausengrund und, falls vorhanden, ihren begonnenen Karten.
-- Karten, die die laufende Warteschlange [zur Seite gelegt hat](QUEUE.md#mehrere-karten-gleichzeitig), mit dem Grund. Dazu gehören fertige Karten, deren automatischer Test oder deren Browser-QA nicht bestanden ist.
+- Karten, die die laufende Warteschlange [zur Seite gelegt hat](QUEUE.md#mehrere-karten-gleichzeitig), mit dem Grund. Dazu gehören fertige Karten, deren automatischer Test oder deren Browser-QA nicht bestanden ist. Ist der Lauf gescheitert oder unterbrochen, steht [**Noch einmal versuchen**](QUEUE.md#eine-karte-noch-einmal-versuchen) direkt am Eintrag.
 - beim App-Neustart unterbrochene Karten-Agentensitzungen mit gespeicherter Ausgabe und noch offener Prüfung.
 
 ## Alle lokalen Projekte

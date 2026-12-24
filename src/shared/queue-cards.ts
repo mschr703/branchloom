@@ -12,6 +12,17 @@ export const waitsForALook = (workflow: Workflow): boolean => workflow.state ===
 /** An agent has worked on the card and moving it on ends the route. `src/main/global-inbox.ts` asks the same in SQL. */
 export const finishedCard = (workflow: Workflow): boolean => waitsForALook(workflow) && !workflow.plan && workflow.currentStep > 0;
 
+/** The agent failed, was stopped or never began, so a person may start its step again. A card at its usage limit goes on by itself. */
+export const triesAgain = (workflow: Workflow): boolean => !workflow.queueSkip && !workflow.limitWait && !workflow.queueReturned
+  && (workflow.state === 'draft' ? Boolean(workflow.queueHold)
+    : workflow.state === 'paused' && (workflow.pauseReason === 'review' || workflow.pauseReason === 'user' && Boolean(workflow.startError ?? workflow.queueHold)));
+
+/** `expected` is what the person saw. A second click then finds that something has changed. */
+export interface QueueRetry { projectId: string; workflowId: string; expected: Pick<Workflow, 'state' | 'currentStep' | 'pauseReason' | 'updatedAt'> }
+
+export const queueRetry = ({ id, projectId, state, currentStep, pauseReason, updatedAt }: Workflow): QueueRetry =>
+  ({ projectId, workflowId: id, expected: { state, currentStep, pauseReason, updatedAt } });
+
 /** How many cards the queue keeps running at once. */
 export interface QueueWidth {
   cards: number;
@@ -41,6 +52,8 @@ export interface QueueOutlook {
   /** The next cards in their order. */
   next: Array<Pick<Card, 'id' | 'title'>>;
   waiting: QueueWaiting;
+  /** Cards in To Do that the queue never takes: they have a workflow of their own or were skipped for good. */
+  leftOut: number;
 }
 
 /** A card the queue had taken before it was paused. `setAside`: a new start leaves it to the person, because its run would be repeated. */

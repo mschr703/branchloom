@@ -151,3 +151,16 @@ it('does not claim that nothing is open when the reviews could not be read', asy
   expect(host.querySelector('.decision-wait')).toBeNull();
   expect(host.querySelector('[role=alert]')).not.toBeNull();
 });
+
+it('starts a failed card of the queue again right here', async () => {
+  api({ cardCriteria: vi.fn().mockResolvedValue([]) });
+  const failed = { id: 'w', projectId: 'p', name: 'Autopilot: Card', cardIds: ['c'], steps: [{ id: 's', columnId: 'work', agentId: 'agent', requireApproval: false }],
+    state: 'paused', pauseReason: 'review', currentStep: 0, createdAt: date, updatedAt: date, queueHold: { reason: 'x', at: date } };
+  const again = vi.fn(async () => undefined);
+  await inbox({ snapshot: { ...snapshot, cards: [{ id: 'c', title: 'Card' }], workflows: [failed] }, onRetryQueueCard: again }); await settle();
+  await click('Noch einmal versuchen');
+  expect(again).toHaveBeenCalledExactlyOnceWith({ projectId: 'p', workflowId: 'w', expected: { state: 'paused', currentStep: 0, pauseReason: 'review', updatedAt: date } });
+  await inbox({ snapshot: { ...snapshot, cards: [{ id: 'c', title: 'Card' }], workflows: [{ ...failed, queueHold: undefined }] }, onRetryQueueCard: again }); await settle();
+  expect(host.textContent).toContain('Zum Workflow');
+  expect(host.textContent).not.toContain('Noch einmal versuchen');
+});

@@ -35,7 +35,8 @@
 .queue-switch-route { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--muted); }
 .queue-switch-route strong { color: var(--text); font-weight: 600; }
 .queue-switch-route span { margin-left: auto; font-variant-numeric: tabular-nums; }
-.queue-switch-dialog .queue-cards { margin: 0; }
+.queue-switch-dialog :is(.queue-cards, .queue-taken) { margin: 0; }
+.queue-switch-dialog .queue-cards li > div:first-child { flex-basis: 150px; }
 
 .queue-switch-next h3 { margin: 0 0 8px; font-size: 13px; font-weight: 600; }
 .queue-switch-next ol { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; counter-reset: next; }

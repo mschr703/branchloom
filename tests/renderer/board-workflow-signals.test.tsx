@@ -58,6 +58,21 @@ it('does not turn a route index, unrelated row, or truncated evidence into a pro
   expect(cardWorkflowSignal('card', [newerWithoutRows, workflow], { newer: { ...other, workflowId: 'newer' }, workflow: evidence })?.workflowId).toBe('workflow');
 });
 
+it('says that an agent did not finish instead of asking for a review', () => {
+  const failed: Workflow = { ...workflow, state: 'paused', pauseReason: 'review', currentStep: 1 };
+  const signal = cardWorkflowSignal('card', [failed], { workflow: evidence })!;
+  const html = renderToStaticMarkup(<BoardWorkflowMarkers cardId="card" signal={signal} />);
+  expect(html).toContain('data-attention="needs_review"');
+  expect(html).toContain('<span class="board-workflow-attention" aria-hidden="true">Nicht fertig</span>');
+  expect(html).not.toContain('Review nötig');
+  expect(signal.summary).toContain('Schritt 2 Nicht fertig');
+});
+
+it('shows no route on a card that is back in To Do', () => {
+  const returned: Workflow = { ...workflow, state: 'paused', pauseReason: 'review', currentStep: 1, queueReturned: true };
+  expect(cardWorkflowSignal('card', [returned], { workflow: evidence })).toBeNull();
+});
+
 it('loads recorded progress through the Board API and offers retry after a failed refresh', async () => {
   const host = document.createElement('div');
   document.body.append(host);

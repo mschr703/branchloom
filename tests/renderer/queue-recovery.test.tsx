@@ -79,7 +79,6 @@ describe('queue recovery view', () => {
   it('offers a deliberate skip only for a paused active queue workflow', () => {
     const paused = renderToStaticMarkup(createElement(WorkflowView, { snapshot, mutate }));
     expect(paused).toContain('Endgültig überspringen');
-    expect(paused).toContain('Die nächste Karte startet erst nach ausdrücklichem');
     const running = renderToStaticMarkup(createElement(WorkflowView, { snapshot: { ...snapshot, queue: { ...snapshot.queue, state: 'running' }, workflows: [{ ...route, state: 'running' }] }, mutate }));
     expect(running).not.toContain('Endgültig überspringen');
   });

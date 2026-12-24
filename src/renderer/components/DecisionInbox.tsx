@@ -4,12 +4,14 @@ import { languageLocale } from '../language';
 import { shownFailure } from '../phrase-book';
 import { reviewEntry } from './inbox-entry-language';
 import { notificationCopy } from './notification-language';
+import { queueCardsText } from './queue-cards-language';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AgentCaption } from './AgentCaption';
 import { ArrowRight } from 'lucide-react';
 import type { ProjectSnapshot } from '../../shared/types';
 import type { ReviewInboxItem, ReviewInboxPage } from '../../shared/review-inbox';
 import type { GlobalInboxItem } from '../../shared/global-inbox';
+import type { QueueRetry } from '../../shared/queue-cards';
 import type { TeamPlanRequest } from '../../shared/team-whiteboard';
 import { decisionItems, filterDecisionItems, type DecisionFilter } from '../decision-inbox';
 import { CrossProjectInbox } from './CrossProjectInbox';
@@ -34,6 +36,7 @@ interface Props {
   onOpenDiffComment: (cardId: string, commentId: string) => void;
   onOpenQaReport: (cardId: string, reportId: string, intent?: 'design' | 'disclosure') => void;
   onAcknowledgeSession: (id: string) => void;
+  onRetryQueueCard?: (input: QueueRetry) => Promise<unknown>;
   onOpenPlan: (id: string) => void;
   onOpenGlobalItem?: (item: GlobalInboxItem) => void;
   onOpenTeamPlanRequest?: (target: { workspaceId: string; projectId: string; requestId: string }) => void;
@@ -83,7 +86,7 @@ export function ReviewInboxList({ items, hasMore, busy, loadingMore, onOpenPlan,
   </section>;
 }
 
-export function DecisionInbox({ snapshot, focusQuestion, onFocusConsumed, teamReviews, onOpenWorkflow, onOpenQueue, onOpenSession, onOpenCard, onOpenDiffComment, onOpenQaReport, onAcknowledgeSession, onOpenPlan, onOpenGlobalItem, onOpenTeamPlanRequest }: Props) {
+export function DecisionInbox({ snapshot, focusQuestion, onFocusConsumed, teamReviews, onOpenWorkflow, onOpenQueue, onOpenSession, onOpenCard, onOpenDiffComment, onOpenQaReport, onAcknowledgeSession, onRetryQueueCard, onOpenPlan, onOpenGlobalItem, onOpenTeamPlanRequest }: Props) {
   const language = useUiLanguage();
   const t = decisionCopy[language];
   const locale = languageLocale(language);
@@ -91,6 +94,7 @@ export function DecisionInbox({ snapshot, focusQuestion, onFocusConsumed, teamRe
   const [scope, setScope] = useState<'project' | 'all'>('project');
   const [category, setCategory] = useState<DecisionFilter>('all');
   const [query, setQuery] = useState('');
+  const [retrying, setRetrying] = useState(false);
   const [reviewResult, setReviewResult] = useState<{ key: string; page: ReviewInboxPage } | null>(null);
   const [reviewError, setReviewError] = useState('');
   const [reviewBusy, setReviewBusy] = useState<string | null>(null);
@@ -263,10 +267,14 @@ export function DecisionInbox({ snapshot, focusQuestion, onFocusConsumed, teamRe
               <div className="decision-meta"><span className="decision-kind">{labels[item.kind]}</span>{pauseTime(item.updatedAt, locale) ? <time dateTime={item.updatedAt ?? undefined}>{t.updated} {pauseTime(item.updatedAt, locale)}</time> : null}</div>
               <h3>{item.title}</h3>{item.context ? <p className="decision-context">{item.agentCaption ? <AgentCaption caption={item.agentCaption} /> : item.context}</p> : null}
               {item.reason && <p>{item.reason}</p>}
-              <p className="decision-next">{item.reason && <strong>{t.next}: </strong>}{item.nextAction}</p>
+              {item.nextAction && <p className="decision-next">{item.reason && <strong>{t.next}: </strong>}{item.nextAction}</p>}
             </div>
             <div className="decision-actions">
-              <button className="secondary-button" type="button" onClick={() => { if (item.kind === 'queue') onOpenQueue(); else if (item.kind === 'card' && item.cardId) onOpenCard(item.cardId); else if (item.kind === 'session' && item.sessionId) onOpenSession(item.sessionId); else if (item.workflowId) onOpenWorkflow(item.workflowId); }}>{item.kind === 'queue' ? t.goQueue : item.kind === 'card' ? t.openCard : item.kind === 'session' ? t.history : t.goFlow} <ArrowRight size={15} aria-hidden="true" /></button>
+              {item.retry && onRetryQueueCard ? <button className="secondary-button" type="button" disabled={retrying} onClick={() => {
+                setRetrying(true);
+                void onRetryQueueCard(item.retry!).finally(() => setRetrying(false));
+              }}>{queueCardsText.text(language, 'Noch einmal versuchen')}</button> : null}
+              <button className={item.retry && onRetryQueueCard ? 'decision-subaction' : 'secondary-button'} type="button" onClick={() => { if (item.kind === 'queue') onOpenQueue(); else if (item.kind === 'card' && item.cardId) onOpenCard(item.cardId); else if (item.kind === 'session' && item.sessionId) onOpenSession(item.sessionId); else if (item.workflowId) onOpenWorkflow(item.workflowId); }}>{item.kind === 'queue' ? t.goQueue : item.kind === 'card' ? t.openCard : item.kind === 'session' ? t.history : t.goFlow} <ArrowRight size={15} aria-hidden="true" /></button>
               {item.kind === 'queue' && item.workflowId ? <button className="decision-subaction" type="button" onClick={() => onOpenWorkflow(item.workflowId!)}>{t.activeFlow}</button> : null}
               {item.kind === 'session' && item.cardId ? <button className="decision-subaction" type="button" onClick={() => onOpenCard(item.cardId!)}>{t.cardFiles}</button> : null}
               {item.kind === 'session' && item.sessionId ? <button className="decision-subaction" type="button" onClick={() => onAcknowledgeSession(item.sessionId!)}>{t.complete}</button> : null}

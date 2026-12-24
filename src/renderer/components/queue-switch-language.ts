@@ -17,6 +17,7 @@ export const queueSwitchText = phraseBook({
   'Aufhören nach': ['Stop after', 'S’arrêter après', '停止时间', 'Остановиться через'],
   '24 Stunden': ['24 hours', '24 heures', '24 小时', '24 часа'],
   'Als Nächstes': ['Up next', 'À suivre', '接下来', 'Следующие'],
+  '… und weitere': ['… and more', '… et d’autres', '……还有更多', '… и другие'],
   'In To Do liegt keine freie Karte.': ['There is no free card in To Do.', 'Aucune carte libre dans To Do.', 'To Do 中没有可用的卡片。', 'В To Do нет свободных карточек.'],
   '{0} {0|Karte wartet|Karten warten} auf eine andere.': ['{0} {0|card waits|cards wait} for another one.', '{0} {0|carte en attend|cartes en attendent} une autre.', '{0} 张卡片正在等待其他卡片。', '{0} {0|карточка ждёт|карточки ждут|карточек ждут} другую.'],
   'Dieses Projekt braucht eine Spalte „To Do“ und zwei weitere Spalten.': ['This project needs a “To Do” column and two more columns.', 'Ce projet a besoin d’une colonne « To Do » et de deux autres colonnes.', '此项目需要一个“To Do”列和另外两列。', 'Проекту нужны столбец «To Do» и ещё два столбца.'],

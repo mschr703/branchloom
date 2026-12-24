@@ -6,8 +6,9 @@ import { usageLimitCopy } from './components/usage-limit-language';
 import { workflowLabels } from './components/workflow-language';
 import type { LanguagePreference } from './language';
 import { shownFailure } from './phrase-book';
+import { queueReason } from './queue-reason';
 import { queueCardsText } from './components/queue-cards-language';
-import { finishedCard, queueWorkflowIds } from '../shared/queue-cards';
+import { finishedCard, queueRetry, queueWorkflowIds, triesAgain, type QueueRetry } from '../shared/queue-cards';
 import type { ProjectSnapshot, Workflow } from '../shared/types';
 import { queueStoppedAtLimit } from '../shared/usage-limit';
 
@@ -25,6 +26,8 @@ export interface DecisionItem {
   workflowId: string | null;
   sessionId: string | null;
   cardId: string | null;
+  /** A card of the queue whose step can start again from here. */
+  retry?: QueueRetry;
 }
 
 export type DecisionFilter = 'all' | DecisionItem['category'];
@@ -57,7 +60,7 @@ export function decisionItems(snapshot: ProjectSnapshot, language: LanguagePrefe
   const agents = new Map(snapshot.agents.map((agent) => [agent.id, agent]));
   const open = snapshot.workflows
     // Its card already asks, or says when it goes on.
-    .filter((workflow) => !workflow.queueSkip && !workflow.limitWait && (workflow.state === 'paused' || refused(workflow)))
+    .filter((workflow) => !workflow.queueSkip && !workflow.limitWait && !workflow.queueReturned && (workflow.state === 'paused' || refused(workflow)))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   const finished = open.filter(finishedCard).flatMap((workflow): DecisionItem[] => {
     const card = cards.get(workflow.cardIds[0]!);
@@ -79,6 +82,14 @@ export function decisionItems(snapshot: ProjectSnapshot, language: LanguagePrefe
       const withoutAgent = step ? step.agentId ? t.agentMissing : w('noAgent') : null;
       const pause = refused(workflow) ? { title: t.reviewStep, next: queueCardsText.text(language, 'Erledigt, sobald du die Karte verschiebst, archivierst oder ihr Ergebnis übernimmst.') }
         : pauseLabels[workflow.pauseReason ?? 'user'];
+      const card = cards.get(workflow.cardIds[0]!);
+      // The queue has one card for each route, so its title says more than the name of the route.
+      if (card && triesAgain(workflow) && (workflow.queueHold || queueWorkflowIds(snapshot.queue).includes(workflow.id))) return {
+        id: `workflow:${workflow.id}`, kind: 'workflow', category: 'review', title: card.title, nextAction: '',
+        reason: `${queueReason(workflow, snapshot.sessions, language)} ${queueCardsText.text(language, 'Ein neuer Versuch kann wiederholen, was der Agent schon getan hat.')}`,
+        context: [column?.name, agent?.name].filter(Boolean).join(' · ') || null, updatedAt: workflow.updatedAt,
+        workflowId: workflow.id, sessionId: null, cardId: card.id, retry: queueRetry(workflow),
+      };
       return {
         id: `workflow:${workflow.id}`, kind: 'workflow', category: refused(workflow) ? 'review' : workflow.pauseReason === 'approval' || workflow.pauseReason === 'manual' || workflow.pauseReason === 'review' ? workflow.pauseReason : 'paused',
         title: `${pause.title}: ${workflow.name}`,

@@ -3,7 +3,7 @@ import type { CardQaPageCheck, CardQaReport, SessionState } from '../shared/type
 import type { IntegrationState } from '../shared/integration-queue';
 import type { IntegrationTestState } from '../shared/integration-evidence';
 import type { StudioStore } from './store';
-import { openQueueHolds } from './queue-holds';
+import { openQueueHolds, returnedQueueRuns } from './queue-holds';
 import { plannedWorkflows } from './usage-limit-route';
 
 const STATUS_SQL = `CASE
@@ -11,7 +11,7 @@ const STATUS_SQL = `CASE
   WHEN hold.workflow_id IS NOT NULL THEN 'needs-attention'
   WHEN w.state = 'done' AND w.current_step >= json_array_length(w.steps_json) THEN 'done'
   WHEN w.state = 'running' THEN 'running'
-  WHEN w.state = 'draft' OR w.id IN (${plannedWorkflows}) THEN 'pending'
+  WHEN w.state = 'draft' OR w.id IN (${plannedWorkflows}) OR w.id IN (${returnedQueueRuns}) THEN 'pending'
   ELSE 'needs-attention' END`;
 
 const BESIDE = `LEFT JOIN queue_run_skips skip ON skip.workflow_id = w.id LEFT JOIN (${openQueueHolds}) hold ON hold.workflow_id = w.id`;

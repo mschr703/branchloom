@@ -695,6 +695,7 @@ const studio: StudioAPI = {
   queueCandidates: (projectId) => invoke('queueCandidates', projectId),
   queueOutlook: (projectId) => invoke('queueOutlook', projectId),
   queueResults: (projectId) => invoke('queueResults', projectId),
+  retryQueueCard: (input) => invoke('retryQueueCard', input),
   skipQueuedCard: (input) => invoke('skipQueuedCard', input),
   workflowAgentSettings: (...args) => invoke('workflowAgentSettings', ...args),
   reviewSkills: request => invoke('reviewSkills', request),

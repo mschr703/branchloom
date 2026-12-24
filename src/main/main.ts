@@ -1977,6 +1977,7 @@ function installIpc(): void {
   bind('queueCandidates', (projectId: string) => db.runnableQueueCandidates(projectId, 5));
   bind('queueOutlook', (projectId: string) => queueOutlook(db, projectId));
   bind('queueResults', (projectId: string) => queueResults(db, projectId));
+  bind('retryQueueCard', (input: Parameters<StudioAPI['retryQueueCard']>[0]) => queueEngine.retryCard(input));
   bind('skipQueuedCard', (input: Parameters<StudioAPI['skipQueuedCard']>[0]) => db.skipQueuedCard(input));
   bind('workflowAgentSettings', (check?: 'codex' | 'private') =>
     ({ ...(check === 'private' ? projectChatSettings(db) : db.workflowAgentSettings()), ...(check && standardPrograms()) }));

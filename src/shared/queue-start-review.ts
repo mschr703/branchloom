@@ -9,7 +9,7 @@ import { wantsApproval } from './phase-rules';
 import type { BegunQueueCard, QueueOutlook } from './queue-cards';
 
 /** How the queue goes about its cards. The main process looks it up, because Git and the limits of this computer count. */
-export type QueueStartPlan = Omit<QueueOutlook, 'next'> & { begun: BegunQueueCard[] };
+export type QueueStartPlan = Omit<QueueOutlook, 'next' | 'leftOut'> & { begun: BegunQueueCard[] };
 const ONE_CARD: QueueStartPlan = { width: { cards: 1, set: 1, reason: null }, deviceLimit: null, waiting: { cards: [], more: false }, begun: [] };
 
 export interface QueueStartReview extends QueueStartPlan {

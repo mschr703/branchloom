@@ -1145,6 +1145,7 @@ const labels = {
   },
   next: { de: 'Nächsten Vorgänger zeigen', en: 'Show next prerequisite', fr: 'Afficher le prérequis suivant', 'zh-CN': '显示下一个前置项', ru: 'Следующая зависимость' },
   reviewNeeded: { de: 'Review nötig', en: 'Review needed', fr: 'Vérification requise', 'zh-CN': '需要审核', ru: 'Нужна проверка' },
+  notFinished: { de: 'Nicht fertig', en: 'Not finished', fr: 'Pas terminé', 'zh-CN': '未完成', ru: 'Не завершено' },
   waitingForYou: { de: 'Wartet auf dich', en: 'Waiting for you', fr: 'En attente de votre action', 'zh-CN': '等待你处理', ru: 'Ожидает вашего действия' },
   agentActive: { de: 'Agent läuft', en: 'Agent running', fr: 'Agent actif', 'zh-CN': '智能体运行中', ru: 'Агент работает' },
   unrecorded: { de: 'noch ohne Laufbeleg', en: 'no run recorded yet', fr: 'aucune exécution enregistrée', 'zh-CN': '尚无运行记录', ru: 'данных о запуске пока нет' },

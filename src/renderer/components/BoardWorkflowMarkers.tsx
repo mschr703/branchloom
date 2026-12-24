@@ -11,7 +11,7 @@ export function BoardWorkflowMarkers({ language = 'de', cardId, signal }: { lang
     : signal.states.includes('manual_wait') ? 'manual_wait'
       : signal.states.includes('running') ? 'running' : signal.states.includes('limit') ? 'limit' : null;
   const attentionIndex = attentionState ? signal.states.indexOf(attentionState) : -1;
-  const attentionLabel = attentionState === 'needs_review' ? t('reviewNeeded')
+  const attentionLabel = attentionState === 'needs_review' ? t(signal.failed ? 'notFinished' : 'reviewNeeded')
     : attentionState === 'manual_wait' ? t('waitingForYou')
       : attentionState === 'running' ? t('agentActive') : null;
   return <span className="board-workflow-signal" data-attention={attentionState ?? undefined} title={signal.summary}>

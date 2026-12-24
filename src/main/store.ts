@@ -1,4 +1,4 @@
-import { isTodoColumn, type QueueRouteInput } from '../shared/queue-route';
+import { isQueueRoute, isTodoColumn, type QueueRouteInput } from '../shared/queue-route';
 import { cardSessionOccupied, occupiedSessions, pendingExits } from './local-session-occupancy';
 import Database from 'better-sqlite3';
 import { isMainThread } from 'node:worker_threads';
@@ -44,7 +44,7 @@ import { installTeamCardBases } from './team-card-base';
 import { cardWorkspaces, installCardWorkspaces } from './card-workspace';
 import { installPhaseRules, phaseRuns, phaseWaits, projectPhaseRules, requirePhaseApproval, stepNeedsApproval } from './phase-rules';
 import { queueMissingCode, queueMissingCodeText, type QueueMissingCode } from './queue-git-dependencies';
-import { openQueueHolds } from './queue-holds';
+import { openQueueHolds, returnedQueueRuns } from './queue-holds';
 import { hasCommit } from './queue-width';
 import { installApiContracts } from './api-contract';
 import { installRequirementConflicts } from './requirement-conflicts';
@@ -853,13 +853,18 @@ export class StudioStore {
     const snapshot = this.snapshot(projectId);
     const todo = snapshot.columns.find((item) => item.name.trim().toLowerCase() === 'to do');
     if (!todo) throw new Error('Für die Warteschlange fehlt eine To-Do-Spalte.');
-    const linked = new Set(snapshot.workflows.filter(item => item.state !== 'cancelled').flatMap((item) => item.cardIds));
+    const waiting = snapshot.cards.filter((item) => item.columnId === todo.id && !item.archivedAt), ids = new Set(waiting.map((item) => item.id));
+    const back = this.db.prepare('SELECT 1 FROM card_column_events WHERE card_id = ? AND to_column_id = ? AND recorded_at > ?');
+    // A finished route no longer holds the card that somebody put back. A plan still builds on its results.
+    const over = (flow: Workflow, id: string) => flow.state === 'cancelled' || flow.queueReturned
+      || flow.state === 'done' && !flow.plan && flow.steps.at(-1)!.columnId !== todo.id && back.get(id, todo.id, flow.createdAt) !== undefined;
+    const linked = new Set(snapshot.workflows.flatMap((item) => item.cardIds.filter((id) => ids.has(id) && !over(item, id))));
     const shared = this.db.prepare(`SELECT b.card_id FROM team_workflow_bindings b
       JOIN team_workflow_plans p ON p.id = b.plan_id WHERE p.project_id = ?`).all(projectId) as { card_id: string }[];
     for (const item of shared) linked.add(item.card_id);
     for (const id of snapshot.references ?? []) linked.add(id);
-    const claimed = new Set((this.db.prepare('SELECT card_id FROM queue_runs WHERE project_id = ?').all(projectId) as Array<{ card_id: string }>).map((item) => item.card_id));
-    return snapshot.cards.filter((item) => item.columnId === todo.id && !item.archivedAt && !linked.has(item.id) && !claimed.has(item.id)).sort((a, b) => a.position - b.position || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+    const claimed = new Set(this.db.prepare(`SELECT card_id FROM queue_runs WHERE project_id = ? AND workflow_id NOT IN (${returnedQueueRuns})`).pluck().all(projectId) as string[]);
+    return waiting.filter((item) => !linked.has(item.id) && !claimed.has(item.id)).sort((a, b) => a.position - b.position || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
   }
   /** To Do in its order, and whether a card waits for another one. Only cards with a prerequisite need a closer look, and each one asks Git many times. */
   * queueLine(projectId: string, routeId = this.projectQueue(projectId).templateWorkflowId): Generator<QueueLineCard> {
@@ -870,6 +875,13 @@ export class StudioStore {
       const missing = blocked ? null : linked.has(card.id) ? queueMissingCode(this, card.id, routeId) : [];
       yield { card, waits: !missing || missing.length > 0, missing };
     }
+  }
+  /** Cards in To Do that belong to a route of their own, or that a person has put away for good. */
+  queueLeavesOut(projectId: string): number {
+    const free = new Set(this.eligibleQueueCards(projectId).map(card => card.id)), snapshot = this.snapshot(projectId), infos = new Set(snapshot.references ?? []);
+    const todo = snapshot.columns.find(isTodoColumn)!.id;
+    const taken = new Set(this.db.prepare(`SELECT card_id FROM queue_runs WHERE project_id = ? AND workflow_id NOT IN (SELECT workflow_id FROM queue_run_skips)`).pluck().all(projectId) as string[]);
+    return snapshot.cards.filter(card => card.columnId === todo && !card.archivedAt && !infos.has(card.id) && !free.has(card.id) && !taken.has(card.id)).length;
   }
   private firstQueueCards(projectId: string, limit: number, waiting: boolean, routeId?: string): Card[] {
     if (!Number.isInteger(limit) || limit < 1 || limit > 20) throw new Error('Invalid queue preview size.');
@@ -897,6 +909,7 @@ export class StudioStore {
       if (template.plan) throw new Error('Choose a standalone route for the queue.');
       if (template.projectId !== projectId) throw new Error('Workflow-Vorlage gehört zu einem anderen Projekt.');
       const card = this.card(cardId);
+      this.endReturnedQueueRun(projectId, cardId);
       const flow = this.createWorkflow({ projectId, name: `${template.name}: ${card.title}`.slice(0, 200), cardIds: [cardId],
         steps: template.steps.map((step) => ({ ...step, id: randomUUID(), ...(ownFolder && step.agentId && { useWorktree: true }) })) });
       const activation = this.db.prepare('SELECT id FROM queue_activations WHERE project_id = ? AND ended_at IS NULL ORDER BY rowid DESC LIMIT 1')
@@ -908,6 +921,33 @@ export class StudioStore {
         activeWorkflowIds: [...queueWorkflowIds(queue), flow.id], pauseReason: null });
       return flow;
     })();
+  }
+
+  /** The card begins again from To Do, so its earlier route is over. Its runs stay in the history. */
+  private endReturnedQueueRun(projectId: string, cardId: string): void {
+    const old = this.db.prepare('SELECT workflow_id FROM queue_runs WHERE project_id = ? AND card_id = ?').pluck().get(projectId, cardId) as string | undefined;
+    if (!old) return;
+    this.db.prepare("UPDATE workflow_step_haltpoints SET state = 'cancelled', closed_at = ? WHERE workflow_id = ? AND state IN ('requested', 'reached')").run(now(), old);
+    this.db.prepare("UPDATE workflows SET state = 'cancelled', updated_at = ? WHERE id = ? AND state <> 'done'").run(now(), old);
+    for (const table of ['queue_run_holds', 'queue_launch_retries', 'queue_runs']) this.db.prepare(`DELETE FROM ${table} WHERE workflow_id = ?`).run(old);
+  }
+
+  /** Cards back in To Do begin again, so the queue does not go on with their earlier route. */
+  releaseReturnedQueueCards(projectId: string): void {
+    const active = queueWorkflowIds(this.projectQueue(projectId)), returned = new Set(this.db.prepare(returnedQueueRuns).pluck().all() as string[]);
+    if (active.some(id => returned.has(id))) this.saveActiveQueueWorkflows(projectId, active.filter(id => !returned.has(id)));
+  }
+
+  /** The plain switch has one agent for all cards. A step that starts again takes the one that is chosen there now. */
+  followQueueRoute(workflowId: string): void {
+    const used = this.db.prepare(`SELECT a.template_workflow_id FROM queue_runs q JOIN queue_activations a ON a.id = q.activation_id WHERE q.workflow_id = ?`).pluck().get(workflowId) as string | null | undefined;
+    const row = used && this.db.prepare('SELECT * FROM workflows WHERE id = ?').get(used) as WorkflowRow | undefined;
+    if (!row || !isQueueRoute(workflow(row))) return;
+    const { steps } = workflow(row), flow = this.workflow(workflowId);
+    this.db.prepare('UPDATE workflows SET steps_json = ? WHERE id = ?').run(json(flow.steps.map((step, index) => {
+      const now = steps[index];
+      return index < flow.currentStep || !step.agentId || !now?.agentId ? step : { ...step, agentId: now.agentId, model: now.model, effort: now.effort };
+    })), workflowId);
   }
 
   /** A card that the queue claimed, waits for a person and has no agent any more. */
@@ -958,12 +998,14 @@ export class StudioStore {
     const ids = this.db.prepare(`SELECT h.workflow_id FROM queue_run_holds h JOIN queue_runs q ON q.workflow_id = h.workflow_id
       JOIN workflows w ON w.id = h.workflow_id WHERE q.project_id = ? AND h.kind = 'route' AND w.state IN ('running', 'done') ORDER BY h.held_at, h.rowid`)
       .pluck().all(projectId) as string[];
-    if (!ids.length) return [];
-    this.db.transaction(() => {
-      this.db.prepare('DELETE FROM queue_run_holds WHERE workflow_id IN (SELECT value FROM json_each(?))').run(json(ids));
-      this.saveActiveQueueWorkflows(projectId, [...new Set([...queueWorkflowIds(this.projectQueue(projectId)), ...ids])]);
-    }).immediate();
+    if (ids.length) this.takeBackQueueCards(projectId, ids);
     return ids;
+  }
+  takeBackQueueCards(projectId: string, workflowIds: string[]): void {
+    this.db.transaction(() => {
+      this.db.prepare('DELETE FROM queue_run_holds WHERE workflow_id IN (SELECT value FROM json_each(?))').run(json(workflowIds));
+      this.saveActiveQueueWorkflows(projectId, [...new Set([...queueWorkflowIds(this.projectQueue(projectId)), ...workflowIds])]);
+    }).immediate();
   }
 
   /** Changes only which routes the queue is working on. */
@@ -1588,6 +1630,7 @@ export class StudioStore {
     if (skip) value.queueSkip = { reason: skip.reason, at: skip.skipped_at };
     const hold = this.db.prepare(`SELECT reason, held_at FROM (${openQueueHolds}) WHERE workflow_id = ?`).get(value.id) as { reason: string; held_at: string } | undefined;
     if (hold) value.queueHold = { reason: hold.reason, at: hold.held_at };
+    if (['draft', 'paused', 'done'].includes(value.state) && this.db.prepare(`${returnedQueueRuns} AND w.id = ?`).get(value.id)) value.queueReturned = true;
     if (value.state !== 'paused') return value;
     const step = value.steps[value.currentStep];
     const progress = this.workflowProgress(value.id, value.currentStep);

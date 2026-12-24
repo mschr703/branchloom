@@ -2,20 +2,20 @@ import { useEffect, useId, useMemo, useState, type FormEvent } from 'react';
 import { ArrowRight, ListVideo, Pause, X } from 'lucide-react';
 import { queueWorkflowIds, type QueueOutlook } from '../../shared/queue-cards';
 import { isQueueRoute, isTodoColumn, usualQueueColumns } from '../../shared/queue-route';
-import type { ColumnEffort, ProjectSnapshot, Workflow } from '../../shared/types';
+import type { AgentPreset, ColumnEffort, ProjectSnapshot, Workflow } from '../../shared/types';
 import { workflowPlanAgentReady } from '../../shared/workflow-plan';
 import { languageLocale, type LanguagePreference } from '../language';
 import { shownFailure } from '../phrase-book';
 import { useModalDialog } from '../use-modal-dialog';
+import { AgentAvailability, useAgentAvailability } from './AgentAvailability';
 import { agentOptionLabel } from './AgentIdentity';
 import { AgentModelFields, useCodexModels } from './AgentSetup';
-import { QueueTakenCards, QueueWidthNote } from './QueueCards';
+import { leftOutText, QueueTakenCards, QueueWidthNote } from './QueueCards';
 import { QueueStartPreview } from './QueueStartPreview';
 import { queueCardsText } from './queue-cards-language';
 import { queueSwitchText } from './queue-switch-language';
 import type { Mutate } from './shared';
 import { workflowLabels } from './workflow-language';
-import { workflowPauseDescription } from './workflow-pause';
 import './queue-switch.css';
 
 const DAY = 24;
@@ -84,8 +84,12 @@ export function QueueSwitchDialog({ snapshot, mutate, language, onOpenCard, onOp
 
   const [work, setWork] = useState(() => later.find(column => column.id === plain?.steps[0]?.columnId)?.id ?? usual.work);
   const [done, setDone] = useState(() => later.find(column => column.id === plain?.steps[1]?.columnId)?.id ?? usual.done);
-  const [agentId, setAgentId] = useState(() => known(plain?.steps[0]?.agentId) ?? known(columns.find(column => column.id === usual.work)?.agentId)
-    ?? known([...snapshot.sessions].sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0]?.agentId) ?? agents[0]?.id ?? '');
+  const [chosenAgent, setAgentId] = useState(() => known(plain?.steps[0]?.agentId) ?? known(columns.find(column => column.id === usual.work)?.agentId)
+    ?? known([...snapshot.sessions].sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0]?.agentId));
+  const lookup = useAgentAvailability(agents, project.id);
+  // Without an earlier choice an agent that can start on this computer comes first.
+  const agentId = chosenAgent ?? (agents.find(agent => lookup.status(agent) === 'found') ?? agents[0])?.id ?? '';
+  const agent = agents.find(item => item.id === agentId), lost = ['missing', 'unresolved'].includes(lookup.status(agent) ?? '');
   const [model, setModel] = useState(plain?.steps[0]?.model ?? '');
   const [effort, setEffort] = useState<ColumnEffort | ''>(plain?.steps[0]?.effort ?? '');
   const [routeId, setRouteId] = useState(() => routes.some(item => item.id === queue.templateWorkflowId) ? queue.templateWorkflowId! : '');
@@ -102,20 +106,27 @@ export function QueueSwitchDialog({ snapshot, mutate, language, onOpenCard, onOp
   useEffect(() => { if (width?.set === wanted) setWanted(undefined); }, [width?.set, wanted]);
   const off = queue.state === 'off', running = queue.state === 'running';
   const possible = columns.some(isTodoColumn) && later.length > 1;
-  const ready = !busy && possible && (!off || Boolean(routeId) || Boolean(agentId && work && done && work !== done));
+  const complete = Boolean(agentId && work && done && work !== done);
+  const ready = !busy && possible && (!off || Boolean(routeId) || complete);
   const saved = snapshot.workflows.find(item => item.id === queue.templateWorkflowId);
 
+  const agentName = (item: AgentPreset) => {
+    const name = item.role ? agentOptionLabel(item, item.role, language) : item.name;
+    return ['missing', 'unresolved'].includes(lookup.status(item) ?? '') ? lookup.label(item, name) : name;
+  };
   async function change(action: () => Promise<unknown>) {
     setBusy(true);
     try { return await mutate(action); } finally { setBusy(false); }
   }
+  /** Null when it could not be saved. */
+  const saveRoute = () => change(() => window.studio.saveQueueRoute({ projectId: project.id, name: plain?.name ?? t('Automatik'),
+    workColumnId: work, doneColumnId: done, agentId, model: model.trim() || null, effort: effort || null })) as Promise<Workflow | null>;
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!ready || running) return;
     let templateId: string | null = off ? routeId : queue.templateWorkflowId;
     if (!templateId) {
-      const route = await change(() => window.studio.saveQueueRoute({ projectId: project.id, name: plain?.name ?? t('Automatik'),
-        workColumnId: work, doneColumnId: done, agentId, model: model.trim() || null, effort: effort || null })) as Workflow | null;
+      const route = await saveRoute();
       if (!route) return;
       templateId = route.id;
     }
@@ -127,8 +138,8 @@ export function QueueSwitchDialog({ snapshot, mutate, language, onOpenCard, onOp
     <h3>{t('Als Nächstes')}</h3>
     {answer?.error ? <p role="alert">{shownFailure(language, answer.error)}</p>
       : !outlook ? <p role="status">{w('loading')}</p>
-        : outlook.next.length ? <ol>{outlook.next.slice(0, SHOWN).map(card => <li key={card.id}>{card.title}</li>)}</ol>
-          : <p>{t('In To Do liegt keine freie Karte.')}</p>}
+        : outlook.next.length ? <><ol>{outlook.next.slice(0, SHOWN).map(card => <li key={card.id}>{card.title}</li>)}</ol>{outlook.next.length > SHOWN ? <p>{t('… und weitere')}</p> : null}</>
+          : <p>{outlook.leftOut ? leftOutText(outlook.leftOut, language) : t('In To Do liegt keine freie Karte.')}</p>}
     {outlook?.waiting.cards.length ? <p>{t('{0} {0|Karte wartet|Karten warten} auf eine andere.', outlook.waiting.cards.length)}</p> : null}
   </section>;
 
@@ -160,10 +171,11 @@ export function QueueSwitchDialog({ snapshot, mutate, language, onOpenCard, onOp
           {agents.length ? <div className="queue-switch-agent">
             <label>{t('Agent')}<select value={agentId} onChange={event => { setAgentId(event.target.value); setModel(''); setEffort(''); }}>
               {agentId ? null : <option value="">{t('Agent wählen')}</option>}
-              {agents.map(agent => <option key={agent.id} value={agent.id}>{agent.role ? agentOptionLabel(agent, agent.role, language) : agent.name}</option>)}
+              {agents.map(item => <option key={item.id} value={item.id}>{agentName(item)}</option>)}
             </select></label>
-            <AgentModelFields profile={agents.find(agent => agent.id === agentId)} model={model} effort={effort} codex={codex} place="card-run"
+            <AgentModelFields profile={agent} model={model} effort={effort} codex={codex} place="card-run"
               onModel={setModel} onEffort={setEffort} />
+            {lost ? <AgentAvailability key={agentId} agent={agent} lookup={lookup} disabled={busy} /> : null}
           </div> : <p className="inline-note" role="status">{t('Richte zuerst unter „Agenten“ einen Agenten ein.')}</p>}
           {Object.keys(snapshot.cardAgents ?? {}).length ? <p className="queue-switch-hint">{t('Hat eine Karte einen eigenen Agenten, nimmt sie den.')}</p> : null}
           <label>{t('Der Agent arbeitet in')}<select value={work} onChange={event => setWork(event.target.value)}>
@@ -178,7 +190,8 @@ export function QueueSwitchDialog({ snapshot, mutate, language, onOpenCard, onOp
       {!off && saved ? <p className="queue-switch-route"><strong>{saved.name}</strong>{saved.steps.map(step => columns.find(column => column.id === step.columnId)?.name).filter(Boolean).join(' → ')}
         {running && queue.runUntil ? <span>{t('Bis {0}', new Date(queue.runUntil).toLocaleString(languageLocale(language), { weekday: 'short', hour: '2-digit', minute: '2-digit' }))}</span> : null}</p> : null}
       {queue.pauseReason ? <p className="inline-note" role="status">{shownFailure(language, queue.pauseReason)}</p> : null}
-      <QueueTakenCards snapshot={snapshot} language={language} pauseDescription={workflow => workflowPauseDescription(workflow, language)} onOpenCard={onOpenCard && (id => { onClose(); onOpenCard(id); })} />
+      <QueueTakenCards snapshot={snapshot} language={language} mutate={mutate} beforeRetry={off && !routeId ? async () => !complete || Boolean(await saveRoute()) : undefined}
+        onOpenCard={onOpenCard && (id => { onClose(); onOpenCard(id); })} />
       {next}
       <footer>
         {onOpenRules ? <button type="button" className="text-button" onClick={() => { onClose(); onOpenRules(); }}>{t('Tests und weitere Regeln')}</button> : null}

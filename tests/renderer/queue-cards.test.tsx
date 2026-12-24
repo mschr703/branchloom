@@ -33,10 +33,10 @@ const snapshot = (queue: Partial<ProjectSnapshot['queue']>, workflows: Workflow[
   sessions: [], workflows: [template, ...workflows], notes: [],
   queue: { projectId: 'project', state: 'running', templateWorkflowId: 'template', activeWorkflowId: null, pauseReason: null, completedCount: 0, updatedAt: at, ...queue },
 });
-const outlook = (more: Partial<QueueOutlook> = {}): QueueOutlook => ({ width: { cards: 4, set: 4, reason: null }, deviceLimit: null, next: [], waiting: { cards: [], more: false }, ...more });
-const mutate = async <T,>(action: () => Promise<T>) => action();
+const outlook = (more: Partial<QueueOutlook> = {}): QueueOutlook => ({ width: { cards: 4, set: 4, reason: null }, deviceLimit: null, next: [], waiting: { cards: [], more: false }, leftOut: 0, ...more });
+const mutate = async <T,>(action: () => Promise<T>) => { try { return await action(); } catch { return null; } };
 const studio = (answer: QueueOutlook) => ({
-  queueOutlook: vi.fn(async () => answer), setProjectRunCapacity: vi.fn(async () => 2), skipQueuedCard: vi.fn(async () => ({})),
+  queueOutlook: vi.fn(async () => answer), setProjectRunCapacity: vi.fn(async () => 2), skipQueuedCard: vi.fn(async () => ({})), retryQueueCard: vi.fn(async () => ({})),
   queueResults: vi.fn(async () => ({ projectId: 'project', total: 0, truncated: false, counts: { done: 0, 'needs-attention': 0, running: 0, skipped: 0, pending: 0 },
     items: [], latestActivation: null, latestItems: [], latestTruncated: false })),
   workflowAgentSettings: vi.fn(async () => ({ agentId: null, model: null, effort: null })), detectAgents: vi.fn(async () => []),
@@ -105,12 +105,13 @@ describe('the number of cards at once', () => {
 describe('the cards of the queue', () => {
   it('shows every card in work with its own state', async () => {
     const { part, opened } = await page(snapshot({ activeWorkflowId: active[0]!, activeWorkflowIds: active }, busy));
-    const [first, second, third, fourth] = rows(part('active'));
+    const [first, second, third, ...more] = rows(part('active'));
     expect(first).toContain('Tomaten'); expect(first).toContain('Schritt 1 von 2 · Executing');
-    expect(second).toContain('Gurken'); expect(second).toContain('wartet auf deine Bestätigung');
-    expect(third).toContain('Kürbis'); expect(third).toContain('Das Ergebnis wird geprüft.');
-    expect(fourth).toContain('Salat'); expect(fourth).toContain('Nutzungslimit');
-    expect([...part('active')!.querySelectorAll('a')].map(link => link.getAttribute('href'))).toEqual(active.map(id => `#workflow-${id}`));
+    expect(second).toContain('Kürbis'); expect(second).toContain('Das Ergebnis wird geprüft.');
+    expect(third).toContain('Salat'); expect(third).toContain('Nutzungslimit');
+    expect(more).toEqual([]);
+    expect(rows(part('finished'))).toEqual([expect.stringContaining('Gurken')]);
+    expect([...part('active')!.querySelectorAll('a')].map(link => link.getAttribute('href'))).toEqual(['a', 'c', 'd'].map(id => `#workflow-flow-${id}`));
     expect(part('active')!.textContent).not.toContain('überspringen');
     await press(part('active')!, 'li button');
     expect(opened).toHaveBeenCalledExactlyOnceWith('a');
@@ -133,10 +134,11 @@ describe('the cards of the queue', () => {
   it('skips each of the paused cards on its own once the queue is stopped', async () => {
     const paused = [flow('a', { state: 'paused', pauseReason: 'review' }), flow('b', { state: 'paused', pauseReason: 'review' })];
     const { api, host, part } = await page(snapshot({ state: 'paused', activeWorkflowId: 'flow-a', activeWorkflowIds: ['flow-a', 'flow-b', 'flow-c'] }, [...paused, flow('c')]));
-    const buttons = [...part('active')!.querySelectorAll('button')].filter(button => button.textContent === 'Endgültig überspringen');
+    const buttons = [...part('held')!.querySelectorAll('button')].filter(button => button.textContent === 'Endgültig überspringen');
     expect(buttons).toHaveLength(2);
     await act(async () => buttons[1]!.click());
     expect(host.querySelector('.dialog strong')!.textContent).toBe('Gurken');
+    expect(host.querySelector('.dialog')!.textContent).toContain('Eine angehaltene Queue bleibt angehalten, bis du sie ausdrücklich aktivierst.');
     await act(async () => {
       const field = host.querySelector<HTMLTextAreaElement>('.dialog textarea')!;
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'Nicht mehr nötig');
@@ -157,8 +159,81 @@ describe('the cards of the queue', () => {
     expect(first).not.toContain('sobald du die Karte verschiebst');
     expect(second).toContain('Gurken'); expect(second).toContain(failedTest); expect(second).toContain('sobald du die Karte verschiebst');
     expect(second).not.toContain('Endgültig überspringen');
-    expect(host.querySelector('#workflow-flow-a')!.textContent).toContain('Zur Seite gelegt');
+    expect(host.querySelector('#workflow-flow-a')!.textContent).toContain('Nicht fertig geworden');
     expect(host.querySelector('#workflow-flow-b')!.textContent).toContain(failedTest);
+  });
+
+  const run = (id: string, state: 'failed' | 'exited' | 'stopped', exitCode: number | null) => ({ id: `run-${id}`, projectId: 'project', cardId: id, agentId: 'agent', state, startedAt: at, endedAt: at, exitCode, output: '' });
+  const interrupted = 'Agentenlauf prüfen; ein erneuter Start kann eine Aktion wiederholen.';
+  const stuck = [flow('a', { state: 'paused', pauseReason: 'review', queueHold: { reason: interrupted, at } }), flow('b', { state: 'paused', pauseReason: 'review' }),
+    flow('c', { state: 'draft', queueHold: { reason: 'x', at: '2028-01-01T09:00:00.000Z' }, startError: { message: 'Projektordner wurde nicht gefunden.', at } })];
+  const stopped = { ...snapshot({ state: 'off', activeWorkflowId: 'flow-b', activeWorkflowIds: ['flow-b'] }, stuck), sessions: [run('a', 'exited', 1), run('b', 'stopped', null)] };
+
+  it('lists cards that failed or were interrupted apart from those in work, with a plain reason', async () => {
+    const { part } = await page(stopped);
+    expect(part('active')).toBeNull();
+    expect(part('held')!.textContent).toContain('Nicht fertig geworden');
+    expect(part('held')!.textContent).toContain('Ein neuer Versuch kann wiederholen, was der Agent schon getan hat.');
+    expect(part('held')!.textContent).not.toContain('macht ohne diese Karten weiter');
+    const said = Object.fromEntries(rows(part('held')).map(text => [text.slice(0, 3), text]));
+    expect(said.Tom).toContain('Der Lauf des Agenten ist fehlgeschlagen.');
+    expect(said.Gur).toContain('Der Lauf wurde unterbrochen.');
+    expect(said['Kür']).toContain('Projektordner wurde nicht gefunden.');
+    expect(part('held')!.textContent).not.toContain(interrupted);
+  });
+
+  it('tries one card again from its row, with what the person has seen', async () => {
+    const { api, part } = await page(stopped);
+    let finish = () => {};
+    api.retryQueueCard.mockImplementation(() => new Promise(resolve => { finish = () => resolve({}); }));
+    const again = () => [...part('held')!.querySelectorAll<HTMLButtonElement>('li button')].filter(button => button.textContent === 'Noch einmal versuchen');
+    expect(again().map(button => button.getAttribute('aria-label')).sort()).toEqual(['Gurken', 'Kürbis', 'Tomaten'].map(title => `Noch einmal versuchen: ${title}`));
+    await act(async () => again().find(button => button.getAttribute('aria-label')!.endsWith('Gurken'))!.click());
+    expect(api.retryQueueCard).toHaveBeenCalledExactlyOnceWith({ projectId: 'project', workflowId: 'flow-b', expected: { state: 'paused', currentStep: 0, pauseReason: 'review', updatedAt: at } });
+    expect(again().every(button => button.disabled)).toBe(true);
+    await act(async () => finish());
+    expect(again().some(button => button.disabled)).toBe(false);
+  });
+
+  it('tries all of them again, also when one of them cannot start', async () => {
+    const { api, part } = await page(stopped);
+    api.retryQueueCard.mockRejectedValueOnce(new Error('Workflow changed. Review the current step before continuing.'));
+    await press(part('held')!, '.queue-cards-again');
+    expect(new Set(api.retryQueueCard.mock.calls.map(([input]: [{ workflowId: string }]) => input.workflowId))).toEqual(new Set(['flow-a', 'flow-b', 'flow-c']));
+    await clearShown();
+    const single = await page(snapshot({}, [stuck[0]!]));
+    expect(single.part('held')!.querySelector('.queue-cards-again')).toBeNull();
+  });
+
+  it('offers no new try where none is possible', async () => {
+    const { part } = await page(snapshot({ activeWorkflowId: active[0]!, activeWorkflowIds: active }, [...busy, flow('a', { id: 'held', state: 'done', queueHold: { reason: failedTest, at } })]));
+    for (const name of ['active', 'finished', 'held']) expect(part(name)!.textContent).not.toContain('Noch einmal versuchen');
+    expect(part('held')!.textContent).not.toContain('Ein neuer Versuch');
+  });
+
+  it('calls what it has begun not work while nothing runs', async () => {
+    const waits = [flow('a', { state: 'paused', pauseReason: 'user' })];
+    const { part } = await page(snapshot({ state: 'off', activeWorkflowId: 'flow-a', activeWorkflowIds: ['flow-a'] }, waits));
+    expect(part('active')!.querySelector('strong')!.textContent).toBe('Schon begonnen');
+    await clearShown();
+    expect((await page(snapshot({ activeWorkflowId: 'flow-a', activeWorkflowIds: ['flow-a'] }, [flow('a')]))).part('active')!.querySelector('strong')!.textContent).toBe('In Arbeit');
+  });
+
+  it('leaves out a card that is back in To Do, because it is up next', async () => {
+    const back = [flow('a', { state: 'paused', pauseReason: 'review', queueReturned: true }), flow('b', { state: 'paused', pauseReason: 'manual', currentStep: 1, queueReturned: true, queueHold: { reason: 'x', at } })];
+    const { host, part } = await page(snapshot({ state: 'off', activeWorkflowId: 'flow-a', activeWorkflowIds: ['flow-a'] }, back), outlook({ next: [{ id: 'a', title: 'Tomaten' }] }));
+    expect([part('active'), part('finished'), part('held')]).toEqual([null, null, null]);
+    expect(rows(part('next'))).toEqual(['Tomaten']);
+    expect(host.querySelector('#workflow-flow-a .state-badge')!.textContent).toBe('Zurück in To Do');
+    expect(host.querySelector('#workflow-flow-a .workflow-actions')!.textContent).toContain('Die Automatik beginnt diese Karte von vorn');
+  });
+
+  it('says why cards in To Do are not taken', async () => {
+    const { part } = await page(snapshot({}), outlook({ leftOut: 2 }));
+    expect(part('next')!.textContent).toContain('2 Karten in To Do haben einen eigenen Ablauf oder wurden übersprungen. Die Automatik nimmt sie nicht.');
+    expect(part('next')!.textContent).not.toContain('Keine freie To-Do-Karte vorhanden.');
+    await clearShown();
+    expect((await page(snapshot({}), outlook({ leftOut: 1 }))).part('next')!.textContent).toContain('Eine Karte in To Do hat einen eigenen Ablauf oder wurde übersprungen.');
   });
 
   it('shows the first five of many cards set aside and the rest on request', async () => {
@@ -203,6 +278,20 @@ describe('the cards of the queue', () => {
 });
 
 describe('the decisions', () => {
+  it('leaves out a card that is back in To Do', () => {
+    const back = { state: 'paused' as const, pauseReason: 'review' as const, queueReturned: true as const };
+    expect(decisionItems(snapshot({}, [flow('a', back), flow('b', { ...back, state: 'done', queueHold: { reason: failedTest, at } })]))).toEqual([]);
+  });
+
+  it('offers the new try only for cards of the queue', () => {
+    const failed = { state: 'paused' as const, pauseReason: 'review' as const };
+    const items = decisionItems(snapshot({ activeWorkflowId: 'flow-b', activeWorkflowIds: ['flow-b'] }, [flow('a', { ...failed, queueHold: { reason: 'x', at } }), flow('b', failed), flow('c', failed), flow('d', { ...failed, queueHold: { reason: 'x', at }, pauseReason: 'approval' })]));
+    expect(Object.fromEntries(items.map(item => [item.workflowId, item.retry?.workflowId]))).toEqual({ 'flow-a': 'flow-a', 'flow-b': 'flow-b', 'flow-c': undefined, 'flow-d': undefined });
+    const first = items.find(item => item.workflowId === 'flow-a')!;
+    expect(first).toMatchObject({ title: 'Tomaten', context: 'Executing · Codex', reason: 'x Ein neuer Versuch kann wiederholen, was der Agent schon getan hat.', nextAction: '' });
+    expect(first.retry!.expected).toEqual({ state: 'paused', currentStep: 0, pauseReason: 'review', updatedAt: at });
+  });
+
   it('names a card whose result did not pass', () => {
     const items = decisionItems(snapshot({}, [flow('a', { state: 'done', queueHold: { reason: failedTest, at } })]));
     expect(items).toHaveLength(1);
@@ -224,6 +313,7 @@ describe('the decisions', () => {
 });
 
 describe('the start of a queue with several cards', () => {
+  const stuckAgain = [flow('b', { id: 'again', state: 'paused', pauseReason: 'review', queueHold: { reason: 'x', at } }), flow('c', { id: 'returned', state: 'paused', pauseReason: 'review', queueReturned: true })];
   const plan: QueueStartPlan = { width: { cards: 4, set: 4, reason: null }, deviceLimit: 2,
     waiting: { more: false, cards: [{ id: 'b', title: 'Gurken', waitsFor: [{ title: 'Tomaten', state: 'open' }] }] },
     begun: [{ id: 'c', title: 'Kürbis', setAside: true }, { id: 'd', title: 'Salat', setAside: false }] };
@@ -267,9 +357,10 @@ describe('the start of a queue with several cards', () => {
     expect(leftInGerman(host, language, queueCardsText, names)).toEqual([]);
     await clearShown();
     const { part } = await page(snapshot({ activeWorkflowId: active[0]!, activeWorkflowIds: active }, [...busy,
-      flow('a', { id: 'held', state: 'done', queueHold: { reason: failedTest, at } }), flow('a', { id: 'route', state: 'paused', pauseReason: 'user', queueHold: { reason: 'Die Karte ist angehalten. Setze sie fort, wenn sie weiterlaufen soll.', at } })]),
-    outlook({ deviceLimit: 1, waiting: { more: true, cards: [{ id: 'b', title: 'Gurken', waitsFor: (['result', 'project', 'behind', 'unknown'] as const).map(state => ({ title: 'Bohnen', state })) }] } }), language);
-    for (const name of ['width', 'active', 'held', 'next', 'waiting']) expect(leftInGerman(part(name)!, language, queueCardsText, names)).toEqual([]);
+      flow('a', { id: 'held', state: 'done', queueHold: { reason: failedTest, at } }), flow('a', { id: 'route', state: 'paused', pauseReason: 'user', queueHold: { reason: 'Die Karte ist angehalten. Setze sie fort, wenn sie weiterlaufen soll.', at } }), ...stuckAgain]),
+    outlook({ leftOut: 2, deviceLimit: 1, waiting: { more: true, cards: [{ id: 'b', title: 'Gurken', waitsFor: (['result', 'project', 'behind', 'unknown'] as const).map(state => ({ title: 'Bohnen', state })) }] } }), language);
+    for (const name of ['width', 'active', 'finished', 'held', 'next', 'waiting']) expect(leftInGerman(part(name)!, language, queueCardsText, names)).toEqual([]);
+    expect(leftInGerman(part('held')!.ownerDocument.querySelector<HTMLElement>('#workflow-returned')!, language, queueCardsText, names)).toEqual([]);
     expect(part('held')!.textContent).not.toMatch(/nicht bestanden|angehalten/);
   });
 });

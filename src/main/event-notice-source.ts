@@ -5,6 +5,7 @@ import { projectPauseRequested } from './project-pause';
 import type { FinishedProposal } from './project-planning-service';
 import { IDLE_QUEUE_RESTART_PAUSE_REASON, IDLE_RECONNECT_PAUSE_REASON } from './queue-activations';
 import type { StudioStore } from './store';
+import { returnedQueueRuns } from './queue-holds';
 import { limitedQueues, limitedWorkflows } from './usage-limit-route';
 import { undecidedLimits } from './usage-limit-wait';
 
@@ -81,7 +82,7 @@ export function noticeSources(store: StudioStore, kind: EventKind, since: string
     case 'waiting': {
       const paused = (row: Row) => projectPauseRequested(store, row.projectId);
       const flows = read("w.id, w.name AS title, w.updated_at AS at, NULL AS agentId, '' AS cardId", 'workflows w JOIN projects p ON p.id = w.project_id',
-        `w.state = 'paused' AND NOT EXISTS (SELECT 1 FROM queue_run_skips k WHERE k.workflow_id = w.id) AND w.id NOT IN (${limitedWorkflows})`).filter((row) => !paused(row)).flatMap((row) => {
+        `w.state = 'paused' AND NOT EXISTS (SELECT 1 FROM queue_run_skips k WHERE k.workflow_id = w.id) AND w.id NOT IN (${limitedWorkflows}) AND w.id NOT IN (${returnedQueueRuns})`).filter((row) => !paused(row)).flatMap((row) => {
         const flow = store.workflow(row.id);
         // Pausing or stopping a run also leaves the step for review. The person already knows about that.
         const stopped = flow.pauseReason === 'review' && store.workflowProgress(flow.id, flow.currentStep)

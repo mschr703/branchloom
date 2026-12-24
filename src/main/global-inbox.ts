@@ -2,7 +2,7 @@ import type { GlobalInboxItem, GlobalInboxPage, GlobalInboxQuery } from '../shar
 import type { StudioStore } from './store';
 import { designInvitationSources } from './design-invitations';
 import { waitingCards, workflowLeaves } from './phase-rules';
-import { openQueueHolds } from './queue-holds';
+import { openQueueHolds, returnedQueueRuns } from './queue-holds';
 import { limitedQueues, limitedWorkflows } from './usage-limit-route';
 import { undecidedLimits } from './usage-limit-wait';
 
@@ -51,7 +51,7 @@ export function globalInboxItems(store: StudioStore, input: GlobalInboxQuery = {
     FROM workflows w JOIN projects p ON p.id = w.project_id
     LEFT JOIN queue_run_skips skipped ON skipped.workflow_id = w.id
     LEFT JOIN workflow_start_errors start_error ON start_error.workflow_id = w.id
-    WHERE w.state = 'paused' AND skipped.workflow_id IS NULL AND w.id NOT IN (${limitedWorkflows})
+    WHERE w.state = 'paused' AND skipped.workflow_id IS NULL AND w.id NOT IN (${limitedWorkflows}) AND w.id NOT IN (${returnedQueueRuns})
   ), all_items AS (
     SELECT id, kind, category, project_id, project_name, source_id, title, detail, recorded_at, agent_id FROM flows
     WHERE finished_card IS NULL OR category <> 'manual'

@@ -25,7 +25,7 @@ describe('what the queue will do', () => {
       waiting: { more: false, cards: [
         { id: f.id('Karte 2'), title: 'Karte 2', waitsFor: [{ title: 'Karte 1', state: 'open' }] },
         { id: f.id('Karte 4'), title: 'Karte 4', waitsFor: [{ title: 'Karte 1', state: 'open' }, { title: 'Karte 3', state: 'open' }] },
-      ] } });
+      ] }, leftOut: 0 });
     f.start();
     await f.succeed('Karte 1');
     f.store.moveCard({ id: f.id('Karte 3'), columnId: f.columns.at(-1)!.id });

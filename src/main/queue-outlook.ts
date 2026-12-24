@@ -32,8 +32,8 @@ export function goesOnWithQueue(store: StudioStore, flow: Workflow): boolean {
 /** The cards from before the pause and what a new start does with them. */
 export function begunQueueCards(store: StudioStore, projectId: string): BegunQueueCard[] {
   const queue = store.projectQueue(projectId), several = queueTakesSeveral(store, projectId);
-  return queueWorkflowIds(queue).map((id) => {
-    const flow = store.workflow(id), card = store.card(flow.cardIds[0]!);
+  return queueWorkflowIds(queue).map(id => store.workflow(id)).filter(flow => !flow.queueReturned).map((flow) => {
+    const card = store.card(flow.cardIds[0]!);
     return { id: card.id, title: card.title, setAside: several ? !goesOnWithQueue(store, flow)
       : queue.continueBlocked === true && needsPerson(flow) && !store.activeSessionForProject(projectId) };
   });
@@ -62,5 +62,6 @@ export function queueOrder(store: StudioStore, projectId: string, limit: number,
 /** Only reads. What the queue would do now, without claiming anything. */
 export function queueOutlook(store: StudioStore, projectId: string): QueueOutlook {
   const { next, waiting } = queueOrder(store, projectId, SHOWN);
-  return { width: queueWidth(store, projectId), deviceLimit: deviceRunLimit(store.db), next: next.map(({ id, title }) => ({ id, title })), waiting };
+  return { width: queueWidth(store, projectId), deviceLimit: deviceRunLimit(store.db), next: next.map(({ id, title }) => ({ id, title })), waiting,
+    leftOut: store.queueLeavesOut(projectId) };
 }

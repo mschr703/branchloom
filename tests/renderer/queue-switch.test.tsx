@@ -27,7 +27,7 @@ const snapshot = (queue: Partial<ProjectSnapshot['queue']> = {}, more: Partial<P
   queue: { projectId: 'project', state: 'off', templateWorkflowId: null, activeWorkflowId: null, pauseReason: null, completedCount: 0, updatedAt: null, continueBlocked: false, autoResumeIdle: false, runUntil: null, ...queue },
   ...more,
 } as ProjectSnapshot);
-const outlook = (more: Partial<QueueOutlook> = {}): QueueOutlook => ({ width: { cards: 4, set: 4, reason: null }, deviceLimit: null, next: [{ id: 'd', title: 'Bohnen' }], waiting: { cards: [], more: false }, ...more });
+const outlook = (more: Partial<QueueOutlook> = {}): QueueOutlook => ({ width: { cards: 4, set: 4, reason: null }, deviceLimit: null, next: [{ id: 'd', title: 'Bohnen' }], waiting: { cards: [], more: false }, leftOut: 0, ...more });
 const session = (id: string, cardId: string, state: 'running' | 'exited' = 'running') => ({ id, cardId, projectId: 'project', agentId: 'agent', state, startedAt: at }) as ProjectSnapshot['sessions'][number];
 
 const methods = { show: HTMLDialogElement.prototype.showModal, close: HTMLDialogElement.prototype.close };
@@ -37,16 +37,17 @@ beforeEach(() => {
 });
 afterEach(async () => { await clearShown(); HTMLDialogElement.prototype.showModal = methods.show; HTMLDialogElement.prototype.close = methods.close; });
 
-async function board(value: ProjectSnapshot, answer = outlook(), language: LanguagePreference = 'de') {
+async function board(value: ProjectSnapshot, answer = outlook(), language: LanguagePreference = 'de', more: object = {}) {
   const api = {
     queueOutlook: vi.fn(async () => answer), codexModels: vi.fn(async () => []),
-    saveQueueRoute: vi.fn(async () => route), setProjectRunCapacity: vi.fn(async () => undefined), setProjectQueue: vi.fn(async () => value.queue),
+    saveQueueRoute: vi.fn(async () => route), retryQueueCard: vi.fn(async () => route), setProjectRunCapacity: vi.fn(async () => undefined), setProjectQueue: vi.fn(async () => value.queue),
     queueStartPreview: vi.fn(async (input: { templateWorkflowId: string; durationHours: 0 | 1 | 4 | 8; endAt?: string }) => ({
       ...queueStartReview({ ...value, workflows: [route] }, 'route', [card('d', 'Bohnen')], { projectId: 'project', mode: 'workspace' }, { projectId: 'project', mode: 'manual', updatedAt: null }, input.durationHours, 'token') })),
+    ...more,
   };
   const opened = vi.fn(), rules = vi.fn();
   const host = await show(language, api, <QueueSwitchButton snapshot={value} language={language} onOpenCard={opened} onOpenRules={rules}
-    mutate={async <T,>(action: () => Promise<T>) => action()} />);
+    mutate={async <T,>(action: () => Promise<T>) => { try { return await action(); } catch { return null; } }} />);
   return { host, api, opened, rules, button: () => host.querySelector<HTMLButtonElement>('.queue-switch')!, dialog: () => host.querySelector<HTMLDialogElement>('.queue-switch-dialog') };
 }
 const pick = (host: HTMLElement, label: string, value: string) => act(async () => {
@@ -123,7 +124,84 @@ describe('switching the queue on', () => {
   });
 });
 
+describe('the agent of the switch', () => {
+  const found = (id: string, kind: string, status: 'found' | 'missing') => ({ profileId: id, kind, command: kind, available: status === 'found', version: null, status });
+  const missing = async () => [found('agent', 'codex', 'missing'), found('other', 'claude', 'found')];
+  const agent = (host: HTMLElement) => [...host.querySelectorAll('label')].find(item => item.textContent!.startsWith('Agent'))!.querySelector('select')!;
+
+  it('is one whose program is on this computer', async () => {
+    const { host, api, dialog } = await board(snapshot(), outlook(), 'de', { locateAgents: vi.fn(missing) });
+    await press(host, '.queue-switch');
+    expect(agent(dialog()!).value).toBe('other');
+    expect(dialog()!.textContent).not.toContain('Programm fehlt · Wähle');
+    await press(host, '.queue-switch-dialog .primary-button');
+    expect(api.saveQueueRoute).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agentId: 'other' }));
+  });
+
+  it('stays as it was chosen, with a word when its program is missing', async () => {
+    const { host, dialog } = await board(snapshot({}, { workflows: [route] }), outlook(), 'de', { locateAgents: vi.fn(missing) });
+    await press(host, '.queue-switch');
+    expect(agent(dialog()!).value).toBe('agent');
+    expect(agent(dialog()!).selectedOptions[0]!.textContent).toContain('Programm fehlt');
+    expect(dialog()!.textContent).toContain('Programm fehlt · Wähle unter Agenten ein installiertes Programm');
+    await pick(dialog()!, 'Agent', 'other');
+    expect(dialog()!.textContent).not.toContain('Wähle unter Agenten');
+  });
+});
+
+describe('a card that failed', () => {
+  const failed = flow('b', { state: 'paused', pauseReason: 'review', queueHold: { reason: 'x', at } });
+  const again = (host: HTMLElement) => button(host, 'Noch einmal versuchen');
+  const expected = { projectId: 'project', workflowId: 'flow-b', expected: { state: 'paused', currentStep: 0, pauseReason: 'review', updatedAt: at } };
+
+  it('is tried again with the agent that is chosen here', async () => {
+    const { host, api, dialog } = await board(snapshot({}, { workflows: [route, failed] }));
+    await press(host, '.queue-switch');
+    await pick(dialog()!, 'Agent', 'other');
+    await act(async () => again(dialog()!).click());
+    expect(api.saveQueueRoute).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agentId: 'other', workColumnId: 'execute', doneColumnId: 'review' }));
+    expect(api.retryQueueCard).toHaveBeenCalledExactlyOnceWith(expected);
+    expect(api.saveQueueRoute.mock.invocationCallOrder[0]).toBeLessThan(api.retryQueueCard.mock.invocationCallOrder[0]!);
+    expect(dialog()).not.toBeNull();
+  });
+
+  it('is not tried when the choice could not be saved', async () => {
+    const { host, api, dialog } = await board(snapshot({}, { workflows: [route, failed] }));
+    api.saveQueueRoute.mockRejectedValueOnce(new Error('no'));
+    await press(host, '.queue-switch');
+    await act(async () => again(dialog()!).click());
+    expect(api.retryQueueCard).not.toHaveBeenCalled();
+  });
+
+  it('changes nothing about the route of a queue that runs', async () => {
+    const { host, api, dialog } = await board(snapshot({ state: 'running', templateWorkflowId: 'route' }, { workflows: [route, failed] }));
+    await press(host, '.queue-switch');
+    await act(async () => again(dialog()!).click());
+    expect(api.saveQueueRoute).not.toHaveBeenCalled();
+    expect(api.retryQueueCard).toHaveBeenCalledExactlyOnceWith(expected);
+  });
+
+  it('says why nothing is free in To Do', async () => {
+    const { host, dialog } = await board(snapshot(), outlook({ next: [], leftOut: 3 }));
+    await press(host, '.queue-switch');
+    expect(dialog()!.textContent).toContain('3 Karten in To Do haben einen eigenen Ablauf oder wurden übersprungen. Die Automatik nimmt sie nicht.');
+    expect(dialog()!.textContent).not.toContain('In To Do liegt keine freie Karte.');
+  });
+});
+
 describe('the queue while it runs', () => {
+  it('says that more cards follow than it lists', async () => {
+    const next = ['1', '2', '3', '4', '5'].map(id => ({ id, title: `Beet ${id}` }));
+    const { host, dialog } = await board(snapshot(), outlook({ next }));
+    await press(host, '.queue-switch');
+    expect([...dialog()!.querySelectorAll('.queue-switch-next li')].map(item => item.textContent)).toEqual(['Beet 1', 'Beet 2', 'Beet 3', 'Beet 4']);
+    expect(dialog()!.querySelector('.queue-switch-next')!.textContent).toContain('… und weitere');
+    await clearShown();
+    const few = await board(snapshot(), outlook({ next: next.slice(0, 4) }));
+    await press(few.host, '.queue-switch');
+    expect(few.dialog()!.textContent).not.toContain('… und weitere');
+  });
+
   const running = snapshot({ state: 'running', templateWorkflowId: 'route', activeWorkflowId: 'flow-a', activeWorkflowIds: ['flow-a'], runUntil: '2028-01-01T18:00:00.000Z' }, { sessions: [session('1', 'a')], workflows: [route, flow('a'),
     flow('c', { state: 'paused', pauseReason: 'manual', currentStep: 1, queueHold: { reason: 'Workflow wartet auf Bestätigung eines manuellen Schritts.', at } }),
     flow('b', { state: 'paused', pauseReason: 'review', queueHold: { reason: 'Agentenlauf prüfen; ein erneuter Start kann eine Aktion wiederholen.', at } })] });
