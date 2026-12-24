@@ -8,6 +8,7 @@ import { PersonalPrompts } from './PersonalPrompts';
 import { personalPromptText } from './personal-prompt-language';
 import { checkPrompt, readSavedPrompts, type Item, type PromptIssue, type Saved } from './quick-prompt-check';
 import { agentPrompts, quickPromptText } from './quick-prompt-language';
+import { workCopy } from './work-chat-copy';
 import './quick-prompts.css';
 
 /** A run that is working on a card right now. */
@@ -35,8 +36,8 @@ export function QuickPrompts({ language, scope, project, runs, cards = [], label
   disabled?: boolean;
   /** Without a private manager in the chat, the draft goes to the team conversation. */
   publicDraft?: boolean;
-  onManager: (message: string) => void;
-  onRun: (run: PromptRun, message: string) => void;
+  onManager: (message: string) => boolean | void;
+  onRun: (run: PromptRun, message: string) => boolean | 'occupied' | void;
 }) {
   const t = quickPromptText(language);
   const ready = managerPromptText(language);
@@ -56,7 +57,7 @@ export function QuickPrompts({ language, scope, project, runs, cards = [], label
   const [saved, setSaved] = useState<Saved>();
   const [version, setVersion] = useState(0);
   const [checking, setChecking] = useState(false);
-  const [issue, setIssue] = useState<PromptIssue>();
+  const [issue, setIssue] = useState<PromptIssue | 'occupied'>();
   const pending = useRef<symbol | undefined>(undefined);
   const scopeKey = JSON.stringify([scope?.projectId, scope?.team?.workspaceId, scope?.team?.expectedMemberId]);
   const defaultTarget = publicDraft ? 'team' : 'manager';
@@ -155,9 +156,9 @@ export function QuickPrompts({ language, scope, project, runs, cards = [], label
       if (problem) { setIssue(problem); return; }
     }
     const destination = latest.current;
-    setOpen(false);
-    if (destination.run) destination.onRun(destination.run, result.text);
-    else destination.onManager(result.text);
+    const accepted = destination.run ? destination.onRun(destination.run, result.text) : destination.onManager(result.text);
+    if (accepted === 'occupied') { setIssue(accepted); return; }
+    if (accepted !== false) setOpen(false);
   }
   function searchKeys(event: KeyboardEvent<HTMLInputElement>) {
     if (event.nativeEvent.isComposing || !['Enter', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
@@ -178,7 +179,8 @@ export function QuickPrompts({ language, scope, project, runs, cards = [], label
     setVersion(value => value + 1);
     search.current?.focus();
   }
-  const notice = checking ? <small role="status">{t('checking')}</small> : issue && <p role="alert">
+  const notice = checking ? <small role="status">{t('checking')}</small> :
+    issue === 'occupied' ? <p role="alert">{workCopy(language)('occupied')}</p> : issue && <p role="alert">
     {issue === 'failedTeam' ? t(issue) : personalPromptText(language)(issue)}{' '}
     {issue !== 'invalid' && issue !== 'unsafe' && <button type="button" className="text-button" onClick={reload}>{t('retry')}</button>}
   </p>;

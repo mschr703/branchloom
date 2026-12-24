@@ -333,6 +333,7 @@ export function App() {
   const text = shellText[language];
   // The hub stays mounted across views and closes. Only a change of identity discards its drafts.
   const agentDraft = useRef(false);
+  const draftConflict = useRef<((cardId: string, text: string) => boolean) | null>(null);
   const markAgentDraft = useCallback((dirty: boolean) => { agentDraft.current = dirty; }, []);
   const canLeaveProject = () => canLeaveCurrentView() &&
     (!agentDraft.current || window.confirm(workCopy(language)('leaveDraft'))) &&
@@ -1128,25 +1129,30 @@ export function App() {
     } else if (showFeed()) openWorkItem(item, intent);
   } : undefined;
   function openPrivatePrompt(message: string) {
-    if (chatScope !== 'private' && guards.current.chat && !guards.current.chat()) return;
+    if (remoteBoard && !cloudChat) {
+      if (!openTeamWork(null, message)) return false;
+      setChatDockOpen(true);
+      return true;
+    }
+    if (chatScope !== 'private' && guards.current.chat && !guards.current.chat()) return false;
     if (remoteBoard) {
-      if (!cloudChat || !remoteMemberId) {
-        if (openTeamWork(null, message)) setChatDockOpen(true);
-        return;
-      }
+      if (!remoteMemberId) return false;
       setCloudQuestion({ workspaceId: remoteBoard.workspaceId, projectId: remoteBoard.projectId, memberId: remoteMemberId, question: { text: message } });
       setChatScope('private');
-    } else if (!askPrivately(message)) return;
+    } else if (!askPrivately(message)) return false;
     chatWindow.onBoardDiscussion();
     setChatDockOpen(true);
+    return true;
   }
   function openRunPrompt(run: PromptRun, message: string) {
     if (run.sessionId) {
-      if (chatScope !== 'agents' && guards.current.chat && !guards.current.chat()) return;
+      if (draftConflict.current?.(run.cardId, message)) return 'occupied' as const;
+      if (chatScope !== 'agents' && guards.current.chat && !guards.current.chat()) return false;
       setWorkTarget({ cardId: run.cardId, sessionId: run.sessionId, text: message }); setChatScope('agents');
-    } else if (!openTeamWork(run.cardId, message, run.runId, 'revise')) return;
+    } else if (!openTeamWork(run.cardId, message, run.runId, 'revise')) return false;
     chatWindow.onBoardDiscussion();
     setChatDockOpen(true);
+    return true;
   }
   const promptScope = localChatReady && localSnapshot ? { projectId: localSnapshot.project.id }
     : remoteBoard && remoteMemberId ? { projectId: remoteBoard.projectId, team: { workspaceId: remoteBoard.workspaceId, expectedMemberId: remoteMemberId } }
@@ -1542,7 +1548,7 @@ export function App() {
           </Suspense>
         </div>
         {!accessLost && <div className="project-chat-agents" hidden={!feedVisible}><Suspense fallback={<p role="status">{text.loadingChat}</p>}>
-          <WorkHub key={JSON.stringify([pageKey, selectedWorkspace, reader])} active={feedVisible} target={workTarget} onTarget={setWorkTarget} onDraftChange={markAgentDraft}
+          <WorkHub key={JSON.stringify([pageKey, selectedWorkspace, reader])} active={feedVisible} target={workTarget} onTarget={setWorkTarget} onDraftChange={markAgentDraft} draftConflict={draftConflict}
             snapshot={localChatReady ? localSnapshot : null} items={feed.items} team={workTeam} evidence={feed.evidence}
             onOpenAgents={() => goFromResults(() => setView('agents'))}
             onQuestion={openFeedQuestion} onTeam={(id, text, run) =>

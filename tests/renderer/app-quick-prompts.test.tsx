@@ -3,6 +3,8 @@ import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { App } from '../../src/renderer/App';
+import { quickPromptText } from '../../src/renderer/components/quick-prompt-language';
+import { workCopy } from '../../src/renderer/components/work-chat-copy';
 import type { CardConversation, CardConversationKey } from '../../src/shared/card-conversation';
 import type { ProjectSnapshot } from '../../src/shared/types';
 
@@ -98,6 +100,34 @@ it('hands a prompt to the running agent of a card', async () => {
   await f.settle(() => f.field('#work-message')?.value);
   expect(f.field('#work-message')!.value).toContain('Was ist an dieser Karte fertig');
   expect(f.host.querySelector('.project-chat-agents')!.textContent).toContain('Watering schedule');
+  expect(f.sendCardMessage).not.toHaveBeenCalled();
+});
+
+it('keeps the prompt picker open until the existing draft for the same running card is cleared', async () => {
+  const f = await setup('local');
+  const target = 'Lou · Watering schedule';
+  const message = () => f.field('#work-message');
+  const prompt = quickPromptText('de');
+  await f.pick('Stand melden', target);
+  await f.settle(() => message()?.value);
+  expect(message()!.value).toBe(prompt('statusQuestion'));
+
+  await f.pick('Umfang prüfen', target);
+  expect(f.button()!.getAttribute('aria-expanded')).toBe('true');
+  expect(f.host.querySelector('.quick-prompts-panel [role="alert"]')?.textContent).toContain(workCopy('de')('occupied'));
+  expect(message()!.value).toBe(prompt('statusQuestion'));
+  expect(f.sendCardMessage).not.toHaveBeenCalled();
+
+  await act(async () => f.button()!.click());
+  await act(async () => {
+    const field = message()!;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, '');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(message()!.value).toBe('');
+  await f.pick('Umfang prüfen', target);
+  expect(f.button()!.getAttribute('aria-expanded')).toBe('false');
+  expect(message()!.value).toBe(prompt('extentQuestion'));
   expect(f.sendCardMessage).not.toHaveBeenCalled();
 });
 
