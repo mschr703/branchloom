@@ -339,6 +339,14 @@ describe('the result of a team review', () => {
     expect(text()).not.toContain('Das Team sieht dieses Ergebnis noch nicht.');
   });
 
+  it('says only that work went on when nobody compared the design', async () => {
+    for (const review of [theirs({ current: false }), theirs({ kind: 'test', current: false }), own({ current: false })]) {
+      await result(review);
+      expect(text()).toContain('Seit dieser Prüfung wurde an der Karte weitergearbeitet.');
+      expect(text()).not.toMatch(/hat sich (?:das Design|die Karte) geändert/);
+    }
+  });
+
   it('claims nothing about a test it does not know', async () => {
     await result(theirs({ kind: 'test', origin: 'auto', test: { cause: 'failed', script: null, state: null, lines: null, output: null } }));
     expect(text()).toContain('Ursache gefunden'); expect(text()).toContain('von selbst gestartet');

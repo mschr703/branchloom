@@ -58,7 +58,8 @@ export function DesignReviewResult({ review, calling = false, stopping, onStop }
         // Whether the corrections helped is what the next test says.
         : review.current === false && !test ? 'Der Agent hat danach nachgebessert. Das Ergebnis ist noch nicht geprüft.' : 'Der Agent hat danach nachgebessert.')}</p>}
     {review.follows && verdict && <p>{t('Nachgesehen wurden nur die Punkte der vorigen Prüfung.')}</p>}
-    {verdict && !review.rework && review.current === false && <p className="design-review-old">{t(test ? 'Seit dieser Prüfung hat sich die Karte geändert.' : 'Seit dieser Prüfung hat sich das Design geändert.')}</p>}
+    {/* On a team card this only tells that somebody worked on it since, not what changed. */}
+    {verdict && !review.rework && review.current === false && <p className="design-review-old">{t(team ? 'Seit dieser Prüfung wurde an der Karte weitergearbeitet.' : test ? 'Seit dieser Prüfung hat sich die Karte geändert.' : 'Seit dieser Prüfung hat sich das Design geändert.')}</p>}
     {verdict && !test && !pictures && <p>{t('Ohne Bild der Seite geprüft, nur anhand der Dateien.')}</p>}
     {review.page && <p>{t(pageProblemText[review.page])}</p>}
     {verdict && team?.memberName && <p>{t('Geprüft: {0} {0|Datei|Dateien}, {1} {1|Bild|Bilder}.', team.seen.files, team.seen.images)}</p>}
