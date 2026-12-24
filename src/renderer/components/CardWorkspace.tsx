@@ -13,8 +13,10 @@ export interface CardWorkspaceState {
   /** Only then does a start do what the card says. */
   ready: boolean;
   own: boolean;
+  /** The choice on its way to the project. It is shown already, and nothing starts before it is saved. */
+  saving: CardWorkspaceChoice | null;
+  save: (choice: CardWorkspaceChoice, send: () => Promise<CardWorkspaceView | null>) => Promise<boolean>;
   reload: () => void;
-  accept: (view: CardWorkspaceView) => void;
 }
 
 /** Reads where the next run of a card works. `changed` asks for a new look, for example after a run. */
@@ -22,8 +24,10 @@ export function useCardWorkspace(card: Card, changed: string): CardWorkspaceStat
   const [known, setKnown] = useState<CardWorkspaceView | null>(null);
   const [failedFor, setFailedFor] = useState<string | null>(null);
   const [round, setRound] = useState(0);
+  const [sent, setSent] = useState<{ cardId: string; choice: CardWorkspaceChoice } | null>(null);
   const latest = useRef(0);
-  const cardId = card.id;
+  const cardId = card.id, open = useRef(cardId);
+  open.current = cardId;
   useEffect(() => {
     const turn = ++latest.current;
     setFailedFor(null);
@@ -33,31 +37,36 @@ export function useCardWorkspace(card: Card, changed: string): CardWorkspaceStat
     return () => { latest.current++; };
   }, [cardId, changed, round]);
   const view = known?.cardId === cardId ? known : null;
-  return { view, failed: failedFor === cardId, own: view?.own ?? false,
-    ready: Boolean(view && !(view.own && (!view.repository || (view.baseMissing && !view.existing)))),
-    reload: useCallback(() => setRound(value => value + 1), []),
-    accept: useCallback((next: CardWorkspaceView) => { latest.current++; setKnown(next); }, []) };
+  const saving = sent?.cardId === cardId ? sent.choice : null;
+  async function save(choice: CardWorkspaceChoice, send: () => Promise<CardWorkspaceView | null>) {
+    if (saving) return false;
+    setSent({ cardId, choice });
+    try {
+      // Without an answer the app has shown the reason, and the saved choice stays selected.
+      const next = await send();
+      if (next && open.current === cardId) { latest.current++; setKnown(next); }
+      return Boolean(next);
+    } finally { setSent(current => current?.cardId === cardId ? null : current); }
+  }
+  return { view, failed: failedFor === cardId, own: view?.own ?? false, saving, save,
+    ready: Boolean(view && !saving && !(view.own && (!view.repository || (view.baseMissing && !view.existing)))),
+    reload: useCallback(() => setRound(value => value + 1), []) };
 }
 
 /** Folder and base branch of this card, with what they mean for the next start. */
 export function CardWorkspaceSettings({ language, workspace, card, running, mutate }: { language: LanguagePreference; workspace: CardWorkspaceState; card: Card; running: boolean; mutate: Mutate }) {
   const t = cardWorkspaceCopy(language);
-  const { view } = workspace;
-  // A field that is locked while saving would drop the focus, and Escape would no longer close the card.
-  const saving = useRef(false);
+  const { view, saving } = workspace;
   const [teamDraft, setTeamDraft] = useState<string | null | undefined>(undefined);
   if (workspace.failed) return <p className="inline-error" role="alert">{t('unread')} <button className="text-button" type="button" onClick={workspace.reload}>{t('again')}</button></p>;
   if (!view) return null;
-  const { choice } = view, locked = Boolean(card.archivedAt), team = choice.team ?? null;
+  // A field that is locked while saving would drop the focus, and Escape would no longer close the card.
+  const choice = saving ?? view.choice, locked = Boolean(card.archivedAt), team = choice.team ?? null;
   const folder = (own: boolean) => t(own ? 'own' : 'project');
 
-  async function save(change: Partial<CardWorkspaceChoice>) {
-    if (saving.current) return;
-    saving.current = true;
-    // Without an answer the app has shown the reason, and the saved choice stays selected.
-    const next = await mutate(() => window.studio.setCardWorkspace({ projectId: card.projectId, cardId: card.id, choice: { ...choice, ...change } }));
-    if (next) workspace.accept(next);
-    saving.current = false;
+  function save(change: Partial<CardWorkspaceChoice>) {
+    const wish = { ...choice, ...change };
+    return workspace.save(wish, () => mutate(() => window.studio.setCardWorkspace({ projectId: card.projectId, cardId: card.id, choice: wish })));
   }
 
   // In a team the base belongs to the card for everybody. An existing folder keeps the one it started from.
@@ -69,12 +78,8 @@ export function CardWorkspaceSettings({ language, workspace, card, running, muta
   const earlier = offered.find(item => item.ref === view.earlierBase);
 
   async function saveTeamBase() {
-    if (saving.current) return;
-    saving.current = true;
-    const next = await mutate(() => window.studio.setCardWorkspace({ projectId: card.projectId, cardId: card.id, choice,
-      base: { ref: options.find(item => item.value === wanted)?.ref ?? null, seenAt: team?.at ?? null } }));
-    if (next) { workspace.accept(next); setTeamDraft(undefined); }
-    saving.current = false;
+    if (await workspace.save(choice, () => mutate(() => window.studio.setCardWorkspace({ projectId: card.projectId, cardId: card.id, choice,
+      base: { ref: options.find(item => item.value === wanted)?.ref ?? null, seenAt: team?.at ?? null } })))) setTeamDraft(undefined);
   }
 
   if (!view.repository && choice.folder !== 'own') return <p className="field-help">{t('noGit')}</p>;
@@ -93,7 +98,8 @@ export function CardWorkspaceSettings({ language, workspace, card, running, muta
       {!known && <option value={choice.baseRef!}>{t('missingBranch', { base: choice.baseRef!.replace(/^refs\/(?:heads|remotes)\//, '') })}</option>}
       {view.branches.map(item => <option key={item.ref} value={item.ref}>{item.name}</option>)}
     </select></label>}
-    {!view.repository ? <p className="inline-error" role="alert">{t('noGitOwn')}</p>
+    {saving ? <p className="field-help" role="status">{t('saving')}</p>
+      : !view.repository ? <p className="inline-error" role="alert">{t('noGitOwn')}</p>
       : team && view.baseMissing ? <p className="inline-error" role="alert">{t('teamMissing', { base: team.branch, commit: shortCommit(team.commit) })}</p>
       : shared && (team || wanted !== current) ? null
       : view.own && view.baseMissing ? <p className="inline-error" role="alert">{t(view.existing ? 'baseGone' : 'baseMissing', { base: view.baseMissing })}</p>

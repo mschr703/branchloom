@@ -63,6 +63,42 @@ it('keeps the field usable while saving, so that the keyboard still reaches the 
   expect(select('Arbeitsordner')!.value).toBe('own');
 });
 
+it('shows the new choice at once and lets nothing start until it is saved', async () => {
+  let done!: (value?: CardWorkspaceView) => void;
+  const later = () => new Promise(resolve => { done = resolve; });
+  save.mockReturnValueOnce(later());
+  await show();
+  await pick('Arbeitsordner', 'own');
+  expect(select('Arbeitsordner')!.value).toBe('own');
+  expect(state()).toBe('false:false');
+  expect(host.textContent).toContain('Wird gespeichert…');
+  expect(host.textContent).not.toContain('direkt im Projektordner');
+  await act(async () => done(view({ own: true, choice: { folder: 'own', baseRef: null } })));
+  expect(state()).toBe('true:true');
+  expect(host.textContent).not.toContain('Wird gespeichert…');
+
+  save.mockReturnValueOnce(later());
+  await pick('Basisbranch', 'refs/heads/develop');
+  expect(select('Basisbranch')!.value).toBe('refs/heads/develop');
+  expect(state()).toBe('false:true');
+  await act(async () => done(undefined));
+  expect(select('Basisbranch')!.value).toBe('');
+  expect(state()).toBe('true:true');
+});
+
+it('lets nothing start while the base for the team is being saved', async () => {
+  read.mockResolvedValue(teamView());
+  let done!: (value: CardWorkspaceView) => void;
+  save.mockReturnValueOnce(new Promise(resolve => { done = resolve; }));
+  await show();
+  await pick('Basisbranch', JSON.stringify(['release/2', release.commit]));
+  expect(state()).toBe('true:false');
+  await press('Für alle festlegen');
+  expect(state()).toBe('false:false');
+  await act(async () => done(pinned()));
+  expect(state()).toBe('true:true');
+});
+
 it('keeps the base of an existing folder', async () => {
   read.mockResolvedValue(view({ own: true, standardOwn: true, ranBefore: true, existing: true, base: { name: 'develop', commit: 'a'.repeat(40) } }));
   await show();
@@ -180,6 +216,19 @@ it('waits for a new look after an error and never takes the answer of another ca
   await show({ item: { ...card, id: 'c3' } });
   await act(async () => late(view({ cardId: 'c2', own: true })));
   expect(state()).toBe('true:false');
+});
+
+it('keeps the next card readable when the choice of the previous one is saved late', async () => {
+  let saved!: (value: CardWorkspaceView) => void, answer!: (value: CardWorkspaceView) => void;
+  save.mockReturnValueOnce(new Promise(resolve => { saved = resolve; }));
+  await show();
+  await pick('Arbeitsordner', 'own');
+  read.mockReturnValueOnce(new Promise(resolve => { answer = resolve; }));
+  await show({ item: { ...card, id: 'c2' } });
+  await act(async () => saved(view({ own: true, choice: { folder: 'own', baseRef: null } })));
+  await act(async () => answer(view({ cardId: 'c2' })));
+  expect(state()).toBe('true:false');
+  expect(select('Arbeitsordner')!.value).toBe('');
 });
 
 it('says in the move dialog and in the workflow where a card with its own choice works', async () => {
