@@ -21,7 +21,7 @@ const readyIcons = { board: 'check', models: 'code', ideas: 'idea', repeats: 'no
 /** Only what the person selected in the page itself. A field may hold something private. */
 function pageSelection() {
   const text = window.getSelection()?.toString().replace(/\s+/g, ' ').trim() ?? '';
-  return text.slice(0, promptTextLimit);
+  return text.length <= promptTextLimit ? text : undefined;
 }
 
 /** Fills a draft for the manager or a running agent. The composer still owns sending and consent. */
@@ -54,6 +54,7 @@ export function QuickPrompts({ language, scope, project, runs, cards = [], label
   const [selected, select] = useState<string>();
   const [filling, setFilling] = useState<Item>();
   const [values, setValues] = useState<{ card?: string; selection?: string }>({});
+  const [selectionTooLong, setSelectionTooLong] = useState(false);
   const [saved, setSaved] = useState<Saved>();
   const [version, setVersion] = useState(0);
   const [checking, setChecking] = useState(false);
@@ -71,7 +72,7 @@ export function QuickPrompts({ language, scope, project, runs, cards = [], label
   useLayoutEffect(() => {
     setIssue(undefined); setChecking(false);
     return () => { pending.current = undefined; };
-  }, [open, scopeKey, disabled, project, target, needsTarget, run?.card, query, filling, values, version]);
+  }, [open, scopeKey, disabled, project, target, needsTarget, run?.card, query, selected, filling, values, version]);
 
   useLayoutEffect(() => {
     setOpen(false); setManaging(false); setSaved(undefined); setTarget(undefined);
@@ -122,7 +123,9 @@ export function QuickPrompts({ language, scope, project, runs, cards = [], label
 
   function show() {
     setSaved(undefined);
-    setValues({ selection: pageSelection() });
+    const selection = pageSelection();
+    setSelectionTooLong(selection === undefined);
+    setValues({ selection });
     setQuery(''); select(undefined); setFilling(undefined);
     setTarget(run ?? defaultTarget);
     setOpen(true);
@@ -175,7 +178,7 @@ export function QuickPrompts({ language, scope, project, runs, cards = [], label
   const fields = filling ? (['card', 'selection'] as const).filter(key => filling.message.includes('{' + key + '}') && !(key === 'card' && run)) : [];
 
   function backToList() {
-    setFilling(undefined); setValues({});
+    setFilling(undefined); setValues({}); setSelectionTooLong(false);
   }
   function reload() {
     backToList(); setSaved(undefined); select(undefined);
@@ -218,10 +221,14 @@ export function QuickPrompts({ language, scope, project, runs, cards = [], label
         {recipient}
         {fields.map((field, index) => <label key={field}>{t(field)}
           <input autoFocus={index === 0} autoComplete="off" required maxLength={promptTextLimit} value={values[field] ?? ''}
-            list={field === 'card' ? id + 'cards' : undefined} onChange={event => setValues({ ...values, [field]: event.target.value })} /></label>)}
+            list={field === 'card' ? id + 'cards' : undefined} onChange={event => {
+              if (field === 'selection') setSelectionTooLong(false);
+              setValues({ ...values, [field]: event.target.value });
+            }} /></label>)}
         {fields.includes('card') && <datalist id={id + 'cards'}>{cards.slice(0, 200).map((title, index) => <option key={index} value={title} />)}</datalist>}
         <p className="quick-prompts-preview" dir="auto">{preview!.text}</p>
-        {preview!.text.length > promptTextLimit && <small role="alert">{t('length')}</small>}
+        {(preview!.text.length > promptTextLimit || (selectionTooLong && fields.includes('selection'))) &&
+          <small role="alert">{t('length')}</small>}
         {notice}
         <button type="submit" className="primary-button" aria-disabled={checking || undefined}
           disabled={needsTarget || !preview!.valid}>{t('apply')}</button>
@@ -243,7 +250,7 @@ export function QuickPrompts({ language, scope, project, runs, cards = [], label
               {rows.map(item => {
                 const Icon = run && item.group === 'ready' ? Bot : icons[item.icon];
                 return <button key={item.key} id={id + item.key} type="button" role="option" tabIndex={-1} disabled={checking || needsTarget} aria-selected={item === active}
-                  title={item.message} onMouseDown={event => event.preventDefault()} onMouseMove={() => { if (item !== active) select(item.key); }}
+                  title={item.message} onMouseDown={event => event.preventDefault()} onMouseMove={() => { if (!checking && item !== active) select(item.key); }}
                   onClick={() => use(item)}>
                   <Icon size={16} aria-hidden /><span><bdi>{item.name}</bdi><small>{item.message}</small></span>
                   <CornerDownLeft size={14} aria-hidden />

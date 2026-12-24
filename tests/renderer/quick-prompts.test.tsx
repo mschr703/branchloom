@@ -121,6 +121,21 @@ it('searches and picks with the keyboard and hands the focus back on Escape', as
   expect(f.onManager).toHaveBeenCalledOnce();
 });
 
+it('uses only the newly selected prompt when an earlier keyboard choice is still being checked', async () => {
+  const f = await setup({ prompts: [own('A', 'Review the invoice'), own('B', 'Check the receipt')] });
+  await f.open();
+  const first = Promise.withResolvers<PersonalPromptResult>();
+  f.personalPrompts.mockReturnValueOnce(first.promise);
+  await f.press('Enter');
+  expect(f.personalPrompts.mock.calls.at(-1)![0]).toMatchObject({ action: 'prepare', id: 'A' });
+  await f.press('ArrowDown');
+  expect(f.options()[1]!.getAttribute('aria-selected')).toBe('true');
+  await f.press('Enter');
+  expect(f.onManager).toHaveBeenCalledExactlyOnceWith('Check the receipt');
+  await act(async () => { first.resolve({ text: 'Review the invoice' }); });
+  expect(f.onManager).toHaveBeenCalledExactlyOnceWith('Check the receipt');
+});
+
 it('closes when the person works elsewhere and forgets the search', async () => {
   const f = await setup();
   await f.open();
@@ -179,6 +194,28 @@ async function fillReviewPrompt(forRun: boolean) {
   });
   return { ...f, target, field, submit };
 }
+
+it.each([600, 601])('never truncates a page selection of %i characters to fit a personal prompt', async length => {
+  const f = await setup({ prompts: [own('Auswahl', '{selection}')] });
+  const note = f.host.appendChild(document.createElement('span'));
+  note.textContent = 'a'.repeat(length - 1) + 'z';
+  const selection = window.getSelection()!;
+  selection.selectAllChildren(note);
+  await f.open();
+  selection.removeAllRanges();
+  await f.press('Enter');
+  if (length === 601) {
+    expect(f.onManager).not.toHaveBeenCalled();
+    const field = f.panel()!.querySelector<HTMLInputElement>('form input')!;
+    const apply = f.panel()!.querySelector<HTMLButtonElement>('[type=submit]')!;
+    expect(field.value).toBe('');
+    expect(f.panel()!.querySelector('[role=alert]')?.textContent).toContain('600');
+    expect(apply.disabled).toBe(true);
+    await f.type(field, 'Kurze Auswahl');
+    await act(async () => apply.click());
+  }
+  expect(f.onManager).toHaveBeenCalledExactlyOnceWith(length === 600 ? note.textContent : 'Kurze Auswahl');
+});
 
 it('prepares the saved prompt by revision and id with only the requested card, omitting the page selection', async () => {
   const prompt = { ...own('Review', 'Review {card}'), id: 'review-card' };
