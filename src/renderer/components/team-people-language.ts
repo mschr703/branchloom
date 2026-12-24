@@ -200,7 +200,7 @@ const labels = {
     'zh-CN': '可在上方为每位成员设置是否允许启动自己的智能体。',
     ru: 'Кому разрешено запускать своих агентов, выбирается выше для каждого участника.',
   },
-  startFor: { de: 'Agentenstart für', en: 'Agent starts for', fr: 'Lancement d’agents pour', 'zh-CN': '启动智能体：', ru: 'Запуск агентов для' },
+  startFor: { de: 'Agenten starten für', en: 'Agent starts for', fr: 'Lancement d’agents pour', 'zh-CN': '启动智能体：', ru: 'Запуск агентов для' },
   startAction: {
     de: 'Agentenstart auf dem eigenen Gerät für',
     en: 'Agent starts on personal device',
@@ -209,7 +209,7 @@ const labels = {
     ru: 'Запуск агента на своём устройстве',
   },
   saving: { de: 'Speichert…', en: 'Saving…', fr: 'Enregistrement…', 'zh-CN': '正在保存…', ru: 'Сохранение…' },
-  agentStart: { de: 'Agentenstart', en: 'Start agents', fr: 'Lancer des agents', 'zh-CN': '启动智能体', ru: 'Запуск агентов' },
+  agentStart: { de: 'Agenten starten', en: 'Start agents', fr: 'Lancer des agents', 'zh-CN': '启动智能体', ru: 'Запуск агентов' },
   manager: { de: 'Team-Manager', en: 'Team manager', fr: 'Gestionnaire d’équipe', 'zh-CN': '团队管理器', ru: 'Менеджер команды' },
   private: { de: 'Privaten Manager einrichten', en: 'Set up private manager', fr: 'Configurer le gestionnaire privé', 'zh-CN': '设置私人管理器', ru: 'Настроить личного менеджера' },
   noChoice: { de: 'Auswahl nicht erreichbar', en: 'Selection unavailable', fr: 'Sélection indisponible', 'zh-CN': '选择不可用', ru: 'Выбор недоступен' },

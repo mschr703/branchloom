@@ -60,7 +60,7 @@ function setup(initial = unset, me = owner) {
     expect(target, text).toBeDefined();
     await act(async () => target!.click());
   };
-  const toggle = () => host.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Agentenstart für Kim"]');
+  const toggle = () => host.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Agenten starten für Kim"]');
   return { api, host, render, click, button, toggle };
 }
 
@@ -127,7 +127,7 @@ it('only lets the owner toggle start for editors and developers with edit access
   api.teamProjectMembers.mockImplementation(async () => members);
   await render();
   expect([...host.querySelectorAll('[role="switch"]')].map((item) => item.getAttribute('aria-label')).sort())
-    .toEqual(['Agentenstart für Ari', 'Agentenstart für Kim']);
+    .toEqual(['Agenten starten für Ari', 'Agenten starten für Kim']);
   for (const grant of [true, false]) {
     expect(toggle()?.getAttribute('aria-checked')).toBe(String(!grant));
     members = members.map((member) => member.id === developer.id ? { ...member, canStartAgent: grant } : member);
@@ -230,7 +230,7 @@ it('leaves host repositories immutable and reports only a matching checkout to t
   const onCheckoutChange = vi.fn();
   await render();
   expect(button('Ändern')).toBeUndefined();
-  expect(button('Agentenstart')).toBeDefined();
+  expect(button('Agenten starten')).toBeDefined();
   expect(button('Ordner wählen')).toBeDefined();
   await render(<TeamAgentSetupPanel {...scope} compact onCheckoutChange={onCheckoutChange} />);
   api.chooseTeamAgentFolder.mockResolvedValueOnce({ ...base, checkoutPath, localCommit: 'c'.repeat(40) })

@@ -274,7 +274,7 @@ it.each([
   expect(selectAccess.selectedOptions[0]?.textContent).toBe(label);
   expect(panel.textContent?.includes('erst bei vollem Projektzugang')).toBe(defaultMemberAccess !== 'edit');
   expect(panel.textContent).toContain('Spaltenwechsel auch deinen lokalen Agenten starten');
-  await click('Agentenstart erlauben');
+  await click('Agenten starten erlauben');
   expect(panel.textContent).toContain('Agentenstart bestätigen');
   await click('Aufgabensteuerung erlauben');
   expect(panel.textContent).not.toContain('Agentenstart bestätigen');
@@ -321,7 +321,7 @@ it('keeps local project access and each confirmed capability or revocation in th
   expect(rights.textContent).toContain('erst bei vollem Projektzugang');
   const grants = [
     ['Aufgabensteuerung erlauben', 'Aufgabensteuerung bestätigen', 'manage_task'],
-    ['Agentenstart erlauben', 'Agentenstart bestätigen', 'start_agent'],
+    ['Agenten starten erlauben', 'Agentenstart bestätigen', 'start_agent'],
     ['Ergebnisweitergabe erlauben', 'Weitergabe bestätigen', 'share_result'],
   ] as const;
   for (const [index, [grant, confirm, capability]] of grants.entries()) {

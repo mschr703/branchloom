@@ -4,6 +4,8 @@ export const teamMentionText = phraseBook({
   'Nachricht ans Team. Mit @ sprichst du jemanden an.': ['Message your team. Use @ to mention someone.', 'Message à l’équipe. Utilisez @ pour mentionner quelqu’un.', '给团队发消息。输入 @ 可提及某人。', 'Сообщение команде. Через @ можно обратиться к кому-то.'],
   'Mit @ sprichst du jemanden direkt an. Mit @Manager fragst du den Manager.': ['Use @ to mention someone. Use @Manager to ask the manager.', 'Utilisez @ pour mentionner quelqu’un. Utilisez @Manager pour interroger le gestionnaire.', '输入 @ 可提及某人，输入 @Manager 可向管理器提问。', 'Через @ можно обратиться к кому-то. Через @Manager вы спрашиваете менеджера.'],
   'Jemanden erwähnen': ['Mention someone', 'Mentionner quelqu’un', '提及某人', 'Упомянуть кого-то'],
+  'Im Chat öffnen': ['Open in the chat', 'Ouvrir dans la discussion', '在聊天中打开', 'Открыть в чате'],
+  '{0} neu': ['{0} new', '{0} non lu(s)', '{0} 条新消息', 'Новых: {0}'],
   'Manager fragen': ['Ask the manager', 'Interroger le gestionnaire', '询问管理器', 'Спросить менеджера'],
   'Enter sendet, Umschalt + Enter macht eine neue Zeile': ['Enter sends, Shift + Enter starts a new line', 'Entrée envoie, Maj + Entrée passe à la ligne', '按 Enter 发送，按 Shift + Enter 换行', 'Enter отправляет, Shift + Enter переносит строку'],
   'antwortet im Chat': ['answers in the chat', 'répond dans la discussion', '在聊天中回答', 'отвечает в чате'],

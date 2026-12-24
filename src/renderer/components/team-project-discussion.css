@@ -36,6 +36,7 @@
 .team-discussion-channels button svg, .team-discussion-topic svg, .team-compose-label svg { flex: none; color: var(--muted); }
 .team-discussion-channels button:hover:enabled { background: var(--surface); }
 .team-discussion-channels button[aria-current="page"] { background: var(--surface); color: var(--text); font-weight: 620; box-shadow: inset 2px 0 var(--focus); }
+.team-discussion-channels .chat-unread { margin-left: auto; flex: none; }
 .team-discussion-channels small { padding: 4px 8px; color: var(--muted); font-size: 12px; }
 .team-discussion-picker {
   flex: none; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px;
@@ -304,3 +305,19 @@
   .team-discussion-main > .team-discussion-manager { font-size: 12px; gap: 4px 8px; }
   .team-discussion-main > .team-discussion-manager button { min-height: 40px; }
 }
+/* Inside a card the conversation is one part among others: no frame of its own and only as tall as its messages. */
+.team-project-discussion.is-card { height: auto; max-width: none; margin: 0 0 20px; border: 0; border-radius: 0; background: transparent; overflow: visible; }
+.is-card .team-discussion-layout { height: auto; --chat-inset: 0px; }
+.is-card .team-discussion-main { overflow: visible; }
+.team-card-talk-heading { display: flex; align-items: center; gap: 2px; min-height: 36px; }
+.team-card-talk-heading h4 { margin: 0; font-size: 14px; font-weight: 600; }
+.team-card-talk-heading .text-button { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; min-height: 36px; font-size: 13px; }
+.team-card-talk-heading .team-discussion-mute:hover:enabled { background: var(--surface-2); color: var(--text); }
+.is-card .team-discussion-empty { display: block; flex: none; padding: 4px 0 8px; text-align: left; }
+.is-card .team-discussion-messages { flex: none; max-height: min(44dvh, 420px); margin-inline: -10px; padding-block: 0 4px; --chat-inset: 10px; }
+.is-card .team-discussion-messages > li { padding-block: 8px; }
+.is-card .team-discussion-messages .is-compact { padding-block: 0 8px; }
+.is-card .team-discussion-compose { margin: 4px 0 0; padding: 10px 12px; }
+.is-card .team-compose-label { position: absolute; clip-path: inset(50%); }
+.is-card :is(.team-discussion-error, .team-discussion-notice, .team-discussion-readonly, .team-discussion-limit) { padding-inline: 0; }
+@media (max-width: 650px) { .team-card-talk-heading :is(button, .text-button) { min-width: 44px; min-height: 44px; } }

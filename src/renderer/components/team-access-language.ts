@@ -458,7 +458,7 @@ const labels = {
     'zh-CN': '项目权限已更新。新请求将使用当前权限。',
     ru: 'Доступ к проекту обновлён. Новые запросы используют текущие права.',
   },
-  agentStart: { de: 'Agentenstart', en: 'Starting agents', fr: 'Lancement d’agents', 'zh-CN': '启动智能体', ru: 'Запуск агентов' },
+  agentStart: { de: 'Agenten starten', en: 'Start agents', fr: 'Lancement d’agents', 'zh-CN': '启动智能体', ru: 'Запуск агентов' },
   shareResults: { de: 'Ergebnisweitergabe', en: 'Sharing results', fr: 'Partage des résultats', 'zh-CN': '分享结果', ru: 'Передача результатов' },
   manageTasks: { de: 'Aufgabensteuerung', en: 'Task management', fr: 'Gestion des tâches', 'zh-CN': '任务管理', ru: 'Управление задачами' },
   joined: { de: 'Team beigetreten.', en: 'Joined the team.', fr: 'Vous avez rejoint l’équipe.', 'zh-CN': '已加入团队。', ru: 'Вы вступили в команду.' },

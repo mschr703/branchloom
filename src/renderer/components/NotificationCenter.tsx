@@ -22,6 +22,7 @@ import { eventNoticeItem, useEventNotices } from '../event-notices';
 import { INBOX_CHANGED_EVENT } from '../decision-navigation';
 import { scheduleVisibleInboxRefresh } from '../inbox-refresh';
 import { mentions } from '../team-mentions';
+import { teamPeopleText } from './team-people-language';
 import { useTeamMessageSignal } from '../team-message-signal';
 import { loadTeamCalendarNotices, type TeamCalendarNotice } from '../team-calendar-notices';
 import { loadTeamRunNotices, teamRunNoticeFingerprint, teamRunNoticeScopeKey,
@@ -51,14 +52,31 @@ const MAX_TEAM_CONNECTIONS = 12;
 type TeamDiscussionNotice = { workspaceId: string; projectId: string;
   memberId: string; message: TeamProjectMessage;
   /** The message names this person, or it is an open question for the manager that this person runs. */
-  about?: 'me' | 'manager' };
+  about?: 'me' | 'manager';
+  /** The title of the card that the message belongs to, as far as the server names it. */
+  card?: string };
 type TeamDiscussionScope = { workspaceId: string; projectId: string; memberId: string };
 /** How many messages of other members are new, how many of them are meant for this person, and where the newest one was written.
  * A message for this person comes first. */
-export type TeamUnread = TeamDiscussionScope & { count: number; mentions: number; topicCardId: string | null };
+export type TeamUnread = TeamDiscussionScope & { count: number; mentions: number; topicCardId: string | null;
+  /** The new messages of each conversation. The general one has an empty key. */ topics: Record<string, number> };
 
 function teamScopeKey(item: TeamDiscussionScope): string {
   return `${item.workspaceId}:${item.memberId}:${item.projectId}`;
+}
+
+/** Titles of the cards that were written about. They are read again with the next new message. */
+const cardTitles = new Map<string, { version: string; asked: string; titles: Map<string, string> }>();
+async function readCardTitles(scope: TeamDiscussionScope, topicCardId: string, asked: string): Promise<Map<string, string> | undefined> {
+  if (typeof window.studio.teamDiscussionPage !== 'function') return undefined;
+  const key = teamScopeKey(scope), known = cardTitles.get(key);
+  if (known?.asked === asked) return known.titles;
+  const { topicCatalog: catalog } = await window.studio.teamDiscussionPage({ workspaceId: scope.workspaceId, projectId: scope.projectId,
+    expectedMemberId: scope.memberId, topicCardId, ...(known && { catalogVersion: known.version }) });
+  if (catalog?.cards) cardTitles.set(key, { version: catalog.version, asked, titles: new Map(catalog.cards.map(card => [card.id, card.title])) });
+  else if (catalog && known) known.asked = asked;
+  else cardTitles.delete(key);
+  return cardTitles.get(key)?.titles;
 }
 
 export function teamNoticeFingerprint(item: TeamDiscussionNotice): string {
@@ -105,7 +123,7 @@ function recordRunIds(storage: Pick<Storage, 'setItem'> | null, key: string, cur
   return next;
 }
 
-function runNoticeTime(occurredAt: string, language: LanguagePreference): string {
+function noticeTime(occurredAt: string, language: LanguagePreference): string {
   const date = new Date(occurredAt);
   return Number.isFinite(date.getTime()) ? date.toLocaleString(languageLocale(language), {
     day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit',
@@ -130,11 +148,14 @@ export async function loadTeamDiscussionNotices(projectId: string): Promise<{ it
     const people = [{ id, name }, ...messages.map((message) => ({ id: message.authorId, name: message.authorName }))];
     const about = ({ body, managerAnswerId }: TeamProjectMessage): TeamDiscussionNotice['about'] => mentions(body, people[0]!, people) ? 'me'
       : role === 'owner' && managerAnswerId === null ? 'manager' : undefined;
-    return { scope: { workspaceId: connection.workspaceId, projectId, memberId: connection.memberId },
-      items: messages.filter((message) => message.projectId === projectId && message.authorId !== connection.memberId &&
-        !muted.includes(message.topicCardId ?? null))
-      .map((message) => ({ workspaceId: connection.workspaceId, projectId,
-        memberId: connection.memberId, message, about: about(message) })) };
+    const scope = { workspaceId: connection.workspaceId, projectId, memberId: connection.memberId };
+    const others = messages.filter((message) => message.projectId === projectId && message.authorId !== connection.memberId &&
+      !muted.includes(message.topicCardId ?? null));
+    const topic = others.find((message) => message.topicCardId)?.topicCardId;
+    // Without a title the line still names the person.
+    const titles = topic ? await readCardTitles(scope, topic, others.map(message => message.id).join()).catch(() => undefined) : undefined;
+    return { scope, items: others.map((message) => ({ ...scope, message, about: about(message),
+      card: message.topicCardId ? titles?.get(message.topicCardId) : undefined })) };
   }));
   const successful = settled.flatMap((result) => result.status === 'fulfilled' && result.value ? [result.value] : []);
   const items = successful.flatMap((value) => value.items);
@@ -532,10 +553,12 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
   const unreadChat = chatNotices.filter(isNewMessage);
   const forMe = unreadChat.filter(item => item.about);
   const newest = forMe[0] ?? unreadChat[0];
+  const topics: Record<string, number> = {};
+  for (const { message } of unreadChat) topics[message.topicCardId ?? ''] = (topics[message.topicCardId ?? ''] ?? 0) + 1;
   useEffect(() => {
     onTeamUnread?.(newest ? { count: unreadChat.length, mentions: forMe.length, workspaceId: newest.workspaceId, projectId: newest.projectId,
-      memberId: newest.memberId, topicCardId: newest.message.topicCardId ?? null } : null);
-  }, [newest && teamNoticeFingerprint(newest), unreadChat.length, forMe.length]);
+      memberId: newest.memberId, topicCardId: newest.message.topicCardId ?? null, topics } : null);
+  }, [newest && teamNoticeFingerprint(newest), JSON.stringify(topics), forMe.length]);
   const unreadRuns = runNotices.filter((item) => item.projectId === activeProjectId &&
     preferences.teamMessages && runBaselines.includes(teamRunNoticeScopeKey(item)) &&
     !runSeen.includes(teamRunNoticeFingerprint(item)));
@@ -716,7 +739,7 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
                 setCalendarError('accessError');
               }).finally(() => { if (epoch === reminderEpoch.current) setCalendarOpening(''); });
             }}>
-            <span className="notification-item-meta"><span>{item.event.kind === 'review' ? t.review : t.meeting} · {runNoticeTime(item.event.startsAt, language)}</span>
+            <span className="notification-item-meta"><span>{item.event.kind === 'review' ? t.review : t.meeting} · {noticeTime(item.event.startsAt, language)}</span>
               <span className="notification-new">{item.review ? reviews('ended') : item.late ? t.missed : t.due}</span></span>
             <strong>{item.event.title}</strong>
             <span className="notification-item-detail">{item.review ?
@@ -821,9 +844,9 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
                 setTeamError('accessError'); })
               .finally(() => setTeamOpening(''));
           }}>
-          <span className="notification-item-meta"><span>{t.currentTeam}</span><span className="notification-new">{t.fresh}</span></span>
-          <strong>{item.about ? teamMentionText.text(language, item.about === 'me' ? '{0} hat dich erwähnt' : '{0} fragt den Manager', item.message.authorName) : t.newMessage}</strong>
-          <span className="notification-item-detail">{t.openDiscussion}</span><ArrowRight size={14} aria-hidden="true" />
+          <span className="notification-item-meta"><span>{item.message.topicCardId ? <bdi>{item.card ?? t.cardConversation}</bdi> : teamPeopleText[language].general}</span><span className="notification-new">{t.fresh}</span></span>
+          <strong>{item.about ? teamMentionText.text(language, item.about === 'me' ? '{0} hat dich erwähnt' : '{0} fragt den Manager', item.message.authorName) : <bdi>{item.message.authorName}</bdi>}</strong>
+          <span className="notification-item-detail"><time dateTime={item.message.createdAt}>{noticeTime(item.message.createdAt, language)}</time></span><ArrowRight size={14} aria-hidden="true" />
         </button>)}
         {unreadTeam.length > 5 || teamLimited ? <p className="notification-more">{teamLimited
           ? t.teamsLimited
@@ -877,7 +900,7 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
             }}>
             <span className="notification-item-meta"><span>{t.currentCoordinator}</span><span className="notification-new">{t.fresh}</span></span>
             <strong>{t[item.event.kind]}</strong>
-            <span className="notification-item-detail">{item.event.cardTitle} · {runNoticeTime(item.event.occurredAt, language)} ·
+            <span className="notification-item-detail">{item.event.cardTitle} · {noticeTime(item.event.occurredAt, language)} ·
               {' '}{t.openRun}</span><ArrowRight size={14} aria-hidden="true" />
           </button>;
         })}
@@ -893,7 +916,7 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
         {newEvents.slice(0, 5).map((item) => <button key={item.key} type="button" className="notification-item event-notice-item"
           onClick={() => { markSeen([eventNoticeItem(item)]); setOpen(false); onOpenItem(item.open); }}>
           <span className="notification-item-meta"><span>{[eventNoticeText[language][item.kind], item.projectName].filter(Boolean).join(' · ')}</span><span className="notification-new">{t.fresh}</span></span>
-          <strong>{item.open.kind === 'proposal' ? planningText(language, item.open.sourceId === 'ideas')('title') : item.title}</strong><span className="notification-item-detail">{runNoticeTime(item.at, language)}</span>
+          <strong>{item.open.kind === 'proposal' ? planningText(language, item.open.sourceId === 'ideas')('title') : item.title}</strong><span className="notification-item-detail">{noticeTime(item.at, language)}</span>
           <ArrowRight size={14} aria-hidden="true" />
         </button>)}
         {newEvents.length > 5 ? <p className="notification-more">{eventText.more}</p> : null}

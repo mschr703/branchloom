@@ -14,7 +14,7 @@ function Card() {
   return <CardTabs label="Sections" more="More" selected={selected} onSelect={setSelected} tabs={[
     { id: 'one', label: 'One', icon: FileText, content: <input aria-label="note" /> },
     { id: 'two', label: 'Two', icon: MessageCircle, count: 2, countLabel: '2 open', content: <p>Second</p> },
-    { id: 'three', label: 'Three', icon: FileText, content: null, empty: 'Nothing here' },
+    { id: 'three', label: 'Three', icon: FileText, news: 120, newsLabel: '120 new messages', content: null, empty: 'Nothing here' },
   ]} />;
 }
 beforeEach(async () => {
@@ -58,7 +58,7 @@ it('moves tabs that do not fit into a menu and always keeps the open one visible
   expect(more.getAttribute('aria-expanded')).toBe('false');
   await act(async () => more.click());
   const items = [...host.querySelectorAll<HTMLButtonElement>('.card-tabs-menu button')];
-  expect(items.map(item => item.textContent)).toEqual(['Two22 open', 'Three']);
+  expect(items.map(item => item.textContent)).toEqual(['Two22 open', 'Three99+120 new messages']);
   expect(document.activeElement).toBe(items[0]);
   await press('Escape');
   expect(host.querySelector('.card-tabs-menu')).toBeNull();
@@ -67,10 +67,17 @@ it('moves tabs that do not fit into a menu and always keeps the open one visible
   await act(async () => host.querySelectorAll<HTMLButtonElement>('.card-tabs-menu button')[1]!.click());
   expect(shown().textContent).toBe('Nothing here');
   expect(tabs()).toHaveLength(1);
-  expect(tabs()[0]!.textContent).toBe('Three');
+  expect(tabs()[0]!.textContent).toBe('Three99+120 new messages');
   expect(document.activeElement).toBe(tabs()[0]);
   width = 400;
   await act(async () => resize());
-  expect(tabs().map(tab => tab.textContent)).toEqual(['One', 'Two22 open', 'Three']);
+  expect(tabs().map(tab => tab.textContent)).toEqual(['One', 'Two22 open', 'Three99+120 new messages']);
   expect(host.querySelector('.card-tabs-more')).toBeNull();
+});
+
+it('marks new messages behind a tab and says them aloud', () => {
+  const tab = tabs()[2]!;
+  expect(tab.querySelector('.chat-unread')?.textContent).toBe('99+');
+  expect(tab.querySelector('.sr-only')?.textContent).toBe('120 new messages');
+  expect(tabs()[0]!.querySelector('.chat-unread')).toBeNull();
 });

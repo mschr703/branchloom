@@ -13,7 +13,7 @@ const cardId = '99999999-9999-4999-8999-999999999999';
 const message = (id: string, minute: number, topicCardId: string | null = null) => ({ id, projectId, mutationId: 'mutation-' + id,
   authorId: 'peer', authorName: 'Peer', body: 'Review the plan', topicCardId, createdAt: `2026-11-29T05:0${minute}:00.000Z` });
 
-async function setup(list: () => Promise<unknown[]>, member: object = {}) {
+async function setup(list: () => Promise<unknown[]>, member: object = {}, api: object = {}) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   localStorage.setItem('branchloom:team-discussion-baseline:v1', JSON.stringify([`${workspaceId}:${memberId}:${projectId}`]));
   let signal: ((event: { watchId: string; type: string }) => void) | undefined;
@@ -25,7 +25,7 @@ async function setup(list: () => Promise<unknown[]>, member: object = {}) {
     teamConnections: async () => [{ workspaceId, memberId }],
     teamWorkspace: async () => ({ member: { id: memberId, ...member }, projects: [{ id: projectId, name: 'Sample project' }] }),
     listTeamProjectMessages, startTeamBoardWatch, stopTeamBoardWatch,
-    onTeamBoardEvent: (callback: typeof signal) => { signal = callback; return () => { signal = undefined; }; },
+    onTeamBoardEvent: (callback: typeof signal) => { signal = callback; return () => { signal = undefined; }; }, ...api,
   });
   const host = document.createElement('div');
   document.body.append(host);
@@ -43,12 +43,34 @@ async function setup(list: () => Promise<unknown[]>, member: object = {}) {
 
 it('reports new team messages with the topic of the newest one and leaves them out of the bell', async () => {
   const f = await setup(async () => [message('one', 1), message('two', 3, cardId), message('three', 2)]);
-  expect(f.told.at(-1)).toEqual({ count: 3, mentions: 0, workspaceId, projectId, memberId, topicCardId: cardId });
+  expect(f.told.at(-1)).toEqual({ count: 3, mentions: 0, workspaceId, projectId, memberId, topicCardId: cardId, topics: { '': 2, [cardId]: 1 } });
   expect(f.host.querySelector('.notification-count')).toBeNull();
   expect(f.host.querySelector('.notification-trigger')!.getAttribute('aria-label')).toBe('Mitteilungen');
   await act(async () => f.host.querySelector<HTMLButtonElement>('.notification-trigger')!.click());
   // The list behind the bell still leads to every single topic.
   expect(f.host.querySelectorAll('.notification-item')).toHaveLength(3);
+});
+
+it('names the card and the time of each message and asks for the titles only after a new one', async () => {
+  const list = [message('one', 1, cardId), message('two', 3, cardId), message('three', 2)];
+  const teamDiscussionPage = vi.fn(async (_input: object) => ({ messages: [], topicCatalog: { version: 'v1', cards: [{ id: cardId, title: 'Hafen bauen' }] } }));
+  const f = await setup(async () => [...list], {}, { teamDiscussionPage });
+  // Every opening of the bell looks for new messages.
+  const bell = () => act(async () => f.host.querySelector<HTMLButtonElement>('.notification-trigger')!.click());
+  await bell();
+  const rows = () => [...f.host.querySelectorAll('.notification-item')].map(row => row.querySelector('bdi')?.closest('.notification-item-meta') ? 'Hafen bauen' : 'Allgemein');
+  expect(rows()).toEqual(['Hafen bauen', 'Allgemein', 'Hafen bauen']);
+  expect(new Set([...f.host.querySelectorAll('.notification-item time')].map(time => time.textContent)).size).toBe(3);
+  expect(f.host.textContent).not.toContain('Review the plan');
+  await bell(); await bell();
+  expect(teamDiscussionPage).toHaveBeenCalledTimes(1);
+  // The title is read again with the next message, and a list that did not change stays valid.
+  teamDiscussionPage.mockResolvedValue({ messages: [], topicCatalog: { version: 'v1' } } as never);
+  list.push(message('four', 4, cardId));
+  await bell(); await bell();
+  expect(teamDiscussionPage).toHaveBeenCalledTimes(2);
+  expect(teamDiscussionPage).toHaveBeenLastCalledWith({ workspaceId, projectId, expectedMemberId: memberId, topicCardId: cardId, catalogVersion: 'v1' });
+  expect(f.host.querySelector('.notification-item bdi')!.textContent).toBe('Hafen bauen');
 });
 
 it('puts a message that names this person before newer ones and says who wrote it', async () => {
@@ -57,12 +79,12 @@ it('puts a message that names this person before newer ones and says who wrote i
   expect(f.told.at(-1)).toMatchObject({ count: 4, mentions: 1, topicCardId: cardId });
   await act(async () => f.host.querySelector<HTMLButtonElement>('.notification-trigger')!.click());
   expect([...f.host.querySelectorAll('.notification-item strong')].map(item => item.textContent))
-    .toEqual(['Jonas Weber hat dich erwähnt', ...Array(3).fill('Neue Teamnachricht')]);
+    .toEqual(['Jonas Weber hat dich erwähnt', 'Peer', 'Peer', 'Peer']);
   // The words themselves stay in the chat.
   expect(f.host.textContent).not.toContain('schaust du');
 });
 
-it.each([['owner', 1, 'Peer fragt den Manager'], ['developer', 0, 'Neue Teamnachricht']])('counts an open question for the manager only for the owner who runs it (%s)', async (role, mentions, text) => {
+it.each([['owner', 1, 'Peer fragt den Manager'], ['developer', 0, 'Peer']])('counts an open question for the manager only for the owner who runs it (%s)', async (role, mentions, text) => {
   const f = await setup(async () => [{ ...message('one', 1), body: '@Manager Was ist dran?', managerAnswerId: null },
     { ...message('two', 2), body: '@Manager Und wann?', managerAnswerId: 'three' }], { displayName: 'Mara Lindner', role });
   expect(f.told.at(-1)).toMatchObject({ count: 2, mentions });

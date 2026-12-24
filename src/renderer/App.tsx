@@ -83,6 +83,7 @@ import './components/agent-feed.css';
 import { ProjectChatHost } from './components/ProjectChatHost';
 import { useWhiteboardChatHost, WhiteboardChat } from './components/WhiteboardChat';
 import { projectChatText } from './components/project-chat-language';
+import { noTeamNews, TeamNewsContext } from './team-news';
 import { managerEntry, type ManagerNavigate } from './components/ManagerNavigation';
 import { questionLabel } from './components/manager-question-language';
 import { SharedProjectNavigation, projectNavigationStatus, WorkspaceNavigation } from './components/WorkspaceNavigation';
@@ -215,7 +216,7 @@ export function App() {
   } | null>(null);
   const [managerFocus, setManagerFocus] = useState(0);
   const [openManagerFor, setOpenManagerFor] = useState<{ workspaceId: string; projectId: string } | null>(null);
-  function openCardChat(cardId: string, scope: 'private' | 'team', draft?: string) {
+  function openCardChat(cardId: string | null, scope: 'private' | 'team', draft?: string) {
     setChatCard(current => ({ cardId, token: (current?.token ?? 0) + 1, ...(draft && { draft }) }));
     chatWindow.onBoardDiscussion();
     setChatScope(scope); setChatDockOpen(true);
@@ -1021,15 +1022,16 @@ export function App() {
     setChatScope('team');
     return true;
   }
+  const unreadHere = teamUnread && !accessLost && teamUnread.projectId === selectedProject && teamUnread.workspaceId === selectedWorkspace &&
+    (!remoteMemberId || teamUnread.memberId === remoteMemberId) ? teamUnread : null;
   /** Leads to the topic of the newest message, unless the person is already looking at it or keeps an unfinished text. */
   function openNewTeamMessage() {
-    if (!teamUnread || accessLost || teamUnread.projectId !== selectedProject || teamUnread.workspaceId !== selectedWorkspace ||
-        (remoteMemberId && teamUnread.memberId !== remoteMemberId)) return false;
+    if (!unreadHere) return false;
     const shown = chatScope === 'team' && (chatVisible || view === 'chat');
-    if (shown && (chatCard?.cardId ?? null) === teamUnread.topicCardId) return false;
+    if (shown && (chatCard?.cardId ?? null) === unreadHere.topicCardId) return false;
     if (guards.current.chat && !guards.current.chat()) return true;
     if (resultPage) setResultChat(true);
-    openTeamDiscussion(teamUnread);
+    openTeamDiscussion(unreadHere);
     return true;
   }
   function askPrivately(message: string, run?: ProjectChatRun) {
@@ -1156,7 +1158,11 @@ export function App() {
           if (!accessLost && memberId === scope.expectedMemberId && setView('design'))
             setTeamProofFocus({ workspaceId: scope.workspaceId, projectId: scope.projectId, cardId, memberId });
         }}
-        onOpenChat={(id, draft) => openCardChat(id, 'team', draft)} onOpenBrowser={() => setView('browser')} onOpenWhiteboard={() => showWhiteboard()}
+        onOpenChat={(id, draft) => openCardChat(id, 'team', draft)} talk={(cardId, active, openChat) => <Suspense fallback={<p role="status">{text.loadingTeamChat}</p>}>
+          <TeamProjectChatPane key={cardId} projectId={scope.projectId} remoteWorkspaceId={scope.workspaceId} expectedWorkspaceId={scope.workspaceId}
+            expectedMemberId={scope.expectedMemberId} active={active && !accessLost} onlyCard={cardId} onOpenChat={openChat}
+            onAskPrivately={cloudChat ? askManager : undefined} onDeviceManager={openTeamManager} />
+        </Suspense>} onOpenBrowser={() => setView('browser')} onOpenWhiteboard={() => showWhiteboard()}
         onTeam={(nodeId) => { if (nodeId) showWhiteboard(nodeId); else setView('team'); }} />,
       ideas: () => <SharedIdeasView {...scope} refreshed={teamEpoch} onOpenAgents={openAgents} registerLeaveGuard={register.ideas} onOpenWhiteboard={showWhiteboard} onOpenCard={openProjectCard} />,
       whiteboard: () => collaboration('whiteboard'),
@@ -1392,7 +1398,7 @@ export function App() {
       {error ? <FailureBanner key={error} text={shownFailure(language, error)} dismissLabel={text.dismissError} onDismiss={() => setError('')} /> : null}
       {notice ? <div className="package-notice" role="status"><span>{notice}</span><button type="button" onClick={() => setNotice('')} aria-label={text.dismissNotice}>×</button></div> : null}
       <div className={chatWindow.side || besideResults ? 'project-stage has-side-chat' : 'project-stage'} ref={chatWindow.stage}>
-      <SketchHandoff.Provider value={accessLost ? null : sketchHandoff}><ConversationPlanProvider pageKey={accessLost ? null : pageKey} workflows={view === 'workflows'} open={() => {
+      <TeamNewsContext.Provider value={unreadHere?.topics ?? noTeamNews}><SketchHandoff.Provider value={accessLost ? null : sketchHandoff}><ConversationPlanProvider pageKey={accessLost ? null : pageKey} workflows={view === 'workflows'} open={() => {
         if ((currentView.current === 'workflows' && !canLeaveCurrentView()) || !setView('workflows')) return false;
         setTeamWorkflowFocus(null);
         setChatDockOpen(false);
@@ -1507,7 +1513,7 @@ export function App() {
           </WorkHub>
         </Suspense></div>}
       </ProjectChatHost> : null}
-      </ConversationPlanProvider></SketchHandoff.Provider>
+      </ConversationPlanProvider></SketchHandoff.Provider></TeamNewsContext.Provider>
       </div>
     </main>
     <ManagerPulse feed={feed} language={language} onOpen={showFeed} local={localChatReady}

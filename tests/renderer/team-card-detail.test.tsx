@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { RemoteTeamBoardView } from '../../src/renderer/components/RemoteTeamBoardView';
 import { memberAgentPreferenceKey } from '../../src/renderer/member-agent-preference';
+import { TeamNewsContext } from '../../src/renderer/team-news';
 import type { SharedDraftState } from '../../src/renderer/components/TeamCardDraftEditor';
 import { filterChoice } from './filter-choice';
 
@@ -24,7 +25,7 @@ const board = { projectName: 'Shop', observedAt, queueState: 'off', projectPause
 const member = (id: string, displayName: string, role: string) => ({ id, displayName, role, roleRevision: 0, projectAccess: 'edit',
   canEditDraft: true, canManageTask: role === 'owner', canStartAgent: role === 'owner' });
 
-async function open({ role = 'owner', layout = 'kanban', cards = board.cards as object[], presence = [] as object[], props = {}, studio = {} } = {}) {
+async function open({ role = 'owner', layout = 'kanban', cards = board.cards as object[], presence = [] as object[], props = {}, studio = {}, news = {} } = {}) {
   const owner = role === 'owner';
   const none = vi.fn().mockResolvedValue(null);
   const moveTeamCard = vi.fn(async () => ({}));
@@ -60,9 +61,9 @@ async function open({ role = 'owner', layout = 'kanban', cards = board.cards as 
     host.remove(); localStorage.clear(); vi.unstubAllGlobals();
     HTMLDialogElement.prototype.showModal = show; HTMLDialogElement.prototype.close = close;
   });
-  const render = (next: object = {}) => act(async () => root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
+  const render = (next: object = {}) => act(async () => root.render(<TeamNewsContext.Provider value={news}><RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
     projectName="Shop" onTeam={() => undefined} onOpenHistory={onOpenHistory} onOpenChat={onOpenChat} onOpenDesignProofs={onOpenDesignProofs}
-    teamPresence={presence as never} {...props} {...next} />));
+    teamPresence={presence as never} {...props} {...next} /></TeamNewsContext.Provider>));
   await render();
   const sheet = () => host.querySelector('.remote-team-card-detail')!;
   const buttons = (scope: ParentNode) => [...scope.querySelectorAll<HTMLButtonElement>('button')];
@@ -89,10 +90,28 @@ it('names column and person in the head and sorts everything else into one bar',
   expect(execution.querySelector('.remote-member-worker')).not.toBeNull();
   await f.click(f.tabs()[1]);
   await f.click(f.find('Im Team besprechen', f.panel()));
-  expect(f.onOpenChat).toHaveBeenCalledExactlyOnceWith(price);
+  expect(f.onOpenChat).toHaveBeenCalledExactlyOnceWith(price, undefined);
   await f.click(f.tabs()[2]);
   await f.click(f.panel().querySelector('.remote-card-proofs'));
   expect(f.onOpenDesignProofs).toHaveBeenCalledExactlyOnceWith(price, memberId);
+});
+
+it.each(['kanban', 'table'])('shows new messages on the card in the %s and the conversation inside it', async layout => {
+  const talk = vi.fn((cardId: string, active: boolean, _openChat?: unknown) => <p className="talk">{cardId + active}</p>);
+  const f = await open({ layout, props: { talk }, news: { [price]: 3, '': 2 } });
+  const chips = [...f.host.querySelectorAll('.card-talk-news')];
+  expect(chips.map(chip => chip.closest('[data-card-id]')!.getAttribute('data-card-id'))).toEqual([price]);
+  expect(chips[0]!.closest('button')!.getAttribute('aria-describedby')).toContain(chips[0]!.id);
+  expect(chips[0]!.getAttribute('aria-label')).toBe('Neue Teamnachrichten · 3');
+  await f.openCard(price);
+  const tab = f.tabs()[1]!;
+  expect(tab.querySelector('.chat-unread')!.textContent).toBe('3');
+  // The conversation asks the server only while someone looks at it.
+  expect(talk.mock.lastCall!.slice(0, 2)).toEqual([price, false]);
+  await f.click(tab);
+  expect(talk.mock.lastCall!.slice(0, 2)).toEqual([price, true]);
+  expect(f.panel().querySelector('.talk')).not.toBeNull();
+  expect(f.find('Im Team besprechen', f.panel())).toBeUndefined();
 });
 
 const shared = (runId: string, cardId: string) => ({ runId, cardId });

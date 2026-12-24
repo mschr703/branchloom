@@ -34,10 +34,14 @@ interface Props {
   onManagerNavigate?: ManagerNavigate;
   /** Opens the private conversation with the manager. */ onAskPrivately?: (question: string, cardId: string | null) => void;
   onOpenCard?: (id: string) => void;
+  /** Shows only the conversation of this card, inside the card itself. */
+  onlyCard?: string;
+  /** Leads from the card to the whole team chat. Unsent text goes along. */
+  onOpenChat?: (topicCardId: string | null, draft?: string) => void;
 }
 
 /** Never resolve a remote project through a potentially unrelated local project with the same ID. */
-export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedWorkspaceId, expectedMemberId, active, focusTopic, onDeviceManager, onPrivateChange, onOpenCard, onPrivateWork, onManagerNavigate, onAskPrivately, onQuestionWork, onDraftWork, onBoardDiscussion }: Props) {
+export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedWorkspaceId, expectedMemberId, active, focusTopic, onDeviceManager, onPrivateChange, onOpenCard, onPrivateWork, onManagerNavigate, onAskPrivately, onQuestionWork, onDraftWork, onBoardDiscussion, onlyCard, onOpenChat }: Props) {
   const language = useUiLanguage();
   const t = projectChatText[language];
   const [access, setAccess] = useState<Access | null>(null);
@@ -79,7 +83,8 @@ export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedWork
             previous.projectId !== projectId || previous.memberId !== memberId)) throw new Error(t.accessChanged);
           handoff.current = { token: focusTopic.token, workspaceId, projectId, memberId };
         }
-        const board = await window.studio.teamBoard({ workspaceId, projectId, expectedMemberId: memberId,
+        // The conversation of one card needs no other titles.
+        const board = onlyCard ? undefined : await window.studio.teamBoard({ workspaceId, projectId, expectedMemberId: memberId,
           ...(focusTopic?.cardId ? { focusCardId: focusTopic.cardId } : {}) });
         if (!current) return;
         if (focusTopic?.intent || focusTopic?.draft) {
@@ -99,7 +104,7 @@ export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedWork
           focusToken: focusTopic?.token, focusBoard: focusTopic?.intent && !project.archived ? board : undefined,
           archived: !!project.archived, canDecide: (owner || workspace.member.role === 'admin') && project.canAcceptPlan,
           deputyEligible: workspace.member.role === 'admin' && deviceEligible(project), deviceEligible: deviceEligible(project),
-          canAskManager: owner, canUseDescriptions: project.canStartAgent, topicCards: board.cards.map(({ id, title }) => ({ id, title })) });
+          canAskManager: owner, canUseDescriptions: project.canStartAgent, topicCards: board?.cards.map(({ id, title }) => ({ id, title })) ?? [] });
         setError(''); setLoading(false);
       } catch (reason) {
         if (!current) return;
@@ -110,7 +115,7 @@ export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedWork
       }
     })();
     return () => { current = false; clearTimeout(timer); };
-  }, [projectId, remoteWorkspaceId, expectedWorkspaceId, expectedMemberId, active, focusTopic?.token, retry]);
+  }, [projectId, remoteWorkspaceId, expectedWorkspaceId, expectedMemberId, active, onlyCard, focusTopic?.token, retry]);
 
   // A conversation can remain open while the saved identity or the member's role changes.
   // Never substitute a different person into the existing composer.
@@ -175,7 +180,7 @@ export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedWork
         deviceDeputy={deputy.acting} deviceMode={remoteWorkspaceId && access.deviceEligible ? (onPrivateChange ? 'inline' : 'manage') : undefined}
         deviceDeputyRevision={deputy.acting ? deputy.current?.revision : undefined}
         onDeviceManager={onDeviceManager} onPrivateChange={onPrivateChange}
-        onRecheck={() => setRetry(value => value + 1)} onOpenCard={onOpenCard}
+        onRecheck={() => setRetry(value => value + 1)} onOpenCard={onOpenCard} onlyCard={onlyCard} onOpenChat={onOpenChat}
         topicCards={access.topicCards} active={active && !loading} />
     </div>}
   </section>;

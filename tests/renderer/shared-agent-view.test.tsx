@@ -93,7 +93,7 @@ it('keeps the manager read-only and never reads device profiles or a local proje
 it('routes a member without a start grant to the team owner without inspecting a checkout', async () => {
   const { host, service, click, onNavigate } = await setup('editor');
   expect(host.textContent).toContain('Team-Owner');
-  expect(host.textContent).toContain('Agentenstart');
+  expect(host.textContent).toContain('„Agenten starten“');
   expect(host.querySelector('.team-agent-setup, .shared-agent-choice')).toBeNull();
   expect(service.agents).not.toHaveBeenCalled();
   expect(service.locateAgents).not.toHaveBeenCalled();

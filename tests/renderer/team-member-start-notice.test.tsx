@@ -52,7 +52,7 @@ async function setup(role = 'developer', access = 'edit') {
 it.each(['editor', 'developer'])('explains the missing grant to an eligible %s without accessing local profiles', async role => {
   const { api, notice, onTeam, host, member, refresh } = await setup(role);
   expect(notice()?.textContent).toContain('Team-Owner');
-  expect(notice()?.textContent).toContain('Freigabe „Agentenstart“');
+  expect(notice()?.textContent).toContain('Freigabe „Agenten starten“');
   expect(host.querySelector('.remote-member-worker')).toBeNull();
   api.teamProjectMembers.mockResolvedValueOnce([member, { ...member, id: 'manager', role: 'owner', displayName: 'Sam' }]);
   await refresh();

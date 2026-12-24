@@ -1,5 +1,6 @@
 import { ChevronDown, type LucideIcon } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { shortCount } from './ProjectChatLauncher';
 import './card-tabs.css';
 
 export interface CardTab<Id extends string> {
@@ -8,12 +9,14 @@ export interface CardTab<Id extends string> {
   count?: number; countLabel?: string;
   /** Something is going on behind this tab right now. The text says what. */
   live?: string;
+  /** New messages of other people behind this tab. */
+  news?: number; newsLabel?: string;
   /** Shown while the content has nothing to say. */
   empty?: string;
 }
 
-const Label = ({ icon: Icon, label, count, countLabel, live }: Pick<CardTab<string>, 'icon' | 'label' | 'count' | 'countLabel' | 'live'>) => <>
-  <Icon size={15} aria-hidden />{label}{live && <><span className="card-tab-live" aria-hidden /><span className="sr-only">{live}</span></>}{!!count && <><span className="card-tab-count" aria-hidden>{count}</span><span className="sr-only">{countLabel}</span></>}
+const Label = ({ icon: Icon, label, count, countLabel, live, news, newsLabel }: Pick<CardTab<string>, 'icon' | 'label' | 'count' | 'countLabel' | 'live' | 'news' | 'newsLabel'>) => <>
+  <Icon size={15} aria-hidden />{label}{live && <><span className="card-tab-live" aria-hidden /><span className="sr-only">{live}</span></>}{!!news && <><span className="chat-unread" aria-hidden>{shortCount(news)}</span><span className="sr-only">{newsLabel}</span></>}{!!count && <><span className="card-tab-count" aria-hidden>{count}</span><span className="sr-only">{countLabel}</span></>}
 </>;
 
 /** One bar for all parts of a card. Every panel stays mounted, so an unfinished input survives a switch. */
@@ -26,7 +29,7 @@ export function CardTabs<Id extends string>({ tabs, selected, onSelect, label, m
   const [fitting, setFitting] = useState(tabs.length);
   const [open, setOpen] = useState(false);
   const focusNext = useRef(false);
-  const names = tabs.map(tab => tab.label + (tab.count ?? '') + !!tab.live).join('\n');
+  const names = tabs.map(tab => tab.label + (tab.count ?? '') + '/' + (tab.news ?? '') + !!tab.live).join('\n');
   useLayoutEffect(() => {
     const fit = () => {
       const width = bar.current?.offsetWidth ?? 0;

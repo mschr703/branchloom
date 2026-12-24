@@ -62,6 +62,12 @@ If you switch windows while drafting, choose **Check access and reopen specialis
 
 Use **Check receipt** if the connection drops during confirmation. This only looks up the previous request. A run can have one linked review task. Open it on the board to see the original handoff revision, event and run. The source link shows when the original card has changed. If the team service lacks this feature, update it before creating a linked task.
 
+## Talking about a card inside the card
+
+The **Gespräch** tab of a shared card shows the messages about this card and a field to answer them, with the same mentions and the same manager question as the chat. It is the same conversation: what was read or sent in one place is read or sent in the other. **Im Chat öffnen** leads to the whole team chat with this card selected and takes started text along. The proposals and the older questions to the manager stay in the chat. A started message survives closing the card, but not closing Branchloom.
+
+New messages of other members appear as a red number on the card in the board and in the table, at the tab and next to the conversation in the channel list. The number goes away as soon as the messages were shown. A muted conversation counts nothing. The card of a project that is hosted on this device keeps the button **Im Team besprechen**.
+
 ## Mentioning a person or the manager
 
 Type `@` in the team chat, or press the button with that sign, and choose a member or **Manager** from the list. Arrow keys, Enter and Tab work as well as the mouse, Escape closes the list. A mention is ordinary text, so older versions and the team server read it without a change. The longest name wins. Two members with the same name cannot be told apart, and both are addressed. A renamed member is no longer recognized in older messages.

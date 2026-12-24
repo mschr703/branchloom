@@ -390,7 +390,7 @@ const labels = {
   developer: { de: 'Entwicklung', en: 'Developer', fr: 'Développeur', 'zh-CN': '开发者', ru: 'Разработчик' },
   viewer: { de: 'Ansicht', en: 'Viewer', fr: 'Lecteur', 'zh-CN': '查看者', ru: 'Наблюдатель' },
   team: { de: 'Team', en: 'Team', fr: 'Équipe', 'zh-CN': '团队', ru: 'Команда' },
-  agentStart: { de: 'Agentenstart', en: 'Starting agents', fr: 'Lancement d’agents', 'zh-CN': '启动智能体', ru: 'Запуск агентов' },
+  agentStart: { de: 'Agenten starten', en: 'Start agents', fr: 'Lancement d’agents', 'zh-CN': '启动智能体', ru: 'Запуск агентов' },
   shareResults: { de: 'Ergebnisweitergabe', en: 'Sharing results', fr: 'Partage des résultats', 'zh-CN': '分享结果', ru: 'Передача результатов' },
   cancel: { de: 'Abbrechen', en: 'Cancel', fr: 'Annuler', 'zh-CN': '取消', ru: 'Отмена' },
   members: { de: 'Mitglieder', en: 'Members', fr: 'Membres', 'zh-CN': '成员', ru: 'Участники' },

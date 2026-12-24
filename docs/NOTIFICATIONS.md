@@ -37,6 +37,7 @@ Sounds are made in the app. There is no sound file and no request to a server.
 - Notices need a running Branchloom. A run interrupted by closing the app appears in the bell after the next start.
 - The list of new events starts empty with every start of the app.
 - Only runs on this device are covered. Runs of other team members appear under team messages.
+- A team message in the bell names the person, the card and the time. The words themselves stay in the conversation.
 - A message that mentions you stands at the top of the team messages in the bell, see [mentions](TEAM_SYNC.md#mentioning-a-person-or-the-manager). It has no desktop notification and no sound.
 - A proposal of the manager lives in the memory of the app. It leaves the list when it is accepted or discarded, after one hour, and when Branchloom closes. A proposal that failed is not announced.
 - If the operating system refuses a notification, the settings say so after the attempt.

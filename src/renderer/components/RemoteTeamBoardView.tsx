@@ -31,7 +31,7 @@ import { LocalTeamUsage } from './LocalTeamUsage';
 import { TeamCardStart } from './TeamCardStart';
 import { TeamRunHandoff } from './TeamRunHandoff';
 import { MemberAgentProfile } from './MemberAgentProfile';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useChatBesideCard } from './useChatPlacement';
 import { BoardCardLabels } from './BoardCardLabels';
 import { ProjectLabelsContext } from './LabelMark';
@@ -129,6 +129,9 @@ import './team-card-details.css';
 import { BoardLayoutSwitch } from './BoardLayoutSwitch';
 import { ariaShortcut } from '../shortcuts';
 import { viewName } from '../project-views';
+import { useTeamNews } from '../team-news';
+import { CardTalkNews, cardNewsId } from './CardTalkNews';
+import { projectChatText } from './project-chat-language';
 
 const errorText = failureText;
 const isActive = (run: Pick<TeamMemberRun, 'state'> | null) => run !== null && ['reserved', 'dispatching', 'running'].includes(run.state);
@@ -143,7 +146,9 @@ interface RemoteTeamBoardProps {
   workspaceId: string; projectId: string; projectName: string;
   teamPresence?: TeamPresenceMember[];
   /** A draft waits in the conversation until the person sends it. */
-  onOpenChat?: (cardId: string, draft?: string) => void;
+  onOpenChat?: (cardId: string | null, draft?: string) => void;
+  /** The team conversation of a card, shown in the card itself. */
+  talk?: (cardId: string, active: boolean, openChat?: (cardId: string | null, draft?: string) => void) => ReactNode;
   onOpenBrowser?: () => void;
   onOpenHistory?: (cardId: string) => void;
   onOpenDesignProofs?: (cardId: string, memberId: string) => void;
@@ -161,7 +166,7 @@ export function SharedCardSummary({ card, members, observedAt, people, offline =
   const report = reportedCardState(card, observedAt, offline);
   const showReport = Boolean(card.completedAt || card.memberRun || card.runningSince || card.coordination?.openQuestions);
   return <>
-    <span className="task-card-kicker"><span>#{card.id.slice(0, 6)}</span><CardPriorityMark priority={card.priority} label={t(card.priority)} /></span>
+    <span className="task-card-kicker"><span>#{card.id.slice(0, 6)}</span><CardTalkNews cardId={card.id} language={language} /><CardPriorityMark priority={card.priority} label={t(card.priority)} /></span>
     <strong>{shownText(language, card.title)}</strong>
     <BoardCardLabels labels={card.labels} id={'team-labels-' + card.id} />
     <TeamQuestionHint language={language} cardId={card.id} link={card.coordination} />
@@ -193,7 +198,7 @@ function RemoteProjectBoard(props: RemoteTeamBoardProps) {
   return <MemberBoard key={session.epoch} {...props} initialCardId={session.cardId} restart={restart} />;
 }
 
-function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId: pinnedReader, projectName, onTeam, onOpenChat, onOpenBrowser, onOpenHistory, onOpenWhiteboard, teamPresence,
+function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId: pinnedReader, projectName, onTeam, onOpenChat, talk, onOpenBrowser, onOpenHistory, onOpenWhiteboard, teamPresence,
   focusCardId, focusToken, teamReviewFocus, initialCardId, restart, registerLeaveGuard, onOpenDesignProofs }: RemoteTeamBoardProps & {
     initialCardId?: string; restart: (cardId?: string) => void;
   }) {
@@ -279,6 +284,8 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
     if (teamReviewFocus) setReviewFocus(teamReviewFocus);
   }, [focusToken, focusCardId, teamReviewFocus?.cardId, teamReviewFocus?.requestId, teamReviewFocus?.token, selectCard]);
 
+  const news = useTeamNews();
+  const openChat = onOpenChat && ((cardId: string | null, draft?: string) => { if (!hasDraft || window.confirm(t('discard'))) onOpenChat(cardId, draft); });
   const talkAbout = onOpenChat && rights?.canEditDraft && !rights.archived && !(error && isTransportOutage(error)) ? onOpenChat : undefined;
   const preview = useTeamCardPreview({ workspaceId, projectId, memberId: ownMemberId, card: board?.cards.find(card => card.id === selectedId) }, {
     talk: talkAbout && selectedId ? text => talkAbout(selectedId, text) : undefined,
@@ -1006,6 +1013,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
             shown && shownWaitStage(waits!.snapshot, shown) ? 'board-card-waits-' + card.id : null,
             card.assigneeMemberId ? `team-card-assignee-${card.id}` : null,
             card.coordination?.openQuestions ? `team-question-${card.id}` : null,
+            news[card.id] ? cardNewsId(card.id) : null,
             people?.length ? `team-card-presence-${card.id}` : null].filter(Boolean).join(' ');
           const canMove = movable(card);
           const index = full.indexOf(card);
@@ -1267,10 +1275,10 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
             </section> : null}
           </section>
         </> },
-        { id: 'talk', label: detailText('talk'), icon: MessageCircle, count: selected.coordination?.openQuestions,
+        { id: 'talk', label: detailText('talk'), icon: MessageCircle, count: selected.coordination?.openQuestions, news: news[selected.id], newsLabel: projectChatText[language].newTeamMessages + ' · ' + news[selected.id],
           countLabel: detailText('open', selected.coordination?.openQuestions), empty: detailText('talkEmpty'), content: <>
-          {onOpenChat && !rights.archived && <button className="secondary-button remote-card-part-action" type="button" disabled={offline}
-            onClick={() => { if (!hasDraft || window.confirm(t('discard'))) onOpenChat(selected.id); }}>
+          {talk ? talk(selected.id, part === 'talk', openChat) : openChat && !rights.archived && <button className="secondary-button remote-card-part-action" type="button" disabled={offline}
+            onClick={() => openChat(selected.id)}>
             <MessageCircle size={15} aria-hidden="true" /> {t('discuss')}</button>}
           <TeamCoordinationPanel key={`coordination:${ownMemberId}:${selected.id}`} canManage={!!rights?.canCreateCard} expectedMemberId={ownMemberId ?? undefined} workspaceId={workspaceId} projectId={projectId} cardId={selected.id}
             cards={board.cards} offline={offline} initiallyOpen={Boolean(selected.coordination?.openQuestions)} onEditing={setTeamEditing} onOpenCard={switchDetail} />

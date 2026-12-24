@@ -7,6 +7,8 @@ import { CardWaitsLine } from './CardWaits';
 import { shownWaitStage, type WaitBoard } from '../card-waits';
 import { TeamReferenceMark, teamReferenceId, useTeamReferences } from './TeamCardReferences';
 import { TeamQuestionHint } from './TeamQuestionHint';
+import { CardTalkNews, cardNewsId } from './CardTalkNews';
+import { useTeamNews } from '../team-news';
 import { CardPresenceLines } from './RemoteTeamCardActivity';
 import type { TeamPresenceMember } from '../../shared/team-presence';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
@@ -99,6 +101,7 @@ export function TeamPlannerTableView({ checkbox, actions, board, allCards = boar
   const t = boardLabels(language);
   const reviewTarget = useReviewTargets();
   const references = useTeamReferences();
+  const news = useTeamNews();
   const groups = groupTeamPlannerCards(board, groupBy, sortBy);
   const place = (card: CollaborativeTeamBoard['cards'][number]) => groupBy === 'stage' ? card.planningArea?.trim() || null
     : board.columns.find((column) => column.id === card.columnId)?.name ?? null;
@@ -133,11 +136,13 @@ export function TeamPlannerTableView({ checkbox, actions, board, allCards = boar
                   references?.ids.has(card.id) ? teamReferenceId(card.id) : null,
                   waits && shown && shownWaitStage(waits, shown) ? 'board-card-waits-' + card.id : null,
                   card.coordination?.openQuestions ? 'team-question-' + card.id : null,
+                  news[card.id] ? cardNewsId(card.id) : null,
                   people?.length ? 'team-card-presence-' + card.id : null,
                 ].filter(Boolean).join(' ') || undefined} onClick={() => onOpenCard(card.id)} aria-label={`${shownText(language, card.title)} · ${t('openDetails')}`} {...review.button}><span className="team-planner-table-id">{review.check}#{card.id.slice(0, 6)}{place(card) && <> · {shownText(language, place(card)!)}</>}</span><strong>{shownText(language, card.title)}</strong>
                   <BoardCardLabels labels={card.labels} id={'team-labels-' + card.id} />
                   <TeamReferenceMark cardId={card.id} />
                   {waits && shown && <CardWaitsLine language={language} snapshot={waits} card={shown} />}
+                  <CardTalkNews cardId={card.id} language={language} />
                   <TeamQuestionHint cardId={card.id} link={card.coordination} language={language} />
                   <CardPresenceLines cardId={card.id} people={people} members={members} language={language} />
                 </button><ReviewMarks id={card.id} table />{!edits.editor && !review.check && actions?.(card)}</td>

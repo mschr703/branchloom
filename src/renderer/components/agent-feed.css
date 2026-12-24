@@ -13,6 +13,7 @@
   background: #c8322b; color: #fff;
   font-size: 11px; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1;
 }
+.card-talk-news { gap: 3px; flex: none; }
 .project-chat-launcher .chat-unread { position: absolute; top: -4px; right: -5px; box-shadow: 0 0 0 2px var(--bg); }
 @media (prefers-reduced-motion: no-preference) {
   .project-chat-launcher .chat-unread { animation: chat-unread-in 180ms cubic-bezier(.2, .8, .3, 1); }

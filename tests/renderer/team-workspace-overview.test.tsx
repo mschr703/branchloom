@@ -356,6 +356,6 @@ describe('team member overview', () => {
     const overview = renderToStaticMarkup(<TeamMemberOverview hosted={null} projectMembers={people}
       currentMemberId="owner" agentAccess="owner" workspaceId="workspace" projectId="project" onRoleChanged={onSaved} />);
     expect(overview).toContain('Nur lesen · Bearbeitungszugang separat freigeben');
-    expect(overview).not.toContain('Agentenstart für Jo');
+    expect(overview).not.toContain('Agenten starten für Jo');
   });
 });

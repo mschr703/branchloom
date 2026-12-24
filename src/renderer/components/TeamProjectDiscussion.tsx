@@ -1,6 +1,7 @@
 import { useUiLanguage } from '../ui-language';
 import { sendsMessage } from '../shortcuts';
 import { useKeepsFocus } from '../use-keeps-focus';
+import { shortCount } from './ProjectChatLauncher';
 import { TeamTyping, useTypingSignals, type TypingSnapshot } from './TeamTyping';
 import { isAdviceProgram } from '../../shared/advice';
 import { visibleActivity } from '../../shared/team-typing';
@@ -8,7 +9,7 @@ import { endedWithoutAnswer } from '../../shared/team-manager-failures';
 import { teamPeopleText } from './team-people-language';
 import { languageLocale } from '../language';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
-import { ArrowDown, AtSign, Bell, BellOff, Bot, Hash, LockKeyhole, MessageSquare, MessageSquarePlus, RefreshCw, Send, Settings2, UsersRound } from 'lucide-react';
+import { ArrowDown, ArrowUpRight, AtSign, Bell, BellOff, Bot, Hash, LockKeyhole, MessageSquare, MessageSquarePlus, RefreshCw, Send, Settings2, UsersRound } from 'lucide-react';
 import type { TeamManagerSettings } from '../../main/team-manager-settings';
 import { Portrait } from './TeamProfile';
 import { useChatPortraits } from './use-chat-portraits';
@@ -21,6 +22,7 @@ import { isManagerQuestion, markedForOwner, type TeamDiscussionCatalog, type Tea
 import { ManagerQuestions, type QuestionFocus } from './ManagerQuestions';
 import { managerDescriptionsText } from './manager-descriptions-language';
 import { MessageText, ProtectedReply } from './ProtectedReply';
+import { useTeamNews } from '../team-news';
 import { MentionList, useMentionList, useTeamPeople } from './TeamMentions';
 import { TeamManagerAnswer, type PreparedAnswers } from './TeamManagerAnswer';
 import { teamMentionText } from './team-mentions-language';
@@ -85,6 +87,8 @@ function initials(name: string): string {
 
 export type ManagerDraft = { source: TeamProjectMessage; memberId: string; workspaceId: string; answer: string;
   sender: import('./DeviceTeamManager').ReplySource };
+/** Started messages in cards, until the app closes. */
+const cardDrafts = new Map<string, string>();
 type PendingSend = { mutationId: string; body: string; topicCardId: string | null };
 export type TeamTopicFocus = {
   cardId: string | null; token: number; runId?: string | null; intent?: 'revise' | 'why'; draft?: string;
@@ -95,6 +99,10 @@ type DiscussionProps = {
   workspaceId: string; projectId: string; memberId: string; canPost: boolean; canPropose?: boolean; canAskManager?: boolean; localOwner?: boolean; active: boolean;
   /** Same right as opening an approved description. */ canUseDescriptions?: boolean;
   topicCards?: Array<{ id: string; title: string }>;
+  /** Shows only the conversation of this card, inside the card itself. */
+  onlyCard?: string;
+  /** Leads from the card to the whole team chat. Unsent text goes along. */
+  onOpenChat?: (topicCardId: string | null, draft?: string) => void;
   onDeviceManager?: () => void;
   onManagerNavigate?: ManagerNavigate;
   /** Opens the private conversation with the manager. */ onAskPrivately?: (question: string, cardId: string | null) => void;
@@ -123,7 +131,7 @@ type DiscussionProps = {
 };
 
 export function TeamProjectDiscussion(props: DiscussionProps) {
-  return <MemberDiscussion key={JSON.stringify([props.workspaceId, props.projectId, props.memberId])} {...props} />;
+  return <MemberDiscussion key={JSON.stringify([props.workspaceId, props.projectId, props.memberId, props.onlyCard])} {...props} />;
 }
 
 function withoutManager(snapshot?: TypingSnapshot) {
@@ -134,7 +142,7 @@ const accountDenied = (reason: unknown) =>
   /Team access was revoked|Team action is not permitted|Team account changed/.test(errorText(reason));
 const unanswered = (reason: unknown) => isUnanswered(errorText(reason));
 
-function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropose = false, canAskManager = false, canUseDescriptions = false, localOwner = canAskManager, active, topicCards: boardCards = [], focusTopic, onDeviceManager, deviceManager,
+function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropose = false, canAskManager = false, canUseDescriptions = false, localOwner = canAskManager, active, topicCards: boardCards = [], onlyCard, onOpenChat, focusTopic, onDeviceManager, deviceManager,
   focusBoard, checkingDevice, runSettings, canPlanProject, onPlanApplied,
   onDiscussMessage, onDiscussCard, onClarify, managerDraft, onDraftHandled, deviceDeputy, deviceDeputyRevision,
   onAskPrivately, onManagerChosen, onOpenCard, onQuestionWork, onDraftWork, onBoardDiscussion, revealAgentQuestion, onRevealed }: DiscussionProps) {
@@ -167,8 +175,14 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
   const [managerError, setManagerError] = useState('');
   const [useDescriptions, setUseDescriptions] = useState(true);
   const [mutedTopics, setMutedTopics] = useState<Array<string | null>>([]);
-  const [body, setBody] = useState('');
-  const [topicCardId, setTopicCardId] = useState<string | null>(focusTopic?.cardId ?? null);
+  const news = useTeamNews();
+  const bodyId = onlyCard ? 'team-card-discussion-body' : 'team-discussion-body';
+  const messageId = (id: string) => (onlyCard ? 'team-card-message-' : 'team-message-') + id;
+  const unsent = JSON.stringify([workspaceId, projectId, memberId, onlyCard]);
+  const [body, setBody] = useState(onlyCard ? cardDrafts.get(unsent) ?? '' : '');
+  // Closing the card must not cost a started message.
+  useEffect(() => { if (onlyCard) { if (body) cardDrafts.set(unsent, body); else cardDrafts.delete(unsent); } }, [onlyCard, unsent, body]);
+  const [topicCardId, setTopicCardId] = useState<string | null>(onlyCard ?? focusTopic?.cardId ?? null);
   const [pending, setPending] = useState<PendingSend | null>(null);
   const [discardConfirm, setDiscardConfirm] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -215,7 +229,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
   // checks the exact source again before unlocking, even after an uncertain POST.
   const managerRole = Boolean(canAskManager || (deviceDeputy?.active && deviceDeputyRevision &&
     deviceDeputy.deputyId === memberId && deviceDeputy.expiresAt > Date.now()));
-  const keepQuestion = Boolean(active && supportsQuestions && canPost && !accountDenied(readError) &&
+  const keepQuestion = Boolean(active && !onlyCard && supportsQuestions && canPost && !accountDenied(readError) &&
     (!manager || manager.repliesSupported === false) && managerRole &&
     typeof window.studio.listTeamManagerQuestions === 'function' && typeof window.studio.answerTeamManagerQuestion === 'function');
   const mayAnswer = keepQuestion && manager?.repliesSupported === false;
@@ -315,7 +329,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
       Number.isFinite(Date.parse(message.createdAt))) : [];
   function focusMessage(id: string) {
     if (!messages.some(message => message.id === id)) return;
-    const source = Array.from(listRef.current?.children ?? []).find(row => row.id === 'team-message-' + id);
+    const source = Array.from(listRef.current?.children ?? []).find(row => row.id === messageId(id));
     if (!(source instanceof HTMLElement)) return;
     nearBottom.current = false;
     setReadingEarlier(true);
@@ -438,7 +452,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
         throw new Error('Team account changed.');
       }
       const queued = saved[0] ? { ...saved[0], topicCardId: saved[0].topicCardId ?? null } : null;
-      if (canPost && queued && queued.topicCardId !== topicCardId) {
+      if (canPost && !onlyCard && queued && queued.topicCardId !== topicCardId) {
         appliedFocus.current = null;
         drafts.current.set(topicCardId ?? '', bodyRef.current);
         // The outbox may clear before the next read. Switch the draft with the topic now.
@@ -511,7 +525,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
       if (unanswered(reason)) interrupt(reason);
       else hideConversation(errorText(reason));
     }
-  }, [workspaceId, projectId, memberId, topicCardId, canPost, hideConversation, interrupt, finishSend]);
+  }, [workspaceId, projectId, memberId, topicCardId, canPost, onlyCard, hideConversation, interrupt, finishSend]);
 
   useLayoutEffect(() => {
     generation.current += 1;
@@ -784,6 +798,10 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
   const onlyDrafts = canPost && !readError && !loading ? topicCards.filter(card => !conversations.has(card.id) &&
     (card.id === topicCardId ? (!pending && body.trim()) : drafts.current.get(card.id)?.trim())) : [];
   const topicOptions = [...topicIds.flatMap(id => cardsById.get(id) ?? []), ...onlyDrafts];
+  /** The open conversation counts as read. */
+  const newMessages = (id: string | null) => id === topicCardId ? 0 : news[id ?? ''] ?? 0;
+  const newIn = (id: string | null) => newMessages(id) > 0 && <b className="chat-unread" aria-label={mention('{0} neu', newMessages(id))}>{shortCount(newMessages(id))}</b>;
+  const optionNews = (id: string | null) => newMessages(id) ? ' · ' + mention('{0} neu', newMessages(id)) : '';
   const optionTitle = (card: { id: string; title: string }) =>
     conversations.has(card.id) ? card.title : `${labels.draft} · ${card.title}`;
   const topicBlocked = answering || (canPost && Boolean(pending)) || busy || managerBusy;
@@ -835,13 +853,16 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     <p role="alert">{t.accessChanged}</p>
     <button className="text-button" type="button" onClick={() => void load()}>{t.check}</button>
   </section>;
-  return <section className="team-project-discussion" aria-label={t.teamChat}>
+  const muteButton = <button type="button" className="team-discussion-mute" aria-pressed={muted} aria-label={muteLabel} title={muteLabel}
+    disabled={muteBusy || loading || Boolean(readError)} onClick={() => void toggleMute()}>
+    {muted ? <BellOff size={16} aria-hidden="true" /> : <Bell size={16} aria-hidden="true" />}</button>;
+  return <section className={'team-project-discussion' + (onlyCard ? ' is-card' : '')} aria-label={t.teamChat}>
     <div className="team-discussion-layout">
-      <nav className="team-discussion-channels" aria-label={t.topics}>
+      {!onlyCard && <nav className="team-discussion-channels" aria-label={t.topics}>
         <p>{t.channels}</p>
         <button type="button" aria-current={topicCardId === null ? 'page' : undefined}
           disabled={topicBlocked} onClick={() => switchTopic(null)}>
-          <Hash size={15} aria-hidden="true" /><span>{t.general}</span></button>
+          <Hash size={15} aria-hidden="true" /><span>{t.general}</span>{newIn(null)}</button>
         <p>{t.cardChats}</p>
         {startAvailable && <button className="team-discussion-start" type="button" disabled={topicBlocked || loading}
           aria-expanded={cardSearch !== null} onClick={event => cardSearch === null ? openPicker(event.currentTarget) : closePicker()}>
@@ -849,28 +870,30 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
         {topicOptions.map((card) => <button key={card.id} type="button"
           aria-current={topicCardId === card.id ? 'page' : undefined}
           disabled={topicBlocked} title={card.title}
-          onClick={() => switchTopic(card.id)}><Hash size={15} aria-hidden="true" /><span>{optionTitle(card)}</span></button>)}
+          onClick={() => switchTopic(card.id)}><Hash size={15} aria-hidden="true" /><span>{optionTitle(card)}</span>{newIn(card.id)}</button>)}
         {!topicCards.length && <small>{t.noCards}</small>}
-      </nav>
+      </nav>}
       <div className="team-discussion-main">
-        <header className="team-discussion-heading">
+        {onlyCard ? <header className="team-card-talk-heading">
+          <h4>{t.teamChat}</h4>{muteButton}
+          {onOpenChat && <button type="button" className="text-button" disabled={!!pending} onClick={() => { onOpenChat(onlyCard, body.trim() ? body : undefined); setBody(''); }}>
+            {mention('Im Chat öffnen')}<ArrowUpRight size={14} aria-hidden="true" /></button>}
+        </header> : <header className="team-discussion-heading">
           <div className="team-discussion-topic">
             <Hash size={20} aria-hidden="true" />
             <h3 title={title}>{title}</h3>
             <label>{t.topic}<select value={topicCardId ?? ''} disabled={topicBlocked}
               onChange={event => event.currentTarget.value === 'pick' ? openPicker(event.currentTarget) : switchTopic(event.currentTarget.value || null)}>
-              <option value="">{t.general}</option>
+              <option value="">{t.general}{optionNews(null)}</option>
               {startAvailable && <option value="pick" disabled={loading}>{startLabel}</option>}
               {topicCardId && !topicOptions.some(card => card.id === topicCardId) && <option value={topicCardId}>{t.card} {title}</option>}
-              {topicOptions.map(card => <option key={card.id} value={card.id}>{t.card} {optionTitle(card)}</option>)}</select></label>
+              {topicOptions.map(card => <option key={card.id} value={card.id}>{t.card} {optionTitle(card)}{optionNews(card.id)}</option>)}</select></label>
           </div>
           {managerInHeader && managerControl}
-          <button type="button" className="team-discussion-mute" aria-pressed={muted} aria-label={muteLabel} title={muteLabel}
-            disabled={muteBusy || loading || Boolean(readError)} onClick={() => void toggleMute()}>
-            {muted ? <BellOff size={16} aria-hidden="true" /> : <Bell size={16} aria-hidden="true" />}</button>
+          {muteButton}
           <button type="button" className="team-discussion-refresh" onClick={() => void load()} disabled={loading}
             aria-label={t.refreshChat} title={t.refreshChat}><RefreshCw size={16} aria-hidden="true" /></button>
-        </header>
+        </header>}
         {cardSearch !== null && startAvailable && <div className="team-discussion-picker" role="search" aria-label={startLabel}
           onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closePicker(); } }}>
           <input type="search" autoFocus aria-label={labels.search} placeholder={labels.search} value={cardSearch}
@@ -884,7 +907,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
               {pickerLabels[language].more}</button>}
           </div>
         </div>}
-        {!managerInHeader && managerControl}
+        {!onlyCard && !managerInHeader && managerControl}
         {answering && protectedDraft ? <ProtectedReply scope={{ workspaceId, projectId, expectedMemberId: memberId }} {...protectedDraft}
           ready={mayAnswer && !readError && !loading} onWork={onQuestionWork} onError={checkQuestionAccess}
           onClose={() => setProtectedDraft(undefined)}
@@ -895,28 +918,28 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
           blocked={!!(pending || busy || planningSource || muteBusy)} focus={questionFocus}
           select={focus => { if (focus) switchTopic(focus.source.topicCardId); setQuestionFocus(focus); }}
           onWork={onQuestionWork} onError={checkQuestionAccess} onAnswer={() => void load()} />}
-    {topicCardId && !readError && !loading && <TeamCoordinationPanel workspaceId={workspaceId} projectId={projectId}
+    {topicCardId && !onlyCard && !readError && !loading && <TeamCoordinationPanel workspaceId={workspaceId} projectId={projectId}
       expectedMemberId={memberId} cardId={topicCardId} cards={topicCards} canManage={false}
       discussion={manager?.repliesSupported === false && (canAskManager || deviceDeputy) && !answering &&
         !pending && !busy && !muteBusy && !planningSource
         ? { onAsk: onDiscussCard, onClarify: muted ? undefined : onClarify, muted: mutedTopics,
           reveal: muted ? undefined : revealAgentQuestion, onRevealed } : {}} />}
-    {topicCardId && !readError ? <TeamCardRunUpdates expectedMemberId={memberId} workspaceId={workspaceId} projectId={projectId}
+    {topicCardId && !onlyCard && !readError ? <TeamCardRunUpdates expectedMemberId={memberId} workspaceId={workspaceId} projectId={projectId}
       cardId={topicCardId} active={active}
       focusRun={focusTopic?.cardId === topicCardId && focusTopic.runId
         ? { runId: focusTopic.runId, token: focusTopic.token } : null} /> : null}
-    {readError ? <p className="team-discussion-error" role="alert">{isTransportOutage(readError)
+    {readError && !(onlyCard && entries.length && isTransportOutage(readError)) ? <p className="team-discussion-error" role="alert">{isTransportOutage(readError)
       ? <OfflineHelp language={language} workspaceId={workspaceId} memberId={memberId} showsEarlier={entries.length > 0} />
       : `${t.chatOffline}: ${shownFailure(language, readError)}`}</p> : null}
     {loading ? <p className="team-discussion-empty" role="status">{t.loadingMessages}</p>
       : !readError && entries.length === 0 ? <div className="team-discussion-empty">
-        <MessageSquare size={24} aria-hidden="true" />
-        <strong>{t.empty}</strong>
+        {!onlyCard && <><MessageSquare size={24} aria-hidden="true" />
+        <strong>{t.empty}</strong></>}
         <span>{topicCardId ? t.about : t.shared}</span>
-        {canPost && <span>{mention('Mit @ sprichst du jemanden direkt an. Mit @Manager fragst du den Manager.')}</span>}
+        {canPost && !onlyCard && <span>{mention('Mit @ sprichst du jemanden direkt an. Mit @Manager fragst du den Manager.')}</span>}
       </div> : null}
     {!loading && entries.length ? <ol className="team-discussion-messages" ref={listRef} tabIndex={0} aria-label={t.messages}
-      title={topicCardId ? t.forCard : undefined}
+      title={topicCardId && !onlyCard ? t.forCard : undefined}
       onScroll={(event) => {
         const list = event.currentTarget;
         const pinned = list.scrollHeight - list.scrollTop - list.clientHeight < 48;
@@ -941,7 +964,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
         {entry.kind === 'manager' ?
         <TeamManagerReplyItem key={`manager:${entry.id}`} reply={entry.reply} manager={manager} visibleMessageIds={visibleMessageIds}
           onOpenSource={(id) => {
-            const source = document.getElementById(`team-message-${id}`);
+            const source = document.getElementById(messageId(id));
             source?.scrollIntoView?.({ block: 'center' });
             source?.focus({ preventScroll: true });
           }}
@@ -954,10 +977,10 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
             ? <ProjectPlanningButton organize className="secondary-button small" chatGoal={entry.reply.organize} scope={{ projectId, team: { workspaceId, expectedMemberId: memberId } }}
               onApplied={onPlanApplied} disabled={busy || !!pending || !!planningSource || managerBusy || muteBusy} />
             : <small>{answerText('organizeAdmin')}</small>)}
-          onPropose={canPropose && !readError && !entry.reply.restricted ? () => setPlanningSource({ messageId: entry.reply.sourceMessageId,
+          onPropose={canPropose && !onlyCard && !readError && !entry.reply.restricted ? () => setPlanningSource({ messageId: entry.reply.sourceMessageId,
             managerReplyId: entry.reply.id, topicCardId: entry.reply.topicCardId,
             author: entry.reply.agentName, body: entry.reply.body }) : undefined} />
-        : <li tabIndex={-1} id={`team-message-${entry.id}`}
+        : <li tabIndex={-1} id={messageId(entry.id)}
           className={`${entry.message.authorId === memberId ? 'is-own' : ''} ${compact ? 'is-compact' : ''} ${open && managerRole && entry.message.authorId !== memberId ? 'team-owner-question' : ''} ${addressed ? 'is-mentioned' : ''}`}>
         <span className="team-discussion-avatar" aria-hidden="true">
           {image && !compact ? <Portrait value={image} /> : initials(entry.message.authorName)}
@@ -982,7 +1005,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
             {mayAnswer && entry.message.managerAnswerId === null && entry.message.authorId !== memberId &&
               <button type="button" className="team-manager-ask-link" disabled={busy || !!pending || !!planningSource || muteBusy}
                 onClick={() => setQuestionFocus({ source: entry.message })}>{q('answer')}</button>}</div>}
-          {(mayAskManager || canPropose || projectGoal || onDiscussMessage) && <div className="team-message-actions">
+          {!onlyCard && (mayAskManager || canPropose || projectGoal || onDiscussMessage) && <div className="team-message-actions">
           {onDiscussMessage && manager?.repliesSupported === false && (canAskManager || deviceDeputy) && canPost &&
             entry.message.projectId === projectId && entry.message.topicCardId === topicCardId && entry.message.body.length <= 600 &&
             <button type="button" className="team-manager-ask-link" disabled={busy || Boolean(pending) || Boolean(body)}
@@ -1037,7 +1060,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     {!answering && <form className="team-discussion-compose" onSubmit={(event) => void send(event)}>
       {showActivity && <TeamTyping snapshot={showActivity} language={language} memberId={memberId} />}
       {canPost ? <>
-      <label className="team-compose-label" htmlFor="team-discussion-body">
+      <label className="team-compose-label" htmlFor={bodyId}>
         <UsersRound size={15} aria-hidden="true" /><span>{t.everyone}{title}</span>
       </label>
       {incoming?.cardId === topicCardId && !loading && !pending && !readError && <div className="team-discussion-pending">
@@ -1049,7 +1072,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
       </div>}
       <div className="team-compose-field">
         <MentionList list={list} />
-        <textarea id="team-discussion-body" ref={composer} value={composerBody} rows={2} maxLength={MAX_BODY} {...list.field}
+        <textarea id={bodyId} ref={composer} value={composerBody} rows={2} maxLength={MAX_BODY} {...list.field}
           placeholder={mention('Nachricht ans Team. Mit @ sprichst du jemanden an.')} disabled={writingLocked}
           onBlur={() => { typing.current(false); list.close(); }} onSelect={list.look}
           onChange={event => {
@@ -1073,7 +1096,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
         {mayAskManager ? <button type="button" className="team-discussion-ask-button" aria-describedby="team-manager-disclosure"
           disabled={busy || managerBusy || loading || Boolean(readError) || Boolean(pending) || !trimmed || (marked ? incomplete : trimmed.length > 600)}
           onClick={() => void send(undefined, true)}><Bot size={16} aria-hidden="true" />{t.askManager}</button> : null}
-        <button type="submit" data-dictation-send="team" data-dictation-field="team-discussion-body" disabled={composeLocked || !trimmed || incomplete || trimmed.length > MAX_BODY}>
+        <button type="submit" data-dictation-send="team" data-dictation-field={bodyId} disabled={composeLocked || !trimmed || incomplete || trimmed.length > MAX_BODY}>
           <Send size={15} aria-hidden="true" />{busy ? t.sending : t.send}</button></div>
       {marked && <small className="team-manager-privacy" role="status">{!incomplete ? (hosted ? answersHere
         ? mention('Dein Manager schreibt danach eine Antwort. Nur du siehst sie, bis du sie ans Team sendest.')
@@ -1090,7 +1113,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
       </> : <p className="team-discussion-readonly">{t.needDraft}</p>}
       {pending ? <div className="team-discussion-pending" role="status"><p>{t.unknownResult}</p>
         <div><button type="button" disabled={busy} onClick={() => void load()}>{t.history}</button>
-          {!canPost ? <p>{t.draftFor} {pending.topicCardId
+          {pending.topicCardId !== topicCardId && onOpenChat ? <button type="button" onClick={() => onOpenChat(pending.topicCardId)}>{mention('Im Chat öffnen')}</button> : !canPost ? <p>{t.draftFor} {pending.topicCardId
             ? topicCards.find(card => card.id === pending.topicCardId)?.title ?? t.cardTopic
             : t.generalTopic}{t.draftWarning}</p>
             : !pending.body.startsWith(TEAM_WHITEBOARD_AI_MESSAGE_PREFIX) ?

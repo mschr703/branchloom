@@ -278,7 +278,7 @@ describe('notification center', () => {
       await act(async () => { host.querySelector<HTMLButtonElement>('.notification-trigger')!.click(); });
       expect(onTeamUnread).toHaveBeenLastCalledWith(expect.objectContaining({ count: 1 }));
       expect(host.querySelector('.notification-count')).toBeNull();
-      expect(host.textContent).toContain('Team · aktuelles Projekt');
+      expect(host.textContent).toContain('Peer');
       expect(host.textContent).not.toContain('Review the plan');
       await act(async () => { window.dispatchEvent(new CustomEvent('branchloom:team-discussion-read', {
         detail: { workspaceId, projectId, memberId, messageIds: [first.id, second.id] },
@@ -287,7 +287,7 @@ describe('notification center', () => {
       expect(readSeenTeamMessages(window.localStorage)).toContain(`${workspaceId}:${memberId}:${projectId}:${second.id}`);
       await act(async () => { host.querySelector<HTMLButtonElement>('.notification-trigger')!.click(); });
       await act(async () => { host.querySelector<HTMLButtonElement>('.notification-trigger')!.click(); });
-      expect(host.textContent).not.toContain('Team · aktuelles Projekt');
+      expect(host.textContent).not.toContain('Peer');
       expect(onTeamUnread).toHaveBeenLastCalledWith(null);
       expect(onOpenTeamDiscussion).not.toHaveBeenCalled();
     } finally {
@@ -324,7 +324,7 @@ describe('notification center', () => {
         onOpenItem={() => undefined} onOpenInbox={() => undefined} />); });
       await act(async () => { host.querySelector<HTMLButtonElement>('.notification-trigger')!.click(); });
       const notice = host.querySelector<HTMLButtonElement>('.notification-item');
-      expect(notice?.textContent).toContain('Team · aktuelles Projekt');
+      expect(notice?.textContent).toContain('Gespräch zu einer Karte');
       await act(async () => { notice!.click(); });
       expect(listTeamProjectMessages).toHaveBeenCalledTimes(3);
       expect(onOpenTeamDiscussion).toHaveBeenCalledWith({ workspaceId, projectId, topicCardId: cardId });
@@ -362,11 +362,11 @@ describe('notification center', () => {
         onOpenItem={() => undefined} onOpenInbox={() => undefined} />); });
       expect(onTeamUnread).toHaveBeenLastCalledWith(expect.objectContaining({ count: 1 }));
       await act(async () => { host.querySelector<HTMLButtonElement>('.notification-trigger')!.click(); });
-      expect(host.textContent).toContain('Team · aktuelles Projekt');
+      expect(host.textContent).toContain('Peer');
       await act(async () => { root.render(<NotificationCenter activeProjectId="99999999-9999-4999-8999-999999999999"
         onOpenTeamDiscussion={onOpenTeamDiscussion} onTeamUnread={onTeamUnread} onOpenItem={() => undefined} onOpenInbox={() => undefined} />); });
       expect(onTeamUnread).toHaveBeenLastCalledWith(null);
-      expect(host.textContent).not.toContain('Team · aktuelles Projekt');
+      expect(host.textContent).not.toContain('Peer');
       expect(host.textContent).not.toContain('Review the plan');
     } finally {
       await act(async () => { root.unmount(); });
