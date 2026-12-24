@@ -11,6 +11,11 @@ const reasons: [RegExp, string[]][] = [
     'Le serveur d’équipe est injoignable pour le moment. S’il se trouve sur l’appareil du propriétaire, Branchloom doit y être ouvert.',
     '目前无法连接团队服务器。如果它运行在团队所有者的设备上，请确保那里已打开 Branchloom。',
     'Сервер команды сейчас недоступен. Если он работает на устройстве владельца, там должен быть открыт Branchloom.']],
+  [/^Hosted team: Coordinator is unavailable\.$/, [
+    'Der Teamserver ist gerade nicht erreichbar. Prüfe deine Internetverbindung.',
+    'The team server is not reachable right now. Check your internet connection.',
+    'Le serveur d’équipe est injoignable pour le moment. Vérifiez votre connexion Internet.',
+    '目前无法连接团队服务器。请检查网络连接。', 'Сервер команды сейчас недоступен. Проверьте подключение к интернету.']],
   [/^Coordinator request failed \(HTTP 5\d\d\)\.$/, [
     'Der Teamserver ist gerade nicht erreichbar. Versuch es gleich noch einmal.',
     'The team server is not reachable right now. Try again in a moment.',

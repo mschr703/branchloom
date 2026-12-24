@@ -4,7 +4,9 @@ import { searchText } from '../search-language';
 import { viewName } from '../project-views';
 import { AgentCaption } from './AgentCaption';
 import { BrainCircuit, CalendarDays, Columns3, GitBranch, PanelsTopLeft, ScrollText, Search, X } from 'lucide-react';
+import { isTeamOutage } from '../../shared/team-outage';
 import type { ProjectSnapshot } from '../../shared/types';
+import { failureText } from '../failure-text';
 import { projectSearchIndex, sessionSearchResult, teamSearchIndex, type ProjectSearchResult, type TeamSearchResult } from '../project-search';
 import { useTeamProjectRead, type TeamReadScope } from './useTeamProjectRead';
 import './search-inline.css';
@@ -74,7 +76,7 @@ async function optionalRead<T>(request: Promise<T>): Promise<T | undefined> {
     if (value == null) throw new Error();
     return value;
   } catch (reason) {
-    if (reason instanceof Error && /^(?:Error invoking remote method '[^']+': Error: )?Coordinator is unavailable\.$/.test(reason.message))
+    if (reason instanceof Error && isTeamOutage(failureText(reason)))
       return undefined;
     throw reason;
   }

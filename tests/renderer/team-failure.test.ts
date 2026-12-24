@@ -5,6 +5,7 @@ const wrapped = (message: string) => Error(`Error invoking remote method 'teamBo
 
 it.each([
   ['Coordinator is unavailable.', 'Der Teamserver ist gerade nicht erreichbar.'],
+  ['Hosted team: Coordinator is unavailable.', 'Der Teamserver ist gerade nicht erreichbar. Prüfe deine Internetverbindung.$'],
   ['Coordinator request failed (HTTP 503).', 'Der Teamserver ist gerade nicht erreichbar.'],
   ['Team access was revoked or is unavailable.', 'Dein Teamzugang ist nicht mehr gültig.'],
   ['Team action is not permitted', 'Dafür hast du in diesem Projekt kein Recht.'],

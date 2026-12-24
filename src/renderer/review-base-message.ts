@@ -1,4 +1,5 @@
 import { jointMessage } from '../shared/team-joint-messages';
+import { isTeamOutage } from '../shared/team-outage';
 import { reviewBaseMessages } from '../shared/team-review-base';
 
 const known = new Set<string>([...Object.values(reviewBaseMessages), ...Object.values(jointMessage)]);
@@ -7,6 +8,6 @@ export function reviewBaseMessage(reason: unknown, fallback: string = reviewBase
   const value = (reason instanceof Error ? reason.message : String(reason))
     .replace(/^Error invoking remote method '[\w:-]+':\s*/, '').replace(/^Error:\s*/, '');
   if (known.has(value)) return value;
-  if (value === 'Coordinator is unavailable.') return 'Der Teamserver ist nicht erreichbar. Prüfe den Projektstand nach dem Verbinden.';
+  if (isTeamOutage(value)) return 'Der Teamserver ist nicht erreichbar. Prüfe den Projektstand nach dem Verbinden.';
   return fallback;
 }

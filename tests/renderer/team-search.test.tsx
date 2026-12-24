@@ -210,13 +210,13 @@ it('returns a named team plan only with a verified reader, and keeps search open
   expect(api.searchSessionTranscripts).not.toHaveBeenCalled();
 });
 
-it('keeps fresh cards during a temporary secondary outage, removes old entries, and can retry without losing the query', async () => {
+it.each(['', 'Hosted team: '])('keeps fresh cards during a temporary secondary outage (%s), removes old entries, and can retry without losing the query', async kind => {
   const { api, render } = setup();
   await render();
   await type('Freigabe');
   expect(options()).toHaveLength(1);
-  api.teamCalendarEvents.mockRejectedValueOnce(new Error('Coordinator is unavailable.'));
-  api.teamWhiteboard.mockRejectedValueOnce(new Error("Error invoking remote method 'studio:teamWhiteboard': Error: Coordinator is unavailable."));
+  api.teamCalendarEvents.mockRejectedValueOnce(new Error(kind + 'Coordinator is unavailable.'));
+  api.teamWhiteboard.mockRejectedValueOnce(new Error(`Error invoking remote method 'studio:teamWhiteboard': Error: ${kind}Coordinator is unavailable.`));
   await act(async () => window.dispatchEvent(new Event('focus')));
   expect(options()).toHaveLength(0);
   expect(host.querySelector('.search-warning')?.textContent).toContain('Whiteboard, Kalender');

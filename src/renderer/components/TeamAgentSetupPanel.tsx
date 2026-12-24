@@ -4,6 +4,7 @@ import { repositoryText } from './repository-language';
 import { useEffect, useLayoutEffect, useState } from 'react';
 import type { TeamProjectMember } from '../../main/team-remote-client';
 import type { TeamAgentScope, TeamAgentSetup } from '../../shared/team-agent-setup';
+import { isTeamOutage } from '../../shared/team-outage';
 import { reviewBaseMessage } from '../review-base-message';
 import { failureText, isUnanswered } from '../failure-text';
 import { shownFailure } from '../phrase-book';
@@ -15,7 +16,7 @@ function messageOf(reason: unknown, t = teamPeopleText.de) {
   const message = (reason instanceof Error ? reason.message : String(reason))
     .replace(/^Error invoking remote method '[^']+': Error: /u, '');
   if (message === updateRequired) return t.update;
-  return message === 'Coordinator is unavailable.' ? t.offline : message;
+  return isTeamOutage(message) ? t.offline : message;
 }
 
 type Checkout = TeamAgentSetup | { kind: 'legacy'; checkoutPath: string | null };

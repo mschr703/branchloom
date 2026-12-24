@@ -53,6 +53,18 @@ it('accepts a legacy host without a team name and validates names before forward
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+it.each([['https://team.example.org', 'Coordinator is unavailable.'], ['https://team.example.org/cloud', 'Hosted team: Coordinator is unavailable.']])(
+  'says for %s whether a hosted team or the server of a member did not answer', async (coordinatorUrl, message) => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-team-outage-'));
+  try {
+    const connections = new TeamConnectionStore(root, secure), workspaceId = randomUUID();
+    await connections.save({ workspaceId, memberId: randomUUID(), displayName: 'Guest', role: 'viewer', coordinatorUrl, credential: randomBytes(32).toString('base64url') });
+    const client = new TeamRemoteClient(connections, new TeamJoinAttemptStore(root, secure), async () => { throw new TypeError('fetch failed'); });
+    await expect(client.workspace(workspaceId)).rejects.toThrow(new Error(message));
+    await expect(client.board({ workspaceId, projectId: randomUUID() })).rejects.toThrow(new Error(message));
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 it('resumes a lost invitation reply with the same credential and recognizes later revocation', async () => {
   const hostRoot = mkdtempSync(join(tmpdir(), 'branchloom-team-host-'));
   const memberRoot = mkdtempSync(join(tmpdir(), 'branchloom-team-member-'));

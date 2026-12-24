@@ -283,7 +283,7 @@ it('limits the legacy checkout fallback to the card and the explicit server upgr
   expect(onCheckoutChange).toHaveBeenLastCalledWith(checkoutPath);
 });
 
-it.each([['Kein Zugriff.', 'Kein Zugriff.'], ['Coordinator is unavailable.', 'Der Teamserver ist nicht erreichbar.']])(
+it.each([['Kein Zugriff.', 'Kein Zugriff.'], ...['', 'Hosted team: '].map(kind => [kind + 'Coordinator is unavailable.', 'Der Teamserver ist nicht erreichbar.'])])(
   'never falls back to saved paths after %s', async (message, visible) => {
   const { api, host, render } = setup();
   api.teamAgentSetup.mockRejectedValue(new Error(message));

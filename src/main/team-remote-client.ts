@@ -158,6 +158,7 @@ import type { CardPriority } from '../shared/types';
 import { validCalendarDate } from '../shared/card-schedule';
 import { memberGithubReason, validGithubId, validGithubLogin, type MemberGithub } from '../shared/account-github';
 import { checkedGithubDeadlineChange, checkedGithubDeadlines, validInstant } from '../shared/team-github-deadline';
+import { teamOutage } from '../shared/team-outage';
 import { isTeamPresenceView, type TeamPresenceMember, type TeamPresenceView } from '../shared/team-presence';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -1269,7 +1270,7 @@ export class TeamRemoteClient {
         method: 'GET', headers: { Authorization: `Bearer ${input.credential}` },
         redirect: 'error', signal: AbortSignal.timeout(15_000),
       });
-    } catch { throw new Error('Coordinator is unavailable.'); }
+    } catch { throw new Error(teamOutage(coordinatorUrl)); }
     if (response.status === 401 || response.status === 403) throw new Error('Owner access key was rejected.');
     if (!response.ok) throw new Error(`Coordinator request failed (HTTP ${response.status}).`);
     const value = record(await limitedJson(response));
@@ -1431,7 +1432,7 @@ export class TeamRemoteClient {
     try {
       response = await this.guardedRequest(`${connection.coordinatorUrl}/v1/workspace`, { method: 'GET',
         headers: { Authorization: `Bearer ${connection.credential}` }, redirect: 'error', signal: AbortSignal.timeout(15_000) });
-    } catch { throw new Error('Coordinator is unavailable.'); }
+    } catch { throw new Error(teamOutage(connection.coordinatorUrl)); }
     if (response.status === 401 || response.status === 403) throw new Error('Team access was revoked or is unavailable.');
     if (!response.ok) throw new Error(`Coordinator request failed (HTTP ${response.status}).`);
     const value = record(await limitedJson(response));
@@ -3847,7 +3848,7 @@ export class TeamRemoteClient {
       } : undefined);
     } catch (error) {
       if (error instanceof TeamRemoteAccessDeniedError) throw error;
-      throw new Error('Coordinator is unavailable.');
+      throw new Error(teamOutage(connection.coordinatorUrl));
     }
     if (response.status === 409) this.learnState(workspaceId, await limitedJson(response.clone(), 2_048).catch(() => null));
     // A hosting service can ask for a confirmed GitHub account before someone gets more rights for code.
@@ -3875,7 +3876,7 @@ export class TeamRemoteClient {
     // Keep polling for remote stop requests through temporary gateway outages.
     if ([429, 502, 503, 504].includes(response.status) && /\/member-runs\/[a-f0-9-]+\/report$/i.test(path)) {
       await response.body?.cancel().catch(() => undefined);
-      throw new Error('Coordinator is unavailable.');
+      throw new Error(teamOutage(connection.coordinatorUrl));
     }
     // Older coordinators have no single-card endpoint. Never fall back to a draft.
     if ([404, 405, 501].includes(response.status) && /\/cards\/[0-9a-f-]{36}\/brief$/i.test(path)) {
