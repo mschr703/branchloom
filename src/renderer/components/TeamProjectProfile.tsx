@@ -1,11 +1,14 @@
-import { Camera, Pencil, Trash2, X } from 'lucide-react';
-import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { Camera, Info, Pencil, Trash2, X } from 'lucide-react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { profileUnavailable } from '../../shared/team-profile';
+import { profileUnavailable, validProfileName } from '../../shared/team-profile';
 import { checkedProjectProfile, projectDescriptionLimit, projectProfileColors, projectProfileConflict, projectProfileTaken,
   validProjectDescription, validProjectLabel, type ProjectProfile, type ProjectProfileColor, type ProjectProfileDetails,
   type ProjectProfileScope } from '../../shared/team-project-profile';
+import type { TeamProjectMember } from '../../main/team-remote-client';
+import { checkedLocalProjectProfile } from '../../shared/local-project-profile';
 import { projectProfileUpdates } from '../project-profile-events';
+import { readProjectProfile, rememberProjectMark, type ProjectScope } from '../project-marks';
 import { useUiLanguage } from '../ui-language';
 import { makePortrait, memberMonogram, Portrait } from './TeamProfile';
 import { teamPeopleText } from './team-people-language';
@@ -71,6 +74,7 @@ function ProjectDetails({ scope, name, editable, showContact, ownerName, onSaved
       try {
         const request = { workspaceId, projectId, expectedMemberId };
         const current = checkedProjectProfile(await window.studio.teamProjectProfile(request), request);
+        rememberProjectMark(request, current);
         if (active) { setProfile(current); setFailed(null); }
       } catch (reason) {
         if (active) { setProfile(null); setFailed(String(reason).includes(profileUnavailable) ? 'unsupported' : 'failed'); }
@@ -98,10 +102,106 @@ function ProjectDetails({ scope, name, editable, showContact, ownerName, onSaved
     {editable && editing && profile && createPortal(<ProjectEditor scope={scope} baseline={profile} onReload={setProfile}
       close={() => setEditing(false)} saved={updated => {
         setProfile(updated); setEditing(false);
-        projectProfileUpdates.dispatchEvent(new Event('saved'));
+        announce(scope, updated);
         onSaved?.();
       }} />, document.body)}
   </div>;
+}
+
+function announce(scope: ProjectScope, profile: ProjectProfile) {
+  rememberProjectMark(scope, profile);
+  projectProfileUpdates.dispatchEvent(new Event('saved'));
+}
+
+/** Only name an owner when the roster is unambiguous. */
+export function namedProjectOwner(members: TeamProjectMember[], memberId: string): string | undefined {
+  const owners = members.filter(member => member.role === 'owner');
+  const owner = owners.length === 1 ? owners[0] : undefined;
+  return owner && owner.id !== memberId && owner.projectAccess === 'edit' && validProfileName(owner.displayName)
+    ? owner.displayName : undefined;
+}
+
+/** Opens the project's details from a menu. The label says whether this person can change them. */
+export function ProjectDetailsButton({ editable, size = 15, className, onOpen }: {
+  editable: boolean; size?: number; className?: string; onOpen: () => void;
+}) {
+  const text = projectProfileText(useUiLanguage());
+  const Icon = editable ? Pencil : Info;
+  return <button type="button" className={className} aria-haspopup="dialog" onClick={onOpen}>
+    <Icon size={size} aria-hidden />{text(editable ? 'change' : 'info')}</button>;
+}
+
+/**
+ * The project's details as their own dialog. Whoever may change them goes straight to the form, everyone else reads the saved state.
+ * Mount it again for another project or membership.
+ */
+export function ProjectDialog({ scope, name, editable, close }: {
+  scope: ProjectScope; name: string; editable: boolean; close: () => void;
+}) {
+  const language = useUiLanguage();
+  const text = projectProfileText(language);
+  const [profile, setProfile] = useState<ProjectProfile | null>(null);
+  const [ownerName, setOwnerName] = useState<string>();
+  const [failed, setFailed] = useState<'unsupported' | 'failed' | null>(null);
+  const [slow, setSlow] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const target = useRef(scope).current;
+  useEffect(() => {
+    let live = true;
+    // Most answers arrive at once. Showing an empty dialog first would only flicker.
+    const timer = setTimeout(() => setSlow(true), 250);
+    void readProjectProfile(target).then(value => {
+      rememberProjectMark(target, value);
+      if (live) setProfile(value);
+    }).catch(reason => {
+      if (live) setFailed(String(reason).includes(profileUnavailable) ? 'unsupported' : 'failed');
+    });
+    if (!editable && 'workspaceId' in target) void window.studio.teamProjectMembers(target).then(members => {
+      if (live) setOwnerName(namedProjectOwner(members, target.expectedMemberId));
+    }).catch(() => undefined);
+    return () => { live = false; clearTimeout(timer); };
+  }, [target, editable, attempt]);
+  if (profile && editable) return createPortal(<ProjectEditor scope={target} baseline={profile} onReload={setProfile} close={close}
+    saved={updated => { announce(target, updated); close(); }} />, document.body);
+  if (!profile && !failed && !slow) return null;
+  return createPortal(<ProjectInfo name={name} profile={profile} ownerName={ownerName} close={close}
+    failure={failed && <p role="alert">{text(failed === 'failed' && !('workspaceId' in target) ? 'localFailed' : failed)}{failed === 'failed' && <> <button type="button" className="text-button"
+      onClick={() => { setFailed(null); setAttempt(value => value + 1); }}>{teamPeopleText[language].retry}</button></>}</p>} />, document.body);
+}
+
+function ProjectInfo({ name, profile, ownerName, failure, close }: {
+  name: string; profile: ProjectProfile | null; ownerName?: string; failure: ReactNode; close: () => void;
+}) {
+  const text = projectProfileText(useUiLanguage());
+  const title = useId();
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const node = dialog.current!;
+    node.showModal();
+    return () => node.close();
+  }, []);
+  const [beforeOwner, afterOwner] = text('owner').split('{name}');
+  const { color, goal, standards } = profile?.details ?? emptyDetails;
+  return <dialog ref={dialog} className="team-profile-dialog team-project-info" aria-labelledby={title}
+    onCancel={event => { event.preventDefault(); close(); }}>
+    <header><h2 id={title}>{text('info')}</h2>
+      <button type="button" className="icon-button" aria-label={text('close')} onClick={close}><X size={18} /></button>
+    </header>
+    <div className="team-project-info-head">
+      <span className="profile-preview" data-color={profile?.picture || color === 'none' ? undefined : color} aria-hidden="true">
+        {profile?.picture ? <Portrait value={profile.picture} /> : memberMonogram(profile?.name || name)}</span>
+      <div><strong><bdi>{profile?.name || name}</bdi></strong>
+        {profile?.description && <p><bdi>{profile.description}</bdi></p>}</div>
+    </div>
+    {!profile && !failure && <p role="status">{text('loading')}</p>}
+    {failure}
+    {(color !== 'none' || goal || standards) && <dl>
+      {color !== 'none' && <><dt>{text('color')}</dt><dd><ProjectColor color={color} />{text(color)}</dd></>}
+      {goal && <><dt>{text('goal')}</dt><dd><bdi>{goal}</bdi></dd></>}
+      {standards && <><dt>{text('standards')}</dt><dd><bdi>{standards}</bdi></dd></>}
+    </dl>}
+    {profile && <p className="team-project-info-owner">{beforeOwner}{ownerName && <> (<bdi>{ownerName}</bdi>)</>}{afterOwner}</p>}
+  </dialog>;
 }
 
 // Trim spaces while leaving pasted line breaks and control characters for validation.
@@ -128,7 +228,7 @@ function ProjectTextField({ name, value, valid, busy, stale, onChange }: {
 }
 
 function ProjectEditor({ scope, baseline, onReload, saved, close }: {
-  scope: ProjectProfileScope; baseline: ProjectProfile; onReload: (profile: ProjectProfile) => void;
+  scope: ProjectScope; baseline: ProjectProfile; onReload: (profile: ProjectProfile) => void;
   saved: (profile: ProjectProfile) => void; close: () => void;
 }) {
   const language = useUiLanguage();
@@ -145,6 +245,7 @@ function ProjectEditor({ scope, baseline, onReload, saved, close }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [stale, setStale] = useState(false);
+  const team = 'workspaceId' in scope ? scope : null;
   const next = name.trim() === baseline.name ? baseline.name : name.trim().normalize('NFC');
   const nextDescription = trimSpaces(description);
   const nextDetails = { color: details.color, goal: trimSpaces(details.goal), standards: trimSpaces(details.standards) };
@@ -175,38 +276,64 @@ function ProjectEditor({ scope, baseline, onReload, saved, close }: {
   async function reload() {
     setBusy(true);
     try {
-      const fresh = checkedProjectProfile(await window.studio.teamProjectProfile(scope), scope);
+      const fresh = await readProjectProfile(scope);
       if (!live.current) return;
       setName(fresh.name); setPicture(fresh.picture); setDescription(fresh.description ?? '');
       setDetails(fresh.details ?? emptyDetails);
       onReload(fresh); setStale(false); setError('');
-    } catch { if (live.current) setError(text('failed')); }
+    } catch { if (live.current) setError(text(team ? 'failed' : 'localFailed')); }
     finally { if (live.current) setBusy(false); }
+  }
+
+  async function saveLocal(): Promise<ProjectProfile> {
+    const { projectId } = scope;
+    const change = { expectedRevision: baseline.revision, name: next, picture, color: details.color };
+    const current = checkedLocalProjectProfile(await window.studio.localProjectProfile({ projectId, change }), { projectId });
+    if (current.name !== next || current.picture !== picture || current.details?.color !== details.color) throw Error('Invalid project profile.');
+    return current;
+  }
+
+  async function saveTeam(team: ProjectProfileScope): Promise<ProjectProfile> {
+    // Older servers reject newer fields. Omit unchanged values and verify that the server kept them.
+    const request = { ...team, change: { expectedRevision: baseline.revision, name: next, picture,
+      ...(descriptionChanged ? { description: nextDescription } : {}), ...(detailsChanged ? { details: nextDetails } : {}) } };
+    const current = checkedProjectProfile(await window.studio.teamProjectProfile(request), request);
+    if ((!descriptionChanged && current.description !== baseline.description) ||
+        (!detailsChanged && !sameDetails(current.details, baseline.details))) throw Error('Invalid project profile.');
+    return current;
   }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!canSave) return;
-    if (!validProjectLabel(next)) { setError(text('invalid')); return; }
+    if (team ? !validProjectLabel(next) : next !== baseline.name && !validProfileName(next)) {
+      setError(text(team ? 'invalid' : 'localInvalid')); return;
+    }
     setBusy(true); setError('');
     try {
-      // Older servers reject newer fields. Omit unchanged values and verify that the server kept them.
-      const request = { ...scope, change: { expectedRevision: baseline.revision, name: next, picture,
-        ...(descriptionChanged ? { description: nextDescription } : {}), ...(detailsChanged ? { details: nextDetails } : {}) } };
-      const current = checkedProjectProfile(await window.studio.teamProjectProfile(request), request);
-      if ((!descriptionChanged && current.description !== baseline.description) ||
-          (!detailsChanged && !sameDetails(current.details, baseline.details))) throw Error('Invalid project profile.');
+      const current = await (team ? saveTeam(team) : saveLocal());
       if (live.current) saved(current);
     } catch (reason) {
       if (!live.current) return;
       const message = String(reason);
       if (message.includes(projectProfileConflict)) { setError(text('conflict')); setStale(true); }
+      else if (!team) setError(text('localFailed'));
       else if (message.includes(projectProfileTaken)) setError(text('taken'));
       else if (message.includes(profileUnavailable)) setError(text('unsupported'));
       else if (message.includes('Invalid request body')) setError(text(descriptionChanged || detailsChanged ? 'rejected' : 'invalid'));
       else setError(text('failed'));
     } finally { if (live.current) setBusy(false); }
   }
+
+  const color = <label>
+    <span>{text('color')} <ProjectColor color={details.color} /></span>
+    <select name="color" value={details.color} disabled={busy || stale} onChange={event => {
+      const color = projectProfileColors.find(value => value === event.currentTarget.value);
+      if (color) { setDetails({ ...details, color }); setError(''); }
+    }}>
+      {projectProfileColors.map(color => <option key={color} value={color}>{text(color)}</option>)}
+    </select>
+  </label>;
 
   return <dialog ref={dialog} className="team-profile-dialog team-project-editor" aria-labelledby={title}
     onCancel={e => { e.preventDefault(); if (!busy) close(); }}>
@@ -215,7 +342,8 @@ function ProjectEditor({ scope, baseline, onReload, saved, close }: {
     </header>
     <form onSubmit={submit}>
       <div className="profile-picture">
-        <span className="profile-preview" aria-hidden="true">{picture ? <Portrait value={picture} /> : memberMonogram(next)}</span>
+        <span className="profile-preview" data-color={picture || details.color === 'none' ? undefined : details.color} aria-hidden="true">
+          {picture ? <Portrait value={picture} /> : memberMonogram(next)}</span>
         <div>
           <input ref={file} type="file" hidden accept="image/jpeg,image/png,image/webp" disabled={busy || stale} onChange={event => {
             const image = event.currentTarget.files?.[0]; event.currentTarget.value = '';
@@ -229,8 +357,9 @@ function ProjectEditor({ scope, baseline, onReload, saved, close }: {
         </div>
       </div>
       <label>{text('name')}<input value={name} onChange={event => { setName(event.currentTarget.value); setError(''); }}
-        maxLength={80} required readOnly={stale} disabled={busy} /></label>
-      <ProjectTextField name="description" value={description} valid={descriptionValid} busy={busy} stale={stale}
+        maxLength={Math.max(80, baseline.name.length)} required readOnly={stale} disabled={busy} /></label>
+      {!team && color}
+      {team && <><ProjectTextField name="description" value={description} valid={descriptionValid} busy={busy} stale={stale}
         onChange={value => { setDescription(value); setError(''); }} />
       <div className="team-project-sections">
         <details>
@@ -238,15 +367,7 @@ function ProjectEditor({ scope, baseline, onReload, saved, close }: {
             {!goalValid && <span className="inline-error">{text('invalidDescription')}</span>}
           </summary>
           <div>
-            <label>
-              <span>{text('color')} <ProjectColor color={details.color} /></span>
-              <select name="color" value={details.color} disabled={busy || stale} onChange={event => {
-                const color = projectProfileColors.find(value => value === event.currentTarget.value);
-                if (color) { setDetails({ ...details, color }); setError(''); }
-              }}>
-                {projectProfileColors.map(color => <option key={color} value={color}>{text(color)}</option>)}
-              </select>
-            </label>
+            {color}
             <ProjectTextField name="goal" value={details.goal} valid={goalValid} busy={busy} stale={stale}
               onChange={goal => { setDetails({ ...details, goal }); setError(''); }} />
           </div>
@@ -265,7 +386,7 @@ function ProjectEditor({ scope, baseline, onReload, saved, close }: {
           <summary>{text('access')}</summary>
           <div><p>{text('ownerRole')} {text('accessHint')}</p></div>
         </details>
-      </div>
+      </div></>}
       {error && <div role="alert" className="inline-error">{error}</div>}
       {stale && <button type="button" className="secondary-button" disabled={busy} onClick={reload}>{text('reload')}</button>}
       <footer>

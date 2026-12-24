@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 import { ArrowUpRight, ChevronRight, Cloud, Folder, GitBranch, KeyRound, Laptop, LogOut, Pencil, Plus, Settings2, ShieldCheck, UsersRound } from 'lucide-react';
 import type { SavedTeamConnection } from '../../main/team-connection-store';
 import { communityPageUrl } from '../../shared/community-page';
@@ -18,6 +18,8 @@ import { OpenPlanCopy } from './TeamPlanFile';
 import { ProfileFace } from './AccountProfile';
 import { ProfileButton } from './TeamProfile';
 import { TeamAccountButton } from './TeamAccountDialog';
+import { AccountActions } from './AccountEntry';
+import { CloudPlanBadge, useCloudPlanText } from './CloudPlanBadge';
 
 export type AccountTeam = Membership & { source: 'local' | 'personal' | 'cloud' | 'remote'; label?: string };
 
@@ -95,6 +97,9 @@ export function AccountDirectory({ personal, github, teams, go, open, publish, a
   const a = teamAccessText[language];
   const g = githubText(language);
   const person = personal?.account;
+  const confirmed = useContext(AccountActions)?.plan;
+  const plan = accountOffline ? null : confirmed;
+  const access = useCloudPlanText(plan);
   const inactive = accountOffline ? [] : personal?.inactiveOwnedTeams ?? [];
   const date = new Intl.DateTimeFormat(languageLocale(language), { dateStyle: 'medium', timeStyle: 'short' });
   const until = (key: 'accessUntil' | 'betaUntil' | 'viaTeam' | 'accessExpired' | 'accessPaused', end: string) =>
@@ -102,13 +107,16 @@ export function AccountDirectory({ personal, github, teams, go, open, publish, a
   return <div className="account-directory">
     {person ? <div className="account-line">
       <ProfileFace name={person.displayName} photo={person.picture} />
-      <div className="account-primary"><strong>{person.displayName}</strong><small>@{person.username}</small>
+      <div className="account-primary"><span className="account-name"><strong>{person.displayName}</strong>
+        {plan && <CloudPlanBadge plan={plan} />}</span><small>@{person.username}</small>
+        {access && <small>{access}</small>}
         {github?.connection && <small>GitHub: <bdi>{github.connection.login}</bdi></small>}</div>
       <button className="text-button" type="button" onClick={() => go('edit')}><Pencil size={15} />{t('edit')}</button>
     </div> : <div className="account-line">
       <button type="button" className="primary-button" onClick={() => go('login')}>{t('login')}</button>
       <button type="button" className="text-button" onClick={() => go('register')}>{t('register')}</button>
     </div>}
+    {!person && plan && <p className="account-name"><CloudPlanBadge plan={plan} />{access}</p>}
     {person && <div>
       <button type="button" className="account-project" onClick={() => go('security')}>
         <ShieldCheck size={16} aria-hidden />{teamAccountText[language].security}<ChevronRight size={16} aria-hidden />

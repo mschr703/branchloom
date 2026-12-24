@@ -10,12 +10,14 @@ import { SharedBoardIllustration } from './SharedBoardIllustration';
 import { SignedOutReason } from './SignedOutNotice';
 import { signedOutText } from './signed-out-language';
 import { Portrait, memberMonogram } from './TeamProfile';
+import type { CloudPlan } from '../use-cloud-plan';
+import { CloudPlanBadge, useCloudPlanText } from './CloudPlanBadge';
 
 export type AccountPage = 'login' | 'register' | 'teams' | 'devices' | 'share' | 'join' | 'localTeam' | 'github';
 export type AccountTarget = { page: AccountPage; code?: string; projectId?: string;
   resumeHosting?: boolean; preferredTeamId?: string };
 export const AccountActions = createContext<{
-  open: (target: AccountTarget) => void; personal: PersonalAccount | null;
+  open: (target: AccountTarget) => void; personal: PersonalAccount | null; plan?: CloudPlan | null;
 } | null>(null);
 
 export function useAccountEntry() {
@@ -50,10 +52,13 @@ export function ProfileTrigger({ disabled, fallback }: { disabled: boolean;
   const t = accountText(useUiLanguage());
   const hub = useContext(AccountActions)!;
   const person = hub.personal?.account ?? fallback;
-  return <button type="button" className={'icon-button account-trigger' + (person ? ' topbar-profile' : '')}
-    disabled={disabled} aria-haspopup="dialog" aria-label={t('profileTeams') + (person ? ' · ' + person.displayName : '')}
-    title={t('profileTeams')} onClick={() => hub.open({ page: 'teams' })}>
-    {person ? <span aria-hidden="true">{person.picture ? <Portrait value={person.picture} /> : memberMonogram(person.displayName)}</span>
+  const plan = person && hub.plan;
+  const access = useCloudPlanText(plan);
+  return <button type="button" className={'icon-button account-trigger' + (person ? ' topbar-profile' : '') + (plan ? ' has-cloud-plan' : '')}
+    disabled={disabled} aria-haspopup="dialog" aria-label={[t('profileTeams'), person?.displayName, access].filter(Boolean).join(' · ')}
+    title={[t('profileTeams'), access].filter(Boolean).join(' · ')} onClick={() => hub.open({ page: 'teams' })}>
+    {person ? <><span aria-hidden="true">{person.picture ? <Portrait value={person.picture} /> : memberMonogram(person.displayName)}</span>
+      {plan && <CloudPlanBadge plan={plan} />}</>
       : <CircleUserRound size={22} strokeWidth={1.6} aria-hidden="true" />}
   </button>;
 }

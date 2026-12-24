@@ -93,6 +93,7 @@ import { TeamRunReviews } from './team-run-reviews';
 import type { DesignCheckRequest } from '../shared/design-check';
 import { CustomRoles, cardRoleContext } from './custom-roles';
 import { DeviceExtensions } from './extensions';
+import { LocalProjectProfiles } from './local-project-profile';
 import { TeamRemoteClient } from './team-remote-client';
 import { TeamPlanTransfer } from './team-plan-transfer';
 import { TeamMemberDevice } from './team-member-device';
@@ -823,6 +824,8 @@ function installIpc(): void {
   bind('cancelTeamJoin', () => teamRemoteClient.cancelPendingJoin());
   bind('teamWorkspace', (workspaceId: string) => teamPages.watch(workspaceId, teamRemoteClient.workspace(workspaceId)));
   bind('teamProjectProfile', (input: Parameters<StudioAPI['teamProjectProfile']>[0]) => teamRemoteClient.projectProfile(input));
+  const localProfiles = new LocalProjectProfiles(db);
+  bind('localProjectProfile', (input: Parameters<StudioAPI['localProjectProfile']>[0]) => localProfiles.handle(input));
   bind('teamMemberProfile', (input: Parameters<StudioAPI['teamMemberProfile']>[0]) => teamRemoteClient.memberProfile(input));
   bind('saveTeamMemberProfile', (input: Parameters<StudioAPI['saveTeamMemberProfile']>[0]) =>
     teamRemoteClient.memberProfile(input, input.change));

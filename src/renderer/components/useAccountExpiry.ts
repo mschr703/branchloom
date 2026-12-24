@@ -24,6 +24,12 @@ export function usePreviewExpiry(until: string | undefined, onExpiry: () => void
   };
 }
 
+/** Render again when a confirmed period ends, also after the device was asleep. */
+export function useDeadline(until: string | undefined) {
+  const deadlines = useMemo(() => until ? [Date.parse(until) || 0] : [], [until]);
+  useDeadlines(deadlines, () => undefined);
+}
+
 function useDeadlines(deadlines: number[], onExpiry: () => void) {
   const [, rerender] = useReducer((version: number) => version + 1, 0);
   const notify = useEffectEvent(onExpiry);

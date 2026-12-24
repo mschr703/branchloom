@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, ChevronDown, Folder, Pencil, Plus, Search, Trash2, UsersRound } from 'lucide-react';
+import { Check, ChevronDown, Folder, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import type { Project, ProjectOrganization } from '../../shared/types';
 import { russianCountForm, type LanguagePreference } from '../language';
 import { projectSections } from '../project-organization';
 import type { SharedProjectTarget } from '../use-team-projects';
 import { sharedProjectChoices } from '../project-choice';
+import type { ProjectProfileScope } from '../../shared/team-project-profile';
+import { useProjectMarks, type ProjectScope } from '../project-marks';
+import { ProjectMonogram } from './ProjectMonogram';
 import '../project-switcher.css';
 
 interface Props {
@@ -16,6 +19,10 @@ interface Props {
   language?: LanguagePreference;
   sharedProjects?: SharedProjectTarget[];
   activeShared?: SharedProjectTarget | null;
+  /** The open project, with the own membership if it belongs to a team. */
+  activeProfile?: ProjectScope;
+  /** Memberships of teams hosted on this device, by workspace. */
+  hostedMembers?: ReadonlyMap<string, string>;
   onSelectShared?(target: SharedProjectTarget): void;
   onRefreshShared?(): void;
   unavailableTeams?: number;
@@ -98,12 +105,16 @@ const switcherCopy = {
   },
 };
 
+function profileOf({ workspaceId, projectId, expectedMemberId }: SharedProjectTarget): ProjectProfileScope | undefined {
+  return expectedMemberId ? { workspaceId, projectId, expectedMemberId } : undefined;
+}
+
 function sameProject(a: SharedProjectTarget, b: SharedProjectTarget | null) {
   return a.workspaceId === b?.workspaceId && a.projectId === b.projectId && a.expectedMemberId === b.expectedMemberId;
 }
 
 export function ProjectSwitcher({ projects, projectId, organization, compact = false, language = 'de',
-  sharedProjects = [], activeShared = null, onSelectShared, onRefreshShared, unavailableTeams = 0, loadingTeams = false,
+  sharedProjects = [], activeShared = null, activeProfile, hostedMembers, onSelectShared, onRefreshShared, unavailableTeams = 0, loadingTeams = false,
   onSelect, onOrganizationChange, onError }: Props) {
   const copy = switcherCopy[language];
   const [open, setOpen] = useState(false);
@@ -134,6 +145,24 @@ export function ProjectSwitcher({ projects, projectId, organization, compact = f
   const visibleShared = open ? sharedRows.filter(({ name, label }) =>
     `${name} ${label}`.toLocaleLowerCase().includes(search)) : [];
   const sections = projectSections(projects, organization, query);
+  // Teams hosted on this device appear as ordinary projects. Their pictures come from the team.
+  const [hosted, setHosted] = useState<ReadonlyMap<string, ProjectProfileScope> | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    if (!hostedMembers?.size) { setHosted(new Map()); return; }
+    let live = true;
+    void window.studio.localTeamDirectory?.().then(teams => {
+      if (!live) return;
+      setHosted(new Map(teams.flatMap(({ workspaceId, projects: rows }) => {
+        const expectedMemberId = hostedMembers.get(workspaceId);
+        return expectedMemberId ? rows.map(({ id }) => [id, { workspaceId, projectId: id, expectedMemberId }] as const) : [];
+      })));
+    }).catch(() => undefined);
+    return () => { live = false; };
+  }, [open, hostedMembers]);
+  const localProfile = (id: string): ProjectScope | undefined => hosted ? hosted.get(id) ?? { projectId: id } : undefined;
+  const mark = useProjectMarks(activeProfile, open ? [...visibleShared.map(({ item }) => profileOf(item)),
+    ...sections.flatMap(section => section.projects.map(({ id }) => localProfile(id)))].filter(scope => scope !== undefined) : []);
   const visibleSections = organizing && !query.trim()
     ? [...organization.groups.map((group) => sections.find((section) => section.group?.id === group.id) ?? { group, projects: [] }), ...sections.filter((section) => section.group === null)]
     : sections;
@@ -202,8 +231,7 @@ export function ProjectSwitcher({ projects, projectId, organization, compact = f
     <button ref={triggerRef} type="button" className={`project-switcher-trigger${compact ? ' is-compact' : ''}`}
       aria-label={`${copy.select}: ${selectedName ?? copy.none}${activeTeam ? ` · ${activeTeam}` : ''}`}
       aria-expanded={open} aria-haspopup="dialog" onClick={toggle}>
-      <span className="project-monogram" aria-hidden="true">{activeShared ? <UsersRound size={15} />
-        : selectedName?.trim().charAt(0).toLocaleUpperCase() || '·'}</span>
+      <ProjectMonogram name={selectedName} mark={mark(activeProfile)} />
       <span className="project-switcher-name">{selectedName ?? copy.select}
         {activeTeam && <small className="project-switcher-team">{activeTeam}</small>}</span>
       <ChevronDown size={15} aria-hidden="true" />
@@ -227,7 +255,7 @@ export function ProjectSwitcher({ projects, projectId, organization, compact = f
             {organizing && section.group && editingGroup !== section.group.id && <div className="project-switcher-heading-actions"><button type="button" title={copy.renameGroup} aria-label={copy.rename(section.group.name)} onClick={() => { setEditingGroup(section.group!.id); setEditName(section.group!.name); }}><Pencil size={14} /></button><button type="button" title={copy.removeGroup} aria-label={copy.remove(section.group.name)} onClick={() => void removeGroup(section.group!.id, section.group!.name)}><Trash2 size={14} /></button></div>}
           </div>
           {section.projects.map((project) => <div className="project-switcher-project" key={project.id} data-project-id={project.id}>
-            <button type="button" className={project.id === localId ? 'is-active' : ''} onClick={() => { onSelect(project.id); close(true); }} title={project.path} aria-label={copy.selectProject(project.name)} aria-current={project.id === localId ? 'true' : undefined}><span className="project-monogram" aria-hidden="true">{project.name.trim().charAt(0).toLocaleUpperCase() || '·'}</span><span>{project.name}</span>{project.id === localId && <Check size={15} aria-hidden="true" />}</button>
+            <button type="button" className={project.id === localId ? 'is-active' : ''} onClick={() => { onSelect(project.id); close(true); }} title={project.path} aria-label={copy.selectProject(project.name)} aria-current={project.id === localId ? 'true' : undefined}><ProjectMonogram name={project.name} mark={mark(localProfile(project.id))} /><span>{project.name}</span>{project.id === localId && <Check size={15} aria-hidden="true" />}</button>
             {organizing && <button type="button" className="project-switcher-place-trigger" title={copy.placeProject} aria-label={copy.assign(project.name)} aria-expanded={placement === project.id} onClick={() => setPlacement((value) => value === project.id ? null : project.id)}><Folder size={15} /></button>}
             {organizing && placement === project.id && <div className="project-switcher-place" aria-label={copy.groupFor(project.name)}><button type="button" onClick={() => { void update(() => window.studio.assignProjectGroup({ projectId: project.id, groupId: null })); setPlacement(null); }}>{copy.ungrouped}</button>{organization.groups.map((group) => <button key={group.id} type="button" onClick={() => { void update(() => window.studio.assignProjectGroup({ projectId: project.id, groupId: group.id })); setPlacement(null); }}>{group.name}</button>)}</div>}
           </div>)}
@@ -242,7 +270,7 @@ export function ProjectSwitcher({ projects, projectId, organization, compact = f
               <button type="button" className={current ? 'is-active' : ''} aria-current={current ? 'true' : undefined}
                 title={title} aria-label={copy.selectProject(title)}
                 disabled={!onSelectShared} onClick={() => { onSelectShared?.(item); close(true); }}>
-                <span className="project-monogram" aria-hidden="true"><UsersRound size={15} /></span>
+                <ProjectMonogram name={item.projectName} mark={mark(profileOf(item))} />
                 <span>{name}<small className="project-switcher-team">{label}</small></span>
                 {current && <Check size={15} aria-hidden="true" />}
               </button>

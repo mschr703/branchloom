@@ -131,6 +131,7 @@ const studio: StudioAPI = {
   cancelTeamJoin: () => invoke('cancelTeamJoin'),
   teamWorkspace: (workspaceId) => invoke('teamWorkspace', workspaceId),
   teamProjectProfile: (input) => invoke('teamProjectProfile', input),
+  localProjectProfile: (input) => invoke('localProjectProfile', input),
   teamMemberProfile: (input) => invoke('teamMemberProfile', input),
   saveTeamMemberProfile: (input) => invoke('saveTeamMemberProfile', input),
   teamProjectMembers: (input) => invoke('teamProjectMembers', input),

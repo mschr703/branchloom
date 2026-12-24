@@ -301,6 +301,8 @@ export interface StudioAPI {
   cancelTeamJoin(): Promise<void>;
   teamWorkspace(workspaceId: string): Promise<{ member: import('../main/team-workspace').TeamMember; workspaceName?: string; planningRole?: true; githubInvites?: true; githubDeadlines?: true; githubDue?: string; projects: Array<{ id: string; name: string; archived?: boolean; canReadCode: boolean; canEditDraft: boolean; canManageTask: boolean; canStartAgent: boolean; canShareResult: boolean; canProposePlan: boolean; canAcceptPlan: boolean }> }>;
   teamProjectProfile(input: import('./team-project-profile').ProjectProfileInput): Promise<import('./team-project-profile').ProjectProfile>;
+  /** Only for projects without a team. Shared ones use teamProjectProfile. */
+  localProjectProfile(input: import('./local-project-profile').LocalProjectProfileInput): Promise<import('./team-project-profile').ProjectProfile>;
   teamMemberProfile(input: import('./team-profile').ProfileScope): Promise<import('./team-profile').MemberProfile>;
   saveTeamMemberProfile(input: import('./team-profile').ProfileScope & { change: import('./team-profile').ProfileChange }): Promise<import('./team-profile').MemberProfile>;
   teamProjectMembers(input: { workspaceId: string; projectId: string; expectedMemberId?: string }): Promise<import('../main/team-remote-client').TeamProjectMember[]>;

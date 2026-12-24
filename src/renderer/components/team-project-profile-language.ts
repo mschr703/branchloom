@@ -2,6 +2,12 @@ import type { LanguagePreference } from '../language';
 
 const labels = {
   edit: { de: 'Projekt bearbeiten', en: 'Edit project', fr: 'Modifier le projet', 'zh-CN': '编辑项目', ru: 'Изменить проект' },
+  change: {
+    de: 'Name und Bild ändern', en: 'Change name and picture', fr: 'Modifier le nom et l’image',
+    'zh-CN': '修改名称和图片', ru: 'Изменить название и фото',
+  },
+  info: { de: 'Projektinfos', en: 'Project info', fr: 'Infos du projet', 'zh-CN': '项目信息', ru: 'О проекте' },
+  loading: { de: 'Wird geladen …', en: 'Loading…', fr: 'Chargement…', 'zh-CN': '正在加载…', ru: 'Загрузка…' },
   save: { de: 'Speichern', en: 'Save', fr: 'Enregistrer', 'zh-CN': '保存', ru: 'Сохранить' },
   close: { de: 'Schließen', en: 'Close', fr: 'Fermer', 'zh-CN': '关闭', ru: 'Закрыть' },
   name: { de: 'Projektname', en: 'Project name', fr: 'Nom du projet', 'zh-CN': '项目名称', ru: 'Название проекта' },
@@ -79,6 +85,14 @@ const labels = {
     fr: 'Utilisez au plus 80 caractères, sans chemin ni identifiants.',
     'zh-CN': '名称最多 80 个字符，请勿包含路径或凭据。',
     ru: 'Введите до 80 символов без путей и данных для входа.',
+  },
+  localInvalid: {
+    de: 'Wähle einen Namen mit bis zu 80 Zeichen.', en: 'Use up to 80 characters.', fr: 'Utilisez au plus 80 caractères.',
+    'zh-CN': '名称最多 80 个字符。', ru: 'Введите до 80 символов.',
+  },
+  localFailed: {
+    de: 'Das hat nicht geklappt. Versuche es noch einmal.', en: 'That didn’t work. Please try again.',
+    fr: 'L’opération a échoué. Réessayez.', 'zh-CN': '操作未成功，请重试。', ru: 'Не получилось. Попробуйте ещё раз.',
   },
   taken: {
     de: 'Der Projektname ist im Team bereits vergeben.',

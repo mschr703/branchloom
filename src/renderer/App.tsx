@@ -18,6 +18,9 @@ import { RemoteTeamBoardView } from './components/RemoteTeamBoardView';
 import { ConversationPlanProvider } from './components/ConversationPlan';
 import { SketchHandoff } from './sketch-handoff';
 import { ExtensionCatalog, type LibraryPanel } from './components/ExtensionCatalog';
+import { ProjectDetailsButton, ProjectDialog } from './components/TeamProjectProfile';
+import { projectScopeKey } from './project-marks';
+import { useCloudPlan } from './use-cloud-plan';
 import { DeviceRunsDialog, type DeviceRunTarget } from './components/DeviceRunsDialog';
 import { DeviceRunsLink } from './components/DeviceRunsLink';
 import { questionJumpCopy } from './components/QuestionJumpSetting';
@@ -165,6 +168,7 @@ export function App() {
     return guards.current[currentView.current]?.() ?? true;
   }, []);
   const [extensionsOpen, setExtensionsOpen] = useState(false);
+  const [projectDetailsOpen, setProjectDetailsOpen] = useState(false);
   const [deviceRunsOpen, setDeviceRunsOpen] = useState(false);
   const [libraryTarget, setLibraryTarget] = useState<{ panel: LibraryPanel }>();
   const [resultsFor, setResultsFor] = useState<string | null>(null);
@@ -235,6 +239,7 @@ export function App() {
   }, [projectId, taskDraftReturn, view]);
   const [teamEpoch, setTeamEpoch] = useState(0);
   const teamProjects = useTeamProjects(teamEpoch);
+  const cloudPlan = useCloudPlan(identity.personal, teamProjects);
   const activeTeamProject = remoteBoard && teamProjects.projects.find(item => item.workspaceId === remoteBoard.workspaceId &&
     item.projectId === remoteBoard.projectId && (!remoteBoard.expectedMemberId || item.expectedMemberId === remoteBoard.expectedMemberId));
   const remoteMemberId = remoteBoard?.expectedMemberId ?? activeTeamProject?.expectedMemberId;
@@ -245,7 +250,7 @@ export function App() {
       !teamProjects.connections.some(row => row.workspaceId === remoteBoard.workspaceId && row.memberId === remoteMemberId))));
   useLayoutEffect(() => {
     setPrivateManager(false); setChatDockOpen(false); setChatScope('agents'); setWorkTarget(undefined); setChatCard(null); setManagerFocus(0);
-    setHandoffFocus(undefined);
+    setHandoffFocus(undefined); setProjectDetailsOpen(false);
   }, [projectId, remoteBoard?.workspaceId, remoteBoard?.projectId, remoteMemberId]);
   const [teamLink, setTeamLink] = useState<{ projectId: string; workspaceId?: string; error?: string } | null>(null);
   const [calendarTasks, setCalendarTasks] = useState(false);
@@ -259,6 +264,11 @@ export function App() {
     (!remoteBoard || row.memberId === activeTeamProject?.expectedMemberId));
   const showCloud = !selectedProject ? !teamProjects.unavailable && distributionOrigin
     : remoteBoard && cloudOrigin && connection?.coordinatorUrl === cloudOrigin + '/cloud';
+  const teamProfile = connection && selectedProject && !accessLost && !activeTeamProject?.archived
+    ? { workspaceId: connection.workspaceId, projectId: selectedProject, expectedMemberId: connection.memberId } : undefined;
+  // Wait for the link. A project hosted here for a team only changes through that team.
+  const projectProfile = teamProfile ?? (!remoteBoard && projectId && localLink && !localLink.workspaceId && !localLink.error ? { projectId } : undefined);
+  const canChangeProfile = !teamProfile || connection?.role === 'owner';
   const cloudChat = !!(remoteBoard && showCloud && remoteMemberId && !accessLost && window.studio.supportsDeviceManager?.());
   const teamRequest = useRef(0);
   const joining = useRef<{ workspaceId: string; token: number } | null>(null);
@@ -391,7 +401,10 @@ export function App() {
     previousPersonal.current = identity.personal;
   }, [identity.personal]);
 
+  const hostedMembers = useMemo(() => new Map(teamProjects.connections.filter(row => row.role === 'owner' && !row.personal)
+    .map(row => [row.workspaceId, row.memberId])), [teamProjects.connections]);
   const sharedSwitcher = { sharedProjects: teamProjects.projects, activeShared: accessLost ? null : activeTeamProject ?? remoteBoard,
+    activeProfile: projectProfile, hostedMembers,
     onRefreshShared: teamProjects.refresh,
     onSelectShared: (target: SharedProjectTarget) => chooseSharedProject(target), unavailableTeams: teamProjects.unavailable,
     loadingTeams: teamProjects.loading };
@@ -1219,7 +1232,7 @@ export function App() {
   <AccountActions.Provider value={{ open: target => {
     setJoinRequested(false);
     identity.open(target);
-  }, personal: identity.personal }}>
+  }, personal: identity.personal, plan: cloudPlan }}>
   <LanguageSuggestion language={language} onChange={setLanguage} />
   <div className={'app-shell' + (welcoming ? ' is-welcome' : '')}>
     <TeamPresenceReporter projectId={selectedWorkspace ? selectedProject ?? null : null}
@@ -1237,6 +1250,7 @@ export function App() {
           onSelect={chooseLocalProject} onOrganizationChange={setProjectOrganization} onError={setError} />
         <ToolbarMenu className="project-actions" listClassName="project-actions-menu"
           summary={<><FolderCog size={16} aria-hidden />{ui('projectActions')}<ChevronDown size={14} aria-hidden /></>}>
+          {projectProfile && <ProjectDetailsButton editable={canChangeProfile} onOpen={() => setProjectDetailsOpen(true)} />}
           {selectedProject && <button type="button" onClick={() => setExtensionsOpen(true)}><Puzzle size={15} aria-hidden /> {extensionsLabel[language]}</button>}
           <button type="button" onClick={() => identity.open({ page: 'teams' })}><Cloud size={15} aria-hidden /> {accountText(language)('teams')}</button>
           <button type="button" onClick={() => setCreatingProject(true)}><Plus size={15} aria-hidden /> {ui('addFolder')}</button>
@@ -1262,6 +1276,8 @@ export function App() {
           setExtensionsOpen(false);
         }
       } : undefined} />}
+    {projectDetailsOpen && projectProfile && <ProjectDialog key={projectScopeKey(projectProfile)} scope={projectProfile}
+      name={remoteBoard?.projectName ?? currentProjectName ?? ''} editable={canChangeProfile} close={() => setProjectDetailsOpen(false)} />}
     {deviceRunsOpen && <DeviceRunsDialog language={language} onClose={() => setDeviceRunsOpen(false)}
       onOpen={target => { setDeviceRunsOpen(false); if (openGlobalItem(target)) setResultsFor(null); }} />}
     <main className="main-area">
@@ -1320,6 +1336,7 @@ export function App() {
                 onClick={() => setView('agents')} aria-label={viewName('agents', language)}><Bot size={17} aria-hidden />{viewName('agents', language)}</button>
               <button type="button" disabled={accessLost} aria-current={view === 'browser' && !resultPage ? 'page' : undefined}
                 onClick={() => setView('browser')} aria-label={viewName('browser', language)}><Globe2 size={17} aria-hidden />{viewName('browser', language)}</button>
+              {projectProfile && <ProjectDetailsButton className="mobile-extensions" size={17} editable={canChangeProfile} onOpen={() => setProjectDetailsOpen(true)} />}
               <button type="button" className="mobile-extensions" onClick={() => setExtensionsOpen(true)}><Puzzle size={17} aria-hidden />{extensionsLabel[language]}</button>
               <button type="button" className="mobile-extensions" onClick={() => setDeviceRunsOpen(true)}><MonitorPlay size={17} aria-hidden />{deviceRunCopy(language).title}</button>
             </>}

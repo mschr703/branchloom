@@ -4,11 +4,13 @@ import { act, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import type { AccountInvitation, Membership, PersonalAccount } from '../../src/shared/personal-account';
+import { AccountActions } from '../../src/renderer/components/AccountEntry';
 import { AccountHub } from '../../src/renderer/components/AccountHub';
 import { accountText } from '../../src/renderer/components/account-language';
 import { teamAccessText } from '../../src/renderer/components/team-access-language';
 import { LANGUAGE_OPTIONS, type LanguagePreference } from '../../src/renderer/language';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
+import type { CloudPlan } from '../../src/renderer/use-cloud-plan';
 
 type Props = ComponentProps<typeof AccountHub>;
 const t = accountText('de'), a = teamAccessText.de;
@@ -59,10 +61,13 @@ function setup(target: Props['target'] = { page: 'teams' }, initial: PersonalAcc
   let personal = initial;
   const connections: Props['connections'] = [];
   const context: Partial<Pick<Props, 'activeShared' | 'checked' | 'teamProjects'>> = {};
+  const cloud: { plan?: CloudPlan | null } = {};
   function draw() {
     root.render(<UiLanguageContext.Provider value={language}>
-      <AccountHub target={target} personal={personal} {...actions} connections={connections}
-        teamProjects={[]} projects={[local]} activeId={local.id} {...context} />
+      <AccountActions.Provider value={{ open: vi.fn(), personal, ...cloud }}>
+        <AccountHub target={target} personal={personal} {...actions} connections={connections}
+          teamProjects={[]} projects={[local]} activeId={local.id} {...context} />
+      </AccountActions.Provider>
     </UiLanguageContext.Provider>);
   }
   const render = (next = personal) => act(async () => { personal = next; draw(); });
@@ -87,7 +92,7 @@ function setup(target: Props['target'] = { page: 'teams' }, initial: PersonalAcc
       else Reflect.deleteProperty(prototype, name);
     }
   });
-  return { api, host, render, click, field, cancel, actions, button, connections, context };
+  return { api, host, render, click, field, cancel, actions, button, connections, context, cloud };
 }
 
 it.each(['switch', 'reopen', 'newer change', 'current'] as const)(
@@ -1255,4 +1260,24 @@ it('leaves the GitHub page and its code when another person signs in', async () 
   expect(host.textContent).not.toContain('WDJB-MJHT');
   expect(host.querySelector('h2')?.textContent).toBe(t('profileTeams'));
   expect(personalGithub).toHaveBeenCalledWith({ action: 'cancel', accountId: 'alex-id', attemptId: 'attempt' });
+});
+
+it('shows the own cloud access next to the name, but not while the account cannot be confirmed', async () => {
+  const { host, actions, render, cloud, click } = setup();
+  cloud.plan = { kind: 'cloud', endsAt: '2099-02-03T12:00:00.000Z' };
+  await render();
+  const line = () => host.querySelector('.account-directory > .account-line')!;
+  expect(line().querySelector('.cloud-plan-badge')?.textContent).toBe('Cloud');
+  expect(line().textContent).toContain('Cloud-Zugang bis 03.02.2099');
+  cloud.plan = null;
+  await render();
+  expect(host.querySelector('.cloud-plan-badge')).toBeNull();
+  expect(line().textContent).not.toContain('Cloud-Zugang');
+  cloud.plan = { kind: 'beta', endsAt: '2099-02-03T12:00:00.000Z' };
+  await render();
+  expect(line().textContent).toContain('Cloud-Beta bis 03.02.2099');
+  actions.reload.mockRejectedValueOnce(new Error('offline'));
+  await click(a.refresh);
+  expect(host.querySelector('.cloud-plan-badge')).toBeNull();
+  expect(line().textContent).not.toContain('Cloud-Beta');
 });

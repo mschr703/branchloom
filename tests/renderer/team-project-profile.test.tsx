@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
-import { TeamProjectProfile } from '../../src/renderer/components/TeamProjectProfile';
+import { namedProjectOwner, ProjectDialog, TeamProjectProfile } from '../../src/renderer/components/TeamProjectProfile';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
 import { projectProfileUpdates } from '../../src/renderer/project-profile-events';
 import { profileUnavailable } from '../../src/shared/team-profile';
@@ -52,6 +52,7 @@ async function setup({ editable = true, unsupported = false, profile = initial }
     <TeamProjectProfile scope={target} name="Previous" editable={canEdit} showContact onSaved={saved} />
   </UiLanguageContext.Provider>));
   await render();
+  const renderNode = (node: ReactNode) => act(async () => root.render(<UiLanguageContext.Provider value="en">{node}</UiLanguageContext.Provider>));
   const open = async () => act(async () => host.querySelector('button')!.click());
   const dialog = () => document.querySelector<HTMLDialogElement>('.team-project-editor');
   const save = () => dialog()!.querySelector<HTMLButtonElement>('[type=submit]')!;
@@ -86,7 +87,7 @@ async function setup({ editable = true, unsupported = false, profile = initial }
     await type(standards(), value.standards);
   };
   const writes = () => call.mock.calls.map(([request]) => request.change).filter(Boolean);
-  return { call, saved, refresh, render, host, open, dialog, input, change, description, describeProject, save,
+  return { call, saved, refresh, render, renderNode, host, open, dialog, input, change, description, describeProject, save,
     color, chooseColor, goal, standards, draft, expand, type, editDetails, writes };
 }
 
@@ -415,4 +416,84 @@ it('keeps the existing directory title on an unsupported server', async () => {
   expect(host.querySelector('[data-project-id]')).toBeNull();
   expect(host.textContent).toContain('does not yet support');
   expect(host.querySelector('button')).toBeNull();
+});
+
+async function openDialog(editable: boolean, answer: () => Promise<unknown>, members: () => Promise<unknown> = async () => []) {
+  const context = await setup();
+  const close = vi.fn();
+  const teamProjectProfile = vi.fn(answer);
+  vi.stubGlobal('studio', { teamProjectProfile, teamProjectMembers: vi.fn(members) });
+  await context.renderNode(<ProjectDialog scope={scope} name="Board" editable={editable} close={close} />);
+  return { ...context, close, teamProjectProfile, info: () => document.querySelector<HTMLDialogElement>('.team-project-info') };
+}
+
+it('opens the editor directly for the owner, refreshes the lists and closes', async () => {
+  let current: ProjectProfile = { ...initial, details: emptyDetails };
+  const context = await openDialog(true, async () => current);
+  expect(context.info()).toBeNull();
+  expect(context.dialog()?.open).toBe(true);
+  current = { ...current, name: 'Orchard', revision: 4 };
+  await context.change('Orchard');
+  await act(async () => context.save().click());
+  expect(context.teamProjectProfile).toHaveBeenLastCalledWith({ ...scope, change: { expectedRevision: 3, name: 'Orchard', picture: null } });
+  expect(context.refresh).toHaveBeenCalledOnce();
+  expect(context.close).toHaveBeenCalledOnce();
+});
+
+it('shows members the saved details without any field and names the only owner', async () => {
+  const owner = { id: 'o', role: 'owner', displayName: 'Mira', projectAccess: 'edit' };
+  const context = await openDialog(false, async () => ({ ...initial, description: 'Short text', details }),
+    async () => [owner, { id: 'm', role: 'editor', displayName: 'Jo', projectAccess: 'edit' }]);
+  const info = context.info()!;
+  expect(context.dialog()).toBeNull();
+  expect(info.querySelector('input, textarea, select, form')).toBeNull();
+  for (const text of ['Board', 'Short text', 'Teal', details.goal, details.standards, 'Ask the team owner (Mira)'])
+    expect(info.textContent).toContain(text);
+  await act(async () => info.dispatchEvent(new Event('cancel', { cancelable: true })));
+  expect(context.close).toHaveBeenCalledOnce();
+  expect(namedProjectOwner([owner, { ...owner, id: 'p' }] as never, 'm')).toBeUndefined();
+  expect(namedProjectOwner([owner] as never, 'o')).toBeUndefined();
+});
+
+it('explains a failed read and tries again', async () => {
+  let answer = () => Promise.reject<ProjectProfile>(Error('offline'));
+  const context = await openDialog(true, () => answer());
+  expect(context.info()?.querySelector('[role=alert]')?.textContent).toContain('could not confirm');
+  answer = async () => initial;
+  await act(async () => context.info()!.querySelector<HTMLButtonElement>('[role=alert] button')!.click());
+  expect(context.info()).toBeNull();
+  expect(context.dialog()?.open).toBe(true);
+  await context.renderNode(null);
+  const older = await openDialog(true, async () => { throw Error(profileUnavailable); });
+  expect(older.info()?.querySelector('[role=alert]')?.textContent).toContain('does not yet support');
+  expect(older.info()?.querySelector('[role=alert] button')).toBeNull();
+});
+
+it('changes a project on this device without any team field', async () => {
+  const context = await setup();
+  const close = vi.fn();
+  let answer: () => Promise<unknown> = async () => ({ ...initial, name: 'C:/Atlas', revision: 0, details: emptyDetails });
+  const localProjectProfile = vi.fn((_input: unknown) => answer());
+  vi.stubGlobal('studio', { localProjectProfile });
+  await context.renderNode(<ProjectDialog scope={{ projectId: 'p' }} name="Atlas" editable close={close} />);
+  const form = context.dialog()!;
+  expect(form.querySelectorAll('textarea, details')).toHaveLength(0);
+  expect(form.textContent).not.toMatch(/team/i);
+  // An existing name may contain anything. Only a new one has to fit.
+  await context.chooseColor('ochre');
+  answer = async () => { throw Error('disk full'); };
+  await act(async () => context.save().click());
+  expect(form.querySelector('[role=alert]')?.textContent).toBe('That didn’t work. Please try again.');
+  answer = async () => { throw Error(projectProfileConflict); };
+  await act(async () => context.save().click());
+  expect(form.querySelector('[role=alert]')?.textContent).toContain('Reload');
+  answer = async () => ({ ...initial, name: 'C:/Atlas', revision: 4, details: emptyDetails });
+  await act(async () => [...form.querySelectorAll('button')].find(button => button.textContent === 'Discard draft and reload')!.click());
+  await context.change('Orchard');
+  answer = async () => ({ ...initial, name: 'Orchard', revision: 5, details: { ...emptyDetails } });
+  await act(async () => context.save().click());
+  expect(localProjectProfile).toHaveBeenLastCalledWith({ projectId: 'p',
+    change: { expectedRevision: 4, name: 'Orchard', picture: null, color: 'none' } });
+  expect(close).toHaveBeenCalledOnce();
+  expect(context.refresh).toHaveBeenCalledOnce();
 });

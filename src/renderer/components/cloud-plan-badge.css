@@ -1,0 +1,25 @@
+.cloud-plan-badge {
+  display: inline-flex; align-items: center; gap: 4px; flex: none; padding: 1px 8px 1px 6px;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border)); border-radius: 999px;
+  color: var(--accent); font-size: 12px; font-weight: 580; line-height: 18px; white-space: nowrap;
+}
+.cloud-plan-badge svg { flex: none; }
+/* At the profile picture, the badge joins the button as one shape. */
+.topbar-actions .topbar-profile.has-cloud-plan {
+  display: inline-flex; align-items: center; gap: 6px; width: auto; padding: 0 10px 0 0;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border)); border-radius: 999px;
+}
+.topbar-profile.has-cloud-plan .cloud-plan-badge { padding: 0; border: 0; }
+/* Without room for the word, the cloud sits on the edge of the picture. */
+@media (max-width: 1210px) {
+  .topbar-actions .topbar-profile.has-cloud-plan { position: relative; padding: 0; border: 0; border-radius: 50%; }
+  .topbar-profile.has-cloud-plan .cloud-plan-badge {
+    position: absolute; right: -6px; bottom: -5px; justify-content: center; width: 15px; height: 15px;
+    border-radius: 50%; background: var(--accent); color: var(--bg); box-shadow: 0 0 0 2px var(--bg);
+  }
+  .topbar-profile.has-cloud-plan .cloud-plan-badge svg { width: 10px; height: 10px; }
+  .topbar-profile.has-cloud-plan .cloud-plan-badge > span { display: none; }
+}
+@media (max-width: 600px) {
+  .topbar-profile.has-cloud-plan .cloud-plan-badge { right: 0; bottom: 1px; }
+}

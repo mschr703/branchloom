@@ -1,6 +1,5 @@
 import { ArrowRight, LockKeyhole } from 'lucide-react';
 import { useRef, useState } from 'react';
-import { validProfileName } from '../../shared/team-profile';
 import type { LanguagePreference } from '../language';
 import type { SharedProjectTarget } from '../use-team-projects';
 import { useTeamProjectRead, type TeamProjectAccess, type TeamReadScope } from './useTeamProjectRead';
@@ -9,7 +8,7 @@ import { SettingsScope } from './SettingsSearch';
 import { PersonalPrompts } from './PersonalPrompts';
 import { personalPromptText } from './personal-prompt-language';
 import { teamPromptText } from './team-prompt-language';
-import { TeamProjectProfile } from './TeamProjectProfile';
+import { namedProjectOwner, TeamProjectProfile } from './TeamProjectProfile';
 import './shared-project-settings.css';
 
 export const sharedSettingsSections = ['team', 'agents', 'workflows'] as const;
@@ -23,10 +22,7 @@ async function readSection(section: Section, scope: Required<TeamReadScope>, { m
     const members = await window.studio.teamProjectMembers(scope);
     const me = members.find(item => item.id === member.id);
     if (!me || me.role !== member.role) throw new Error();
-    const owners = members.filter(item => item.role === 'owner');
-    const owner = owners.length === 1 ? owners[0] : undefined;
-    const ownerName = owner && owner.id !== me.id && owner.projectAccess === 'edit' &&
-      validProfileName(owner.displayName) ? owner.displayName : undefined;
+    const ownerName = namedProjectOwner(members, me.id);
     const grants = {
       canEditDraft: project.canEditDraft && me.canEditDraft,
       canManageTask: project.canManageTask && me.canManageTask,

@@ -195,6 +195,8 @@ const copy = {
   betaCode: line('Beta-Code', 'Beta code', 'Code bêta', '测试码', 'Бета-код'),
   betaCheck: line('Code prüfen', 'Check code', 'Vérifier le code', '检查测试码', 'Проверить код'),
   betaOwnTeam: line('Eigenes Cloud-Team', 'Your own cloud team', 'Votre propre équipe cloud', '自己的云端团队', 'Ваша облачная команда'),
+  planCloud: line('Cloud', 'Cloud', 'Cloud', '云端', 'Облако'),
+  planBeta: line('Cloud-Beta', 'Cloud beta', 'Cloud bêta', '云端测试', 'Облако, бета'),
   betaUntil: line('Cloud-Beta bis {date}', 'Cloud beta until {date}', 'Bêta du cloud jusqu’au {date}', '云端测试期至 {date}', 'Бета-доступ к облаку до {date}'),
   betaActive: line('Dein Cloud-Team ist eingerichtet.', 'Your cloud team is ready.', 'Votre équipe cloud est prête.', '你的云端团队已创建。', 'Ваша облачная команда готова.'),
   betaDeadline: line('Code einlösbar bis', 'Redeem by', 'Code valable jusqu’au', '兑换截止时间', 'Код действует до'),

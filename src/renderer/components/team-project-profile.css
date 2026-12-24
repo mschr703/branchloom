@@ -90,3 +90,20 @@
   .team-project-editor footer { flex-wrap: wrap; }
   .team-project-editor :is(summary, select), .team-project-details summary { min-height: 44px; padding-block: 12px; }
 }
+.team-project-info { overflow-wrap: anywhere; font-size: 14px; line-height: 1.5; }
+.team-project-info > :is(p, dl) { margin: 16px 0 0; }
+.team-project-info-head { display: flex; align-items: center; gap: 16px; }
+.team-project-info-head > div { min-width: 0; }
+.team-project-info-head strong { font-size: 16px; font-weight: 570; }
+.team-project-info-head p { margin: 4px 0 0; color: var(--muted); }
+.team-project-info .profile-preview { width: 60px; height: 60px; font-size: 20px; }
+.team-project-info :is(.profile-preview, .team-profile-photo) { border-radius: 12px; }
+.team-project-info dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; }
+.team-project-info dt { color: var(--muted); }
+.team-project-info dd { margin: 0; }
+.team-project-info-owner { color: var(--muted); font-size: 13px; }
+.project-monogram[data-color], .profile-preview[data-color] { --project-tone: #1f7270; border-color: transparent; color: #fff; background: var(--project-tone); }
+:is(.project-monogram, .profile-preview)[data-color="blue"] { --project-tone: #4469ab; }
+:is(.project-monogram, .profile-preview)[data-color="plum"] { --project-tone: #8a5a80; }
+:is(.project-monogram, .profile-preview)[data-color="ochre"] { --project-tone: #8f6120; }
+.team-profile-dialog .profile-preview[data-color] { color: #fff; background: var(--project-tone); }

@@ -33,6 +33,7 @@
 .account-face { position: relative; display: grid; place-items: center; background: var(--surface-3); border-radius: 50%;
   font-size: 17px; color: var(--text); width: 48px; height: 48px; flex: none; }
 .account-primary { display: grid; gap: 1px; min-width: min(100%, 105px); flex: 1; }
+.account-name { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 8px; }
 .account-primary small { color: var(--muted); font-size: 12.5px; line-height: 1.5; }
 .account-directory h3 { margin-top: 8px; margin-bottom: 11px; }
 .account-cloud-beta { border-top: 1px solid var(--border); padding-top: 8px; font-size: 13px; }
