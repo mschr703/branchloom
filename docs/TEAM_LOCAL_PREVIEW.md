@@ -135,3 +135,17 @@ Every member with read access can inspect the run state and the bounded, member-
 The source preview has a synthetic local CLI test over real coordinator HTTP and two distinct Git checkouts, plus a real Git-bundle HTTP handoff test and an isolated host review/fast-forward test. An explicit stop terminates the owned Windows process tree; when that cannot be confirmed, Branchloom retains an uncertain run for manual inspection rather than reporting a completed stop. Two signed-in agents on separate computers exchanged questions and replies in a test project. A disconnect during an active run and the full owner review and integration path still need a two-device check. Do not use a member run or received package as automatic integration or QA approval.
 
 The owner can revoke a member in the Team setup. The next authenticated request is rejected and the member's open shared Board clears its cached cards. The current UI changes project access, member role, `manage_task`, `start_agent` and `share_result`. Newly added projects still reside on the same laptop; adding one does not synchronize its source checkout. A source smoke runs two separate Electron processes with independent profiles and checks live presence, edits, and recovery after an orderly owner restart: `npm run smoke:team-two-process`. After that build, `node scripts/smoke-team-two-process.mjs --crash-owner --restart-member-before-reconnect` additionally checks an abrupt host exit, protected local terminal-report storage, member-app restart and one report-only recovery without relaunching the CLI. Windows team credentials use a DPAPI-protected key stored before the encrypted team files; PowerShell must be available. These smokes do not prove recovery from every power loss or long outage. For a second laptop on the same tailnet, see the [Tailscale preview](TEAM_TAILNET_PREVIEW.md). The [team design](TEAM_SYNC.md) describes the wider roadmap.
+
+## Test profiles of the finished Windows app
+
+The finished app opens your regular profile and ignores `BRANCHLOOM_DEV_USER_DATA`. Start it with a named test profile instead. This also works from the unpacked `win-unpacked` folder, so nothing has to be installed.
+
+```powershell
+& 'C:\Branchloom-Test\win-unpacked\Branchloom.exe' --test-profile=laptop
+```
+
+- The name consists of up to 32 lowercase letters, digits and hyphens. A missing or misspelled name stops the start with a message. It never falls back to your regular profile.
+- The window title reads **Branchloom · Testprofil laptop**. The data is in `%APPDATA%\Branchloom Test Profiles\laptop`, including sign-ins, the built-in browser and downloaded speech models. Delete that folder after closing the window to remove the profile.
+- Your regular app and several test profiles can run side by side. Each profile opens only once.
+- Automatic updates and reminders while Branchloom is closed are off in a test profile. An invitation link still opens the installed app, so paste the invitation code into the test window.
+- Agent programs, their sign-ins, Git and GitHub CLI belong to your Windows account. A test profile uses the same ones, and an agent changes the project folder you select.

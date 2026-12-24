@@ -14,6 +14,7 @@ import { PersonalAccountClient } from './personal-account';
 import { CloudAccountClient, cloudCode } from './cloud-account-client';
 import { profileForDistribution, resolveCloudAccountOrigin } from './cloud-account-origin';
 import { isTeamJoinLaunch, teamServiceOrigin } from './team-entry';
+import { requestedTestProfile, testProfileDirectory } from './test-profile';
 import { desktopCalendar } from './google-calendar-desktop';
 import { isReminderCheck, type ReminderDesktop } from './background-reminder-desktop';
 import { checkRemindersWithoutWindow, claimReminderProfile, createReminderDesktop, reminderTest, reminderTestProfile } from './background-reminder-app';
@@ -365,7 +366,17 @@ const smokeDataDirectory = (smoke && !smokeTeamExternal) || boardDesignPreview ?
 // The ordinary desktop keeps its local projects, sessions and updater when it gains hosted team access.
 const distributionOrigin = resolveCloudAccountOrigin(app);
 const cloudOrigin = teamServiceOrigin(distributionOrigin, smoke);
-const devDataDirectory = smokeTeamExternal || !app.isPackaged ? reminderTestProfile() ?? process.env.BRANCHLOOM_DEV_USER_DATA : undefined;
+/** The error ends this file here, before any profile is chosen. Without a window the process must not stay behind. */
+function testProfileOrStop(): string | null {
+  try { return requestedTestProfile(process.argv); } catch (error) {
+    process.once('uncaughtException', () => { dialog.showErrorBox('Branchloom', (error as Error).message); app.exit(1); });
+    throw error;
+  }
+}
+// The finished app can run beside itself on separate data, without installing anything or touching the usual profile.
+const testProfile = smoke ? null : testProfileOrStop();
+const devDataDirectory = testProfile ? testProfileDirectory(app.getPath('appData'), testProfile)
+  : smokeTeamExternal || !app.isPackaged ? reminderTestProfile() ?? process.env.BRANCHLOOM_DEV_USER_DATA : undefined;
 if (smokeTeamExternal && (!devDataDirectory || !isAbsolute(devDataDirectory) ||
   !resolve(devDataDirectory).startsWith(resolve(tmpdir()) + sep)))
   throw new Error('The external team smoke requires a profile under the temporary directory.');
@@ -389,6 +400,7 @@ if (smokeDataDirectory) {
   if (!isAbsolute(devDataDirectory)) throw new Error('BRANCHLOOM_DEV_USER_DATA muss ein absoluter Pfad sein.');
   mkdirSync(devDataDirectory, { recursive: true });
   app.setPath('userData', devDataDirectory);
+  if (testProfile) app.setPath('sessionData', devDataDirectory);
 } else {
   // Keep the existing Jarvis Studio profile when upgrading to Branchloom.
   // Changing the Electron/package name must not make projects appear to vanish.
@@ -404,7 +416,7 @@ const graphics = new GraphicsAcceleration(app.getPath('userData'), () => app.dis
 // A second normal app process must not reopen the live SQLite profile and
 // mistake its running PTYs for sessions interrupted by a restart. Isolated
 // developer/smoke profiles are kept independent for tests.
-const sharedProfileInstance = !smokeDataDirectory && (!devDataDirectory || reminderTest());
+const sharedProfileInstance = !smokeDataDirectory && (!devDataDirectory || testProfile !== null || reminderTest());
 const reminderCheck = sharedProfileInstance && isReminderCheck(process.argv);
 const ownsSharedProfile = !sharedProfileInstance || claimReminderProfile();
 let reminderDesktop: ReminderDesktop | null = null;
@@ -491,7 +503,7 @@ function installIpc(): void {
       new TeamSecretStorage(userDataDirectory, safeStorage, 'team-card-create-outbox')));
   const googleCalendar = desktopCalendar(app, userDataDirectory, safeStorage, teamConnections, teamRemoteClient,
     url => shell.openExternal(url));
-  const reminders = reminderDesktop = createReminderDesktop(teamConnections, teamRemoteClient, db.db, sharedProfileInstance && !distributionOrigin, (target) => {
+  const reminders = reminderDesktop = createReminderDesktop(teamConnections, teamRemoteClient, db.db, sharedProfileInstance && !distributionOrigin && !testProfile, (target) => {
     if (!window || window.isDestroyed()) return false;
     if (window.isMinimized()) window.restore();
     window.show();
@@ -2299,7 +2311,8 @@ function installIpc(): void {
     return { count };
   });
   const tellWindow = (channel: string, ...values: unknown[]) => { if (window && !window.isDestroyed()) window.webContents.send(channel, ...values); };
-  const speech = startSpeech({ locked: () => tellWindow('studio:device-locked'), setup: setup => tellWindow('studio:speech-setup', setup) });
+  const speech = startSpeech({ locked: () => tellWindow('studio:device-locked'), setup: setup => tellWindow('studio:speech-setup', setup) },
+    testProfile ? join(app.getPath('userData'), 'speech-models') : undefined);
   app.once('will-quit', () => speech.dispose());
   bind('speechSetup', () => speech.setup());
   bind('loadSpeechModel', speech.load);
@@ -3210,7 +3223,7 @@ function createWindow(): void {
     minWidth: 420,
     minHeight: 650,
     show: !smoke,
-    title: boardDesignPreview ? 'Branchloom · Board design preview' : 'Branchloom',
+    title: boardDesignPreview ? 'Branchloom · Board design preview' : testProfile ? `Branchloom · Testprofil ${testProfile}` : 'Branchloom',
     icon: join(__dirname, '..', '..', 'assets', 'branchloom.ico'),
     backgroundColor: '#f6f7f5',
     webPreferences: {
@@ -3223,6 +3236,8 @@ function createWindow(): void {
   });
   // Smoke runs measure fixed sizes and must not depend on an earlier run.
   if (!smoke) place.follow(window);
+  // The page sets its own title. The window of a test profile must stay recognizable beside the usual one.
+  if (testProfile) window.on('page-title-updated', event => event.preventDefault());
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('did-finish-load', () => {
     reminderDesktop?.windowReady();

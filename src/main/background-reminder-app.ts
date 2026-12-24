@@ -84,7 +84,7 @@ function create(connections: TeamConnectionStore, remote: TeamRemoteClient, data
   return { reminders, task };
 }
 
-/** `ownProfile` is false for smoke tests and separate team builds. They must not touch the task of the installed app. */
+/** `ownProfile` is false for smoke tests, test profiles and separate team builds. They must not touch the task of the installed app. */
 export function createReminderDesktop(connections: TeamConnectionStore, remote: TeamRemoteClient, database: Database.Database,
   ownProfile: boolean, show: (target: TeamReminderTarget) => boolean): ReminderDesktop {
   const { reminders, task } = create(connections, remote, () => database, ownProfile);

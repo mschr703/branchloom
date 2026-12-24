@@ -28,9 +28,9 @@ function startProcess(): SpeechProcess {
     onExit: listener => child.once('exit', () => listener()), end: () => void child.kill() };
 }
 
-/** The speech recognition of the running app: models, recognition and the locks of this computer. */
-export function startSpeech(tell: { locked: () => void; setup: (setup: SpeechSetup) => void }) {
-  const folder = modelFolder(), space = () => freeSpace(folder);
+/** The speech recognition of the running app: models, recognition and the locks of this computer. A test profile keeps its own models. */
+export function startSpeech(tell: { locked: () => void; setup: (setup: SpeechSetup) => void }, folder = modelFolder()) {
+  const space = () => freeSpace(folder);
   const engine = new SpeechEngine(startProcess);
   const known = (id: SpeechModelId) => { if (!isSpeechModelId(id)) throw new Error('Dieses Sprachmodell gibt es nicht.'); return id; };
   const setup = (): SpeechSetup => ({ models: models.list(), python: earlierVoiceSetup(), free: space(), folder });
