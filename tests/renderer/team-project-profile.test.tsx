@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { ProjectMonogram } from '../../src/renderer/components/ProjectMonogram';
 import { namedProjectOwner, ProjectDialog, TeamProjectProfile } from '../../src/renderer/components/TeamProjectProfile';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
+import { useProjectMarks } from '../../src/renderer/project-marks';
 import { projectProfileUpdates } from '../../src/renderer/project-profile-events';
 import { profileUnavailable } from '../../src/shared/team-profile';
 import { projectProfileConflict, type ProjectProfile, type ProjectProfileDetails,
@@ -366,6 +367,32 @@ it('confirms the second project and the original title against their own IDs aft
   await render();
   expect(title('p')).toBe('Board');
   expect(title('p2')).toBeUndefined();
+});
+
+it.each(['ProjectDialog', 'TeamProjectProfile'])('ignores a late %s read after leaving and returning to the same project', async view => {
+  const { host, call, renderNode } = await setup();
+  const target = { ...scope, projectId: 'marker-' + view };
+  const earlier = Promise.withResolvers<ProjectProfile>();
+  const close = vi.fn();
+  function Marker() {
+    const mark = useProjectMarks(undefined, []);
+    return <output>{mark(target)?.color}</output>;
+  }
+  const visit = (next: typeof scope) => renderNode(<>
+    <Marker />
+    {view === 'ProjectDialog'
+      ? <ProjectDialog key={next.projectId} scope={next} name="Board" editable close={close} />
+      : <TeamProjectProfile scope={next} name="Board" editable />}
+  </>);
+  call.mockReturnValueOnce(earlier.promise);
+  await visit(target);
+  expect(call).toHaveBeenLastCalledWith(target);
+  await visit(scope);
+  call.mockResolvedValueOnce({ ...initial, projectId: target.projectId, revision: 4, details });
+  await visit(target);
+  expect(host.querySelector('output')!.textContent).toBe('teal');
+  await act(async () => earlier.resolve({ ...initial, projectId: target.projectId, details: { ...details, color: 'plum' } }));
+  expect(host.querySelector('output')!.textContent).toBe('teal');
 });
 
 it('closes the owner draft on loss of edit access and shows readers only saved details with a color name', async () => {

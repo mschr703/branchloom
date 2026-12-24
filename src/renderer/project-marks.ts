@@ -1,4 +1,5 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { teamAccessDenied } from '../shared/team-access';
 import { checkedLocalProjectProfile, type LocalProjectScope } from '../shared/local-project-profile';
 import { checkedProjectProfile, type ProjectProfile, type ProjectProfileColor, type ProjectProfileScope } from '../shared/team-project-profile';
 
@@ -10,7 +11,7 @@ export interface ProjectMark { picture: string | null; color: ProjectProfileColo
 
 const minute = 60_000;
 const limit = 200;
-const marks = new Map<string, { mark: ProjectMark | null; at: number }>();
+const marks = new Map<string, { mark: ProjectMark | null; at: number; revision?: number }>();
 const loading = new Set<string>();
 const listeners = new Set<() => void>();
 let version = 0;
@@ -40,7 +41,7 @@ export function rememberProjectMark(scope: ProjectScope, profile: ProjectProfile
   const before = marks.get(key)?.mark;
   const mark = profile && { picture: profile.picture, color: profile.details?.color ?? 'none' };
   marks.delete(key);
-  marks.set(key, { at: Date.now(), mark });
+  marks.set(key, { at: Date.now(), mark, revision: profile?.revision });
   if (marks.size > limit) marks.delete(marks.keys().next().value!);
   if (before !== undefined && before?.picture === mark?.picture && before?.color === mark?.color) return;
   version++;
@@ -61,10 +62,16 @@ async function load(scopes: ProjectScope[], age: number, live: () => boolean) {
       const key = projectScopeKey(scope);
       if (loading.has(key)) continue;
       loading.add(key);
-      try { rememberProjectMark(scope, await readProjectProfile(scope)); }
-      // Older servers have no profile. The list then shows the first letter as before.
-      catch { rememberProjectMark(scope, null); }
-      finally { loading.delete(key); }
+      const before = marks.get(key);
+      try {
+        const profile = await readProjectProfile(scope);
+        // A dialog can confirm an edit while the list is still loading.
+        const current = marks.get(key);
+        if (current === before || (current?.revision !== undefined && profile.revision > current.revision))
+          rememberProjectMark(scope, profile);
+      } catch (reason) {
+        if (marks.get(key) === before || teamAccessDenied(reason)) rememberProjectMark(scope, null);
+      } finally { loading.delete(key); }
     }
   }));
 }

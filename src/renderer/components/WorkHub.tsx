@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { ArrowUp, ChevronDown, Hash, Pause, Plus, Search, X } from 'lucide-react';
 import type { ProjectSnapshot } from '../../shared/types';
 import type { SendCardMessageInput } from '../../shared/card-conversation';
@@ -25,6 +25,7 @@ type Props = {
   target?: WorkTarget;
   onTarget: (target?: WorkTarget) => void;
   onDraftChange?: (dirty: boolean) => void;
+  draftConflict?: Ref<(cardId: string, text: string) => boolean>;
   onTeam: (cardId: string | null, message?: string, runId?: string) => boolean;
   onPrivate?: (question: string) => boolean;
   onAsk: (message: string, run?: import('../../shared/project-chat').ProjectChatRun) => boolean;
@@ -37,7 +38,7 @@ type Props = {
 };
 
 /** The hub is keyed by workspace, project and member. Its unsent drafts never enter history or another scope. */
-export function WorkHub({ snapshot, team, active, target, items, evidence, onQuestion, onOpenAgents, onTarget, onDraftChange, onTeam, onPrivate, onAsk, onTime,
+export function WorkHub({ snapshot, team, active, target, items, evidence, onQuestion, onOpenAgents, onTarget, onDraftChange, draftConflict, onTeam, onPrivate, onAsk, onTime,
   onCard, onProject, onRun, refresh, children }: Props) {
   const language = useUiLanguage(), t = workCopy(language);
   const local = snapshot && !snapshot.team ? snapshot : null;
@@ -66,6 +67,9 @@ export function WorkHub({ snapshot, team, active, target, items, evidence, onQue
   useLayoutEffect(() => { valid.current = true; return () => { valid.current = false; }; }, []);
   const [received, setReceived] = useState<WorkTarget>();
   const dirty = !!message || drafts.size > 0 || waiting || sending.size > 0;
+  // The prompt picker can check its destination without reading other drafts.
+  const conflicts = (id: string, text: string) => drafts.has(id) && drafts.get(id)?.text !== text;
+  useImperativeHandle(draftConflict, () => conflicts, [drafts]);
   useLayoutEffect(() => { onDraftChange?.(dirty); }, [dirty, onDraftChange]);
   useLayoutEffect(() => () => onDraftChange?.(false), [onDraftChange]);
   useLayoutEffect(() => {
@@ -157,7 +161,7 @@ export function WorkHub({ snapshot, team, active, target, items, evidence, onQue
     if (waiting) return;
     const draft = message.trim();
     if (local) {
-      if (draft && drafts.has(id) && draft !== drafts.get(id)?.text) { setError(t('occupied')); return; }
+      if (draft && conflicts(id, draft)) { setError(t('occupied')); return; }
       onTarget({ cardId: id, text: draft });
     } else if (!onTeam(id, draft, items.find(i => i.projectId === team?.projectId && i.cardId === id && i.source === 'team' && !!i.runId && !i.superseded)?.runId)) return;
     setMessage(''); setPicker(undefined); setError('');

@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, useLayoutEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { SavedTeamConnection } from '../../src/main/team-connection-store';
-import { AccountActions, ProfileTrigger } from '../../src/renderer/components/AccountEntry';
+import { AccountActions, ProfileTrigger, useAccountEntry } from '../../src/renderer/components/AccountEntry';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
 import { confirmedCloudPlan, useCloudPlan } from '../../src/renderer/use-cloud-plan';
 import type { TeamProjects } from '../../src/renderer/use-team-projects';
@@ -31,6 +31,12 @@ it('only counts confirmed access of an owned team', () => {
   // The team server denied this membership or knows another one.
   expect(plan(person(own), [['north', null]])).toBeNull();
   expect(plan(person(own), [['north', 'someone']])).toBeNull();
+});
+
+it('drops personal and older owner access when the same member is now a viewer', () => {
+  const current: TeamProjects['checked'] = new Map([[own.workspaceId, { memberId: own.memberId, role: 'viewer' as const }]]);
+  expect(confirmedCloudPlan(person(own), current, new Map(), now)).toBeNull();
+  expect(confirmedCloudPlan(null, current, new Map([[own.workspaceId, later]]), now)).toBeNull();
 });
 
 it('prefers full access over a trial, and the longest period', () => {
@@ -64,6 +70,63 @@ function Header({ account, connections = [], fallback }: { account: PersonalAcco
   </UiLanguageContext.Provider>;
 }
 const badge = () => host.querySelector('.cloud-plan-badge')?.textContent ?? null;
+
+async function personalHeader() {
+  vi.useFakeTimers({ now });
+  const beta = person({ ...own, access: { status: 'active', endsAt: later, kind: 'beta' } });
+  const personalAccount = vi.fn(async () => beta);
+  vi.stubGlobal('studio', { personalAccount });
+  let identity!: ReturnType<typeof useAccountEntry>;
+  function AccountHeader() {
+    const entry = useAccountEntry();
+    useLayoutEffect(() => { identity = entry; });
+    const plan = useCloudPlan(entry.confirmedPersonal, { checked: new Map(), connections: [] });
+    return <UiLanguageContext.Provider value="de">
+      <AccountActions.Provider value={{ open: entry.open, personal: entry.personal, plan }}>
+        <ProfileTrigger disabled={false} />
+      </AccountActions.Provider>
+    </UiLanguageContext.Provider>;
+  }
+  await act(async () => root.render(<AccountHeader />));
+  return { personalAccount, beta, get identity() { return identity; } };
+}
+
+it('keeps the profile but hides the trial until a failed account refresh recovers', async () => {
+  const f = await personalHeader();
+  const button = host.querySelector('button')!;
+  const expectTrial = () => {
+    expect(badge()).toBe('Cloud-Beta');
+    expect(button.title).toContain('Cloud-Beta bis 03.02.2027');
+    expect(button.getAttribute('aria-label')).toBe('Profil und Teams · Alex Doe · Cloud-Beta bis 03.02.2027');
+  };
+  expectTrial();
+  f.personalAccount.mockRejectedValueOnce(Error('offline'));
+  await act(async () => { await expect(f.identity.reload()).rejects.toThrow('offline'); });
+  expect(f.identity.personal).toEqual(f.beta);
+  expect(f.identity.confirmedPersonal).toBeNull();
+  expect(badge()).toBeNull();
+  expect(button.title).toBe('Profil und Teams');
+  expect(button.getAttribute('aria-label')).toBe('Profil und Teams · Alex Doe');
+  await act(async () => { await f.identity.reload(); });
+  expectTrial();
+});
+
+it('ignores a late refresh failure after replacing the account with confirmed access', async () => {
+  const f = await personalHeader();
+  const pending = Promise.withResolvers<PersonalAccount>();
+  f.personalAccount.mockReturnValueOnce(pending.promise);
+  let failed!: ReturnType<typeof f.identity.reload>;
+  await act(async () => { failed = f.identity.reload(); });
+  const latest = person(own);
+  await act(async () => f.identity.replace(latest));
+  await act(async () => {
+    pending.reject(Error('offline'));
+    await expect(failed).rejects.toThrow('offline');
+  });
+  expect(f.identity.confirmedPersonal).toEqual(latest);
+  expect(badge()).toBe('Cloud');
+  expect(host.querySelector('button')!.title).toContain('Cloud-Zugang bis 03.02.2027');
+});
 
 it('shows the badge at the profile and removes it when the period ends', async () => {
   vi.useFakeTimers({ now });

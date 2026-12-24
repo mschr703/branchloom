@@ -7,6 +7,7 @@ import { UiLanguageContext } from '../../src/renderer/ui-language';
 import { QuickPrompts, type PromptRun } from '../../src/renderer/components/QuickPrompts';
 import { agentPrompts, quickPromptText } from '../../src/renderer/components/quick-prompt-language';
 import { managerPromptText } from '../../src/renderer/components/manager-prompt-language';
+import { workCopy } from '../../src/renderer/components/work-chat-copy';
 import { promptPreview, validPromptText, type PersonalPromptRequest, type PersonalPromptResult } from '../../src/shared/personal-prompts';
 
 const project = '11111111-1111-4111-8111-111111111111';
@@ -175,6 +176,32 @@ it.each(['changed', 'unsafe', 'rejected', 'different text'] as const)('keeps a f
   expect(f.onManager).not.toHaveBeenCalled();
   expect(f.onRun).not.toHaveBeenCalled();
   expect(f.panel()!.querySelector('[role=alert]')?.textContent?.trim()).toBeTruthy();
+});
+
+it.each(['manager declined', 'run declined', 'occupied'])('keeps the filled prompt and recipient for a retry (%s)', async reason => {
+  const forRun = reason !== 'manager declined';
+  const f = await fillReviewPrompt(forRun);
+  const recipient = forRun ? f.onRun : f.onManager;
+  const args = forRun ? [run, 'Review the invoice'] : ['Review the invoice'];
+  recipient.mockReturnValueOnce(reason === 'occupied' ? 'occupied' : false);
+  await f.submit();
+  expect(recipient).toHaveBeenCalledExactlyOnceWith(...args);
+  expect(f.panel()).not.toBeNull();
+  expect(f.field().value).toBe('the invoice');
+  if (forRun) expect(f.target().value).toBe(run.key);
+  else expect(f.panel()!.querySelector('.quick-prompts-target')?.textContent).toContain(quickPromptText('de')('manager'));
+  if (reason === 'occupied') expect(f.panel()!.querySelector('[role=alert]')?.textContent).toContain(workCopy('de')('occupied'));
+
+  const retry = Promise.withResolvers<PersonalPromptResult>();
+  f.personalPrompts.mockReturnValueOnce(retry.promise);
+  await act(async () => f.panel()!.querySelector<HTMLButtonElement>('[type=submit]')!.click());
+  expect(f.personalPrompts.mock.calls.map(([request]) => request.action)).toEqual(['read', 'prepare', 'prepare']);
+  expect(recipient).toHaveBeenCalledOnce();
+  expect(f.panel()).not.toBeNull();
+  await act(async () => { retry.resolve({ text: 'Review the invoice' }); });
+  expect(recipient.mock.calls).toEqual([args, args]);
+  expect(forRun ? f.onManager : f.onRun).not.toHaveBeenCalled();
+  expect(f.panel()).toBeNull();
 });
 
 it.each(['editing the text', 'changing the recipient', 'Escape'])('ignores a late preparation after %s', async change => {

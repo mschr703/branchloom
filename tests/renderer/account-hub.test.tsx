@@ -404,6 +404,54 @@ it('confirms a lost activation from the refreshed account and shows the active t
   expect(host.querySelector('time')?.dateTime).toBe(trial.access.endsAt);
 });
 
+it.each(['activation', 'refresh'])('discards the trial notice from %s across account switches', async source => {
+  const { host, api, click, render, refresh, active, activation } =
+    source === 'refresh' ? await lostBetaConfirmation() : await openBetaPreview();
+  if (source === 'refresh') await refresh(active);
+  else {
+    api.personalAccount.mockResolvedValueOnce(active);
+    await click(t('betaStart'));
+  }
+  expect(host.querySelector('[role="status"]')?.textContent).toBe(t('betaActive'));
+  await render({ ...active, account: { ...active.account, id: 'second-id', username: 'second_user' } });
+  expect(host.textContent).toContain('@second_user');
+  expect(host.textContent).not.toContain(t('betaActive'));
+  await render(active);
+  expect(host.textContent).toContain('@' + active.account.username);
+  expect(host.textContent).not.toContain(t('betaActive'));
+  expect(api.personalAccount).toHaveBeenCalledExactlyOnceWith(activation);
+  expect(api.inspectAccountInvitation).toHaveBeenCalledOnce();
+});
+
+it.each(['missing team', 'new membership', 'demotion', 'live demotion', 'revoked connection', 'expiry'])(
+  'clears the trial success notice when ownership or access is lost (%s)', async change => {
+    const { host, api, click, render, advance, active, trial, activation, connections, context } = await openBetaPreview();
+    api.personalAccount.mockResolvedValueOnce(active);
+    await click(t('betaStart'));
+    expect(host.querySelector('[role="status"]')?.textContent).toBe(t('betaActive'));
+    if (change === 'expiry') {
+      await advance(Date.parse(trial.access.endsAt) - Date.now() - 1);
+      expect(host.textContent).toContain(t('betaActive'));
+      await advance(1);
+    } else if (change === 'live demotion' || change === 'revoked connection') {
+      connections.push({ workspaceId: trial.workspaceId, memberId: trial.memberId, role: 'owner',
+        displayName: trial.displayName, coordinatorUrl: 'https://account.example/cloud', personal: true });
+      context.checked = new Map([[trial.workspaceId, { memberId: trial.memberId, role: 'owner' }]]);
+      await render();
+      expect(host.textContent).toContain(t('betaActive'));
+      context.checked = new Map([[trial.workspaceId, change === 'revoked connection' ? null :
+        { memberId: trial.memberId, role: 'viewer' }]]);
+      await render();
+    } else {
+      const teams: Membership[] = [...signedIn.teams];
+      if (change === 'new membership') teams.push({ ...trial, memberId: 'replacement' });
+      if (change === 'demotion') teams.push({ ...trial, role: 'admin' });
+      await render({ ...active, teams });
+    }
+    expect(host.textContent).not.toContain(t('betaActive'));
+    expect(api.personalAccount).toHaveBeenCalledExactlyOnceWith(activation);
+  });
+
 it.each(['same name', 'admin', 'regular access', 'expired', 'absent', 'offline'])(
   'keeps the original trial available when a refresh cannot confirm activation (%s)', async mode => {
     const { host, button, click, api, refresh, active, trial, preview, activation } = await lostBetaConfirmation();

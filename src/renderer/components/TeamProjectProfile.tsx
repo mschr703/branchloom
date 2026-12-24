@@ -75,8 +75,9 @@ function ProjectDetails({ scope, name, editable, showContact, ownerName, onSaved
       try {
         const request = { workspaceId, projectId, expectedMemberId };
         const current = checkedProjectProfile(await window.studio.teamProjectProfile(request), request);
+        if (!active) return;
         rememberProjectMark(request, current);
-        if (active) { setProfile(current); setFailed(null); }
+        setProfile(current); setFailed(null);
       } catch (reason) {
         if (active) { setProfile(null); setFailed(String(reason).includes(profileUnavailable) ? 'unsupported' : 'failed'); }
       } finally { pending = false; }
@@ -152,8 +153,9 @@ export function ProjectDialog({ scope, name, editable, close }: {
     // Most answers arrive at once. Showing an empty dialog first would only flicker.
     const timer = setTimeout(() => setSlow(true), 250);
     void readProjectProfile(target).then(value => {
+      if (!live) return;
       rememberProjectMark(target, value);
-      if (live) setProfile(value);
+      setProfile(value);
     }).catch(reason => {
       if (live) setFailed(String(reason).includes(profileUnavailable) ? 'unsupported' : 'failed');
     });
