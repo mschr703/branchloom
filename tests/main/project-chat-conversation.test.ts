@@ -78,6 +78,13 @@ describe('natural private conversation', () => {
     expect(prompt).toContain('What you do not know, say in short everyday words');
   });
 
+  it('is told where a card with an open decision belongs, and that the current column is no answer', async () => {
+    const { ask } = fixture({ Limo: 'Rot oder Gelb? Das ist noch nicht entschieden.' });
+    const { prompt } = await ask('In welche Spalte gehört die Limo?', { basis: 'project', cite: 'Limo' });
+    expect(prompt).toContain('do not settle for the one where it lies');
+    expect(prompt).toContain('A card that still needs a decision fits a column for planning, unless a purpose says otherwise.');
+  });
+
   it('offers matching cards for an open question and accepts either a general or a proven answer', async () => {
     const { ask, ids } = fixture({ Getränkeautomat: 'Der Preis leuchtet neben dem Münzeinwurf.' });
     const question = 'Welcher Name passt zu einem Getränkeautomat?';

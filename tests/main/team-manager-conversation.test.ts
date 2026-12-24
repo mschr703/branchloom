@@ -100,6 +100,13 @@ it('is told to name the column first when somebody asks where something is, and 
   expect(prompt).toContain('What you do not know, say in short everyday words');
 });
 
+it('is told where a card with an open decision belongs, and that the current column is no answer', async () => {
+  const f = fixture(), steg = f.card('Steg');
+  const { prompt } = await f.ask('In welche Spalte gehört der Steg?', 'In To Do.', { cards: [{ id: steg.id, quote: '' }] });
+  expect(prompt).toContain('do not settle for the one where it lies');
+  expect(prompt).toContain('A card that still needs a decision fits a column for planning, unless a purpose says otherwise.');
+});
+
 it('knows the day, so that it can tell what is overdue and what is finished', async () => {
   vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 23, 12) });
   onTestFinished(() => { vi.useRealTimers(); });
