@@ -2,11 +2,12 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import { TeamCoordinatorHttp, TeamCoordinatorLiveState } from '../../src/main/team-coordinator-http';
 import { StudioStore } from '../../src/main/store';
-import { claimTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace } from '../../src/main/team-workspace';
+import { acceptTeamMemberInvite, claimTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace, setTeamProjectAccess } from '../../src/main/team-workspace';
+import { newTypingBurstId } from '../../src/shared/team-typing';
 
 function events(reader: ReadableStreamDefaultReader<Uint8Array>) {
   let buffered = '';
@@ -146,6 +147,45 @@ it('shares authenticated presence and card events across two listeners without c
     rmSync(root, { recursive: true, force: true });
   }
 }, 20_000);
+
+it('tracks direct access changes until the last listener sharing typing activity closes', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-typing-listeners-'));
+  const store = new StudioStore(join(root, 'studio.sqlite'));
+  const live = new TeamCoordinatorLiveState();
+  const first = new TeamCoordinatorHttp(store, undefined, Date.now, live);
+  const second = new TeamCoordinatorHttp(store, undefined, Date.now, live);
+  const recheck = vi.spyOn(live.typing, 'recheckMember');
+  try {
+    const { id } = store.createProject({ name: 'Synthetic team', path: root });
+    const owner = createTeamWorkspace(store.db, { workspaceName: 'Team', projectId: id, ownerName: 'Owner' });
+    const editor = acceptTeamMemberInvite(store.db,
+      createTeamMemberInvite(store.db, owner.credential, owner.workspaceId, 'editor').secret, 'Editor');
+    const access = (value: 'read' | 'edit') => setTeamProjectAccess(store.db, owner.credential, id, editor.member.id, value);
+    const people = () => live.typing.read(store, owner.credential, id, null).people.map(person => person.id);
+    await first.start();
+    const base = await second.start();
+    await first.close();
+    const response = await fetch(`${base}/v1/projects/${id}/discussion/typing`, {
+      method: 'POST', headers: { Authorization: `Bearer ${editor.credential}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ clientId: newTypingBurstId(), topicCardId: null, typing: true }),
+    });
+    expect(response.status).toBe(200);
+    expect(people()).toEqual([editor.member.id]);
+    access('read');
+    access('edit');
+    expect(people()).toEqual([]);
+    expect(recheck).toHaveBeenCalled();
+    await second.close();
+    recheck.mockClear();
+    access('read');
+    expect(recheck).not.toHaveBeenCalled();
+  } finally {
+    recheck.mockRestore();
+    await Promise.all([first.close(), second.close()]);
+    store.close();
+    rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
 
 it('limits the draft and whiteboard streams of one member across both listeners and gives places back', async () => {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-stream-places-'));

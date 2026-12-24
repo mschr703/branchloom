@@ -20,7 +20,7 @@ import type { CardPriority } from '../shared/types';
 import { isTeamPresenceView, type TeamPresenceMember, type TeamPresenceView } from '../shared/team-presence';
 import { authenticateTeamMember, claimTeamMemberInvite, createTeamMemberInvite, listActiveTeamMemberInvites, teamInviteWorkspaceId,
   claimTeamAgentLaunch, finishTeamAgentLaunch, requireTeamProjectCapability, revokeTeamMember, revokeTeamMemberInvite,
-  teamMemberHasProjectCapability,
+  teamMemberHasProjectCapability, onTeamProjectAccessChange,
   createTeamCard, setTeamCardPlanning, setTeamCardPriority, setTeamCardTitle, assignTeamCard, moveTeamCard, teamAgentLaunch, listTeamProjectMembers, changeTeamMemberRole,
   changeTeamMemberColor, type TeamMemberColor, readTeamAgentBase, changeTeamAgentBase, changeTeamAgentStart,
   reserveTeamMemberRun, claimTeamMemberRun, reportTeamMemberRun, cancelTeamMemberRun, requestTeamMemberRunStop, teamMemberRunForCard,
@@ -284,6 +284,7 @@ export class TeamCoordinatorHttp {
   private readonly subscribers = new Set<DraftSubscriber>();
   private readonly whiteboardSubscribers = new Set<WhiteboardSubscriber>();
   private heartbeat: NodeJS.Timeout | null = null;
+  private stopWatchingAccess?: () => void;
   private address: string | null = null;
   private readonly instance = randomBytes(16).toString('base64url');
   private readonly memberTransfers: TeamMemberTransferStore;
@@ -343,6 +344,9 @@ export class TeamCoordinatorHttp {
       });
     } catch (error) { server.close(); throw error; }
     this.server = server;
+    this.stopWatchingAccess = onTeamProjectAccessChange(this.store.db, (projectId, memberId) => {
+      this.liveState.typing.recheckMember(this.store, memberId, projectId);
+    });
     let lastPrune = -Infinity;
     this.heartbeat = setInterval(() => {
       const now = this.now();
@@ -388,6 +392,8 @@ export class TeamCoordinatorHttp {
     for (const [key, item] of this.liveState.whiteboardSelections) {
       if (item.listenerId === this.instance) this.liveState.whiteboardSelections.delete(key);
     }
+    this.stopWatchingAccess?.();
+    this.stopWatchingAccess = undefined;
     this.liveState.typing.disconnect(this.instance);
     for (const [key, item] of this.liveState.presence) {
       if (item.listenerId === this.instance) this.liveState.presence.delete(key);

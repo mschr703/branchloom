@@ -8,7 +8,7 @@ import { StudioStore } from '../../src/main/store';
 import { TeamCoordinatorHttp, TeamCoordinatorLiveState } from '../../src/main/team-coordinator-http';
 import { TeamRemoteClient } from '../../src/main/team-remote-client';
 import { DiscussionActivityStore } from '../../src/main/team-typing';
-import { readActivity, TYPING_LIFETIME_MS, visibleActivity } from '../../src/shared/team-typing';
+import { newTypingBurstId, readActivity, TYPING_LIFETIME_MS, visibleActivity } from '../../src/shared/team-typing';
 import { TeamProjectMessageOutboxStore } from '../../src/main/team-project-message-outbox';
 import { installTeamProjectDiscussion, listTeamDiscussionTopics, listTeamProjectMessages, postTeamProjectMessage } from '../../src/main/team-project-discussion';
 import type { TeamConnectionStore } from '../../src/main/team-connection-store';
@@ -284,6 +284,47 @@ it('clears typing only for the demoted editor even if the role is restored befor
     expect(await admin.changeMemberRole(demotion)).toEqual({ ...changed, repeated: true });
     expect(await typingIds()).toEqual(both);
   } finally { await host.close(); store.close(); rmSync(root, { recursive: true, force: true }); }
+});
+
+it('drops only the affected typing burst when project access changes directly between polls', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-discussion-access-'));
+  const store = new StudioStore(join(root, 'studio.sqlite'));
+  let clock = Date.now();
+  const host = timedCoordinator(store, () => clock);
+  try {
+    const projectId = store.createProject({ name: 'Synthetic project', path: root }).id;
+    const path = join(root, 'second'); mkdirSync(path);
+    const secondId = store.createProject({ name: 'Second project', path }).id;
+    const owner = createTeamWorkspace(store.db, { workspaceName: 'Synthetic team', projectId, ownerName: 'Owner' });
+    addTeamProject(store.db, owner.credential, secondId);
+    const editor = acceptTeamMemberInvite(store.db,
+      createTeamMemberInvite(store.db, owner.credential, owner.workspaceId, 'editor').secret, 'Editor');
+    const coordinatorUrl = await host.start();
+    const client = (credential: string, memberId: string) => new TeamRemoteClient({
+      get: async () => ({ coordinatorUrl, credential, memberId }),
+    } as unknown as TeamConnectionStore, {} as TeamJoinAttemptStore, fetch);
+    const admin = client(owner.credential, owner.owner.id);
+    const author = client(editor.credential, editor.member.id);
+    const scope = { workspaceId: owner.workspaceId, topicCardId: null };
+    const typing = async (id: string) => (await admin.discussionPage({ ...scope, projectId: id,
+      expectedMemberId: owner.owner.id })).activity?.people.map(person => person.id);
+    const pulse = { ...scope, projectId, expectedMemberId: editor.member.id, clientId: newTypingBurstId(), typing: true };
+    await author.setDiscussionTyping(pulse);
+    await author.setDiscussionTyping({ ...pulse, projectId: secondId });
+    expect(await typing(projectId)).toEqual([editor.member.id]);
+    expect(await typing(secondId)).toEqual([editor.member.id]);
+
+    setTeamProjectAccess(store.db, owner.credential, projectId, editor.member.id, 'read');
+    setTeamProjectAccess(store.db, owner.credential, projectId, editor.member.id, 'edit');
+    expect(await typing(projectId)).toEqual([]);
+    expect(await typing(secondId)).toEqual([editor.member.id]);
+    clock += 1_000;
+    await author.setDiscussionTyping(pulse);
+    expect(await typing(projectId)).toEqual([]);
+    expect(await typing(secondId)).toEqual([editor.member.id]);
+    await author.setDiscussionTyping({ ...pulse, clientId: newTypingBurstId() });
+    expect(await typing(projectId)).toEqual([editor.member.id]);
+  } finally { await host.close(); store.close(); removeFolder(root); }
 });
 
 it('ignores late renewals of an active typing phase for one lifetime after demotion', async () => {
