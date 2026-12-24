@@ -167,7 +167,7 @@ it('points to the role settings when no agent is free', async () => {
   await click('Übernehmen', row('role:erster gast'));
   expect(row('role:erster gast').textContent).toContain('Dafür fehlt ein freier Agent.');
   await click('Im Projekt öffnen', row('role:erster gast'));
-  expect(onManage).toHaveBeenCalledExactlyOnceWith('roles');
+  expect(onManage).toHaveBeenCalledExactlyOnceWith({ panel: 'roles' });
 });
 
 it('aligns a changed role in both directions and keeps the own agent', async () => {

@@ -6,6 +6,7 @@ import type { DeviceManagerScope } from '../../shared/device-manager';
 import type { AgentPreset } from '../../shared/types';
 import { boardPreferenceStorage } from '../board-view-preference';
 import { readMemberAgentPreference, saveMemberAgentPreference } from '../member-agent-preference';
+import type { LibraryTarget } from '../team-extensions';
 import { extensionCopy } from './extension-copy';
 import { useUiLanguage } from '../ui-language';
 import { RoleLibraryPanel } from './RoleLibraryPanel';
@@ -165,7 +166,7 @@ const managerLinks = {
     open: 'Открыть менеджера команды' },
 };
 
-type Props = Scope & { libraryTarget?: { panel:'roles'|'skills' }; onOpenConversation?: OpenConversation; onNavigate?: Navigate; onOpenManager?: () => void };
+type Props = Scope & { libraryTarget?: LibraryTarget; onOpenConversation?: OpenConversation; onNavigate?: Navigate; onOpenManager?: () => void };
 
 function ProjectAgents({ libraryTarget, workspaceId, projectId, expectedMemberId, onOpenConversation, onNavigate, onOpenManager }: Props) {
   const t = useTeamRunText();

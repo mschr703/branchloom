@@ -1,0 +1,92 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { expect, it, onTestFinished, vi } from 'vitest';
+import { RoleLibraryPanel } from '../../src/renderer/components/RoleLibraryPanel';
+import type { RoleLibrary, RoleRequest } from '../../src/shared/custom-roles';
+
+const agents: RoleLibrary['agents'] = [{ id: 'one', name: 'Synthetic Codex', kind: 'codex', model: null }, { id: 'two', name: 'Synthetic Claude', kind: 'claude', model: null }];
+type Props = Parameters<typeof RoleLibraryPanel>[0];
+
+function panel(start: Partial<RoleLibrary> = {}) {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  let library: RoleLibrary = { revision: 1, roles: [], agents, available: [], ...start };
+  const customRoles = vi.fn(async (request: RoleRequest): Promise<RoleLibrary> => {
+    if (request.action === 'save') library = { ...library, revision: library.revision + 1, roles: [...library.roles, { ...request.role, id: 'saved' }] };
+    return library;
+  });
+  vi.stubGlobal('studio', { customRoles });
+  const host = document.createElement('div');
+  document.body.append(host);
+  let root = createRoot(host);
+  onTestFinished(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
+  const button = (label: string) => [...host.querySelectorAll('button')].find(item => item.textContent?.trim() === label);
+  return { host, customRoles, button,
+    show: (reveal?: Props['reveal'], props: Partial<Props> = {}) =>
+      act(async () => root.render(<RoleLibraryPanel projectId="island" reload={0} reveal={reveal} {...props} />)),
+    restart: async () => { await act(async () => root.unmount()); root = createRoot(host); },
+    click: (label: string) => act(async () => button(label)!.click()),
+    name: () => host.querySelector<HTMLInputElement>('form input')?.value,
+    agent: () => host.querySelector<HTMLSelectElement>('form select')! };
+}
+
+it('fills in a ready-made role and saves it only after the person did', async () => {
+  const { host, customRoles, show, restart, click, name, agent, button } = panel({ agents: agents.slice(0, 1) });
+  const reveal = { panel: 'roles', start: 'user' } as const;
+  await show(reveal);
+  expect(name()).toBe('Nutzertester');
+  expect(agent().value).toBe('one');
+  expect(host.querySelector('textarea')!.value).toContain('aus Sicht eines Erstnutzers');
+  expect(document.activeElement).toBe(host.querySelector('form input'));
+  await click('Abbrechen');
+  expect(host.querySelector('form')).toBeNull();
+  expect(customRoles.mock.calls.map(([request]) => request.action)).toEqual(['list']);
+  await show({ ...reveal });
+  await click('Speichern');
+  expect(customRoles).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'save', revision: 1,
+    role: expect.objectContaining({ name: 'Nutzertester', agentId: 'one', mode: 'manual', tools: ['replay'] }) }));
+  await restart();
+  await show(reveal);
+  expect(host.querySelector('form')).toBeNull();
+  expect(host.textContent).toContain('Nutzertester');
+  // The only agent has a role now, so the page says why there is nothing to create.
+  expect(button('Rolle erstellen')).toBeUndefined();
+  expect(host.textContent).toContain('Dafür fehlt ein freier Agent.');
+});
+
+it('starts at the one missing choice when several agents are free', async () => {
+  const { host, customRoles, show, agent, button } = panel();
+  await show({ panel: 'roles', start: 'verifier' }, { team: { workspaceId: 'ws', expectedMemberId: 'owner' }, owner: true });
+  expect(agent().value).toBe('');
+  expect(document.activeElement).toBe(agent());
+  // The browser itself points at the empty choice.
+  expect(button('Speichern')!.disabled).toBe(false);
+  expect(host.querySelector('form')!.checkValidity()).toBe(false);
+  expect(customRoles.mock.calls.map(([request]) => request.action)).toEqual(['list']);
+});
+
+it('opens an empty form for an own role and the plain list without a wish', async () => {
+  const { host, show, name } = panel();
+  await show({ panel: 'roles' });
+  expect(host.querySelector('form')).toBeNull();
+  await show({ panel: 'roles', start: 'own' });
+  expect(name()).toBe('');
+  expect(document.activeElement).toBe(host.querySelector('form input'));
+});
+
+it('keeps the wish when the first read fails', async () => {
+  const { host, customRoles, show, click, name } = panel();
+  customRoles.mockRejectedValueOnce(Error('timeout'));
+  await show({ panel: 'roles', start: 'verifier' });
+  expect(host.querySelector('[role=alert]')?.textContent).toContain('Rollen konnten nicht aktualisiert werden.');
+  await click('Neu laden');
+  expect(name()).toBe('Prüfer');
+});
+
+it('explains why nothing can be created while every agent is taken', async () => {
+  const taken = agents.map((agent, index) => ({ id: 'role' + index, name: 'Rolle ' + index, mission: 'Aufgabe', agentId: agent.id, mode: 'manual' as const, skills: [], tools: [], advisor: null }));
+  const { host, show } = panel({ roles: taken });
+  await show({ panel: 'roles', start: 'user' });
+  expect(host.querySelector('form')).toBeNull();
+  expect(host.textContent).toContain('Jeder Agent kann in einem Projekt nur eine Rolle haben.');
+});

@@ -1,3 +1,4 @@
+import type { ToolChoice } from '../../shared/custom-roles';
 import type { LanguagePreference } from '../language';
 
 const copy = {
@@ -6,6 +7,7 @@ const copy = {
   add: ["Eigene Rolle","New role","Nouveau rôle","新角色","Новая роль"],
   name: ["Rollenname","Role name","Nom du rôle","角色名称","Название роли"],
   agent: ["Agent und Modell","Agent and model","Agent et modèle","智能体与模型","Агент и модель"],
+  choose: ["Agent wählen","Choose an agent","Choisir un agent","选择智能体","Выберите агента"],
   instructions: ["Auftrag","Assignment","Mission","任务说明","Задание"],
   mode: ["Einsatz","When to use","Utilisation","使用时机","Применение"],
   manual: ["Manuell · direkter Kartenstart","Manual · direct card runs","Manuel · lancement direct","手动 · 直接启动卡片","Вручную · прямой запуск"],
@@ -39,3 +41,11 @@ const copy = {
 
 export const roleCopy = (language: LanguagePreference) =>
   (key: keyof typeof copy) => copy[key][({de:0, en:1, fr:2,'zh-CN':3, ru:4} as const)[language]];
+
+/** Ready-made jobs. The catalog offers them and the form fills them in. */
+export const roleTemplates = { user: { mission: 'userTask', tool: 'replay' }, verifier: { mission: 'verifyTask', tool: 'proof' } } as const satisfies
+  Record<string, { mission: keyof typeof copy; tool: ToolChoice }>;
+export type RoleTemplate = keyof typeof roleTemplates;
+/** A role keeps the name of the language it was saved in. */
+export const usesTemplate = (roles: { name: string }[], template: RoleTemplate) =>
+  roles.some(role => copy[template].some(name => name.toLowerCase() === role.name.toLowerCase()));

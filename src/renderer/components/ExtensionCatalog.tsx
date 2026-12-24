@@ -1,16 +1,17 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Box, ChartColumn, Search, BookOpen, UserRoundCheck, UsersRound, X, LayoutGrid, Puzzle, MonitorCheck, ChevronDown } from 'lucide-react';
+import { Box, ChartColumn, Plus, Search, BookOpen, UserRoundCheck, UsersRound, X, LayoutGrid, Puzzle, MonitorCheck, ChevronDown } from 'lucide-react';
 import type { SpecialistRole } from '../../shared/card-specialists';
 import type { ProjectRole, RoleScope } from '../../shared/custom-roles';
 import type { ExtensionChange, ExtensionState } from '../../shared/extensions';
-import type { ReviewSkill } from '../../shared/review-skills';
+import { builtInReviews, type ReviewSkill } from '../../shared/review-skills';
 import type { TeamExtensionItem } from '../../shared/team-extensions';
 import type { LanguagePreference } from '../language';
 import { noLibrary, readLibrary, sharedPlugin, sharedRole, sharedSkill, type DeviceLibrary, type ExtensionFailure, type LibraryPanel,
-  type SharedExtensions } from '../team-extensions';
+  type LibraryTarget, type SharedExtensions } from '../team-extensions';
 import { extensionCopy } from './extension-copy';
 import { PluginAccess, ProjectExtensions, sharedEntry, ShareExtension } from './ProjectExtensions';
-import { roleCopy } from './role-copy';
+import { roleCopy, roleTemplates, usesTemplate, type RoleTemplate } from './role-copy';
+import { skillIcons } from './skill-icons';
 import './extensions.css';
 
 const categories = { project: UsersRound, catalog: LayoutGrid, plugins: Puzzle, skills: BookOpen, roles: UserRoundCheck, installed: MonitorCheck };
@@ -27,20 +28,23 @@ const skillTopics: Record<SpecialistRole, Topic[]> = {
   design: ['design', 'reviewing'], disclosure: ['planning', 'reviewing'],
   qa: ['development', 'reviewing'], architecture: ['planning', 'development'],
 };
+const templateTopics: Record<RoleTemplate, Topic[]> = { user: ['design', 'reviewing'], verifier: ['development', 'reviewing'] };
 /** The public place a skill was loaded from. Its fixed revision stays in the details. */
 const repository = (origin?: string) => /^https:\/\/github\.com\/([^/]+\/[^/]+)\//.exec(origin ?? '')?.[1];
 
 const failureText = { unsupported: 'projectUnsupported', changed: 'changedElsewhere', unsafe: 'unsafe', full: 'full', denied: 'denied', failed: 'taskFailed' } as const;
 
-export type { LibraryPanel };
+export type { LibraryTarget };
 
 /** How many entries of the project this device could set up. */
 export function MissingExtensions({ shared, language }: { shared?: SharedExtensions; language: LanguagePreference }) {
   if (!shared?.missing) return null;
   return <span className="extension-count" role="img" aria-label={extensionCopy(language)('waiting').replace('{n}', String(shared.missing))}>{shared.missing}</span>;
 }
-export function ExtensionCatalog({ language, project, shared, onClose, onManage }: {
-  language: LanguagePreference; project?: RoleScope; shared?: SharedExtensions; onClose: () => void; onManage?: (target: LibraryPanel) => void;
+export function ExtensionCatalog({ language, project, shared, manager, onClose, onManage }: {
+  language: LanguagePreference; project?: RoleScope; shared?: SharedExtensions;
+  /** The team's manager can run on this device. */ manager?: boolean;
+  onClose: () => void; onManage?: (target: LibraryTarget) => void;
 }) {
   const t = extensionCopy(language), role = roleCopy(language);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -104,8 +108,28 @@ export function ExtensionCatalog({ language, project, shared, onClose, onManage 
   const problems = (['skills', 'roles'] as const).filter(key => library.problems[key] && (tab === key || (inUse || tab === 'project') && library.problems[key] === 'failed'));
   const visible = entries?.filter(entry => (tab === 'catalog' || tab === 'plugins' || (tab === 'installed' && entry.installed))
     && applies(entry.id) && matches(entry.name, description(entry), entry.publisher, t('plugins')));
-  const panels = (['skills','roles'] as const).filter(key => (tab === 'catalog' || tab === key)
-    && applies(key) && matches(t(key), t(key === 'roles' ? 'rolesInfo' : 'skillsInfo')));
+  // What comes with Branchloom stays on offer until the project uses it. Without a readable library that is unknown.
+  const offers = (key: LibraryPanel) => (tab === 'catalog' || tab === key) && (!project || held.scope === scope) && !library.problems[key];
+  const known = (Object.keys(skillTopics) as SpecialistRole[]).filter(key => !project?.team || key === 'design' || manager && key === 'disclosure');
+  const unused = known.filter(key => !library.skills.some(skill => skill.role === key));
+  const skillOffers = unused.filter(key => offers('skills') && about(skillTopics[key])
+    && matches(role(key), t(`${key}About`), ...builtInReviews[key][language], t('bundled'), t('skills')));
+  const roleOffers = (Object.keys(roleTemplates) as RoleTemplate[]).filter(key => offers('roles') && !usesTemplate(library.roles, key)
+    && about(templateTopics[key]) && matches(role(key), t(`${key}About`), role(roleTemplates[key].mission), t('bundled'), t('roles')));
+  const creates = (key: LibraryPanel) => (tab === 'catalog' || tab === key) && library.problems[key] !== 'limited' && applies(key)
+    && matches(t(key), t(key === 'roles' ? 'ownRole' : 'ownSkill'), t(key === 'roles' ? 'ownRoleInfo' : 'ownSkillInfo'));
+  const listed = { plugins: !!visible?.length, skills: skills.length + skillOffers.length > 0 || creates('skills'),
+    roles: roles.length + roleOffers.length > 0 || creates('roles') };
+  const group = (key: keyof typeof listed) => inUse && listed[key] && <h3 className="extension-group">{t(key)}</h3>;
+  const own = (key: LibraryPanel) => creates(key) && <article data-library-panel={key}>
+    <Plus size={22} aria-hidden />
+    <div><h3>{t(key === 'roles' ? 'ownRole' : 'ownSkill')}</h3><p>{t(key === 'roles' ? 'ownRoleInfo' : 'ownSkillInfo')}</p>
+      {!onManage && <small>{t('openProject')}</small>}</div>
+    {onManage && <div className="extension-actions">
+      <button type="button" className="secondary-button" disabled={busy} aria-label={t(key === 'roles' ? 'ownRole' : 'ownSkill')}
+        onClick={() => onManage(key === 'roles' ? { panel: key, start: 'own' } : { panel: key, skill: unused[0], start: 'own' })}>{t('create')}</button>
+    </div>}
+  </article>;
   async function change(entry: ExtensionState, action: ExtensionChange['action'], share = false) {
     if (busy) return;
     setBusy(true); setFailed(false); setFailure(undefined);
@@ -164,7 +188,7 @@ export function ExtensionCatalog({ language, project, shared, onClose, onManage 
           : <p key={key} role="alert">{t(key === 'roles' ? 'rolesFailed' : 'skillsFailed')}{' '}
             <button type="button" className="text-button" disabled={busy}
               onClick={() => { searchField.current?.focus(); setRead(count => count + 1); }}>{t('reload')}</button></p>)}
-        {tab !== 'project' && !panels.length && !skills.length && !roles.length && !problems.length && visible?.length === 0 && <p role="status">
+        {tab !== 'project' && !listed.skills && !listed.roles && !problems.length && visible?.length === 0 && <p role="status">
           {t(filtered ? 'empty' : 'nothing')}{filtered && <>{' '}<button type="button" className="text-button" disabled={busy}
             onClick={() => { setTopic(''); setQuery(''); closeDetails(); searchField.current?.focus(); }}>{t('reset')}</button></>}</p>}
         <div aria-busy={busy || (!entries && !failed)} className="extension-list">
@@ -173,6 +197,7 @@ export function ExtensionCatalog({ language, project, shared, onClose, onManage 
             onBrowse={() => { setTab('catalog'); setFailure(undefined); setTopic(''); setQuery(''); closeDetails(); searchField.current?.focus(); }}
             matches={(item, text) => matches(...text) && about(item.kind === 'skill' ? skillTopics[item.role] : item.kind === 'role' ? areas.roles
               : areas[item.id as ExtensionState['id']] ?? [])} />}
+          {group('plugins')}
           {visible?.map(entry => <article key={entry.id}>
             {entry.id === 'studio-models' ? <Box aria-hidden size={22}/> : <ChartColumn aria-hidden size={22}/>}
             <div>
@@ -207,10 +232,11 @@ export function ExtensionCatalog({ language, project, shared, onClose, onManage 
               {shared && entry.installed && !entry.review && !entry.blocked && <ShareExtension item={sharedPlugin(entry)} language={language} shared={shared} busy={busy} run={run} />}
             </section>}
           </article>)}
+          {group('skills')}
           {skills.map(skill => {
-            const key = 'skill:' + skill.role;
-            return <LibraryEntry key={key} title={role(skill.role)} text={skill.criteria[0]!} source={<>{skillSource(skill)}{inProject(sharedSkill(skill))}</>} icon={<BookOpen size={22} aria-hidden />}
-              open={details === key} busy={busy} onToggle={() => toggle(key)} manage={onManage && t('manage')} onManage={() => onManage?.('skills')}>
+            const key = 'skill:' + skill.role, Icon = skillIcons[skill.role];
+            return <LibraryEntry key={key} title={role(skill.role)} text={skill.criteria[0]!} source={<>{t('inUse')} · {skillSource(skill)}{inProject(sharedSkill(skill))}</>} icon={<Icon size={22} aria-hidden />}
+              open={details === key} busy={busy} onToggle={() => toggle(key)} manage={onManage && t('manage')} onManage={() => onManage?.({ panel: 'skills', skill: skill.role })}>
               <strong>{t('checks')}</strong>
               <ul>{skill.criteria.map(line => <li key={line}><bdi>{line}</bdi></li>)}</ul>
               <dl><div><dt>{t('source')}</dt><dd>{skillSource(skill)}{skill.origin && <small dir="ltr">{skill.origin}</small>}</dd></div></dl>
@@ -218,10 +244,23 @@ export function ExtensionCatalog({ language, project, shared, onClose, onManage 
               {shared && <ShareExtension item={sharedSkill(skill)} language={language} shared={shared} busy={busy} run={run} />}
             </LibraryEntry>;
           })}
+          {skillOffers.map(key => {
+            const Icon = skillIcons[key];
+            return <LibraryEntry key={'skill:' + key} title={role(key)} text={t(`${key}About`)} icon={<Icon size={22} aria-hidden />}
+              open={details === 'skill:' + key} busy={busy} onToggle={() => toggle('skill:' + key)}
+              manage={onManage && t('setUp')} onManage={() => onManage?.({ panel: 'skills', skill: key, start: 'template' })}>
+              <strong>{t('checks')}</strong>
+              <ul>{builtInReviews[key][language].map(line => <li key={line}>{line}</li>)}</ul>
+              <dl><div><dt>{t('source')}</dt><dd>{t('bundled')}</dd></div></dl>
+              <small>{t('validFor')}</small>
+            </LibraryEntry>;
+          })}
+          {own('skills')}
+          {group('roles')}
           {roles.map(entry => {
             const key = 'role:' + entry.id;
             return <LibraryEntry key={key} title={entry.name} text={entry.mission} source={<>{agentOf(entry) + ' · ' + t('projectRole')}{inProject(sharedRole(entry))}</>} icon={<UserRoundCheck size={22} aria-hidden />}
-              open={details === key} busy={busy} onToggle={() => toggle(key)} manage={onManage && t('manage')} onManage={() => onManage?.('roles')}>
+              open={details === key} busy={busy} onToggle={() => toggle(key)} manage={onManage && t('manage')} onManage={() => onManage?.({ panel: 'roles' })}>
               <dl>
                 <div><dt>{role('instructions')}</dt><dd className="extension-mission"><bdi>{entry.mission}</bdi></dd></div>
                 <div><dt>{role('agent')}</dt><dd>{agentOf(entry)}</dd></div>
@@ -234,15 +273,17 @@ export function ExtensionCatalog({ language, project, shared, onClose, onManage 
               {shared && <ShareExtension item={sharedRole(entry)} language={language} shared={shared} busy={busy} run={run} />}
             </LibraryEntry>;
           })}
-          {panels.map(key => <article key={key} data-library-panel={key}>
-            {key === 'roles' ? <UserRoundCheck size={22} aria-hidden /> : <BookOpen size={22} aria-hidden />}
-            <div><h3>{t(key)}</h3><p>{t(key === 'roles' ? 'rolesInfo' : 'skillsInfo')}</p>
-              {!onManage && <small>{t('openProject')}</small>}</div>
-            {onManage && <div className="extension-actions">
-              <button type="button" className="secondary-button" disabled={busy}
-                aria-label={t(key) + ' · ' + t('manage')} onClick={() => onManage(key)}>{t('manage')}</button>
-            </div>}
-          </article>)}
+          {roleOffers.map(key => <LibraryEntry key={'template:' + key} title={role(key)} text={t(`${key}About`)} icon={<UserRoundCheck size={22} aria-hidden />}
+            open={details === 'template:' + key} busy={busy} onToggle={() => toggle('template:' + key)}
+            manage={onManage && t('setUp')} onManage={() => onManage?.({ panel: 'roles', start: key })}>
+            <dl>
+              <div><dt>{role('instructions')}</dt><dd className="extension-mission">{role(roleTemplates[key].mission)}</dd></div>
+              {!project?.team && <div><dt>{role('tools')}</dt><dd>{role(roleTemplates[key].tool)}</dd></div>}
+              <div><dt>{t('source')}</dt><dd>{t('bundled')}</dd></div>
+            </dl>
+            <small>{t('validFor')}</small>
+          </LibraryEntry>)}
+          {own('roles')}
         </div>
       </div>
     </div>
@@ -250,7 +291,7 @@ export function ExtensionCatalog({ language, project, shared, onClose, onManage 
 }
 
 function LibraryEntry({ title, text, source, icon, open, busy, manage, onToggle, onManage, children }: {
-  title: string; text: string; source: ReactNode; icon: ReactNode; open: boolean; busy: boolean; manage?: string;
+  title: string; text: string; source?: ReactNode; icon: ReactNode; open: boolean; busy: boolean; manage?: string;
   onToggle: () => void; onManage: () => void; children: ReactNode;
 }) {
   return <article>
@@ -258,7 +299,7 @@ function LibraryEntry({ title, text, source, icon, open, busy, manage, onToggle,
     <div>
       <h3><button type="button" className="extension-title" disabled={busy} aria-expanded={open} onClick={onToggle}>
         <bdi>{title}</bdi><ChevronDown size={16} aria-hidden /></button></h3>
-      {!open && <><p className="extension-excerpt"><bdi>{text}</bdi></p><small>{source}</small></>}
+      {!open && <><p className="extension-excerpt"><bdi>{text}</bdi></p>{source && <small>{source}</small>}</>}
     </div>
     {manage && <div className="extension-actions">
       <button type="button" className="secondary-button" disabled={busy} aria-label={title + ' · ' + manage} onClick={onManage}>{manage}</button>

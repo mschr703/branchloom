@@ -1,13 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { SpecialistRole } from '../shared/card-specialists';
 import type { ProjectRole, RoleLibrary, RoleScope } from '../shared/custom-roles';
 import type { ExtensionState } from '../shared/extensions';
 import { builtInReviews, type ReviewSkill, type SkillLanguage, type SkillRequest } from '../shared/review-skills';
 import { teamExtensionKey, validTeamExtensionItem, type TeamExtensionEntry, type TeamExtensionItem, type TeamExtensionList,
   type TeamExtensionOperation, type TeamExtensionResult, type TeamExtensionScope } from '../shared/team-extensions';
 import { profileNameKey } from '../shared/team-profile';
+import type { RoleTemplate } from './components/role-copy';
 
 export type ExtensionFailure = Extract<TeamExtensionResult, { error: string }>['error'];
 export type LibraryPanel = 'skills' | 'roles';
+/** Where the project opens. A start only fills in what the person then confirms or drops. */
+export type LibraryTarget = { panel: 'skills'; skill?: SpecialistRole; start?: 'template' | 'own' }
+  | { panel: 'roles'; start?: RoleTemplate | 'own' };
 export type DeviceLibrary = {
   skills: ReviewSkill[]; roles: ProjectRole[]; agents: RoleLibrary['agents'];
   problems: Partial<Record<LibraryPanel, 'limited' | 'failed'>>;

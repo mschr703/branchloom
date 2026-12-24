@@ -1,22 +1,27 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronRight, Plus, Pencil } from 'lucide-react';
 import type { RoleDraft, RoleLibrary, RoleRequest, RoleScope } from '../../shared/custom-roles';
+import type { LibraryTarget } from '../team-extensions';
 import { useUiLanguage } from '../ui-language';
-import { roleCopy } from './role-copy';
+import { extensionCopy } from './extension-copy';
+import { roleCopy, roleTemplates, usesTemplate, type RoleTemplate } from './role-copy';
 import './role-library.css';
 
 function toggleChoice<T>(items: T[], key:T) {
   return items.includes(key) ? items.filter(x => x !== key) : [...items, key];
 }
 
-export function RoleLibraryPanel(props: RoleScope & { reveal?: object; owner?: boolean; reload: number }) {
+export function RoleLibraryPanel(props: RoleScope & { reveal?: Extract<LibraryTarget, { panel: 'roles' }>; owner?: boolean; reload: number }) {
   const { projectId, team, owner, reload } = props;
-  const t = roleCopy(useUiLanguage());
+  const language = useUiLanguage(), t = roleCopy(language);
   const scope = { projectId, team };
   const [open,setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
+  const wanted = useRef<RoleTemplate | 'own'>(undefined);
   useEffect(() => {
     if (!props.reveal) return;
+    wanted.current = props.reveal.start;
+    if (open && wanted.current) void send({ ...scope, action:'list' });
     setOpen(true);
     trigger.current?.focus({preventScroll:true});
     trigger.current?.scrollIntoView?.({block:'start'});
@@ -33,8 +38,10 @@ export function RoleLibraryPanel(props: RoleScope & { reveal?: object; owner?: b
     try {
       const result = await window.studio.customRoles(request);
       if (epoch.current !== id) return;
+      const start = wanted.current;
+      wanted.current = undefined;
       setLibrary(result);
-      setDraft(undefined);
+      setDraft(start && (start === 'own' || !usesTemplate(result.roles, start)) ? fresh(result, start) : undefined);
     } catch { if (epoch.current === id) setFailed(true); }
     finally { if (epoch.current === id) setBusy(false); }
   }
@@ -43,7 +50,15 @@ export function RoleLibraryPanel(props: RoleScope & { reveal?: object; owner?: b
     if (open) void send({ ...scope, action:'list' });
     return () => { ++epoch.current; };
   },[projectId,team?.workspaceId,team?.expectedMemberId,owner,reload,open]);
-  const free = library?.agents.filter(agent => !library.roles.some(x=>x.agentId===agent.id && x.id!==draft?.id)) ?? [];
+  const template = (key: RoleTemplate): Pick<RoleDraft,'name'|'mission'|'tools'> => ({ name:t(key), mission:t(roleTemplates[key].mission),
+    tools: team ? [] : [roleTemplates[key].tool] });
+  const freeAgents = ({ agents, roles }: RoleLibrary, own?: string) => agents.filter(agent => !roles.some(x=>x.agentId===agent.id && x.id!==own));
+  function fresh(from: RoleLibrary, start: RoleTemplate | 'own'): RoleDraft | undefined {
+    const agents = freeAgents(from);
+    return agents.length ? { name:'', mission:'', agentId:agents.length === 1 ? agents[0]!.id : '', mode:'manual', tools:[], skills:[], advisor:null,
+      ...(start !== 'own' && template(start)) } : undefined;
+  }
+  const free = library ? freeAgents(library, draft?.id) : [];
   function update(partial:Partial<RoleDraft>) {
     if (draft) setDraft({...draft,...partial});
   }
@@ -56,7 +71,7 @@ export function RoleLibraryPanel(props: RoleScope & { reveal?: object; owner?: b
         onClick={()=>void send({...scope,action:'list'})}>{t('retry')}</button></p>}
       {library && <>
         <p>{t('help')}</p>
-        {!library.agents.length && <p>{t('empty')}</p>}
+        {!library.agents.length ? <p>{t('empty')}</p> : !draft && !free.length && <p>{extensionCopy(language)('noAgent')}</p>}
         {!draft && library.roles.map(role=>{
           const profile=library.agents.find(item=>item.id===role.agentId);
           return <button key={role.id} className="role-line" type="button" onClick={()=>setDraft(role)}>
@@ -64,22 +79,20 @@ export function RoleLibraryPanel(props: RoleScope & { reveal?: object; owner?: b
           </button>;
         })}
         {!draft && !!free.length && <button className="text-button" type="button"
-          onClick={()=>setDraft({name:'',mission:'',agentId:free.length === 1 ? free[0]!.id : '',mode:'manual',tools:[],skills:[],advisor:null})}>
+          onClick={()=>setDraft(fresh(library,'own'))}>
           <Plus size={16}/>{t('new')}</button>}
         {draft && <form onSubmit={event => {
           event.preventDefault();
           if (!busy) void send({...scope,action:'save',revision:library.revision, role:{...draft,skills:draft.skills.filter(s=>library.available.includes(s))}});
         }}>
           {!draft.id && <div className="role-examples">{t('template')}
-            <button type="button" className="text-button" onClick={()=>update({name:t('user'), mission:t('userTask'),
-              tools:team?[]:['replay']})}>{t('user')}</button>
-            <button type="button" className="text-button" onClick={()=>update({name:t('verifier'), mission:t('verifyTask'),
-              tools:team?[]:['proof']})}>{t('verifier')}</button>
+            {(Object.keys(roleTemplates) as RoleTemplate[]).map(key=><button key={key} type="button" className="text-button"
+              onClick={()=>update(template(key))}>{t(key)}</button>)}
           </div>}
           <div className="role-pair">
-            <label>{t('name')}<input maxLength={64} required value={draft.name} onChange={e=>update({name:e.target.value})}/></label>
-            <label>{t('agent')}<select required value={draft.agentId} onChange={e=>update({agentId:e.target.value})}>
-              {!free.some(x=>x.id===draft.agentId) && <option value={draft.agentId} disabled>{draft.agentId ? t('unavailable') : t('agent')}</option>}
+            <label>{t('name')}<input maxLength={64} required autoFocus={!draft.name || !!draft.agentId} value={draft.name} onChange={e=>update({name:e.target.value})}/></label>
+            <label>{t('agent')}<select required autoFocus={!!draft.name && !draft.agentId} value={draft.agentId} onChange={e=>update({agentId:e.target.value})}>
+              {!free.some(x=>x.id===draft.agentId) && <option value={draft.agentId} disabled>{t(draft.agentId ? 'unavailable' : 'choose')}</option>}
               {free.map(agent=><option key={agent.id} value={agent.id}>{agent.name} · {agent.kind}{agent.model && ' · '+agent.model}</option>)}
             </select></label>
           </div>
@@ -105,7 +118,7 @@ export function RoleLibraryPanel(props: RoleScope & { reveal?: object; owner?: b
             <input type="checkbox" checked={draft.skills.includes(skill)}
               onChange={()=>update({skills:toggleChoice(draft.skills,skill)})}/>{t(skill)}</label>)}</fieldset>}
           <div className="role-actions">
-            <button className="primary-button" disabled={busy || !free.some(x=>x.id===draft.agentId)}>{t('save')}</button>
+            <button className="primary-button" disabled={busy || !!draft.agentId && !free.some(x=>x.id===draft.agentId)}>{t('save')}</button>
             <button className="text-button" type="button" disabled={busy} onClick={()=>setDraft(undefined)}>{t('cancel')}</button>
             {draft.id && <button className="text-button" type="button" disabled={busy}
               onClick={()=>void send({...scope,action:'remove',revision:library.revision,id:draft.id!})}>{t('remove')}</button>}

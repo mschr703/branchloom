@@ -11,6 +11,7 @@ import { canAdvise } from '../../shared/advice';
 import { keptAgents, type AgentUse } from '../../shared/agent-removal';
 import type { AgentCardMetadataAudit } from '../../shared/agent-card-metadata';
 import { boardLabels } from '../board-language';
+import type { LibraryTarget } from '../team-extensions';
 import { AGENT_KIND_NAMES, agentKindName, AgentIdentity, AgentProviderMark, agentOptionLabel, agentRoleName } from './AgentIdentity';
 import { AgentProfileFields, agentProfileInput, emptyAgentDraft as emptyDraft, type AgentProfileDraft as Draft } from './AgentProfileFields';
 import { ApiContractPanel } from './ApiContractPanel';
@@ -24,7 +25,7 @@ import { runRightsLine, runRightsText } from './agent-run-rights-language';
 import { TeamManagerDialog, TeamManagerSettingsPanel } from './TeamManagerSettingsPanel';
 import type { Mutate } from './shared';
 
-interface Props { libraryTarget?: { panel:'roles'|'skills' }; snapshot: ProjectSnapshot; mutate: Mutate; onOpenBrowserSettings?: () => void; onOpenConversation?: OpenConversation }
+interface Props { libraryTarget?: LibraryTarget; snapshot: ProjectSnapshot; mutate: Mutate; onOpenBrowserSettings?: () => void; onOpenConversation?: OpenConversation }
 export function AgentCapabilityRows({ agent, evidence }: { agent: AgentPreset; evidence: AgentCapabilityEvidence[] }) {
   const language = useUiLanguage();
   const t = agentLabels(language);

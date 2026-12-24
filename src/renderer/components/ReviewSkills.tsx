@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Braces, Check, ChevronDown, ChevronsRight, ListChecks, Palette, ShieldCheck } from 'lucide-react';
+import { Check, ChevronDown, ChevronsRight } from 'lucide-react';
 import type { DeviceManagerSettings } from '../../shared/device-manager';
 import { agentRoleName, withProgram } from './AgentIdentity';
 import type { SpecialistRole } from '../../shared/card-specialists';
@@ -7,15 +7,17 @@ import {
   maxCriteria, maxCriteriaLength, maxSkillLength,
   type ReviewScope, type ReviewSkill, type SkillRequest, type SkillResponse,
 } from '../../shared/review-skills';
+import type { LibraryTarget } from '../team-extensions';
 import { useUiLanguage } from '../ui-language';
 import { followupLabels } from './manager-followup-language';
 import { skillLabels } from './review-skill-language';
+import { roleCopy } from './role-copy';
+import { skillIcons } from './skill-icons';
 import './review-skills.css';
 
 type Action = (request: ReviewScope) => Promise<SkillRequest>;
 type LanguageKey = Parameters<ReturnType<typeof skillLabels>>[0];
 type Source = Extract<SkillRequest, { action: 'preview' }>['from'];
-const roles = { design: Palette, disclosure: ShieldCheck, qa: ListChecks, architecture: Braces };
 const sourceName = (skill: ReviewSkill, t: ReturnType<typeof skillLabels>) =>
   skill.source === 'built-in' ? t('builtin') : skill.source === 'file' ? 'SKILL.md' : 'GitHub';
 
@@ -34,7 +36,7 @@ function skillIssue(error: unknown): LanguageKey {
 }
 
 export function DesignSkillHint({ projectId, team }: ReviewScope) {
-  const t = skillLabels(useUiLanguage());
+  const name = roleCopy(useUiLanguage());
   const [lines, setLines] = useState<string[]>([]);
   useEffect(() => {
     let current = true;
@@ -46,12 +48,12 @@ export function DesignSkillHint({ projectId, team }: ReviewScope) {
     return () => { current = false; };
   }, [projectId, team?.workspaceId, team?.expectedMemberId]);
   if (!lines.length) return null;
-  return <details className="design-skill-hint"><summary>{t('design')} · {lines.length}</summary>
+  return <details className="design-skill-hint"><summary>{name('design')} · {lines.length}</summary>
     {lines.map(line => <p key={line} dir="auto">{line}</p>)}
   </details>;
 }
 
-type ScopeProps = ReviewScope & { reveal?: object; managerRole?: 'owner' | 'deputy' | 'design-only'; onDesignChange?: () => void };
+type ScopeProps = ReviewScope & { reveal?: Extract<LibraryTarget, { panel: 'skills' }>; managerRole?: 'owner' | 'deputy' | 'design-only'; onDesignChange?: () => void };
 
 function Specialist({ profile, role, chosen, disabled, save }: {
   profile: DeviceManagerSettings; role: 'design' | 'disclosure'; chosen?: string | null;
@@ -85,15 +87,11 @@ function Specialist({ profile, role, chosen, disabled, save }: {
 
 function Skills({ reveal, managerRole, onDesignChange, ...props }: ScopeProps) {
   const language = useUiLanguage();
-  const t = skillLabels(language);
+  const t = skillLabels(language), name = roleCopy(language);
   const [open, setOpen] = useState(false);
-  const trigger = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (!reveal) return;
-    setOpen(true);
-    trigger.current?.focus({preventScroll:true});
-    trigger.current?.scrollIntoView?.({block:'start'});
-  },[reveal]);
+  const [importing, setImporting] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null), file = useRef<HTMLInputElement>(null);
+  const focusNext = useRef<'draft' | 'file'>(undefined);
   const [role, setRole] = useState<SpecialistRole>('design');
   const [state, setState] = useState<SkillResponse>();
   const [error, setError] = useState<LanguageKey>();
@@ -134,19 +132,42 @@ function Skills({ reveal, managerRole, onDesignChange, ...props }: ScopeProps) {
       if (attempt !== current.current) return;
       const response = await window.studio.reviewSkills(request);
       if (attempt !== current.current) return;
+      if (response.draft) focusNext.current = 'draft';
       setState(response);
       if (role === 'design' && (request.action === 'activate' || request.action === 'remove')) onDesignChange?.();
       setSelected(response.draft?.source === 'built-in' ? response.draft.criteria.map((_, i) => i) : []);
-      if (response.draft) requestAnimationFrame(() => panel.current?.focus());
     } catch (reason) { if (attempt === current.current) setError(skillIssue(reason)); }
     finally { if (attempt === current.current) setBusy(false); }
   }
 
-  const reload = () => send(async scope => ({ ...scope, action: 'list' }));
+  // The first answer also draws these fields, so the focus waits until they are there and ready.
   useEffect(() => {
-    void reload();
+    if (!state || busy || !focusNext.current) return;
+    (focusNext.current === 'draft' ? panel : file).current?.focus();
+    focusNext.current = undefined;
+  }, [state, busy]);
+
+  const reload = () => send(async scope => ({ ...scope, action: 'list' }));
+  const wanted = reveal?.skill && rows.includes(reveal.skill) ? reveal.skill : undefined;
+  const arrive = () => send(async scope => {
+    // Coming back to this page must not offer a template again that is in use by now.
+    const offer = wanted && reveal?.start === 'template' &&
+      !(await window.studio.reviewSkills({ ...scope, action: 'list' })).active.some(item => item.role === wanted);
+    return offer ? { ...scope, action: 'preview', role: wanted, from: { source: 'built-in', language } } : { ...scope, action: 'list' };
+  });
+  useEffect(() => {
+    if (reveal) {
+      setOpen(true);
+      trigger.current?.focus({preventScroll:true});
+      trigger.current?.scrollIntoView?.({block:'start'});
+      clearDraft();
+      setImporting(reveal.start === 'own');
+      focusNext.current = reveal.start === 'own' ? 'file' : undefined;
+    }
+    if (wanted) setRole(wanted);
+    void arrive();
     return () => { current.current++; };
-  }, []);
+  }, [reveal]);
   const preview = (from: Source) => send(async scope => ({ ...scope, action: 'preview', role, from }));
   function clearDraft() {
     setState(old => old && { revision: old.revision, active: old.active });
@@ -159,7 +180,7 @@ function Skills({ reveal, managerRole, onDesignChange, ...props }: ScopeProps) {
     <h3>
       <button ref={trigger} type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
         <span>{t('title')}</span>
-        <small>{visible.length ? visible.map(skill => t(skill.role)).join(' · ') : t(managerRole === 'deputy' ? 'deputy' : managerRole === 'design-only' ? 'designChat' : props.team ? 'team' : 'local')}</small>
+        <small>{visible.length ? visible.map(skill => name(skill.role)).join(' · ') : t(managerRole === 'deputy' ? 'deputy' : managerRole === 'design-only' ? 'designChat' : props.team ? 'team' : 'local')}</small>
         <ChevronDown size={16} aria-hidden />
       </button>
     </h3>
@@ -167,16 +188,16 @@ function Skills({ reveal, managerRole, onDesignChange, ...props }: ScopeProps) {
       <p>{t('scope')}</p>
       {busy && <small role="status">{t('working')}</small>}
       {error && <div className="review-skill-actions"><span role="alert">{t(error)}</span>
-        <button type="button" disabled={busy} className="text-button" onClick={() => { setRefresh(n => n + 1); void reload(); }}>{t('reload')}</button>
+        <button type="button" disabled={busy} className="text-button" onClick={() => { setRefresh(n => n + 1); void (state ? reload() : arrive()); }}>{t('reload')}</button>
       </div>}
       {state && <div className="review-skill-editor">
         <div className="review-skill-roles">
           {rows.map(item => {
-            const Icon = roles[item];
+            const Icon = skillIcons[item];
             const chosen = active.some(skill => skill.role === item);
             return <button type="button" disabled={busy} key={item} aria-pressed={item === role}
               onClick={() => { setRole(item); clearDraft(); }}>
-              <Icon size={16} aria-hidden /><span>{t(item)}</span>
+              <Icon size={16} aria-hidden /><span>{name(item)}</span>
               {chosen && <Check size={15} role="img" aria-label={t('active')} />}
             </button>;
           })}
@@ -221,10 +242,10 @@ function Skills({ reveal, managerRole, onDesignChange, ...props }: ScopeProps) {
             {skill && <ul>{skill.criteria.map(line => <li key={line} dir="auto">{line}</li>)}</ul>}
             <button type="button" className="text-button" disabled={busy}
               onClick={() => void preview({ source: 'built-in', language })}>{t('builtin')}<ChevronsRight size={14} aria-hidden /></button>
-            <details><summary>{t('import')}</summary>
+            <details open={importing} onToggle={event => setImporting(event.currentTarget.open)}><summary>{t('import')}</summary>
               <p>{t('notice')}</p>
               <label className="secondary-button review-skill-file">{t('file')}
-                <input className="sr-only" type="file" accept=".md" disabled={busy} onChange={event => {
+                <input ref={file} className="sr-only" type="file" accept=".md" disabled={busy} onChange={event => {
                   const file = event.currentTarget.files?.[0];
                   event.currentTarget.value = '';
                   if (!file) return;

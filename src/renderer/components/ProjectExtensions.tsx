@@ -1,13 +1,14 @@
-import { BookOpen, Box, ChartColumn, ChevronDown, Puzzle, UserRoundCheck } from 'lucide-react';
+import { Box, ChartColumn, ChevronDown, Puzzle, UserRoundCheck } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { RoleScope } from '../../shared/custom-roles';
 import type { ExtensionChange, ExtensionState } from '../../shared/extensions';
 import { sameTeamExtension, teamExtensionKey, type TeamExtensionEntry, type TeamExtensionItem } from '../../shared/team-extensions';
 import { languageLocale, type LanguagePreference } from '../language';
 import { adoptRole, adoptSkill, extensionStatus, ownRole, sharedPlugin, sharedRole, sharedSkill, type DeviceLibrary,
-  type ExtensionFailure, type ExtensionStatus, type LibraryPanel, type SharedExtensions } from '../team-extensions';
+  type ExtensionFailure, type ExtensionStatus, type LibraryTarget, type SharedExtensions } from '../team-extensions';
 import { extensionCopy } from './extension-copy';
 import { roleCopy } from './role-copy';
+import { skillIcons } from './skill-icons';
 
 /** One step at a time. The catalog shows the reason when a step fails and reads this device again afterwards. */
 export type ExtensionTask = (task: () => Promise<ExtensionFailure | null | void>) => Promise<void>;
@@ -20,7 +21,7 @@ export function sharedEntry(shared: SharedExtensions | undefined, item: TeamExte
 }
 
 export function ExtensionIcon({ item }: { item: TeamExtensionItem }) {
-  const Icon = item.kind === 'role' ? UserRoundCheck : item.kind === 'skill' ? BookOpen
+  const Icon = item.kind === 'role' ? UserRoundCheck : item.kind === 'skill' ? skillIcons[item.role]
     : item.id === 'studio-models' ? Box : item.id === 'repository-report' ? ChartColumn : Puzzle;
   return <Icon size={22} aria-hidden />;
 }
@@ -53,7 +54,7 @@ export function ProjectExtensions({ language, shared, busy, run, plugins, librar
   plugins: ExtensionState[]; library: DeviceLibrary; project?: RoleScope;
   matches: (item: TeamExtensionItem, text: string[]) => boolean;
   onPlugin: (entry: ExtensionState, action: ExtensionChange['action']) => Promise<void>;
-  onManage?: (target: LibraryPanel) => void;
+  onManage?: (target: LibraryTarget) => void;
   onBrowse: () => void;
 }) {
   const t = extensionCopy(language), role = roleCopy(language);
@@ -198,7 +199,7 @@ function Yours({ item, library, ...props }: Shared & { item: Exclude<TeamExtensi
 
 function Setup({ item, plugin, library, project, language, busy, run, onPlugin, onManage }: Omit<Shared, 'shared'> & {
   item: TeamExtensionItem; plugin?: ExtensionState; library: DeviceLibrary; project?: RoleScope;
-  onPlugin: (entry: ExtensionState, action: ExtensionChange['action']) => Promise<void>; onManage?: (target: LibraryPanel) => void;
+  onPlugin: (entry: ExtensionState, action: ExtensionChange['action']) => Promise<void>; onManage?: (target: LibraryTarget) => void;
 }) {
   const t = extensionCopy(language), field = useId();
   const own = item.kind === 'role' ? ownRole(item, library) : undefined;
@@ -208,7 +209,7 @@ function Setup({ item, plugin, library, project, language, busy, run, onPlugin, 
   if (item.kind === 'plugin') return plugin ? <button type="button" className="primary-button" disabled={busy}
     onClick={() => void onPlugin(plugin, 'install')}>{t('allow')}</button> : null;
   if (item.kind === 'role' && !agentId) return <p role="status">{t('noAgent')}{onManage && <>{' '}
-    <button type="button" className="text-button" disabled={busy} onClick={() => onManage('roles')}>{t('manage')}</button></>}</p>;
+    <button type="button" className="text-button" disabled={busy} onClick={() => onManage({ panel: 'roles' })}>{t('manage')}</button></>}</p>;
   return <div className="extension-setup">
     {item.kind === 'role' && !own && <label htmlFor={field}>{t('chooseAgent')}
       <select id={field} value={agentId} disabled={busy} onChange={event => setAgent(event.target.value)}>

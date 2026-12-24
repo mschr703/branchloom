@@ -17,7 +17,7 @@ import { RequestedPlanning } from './components/ProjectPlanning';
 import { RemoteTeamBoardView } from './components/RemoteTeamBoardView';
 import { ConversationPlanProvider } from './components/ConversationPlan';
 import { SketchHandoff } from './sketch-handoff';
-import { ExtensionCatalog, MissingExtensions, type LibraryPanel } from './components/ExtensionCatalog';
+import { ExtensionCatalog, MissingExtensions, type LibraryTarget } from './components/ExtensionCatalog';
 import { ProjectDetailsButton, ProjectDialog } from './components/TeamProjectProfile';
 import { projectScopeKey } from './project-marks';
 import { useCloudPlan } from './use-cloud-plan';
@@ -176,7 +176,7 @@ export function App() {
   const [extensionsOpen, setExtensionsOpen] = useState(false);
   const [projectDetailsOpen, setProjectDetailsOpen] = useState(false);
   const [deviceRunsOpen, setDeviceRunsOpen] = useState(false);
-  const [libraryTarget, setLibraryTarget] = useState<{ panel: LibraryPanel }>();
+  const [libraryTarget, setLibraryTarget] = useState<LibraryTarget>();
   const [resultsFor, setResultsFor] = useState<string | null>(null);
   const [resultChat, setResultChat] = useState(false);
   const [chatDockOpen, setChatDockOpen] = useState(false);
@@ -1335,9 +1335,10 @@ export function App() {
     </aside>
 
     {extensionsOpen && <ExtensionCatalog language={language} project={extensionProject} shared={sharedExtensions} onClose={() => setExtensionsOpen(false)}
-      onManage={(remoteBoard || localSnapshot) && !accessLost ? panel => {
+      manager={cloudChat && !activeTeamProject?.archived}
+      onManage={(remoteBoard || localSnapshot) && !accessLost ? target => {
         if (setView('agents')) {
-          setLibraryTarget({panel});
+          setLibraryTarget(target);
           setExtensionsOpen(false);
         }
       } : undefined} />}

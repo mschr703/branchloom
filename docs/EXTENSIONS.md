@@ -4,15 +4,22 @@
 
 Links wählst du **Alle**, **Plugins**, **Skills**, **Rollen** oder **Installiert**, in einem Teamprojekt zuerst **Im Projekt**. Suche und Thema gelten für alle Rubriken. Bleibt nichts übrig, setzt **Filter zurücksetzen** beides zurück.
 
+Branchloom bringt fertige Inhalte mit:
+
+- **Skills:** Prüffragen zu Design, Datenschutz und Sicherheit, Qualität und Architektur. In einem Teamprojekt stehen dort nur Design sowie Datenschutz und Sicherheit, weil der Manager nur diese beiden nutzt. Kann der Manager auf diesem Gerät nicht laufen, bleibt Design für das Designgespräch.
+- **Rollen:** Nutzertester und Prüfer.
+
+**Einrichten** öffnet unter **Agenten** das passende Formular, schon ausgefüllt. Erst wenn du dort bestätigst, gilt der Skill oder die Rolle. Was das Projekt schon nutzt, steht nur noch einmal in der Liste. **Eigenen Skill anlegen** und **Eigene Rolle anlegen** stehen am Ende ihrer Rubrik.
+
 Ein Klick auf den Namen öffnet die Details:
 
 | Eintrag | Details | Herkunft |
 | --- | --- | --- |
 | Plugin | benötigte Zugriffe | Branchloom-Katalog, Herausgeber und Version |
-| Skill | alle aktiven Prüffragen | mitgeliefert, eigene Datei oder GitHub mit festem Stand |
-| Rolle | Auftrag, Agent und Modell, Einsatz, Skills, Prüfbelege | in diesem Projekt angelegt |
+| Skill | alle Prüffragen | mitgeliefert, eigene Datei oder GitHub mit festem Stand |
+| Rolle | Auftrag, Agent und Modell, Einsatz, Skills, Prüfbelege | mitgeliefert oder in diesem Projekt angelegt |
 
-Skills und Rollen gehören zum geöffneten Projekt auf diesem Gerät. **Im Projekt öffnen** führt zur Verwaltung unter **Agenten**. Dort legst du sie an, änderst oder entfernst sie.
+Skills und Rollen gehören zum geöffneten Projekt auf diesem Gerät. **Im Projekt öffnen** führt zur Verwaltung unter **Agenten**. Dort änderst oder entfernst du sie. Jeder Agent kann in einem Projekt nur eine Rolle haben. Ist keiner mehr frei, sagt das die Seite.
 
 ## Gemeinsam im Teamprojekt
 
@@ -33,7 +40,7 @@ Die Liste braucht einen Teamserver ab dieser Version. Ein älterer sagt das unte
 
 ## Grenzen
 
-- Ohne geöffnetes Projekt zeigt das Fenster nur Plugins und die Erklärungen zu Skills und Rollen.
+- Ohne geöffnetes Projekt lassen sich Skills und Rollen nur ansehen.
 - In einem Teamprojekt brauchst du die nötige Projektfreigabe. Fehlt sie, steht das in der Rubrik. Namen oder Inhalte erscheinen dann nicht.
 - Die Adresse eines GitHub-Skills ist Text und kein Link. Das Fenster lädt nichts nach. Erst beim Einrichten holt Branchloom den festen Stand und vergleicht ihn mit den Prüffragen im Projekt.
 - Der Plugin-Katalog ist fest eingebaut. Fremde Plugins lassen sich nicht installieren. Kennt deine App ein Plugin im Projekt noch nicht, steht dort **Braucht eine neuere App**.

@@ -41,10 +41,10 @@ it('requires a separate access decision before installing on a device', async ()
   await topic('');
   await click('Skills');
   expect(el.textContent).not.toContain('Studio Models');
-  await click('Open in project');
-  expect(manage).toHaveBeenLastCalledWith('skills');
-  await click('Roles');await click('Open in project');
-  expect(manage).toHaveBeenLastCalledWith('roles');
+  await click('Create');
+  expect(manage).toHaveBeenLastCalledWith({ panel: 'skills', skill: 'design', start: 'own' });
+  await click('Roles');await click('Create');
+  expect(manage).toHaveBeenLastCalledWith({ panel: 'roles', start: 'own' });
   await click('Plugins');
   expect(el.querySelector('[data-library-panel]')).toBeNull();
   await click('Install');

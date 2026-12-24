@@ -43,6 +43,8 @@
 .review-skill-roles button[aria-pressed=true], .review-skill-roles button:enabled:hover { background: var(--surface-2); }
 .review-skill-roles button[aria-pressed=true] { font-weight: 580; }
 .review-skill-body { max-width: 76ch; min-width: 0; align-self: start; line-height: 1.5; padding-top: 5px; }
+/* Gets the focus when new questions arrive. The fields inside show their own ring. */
+.review-skill-body:focus-visible { outline: none; }
 .review-skill-body > small { display: block; margin-block: 4px; }
 .review-skill-body li { margin-bottom: 5px; }
 .review-skill-body ul { padding-inline-start: 18px; margin-block: 10px; }
