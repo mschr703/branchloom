@@ -131,7 +131,7 @@ export function ManagerWatchPanel({ id, watch, draft, agent, receiver, onRecipie
   const look = () => run(async () => window.studio.lookManagerWatch({ projectId, recipientKey: await receiver(), language: t.language }));
   const stop = () => run(() => window.studio.stopManagerWatch(projectId));
 
-  const ordered = order && order.state !== 'off' ? order : null, 
+  const ordered = order && order.state !== 'off' ? order : null,
     // What stands in the chat right now is not said a second time above it.
     finished = reports.filter(report => report.state !== 'running' && !watch.inChat(report.id));
   const form = editing || (!ordered && !running);
