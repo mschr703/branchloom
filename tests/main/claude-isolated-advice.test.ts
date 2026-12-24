@@ -6,7 +6,7 @@ import { claudeFailures } from '../../src/shared/claude-failures';
 import { deviceManagerErrors, deviceManagerFailure } from '../../src/shared/device-manager';
 import type { AgentPreset } from '../../src/shared/types';
 import type { CodexTokenUsage } from '../../src/shared/usage';
-import { claudeStandIn, type Start, type Turn } from './claude-stand-in';
+import { claudeStandIn, hideInstalledPrograms, type Start, type Turn } from './claude-stand-in';
 
 const clara: AgentPreset = { id: 'clara', name: 'Clara', kind: 'claude', command: 'claude', args: [], model: null, enabled: true };
 const schema = { type: 'object', additionalProperties: false, required: ['answer'], properties: { answer: { type: 'string' } } };
@@ -20,7 +20,8 @@ type Change = { agent?: Partial<AgentPreset>; signal?: AbortSignal; effort?: 'lo
 /** The managers, the planning and the reviewers of a plan ask this way. They name the program, never a path. */
 function ask(turn: Turn | null, { agent, signal = new AbortController().signal, effort, limit, onUsage }: Change = {}) {
   const claude = claudeStandIn(...turn ? [turn] : []);
-  vi.stubEnv('PATH', turn ? claude.folder : '');
+  vi.stubEnv('PATH', turn ? claude.path : '');
+  if (!turn) hideInstalledPrograms(claude.folder);
   return { ...claude, answer: runIsolatedTextReview({ ...clara, ...agent }, signal, schema, 'Was fehlt?', words, onUsage, undefined, effort, limit) };
 }
 
@@ -55,7 +56,7 @@ describe('advice from Claude Code on the isolated path', () => {
   it('speaks for the manager of a team, told what it is there for', async () => {
     const reply = { answer: 'Beide Karten hängen zusammen.', references: [1, 2], proposals: [], draft: null };
     const claude = claudeStandIn({ answer: reply }), cards = ['Anmeldung', 'Sitzung'].map((title, i) => ({ number: i + 1, title, column: 'Planung', activity: 'Kein aktiver Lauf gemeldet', linked: false }));
-    vi.stubEnv('PATH', claude.folder);
+    vi.stubEnv('PATH', claude.path);
     await expect(runDeviceManager({ agent: clara, signal: new AbortController().signal, question: 'Was gehört zusammen?', cards, effort: 'xhigh' }))
       .resolves.toMatchObject({ answer: reply.answer, references: [1, 2] });
     const [{ args }] = claude.starts() as [Start];
@@ -66,7 +67,7 @@ describe('advice from Claude Code on the isolated path', () => {
 
   it('takes the part of a specialist in the team', async () => {
     const opinion = { role: 'design', observation: 'Die Ansicht ist offen.', question: 'Welche Größe ist relevant?' }, claude = claudeStandIn({ answer: opinion });
-    vi.stubEnv('PATH', claude.folder);
+    vi.stubEnv('PATH', claude.path);
     const task = { role: 'design', title: 'Anzeige', activity: 'Geplant', blocker: 'planning', trigger: 'title' } as const;
     await expect(runTeamSpecialist(clara, new AbortController().signal, task)).resolves.toEqual(opinion);
     await expect(runTeamSpecialist({ ...clara, args: ['--extra'] }, new AbortController().signal, task)).rejects.toThrow('DEVICE_MANAGER_PROFILE');

@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { onTestFinished } from 'vitest';
+import { delimiter, dirname, join } from 'node:path';
+import { onTestFinished, vi } from 'vitest';
 import { removeFolder } from '../../src/main/remove-folder';
 
 /** One start of the program: an answer, or what goes wrong. */
@@ -41,6 +41,11 @@ process.stdin.setEncoding('utf8').on('data', text => { stdin += text; }).on('end
 });
 `;
 
+/** The app looks for programs outside of PATH too. No test may find or start what is installed on this device. */
+export function hideInstalledPrograms(folder: string) {
+  for (const place of ['LOCALAPPDATA', 'USERPROFILE', 'HOME']) vi.stubEnv(place, folder);
+}
+
 /** A small program in place of Claude Code. It starts like the real one, through the operating system. */
 export function claudeStandIn(...turns: Turn[]) {
   const folder = mkdtempSync(join(tmpdir(), 'branchloom-claude-stand-in-')), windows = process.platform === 'win32';
@@ -58,5 +63,7 @@ export function claudeStandIn(...turns: Turn[]) {
     chmodSync(command, 0o755);
   }
   const log = join(home, 'starts.jsonl');
-  return { command, folder, starts: () => existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line) as Start) : [] };
+  // Meant as PATH: the stand-in comes first, and under Windows its wrapper needs to find Node.
+  const path = windows ? folder + delimiter + dirname(process.execPath) : folder;
+  return { command, folder, path, starts: () => existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line) as Start) : [] };
 }

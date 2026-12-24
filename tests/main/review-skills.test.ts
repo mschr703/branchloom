@@ -8,7 +8,7 @@ import { StudioStore } from '../../src/main/store';
 import { ReviewSkillsService, extractReviewCriteria, fetchSkillSource, reviewSkillContext, reviewSkills } from '../../src/main/review-skills';
 import { builtInReviews, maxSkillLength } from '../../src/shared/review-skills';
 import { discussDesign } from '../../src/main/design-discussion';
-import { claudeStandIn } from './claude-stand-in';
+import { claudeStandIn, hideInstalledPrograms } from './claude-stand-in';
 import type { SkillLanguage } from '../../src/shared/review-skills';
 import { specialistRoles } from '../../src/shared/card-specialists';
 import { teamSpecialistPrompt } from '../../src/main/team-manager-specialist-cli';
@@ -35,7 +35,7 @@ it('matches design choices to the isolated launcher and effective model without 
   const folder = mkdtempSync(join(tmpdir(), 'branchloom-design-cli-'));
   try {
     vi.stubEnv('PATH', folder);
-    vi.stubEnv('LOCALAPPDATA', folder);
+    hideInstalledPrograms(folder);
     const file = join(folder, process.platform === 'win32' ? 'codex.exe' : 'codex');
     writeFileSync(file, 'fixture only');
     const access = remote as unknown as TeamRemoteClient;
@@ -53,7 +53,7 @@ it('matches design choices to the isolated launcher and effective model without 
     expect((await conversationAgent(store, access, { ...scope, role: 'ideas' }, other.id)).designSkill).toBeUndefined();
     await expect(conversationAgent(store, access, design, claude.id)).rejects.toThrow('Design-Skill');
     rmSync(file);
-    vi.stubEnv('PATH', claudeStandIn().folder);
+    vi.stubEnv('PATH', claudeStandIn().path);
     expect((await conversationAgent(store, access, design)).designSkill?.missing).toEqual(['codex']);
     expect((await conversationAgent(store, access, design, claude.id)).overrideId).toBe(claude.id);
     await expect(conversationAgent(store, access, design, profile.id)).rejects.toThrow('Design-Skill');
@@ -65,7 +65,7 @@ it('matches design choices to the isolated launcher and effective model without 
 it('gives the criteria of an active design skill to Claude Code when it leads the conversation', async () => {
   const { scope, service } = fixture();
   const claude = store.agents().find(item => item.kind === 'claude')!, program = claudeStandIn({ answer: { reply: 'Mehr Kontrast.', rules: 'Dunkle Schrift.' } });
-  vi.stubEnv('PATH', program.folder);
+  vi.stubEnv('PATH', program.path);
   store.saveWorkflowAgentSettings({ agentId: claude.id, model: null, effort: null });
   const { draft, revision } = await service.handle({ ...scope, action: 'preview', role: 'design', from: { source: 'built-in', language: 'de' } });
   await service.handle({ ...scope, action: 'activate', ticket: draft!.ticket, revision, selected: [0], confirmed: true });
