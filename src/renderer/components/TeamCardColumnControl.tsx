@@ -83,8 +83,8 @@ export function TeamCardColumnControl({ workspaceId, projectId, card, columns, c
     {target && <TeamPhaseMoveHint language={language} columns={columns} card={card} columnId={target.id} reference={reference} />}
     {target && target.startsAgent && !reference ?
       <p className="team-card-start-warning" role="status">{t('startsAgent')}</p> : null}
-    <button type="button" className="secondary-button" disabled={locked || !target || hostBlocksMove(card, target, reference)}
-      onClick={() => void apply()}>{approval ? phaseRulesCopy(language, true)('approveMove') : t('move')}</button>
+    {target && <button type="button" className="secondary-button" disabled={locked || hostBlocksMove(card, target, reference)}
+      onClick={() => void apply()}>{approval ? phaseRulesCopy(language, true)('approveMove') : t('move')}</button>}
     {note ? <p className="inline-note" role="status">{t(note)}</p> : null}
     {error ? <p className="inline-error" role="alert">{shownFailure(language, error)} <button type="button" className="text-button"
       onClick={() => void onReload().catch(() => setError(t('reloadFailed')))}>{t('reload')}</button></p> : null}

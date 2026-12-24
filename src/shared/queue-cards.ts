@@ -9,6 +9,9 @@ export function queueWorkflowIds(queue: Pick<ProjectQueue, 'activeWorkflowId' | 
 export const waitsForALook = (workflow: Workflow): boolean => workflow.state === 'paused' && workflow.pauseReason === 'manual' && !workflow.startError
   && workflow.cardIds.length === 1 && workflow.currentStep === workflow.steps.length - 1 && !workflow.steps[workflow.currentStep]!.agentId;
 
+/** An agent has worked on the card and moving it on ends the route. `src/main/global-inbox.ts` asks the same in SQL. */
+export const finishedCard = (workflow: Workflow): boolean => waitsForALook(workflow) && !workflow.plan && workflow.currentStep > 0;
+
 /** How many cards the queue keeps running at once. */
 export interface QueueWidth {
   cards: number;

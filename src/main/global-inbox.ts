@@ -31,7 +31,7 @@ export function globalInboxItems(store: StudioStore, input: GlobalInboxQuery = {
   const active = transfers
     ? 'AND NOT EXISTS (SELECT 1 FROM project_team_transfers t WHERE t.project_id=all_items.project_id AND t.remote_id IS NOT NULL)'
     : '';
-  const rows = store.db.prepare(`WITH all_items AS (
+  const rows = store.db.prepare(`WITH flows AS (
     SELECT 'workflow:' || w.id AS id, 'workflow' AS kind,
       CASE
         WHEN (json_extract(w.steps_json, '$[' || w.current_step || '].requireApproval') = 1 OR EXISTS (${workflowLeaves}))
@@ -43,18 +43,29 @@ export function globalInboxItems(store: StudioStore, input: GlobalInboxQuery = {
       substr(w.name, 1, 160) AS title,
       CASE WHEN start_error.message IS NOT NULL THEN 'Workflow-Start fehlgeschlagen: ' || substr(start_error.message, 1, 300)
         ELSE 'Workflow ist pausiert; Verlauf vor Fortsetzung prüfen.' END AS detail, w.updated_at AS recorded_at,
-      NULL AS agent_id
+      NULL AS agent_id,
+      CASE WHEN w.current_step > 0 AND w.current_step = json_array_length(w.steps_json) - 1 AND json_array_length(w.card_ids_json) = 1
+        AND json_extract(w.steps_json, '$[' || w.current_step || '].agentId') IS NULL AND start_error.message IS NULL
+        AND NOT EXISTS (SELECT 1 FROM workflow_plan_members m WHERE m.workflow_id = w.id)
+        THEN json_extract(w.card_ids_json, '$[0]') END AS finished_card
     FROM workflows w JOIN projects p ON p.id = w.project_id
     LEFT JOIN queue_run_skips skipped ON skipped.workflow_id = w.id
     LEFT JOIN workflow_start_errors start_error ON start_error.workflow_id = w.id
     WHERE w.state = 'paused' AND skipped.workflow_id IS NULL AND w.id NOT IN (${limitedWorkflows})
+  ), all_items AS (
+    SELECT id, kind, category, project_id, project_name, source_id, title, detail, recorded_at, agent_id FROM flows
+    WHERE finished_card IS NULL OR category <> 'manual'
+    UNION ALL
+    SELECT 'look:' || f.source_id, 'look', 'review', f.project_id, f.project_name, c.id, substr(c.title, 1, 160),
+      'Sieh dir das Ergebnis an und schieb die Karte weiter.', f.recorded_at, NULL
+    FROM flows f JOIN cards c ON c.id = f.finished_card AND c.archived_at IS NULL WHERE f.category = 'manual'
     UNION ALL
     SELECT 'workflow:' || w.id, 'workflow', 'review', p.id, p.name, w.id, substr(w.name, 1, 160), substr(hold.reason, 1, 300), hold.held_at, NULL
     FROM (${openQueueHolds}) hold JOIN workflows w ON w.id = hold.workflow_id AND w.state = 'done' JOIN projects p ON p.id = w.project_id
     UNION ALL
     SELECT 'queue:' || q.project_id, 'queue', 'paused',
-      p.id, p.name, q.project_id, 'Warteschlange pausiert',
-      substr(coalesce(nullif(trim(q.pause_reason), ''), 'Route und aktiven Ablauf vor dem Fortsetzen prüfen.'), 1, 300),
+      p.id, p.name, q.project_id, 'Automatik pausiert',
+      substr(coalesce(nullif(trim(q.pause_reason), ''), 'Schalte sie am Board wieder ein, wenn es weitergehen soll.'), 1, 300),
       q.updated_at, NULL
     FROM project_queues q JOIN projects p ON p.id = q.project_id
     WHERE q.state = 'paused' AND q.project_id NOT IN (${limitedQueues})

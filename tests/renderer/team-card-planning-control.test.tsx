@@ -111,8 +111,9 @@ it('keeps edits on new revisions and requires review before saving against the l
     await act(async () => { type(fields()[1]!, 'Check bindings'); });
     await render({ ...card, revision: 4 });
     expect(fields()[1]!.value).toBe('Check bindings');
-    expect(host.querySelector('[role="status"]')?.textContent).toContain('geändert');
-    expect(save().disabled).toBe(true);
+    // Only the position changed. That does not touch the plan.
+    expect(host.querySelector('[role="status"]')).toBeNull();
+    expect(save().disabled).toBe(false);
     await render({ ...card, planningArea: 'API', nextStep: 'Check endpoints', revision: 5 });
     expect(onEditing.mock.calls).toEqual([[false], [true]]);
     expect(host.querySelector('[role="status"]')?.textContent).toContain('Check endpoints');

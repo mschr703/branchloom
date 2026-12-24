@@ -16,6 +16,7 @@ import { CrossProjectInbox } from './CrossProjectInbox';
 import { RequirementConflictsPanel } from './RequirementConflictsPanel';
 import { AgentQuestions } from './AgentQuestions';
 import { DecisionParts } from './DecisionParts';
+import { FinishedCards } from './FinishedCards';
 import { ListGlide } from './ListGlide';
 import { inboxFirstPageChanged, useVisibleInboxRefresh } from '../inbox-refresh';
 import { notifyInboxChanged } from '../decision-navigation';
@@ -223,6 +224,7 @@ export function DecisionInbox({ snapshot, focusQuestion, onFocusConsumed, teamRe
     finally { if (activeProject.current === projectId) setReviewBusy(null); }
   }
 
+  const finished = visible.filter(item => item.kind === 'look'), others = visible.filter(item => item.kind !== 'look');
   const shown = visible.length + visibleReviews.length + visibleTeamRequests.length;
   const nothingFound = filtering && Boolean(reviews) && !shown;
   return <div className="standard-page decision-page">
@@ -256,7 +258,7 @@ export function DecisionInbox({ snapshot, focusQuestion, onFocusConsumed, teamRe
     {reviewNotice ? <p className="inline-note" role="status">{reviewNotice}</p> : null}
     {reviewUpdateAvailable && scope === 'project' ? <p className="inline-note" role="status">{t.changed} <button type="button" className="decision-subaction" onClick={() => void reloadReviews()}>{t.reload}</button></p> : null}
     {nothingFound && !reviewError && !teamRequestError && <p className="decision-empty" role="status">{t.noResults}</p>}
-    {visible.length ? <section className="decision-list" aria-label={t.open}>{visible.map((item) => <article data-glide className="decision-item" key={item.id}>
+    {others.length ? <section className="decision-list" aria-label={t.open}>{others.map((item) => <article data-glide className="decision-item" key={item.id}>
             <div className="decision-item-body">
               <div className="decision-meta"><span className="decision-kind">{labels[item.kind]}</span>{pauseTime(item.updatedAt, locale) ? <time dateTime={item.updatedAt ?? undefined}>{t.updated} {pauseTime(item.updatedAt, locale)}</time> : null}</div>
               <h3>{item.title}</h3>{item.context ? <p className="decision-context">{item.agentCaption ? <AgentCaption caption={item.agentCaption} /> : item.context}</p> : null}
@@ -270,6 +272,7 @@ export function DecisionInbox({ snapshot, focusQuestion, onFocusConsumed, teamRe
               {item.kind === 'session' && item.sessionId ? <button className="decision-subaction" type="button" onClick={() => onAcknowledgeSession(item.sessionId!)}>{t.complete}</button> : null}
             </div>
           </article>)}</section> : null}
+    <FinishedCards cards={finished.map(item => ({ id: item.cardId!, title: item.title, place: item.context ?? '', at: item.updatedAt }))} onOpen={onOpenCard} />
         {visibleReviews.length ? <ReviewInboxList items={visibleReviews} hasMore={Boolean(reviews?.hasMore)} busy={reviewBusy} loadingMore={reviewLoadingMore}
           onOpenPlan={onOpenPlan} onOpenDiffComment={onOpenDiffComment} onOpenQaReport={onOpenQaReport} onOpenCard={onOpenCard} onAcknowledge={(item) => void acknowledge(item)} onLoadMore={() => void loadMore()} /> : null}
     <RequirementConflictsPanel projectId={snapshot.project.id} cards={snapshot.cards} onOpenCard={onOpenCard} />

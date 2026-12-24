@@ -21,7 +21,7 @@ const compared: DescriptionReview = { ...scope, revision: 3, draftRevision: 7, c
 let host: HTMLDivElement, root: ReturnType<typeof createRoot>;
 const brief = vi.fn(), review = vi.fn(), accept = vi.fn(), accepted = vi.fn(), pending = vi.fn();
 
-async function render(props: { canEdit?: boolean; reviewable?: boolean; readable?: boolean; mayStart?: boolean; revision?: number } = {}) {
+async function render(props: Partial<Parameters<typeof TeamCardDescription>[0]> = {}) {
   await act(async () => root.render(<TeamCardDescription scope={scope} revision={3} language="de" readable reviewable canEdit mayStart cardTitle="Price"
     onAccepted={accepted} onPending={pending} {...props} />));
 }
@@ -81,6 +81,18 @@ it('asks the team server again when the role changes while the card is open', as
   expect(brief).toHaveBeenCalledTimes(3);
 });
 
+it('keeps the text read last without a connection and asks again afterwards', async () => {
+  await render(); await draft('');
+  brief.mockRejectedValue(new Error('Coordinator is unavailable.'));
+  await render({ offline: true, revision: 4 });
+  expect(host.textContent).toContain('One line');
+  expect(editor.collapsed).toBe(true);
+  expect(brief).toHaveBeenCalledOnce();
+  brief.mockImplementation(async input => ({ ...scope, memberId: 'm', cardId: 'c', revision: input.expectedRevision, description: 'A newer line' }));
+  await render({ offline: false, revision: 4 });
+  expect(host.textContent).toContain('A newer line');
+});
+
 it('says who can read the draft before it copies the approved text there', async () => {
   await render(); await draft('');
   expect(host.textContent).not.toContain('auch ohne das Recht');
@@ -97,6 +109,72 @@ it('says who can read the draft before it copies the approved text there', async
   expect(button('In den Entwurf kopieren')).toBeUndefined();
   await click('Bearbeiten');
   expect(editor.collapsed).toBe(false);
+});
+
+const reader = { id: 'm', canStartAgent: true }, planner = { id: 'n', canStartAgent: false };
+const members = (...people: { id: string; canStartAgent: boolean }[]) => ({ mayAccept: true, projectMembers: people as never });
+
+it('takes an own correction over without another question when everyone may read the text anyway', async () => {
+  await render(members(reader)); await draft('');
+  await click('Bearbeiten');
+  expect(editor).toMatchObject({ collapsed: false, start: { token: 1, text: 'One line' } });
+  await draft('One new line', false);
+  expect(button('Als Beschreibung übernehmen')!.disabled).toBe(true);
+  await draft('One new line');
+  await click('Als Beschreibung übernehmen');
+  expect(dialog()).toBeNull();
+  expect(accept).toHaveBeenCalledExactlyOnceWith({ ...scope, expectedRevision: 3, expectedDraftRevision: 7, mutationId: expect.any(String), confirmed: true });
+  expect(accepted).toHaveBeenCalledOnce();
+  expect(document.activeElement?.textContent).toBe('Beschreibung');
+});
+
+it('still asks before it copies the text when someone in the project may not read it', async () => {
+  await render(members(reader, planner)); await draft('');
+  await click('Bearbeiten');
+  expect(button('In den Entwurf kopieren')).toBeTruthy();
+  expect(editor).toMatchObject({ collapsed: true, start: undefined });
+});
+
+it.each([[{ authors: ['Jonas', 'Mia'] }], [{ proposed: 'One other line' }], [{ current: 'Someone else was faster' }], [{ locked: true }], [{ mayAccept: false }]])(
+  'opens the comparison instead when the server knows more than this screen shows: %o', async change => {
+    review.mockResolvedValue({ ...compared, ...change });
+    await render(members(reader)); await draft(''); await click('Bearbeiten'); await draft('One new line');
+    await click('Als Beschreibung übernehmen');
+    expect(accept).not.toHaveBeenCalled();
+    expect(dialog()).not.toBeNull();
+  });
+
+it('repeats an own approval without an answer as the same command and looks again after a change', async () => {
+  await render(members(reader)); await draft(''); await click('Bearbeiten'); await draft('One new line');
+  accept.mockRejectedValueOnce(new Error('Coordinator is unavailable.')).mockRejectedValueOnce(new Error('Team data changed. Reload before retrying.'));
+  await click('Als Beschreibung übernehmen');
+  expect(host.querySelector('[role="alert"]')!.textContent).toContain('Teamserver hat nicht geantwortet');
+  await click('Übernahme prüfen');
+  expect(accept.mock.calls[1]).toEqual(accept.mock.calls[0]);
+  expect(host.querySelector('[role="alert"]')).not.toBeNull();
+  await click('Als Beschreibung übernehmen');
+  expect(review).toHaveBeenCalledTimes(2);
+  expect(accept.mock.calls[2]![0].mutationId).not.toBe(accept.mock.calls[0]![0].mutationId);
+  expect(accepted).toHaveBeenCalledOnce();
+});
+
+it('takes the first description of a card over directly', async () => {
+  brief.mockImplementation(async input => ({ ...scope, memberId: 'm', cardId: 'c', revision: input.expectedRevision, description: '' }));
+  review.mockResolvedValue({ ...compared, current: '' });
+  await render(members(reader, planner)); await draft(''); await draft('One new line');
+  await click('Als Beschreibung übernehmen');
+  expect(dialog()).toBeNull();
+  expect(accept).toHaveBeenCalledOnce();
+});
+
+it('leaves a draft someone else began to the comparison and closes an unchanged field again', async () => {
+  await render(members(reader)); await draft('One new line');
+  expect(button('Als Beschreibung übernehmen')).toBeUndefined();
+  expect(button('Änderungen prüfen')).toBeTruthy();
+  await draft('One line'); await click('Bearbeiten');
+  expect(editor.collapsed).toBe(false);
+  await click('Abbrechen');
+  expect(editor.collapsed).toBe(true);
 });
 
 it('approves exactly the compared pair and repeats an unanswered approval as the same command', async () => {

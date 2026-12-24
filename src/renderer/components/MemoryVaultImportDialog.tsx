@@ -1,4 +1,6 @@
+import { X } from 'lucide-react';
 import type { MemoryVaultImportPreview } from '../../shared/types';
+import { useEscape } from '../use-escape';
 import { useMemoryText } from './memory-phrases-language';
 
 export function MemoryVaultImportDialog({ preview, selected, busy, onToggle, onAll, onClose, onImport }: {
@@ -12,9 +14,10 @@ export function MemoryVaultImportDialog({ preview, selected, busy, onToggle, onA
 }) {
   const t = useMemoryText();
   const rejected = preview.files.length - preview.eligible;
+  useEscape(!busy, onClose);
   return <div className="modal-backdrop" onMouseDown={(event) => { if (!busy && event.target === event.currentTarget) onClose(); }}>
     <section className="dialog memory-vault-dialog" role="dialog" aria-modal="true" aria-labelledby="vault-dialog-title">
-      <div className="dialog-heading"><div><small>MARKDOWN-VAULT</small><h2 id="vault-dialog-title">{t('Import prüfen')}</h2></div><button className="icon-button" type="button" disabled={busy} onClick={onClose} aria-label={t('Schließen')}>×</button></div>
+      <div className="dialog-heading"><h2 id="vault-dialog-title">{t('Import prüfen')}</h2><button className="icon-button" type="button" disabled={busy} onClick={onClose} aria-label={t('Schließen')}><X size={18} aria-hidden /></button></div>
       <p className="field-help">{t('Ordner: {0}', preview.directoryName)} · {t('{0} neue Notizen', preview.eligible)} · {t('{0} ausgelassen', rejected)}</p>
       <p className="field-help">{t('Nur ausgewählte neue Notizen werden lokal gespeichert. Vorhandene Titel werden nicht überschrieben. Es gibt keinen automatischen Abgleich.')}</p>
       <div className="memory-vault-selection"><button type="button" className="text-button" disabled={busy || !preview.eligible} onClick={() => onAll(true)}>{t('Alle neuen wählen')}</button><button type="button" className="text-button" disabled={busy || !selected.size} onClick={() => onAll(false)}>{t('Auswahl leeren')}</button></div>

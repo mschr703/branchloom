@@ -5,8 +5,6 @@ function line(de: string, en: string, fr: string, zh: string, ru: string) {
 }
 
 const labels = {
-  kickerIdeas: line('IDEENRAUM', 'IDEAS', 'IDÉES', '想法', 'ИДЕИ'),
-  kickerBoard: line('BOARD-IMPORT', 'BOARD IMPORT', 'IMPORT VERS LE TABLEAU', '导入看板', 'ИМПОРТ НА ДОСКУ'),
   titleIdeas: line('Trello-Karten als Ideen sammeln', 'Collect Trello cards as ideas', 'Recueillir des cartes Trello comme idées', '将 Trello 卡片收集为想法', 'Собрать карточки Trello как идеи'),
   titleBoard: line('Karten aus Trello', 'Cards from Trello', 'Cartes depuis Trello', '来自 Trello 的卡片', 'Карточки из Trello'),
   close: line('Schließen', 'Close', 'Fermer', '关闭', 'Закрыть'),

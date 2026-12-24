@@ -478,7 +478,7 @@ export class StudioStore {
     const hasIntegrationQueue = Boolean(this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'integration_items'").get());
     const integrationInFlight = "EXISTS (SELECT 1 FROM integration_items i WHERE i.project_id = project_queues.project_id AND i.state = 'integrating')";
     const integrationPauseCase = hasIntegrationQueue
-      ? `WHEN ${integrationInFlight} THEN 'App neu gestartet während einer Git-Integration. Git-Ziel und Beleg prüfen; Queue bewusst neu starten.'`
+      ? `WHEN ${integrationInFlight} THEN 'Branchloom wurde während einer Übernahme in Git neu gestartet. Sieh in Git nach, ob sie vollständig ist, und schalte die Automatik dann wieder ein.'`
       : '';
     const noActiveIntegration = hasIntegrationQueue ? `AND NOT ${integrationInFlight}` : '';
     const hasTable = (name: string): boolean => Boolean(this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name));
@@ -487,10 +487,10 @@ export class StudioStore {
       ...(hasTable('dev_environment_runs') ? ["EXISTS (SELECT 1 FROM dev_environment_runs d WHERE d.project_id = project_queues.project_id AND d.state IN ('starting', 'ready'))"] : []),
       ...(hasIntegrationQueue && hasTable('integration_test_runs') ? ["EXISTS (SELECT 1 FROM integration_test_runs t JOIN integration_items i ON i.id = t.item_id WHERE i.project_id = project_queues.project_id AND t.state = 'running')"] : []),
     ].join(' OR ');
-    const externalPauseCase = `WHEN (${externalWork}) THEN 'App neu gestartet während weiterer Projektarbeit. Terminal, Vorschau oder Integrationstest prüfen; Queue bewusst neu starten.'`;
+    const externalPauseCase = `WHEN (${externalWork}) THEN 'Branchloom wurde neu gestartet, während ein Terminal, eine Vorschau oder ein Test lief. Sieh kurz nach und schalte die Automatik dann wieder ein.'`;
     this.db.prepare(`UPDATE project_queues SET state = 'paused', pause_reason = CASE
       WHEN EXISTS (SELECT 1 FROM queue_launch_retries r WHERE r.project_id = project_queues.project_id)
-        THEN 'App neu gestartet während eines CLI-Startfehlers. Es lief kein automatischer Retry nach Neustart; prüfe den Workflow und starte ihn ausdrücklich.'
+        THEN 'Branchloom wurde neu gestartet, nachdem ein Agent nicht starten konnte. Sieh dir die Karte an und starte sie selbst.'
       ${integrationPauseCase}
       ${externalPauseCase}
       WHEN auto_resume_after_restart = 1 AND active_workflow_id IS NULL AND run_until IS NOT NULL
@@ -498,7 +498,7 @@ export class StudioStore {
         AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.project_id = project_queues.project_id AND s.state = 'running')
         AND NOT EXISTS (SELECT 1 FROM workflows w WHERE w.project_id = project_queues.project_id AND w.state = 'running')
         ${noActiveIntegration} AND NOT (${externalWork}) THEN ?
-      ELSE 'App neu gestartet: aktiven Workflow und Agentenlauf prüfen.'
+      ELSE 'Branchloom wurde neu gestartet. Sieh dir die begonnenen Karten an und schalte die Automatik dann wieder ein.'
       END, updated_at = ? WHERE state = 'running'`).run(interruptedAt, IDLE_QUEUE_RESTART_PAUSE_REASON, interruptedAt);
     this.db.prepare("UPDATE sessions SET state = 'failed', ended_at = ?, interrupted_at = ?, output = substr(output || ?, -200000), last_output_at = ? WHERE state = 'running'")
       .run(interruptedAt, interruptedAt, '\n[Branchloom restarted; this session was not replayed.]\n', interruptedAt);

@@ -57,8 +57,10 @@ export function CardOverview({ card, column, columnAgent, agentFixed, latestSess
     {editing ? null : card.description.trim() ? <div className="card-overview-purpose"><ApprovedText key={card.id} text={card.description} language={language} />{edit}</div>
       : <div className="card-overview-purpose"><p>{t('Noch kein Ziel beschrieben.')}</p>{edit}</div>}
     <dl className="card-overview-facts">
-      <div><dt>{t('Stand')}</dt><dd>{card.archivedAt ? `${stage} · ${t('Archiviert')}` : runState ? `${stage} · ${runState}` : stage}</dd></div>
-      <div><dt>{t('Zuständigkeit')}</dt><dd>{assigneeContent}{columnAgent ? <small>{agentFixed ? t('Fest gewählter Agent für einen Start:') : t('Spaltenagent für einen Start:')} <AgentIdentity agent={columnAgent} /></small> : null}</dd></div>
+      {/* The title and the column field already name the column. This line is for what else is going on. */}
+      {(card.archivedAt || runState || !column) && <div><dt>{t('Stand')}</dt><dd>{card.archivedAt ? `${stage} · ${t('Archiviert')}` : runState ? `${stage} · ${runState}` : stage}</dd></div>}
+      <div><dt>{t('Zuständigkeit')}</dt><dd>{assigneeContent}</dd></div>
+      {columnAgent && <div><dt>{t('Agent')}</dt><dd><AgentIdentity agent={columnAgent} /> <small>{t(agentFixed ? 'für diese Karte gewählt' : 'von der Spalte')}</small></dd></div>}
       {reviewerContent}
       {whiteboardContent}
       {sourceContent}

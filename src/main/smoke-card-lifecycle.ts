@@ -36,7 +36,7 @@ export async function runCardLifecycleVisibleSmoke(window: BrowserWindow, store:
     const drawer = await wait(() => document.querySelector('.card-drawer'), 'card drawer');
     const overview = drawer.querySelector('[aria-label="Kartenüberblick"]');
     if (!overview || !overview.textContent?.includes('Check the card overview before deleting this disposable task.')
-      || !overview.textContent?.includes('Stand') || !overview.textContent?.includes('Zuständigkeit')
+      || !overview.textContent?.includes('Zuständigkeit')
       || !(overview.compareDocumentPosition(drawer.querySelector('.card-metadata-group')) & Node.DOCUMENT_POSITION_FOLLOWING))
       throw new Error('The card overview does not precede advanced details.');
     const planning = [...drawer.querySelectorAll('details.card-detail-group')]

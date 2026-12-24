@@ -19,6 +19,7 @@ it('keeps an unsaved title visible when another team view changes the card', asy
       card={{ id: 'card', title: 'Initial title', revision: 2 }} onReload={reload} onEditing={onEditing} />); });
     expect(onEditing).toHaveBeenLastCalledWith(false);
     const input = host.querySelector<HTMLInputElement>('input')!;
+    const reloadButton = () => host.querySelector<HTMLButtonElement>('form > .text-button')!;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'My title');
       input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -27,16 +28,16 @@ it('keeps an unsaved title visible when another team view changes the card', asy
       card={{ id: 'card', title: 'Changed elsewhere', revision: 3 }} onReload={reload} onEditing={onEditing} />); });
     expect(onEditing.mock.calls).toEqual([[false], [true]]);
     expect(input.value).toBe('My title');
-    expect(host.querySelector('[role="status"]')?.textContent).toContain('hat sich geändert');
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('Im Team heißt die Karte jetzt „Changed elsewhere“');
     expect(host.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
     expect(update).not.toHaveBeenCalled();
-    await act(async () => { host.querySelector<HTMLButtonElement>('.text-button')!.click(); });
+    await act(async () => { reloadButton().click(); });
     expect(reload).not.toHaveBeenCalled();
     expect(input.value).toBe('My title');
     expect(host.textContent).toContain('ungespeicherte Eingabe');
-    expect(host.querySelector<HTMLButtonElement>('.text-button')!.textContent).toContain('verwerfen');
+    expect(reloadButton().textContent).toContain('verwerfen');
     expect(onEditing).toHaveBeenLastCalledWith(true);
-    await act(async () => { host.querySelector<HTMLButtonElement>('.text-button')!.click(); });
+    await act(async () => { reloadButton().click(); });
     expect(reload).toHaveBeenCalledOnce();
     expect(input.value).toBe('Changed elsewhere');
     expect(onEditing).toHaveBeenLastCalledWith(false);
@@ -47,6 +48,63 @@ it('keeps an unsaved title visible when another team view changes the card', asy
     else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
     host.remove();
   }
+});
+
+it('saves the title again on its own when only the position of the card changed', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  let card = { id: 'card', title: 'Initial title', revision: 2 };
+  const update = vi.fn().mockRejectedValueOnce(new Error('Card changed. Reload it first.'))
+    .mockImplementation(async ({ title }) => (card = { id: 'card', title, revision: 4 }));
+  const render = () => root.render(<TeamCardTitleControl workspaceId="workspace" projectId="project" card={card} onReload={reload} />);
+  const reload = async () => { if (card.revision === 2) card = { ...card, revision: 3 }; render(); };
+  vi.stubGlobal('studio', { setTeamCardTitle: update });
+  try {
+    await act(async () => render());
+    const input = host.querySelector<HTMLInputElement>('input')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'My title');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => { host.querySelector<HTMLButtonElement>('button[type="submit"]')!.click(); });
+    await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(2));
+    await act(async () => undefined);
+    expect(update.mock.calls.map(([request]) => request.expectedRevision)).toEqual([2, 3]);
+    expect(update.mock.calls[0]![0].mutationId).not.toBe(update.mock.calls[1]![0].mutationId);
+    expect(input.value).toBe('My title');
+    expect(host.querySelector('[role="alert"], [role="status"]')).toBeNull();
+  } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
+});
+
+it('keeps saying that a title was not saved when somebody else renamed the card, and lets the person insist', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  let card = { id: 'card', title: 'Initial title', revision: 2 };
+  const update = vi.fn().mockRejectedValueOnce(new Error('Card changed. Reload it first.')).mockResolvedValue({ title: 'My title', revision: 5 });
+  const render = () => root.render(<TeamCardTitleControl workspaceId="workspace" projectId="project" card={card} onReload={async () => render()} />);
+  vi.stubGlobal('studio', { setTeamCardTitle: update });
+  const submit = () => host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+  try {
+    await act(async () => render());
+    const input = host.querySelector<HTMLInputElement>('input')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'My title');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    card = { ...card, title: 'Theirs', revision: 3 };
+    await act(async () => { submit().click(); });
+    card = { ...card, revision: 4 };
+    await act(async () => render());
+    await vi.waitFor(async () => { await act(async () => undefined); expect(input.disabled).toBe(false); });
+    expect(update).toHaveBeenCalledOnce();
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('„Theirs“');
+    expect(submit().disabled).toBe(true);
+    await act(async () => { host.querySelector<HTMLButtonElement>('[role="status"] button')!.click(); });
+    await act(async () => { submit().click(); });
+    expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'My title', expectedRevision: 4 }));
+  } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
 });
 
 it('locks an uncertain title offline and retries with the original mutation ID after reconnection', async () => {

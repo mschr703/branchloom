@@ -90,7 +90,7 @@ it('previews and starts with the same request, allows opting out and never saves
   });
   try {
     await act(async () => root.render(<CardPanel card={card}
-      snapshot={{ ...snapshot, columns: [{ ...snapshot.columns[0]!, agentId: 'worker' }] }}
+      snapshot={{ ...snapshot, columns: [{ ...snapshot.columns[0]!, agentId: 'worker' }], agents: [{ ...snapshot.agents[0]!, kind: 'claude' }] }}
       mutate={async action => action()} onClose={vi.fn()} onOpenCard={vi.fn()} />));
     const input = 'label.field-label > textarea';
     const start = () => host.querySelector<HTMLButtonElement>('.agent-actions .primary-button')!;
@@ -115,6 +115,15 @@ it('previews and starts with the same request, allows opting out and never saves
     // The choice was for that one start.
     await act(async () => start().click());
     expect(startSession.mock.lastCall![0].leaveOut).toEqual(['description']);
+    // Model and level count for this one start. Untouched, the card, its column or the profile decides.
+    expect(startSession.mock.lastCall![0]).not.toHaveProperty('effort');
+    await act(async () => { host.querySelector<HTMLDetailsElement>('.card-agent-choice')!.open = true; });
+    const level = host.querySelector<HTMLSelectElement>('.card-agent-choice .agent-setup-level select')!;
+    await act(async () => { level.value = 'high'; level.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(host.querySelector('.card-agent-choice summary')!.textContent).toContain('High');
+    await act(async () => start().click());
+    expect(startSession.mock.lastCall![0]).toMatchObject({ effort: 'high' });
+    expect(startSession.mock.lastCall![0]).not.toHaveProperty('model');
     await edit(input, 'X'.repeat(30_001));
     await settled();
     expect(start().disabled).toBe(true);

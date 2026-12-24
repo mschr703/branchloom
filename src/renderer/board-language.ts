@@ -765,11 +765,11 @@ const labels = {
   },
   sharedReport: { de: 'Prüfbericht geteilt', en: 'Review report shared', fr: 'Rapport de vérification partagé', 'zh-CN': '已共享审核报告', ru: 'Отчёт о проверке опубликован' },
   draftsOffline: {
-    de: 'Verbindung unterbrochen. Lass die Karte offen, um deine Eingaben nach dem Verbinden zu speichern.',
-    en: 'Connection lost. Keep this card open to save your edits when you reconnect.',
-    fr: 'Connexion interrompue. Gardez cette carte ouverte pour enregistrer vos modifications après la reconnexion.',
-    'zh-CN': '连接已断开。请保持卡片打开，以便重新连接后保存修改。',
-    ru: 'Связь потеряна. Оставьте карточку открытой, чтобы сохранить правки после подключения.',
+    de: 'Verbindung unterbrochen. Lass die Karte offen, dann wird dein Text gesendet, sobald sie wieder da ist.',
+    en: 'Connection lost. Keep this card open and your text is sent once it is back.',
+    fr: 'Connexion interrompue. Gardez cette carte ouverte : votre texte partira dès son retour.',
+    'zh-CN': '连接已断开。请保持卡片打开，恢复连接后会发送你的文字。',
+    ru: 'Связь потеряна. Не закрывайте карточку: текст отправится, когда связь вернётся.',
   },
   discard: {
     de: 'Ungespeicherte Änderungen an dieser Karte verwerfen?',
@@ -986,13 +986,6 @@ const labels = {
   ownAgent: { de: 'Eigener Agent', en: 'My agent', fr: 'Mon agent', 'zh-CN': '我的智能体', ru: 'Мой агент' },
   runHere: { de: 'Auf meinem Gerät ausführen', en: 'Run on my device', fr: 'Exécuter sur mon appareil', 'zh-CN': '在我的设备上运行', ru: 'Запустить на моём устройстве' },
   hasRun: { de: 'Lauf auf dieser Karte vorhanden', en: 'This card has a run', fr: 'Cette carte a une exécution', 'zh-CN': '此卡片已有运行记录', ru: 'У карточки есть запуск' },
-  noMemberRun: {
-    de: 'Noch kein Mitgliederlauf',
-    en: 'No member run yet',
-    fr: 'Aucune exécution par un membre',
-    'zh-CN': '暂无成员运行记录',
-    ru: 'Участники ещё не запускали агента',
-  },
   checkingAgents: {
     de: 'Lokale Agenten werden geprüft…',
     en: 'Checking local agents…',

@@ -139,11 +139,11 @@ const strings = {
     ru: "Выбрать из SKILL.md",
   },
   file: {
-    de: "Lokale Datei",
-    en: "Local file",
-    fr: "Fichier local",
-    'zh-CN': "本地文件",
-    ru: "Локальный файл",
+    de: "Lokale Datei wählen",
+    en: "Choose local file",
+    fr: "Choisir un fichier local",
+    'zh-CN': "选择本地文件",
+    ru: "Выбрать локальный файл",
   },
   url: {
     de: "Öffentlicher GitHub-Link zu SKILL.md",

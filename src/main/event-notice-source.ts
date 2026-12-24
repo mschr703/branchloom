@@ -1,4 +1,5 @@
 import { SILENT_MINUTES, type EventKind, type EventNoticeTarget } from '../shared/event-notices';
+import { finishedCard } from '../shared/queue-cards';
 import { freeCards } from './card-waits';
 import { projectPauseRequested } from './project-pause';
 import type { FinishedProposal } from './project-planning-service';
@@ -85,6 +86,10 @@ export function noticeSources(store: StudioStore, kind: EventKind, since: string
         // Pausing or stopping a run also leaves the step for review. The person already knows about that.
         const stopped = flow.pauseReason === 'review' && store.workflowProgress(flow.id, flow.currentStep)
           .every((step) => step.state !== 'needs_review' || Boolean(step.sessionId) && store.session(step.sessionId!).state === 'stopped');
+        if (finishedCard(flow)) {
+          const done = store.card(flow.cardIds[0]!);
+          return done.archivedAt ? [] : [{ ...card({ ...row, title: done.title, cardId: done.id }, `waiting:look:${row.id}`, 'card', `look:${row.id}`) }];
+        }
         return (flow.pauseReason === 'user' || stopped) && !flow.startError ? [] : [{ ...card(row, `waiting:workflow:${row.id}:${flow.currentStep}`), cards: flow.cardIds,
           open: { kind: 'workflow' as const, id: `workflow:${row.id}`, projectId: row.projectId, sourceId: row.id } }];
       });

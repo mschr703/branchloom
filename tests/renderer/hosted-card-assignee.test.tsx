@@ -46,9 +46,10 @@ it('reads owner assignment without starting the coordinator, then persists a hum
     expect(view.hostedCardAssigneeOptions).toHaveBeenCalledWith({ projectId, cardId });
     expect(view.hostedTeamProject).not.toHaveBeenCalled();
     const select = view.host.querySelector<HTMLSelectElement>('select[aria-label="Zuständige Person"]')!;
-    await act(async () => { select.value = memberId; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(view.host.querySelector('.team-card-assignee-edit button')).toBeNull();
     view.hostedCardAssigneeOptions.mockResolvedValue({ ...view.options, revision: 5, assigneeMemberId: memberId });
-    await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-card-assignee-edit button')!.click(); });
+    await act(async () => { select.value = memberId; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(view.host.querySelector('.team-card-assignee-edit button')).toBeNull();
     expect(view.assignHostedCard).toHaveBeenCalledWith({ projectId, cardId, assigneeMemberId: memberId,
       expectedRevision: 4, mutationId: expect.any(String) });
     expect(view.host.textContent).toContain('Sam');
@@ -62,7 +63,6 @@ it('shows a missing historical member honestly and allows an authorized owner to
     expect(view.host.textContent).toContain('Zugewiesenes Mitglied nicht mehr verfügbar');
     const select = view.host.querySelector<HTMLSelectElement>('select[aria-label="Zuständige Person"]')!;
     await act(async () => { select.value = ''; select.dispatchEvent(new Event('change', { bubbles: true })); });
-    await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-card-assignee-edit button')!.click(); });
     expect(view.assignHostedCard).toHaveBeenCalledWith(expect.objectContaining({ assigneeMemberId: null, expectedRevision: 4 }));
   } finally { await view.cleanup(); }
 });
@@ -79,6 +79,7 @@ it('keeps assignment controls unavailable when no host team is configured', asyn
 
 it('shares the owner revision with the title control on card changes while retaining an unsaved assignment', async () => {
   const view = setup();
+  view.assignHostedCard.mockRejectedValue(new Error('Coordinator is unavailable.'));
   const onRevision = vi.fn();
   const render = (updatedAt: string) => view.root.render(<HostedCardAssigneeControl projectId={projectId}
     cardId={cardId} assigneeMemberId={null} updatedAt={updatedAt} onRevision={onRevision} />);
@@ -120,6 +121,7 @@ it('preserves an unsaved selection while refreshing the authoritative assignee',
   const otherId = uuid('000000000004');
   try {
     await view.render();
+    view.assignHostedCard.mockRejectedValueOnce(new Error('Coordinator is unavailable.'));
     const select = view.host.querySelector<HTMLSelectElement>('select[aria-label="Zuständige Person"]')!;
     await act(async () => { select.value = memberId; select.dispatchEvent(new Event('change', { bubbles: true })); });
     view.hostedCardAssigneeOptions.mockResolvedValue({ ...view.options, revision: 5, assigneeMemberId: otherId,
@@ -129,6 +131,21 @@ it('preserves an unsaved selection while refreshing the authoritative assignee',
     expect(view.host.querySelector<HTMLSelectElement>('select[aria-label="Zuständige Person"]')?.value).toBe(memberId);
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-card-assignee-edit button')!.click(); });
     expect(view.assignHostedCard).toHaveBeenCalledWith(expect.objectContaining({ expectedRevision: 5, assigneeMemberId: memberId }));
+  } finally { await view.cleanup(); }
+});
+
+it('assigns again by itself when only another field of the card changed', async () => {
+  const view = setup();
+  try {
+    await view.render();
+    view.assignHostedCard.mockRejectedValueOnce(new Error('Team card changed. Reload before retrying.'));
+    view.hostedCardAssigneeOptions.mockResolvedValueOnce({ ...view.options, revision: 6 }).mockResolvedValue({ ...view.options, revision: 7, assigneeMemberId: memberId });
+    const select = view.host.querySelector<HTMLSelectElement>('select[aria-label="Zuständige Person"]')!;
+    await act(async () => { select.value = memberId; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    const [first, second] = view.assignHostedCard.mock.calls.map(([input]) => input);
+    expect(second).toMatchObject({ expectedRevision: 6, assigneeMemberId: memberId });
+    expect(second.mutationId).not.toBe(first.mutationId);
+    expect(view.host.querySelector('[role="alert"]')).toBeNull();
   } finally { await view.cleanup(); }
 });
 

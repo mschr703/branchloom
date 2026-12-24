@@ -1,7 +1,7 @@
 import { CardAgentSettings } from './CardAgentChoice';
+import { RunAgentChoice, useRunSettings } from './RunAgentChoice';
 import { PhaseNotice } from './PhaseRules';
 import { agentOfCard } from '../../shared/card-agent-choice';
-import { AgentIdentity } from './AgentIdentity';
 import { AgentAvailability, useAgentAvailability } from './AgentAvailability';
 import { boardCount, boardLabels } from '../board-language';
 import { viewName } from '../project-views';
@@ -340,6 +340,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
     .find((item) => enabledAgents.some((agent) => agent.id === item.agentId))?.agentId ?? '' : '';
   const chosenAgentId = agentId || defaultAgentId || lastAgentId;
   const chosenAgent = enabledAgents.find((item) => item.id === chosenAgentId);
+  const run = useRunSettings(card, chosenAgent, cardAgent);
   const lookup = useAgentAvailability(!card.archivedAt && !hasRunningSession ? enabledAgents : [],
     JSON.stringify(['local', card.projectId, card.id]));
   const textChanged = title.trim() !== card.title || description !== card.description;
@@ -384,7 +385,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
     setMemoryNotice('');
     setMemoryChoice(null);
     try {
-      const session = await mutate(() => window.studio.startSession(withoutCode ? { ...start, withoutCode } : start).catch((error: unknown) => {
+      const session = await mutate(() => window.studio.startSession({ ...start, ...run.request, ...(withoutCode ? { withoutCode } : {}) }).catch((error: unknown) => {
         // Only this preflight failure proves there was no session. Electron prefixes IPC errors.
         if (memory && error instanceof Error && error.message.endsWith(CARD_MEMORY_STALE)) return 'stale' as const;
         throw error;
@@ -400,10 +401,12 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
       }
     } finally { previewChoice.reset(); startPreview.reset(); setMemoryRevision((n) => n + 1); setStarting(false); }
   }
+  const programFound = lookup.status(chosenAgent) === 'found';
+  const availability = !card.archivedAt && !hasRunningSession && <AgentAvailability key={chosenAgent?.id} agent={chosenAgent} lookup={lookup} disabled={starting} />;
   const acceptRunGate = useCallback((next: CardRunGate | null) => setRunGate(next), []);
   const parallelWarning = parallelStartWarning(runGate, useWorktree);
   const startBlocked = tooLong || startPreview.blocked || !runGate || runGate.cardId !== card.id || !runGate.canStart || Boolean(parallelWarning) || lookup.blocked(chosenAgent);
-  const cannotStart = starting || Boolean(card.archivedAt) || !chosenAgent || !workspace.ready || hasRunningSession || startBlocked || previewChoice.blocked;
+  const cannotStart = starting || Boolean(card.archivedAt) || !chosenAgent || !workspace.ready || hasRunningSession || startBlocked || previewChoice.blocked || run.blocked;
   // What keeps the agent from starting has to be visible.
   const optionsOpen = optionsChoice ?? (!card.archivedAt && !hasRunningSession && (Boolean(parallelWarning) || Boolean(workspace.failed)
     || (runGate?.cardId === card.id && !runGate.canStart)));
@@ -541,8 +544,9 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
         <summary hidden={!hasRunningSession} onClick={(event) => { event.preventDefault(); setNextRunOpen(!nextRunOpen); }}>{s('nextRun')}</summary>
         <div className="card-start-content">
         <PhaseNotice key={`phase-${card.id}`} language={language} snapshot={snapshot} card={card} blocked={starting || hasRunningSession || !workspace.ready} mutate={mutate} />
-        {defaultAgent ? <details className="card-agent-choice"><summary>{agentId ? <>{t.agentForRun}: {chosenAgent ? <AgentIdentity agent={chosenAgent} /> : t.changeAgent}</> : <>{t.currentAgent} <AgentIdentity agent={defaultAgent} /></>}</summary><label className="field-label">{t.oneTimeAgent}<select value={chosenAgentId} disabled={Boolean(card.archivedAt)} onChange={(event) => setAgentId(event.target.value)}>{enabledAgents.map((item) => <option key={item.id} value={item.id}>{lookup.label(item, cardAgentLabel(language, item) + (item.model ? ` · ${item.model}` : ''))}</option>)}</select></label></details> : <label className="field-label">{t.agentForRun}<select value={chosenAgentId} disabled={Boolean(card.archivedAt)} onChange={(event) => setAgentId(event.target.value)}><option value="">{t.chooseAgent}</option>{enabledAgents.map((item) => <option key={item.id} value={item.id}>{lookup.label(item, cardAgentLabel(language, item) + (item.model ? ` · ${item.model}` : ''))}</option>)}</select></label>}
-        {!card.archivedAt && !hasRunningSession && <AgentAvailability key={chosenAgent?.id} agent={chosenAgent} lookup={lookup} disabled={starting} />}
+        <RunAgentChoice language={language} agents={enabledAgents} chosen={chosenAgent} settings={run} disabled={starting || Boolean(card.archivedAt)} onAgent={setAgentId}
+          label={(item) => lookup.label(item, cardAgentLabel(language, item) + (item.model ? ` · ${item.model}` : ''))}>{programFound && availability}</RunAgentChoice>
+        {!programFound && availability}
         <label className="field-label">{t.prompt}<textarea ref={promptField} rows={4} value={prompt} disabled={starting || Boolean(card.archivedAt)} onChange={(event) => setPrompt(event.target.value)} placeholder={t.promptHint} /></label>
         {ownText && !!card.description.trim() && <div className="card-prompt-context">
           <label><input type="checkbox" checked={includeDescription} disabled={starting || Boolean(card.archivedAt)}
@@ -659,7 +663,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
           whiteboardContent={onOpenWhiteboard ? <CardWhiteboardLinks cardId={card.id} onOpenWhiteboard={onOpenWhiteboard} /> : null}
           sourceContent={onOpenIdea ? <CardIdeaSources projectId={card.projectId} cardId={card.id} onOpenIdea={onOpenIdea} /> : null} />
         <div className="card-metadata-group" data-team-revision={workspaceId ? revision : undefined}><fieldset className="archive-fieldset" disabled={Boolean(card.archivedAt)}>
-              {workspaceId && revision !== null ? <>
+              {workspaceId && revision !== null ? <><div className="card-metadata-fields">
                 <TeamCardPriorityControl workspaceId={workspaceId} projectId={card.projectId}
                   card={{ id: card.id, priority: card.priority, revision }} onReload={refreshTeamCard}
                   onSaved={() => setTeamNotice({ cardId: card.id, text: 'prioritySaved' })} />
@@ -669,7 +673,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
                   onReload={refreshTeamCard} onSaved={(state) => setTeamNotice({ cardId: card.id, text: state === 'started'
                     ? 'columnStarted' : state === 'failed'
                       ? 'columnFailed' : state
-                        ? 'columnPending' : 'columnSaved' })} />
+                        ? 'columnPending' : 'columnSaved' })} /></div>
                 {teamNotice?.cardId === card.id ? <p className="inline-note" role="status">{t[teamNotice.text]}</p> : null}
               </> : null}
           {!workspaceId && <div className="card-metadata-fields">

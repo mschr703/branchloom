@@ -1,0 +1,13 @@
+.card-drawer .card-agent-choice > summary { display: flex; align-items: center; gap: 12px; min-height: 32px; list-style: none; }
+.card-drawer .card-agent-choice > summary[hidden] { display: none; }
+.card-drawer .card-agent-choice > summary::-webkit-details-marker { display: none; }
+.card-drawer .card-agent-choice > summary .agent-setup { flex: 0 1 auto; color: var(--text); font-weight: 600; }
+.card-drawer .card-agent-choice > summary .agent-setup-details { font-weight: 400; }
+.card-agent-change { flex: none; color: var(--accent); font-weight: 500; }
+.card-agent-choice > summary:hover .card-agent-change { text-decoration: underline; }
+.card-agent-choice-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px 12px; margin-top: 8px; }
+.card-agent-choice-fields > .field-label { grid-column: 1 / -1; margin-top: 0; }
+@media (max-width: 520px) { .card-agent-choice-fields { grid-template-columns: minmax(0, 1fr); } }
+.card-drawer .card-agent-choice-fields > :is(.agent-setup-model, .agent-setup-level) { display: flex; flex-direction: column; gap: 6px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.card-drawer .card-agent-choice-fields :is(input, select) { font-size: 13px; font-weight: 400; }
+.card-drawer .card-agent-choice-fields > :is(.agent-availability, .field-help) { grid-column: 1 / -1; margin: 0; }

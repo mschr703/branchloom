@@ -1,4 +1,5 @@
-export type GlobalInboxKind = 'workflow' | 'queue' | 'session' | 'plan' | 'diff' | 'qa' | 'design' | 'disclosure' | 'guest' | 'card';
+/** `look`: the agents of a card are done and a person should look at it. */
+export type GlobalInboxKind = 'workflow' | 'queue' | 'session' | 'plan' | 'diff' | 'qa' | 'design' | 'disclosure' | 'guest' | 'card' | 'look';
 export type GlobalInboxCategory = 'all' | 'approval' | 'manual' | 'review' | 'paused';
 
 export interface GlobalInboxItem {

@@ -132,6 +132,7 @@ import { markCardPage } from './page-mark';
 import { joinCardPages, TeamCardPages } from './team-card-page';
 import { teamCardOf } from '../shared/browser-space';
 import { PageWindows } from './page-window';
+import { answerQuestions } from './question-window';
 import { qaGitPoint } from './qa-git-evidence';
 import { detectAgents, SessionRunner } from './cli';
 import { agentProgramActions, checkedProgramPath } from './agent-program';
@@ -641,6 +642,7 @@ function installIpc(): void {
       return updateActivity.invoke(name, args[0], () => withModelCalls(db.db, name, args[0], () => (handler as (...values: unknown[]) => unknown)(...args)));
     });
   };
+  answerQuestions(() => window);
   bind('releaseUpdateState', () => releaseUpdater.snapshot());
   bind('hostedTeamProject', (projectId: string) => teamLocalService!.hostedProject(projectId));
   // A final board poll can race service disposal during shutdown.
@@ -1840,12 +1842,12 @@ function installIpc(): void {
     const memoryGit = memory === undefined ? undefined : await inspectSelectedCardMemory(db, cardId, useWorktree === true, memory);
     return runner?.previewStart({ cardId, agentId, prompt, mode, useWorktree, memory, memoryGit, previewApproval, leaveOut, directCardStart: true });
   });
-  bind('startSession', async ({ cardId, agentId, prompt, mode, useWorktree, memory, previewApproval, leaveOut, withoutCode }: Parameters<StudioAPI['startSession']>[0]) => {
+  bind('startSession', async ({ cardId, agentId, model, effort, prompt, mode, useWorktree, memory, previewApproval, leaveOut, withoutCode }: Parameters<StudioAPI['startSession']>[0]) => {
     await leftoverMonitor?.refresh(cardId);
     assertPredecessorCode(db, cardId, useWorktree === true, withoutCode);
     if (useWorktree === true) await prepareCardFolder(db, cardId);
     const memoryGit = memory === undefined ? undefined : await inspectSelectedCardMemory(db, cardId, useWorktree === true, memory);
-    return runner?.start({ cardId, agentId, prompt, mode, useWorktree, memory, memoryGit, previewApproval, leaveOut, directCardStart: true });
+    return runner?.start({ cardId, agentId, model, effort, prompt, mode, useWorktree, memory, memoryGit, previewApproval, leaveOut, directCardStart: true });
   });
   bind('resumeCodexSession', async (input: { sessionId: string; picker?: boolean }) => {
     await leftoverMonitor?.assertGone(input.sessionId);

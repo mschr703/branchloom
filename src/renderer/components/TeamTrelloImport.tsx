@@ -175,6 +175,7 @@ function TeamImportDialog({ scope, destination, disabled, onShared, close }: Pro
       // A late board list must not replace a file preview or its error.
       request.current++; setPending(undefined);
     }
+    const before = 'input' in choice ? selected : null;
     reset();
     if (choice instanceof File && choice.size > 8 * 1024 * 1024) { setError('tooLarge'); return; }
     lock.current = true;
@@ -184,7 +185,11 @@ function TeamImportDialog({ scope, destination, disabled, onShared, close }: Pro
         ? { ...scope, json: await readExport(choice) } : { ...scope, boardId: choice.id };
       if (!alive.current) return;
       const preview = await window.studio.previewTeamTrelloIdeas(input);
-      if (alive.current) setSource({ name: choice.name, input, preview });
+      if (!alive.current) return;
+      setSource({ name: choice.name, input, preview });
+      // Like the import into an own project: every open card. Nothing is shared before the review.
+      // Reading the same source again keeps the choice, as far as it is still possible.
+      setSelected(new Set(preview.cards.filter(card => valid(card) && (before ? before.has(card.sourceId) : !card.archived)).map(card => card.sourceId)));
     } catch (reason) {
       if (!alive.current) return;
       const live = 'input' in choice ? !!choice.input.boardId : !(choice instanceof File);
@@ -324,7 +329,7 @@ function TeamImportDialog({ scope, destination, disabled, onShared, close }: Pro
                 onChange={event => mark([card], event.currentTarget.checked)} />
             </label>}
             <div className="pp-title">
-              <bdi>{card.title || t('untitled')}</bdi>
+              <bdi>{card.title === '…' ? t('hiddenTitle') : card.title || t('untitled')}</bdi>
               <small>{card.listName && <bdi>{card.listName}</bdi>}{card.archived && <span>{b('archived')}</span>}
                 {duplicate(card) ? <span>{t('duplicates')}</span> : !valid(card) && <span className="pp-skipped">
                   {t(card.reason === 'Sensitive content' ? 'sensitive' : card.reason === 'Text exceeds team limits' ? 'long' : 'blocked')}</span>}</small>

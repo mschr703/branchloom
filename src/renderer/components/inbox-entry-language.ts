@@ -24,8 +24,9 @@ const entryText = phraseBook({
   'Diagnose nicht lesbar.': ['The diagnosis cannot be read.', 'Le diagnostic est illisible.', '无法读取诊断信息。', 'Не удаётся прочитать диагностику.'],
   'Keine Details gespeichert.': ['No details were saved.', 'Aucun détail enregistré.', '未保存详细信息。', 'Подробности не сохранены.'],
   // Written by branchloom alone
-  'Warteschlange pausiert': ['Queue paused', 'File en pause', '队列已暂停', 'Очередь приостановлена'],
-  'Route und aktiven Ablauf vor dem Fortsetzen prüfen.': ['Check the route and the active workflow before you continue.', 'Vérifiez le parcours et le workflow actif avant de reprendre.', '继续之前请检查路线和当前工作流。', 'Перед продолжением проверьте маршрут и активный процесс.'],
+  'Sieh dir das Ergebnis an und schieb die Karte weiter.': ['Look at the result and move the card on.', 'Regardez le résultat et avancez la carte.', '查看结果并移动卡片。', 'Посмотрите результат и передвиньте карточку.'],
+  'Automatik pausiert': ['Autopilot paused', 'Automatique en pause', '自动处理已暂停', 'Автоматика на паузе'],
+  'Schalte sie am Board wieder ein, wenn es weitergehen soll.': ['Switch it back on at the board when work should go on.', 'Réactivez-la sur le tableau quand le travail doit continuer.', '需要继续时，请在看板上重新开启。', 'Включите её снова на доске, когда работу нужно продолжить.'],
   'Workflow ist pausiert; Verlauf vor Fortsetzung prüfen.': ['The workflow is paused. Check the history before you continue.', 'Le workflow est en pause. Vérifiez l’historique avant de reprendre.', '工作流已暂停。继续之前请检查历史记录。', 'Процесс приостановлен. Перед продолжением проверьте историю.'],
   'Gespeicherten Verlauf und Projektdateien prüfen; kein automatischer Neustart.': ['Check the saved history and the project files. Nothing restarts by itself.', 'Vérifiez l’historique enregistré et les fichiers du projet. Rien ne redémarre automatiquement.', '请检查已保存的历史记录和项目文件。不会自动重新启动。', 'Проверьте сохранённую историю и файлы проекта. Автоматического перезапуска нет.'],
   'Neue Aufnahme · {0} · Designprüfung optional': ['New capture · {0} · Design check optional', 'Nouvelle capture · {0} · Vérification du design facultative', '新截图 · {0} · 设计检查可选', 'Новый снимок · {0} · Проверка дизайна по желанию'],
@@ -59,7 +60,7 @@ export function inboxEntry(language: LanguagePreference, { kind, title, detail }
   const report = reported(language);
   switch (kind) {
     case 'queue': return { title: report(title), detail: report(detail) };
-    case 'workflow': case 'design': case 'disclosure': return { title, detail: report(detail) };
+    case 'workflow': case 'look': case 'design': case 'disclosure': return { title, detail: report(detail) };
     case 'session': return { title: retold(language, title, ['Unterbrochener Agentenlauf: {0}']) ?? title, detail: report(detail) };
     case 'plan': return { title, detail: retold(language, detail, ['Planzeile {0}: {1}']) ?? detail };
     case 'guest': return { title, detail: retold(language, detail, ['Gastfeedback von {0}: {1}']) ?? detail };

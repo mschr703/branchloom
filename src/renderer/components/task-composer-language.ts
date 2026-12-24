@@ -4,10 +4,10 @@ import type { LanguagePreference } from '../language';
 import { teamFailure } from '../team-failure';
 
 const copy = {
-  heading: ['Neue Aufgabe', 'New task', 'Nouvelle tâche', '新任务', 'Новая задача'],
+  heading: ['Neue Karte', 'New card', 'Nouvelle carte', '新建卡片', 'Новая карточка'],
   close: ['Schließen, Entwurf behalten', 'Close and keep the draft', 'Fermer et garder le brouillon', '关闭并保留草稿', 'Закрыть, сохранив черновик'],
   title: ['Titel', 'Title', 'Titre', '标题', 'Название'],
-  titleMissing: ['Gib der Aufgabe einen Titel.', 'Give the task a title.', 'Donnez un titre à la tâche.', '请为任务填写标题。', 'Укажите название задачи.'],
+  titleMissing: ['Gib der Karte einen Titel.', 'Give the card a title.', 'Donnez un titre à la carte.', '请为卡片填写标题。', 'Укажите название карточки.'],
   description: ['Beschreibung', 'Description', 'Description', '描述', 'Описание'],
   descriptionHint: ['Was soll am Ende da sein? Was ist zu beachten?', 'What should exist in the end? What matters on the way?', 'Quel est le résultat attendu ? À quoi faut-il veiller ?', '最终要得到什么？需要注意什么？', 'Что должно получиться? Что важно учесть?'],
   write: ['Schreiben', 'Write', 'Écrire', '编写', 'Текст'],

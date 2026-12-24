@@ -2,9 +2,10 @@ import { languageLocale, type LanguagePreference } from '../language';
 import { RoleLibraryPanel } from './RoleLibraryPanel';
 import { shownFailure } from '../phrase-book';
 import { useUiLanguage } from '../ui-language';
+import { useEscape } from '../use-escape';
 import { agentLabels } from './agent-language';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Bot, Check, FileCode2, Pencil, Plus, Radar, RefreshCw, RotateCcw, Settings2, Terminal, Trash2 } from 'lucide-react';
+import { Bot, Check, FileCode2, Pencil, Plus, Radar, RefreshCw, RotateCcw, Settings2, Terminal, Trash2, X } from 'lucide-react';
 import type { AgentCapability, AgentCapabilityEvidence, AgentDetection, AgentPreset, ProjectSnapshot } from '../../shared/types';
 import { canAdvise } from '../../shared/advice';
 import { keptAgents, type AgentUse } from '../../shared/agent-removal';
@@ -99,6 +100,7 @@ function LocalAgentView({ libraryTarget, snapshot, mutate, onOpenBrowserSettings
   const [evidenceError, setEvidenceError] = useState('');
   const [selectedAgentId, setSelectedAgentId] = useState(agents[0]?.id ?? '');
   const [draft, setDraft] = useState<Draft | null>(null);
+  useEscape(draft !== null, () => setDraft(null));
   const [metadataEnabled, setMetadataEnabled] = useState<boolean | null>(null);
   const [metadataAvailable, setMetadataAvailable] = useState<boolean | null>(null);
   const [metadataAudit, setMetadataAudit] = useState<AgentCardMetadataAudit[]>([]);
@@ -290,7 +292,7 @@ function LocalAgentView({ libraryTarget, snapshot, mutate, onOpenBrowserSettings
       workspaceId={snapshot.team.workspaceId} suggestedAgent={proposedManager} onClose={() => setManagerChoice('')} />}
     {draft ? <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setDraft(null); }}>
       <form className="dialog" onSubmit={(event) => void save(event)}>
-        <div className="dialog-heading"><div><small>{t('profile')}</small><h2>{draft.id ? t('edit') : t('add')}</h2></div><button className="icon-button" type="button" onClick={() => setDraft(null)} aria-label={t('close')}>×</button></div>
+        <div className="dialog-heading"><h2>{draft.id ? t('edit') : t('add')}</h2><button className="icon-button" type="button" onClick={() => setDraft(null)} aria-label={t('close')}><X size={18} aria-hidden /></button></div>
         <AgentProfileFields draft={draft} onChange={setDraft} />
         {uses.length > 0 && <div className="agent-uses" role="alert"><p>{t('removeBlocked')}</p>
           <ul>{uses.map((use, index) => <li key={index}>{t(({ run: 'useRun', column: 'useColumn', workflow: 'useWorkflow' } as const)[use.kind])}: <strong>{use.name}</strong> · {use.project}</li>)}</ul></div>}

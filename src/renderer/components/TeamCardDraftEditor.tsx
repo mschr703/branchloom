@@ -5,6 +5,7 @@ import { projectMemberColor } from '../../shared/team-member-color';
 import type { LanguagePreference } from '../language';
 import { useUiLanguage } from '../ui-language';
 import { teamFailure } from '../team-failure';
+import { isTransportOutage } from '../failure-text';
 import { detailCopy } from './TeamCardBrief';
 import { draftLabels, type DraftText } from './team-draft-language';
 import './team-workspace-view.css';
@@ -516,14 +517,16 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
     </Fragment>);
 
   // Nobody writes here right now. A draft that says nothing needs no status of its own.
-  const quiet = collapsed || (embedded && status === 'saved' && !text);
+  // The card around it names a lost connection once. The state above the text stays, so nothing moves while someone types.
+  const outage = !!embedded && !!error && 'message' in error && isTransportOutage(error.message);
+  const quiet = collapsed || (embedded && (status === 'saved' || status === 'offline') && !text);
   return <section className="team-card-draft" aria-label={label('region', cardTitle)}>
-    <div className="team-card-draft-heading" hidden={quiet && !error}>{!embedded && <div>
+    <div className="team-card-draft-heading" hidden={quiet && (!error || outage)}>{!embedded && <div>
       {t ? <><h4>{t('draft')}</h4><p>{t('draftHint')}</p></> :
         <><h3>{cardTitle}</h3><p>{detailCopy(uiLanguage)('draftHint')}</p></>}
     </div>}
       <span className="team-card-save-state" data-state={error ? 'error' : status === 'saved' ? 'saved' : 'pending'} role="status">{label(status)}{revision && !embedded ? ` · ${label('version', revision)}` : ''}</span></div>
-    {!accessLost && !(quiet && collapsed) && <div className="team-card-presence" aria-live="polite">
+    {!accessLost && !(quiet && collapsed) && !(embedded && streamStatus === 'interrupted') && <div className="team-card-presence" aria-live="polite">
       <span className="team-card-presence-state" data-state={streamStatus}>{label(streamStatus)}</span>
       {streamStatus === 'live' && editors.length ? <span className="team-card-presence-editing" data-together={editors.length > 1}>
         {editors.length === 1 && label('editing')}{names(editors, true)}
@@ -546,7 +549,7 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
     {!canEdit ? <p className="team-workspace-muted">{label('readOnly')}</p> : null}
     {children}
     </div>
-    {error ? <div className="team-card-sync-error inline-error" role="alert"><p>{'key' in error ? label(error.key) : teamFailure(error.message, language ?? uiLanguage)}</p>
+    {error && !outage ? <div className="team-card-sync-error inline-error" role="alert"><p>{'key' in error ? label(error.key) : teamFailure(error.message, language ?? uiLanguage)}</p>
       {!accessLost && <p>{label('keep')}</p>}
       {(!ready || canEdit || conflictText !== null) && <button type="button" className="text-button" onClick={() => {
         if (conflictText !== null) {

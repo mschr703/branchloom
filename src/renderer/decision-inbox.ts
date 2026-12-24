@@ -7,13 +7,14 @@ import { workflowLabels } from './components/workflow-language';
 import type { LanguagePreference } from './language';
 import { shownFailure } from './phrase-book';
 import { queueCardsText } from './components/queue-cards-language';
-import { queueWorkflowIds } from '../shared/queue-cards';
+import { finishedCard, queueWorkflowIds } from '../shared/queue-cards';
 import type { ProjectSnapshot, Workflow } from '../shared/types';
 import { QUEUE_AT_LIMIT } from '../shared/usage-limit';
 
 export interface DecisionItem {
   id: string;
-  kind: 'workflow' | 'queue' | 'session' | 'card';
+  /** `look`: the agents of the card are done and a person should look at it. */
+  kind: 'workflow' | 'queue' | 'session' | 'card' | 'look';
   category: 'approval' | 'manual' | 'review' | 'paused';
   title: string;
   reason: string;
@@ -54,10 +55,16 @@ export function decisionItems(snapshot: ProjectSnapshot, language: LanguagePrefe
   const columns = new Map(snapshot.columns.map((column) => [column.id, column]));
   const cards = new Map(snapshot.cards.map((card) => [card.id, card]));
   const agents = new Map(snapshot.agents.map((agent) => [agent.id, agent]));
-  const workflows = snapshot.workflows
+  const open = snapshot.workflows
     // Its card already asks, or says when it goes on.
     .filter((workflow) => !workflow.queueSkip && !workflow.limitWait && (workflow.state === 'paused' || refused(workflow)))
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const finished = open.filter(finishedCard).flatMap((workflow): DecisionItem[] => {
+    const card = cards.get(workflow.cardIds[0]!);
+    return card && !card.archivedAt ? [{ id: `look:${workflow.id}`, kind: 'look', category: 'review', title: card.title, reason: '',
+      context: columns.get(card.columnId)?.name ?? null, nextAction: '', updatedAt: workflow.updatedAt, workflowId: workflow.id, sessionId: null, cardId: card.id }] : [];
+  });
+  const workflows = open.filter((workflow) => !finishedCard(workflow))
     .map((workflow): DecisionItem => {
       const step = workflow.steps[workflow.currentStep];
       const column = step ? columns.get(step.columnId) : null;
@@ -107,7 +114,7 @@ export function decisionItems(snapshot: ProjectSnapshot, language: LanguagePrefe
       context: [usageLimitCopy(language).reached, agents.get(session.agentId)?.name].filter(Boolean).join(' · '),
       nextAction: limitReason(language, wait), updatedAt: wait.reachedAt, workflowId: null, sessionId: session.id, cardId: card.id }] : [];
   });
-  const others = [...interruptions, ...limits, ...waiting, ...workflows];
+  const others = [...interruptions, ...limits, ...waiting, ...workflows, ...finished];
   if (snapshot.queue.state !== 'paused') return others;
   const taken = queueWorkflowIds(snapshot.queue).flatMap((id) => snapshot.workflows.find((workflow) => workflow.id === id) ?? []);
   if (taken.some((workflow) => workflow.limitWait) && snapshot.queue.pauseReason?.startsWith(QUEUE_AT_LIMIT)) return others;

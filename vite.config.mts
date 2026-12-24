@@ -12,7 +12,8 @@ export default defineConfig({
     config({ root }, { command }) {
       // Reusing this config to bundle a different renderer must not label it with this checkout's commit.
       const ownBuild = command === 'build' && root && resolve(root) === resolve(source, 'src/renderer');
-      return { define: { __BRANCHLOOM_CORE_REVISION__: JSON.stringify(ownBuild ? publicCoreRevision(source) : null) } };
+      return { define: { __BRANCHLOOM_CORE_REVISION__: JSON.stringify(ownBuild ? publicCoreRevision(source) : null) },
+        ...(ownBuild && { build: { rollupOptions: { input: ['index.html', 'question.html'].map(page => resolve(source, 'src/renderer', page)) } } }) };
     },
   }],
   root: 'src/renderer',

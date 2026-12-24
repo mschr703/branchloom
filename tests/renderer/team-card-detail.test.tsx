@@ -152,29 +152,36 @@ it('shows readers the priority as a fact instead of a field', async () => {
   expect(facts()).toEqual([]);
 });
 
-it('names the chosen agent beside the next step and leads to the start', async () => {
+it('asks for the agent once, right above the start', async () => {
   const f = await open();
-  const choice = () => f.panel().querySelector<HTMLButtonElement>('.team-card-agent button');
+  const choice = () => f.panel().querySelector<HTMLSelectElement>('.remote-member-worker-agent select')!;
   await f.openCard(price);
   // Nothing was chosen on this device. The first profile in the list is not a choice.
-  expect(choice()?.textContent).toBe('Agent wählen…');
-  await act(async () => {
-    const select = f.panel().querySelector<HTMLSelectElement>('.remote-member-worker-agent select')!;
-    select.value = uuid(12); select.dispatchEvent(new Event('change', { bubbles: true }));
-  });
-  expect(choice()?.textContent).toBe('Local Codex · CLI-Standard');
-  await f.click(choice());
-  expect(document.activeElement).toBe(f.panel().querySelector('.remote-card-execution h4'));
+  expect(choice().selectedOptions[0]!.textContent).toBe('Agent wählen…');
+  await act(async () => { choice().value = uuid(12); choice().dispatchEvent(new Event('change', { bubbles: true })); });
+  expect(choice().selectedOptions[0]!.textContent).toContain('Local Codex');
+  expect(f.panel().textContent!.split('Agent für diesen Lauf')).toHaveLength(2);
 });
 
 it('starts with the agent saved for this project and shows none without the right to start', async () => {
   localStorage.setItem(memberAgentPreferenceKey(workspaceId, projectId, memberId), uuid(12));
   const owner = await open();
   await owner.openCard(price);
-  expect(owner.panel().querySelector('.team-card-agent')?.textContent).toBe('Agent für diesen LaufLocal Codex · CLI-Standard');
+  expect(owner.panel().querySelector<HTMLSelectElement>('.remote-member-worker-agent select')!.value).toBe(uuid(12));
   const other = await open({ role: 'developer' });
   await other.openCard(price);
-  expect(other.panel().querySelector('.team-card-agent')).toBeNull();
+  expect(other.panel().querySelector('.remote-member-worker-agent')).toBeNull();
+});
+
+it('keeps person, priority and column on top and folds the rare fields', async () => {
+  const f = await open();
+  await f.openCard(price);
+  expect([...f.panel().querySelectorAll('.team-card-fields label')].map(label => label.firstChild!.textContent!.trim())).toEqual(['Zuständig', 'Priorität', 'Spalte']);
+  const more = f.panel().querySelector<HTMLDetailsElement>('.team-card-more')!;
+  expect(more.open).toBe(false);
+  expect(more.querySelector('summary')!.textContent).toBe('Titel, Planung, Agent und Branch');
+  expect(more.querySelector('.team-card-title-control')).not.toBeNull();
+  expect(more.compareDocumentPosition(f.panel().querySelector('.remote-card-execution')!)).toBe(Node.DOCUMENT_POSITION_PRECEDING);
 });
 
 it('marks only the planning area as such on a board card', async () => {

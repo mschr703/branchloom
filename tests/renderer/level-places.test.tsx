@@ -81,6 +81,7 @@ it('says for each program what an unconfirmed level means, and only once one is 
     return <div><AgentModelFields profile={profile} model="" effort={effort} codex={codex} place="card-run" name="Umsetzung" onModel={() => undefined} onEffort={setEffort} /></div>;
   }
   const hints: Record<string, string> = { claude: 'nächste niedrigere', antigravity: 'Fehler', codex: 'erst beim Start' };
+  const suggested: Record<string, string[]> = { claude: ['opus', 'sonnet', 'haiku', 'fable'], antigravity: [], codex: ['model-a'] };
   for (const [kind, words] of Object.entries(hints)) {
     const host = await mount(<Fields profile={agent(kind, kind as AgentPreset['kind'])} />);
     const level = host.querySelector('select')!;
@@ -88,8 +89,8 @@ it('says for each program what an unconfirmed level means, and only once one is 
     expect(host.querySelector('.agent-setup-hint')).toBeNull();
     await set(level, 'xhigh');
     expect(host.querySelector('.agent-setup-hint')!.textContent).toContain(words);
-    // Names of Codex models do not belong to another program.
-    expect(host.querySelectorAll('datalist option')).toHaveLength(kind === 'codex' ? 1 : 0);
+    // The names of one program do not belong to another.
+    expect([...host.querySelectorAll('datalist option')].map(option => option.getAttribute('value'))).toEqual(suggested[kind]);
   }
 });
 

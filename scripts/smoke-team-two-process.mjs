@@ -768,11 +768,14 @@ try {
     const card = document.querySelector('.remote-team-card-detail');
     const settled = () => new Promise((resolve) => setTimeout(resolve, 400));
     await settled();
+    // Low enough to scroll, however little the card has to say.
+    card.style.height = '260px';
     card.scrollTop = card.scrollHeight;
     await settled();
     const tabs = card.querySelector('.card-tabs-bar').getBoundingClientRect(), edge = card.getBoundingClientRect().top;
     const result = { rolled: Math.round(card.scrollTop), edge, tabs: tabs.top,
       covered: Boolean(document.elementFromPoint(tabs.left + 30, edge + 4)?.closest('.card-tabs-bar')) };
+    card.style.height = '';
     card.scrollTop = 0;
     return result;
   })()`);
@@ -907,7 +910,9 @@ try {
   await stop(owner, crashOwner);
   owner = null;
   try {
-    await waitFor(() => member.page.evaluate(`document.querySelector('.team-card-presence')?.textContent.includes('unterbrochen')`),
+    // The card says it once. The line about who is here goes, because nobody knows it any more.
+    await waitFor(() => member.page.evaluate(`document.querySelector('.remote-team-board-error')?.textContent.includes('Verbindung unterbrochen') &&
+      !document.querySelector('.team-card-presence')`),
       'member disconnect after owner exit', 30_000);
   } catch (error) {
     const state = await member.page.evaluate(`({ presence: document.querySelector('.team-card-presence')?.textContent,

@@ -6,7 +6,7 @@ import { agentForEntry, agentForStep, cardAgentChoice, launchSettings, setCardAg
 import { ProjectQueueEngine } from '../../src/main/queue';
 import { queueStartPreview, startReviewedProjectQueue } from '../../src/main/queue-start-review';
 import { StudioStore } from '../../src/main/store';
-import { DONE_MARKER, SessionRunner } from '../../src/main/cli';
+import { DONE_MARKER, SessionRunner, runLaunchSettings } from '../../src/main/cli';
 import { WorkflowEngine } from '../../src/main/workflows';
 import type { WorkflowStep } from '../../src/shared/types';
 
@@ -58,6 +58,18 @@ describe('agent of one card', () => {
 
     expect(choose(null)).toBeNull();
     expect(cardAgentChoice(store.db, card.id)).toBeNull();
+    store.close();
+  });
+
+  it('puts model and level of one start before the saved ones and checks them', () => {
+    const { store, builder, agent } = fixture();
+    const saved = { model: 'card-model', effort: 'low' as const };
+    expect(runLaunchSettings(builder, saved, {})).toEqual(saved);
+    expect(runLaunchSettings(builder, saved, { effort: 'high' })).toEqual({ model: 'card-model', effort: 'high' });
+    expect(runLaunchSettings(builder, saved, { model: ' other ' })).toEqual({ model: 'other', effort: 'low' });
+    expect(() => runLaunchSettings(builder, saved, { model: '--danger' })).toThrow();
+    expect(() => runLaunchSettings(agent('Claude', 'claude'), saved, { effort: 'ultra' })).toThrow();
+    expect(() => runLaunchSettings(agent('Own', 'custom'), saved, { model: 'x' })).toThrow();
     store.close();
   });
 

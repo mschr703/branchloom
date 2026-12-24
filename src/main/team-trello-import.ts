@@ -37,8 +37,9 @@ async function inspect(input: TeamTrelloInput, trello?: Reader) {
       [title,description,listName??''].some(text=>/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\ud800-\udfff]/u.test(text));
     const reason = restricted ? 'Sensitive content' : malformed ? 'Invalid text' : card.reason ??
       (title.length > 160 || description.length > IDEA_NOTES_LIMIT || (listName?.length ?? 0) > 160 ? 'Text exceeds team limits' : null);
-    // Keep private exports out of IPC results as well as requests to the team server.
-    return {sourceId,title:restricted?'…':title,description:restricted?'':description,listName:restricted?null:listName,
+    // The person has to find the card in Trello. Only what looks like a secret itself stays out of the result.
+    const shown = (text: string) => suspiciousTeamPlanText(text) ? '…' : text;
+    return {sourceId,title:shown(title),description:restricted?'':description,listName:listName && shown(listName),
       archived:card.archived,eligible:!reason,reason,labels:[],labelNote:null,listId:null,
       importedIdeaId:null,importedCardId:null};
   });

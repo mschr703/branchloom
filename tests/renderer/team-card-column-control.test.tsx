@@ -125,23 +125,23 @@ it.each(['revoked', 'auto-start enabled', 'disabled', 'removed', 'new revision']
     try {
       render(false);
       const select = host.querySelector('select')!;
-      const button = host.querySelector('button')!;
+      const button = () => host.querySelector('button');
+      expect(button()).toBeNull();
       const choose = (id: string) => act(() => {
         select.value = id;
         select.dispatchEvent(new Event('change', { bubbles: true }));
       });
       choose('target');
-      expect(button.disabled).toBe(false);
+      expect(button()!.disabled).toBe(false);
       render(true);
       expect(select.disabled).toBe(change === 'disabled');
       expect(select.value).toBe('todo');
       expect(host.querySelector('.team-card-start-warning')).toBeNull();
-      expect(button.disabled).toBe(true);
+      expect(button()).toBeNull();
       expect(host.querySelector('[role=status]')?.textContent.includes('Wähle die Spalte noch einmal.') ?? false).toBe(change !== 'disabled');
       if (change === 'revoked') expect(host.querySelector('option[value=target]')).toBeNull();
-      act(() => button.click());
       render(false);
-      expect(button.disabled).toBe(true);
+      expect(button()).toBeNull();
       expect(move).not.toHaveBeenCalled();
       render(true);
       if (change === 'disabled') return;
@@ -149,7 +149,8 @@ it.each(['revoked', 'auto-start enabled', 'disabled', 'removed', 'new revision']
       choose(auto ? 'target' : 'manual');
       expect(host.textContent).not.toContain('noch einmal');
       expect(Boolean(host.querySelector('.team-card-start-warning'))).toBe(auto);
-      await act(async () => { button.click(); button.click(); });
+      const again = button()!;
+      await act(async () => { again.click(); again.click(); });
       expect(move).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
         columnId: auto ? 'target' : 'manual', expectedAutoStart: auto, expectedRevision: change === 'new revision' ? 5 : 4,
       }));

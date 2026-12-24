@@ -1,6 +1,7 @@
 .language-suggestion {
   position: fixed;
-  z-index: 109;
+  /* Below dialogs and drawers (50), so the offer never covers what the person is doing. */
+  z-index: 45;
   right: 16px;
   bottom: 16px;
   display: grid;

@@ -6,6 +6,8 @@ const copy = {
   talk: ['Gespräch', 'Discussion', 'Discussion', '讨论', 'Обсуждение'],
   review: ['Prüfung', 'Review', 'Vérification', '审核', 'Проверка'],
   more: ['Mehr', 'More', 'Plus', '更多', 'Ещё'],
+  furtherDetails: ['Titel, Planung, Agent und Branch', 'Title, planning, agent and branch', 'Titre, planification, agent et branche', '标题、规划、代理和分支',
+    'Название, планирование, агент и ветка'],
   open: ['{0} offen', '{0} open', '{0} en attente', '{0} 项待处理', 'Открыто: {0}'],
   talkEmpty: ['Zu dieser Karte gibt es noch kein Gespräch.', 'There is no discussion about this card yet.',
     'Aucune discussion sur cette carte pour le moment.', '此卡片还没有讨论。', 'По этой карточке пока нет обсуждения.'],

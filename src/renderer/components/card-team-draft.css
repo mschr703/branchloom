@@ -21,4 +21,6 @@
 .card-drawer .card-metadata-group .team-card-priority { margin: 0; padding: 0; border: 0; }
 .card-drawer .card-metadata-group .team-card-priority label { flex: 1 1 160px; min-width: 0; }
 .card-drawer .card-metadata-group .team-card-priority select { min-width: 0; }
-.card-drawer .card-metadata-group[data-team-revision] .card-metadata-fields { grid-template-columns: minmax(0, 1fr); }
+.card-drawer .card-metadata-group[data-team-revision] .card-metadata-fields { align-items: start; }
+.card-drawer .card-metadata-group[data-team-revision] .card-metadata-fields > * { min-width: 0; margin: 0; }
+@media (max-width: 420px) { .card-drawer .card-metadata-group[data-team-revision] .card-metadata-fields { grid-template-columns: minmax(0, 1fr); } }

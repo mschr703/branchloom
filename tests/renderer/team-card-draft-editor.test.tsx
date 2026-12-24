@@ -66,6 +66,31 @@ it('keeps the drawer focused on other collaborators and separates draft text fro
   } finally { await view.cleanup(); }
 });
 
+it('stays quiet inside a card that names the lost connection itself, and keeps what was typed', async () => {
+  const outage = new Error("Error invoking remote method 'studio:updateTeamCardDraft': Error: Hosted team: Coordinator is unavailable.");
+  const view = setup(vi.fn().mockRejectedValue(outage));
+  try {
+    await act(async () => { view.root.render(<TeamCardDraftEditor workspaceId="workspace" projectId="project"
+      cardId="card" cardTitle="Example" canEdit embedded ownMemberId="member-a" language="de" />); });
+    await act(async () => { view.emit({ type: 'connected' }); setInput(view.host.querySelector('textarea')!, 'Offline note'); });
+    await act(async () => { view.emit({ type: 'error', message: 'Connection lost' }); });
+    expect(view.host.querySelector('textarea')!.value).toBe('Offline note');
+    expect(view.host.querySelector('[role="alert"]')).toBeNull();
+    expect(view.host.textContent).not.toContain('Live-Verbindung unterbrochen');
+    expect(view.host.querySelector('.team-card-save-state')!.textContent).toBe('Nicht synchronisiert');
+  } finally { await view.cleanup(); }
+});
+
+it('still names any other refusal inside a card', async () => {
+  const view = setup(vi.fn().mockRejectedValue(new Error('Draft storage is full.')));
+  try {
+    await act(async () => { view.root.render(<TeamCardDraftEditor workspaceId="workspace" projectId="project"
+      cardId="card" cardTitle="Example" canEdit embedded ownMemberId="member-a" language="de" />); });
+    await act(async () => { setInput(view.host.querySelector('textarea')!, 'Note'); });
+    expect(view.host.querySelector('[role="alert"]')).not.toBeNull();
+  } finally { await view.cleanup(); }
+});
+
 it('shows only authenticated current viewers while the live card stream is connected', async () => {
   const view = setup();
   const colorRoster: TeamProjectMember[] = [{ id: 'member-a', displayName: 'Alex', role: 'editor', roleRevision: 0,

@@ -54,6 +54,10 @@
 .review-skill-body details p { margin-top: 8px; }
 .review-skill-body details label { display: grid; gap: 5px; margin-block: 12px; }
 .review-skill-body details input { width: 100%; min-width: 0; padding: 7px 8px; }
+.review-skill-body details .review-skill-file { display: inline-flex; width: fit-content; cursor: pointer; }
+.review-skill-body details .review-skill-file input { position: absolute; width: 1px; padding: 0; }
+.review-skill-file:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
+.review-skill-file:has(:disabled) { opacity: .55; cursor: default; }
 .review-skill-lines { max-height: min(35vh, 360px); overflow-y: auto; margin-block: 12px; }
 .review-skill-lines label { padding: 6px 4px; display: flex; align-items: baseline; gap: 10px; cursor: pointer; }
 .review-skill-lines input[type=checkbox] { margin: 0; height: 15px; width: 15px; flex-shrink: 0; }

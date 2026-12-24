@@ -20,7 +20,8 @@ export const cardText = phraseBook({
   Stand: ['Status', 'État', '状态', 'Состояние'],
   Archiviert: ['Archived', 'Archivée', '已归档', 'В архиве'],
   Zuständigkeit: ['Responsible', 'Responsable', '负责人', 'Ответственный'],
-  'Spaltenagent für einen Start:': ['Column agent for a start:', 'Agent de la colonne pour un démarrage :', '启动时使用的列智能体：', 'Агент столбца для запуска:'],
+  'Agent': ['Agent', 'Agent', '智能体', 'Агент'],
+  'von der Spalte': ['from the column', 'défini par la colonne', '来自该列', 'задан столбцом'],
   'Geplanter Schritt': ['Planned step', 'Étape prévue', '计划步骤', 'Запланированный шаг'],
   'Nächster Hinweis': ['Next hint', 'Prochain conseil', '下一步提示', 'Следующая подсказка'],
   'Planung gespeichert.': ['Planning saved.', 'Planification enregistrée.', '计划已保存。', 'План сохранён.'],
@@ -381,7 +382,7 @@ export const cardText = phraseBook({
   'Dieselbe Adresse erneut prüfen': ['Check the same address again', 'Revérifier la même adresse', '再次检查同一地址', 'Проверить тот же адрес ещё раз'],
   'Den Vertrag und die lokale Adresse kannst du unter „Agenten“ → „Gemeinsamer API-Vertrag“ einrichten.': ['You can set up the contract and the local address under “Agents” → “Shared API contract”.', 'Le contrat et l’adresse locale se configurent dans « Agents » → « Contrat d’API partagé ».', '您可以在“智能体”→“共享 API 契约”中设置契约和本地地址。', 'Контракт и локальный адрес можно настроить в разделе «Агенты» → «Общий API-контракт».'],
   'Auftrag und Startvoraussetzungen des fest gewählten Agenten prüfen.': ['Check the task and start conditions of the fixed agent.', 'Vérifiez la tâche et les conditions de démarrage de l’agent fixé.', '检查固定智能体的任务和启动条件。', 'Проверьте задание и условия запуска закреплённого агента.'],
-  'Fest gewählter Agent für einen Start:': ['Fixed agent for one start:', 'Agent fixé pour un démarrage :', '单次启动的固定智能体：', 'Закреплённый агент для одного запуска:'],
+  'für diese Karte gewählt': ['chosen for this card', 'choisi pour cette carte', '为此卡片选择', 'выбран для этой карточки'],
 }, cardMessages);
 
 export const useCardText = cardText.useText;

@@ -185,6 +185,12 @@ export function stepLaunchOverrides(
   return { model: step?.model ?? inherited.model, effort: step?.effort ?? inherited.effort };
 }
 
+/** What somebody set for this one start comes before the choice of the card and its column. */
+export function runLaunchSettings(agent: AgentPreset, saved: { model: string | null; effort: ColumnEffort | null }, input: Pick<CardStartRequest, 'model' | 'effort'>) {
+  const own = columnSettings(agent.kind, input.model, input.effort);
+  return { model: own.model ?? saved.model, effort: own.effort ?? saved.effort };
+}
+
 function refuseSurplus(surplus: number): void {
   if (surplus) throw new Error(`Der Startauftrag ist um ${surplus} Zeichen zu lang. Kürze Beschreibung, eigenen Auftrag, Kriterien oder ausgewähltes Wissen.`);
 }
@@ -392,7 +398,8 @@ export class SessionRunner {
     if (onlyReads) readOnlyAgent(agent);
     const withoutHelpers = input.readOnly || onlyReads;
     // A workflow step with its own agent decides for itself. Any other start uses what this card or its column says.
-    const launchOverrides = input.overrides ? stepLaunchOverrides(column, agent, input.overrides) : launchSettings(this.store, card.id, agent);
+    const launchOverrides = input.overrides ? stepLaunchOverrides(column, agent, input.overrides)
+      : runLaunchSettings(agent, launchSettings(this.store, card.id, agent), input);
     if (this.store.latestSession(card.id)?.state === 'running') throw new Error('An agent is already running for this card');
     if (this.store.projectQueue(project.id).state === 'running' && this.store.activeSessionForProject(project.id) && queueWidth(this.store, project.id).cards === 1) {
       throw new Error('In der aktiven Projektwarteschlange läuft bereits ein Agent.');

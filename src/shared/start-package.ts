@@ -1,6 +1,7 @@
 import type { CardMemorySelection } from './card-memory';
 import type { ReferenceChoice } from './card-reference';
 import type { WorkerStep } from './team-worker-step';
+import type { ColumnEffort } from './types';
 
 /** Everything a card can hand to an agent at the start, in the order of the text. */
 export const startPartIds = ['title', 'area', 'description', 'conversation', 'own-task', 'criteria', 'stage', 'rework', 'next-step', 'split',
@@ -79,6 +80,9 @@ export interface MemberStartRequest {
 export interface CardStartRequest {
   cardId: string;
   agentId?: string;
+  /** For this start only. Without them the card, its column or the profile decides. */
+  model?: string;
+  effort?: ColumnEffort;
   prompt?: string;
   mode?: 'interactive' | 'one-shot';
   useWorktree?: boolean;

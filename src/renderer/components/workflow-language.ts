@@ -118,7 +118,6 @@ const labels = {
     ru: 'Свяжите карточки или спланируйте шаги для каждой задачи. Черновики не запускают агентов.',
   },
   create: { de: 'Neuer Workflow', en: 'New workflow', fr: 'Nouveau flux', 'zh-CN': '新建工作流', ru: 'Новый процесс' },
-  queueDecision: { de: 'QUEUE-ENTSCHEIDUNG', en: 'Queue decision', fr: 'Décision sur la file', 'zh-CN': '队列决策', ru: 'Решение по очереди' },
   skip: { de: 'Karte überspringen', en: 'Skip card', fr: 'Ignorer la carte', 'zh-CN': '跳过卡片', ru: 'Пропустить карточку' },
   close: { de: 'Schließen', en: 'Close', fr: 'Fermer', 'zh-CN': '关闭', ru: 'Закрыть' },
   skipInfo: {
@@ -138,7 +137,6 @@ const labels = {
   },
   cancel: { de: 'Abbrechen', en: 'Cancel', fr: 'Annuler', 'zh-CN': '取消', ru: 'Отмена' },
   deleteTitle: { de: 'Workflow-Entwurf löschen', en: 'Delete workflow draft', fr: 'Supprimer le brouillon de flux', 'zh-CN': '删除工作流草稿', ru: 'Удалить черновик процесса' },
-  deleteHeading: { de: 'ENTWURF ENTFERNEN', en: 'Remove draft', fr: 'Retirer le brouillon', 'zh-CN': '移除草稿', ru: 'Удаление черновика' },
   deleteQuestion: {
     de: 'Workflow-Entwurf löschen?',
     en: 'Delete workflow draft?',
@@ -417,7 +415,6 @@ const labels = {
   start: { de: 'Starten', en: 'Start', fr: 'Démarrer', 'zh-CN': '启动', ru: 'Запустить' },
   edit: { de: 'Entwurf bearbeiten', en: 'Edit draft', fr: 'Modifier le brouillon', 'zh-CN': '编辑草稿', ru: 'Изменить черновик' },
   delete: { de: 'Entwurf löschen', en: 'Delete draft', fr: 'Supprimer le brouillon', 'zh-CN': '删除草稿', ru: 'Удалить черновик' },
-  newRoute: { de: 'NEUER ABLAUF', en: 'New route', fr: 'Nouveau parcours', 'zh-CN': '新建路径', ru: 'Новый маршрут' },
   editWorkflow: { de: 'Workflow-Entwurf bearbeiten', en: 'Edit workflow draft', fr: 'Modifier le brouillon de flux', 'zh-CN': '编辑工作流草稿', ru: 'Изменить черновик процесса' },
   createTitle: { de: 'Workflow erstellen', en: 'Create workflow', fr: 'Créer un flux', 'zh-CN': '创建工作流', ru: 'Создать процесс' },
   name: { de: 'Name', en: 'Name', fr: 'Nom', 'zh-CN': '名称', ru: 'Название' },

@@ -315,7 +315,6 @@ const labels = {
     'zh-CN': 'CLI 智能体可以更改项目文件夹中的文件并访问网络。请仅使用可信的程序和模型。',
     ru: 'CLI-агенты могут изменять файлы проекта и обращаться к сети. Используйте только доверенные программы и модели.',
   },
-  profile: { de: 'Agentenprofil', en: 'Agent profile', fr: 'Profil de l’agent', 'zh-CN': '智能体配置', ru: 'Профиль агента' },
   edit: { de: 'Agent bearbeiten', en: 'Edit agent', fr: 'Modifier l’agent', 'zh-CN': '编辑智能体', ru: 'Изменить агента' },
   close: { de: 'Schließen', en: 'Close', fr: 'Fermer', 'zh-CN': '关闭', ru: 'Закрыть' },
   cancel: { de: 'Abbrechen', en: 'Cancel', fr: 'Annuler', 'zh-CN': '取消', ru: 'Отмена' },

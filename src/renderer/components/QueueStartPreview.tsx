@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { X } from 'lucide-react';
 import type { QueueStartReview } from '../../shared/queue-start-review';
 import { languageLocale, type LanguagePreference } from '../language';
 import { workflowLabels } from './workflow-language';
@@ -120,7 +121,7 @@ function QueueStartDialog({ projectId, templateId, hours, endAt, language = 'de'
 
   return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !starting) onClose(); }}>
     <section className="dialog queue-start-review" ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="queue-start-title">
-      <header className="queue-start-heading"><div><h2 id="queue-start-title" ref={headingRef} tabIndex={-1}>{s('Projektlauf prüfen')}</h2><p>{s('Erst mit „Starten“ beginnt ein Agent.')}</p></div><button className="icon-button" type="button" onClick={onClose} disabled={starting} aria-label={s('Schließen')}>×</button></header>
+      <header className="queue-start-heading"><div><h2 id="queue-start-title" ref={headingRef} tabIndex={-1}>{s('Projektlauf prüfen')}</h2><p>{s('Erst mit „Starten“ beginnt ein Agent.')}</p></div><button className="icon-button" type="button" onClick={onClose} disabled={starting} aria-label={s('Schließen')}><X size={18} aria-hidden /></button></header>
       {review ? <>
         {review.begun.length ? <div className="queue-start-scope" data-queue="begun"><strong>{c('Schon begonnen')}</strong>
           <ul>{review.begun.map(card => <li key={card.id}>{card.title} · {c(card.setAside ? 'wird zur Seite gelegt' : 'geht weiter')}</li>)}</ul>

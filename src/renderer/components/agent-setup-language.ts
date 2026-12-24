@@ -20,6 +20,7 @@ const copy = {
   modelFor: row('Modell für {0}', 'Model for {0}', 'Modèle pour {0}', '“{0}”的模型', 'Модель для «{0}»'),
   levelFor: row('Denkstufe für {0}', 'Reasoning level for {0}', 'Niveau de raisonnement pour {0}', '“{0}”的推理强度', 'Глубина рассуждений для «{0}»'),
   column: row('Spalte', 'column', 'colonne', '来自列', 'из столбца'),
+  card: row('Karte', 'card', 'carte', '来自卡片', 'из карточки'),
   profile: row('Profil', 'profile', 'profil', '来自配置', 'из профиля'),
   unverified: row('nicht bestätigt', 'not verified', 'non confirmé', '未确认', 'не подтверждено'),
   checking: row('Denkstufen werden geprüft …', 'Checking reasoning levels…', 'Vérification des niveaux…', '正在检查推理强度…', 'Проверка уровней…'),

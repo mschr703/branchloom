@@ -11,6 +11,7 @@ import { inboxFirstPageChanged, useVisibleInboxRefresh } from '../inbox-refresh'
 import { notifyInboxChanged } from '../decision-navigation';
 import { AgentIdentity } from './AgentIdentity';
 import { DecisionParts } from './DecisionParts';
+import { FinishedCards } from './FinishedCards';
 import { ListGlide } from './ListGlide';
 import { GlobalTeamPlanRequests } from './GlobalTeamPlanRequests';
 
@@ -117,6 +118,7 @@ export function CrossProjectInbox({ onOpen, onOpenTeamPlanRequest }: { onOpen: (
     finally { if (generation.current === current) setBusy(null); }
   }
 
+  const finished = visiblePage?.items.filter(item => item.kind === 'look') ?? [], others = visiblePage?.items.filter(item => item.kind !== 'look') ?? [];
   const filtering = category !== 'all' || Boolean(query.trim());
   return <DecisionParts scope="all" own={visiblePage?.items.length || filtering || error || updateAvailable ? 'open' : visiblePage ? 'quiet' : 'loading'}><section className="cross-project-inbox" aria-label={t.across}>
     {(filtering || (visiblePage?.items.length ?? 0) > 4) && <div className="decision-controls">
@@ -129,7 +131,7 @@ export function CrossProjectInbox({ onOpen, onOpenTeamPlanRequest }: { onOpen: (
     {!visiblePage && !error && filtering ? <p className="section-copy" role="status">{t.loadingAll}</p> : null}
     {onOpenTeamPlanRequest && (category === 'all' || category === 'approval') ? <GlobalTeamPlanRequests query={query} onOpen={onOpenTeamPlanRequest} /> : null}
     {filtering && visiblePage?.items.length === 0 ? <p className="decision-empty" role="status">{t.noResults}</p> : null}
-    {visiblePage?.items.length ? <div className="decision-list" aria-label={t.openAll}>{visiblePage.items.map((item) => ({ item, text: inboxEntry(language, item) })).map(({ item, text }) => <article data-glide className="decision-item" data-global-inbox-id={item.id} key={item.id}>
+    {others.length ? <div className="decision-list" aria-label={t.openAll}>{others.map((item) => ({ item, text: inboxEntry(language, item) })).map(({ item, text }) => <article data-glide className="decision-item" data-global-inbox-id={item.id} key={item.id}>
       <div className="decision-item-body">
         <div className="decision-meta">
           <span className="decision-kind">{labels[item.kind]}{item.kind === 'workflow' && ` · ${t[item.category]}`}</span>
@@ -147,6 +149,8 @@ export function CrossProjectInbox({ onOpen, onOpenTeamPlanRequest }: { onOpen: (
         </button> : null}
       </div>
     </article>)}</div> : null}
+    <FinishedCards cards={finished.map(item => ({ id: item.id, title: item.title, place: item.projectName, at: item.recordedAt }))}
+      onOpen={id => onOpen(finished.find(item => item.id === id)!)} />
     {visiblePage?.hasMore ? <div className="decision-review-more"><p>{t.more}</p><button className="secondary-button" type="button" disabled={loadingMore} onClick={() => void loadMore()}>{loadingMore ? t.loading : t.older}</button></div> : null}
     {visiblePage?.limitReached ? <p className="inline-note" role="status">{t.limit}</p> : null}
     <ListGlide within=".decision-page" on={visiblePage?.items.map(item => item.id).join() ?? ''} />

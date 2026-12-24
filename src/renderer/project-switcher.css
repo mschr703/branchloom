@@ -27,7 +27,7 @@
 .project-switcher-organize form button, .project-switcher-heading form button { display: grid; place-items: center; width: 32px; height: 31px; margin-left: 4px; color: var(--accent); }
 .project-switcher-list { min-height: 0; overflow-y: auto; scrollbar-width: thin; }
 .project-switcher-list section + section { margin-top: 5px; }
-.project-switcher-heading { display: flex; align-items: center; gap: 4px; min-height: 27px; padding: 5px 7px 2px; color: var(--muted); font-size: 10px; font-weight: 700; letter-spacing: .045em; text-transform: uppercase; }
+.project-switcher-heading { display: flex; align-items: center; gap: 4px; min-height: 27px; padding: 5px 7px 2px; color: var(--muted); font-size: 11px; font-weight: 600; }
 .project-switcher-heading > span, .project-switcher-heading form { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .project-switcher-heading-actions { display: flex; }
 .project-switcher-heading-actions button { display: grid; place-items: center; width: 25px; height: 24px; }

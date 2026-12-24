@@ -287,7 +287,7 @@ export function TrelloImportPanel({ projectId, columns, mutate, onClose, destina
 
   return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && busy === null) onClose(); }}>
     <section className="dialog wide trello-import-dialog" role="dialog" aria-modal="true" aria-labelledby="trello-import-title">
-      <div className="dialog-heading"><div><small>{t(ideasTarget ? 'kickerIdeas' : 'kickerBoard')}</small><h2 id="trello-import-title">{t(ideasTarget ? 'titleIdeas' : 'titleBoard')}</h2></div><button className="icon-button" type="button" aria-label={t('close')} disabled={busy !== null} onClick={onClose}><X size={18} /></button></div>
+      <div className="dialog-heading"><h2 id="trello-import-title">{t(ideasTarget ? 'titleIdeas' : 'titleBoard')}</h2><button className="icon-button" type="button" aria-label={t('close')} disabled={busy !== null} onClick={onClose}><X size={18} /></button></div>
       <p className="field-help">{t('intro')}</p>
       <div className="trello-destination"><span>{t('where')}</span><div role="group" aria-label={t('destination')}><button type="button" aria-pressed={ideasTarget} disabled={busy !== null} onClick={() => switchTarget('ideas')}>{t('toIdeas')} <small>{t('toIdeasNote')}</small></button><button type="button" aria-pressed={!ideasTarget} disabled={busy !== null} onClick={() => switchTarget('cards')}>{t('toBoard')} <small>{t('toBoardNote')}</small></button></div><p>{t(ideasTarget ? 'ideasHint' : 'boardHint')}</p></div>
       <div className="trello-source-tabs" role="group" aria-label={t('source')}>{(connection?.connected || signInAvailable || !connection ? ['live', 'file'] as const : ['file', 'live'] as const).map(way =>

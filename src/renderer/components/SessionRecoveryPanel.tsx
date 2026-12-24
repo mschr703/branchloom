@@ -72,10 +72,13 @@ export function SessionRecoveryPanel({ session, card, columns, mutate }: { sessi
     setState(await window.studio.sessionRecovery(session.id).catch(() => state));
   }
 
-  return <section className="session-recovery" aria-label={t('Verbindung und Wiederaufnahme')} aria-live="polite">
-    <strong>{t('Verbindung und Wiederaufnahme')}</strong>
+  // A run that goes as it should needs no words. The facts stay one click away.
+  const news = state !== null && (state.signal === 'offline' || state.process === 'interrupted' || state.process === 'unconfirmed'
+    || state.sessionState === 'failed' || state.finalization?.gitCapture === 'failed' || state.autoReview?.state === 'skipped'
+    || Boolean(state.finalization?.stopRequestedAt && !state.finalization.processExitedAt));
+
+  return <section className="session-recovery" data-news={news || undefined} aria-label={t('Verbindung und Wiederaufnahme')} aria-live="polite">
     {error ? <p role="alert">{t('Netz- und Prozessstatus konnten gerade nicht gelesen werden. Der gespeicherte Terminalverlauf bleibt erhalten.')}</p> : null}
-    {!state && !error ? <p>{t('Netz- und Prozessstatus werden geprüft…')}</p> : null}
     {state?.answerPause ? <div className="session-answer-pause">
       <strong>{pause.pausedAfter(state.answerPause.minutes)}</strong>
       <blockquote>{state.answerPause.question}</blockquote>
@@ -88,7 +91,8 @@ export function SessionRecoveryPanel({ session, card, columns, mutate }: { sessi
     </div> : null}
     {session.limitWait && mutate ? <LimitWaitPanel key={session.id} language={t.language} wait={session.limitWait} projectId={session.projectId} sessionId={session.id}
       title={card?.title ?? ''} onDone={() => mutate(async () => undefined)} /> : null}
-    {state ? <SessionRecoveryDetails state={state} limited={Boolean(session.limitWait)} /> : null}
+    {state ? <details key={String(news)} className="session-recovery-facts" open={news}><summary>{t('Verbindung und Wiederaufnahme')}</summary>
+      <SessionRecoveryDetails state={state} limited={Boolean(session.limitWait)} /></details> : null}
     {state?.finalization?.stopRequestedAt && !state.finalization.processExitedAt && state.process === 'attached' && mutate
       ? <button type="button" className="secondary-button small" onClick={() => void mutate(() => window.studio.stopSession(session.id))}>{t('Stoppen erneut anfordern')}</button> : null}
     {state?.review?.eligible && card && mutate ? <div className="session-recovery-review">
@@ -109,11 +113,11 @@ export function SessionRecoveryDetails({ state, limited = false }: { state: Sess
   return <>
       <p>{t(state.signal === 'offline' ? 'Gerät meldet offline.' : 'Gerät meldet online.')} {t('Das Signal bestätigt keine Verbindung zum Modellanbieter.')}</p>
       <p>{t(state.finalization?.stopRequestedAt && !state.finalization.processExitedAt
-        ? state.process === 'attached' ? 'Stoppen angefordert. Der lokale PTY ist noch gebunden; das tatsächliche Prozessende ist nicht bestätigt.'
-          : 'Stoppen angefordert. Das tatsächliche Prozessende ist nicht bestätigt; nach einem Neustart kann Branchloom den früheren PTY nicht mehr prüfen.'
-        : state.process === 'attached' ? 'Der lokale PTY ist noch an Branchloom gebunden; der bisherige Lauf bleibt derselbe.'
-        : state.process === 'interrupted' ? 'Nach App-Neustart ist der frühere PTY nicht mehr an Branchloom gebunden. Prüfe Verlauf und Dateien vor einem neuen Start.'
-          : state.process === 'unconfirmed' ? 'Die Datenbank meldet einen Lauf, aber ein lokaler PTY ist nicht belegt. Starte nichts erneut, bevor du den Zustand geprüft hast.'
+        ? state.process === 'attached' ? 'Stoppen angefordert. Das Programm läuft noch, sein Ende ist nicht bestätigt.'
+          : 'Stoppen angefordert. Das Ende ist nicht bestätigt. Nach einem Neustart kann Branchloom das frühere Programm nicht mehr prüfen.'
+        : state.process === 'attached' ? 'Das Programm läuft auf diesem Gerät und ist mit Branchloom verbunden.'
+        : state.process === 'interrupted' ? 'Seit dem Neustart der App ist das frühere Programm nicht mehr mit Branchloom verbunden. Prüfe Verlauf und Dateien vor einem neuen Start.'
+          : state.process === 'unconfirmed' ? 'Hier ist ein Lauf vermerkt, aber kein laufendes Programm zu finden. Prüfe das, bevor du etwas neu startest.'
             : limited ? 'Der Lauf ist weder fertig noch fehlgeschlagen. Codex hat sein Nutzungslimit erreicht.'
             : state.sessionState === 'failed' ? 'Der Lauf ist mit Fehler beendet. Ob CLI, Modellanbieter oder Prozess die Ursache war, zeigt nur der gespeicherte Terminalverlauf.'
               : state.answerPause ? 'Der Lauf ist weder fertig noch fehlgeschlagen. Sein Prozess wurde für die Pause beendet.'
@@ -132,7 +136,7 @@ export function SessionRecoveryDetails({ state, limited = false }: { state: Sess
               : state.autoReview.reason === 'route' ? 'das gewählte Review-Ziel wurde geändert oder ist nicht mehr geeignet.'
                 : state.autoReview.reason === 'session' ? 'dieser Lauf entspricht nicht mehr dem direkten Codex-Einzelstart.'
                   : 'die Kartenverschiebung konnte nicht sicher gespeichert werden.'))}</p> : null}
-      {state.signal === 'offline' ? <p>{t('Automatische Workflow-Schritte und die Warteschlange werden pausiert. Ein bereits laufender PTY wird nicht automatisch gestoppt.')}</p> : null}
+      {state.signal === 'offline' ? <p>{t('Automatische Workflow-Schritte und die Warteschlange werden pausiert. Ein laufendes Programm wird nicht gestoppt.')}</p> : null}
       {state.events.length ? <details><summary>{t('Netzbeobachtungen ({0})', state.events.length)}</summary><ol>{state.events.slice(0, 6).map((event, index) => <li key={`${event.observedAt}-${index}`}>{time(event.observedAt)} · {t(event.signal === 'offline' ? 'offline' : 'online')}</li>)}</ol></details> : <p>{t('Für diesen Lauf ist noch kein Netzwechsel gespeichert.')}</p>}
     </>;
 }

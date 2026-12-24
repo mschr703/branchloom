@@ -71,5 +71,5 @@ it('keeps the German wording', async () => {
   for (const wording of ['Verbindung und Wiederaufnahme', 'Gerät meldet offline. Das Signal bestätigt keine Verbindung zum Modellanbieter.',
     'Für diesen Lauf wurde Stoppen angefordert. Prüfe den Terminalbeleg für das Prozessende.', '. Git-Ergebnisaufnahme: fehlgeschlagen.', 'Netzbeobachtungen (1)', 'Zur Prüfung vormerken',
     'Wähle die Zielspalte bewusst. Das verschiebt die Karte; es bestätigt weder das Ergebnis noch startet es einen Agenten.', 'Zielspalte für Review', 'Spalte wählen', 'Für Review vormerken',
-    'Automatische Workflow-Schritte und die Warteschlange werden pausiert. Ein bereits laufender PTY wird nicht automatisch gestoppt.']) expect(said).toContain(wording);
+    'Automatische Workflow-Schritte und die Warteschlange werden pausiert. Ein laufendes Programm wird nicht gestoppt.']) expect(said).toContain(wording);
 });

@@ -46,6 +46,27 @@ describe('project-spanning decision inbox', () => {
     store.close();
   });
 
+  it('lists a card whose agent is done by its own name, once, and drops it when it is archived', () => {
+    const { store, projects, cards } = fixture();
+    const [project, card] = [projects[0]!, cards[0]!], { columns, agents } = store.snapshot(project.id);
+    const steps = [{ id: 'work', columnId: columns[0]!.id, agentId: agents[0]!.id, requireApproval: false }, { id: 'look', columnId: columns[1]!.id, agentId: null, requireApproval: false }];
+    const flow = store.createWorkflow({ projectId: project.id, name: 'Automatik: Card Alpha', cardIds: [card.id], steps });
+    const at = (step: number) => {
+      store.db.prepare("UPDATE workflows SET state = 'paused', current_step = ? WHERE id = ?").run(step, flow.id);
+      store.db.prepare("INSERT OR REPLACE INTO workflow_progress (workflow_id, step_index, card_id, state) VALUES (?, ?, ?, 'manual_wait')").run(flow.id, step, card.id);
+    };
+    at(1);
+    expect(globalInboxItems(store).items).toEqual([expect.objectContaining({ id: `look:${flow.id}`, kind: 'look', category: 'review', title: 'Card Alpha', sourceId: card.id })]);
+    expect(globalInboxItems(store, { query: 'automatik' }).items).toEqual([]);
+    // A start that failed is no finished card.
+    store.saveWorkflowStartError(flow.id, 'No program');
+    expect(globalInboxItems(store).items.map((item) => item.id)).toEqual([`workflow:${flow.id}`]);
+    store.clearWorkflowStartError(flow.id);
+    store.setCardArchived({ id: card.id, archived: true });
+    expect(globalInboxItems(store).items).toEqual([]);
+    store.close();
+  });
+
   it('names the real project and source, searches across projects, and never changes execution state', () => {
     const { store, projects, cards } = fixture();
     const column = store.snapshot(projects[0]!.id).columns[0]!;

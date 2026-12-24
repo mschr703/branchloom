@@ -38,6 +38,17 @@ it('does not send an export or unconfirmed contents and binds the preview to the
     description:'Place the glowing sign on the pier',listName:'Map'}]});
 });
 
+it('names a blocked card so it can be found, without the secret in it',async()=>{
+  const remote={teamTrelloIdeas:async()=>({known:[],skipped:0,created:0})};
+  const card=(n:number,name:string,desc:string)=>({id:id(n),name,desc,idList:id(21),closed:false});
+  const json=JSON.stringify({name:'Demo',lists:[{id:id(21),name:'Map'}],cards:[card(1,'Server einrichten','password: hunter2-long-secret'),card(2,'password: hunter2-long-secret','Notiz')]});
+  const {cards}=await previewTeamTrelloIdeas(remote,{workspaceId:randomUUID(),projectId:randomUUID(),expectedMemberId:randomUUID(),json});
+  expect(cards.map(({title,description,listName,eligible,reason})=>({title,description,listName,eligible,reason}))).toEqual([
+    {title:'Server einrichten',description:'',listName:'Map',eligible:false,reason:'Sensitive content'},
+    {title:'…',description:'',listName:'Map',eligible:false,reason:'Sensitive content'}]);
+  expect(JSON.stringify(cards)).not.toContain('hunter2');
+});
+
 it('re-reads only the locally connected board and never sends an unreviewed revision to the team',async()=>{
   const scope={workspaceId:randomUUID(),projectId:randomUUID(),expectedMemberId:randomUUID()};
   const live={...scope,boardId:id(75)};

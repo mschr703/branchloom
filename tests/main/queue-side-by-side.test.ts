@@ -373,7 +373,7 @@ describe('pause, restart and end time with several cards', () => {
     const f = board({ cards: 6, capacity: 3 });
     f.start();
     f.reopen();
-    expect(f.now()).toMatchObject({ state: 'paused', pauseReason: 'App neu gestartet: aktiven Workflow und Agentenlauf prüfen.' });
+    expect(f.now()).toMatchObject({ state: 'paused', pauseReason: 'Branchloom wurde neu gestartet. Sieh dir die begonnenen Karten an und schalte die Automatik dann wieder ein.' });
     expect(f.active()).toEqual(names(1, 2, 3));
     expect(f.running()).toEqual([]);
     f.start();

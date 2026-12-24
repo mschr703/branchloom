@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useUiLanguage } from '../ui-language';
+import { failureText } from '../failure-text';
 import { teamFailure } from '../team-failure';
 import { cardFieldLabels } from './team-card-fields-language';
 import type { HostedCardAssigneeOptions } from '../../main/team-local-service';
@@ -67,37 +68,60 @@ export function HostedCardAssigneeControl({ projectId, cardId, assigneeMemberId,
   const label = !loaded ? t(assigneeMemberId ? 'assigneeChecking' : 'nobodyAssigned')
     : !options ? t(error || assigneeMemberId ? 'assignmentUnknown' : 'nobodyAssigned')
       : !currentId ? t('nobodyAssigned') : currentMember ? currentMember.displayName : t('assigneeGone');
-  const apply = async () => {
-    if (!options || busy) return;
-    const assigneeMemberId = choice || null;
-    if (assigneeMemberId === options.assigneeMemberId) return;
-    const mutationId = pending.current?.assigneeMemberId === assigneeMemberId
-      ? pending.current.mutationId : crypto.randomUUID();
-    pending.current = { assigneeMemberId, mutationId }; busyRef.current = true; setBusy(true); setError('');
+  const field = useRef<HTMLSelectElement>(null), held = useRef(false);
+  // Saving locks the field and the browser drops the focus with it.
+  useEffect(() => {
+    if (!busy && held.current && document.activeElement === document.body) field.current?.focus({ preventScroll: true });
+  }, [busy]);
+  /** A choice counts at once. What did not get through stays chosen and can be sent again. */
+  const apply = async (picked = choice) => {
+    if (!options || busyRef.current) return;
+    const assigneeMemberId = picked || null, before = options.assigneeMemberId;
+    if (assigneeMemberId === before) return;
+    held.current = document.activeElement === field.current;
+    busyRef.current = true; setBusy(true); setError('');
     try {
-      await window.studio.assignHostedCard({ projectId, cardId, assigneeMemberId,
-        expectedRevision: options.revision, mutationId });
+      for (let expectedRevision = options.revision, triesLeft = 2; ; triesLeft--) {
+        const mutationId = pending.current?.assigneeMemberId === assigneeMemberId ? pending.current.mutationId : crypto.randomUUID();
+        pending.current = { assigneeMemberId, mutationId };
+        try {
+          await window.studio.assignHostedCard({ projectId, cardId, assigneeMemberId, expectedRevision, mutationId });
+          break;
+        } catch (reason) {
+          if (!triesLeft || !failureText(reason).includes('changed')) throw reason;
+          await refresh();
+          const fresh = currentOptions.current;
+          // Somebody moved the card or changed another field. The same person is still assigned.
+          if (!fresh || fresh.revision === expectedRevision || fresh.assigneeMemberId !== before) throw reason;
+          expectedRevision = fresh.revision;
+          pending.current = null;
+        }
+      }
       pending.current = null;
+      // Saved. Whatever the next read says from here on is somebody else's change and no open choice.
+      if (currentOptions.current) currentOptions.current = { ...currentOptions.current, assigneeMemberId };
       await refresh();
     } catch (reason) {
       setError(teamFailure(reason, language));
     } finally { busyRef.current = false; setBusy(false); }
   };
   return <div className="hosted-card-assignee">
-    <span>{label}</span>
+    {/* The field says the same, unless a choice did not get through or the person is gone. */}
+    {options && choice === (currentMember?.id ?? '') ? null : <span>{label}</span>}
     {options ? <div className="team-card-assignee-edit">
-      <select aria-label={t('assigneeField')} value={choice} disabled={busy} onChange={(event) => {
+      <select ref={field} aria-label={t('assigneeField')} value={choice} disabled={busy} onChange={(event) => {
         currentChoice.current = event.currentTarget.value;
         setChoice(currentChoice.current); pending.current = null; setError('');
+        void apply(currentChoice.current);
       }}><option value="">{t('nobody')}</option>
         {currentId && !currentMember ? <option value={currentId} disabled>{t('memberGone')}</option> : null}
         {choice && choice !== currentId && !options.members.some((member) => member.id === choice)
           ? <option value={choice} disabled>{t('choiceGone')}</option> : null}
         {options.members.map((member) => <option key={member.id} value={member.id}>{member.displayName}</option>)}
       </select>
-      <button type="button" className="text-button" disabled={busy || (choice || null) === options.assigneeMemberId || Boolean(choice && !options.members.some((member) => member.id === choice))}
-        onClick={() => void apply()}>{t(busy ? 'saving' : 'assign')}</button>
+      {!busy && (choice || null) !== options.assigneeMemberId && <button type="button" className="text-button" disabled={Boolean(choice && !options.members.some((member) => member.id === choice))}
+        onClick={() => void apply()}>{t('assign')}</button>}
     </div> : null}
-    {error ? <p className="inline-error" role="alert">{error} <button type="button" className="text-button" onClick={() => void refresh()}>{t('reload')}</button></p> : null}
+    {error && !busy ? <p className="inline-error" role="alert">{error} <button type="button" className="text-button" onClick={() => void refresh()}>{t('reload')}</button></p> : null}
   </div>;
 }

@@ -21,14 +21,14 @@ export function TeamCardPriorityControl({ workspaceId, projectId, expectedMember
       ...(expectedMemberId && { expectedMemberId }), priority, ...request }) });
 
   return <div className="team-card-priority">
-    <label>{t('priority')} <select aria-label={t('priorityField')} value={choice.value} disabled={choice.busy}
-      onChange={event => choice.choose(event.currentTarget.value as CardPriority)}>
+    <label>{t('priority')} <select ref={choice.field} aria-label={t('priorityField')} value={choice.value} disabled={choice.busy}
+      onChange={event => void choice.pick(event.currentTarget.value as CardPriority)}>
       {choices.map(value => <option key={value} value={value}>{level(value)}</option>)}
     </select></label>
-    <button type="button" className="secondary-button" disabled={choice.busy || !choice.pending}
-      onClick={() => void choice.apply()}>{t(choice.uncertain ? 'resend' : 'apply')}</button>
-    {choice.moved && <p className="inline-note" role="status">{t('priorityMoved', level(card.priority))}</p>}
-    {choice.problem && <p className="inline-error" role="alert">{choice.problem} <button type="button" className="text-button"
+    {choice.pending && !choice.busy && <button type="button" className="secondary-button"
+      onClick={() => void choice.apply()}>{t(choice.uncertain ? 'resend' : 'apply')}</button>}
+    {choice.moved && !choice.busy && <p className="inline-note" role="status">{t('priorityMoved', level(card.priority))}</p>}
+    {choice.problem && !choice.moved && <p className="inline-error" role="alert">{choice.problem} <button type="button" className="text-button"
       onClick={() => void choice.refresh()}>{t('reload')}</button></p>}
   </div>;
 }

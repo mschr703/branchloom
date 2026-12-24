@@ -1189,5 +1189,7 @@ export interface StudioAPI {
   onBrowserSearchShortcut(callback: () => void): () => void;
   /** Which keys open the search while the web preview has the focus. */
   setSearchShortcuts(combos: string[]): Promise<void>;
+  /** Holds the page until the person has answered. Null: nobody could be asked. */
+  askQuestion(question: import('./question').Question): boolean | null;
   onOpenTeamInvitation(callback: () => void): () => void;
 }

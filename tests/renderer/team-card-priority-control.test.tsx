@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { TeamCardPriorityControl } from '../../src/renderer/components/TeamCardPriorityControl';
 
-it('shows a stale team card conflict and requires an explicit reload', async () => {
+it('explains a refused choice when the board stays on the old card', async () => {
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
   const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
@@ -21,13 +21,13 @@ it('shows a stale team card conflict and requires an explicit reload', async () 
       Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, 'high');
       select.dispatchEvent(new Event('change', { bubbles: true }));
     });
-    await act(async () => { host.querySelector<HTMLButtonElement>('.secondary-button')!.click(); });
-    expect(update).toHaveBeenCalledWith(expect.objectContaining({ cardId: 'card', expectedRevision: 2,
+    await vi.waitFor(async () => { await act(async () => undefined); expect(host.querySelector('[role="alert"]')).not.toBeNull(); });
+    expect(update).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ cardId: 'card', expectedRevision: 2,
       priority: 'high', mutationId: expect.any(String) }));
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('inzwischen geändert');
-    expect(reload).not.toHaveBeenCalled();
-    await act(async () => { host.querySelector<HTMLButtonElement>('.inline-error button')!.click(); });
     expect(reload).toHaveBeenCalledOnce();
+    await act(async () => { host.querySelector<HTMLButtonElement>('.inline-error button')!.click(); });
+    expect(reload).toHaveBeenCalledTimes(2);
   } finally {
     await act(async () => { root.unmount(); });
     if (previousApi) Object.defineProperty(window, 'studio', previousApi); else Reflect.deleteProperty(window, 'studio');
@@ -57,7 +57,6 @@ it('retries an uncertain priority command with the same mutation ID and revision
       select.dispatchEvent(new Event('change', { bubbles: true }));
     });
     const button = host.querySelector<HTMLButtonElement>('.secondary-button')!;
-    await act(async () => { button.click(); });
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('kann bereits gespeichert sein');
     expect(button.textContent).toBe('Dieselbe Änderung erneut senden');
     expect(reload).not.toHaveBeenCalled();
@@ -95,10 +94,9 @@ it('uses a fresh mutation ID when an uncertain priority selection is changed', a
       select.dispatchEvent(new Event('change', { bubbles: true }));
     }); };
     await choose('high');
-    await act(async () => { host.querySelector<HTMLButtonElement>('.secondary-button')!.click(); });
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
     await choose('urgent');
     expect(host.querySelector('[role="alert"]')).toBeNull();
-    await act(async () => { host.querySelector<HTMLButtonElement>('.secondary-button')!.click(); });
     expect(update.mock.calls[0]?.[0].mutationId).not.toBe(update.mock.calls[1]?.[0].mutationId);
     expect(update.mock.calls[1]?.[0]).toMatchObject({ priority: 'urgent', expectedRevision: 2 });
   } finally {

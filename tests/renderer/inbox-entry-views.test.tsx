@@ -21,7 +21,7 @@ const pause = 'Gerät meldete offline. Lauf und mögliche Änderungen prüfen; n
 const german = /[äöüßÄÖÜ„]|\b(?:von|auf|Karte|Gastfeedback|Planzeile|Warteschlange|Datenschutz)\b/;
 const entry = (kind: GlobalInboxItem['kind'], title: string, detail: string): GlobalInboxItem =>
   ({ id: `${kind}:1`, kind, category: 'review', projectId: 'project', projectName: 'Garden', sourceId: 'card', title, detail, recordedAt: now });
-const entries = [entry('queue', 'Warteschlange pausiert', pause), entry('guest', 'Tomatoes', 'Gastfeedback von Alex: Looks good.'),
+const entries = [entry('queue', 'Automatik pausiert', pause), entry('guest', 'Tomatoes', 'Gastfeedback von Alex: Looks good.'),
   entry('plan', 'Tomatoes', 'Planzeile 3: Count first · Which rows?'), entry('disclosure', 'Tomatoes', 'Datenschutz · Git-Stand 1a2b3c4d · Ein Teil der Commits ließ sich nicht vollständig prüfen.')];
 const reviews: ReviewInboxItem[] = [
   { id: 'guest', kind: 'guest', projectId: 'project', sourceId: 'card', sourceTitle: 'Tomatoes', location: 'Gastfeedback von Alex', body: 'Looks good.', createdAt: now },

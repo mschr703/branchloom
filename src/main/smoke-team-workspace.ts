@@ -572,13 +572,12 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     const assigneeSetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
     assigneeSetter.call(assignee, ${JSON.stringify(joined.memberId)});
     assignee.dispatchEvent(new Event('change', { bubbles: true }));
-    const assign = await wait(() => [...document.querySelectorAll('.hosted-card-assignee button')]
-      .find((button) => button.textContent?.includes('Zuweisen') && !button.disabled), 'assign member action');
-    assign.click();
+    // A choice counts at once.
     await wait(async () => (await window.studio.teamBoard({ workspaceId: ${JSON.stringify(result.workspaceId)},
       projectId: ${JSON.stringify(project.id)} })).cards.find((item) => item.id === ${JSON.stringify(card.id)})
       ?.assigneeMemberId === ${JSON.stringify(joined.memberId)}, 'persisted human assignee');
-    await wait(() => document.querySelector('.hosted-card-assignee > span')?.textContent?.includes('Guest'),
+    await wait(() => document.querySelector('.hosted-card-assignee select:not(:disabled)')?.selectedOptions[0]?.textContent?.includes('Guest')
+      && !document.querySelector('.hosted-card-assignee button'),
       'visible human assignee');
     await wait(() => teamCard()?.querySelector('.team-card-assignee-identity')?.textContent?.includes('Guest'),
       'human assignee on the shared card');
@@ -596,8 +595,6 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     const checkRevision = (revision) => form.dataset.teamRevision === String(revision);
     await wait(() => checkRevision(previous.revision), 'current assignment revision before priority change');
     assigneeSetter.call(priority, nextPriority); priority.dispatchEvent(new Event('change', { bubbles: true }));
-    const applyPriority = await wait(() => priority.closest('.team-card-priority').querySelector('.secondary-button:enabled'), 'priority action');
-    applyPriority.click();
     const prioritized = await wait(async () => {
       const saved = await currentRevision();
       return saved?.priority === nextPriority && saved.revision > previous.revision && saved;

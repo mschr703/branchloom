@@ -36,36 +36,59 @@ const pick = (value: string) => act(async () => {
   Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, value);
   select.dispatchEvent(new Event('change', { bubbles: true }));
 });
+/** Lets waiting and drawing take turns until the page shows it. */
+const until = (check: () => void) => vi.waitFor(async () => { await act(async () => undefined); check(); });
 const send = () => act(async () => { host.querySelector<HTMLButtonElement>('button')!.click(); });
 const scope = { workspaceId: 'workspace', projectId: 'project' };
 const onReload = async () => undefined;
 const member = (id: string, displayName: string): TeamProjectMember => ({ id, displayName, role: 'developer', roleRevision: 0,
   projectAccess: 'edit', canEditDraft: true, canManageTask: false, canStartAgent: true });
 
-it('keeps a chosen priority when someone changes something else on the card', async () => {
-  studio.setTeamCardPriority = vi.fn().mockResolvedValue({ revision: 6 });
+it('saves a chosen priority at once, without a button', async () => {
+  studio.setTeamCardPriority = vi.fn().mockResolvedValue({ revision: 5 });
   const field = (revision: number, priority: 'none' | 'high' = 'none') =>
     <TeamCardPriorityControl {...scope} card={{ id: 'card', priority, revision }} onReload={onReload} />;
   await show(field(4));
+  expect(host.querySelector('button')).toBeNull();
   await pick('high');
-  await show(field(5));
+  expect(studio.setTeamCardPriority).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ priority: 'high', expectedRevision: 4 }));
   expect(host.querySelector('select')!.value).toBe('high');
-  expect(host.querySelector('[role="status"]')).toBeNull();
-  await send();
-  expect(studio.setTeamCardPriority).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ priority: 'high', expectedRevision: 5 }));
-  await show(field(6, 'high'));
-  await show(field(7));
+  expect(host.querySelector('button')).toBeNull();
+  await show(field(5, 'high'));
+  await show(field(6));
   expect(host.querySelector('select')!.value).toBe('none');
+  await pick('none');
+  expect(studio.setTeamCardPriority).toHaveBeenCalledOnce();
 });
 
-it('names the priority someone else set and still sends nothing on its own', async () => {
-  studio.setTeamCardPriority = vi.fn().mockResolvedValue({ revision: 6 });
-  await show(<TeamCardPriorityControl {...scope} card={{ id: 'card', priority: 'none', revision: 4 }} onReload={onReload} />);
+it('goes on by itself when somebody only moved the card meanwhile', async () => {
+  let revision = 4;
+  const changed = new Error('Team card changed. Reload before retrying.');
+  studio.setTeamCardPriority = vi.fn().mockRejectedValueOnce(changed).mockResolvedValueOnce({ revision: 6 });
+  const field = () => <TeamCardPriorityControl {...scope} card={{ id: 'card', priority: 'none', revision }} onReload={async () => { revision = 5; root.render(field()); }} />;
+  await act(async () => root.render(field()));
   await pick('high');
-  await show(<TeamCardPriorityControl {...scope} card={{ id: 'card', priority: 'low', revision: 5 }} onReload={onReload} />);
+  await vi.waitFor(() => expect(studio.setTeamCardPriority).toHaveBeenCalledTimes(2));
+  const [first, second] = studio.setTeamCardPriority.mock.calls.map(([input]) => input);
+  expect(second).toMatchObject({ priority: 'high', expectedRevision: 5 });
+  expect(second.mutationId).not.toBe(first.mutationId);
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+});
+
+it('names the priority someone else set and does not overwrite it on its own', async () => {
+  let card = { id: 'card', priority: 'none' as 'none' | 'low', revision: 4 };
+  studio.setTeamCardPriority = vi.fn().mockRejectedValue(new Error('Team card changed. Reload before retrying.'));
+  const field = () => <TeamCardPriorityControl {...scope} card={card} onReload={async () => { card = { ...card, priority: 'low', revision: 5 }; root.render(field()); }} />;
+  await act(async () => root.render(field()));
+  await pick('high');
+  await until(() => expect(host.querySelector('[role="status"]')?.textContent).toContain('Im Team steht jetzt „Niedrig“'));
   expect(host.querySelector('select')!.value).toBe('high');
-  expect(host.querySelector('[role="status"]')?.textContent).toContain('Im Team steht jetzt „Niedrig“');
-  expect(studio.setTeamCardPriority).not.toHaveBeenCalled();
+  expect(studio.setTeamCardPriority).toHaveBeenCalledOnce();
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  // The own choice can still win, but only on purpose.
+  studio.setTeamCardPriority.mockResolvedValue({ revision: 6 });
+  await send();
+  expect(studio.setTeamCardPriority).toHaveBeenLastCalledWith(expect.objectContaining({ priority: 'high', expectedRevision: 5 }));
   await show(<TeamCardPriorityControl {...scope} card={{ id: 'other', priority: 'low', revision: 1 }} onReload={onReload} />);
   expect(host.querySelector('select')!.value).toBe('low');
 });
@@ -76,11 +99,10 @@ it('does not call a saved priority failed when only the reload fails', async () 
   await show(<TeamCardPriorityControl {...scope} card={{ id: 'card', priority: 'none', revision: 4 }} onSaved={onSaved}
     onReload={async () => { throw new Error('Coordinator is unavailable.'); }} />);
   await pick('high');
-  await send();
   expect(onSaved).toHaveBeenCalledOnce();
   expect(host.querySelector('[role="alert"]')?.textContent).toContain('Gespeichert.');
   expect(host.querySelector('select')!.value).toBe('high');
-  expect(host.querySelector<HTMLButtonElement>('.secondary-button')!.disabled).toBe(true);
+  expect(host.querySelector('.secondary-button')).toBeNull();
 });
 
 it('keeps a chosen person across other changes and starts a new request after a refusal', async () => {
@@ -90,8 +112,8 @@ it('keeps a chosen person across other changes and starts a new request after a 
     canManageTask card={{ id: 'card', revision, assigneeMemberId: null }} onReload={onReload} />;
   await show(field(4));
   await pick('bo');
-  await send();
-  expect(host.querySelector('[role="alert"]')?.textContent).toContain('inzwischen geändert');
+  // The board on screen never reached a newer card, so nothing is sent again by itself.
+  await until(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain('inzwischen geändert'));
   await show(field(5));
   expect(host.querySelector('select')!.value).toBe('bo');
   await send();
@@ -106,7 +128,6 @@ it('repeats an unconfirmed assignment as the same request even after the card mo
     canManageTask card={{ id: 'card', revision, assigneeMemberId: null }} onReload={onReload} />;
   await show(field(4));
   await pick('ada');
-  await send();
   expect(host.querySelector('[role="alert"]')?.textContent).toContain('Verbindung unterbrochen');
   await show(field(5));
   await send();

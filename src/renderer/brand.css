@@ -363,6 +363,9 @@
 :root[data-theme] .planner-request-actions span,
 :root[data-theme] .proposal-cards span,
 :root[data-theme] .proposal-footer span,
+/* What people type reads the same in every field of a dialog, whatever its label looks like. */
+.dialog > label > :is(input, select, textarea),
+.project-folder-field-row input { font-size: 14px; font-weight: 400; }
 :root[data-theme] .form-section > p,
 :root[data-theme] .field-help,
 :root[data-theme] .dialog-heading small {

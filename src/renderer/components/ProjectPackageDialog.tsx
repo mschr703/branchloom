@@ -1,7 +1,9 @@
 import type { FormEvent } from 'react';
+import { X } from 'lucide-react';
 import type { ProjectPackagePreview } from '../../shared/types';
 import { languageText } from '../language';
 import { useUiLanguage } from '../ui-language';
+import { useEscape } from '../use-escape';
 import { ProjectFolderField } from './ProjectFolderField';
 
 const packageText = {
@@ -67,8 +69,9 @@ export function ProjectPackageDialog({ preview, target, onTarget, onClose, onImp
 }) {
   const language = useUiLanguage();
   const text = packageText[language];
+  useEscape(true, onClose);
   return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><form className="dialog wide" onSubmit={onImport}>
-    <div className="dialog-heading"><div><h2>{text.title}</h2></div><button type="button" className="icon-button" onClick={onClose} aria-label={languageText(language, 'close')}>×</button></div>
+    <div className="dialog-heading"><h2>{text.title}</h2><button type="button" className="icon-button" onClick={onClose} aria-label={languageText(language, 'close')}><X size={18} aria-hidden /></button></div>
     <p className="field-help">{text.detail(preview.name)}</p>
     <p className="field-help">{text.counts(preview)}
       {preview.version === 3 && <><br />{text.graph(preview.templates ?? 0, preview.links ?? 0)}</>}</p>

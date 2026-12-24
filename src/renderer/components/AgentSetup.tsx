@@ -56,8 +56,8 @@ export type LevelProblem = 'provider' | 'model' | 'catalog' | 'unverified' | 'un
 /** The levels a place can start, or a card run: there the program itself decides about a level nobody could check.
  * A review takes Codex and Claude Code, both with fewer levels than a card run. The other places name their levels. */
 export type LevelPlace = readonly ColumnEffort[] | 'card-run' | 'review';
-/** What an empty field takes from the column. */
-export type ColumnValues = { model?: string | null; effort?: ColumnEffort | null } | null;
+/** What an empty field takes from the column, or from the choice saved for the card. */
+export type ColumnValues = { from?: 'card' | 'column'; model?: string | null; effort?: ColumnEffort | null } | null;
 
 /** Offer only what the Codex CLI on this device advertises for exactly this model, and what the place can start.
  * Claude Code advertises nothing and takes the next lower level by itself, so it gets every level of the place. */
@@ -78,6 +78,9 @@ export function levelChoices({ kind, model, effort, models, place }: {
   if (effort && !levels.includes(effort)) return { levels, problem: 'unverified' };
   return { levels, problem: levels.length ? null : model ? 'catalog' : 'model' };
 }
+
+/** Names that Claude Code itself keeps on the newest model. Any full model name works as well. */
+const claudeModels = ['opus', 'sonnet', 'haiku', 'fable'];
 
 type SavedSetup = { agentId: string | null; model: string | null; effort: ColumnEffort | null };
 
@@ -137,13 +140,14 @@ export function AgentModelFields({ profile, model, effort, codex, place, column,
   return <>
     <label className="agent-setup-model">{t('model')}<input aria-label={name && t('modelFor').replace('{0}', () => name)}
       value={model} maxLength={200} disabled={noModel} list={list}
-      placeholder={column?.model ? `${column.model} (${t('column')})` : profile?.model ? `${profile.model} (${t('profile')})` : t('cliDefault')}
+      placeholder={column?.model ? `${column.model} (${t(column.from ?? 'column')})` : profile?.model ? `${profile.model} (${t('profile')})` : t('cliDefault')}
       onChange={event => onModel(event.currentTarget.value)} /></label>
-    <datalist id={list}>{profile?.kind === 'codex' && codex.models?.filter(item => !item.hidden).map(item => <option key={item.id} value={item.id} />)}</datalist>
+    <datalist id={list}>{(profile?.kind === 'claude' ? claudeModels : profile?.kind === 'codex' && codex.models?.filter(item => !item.hidden).map(item => item.id) || [])
+      .map(id => <option key={id} value={id} />)}</datalist>
     <label className="agent-setup-level">{t('level')}<select aria-label={name && t('levelFor').replace('{0}', () => name)}
       value={effort} disabled={!profile || disabled || (!effort && !levels.length)} aria-describedby={text ? hint : undefined} aria-invalid={problem === 'unverified' || undefined}
       onChange={event => onEffort(event.currentTarget.value as ColumnEffort | '')}>
-      <option value="">{column?.effort ? `${levelName(column.effort, language)} (${t('column')})` : t('cliDefault')}</option>
+      <option value="">{column?.effort ? `${levelName(column.effort, language)} (${t(column.from ?? 'column')})` : t('cliDefault')}</option>
       {effort && !levels.includes(effort) && <option value={effort} disabled>
         {levelName(effort, language)}{problem === 'unverified' && ` · ${t('unverified')}`}</option>}
       {levels.map(level => <option key={level} value={level}>{levelName(level, language)}</option>)}

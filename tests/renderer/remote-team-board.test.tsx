@@ -2257,6 +2257,9 @@ it('retains the last authenticated draft during a transport outage but blocks ne
     expect(view.host.querySelector('[role="dialog"]')).not.toBeNull();
     expect(view.host.textContent).toContain('Verbindung unterbrochen');
     expect(view.host.textContent).toContain('ob der lokale Teamserver läuft');
+    const card = view.host.querySelector('.remote-team-card-detail')!;
+    expect([...card.querySelectorAll('[role=alert]')]).toHaveLength(0);
+    expect(card.querySelector('.remote-card-notice')!.textContent).toBe('Verbindung unterbrochen. Lass die Karte offen, dann wird dein Text gesendet, sobald sie wieder da ist.');
     expect(view.host.textContent).toContain('letzten bestätigten Stand');
     expect(view.host.textContent).not.toContain('Tailscale');
     expect(view.host.querySelector<HTMLButtonElement>('.remote-member-worker-actions .primary-button')?.disabled).toBe(true);
@@ -2274,7 +2277,6 @@ it('uses the authorized, revisioned coordinator command for a priority change', 
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
     const select = view.host.querySelector<HTMLSelectElement>('select[aria-label="Teamkarten-Priorität"]')!;
     await act(async () => { select.value = 'high'; select.dispatchEvent(new Event('change', { bubbles: true })); });
-    await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-card-priority button')!.click(); });
     expect(view.setTeamCardPriority).toHaveBeenCalledWith(expect.objectContaining({ workspaceId, projectId, cardId, priority: 'high', expectedRevision: 0 }));
   } finally { await view.cleanup(); }
 });
@@ -2298,15 +2300,13 @@ it('assigns and clears a human member through revisioned coordinator commands', 
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
     const select = view.host.querySelector<HTMLSelectElement>('select[aria-label="Zuständige Person"]')!;
     expect(select).not.toBeNull();
-    await act(async () => { select.value = uuid('000000000097'); select.dispatchEvent(new Event('change', { bubbles: true })); });
     view.teamBoard.mockResolvedValue({ ...board, cards: [{ ...board.cards[0], revision: 1, assigneeMemberId: uuid('000000000097') }] });
-    await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-card-assignee-edit button')!.click(); });
+    await act(async () => { select.value = uuid('000000000097'); select.dispatchEvent(new Event('change', { bubbles: true })); });
     expect(view.assignTeamCard).toHaveBeenCalledWith({ workspaceId, projectId, cardId,
       assigneeMemberId: uuid('000000000097'), expectedRevision: 0, mutationId: expect.any(String) });
-    expect(view.host.querySelector('.team-card-assignee-current')?.textContent).toContain('Ada');
     const unassign = view.host.querySelector<HTMLSelectElement>('select[aria-label="Zuständige Person"]')!;
+    expect(unassign.selectedOptions[0]!.textContent).toBe('Ada');
     await act(async () => { unassign.value = ''; unassign.dispatchEvent(new Event('change', { bubbles: true })); });
-    await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-card-assignee-edit button')!.click(); });
     expect(view.assignTeamCard).toHaveBeenLastCalledWith({ workspaceId, projectId, cardId,
       assigneeMemberId: null, expectedRevision: 1, mutationId: expect.any(String) });
   } finally { await view.cleanup(); }
@@ -2343,12 +2343,12 @@ it('refreshes the roster while the same team card stays open', async () => {
   try {
     await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
-    expect(view.host.querySelector('.team-card-assignee-current')?.textContent).toContain('Ada');
+    const person = () => view.host.querySelector<HTMLSelectElement>('select[aria-label="Zuständige Person"]')!.selectedOptions[0]?.textContent;
+    expect(person()).toBe('Ada');
     view.teamProjectMembers.mockResolvedValue([]);
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
     expect(view.teamProjectMembers.mock.calls.length).toBeGreaterThan(1);
-    expect(view.host.querySelector('.team-card-assignee-current')?.textContent)
-      .toContain('Zugewiesenes Mitglied nicht mehr verfügbar');
+    expect(person()).toContain('nicht mehr verfügbar');
     expect(view.host.querySelector<HTMLSelectElement>('option[value="' + uuid('000000000097') + '"]')?.disabled).toBe(true);
   } finally { await view.cleanup(); }
 });
@@ -3254,6 +3254,11 @@ it('locks and preserves new card, title and planning drafts during a transport o
     await poll();
     for (const [selector, value] of inputs) expect(field(selector)).toMatchObject({ value, disabled: false });
     view.teamBoard.mockResolvedValue({ ...live, cards: [{ ...live.cards[0], priority: 'high', revision: 1 }] });
+    await poll();
+    // Another priority leaves the planning as it was read. Only a competing planning change needs a decision.
+    expect(field(area).value).toBe('Roles');
+    expect(field('.team-card-planning button[type=submit]').disabled).toBe(false);
+    view.teamBoard.mockResolvedValue({ ...live, cards: [{ ...live.cards[0], priority: 'high', planningArea: 'Shop', revision: 2 }] });
     await poll();
     expect(field(area).value).toBe('Roles');
     expect(view.host.querySelector('.team-card-planning [role=status]')?.textContent).toContain('geändert');

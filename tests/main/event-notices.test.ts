@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { recordAgentQuestion } from '../../src/main/agent-questions';
 import { changeCardWait, releaseCardWaits } from '../../src/main/card-waits';
+import { noticeSources } from '../../src/main/event-notice-source';
 import { EventNotices, type EventNoticeDevice } from '../../src/main/event-notices';
 import { reviseReviewedPlan, saveReviewedPlan } from '../../src/main/plan-review';
 import { ProjectQueueEngine } from '../../src/main/queue';
@@ -42,6 +43,16 @@ function fixture() {
   };
   return { root, store, project, columns, agents, card, run, notify, signal, open, wait: (ms: number) => { time += ms; } };
 }
+
+it('announces a finished card by its own name and opens the card', () => {
+  const f = fixture(), card = f.card('Bridge');
+  const flow = f.store.createWorkflow({ projectId: f.project.id, name: 'Automatik: Bridge', cardIds: [card.id], steps: [
+    { id: 'work', columnId: f.columns[0]!.id, agentId: f.agents[0]!.id, requireApproval: false }, { id: 'look', columnId: f.columns[1]!.id, agentId: null, requireApproval: false }] });
+  f.store.db.prepare("UPDATE workflows SET state = 'paused', current_step = 1 WHERE id = ?").run(flow.id);
+  f.store.db.prepare("INSERT INTO workflow_progress (workflow_id, step_index, card_id, state) VALUES (?, 1, ?, 'manual_wait')").run(flow.id, card.id);
+  expect(noticeSources(f.store, 'waiting', '', new Date(), new Set(), [])).toEqual([expect.objectContaining({ title: 'Bridge', cards: [card.id],
+    open: { kind: 'card', id: `look:${flow.id}`, projectId: f.project.id, sourceId: card.id } })]);
+});
 
 const kinds = (status: EventNoticeStatus) => status.recent.map((item) => item.kind);
 const ask = (store: StudioStore, sessionId: string) =>

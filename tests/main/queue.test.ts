@@ -201,7 +201,7 @@ describe('explicit durable project queue', () => {
       activeWorkflowId: null, pauseReason: null, runUntil: new Date(Date.now() + 60_000).toISOString() });
     queue.dispose(); store.close();
     const reopened = new StudioStore(dbPath);
-    expect(reopened.projectQueue(project.id).pauseReason).toContain('aktiven Workflow und Agentenlauf prüfen');
+    expect(reopened.projectQueue(project.id).pauseReason).toContain('Sieh dir die begonnenen Karten an');
     const runner = { start: () => { throw new Error('Must not start'); }, stop: () => undefined } as unknown as SessionRunner;
     const restored = new ProjectQueueEngine(reopened, new WorkflowEngine(reopened, runner));
     restored.resumeIdleAfterRestart();
@@ -224,7 +224,7 @@ describe('explicit durable project queue', () => {
 
     const reopened = new StudioStore(dbPath);
     expect(reopened.projectQueue(project.id).state).toBe('paused');
-    expect(reopened.projectQueue(project.id).pauseReason).toContain('während einer Git-Integration');
+    expect(reopened.projectQueue(project.id).pauseReason).toContain('während einer Übernahme in Git');
     const runner = { start: () => { throw new Error('Must not start'); }, stop: () => undefined } as unknown as SessionRunner;
     const restored = new ProjectQueueEngine(reopened, new WorkflowEngine(reopened, runner));
     restored.resumeIdleAfterRestart();
@@ -262,7 +262,7 @@ describe('explicit durable project queue', () => {
       queue.dispose(); store.close();
 
       const reopened = new StudioStore(dbPath);
-      expect(reopened.projectQueue(project.id).pauseReason).toContain('während weiterer Projektarbeit');
+      expect(reopened.projectQueue(project.id).pauseReason).toContain('ein Terminal, eine Vorschau oder ein Test');
       const runner = { start: () => { throw new Error('Must not start'); }, stop: () => undefined } as unknown as SessionRunner;
       const restored = new ProjectQueueEngine(reopened, new WorkflowEngine(reopened, runner));
       restored.resumeIdleAfterRestart();
@@ -283,7 +283,7 @@ describe('explicit durable project queue', () => {
     const restored = new ProjectQueueEngine(reopened, new WorkflowEngine(reopened, runner));
     restored.resumeIdleAfterRestart();
     expect(reopened.projectQueue(project.id).state).toBe('paused');
-    expect(reopened.projectQueue(project.id).pauseReason).toContain('aktiven Workflow und Agentenlauf prüfen');
+    expect(reopened.projectQueue(project.id).pauseReason).toContain('Sieh dir die begonnenen Karten an');
     restored.dispose(); reopened.close();
 
     const expiry = new StudioStore(dbPath);
@@ -697,7 +697,7 @@ describe('explicit durable project queue', () => {
     store.close();
     const reopened = new StudioStore(dbPath);
     expect(reopened.projectQueue(project.id).state).toBe('paused');
-    expect(reopened.projectQueue(project.id).pauseReason).toContain('CLI-Startfehlers');
+    expect(reopened.projectQueue(project.id).pauseReason).toContain('nachdem ein Agent nicht starten konnte');
     expect(reopened.queueLaunchRetry(project.id)).toBeNull();
     vi.advanceTimersByTime(60_000);
     expect(attempts).toHaveLength(1);

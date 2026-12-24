@@ -342,7 +342,7 @@ it('resumes an uncertain card after remount and a failed board reload without cr
     expect(saved?.cardId).toBe('created-card');
     await act(async () => { root.unmount(); }); root = createRoot(host);
     await act(async () => { root.render(render(true, true)); });
-    expect(host.querySelector('.team-card-create-pending')?.textContent).toContain('Aufgabe angelegt');
+    expect(host.querySelector('.team-card-create-pending')?.textContent).toContain('Karte angelegt');
     await act(async () => { host.querySelector<HTMLButtonElement>('.team-card-create-pending button')!.click(); });
     expect(createTeamCard).toHaveBeenCalledTimes(2);
     expect(acknowledgeTeamCardCreate).toHaveBeenCalledWith({ workspaceId: 'workspace',

@@ -2,9 +2,11 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useUiLanguage } from '../ui-language';
 import { failureText } from '../failure-text';
 import { shownFailure } from '../phrase-book';
+import { laterCard } from '../later-card';
 import { cardFieldLabels, lostConnection } from './team-card-fields-language';
 
 type CardTitle = { id: string; title: string; revision: number };
+const TRIES = 3;
 type Edit = { cardId: string; title: string; baseTitle: string; baseRevision: number };
 
 /** A canonical title needs an explicit owner/admin decision; shared prose remains in the live draft. */
@@ -27,8 +29,9 @@ export function TeamCardTitleControl({ workspaceId, projectId, expectedMemberId,
   const mounted = useRef(false);
   useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
+  // A refused title stays explained until it is typed again, saved or dropped. A new revision alone explains nothing.
+  useEffect(() => { setConflict(false); }, [card.id]);
   useEffect(() => {
-    setConflict(false);
     setEdit((current) => {
       if (current.cardId !== card.id || current.title === current.baseTitle) {
         return { cardId: card.id, title: card.title, baseTitle: card.title, baseRevision: card.revision };
@@ -57,8 +60,14 @@ export function TeamCardTitleControl({ workspaceId, projectId, expectedMemberId,
       pending.current.expectedRevision === baseRevision ? pending.current :
       { title: edit.title.trim(), expectedRevision: baseRevision, mutationId: crypto.randomUUID() };
     pending.current = request;
-    setEdit((current) => ({ ...current, baseRevision }));
     setOperation('saving'); setError(''); setConflict(false);
+    try { await send(request, TRIES - 1); }
+    finally { if (mounted.current) setOperation(null); }
+  }
+
+  async function send(request: NonNullable<typeof pending.current>, triesLeft: number): Promise<void> {
+    pending.current = request;
+    setEdit((current) => ({ ...current, baseRevision: request.expectedRevision }));
     try {
       const saved = await window.studio.setTeamCardTitle({ workspaceId, projectId, expectedMemberId, cardId: card.id, ...request });
       if (!mounted.current) return;
@@ -76,13 +85,16 @@ export function TeamCardTitleControl({ workspaceId, projectId, expectedMemberId,
       if (!transportUnknown) pending.current = null;
       setUncertain(transportUnknown);
       if (/(?:Card|Team data) changed/.test(message)) {
-        setConflict(true);
-        setOperation('loading');
-        // With the fresh card the entry can be saved again, or the other title becomes visible.
         try { await onReload(); }
-        catch { /* The entry and its explanation stay. */ }
+        catch { if (mounted.current) setConflict(true); return; }
+        const fresh = await laterCard(latestCard, request.expectedRevision);
+        if (!mounted.current) return;
+        // Somebody moved the card or changed another field. The title is still the one this entry replaces.
+        if (triesLeft > 0 && fresh?.id === card.id && fresh.title === edit.baseTitle)
+          return send({ title: request.title, expectedRevision: fresh.revision, mutationId: crypto.randomUUID() }, triesLeft - 1);
+        setConflict(true);
       } else setError(transportUnknown ? t('titleUncertain') : message);
-    } finally { setOperation(null); }
+    }
   }
 
   async function refresh() {
@@ -115,11 +127,12 @@ export function TeamCardTitleControl({ workspaceId, projectId, expectedMemberId,
         }} />
         <button type="submit" className="secondary-button small" disabled={locked || !changed || !valid || (stale && !uncertain)}>
           {t(uncertain ? 'verify' : 'titleApply')}</button></div>
-      {stale && changed && !uncertain ? <p className="team-card-title-stale" role="status">{t('titleStale')}</p> : null}
+      {stale && changed && !uncertain ? <div className="team-card-title-stale" role="status">{t('titleStale', card.title)} <button type="button" className="text-button" disabled={locked}
+        onClick={() => { setEdit(current => ({ ...current, baseTitle: card.title, baseRevision: card.revision })); setConflict(false); setConfirmReplace(false); }}>{t('keepMine')}</button></div> : null}
       {(stale || error || conflict) ? <><button type="button" className="text-button" disabled={locked}
         onClick={() => void refresh()}>{t(confirmReplace ? 'titleDiscard' : 'reload')}</button>
         {confirmReplace ? <p className="team-card-title-stale" role="status">{t('titleDiscardHint')}</p> : null}</> : null}
-      {error || conflict ? <p className="inline-error" role="alert">{error ? shownFailure(language, error) : t('titleChanged')}</p> : null}
+      {error || (conflict && !stale) ? <p className="inline-error" role="alert">{error ? shownFailure(language, error) : t('titleChanged')}</p> : null}
     </>}
   </form>;
 }

@@ -50,6 +50,9 @@ function get<T extends HTMLElement = HTMLElement>(selector: string) {
 const click = (selector: string) => act(async () => get(selector).click());
 const primary = '.tt-dialog footer .primary-button';
 const picker = '.tt-dialog input[type=file]';
+const checked = () => document.querySelectorAll('.tt-dialog .pp-row input:checked').length;
+/** Drops the open cards that are chosen from the start and takes only the first one. */
+const onlyFirst = async () => { await click('.tt-dialog .pp-actions button'); await click('.tt-dialog .pp-row input'); };
 async function choose(file = new File([json], 'export.json', { type: 'application/json' })) {
   const before = inspect.mock.calls.length;
   await act(async () => {
@@ -98,8 +101,9 @@ it('opens the saved account, previews the chosen board and shares only after con
   expect(inspect).not.toHaveBeenCalled();
   await click(primary);
   expect(inspect).toHaveBeenCalledExactlyOnceWith({ ...scope, boardId });
-  expect(get<HTMLButtonElement>(primary).disabled).toBe(true);
-  await click('.tt-dialog .pp-row input');
+  // Every open card is chosen from the start, like in the import into an own project.
+  expect(get(primary).textContent).toBe('Auswahl prüfen (42)');
+  await onlyFirst();
   await click(primary);
   expect(accept).not.toHaveBeenCalled();
   expect(get('.tt-dialog .pp-title p').textContent).toBe(description);
@@ -114,7 +118,6 @@ it('shows selections hidden by a new list filter and lets the user keep just tho
   await render();
   await click('.team-trello-trigger');
   await click(primary);
-  await click('.tt-dialog .pp-actions input');
   await act(async () => {
     const list = get<HTMLSelectElement>('.tt-dialog .pp-tools select');
     list.value = 'Later'; list.dispatchEvent(new Event('change', { bubbles: true }));
@@ -200,7 +203,7 @@ it('discards the previous selection when switching boards, retrying a failed pre
   await render();
   await click('.team-trello-trigger');
   await click(primary);
-  await click('.tt-dialog .pp-row input');
+  await onlyFirst();
   await click('.tt-dialog footer .text-button');
   await selectBoard(boardList[1].id);
   inspect.mockRejectedValueOnce(new Error('private data'));
@@ -208,38 +211,39 @@ it('discards the previous selection when switching boards, retrying a failed pre
   expect(get('.tt-dialog [role=alert]').textContent).not.toContain('private data');
   await click(primary);
   expect(inspect).toHaveBeenLastCalledWith({ ...scope, boardId: boardList[1].id });
-  expect(get<HTMLButtonElement>(primary).disabled).toBe(true);
-  await click('.tt-dialog .pp-row input');
+  expect(get(primary).textContent).toContain('(42)');
+  await onlyFirst();
   await click('.tt-dialog footer .text-button');
   await choose();
   expect(inspect).toHaveBeenLastCalledWith({ ...scope, json });
-  expect(get<HTMLButtonElement>(primary).disabled).toBe(true);
+  expect(get(primary).textContent).toContain('(42)');
   expect(accept).not.toHaveBeenCalled();
 });
 
-it('requires a new selection after a changed board or an expired connection at confirmation', async () => {
+it('asks for another review after a changed board and starts over after an expired connection', async () => {
   accept.mockRejectedValueOnce(new Error('Review the Trello selection again.'))
     .mockRejectedValueOnce(new Error('Trello-Zugriff abgelaufen'));
   await render();
   await click('.team-trello-trigger');
   await selectBoard(boardList[1].id);
   await click(primary);
-  await click('.tt-dialog .pp-row input');
+  await onlyFirst();
   await click(primary);
   await click(primary);
   expect(get('.tt-dialog [role=alert]').textContent).toContain('nicht mehr aktuell');
   expect(get<HTMLButtonElement>(primary).disabled).toBe(true);
   await click('.tt-dialog .pp-message button');
   expect(inspect).toHaveBeenLastCalledWith({ ...scope, boardId: boardList[1].id });
-  expect(get<HTMLButtonElement>(primary).disabled).toBe(true);
-  await click('.tt-dialog .pp-row input');
+  // The choice stays, the texts have to be looked at again.
+  expect(get(primary).textContent).toBe('Auswahl prüfen (1)');
   await click(primary);
+  expect(accept).toHaveBeenCalledOnce();
   await click(primary);
   expect(get('.tt-dialog [role=alert]').textContent).toContain('erneut an');
   expect(document.querySelector('.tt-dialog .pp-row')).toBeNull();
   await click(primary);
   await click(primary);
-  expect(get<HTMLButtonElement>(primary).disabled).toBe(true);
+  expect(get(primary).textContent).toBe('Auswahl prüfen (42)');
   expect(accept).toHaveBeenCalledTimes(2);
 });
 
@@ -250,7 +254,8 @@ it('keeps JSON available during a slow board lookup and ignores its late authori
   await click('.team-trello-trigger');
   expect(get<HTMLButtonElement>('.tt-dialog .tt-file').disabled).toBe(false);
   await choose();
-  // Nothing is chosen yet, so there is nothing to count.
+  await click('.tt-dialog .pp-actions button');
+  // Nothing is chosen, so there is nothing to count.
   expect(get(primary).textContent).toBe('Auswahl prüfen');
   await click('.tt-dialog .pp-row input');
   expect(get(primary).textContent).toBe('Auswahl prüfen (1)');
@@ -272,8 +277,10 @@ it('reads a file, excludes archived and blocked cards from bulk selection and co
   expect(inspect).toHaveBeenCalledExactlyOnceWith({ ...scope, json });
   expect(get('.tt-dialog .pp-summary').textContent).toContain('Bereits im Projekt · 1');
   expect(get('.tt-dialog .pp-summary').textContent).toContain('Probleme · 1');
+  expect(checked()).toBe(40);
+  await click('.tt-dialog .pp-actions button');
   expect(get<HTMLButtonElement>(primary).disabled).toBe(true);
-  expect(document.querySelectorAll('.tt-dialog .pp-row input:checked')).toHaveLength(0);
+  expect(checked()).toBe(0);
   expect(document.querySelectorAll('.tt-dialog .pp-row')).toHaveLength(40);
   await act(async () => {
     const list = get<HTMLSelectElement>('.tt-dialog .pp-tools select');
@@ -301,6 +308,7 @@ it('permits archived cards only by hand and does not share if the preview is clo
   await render('admin');
   await click('.team-trello-trigger');
   await choose();
+  await click('.tt-dialog .pp-actions button');
   await act(async () => {
     const filter = get<HTMLSelectElement>('.tt-dialog .pp-tools select:last-child');
     filter.value = 'archived'; filter.dispatchEvent(new Event('change', { bubbles: true }));
@@ -332,7 +340,7 @@ it('requires a new duplicate check after an uncertain result and prevents re-sub
   await render();
   await click('.team-trello-trigger');
   await choose();
-  await click('.tt-dialog .pp-row input');
+  await onlyFirst();
   await click(primary);
   const job = Promise.withResolvers<{ created: number; skipped: number }>();
   accept.mockImplementationOnce(() => job.promise);
@@ -342,9 +350,11 @@ it('requires a new duplicate check after an uncertain result and prevents re-sub
   await act(async () => job.reject(new Error('private data')));
   expect(get('.tt-dialog [role=alert]').textContent).not.toContain('private data');
   expect(get<HTMLButtonElement>(primary).disabled).toBe(true);
+  inspect.mockResolvedValueOnce({ ...preview, cards: cards.map(card => card.sourceId === 's-0' ? { ...card, importedIdeaId: 's-0' } : card) });
   await click('.tt-dialog .pp-message button');
   expect(inspect).toHaveBeenCalledTimes(2);
-  expect(document.querySelectorAll('.tt-dialog .pp-row input:checked')).toHaveLength(0);
+  // It did arrive. The card is not offered a second time, and nothing else slips in.
+  expect(checked()).toBe(0);
   expect(accept).toHaveBeenCalledOnce();
 });
 

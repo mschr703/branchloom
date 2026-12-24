@@ -26,10 +26,10 @@ afterEach(async () => {
   if (saved) Object.defineProperty(window, 'studio', saved); else Reflect.deleteProperty(window, 'studio');
 });
 
+const control = () => <TeamCardTitleControl workspaceId="workspace" projectId="project" expectedMemberId="owner" card={card} onReload={reload} />;
 const show = (next: Partial<Card> = {}) => {
   card = { ...card, ...next };
-  return act(async () => root.render(<TeamCardTitleControl workspaceId="workspace" projectId="project" expectedMemberId="owner"
-    card={card} onReload={reload} />));
+  return act(async () => root.render(control()));
 };
 const input = () => host.querySelector<HTMLInputElement>('input')!;
 const submit = () => host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
@@ -56,27 +56,35 @@ it('never replaces a title the colleague really changed', async () => {
   await show({ revision: 3 });
   await show({ title: 'Return change', revision: 4 });
   expect(submit().disabled).toBe(true);
-  expect(host.querySelector('[role="status"]')!.textContent).toContain('hat sich geändert');
+  expect(host.querySelector('[role="status"]')!.textContent).toContain('Im Team heißt die Karte jetzt „Return change“');
   // A later move of the renamed card does not make the old entry valid again.
   await show({ revision: 5 });
   expect(submit().disabled).toBe(true);
   expect(update).not.toHaveBeenCalled();
 });
 
-it('explains a refused title in the chosen language and can save it after the fresh card arrived', async () => {
+it('sends a refused title again by itself once the fresh card arrived with the same title', async () => {
+  update.mockRejectedValueOnce(conflict());
+  reload.mockImplementationOnce(async () => { card = { ...card, revision: 3 }; root.render(control()); });
+  await show();
+  await type('Pour a cold drink');
+  await save();
+  await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(2));
+  expect(update.mock.calls[1]![0]).toMatchObject({ title: 'Pour a cold drink', expectedRevision: 3 });
+  expect(update.mock.calls[1]![0].mutationId).not.toBe(update.mock.calls[0]![0].mutationId);
+  await act(async () => { await Promise.resolve(); });
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+});
+
+it('explains a refused title in the chosen language when no fresh card arrives', async () => {
   update.mockRejectedValueOnce(conflict());
   await show();
   await type('Pour a cold drink');
   await save();
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 1_200)); });
   expect(host.querySelector('[role="alert"]')!.textContent).toBe('Die Karte wurde inzwischen geändert. Prüfe den aktuellen Stand vor einer neuen Übernahme.');
-  expect(reload).toHaveBeenCalledOnce();
-  await show({ revision: 3 });
-  expect(host.querySelector('[role="alert"]')).toBeNull();
   expect(input().value).toBe('Pour a cold drink');
-  await save();
-  expect(update).toHaveBeenCalledTimes(2);
-  expect(update.mock.calls[1]![0]).toMatchObject({ title: 'Pour a cold drink', expectedRevision: 3 });
-  expect(update.mock.calls[1]![0].mutationId).not.toBe(update.mock.calls[0]![0].mutationId);
+  expect(update).toHaveBeenCalledOnce();
 });
 
 it('keeps the refused title and its explanation when the fresh card cannot be loaded', async () => {

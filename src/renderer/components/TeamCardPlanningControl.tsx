@@ -27,7 +27,8 @@ function PlanningFields({ workspaceId, projectId, expectedMemberId, card, canApp
   const [saved, setSaved] = useState<Plan | null>(null);
   const [operation, setOperation] = useState<'saving' | 'loading' | null>(null);
   const [error, setError] = useState('');
-  const [retry, setRetry] = useState<{ mutationId: string; uncertain: boolean } | null>(null);
+  // A lost reply repeats exactly this request, so the host does not save twice.
+  const [unconfirmed, setUnconfirmed] = useState<{ mutationId: string; expectedRevision: number } | null>(null);
   const editable = canApply && !protectedText;
   const locked = operation !== null || Boolean(offline);
   // A successful write can arrive before the next board snapshot.
@@ -37,9 +38,10 @@ function PlanningFields({ workspaceId, projectId, expectedMemberId, card, canApp
   const step = draft?.step ?? current.nextStep ?? '';
   const areaChanged = area.trim() !== (base.planningArea ?? '');
   const stepChanged = step.trim() !== (base.nextStep ?? '');
-  const stale = current.revision !== base.revision;
-  const canSave = editable && !locked && (areaChanged || stepChanged) && (!stale || retry?.uncertain);
-  const dirty = editable && (areaChanged || stepChanged || retry?.uncertain || operation === 'saving');
+  // Moving the card also raises its revision. Only another plan makes these entries outdated.
+  const stale = current.planningArea !== base.planningArea || current.nextStep !== base.nextStep;
+  const canSave = editable && !locked && (areaChanged || stepChanged) && (!stale || unconfirmed);
+  const dirty = editable && (areaChanged || stepChanged || Boolean(unconfirmed) || operation === 'saving');
   useEffect(() => { onEditing?.(dirty); }, [dirty, onEditing]);
   useEffect(() => () => onEditing?.(false), [onEditing]);
 
@@ -51,20 +53,20 @@ function PlanningFields({ workspaceId, projectId, expectedMemberId, card, canApp
       const step = values.step ?? previous?.step ?? base.nextStep ?? '';
       return area === (base.planningArea ?? '') && step === (base.nextStep ?? '') ? null : { area, step, base };
     });
-    setRetry(null); setError('');
+    setUnconfirmed(null); setError('');
   }
 
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!canSave) return;
-    const mutationId = retry?.mutationId ?? crypto.randomUUID();
+    const request = unconfirmed ?? { mutationId: crypto.randomUUID(), expectedRevision: current.revision };
     setOperation('saving'); setError('');
     try {
       const result = await window.studio.setTeamCardPlanning({ workspaceId, projectId, cardId: card.id,
         ...(expectedMemberId && { expectedMemberId }),
         planningArea: area.trim() || null, nextStep: step.trim() || null,
-        expectedRevision: base.revision, mutationId });
-      setSaved(result); setDraft(null); setRetry(null);
+        ...request });
+      setSaved(result); setDraft(null); setUnconfirmed(null);
       setOperation('loading');
       onSaved?.();
       try { await onReload(); }
@@ -72,7 +74,7 @@ function PlanningFields({ workspaceId, projectId, expectedMemberId, card, canApp
     } catch (reason) {
       const message = failureText(reason);
       const uncertain = lostConnection(message);
-      setRetry({ mutationId, uncertain });
+      setUnconfirmed(uncertain ? request : null);
       setError(uncertain ? t('planUncertain') : message.includes('changed') ? t('planConflict') : message);
     } finally { setOperation(null); }
   }
@@ -89,7 +91,7 @@ function PlanningFields({ workspaceId, projectId, expectedMemberId, card, canApp
       <label>{t('step')}<input aria-label={t('stepField')} value={step} maxLength={240} disabled={locked}
         onChange={(event) => edit({ step: event.currentTarget.value })} placeholder={t('unset')} /></label>
     </div>
-    {stale && !retry?.uncertain && <div className="inline-note" role="status">
+    {stale && !unconfirmed && <div className="inline-note" role="status">
       {t('planChanged')}
       <div>{t('areaTeam')} · <bdi>{current.planningArea || t('unset')}</bdi></div>
       <div>{t('stepTeam')} · <bdi>{current.nextStep || t('unset')}</bdi></div>
@@ -100,7 +102,7 @@ function PlanningFields({ workspaceId, projectId, expectedMemberId, card, canApp
         onClick={() => edit({ area: current.planningArea ?? '', step: current.nextStep ?? '' }, current)}>{t('dropMine')}</button>
     </div>}
     <div className="team-card-planning-actions"><button type="submit" className="secondary-button small"
-      disabled={!canSave}>{t(retry?.uncertain ? 'verify' : 'savePlan')}</button></div>
+      disabled={!canSave}>{t(unconfirmed ? 'verify' : 'savePlan')}</button></div>
     {error ? <p role="alert" className="inline-error">{shownFailure(language, error)} <button type="button" className="text-button" disabled={locked}
       onClick={() => void onReload().then(() => setError('')).catch(() => setError(t('reloadFailed')))}>{t('reload')}</button></p> : null}
   </form>;

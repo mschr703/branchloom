@@ -24,7 +24,8 @@ describe('card dialog accessibility', () => {
     expect(html).toContain('<h2 id="card-dialog-title-synthetic-card">Accessible card</h2>');
     expect(html).toContain('aria-label="Kartenüberblick"');
     expect(html).toContain('Noch kein Ziel beschrieben.');
-    expect(html).toContain('<dt>Stand</dt><dd>To Do</dd>');
+    // The heading and the column field name the column. A line for it comes back with a run or in the archive.
+    expect(html).not.toContain('<dt>Stand</dt>');
     expect(html).toContain('<dt>Zuständigkeit</dt><dd><div class="hosted-card-assignee"><span>Keine Person zugewiesen</span>');
     expect(html).toContain('Ziel und gewünschtes Ergebnis beschreiben.');
     expect(html.indexOf('aria-label="Kartenüberblick"')).toBeLessThan(html.indexOf('<label>Titel<input'));
@@ -155,11 +156,14 @@ describe('card dialog accessibility', () => {
     expect(drawer.body.textContent).toContain('Folgt To Do · Synthetic CLI');
     const assignment = drawer.querySelector('.card-overview .hosted-card-assignee');
     expect(assignment?.textContent).toContain('Keine Person zugewiesen');
-    expect(assignment?.nextElementSibling?.textContent).toBe('Spaltenagent für einen Start: Synthetic CLI');
-    expect(assignment?.nextElementSibling?.querySelector('.agent-identity')?.getAttribute('data-kind')).toBe('custom');
-    expect(drawer.querySelector('.card-agent-choice summary')?.textContent).toBe('Agent wechseln · aktuell Synthetic CLI');
+    const agent = assignment?.closest('div:has(> dt)')?.nextElementSibling;
+    expect(agent?.textContent).toBe('AgentSynthetic CLI von der Spalte');
+    expect(agent?.querySelector('.agent-identity')?.getAttribute('data-kind')).toBe('custom');
+    expect(drawer.querySelector('.card-agent-choice summary')?.textContent).toBe('Synthetic CLIEigener CLI-AgentÄndern');
     expect(drawer.querySelector('.card-agent-choice option')?.textContent).toContain('Synthetic CLI · Eigener CLI-Agent');
-    expect(html).toContain('Agent nur für diesen Start');
+    expect(html).toContain('Agent für diesen Start');
+    // A program of its own takes its model from the profile.
+    expect(drawer.querySelector('.card-agent-choice .agent-setup-level')).toBeNull();
   });
 
   it('distinguishes a running agent from board stage and points to the live run', () => {

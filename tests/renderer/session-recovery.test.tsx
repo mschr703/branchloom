@@ -7,11 +7,11 @@ import { SessionRecoveryDetails } from '../../src/renderer/components/SessionRec
 const base: SessionRecoveryState = { sessionId: 'synthetic', signal: 'online', checkedAt: '2026-11-24T12:00:00.000Z', sessionState: 'running', process: 'attached', events: [] };
 
 describe('session recovery wording', () => {
-  it('distinguishes an attached local PTY from an online provider claim', () => {
+  it('distinguishes a running local program from an online provider claim', () => {
     const html = renderToStaticMarkup(createElement(SessionRecoveryDetails, { state: base }));
     expect(html).toContain('Gerät meldet online');
     expect(html).toContain('keine Verbindung zum Modellanbieter');
-    expect(html).toContain('lokale PTY');
+    expect(html).toContain('läuft auf diesem Gerät');
     expect(html).not.toContain('erfolgreich fortgesetzt');
   });
 
@@ -20,7 +20,7 @@ describe('session recovery wording', () => {
       ...base, signal: 'offline', process: 'interrupted', events: [{ signal: 'offline', observedAt: '2026-11-24T12:00:00.000Z' }],
     } }));
     expect(html).toContain('Gerät meldet offline');
-    expect(html).toContain('nicht mehr an Branchloom gebunden');
+    expect(html).toContain('nicht mehr mit Branchloom verbunden');
     expect(html).toContain('Warteschlange werden pausiert');
     expect(html).toContain('Netzbeobachtungen (1)');
   });

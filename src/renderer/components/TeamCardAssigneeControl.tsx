@@ -20,25 +20,27 @@ export function TeamCardAssigneeControl({ workspaceId, projectId, card, members,
   const draft = useCardChoice({ cardId: card.id, revision: card.revision, current: card.assigneeMemberId, reload: onReload,
     send: (assigneeMemberId, request) => window.studio.assignTeamCard({ workspaceId, projectId, cardId: card.id, assigneeMemberId, ...request }) });
   const choice = draft.value ?? '';
+  const editable = canManageTask && !!members;
   const currentMember = members?.find((member) => member.id === card.assigneeMemberId);
   const selectedMemberAvailable = !choice || Boolean(members?.some((member) => member.id === choice));
   const currentLabel = !card.assigneeMemberId ? t('nobodyAssigned')
     : currentMember ? currentMember.displayName : t(members ? 'assigneeGone' : 'assigneeUnknown');
 
   return <section className="team-card-assignee" aria-label={t('assigneeSection')}>
-    <div className="team-card-assignee-current"><strong>{t('assignee')}</strong><span>{currentLabel}</span></div>
+    {(!editable || (draft.pending && !draft.busy)) &&
+      <div className="team-card-assignee-current"><strong>{t('assignee')}</strong><span>{currentLabel}</span></div>}
     {rosterError ? <p className="inline-error" role="alert">{t('rosterFailed', rosterError)}</p> : null}
-    {canManageTask && members ? <div className="team-card-assignee-edit">
-      <label>{t('assignPerson')}<select aria-label={t('assigneeField')} value={choice} disabled={draft.busy}
-        onChange={(event) => draft.choose(event.currentTarget.value || null)}>
+    {editable ? <div className="team-card-assignee-edit">
+      <label>{t(draft.pending && !draft.busy ? 'assignPerson' : 'assignee')}<select ref={draft.field} aria-label={t('assigneeField')} value={choice} disabled={draft.busy}
+        onChange={(event) => void draft.pick(event.currentTarget.value || null)}>
         <option value="">{t('nobody')}</option>
         {card.assigneeMemberId && !currentMember ? <option value={card.assigneeMemberId} disabled>{t('memberGone')}</option> : null}
         {choice && choice !== card.assigneeMemberId && !selectedMemberAvailable
           ? <option value={choice} disabled>{t('choiceGone')}</option> : null}
         {members.map((member) => <option key={member.id} value={member.id}>{member.displayName}</option>)}
       </select></label>
-      <button type="button" className="text-button" disabled={draft.busy || !selectedMemberAvailable || !draft.pending}
-        onClick={() => void draft.apply()}>{t(draft.busy ? 'saving' : draft.uncertain ? 'resend' : 'assign')}</button>
+      {draft.pending && !draft.busy && <button type="button" className="text-button" disabled={!selectedMemberAvailable}
+        onClick={() => void draft.apply()}>{t(draft.uncertain ? 'resend' : 'assign')}</button>}
     </div> : null}
     {draft.problem ? <p className="inline-error" role="alert">{draft.problem} <button type="button" className="text-button"
       onClick={() => void draft.refresh()}>{t('reload')}</button></p> : null}

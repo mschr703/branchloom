@@ -43,11 +43,11 @@ it.each([
 });
 
 it.each([
-  ['de', 'Schrittfreigabe', 'Schritt 1 von 1', 'Warteschlange pausiert', 'Unterbrochener Agentenlauf'],
-  ['en', 'Step approval', 'Step 1 of 1', 'Queue paused', 'Interrupted agent run'],
-  ['fr', 'Validation de l’étape', 'Étape 1 sur 1', 'File en pause', 'Exécution de l’agent interrompue'],
-  ['zh-CN', '步骤审批', '第 1 步，共 1 步', '队列已暂停', '智能体运行中断'],
-  ['ru', 'Одобрение шага', 'Шаг 1 из 1', 'Очередь приостановлена', 'Запуск агента прерван'],
+  ['de', 'Schrittfreigabe', 'Schritt 1 von 1', 'Automatik pausiert', 'Unterbrochener Agentenlauf'],
+  ['en', 'Step approval', 'Step 1 of 1', 'Autopilot paused', 'Interrupted agent run'],
+  ['fr', 'Validation de l’étape', 'Étape 1 sur 1', 'Automatique en pause', 'Exécution de l’agent interrompue'],
+  ['zh-CN', '步骤审批', '第 1 步，共 1 步', '自动处理已暂停', '智能体运行中断'],
+  ['ru', 'Одобрение шага', 'Шаг 1 из 1', 'Автоматика на паузе', 'Запуск агента прерван'],
 ] as const)('uses %s for local pause states while preserving recorded names and reasons', (language, approval, step, queue, interrupted) => {
   const action = vi.fn();
   const date = '2026-03-01T10:00:00Z';

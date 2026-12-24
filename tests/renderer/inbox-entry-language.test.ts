@@ -27,7 +27,7 @@ describe('entries of the inbox', () => {
       .toEqual({ title: 'Tomaten', detail: 'Waiting in “Prüfen” for your approval to go on.' });
     expect(inboxEntry('ru', entry('diff', 'Datenschutz', 'Diff src/garden.ts:7 · Project not found')))
       .toEqual({ title: 'Datenschutz', detail: 'Diff src/garden.ts:7 · Project not found' });
-    expect(inboxEntry('en', entry('workflow', 'Warteschlange pausiert', 'Workflow ist pausiert; Verlauf vor Fortsetzung prüfen.')).title).toBe('Warteschlange pausiert');
+    expect(inboxEntry('en', entry('workflow', 'Automatik pausiert', 'Workflow ist pausiert; Verlauf vor Fortsetzung prüfen.')).title).toBe('Automatik pausiert');
   });
 
   it('names a known cause and keeps an unknown one', () => {
@@ -43,11 +43,11 @@ describe('entries of the inbox', () => {
 
   it('says why the queue stopped', () => {
     for (const language of others) {
-      const shown = inboxEntry(language, entry('queue', 'Warteschlange pausiert',
+      const shown = inboxEntry(language, entry('queue', 'Automatik pausiert',
         'Gerät meldete offline. Lauf und mögliche Änderungen prüfen; nach Rückkehr nur bewusst fortsetzen.'));
-      expect(shown.title).not.toBe('Warteschlange pausiert');
+      expect(shown.title).not.toBe('Automatik pausiert');
       expect(shown.detail).not.toMatch(german);
-      expect(inboxEntry(language, entry('queue', 'Warteschlange pausiert', 'Route und aktiven Ablauf vor dem Fortsetzen prüfen.')).detail).not.toMatch(german);
+      expect(inboxEntry(language, entry('queue', 'Automatik pausiert', 'Schalte sie am Board wieder ein, wenn es weitergehen soll.')).detail).not.toMatch(german);
     }
   });
 

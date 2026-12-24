@@ -223,8 +223,8 @@ function Skills({ reveal, managerRole, onDesignChange, ...props }: ScopeProps) {
               onClick={() => void preview({ source: 'built-in', language })}>{t('builtin')}<ChevronsRight size={14} aria-hidden /></button>
             <details><summary>{t('import')}</summary>
               <p>{t('notice')}</p>
-              <label>{t('file')}
-                <input type="file" accept=".md" disabled={busy} onChange={event => {
+              <label className="secondary-button review-skill-file">{t('file')}
+                <input className="sr-only" type="file" accept=".md" disabled={busy} onChange={event => {
                   const file = event.currentTarget.files?.[0];
                   event.currentTarget.value = '';
                   if (!file) return;

@@ -53,7 +53,7 @@ it('shows stop as pending and allows a second stop request only while the PTY re
   const root = createRoot(host);
   try {
     await act(async () => { root.render(<SessionRecoveryPanel session={session} card={card} columns={columns} mutate={async (action) => action()} />); });
-    expect(host.textContent).toContain('tatsächliche Prozessende ist nicht bestätigt');
+    expect(host.textContent).toContain('sein Ende ist nicht bestätigt');
     expect(host.textContent).not.toContain('Für Review vormerken');
     const retry = [...host.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.includes('Stoppen erneut anfordern'))!;
     await act(async () => { retry.click(); });
@@ -74,4 +74,24 @@ it('does not submit a Review move from a stale card snapshot', async () => {
     expect([...host.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.includes('Für Review vormerken'))?.disabled).toBe(true);
     expect(marks).toBe(0);
   } finally { await act(async () => { root.unmount(); }); }
+});
+
+it('folds the facts of a run that goes as it should and opens them once something is wrong', async () => {
+  let state: SessionRecoveryState = { sessionId: session.id, signal: 'online', checkedAt: stamp, sessionState: 'running', process: 'attached', events: [] };
+  vi.stubGlobal('studio', { sessionRecovery: async () => state });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<SessionRecoveryPanel session={{ ...session, state: 'running', endedAt: null }} card={card} columns={columns} />); });
+    const facts = () => host.querySelector<HTMLDetailsElement>('.session-recovery-facts')!;
+    expect(facts().open).toBe(false);
+    expect(facts().parentElement!.hasAttribute('data-news')).toBe(false);
+    state = { ...state, signal: 'offline' };
+    await act(async () => { window.dispatchEvent(new Event('offline')); });
+    expect(facts().open).toBe(true);
+    expect(facts().parentElement!.hasAttribute('data-news')).toBe(true);
+    state = { ...state, signal: 'online' };
+    await act(async () => { window.dispatchEvent(new Event('online')); });
+    expect(facts().open).toBe(false);
+  } finally { await act(async () => root.unmount()); }
 });

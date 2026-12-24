@@ -16,6 +16,19 @@
 .remote-card-evidence { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 14px 0; }
 .remote-card-evidence:empty { display: none; }
 .remote-card-evidence button.text-button, .remote-card-part-action.text-button { padding-inline: 0; }
+/* The three fields people change every day: name on the left, choice on the right. */
+.team-card-fields { margin: 0 0 16px; border-block: 1px solid var(--border); }
+.team-card-fields:empty { display: none; }
+.team-card-fields > :is(.team-card-assignee, .team-card-priority, .team-card-fact) { margin: 0; padding: 6px 0; border: 0; }
+.team-card-fields > * + * { border-top: 1px solid var(--border) !important; }
+.team-card-fields .team-card-assignee-edit { margin: 0; flex-wrap: wrap; justify-content: flex-end; }
+.team-card-fields > .team-card-priority { justify-content: flex-end; align-items: center; }
+.team-card-fields label { flex: 1 0 100%; display: grid; grid-template-columns: minmax(90px, 1fr) minmax(0, 2fr); align-items: center; gap: 12px; font-size: 13px; color: var(--muted); }
+.team-card-fields select { width: 100%; min-width: 0; min-height: 34px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font: inherit; font-size: 13px; }
+.team-card-fields :is(.team-card-start-warning, .inline-note, .inline-error) { flex: 1 0 100%; margin: 0; }
+.team-card-more { margin-top: 22px; border-top: 1px solid var(--border); }
+.team-card-more > summary { padding: 14px 0; color: var(--text); font-size: 13px; font-weight: 600; cursor: pointer; }
+.team-card-more[open] > summary { margin-bottom: 6px; }
 .remote-card-execution { margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--border); }
 /* Every part below the heading hides itself. A heading alone says nothing. */
 .remote-card-execution:not(:has(> h4 ~ *)) { display: none; }
@@ -27,6 +40,8 @@
 .remote-member-worker .card-start-preview { margin-top: 14px; }
 .remote-member-worker .missing-code { margin-top: 12px; }
 .remote-team-card-detail .run-handoff { margin-block: 14px; }
+.remote-team-card-detail .run-handoff > summary { padding: 10px 14px; font-size: 13px; font-weight: 600; line-height: 1.4; }
+.remote-team-card-detail .card-waits:has(+ .remote-card-execution) { border-bottom: 0; }
 .remote-card-notice {
   position: sticky;
   bottom: 0;

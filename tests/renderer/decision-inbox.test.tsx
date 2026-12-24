@@ -69,7 +69,21 @@ describe('decision inbox', () => {
     expect(items.find((item) => item.id === 'workflow:review')?.reason).toContain('externe Aktionen wiederholen');
     expect(items.find((item) => item.id === 'workflow:review')?.nextAction).toContain('Agentenergebnis');
     expect(items[0]).toMatchObject({ reason: 'Workflow wartet auf Freigabe.', context: 'Aktiver Ablauf: Freigabe prüfen' });
-    expect(items[0].nextAction).toContain('Prüfe zuerst den aktiven Workflow');
+    expect(items[0].nextAction).toContain('Sieh dir zuerst den angehaltenen Ablauf an');
+  });
+
+  it('names finished cards by their title and shows them as one short list', () => {
+    const steps = [approval.steps[0]!, { ...approval.steps[0]!, id: 'look', agentId: null, requireApproval: false }];
+    const done = (id: string) => ({ ...approval, id, name: `Automatik: ${id}`, steps, currentStep: 1, pauseReason: 'manual' as const });
+    const quiet = { ...snapshot, queue: { ...snapshot.queue, state: 'off' as const } };
+    expect(decisionItems({ ...quiet, workflows: [done('a')] })).toEqual([expect.objectContaining({ id: 'look:a', kind: 'look', category: 'review', title: 'Karte prüfen', cardId: 'card', context: 'Planning' })]);
+    // Nobody has worked on it yet, so nothing is finished.
+    expect(decisionItems({ ...quiet, workflows: [{ ...done('a'), currentStep: 0, steps: [steps[1]!] }] })[0]).toMatchObject({ kind: 'workflow', category: 'manual' });
+    const html = renderToStaticMarkup(createElement(DecisionInbox, { snapshot: { ...quiet, workflows: 'abcdefg'.split('').map(done) }, onOpenWorkflow: () => undefined, onOpenQueue: () => undefined } as never));
+    expect(html).toContain('Fertig, wartet auf dich <span>7</span>');
+    expect(html.match(/<li /g)).toHaveLength(5);
+    expect(html).toContain('2 weitere zeigen');
+    expect(html).not.toContain('decision-list');
   });
 
   it('filters by saved reason and searchable card context without changing decisions', () => {
@@ -124,7 +138,7 @@ describe('decision inbox', () => {
     const html = renderToStaticMarkup(createElement(DecisionInbox, { snapshot: { ...snapshot, queue: { ...snapshot.queue, pauseReason: reason } }, onOpenWorkflow: () => undefined, onOpenQueue: () => undefined }));
     expect(html).toContain('&lt;script&gt;unsafe&lt;/script&gt;');
     expect(html).not.toContain('<script>');
-    expect(html).toContain('Zur Warteschlange');
+    expect(html).toContain('Zum Board');
     expect(html).toContain('Zum Workflow');
     expect(html).toContain('Aktiven Workflow öffnen');
     expect(html).toContain('Nächster Schritt:');

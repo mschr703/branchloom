@@ -1,5 +1,8 @@
-.session-recovery { display: grid; gap: 5px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-2); font-size: 12px; }
-.session-recovery > strong { font-size: 12px; font-weight: 600; }
+.session-recovery { display: grid; gap: 5px; font-size: 13px; }
+.session-recovery:is([data-news], :has(> :not(.session-recovery-facts))) { padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-2); }
+.session-recovery-facts > :not(summary) { margin-top: 5px; }
+.session-recovery[data-news] > .session-recovery-facts { color: var(--text); }
+.session-recovery[data-news] > .session-recovery-facts > summary { font-weight: 600; }
 .session-recovery p { margin: 0; line-height: 1.45; overflow-wrap: anywhere; }
 .session-recovery details { color: var(--muted); }
 .session-recovery summary { cursor: pointer; width: fit-content; }
