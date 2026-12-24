@@ -129,6 +129,8 @@ import { installDesignChecks } from './design-check-tables';
 import { installTeamCardReviews } from './team-card-reviews';
 import { installBoardReviews, requireBoardReviews, requireReviewableLaunch, requireReviewedColumn } from './board-reviews';
 import { assertNoTeamMemberRun, installTeamWorkspaces } from './team-workspace';
+import { installTeamAgentContext } from './team-agent-context';
+import { installTeamMovedRuns } from './team-moved-runs';
 import { installTeamProjectProfiles } from './team-project-profile';
 import { installTeamPrompts } from './team-prompts';
 import { installHostedAccounts } from './team-hosted-accounts';
@@ -360,6 +362,8 @@ export class StudioStore {
     installTeamBoard(this.db);
     installTeamWorkspaces(this.db);
     installTeamProjectProfiles(this.db);
+    installTeamAgentContext(this.db);
+    installTeamMovedRuns(this.db);
     installTeamPrompts(this.db);
     installTeamCoordination(this.db);
     installTeamReviewBase(this.db);

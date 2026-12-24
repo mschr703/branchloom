@@ -35,7 +35,7 @@ export function TeamRunHandoff({ scope, cardId, cardRevision, revision, canDelet
   }, [workspaceId, projectId, expectedMemberId, cardId, cardRevision, revision]);
 
   if (!run) return null;
-  const { runId, onHost, notes, git } = run;
+  const { runId, onHost, moved, notes, git } = run;
   async function remove(): Promise<void> {
     if (!window.confirm(t('Text dieser Übergabe löschen? Der nächste Lauf bekommt dann nur noch die Angaben aus Git.'))) return;
     setBusy(true); setError('');
@@ -43,7 +43,7 @@ export function TeamRunHandoff({ scope, cardId, cardRevision, revision, canDelet
     catch (reason) { setError(t.message(reason)); }
     finally { setBusy(false); }
   }
-  const state = [t.date(run.endedAt, { dateStyle: 'medium', timeStyle: 'short' }), !run.finished && t('Nicht abgeschlossen'), onHost && t('Auf dem Gerät mit dem Projekt'), !notes && t('Kein Bericht vom Agenten'),
+  const state = [t.date(run.endedAt, { dateStyle: 'medium', timeStyle: 'short' }), !run.finished && t('Nicht abgeschlossen'), onHost && t('Auf dem Gerät mit dem Projekt'), moved && t('Vor dem Umzug auf dem Gerät des Owners'), !notes && t('Kein Bericht vom Agenten'),
     run.edited && t('Von einer Person geändert')].filter(Boolean).join(' · ');
   return <details className="session-evidence run-handoff">
     <summary>{t('Übergabe')} <span>{state}</span></summary>

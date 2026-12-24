@@ -57,6 +57,39 @@ function setup(role = 'admin') {
   return { api, root, board, member, workspace, project, host, render, click, button, select, open, leave: () => guard?.() };
 }
 
+it('shows the rules of a hosted project to people who may start agents, and lets only the owner change them', async () => {
+  const rules = { revision: 1, rules: [{ body: 'Preise immer in Cent.', enabled: true }] };
+  const show = async (role: string, canStartAgent: boolean, supported = true, archived = false) => {
+    const f = setup(role), teamAgentRules = vi.fn().mockResolvedValue(rules);
+    Object.assign(f.api, { teamAgentRules });
+    Object.assign(f.project, { canStartAgent, archived });
+    Object.assign(f.board, { supportsAgentContext: supported });
+    await f.render();
+    return { ...f, asked: teamAgentRules.mock.calls };
+  };
+  const owner = await show('owner', true);
+  expect(owner.asked).toEqual([[scope]]);
+  expect(owner.host.textContent).toContain('Preise immer in Cent.');
+  vi.spyOn(window, 'confirm').mockReturnValue(false);
+  await owner.click('Regel hinzufügen');
+  expect(owner.leave()).toBe(true);
+  await act(async () => {
+    const field = owner.host.querySelector('.review-rules textarea')!;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'Tests zuerst.');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  // A rule that is not saved yet must not get lost by leaving.
+  expect(owner.leave()).toBe(false);
+  const developer = await show('developer', true);
+  expect(developer.host.textContent).toContain('Preise immer in Cent.');
+  expect(developer.button('Regel hinzufügen')).toBeUndefined();
+  expect((await show('admin', true)).button('Regel hinzufügen')).toBeUndefined();
+  for (const without of [await show('developer', false), await show('owner', true, false), await show('owner', true, true, true)]) {
+    expect(without.asked).toEqual([]);
+    expect(without.host.textContent).not.toContain('Projektregeln');
+  }
+});
+
 it('previews a manager agreement and its optional dependency, then saves them in one confirmed command', async () => {
   const f = setup();
   await f.render();
@@ -284,6 +317,20 @@ it('sends only an explicit goal and the team scope to the local planner, then wa
     previous: null, plan: f.selected.plan } });
   expect(f.api.startWorkflow).not.toHaveBeenCalled();
   expect(f.api.startTeamFollow).not.toHaveBeenCalled();
+});
+
+it('keeps an unsaved rule while somebody looks at a plan', async () => {
+  const f = templates();
+  Object.assign(f.api, { teamAgentRules: vi.fn().mockResolvedValue({ revision: 0, rules: [] }) });
+  Object.assign(f.member, { role: 'owner' });
+  Object.assign(f.project, { canStartAgent: true });
+  Object.assign(f.board, { supportsAgentContext: true });
+  await f.render();
+  const rules = () => f.host.querySelector('.review-rules')!;
+  expect(rules().closest('[hidden]')).toBeNull();
+  await f.click('Bearbeiten');
+  expect(f.host.querySelector('.wf-plan-editor')).toBeTruthy();
+  expect(rules().closest('[hidden]')).toBeTruthy();
 });
 
 it('shares the template editor with role selection only and keeps automatic columns out', async () => {

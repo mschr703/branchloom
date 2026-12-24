@@ -11,6 +11,8 @@ import { checkedPlanningChange, planningDigest, PLANNING_CHANGED, PLANNING_LIMIT
 import type { PlanningChange, PlanningInventory } from '../shared/project-planning';
 import { checkedCardKnowledge, checkedKnowledgeRequest, type CardKnowledge, type KnowledgeRequest } from '../shared/card-knowledge';
 import { checkedRunChoice, checkedRunEvidence, checkedRunKnowledge, checkedRunKnowledgeRequest, RUN_KNOWLEDGE_STALE, type RunKnowledge, type RunKnowledgeRequest } from '../shared/run-knowledge';
+import { AGENT_CONTEXT_ANSWERS, AGENT_CONTEXT_UNSUPPORTED, AGENT_RULES_BYTES, CARD_PATHS_BYTES, checkedAgentContext, checkedAgentContextReceipt, checkedPathsChange, checkedPathsReceipt, checkedRulesAnswer, checkedRulesInput,
+  type AgentContext, type AgentContextReceipt, type AgentRules, type AgentRulesChange, type CardPathsChange, type CardPathsReceipt } from '../shared/team-agent-context';
 import { checkedCardReferences, checkedReferenceRequest, type CardReferences, type ReferenceChoice, type ReferenceRequest } from '../shared/card-reference';
 import { REFERENCE_LOCKED } from './card-reference-lock';
 import { checkedData, type Change as RepoChange } from './project-repository-data';
@@ -283,6 +285,8 @@ export interface CollaborativeTeamBoard extends Omit<TeamBoardSnapshot, 'cards' 
   supportsBoardChanges?: boolean;
   supportsCardAgents?: boolean;
   supportsCardBases?: boolean;
+  /** A hosted project keeps its rules and the files its cards name on the team server. */
+  supportsAgentContext?: boolean;
   /** Cards finished by hand can release the next one here. */
   supportsCardReleases?: boolean;
   /** Connected repositories decide where runs start. A card can only give up an own base there. */
@@ -906,6 +910,7 @@ export function checkedBoard(value: unknown, limit = MAX_TEAM_BOARD_CARDS): Coll
     ...(item.supportsBoardChanges === true ? { supportsBoardChanges: true } : {}),
     ...(agents ? { supportsCardAgents: true } : {}), ...(bases ? { supportsCardBases: true } : {}),
     ...(releases ? { supportsCardReleases: true } : {}),
+    ...(item.supportsAgentContext === true ? { supportsAgentContext: true } : {}),
     ...(item.repositoryBases === true ? { repositoryBases: true } : {}),
     ...(phases ? { supportsPhaseRules: true, ...(item.teamColumnAgents === true ? { teamColumnAgents: true } : {}) } : {}),
     ...(item.supportsColumnSettings === true ? { supportsColumnSettings: true } : {}),
@@ -2467,6 +2472,32 @@ export class TeamRemoteClient {
     return checkedMemberRun(value?.run, input.projectId, true);
   }
 
+  /** What the agents of the owner already got on their own device. The hosted team server takes it once. */
+  async giveAgentContext(input: { workspaceId: string; projectId: string; expectedMemberId: string }, context: AgentContext): Promise<AgentContextReceipt> {
+    if (![input.workspaceId, input.projectId, input.expectedMemberId].every((value) => UUID.test(value))) throw new Error('Invalid request body');
+    if (!await this.takesAgentContext(input)) throw new Error(AGENT_CONTEXT_UNSUPPORTED);
+    return checkedAgentContextReceipt(await this.projectRead(input, `/v1/projects/${input.projectId}/agent-context`, { ...checkedAgentContext(context) }, 60_000, 4_096));
+  }
+
+  async takesAgentContext(input: { workspaceId: string; expectedMemberId: string }): Promise<boolean> {
+    return record(record(await this.projectRead(input, '/v1/workspace'))?.protocolCapabilities)?.agentContext === 1;
+  }
+
+  async agentRules({ workspaceId, projectId, expectedMemberId }: { workspaceId: string; projectId: string; expectedMemberId: string }): Promise<AgentRules> {
+    if (![workspaceId, projectId, expectedMemberId].every((value) => UUID.test(value))) throw new Error('Invalid request body');
+    return checkedRulesAnswer(await this.projectRead({ workspaceId, expectedMemberId }, `/v1/projects/${projectId}/agent-rules`, undefined, 15_000, AGENT_RULES_BYTES));
+  }
+
+  async setAgentRules({ workspaceId, projectId, expectedMemberId, ...change }: AgentRulesChange): Promise<AgentRules> {
+    if (![workspaceId, projectId, expectedMemberId].every((value) => UUID.test(value))) throw new Error('Invalid request body');
+    return checkedRulesAnswer(await this.projectRead({ workspaceId, expectedMemberId }, `/v1/projects/${projectId}/agent-rules`, checkedRulesInput(change), 15_000, AGENT_RULES_BYTES));
+  }
+
+  async setCardPaths(input: CardPathsChange): Promise<CardPathsReceipt> {
+    const change = checkedPathsChange(input);
+    return checkedPathsReceipt(change, await this.projectRead(change, `/v1/projects/${change.projectId}/cards/${change.cardId}/paths`, { ...change }, 15_000, CARD_PATHS_BYTES));
+  }
+
   /** Takes the words of an agent back from the team server. The facts from Git stay with the run. */
   async deleteMemberRunNotes({ workspaceId, projectId, expectedMemberId, runId }: { workspaceId: string; projectId: string; expectedMemberId: string; runId: string }): Promise<void> {
     if (![projectId, expectedMemberId, runId].every((value) => UUID.test(value))) throw new Error('Invalid member run.');
@@ -3951,6 +3982,11 @@ export class TeamRemoteClient {
       const reason = record(await limitedJson(response, 2_048).catch(() => null))?.error;
       throw Error(TEAM_BASE_ANSWERS.includes(reason) ? reason as string
         : response.status === 409 || response.status === 423 ? 'Team data changed. Reload before retrying.' : TEAM_BASE_UNSUPPORTED);
+    }
+    if (!response.ok && (path.endsWith('/agent-rules') || /\/cards\/[^/]+\/paths$/.test(path)) && [404, 405, 409, 423, 501].includes(response.status)) {
+      const reason = record(await limitedJson(response, 2_048).catch(() => null))?.error;
+      throw Error(AGENT_CONTEXT_ANSWERS.includes(reason) ? reason as string
+        : response.status === 409 || response.status === 423 ? 'Team data changed. Reload before retrying.' : AGENT_CONTEXT_UNSUPPORTED);
     }
     if (!response.ok && /\/cards\/[^/]+\/release$/.test(path) && [400, 404, 405, 409, 423, 501].includes(response.status)) {
       const reason = record(await limitedJson(response, 2_048).catch(() => null))?.error;

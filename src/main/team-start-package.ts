@@ -6,6 +6,7 @@ import type { TeamEarlierRun } from '../shared/team-earlier-run';
 import type { TeamFinishedCard } from '../shared/team-finished-card';
 import type { WorkerStep } from '../shared/team-worker-step';
 import type { AgentPreset } from '../shared/types';
+import { pathsInCommit } from './git-paths';
 import { compact } from './memory-passage';
 import { readOnlyNote } from './phase-access';
 import { resultModelHint } from './result-model-hint';
@@ -40,8 +41,8 @@ export interface MemberStart {
 const leavesHandoff = ({ task, repository, receive, agentKind }: MemberStart) =>
   task?.previous !== undefined && !repository && !receive && agentKind !== undefined && agentKind !== 'custom';
 
-const earlierRun = ({ runId, onHost, edited, ...run }: TeamEarlierRun, folder: NonNullable<MemberStart['folder']>, rework: MemberStart['rework']) => earlierRunText({ ...run, sessionId: runId, projectId: '', cardId: '',
-  agentName: '', state: 'exited', editedAt: edited ? run.endedAt : null, elsewhere: true, git: run.git && { ...run.git, preexisting: false, lines: null } }, { ...folder, room: PREVIOUS_LIMIT, team: { onHost: onHost === true, here: runId === rework?.runId } });
+const earlierRun = ({ runId, onHost, moved, edited, ...run }: TeamEarlierRun, folder: NonNullable<MemberStart['folder']>, rework: MemberStart['rework']) => earlierRunText({ ...run, sessionId: runId, projectId: '', cardId: '',
+  agentName: '', state: 'exited', editedAt: edited ? run.endedAt : null, elsewhere: true, git: run.git && { ...run.git, preexisting: false, lines: null } }, { ...folder, room: PREVIOUS_LIMIT, team: { onHost: onHost === true, moved: moved === true, here: runId === rework?.runId } });
 
 /** The same text as for cards of this device. The team server may not have the Git history, this folder does: what came in there counts as included. */
 function finishedCards(cards: readonly TeamFinishedCard[], folder: MemberStart['folder'], elsewhere: boolean): StartPart[] {
@@ -83,7 +84,12 @@ export function memberStartParts(input: MemberStart): StartPart[] {
     if (task.predecessors) parts.push(...finishedCards(task.predecessors, input.folder, repository !== undefined));
     if (task.previous && input.folder) add('previous', earlierRun(task.previous, input.folder, input.rework));
     if (task.reasons.length) parts.push(changePart(task.reasons));
-    if (task.references && !repository) parts.push(referencesPart(task.references.entries, task.references.total));
+    if (task.references && !repository) {
+      const { entries, total } = task.references;
+      // A hosted team server has no files to compare with. This folder does.
+      const found = input.folder ? pathsInCommit(input.folder.path, input.folder.at ?? 'HEAD', entries) ?? [] : entries;
+      if (found.length) parts.push(referencesPart(found, total - entries.length + found.length));
+    }
     if (task.rules) parts.push(rulesPart(task.rules.entries, task.rules.total, 'from its owner'));
     add('design', task.design, [{ field: 'Designregeln', text: task.design }]);
   } else if (input.planning && !input.rework) add('next-step', input.planning, [{ field: 'Saved team card planning', text: input.planning }]);

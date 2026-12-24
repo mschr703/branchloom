@@ -4,6 +4,8 @@ import type { TransferGit, TransferPreview, TransferTemplateRef } from '../../sh
 import type { SharedProjectTarget } from '../use-team-projects';
 import { useUiLanguage } from '../ui-language';
 import { accountText } from './account-language';
+import { useAgentContextText } from './agent-context-language';
+import { AgentContextPart } from './AgentContextPart';
 import { referenceText } from './card-reference-language';
 import { cardTrashText } from './card-trash-language';
 import { teamAccessText } from './team-access-language';
@@ -88,11 +90,14 @@ export function SharePlan({ team, project, busy, onOpen, onStopped }: {
 }) {
   const language = useUiLanguage();
   const t = accountText(language);
-  const a = teamAccessText[language];
+  const a = teamAccessText[language], c = useAgentContextText();
   const [data, setData] = useState<TransferPreview | null>(null);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [retain, setRetain] = useState(false);
+  const [shareContext, setShareContext] = useState(true);
+  /** The project moved, but what belongs to its agents did not arrive. */
+  const [moved, setMoved] = useState<SharedProjectTarget | null>(null);
   const pending = useRef(false);
   const review = useRef<{ scope: string; includeIds: string[]; templates: TransferTemplateRef[];
     inspect?: TransferTemplateRef } | null>(null);
@@ -115,7 +120,7 @@ export function SharePlan({ team, project, busy, onOpen, onStopped }: {
   const fail = (reason: unknown) => setError(String(reason).match(/\b(?:PLAN|CLOUD)_[A-Z]+\b/)?.[0] ?? 'FAILED');
   useEffect(() => {
     let live = true;
-    setError(''); setData(null); setRetain(false); setPicked(null);
+    setError(''); setData(null); setRetain(false); setPicked(null); setMoved(null);
     const chosen = review.current?.scope === scope ? review.current : null;
     review.current = null;
     void window.studio.previewTeamTransfer({ projectId, workspaceId, expectedMemberId,
@@ -153,8 +158,9 @@ export function SharePlan({ team, project, busy, onOpen, onStopped }: {
     busy(true);
     try {
       const result = await window.studio.confirmTeamTransfer({ projectId, workspaceId, expectedMemberId,
-        previewId: data.previewId, confirmed: true, retainLocalChanges: retain });
-      onOpen({ workspaceId, workspaceName: team.workspaceName, projectId: result.id, projectName: result.name, expectedMemberId }, false);
+        previewId: data.previewId, confirmed: true, retainLocalChanges: retain, ...(data.context?.supported && { shareContext }) });
+      const target = { workspaceId, workspaceName: team.workspaceName, projectId: result.id, projectName: result.name, expectedMemberId };
+      if (result.context === 'open') setMoved(target); else onOpen(target, false);
     } catch (e) { fail(e); }
     finally { pending.current = false; busy(false); setConfirming(false); }
   }
@@ -166,6 +172,12 @@ export function SharePlan({ team, project, busy, onOpen, onStopped }: {
     <button type="button" className="secondary-button" onClick={() => setAttempt(v => v + 1)}>{a.retry}</button></div>;
   if (!data || data.projectId !== projectId || data.workspaceId !== workspaceId || data.expectedMemberId !== expectedMemberId)
     return <p role="status">{t('checking')}</p>;
+  if (moved) return <div className="account-form"><p role="alert">{c('Das Projekt ist beim Team. Projektregeln, Dateipfade und Laufberichte sind noch auf diesem Gerät. Unter „{0}“ kannst du sie nachreichen.', t('backup'))}</p>
+    <button type="button" className="primary-button" onClick={() => onOpen(moved, false)}>{c('Projekt öffnen')}</button></div>;
+  const context = data.context && <AgentContextPart data={data.context}><label className="account-checkbox"><input type="checkbox" checked={shareContext} disabled={confirming}
+    onChange={event => setShareContext(event.currentTarget.checked)} />{c('Beim Teilen mitgeben')}</label></AgentContextPart>;
+  // The preview counts the paths as handed over.
+  const kept = data.context?.supported && !shareContext ? data.context.context.paths.reduce((sum, { entries }) => sum + entries.length, 0) : 0;
   const full = !data.previouslyImported && data.used >= data.limit;
   return <div className="transfer-plan">
     <div className="account-line"><strong>{data.name || project.name}</strong><ArrowRight size={16} /><bdi>{team.label ?? team.workspaceName} · Cloud</bdi></div>
@@ -183,6 +195,7 @@ export function SharePlan({ team, project, busy, onOpen, onStopped }: {
       {data.blocked && <p role="alert">{t('secret')}</p>}
       {data.localChanged && <label className="account-checkbox"><input type="checkbox" checked={retain}
         onChange={event => setRetain(event.currentTarget.checked)} />{t('differs')}</label>}
+      {context}
     </> : <>
       <p>{t('access')}</p>
       {!choosing && !!data.choices?.length && <TransferChoices key={data.previewId} choices={data.choices} selected={selected}
@@ -191,7 +204,8 @@ export function SharePlan({ team, project, busy, onOpen, onStopped }: {
       {!dirty && !data.blocked && data.templatePreview && <TransferTemplates data={data.templatePreview}
         locked={!!data.canCancel || confirming} onReview={refresh} />}
       {!dirty && !choosing && <>
-        <div className="transfer-blocks"><Summary data={data} /></div>
+        <div className="transfer-blocks"><Summary data={{ ...data, excluded: { ...data.excluded, references: data.excluded.references + kept } }} /></div>
+        {context}
         <p>{t('afterTransfer')}</p>
       </>}
     </>}

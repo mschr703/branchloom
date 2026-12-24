@@ -145,6 +145,27 @@ export const teamReports: Record<string, readonly [string, string, string, strin
     'This team server does not know an own base for cards yet. Please update the team server.',
     'Ce serveur d’équipe ne connaît pas encore les bases par carte. Mettez-le à jour.',
     '此团队服务器尚不支持为卡片设置基础。请更新团队服务器。', 'Этот сервер команды ещё не знает отдельной базы для карточек. Обновите его.'],
+  // Rules and files for agents in a hosted project
+  'This text may name credentials or private paths. Nothing was saved.': [
+    'Der Text könnte Zugangsdaten oder private Pfade nennen. Es wurde nichts gespeichert.',
+    'The text may name credentials or private paths. Nothing was saved.',
+    'Le texte pourrait mentionner des identifiants ou des chemins privés. Rien n’a été enregistré.',
+    '该文本可能包含凭据或私有路径。未保存任何内容。', 'В тексте могут быть учётные данные или личные пути. Ничего не сохранено.'],
+  'Project rules changed. Reload before saving them.': [
+    'Die Projektregeln wurden inzwischen geändert. Lade den aktuellen Stand und speichere dann noch einmal.',
+    'The project rules have changed in the meantime. Load the current version, then save again.',
+    'Les règles du projet ont été modifiées entre-temps. Chargez la version actuelle, puis enregistrez à nouveau.',
+    '项目规则已被更改。请加载当前版本后再保存。', 'Правила проекта тем временем изменились. Загрузите текущую версию и сохраните ещё раз.'],
+  'Team card has an active agent run. Finish it before changing its files.': [
+    'An dieser Karte arbeitet gerade ein Agent. Warte auf das Ende des Laufs und ändere die Dateien dann.',
+    'An agent is working on this card right now. Wait for the run to end, then change the files.',
+    'Un agent travaille en ce moment sur cette carte. Attendez la fin de l’exécution, puis modifiez les fichiers.',
+    '智能体正在处理此卡片。请等待运行结束后再更改文件。', 'С этой карточкой сейчас работает агент. Дождитесь конца запуска, затем измените файлы.'],
+  'Mutation ID was already used for other files of a card.': [
+    'Diese Änderung wurde schon für andere Dateien verwendet. Lade die Karte neu und versuch es noch einmal.',
+    'This change was already used for other files. Reload the card and try again.',
+    'Cette modification a déjà servi à d’autres fichiers. Rechargez la carte et réessayez.',
+    '此更改已用于其他文件。请重新加载卡片后重试。', 'Это изменение уже использовано для других файлов. Обновите карточку и повторите попытку.'],
   // The rules of a team column
   'This team server cannot share the rules of a column yet.': [
     'Dieser Teamserver kennt Regeln für Spalten noch nicht. Bitte den Teamserver aktualisieren.',

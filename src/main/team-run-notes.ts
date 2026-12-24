@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3';
 import { handoffFields, type HandoffNotes, type RunHandoff } from '../shared/run-handoff';
 import { checkedRunNotes, type TeamRunNotes } from '../shared/team-earlier-run';
 import { safeReportText } from './local-session-report';
+import { forgetMovedNotes } from './team-moved-runs';
 import { requireTeamProjectCapability } from './team-workspace';
 
 /** What the team server keeps with a run: the report of its agent and what Git said on the device. */
@@ -59,7 +60,9 @@ export function deleteTeamRunNotes(db: Database.Database, input: { credential: s
     const actor = requireTeamProjectCapability(db, input.credential, input.projectId, 'start_agent');
     const run = db.prepare('SELECT actor_id AS actorId, workspace_id AS workspaceId FROM team_member_runs WHERE id = ? AND project_id = ?').get(input.runId, input.projectId) as
       { actorId: string; workspaceId: string } | undefined;
-    if (!run || run.workspaceId !== actor.workspaceId || run.actorId !== actor.id && actor.role !== 'owner' && actor.role !== 'admin') throw Error('Team member run is unavailable.');
+    const manages = actor.role === 'owner' || actor.role === 'admin';
+    if (!run && manages && forgetMovedNotes(db, input.projectId, input.runId)) return;
+    if (!run || run.workspaceId !== actor.workspaceId || run.actorId !== actor.id && !manages) throw Error('Team member run is unavailable.');
     changeMemberRunNotes(db, input.projectId, input.runId, null);
   }).immediate();
 }

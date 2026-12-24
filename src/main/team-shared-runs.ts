@@ -24,5 +24,5 @@ export function earlierTeamRun(store: StudioStore, cardId: string): TeamEarlierR
   const last = previousRun(store, cardId);
   if (!last) return null;
   const { sessionId, startedAt, endedAt, finished, notes, editedAt, git } = shared(last);
-  return { runId: sessionId, ...(!last.elsewhere && { onHost: true as const }), startedAt, endedAt: endedAt ?? startedAt, finished, notes, edited: Boolean(editedAt), git: sharedGit(git) };
+  return { runId: sessionId, ...(last.moved ? { moved: true as const } : !last.elsewhere && { onHost: true as const }), startedAt, endedAt: endedAt ?? startedAt, finished, notes, edited: Boolean(editedAt), git: sharedGit(git) };
 }

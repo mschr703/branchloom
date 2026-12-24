@@ -425,6 +425,12 @@ export interface StudioAPI {
     revision: number; repeated: boolean }>;
   setTeamPhaseRules(input: import('./team-phase-rules').TeamRulesChange): Promise<import('./team-phase-rules').TeamRulesReceipt>;
   setTeamCardBase(input: import('./team-card-base').TeamCardBaseChange): Promise<import('./team-card-base').TeamCardBaseReceipt>;
+  /** Looks a file or folder up in the own project folder. Nothing about the folder leaves the device. */
+  checkTeamProjectPath(input: { workspaceId: string; projectId: string; expectedMemberId: string; path: string; commit?: string }): Promise<import('./team-agent-context').CheckedProjectPath>;
+  /** Rules a hosted project keeps for the agents of its members. */
+  teamAgentRules(input: { workspaceId: string; projectId: string; expectedMemberId: string }): Promise<import('./team-agent-context').AgentRules>;
+  setTeamAgentRules(input: import('./team-agent-context').AgentRulesChange): Promise<import('./team-agent-context').AgentRules>;
+  setTeamCardPaths(input: import('./team-agent-context').CardPathsChange): Promise<import('./team-agent-context').CardPathsReceipt>;
   /** From the own checkout. `base` asks whether it is there and whether its branch moved on. */
   teamBaseBranches(input: { workspaceId: string; projectId: string; expectedMemberId?: string; base?: import('./team-card-base').TeamBaseSetting }): Promise<import('./team-card-base').TeamBaseBranches>;
   setTeamCardAgent(input: import('./team-card-agent').TeamCardAgentChange): Promise<import('./team-card-agent').TeamCardAgentReceipt>;
@@ -578,7 +584,10 @@ export interface StudioAPI {
   checkDevAccountSeed(input: { cardId: string; targetId: string }): Promise<import('./dev-account').DevAccountSeedCheck>;
   createDevAccountSeed(input: { cardId: string; targetId: string; checkId: string }): Promise<import('./dev-account').DevAccountSeedAttempt>;
   previewTeamTransfer(input: import('./team-plan-transfer').TransferSource): Promise<import('./team-plan-transfer').TransferPreview>;
-  confirmTeamTransfer(input: import('./team-plan-transfer').TransferConfirmation): Promise<import('./team-plan-transfer').TransferReceipt>;
+  confirmTeamTransfer(input: import('./team-plan-transfer').TransferConfirmation): Promise<import('./team-plan-transfer').TransferResult>;
+  /** What agents here get for a project that moved without it. Undefined if there is nothing. */
+  transferContext(projectId: string): Promise<import('./team-plan-transfer').TransferContext | undefined>;
+  giveTransferContext(input: { projectId: string; digest: string }): Promise<import('./team-agent-context').AgentContextReceipt>;
   pendingTeamTransfers(): Promise<import('./team-plan-transfer').TransferSource[]>;
   cancelTeamTransfer(input: import('./team-plan-transfer').TransferCancellation): Promise<void>;
   transferredProjects(): Promise<import('./team-plan-transfer').TransferredProject[]>;

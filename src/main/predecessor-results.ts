@@ -4,6 +4,7 @@ import { clip, compact } from './memory-passage';
 import type { Predecessor, PredecessorCode } from './predecessor-code';
 import { pastRuns, reportLines } from './run-handoff';
 import type { StudioStore } from './store';
+import { movedRunChanged, movedRuns } from './team-moved-runs';
 import { memberRunHandoffs } from './team-run-notes';
 
 /** What one finished card may say, title and facts included. */
@@ -30,15 +31,16 @@ export interface PredecessorFacts {
   team?: true;
 }
 
-/** What ran on this card, here or on the device of a member, newest first. */
+/** What ran on this card, here, on the device of a member or before the project moved here, newest first. */
 export const everyRun = (store: StudioStore, cardId: string, limit: number, also?: string | null): RunHandoff[] =>
-  [...pastRuns(store, cardId, limit), ...memberRunHandoffs(store.db, cardId, limit, also)].sort((a, b) => b.startedAt.localeCompare(a.startedAt)).slice(0, limit);
+  [...pastRuns(store, cardId, limit), ...memberRunHandoffs(store.db, cardId, limit, also), ...movedRuns(store.db, cardId, limit)].sort((a, b) => b.startedAt.localeCompare(a.startedAt)).slice(0, limit);
 
 /** A run on this device notes the revision of its card. The team server keeps the words themselves. */
-function changedSince(store: StudioStore, run: RunHandoff, card: Predecessor): boolean {
+export function changedSince(store: StudioStore, run: RunHandoff, cardRevision: number): boolean {
+  if (run.moved) return movedRunChanged(store.db, run.sessionId);
   if (run.elsewhere) return Boolean(store.db.prepare('SELECT 1 FROM team_member_runs r JOIN cards c ON c.id = r.card_id WHERE r.id = ? AND (c.title <> r.card_title OR c.description <> r.card_brief)').get(run.sessionId));
   const revision = store.db.prepare('SELECT content_revision FROM session_card_revisions WHERE session_id = ?').pluck().get(run.sessionId) as number | undefined;
-  return revision !== undefined && revision < card.revision;
+  return revision !== undefined && revision < cardRevision;
 }
 
 /** Without a finished run there is no report, whatever the agent wrote. */
@@ -51,7 +53,7 @@ export function cardFacts(store: StudioStore, card: Predecessor, code: Predecess
   const built = [last, ...earlier.filter((run) => run.finished)].find((run) => run.git && (run.git.committed || run.git.fileCount > 0)) ?? last;
   const notes = built === last || !built.notes || !last.notes ? last.notes ?? built.notes
     : { ...built.notes, checked: last.notes.checked || built.notes.checked, open: last.notes.open || built.notes.open };
-  return { ...known, changed: changedSince(store, last, card), corrected: Boolean(last.editedAt || built.editedAt), notes, git: built.git };
+  return { ...known, changed: changedSince(store, last, card.revision), corrected: Boolean(last.editedAt || built.editedAt), notes, git: built.git };
 }
 
 /** Cards without a run come last. */

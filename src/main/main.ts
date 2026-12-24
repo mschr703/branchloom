@@ -1104,6 +1104,10 @@ function installIpc(): void {
   bind('setTeamPhaseRules', (input: Parameters<StudioAPI['setTeamPhaseRules']>[0]) => teamRemoteClient.changePhaseRules(input));
   bind('setTeamCardBase', (input: Parameters<StudioAPI['setTeamCardBase']>[0]) => teamRemoteClient.setCardBase(input));
   bind('teamBaseBranches', (input: Parameters<StudioAPI['teamBaseBranches']>[0]) => agentSetup.baseBranches(input));
+  bind('checkTeamProjectPath', (input: Parameters<StudioAPI['checkTeamProjectPath']>[0]) => agentSetup.projectPath(input));
+  bind('teamAgentRules', (input: Parameters<StudioAPI['teamAgentRules']>[0]) => teamRemoteClient.agentRules(input));
+  bind('setTeamAgentRules', (input: Parameters<StudioAPI['setTeamAgentRules']>[0]) => teamRemoteClient.setAgentRules(input));
+  bind('setTeamCardPaths', (input: Parameters<StudioAPI['setTeamCardPaths']>[0]) => teamRemoteClient.setCardPaths(input));
   bind('setTeamCardAgent', (input: Parameters<StudioAPI['setTeamCardAgent']>[0]) => teamRemoteClient.setCardAgent(input));
   bind('changeTeamBoard', (input: Parameters<StudioAPI['changeTeamBoard']>[0]) => teamRemoteClient.changeBoard(input));
   bind('changeTeamColumn', (input: Parameters<StudioAPI['changeTeamColumn']>[0]) => teamRemoteClient.changeBoardColumn(input));
@@ -1264,9 +1268,11 @@ function installIpc(): void {
   });
   bind('installReleaseUpdate', () => releaseUpdater.update());
   bind('laterReleaseUpdate', () => releaseUpdater.later());
-  const transfers = new TeamPlanTransfer(db, cloudAccounts, teamMemberDevice);
+  const transfers = new TeamPlanTransfer(db, cloudAccounts, teamMemberDevice, undefined, teamRemoteClient);
   bind('previewTeamTransfer', (input: Parameters<StudioAPI['previewTeamTransfer']>[0]) => transfers.preview(input));
   bind('confirmTeamTransfer', (input: Parameters<StudioAPI['confirmTeamTransfer']>[0]) => transfers.confirm(input));
+  bind('transferContext', (projectId: string) => transfers.previewContext(projectId));
+  bind('giveTransferContext', (input: Parameters<StudioAPI['giveTransferContext']>[0]) => transfers.giveContext(input));
   bind('pendingTeamTransfers', () => transfers.pending());
   bind('cancelTeamTransfer', (input: Parameters<StudioAPI['cancelTeamTransfer']>[0]) => transfers.cancel(input));
   bind('transferredProjects', () => transfers.backups());

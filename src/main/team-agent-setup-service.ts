@@ -2,6 +2,8 @@ import type { TeamAgentBase, TeamAgentScope, PublishTeamAgentBase, TeamAgentSetu
 import type Database from 'better-sqlite3';
 import { validBaseCommit, type TeamBaseBranches, type TeamBaseSetting } from '../shared/team-card-base';
 import { branches, commitOf, movedBranch, repositoryOf } from './git-defaults';
+import { validProjectPath, type CheckedProjectPath } from '../shared/team-agent-context';
+import { pathsInCommit } from './git-paths';
 import type { ReviewBaseLocal } from '../shared/team-review-base';
 import { reviewBaseMessages } from '../shared/team-review-base';
 import { validManagerId } from '../shared/team-manager-check-validation';
@@ -72,6 +74,15 @@ export class TeamAgentSetupService {
     const { root } = repositoryOf(checkoutPath);
     const all = branches(root), base = scope.base && validBaseCommit(scope.base.commit) ? scope.base : null;
     return { checkout: true, branches: all, known: base && commitOf(root, base.commit) === base.commit, moved: base && movedBranch(root, base, all) };
+  }
+
+  /** Whether the commit that runs of a card start from holds this file or folder. A folder comes back with a slash. */
+  async projectPath({ path, commit, ...scope }: TeamAgentScope & { path: string; commit?: string }): Promise<CheckedProjectPath> {
+    if (!validProjectPath(path)) throw new Error('Invalid project path.');
+    const { checkoutPath } = await this.localCheckout(scope);
+    const plain = path.replace(/\/$/, '');
+    const found = checkoutPath && validBaseCommit(commit) ? pathsInCommit(checkoutPath, commit, [plain, `${plain}/`]) : null;
+    return found ? { checked: true, path: found[0] ?? null } : { checked: false, path };
   }
 
   async chooseLegacy(scope: TeamAgentScope): Promise<string | null> {

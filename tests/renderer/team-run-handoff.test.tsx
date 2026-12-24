@@ -82,6 +82,14 @@ it('says when the run was one of the device with the project, which nobody delet
   expect(button('Löschen')).toBeUndefined();
 });
 
+it('says when the owner made the run before the project moved, and lets the people who manage it delete the words', async () => {
+  saved = left({ moved: true });
+  await show();
+  expect(host.querySelector('summary')!.textContent).toContain('Vor dem Umzug auf dem Gerät des Owners');
+  await act(async () => button('Löschen')!.click());
+  expect(remove).toHaveBeenCalledExactlyOnceWith({ ...scope, runId: 'run-1' });
+});
+
 it('names a run that did not finish and words that a person changed, in the language of the app', async () => {
   saved = left({ finished: false, edited: true });
   await show({}, 'en');

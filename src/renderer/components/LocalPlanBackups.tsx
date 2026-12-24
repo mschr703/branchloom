@@ -4,6 +4,8 @@ import type { TransferredProject } from '../../shared/team-plan-transfer';
 import { languageLocale } from '../language';
 import { useUiLanguage } from '../ui-language';
 import { accountText } from './account-language';
+import { useAgentContextText } from './agent-context-language';
+import { BackupAgentContext } from './AgentContextPart';
 import { teamAccessText } from './team-access-language';
 import { backupText } from './local-backup-language';
 import { LocalBackupReader, type BackupArea } from './LocalBackupReader';
@@ -14,9 +16,9 @@ export function LocalPlanBackups() {
   const language = useUiLanguage();
   const t = accountText(language);
   const a = teamAccessText[language];
-  const b = backupText(language);
+  const b = backupText(language), c = useAgentContextText();
   const id = useId();
-  const [selected, setSelected] = useState<{ projectId: string; area: BackupArea }>();
+  const [selected, setSelected] = useState<{ projectId: string; area: BackupArea | 'agents' }>();
   const [rows, setRows] = useState<TransferredProject[]>([]);
   const [attempt, setAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
@@ -45,24 +47,25 @@ export function LocalPlanBackups() {
   }}>
     <summary>{t('backup')} · {rows.length}</summary>
     <p className="backup-scope" id={id}>{b('package')}</p>
-    {rows.map(({ projectId, name, path, transferredAt }) => {
+    {rows.map(({ projectId, name, path, transferredAt, contextGiven }) => {
       const active = selected?.projectId === projectId ? selected.area : null;
       const panel = id + '-' + projectId;
       return <section className="backup-project" aria-label={name} key={projectId}>
         <strong><bdi>{name}</bdi></strong>
         <small>{new Date(transferredAt).toLocaleString(languageLocale(language))} · <bdi>{path}</bdi></small>
         <div className="backup-actions">
-          {(['ideas', 'whiteboard'] as const).map(area => <button key={area} type="button" className="text-button"
+          {(['ideas', 'whiteboard', 'agents'] as const).map(area => <button key={area} type="button" className="text-button"
             aria-expanded={active === area} aria-controls={panel}
             onClick={() => setSelected(active === area ? undefined : { projectId, area })}>
-            {area === 'ideas' ? t('ideas') : b('whiteboard')}
+            {area === 'ideas' ? t('ideas') : area === 'whiteboard' ? b('whiteboard') : c('Für Agenten des Teams')}
           </button>)}
           <button type="button" disabled={saving} className="text-button" aria-describedby={id} onClick={() => void save(projectId)}>
             <Download size={15} aria-hidden />{t('export')}</button>
         </div>
         {saved === projectId && <p role="status">{t('saved')}</p>}
         <div id={panel} hidden={!active}>
-          {active && <LocalBackupReader key={active} projectId={projectId} area={active} />}
+          {active === 'agents' ? <BackupAgentContext projectId={projectId} given={contextGiven} onGiven={() => setAttempt(n => n + 1)} />
+            : active && <LocalBackupReader key={active} projectId={projectId} area={active} />}
         </div>
       </section>;
     })}

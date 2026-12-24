@@ -19,6 +19,7 @@ import { cardAgentCopy } from './card-agent-language';
 import { MemberRunModel } from './MemberRunModel';
 import { TeamCardAgentControl } from './TeamCardAgentControl';
 import { TeamCardBaseControl } from './TeamCardBase';
+import { TeamCardPaths } from './TeamCardPaths';
 import { memberStart, teamAgentName, teamAgentOf } from '../team-card-agent-view';
 import type { ColumnEffort } from '../../shared/types';
 import { AgentAvailability, useAgentAvailability } from './AgentAvailability';
@@ -1113,6 +1114,8 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
           {board.supportsCardBases && ownMemberId && <TeamCardBaseControl key={`base:${ownMemberId}:${selected.id}`} language={language} workspaceId={workspaceId}
             projectId={projectId} expectedMemberId={ownMemberId} card={selected} members={members} checkout={offline ? null : checkoutPath} repositoryBases={board.repositoryBases}
             canManageTask={rights.canManageTask && !offline} onReload={reload} />}
+          {board.supportsAgentContext && ownMemberId && rights.canStartAgent && !rights.archived && !offline && <TeamCardPaths key={`paths:${ownMemberId}:${selected.id}`} workspaceId={workspaceId}
+            projectId={projectId} expectedMemberId={ownMemberId} card={selected} canManageTask={rights.canManageTask} onReload={reload} />}
           {rights.canManageTask && !offline ? <><TeamCardPriorityControl key={`priority:${selected.id}`} workspaceId={workspaceId} projectId={projectId} expectedMemberId={ownMemberId ?? undefined} card={selected} onReload={reload} onSaved={() => setNotice(t('savedPriority'))} />
             <TeamCardColumnControl canStartAgent={!!rights.canStartAgent}
               disabled={!canManage || !!selected.runningSince || !!selected.memberRun || workerBusy || moving || positions.busy}

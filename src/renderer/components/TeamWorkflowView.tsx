@@ -10,6 +10,7 @@ import { WorkflowOrder } from './WorkflowOrder';
 import { boardLabels } from '../board-language';
 import { TeamRunOrderEditor } from './TeamRunOrderEditor';
 import { useTeamProjectRead, type TeamReadScope } from './useTeamProjectRead';
+import { TeamProjectRules } from './TeamProjectRules';
 import { TeamWorkflowLibrary } from './TeamWorkflowLibrary';
 import { teamPlanText } from './team-plan-language';
 import './team-workflows.css';
@@ -28,6 +29,8 @@ interface Plan {
   coordinate: boolean;
   readsCode: boolean;
   reorder: boolean;
+  /** What a hosted project keeps for agents: nothing for people who may not start any, changes only for the owner. */
+  rules: 'none' | 'read' | 'change';
 }
 
 export function TeamWorkflowView(props: Props) {
@@ -44,7 +47,8 @@ function Workflows(props: Props) {
     const board = await window.studio.teamBoard(scope);
     const coordinate = (member.role === 'owner' || member.role === 'admin') && project.canAcceptPlan;
     return { board, memberId: member.id, coordinate, reorder: coordinate && project.canManageTask,
-      readsCode: project.canReadCode !== false };
+      readsCode: project.canReadCode !== false,
+      rules: !board.supportsAgentContext || !project.canStartAgent || project.archived ? 'none' : member.role === 'owner' ? 'change' : 'read' };
   });
   const reload = () => { setRevision(value => value + 1); refresh(); };
   // A transport failure should not destroy an in-progress agreement. Keep
@@ -71,13 +75,13 @@ function Workflows(props: Props) {
     {denied || (error && !offline) ? <p role="alert">{error ?? t('denied')}</p>
       : !plan ? <p role="status">{t('loadingOrder')}</p>
       : <div hidden={offline} inert={offline}>
-          <PlanEditor key={[plan.memberId, plan.coordinate, plan.reorder, plan.readsCode].join('/')} {...props} {...plan}
+          <PlanEditor key={[plan.memberId, plan.coordinate, plan.reorder, plan.readsCode, plan.rules].join('/')} {...props} {...plan}
             offline={offline} onAccessDenied={deny} revision={revision} reload={reload} />
         </div>}
   </div>;
 }
 
-function PlanEditor({ workspaceId, projectId, memberId, initialPlanId, coordinate, reorder, readsCode, board, onOpenCard,
+function PlanEditor({ workspaceId, projectId, memberId, initialPlanId, coordinate, reorder, readsCode, rules, board, onOpenCard,
   registerLeaveGuard, onAccessDenied, revision, reload, offline }: Props & Plan & {
     offline: boolean; onAccessDenied: () => void; revision: number; reload: () => void;
   }) {
@@ -90,10 +94,11 @@ function PlanEditor({ workspaceId, projectId, memberId, initialPlanId, coordinat
   const [saving, setSaving] = useState(false);
   const [planEditing, setPlanEditing] = useState(false);
   const [unlinking, setUnlinking] = useState(false);
+  const [rulesEditing, setRulesEditing] = useState(false);
   const editing = orderEditing || agreementEditing || managerEditing || planEditing || unlinking;
   useLayoutEffect(() => registerLeaveGuard?.(() => !saving &&
-    (!editing || window.confirm(t('discard')))),
-  [editing, saving, registerLeaveGuard, language]);
+    (!(editing || rulesEditing) || window.confirm(t('discard')))),
+  [editing, rulesEditing, saving, registerLeaveGuard, language]);
 
   const scope = { workspaceId, projectId, memberId };
   const card = board.cards.find(item => item.id === selected);
@@ -161,5 +166,8 @@ function PlanEditor({ workspaceId, projectId, memberId, initialPlanId, coordinat
       </section>}
     </>}
     </>}
+    {/* Hidden, not gone: an unsaved rule survives a look at a plan. */}
+    {rules !== 'none' && <div hidden={planEditing}><TeamProjectRules workspaceId={workspaceId} projectId={projectId} expectedMemberId={memberId}
+      canChange={rules === 'change'} refresh={revision} onEditing={setRulesEditing} /></div>}
   </>;
 }

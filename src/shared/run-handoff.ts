@@ -41,6 +41,8 @@ export interface RunHandoff {
   editedAt: string | null;
   /** A member's agent worked on this team card, in a worktree of another device. */
   elsewhere?: true;
+  /** The owner made it on their own device, before the project moved to the team server that names it now. */
+  moved?: true;
   git: HandoffGit | null;
 }
 

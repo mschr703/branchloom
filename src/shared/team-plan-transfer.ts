@@ -1,5 +1,6 @@
 import type { CardPriority, ColumnTint, WhiteboardChecklistItem, WhiteboardNodeShape } from './types';
 
+import type { AgentContext, AgentContextReceipt } from './team-agent-context';
 import type { WorkflowPlan } from './workflow-plan';
 
 interface Dependency { childCardId: string; prerequisiteCardId: string }
@@ -111,12 +112,32 @@ export interface TransferPreview extends TransferSource {
   blockedAt?: { area: string; index: number };
   review: { title: string; detail: string }[];
   choices?: TransferChoice[];
+  /** Omitted if the project has none of it. */
+  context?: TransferContext;
+}
+/** What the agents of this device already get for the project, shown before the team server takes it for the agents of the members. */
+export interface TransferContext {
+  /** An older team server cannot take it. */
+  supported: boolean;
+  context: AgentContext;
+  /** The names of the cards, for the reader only. */
+  titles: Record<string, string>;
+  /** Rules and paths that stay here in any case. */
+  held: number;
+  /** Reports and paths beyond the size of one request. */
+  cut: number;
+  digest: string;
 }
 export interface TransferCancellation extends TransferSource { previewId: string; confirmed: true }
 export interface TransferConfirmation extends TransferCancellation {
   retainLocalChanges?: boolean;
+  /** Hand over the shown `context` as well. */
+  shareContext?: boolean;
 }
 export interface TransferReceipt { id: string; name: string; digest: string; workflowTemplateCount?: number }
+/** `open`: the project moved, but the rules, paths and reports did not arrive. The backup offers them again. */
+export interface TransferResult extends TransferReceipt { context?: 'given' | 'open' }
 export interface TransferredProject extends TransferSource {
   remoteId: string; name: string; path: string; transferredAt: string;
+  contextGiven: AgentContextReceipt | null;
 }

@@ -1838,6 +1838,27 @@ it('shows the handoff of the last run only to members who may start agents and l
   expect(await open(run.actorId, true, null)).toEqual({ asked: own.asked, text: expect.stringContaining('Anmeldung steht'), deletes: false });
 });
 
+it('lists the files and folders of a card where a hosted project keeps them, and only for people who may start agents', async () => {
+  const open = async (canStartAgent: boolean, supported: boolean, archived = false) => {
+    const view = setup(false, canStartAgent, false, 'developer');
+    const board = await window.studio.teamBoard({ workspaceId, projectId });
+    const workspace = await window.studio.teamWorkspace(workspaceId);
+    window.studio.teamWorkspace = vi.fn(async () => ({ ...workspace, projects: workspace.projects.map((project) => ({ ...project, archived })) }));
+    window.studio.teamBoard = vi.fn(async () => ({ ...board, ...(supported && { supportsAgentContext: true }) }));
+    window.studio.teamCardBrief = vi.fn(async (request) => ({ ...request, memberId: request.expectedMemberId, revision: request.expectedRevision, description: '',
+      ...(request.withTask && { task: { references: { entries: ['docs/karte.md'], total: 1 } } as never }) }));
+    try {
+      await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+      await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
+      return view.host.querySelector('.team-card-paths')?.textContent ?? null;
+    } finally { await view.cleanup(); }
+  };
+  expect(await open(true, true)).toContain('docs/karte.md');
+  expect(await open(false, true)).toBeNull();
+  expect(await open(true, false)).toBeNull();
+  expect(await open(true, true, true)).toBeNull();
+});
+
 it('shows reported member-run state and changed files to a read-only teammate without exposing local controls', async () => {
   const view = setup(false);
   view.teamWorkspace.mockResolvedValue({ member: { id: uuid('000000000092'), displayName: 'Sam', role: 'viewer' },

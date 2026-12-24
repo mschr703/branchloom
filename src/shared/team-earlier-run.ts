@@ -11,6 +11,8 @@ export interface TeamEarlierRun {
   runId: string;
   /** It ran on the device with the project, not on one of a member. */
   onHost?: true;
+  /** The owner made it before the project moved to a hosted team server. */
+  moved?: true;
   startedAt: string;
   endedAt: string;
   /** The program ended on its own and without an error. */
@@ -58,7 +60,7 @@ export function checkedRunGit(value: unknown): TeamEarlierRun['git'] {
 
 /** Read only known fields. A newer team server may say more. */
 export function checkedEarlierRun(value: unknown): TeamEarlierRun {
-  const { runId, onHost, startedAt, endedAt, finished, edited, notes, git } = (value && typeof value === 'object' ? value : invalid()) as Partial<TeamEarlierRun>;
+  const { runId, onHost, moved, startedAt, endedAt, finished, edited, notes, git } = (value && typeof value === 'object' ? value : invalid()) as Partial<TeamEarlierRun>;
   if (typeof runId !== 'string' || !/^[0-9a-f-]{36}$/i.test(runId) || typeof finished !== 'boolean' || typeof edited !== 'boolean') return invalid();
-  return { runId, ...(onHost === true && { onHost }), startedAt: time(startedAt), endedAt: time(endedAt), finished, edited, notes: checkedRunNotes({ notes }).notes, git: checkedRunGit(git ?? null) };
+  return { runId, ...(onHost === true && { onHost }), ...(moved === true && { moved }), startedAt: time(startedAt), endedAt: time(endedAt), finished, edited, notes: checkedRunNotes({ notes }).notes, git: checkedRunGit(git ?? null) };
 }

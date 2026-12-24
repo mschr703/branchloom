@@ -83,6 +83,8 @@ import { teamRepairRequest } from './team-repair';
 import { readTeamMemberReviewRoute, saveTeamMemberReviewRoute } from './team-member-review-route';
 import { checkedBriefRequest, readTeamCardBrief } from './team-card-brief';
 import { deleteTeamRunNotes } from './team-run-notes';
+import { AGENT_CONTEXT_ANSWERS, AGENT_CONTEXT_BYTES, AGENT_RULES_BYTES, CARD_PATHS_BYTES } from '../shared/team-agent-context';
+import { readAgentRules, requireContextOwner, saveAgentRules, setCardPaths, takeAgentContext } from './team-agent-context';
 import { handleTeamCardDescription } from './team-card-description';
 import { handleTeamCardChange } from './team-card-change-requests';
 import { checkedChangeCommand, TEAM_CHANGE_DECIDED, TEAM_CHANGE_GONE, TEAM_CHANGE_LIMIT, TEAM_CHANGE_SENSITIVE } from '../shared/team-card-change';
@@ -400,15 +402,16 @@ export class TeamCoordinatorHttp {
       const live = /^\/v1\/projects\/([0-9a-f-]{36})\/live-preview(?:\/([0-9a-f-]{36}))?$/.exec(path);
       const projectPlanning = /^\/v1\/projects\/([0-9a-f-]{36})\/project-planning$/.exec(path);
       const templates = /^\/v1\/projects\/([0-9a-f-]{36})\/prompt-templates$/.exec(path);
+      const agentRules = /^\/v1\/projects\/([0-9a-f-]{36})\/agent-rules$/.exec(path);
       // Check again after reading the body. Project access can change while a
       // client is still sending bytes, even if the request was valid on arrival.
       // Live reads also require a verified revision so an archived and restored project loses its old frames.
-      const target = request.method === 'GET' ? (live ?? projectPlanning ?? templates)?.[1] : /^\/v1\/projects\/([^/]+)\//.exec(path)?.[1];
+      const target = request.method === 'GET' ? (live ?? projectPlanning ?? templates ?? agentRules)?.[1] : /^\/v1\/projects\/([^/]+)\//.exec(path)?.[1];
       const assertWritable = () => {
         if (!target || !this.allowProjectWrite) return;
         const revision = request.headers['x-branchloom-project-revision'];
         try {
-          if (!Array.isArray(revision) && (!(live || projectPlanning || templates) || revision?.trim()) &&
+          if (!Array.isArray(revision) && (!(live || projectPlanning || templates || agentRules) || revision?.trim()) &&
             this.allowProjectWrite(target, revision) === true) return revision;
         } catch { /* An unavailable guard cannot authorize a write. */ }
         throw new ProjectWriteDenied();
@@ -782,7 +785,8 @@ export class TeamCoordinatorHttp {
         return reply(response, 200, { member: { ...actor, ...(access === 'planning' ? { planningOnly: true } : {}),
             ...(access === 'paused' ? { codePaused: true } : {}) }, workspaceName: workspace.name,
           ...(hostedAccount ? { accountId: hostedAccount.accountId } : {}),
-          protocolCapabilities: { cardPlanningDueDate: 1, planningRole: 1, ideaAreas: 1, ideaPlacement: 1, cardReferences: 1, boardReferences: 1, ideaList: 1, ideaTransfer: 1, boardSorting: 1, cardKnowledge: 1, runKnowledge: 1, ideaSorting: 1 },
+          protocolCapabilities: { cardPlanningDueDate: 1, planningRole: 1, ideaAreas: 1, ideaPlacement: 1, cardReferences: 1, boardReferences: 1, ideaList: 1, ideaTransfer: 1, boardSorting: 1, cardKnowledge: 1, runKnowledge: 1, ideaSorting: 1,
+            ...(this.hostedAccountsRequired && { agentContext: 1 }) },
           projects: projects.map((project) => {
           let canEditDraft = true;
           let canManageTask = true;
@@ -1257,7 +1261,7 @@ export class TeamCoordinatorHttp {
           const reviewSources = reviewTaskSources(this.store.db, board[1]!, visibleCardIds);
           return { ...snapshot, totalCards, ...(this.hostedAccountsRequired && !this.managerExecutor && { supportsReviewTasks: true }),
             supportsColumnSettings: true, supportsColumnPlan: true, supportsCardDetails: true, supportsCardAgents: true, supportsCardBases: true, supportsPhaseRules: true, supportsCardReleases: true,
-            ...(this.hostedAccountsRequired && { teamColumnAgents: true }),
+            ...(this.hostedAccountsRequired && { teamColumnAgents: true, supportsAgentContext: true }),
             ...(repositoryRequired(this.store.db, board[1]!) && { repositoryBases: true }),
             columns: teamBoardColumns(this.store.db, board[1]!, snapshot.columns).map((column) => ({ ...column,
               ...(columnAgents.has(column.id) && { agent: columnAgents.get(column.id) }),
@@ -1482,6 +1486,36 @@ export class TeamCoordinatorHttp {
         await body(request, 16);
         deleteTeamRunNotes(this.store.db, { credential: actorCredential, projectId: runNotes[1]!, runId: runNotes[2]! });
         return reply(response, 200, { deleted: true });
+      }
+      const agentContext = /^\/v1\/projects\/([0-9a-f-]{36})\/agent-context$/.exec(path);
+      // Only a hosted team server lacks what lies on the device of the owner.
+      if (agentContext && request.method === 'POST' && this.hostedAccountsRequired) {
+        const id = agentContext[1]!;
+        if (!UUID.test(id) || request.url !== path || request.headers['content-encoding']) throw Error('Invalid request body');
+        if (this.allowProjectWrite && !projectRevision?.trim()) throw new ProjectWriteDenied();
+        requireContextOwner(this.store.db, actorCredential, id);
+        const context = await body(request, AGENT_CONTEXT_BYTES);
+        requireHostedAccount(this.store.db, actorCredential);
+        return reply(response, 200, takeAgentContext(this.store, actorCredential, id, context));
+      }
+      if (agentRules && this.hostedAccountsRequired && (request.method === 'GET' || request.method === 'POST')) {
+        const id = agentRules[1]!;
+        if (!UUID.test(id) || request.url !== path || request.headers['content-encoding']) throw Error('Invalid request body');
+        if (request.method === 'GET') return reply(response, 200, readAgentRules(this.store.db, actorCredential, id));
+        requireContextOwner(this.store.db, actorCredential, id);
+        const change = await body(request, AGENT_RULES_BYTES);
+        requireHostedAccount(this.store.db, actorCredential);
+        return reply(response, 200, saveAgentRules(this.store, actorCredential, id, change));
+      }
+      const cardPaths = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/paths$/.exec(path);
+      if (cardPaths && request.method === 'POST' && this.hostedAccountsRequired) {
+        const input = await body(request, CARD_PATHS_BYTES);
+        if (request.url !== path || input.projectId !== cardPaths[1] || input.cardId !== cardPaths[2]) throw Error('Invalid request body');
+        requireHostedAccount(this.store.db, actorCredential);
+        const result = setCardPaths(this.store, actorCredential, input);
+        reply(response, 200, result);
+        if (!result.repeated) this.broadcastCard(cardPaths[1]!, cardPaths[2]!, result.revision);
+        return;
       }
       const cardBrief = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/brief$/.exec(path);
       if (cardBrief && request.method === 'POST') {
@@ -1905,7 +1939,7 @@ export class TeamCoordinatorHttp {
         reply(response, message === TEAM_RELEASE_DENIED ? 403 : message === TEAM_RELEASE_INVALID ? 400 : message === TEAM_RELEASE_BUSY ? 423 : 409, { error: message });
       } else if (message === TEAM_AGENT_BUSY || message === TEAM_BASE_BUSY) {
         reply(response, 423, { error: message });
-      } else if (TEAM_BASE_ANSWERS.includes(message) || message === TEAM_AGENT_UNCHANGED || message === TEAM_AGENT_UNRELEASED || message === TEAM_AGENT_REUSED ||
+      } else if (TEAM_BASE_ANSWERS.includes(message) || AGENT_CONTEXT_ANSWERS.includes(message) || message === TEAM_AGENT_UNCHANGED || message === TEAM_AGENT_UNRELEASED || message === TEAM_AGENT_REUSED ||
         message === 'Assignee is unavailable or cannot access this project.' ||
         message === 'Team card already has this assignee.' ||
         message === 'Mutation ID was already used for another card assignment.') {

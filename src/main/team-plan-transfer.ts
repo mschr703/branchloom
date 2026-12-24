@@ -1,10 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type { ImportTeamPlan, TransferCancellation, TransferConfirmation, TransferredProject, TransferPreview, TransferReceipt,
+import type { ImportTeamPlan, TransferCancellation, TransferConfirmation, TransferContext, TransferredProject, TransferPreview, TransferReceipt, TransferResult,
   TransferSource, TeamPlan, TransferTemplateRef, TransferTemplates } from '../shared/team-plan-transfer';
+import type { AgentContext, AgentContextReceipt } from '../shared/team-agent-context';
 import type { TeamProjectDirectory } from '../shared/cloud-account';
+import { localAgentContext } from './agent-context-transfer';
 import type { CloudAccountClient } from './cloud-account-client';
 import type { TeamMemberDevice } from './team-member-device';
 import type { StudioStore } from './store';
+import type { TeamRemoteClient } from './team-remote-client';
 import { snapshotTeamPlan, type TeamPlanSnapshot } from './team-plan-snapshot';
 import { checkedTemplateRefs, projectTemplates } from './team-transfer-templates';
 import { checkedTransferIds, type DraftSelection } from './team-plan-selection';
@@ -12,15 +15,16 @@ import { transferGitStatus } from './team-agent-checkout';
 
 const validId = (v: unknown) => typeof v === 'string' &&
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v);
-const fingerprint = (plan: TeamPlan) => createHash('sha256').update(JSON.stringify(plan)).digest('hex');
+const fingerprint = (plan: TeamPlan | AgentContext) => createHash('sha256').update(JSON.stringify(plan)).digest('hex');
 const stale = (): never => { throw new Error('PLAN_CHANGED'); };
 type Pending = { requestId: string; workspaceId: string; memberId: string; digest: string; remoteId: string | null; selectionJson: string | null };
 type Selection = DraftSelection & { templates: TransferTemplateRef[] };
 type Snapshot = TeamPlanSnapshot & { templatePreview?: TransferTemplates; changed?: boolean };
 type Proposal = { scope: TransferSource; digest: string; prior?: TransferReceipt; expires: number;
-  git: string; pendingId?: string; canConfirm: boolean; selection: Selection; levels: boolean; marked: boolean };
+  git: string; pendingId?: string; canConfirm: boolean; selection: Selection; levels: boolean; marked: boolean; context?: string };
 type Remote = Pick<CloudAccountClient, 'teamProjectDirectory' | 'importPlan' | 'cancelImport'>;
 type Device = Pick<TeamMemberDevice, 'checkout' | 'setCheckout'>;
+type ContextRemote = Pick<TeamRemoteClient, 'takesAgentContext' | 'giveAgentContext'>;
 
 function source(input: TransferSource): TransferSource {
   if (!input || ![input.projectId, input.workspaceId, input.expectedMemberId].every(validId)) throw Error('PLAN_INVALID');
@@ -87,7 +91,7 @@ export class TeamPlanTransfer {
   private sending = new Set<string>();
 
   constructor(private store: StudioStore, private cloud: Remote, private device: Device,
-    private observeGit = transferGitStatus) {
+    private observeGit = transferGitStatus, private remote?: ContextRemote) {
     store.db.exec(`CREATE TABLE IF NOT EXISTS project_team_transfers (
       project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
       workspace_id TEXT NOT NULL, member_id TEXT NOT NULL, request_id TEXT NOT NULL UNIQUE,
@@ -97,6 +101,9 @@ export class TeamPlanTransfer {
     CREATE TABLE IF NOT EXISTS project_team_transfer_choices (
       request_id TEXT PRIMARY KEY REFERENCES project_team_transfers(request_id) ON DELETE CASCADE,
       selection_json TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS project_team_context (
+      project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE, receipt_json TEXT NOT NULL
     );
     CREATE TRIGGER IF NOT EXISTS prevent_double_host BEFORE INSERT ON team_projects
     WHEN EXISTS(SELECT 1 FROM project_team_transfers WHERE project_id=NEW.project_id)
@@ -109,10 +116,43 @@ export class TeamPlanTransfer {
   }
 
   backups(): TransferredProject[] {
-    return this.store.db.prepare(`SELECT t.project_id AS projectId, workspace_id AS workspaceId,
-      member_id AS expectedMemberId, remote_id AS remoteId, transferred_at AS transferredAt, p.name, p.path
-      FROM project_team_transfers t JOIN projects p ON t.project_id=p.id
-      WHERE remote_id IS NOT NULL ORDER BY transferred_at DESC`).all() as TransferredProject[];
+    return (this.store.db.prepare(`SELECT t.project_id AS projectId, workspace_id AS workspaceId,
+      member_id AS expectedMemberId, remote_id AS remoteId, transferred_at AS transferredAt, p.name, p.path, c.receipt_json AS given
+      FROM project_team_transfers t JOIN projects p ON t.project_id=p.id LEFT JOIN project_team_context c ON c.project_id=p.id
+      WHERE remote_id IS NOT NULL ORDER BY transferred_at DESC`).all() as Array<Omit<TransferredProject, 'contextGiven'> & { given: string | null }>)
+      .map(({ given, ...project }) => ({ ...project, contextGiven: given === null ? null : JSON.parse(given) as AgentContextReceipt }));
+  }
+
+  /** Undefined if there is nothing to hand over. A team server that does not answer takes nothing right now. */
+  private async context(projectId: string, scope: { workspaceId: string; expectedMemberId: string }): Promise<TransferContext | undefined> {
+    if (!this.remote) return undefined;
+    const { context, held, cut } = localAgentContext(this.store, projectId);
+    if (!context.rules.length && !context.paths.length && !context.runs.length && !held) return undefined;
+    const supported = await this.remote.takesAgentContext(scope).catch(() => false);
+    const ids = new Set([...context.paths, ...context.runs].map(({ cardId }) => cardId));
+    return { supported, context, held, cut, digest: fingerprint(context), titles: Object.fromEntries([...ids].map(id => [id, this.store.card(id).title])) };
+  }
+
+  private async give(projectId: string, target: { workspaceId: string; projectId: string; expectedMemberId: string }, context: AgentContext): Promise<AgentContextReceipt> {
+    const receipt = await this.remote!.giveAgentContext(target, context);
+    this.store.db.prepare('INSERT INTO project_team_context (project_id, receipt_json) VALUES (?, ?) ON CONFLICT(project_id) DO UPDATE SET receipt_json = excluded.receipt_json').run(projectId, JSON.stringify(receipt));
+    return receipt;
+  }
+
+  private moved(projectId: string): TransferredProject {
+    const found = this.backups().find(item => item.projectId === projectId);
+    if (!found) throw Error('PLAN_INVALID');
+    return found;
+  }
+
+  /** For a project that moved before its rules, paths and reports could go with it. */
+  previewContext = async (projectId: string): Promise<TransferContext | undefined> => this.context(projectId, this.moved(projectId));
+
+  async giveContext({ projectId, digest }: { projectId: string; digest: string }): Promise<AgentContextReceipt> {
+    const { workspaceId, expectedMemberId, remoteId } = this.moved(projectId);
+    const { context } = localAgentContext(this.store, projectId);
+    if (!this.remote || fingerprint(context) !== digest) return stale();
+    return this.give(projectId, { workspaceId, projectId: remoteId, expectedMemberId }, context);
   }
 
   localProjects() {
@@ -177,6 +217,8 @@ export class TeamPlanTransfer {
     // An interrupted transfer is compared in full, so it can be released even if the server no longer takes all of it.
     const levels = directory.levelImportVersion === 1 || !!previous, marked = directory.referenceImportVersion === 1 || !!previous;
     const snapshot = this.snapshot(projectId, selection, levels, marked, supported && !prior ? { inspect } : undefined);
+    const context = snapshot.blocked ? undefined : await this.context(projectId, scope);
+    if (this.sending.has(projectId)) return stale();
     const unsupported = missing(snapshot.plan, directory);
     const digest = fingerprint(snapshot.plan);
     const used = directory.projects.filter(p => !p.archived).length;
@@ -191,7 +233,7 @@ export class TeamPlanTransfer {
     const canConfirm = !snapshot.blocked && !pendingChanges && (!!prior || used < directory.limit);
     if (canConfirm || canCancel) {
       this.proposals.set(previewId, { scope, digest, prior, expires: Date.now() + 300000, git: JSON.stringify(git),
-        pendingId: previous?.requestId, canConfirm, selection, levels, marked });
+        pendingId: previous?.requestId, canConfirm, selection, levels, marked, ...(context?.supported && { context: context.digest }) });
     }
     return { ...scope, previewId, name: prior?.name ?? snapshot.plan.name, used, limit: directory.limit, git,
       ...(canCancel ? { canCancel, pendingChanges } : {}),
@@ -201,7 +243,9 @@ export class TeamPlanTransfer {
       ...(snapshot.templatePreview && { templatePreview: snapshot.templatePreview }),
       ...summarize(snapshot.plan), ...(!prior && snapshot.choices?.length ? { choices: snapshot.choices } : {}),
       ...(snapshot.workflow && { workflow: snapshot.workflow }),
-      ...(snapshot.blocked ? { review: [] } : {}), excluded: snapshot.excluded, blocked: snapshot.blocked,
+      ...(snapshot.blocked ? { review: [] } : {}), blocked: snapshot.blocked, ...(context && { context }),
+      excluded: !context?.supported ? snapshot.excluded : { ...snapshot.excluded,
+        references: snapshot.excluded.references - context.context.paths.reduce((sum, { entries }) => sum + entries.length, 0) },
       ...(snapshot.blockedAt ? { blockedAt: snapshot.blockedAt } : {}) };
   }
 
@@ -226,13 +270,16 @@ export class TeamPlanTransfer {
     } finally { this.sending.delete(projectId); }
   }
 
-  async confirm(input: TransferConfirmation): Promise<TransferReceipt> {
+  async confirm(input: TransferConfirmation): Promise<TransferResult> {
     const scope = source(input);
     const { projectId, workspaceId, expectedMemberId } = scope;
     const proposal = this.proposals.get(input.previewId);
     if (!proposal?.canConfirm || input.includeIds !== undefined || input.includeWorkflowTemplates !== undefined ||
         input.inspectWorkflowTemplate !== undefined || input.confirmed !== true || proposal.expires <= Date.now() ||
         this.sending.has(projectId) || JSON.stringify(scope) !== JSON.stringify(proposal.scope)) return stale();
+    // What was shown is what leaves this device.
+    const context = input.shareContext === true ? localAgentContext(this.store, projectId).context : undefined;
+    if (context && fingerprint(context) !== proposal.context) return stale();
     this.proposals.delete(input.previewId);
     this.sending.add(projectId);
     try {
@@ -290,7 +337,9 @@ export class TeamPlanTransfer {
         if (git.head && !this.device.checkout(workspaceId, receipt.id, expectedMemberId))
           this.device.setCheckout(workspaceId, receipt.id, expectedMemberId, project.path);
       }).immediate();
-      return receipt;
+      if (!context) return receipt;
+      // The project has moved. Whatever happens now, it stays with the team, and the backup still holds the rest.
+      return { ...receipt, context: await this.give(projectId, { ...scope, projectId: receipt.id }, context).then(() => 'given' as const, () => 'open' as const) };
     } finally { this.sending.delete(projectId); }
   }
 }

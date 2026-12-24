@@ -227,6 +227,34 @@ it('shares only a confirmed commit, rejects stale selections and keeps the previ
   } finally { await t.dispose(); }
 });
 
+it('looks up a file or folder for a card in the commit its runs start from, and keeps the own folder to itself', async () => {
+  const t = await fixture();
+  const { owner, scope } = t;
+  try {
+    const look = (path: string, commit?: string) => owner.setup.projectPath({ ...scope, path, commit });
+    // Without a folder nobody can tell. The words of the person stay as they are.
+    expect(await look('docs/plan.md', 'a'.repeat(40))).toEqual({ checked: false, path: 'docs/plan.md' });
+    const path = join(t.root, 'copy');
+    mkdirSync(join(path, 'docs'), { recursive: true });
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', ...args], { cwd: path, encoding: 'utf8' }).trim();
+    git('init', '-q', '-b', 'main');
+    writeFileSync(join(path, 'docs', 'plan.md'), 'Plan');
+    git('add', '.'); git('commit', '-qm', 'one');
+    const commit = git('rev-parse', 'HEAD');
+    writeFileSync(join(path, 'lose.md'), 'Nur hier');
+    owner.picker.mockResolvedValue(path);
+    await owner.setup.chooseLegacy(scope);
+    for (const file of ['docs/plan.md', 'docs/plan.md/']) expect(await look(file, commit)).toEqual({ checked: true, path: 'docs/plan.md' });
+    for (const folder of ['docs', 'docs/']) expect(await look(folder, commit)).toEqual({ checked: true, path: 'docs/' });
+    for (const missing of ['lose.md', 'weg/']) expect(await look(missing, commit), missing).toEqual({ checked: true, path: null });
+    // This copy does not have the commit yet, or the project has none.
+    for (const unknown of ['b'.repeat(40), undefined]) expect(await look('docs', unknown)).toEqual({ checked: false, path: 'docs' });
+    for (const wrong of ['../x', '/etc', 'C:/x', '']) await expect(look(wrong, commit), wrong).rejects.toThrow('Invalid');
+    await expect(owner.setup.projectPath({ ...scope, expectedMemberId: randomUUID(), path: 'docs', commit })).rejects.toThrow();
+    expect(JSON.stringify(t.sent)).not.toMatch(/plan\.md|copy/);
+  } finally { await t.dispose(); }
+});
+
 it('fixes the base of a card from the own checkout on a server without a repository', async () => {
   const t = await fixture();
   const { owner, scope } = t;

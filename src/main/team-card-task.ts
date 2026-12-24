@@ -13,7 +13,7 @@ import { taskChangeReasons } from './task-revisions';
 
 export function teamCardTask(store: StudioStore, cardId: string, hosted: boolean): TeamCardTask {
   const card = store.card(cardId);
-  const larger = largerCard(store, cardId), rules = teamRules(store, card.projectId), references = teamReferences(store, cardId, hosted);
+  const larger = largerCard(store, cardId), rules = teamRules(store, card.projectId, hosted), references = teamReferences(store, cardId, hosted);
   return { area: card.planningArea ?? '', labels: card.labels, nextStep: card.nextStep ?? '',
     criteria: cardCriteria(store, cardId).map((item) => item.text),
     // The board shows the same titles in the same way.

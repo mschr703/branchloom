@@ -1,6 +1,8 @@
 .review-rules { border-top: 1px solid var(--border); margin-top: 18px; padding-top: 16px; display: grid; gap: 12px; }
 .review-rules-head { display: flex; align-items: start; justify-content: space-between; gap: 16px; }
 .review-rules-head h4 { margin: 0 0 4px; font-size: 14px; }
+.review-rules .review-rules-head h3 { margin: 0 0 4px; font-size: 15px; }
+.review-rules > .secondary-button { justify-self: start; }
 .review-rules-head p { margin: 0; max-width: 72ch; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .review-rules-head p + p { margin-top: 6px; }
 .review-rules-head > span { color: var(--muted); font-size: 11px; white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -8,6 +10,8 @@
 .review-rules-list > li { padding: 12px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); }
 .review-rules-source { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
 .review-rules-list p { margin: 9px 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.5; }
+.review-rules-list > li > p:first-child { margin-top: 0; }
+.review-rules-list > li > p:last-child { margin-bottom: 0; }
 .review-rules-list form label { display: grid; gap: 6px; font-size: 12px; }
 .review-rules-list form textarea { width: 100%; }
 .review-rules-list form > div, .review-rules-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 9px; }
