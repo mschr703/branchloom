@@ -42,7 +42,7 @@ it('shows every reader the open ideas by title and list and leads a transferred 
   expect(f.api.teamIdeas).toHaveBeenCalledExactlyOnceWith(scope);
   expect(f.titles()).toEqual(['Idea a', 'Idea b', 'Idea e']);
   expect(f.host.querySelector('.team-ideas')!.textContent).toContain('Beschreibungen sehen Besitzer und Admins');
-  expect(f.host.querySelector('.team-ideas [aria-expanded]')).toBeNull();
+  expect(f.host.querySelector('.team-ideas li [aria-expanded]')).toBeNull();
   await f.change('.team-ideas select[aria-label="Herkunft"]', 'list:Rules');
   expect(f.titles()).toEqual(['Idea b']);
   await f.change('.team-ideas select[aria-label="Herkunft"]', 'all');
@@ -64,10 +64,10 @@ it('opens the full text on request, keeps the search and offers another try afte
   await f.render();
   expect(f.host.querySelector('.team-ideas')!.textContent).not.toContain('Beschreibungen sehen Besitzer');
   expect(f.host.querySelector('.team-ideas')!.textContent).toContain('Text gesperrt');
-  expect(f.host.querySelectorAll('.team-ideas [aria-expanded]')).toHaveLength(1);
+  expect(f.host.querySelectorAll('.team-ideas li [aria-expanded]')).toHaveLength(1);
   await f.change('.team-ideas input', 'LONG');
   expect(f.titles()).toEqual(['Idea a']);
-  const title = () => f.host.querySelector('.team-ideas [aria-expanded]')!;
+  const title = () => f.host.querySelector('.team-ideas li [aria-expanded]')!;
   await f.click(title());
   expect(f.host.querySelector('.team-ideas [role="alert"]')).not.toBeNull();
   await f.click(f.host.querySelector('.team-ideas [role="alert"] button')!);

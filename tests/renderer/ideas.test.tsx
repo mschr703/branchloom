@@ -19,7 +19,6 @@ describe('ideas room surface', () => {
     expect(html).toContain('Ideenraum');
     expect(html.match(/> Importieren<\/button>/g)).toHaveLength(1);
     expect(html).toContain('Trello-Board auswählen und Karten als Notizen importieren');
-    expect(html).toContain('Unfertiges bleibt hier');
     expect(html).toContain('Notiz festhalten');
     expect(html).toContain('Kurztitel optional');
     expect(html).toContain('Bereich der Notiz');

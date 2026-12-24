@@ -37,44 +37,24 @@ describe('planning view navigation', () => {
     expect(html).toContain('>Board</button>');
   });
 
-  it('returns from ideas to the board and asks before discarding an edited note', async () => {
+  it('names the ideas page and leaves switching views to the sidebar', async () => {
     const host = document.createElement('div');
     document.body.append(host);
     const root = createRoot(host);
-    const navigate = vi.fn();
-    const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
-    const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
-    Object.defineProperty(window, 'studio', { configurable: true, value: { ideas: vi.fn().mockResolvedValue([]) } });
-    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const ideas = vi.fn().mockResolvedValue([]);
+    vi.stubGlobal('studio', { ideas });
+    const show = () => act(async () => root.render(<IdeasView key={ideas.mock.calls.length} snapshot={snapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} onNavigate={() => undefined} />));
     try {
-      await act(async () => { root.render(<IdeasView snapshot={snapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} onNavigate={navigate} />); });
-      const boardButton = [...host.querySelectorAll<HTMLButtonElement>('.project-view-tabs button')].find((button) => button.textContent === 'Board')!;
-      expect(boardButton).toBeDefined();
-      expect(host.querySelector('.project-view-tabs [aria-current="page"]')?.textContent).toBe('Ideenraum');
-      expect(host.querySelector('.project-view-tabs')?.getAttribute('data-planning-view')).toBe('ideas');
-      await act(async () => { boardButton.click(); });
-      expect(navigate).toHaveBeenCalledWith('board');
-
-      navigate.mockClear();
-      const note = host.querySelector<HTMLTextAreaElement>('.ideas-note-field textarea')!;
-      await act(async () => {
-        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(note, 'Unsaved idea');
-        note.dispatchEvent(new Event('input', { bubbles: true }));
-      });
-      const confirm = vi.fn().mockReturnValue(false);
-      vi.stubGlobal('confirm', confirm);
-      await act(async () => { boardButton.click(); });
-      expect(confirm).toHaveBeenCalledOnce();
-      expect(navigate).not.toHaveBeenCalled();
-      confirm.mockReturnValue(true);
-      await act(async () => { boardButton.click(); });
-      expect(navigate).toHaveBeenCalledWith('board');
-    } finally {
-      await act(async () => { root.unmount(); });
-      if (previousApi) Object.defineProperty(window, 'studio', previousApi);
-      else Reflect.deleteProperty(window, 'studio');
-      if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);
-      else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
-    }
+      await show();
+      expect(host.querySelector('.ideas-heading h2')?.textContent).toBe('Ideenraum');
+      expect(host.querySelector('[aria-label="Projektansichten"]')).toBeNull();
+      // The sentence explains an empty page. Once there are ideas, they speak for themselves.
+      expect(host.querySelector('.ideas-heading p')?.textContent).toContain('Schreib den Gedanken auf');
+      ideas.mockResolvedValue([{ id: 'idea', projectId: 'project', title: 'Sort the archive', body: '', category: 'idea', status: 'inbox', updatedAt: '2026-01-02T00:00:00Z', createdAt: '2026-01-02T00:00:00Z' }]);
+      await show();
+      expect(host.textContent).toContain('Sort the archive');
+      expect(host.querySelector('.ideas-heading p')).toBeNull();
+    } finally { await act(async () => { root.unmount(); }); }
   });
 });

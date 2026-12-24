@@ -925,12 +925,12 @@ it('filters remembered ideas by area and carries it into a transfer without a mo
   expect(get('.pp-confirm .pp-diff').textContent).toContain('Planungsbereich · Accessibility');
 });
 
-it('opens the collection, or plans the ideas that are already chosen', async () => {
+it('names the way from ideas to the board the same with and without chosen ideas', async () => {
   const label = async (chosen?: string[]) => {
     await act(async () => root.render(<ProjectPlanningButton scope={ideaScope} language="de" chosen={chosen} onApplied={applied} />));
     return get('.pp-open').textContent;
   };
-  expect([await label(), await label([]), await label(['card1'])]).toEqual(['Sammlung öffnen', 'Sammlung öffnen', 'Ideen durchplanen']);
+  expect([await label(), await label([]), await label(['card1'])]).toEqual(['Ideen einplanen', 'Ideen einplanen', 'Ideen einplanen']);
 });
 
 it('takes eight of 300 ideas to a chosen column in reviewed order, without sending anything to a planner', async () => {

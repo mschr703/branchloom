@@ -22,6 +22,7 @@ const orderIdea = vi.fn(async ({ ideaId, targetId, after }: IdeaOrderInput) => {
   saved = saved.map(item => ({ ...item, position: ids.indexOf(item.id) }));
 });
 beforeEach(() => {
+  localStorage.clear();
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   host = document.createElement('div'); document.body.append(host); root = createRoot(host); orderIdea.mockClear();
 });

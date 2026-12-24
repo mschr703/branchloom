@@ -76,7 +76,7 @@ it('keeps an edited idea when sidebar or project navigation is cancelled, then a
     expect(mount.querySelector<HTMLTextAreaElement>('.ideas-note-field textarea')?.value).toContain('Unsaved marker');
 
     confirm.mockReturnValue(true);
-    await act(async () => { [...mount.querySelectorAll<HTMLButtonElement>('.project-view-tabs button')].find((button) => button.textContent === 'Board')!.click(); });
+    await act(async () => { mount.querySelector<HTMLButtonElement>('.side-nav button[aria-label="Board"]')!.click(); });
     expect(confirm).toHaveBeenCalledTimes(4);
     expect(mount.querySelector('[data-testid="board-content"]')).not.toBeNull();
   } finally {

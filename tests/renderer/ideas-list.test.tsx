@@ -45,7 +45,7 @@ it('filters the collection by Trello list and keeps the selection', async () => 
     idea('e', { trelloList: 'Welt', body: 'Lange Erklärung\n\nTrello-Liste: Welt\nTrello-Labels: Idee' })]);
   // Every number belongs to the open notes that are shown right now.
   expect([...source()!.options].map(item => item.textContent)).toEqual(['Alle', 'Eigene Notizen (1)', 'Bedienung (1)', 'Welt (2)']);
-  await act(async () => { host.querySelector<HTMLInputElement>('.ideas-note-select input')!.click(); });
+  await act(async () => { host.querySelector<HTMLInputElement>('.ideas-note-select input[aria-label*="Note a"]')!.click(); });
   await choose(source()!, source()!.options[2]!.value);
   expect(titles()).toEqual(['Note b']);
   await choose(source()!, source()!.options[1]!.value);
@@ -53,9 +53,10 @@ it('filters the collection by Trello list and keeps the selection', async () => 
   await choose(source()!, source()!.options[3]!.value);
   expect(titles()).toEqual(['Note a', 'Note e']);
   expect(host.querySelector<HTMLInputElement>('.ideas-note-select input')!.checked).toBe(true);
-  // The list is named once per row, and not again inside of the excerpt.
+  // The heading names the list, so no block and no excerpt says it again.
   const last = [...host.querySelectorAll('.ideas-note')].at(-1)!;
-  expect(last.textContent?.split('Welt')).toHaveLength(2);
+  expect(host.querySelector('.idea-group-name')!.textContent).toBe('Welt 2');
+  expect(last.textContent).not.toContain('Welt');
   expect(last.textContent).toContain('Lange Erklärung');
   await stage('Verarbeitet');
   expect(titles()).toEqual(['Note d']);

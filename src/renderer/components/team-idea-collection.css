@@ -1,6 +1,6 @@
-/* The shared backlog. One line per idea, so that a few hundred stay readable. */
+/* The shared backlog. Blocks for looking through it, one line per idea while its order is changed. */
 .team-ideas { container-type: inline-size; margin-block: 20px 28px; }
-.team-ideas header, .team-idea-filter, .team-ideas > ul > li { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.team-ideas header, .team-idea-filter, .team-ideas ul.arranging > li { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .shared-ideas .team-ideas h2 { margin: 0 auto 0 0; }
 .team-ideas h2 span, .team-idea-more span, .team-idea-every span { margin-left: 4px; color: var(--muted); font-size: 13px; font-weight: 450; font-variant-numeric: tabular-nums; }
 .team-idea-filter { margin-block: 10px 0; }
@@ -12,19 +12,22 @@
 .team-ideas :is(p, small) { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
 .team-idea-rule { display: block; padding-bottom: 8px; }
 .team-ideas .idea-transfer { margin-bottom: 0; }
+.team-ideas .idea-group { margin-top: 0; }
 .team-ideas .idea-transfer.open { border-bottom: 0; }
-.team-ideas > ul { margin: 0; padding: 0; border-top: 1px solid var(--border); list-style: none; }
-.team-ideas > ul > li { align-items: flex-start; padding: 9px 2px; border-bottom: 1px solid var(--border); }
+.team-ideas ul.arranging { margin: 0; padding: 0; border-top: 1px solid var(--border); list-style: none; }
+.team-ideas ul.arranging > li { align-items: flex-start; padding: 9px 2px; border-bottom: 1px solid var(--border); }
 .team-idea-main { flex: 1; min-width: 0; }
 .team-idea-title { display: flex; align-items: baseline; gap: 5px; width: 100%; padding: 0; border: 0; background: none; color: var(--text); font-size: 14px; line-height: 1.45; text-align: left; }
 button.team-idea-title { cursor: pointer; }
 button.team-idea-title:hover strong { color: var(--accent); }
 .team-idea-title strong { min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
 .team-idea-main .team-idea-known { display: block; }
-.team-idea-title svg { flex: none; align-self: center; margin-left: -20px; color: var(--muted); }
-/* Titles with and without a longer text share one edge. */
-.team-ideas ul.readable .team-idea-main { padding-left: 20px; }
-.team-idea-main > p:not([role]) { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 1; }
+.team-idea-title svg { flex: none; order: 1; align-self: flex-start; margin: 3px -3px 0 auto; color: var(--muted); }
+/* The whole block opens a longer text. What is open can be selected and read. */
+.idea-blocks > li:not([data-wide]) button.team-idea-title::before { content: ''; position: absolute; inset: 0; border-radius: 7px; }
+.idea-blocks > li :is(.team-idea-origin, .team-idea-parts) button { position: relative; }
+.team-idea-main > p:not([role]) { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.arranging .team-idea-main > p:not([role]) { -webkit-line-clamp: 1; }
 .team-idea-text { max-height: 340px; margin-top: 8px; padding: 2px 12px 2px 0; overflow-y: auto; color: var(--text); font-size: 14px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; scrollbar-width: thin; }
 .team-idea-parts { display: flex; flex-wrap: wrap; gap: 0 16px; color: var(--muted); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
 .team-idea-parts > span { display: flex; align-items: baseline; gap: 5px; min-width: 0; max-width: 100%; white-space: nowrap; }
@@ -33,30 +36,38 @@ button.team-idea-title:hover strong { color: var(--accent); }
 .team-ideas [role=alert]:is(.team-idea-parts *, .team-idea-editor *) { color: var(--danger); }
 .team-idea-divide { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin-top: 8px; }
 .team-ideas .team-idea-editor { margin-top: 10px; padding: 0 0 8px; border-top: 0; }
-.team-ideas > ul > li:focus { outline: none; }
-.team-ideas > ul > li:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-.team-idea-origin { display: grid; flex: none; justify-items: end; max-width: 42%; }
+.team-ideas li:focus { outline: none; }
+.team-ideas li:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.idea-blocks .team-idea-origin { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 12px; flex-wrap: wrap; margin-top: auto; }
+.arranging .team-idea-origin { display: grid; flex: none; justify-items: end; max-width: 42%; }
 .team-ideas .text-button:not(.idea-transfer *) { min-height: 28px; padding: 2px 0; font-size: 13px; }
 .team-ideas :is(button, input, select, .team-idea-text):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .team-idea-more { margin-top: 8px; }
 .team-ideas .team-idea-lost { padding-bottom: 8px; color: var(--danger); }
 /* Choosing for the planning. The bar stays in reach while the list is longer than the window. */
-.team-idea-every, .team-idea-pick { display: flex; align-items: center; cursor: pointer; }
+.team-idea-every { display: flex; align-items: center; }
+.team-idea-every, .team-idea-pick { cursor: pointer; }
 .team-idea-every { min-height: 36px; gap: 10px; padding-left: 2px; color: var(--text); font-size: 13px; }
 .team-idea-every span { margin-left: -6px; }
-.team-idea-pick { flex: none; width: 32px; height: 32px; margin: -6px -10px -6px 0; }
-.team-idea-pick:empty { cursor: default; }
+/* The whole block is the place to press, only its title still opens the text. */
+.idea-blocks.choosing > li:has(.team-idea-pick input) { padding-left: 40px; }
+.team-idea-pick:empty { display: none; }
+.team-idea-pick::before { content: ''; position: absolute; inset: 0; }
+.team-idea-pick input { position: absolute; top: 14px; left: 14px; }
+.choosing button.team-idea-title { position: relative; }
+.idea-blocks.choosing > li button.team-idea-title::before { content: none; }
+.idea-blocks > li:has(.team-idea-pick input:checked) { border-color: var(--focus); background: color-mix(in srgb, var(--focus) 7%, var(--surface)); }
 .team-ideas :is(.team-idea-every, .team-idea-pick) input { flex: none; width: 16px; height: 16px; min-height: 0; margin: 0; accent-color: var(--accent); }
 .team-idea-chosen { position: sticky; bottom: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: -20px 0 28px; padding: 10px 2px; border-top: 1px solid var(--border); background: var(--bg); }
 .team-idea-chosen strong { margin-right: auto; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .team-idea-chosen button { min-height: 36px; font-size: 14px; }
 .team-idea-chosen button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 /* Arranging is a mode of its own, so the list stays quiet while reading. */
-.team-ideas > ul.arranging > li { position: relative; cursor: grab; }
-.team-ideas > ul > li.dragging { opacity: .55; }
-.team-ideas > ul > li[data-drop]::after { content: ''; position: absolute; right: 0; left: 0; height: 2px; background: var(--focus); pointer-events: none; }
-.team-ideas > ul > li[data-drop=before]::after { top: -1px; }
-.team-ideas > ul > li[data-drop=after]::after { bottom: -1px; }
+.team-ideas ul.arranging > li { position: relative; cursor: grab; }
+.team-ideas li.dragging { opacity: .55; }
+.team-ideas li[data-drop]::after { content: ''; position: absolute; right: 0; left: 0; height: 2px; background: var(--focus); pointer-events: none; }
+.team-ideas li[data-drop=before]::after { top: -1px; }
+.team-ideas li[data-drop=after]::after { bottom: -1px; }
 .team-idea-move { display: flex; flex: none; align-items: center; order: -1; margin-top: -4px; color: var(--muted); }
 :root[data-theme] .team-idea-move .icon-button { width: 30px; min-width: 30px; height: 30px; min-height: 30px; padding: 0; border: 0; background: transparent; color: var(--muted); }
 :root[data-theme] .team-idea-move .icon-button:not(:disabled):hover { background: var(--surface-3, var(--surface-2)); color: var(--text); }
@@ -70,17 +81,12 @@ button.team-idea-title:hover strong { color: var(--accent); }
   .team-idea-filter input { flex: none; }
   .team-idea-filter select { flex: 1; max-width: none; }
   .team-idea-filter :is(input, select), .team-ideas .ideas-stage-filter button { min-height: 44px; }
-  .team-ideas > ul > li { flex-direction: column; align-items: stretch; gap: 2px; }
-  .team-ideas ul.readable .team-idea-origin { padding-left: 20px; }
   .team-idea-origin { display: flex; align-items: center; justify-content: space-between; gap: 12px; max-width: none; }
-  .team-ideas > ul.arranging > li { flex-flow: row wrap; align-items: center; }
+  .team-ideas ul.arranging > li { flex-flow: row wrap; align-items: center; }
   .arranging .team-idea-main { flex: 1 1 100%; }
   .arranging .team-idea-origin { flex: 1; min-width: 0; }
   .team-idea-move { order: 1; margin-block: -6px; }
   .team-idea-every { min-height: 44px; }
-  .team-ideas > ul.choosing > li { position: relative; min-height: 44px; padding-left: 38px; }
-  .team-ideas ul.choosing.readable .team-idea-main, .team-ideas ul.choosing.readable .team-idea-origin { padding-left: 16px; }
-  .choosing .team-idea-pick { position: absolute; top: 0; left: 0; width: 34px; height: 44px; margin: 0; padding-left: 2px; }
   :root[data-theme] .team-idea-move .icon-button { width: 44px; min-width: 44px; height: 44px; min-height: 44px; }
   /* The touch area grows without pushing a title of two lines into the text below. */
   button.team-idea-title { position: relative; }

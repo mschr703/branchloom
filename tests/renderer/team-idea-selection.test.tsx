@@ -93,7 +93,7 @@ it('keeps the choice while searching and takes all matches, also those further d
   expect(f.box('a')!.checked).toBe(false);
   // Ideas on the board stay visible under all, but nobody can choose them.
   await f.click(f.button('Alle ', '.ideas-stage-filter'));
-  expect(document.querySelectorAll('.team-ideas li')).toHaveLength(24);
+  expect([...document.querySelectorAll('.team-ideas li strong')].map(item => item.textContent)).toContain('Idea c');
   expect(f.box('c')).toBeUndefined();
   expect(f.every()!.closest('label')!.textContent).toBe('Alle Treffer 33');
 });

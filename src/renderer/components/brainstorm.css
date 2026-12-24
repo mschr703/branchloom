@@ -1,5 +1,6 @@
 .main-area:has(> .view-area > .shared-ideas) { min-height: 0; }
-.shared-ideas { max-width: 960px; margin-inline: auto; padding: 24px; font-size: 14px; line-height: 1.5; }
+.shared-ideas { max-width: 1240px; box-sizing: border-box; margin-inline: auto; padding: 24px; font-size: 14px; line-height: 1.5; }
+.shared-ideas > :is(.ideas-ask, .brainstorm) { max-width: 760px; }
 .shared-ideas h2 { margin: 0 0 8px; font-size: 21px; font-weight: 580; }
 .shared-ideas > p { max-width: 68ch; margin: 0 0 24px; color: var(--muted); }
 .shared-idea-entry {

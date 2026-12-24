@@ -1,0 +1,59 @@
+/* Ideas as blocks, for the shared collection and for the notes of this device. The parent is the container that is measured. */
+.idea-groups { display: grid; gap: 22px; }
+.team-ideas .idea-group-name, .ideas-shelf .idea-group-name { margin: 0; font-size: 14px; line-height: 1.4; }
+.idea-group-name button { display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 0; border: 0; background: none; color: var(--text); font: inherit; font-weight: 600; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.idea-group-name svg { flex: none; color: var(--muted); transition: transform 140ms ease-out; }
+.idea-group-name button[aria-expanded=false] svg { transform: rotate(-90deg); }
+.idea-group-name span { color: var(--muted); font-size: 13px; font-weight: 450; font-variant-numeric: tabular-nums; }
+
+.idea-group > .idea-blocks { --idea-columns: 1; display: grid; grid-template-columns: repeat(var(--idea-columns), minmax(0, 1fr)); grid-auto-flow: row dense; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.idea-group > .idea-blocks[hidden] { display: none; }
+.idea-group > .idea-group-name + .idea-blocks { margin-top: 4px; }
+@container (min-width: 500px) { .idea-group > .idea-blocks { --idea-columns: 2; } }
+@container (min-width: 780px) { .idea-group > .idea-blocks { --idea-columns: 3; } }
+@container (min-width: 1060px) { .idea-group > .idea-blocks { --idea-columns: 4; } }
+@container (min-width: 1360px) { .idea-group > .idea-blocks { --idea-columns: 5; } }
+
+.idea-blocks > :is([data-idea], .ideas-note) {
+  position: relative; display: flex; flex-direction: column; gap: 6px; box-sizing: border-box; min-width: 0; min-height: 84px; padding: 12px 14px 10px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--surface); transition: border-color 120ms ease-out, background-color 120ms ease-out;
+}
+.idea-blocks > :is([data-idea], .ideas-note):hover { border-color: color-mix(in srgb, var(--muted) 60%, var(--border)); }
+/* An opened idea is for reading and takes the whole row. */
+.idea-blocks > [data-wide] { grid-column: 1 / -1; }
+
+.idea-blocks > .idea-more { display: grid; min-height: 84px; }
+:root[data-theme] .idea-more button { display: grid; place-items: center; width: 100%; padding: 12px; border: 1px dashed var(--border); border-radius: 8px; background: transparent; color: var(--muted); font: inherit; font-size: 13px; font-weight: 550; cursor: pointer; transition: border-color 120ms ease-out, color 120ms ease-out; }
+:root[data-theme] .idea-more button:hover { border-color: var(--muted); color: var(--text); }
+.idea-group :is(.idea-group-name, .idea-more) button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* The notes of this device. The whole block opens the note, the box in the corner chooses it for the conversation. */
+.ideas-shelf { container-type: inline-size; }
+.idea-group > .ideas-note-grid { margin: 0; padding: 0; list-style: none; }
+.idea-group > .idea-blocks { border-top: 0; }
+.idea-blocks > .ideas-note { padding-right: 12px; }
+.idea-blocks > .ideas-note.arranging, .idea-blocks > .ideas-note:is(:hover, .selected, .in-selection) { background: var(--surface); }
+.idea-blocks > .ideas-note:is(.selected, .in-selection) { border-color: var(--focus); background: color-mix(in srgb, var(--focus) 7%, var(--surface)); }
+.idea-blocks .ideas-note-marker, .idea-blocks .ideas-note-grip { display: none; }
+.idea-blocks .ideas-note-open { display: flex; flex: 1; flex-direction: column; justify-content: flex-start; }
+.idea-blocks .ideas-note-open::before { content: ''; position: absolute; inset: 0; border-radius: 7px; }
+.idea-blocks .ideas-note-open strong { padding-right: 24px; font-weight: 600; }
+.idea-blocks .ideas-note-open span { -webkit-line-clamp: 3; }
+.idea-blocks .ideas-note-select { position: absolute; z-index: 1; top: 5px; right: 4px; margin: 0; }
+.idea-blocks .ideas-note-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 12px; min-height: 24px; }
+.idea-blocks .ideas-note-actions button { position: relative; }
+@media (hover: hover) {
+  /* What can be done with a note takes the place of its origin as soon as somebody points at it. */
+  .idea-blocks .ideas-note:has(.ideas-note-select) .ideas-note-foot { display: grid; }
+  .idea-blocks .ideas-note:has(.ideas-note-select) .ideas-note-foot > * { grid-area: 1 / 1; justify-self: start; transition: opacity 120ms ease-out; }
+  .idea-blocks .ideas-note:has(.ideas-note-select):not(:hover, :focus-within) .ideas-note-actions { opacity: 0; }
+  .idea-blocks .ideas-note:has(.ideas-note-select):is(:hover, :focus-within) .ideas-note-foot > small { opacity: 0; }
+}
+
+@container (max-width: 499px) {
+  .idea-group-name button { min-height: 44px; }
+  .idea-group > .idea-blocks { gap: 8px; }
+  .idea-blocks > :is([data-idea], .ideas-note, .idea-more) { min-height: 0; }
+  :root[data-theme] .idea-more button { min-height: 48px; }
+}
+@media (prefers-reduced-motion: reduce) { .idea-group-name svg, .idea-blocks > *, .idea-blocks .ideas-note-foot > *, .idea-more button { transition: none; } }

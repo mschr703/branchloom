@@ -38,7 +38,7 @@ async function choose(host: HTMLElement, selector: string, value: string) {
   await act(async () => { field.value = value; field.dispatchEvent(new Event('change', { bubbles: true })); });
 }
 
-beforeEach(() => { vi.stubGlobal('confirm', () => true); });
+beforeEach(() => { localStorage.clear(); vi.stubGlobal('confirm', () => true); });
 afterEach(async () => { await clearShown(); vi.restoreAllMocks(); });
 
 it.each(languages)('says why the notes could not be loaded in %s', async language => {

@@ -3,9 +3,12 @@ import { ArrowRight, ChevronDown, ChevronRight, RefreshCw } from 'lucide-react';
 import type { TeamIdeaList, TeamIdeaRow, TeamTrelloScope } from '../../shared/team-trello';
 import { ideaPassages } from '../../shared/idea-split';
 import { languageLocale } from '../language';
+import { glideBlocks } from '../block-glide';
 import { boardLabels } from '../board-language';
 import { knownFilters, matchesKnown, type KnownFilter } from '../idea-filters';
+import { groupIdeas, ideaGroupings, readIdeaSorting, saveIdeaSorting, type IdeaGrouping } from '../idea-groups';
 import { useUiLanguage } from '../ui-language';
+import { IdeaGroups } from './IdeaGroups';
 import { IdeaTransferUndo } from './IdeaTransferUndo';
 import { useTeamIdeaOrder } from './TeamIdeaMove';
 import { TeamIdeaDivide, TeamIdeaParts } from './TeamIdeaSplit';
@@ -41,6 +44,7 @@ export function TeamIdeaCollection({ workspaceId, projectId, expectedMemberId, v
   const [source, setSource] = useState('all');
   const [known, setKnown] = useState<KnownFilter>('all');
   const [limit, setLimit] = useState(PAGE);
+  const [sorting, setSorting] = useState(() => readIdeaSorting(projectId));
   const [arranging, setArranging] = useState(false);
   const [lost, setLost] = useState(false);
   const [dividing, setDividing] = useState<string>();
@@ -80,6 +84,7 @@ export function TeamIdeaCollection({ workspaceId, projectId, expectedMemberId, v
   const term = query.trim().toLowerCase();
   const hits = ideas.filter(idea => shownIn(idea, stage) && (source === 'all' || 'list:' + idea.list === source) && matchesKnown(idea, knownOptions ? known : 'all') &&
     (!term || [idea.title, idea.excerpt].some(text => text?.toLowerCase().includes(term))));
+  const groupings = useMemo(() => ideaGroupings(ideas).filter(by => by === 'list' || stage !== 'board'), [list, stage]);
   const reload = () => setEpoch(value => value + 1);
   const order = useTeamIdeaOrder({ shown: hits, send: (ideaId, targetId, after) => window.studio.orderTeamIdea({ workspaceId, projectId, expectedMemberId, ideaId, targetId, after }),
     onMove(place, index) {
@@ -110,15 +115,21 @@ export function TeamIdeaCollection({ workspaceId, projectId, expectedMemberId, v
     wasChoosing.current = choosing;
     (choosing ? every : start).current?.focus();
   }, [choosing]);
+  // Arranging needs the one order that the whole team shares.
+  const by = active || sorting === 'own' ? undefined : groupings.find(item => item === sorting) ?? groupings.find(item => item === 'list');
+  const groups = useMemo(() => by && groupIdeas(hits, by, ideas), [by, list, query, stage, source, known]);
+  const groupingName: Record<IdeaGrouping, string> = { list: t.byList, kind: t.type, priority: boardLabels(language)('priority') };
+  const groupName = (key: string) => by === 'list' ? key || t.noList : by === 'kind' ? key ? p(key as 'task') : t.unsorted : key ? boardLabels(language)(key as 'high') : t.noPriority;
   function showAll(value: Stage) { setStage(value); setSource('all'); setKnown('all'); setQuery(''); setLimit(PAGE); }
   function show(id: string, value: Stage) { next.current = id; showAll(value); }
   useLayoutEffect(() => {
+    if (groups) return;
     const index = next.current ? hits.findIndex(idea => idea.id === next.current) : -1;
     if (index < 0) return;
     if (index >= limit) return setLimit(index + 1);
     next.current = undefined;
     const item = order.list.current?.children[index] as HTMLElement | undefined;
-    (item?.querySelector<HTMLElement>('button.team-idea-title') ?? item)?.focus();
+    (item?.querySelector<HTMLElement>('button[data-open]') ?? item)?.focus();
   });
   /** The parts stand where the original was. No filter may hide the result. */
   const split = async (ideaId: string, parts: Pick<Parameters<typeof window.studio.splitTeamIdea>[0], 'task' | 'rule'>) => {
@@ -137,6 +148,13 @@ export function TeamIdeaCollection({ workspaceId, projectId, expectedMemberId, v
       onBusy={undo.onBusy} onUndone={async () => undo.onUndone()} onOpenCard={cardId => onOpenCard?.(cardId)}
       onShowOpen={stage === 'open' ? undefined : () => showAll('open')} />;
   if (!ideas.length) return wayBack || null;
+  const block = (idea: TeamIdeaRow) => <TeamIdea key={idea.id} idea={idea} scope={{ workspaceId, projectId, expectedMemberId }} locale={locale} onOpenCard={onOpenCard} listed={by === 'list'}
+    pick={picked && <label className="team-idea-pick">{stageOf(idea) === 'open' && <input type="checkbox" checked={picked.has(idea.id)}
+      aria-label={t.select + ' · ' + idea.title} onChange={event => pick([idea], event.target.checked)} />}</label>}
+    {...(active && { row: order.row(idea), controls: order.controls(idea) })}
+    parts={idea.split && <TeamIdeaParts split={idea.split} find={id => ideas.find(item => item.id === id)} onShow={item => show(item.id, stageOf(item))} onUndo={() => reunite(idea.id)} onFailed={reload} />}
+    {...(list!.divide && !active && !choosing && !idea.taken && !idea.split && { divide: { editing: idea.id === dividing, onFailed: reload, onSplit: parts => split(idea.id, parts),
+      onEditing(value) { setDone(undefined); setDividing(value ? idea.id : undefined); } } })} />;
   return <section className="team-ideas" aria-label={trello('collection')}>
     <header>
       <h2>{trello('collection')} <span>{ideas.length}</span></h2>
@@ -160,6 +178,11 @@ export function TeamIdeaCollection({ workspaceId, projectId, expectedMemberId, v
           {filter === 'none' ? t.unsorted : p(filter.slice(5) as 'task')} ({count})</option>)}</optgroup>}
         {knownOptions.areas.length > 0 && <optgroup label={t.topic}>{knownOptions.areas.map(({ filter, count }) => <option key={filter} value={filter}>{filter.slice(5)} ({count})</option>)}</optgroup>}
       </select></label>}
+      {groupings.length > 0 && !active && <label>{t.order} <select className="idea-grouping" aria-label={t.order} value={by ?? 'own'}
+        onChange={event => { setSorting(event.target.value); saveIdeaSorting(projectId, event.target.value); setLimit(PAGE); }}>
+        {groupings.map(value => <option key={value} value={value}>{groupingName[value]}</option>)}
+        <option value="own">{t.ownOrder}</option>
+      </select></label>}
     </div>
     <div className="ideas-stage-filter" role="group" aria-label={common('status')}>
       {([['open', t.open], ['board', t.inBoard], ['all', t.all]] as const).map(([value, name]) =>
@@ -175,20 +198,14 @@ export function TeamIdeaCollection({ workspaceId, projectId, expectedMemberId, v
     {pickable.length > 0 && <label className="team-idea-every"><input type="checkbox" checked={chosen === pickable.length}
       ref={field => { every.current = field; if (field) field.indeterminate = chosen > 0 && chosen < pickable.length; }}
       onChange={event => pick(pickable, event.target.checked)} />{p('selectResults')} <span>{pickable.length}</span></label>}
-    {!hits.length ? <p role="status">{t.noMatches}</p> : <ul ref={order.list} className={[list!.texts && 'readable', active && 'arranging', choosing && 'choosing'].filter(Boolean).join(' ') || undefined}>{hits.slice(0, limit).map(idea =>
-      <TeamIdea key={idea.id} idea={idea} scope={{ workspaceId, projectId, expectedMemberId }} locale={locale} onOpenCard={onOpenCard}
-        pick={picked && <label className="team-idea-pick">{stageOf(idea) === 'open' && <input type="checkbox" checked={picked.has(idea.id)}
-          aria-label={t.select + ' · ' + idea.title} onChange={event => pick([idea], event.target.checked)} />}</label>}
-        {...(active && { row: order.row(idea), controls: order.controls(idea) })}
-        parts={idea.split && <TeamIdeaParts split={idea.split} find={id => ideas.find(item => item.id === id)} onShow={item => show(item.id, stageOf(item))} onUndo={() => reunite(idea.id)} onFailed={reload} />}
-        {...(list!.divide && !active && !choosing && !idea.taken && !idea.split && { divide: { editing: idea.id === dividing, onFailed: reload, onSplit: parts => split(idea.id, parts),
-          onEditing(value) { setDone(undefined); setDividing(value ? idea.id : undefined); } } })} />)}</ul>}
-    {hits.length > limit && <button type="button" className="text-button team-idea-more" onClick={() => setLimit(value => value + PAGE)}>
+    {!hits.length ? <p role="status">{t.noMatches}</p> : groups ? <IdeaGroups key={by} groups={groups} name={groupName} next={next} className={choosing ? 'choosing' : undefined}>{block}</IdeaGroups>
+      : <div className="idea-group"><ul ref={order.list} className={active ? 'arranging' : 'idea-blocks' + (choosing ? ' choosing' : '')}>{hits.slice(0, limit).map(block)}</ul></div>}
+    {!groups && hits.length > limit && <button type="button" className="text-button team-idea-more" onClick={() => setLimit(value => value + PAGE)}>
       {common('more')} <span>{hits.length - limit}</span></button>}
   </section>;
 }
 
-function TeamIdea({ idea, scope, locale, onOpenCard, pick, row, controls, parts, divide }: { idea: TeamIdeaRow; scope: TeamTrelloScope; locale: string; onOpenCard?: Props['onOpenCard'];
+function TeamIdea({ idea, listed, scope, locale, onOpenCard, pick, row, controls, parts, divide }: { idea: TeamIdeaRow; /** The heading above already names the list. */ listed: boolean; scope: TeamTrelloScope; locale: string; onOpenCard?: Props['onOpenCard'];
   pick?: ReactNode; row?: ComponentProps<'li'>; controls?: ReactNode; parts?: ReactNode; divide?: Omit<ComponentProps<typeof TeamIdeaDivide>, 'title' | 'text'> }) {
   const language = useUiLanguage();
   const t = ideasCopy[language], trello = teamTrelloText(language);
@@ -196,28 +213,31 @@ function TeamIdea({ idea, scope, locale, onOpenCard, pick, row, controls, parts,
   const known = review && [review.kind && planningText(language, true)(review.kind), review.area, review.priority && boardLabels(language)(review.priority)].filter(Boolean).join(' · ');
   const [open, setOpen] = useState(false);
   const [text, setText] = useState<string | null>();
-  const ticket = useRef(0);
+  const ticket = useRef(0), item = useRef<HTMLLIElement>(null);
+  const glide = (change: () => void) => glideBlocks(item.current?.closest('.team-ideas'), change);
   useEffect(() => () => { ++ticket.current; }, []);
   async function read() {
     const mine = ++ticket.current;
     setText(undefined);
     try {
       const { data } = await readConfirmedProject(scope, confirmed => window.studio.teamIdeaText({ ...confirmed, ideaId: idea.id }));
-      if (mine === ticket.current) setText(data.description);
-    } catch { if (mine === ticket.current) setText(null); }
+      if (mine === ticket.current) glide(() => setText(data.description));
+    } catch { if (mine === ticket.current) glide(() => setText(null)); }
   }
   function toggle() {
-    if (!open && typeof text !== 'string') void read();
-    setOpen(value => !value);
+    glide(() => {
+      if (!open && typeof text !== 'string') void read();
+      setOpen(value => !value);
+    });
   }
   const Chevron = open ? ChevronDown : ChevronRight;
   const { cardId } = idea;
   // A short text is already complete in the row. Opening it only helps when it can be divided.
   const openable = idea.more || !!divide && ideaPassages(idea.excerpt ?? '').length > 1;
-  return <li tabIndex={-1} {...row}>
+  return <li ref={item} tabIndex={-1} data-idea={idea.id} data-glide {...row} {...(open && openable && { 'data-wide': '' })}>
     {pick}
     <div className="team-idea-main">
-      {openable ? <button type="button" className="team-idea-title" aria-expanded={open} onClick={toggle}>
+      {openable ? <button type="button" data-open className="team-idea-title" aria-expanded={open} onClick={toggle}>
         <Chevron size={15} aria-hidden /><strong><bdi>{idea.title}</bdi></strong></button>
         : <div className="team-idea-title"><strong><bdi>{idea.title}</bdi></strong></div>}
       {known && <small className="team-idea-known"><bdi>{known}</bdi></small>}
@@ -230,7 +250,8 @@ function TeamIdea({ idea, scope, locale, onOpenCard, pick, row, controls, parts,
             {divide && <TeamIdeaDivide title={idea.title} text={text} {...divide} />}</>)}
     </div>
     <div className="team-idea-origin">
-      <small>{[idea.list, idea.split?.role === 'source' ? ideaSplitText(language, true)('dividedShort') : idea.taken ? t.inBoard : new Date(idea.collectedAt).toLocaleDateString(locale)].filter(Boolean).join(' · ')}</small>
+      <small>{[!listed && idea.list, idea.split?.role === 'source' ? ideaSplitText(language, true)('dividedShort') : idea.taken ? t.inBoard
+        : (row || open && openable) && new Date(idea.collectedAt).toLocaleDateString(locale)].filter(Boolean).join(' · ')}</small>
       {cardId && onOpenCard && <button type="button" className="text-button" aria-label={t.cardLink.replace('{title}', () => idea.title)}
         onClick={() => onOpenCard(cardId)}>{t.openCard} <ArrowRight size={14} aria-hidden /></button>}
     </div>
