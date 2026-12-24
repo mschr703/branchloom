@@ -117,7 +117,11 @@ export function SharePlan({ team, project, busy, onOpen, onStopped }: {
     setData(null);
     setAttempt(n => n + 1);
   }
-  const fail = (reason: unknown) => setError(String(reason).match(/\b(?:PLAN|CLOUD)_[A-Z]+\b/)?.[0] ?? 'FAILED');
+  const fail = (reason: unknown, sent = false) => {
+    const code = String(reason).match(/\b(?:PLAN|CLOUD)_[A-Z]+\b/)?.[0] ?? 'FAILED';
+    // Without an answer nobody knows yet whether the team received it.
+    setError(sent && code === 'CLOUD_UNAVAILABLE' ? 'UNANSWERED' : code);
+  };
   useEffect(() => {
     let live = true;
     setError(''); setData(null); setRetain(false); setPicked(null); setMoved(null);
@@ -148,7 +152,7 @@ export function SharePlan({ team, project, busy, onOpen, onStopped }: {
       await window.studio.cancelTeamTransfer({ projectId, workspaceId, expectedMemberId,
         previewId: data.previewId, confirmed: true });
       onStopped();
-    } catch (e) { fail(e); }
+    } catch (e) { fail(e, true); }
     finally { pending.current = false; busy(false); }
   }
   async function confirm() {
@@ -161,13 +165,14 @@ export function SharePlan({ team, project, busy, onOpen, onStopped }: {
         previewId: data.previewId, confirmed: true, retainLocalChanges: retain, ...(data.context?.supported && { shareContext }) });
       const target = { workspaceId, workspaceName: team.workspaceName, projectId: result.id, projectName: result.name, expectedMemberId };
       if (result.context === 'open') setMoved(target); else onOpen(target, false);
-    } catch (e) { fail(e); }
+    } catch (e) { fail(e, true); }
     finally { pending.current = false; busy(false); setConfirming(false); }
   }
   const problem: Record<string, string> = { PLAN_PENDING: t('pending'), PLAN_ACTIVE: t('busy'), PLAN_INVALID: t('bad'),
     PLAN_REFERENCES: referenceText(language)('sharing'), PLAN_TRASH: cardTrashText[language].planLinked, PLAN_TEMPLATES: t('templateUnsupported'), PLAN_SUBBOARDS: t('subBoards'), PLAN_LIMIT: t('templateLimit'),
     PLAN_LINKED: a.alreadyHosted, PLAN_CHANGED: t('updated'), CLOUD_LOCKED: a.ownerOnly, CLOUD_LIMIT: a.limited,
-    CLOUD_UPDATE: t('unsupported'), CLOUD_INVALID: t('bad'), CLOUD_FULL: t('full'), CLOUD_EXPIRED: t('changed') };
+    CLOUD_UPDATE: t('unsupported'), CLOUD_INVALID: t('bad'), CLOUD_FULL: t('full'), CLOUD_EXPIRED: t('changed'),
+    CLOUD_UNAVAILABLE: t('transferOffline'), UNANSWERED: t('transferSent').replace('{0}', () => a.retry) };
   if (error) return <div className="account-form"><p role="alert">{problem[error] || t('retry')}</p>
     <button type="button" className="secondary-button" onClick={() => setAttempt(v => v + 1)}>{a.retry}</button></div>;
   if (!data || data.projectId !== projectId || data.workspaceId !== workspaceId || data.expectedMemberId !== expectedMemberId)

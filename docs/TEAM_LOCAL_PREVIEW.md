@@ -12,6 +12,8 @@ On servers supporting personal accounts, the same person can own a team and join
 
 In **Profile and teams → Manage**, the project selection also applies to invitations, permissions and the reading copy. Check the project name and the short ID shown for duplicate names. If several projects are available and the current project cannot be confirmed for that membership, choose a project first. Choosing a project sends no invitation. Archived projects remain available for explicit viewing where allowed. To invite someone or save a reading copy, choose an active project.
 
+Someone who is already in the team needs no second invitation for another project. **Invite** first lists everyone in the team who cannot see the chosen project yet. **Give access** lets them in without a code. They can edit it afterwards, a viewer can read it. **Manage access** shows the same people under **Without access so far**. The project then appears in their project selection. If the cloud is out of reach, the window says so, changes nothing on its own and offers another check. Only the owner can give access, as before.
+
 ## Protect a personal sign-in
 
 Open your profile and select **Password and sessions**. If the server offers **Two-step sign-in**, enter your current password, add the displayed key to your authenticator and verify a fresh six-digit code. Save the single-use recovery code outside the project. Enabling or removing the factor ends the other sessions.
@@ -78,7 +80,7 @@ On a compatible server, open **Team → Share project with a team**, choose a te
 
 Sub-boards with accepted content come along on their own. A sub-board that holds only drafts or nothing yet stays private until you select it, and so does everything inside it. A server that does not support sub-boards cannot receive such a project. Branchloom then keeps it on this device and says so.
 
-Confirmation transfers the board, ideas and supported whiteboard content. The project picker opens the shared plan once the server confirms the operation. If the connection drops, retry in the **same team** to check for a receipt. The previous version is kept locally. In **Profile and teams → Local backups**, the optional project package export includes private notes in plain text and covers only the portable package fields.
+Confirmation transfers the board, ideas and supported whiteboard content. The project picker opens the shared plan once the server confirms the operation. If the connection drops, the window says that the cloud is out of reach. Use **Check again** in the **same team** to see whether the transfer arrived. Checking sends nothing. The previous version is kept locally. In **Profile and teams → Local backups**, the optional project package export includes private notes in plain text and covers only the portable package fields.
 
 Source files stay in the local working copy. A configured Git remote and the locally known upstream revision cannot prove another member has repository access. Use Git separately to share commits. Publishing a common base, granting project access and enabling agent starts are separate choices. File attachments, private notes, CLI data, conversation history and running automations are outside the transfer. Finish active work first.
 

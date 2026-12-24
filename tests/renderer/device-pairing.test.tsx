@@ -11,7 +11,7 @@ import { readTeamInviteCode } from '../../src/shared/team-invite-code';
 
 const projects = [{ id: 'one', name: 'Local project' }, { id: 'two', name: 'Studio project' }];
 const team = { workspaceId: 'ws', name: 'Studio', projects: [projects[1]] };
-const hosted = { projectId: 'two', workspaceId: 'ws', name: 'Studio', coordinatorUrl: 'http://127.0.0.1:4123' };
+const hosted = { projectId: 'two', workspaceId: 'ws', name: 'Studio', coordinatorUrl: 'http://127.0.0.1:4123', members: [] };
 const off = { enabled: false, reconnecting: false, coordinatorUrl: null };
 const on = { enabled: true, reconnecting: false, coordinatorUrl: 'http://100.72.33.44:4123' };
 function setup() {

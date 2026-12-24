@@ -2,7 +2,7 @@ import { useUiLanguage } from '../ui-language';
 import { teamAccessText } from './team-access-language';
 import { AccountActions } from './AccountEntry';
 import { accountText } from './account-language';
-import { useContext, useEffect, useRef, useState, type ComponentProps } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from 'react';
 import { KeyRound, Laptop, Plus, UsersRound, X } from 'lucide-react';
 import { TeamWorkspaceSettings } from './TeamWorkspaceSettings';
 
@@ -47,7 +47,8 @@ export function TeamAccessDialog({ onDismiss, teamName, ...props }: AccessProps 
   const t = teamAccessText[useUiLanguage()];
   const dialog = useRef<HTMLDialogElement>(null);
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
+  // Closed before it leaves the page, the dialog gives the keyboard back to where it came from.
+  useLayoutEffect(() => {
     const element = dialog.current!;
     element.showModal();
     return () => element.close();
