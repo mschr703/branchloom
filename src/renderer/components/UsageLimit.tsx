@@ -8,6 +8,7 @@ import { shownFailure } from '../phrase-book';
 import { useKeptFocus } from '../use-kept-focus';
 import { useDeviceRuns } from '../useDeviceRuns';
 import { answerPauseCopy } from './answer-pause-language';
+import { SettingSwitch } from './SettingRows';
 import { limitTime, usageLimitCopy } from './usage-limit-language';
 import './usage-limit.css';
 
@@ -71,8 +72,8 @@ export function LimitWaitPanel(props: Parameters<typeof LimitWaitActions>[0]) {
   </div>;
 }
 
-export function LimitContinueChoice({ language, overview, onSaved, describedBy }: {
-  language: LanguagePreference; overview: DeviceRunOverview | null; onSaved: (next: DeviceRunOverview) => void; describedBy: string;
+export function LimitContinueChoice({ language, overview, onSaved }: {
+  language: LanguagePreference; overview: DeviceRunOverview | null; onSaved: (next: DeviceRunOverview) => void;
 }) {
   const t = usageLimitCopy(language);
   const [busy, setBusy] = useState(false);
@@ -83,9 +84,8 @@ export function LimitContinueChoice({ language, overview, onSaved, describedBy }
     catch (reason) { setError(`${t.saveFailed} ${shownFailure(language, reason)}`); }
     finally { setBusy(false); }
   }
-  return <div className="limit-continue-choice">
-    <label><input type="checkbox" checked={overview?.limitContinue ?? true} disabled={busy || !overview} aria-describedby={describedBy}
-      onChange={event => void save(event.target.checked)} />{t.choice}</label>
+  return <div className="limit-continue-settings">
+    <SettingSwitch label={t.title} hint={t.hint} checked={overview?.limitContinue ?? true} disabled={busy || !overview} onChange={enabled => void save(enabled)} />
     {error && <p role="alert">{error}</p>}
   </div>;
 }

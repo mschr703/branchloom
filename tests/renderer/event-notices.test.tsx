@@ -7,7 +7,7 @@ import { EVENT_KINDS, type EventNotice, type EventNoticeChange, type EventNotice
 import type { GlobalInboxItem } from '../../src/shared/global-inbox';
 import { NotificationCenter } from '../../src/renderer/components/NotificationCenter';
 import { playNoticeSound } from '../../src/renderer/notice-sounds';
-import { OPEN_NOTIFICATION_SETTINGS } from '../../src/renderer/notification-preferences';
+import { NotificationSettingsPlace } from '../../src/renderer/components/NotificationSettings';
 
 vi.mock('../../src/renderer/notice-sounds', () => ({ playNoticeSound: vi.fn() }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -37,9 +37,9 @@ afterEach(async () => { await act(async () => root?.unmount()); root = undefined
 
 async function show(language: 'de' | 'en' = 'de') {
   const host = document.createElement('div'); document.body.append(host); root = createRoot(host);
-  await act(async () => root!.render(<NotificationCenter onOpenItem={openItem} onOpenInbox={vi.fn()} language={language} />));
+  await act(async () => root!.render(<><NotificationCenter onOpenItem={openItem} onOpenInbox={vi.fn()} language={language} /><NotificationSettingsPlace /></>));
 }
-const settings = async () => { await act(async () => { window.dispatchEvent(new Event(OPEN_NOTIFICATION_SETTINGS)); }); return document.querySelector<HTMLElement>('.event-notice-settings')!; };
+const settings = () => document.querySelector<HTMLElement>('.event-notice-settings')!;
 const row = (name: string) => [...document.querySelectorAll('.event-notice-settings tbody tr')].find((item) => item.querySelector('th')!.textContent === name)!;
 const choose = async (element: HTMLSelectElement | HTMLInputElement, value: string) => act(async () => {
   Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), 'value')!.set!.call(element, value);
@@ -50,8 +50,8 @@ const badge = () => document.querySelector('.notification-count')?.textContent ?
 describe('event notices in the notification centre', () => {
   it('offers a notice and a sound for every event and starts with all of them off', async () => {
     await show();
-    const panel = await settings();
-    expect([...panel.querySelectorAll('tbody th')].map((item) => item.textContent)).toEqual(['Rückfrage von einem Agenten', 'Agentenlauf fehlgeschlagen',
+    const panel = settings();
+    expect([...panel.querySelectorAll('tbody th')].map((item) => item.firstChild!.textContent)).toEqual(['Rückfrage von einem Agenten', 'Agentenlauf fehlgeschlagen',
       'Prüfung fehlgeschlagen', 'Ablauf wartet auf dich', 'Agent ohne neue Ausgabe', 'Plan ist fertig', 'Karte ist frei', 'Agentenlauf beendet']);
     expect([...panel.querySelectorAll<HTMLInputElement>('tbody input')].every((item) => !item.checked)).toBe(true);
     expect([...panel.querySelectorAll<HTMLSelectElement>('tbody select')].every((item) => item.value === 'off')).toBe(true);
@@ -60,7 +60,6 @@ describe('event notices in the notification centre', () => {
 
   it('saves one event without touching the others and plays the chosen sound once', async () => {
     await show();
-    await settings();
     const target = row('Plan ist fertig');
     await act(async () => target.querySelector<HTMLInputElement>('input')!.click());
     expect(save).toHaveBeenLastCalledWith({ language: 'de', mutedAgentIds: [], events: { plan: { notify: true, sound: 'off' } } });
@@ -74,7 +73,6 @@ describe('event notices in the notification centre', () => {
 
   it('names every control for screen readers', async () => {
     await show('en');
-    await settings();
     const target = row('Plan is ready');
     expect(target.querySelector('input')!.getAttribute('aria-label')).toBe('Notification: Plan is ready');
     expect(target.querySelector('select')!.getAttribute('aria-label')).toBe('Sound: Plan is ready');
@@ -82,7 +80,7 @@ describe('event notices in the notification centre', () => {
 
   it('keeps the previous choice and says so when saving fails', async () => {
     await show();
-    const panel = await settings();
+    const panel = settings();
     save.mockRejectedValueOnce(new Error('disk full'));
     await act(async () => row('Plan ist fertig').querySelector<HTMLInputElement>('input')!.click());
     expect(row('Plan ist fertig').querySelector('input')!.checked).toBe(false);
@@ -95,9 +93,9 @@ describe('event notices in the notification centre', () => {
     vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 22, 23, 0) });
     try {
       await show();
-      const panel = await settings();
+      const panel = settings();
       expect(panel.querySelectorAll('input[type=time]')).toHaveLength(0);
-      await act(async () => panel.querySelector<HTMLInputElement>('.event-notice-quiet input[type=checkbox]')!.click());
+      await act(async () => panel.querySelector<HTMLInputElement>('.event-notice-quiet input')!.click());
       expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ quiet: { enabled: true, start: '22:00', end: '08:00' } }));
       expect(panel.textContent).toContain('Die Ruhezeit läuft gerade bis 08:00 Uhr.');
       await choose(panel.querySelectorAll<HTMLInputElement>('input[type=time]')[0]!, '23:30');
@@ -143,9 +141,7 @@ describe('event notices in the notification centre', () => {
     expect(openItem).toHaveBeenCalledWith(status.recent[0]!.open);
     expect(badge()).toBe('1');
     expect(document.querySelector('.notification-panel')).toBeNull();
-    await settings();
     await act(async () => clicked(null));
-    expect(document.querySelector('.notification-preferences')).toBeNull();
     expect(document.querySelectorAll('.event-notice-item')).toHaveLength(1);
   });
 
@@ -174,15 +170,14 @@ describe('event notices in the notification centre', () => {
   it('says that the system refused the last notification', async () => {
     status = { ...status, failed: true };
     await show();
-    const panel = await settings();
+    const panel = settings();
     expect(panel.textContent).toContain('Der letzte Hinweis konnte nicht angezeigt werden.');
   });
 
   it('works without the desktop functions', async () => {
     window.studio = { globalInboxItems: async () => ({ items: [], hasMore: false, limitReached: false }) } as never;
     await show();
-    await act(async () => { window.dispatchEvent(new Event(OPEN_NOTIFICATION_SETTINGS)); });
-    expect(document.querySelector('.notification-preferences')).not.toBeNull();
+    expect(document.querySelector('.notification-kinds')).not.toBeNull();
     expect(document.querySelector('.event-notice-settings')).toBeNull();
   });
 });

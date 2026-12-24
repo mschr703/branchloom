@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GlobalInboxItem, GlobalInboxPage } from '../../src/shared/global-inbox';
 import type { ReleaseUpdateState } from '../../src/shared/release-update';
 import { NotificationCenter, hasActionableUpdate, loadTeamDiscussionNotices, notificationFingerprint, readSeenNotifications, readSeenTeamMessages, readTeamBaselines, recordSeenNotifications, teamNoticeFingerprint, unreadRecentCount } from '../../src/renderer/components/NotificationCenter';
+import { NotificationSettingsPlace } from '../../src/renderer/components/NotificationSettings';
 import { DEFAULT_NOTIFICATION_PREFERENCES, readNotificationPreferences, saveNotificationPreferences, setAgentMuted, showInboxNotification } from '../../src/renderer/notification-preferences';
 
 const item: GlobalInboxItem = {
@@ -52,11 +53,10 @@ describe('notification center', () => {
     } });
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     try {
-      await act(async () => { root.render(<NotificationCenter onOpenItem={() => undefined} onOpenInbox={() => undefined} />); });
+      await act(async () => { root.render(<><NotificationCenter onOpenItem={() => undefined} onOpenInbox={() => undefined} /><NotificationSettingsPlace /></>); });
       expect(host.querySelector('.notification-count')?.textContent).toBe('2');
       await act(async () => { host.querySelector<HTMLButtonElement>('.notification-trigger')!.click(); });
-      await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Mitteilungen anpassen"]')!.click(); });
-      const option = [...host.querySelectorAll<HTMLLabelElement>('.notification-preferences label')]
+      const option = [...host.querySelectorAll<HTMLLabelElement>('.notification-kinds label')]
         .find((label) => label.textContent?.includes('Unterbrochene Agentenläufe'))!;
       await act(async () => { option.querySelector<HTMLInputElement>('input')!.click(); });
       expect(host.querySelector('.notification-count')?.textContent).toBe('1');
@@ -66,7 +66,7 @@ describe('notification center', () => {
       expect(showInboxNotification(item, DEFAULT_NOTIFICATION_PREFERENCES)).toBe(true);
       await act(async () => { root.unmount(); });
       root = createRoot(host);
-      await act(async () => { root.render(<NotificationCenter onOpenItem={() => undefined} onOpenInbox={() => undefined} />); });
+      await act(async () => { root.render(<><NotificationCenter onOpenItem={() => undefined} onOpenInbox={() => undefined} /><NotificationSettingsPlace /></>); });
       expect(host.querySelector('.notification-count')?.textContent).toBe('1');
     } finally {
       await act(async () => { root.unmount(); });
@@ -93,10 +93,9 @@ describe('notification center', () => {
     } });
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     try {
-      await act(async () => { root.render(<NotificationCenter onOpenItem={() => undefined} onOpenInbox={() => undefined} />); });
+      await act(async () => { root.render(<><NotificationCenter onOpenItem={() => undefined} onOpenInbox={() => undefined} /><NotificationSettingsPlace /></>); });
       expect(host.querySelector('.notification-count')?.textContent).toBe('3');
       await act(async () => { host.querySelector<HTMLButtonElement>('.notification-trigger')!.click(); });
-      await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Mitteilungen anpassen"]')!.click(); });
       const option = [...host.querySelectorAll<HTMLLabelElement>('.notification-agent-settings label')]
         .find((label) => label.textContent?.includes('Codex CLI'))!;
       await act(async () => { option.querySelector<HTMLInputElement>('input')!.click(); });
@@ -110,7 +109,7 @@ describe('notification center', () => {
       expect(setAgentMuted(saved, 'invalid', true)).toBe(saved);
       await act(async () => { root.unmount(); });
       root = createRoot(host);
-      await act(async () => { root.render(<NotificationCenter onOpenItem={() => undefined} onOpenInbox={() => undefined} />); });
+      await act(async () => { root.render(<><NotificationCenter onOpenItem={() => undefined} onOpenInbox={() => undefined} /><NotificationSettingsPlace /></>); });
       expect(host.querySelector('.notification-count')?.textContent).toBe('2');
     } finally {
       await act(async () => { root.unmount(); });

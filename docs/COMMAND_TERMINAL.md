@@ -2,7 +2,7 @@
 
 Du öffnest das Terminal über den Knopf **Projekt-Terminal** oben rechts. Läuft im gewählten Projekt eines, trägt der Knopf einen Punkt und heißt „Projekt-Terminal, läuft“.
 
-Im Bereich **Projekt-Terminal** wählst du **Windows PowerShell** oder **Eingabeaufforderung (cmd)**, den **Arbeitsordner** und klickst **Terminal starten**. Standard ist der Projektordner. Bereits gespeicherte Karten-Worktrees stehen ebenfalls zur Auswahl; die App prüft Karte, Git-Repository, Branch und tatsächlichen Worktree-Pfad beim Start erneut. Ein fehlender oder veränderter Worktree wird nicht still neu angelegt. Ein laufender Agent auf derselben Karte sperrt den Start im Worktree. Der ausgewählte Pfad wird mit dem Terminalverlauf gespeichert und angezeigt.
+Im Bereich **Projekt-Terminal** wählst du **Windows PowerShell** oder **Eingabeaufforderung (cmd)**, den **Arbeitsordner** und klickst **Terminal starten**. Welche Shell zuerst ausgewählt ist, legst du unter [Einstellungen → Terminal](SETTINGS.md#terminal) fest, dort auch Schrift und Farben. Standard ist der Projektordner. Bereits gespeicherte Karten-Worktrees stehen ebenfalls zur Auswahl; die App prüft Karte, Git-Repository, Branch und tatsächlichen Worktree-Pfad beim Start erneut. Ein fehlender oder veränderter Worktree wird nicht still neu angelegt. Ein laufender Agent auf derselben Karte sperrt den Start im Worktree. Der ausgewählte Pfad wird mit dem Terminalverlauf gespeichert und angezeigt.
 
 Du gibst Befehle im interaktiven Terminal ein; die App führt beim Öffnen des Bereichs keinen Befehl aus. **Stoppen** beendet die laufende Shell. Pro Projekt kann höchstens ein Befehlsterminal gleichzeitig laufen. Während eine Projektwarteschlange läuft, musst du diese zuerst pausieren.
 

@@ -81,7 +81,7 @@ export interface CardContextReference { id: string; cardId: string; projectId: s
 export interface CardContextPreview { id: string; kind: CardContextKind; target: string; text: string | null; truncated: boolean; note: string }
 export const AGENT_ROLES = ['coding', 'planning', 'design', 'review', 'management', 'testing', 'research'] as const;
 export type AgentRole = typeof AGENT_ROLES[number];
-export interface AgentPreset { id: string; name: string; kind: 'codex' | 'claude' | 'gemini' | 'antigravity' | 'custom'; command: string; args: string[]; model: string | null; enabled: boolean; role?: AgentRole | null }
+export interface AgentPreset { id: string; name: string; kind: 'codex' | 'claude' | 'gemini' | 'antigravity' | 'custom'; command: string; args: string[]; model: string | null; enabled: boolean; role?: AgentRole | null; /** Deleted by the person. Only kept to name finished runs. */ removed?: boolean }
 export interface AgentDetection { kind: AgentPreset['kind']; command: string; available: boolean; version: string | null; status: 'ready' | 'found' | 'missing' | 'timeout' | 'error'; profileId?: string }
 export type AgentCapability = 'start' | 'input' | 'stop' | 'resume';
 export interface AgentCapabilityEvidence { agentId: string; capability: AgentCapability; sessionId: string; observedAt: string }
@@ -798,6 +798,7 @@ export interface StudioAPI {
   /** Leaves a paused run stopped instead of continuing it. */
   endAnswerPause(input: { projectId: string; sessionId: string }): Promise<void>;
   setLimitContinue(input: { enabled: boolean }): Promise<import('./device-runs').DeviceRunOverview>;
+  setKeepAwake(input: { enabled: boolean }): Promise<import('./device-runs').DeviceRunOverview>;
   /** The person agrees to the continuation at the stated time. */
   planLimitContinue(input: { projectId: string; sessionId: string }): Promise<void>;
   endLimitWait(input: { projectId: string; sessionId: string }): Promise<void>;
@@ -809,6 +810,9 @@ export interface StudioAPI {
   releaseCardWaits(input: import('./card-waits').CardWaitRelease): Promise<import('./card-waits').CardWaitReleased>;
   approveCardDependency(input: { cardId: string; prerequisiteCardId?: string; qaReportId: string; note: string }): Promise<CardRunGate>;
   saveAgent(input: Omit<AgentPreset, 'id'> & { id?: string }): Promise<AgentPreset>;
+  /** Removes nothing while the profile is in use and says where. */
+  removeAgent(input: { id: string }): Promise<{ removed: boolean; uses: import('./agent-removal').AgentUse[] }>;
+  restoreAgent(input: { id: string }): Promise<AgentPreset>;
   previewCardMemory(input: CardMemoryRequest): Promise<CardMemoryPreview>;
   /** What this start would hand to the agent now. Reads only. */
   previewCardStart(input: CardStartRequest): Promise<StartPackagePreview>;

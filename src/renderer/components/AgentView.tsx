@@ -4,9 +4,10 @@ import { shownFailure } from '../phrase-book';
 import { useUiLanguage } from '../ui-language';
 import { agentLabels } from './agent-language';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Bot, Check, FileCode2, Pencil, Plus, Radar, RefreshCw, Settings2, Terminal } from 'lucide-react';
+import { Bot, Check, FileCode2, Pencil, Plus, Radar, RefreshCw, RotateCcw, Settings2, Terminal, Trash2 } from 'lucide-react';
 import type { AgentCapability, AgentCapabilityEvidence, AgentDetection, AgentPreset, ProjectSnapshot } from '../../shared/types';
 import { canAdvise } from '../../shared/advice';
+import { keptAgents, type AgentUse } from '../../shared/agent-removal';
 import type { AgentCardMetadataAudit } from '../../shared/agent-card-metadata';
 import { boardLabels } from '../board-language';
 import { AGENT_KIND_NAMES, agentKindName, AgentIdentity, AgentProviderMark, agentOptionLabel, agentRoleName } from './AgentIdentity';
@@ -80,10 +81,15 @@ function LocalAgentView({ libraryTarget, snapshot, mutate, onOpenBrowserSettings
   const language = useUiLanguage();
   const t = agentLabels(language);
   const board = boardLabels(language);
+  const agents = useMemo(() => keptAgents(snapshot.agents), [snapshot.agents]);
+  const removed = snapshot.agents.filter(agent => agent.removed);
+  const [uses, setUses] = useState<AgentUse[]>([]);
+  const [justRemoved, setJustRemoved] = useState('');
+  const removedList = useRef<HTMLDetailsElement>(null);
   const assignments = useMemo(() => projectAgentAssignments(snapshot, language), [snapshot, language]);
   const proof = useRef<HTMLDetailsElement>(null);
   const [managerChoice, setManagerChoice] = useState('');
-  const proposedManager = snapshot.agents.find(item => item.id === managerChoice && canAdvise(item));
+  const proposedManager = agents.find(item => item.id === managerChoice && canAdvise(item));
   const [detections, setDetections] = useState<AgentDetection[]>([]);
   const [detecting, setDetecting] = useState(false);
   const [profileRevision, setProfileRevision] = useState(0);
@@ -91,7 +97,7 @@ function LocalAgentView({ libraryTarget, snapshot, mutate, onOpenBrowserSettings
   const detectionRequest = useRef(0);
   const [evidence, setEvidence] = useState<AgentCapabilityEvidence[]>([]);
   const [evidenceError, setEvidenceError] = useState('');
-  const [selectedAgentId, setSelectedAgentId] = useState(snapshot.agents[0]?.id ?? '');
+  const [selectedAgentId, setSelectedAgentId] = useState(agents[0]?.id ?? '');
   const [draft, setDraft] = useState<Draft | null>(null);
   const [metadataEnabled, setMetadataEnabled] = useState<boolean | null>(null);
   const [metadataAvailable, setMetadataAvailable] = useState<boolean | null>(null);
@@ -147,9 +153,9 @@ function LocalAgentView({ libraryTarget, snapshot, mutate, onOpenBrowserSettings
     } finally { if (request === detectionRequest.current) setDetecting(false); }
   }
   useEffect(() => { void detect(false, false); }, []);
-  useEffect(() => { if (!snapshot.agents.some((agent) => agent.id === selectedAgentId)) setSelectedAgentId(snapshot.agents[0]?.id ?? ''); }, [snapshot.agents, selectedAgentId]);
+  useEffect(() => { if (!agents.some((agent) => agent.id === selectedAgentId)) setSelectedAgentId(agents[0]?.id ?? ''); }, [agents, selectedAgentId]);
 
-  function edit(agent: AgentPreset) { setDraft({ ...agent, argumentsText: agent.args.join('\n') }); }
+  function edit(agent: AgentPreset) { setUses([]); setDraft({ ...agent, argumentsText: agent.args.join('\n') }); }
   function fromDetection(detection: AgentDetection) {
     setDraft({ ...emptyDraft, name: AGENT_KIND_NAMES[detection.kind], kind: detection.kind, command: detection.command });
   }
@@ -161,6 +167,15 @@ function LocalAgentView({ libraryTarget, snapshot, mutate, onOpenBrowserSettings
     if (saved) { setDraft(null); void detect(); }
   }
 
+  async function remove(id: string, name: string) {
+    const result = await mutate(() => window.studio.removeAgent({ id }));
+    if (!result) return;
+    setUses(result.uses);
+    if (!result.removed) return;
+    setDraft(null); setJustRemoved(name);
+    if (removedList.current) removedList.current.open = true;
+  }
+
   return <div className="standard-page agent-overview">
     <header className="view-header agent-overview-heading">
       <div><h2>{t('agents')}</h2><p>{t('projectProfiles')} <strong>{snapshot.project.name}</strong></p></div>
@@ -168,8 +183,8 @@ function LocalAgentView({ libraryTarget, snapshot, mutate, onOpenBrowserSettings
         <Plus size={16} aria-hidden="true" /> {t('add')}</button>
     </header>
     {snapshot.team && <TeamManagerSettingsPanel key={snapshot.team.workspaceId}
-      workspaceId={snapshot.team.workspaceId} isOwner profiles={snapshot.agents} />}
-    <ConversationAssignments projectId={snapshot.project.id} agents={snapshot.agents} detections={detections}
+      workspaceId={snapshot.team.workspaceId} isOwner profiles={agents} />}
+    <ConversationAssignments projectId={snapshot.project.id} agents={agents} detections={detections}
       profileRevision={profileRevision} onOpen={onOpenConversation} />
     <RoleLibraryPanel reveal={libraryTarget?.panel === 'roles' ? libraryTarget : undefined} key={snapshot.project.id} projectId={snapshot.project.id} reload={profileRevision} />
     <ReviewSkills reveal={libraryTarget?.panel === 'skills' ? libraryTarget : undefined} projectId={snapshot.project.id} onDesignChange={() => setProfileRevision(value => value + 1)} />
@@ -182,7 +197,7 @@ function LocalAgentView({ libraryTarget, snapshot, mutate, onOpenBrowserSettings
         </button>
       </div>
       {detectError && <p className="inline-error" role="alert">{detectError}</p>}
-      {snapshot.agents.length ? <ul className="agent-profile-list">{snapshot.agents.map(agent => {
+      {agents.length ? <ul className="agent-profile-list">{agents.map(agent => {
         const check = detections.find(item => item.profileId === agent.id && item.command === agent.command && item.kind === agent.kind);
         const rights = runRights(agent);
         return <li key={agent.id}>
@@ -216,9 +231,17 @@ function LocalAgentView({ libraryTarget, snapshot, mutate, onOpenBrowserSettings
           </div>
         </li>;
       })}</ul> : <p className="agent-empty">{t('empty')}</p>}
+      <p className="sr-only" role="status">{justRemoved && t('removedNow', justRemoved)}</p>
+      <details className="agent-removed" ref={removedList} hidden={!removed.length}>
+        <summary>{t('removedList', removed.length)}</summary>
+        <p>{t('removedHint')}</p>
+        <ul>{removed.map(agent => <li key={agent.id}><AgentIdentity agent={agent} />
+          <button type="button" className="text-button" aria-label={`${t('restore')}: ${agent.name}`} onClick={() => { setJustRemoved(''); void mutate(() => window.studio.restoreAgent({ id: agent.id })); }}>
+            <RotateCcw size={14} aria-hidden="true" />{t('restore')}</button></li>)}</ul>
+      </details>
       <p className="agent-local-hint">{t('boundary')} {t('signIn')}</p>
     </section>
-    <details className="agent-disclosure" open={!snapshot.agents.length}>
+    <details className="agent-disclosure" open={!agents.length}>
       <summary><Radar size={17} aria-hidden="true" /><span>{t('programs')}</span>
         <small>{t('setupDetected')}</small></summary>
       <div className="agent-detected-programs">
@@ -253,8 +276,8 @@ function LocalAgentView({ libraryTarget, snapshot, mutate, onOpenBrowserSettings
       <div className="agent-capability-panel">
       <p className="panel-subtitle">{t('evidenceNote')}</p>
       {evidenceError ? <p className="inline-error" role="alert">{shownFailure(language, evidenceError)}</p> : null}
-      {snapshot.agents.length ? <><label className="agent-capability-select">{t('showFor')}<select value={selectedAgentId} onChange={(event) => setSelectedAgentId(event.target.value)}>{snapshot.agents.map((agent) => <option key={agent.id} value={agent.id}>{agentOptionLabel(agent, agent.role, language)}</option>)}</select></label>
-        {snapshot.agents.filter((agent) => agent.id === selectedAgentId).map((agent) => <AgentCapabilityRows key={agent.id} agent={agent} evidence={evidence} />)}</> : <p className="list-empty">{t('createProfile')}</p>}
+      {agents.length ? <><label className="agent-capability-select">{t('showFor')}<select value={selectedAgentId} onChange={(event) => setSelectedAgentId(event.target.value)}>{agents.map((agent) => <option key={agent.id} value={agent.id}>{agentOptionLabel(agent, agent.role, language)}</option>)}</select></label>
+        {agents.filter((agent) => agent.id === selectedAgentId).map((agent) => <AgentCapabilityRows key={agent.id} agent={agent} evidence={evidence} />)}</> : <p className="list-empty">{t('createProfile')}</p>}
       </div>
     </details>
     <details className="agent-disclosure">
@@ -269,7 +292,11 @@ function LocalAgentView({ libraryTarget, snapshot, mutate, onOpenBrowserSettings
       <form className="dialog" onSubmit={(event) => void save(event)}>
         <div className="dialog-heading"><div><small>{t('profile')}</small><h2>{draft.id ? t('edit') : t('add')}</h2></div><button className="icon-button" type="button" onClick={() => setDraft(null)} aria-label={t('close')}>×</button></div>
         <AgentProfileFields draft={draft} onChange={setDraft} />
-        <div className="dialog-actions"><button className="secondary-button" type="button" onClick={() => setDraft(null)}>{t('cancel')}</button><button className="primary-button" type="submit">{t('save')}</button></div>
+        {uses.length > 0 && <div className="agent-uses" role="alert"><p>{t('removeBlocked')}</p>
+          <ul>{uses.map((use, index) => <li key={index}>{t(({ run: 'useRun', column: 'useColumn', workflow: 'useWorkflow' } as const)[use.kind])}: <strong>{use.name}</strong> · {use.project}</li>)}</ul></div>}
+        <div className="dialog-actions">
+          {draft.id && <button className="text-button agent-remove" type="button" onClick={() => void remove(draft.id!, draft.name)}><Trash2 size={15} aria-hidden="true" />{t('remove')}</button>}
+          <button className="secondary-button" type="button" onClick={() => setDraft(null)}>{t('cancel')}</button><button className="primary-button" type="submit">{t('save')}</button></div>
       </form>
     </div> : null}
   </div>;

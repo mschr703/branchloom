@@ -25,7 +25,7 @@ it('reports separate project profiles and drops owner-only selections for anothe
     const controls = [...host.querySelectorAll<HTMLButtonElement>('.assignment-target')];
     expect(controls).toHaveLength(3);
     expect(controls[0]?.textContent).toContain('Planner helper');
-    expect(controls[0]?.textContent).toContain('Workflow-Standard');
+    expect(controls[0]?.textContent).toContain('Standard für alle');
     expect(controls[1]?.textContent).toContain('Design helper');
     expect(controls[1]?.textContent).toContain('Projekt');
     expect(controls[2]?.textContent).toContain('Planner helper');

@@ -1,6 +1,7 @@
 import { useWorkspaceText } from '../workspace-language';
 import { useUiLanguage } from '../ui-language';
 import { languageLocale } from '../language';
+import { terminalLook } from '../terminal-look';
 import { Suspense, useEffect, useRef, useState } from 'react';
 import { SessionTerminal } from './LazySessionTerminal';
 import { CircleStop, FolderOpen, Play, TerminalSquare } from 'lucide-react';
@@ -22,7 +23,7 @@ export function CommandTerminalView({ projectId, projectPath, columns, onOpenCar
   const [targets, setTargets] = useState<CommandTerminalTarget[]>([]);
   const [targetCardId, setTargetCardId] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [shell, setShell] = useState<CommandShell>('powershell');
+  const [shell, setShell] = useState<CommandShell>(() => terminalLook().shell);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');

@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NotificationCenter } from '../../src/renderer/components/NotificationCenter';
+import { NotificationSettingsPlace } from '../../src/renderer/components/NotificationSettings';
 import type { LanguagePreference } from '../../src/renderer/language';
 import type { BackgroundReminderChoices, BackgroundReminderStatus, TeamReminderTarget } from '../../src/shared/background-reminders';
 
@@ -50,14 +51,12 @@ afterEach(async () => {
   Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
 });
 
-const render = (language: LanguagePreference = 'de', teamsReady = true) => act(async () => {
-  root.render(<NotificationCenter language={language} activeProjectId={null} teamsReady={teamsReady}
-    onOpenItem={() => undefined} onOpenInbox={() => undefined} onOpenTeamCalendar={onOpenTeamCalendar} />);
+const render = (language: LanguagePreference = 'de', teamsReady = true, settings = false) => act(async () => {
+  root.render(<><NotificationCenter language={language} activeProjectId={null} teamsReady={teamsReady}
+    onOpenItem={() => undefined} onOpenInbox={() => undefined} onOpenTeamCalendar={onOpenTeamCalendar} />{settings && <NotificationSettingsPlace />}</>);
 });
 async function settings(language: LanguagePreference = 'de') {
-  await render(language);
-  await act(async () => { host.querySelector<HTMLButtonElement>('.notification-trigger')!.click(); });
-  await act(async () => { host.querySelector<HTMLButtonElement>('.notification-heading-actions button')!.click(); });
+  await render(language, true, true);
   return host.querySelector<HTMLInputElement>('.notification-background input')!;
 }
 const text = () => host.querySelector('.notification-background')!.textContent;
@@ -80,8 +79,8 @@ describe('reminders after closing Branchloom', () => {
     await settings();
     expect(text()).toContain('noch nicht gestartet');
     current = { ...current, startedByWindowsAt: '2026-12-22T09:00:00.000Z', lastCheck: { at: '2026-12-22T09:00:00.000Z', complete: true } };
-    await act(async () => { host.querySelector<HTMLButtonElement>('.notification-heading-actions button')!.click(); });
-    await act(async () => { host.querySelector<HTMLButtonElement>('.notification-heading-actions button')!.click(); });
+    await render();
+    await settings();
     expect(text()).toContain('Windows startet die Prüfung');
     expect(text()).toContain('Zuletzt geprüft');
     expect(text()).not.toContain('nicht erreichbar');
@@ -104,8 +103,8 @@ describe('reminders after closing Branchloom', () => {
     expect(text()).toContain('Ist in Windows „Nicht stören“ an');
     expect(host.querySelector('.notification-background-quiet')).toBeNull();
     current = { ...current, quiet: true };
-    await act(async () => { host.querySelector<HTMLButtonElement>('.notification-heading-actions button')!.click(); });
-    await act(async () => { host.querySelector<HTMLButtonElement>('.notification-heading-actions button')!.click(); });
+    await render();
+    await settings();
     expect(host.querySelector('.notification-background-quiet')!.textContent).toContain('In Windows ist „Nicht stören“ an');
     expect(host.querySelector('.notification-background-quiet')!.closest('[role=status]')).not.toBeNull();
     expect(text()).not.toContain('Ist in Windows „Nicht stören“ an');

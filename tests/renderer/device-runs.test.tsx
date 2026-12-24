@@ -206,8 +206,9 @@ it('closes with Escape', async () => {
 
 it('offers the same limit in the device settings', async () => {
   await act(async () => root.render(<DeviceRunLimitSettings language="en" />));
-  expect(host.querySelector('#app-device-runs-heading')).not.toBeNull();
-  expect(host.querySelector('select')!.value).toBe('2');
+  const limit = host.querySelector('select')!;
+  expect(document.getElementById(limit.getAttribute('aria-labelledby')!)?.textContent).toBe('At most at the same time');
+  expect(limit.value).toBe('2');
   await choose('5');
   expect(setDeviceRunLimit).toHaveBeenLastCalledWith({ limit: 5 });
 });

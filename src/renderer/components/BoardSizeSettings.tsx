@@ -5,6 +5,7 @@ import { boardSizeDefaults, columnWidths, isDefaultBoardSize, setBoardSize, useB
 import { boardSizeText } from '../board-size-language';
 import type { LanguagePreference } from '../language';
 import { menuButton, useModalDialog } from '../use-modal-dialog';
+import { SettingSwitch } from './SettingRows';
 import './board-size-settings.css';
 
 const switches = ['narrowEmpty', 'cardText', 'statusBar', 'runs'] as const;
@@ -36,9 +37,7 @@ export function BoardSizeSettings({ language }: { language: LanguagePreference }
       {own > 0 && <p className="board-size-own">{t('own', own)}
         <button type="button" className="secondary-button small" onClick={() => reset({ columns: {} })}>{t('resetOwn')}</button></p>}
     </fieldset>
-    {switches.map(name => <label key={name} className="board-size-switch">
-      <input type="checkbox" checked={size[name]} onChange={event => setBoardSize({ [name]: event.target.checked })} />
-      <span>{t(name)}<small>{t(`${name}Hint`)}</small></span></label>)}
+    {switches.map(name => <SettingSwitch key={name} label={t(name)} hint={t(`${name}Hint`)} checked={size[name]} onChange={value => setBoardSize({ [name]: value })} />)}
   </div>;
 }
 

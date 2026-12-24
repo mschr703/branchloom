@@ -101,8 +101,7 @@ export function DeviceRunsDialog({ language, onClose, onOpen }: {
             <DeviceRunLimit language={language} overview={overview} onSaved={accept} labelledBy="device-runs-limit-label" /></div>
           <div><strong id="device-runs-pause-label">{pause.title}</strong><p>{pause.hint}</p></div>
           <AnswerPauseChoice language={language} overview={overview} onSaved={accept} labelledBy="device-runs-pause-label" />
-          <div><strong>{limit.title}</strong><p id="device-runs-limit-continue">{limit.hint}</p></div>
-          <LimitContinueChoice language={language} overview={overview} onSaved={accept} describedBy="device-runs-limit-continue" />
+          <LimitContinueChoice language={language} overview={overview} onSaved={accept} />
         </div>
         <LeftoverProcesses language={language} items={overview.leftovers} time={time} onEnded={accept} onReload={reload} />
         {section(t.running, overview.running.length, overview.running.map(running))}

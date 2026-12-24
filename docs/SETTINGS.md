@@ -3,8 +3,19 @@
 Über den Rubriken der Einstellungen steht ein Suchfeld. Es findet Namen und Alltagswörter, etwa „Nachtmodus“ für das Design oder „Gastlink“ für das Teilen des Projektboards. Gesucht wird in der Sprache der Oberfläche und zusätzlich mit englischen Begriffen. Die Sprachauswahl lässt sich in jeder der fünf Sprachen mit dem Wort für „Sprache“ finden.
 
 - Pfeiltasten wählen einen Treffer, Enter öffnet ihn, Escape leert die Suche.
-- Ein Treffer in den Einstellungen öffnet die Rubrik und setzt den Fokus auf den Schalter. Ein Treffer mit Pfeil führt ins Board, zu den Agenten, zum Team, zum Konto oder in die Einstellungen der Mitteilungen.
+- Ein Treffer in den Einstellungen öffnet die Rubrik und setzt den Fokus auf den Schalter. Ein Treffer mit Pfeil führt ins Board, zu den Agenten, zum Team oder zum Konto.
 - Es erscheinen nur Einstellungen, die es im geöffneten Projekt gibt.
+
+## Rubriken
+
+Links stehen zwei Gruppen, in schmalen Fenstern eine Auswahlliste.
+
+| Gruppe | Rubriken |
+| --- | --- |
+| Projekt | Rechte, Prüfung & Git · Prompts · Agenten · Workflows · Browserzugriff · Teilen & Team. In einem gemeinsamen Projekt nur Team, Prompts, Agenten und Workflows. |
+| Dieses Gerät | Darstellung & Sprache · Board · Agentenläufe · Änderungen · Terminal · Mitteilungen · Tastenkürzel · Spracheingabe · Updates |
+
+**Mein Konto** darunter öffnet Profil und Teams.
 
 ## Für wen gilt eine Änderung?
 
@@ -15,9 +26,33 @@
 | Gemeinsam im Team | Alle Mitglieder des Teamprojekts |
 | Mein Konto | Dein Profil und deine Teams |
 
-## Boardgröße
+## Prompts
 
-Unter **Darstellung & Sprache** stehen Spaltenbreite, leere Spalten und die Leisten rund um das Board. Einzelheiten beschreibt [Boardgröße](BOARD_SIZE.md).
+Zeigt deine Prompts und im Team die gemeinsamen. **Prompts verwalten** öffnet die Bibliothek. Dieselben Prompts stehen im Board und in der Kopfzeile bereit, siehe [Projektprompts](TEAM_PROMPTS.md).
+
+## Agenten
+
+Ein Schalter je Profil legt fest, ob es bei neuen Läufen und in Workflows zur Wahl steht. Alles Weitere, auch das [Löschen eines Profils](AGENT_DIAGNOSTICS.md#profil-löschen), steht unter **Agenten öffnen**.
+
+## Agentenläufe
+
+Enthält die eigene Obergrenze, **Computer wach halten, solange Agenten arbeiten**, die Pause bei offener Frage und das Weiterarbeiten nach dem Nutzungslimit. Einzelheiten beschreibt [Läufe auf diesem Gerät](DEVICE_RUNS.md).
+
+## Änderungen
+
+Darstellung, Falten, Umbruch, Leerraum und Dateiliste beim Vergleich von Dateien. Es sind dieselben Werte wie die Schalter über dem [Vergleich](DIFF_REVIEW.md#darstellung).
+
+## Terminal
+
+Farben, Schriftgröße, Schriftart und Cursor gelten sofort für alle Terminals dieses Geräts, auch für die der Agenten. Zur Wahl stehen nur Schriften, die hier installiert sind. Bei hellen Farben dunkelt das Terminal schlecht lesbare Töne ab. Dazu kommen die Zahl der Zeilen zum Zurückblättern und die Shell, die beim Start eines [Befehlsterminals](COMMAND_TERMINAL.md) zuerst ausgewählt ist. **Zurücksetzen** stellt den Anfangszustand her.
+
+## Mitteilungen
+
+Was die Glocke zeigt, Hinweise und Töne bei Ereignissen, ruhige Zeiten und Erinnerungen, siehe [Mitteilungen](NOTIFICATIONS.md). Das Zahnrad in der Glocke führt hierher.
+
+## Board
+
+Hier stehen Spaltenbreite, leere Spalten und die Leisten rund um das Board. Einzelheiten beschreibt [Boardgröße](BOARD_SIZE.md).
 
 ## Tastenkürzel
 

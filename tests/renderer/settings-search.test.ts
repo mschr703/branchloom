@@ -85,9 +85,9 @@ describe('settings search', () => {
         expect(hit.place).not.toBe('');
       }
     }
-    expect(findSettings('Nachtmodus', 'local', 'de')[0]).toMatchObject({ scope: 'device', place: 'App' });
-    expect(findSettings('Sandbox', 'local', 'de')[0]).toMatchObject({ scope: 'project', place: 'Projekt' });
-    expect(findSettings('Mitglieder', 'shared', 'de')[0]).toMatchObject({ scope: 'team', place: 'Team' });
+    expect(findSettings('Nachtmodus', 'local', 'de')[0]).toMatchObject({ scope: 'device', place: 'Darstellung & Sprache' });
+    expect(findSettings('Sandbox', 'local', 'de')[0]).toMatchObject({ scope: 'project', place: 'Rechte, Prüfung & Git' });
+    expect(findSettings('Mitglieder', 'shared', 'de')[0]).toMatchObject({ scope: 'team', place: 'Teilen & Team' });
   });
 
   it('finds the local workflow rules by the words used on the board', () => {
@@ -105,16 +105,29 @@ describe('settings search', () => {
 
   it('finds sounds and single events in every kind of project', () => {
     for (const source of ['none', 'local', 'linked', 'shared'] as const) for (const word of ['Töne', 'Lautstärke', 'Rückfrage', 'Absturz'])
-      expect(findSettings(word, source, 'de')[0]).toMatchObject({ id: 'sounds', scope: 'device', go: { notifications: true }, place: 'Mitteilungen' });
+      expect(findSettings(word, source, 'de')[0]).toMatchObject({ id: 'sounds', scope: 'device', go: { section: 'notices' }, place: 'Mitteilungen' });
     expect(findSettings('volume', 'local', 'en')[0]).toMatchObject({ id: 'sounds' });
   });
 
   it('finds the board size by what people want to change', () => {
     for (const source of ['none', 'local', 'linked', 'shared'] as const)
       for (const word of ['Spaltenbreite', 'Boardgröße', 'leere Spalten', 'Statusleiste', 'Informationsdichte', 'kompakt'])
-        expect(findSettings(word, source, 'de')[0], word).toMatchObject({ id: 'boardSize', scope: 'device', go: { section: 'app' } });
+        expect(findSettings(word, source, 'de')[0], word).toMatchObject({ id: 'boardSize', scope: 'device', go: { section: 'board' } });
     expect(findSettings('column width', 'shared', 'en')[0]).toMatchObject({ id: 'boardSize' });
     expect(findSettings('列宽', 'local', 'zh-CN')[0]).toMatchObject({ id: 'boardSize' });
+  });
+
+  it.each([
+    ['Schriftgröße', 'terminalLook', 'terminal'], ['PowerShell', 'terminalWork', 'terminal'], ['Zeilenumbruch', 'diff', 'changes'], ['nebeneinander', 'diff', 'changes'],
+    ['Ruhezustand', 'keepAwake', 'runs'], ['Obergrenze', 'deviceRuns', 'runs'],
+  ] as const)('finds "%s" in every kind of project', (word, id, section) => {
+    for (const source of sources) expect(findSettings(word, source, 'de')[0]).toMatchObject({ id, scope: 'device', go: { section } });
+  });
+
+  it('offers the saved prompts wherever a project is open', () => {
+    for (const { value } of LANGUAGE_OPTIONS) expect(ids('quick prompt', 'local', value)[0]).toBe('prompts');
+    expect(ids('Quick Prompt', 'shared')).toEqual(['prompts']);
+    expect(ids('Quick Prompt', 'none')).toEqual([]);
   });
 
   it('shows nothing for an empty, unknown or hostile query', () => {

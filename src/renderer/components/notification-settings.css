@@ -1,0 +1,8 @@
+.notification-calendar-settings .notification-background { border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+.notification-background [role='status'] p { margin: 0 0 8px; }
+.notification-settings .notification-background-problem { color: var(--danger); }
+.notification-settings .notification-background-quiet { color: var(--text); }
+.setting-times { display: flex; flex-wrap: wrap; gap: 8px 14px; color: var(--muted); font-size: 13px; }
+.setting-times label { display: inline-flex; align-items: center; gap: 7px; }
+.setting-times input[type='time'] { width: 114px; min-height: 34px; padding: 3px 7px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); color: var(--text); font: inherit; }
+.setting-times input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

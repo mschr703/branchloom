@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CollaborativeTeamBoard } from '../../src/main/team-remote-client';
 import { NotificationCenter } from '../../src/renderer/components/NotificationCenter';
+import { NotificationSettingsPlace } from '../../src/renderer/components/NotificationSettings';
 import { localDateKey } from '../../src/renderer/calendar-model';
 import { DEFAULT_TEAM_REMINDER_PREFERENCES, saveTeamReminderPreferences } from '../../src/renderer/team-calendar-reminders';
 
@@ -49,12 +50,11 @@ describe('assigned team card in the notification center', () => {
     const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     try {
-      await act(async () => { root.render(<NotificationCenter activeProjectId={projectId}
-        onOpenItem={() => undefined} onOpenInbox={() => undefined} onOpenTeamCard={onOpenTeamCard} />); });
+      await act(async () => { root.render(<><NotificationCenter activeProjectId={projectId}
+        onOpenItem={() => undefined} onOpenInbox={() => undefined} onOpenTeamCard={onOpenTeamCard} /><NotificationSettingsPlace /></>); });
       expect(api.teamBoard).not.toHaveBeenCalled();
       await act(async () => { host.querySelector<HTMLButtonElement>('.notification-trigger')!.click(); });
-      await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Mitteilungen anpassen"]')!.click(); });
-      const option = [...host.querySelectorAll<HTMLLabelElement>('.notification-preferences label')]
+      const option = [...host.querySelectorAll<HTMLLabelElement>('.notification-kinds label')]
         .find((label) => label.textContent?.includes('Meine fälligen Teamaufgaben'))!;
       await act(async () => { option.querySelector<HTMLInputElement>('input')!.click(); });
       expect(host.querySelector('.notification-count')?.textContent).toBe('1');

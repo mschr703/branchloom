@@ -55,7 +55,8 @@ it('opens project permissions without mounting private panels, and keeps device 
   const { api, props, render } = setup();
   await render({ project: { id: 'local', name: 'Private project' } });
   expect([...host.querySelectorAll('[role="tab"]')].map(button => button.textContent))
-    .toEqual(['App', 'Tastenkürzel', 'Spracheingabe', 'Team', 'Agenten', 'Workflows', 'Updates']);
+    .toEqual(['Teilen & Team', 'Prompts', 'Agenten', 'Workflows', 'Darstellung & Sprache', 'Board', 'Agentenläufe', 'Änderungen', 'Terminal',
+      'Mitteilungen', 'Tastenkürzel', 'Spracheingabe', 'Updates']);
   expect(host.textContent).not.toContain('Private project');
   expect(host.querySelector('.project-agent-rights, .agent-browser-settings, .team-board-share')).toBeNull();
   expect(panel().textContent).toContain('2 Personen');
@@ -73,7 +74,8 @@ it('opens project permissions without mounting private panels, and keeps device 
   await act(async () => open().click());
   expect(props.onOpenTeam).toHaveBeenCalledOnce();
   await press('Home');
-  expect(document.activeElement).toBe(tab('app'));
+  expect(document.activeElement).toBe(tab('team'));
+  await choose('app');
   await act(async () => panel().querySelector<HTMLInputElement>('input[value="ink"]')!.click());
   await act(async () => panel().querySelector<HTMLInputElement>('input[value="en"]')!.click());
   expect(props.onThemeChange).toHaveBeenCalledWith('ink');
@@ -135,10 +137,10 @@ it('shows readers the description and only names a confirmed project owner from 
 });
 
 const libraryButton = () => [...panel().querySelectorAll<HTMLButtonElement>('button[aria-haspopup="dialog"]')]
-  .find(item => item.textContent?.trim() === 'Meine Prompts');
+  .find(item => item.textContent?.trim() === 'Prompts verwalten');
 const libraryDialog = () => document.querySelector<HTMLDialogElement>('dialog.personal-prompts');
 
-it('opens a private library on demand for a reader without a chat target, even after a project rename', async () => {
+it('lists the private prompts for a reader without a chat target and names the renamed project', async () => {
   const { api, props, render } = setup();
   const reader = { ...roster, role: 'viewer', projectAccess: 'read', canStartAgent: false };
   api.teamWorkspace.mockResolvedValue({ member: reader, projects: [{ ...project, canStartAgent: false }] });
@@ -148,15 +150,16 @@ it('opens a private library on demand for a reader without a chat target, even a
   ] } });
   vi.stubGlobal('studio', { ...api, personalPrompts });
   await render({ sharedProject: { ...props.sharedProject, projectName: 'Old name' } });
-  expect(panel().textContent).toContain('Persönlich auf diesem Gerät');
   expect(personalPrompts).not.toHaveBeenCalled();
-  await act(async () => libraryButton()!.click());
+  await choose('prompts');
+  expect(panel().textContent).toContain('Persönlich auf diesem Gerät');
+  expect(panel().textContent).toContain('Private reviewReview {project}');
   expect(personalPrompts).toHaveBeenCalledExactlyOnceWith({ action: 'read', projectId: scope.projectId,
     team: { workspaceId: scope.workspaceId, expectedMemberId: member.id } });
+  await act(async () => libraryButton()!.click());
   await act(async () => libraryDialog()!.querySelector<HTMLButtonElement>('.personal-prompt-list button')!.click());
   expect(libraryDialog()?.textContent).toContain('Review Shared project');
   expect(libraryDialog()?.textContent).not.toContain('In den Entwurf einsetzen');
-  expect(personalPrompts).toHaveBeenCalledTimes(1);
   await act(async () => libraryDialog()!.querySelector<HTMLButtonElement>('button[aria-label="Schließen"]')!.click());
   expect(libraryDialog()).toBeNull();
   expect(document.activeElement).toBe(libraryButton());
@@ -169,6 +172,7 @@ it('updates the project name on focus without losing unsaved prompt edits and cl
   const postTeamProjectMessage = vi.fn();
   vi.stubGlobal('studio', { ...api, personalPrompts, postTeamProjectMessage });
   await render();
+  await choose('prompts');
   await act(async () => libraryButton()!.click());
   const dialogProject = () => libraryDialog()?.querySelector('header bdi')?.textContent;
   expect(dialogProject()).toBe(project.name);
@@ -191,47 +195,42 @@ it('updates the project name on focus without losing unsaved prompt edits and cl
   api.teamWorkspace.mockResolvedValue({ ...renamed, member: { ...member, revokedAt: '2026-01-01' } });
   await act(async () => { window.dispatchEvent(new Event('focus')); });
   expect(libraryDialog()).toBeNull();
-  expect(personalPrompts).toHaveBeenCalledExactlyOnceWith({ action: 'read', projectId: scope.projectId,
-    team: { workspaceId: scope.workspaceId, expectedMemberId: member.id } });
+  expect(personalPrompts.mock.calls.every(([input]) => input.action === 'read')).toBe(true);
   expect(postTeamProjectMessage).not.toHaveBeenCalled();
 });
 
 it('removes private prompts on account change, revocation or archival and discards late results', async () => {
   const { api, props, render } = setup();
+  const answer = { library: { revision: 'v1', prompts: [{ id: 'old', name: 'Previous draft', message: 'Hello', favorite: false, icon: 'note' }] } };
   let resolve!: (value: object) => void;
-  const personalPrompts = vi.fn().mockImplementationOnce(() => new Promise(done => { resolve = done; }))
-    .mockResolvedValue({ library: { revision: null, prompts: [] } });
+  const personalPrompts = vi.fn().mockImplementationOnce(() => new Promise(done => { resolve = done; })).mockResolvedValue(answer);
   vi.stubGlobal('studio', { ...api, personalPrompts });
+  const focus = () => act(async () => { window.dispatchEvent(new Event('focus')); });
+  const gone = () => { expect(libraryDialog()).toBeNull(); expect(libraryButton()).toBeUndefined(); expect(document.body.textContent).not.toContain('Previous draft'); };
   await render();
-  await act(async () => libraryButton()!.click());
-  expect(libraryDialog()).not.toBeNull();
+  await choose('prompts');
   await render({ sharedProject: { ...props.sharedProject, expectedMemberId: 'other' } });
-  await act(async () => resolve({ library: { revision: 'v1', prompts: [
-    { id: 'old', name: 'Previous draft', message: 'Hello', favorite: false, icon: 'note' },
-  ] } }));
-  expect(libraryDialog()).toBeNull();
-  expect(document.body.textContent).not.toContain('Previous draft');
-  expect(libraryButton()).toBeUndefined();
+  await act(async () => resolve(answer));
+  gone();
   await render();
+  expect(panel().textContent).toContain('Previous draft');
   await act(async () => libraryButton()!.click());
   api.teamWorkspace.mockResolvedValue({ ...workspace, projects: [{ ...project, archived: true }] });
-  await act(async () => { window.dispatchEvent(new Event('focus')); });
-  expect(libraryDialog()).toBeNull();
-  expect(libraryButton()).toBeUndefined();
+  await focus();
+  gone();
+  expect(panel().textContent).toContain('archiviert');
   api.teamWorkspace.mockResolvedValue(workspace);
-  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  await focus();
   await act(async () => libraryButton()!.click());
   api.teamWorkspace.mockResolvedValue({ ...workspace, member: { ...member, revokedAt: '2026-01-01' } });
-  await act(async () => { window.dispatchEvent(new Event('focus')); });
-  expect(libraryDialog()).toBeNull();
-  expect(libraryButton()).toBeUndefined();
-  expect(personalPrompts).toHaveBeenCalledTimes(3);
+  await focus();
+  gone();
 });
 
 it('points to existing agent and workflow views and only reports scoped shared settings', async () => {
   const { api, props, render } = setup();
   await render();
-  await press('ArrowRight');
+  await press('ArrowRight'); await press('ArrowDown');
   expect(document.activeElement).toBe(tab('agents'));
   expect(api.teamManagerSettings).toHaveBeenCalledExactlyOnceWith(scope.workspaceId, member.id);
   expect(row('Fester Team-Manager')).toBe(manager.agentName);

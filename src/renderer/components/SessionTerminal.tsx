@@ -7,6 +7,8 @@ import { registerTerminal } from '../dictation-field';
 import { forgetOutput, rememberOutput, shownOutput } from '../terminal-replay';
 import { comboLabel } from '../shortcut-language';
 import { isShortcut, useShortcuts } from '../shortcuts';
+import { terminalColors, terminalFont, useTerminalLook, type TerminalLook } from '../terminal-look';
+import { themeColorScheme, useTheme } from '../theme';
 import { useUiLanguage } from '../ui-language';
 import { terminalText } from './terminal-language';
 import '@xterm/xterm/css/xterm.css';
@@ -17,7 +19,6 @@ interface Props {
   ariaLabel?: string;
   allowInput?: boolean;
   autoFocus?: boolean;
-  fontSize?: number;
   onRenderedText?: (text: string) => void;
   onInput?: (id: string, data: string) => Promise<void>;
   onResize?: (id: string, cols: number, rows: number) => Promise<void>;
@@ -40,11 +41,17 @@ function controlBefore(terminal: HTMLElement) {
     && item.checkVisibility?.() !== false).at(-1);
 }
 
+const lookOptions = (look: TerminalLook, app: 'light' | 'dark') => ({ fontSize: look.size, fontFamily: terminalFont(look),
+  cursorStyle: look.cursor, cursorBlink: look.blink, scrollback: look.scrollback, ...terminalColors(look.colors, app) });
+
 /** A real VT terminal is needed for interactive CLIs and Codex's resume picker. */
-export function SessionTerminal({ session, ariaLabel, allowInput = true, autoFocus = true, fontSize = 12, onRenderedText, onInput, onResize }: Props) {
+export function SessionTerminal({ session, ariaLabel, allowInput = true, autoFocus = true, onRenderedText, onInput, onResize }: Props) {
   const language = useUiLanguage();
   const t = terminalText(language);
   const [leaveKey = ''] = useShortcuts().leaveTerminal;
+  const look = useTerminalLook(), scheme = themeColorScheme(useTheme()[0]);
+  const options = useRef(lookOptions(look, scheme));
+  const fitRef = useRef<(() => void) | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const terminalRef = useRef<Terminal | null>(null);
   const writtenRef = useRef('');
@@ -70,14 +77,9 @@ export function SessionTerminal({ session, ariaLabel, allowInput = true, autoFoc
     const terminal = new Terminal({
       cols: 100,
       rows: 30,
-      cursorBlink: true,
-      scrollback: 5000,
+      ...options.current,
       screenReaderMode: true,
       disableStdin: !allowInput,
-      fontSize,
-      fontFamily: 'Cascadia Code, Consolas, monospace',
-      // A stable neutral console stays legible in both Branchloom themes.
-      theme: { background: '#1b1d1a', foreground: '#f0efe7', cursor: '#d2a574', selectionBackground: '#67543d' },
       // Agent output may contain OSC 8 links. Never open a target supplied by
       // terminal output through the renderer's default browser handler.
       linkHandler: { activate: () => undefined },
@@ -108,6 +110,7 @@ export function SessionTerminal({ session, ariaLabel, allowInput = true, autoFoc
       if (cols !== terminal.cols || rows !== terminal.rows) terminal.resize(cols, rows);
       if (runningRef.current) void resizeRef.current(session.id, terminal.cols, terminal.rows).catch(() => { /* The process may have exited. */ });
     };
+    fitRef.current = fitAndResize;
     const observer = new ResizeObserver(fitAndResize);
     observer.observe(container);
     fitAndResize();
@@ -119,9 +122,18 @@ export function SessionTerminal({ session, ariaLabel, allowInput = true, autoFoc
       input.dispose();
       observer.disconnect();
       terminalRef.current = null;
+      fitRef.current = null;
       terminal.dispose();
     };
   }, [session.id]);
+
+  useEffect(() => {
+    options.current = lookOptions(look, scheme);
+    if (!terminalRef.current) return;
+    Object.assign(terminalRef.current.options, options.current);
+    // Another font changes how many characters fit.
+    fitRef.current?.();
+  }, [look, scheme]);
 
   useEffect(() => {
     const terminal = terminalRef.current;
@@ -155,7 +167,7 @@ export function SessionTerminal({ session, ariaLabel, allowInput = true, autoFoc
   }, [session.id, leave]);
 
   return <>
-    <div className="session-terminal" ref={containerRef} aria-label={ariaLabel ?? t('agentTerminal')} />
+    <div className="session-terminal" ref={containerRef} style={{ background: terminalColors(look.colors, scheme).theme.background }} aria-label={ariaLabel ?? t('agentTerminal')} />
     {leave && <small className="session-terminal-leave">{leave}</small>}
     {inputError ? <p className="inline-error" role="alert">{t('inputFailed')}: {inputError}</p> : null}
   </>;

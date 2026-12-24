@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { BackgroundReminderStatus } from '../../shared/background-reminders';
 import { languageLocale, type LanguagePreference } from '../language';
 import { backgroundReminderText } from './background-reminder-language';
+import { SettingSwitch } from './SettingRows';
 
 const REFRESH_MS = 3_000;
 
@@ -33,12 +34,12 @@ export function BackgroundReminderSettings({ status, paused, language, onSave, o
       status.lastCheck?.complete === false && t('incomplete')].filter(Boolean).join(' ')
     : t('waiting');
   return <div className="notification-background">
-    <label><input type="checkbox" checked={status.enabled} disabled={!status.supported || paused || busy}
-      onChange={(event) => {
+    <SettingSwitch label={t('toggle')} checked={status.enabled} disabled={!status.supported || paused || busy}
+      hint={status.supported ? `${t('how')}${active && status.quiet ? '' : ` ${t('quietRule')}`}` : t('unsupported')}
+      onChange={enabled => {
         setBusy(true); setUnsaved(false);
-        void onSave(event.currentTarget.checked).catch(() => setUnsaved(true)).finally(() => setBusy(false));
-      }} /><span>{t('toggle')}</span></label>
-    <p>{status.supported ? `${t('how')}${active && status.quiet ? '' : ` ${t('quietRule')}`}` : t('unsupported')}</p>
+        void onSave(enabled).catch(() => setUnsaved(true)).finally(() => setBusy(false));
+      }} />
     <div role="status">{problem ? <p className="notification-background-problem">{problem}</p> : state ? <p>{state}</p> : null}
       {active && status.quiet && <p className="notification-background-quiet">{t('quiet')}</p>}</div>
   </div>;

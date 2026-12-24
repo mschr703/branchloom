@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { isAdviceProgram } from '../../shared/advice';
+import { keptAgents } from '../../shared/agent-removal';
 import type { AgentDetection, AgentPreset, ColumnEffort } from '../../shared/types';
 import { languageLocale, type LanguagePreference } from '../language';
 import { managerGap } from '../manager-gap';
@@ -78,8 +79,9 @@ export function ManagerGap({ agentId, usable, level, agents: given, checked = fa
     return () => { live = false; };
   }, [looksUsable, agentId, check]);
 
-  const agents = given ?? (loaded?.key === key ? loaded.agents : undefined);
-  if (!agents) return <>{children}</>;
+  const known = given ?? (loaded?.key === key ? loaded.agents : undefined);
+  if (!known) return <>{children}</>;
+  const agents = keptAgents(known);
 
   async function switchOn(agent: AgentPreset) {
     setSaving(true); setFailure(undefined);

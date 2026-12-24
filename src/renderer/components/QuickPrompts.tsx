@@ -22,7 +22,8 @@ function pageSelection() {
   return text.slice(0, promptTextLimit);
 }
 
-async function readSaved(scope: RoleScope): Promise<Saved> {
+/** The person's own prompts and those the team has published. One failing part does not hide the other. */
+export async function readSavedPrompts(scope: RoleScope): Promise<Saved> {
   const saved: Saved = {};
   await Promise.all([
     typeof window.studio.personalPrompts === 'function' && window.studio.personalPrompts({ ...scope, action: 'read' }).then(result => {
@@ -78,7 +79,7 @@ export function QuickPrompts({ language, scope, project, runs, cards = [], label
   useEffect(() => {
     if (!open || !scope) return;
     let live = true;
-    void readSaved(scope).then(result => { if (live) setSaved(result); });
+    void readSavedPrompts(scope).then(result => { if (live) setSaved(result); });
     return () => { live = false; };
   }, [open, scopeKey, version]);
 

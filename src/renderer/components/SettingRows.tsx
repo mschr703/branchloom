@@ -1,0 +1,48 @@
+import { useId, type ReactNode, type Ref } from 'react';
+import './setting-rows.css';
+
+/** One subject of the settings. What it changes stands on the left, its control on the right. */
+export function SettingGroup({ title, hint, id, className = '', action, children, ref }: {
+  title: string; hint?: string; id?: string; className?: string; action?: ReactNode; children: ReactNode; ref?: Ref<HTMLDivElement>;
+}) {
+  const own = useId(), heading = id ?? own;
+  return <div className={`setting-group ${className}`.trim()} role="group" aria-labelledby={heading} ref={ref}>
+    <div className="setting-group-heading"><div><h4 id={heading}>{title}</h4>{hint && <p>{hint}</p>}</div>{action}</div>
+    {children}
+  </div>;
+}
+
+const Label = ({ label, hint }: { label: ReactNode; hint?: ReactNode }) => <span className="setting-row-label">{label}{hint && <small>{hint}</small>}</span>;
+
+export function SettingSwitch({ label, hint, checked, disabled, name, className = '', onChange }: {
+  label: ReactNode; hint?: ReactNode; checked: boolean; disabled?: boolean; name?: string; className?: string; onChange: (checked: boolean) => void;
+}) {
+  return <label className={`setting-row ${className}`.trim()}><Label label={label} hint={hint} />
+    <input type="checkbox" className="setting-switch" name={name} checked={checked} disabled={disabled} onChange={event => onChange(event.target.checked)} /></label>;
+}
+
+export function SettingSelect<T extends string | number>({ label, hint, value, options, name, disabled, onChange }: {
+  label: string; hint?: string; value: T; options: readonly (readonly [T, string])[]; name?: string; disabled?: boolean; onChange: (value: T) => void;
+}) {
+  return <label className="setting-row"><Label label={label} hint={hint} />
+    <select name={name} value={value} disabled={disabled} onChange={event => { const chosen = options.find(([item]) => String(item) === event.target.value); if (chosen) onChange(chosen[0]); }}>
+      {options.map(([item, text]) => <option key={item} value={item}>{text}</option>)}
+    </select></label>;
+}
+
+/** A row for a control that brings its own state. It names itself after the row with aria-labelledby. */
+export function SettingRow({ label, hint, id, className = '', children }: { label: ReactNode; hint?: ReactNode; id?: string; className?: string; children: ReactNode }) {
+  return <div className={`setting-row ${className}`.trim()}><span className="setting-row-label"><span id={id}>{label}</span>{hint && <small>{hint}</small>}</span>{children}</div>;
+}
+
+/** A few choices that are worth seeing side by side. */
+export function SettingChoice<T extends string>({ label, hint, value, options, onChange }: {
+  label: string; hint?: string; value: T; options: readonly (readonly [T, string])[]; onChange: (value: T) => void;
+}) {
+  const id = useId();
+  return <div className="setting-row" role="radiogroup" aria-labelledby={id}>
+    <span className="setting-row-label" id={id}>{label}{hint && <small>{hint}</small>}</span>
+    <span className="setting-choice">{options.map(([item, text]) => <label key={item}>
+      <input type="radio" name={id} value={item} checked={value === item} onChange={() => onChange(item)} /><span>{text}</span></label>)}</span>
+  </div>;
+}

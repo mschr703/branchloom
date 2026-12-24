@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, net, safeStorage, screen, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, net, powerSaveBlocker, safeStorage, screen, shell } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import { closeSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -226,6 +226,9 @@ import { directWorkflowLinks, linkWorkflowCards } from './workflow-card-link';
 import { approveCardDependency, cardRunGate, setCardRunDependencies, setProjectRunCapacity } from './parallel-runs';
 import { cardWaits, changeCardWait } from './card-waits';
 import { holdMemberRun, setDeviceRunLimit } from './device-runs';
+import { removeAgent, restoreAgent } from './agent-removal';
+import { KeepAwake, setKeepAwake } from './keep-awake';
+import { keptAgents } from '../shared/agent-removal';
 import { deviceRunOverview, markWaitingWorkflows } from './device-run-overview';
 import { linkInterruptedConversations } from './interrupted-conversations';
 import { LeftoverMonitor } from './leftover-processes';
@@ -1743,12 +1746,12 @@ function installIpc(): void {
   bind('setCardAgentChoice', (input: Parameters<StudioAPI['setCardAgentChoice']>[0]) => teamLocalService!.setCardAgent(input));
   bind('bulkUpdateCards', (input: Parameters<StudioAPI['bulkUpdateCards']>[0]) => db.bulkUpdateCards(input));
   bind('reorderCard', (input: Parameters<StudioAPI['reorderCard']>[0]) => db.reorderCard(input));
-  bind('agents', () => db.agents());
-  const locateAgents = passiveAgentLookup(() => db.agents());
+  bind('agents', () => keptAgents(db.agents()));
+  const locateAgents = passiveAgentLookup(() => keptAgents(db.agents()));
   bind('locateAgents', locateAgents);
   bind('detectAgents', (input: Parameters<StudioAPI['detectAgents']>[0]) => {
     locateAgents.clear();
-    return detectAgents(db.agents(), process.env, input);
+    return detectAgents(keptAgents(db.agents()), process.env, input);
   });
   bind('agentProgramAction', agentProgramActions({
     profile: id => db.agent(id),
@@ -1814,11 +1817,18 @@ function installIpc(): void {
     queueEngine.onBoardChanged(gate.projectId);
     return gate;
   });
+  const cancelReviewer = (id: string) => { for (const reviews of [specialists, visualChecks, designReviews, teamRunReviews, deviceManager]) reviews.cancelReviewer(id); };
   bind('saveAgent', (input: Omit<AgentPreset, 'id'> & { id?: string }) => {
     const saved = db.saveAgent(input);
-    if (input.id) { specialists.cancelReviewer(input.id); visualChecks.cancelReviewer(input.id); designReviews.cancelReviewer(input.id); teamRunReviews.cancelReviewer(input.id); deviceManager.cancelReviewer(input.id); }
+    if (input.id) cancelReviewer(input.id);
     return saved;
   });
+  bind('removeAgent', (input: Parameters<StudioAPI['removeAgent']>[0]) => {
+    const result = removeAgent(db, input.id);
+    if (result.removed) cancelReviewer(input.id);
+    return result;
+  });
+  bind('restoreAgent', (input: Parameters<StudioAPI['restoreAgent']>[0]) => restoreAgent(db, input.id));
   bind('previewCardMemory', (input: Parameters<StudioAPI['previewCardMemory']>[0]) => previewCardMemoryForCheckout(db, input));
   bind('previewCardStart', async ({ cardId, agentId, prompt, mode, useWorktree, memory, previewApproval, leaveOut }: Parameters<StudioAPI['previewCardStart']>[0]) => {
     const memoryGit = memory === undefined ? undefined : await inspectSelectedCardMemory(db, cardId, useWorktree === true, memory);
@@ -1845,6 +1855,13 @@ function installIpc(): void {
   bind('endAnswerPause', (input: Parameters<StudioAPI['endAnswerPause']>[0]) => endAnswerPause(db, input));
   bind('setLimitContinue', (input: Parameters<StudioAPI['setLimitContinue']>[0]) => {
     setLimitContinue(db.db, input?.enabled);
+    return deviceRunOverview(db);
+  });
+  const keepAwake = new KeepAwake(db.db, powerSaveBlocker);
+  app.once('before-quit', () => keepAwake.dispose());
+  bind('setKeepAwake', (input: Parameters<StudioAPI['setKeepAwake']>[0]) => {
+    setKeepAwake(db.db, input?.enabled);
+    keepAwake.check();
     return deviceRunOverview(db);
   });
   bind('planLimitContinue', (input: Parameters<StudioAPI['planLimitContinue']>[0]) => planLimitContinue(db, input));

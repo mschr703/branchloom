@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { NotificationCenter, type TeamUnread } from '../../src/renderer/components/NotificationCenter';
 import { ProjectChatLauncher } from '../../src/renderer/components/ProjectChatLauncher';
+import { NotificationSettingsPlace } from '../../src/renderer/components/NotificationSettings';
 
 const workspaceId = '11111111-1111-4111-8111-111111111111';
 const projectId = '22222222-2222-4222-8222-222222222222';
@@ -32,9 +33,9 @@ async function setup(list: () => Promise<unknown[]>, member: object = {}, api: o
   const root = createRoot(host);
   const told: Array<TeamUnread | null> = [];
   const onTeamUnread = (unread: TeamUnread | null) => { told.push(unread); };
-  const render = (active: string | null = projectId) => act(async () => root.render(<NotificationCenter activeProjectId={active}
+  const render = (active: string | null = projectId) => act(async () => root.render(<><NotificationSettingsPlace /><NotificationCenter activeProjectId={active}
     reminderAccount={{ workspaceId, memberId }} onTeamUnread={onTeamUnread} onOpenTeamDiscussion={() => undefined}
-    onOpenItem={() => undefined} onOpenInbox={() => undefined} />));
+    onOpenItem={() => undefined} onOpenInbox={() => undefined} /></>));
   onTestFinished(async () => { await act(async () => root.unmount()); host.remove(); localStorage.clear(); vi.unstubAllGlobals(); vi.useRealTimers(); });
   await render();
   return { host, told, render, listTeamProjectMessages, startTeamBoardWatch, stopTeamBoardWatch,
@@ -131,9 +132,7 @@ it('stays quiet when team messages are switched off, and forgets the number with
   expect(f.told.at(-1)).toBeNull();
   await f.render();
   expect(f.told.at(-1)).toMatchObject({ count: 1 });
-  await act(async () => f.host.querySelector<HTMLButtonElement>('.notification-trigger')!.click());
-  await act(async () => f.host.querySelector<HTMLButtonElement>('[aria-label="Mitteilungen anpassen"]')!.click());
-  await act(async () => f.host.querySelector<HTMLInputElement>('.notification-preferences label input')!.click());
+  await act(async () => f.host.querySelector<HTMLInputElement>('.notification-settings label input')!.click());
   expect(f.told.at(-1)).toBeNull();
 });
 

@@ -1,6 +1,6 @@
 # Project prompt templates
 
-Open **Settings → Team → My prompts** in a shared project. The person hosting a local team opens the same controls from the original project. Members who joined it use the shared project entry. A project without a team keeps its personal library.
+Open **Settings → Prompts**. It lists your own prompts and, in a shared project, the published ones of the team. **Manage prompts** opens the library. The person hosting a local team uses the original project, members who joined it use the shared project entry. A project without a team only has your own prompts.
 
 ## Use a prompt from the board
 

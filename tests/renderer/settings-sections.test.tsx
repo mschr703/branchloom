@@ -12,7 +12,7 @@ describe('settings sections', () => {
   it('groups existing project controls without duplicating them in the visible panel', () => {
     const html = renderToStaticMarkup(<ProjectSettingsView project={{ id: 'p', name: 'Fixture project', path: 'fixture', createdAt: '' }} onOpenAgents={() => undefined} />);
     expect(html).toContain('aria-label="Einstellungsbereiche"');
-    for (const section of ['app', 'shortcuts', 'voice', 'project', 'agents', 'browser', 'team', 'updates']) {
+    for (const section of ['project', 'prompts', 'agents', 'workflows', 'browser', 'team', 'app', 'board', 'runs', 'changes', 'terminal', 'notices', 'shortcuts', 'voice', 'updates']) {
       expect(html).toContain(`id="settings-tab-${section}"`);
       expect(html).toContain(`id="settings-panel-${section}"`);
     }
@@ -20,7 +20,7 @@ describe('settings sections', () => {
     expect(html).toContain('id="settings-panel-browser" class="app-settings-panel" role="tabpanel" aria-labelledby="settings-tab-browser" hidden=""');
     expect(html).toContain('aria-label="Browser-Automation für Agenten"');
     expect(html).toContain('aria-label="Projektboard teilen"');
-    expect(html).toContain('Agenten öffnen');
+    expect(renderToStaticMarkup(<ProjectSettingsView project={{ id: 'p', name: 'Fixture project', path: 'fixture', createdAt: '' }} initialSection="agents" onOpenAgents={() => undefined} />)).toContain('Agenten öffnen');
   });
 
   it('opens browser settings directly when routed from an agent or browser check', () => {
@@ -43,12 +43,12 @@ describe('settings sections', () => {
     try {
       await act(async () => { root.render(<Fixture />); });
       const tabs = () => [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
-      expect(tabs()).toHaveLength(4);
+      expect(tabs()).toHaveLength(9);
       await act(async () => { host.querySelector<HTMLInputElement>('input[value="en"]')!.click(); });
       expect(host.querySelector<HTMLInputElement>('input[value="en"]')?.checked).toBe(true);
-      await act(async () => { tabs()[3]!.click(); });
+      await act(async () => { tabs()[8]!.click(); });
       expect(host.querySelector('#settings-panel-updates')?.hasAttribute('hidden')).toBe(false);
-      await act(async () => { tabs()[3]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true })); });
+      await act(async () => { tabs()[8]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true })); });
       expect(host.querySelector('#settings-panel-app')?.hasAttribute('hidden')).toBe(false);
       expect(host.querySelector<HTMLInputElement>('input[value="en"]')?.checked).toBe(true);
       expect(tabs()[0]?.getAttribute('aria-selected')).toBe('true');

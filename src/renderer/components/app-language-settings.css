@@ -21,12 +21,17 @@
 /* Let the main area scroll on narrow windows instead of growing past the clipped shell. */
 .main-area:has(.app-settings-page) { min-height: 0; }
 .app-settings-page { max-width: 1120px; }
-.app-settings-layout { display: grid; grid-template-columns: 154px minmax(0, 1fr); gap: 34px; align-items: start; }
-.app-settings-navigation { display: grid; gap: 2px; position: sticky; top: 16px; padding-top: 4px; }
-.app-settings-navigation button { min-height: 36px; padding: 7px 12px; border: 0; border-left: 2px solid transparent; background: transparent; color: var(--muted); text-align: left; font: inherit; font-size: 13px; cursor: pointer; }
-.app-settings-navigation button:hover { color: var(--text); background: var(--surface-2); }
-.app-settings-navigation button[aria-selected='true'] { color: var(--text); border-left-color: var(--text); font-weight: 650; }
-.app-settings-navigation button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.app-settings-layout { display: grid; grid-template-columns: 186px minmax(0, 1fr); gap: 38px; align-items: start; }
+.app-settings-side { position: sticky; top: 16px; max-height: calc(100vh - 110px); overflow-y: auto; scrollbar-width: thin; }
+.app-settings-navigation { display: grid; gap: 1px; }
+.app-settings-group { padding: 4px 12px 5px; color: var(--muted); font-size: 13px; }
+button + .app-settings-group { margin-top: 14px; }
+.app-settings-jump { display: none; }
+.app-settings-side button { min-height: 32px; padding: 5px 12px; border: 0; border-radius: 6px; background: transparent; color: var(--text); text-align: left; font: inherit; font-size: 14px; cursor: pointer; transition: background-color .12s ease-out; }
+.app-settings-side button:hover { background: var(--surface-2); }
+.app-settings-navigation button[aria-selected='true'] { background: color-mix(in srgb, var(--text) 9%, transparent); font-weight: 600; }
+.app-settings-side .app-settings-account { display: flex; align-items: center; gap: 8px; width: 100%; margin-top: 16px; }
+.app-settings-side button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 /* Hidden radio inputs and legends must scroll with the page, not stretch the window. */
 .app-settings-content { position: relative; min-width: 0; max-width: 780px; overflow-wrap: anywhere; }
 #settings-panel-app { container-type: inline-size; }
@@ -56,7 +61,8 @@
 
 @media (max-width: 700px) {
   .app-settings-layout { grid-template-columns: minmax(0, 1fr); gap: 18px; }
-  .app-settings-navigation { display: flex; gap: 14px; position: static; overflow-x: auto; padding: 0 0 1px; border-bottom: 1px solid var(--border); scrollbar-width: thin; }
-  .app-settings-navigation button { flex: none; min-height: 44px; padding: 9px 1px; border-left: 0; border-bottom: 2px solid transparent; }
-  .app-settings-navigation button[aria-selected='true'] { border-left-color: transparent; border-bottom-color: var(--text); }
+  .app-settings-side { display: flex; gap: 10px; position: static; max-height: none; overflow: visible; }
+  .app-settings-navigation { display: none; }
+  .app-settings-jump { display: block; flex: 1; min-width: 0; min-height: 44px; font: inherit; font-size: 14px; }
+  .app-settings-side .app-settings-account { width: auto; min-height: 44px; margin: 0; }
 }

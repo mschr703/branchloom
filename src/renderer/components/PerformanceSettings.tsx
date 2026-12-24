@@ -3,7 +3,7 @@ import type { GraphicsState } from '../../shared/graphics';
 import type { LanguagePreference } from '../language';
 import { setReduceMotion, useReducedMotion, useSystemReducesMotion } from '../motion';
 import { performanceCopy } from './performance-language';
-import './performance-settings.css';
+import { SettingGroup, SettingSwitch } from './SettingRows';
 
 export function PerformanceSettings({ language }: { language: LanguagePreference }) {
   const t = performanceCopy[language];
@@ -24,15 +24,12 @@ export function PerformanceSettings({ language }: { language: LanguagePreference
     catch { setFailed(true); }
   }
 
-  return <div className="performance-settings" role="group" aria-labelledby="app-performance-heading">
-    <h4 id="app-performance-heading">{t.title}</h4>
-    <label><input type="checkbox" name="reduce-motion" checked={reduced} disabled={bySystem} onChange={event => setReduceMotion(event.target.checked)} />
-      <span>{t.motion}<small>{bySystem ? t.motionSystem : t.motionHint}</small></span></label>
+  return <SettingGroup title={t.title} id="app-performance-heading" className="performance-settings">
+    <SettingSwitch name="reduce-motion" label={t.motion} hint={bySystem ? t.motionSystem : t.motionHint} checked={reduced} disabled={bySystem} onChange={setReduceMotion} />
     {graphics && <>
-      <label><input type="checkbox" name="graphics" checked={graphics.enabled} onChange={event => void changeGraphics(event.target.checked)} />
-        <span>{t.graphics}<small>{t.graphicsHint}</small></span></label>
+      <SettingSwitch name="graphics" label={t.graphics} hint={t.graphicsHint} checked={graphics.enabled} onChange={enabled => void changeGraphics(enabled)} />
       <p role="status">{graphics.enabled === graphics.active ? '' : t.restart}</p>
       {failed && <p className="inline-error" role="alert">{t.failed}</p>}
     </>}
-  </div>;
+  </SettingGroup>;
 }

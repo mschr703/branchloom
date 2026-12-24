@@ -10,7 +10,9 @@ import { cardTestText } from './components/card-test-language';
 import { designCheckText } from './components/design-check-language';
 import { deviceRunCopy } from './components/device-runs-language';
 import { eventNoticeCopy } from './components/event-notice-language';
-import { notificationCopy } from './components/notification-language';
+import { terminalSettingsText } from './components/terminal-settings-language';
+import { sectionName, settingsSectionText } from './components/settings-section-language';
+import { personalPromptText } from './components/personal-prompt-language';
 import { projectSettingsCopy } from './components/project-settings-language';
 import type { SettingsSection } from './components/ProjectSettingsView';
 import { speechModelText } from './components/speech-model-language';
@@ -25,7 +27,7 @@ import { settingsSearchText, settingTitles, settingWords } from './settings-sear
 export type SettingsSource = 'none' | 'local' | 'linked' | 'shared';
 /** Who notices a change: every project here, one project here, the whole team, or the signed-in person. */
 export type SettingScope = 'device' | 'project' | 'team' | 'account';
-export type SettingPlace = { section: SettingsSection; target?: string } | { view: View } | { account: true } | { notifications: true };
+export type SettingPlace = { section: SettingsSection; target?: string } | { view: View } | { account: true };
 export interface SettingHit {
   id: string;
   title: string;
@@ -48,7 +50,7 @@ function entries(source: SettingsSource): Entry[] {
     ({ id, title, words, scope, go });
   return [
     add('theme', general('theme'), w.theme, 'device', { section: 'app', target: '[aria-labelledby="app-theme-heading"]' }),
-    add('boardSize', language => boardSizeText(language)('title'), w.boardSize, 'device', { section: 'app', target: '.board-size-settings' }),
+    add('boardSize', language => boardSizeText(language)('title'), w.boardSize, 'device', { section: 'board', target: '.board-size-settings' }),
     add('performance', language => performanceCopy[language].title, w.performance, 'device', { section: 'app', target: '[aria-labelledby="app-performance-heading"]' }),
     add('shortcuts', language => shortcutText(language).title, w.shortcuts, 'device', { section: 'shortcuts' }),
     add('language', language => languageText(language, 'language'), w.language, 'device', { section: 'app', target: '[aria-labelledby="app-language-heading"]' }),
@@ -56,10 +58,15 @@ function entries(source: SettingsSource): Entry[] {
     add('speechModel', language => speechModelText(language).title, w.speechModel, 'device', { section: 'voice', target: '.speech-models' }),
     add('talkKey', language => voiceText(language).key, w.talkKey, 'device', { section: 'voice', target: '.voice-key' }),
     add('dictationSend', language => voiceText(language).send, w.dictationSend, 'device', { section: 'voice', target: '.voice-send' }),
-    add('deviceRuns', language => deviceRunCopy(language).title, w.deviceRuns, 'device', { section: 'app', target: '.device-run-settings' }),
-    add('answerPause', language => answerPauseCopy(language).title, w.answerPause, 'device', { section: 'app', target: '.answer-pause-settings' }),
-    add('limitContinue', language => usageLimitCopy(language).title, w.limitContinue, 'device', { section: 'app', target: '.limit-continue-settings' }),
-    add('questionJump', language => questionJumpCopy(language).title, w.questionJump, 'device', { section: 'app', target: '.question-jump-settings' }),
+    add('deviceRuns', language => deviceRunCopy(language).title, w.deviceRuns, 'device', { section: 'runs', target: '.device-run-settings' }),
+    add('answerPause', language => answerPauseCopy(language).title, w.answerPause, 'device', { section: 'runs', target: '.answer-pause-settings' }),
+    add('limitContinue', language => usageLimitCopy(language).title, w.limitContinue, 'device', { section: 'runs', target: '.limit-continue-settings' }),
+    add('questionJump', language => questionJumpCopy(language).title, w.questionJump, 'device', { section: 'runs', target: '.question-jump-settings' }),
+    add('keepAwake', language => settingsSectionText(language)('keepAwake'), w.keepAwake, 'device', { section: 'runs', target: '.keep-awake-settings' }),
+    add('diff', language => settingsSectionText(language)('diffTitle'), w.diff, 'device', { section: 'changes', target: '.diff-settings' }),
+    add('terminalLook', language => `${sectionName('terminal', language)}: ${terminalSettingsText(language)('title')}`, w.terminalLook, 'device', { section: 'terminal', target: '.terminal-look-settings' }),
+    add('terminalWork', language => `${sectionName('terminal', language)}: ${terminalSettingsText(language)('work')}`, w.terminalWork, 'device', { section: 'terminal', target: '.terminal-work-settings' }),
+    ...source === 'none' ? [] : [add('prompts', language => personalPromptText(language)('library'), w.prompts, 'device', { section: 'prompts', target: '.prompt-settings' })],
     ...local ? [
       add('codexRights', project('codexRights'), w.codexRights, 'project', { section: 'project', target: '.project-agent-rights' }),
       add('reviewRoute', project('reviewLabel'), w.reviewRoute, 'project', { section: 'project', target: '.project-direct-review-route' }),
@@ -81,8 +88,8 @@ function entries(source: SettingsSource): Entry[] {
       add('teamWorkflows', general('workflowsTitle'), w.teamWorkflows, 'team', { section: 'workflows' }),
       add('columns', own('columns'), w.columns, 'team', { view: 'board' }),
     ] : [],
-    add('notifications', own('notifications'), w.notifications, 'device', { notifications: true }),
-    add('sounds', language => eventNoticeCopy[language].heading, w.sounds, 'device', { notifications: true }),
+    add('notifications', own('notifications'), w.notifications, 'device', { section: 'notices', target: '.notification-kinds' }),
+    add('sounds', language => eventNoticeCopy[language].heading, w.sounds, 'device', { section: 'notices', target: '.event-notice-settings' }),
     add('version', own('version'), w.version, 'device', { section: 'updates' }),
     add('account', own('account'), w.account, 'account', { account: true }),
   ];
@@ -114,9 +121,9 @@ export function findSettings(query: string, source: SettingsSource, language: La
     if (scores.every(Boolean)) hits.push({ hit, score: scores.reduce((sum, score) => sum + score, 0) });
   };
   for (const { id, title, words, scope, go } of entries(source)) {
-    const place = 'section' in go ? settingsCopy[language][go.section]
+    const place = 'section' in go ? sectionName(go.section, language)
       : 'view' in go ? viewName(go.view, language)
-        : 'account' in go ? accountText(language)('profileTeams') : notificationCopy[language].notifications;
+        : accountText(language)('profileTeams');
     consider({ id, title: title(language), scope, go, place }, title('en'), words);
   }
   return hits.sort((left, right) => right.score - left.score).map(({ hit }) => hit);

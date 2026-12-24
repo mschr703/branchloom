@@ -6,9 +6,10 @@ import { useDeviceRuns } from '../useDeviceRuns';
 import { AnswerPauseChoice } from './AnswerPause';
 import { answerPauseCopy } from './answer-pause-language';
 import { LimitContinueChoice } from './UsageLimit';
-import { usageLimitCopy } from './usage-limit-language';
 import { QuestionJumpSetting } from './QuestionJumpSetting';
+import { SettingGroup, SettingRow, SettingSwitch } from './SettingRows';
 import { deviceRunCopy } from './device-runs-language';
+import { sectionName, settingsSectionText } from './settings-section-language';
 import './device-runs.css';
 
 export function DeviceRunLimit({ language, overview, onSaved, labelledBy }: {
@@ -33,22 +34,26 @@ export function DeviceRunLimit({ language, overview, onSaved, labelledBy }: {
 }
 
 export function DeviceRunLimitSettings({ language }: { language: LanguagePreference }) {
-  const t = deviceRunCopy(language);
-  const pause = answerPauseCopy(language);
-  const limit = usageLimitCopy(language);
+  const t = deviceRunCopy(language), section = settingsSectionText(language), pause = answerPauseCopy(language);
   const { overview, failed, accept } = useDeviceRuns();
-  return <><div className="app-language-settings device-run-settings"><div><h4 id="app-device-runs-heading">{t.title}</h4>
-    <p><span id="app-device-runs-limit">{t.limit}</span>. {t.limitHint}</p>
-    {failed && !overview ? <p role="alert">{t.loadFailed}</p> : null}</div>
-    <DeviceRunLimit language={language} overview={overview} onSaved={accept} labelledBy="app-device-runs-heading app-device-runs-limit" />
-  </div>
-  <div className="app-language-settings device-run-settings answer-pause-settings"><div><h4 id="app-answer-pause-heading">{pause.title}</h4>
-    <p>{pause.hint}</p></div>
-    <AnswerPauseChoice language={language} overview={overview} onSaved={accept} labelledBy="app-answer-pause-heading" />
-  </div>
-  <div className="app-language-settings limit-continue-settings"><div><h4>{limit.title}</h4>
-    <p id="app-limit-continue-hint">{limit.hint}</p></div>
-    <LimitContinueChoice language={language} overview={overview} onSaved={accept} describedBy="app-limit-continue-hint" />
-  </div>
-  <QuestionJumpSetting language={language} /></>;
+  const [saving, setSaving] = useState(false);
+  const [unsaved, setUnsaved] = useState(false);
+  async function keepAwake(enabled: boolean) {
+    setSaving(true); setUnsaved(false);
+    try { accept(await window.studio.setKeepAwake({ enabled })); }
+    catch { setUnsaved(true); }
+    finally { setSaving(false); }
+  }
+  return <SettingGroup title={sectionName('runs', language)} hint={section('runsHint')}>
+    {failed && !overview && <p role="alert">{t.loadFailed}</p>}
+    <SettingRow className="device-run-settings" id="app-device-runs-limit" label={t.limit} hint={t.limitHint}>
+      <DeviceRunLimit language={language} overview={overview} onSaved={accept} labelledBy="app-device-runs-limit" /></SettingRow>
+    <SettingSwitch className="keep-awake-settings" label={section('keepAwake')} hint={section('keepAwakeHint')} checked={overview?.keepAwake ?? false}
+      disabled={saving || !overview} onChange={enabled => void keepAwake(enabled)} />
+    {unsaved && <p role="alert">{section('saveFailed')}</p>}
+    <SettingRow className="answer-pause-settings" id="app-answer-pause" label={pause.title} hint={pause.hint}>
+      <AnswerPauseChoice language={language} overview={overview} onSaved={accept} labelledBy="app-answer-pause" /></SettingRow>
+    <LimitContinueChoice language={language} overview={overview} onSaved={accept} />
+    <QuestionJumpSetting language={language} />
+  </SettingGroup>;
 }

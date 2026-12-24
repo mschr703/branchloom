@@ -5,6 +5,7 @@ import type { CommandShell } from '../../shared/types';
 import type { TeamAgentScope } from '../../shared/team-agent-setup';
 import { teamTerminalMessages as messages, type TeamTerminalPreview, type TeamTerminalTarget } from '../../shared/team-terminal';
 import { viewName } from '../project-views';
+import { terminalLook } from '../terminal-look';
 import { currentTeamTerminal, discardTeamTerminal, releaseTerminal, sameTerminal, startTeamTerminal, stopTeamTerminal,
   takeTeamTerminalEnd, terminalTarget, useTeamTerminalEnd, useTeamTerminalRun, type TeamTerminalEnd } from '../team-terminal-session';
 import { useUiLanguage } from '../ui-language';
@@ -37,7 +38,7 @@ function Console<Project extends TerminalProject>({ workspaceId, projectId, expe
   /** Reserved by the preview. Once started, the session belongs to the window and no longer to this view. */
   const reserved = useRef<TeamTerminalTarget | null>(null);
   const [preview, setPreview] = useState<TeamTerminalPreview | null>(null);
-  const [shell, setShell] = useState<CommandShell>('powershell');
+  const [shell, setShell] = useState<CommandShell>(() => terminalLook().shell);
   const [confirmed, setConfirmed] = useState(false);
   const [phase, setPhase] = useState<'loading' | 'ready' | 'ended'>('loading');
   const [ended, setEnded] = useState<TeamTerminalEnd | null>(null);
@@ -156,7 +157,7 @@ function Console<Project extends TerminalProject>({ workspaceId, projectId, expe
           <CircleStop size={15} aria-hidden="true" />{run.phase === 'starting' ? t('cancel') : tx('Stoppen')}</button>
       </div>
       {run.phase === 'running' ? <Suspense fallback={<p role="status">{tx('Terminal wird geladen…')}</p>}>
-        <SessionTerminal session={{ id: run.preview.terminalId, state: 'running', output: run.output }} ariaLabel={t('teamTerminal')} fontSize={13}
+        <SessionTerminal session={{ id: run.preview.terminalId, state: 'running', output: run.output }} ariaLabel={t('teamTerminal')}
           onInput={async (id, data) => {
             const target = currentTeamTerminal()?.preview;
             if (target?.terminalId !== id) return;

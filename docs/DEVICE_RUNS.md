@@ -4,7 +4,7 @@
 
 ## Eigene Obergrenze
 
-**Höchstens gleichzeitig** begrenzt die Agentenläufe dieses Computers auf 1 bis 16. Ohne Auswahl gilt nur die Einstellung des Projekts. Die Grenze liegt in der lokalen Datenbank, bleibt nach einem Neustart erhalten und wird nicht auf andere Geräte oder Teammitglieder übertragen. Sie ist kein Tariflimit eines Anbieters. Die Einstellung steht auch unter **App & Projekt**, Bereich **App**.
+**Höchstens gleichzeitig** begrenzt die Agentenläufe dieses Computers auf 1 bis 16. Ohne Auswahl gilt nur die Einstellung des Projekts. Die Grenze liegt in der lokalen Datenbank, bleibt nach einem Neustart erhalten und wird nicht auf andere Geräte oder Teammitglieder übertragen. Sie ist kein Tariflimit eines Anbieters. Die Einstellung steht auch unter **Einstellungen → Agentenläufe**.
 
 - Es gilt immer der kleinere Wert aus Gerät und Projekt. Die Übersicht nennt je Projekt den wirksamen Wert und woher er kommt. Die [To-do-Warteschlange](QUEUE.md#mehrere-karten-gleichzeitig) hält so viele Karten am Laufen, wie das Projekt erlaubt, und wartet, wenn dieser Computer keinen Platz mehr hat.
 - Eine niedrigere Zahl bricht keinen laufenden Agenten ab. Neue Arbeit wartet, bis genug Plätze frei sind.
@@ -18,6 +18,10 @@ Workflow-Schritte und Warteschlangen, denen nur ein freier Platz fehlt, warten i
 Ein direkter Start durch dich wird bei voller Grenze mit dem Grund abgelehnt und nicht vorgemerkt. Das gilt auch für den Autostart eines Teams, das auf diesem Computer liegt.
 
 Nach einem Neustart läuft nichts von selbst weiter. Wartende Routen sind dann pausiert und brauchen eine bewusste Fortsetzung. Die einzige Ausnahme sind Gespräche, die [am Nutzungslimit](#nach-dem-nutzungslimit-weiterarbeiten) warten.
+
+## Computer wach halten
+
+**Computer wach halten, solange Agenten arbeiten** ist ausgeschaltet, bis du es unter **Einstellungen → Agentenläufe** wählst. Solange auf diesem Gerät ein Agent läuft, geht der Computer dann nicht von selbst in den Ruhezustand. Der Bildschirm darf ausgehen. Endet der letzte Lauf, gilt wieder das Verhalten des Betriebssystems. Zuklappen, der Netzschalter und ein leerer Akku lassen sich damit nicht verhindern.
 
 ## Pause bei offener Frage
 

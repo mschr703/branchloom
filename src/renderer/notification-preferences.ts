@@ -2,9 +2,6 @@ import type { GlobalInboxItem } from '../shared/global-inbox';
 
 const STORAGE_KEY = 'branchloom:notification-preferences:v1';
 
-/** Sent by the settings search. The notification centre owns these settings and opens them. */
-export const OPEN_NOTIFICATION_SETTINGS = 'branchloom:open-notification-settings';
-
 export interface NotificationPreferences {
   teamMessages: boolean;
   teamCardDue: boolean;

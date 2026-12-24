@@ -32,6 +32,8 @@ import { installSessionFinalization } from './session-finalization';
 import { installDirectAutoReview, reconcilePendingDirectAutoReviews } from './direct-auto-review';
 import { cardRunGate, installActiveCardIndex, installParallelRuns, runDependencyRows } from './parallel-runs';
 import { installDeviceRuns } from './device-runs';
+import { installAgentRemoval, isRemovedAgent } from './agent-removal';
+import { installKeepAwake } from './keep-awake';
 import { installAnswerPauses } from './answer-pause';
 import { installLimitWaits } from './usage-limit-wait';
 import { installSessionProcesses } from './session-processes';
@@ -175,7 +177,7 @@ function planningText(value: string | null, label: string, max: number): string 
 interface ProjectRow { id: string; name: string; path: string; created_at: string }
 interface ColumnRow { id: string; project_id: string; name: string; position: number; auto_start: number; agent_id: string | null; model: string | null; effort: ColumnEffort | null; tint: ColumnTint; purpose: string; symbol: string }
 interface CardRow { id: string; project_id: string; column_id: string; title: string; description: string; priority: CardPriority; labels_json: string; wireframe_required: number; position: number; created_at: string; updated_at: string; archived_at: string | null; assignee_member_id: string | null; planned_due_date: string | null; completed_at: string | null; planning_area: string | null; next_step: string | null }
-interface AgentRow { id: string; name: string; kind: AgentPreset['kind']; command: string; args_json: string; model: string | null; enabled: number; role: AgentRole | null }
+interface AgentRow { id: string; name: string; kind: AgentPreset['kind']; command: string; args_json: string; model: string | null; enabled: number; role: AgentRole | null; removed: number }
 interface SessionRow { id: string; project_id: string; card_id: string; agent_id: string; state: SessionState; started_at: string; ended_at: string | null; exit_code: number | null; output: string; last_output_at: string | null; worktree_path: string | null; codex_thread_id: string | null; codex_ephemeral: number }
 interface CommandTerminalRow { id: string; project_id: string; shell: CommandShell; state: SessionState; started_at: string; ended_at: string | null; exit_code: number | null; output: string; card_id: string | null; worktree_path: string | null }
 /** `missing` names finished prerequisites whose code is not there yet. Null while another card still has to be finished, then nobody looked. */
@@ -195,8 +197,8 @@ const columnTint = (value: unknown): ColumnTint => {
   throw new Error('Invalid column color.');
 };
 const card = (row: CardRow): Card => ({ id: row.id, projectId: row.project_id, columnId: row.column_id, title: row.title, description: row.description, priority: row.priority, labels: parseArray<string>(row.labels_json), wireframeRequired: asBool(row.wireframe_required), position: row.position, createdAt: row.created_at, updatedAt: row.updated_at, archivedAt: row.archived_at, assigneeMemberId: row.assignee_member_id, plannedDueDate: row.planned_due_date, completedAt: row.completed_at, planningArea: row.planning_area, nextStep: row.next_step });
-const agentSelect = 'SELECT a.*, r.role FROM agents a LEFT JOIN agent_profile_roles r ON r.agent_id = a.id';
-const agent = (row: AgentRow): AgentPreset => ({ id: row.id, name: row.name, kind: row.kind, command: row.command, args: parseArray<string>(row.args_json), model: row.model, enabled: asBool(row.enabled), role: row.role });
+const agentSelect = 'SELECT a.*, r.role, x.agent_id IS NOT NULL AS removed FROM agents a LEFT JOIN agent_profile_roles r ON r.agent_id = a.id LEFT JOIN agent_profile_removals x ON x.agent_id = a.id';
+const agent = (row: AgentRow): AgentPreset => ({ id: row.id, name: row.name, kind: row.kind, command: row.command, args: parseArray<string>(row.args_json), model: row.model, enabled: asBool(row.enabled), role: row.role, ...(row.removed && { removed: true }) });
 const session = (row: SessionRow): Session => ({ id: row.id, projectId: row.project_id, cardId: row.card_id, agentId: row.agent_id, state: row.state, startedAt: row.started_at, endedAt: row.ended_at, exitCode: row.exit_code, output: row.output, lastOutputAt: row.last_output_at ?? null, worktreePath: row.worktree_path, codexThreadId: row.codex_thread_id, codexEphemeral: asBool(row.codex_ephemeral) });
 const commandTerminal = (row: CommandTerminalRow): CommandTerminal => ({ id: row.id, projectId: row.project_id, shell: row.shell, state: row.state, startedAt: row.started_at, endedAt: row.ended_at, exitCode: row.exit_code, output: row.output, cardId: row.card_id, worktreePath: row.worktree_path });
 const workflow = (row: WorkflowRow): Workflow => ({ id: row.id, projectId: row.project_id, name: row.name, cardIds: parseArray<string>(row.card_ids_json), steps: parseArray<WorkflowStep>(row.steps_json).map(normalizedWorkflowStep), state: row.state, currentStep: row.current_step, createdAt: row.created_at, updatedAt: row.updated_at });
@@ -424,6 +426,8 @@ export class StudioStore {
     installDevAccounts(this.db);
     installParallelRuns(this.db);
     installDeviceRuns(this.db);
+    installKeepAwake(this.db);
+    installAgentRemoval(this.db);
     installAnswerPauses(this.db);
     installLimitWaits(this.db);
     installSessionProcesses(this.db);
@@ -1398,6 +1402,7 @@ export class StudioStore {
     const command = trimmed(input.command, 'Agent command', 1000);
     if (/[\r\n]/.test(command)) throw new Error('Invalid agent command');
     const value: AgentPreset = { id: input.id ?? randomUUID(), name: trimmed(input.name, 'Agent name'), kind: input.kind, command, args: input.args, model: input.model ? trimmed(input.model, 'Model name', 200) : null, enabled: input.enabled === true };
+    if (input.id && isRemovedAgent(this.db, input.id)) throw new Error('Dieses Agentenprofil wurde gelöscht. Hole es zuerst zurück.');
     const previous = input.id ? this.db.prepare('SELECT kind, command, args_json, model, enabled FROM agents WHERE id = ?').get(input.id) as Pick<AgentRow, 'kind' | 'command' | 'args_json' | 'model' | 'enabled'> | undefined : undefined;
     const launchChanged = Boolean(previous && (previous.kind !== value.kind || previous.command !== value.command || previous.args_json !== json(value.args) || previous.model !== value.model));
     if (launchChanged && this.db.prepare("SELECT 1 FROM sessions WHERE agent_id = ? AND state = 'running' LIMIT 1").get(value.id)) {

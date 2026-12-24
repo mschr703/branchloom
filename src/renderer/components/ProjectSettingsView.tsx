@@ -1,21 +1,28 @@
-import { useContext, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { Fragment, useContext, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { CircleUserRound } from 'lucide-react';
 import type { Project } from '../../shared/types';
 import { LANGUAGE_OPTIONS, languageText, type LanguagePreference } from '../language';
 import { settingsCopy } from './settings-language';
-import { OPEN_NOTIFICATION_SETTINGS } from '../notification-preferences';
-import type { View } from '../project-views';
-import type { SettingPlace } from '../settings-search';
+import { viewName, type View } from '../project-views';
+import type { SettingPlace, SettingScope } from '../settings-search';
+import { settingsSearchText } from '../settings-search-language';
 import type { ThemePreference } from '../theme';
 import type { SharedProjectTarget } from '../use-team-projects';
 import { AccountActions } from './AccountEntry';
+import { AgentSettings } from './AgentSettings';
 import { AgentBrowserSettings } from './AgentBrowserSettings';
+import { DiffSettings } from './DiffSettings';
 import { DesignCheckSettings } from './DesignCheckSettings';
 import { DeviceRunLimitSettings } from './DeviceRunLimit';
+import { NotificationSettingsPlace } from './NotificationSettings';
+import { HostedPromptSettings, PromptSettings, SharedPromptSettings } from './PromptSettings';
+import { sectionName, settingsSectionText } from './settings-section-language';
+import { TerminalSettings } from './TerminalSettings';
 import { LocalWorkflowSettings } from './LocalWorkflowSettings';
 import { ProjectAgentRights } from './ProjectAgentRights';
 import { ProjectDirectReviewRoute } from './ProjectDirectReviewRoute';
 import { ProjectGitDefaults } from './ProjectGitDefaults';
-import { SharedProjectSettings, sharedSettingsSections, TeamPersonalPrompts } from './SharedProjectSettings';
+import { SharedProjectSettings, sharedSettingsSections } from './SharedProjectSettings';
 import { ReleaseBuildInfo } from './ReleaseBuildInfo';
 import { revealSetting, SettingsScope, SettingsSearch } from './SettingsSearch';
 import { TeamBoardShare } from './TeamBoardShare';
@@ -26,9 +33,12 @@ import { BoardSizeSettings } from './BoardSizeSettings';
 import { VoiceInputSettings } from './VoiceInputSettings';
 import './app-language-settings.css';
 
-export type SettingsSection = 'app' | 'shortcuts' | 'voice' | 'project' | 'agents' | 'browser' | 'team' | 'workflows' | 'updates';
+const deviceSections = ['app', 'board', 'runs', 'changes', 'terminal', 'notices', 'shortcuts', 'voice', 'updates'] as const;
+const localSections = ['project', 'prompts', 'agents', 'workflows', 'browser', 'team'] as const;
+const sharedSections = ['team', 'prompts', 'agents', 'workflows'] as const;
+export type SettingsSection = typeof deviceSections[number] | typeof localSections[number];
 
-export function ProjectSettingsView({ project, teamLinked, sharedProject, language = 'de', onLanguageChange, onOpenAgents, onOpenTeam,
+export function ProjectSettingsView({ project, teamLinked, sharedProject, language = 'de', onLanguageChange, onOpenAgents, onAgentsChanged, onOpenTeam,
   onOpenWorkflows, onNavigate, initialSection, theme = 'light', onThemeChange }: {
   project?: Project | null;
   /** This local project is also the source of a team board. */
@@ -37,6 +47,7 @@ export function ProjectSettingsView({ project, teamLinked, sharedProject, langua
   language?: LanguagePreference;
   onLanguageChange?: (language: LanguagePreference) => void;
   onOpenAgents?: () => void;
+  onAgentsChanged?: () => void;
   onOpenTeam?: () => void;
   onOpenWorkflows?: () => void;
   onNavigate?: (view: View) => void;
@@ -47,8 +58,10 @@ export function ProjectSettingsView({ project, teamLinked, sharedProject, langua
   const t = settingsCopy[language];
   const first = sharedProject ? 'team' : 'app';
   const [selected, setSelected] = useState<SettingsSection>(initialSection ?? first);
-  const sections: SettingsSection[] = sharedProject ? ['app', 'shortcuts', 'voice', ...sharedSettingsSections, 'updates']
-    : project ? ['app', 'shortcuts', 'voice', 'project', 'agents', 'workflows', 'browser', 'team', 'updates'] : ['app', 'shortcuts', 'voice', 'updates'];
+  const s = settingsSectionText(language);
+  const own: readonly SettingsSection[] = sharedProject ? sharedSections : project ? localSections : [];
+  const groups = [{ name: s('groupProject'), sections: own }, { name: s('groupDevice'), sections: deviceSections as readonly SettingsSection[] }].filter(group => group.sections.length);
+  const sections = groups.flatMap(group => group.sections);
   const active = sections.includes(selected) ? selected : first;
   const destinations = { team: onOpenTeam, agents: onOpenAgents, workflows: onOpenWorkflows };
   const name = sharedProject ? sharedProject.projectName : project?.name;
@@ -63,8 +76,7 @@ export function ProjectSettingsView({ project, teamLinked, sharedProject, langua
   function openSetting(place: SettingPlace) {
     if ('section' in place) { setSelected(place.section); setJump({ ...place }); }
     else if ('view' in place) onNavigate?.(place.view);
-    else if ('account' in place) account?.open({ page: 'teams' });
-    else window.dispatchEvent(new Event(OPEN_NOTIFICATION_SETTINGS));
+    else account?.open({ page: 'teams' });
   }
 
   function moveSection(event: KeyboardEvent<HTMLElement>) {
@@ -78,25 +90,40 @@ export function ProjectSettingsView({ project, teamLinked, sharedProject, langua
     event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[nextIndex]?.focus();
   }
 
+  const panel = (section: SettingsSection, content: ReactNode, scope: SettingScope = 'device', hint?: string) =>
+    <section key={section} id={`settings-panel-${section}`} className="app-settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${section}`} hidden={active !== section}>
+      <div className="app-settings-panel-heading"><h3>{sectionName(section, language)}</h3>{hint && <p>{hint}</p>}
+        <SettingsScope scope={scope} language={language} path={scope === 'project' ? project?.path : undefined} /></div>
+      {content}
+    </section>;
+
   return <div ref={page} className="standard-page app-settings-page" data-shared={sharedProject ? 'true' : undefined}>
     <div className="view-header"><div>
-      <h2>{name ? t.appAndProject : t.app}</h2>
+      <h2>{viewName('settings', language)}</h2>
       <p>{name ? t.projectSettings.replace('{name}', () => name) : t.device}</p>
     </div></div>
     <SettingsSearch key={sharedProject ? JSON.stringify([sharedProject.workspaceId, sharedProject.projectId]) : project?.id ?? ''}
       source={sharedProject ? 'shared' : !project ? 'none' : teamLinked ? 'linked' : 'local'} language={language} onOpen={openSetting}
       canOpen={place => 'view' in place ? Boolean(onNavigate) : !('account' in place) || Boolean(account)} />
     <div className="app-settings-layout">
-      <div className="app-settings-navigation" role="tablist" aria-label={t.sections} onKeyDown={moveSection}>
-        {sections.map((section) => <button key={section} id={`settings-tab-${section}`} role="tab" type="button" aria-selected={active === section} aria-controls={`settings-panel-${section}`} tabIndex={active === section ? 0 : -1} onClick={() => setSelected(section)}>{t[section]}</button>)}
+      <div className="app-settings-side">
+        <div className="app-settings-navigation" role="tablist" aria-orientation="vertical" aria-label={t.sections} onKeyDown={moveSection}>
+          {groups.map(group => <Fragment key={group.name}>
+            <span className="app-settings-group" role="presentation">{group.name}</span>
+            {group.sections.map(section => <button key={section} id={`settings-tab-${section}`} role="tab" type="button" aria-selected={active === section}
+              aria-controls={`settings-panel-${section}`} tabIndex={active === section ? 0 : -1} onClick={() => setSelected(section)}>{sectionName(section, language)}</button>)}
+          </Fragment>)}
+        </div>
+        {/* A narrow window has no room for the list. */}
+        <select className="app-settings-jump" aria-label={t.sections} value={active} onChange={event => setSelected(event.target.value as SettingsSection)}>
+          {groups.map(group => <optgroup key={group.name} label={group.name}>{group.sections.map(section => <option key={section} value={section}>{sectionName(section, language)}</option>)}</optgroup>)}
+        </select>
+        {account && <button type="button" className="app-settings-account" onClick={() => account.open({ page: 'teams' })}>
+          <CircleUserRound size={15} aria-hidden="true" />{settingsSearchText(language)('account')}</button>}
       </div>
       <div className="app-settings-content">
-        <section id="settings-panel-app" className="app-settings-panel" role="tabpanel" aria-labelledby="settings-tab-app" hidden={active !== 'app'}>
-          <div className="app-settings-panel-heading"><h3>{t.appearance}</h3>
-            <SettingsScope scope="device" language={language} /></div>
+        {panel('app', <>
           {onThemeChange ? <ThemeSettings theme={theme} language={language} onChange={onThemeChange} /> : null}
-          <BoardSizeSettings language={language} />
-          <PerformanceSettings language={language} />
           <div className="app-language-settings"><div><h4 id="app-language-heading">{languageText(language, 'language')}</h4><p>{languageText(language, 'languageHint')}</p></div>
             <fieldset aria-labelledby="app-language-heading"><legend className="sr-only">{languageText(language, 'language')}</legend>
               {LANGUAGE_OPTIONS.map(({ value, label }) => <label key={value} lang={value}>
@@ -107,18 +134,21 @@ export function ProjectSettingsView({ project, teamLinked, sharedProject, langua
               </label>)}
             </fieldset>
           </div>
-          <DeviceRunLimitSettings language={language} />
-        </section>
-        <section id="settings-panel-shortcuts" className="app-settings-panel" role="tabpanel" aria-labelledby="settings-tab-shortcuts" hidden={active !== 'shortcuts'}>
-          <div className="app-settings-panel-heading"><h3>{t.shortcuts}</h3>
-            <SettingsScope scope="device" language={language} /></div>
-          {active === 'shortcuts' && <ShortcutSettings language={language} />}
-        </section>
-        <section id="settings-panel-voice" className="app-settings-panel" role="tabpanel" aria-labelledby="settings-tab-voice" hidden={active !== 'voice'}>
-          <div className="app-settings-panel-heading"><h3>{t.voice}</h3>
-            <SettingsScope scope="device" language={language} /></div>
-          {active === 'voice' && <VoiceInputSettings language={language} />}
-        </section>
+          <PerformanceSettings language={language} />
+        </>)}
+        {panel('board', active === 'board' && <BoardSizeSettings language={language} />)}
+        {panel('runs', active === 'runs' && <DeviceRunLimitSettings language={language} />)}
+        {panel('changes', active === 'changes' && <DiffSettings language={language} />)}
+        {panel('terminal', active === 'terminal' && <TerminalSettings language={language} theme={theme} />)}
+        {/* The bell fills this place, also while another section is open. So a search hit finds its setting at once. */}
+        {panel('notices', <NotificationSettingsPlace />)}
+        {panel('shortcuts', active === 'shortcuts' && <ShortcutSettings language={language} />)}
+        {panel('voice', active === 'voice' && <VoiceInputSettings language={language} />)}
+        {panel('updates', active === 'updates' && <ReleaseBuildInfo language={language} team={sharedProject} />)}
+        {sharedProject ? panel('prompts', active === 'prompts' && <SharedPromptSettings project={sharedProject} language={language} />)
+          : project && panel('prompts', active === 'prompts' && (teamLinked
+            ? <HostedPromptSettings key={project.id} projectId={project.id} name={project.name} language={language} />
+            : <PromptSettings key={project.id} scope={{ projectId: project.id }} name={project.name} language={language} />))}
         {sharedProject ? sharedSettingsSections.map(section =>
           <section key={section} id={`settings-panel-${section}`} className="app-settings-panel" role="tabpanel"
             aria-labelledby={`settings-tab-${section}`} hidden={active !== section}>
@@ -126,41 +156,20 @@ export function ProjectSettingsView({ project, teamLinked, sharedProject, langua
               key={JSON.stringify([sharedProject.workspaceId, sharedProject.projectId, sharedProject.expectedMemberId])}
               project={sharedProject} section={section} language={language} onOpen={destinations[section]} />}
           </section>) : project ? <>
-          <section id="settings-panel-project" className="app-settings-panel" role="tabpanel" aria-labelledby="settings-tab-project" hidden={active !== 'project'}>
-            <div className="app-settings-panel-heading"><h3>{languageText(language, 'projectPermissionsTitle')}</h3><p>{t.permissionsHint}</p>
-              <SettingsScope scope="project" language={language} path={project.path} /></div>
+          {panel('project', <>
             <ProjectAgentRights key={`rights-${project.id}`} projectId={project.id} language={language} />
             <ProjectDirectReviewRoute key={`direct-review-${project.id}`} projectId={project.id} language={language} />
             {active === 'project' && <DesignCheckSettings key={`design-${project.id}`} projectId={project.id} />}
             {active === 'project' && <ProjectGitDefaults key={`git-${project.id}`} projectId={project.id} language={language} />}
-          </section>
-          <section id="settings-panel-agents" className="app-settings-panel" role="tabpanel" aria-labelledby="settings-tab-agents" hidden={active !== 'agents'}>
-            <div className="app-settings-panel-heading"><h3>{t.agents}</h3><p>{t.agentSettingsHint}</p>
-              <SettingsScope scope="device" language={language} /></div>
-            <button type="button" className="secondary-button" onClick={onOpenAgents} disabled={!onOpenAgents}>{t.openAgents}</button>
-          </section>
+          </>, 'project', t.permissionsHint)}
+          {panel('agents', active === 'agents' && <AgentSettings language={language} onOpen={onOpenAgents} onChanged={onAgentsChanged} />)}
           <section id="settings-panel-workflows" className="app-settings-panel" role="tabpanel" aria-labelledby="settings-tab-workflows" hidden={active !== 'workflows'}>
             {active === 'workflows' && <LocalWorkflowSettings key={project.id} projectId={project.id} path={project.path} language={language}
               onOpenWorkflows={onNavigate && (() => onNavigate('workflows'))} onOpenBoard={onNavigate && (() => onNavigate('board'))} />}
           </section>
-          <section id="settings-panel-browser" className="app-settings-panel" role="tabpanel" aria-labelledby="settings-tab-browser" hidden={active !== 'browser'}>
-            <div className="app-settings-panel-heading"><h3>{t.browserAccess}</h3><p>{t.browserAccessHint}</p>
-              <SettingsScope scope="project" language={language} path={project.path} /></div>
-            <AgentBrowserSettings key={project.id} projectId={project.id} language={language} />
-          </section>
-          <section id="settings-panel-team" className="app-settings-panel" role="tabpanel" aria-labelledby="settings-tab-team" hidden={active !== 'team'}>
-            <div className="app-settings-panel-heading"><h3>{t.sharing}</h3><p>{t.sharingHint}</p>
-              <SettingsScope scope="project" language={language} path={project.path} /></div>
-            {active === 'team' && teamLinked && <TeamPersonalPrompts key={project.id}
-              scope={{ projectId: project.id }} name={project.name} language={language} />}
-            <TeamBoardShare key={`team-board-${project.id}`} projectId={project.id} language={language} />
-          </section>
+          {panel('browser', <AgentBrowserSettings key={project.id} projectId={project.id} language={language} />, 'project', t.browserAccessHint)}
+          {panel('team', <TeamBoardShare key={`team-board-${project.id}`} projectId={project.id} language={language} />, 'project', t.sharingHint)}
         </> : null}
-        <section id="settings-panel-updates" className="app-settings-panel" role="tabpanel" aria-labelledby="settings-tab-updates" hidden={active !== 'updates'}>
-          <div className="app-settings-panel-heading"><h3>{t.updates}</h3>
-            <SettingsScope scope="device" language={language} /></div>
-          {active === 'updates' && <ReleaseBuildInfo language={language} team={sharedProject} />}
-        </section>
       </div>
     </div>
   </div>;

@@ -120,7 +120,7 @@ it('keeps named project choices when changing the device default and restores in
   await click('.assignment-form .secondary-button');
   expect(saveConversationAgent).toHaveBeenLastCalledWith({ agentId: null, scope: { projectId: 'p', role: 'design' } });
   expect(row('design')).toContain('three helper');
-  expect(row('design')).toContain('Workflow-Standard');
+  expect(row('design')).toContain('Standard für alle');
 });
 
 it('blocks missing programs, scopes team changes and preserves the previous assignment after denial', async () => {

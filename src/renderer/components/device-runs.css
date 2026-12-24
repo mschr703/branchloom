@@ -17,11 +17,8 @@ dialog.device-runs {
 .device-runs-limit p { margin-top: 3px; max-width: 58ch; }
 .device-runs-choice { display: grid; gap: 5px; color: var(--muted); font-size: 13px; }
 .device-run-limit { min-width: 0; }
-.device-run-settings > .device-run-limit { flex: 0 1 210px; }
 .device-run-limit select { min-width: 176px; font-size: 14px; }
 .device-run-limit p { margin-top: 6px; }
-.app-language-settings.question-jump-settings label { flex: 0 1 210px; display: flex; place-items: center start; gap: 8px; min-height: 34px; padding: 6px 0; background: none; box-shadow: none; font-size: 14px; }
-.app-language-settings.question-jump-settings input { position: static; flex: none; width: 16px; height: 16px; opacity: 1; }
 .device-runs ul { padding: 0; list-style: none; }
 .device-runs li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) 104px; align-items: center; gap: 4px 18px; padding: 11px 0; border-bottom: 1px solid var(--border); }
 .device-runs li:last-child { border-bottom: 0; padding-bottom: 0; }
@@ -49,7 +46,6 @@ dialog.device-runs {
   .device-runs header { padding: 12px 16px; }
   .device-runs-body { padding: 14px 16px 18px; }
   .device-runs-limit { grid-template-columns: minmax(0, 1fr); }
-  .device-run-settings > .device-run-limit { flex-basis: 100%; }
   .device-runs li { grid-template-columns: minmax(0, 1fr) auto; }
   .device-runs li .device-run-state { grid-column: 1 / -1; grid-row: 2; }
   .device-runs li button { min-height: 40px; }

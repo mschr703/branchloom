@@ -133,7 +133,7 @@ it('stops as soon as it is switched off and survives a failed reading', async ()
 it('offers the choice in the device settings in every language', async () => {
   for (const { value } of LANGUAGE_OPTIONS) {
     const t = questionJumpCopy(value);
-    for (const text of [t.title, t.hint, t.choice, t.jumped('Gleisplan')]) expect(text.trim()).not.toBe('');
+    for (const text of [t.title, t.hint, t.jumped('Gleisplan')]) expect(text.trim()).not.toBe('');
     expect(t.jumped('Gleisplan')).toContain('Gleisplan');
   }
   await act(async () => root.render(<QuestionJumpSetting language="de" />));

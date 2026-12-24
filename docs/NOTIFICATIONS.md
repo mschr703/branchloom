@@ -1,6 +1,6 @@
 # Notifications and sounds
 
-The bell lists open work of this device. On top of that, a person can choose a desktop notification, a sound, or both for single events. After an update every event is off, so nobody gets more notices than before.
+The bell lists open work of this device. On top of that, a person can choose a desktop notification, a sound, or both for single events. After an update every event is off, so nobody gets more notices than before. The choices are under **Settings → Notifications**. The gear in the bell opens the same page.
 
 | Event | Announced when |
 | --- | --- |

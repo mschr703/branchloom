@@ -1,6 +1,5 @@
-import { AgentIdentity } from './AgentIdentity';
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { flushSync } from 'react-dom';
+import { createPortal } from 'react-dom';
 import { currentReview, sameReview } from '../team-review-followup';
 import { PublishReviewFollowups, type ReviewFeed } from './ReviewFollowups';
 import { reviewText } from './review-followup-language';
@@ -10,14 +9,12 @@ import type { EventNoticeTarget } from '../../shared/event-notices';
 import type { GlobalInboxItem, GlobalInboxPage } from '../../shared/global-inbox';
 import type { ReleaseUpdateState } from '../../shared/release-update';
 import type { TeamProjectMessage } from '../../shared/team-project-discussion';
-import type { AgentPreset } from '../../shared/types';
 import { languageLocale, russianCountForm, type LanguagePreference } from '../language';
 import { inboxEntry } from './inbox-entry-language';
 import { notificationCopy } from './notification-language';
 import { teamMentionText } from './team-mentions-language';
 import { eventNoticeCopy } from './event-notice-language';
 import { planningText } from './project-planning-language';
-import { EventNoticeSettings } from './EventNoticeSettings';
 import { eventNoticeItem, useEventNotices } from '../event-notices';
 import { INBOX_CHANGED_EVENT } from '../decision-navigation';
 import { scheduleVisibleInboxRefresh } from '../inbox-refresh';
@@ -32,10 +29,9 @@ import { dismissTeamCardDueNotice, dueAssignedTeamCards, loadTeamCardDueNotices,
 import { clearTeamReminderState, dismissTeamReminder, dueTeamReminders, loadTeamReminderState,
   readTeamReminderPreferences, saveTeamReminderPreferences, snoozeTeamReminder,
   type TeamReminderAccount, type TeamReminderPreferences } from '../team-calendar-reminders';
-import { OPEN_NOTIFICATION_SETTINGS, readNotificationPreferences, saveNotificationPreferences, setAgentMuted, showInboxNotification,
-  type NotificationPreferences } from '../notification-preferences';
+import { readNotificationPreferences, saveNotificationPreferences, setAgentMuted, showInboxNotification } from '../notification-preferences';
 import { useBackgroundReminders, useClickedReminder } from '../background-reminders';
-import { BackgroundReminderSettings } from './BackgroundReminderSettings';
+import { NotificationSettings, useNotificationSettingsPlace, type NotificationPreference } from './NotificationSettings';
 import { ReleaseUpdateNotice } from './ReleaseUpdateNotice';
 import { CommunityNotice } from './CommunityNotice';
 import './notification-center.css';
@@ -197,12 +193,11 @@ export function hasActionableUpdate(state: ReleaseUpdateState | null): boolean {
   return Boolean(state?.availableVersion && ['available', 'blocked', 'error'].includes(state.phase));
 }
 
-const preferenceOptions = ['teamMessages', 'teamCardDue', 'agentRuns', 'workflows', 'reviews', 'updates'] as const satisfies readonly Exclude<keyof NotificationPreferences, 'mutedAgentIds'>[];
-
 type NotificationError = '' | 'calendarError' | 'teamError' | 'runError' | 'eventStale' | 'teamStale' | 'runStale' | 'accessError';
 
-export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussion, onOpenTeamCalendar, onOpenTeamCard, onTeamUnread,
+export function NotificationCenter({ onOpenSettings, onOpenItem, onOpenInbox, onOpenTeamDiscussion, onOpenTeamCalendar, onOpenTeamCard, onTeamUnread,
   activeProjectId, reminderAccount, teamsReady = true, completedWork = false, language = 'de' }: {
+  onOpenSettings?: () => void;
   completedWork?: boolean;
   /** False while the shared projects of this device are still loading. */
   teamsReady?: boolean;
@@ -226,10 +221,8 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
     return `${count} ${word}`;
   }
   const [open, setOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsPlace = useNotificationSettingsPlace();
   const [preferences, setPreferences] = useState(() => readNotificationPreferences(availableStorage()));
-  const [agents, setAgents] = useState<AgentPreset[]>([]);
-  const [agentsError, setAgentsError] = useState(false);
   const [page, setPage] = useState<GlobalInboxPage | null>(null);
   const [error, setError] = useState(false);
   const [seen, setSeen] = useState(() => readSeenNotifications(availableStorage()));
@@ -268,7 +261,7 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
   const [dueCardOpening, setDueCardOpening] = useState('');
   const eventText = eventNoticeCopy[language];
   const eventNotices = useEventNotices(language, preferences.mutedAgentIds, (target) => {
-    if (!target) { setSettingsOpen(false); setOpen(true); return; }
+    if (!target) { setOpen(true); return; }
     const known = eventNotices.status?.recent.find((item) => item.open.id === target.id);
     if (known) markSeen([eventNoticeItem(known)]);
     setOpen(false);
@@ -493,15 +486,6 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
   }, []);
 
   useEffect(() => {
-    if (!settingsOpen || typeof window.studio?.agents !== 'function') return;
-    let active = true;
-    void window.studio.agents().then((items) => {
-      if (active) { setAgents(items); setAgentsError(false); }
-    }).catch(() => { if (active) { setAgents([]); setAgentsError(true); } });
-    return () => { active = false; };
-  }, [settingsOpen]);
-
-  useEffect(() => {
     if (typeof window.studio?.onReleaseUpdateState !== 'function' || typeof window.studio?.releaseUpdateState !== 'function') return;
     let alive = true;
     const unsubscribe = window.studio.onReleaseUpdateState((next) => { if (alive) setUpdate(next); });
@@ -527,15 +511,6 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
     document.addEventListener('keydown', escape);
     return () => { document.removeEventListener('mousedown', outside); document.removeEventListener('keydown', escape); };
   }, [open]);
-
-  useEffect(() => {
-    const show = () => {
-      flushSync(() => { setOpen(true); setSettingsOpen(true); });
-      root.current?.querySelector<HTMLInputElement>('.notification-preferences input')?.focus();
-    };
-    window.addEventListener(OPEN_NOTIFICATION_SETTINGS, show);
-    return () => window.removeEventListener(OPEN_NOTIFICATION_SETTINGS, show);
-  }, []);
 
   function markSeen(items: Array<Pick<GlobalInboxItem, 'id' | 'recordedAt'>>) {
     setSeen((current) => recordSeenNotifications(availableStorage(), current, items));
@@ -567,7 +542,7 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
     !seen.includes(notificationFingerprint(eventNoticeItem(item))));
   const badge = unseen + newEvents.length + unreadRuns.length + calendarNotices.length + dueCards.length + updateCount;
   const label = t.notifications;
-  function changePreference(key: Exclude<keyof NotificationPreferences, 'mutedAgentIds'>, value: boolean) {
+  function changePreference(key: NotificationPreference, value: boolean) {
     setPreferences((current) => {
       const next = { ...current, [key]: value };
       saveNotificationPreferences(availableStorage(), next);
@@ -650,6 +625,9 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
   }, [calendarNotices, publish, Boolean(onOpenTeamDiscussion), Boolean(onOpenTeamCalendar)]);
 
   return <div className="notification-center" ref={root}>
+    {settingsPlace && createPortal(<NotificationSettings language={language} preferences={preferences} onPreference={changePreference} onAgent={changeAgentPreference}
+      events={eventNotices.status} eventsFailed={eventNotices.failed} onEvents={change => { void eventNotices.save(change); }}
+      reminders={reminderPreferences} onReminders={changeReminderPreferences} background={background} />, settingsPlace)}
     <button ref={trigger} className="icon-button notification-trigger" type="button" title={label}
       aria-label={`${label}${badge ? `: ${newCount(badge)}` : ''}`}
       aria-expanded={open} aria-haspopup="dialog" onClick={() => {
@@ -659,39 +637,7 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
       <Bell size={17} aria-hidden="true" />{badge ? <span className="notification-count" aria-hidden="true">{badge > 99 ? '99+' : badge}</span> : null}
     </button>
     {open ? <section className="notification-panel" role="dialog" aria-label={label}>
-      <header className="notification-heading"><h2>{label}</h2><div className="notification-heading-actions"><button type="button" className="icon-button" aria-label={t.settings} aria-expanded={settingsOpen} onClick={() => setSettingsOpen((value) => !value)}><SlidersHorizontal size={16} /></button><button type="button" className="icon-button" aria-label={t.close} onClick={() => { setOpen(false); trigger.current?.focus(); }}><X size={16} /></button></div></header>
-      {settingsOpen ? <fieldset className="notification-preferences"><legend>{t.showFor}</legend>{preferenceOptions.map((option) => <label key={option}><input type="checkbox" checked={preferences[option]} onChange={(event) => changePreference(option, event.target.checked)} /><span>{t[option]}</span></label>)}
-        {agents.length || agentsError ? <div className="notification-agent-settings"><strong>{t.agentNotices}</strong>
-          {agentsError ? <p role="status">{t.agentError}</p> : agents.map((agent) =>
-            <label key={agent.id}><input type="checkbox" checked={!preferences.mutedAgentIds.includes(agent.id)} onChange={(event) => changeAgentPreference(agent.id, event.target.checked)} /><AgentIdentity agent={agent} /></label>)}
-          <p>{t.agentHint}</p></div> : null}
-        {eventNotices.status ? <EventNoticeSettings status={eventNotices.status} failed={eventNotices.failed} language={language}
-          onSave={(change) => { void eventNotices.save(change); }} /> : null}
-        <div className="notification-calendar-settings"><strong>{t.calendarReminders}</strong>
-          <label><input type="checkbox" checked={reminderPreferences.enabled} onChange={(event) =>
-            changeReminderPreferences({ enabled: event.currentTarget.checked })} />
-            <span>{t.remindMe}</span></label>
-          <label className="notification-reminder-field"><span>{t.lead}</span>
-            <select value={reminderPreferences.leadMinutes} disabled={!reminderPreferences.enabled} onChange={(event) =>
-              changeReminderPreferences({ leadMinutes: Number(event.currentTarget.value) as TeamReminderPreferences['leadMinutes'] })}>
-              <option value={0}>{t.atStart}</option>
-              {[5, 15, 30, 60, 1440].map(minutes => {
-                const unit = minutes < 60 ? 'minute' : minutes === 60 ? 'hour' : 'day';
-                return <option key={minutes} value={minutes}>{new Intl.NumberFormat(locale, { style: 'unit', unit })
-                  .format(minutes < 60 ? minutes : 1)}</option>;
-              })}</select></label>
-          <div className="notification-reminder-quiet"><span>{t.quiet}</span>
-            <label><span>{t.from}</span><input type="time" value={reminderPreferences.quietStart}
-              disabled={!reminderPreferences.enabled && !preferences.teamCardDue} onChange={(event) =>
-                changeReminderPreferences({ quietStart: event.currentTarget.value })} /></label>
-            <label><span>{t.until}</span><input type="time" value={reminderPreferences.quietEnd}
-              disabled={!reminderPreferences.enabled && !preferences.teamCardDue} onChange={(event) =>
-                changeReminderPreferences({ quietEnd: event.currentTarget.value })} /></label></div>
-          <p>{t.scopeHint}</p>
-          <BackgroundReminderSettings status={background.status} paused={!reminderPreferences.enabled} language={language}
-            onSave={background.save} onRefresh={background.refresh} />
-        </div>
-        <p>{t.deviceHint}</p></fieldset> : null}
+      <header className="notification-heading"><h2>{label}</h2><div className="notification-heading-actions">{onOpenSettings && <button type="button" className="icon-button" aria-label={t.settings} title={t.settings} onClick={() => { setOpen(false); onOpenSettings(); }}><SlidersHorizontal size={16} /></button>}<button type="button" className="icon-button" aria-label={t.close} onClick={() => { setOpen(false); trigger.current?.focus(); }}><X size={16} /></button></div></header>
       {clickedError ? <p className="notification-error" role="status">{t[clickedError]}</p> : null}
       {preferences.updates && update && update.phase !== 'unsupported' && update.phase !== 'current' && !showUpdateDock ? <ReleaseUpdateNotice state={update} onState={setUpdate} language={language} /> : null}
       {reminderPreferences.enabled && activeProjectId && onOpenTeamCalendar &&

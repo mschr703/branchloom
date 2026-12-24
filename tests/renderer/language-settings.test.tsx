@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { NotificationCenter } from '../../src/renderer/components/NotificationCenter';
+import { NotificationSettingsPlace } from '../../src/renderer/components/NotificationSettings';
 import { ReleaseUpdateNotice } from '../../src/renderer/components/ReleaseUpdateNotice';
 import { App } from '../../src/renderer/App';
 import { ProjectSettingsView } from '../../src/renderer/components/ProjectSettingsView';
@@ -139,11 +140,10 @@ describe('application language', () => {
     const host = document.createElement('div'); document.body.append(host);
     const root = createRoot(host);
     const render = (language: LanguagePreference) => act(async () => root.render(
-      <NotificationCenter language={language} onOpenItem={() => undefined} onOpenInbox={() => undefined} />));
+      <><NotificationCenter language={language} onOpenItem={() => undefined} onOpenInbox={() => undefined} /><NotificationSettingsPlace /></>));
     try {
       await render('de');
       await act(async () => host.querySelector<HTMLButtonElement>('.notification-trigger')!.click());
-      await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Mitteilungen anpassen"]')!.click());
       for (const [language, heading, settings, error] of [
         ['en', 'Notifications', 'Team calendar reminders', 'Notifications could not be loaded.'],
         ['fr', 'Notifications', 'Rappels du calendrier d’équipe', 'Impossible de charger les notifications.'],
@@ -152,7 +152,7 @@ describe('application language', () => {
       ] as const) {
         await render(language);
         expect(host.querySelector('[role="dialog"]')?.getAttribute('aria-label')).toBe(heading);
-        expect(host.querySelector('.notification-calendar-settings strong')?.textContent).toBe(settings);
+        expect(host.querySelector('.notification-calendar-settings h4')?.textContent).toBe(settings);
         expect(host.querySelector('[role="alert"]')?.textContent).toBe(error);
         expect(host.querySelector('.notification-calendar-settings select')?.textContent).not.toContain('1 Std.');
       }

@@ -55,9 +55,9 @@ it('updates conversation assignments on a language change without querying the C
   </UiLanguageContext.Provider>));
   try {
     await render('en');
-    expect(host.textContent).toContain('Workflow default');
+    expect(host.textContent).toContain('Default for all');
     await render('fr');
-    expect(host.textContent).toContain('Profil par défaut du flux');
+    expect(host.textContent).toContain('Par défaut pour tous');
     expect(host.textContent).toContain(agent.name);
     expect(read).toHaveBeenCalledTimes(2);
   } finally { await act(async () => root.unmount()); vi.unstubAllGlobals(); }

@@ -1,0 +1,8 @@
+.prompt-settings ul { margin: 4px 0 0; padding: 0; list-style: none; }
+.prompt-settings li { display: grid; grid-template-columns: minmax(120px, 200px) minmax(0, 1fr); gap: 4px 20px; padding: 10px 0; font-size: 14px; line-height: 1.4; }
+.prompt-settings li + li { border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+.prompt-settings li strong { font-weight: 600; }
+.prompt-settings li span { display: -webkit-box; overflow: hidden; color: var(--muted); font-size: 13px; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.setting-group .prompt-settings-empty { display: flex; align-items: center; gap: 9px; padding: 10px 0; }
+.prompt-settings-empty svg { flex: none; }
+@media (max-width: 600px) { .prompt-settings li { grid-template-columns: minmax(0, 1fr); } }

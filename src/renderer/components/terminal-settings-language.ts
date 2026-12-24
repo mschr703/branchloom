@@ -1,0 +1,38 @@
+import type { LanguagePreference } from '../language';
+
+const line = (de: string, en: string, fr: string, zh: string, ru: string) => ({ de, en, fr, 'zh-CN': zh, ru });
+const texts = {
+  title: line('Aussehen', 'Appearance', 'Apparence', '外观', 'Вид'),
+  hint: line('Gilt für alle Terminals auf diesem Gerät, auch für die der Agenten. Offene Terminals ändern sich sofort.',
+    'Applies to every terminal on this device, including those of agents. Open terminals change at once.',
+    'S’applique à tous les terminaux de cet appareil, y compris ceux des agents. Les terminaux ouverts changent aussitôt.',
+    '适用于此设备上的所有终端，包括智能体的终端。已打开的终端会立即更新。',
+    'Действует для всех терминалов на этом устройстве, включая терминалы агентов. Открытые терминалы меняются сразу.'),
+  reset: line('Zurücksetzen', 'Reset', 'Réinitialiser', '重置', 'Сбросить'),
+  preview: line('Vorschau', 'Preview', 'Aperçu', '预览', 'Предпросмотр'),
+  colors: line('Farben', 'Colors', 'Couleurs', '颜色', 'Цвета'),
+  dark: line('Dunkel', 'Dark', 'Sombre', '深色', 'Тёмные'),
+  light: line('Hell', 'Light', 'Clair', '浅色', 'Светлые'),
+  app: line('Wie die App', 'Like the app', 'Comme l’app', '跟随应用', 'Как приложение'),
+  size: line('Schriftgröße', 'Font size', 'Taille de police', '字号', 'Размер шрифта'),
+  sizeHint: line('Größere Schrift lässt weniger Zeichen in eine Zeile.', 'Larger text fits fewer characters in a line.',
+    'Une police plus grande laisse moins de caractères par ligne.', '字号越大，每行可显示的字符越少。', 'Чем крупнее шрифт, тем меньше знаков в строке.'),
+  font: line('Schriftart', 'Font', 'Police', '字体', 'Шрифт'),
+  fontHint: line('Zur Auswahl stehen Schriften, die auf diesem Gerät installiert sind.', 'Only fonts installed on this device are listed.',
+    'Seules les polices installées sur cet appareil sont proposées.', '仅列出此设备上已安装的字体。', 'Показаны только шрифты, установленные на этом устройстве.'),
+  usual: line('Standard', 'Standard', 'Standard', '默认', 'Стандартный'),
+  missing: line('{0} (nicht installiert)', '{0} (not installed)', '{0} (non installée)', '{0}（未安装）', '{0} (не установлен)'),
+  cursor: line('Cursor', 'Cursor', 'Curseur', '光标', 'Курсор'),
+  block: line('Block', 'Block', 'Bloc', '方块', 'Блок'),
+  bar: line('Strich', 'Bar', 'Barre', '竖线', 'Черта'),
+  underline: line('Unterstrich', 'Underline', 'Souligné', '下划线', 'Подчёркивание'),
+  blink: line('Cursor blinkt', 'Blinking cursor', 'Curseur clignotant', '光标闪烁', 'Мигающий курсор'),
+  work: line('Arbeiten', 'Working', 'Utilisation', '使用', 'Работа'),
+  scrollback: line('Zeilen zum Zurückblättern', 'Lines to scroll back', 'Lignes conservées pour remonter', '可回滚的行数', 'Строк для прокрутки назад'),
+  scrollbackHint: line('Mehr Zeilen brauchen mehr Arbeitsspeicher.', 'More lines need more memory.', 'Plus de lignes consomment plus de mémoire.', '行数越多，占用内存越多。', 'Чем больше строк, тем больше памяти.'),
+  shell: line('Shell für eigene Befehle', 'Shell for your commands', 'Shell pour vos commandes', '自己命令使用的 Shell', 'Оболочка для своих команд'),
+  shellHint: line('Damit startet das Projekt-Terminal. Vor dem Start kannst du sie weiter wechseln.', 'The project terminal starts with it. You can still switch before each start.',
+    'Le terminal du projet démarre avec elle. Vous pouvez encore en changer avant chaque démarrage.', '项目终端默认使用它启动。启动前仍可切换。', 'С ней запускается терминал проекта. Перед запуском её можно сменить.'),
+  cmd: line('Eingabeaufforderung (cmd)', 'Command Prompt (cmd)', 'Invite de commandes (cmd)', '命令提示符 (cmd)', 'Командная строка (cmd)'),
+};
+export const terminalSettingsText = (language: LanguagePreference) => (key: keyof typeof texts, value = '') => texts[key][language].replace('{0}', () => value);

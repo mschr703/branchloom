@@ -194,7 +194,8 @@ export function App() {
     setCurrentView(destination);
     return true;
   }, [canLeaveCurrentView]);
-  const [settingsSection, setSettingsSection] = useState<SettingsSection>('app');
+  // The number changes with every request, so an open settings page moves to the wanted section too.
+  const [settingsTarget, setSettingsTarget] = useState<{ section?: SettingsSection; key: number }>({ key: 0 });
   const [privateManager, setPrivateManager] = useState(false);
   const [privateChatWork, setPrivateChatWork] = useState(false);
   // This conversation waits behind other tabs, pages and a closed chat. Only leaving the project ends it.
@@ -338,8 +339,8 @@ export function App() {
   const viewAreaRef = useRef<HTMLDivElement>(null);
   const focusBeforeSearch = useRef<HTMLElement | null>(null);
 
-  function openSettings(section: SettingsSection = 'app') {
-    if (setView('settings')) setSettingsSection(section);
+  function openSettings(section?: SettingsSection) {
+    if (setView('settings')) setSettingsTarget(({ key }) => ({ section, key: key + 1 }));
   }
 
 
@@ -1152,7 +1153,7 @@ export function App() {
       .map(item => ({ key: item.id, cardId: item.cardId, sessionId: item.source === 'local' ? item.sessionId : undefined, runId: item.runId,
         agent: item.agentName, card: item.cardTitle }))}
     onManager={openPrivatePrompt} onRun={openRunPrompt} /> : null;
-  const settings = { language, onLanguageChange: setLanguage, theme, onThemeChange: setTheme, onNavigate: setView };
+  const settings = { language, onLanguageChange: setLanguage, theme, onThemeChange: setTheme, onNavigate: setView, initialSection: settingsTarget.section };
   const common = {
     // The persistent chat host below also holds unsent messages while docked.
     chat: () => null,
@@ -1215,7 +1216,7 @@ export function App() {
       agents: () => <SharedAgentView {...scope} libraryTarget={libraryTarget} onOpenConversation={setView} onNavigate={setView} onOpenManager={openTeamManager} />,
       terminal: () => <TeamTerminalView {...scope} onOpenTeam={() => setView('team')} onOpenAgents={openAgents}
         projects={teamProjects.projects} onOpenProject={project => chooseSharedProject(project, 'terminal')} />,
-      settings: () => <ProjectSettingsView {...settings} sharedProject={{ ...scope, projectName: target.projectName }}
+      settings: () => <ProjectSettingsView key={settingsTarget.key} {...settings} sharedProject={{ ...scope, projectName: target.projectName }}
         onOpenAgents={openAgents} onOpenTeam={() => setView('team')} onOpenWorkflows={() => setView('workflows')} />,
     };
   }
@@ -1251,7 +1252,7 @@ export function App() {
       agents: () => <>{taskDraftReturn?.projectId === snapshot.project.id ? <div className="first-run-settings-back"><button className="secondary-button" type="button" onClick={() => setView('board')}>{text.backToDraft}</button></div> : null}<AgentView libraryTarget={libraryTarget} snapshot={snapshot} mutate={mutate} onOpenConversation={target => {
         if (setView(target) && target === 'design') setStartDesignChat(true);
       }} onOpenBrowserSettings={() => openSettings('browser')} /></>,
-      settings: () => <ProjectSettingsView project={snapshot.project} teamLinked={Boolean(localLink?.workspaceId)} language={language} onLanguageChange={setLanguage} initialSection={settingsSection} onOpenAgents={() => setView('agents')} onNavigate={setView} theme={theme} onThemeChange={setTheme} />,
+      settings: () => <ProjectSettingsView project={snapshot.project} teamLinked={Boolean(localLink?.workspaceId)} language={language} onLanguageChange={setLanguage} key={settingsTarget.key} initialSection={settingsTarget.section} onOpenAgents={() => setView('agents')} onAgentsChanged={() => void refresh().catch(() => undefined)} onNavigate={setView} theme={theme} onThemeChange={setTheme} />,
       terminal: () => <CommandTerminalView key={snapshot.project.id} projectId={snapshot.project.id} projectPath={snapshot.project.path} columns={snapshot.columns} onOpenCard={async (card) => { await refresh(); navigateToEntity('card', card.id); }} />,
       design: () => <DesignInspectionView key={snapshot.project.id} projectId={snapshot.project.id} workspaceId={localLink?.workspaceId}
         registerLeaveGuard={register.design} onOpenAgents={() => setView('agents')} active={!resultPage && !creatingProject && !searchOpen} cards={snapshot.cards} startCardId={designCardId} startChat={startDesignChat} onOpenQaSetup={navigateToQaSetup} onOpenQaReport={navigateToQaReport} columns={snapshot.columns} queueState={snapshot.queue.state} onOpenCard={async (id) => { await refresh(); navigateToEntity('card', id); }} onCreated={refresh} />,
@@ -1267,7 +1268,7 @@ export function App() {
     const render = routes?.[view] ?? (view === 'team' || view === 'browser' || view === 'calendar' ? common[view]
       : !projectId && view === 'settings' ? () => <>
         <div className="first-run-settings-back"><button className="secondary-button" type="button" onClick={() => setView('board')}>{ui('backToStart')}</button></div>
-        <ProjectSettingsView {...settings} />
+        <ProjectSettingsView key={settingsTarget.key} {...settings} />
       </> : undefined);
     if (render) {
       const title = shared ? sharedViewName(view, language) : viewName(view, language);
@@ -1370,7 +1371,7 @@ export function App() {
               else if (feed.unread && !guards.current.chat) showFeed();
               else setView('chat');
             }} />}
-          <NotificationCenter language={language} activeProjectId={navigationProjectId} onOpenItem={openGlobalItem} onTeamUnread={setTeamUnread}
+          <NotificationCenter language={language} activeProjectId={navigationProjectId} onOpenItem={openGlobalItem} onOpenSettings={() => openSettings('notices')} onTeamUnread={setTeamUnread}
             teamsReady={!teamProjects.loading}
             completedWork={hasCompletedWork(localSnapshot)}
             reminderAccount={connection && !accessLost ? { workspaceId: connection.workspaceId, memberId: connection.memberId } : null}

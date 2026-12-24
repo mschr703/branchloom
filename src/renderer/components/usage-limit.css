@@ -4,11 +4,9 @@
 .usage-limit-error { flex-basis: 100%; margin: 0; color: var(--danger); font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
 .session-recovery > .usage-limit-wait { padding: 4px 0 10px; border-bottom: 1px solid var(--border); }
 
-.limit-continue-choice { min-width: 0; font-size: 14px; }
-.app-language-settings .limit-continue-choice { flex: 0 1 210px; }
-.app-language-settings.limit-continue-settings .limit-continue-choice label, .device-runs .limit-continue-choice label { display: flex; align-items: center; justify-content: start; gap: 8px; min-height: 34px; padding: 6px 0; border: 0; background: none; box-shadow: none; font-size: inherit; font-weight: inherit; }
-.app-language-settings .limit-continue-choice input, .device-runs .limit-continue-choice input { position: static; flex: none; width: 16px; height: 16px; opacity: 1; }
-.limit-continue-choice [role=alert] { margin: 4px 0 0; color: var(--danger); font-size: 13px; }
+.device-runs-limit .limit-continue-settings { grid-column: 1 / -1; }
+.setting-group > :is(.limit-continue-settings, .limit-continue-settings + .setting-row) { border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+.limit-continue-settings [role=alert] { margin: 0 0 8px; color: var(--danger); font-size: 13px; }
 
 .limit-continue-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; padding: 9px 28px; border-bottom: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 13px; line-height: 1.45; }
 .limit-continue-notice p { flex: 1 1 380px; max-width: 92ch; margin: 0; }

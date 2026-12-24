@@ -1,13 +1,9 @@
-import { ArrowRight, LockKeyhole } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { ArrowRight } from 'lucide-react';
 import type { LanguagePreference } from '../language';
 import type { SharedProjectTarget } from '../use-team-projects';
 import { useTeamProjectRead, type TeamProjectAccess, type TeamReadScope } from './useTeamProjectRead';
 import { settingsCopy } from './settings-language';
 import { SettingsScope } from './SettingsSearch';
-import { PersonalPrompts } from './PersonalPrompts';
-import { personalPromptText } from './personal-prompt-language';
-import { teamPromptText } from './team-prompt-language';
 import { namedProjectOwner, TeamProjectProfile } from './TeamProjectProfile';
 import './shared-project-settings.css';
 
@@ -46,42 +42,6 @@ async function readSection(section: Section, scope: Required<TeamReadScope>, { m
     automatic: board.columns.every(column => typeof column.startsAgent === 'boolean') ? automatic : null } as const;
 }
 
-export function TeamPersonalPrompts({ scope, name, language }: {
-  scope: Required<TeamReadScope> | { projectId: string }; name: string; language: LanguagePreference;
-}) {
-  const [open, setOpen] = useState<Required<TeamReadScope>>();
-  const [loading, setLoading] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const t = personalPromptText(language);
-  async function show() {
-    if ('workspaceId' in scope) return setOpen(scope);
-    // A project hosted here only appears in the local switcher. Resolve its owner on demand.
-    setLoading(true);
-    setFailed(false);
-    try {
-      const hosted = await window.studio.hostedTeamProject(scope.projectId);
-      const owners = hosted?.members.filter(m => m.role === 'owner' && m.revokedAt === null);
-      if (!hosted || hosted.projectId !== scope.projectId || !owners || owners.length !== 1 ||
-          owners[0]!.workspaceId !== hosted.workspaceId) return setFailed(true);
-      setOpen({ projectId: scope.projectId, workspaceId: hosted.workspaceId, expectedMemberId: owners[0]!.id });
-    } catch { setFailed(true); }
-    finally { setLoading(false); }
-  }
-  return <>
-    <p>
-      <button ref={trigger} type="button" className="secondary-button" aria-haspopup="dialog" disabled={loading} onClick={() => void show()}>
-        <LockKeyhole size={15} aria-hidden="true" /> {t('library')}
-      </button>{' '}
-      <small>{t('scope')}. {teamPromptText(language)('sharing')}</small>
-    </p>
-    {failed && <p role="alert">{t('unavailable')}</p>}
-    {open && <PersonalPrompts scope={{ projectId: open.projectId, team: {
-      workspaceId: open.workspaceId, expectedMemberId: open.expectedMemberId,
-    } }} project={name} blocked={false} close={() => { setOpen(undefined); trigger.current?.focus(); }} />}
-  </>;
-}
-
 export function SharedProjectSettings({ project, section, language, onOpen }: {
   project: SharedProjectTarget; section: Section; language: LanguagePreference; onOpen?: () => void;
 }) {
@@ -113,8 +73,6 @@ export function SharedProjectSettings({ project, section, language, onOpen }: {
       : data.section === 'team' ? <>
         {!data.archived && <TeamProjectProfile scope={data.scope} name={data.projectName} onSaved={refresh}
           editable={data.role === 'owner' && data.edit} showContact ownerName={data.ownerName} />}
-        {!data.archived && typeof window.studio.personalPrompts === 'function' &&
-          <TeamPersonalPrompts key={data.scope.expectedMemberId} scope={data.scope} name={data.projectName} language={language} />}
         <p>{data.count === 1 ? t.oneMember : t.memberCount.replace('{count}', String(data.count))}</p>
         <h4>{t.yourPermissions} · <bdi>{data.name}</bdi> · {t[data.role]}</h4>
         <dl>{rights.map(right => {

@@ -12,6 +12,7 @@ import { queueMissingCode, queueMissingCodeText, WAITING_GIT_INTEGRATION } from 
 import { queueWidth } from './queue-width';
 import type { StudioStore } from './store';
 import { limitedQueues, limitedWorkflows } from './usage-limit-route';
+import { keepAwakeEnabled } from './keep-awake';
 import { limitContinueEnabled, limitWaits, shownLimitWait } from './usage-limit-wait';
 
 const SHOWN_PAUSED = 50;
@@ -171,7 +172,7 @@ export function deviceRunOverview(store: StudioStore): DeviceRunOverview {
         running: running.filter(run => run.kind === 'session' && run.projectId === projectId).length,
         effective: limit !== null && limit <= own.value ? { value: limit, source: 'device' } : own };
     }).sort((left, right) => left.projectName.localeCompare(right.projectName));
-    return { observedAt: new Date().toISOString(), limit, answerPauseMinutes: answerPauseMinutes(store.db), limitContinue: limitContinueEnabled(store.db), occupied: deviceRunCount(store.db), running, waiting,
+    return { observedAt: new Date().toISOString(), limit, answerPauseMinutes: answerPauseMinutes(store.db), limitContinue: limitContinueEnabled(store.db), keepAwake: keepAwakeEnabled(store.db), occupied: deviceRunCount(store.db), running, waiting,
       leftovers: leftoverRows(store, projects), paused: paused.slice(0, SHOWN_PAUSED), morePaused: Math.max(0, paused.length - SHOWN_PAUSED), projects: limits };
   })();
 }

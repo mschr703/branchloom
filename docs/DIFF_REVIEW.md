@@ -20,7 +20,7 @@ Unter der Auswahl steht immer, von welchem Stand der Vergleich ausgeht. Die beid
 - **Zeilen umbrechen** zeigt lange Zeilen vollständig. Ohne Umbruch bewegt eine Leiste am Ende der Datei beide Spalten zusammen.
 - Die Dateiliste steht flach oder nach Ordnern. Sie sortiert nach Name, Status, Größe der Änderung (meiste geänderte Zeilen zuerst) oder Dateiendung.
 
-Diese Einstellungen gelten für dieses Gerät und bleiben nach einem Neustart erhalten. Sie ändern nichts an Git, am Projekt oder für andere Teammitglieder.
+Dieselben Einstellungen stehen unter **Einstellungen → Änderungen**. Sie gelten für dieses Gerät und bleiben nach einem Neustart erhalten. Sie ändern nichts an Git, am Projekt oder für andere Teammitglieder.
 
 ## Ergebnisse aus dem Team
 

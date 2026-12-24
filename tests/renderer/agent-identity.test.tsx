@@ -94,7 +94,7 @@ it('keeps the existing profile editor and saves or clears a role without changin
       mutate={(action) => action()} />); });
     expect(teamManagerSettings).toHaveBeenCalledWith('ws');
     expect(mount.querySelector('.team-manager-settings summary')?.textContent).toContain('Team-Manager');
-    expect(mount.querySelector('.agent-capability-select')?.textContent).toContain('Fähigkeitsbelege anzeigen für');
+    expect(mount.querySelector('.agent-capability-select')?.textContent).toContain('Bisherige Aktionen von');
     expect(mount.querySelector('.agent-capability-select option')?.textContent).toBe(agentOptionLabel(profile));
     for (const value of ['research', '']) {
       await act(async () => { mount.querySelector<HTMLElement>('.preset-item .agent-identity__name')!.click(); });

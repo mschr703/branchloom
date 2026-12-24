@@ -109,6 +109,8 @@ export interface DeviceRunOverview {
   answerPauseMinutes: number | null;
   /** Continue by itself after a usage limit. */
   limitContinue: boolean;
+  /** Keep this computer from falling asleep by itself while an agent works. */
+  keepAwake: boolean;
   occupied: number;
   running: DeviceRunning[];
   waiting: DeviceWaiting[];

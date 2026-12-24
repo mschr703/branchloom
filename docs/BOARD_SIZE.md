@@ -1,6 +1,6 @@
 # Boardgröße
 
-**Einstellungen › Darstellung & Sprache › Boardgröße** oder im Board **Weitere Aktionen › Boardgröße**. Alles gilt nur auf diesem Gerät, dort für alle Boards, und bleibt nach einem Neustart. Die gemeinsamen Spalten ändern sich nie: Zwei Personen können dasselbe Teamboard verschieden breit sehen. Nach einem Update sieht das Board aus wie vorher, bis jemand etwas ändert.
+**Einstellungen › Board** oder im Board **Weitere Aktionen › Boardgröße**. Alles gilt nur auf diesem Gerät, dort für alle Boards, und bleibt nach einem Neustart. Die gemeinsamen Spalten ändern sich nie: Zwei Personen können dasselbe Teamboard verschieden breit sehen. Nach einem Update sieht das Board aus wie vorher, bis jemand etwas ändert.
 
 ## Spaltenbreite
 

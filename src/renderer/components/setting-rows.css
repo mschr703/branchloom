@@ -1,0 +1,51 @@
+.setting-group { padding: 20px 0 14px; border-bottom: 1px solid var(--border); color: var(--text); }
+.setting-group-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding-bottom: 6px; }
+.setting-group-heading > button { flex: none; }
+.setting-group h4 { margin: 0; font-size: 15px; font-weight: 620; }
+.setting-group p { max-width: 62ch; margin: 3px 0 0; color: var(--muted); font-size: 13px; line-height: 1.45; }
+
+.setting-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 28px; min-height: 44px; padding: 9px 0; font-size: 14px; line-height: 1.4; }
+label.setting-row { cursor: pointer; }
+.setting-row + .setting-row { border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+.setting-row:has(input:disabled) { cursor: default; }
+.setting-row-label { min-width: 0; color: var(--text); }
+.setting-row small { display: block; max-width: 62ch; margin-top: 2px; color: var(--muted); font-size: 13px; line-height: 1.45; }
+.setting-row > div { min-width: 0; }
+.setting-group > [role='alert'], .setting-row [role='alert'] { color: var(--danger); }
+.setting-group > [role='status']:empty { display: none; }
+.setting-row select { min-width: 150px; max-width: 100%; min-height: 34px; font: inherit; font-size: 13px; }
+
+/* As specific as the general rule for checkboxes, so that a switch keeps its own shape. */
+:root[data-theme] input[type='checkbox'].setting-switch {
+  appearance: none; position: relative; flex: none; width: 36px; height: 20px; min-height: 0; margin: 0; padding: 0;
+  border: 1px solid var(--muted); border-radius: 10px; background: transparent; cursor: pointer;
+  transition: background-color .14s ease-out, border-color .14s ease-out;
+}
+:root[data-theme] input[type='checkbox'].setting-switch::after {
+  content: ''; position: absolute; top: 3px; left: 3px; width: 12px; height: 12px; border-radius: 50%; background: var(--muted);
+  transition: transform .14s ease-out, background-color .14s ease-out;
+}
+:root[data-theme] input[type='checkbox'].setting-switch:checked { border-color: var(--focus); background: var(--focus); }
+:root[data-theme] input[type='checkbox'].setting-switch:checked::after { background: var(--surface); transform: translateX(16px); }
+:root[data-theme] input[type='checkbox'].setting-switch:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+:root[data-theme] input[type='checkbox'].setting-switch:disabled { opacity: .5; cursor: default; }
+
+.setting-choice { display: inline-flex; flex-wrap: wrap; gap: 3px; padding: 3px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface-2); }
+.setting-choice label { position: relative; cursor: pointer; }
+.setting-choice input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; opacity: 0; cursor: pointer; }
+.setting-choice label > span { display: grid; place-items: center; min-width: 62px; min-height: 28px; padding: 3px 11px; border-radius: 4px; color: var(--muted); font-size: 13px; }
+.setting-choice label:hover > span { color: var(--text); }
+.setting-choice input:checked + span { background: var(--surface); box-shadow: 0 1px 3px #00000016; color: var(--text); font-weight: 600; }
+.setting-choice input:focus-visible + span { outline: 2px solid var(--focus); outline-offset: 1px; }
+
+@media (max-width: 600px) {
+  .setting-row:not(:has(.setting-switch)) { grid-template-columns: minmax(0, 1fr); }
+  .setting-row select { width: 100%; min-height: 44px; }
+  .setting-choice label { flex: 1 1 auto; }
+  .setting-choice label > span { min-height: 38px; }
+}
+@media (forced-colors: active) {
+  :root[data-theme] input[type='checkbox'].setting-switch { appearance: auto; }
+  :root[data-theme] input[type='checkbox'].setting-switch::after { content: none; }
+  .setting-choice input:checked + span { outline: 2px solid Highlight; outline-offset: -2px; }
+}

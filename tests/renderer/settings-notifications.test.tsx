@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { NotificationCenter } from '../../src/renderer/components/NotificationCenter';
 import { ProjectSettingsView } from '../../src/renderer/components/ProjectSettingsView';
+import { readNotificationPreferences } from '../../src/renderer/notification-preferences';
 import { findSettings } from '../../src/renderer/settings-search';
 
 let host: HTMLDivElement;
@@ -17,13 +18,17 @@ const search = async (value: string) => {
 };
 const dialog = () => host.querySelector('.notification-panel');
 
+const press = async (selector: string) => act(async () => host.querySelector<HTMLButtonElement>(selector)!.click());
+const openSettings = vi.fn();
+
 beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('studio', { globalInboxItems: vi.fn().mockResolvedValue({ items: [], hasMore: false, limitReached: false }) });
   Element.prototype.scrollIntoView = vi.fn();
+  openSettings.mockReset();
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
   await act(async () => root.render(<>
-    <NotificationCenter onOpenItem={vi.fn()} onOpenInbox={vi.fn()} /><ProjectSettingsView />
+    <NotificationCenter onOpenSettings={openSettings} onOpenItem={vi.fn()} onOpenInbox={vi.fn()} /><ProjectSettingsView />
   </>));
 });
 afterEach(async () => {
@@ -38,24 +43,23 @@ it('finds reminders and notices in every kind of project', () => {
   }
 });
 
-it('opens the notification settings themselves and hands the focus back on Escape', async () => {
-  expect(dialog()).toBeNull();
+it('leads from the search to the first choice, and the bell follows it at once', async () => {
   await search('Ruhezeit');
-  const hit = host.querySelector<HTMLElement>('[role="option"]')!;
-  await act(async () => {
-    // A real click also sends mousedown, which closes an open panel.
-    hit.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
-    hit.click();
-  });
-  const settings = dialog()!.querySelector('.notification-preferences')!;
-  expect(document.activeElement).toBe(settings.querySelector('input'));
-  await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+  await press('[role="option"]');
+  const panel = host.querySelector('#settings-panel-notices')!;
+  expect(panel.hasAttribute('hidden')).toBe(false);
+  expect(panel.querySelector('.notification-kinds')!.contains(document.activeElement)).toBe(true);
   expect(dialog()).toBeNull();
-  expect(document.activeElement).toBe(host.querySelector('.notification-trigger'));
+  const updates = [...panel.querySelectorAll('.notification-kinds label')].find(label => label.textContent === 'Verfügbare App-Updates')!.querySelector('input')!;
+  await act(async () => updates.click());
+  expect(updates.checked).toBe(false);
+  expect(readNotificationPreferences(localStorage).updates).toBe(false);
 });
 
-it('leaves the panel on its messages when it is opened with the bell', async () => {
-  await act(async () => host.querySelector<HTMLButtonElement>('.notification-trigger')!.click());
-  expect(dialog()).toBeTruthy();
-  expect(dialog()!.querySelector('.notification-preferences')).toBeNull();
+it('leads from the bell to its settings and closes the list', async () => {
+  await press('.notification-trigger');
+  expect(dialog()!.querySelector('input')).toBeNull();
+  await press('[aria-label="Mitteilungen anpassen"]');
+  expect(openSettings).toHaveBeenCalledOnce();
+  expect(dialog()).toBeNull();
 });
