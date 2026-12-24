@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { randomBytes } from 'node:crypto';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
@@ -184,6 +185,31 @@ it('says after an expired sign-in what happened and returns to the last project'
   expect(api.openMembership).toHaveBeenCalledWith({ accountId: 'account-a', workspaceId: 'ws', expectedMemberId: 'me' });
   expect(host.querySelector('[data-board="project"]')).toBeTruthy();
   expect(host.querySelector('.account-hub, .signed-out-notice, .first-run')).toBeNull();
+});
+
+it.each([false, true])('lands in the shared project after accepting an invitation, with local work: %s', async local => {
+  const connections: Connection[] = [];
+  const { api, host } = await setup(connections, local, origin, { ...account, teams: [] });
+  Object.assign(api, { inspectAccountInvitation: async () => ({ workspaceId: 'ws', workspaceName: 'North', projectName: 'Plan',
+    previewId: 'preview', role: 'editor', expiresAt: new Date(Date.now() + 600_000).toISOString() }),
+    inspectTeamInviteCode: async () => ({ coordinatorUrl: origin }), personalAccountSupported: async () => true });
+  const dialog = await openProfile(host);
+  const press = (label: string) => act(async () => [...dialog.querySelectorAll('button')]
+    .find(button => button.textContent!.includes(label))!.click());
+  await press('Team beitreten');
+  await act(async () => { await vi.dynamicImportSettled(); });
+  const code = dialog.querySelector<HTMLInputElement>('.team-code-field input')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(code, 'BLC1.' + randomBytes(32).toString('base64url'));
+    code.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => dialog.querySelector('form')!.requestSubmit());
+  api.personalAccount.mockResolvedValue(account);
+  api.openMembership.mockImplementation(async () => { connections.push(team); });
+  await press('Team beitreten');
+  expect(api.personalAccount).toHaveBeenCalledWith(expect.objectContaining({ action: 'accept', previewId: 'preview' }));
+  expect(host.querySelector('[data-board="project"]')).toBeTruthy();
+  expect(host.querySelector('.account-hub, .first-run')).toBeNull();
 });
 
 it('keeps local work open beside the notice, and the notice can be put away', async () => {

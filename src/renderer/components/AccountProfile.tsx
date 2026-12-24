@@ -118,7 +118,8 @@ export function PersonalEditor({ profile, busy, submit }: Action & { profile: Pe
   </form>;
 }
 
-export function PersonalInvite({ profile, code, github, back, busy, onBusy, submit, clearError, showTeams }: Action & {
+export function PersonalInvite({ profile, code, github, back, busy, onBusy, submit, clearError, showTeams }: {
+  busy: boolean; submit: (action: AccountAction, invited: { workspaceId: string; projectName: string }) => Promise<boolean>;
   profile: PersonalProfile; code: string; github: GithubAccount; onBusy: (pending: boolean) => void;
   back: () => void; clearError: () => void; showTeams: () => void;
 }) {
@@ -174,7 +175,7 @@ export function PersonalInvite({ profile, code, github, back, busy, onBusy, subm
     event.preventDefault();
     if (busy || !withinDeadline() || !validProfileName(name.trim())) return;
     void submit({ action: 'accept', accountId: profile.id, previewId: preview.previewId,
-      displayName: name.trim(), sharePicture: picture }).then(success => {
+      displayName: name.trim(), sharePicture: picture }, preview).then(success => {
       if (success) return;
       setRetry(v => v + 1);
       if (preview.githubRequired) github.reload();

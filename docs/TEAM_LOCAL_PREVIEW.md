@@ -6,7 +6,7 @@ This preview runs one authenticated coordinator on the owner's laptop. Its defau
 
 - **Start locally** opens a folder without an account. Sign in later to see your teams. Signing in leaves local projects private.
 - **Connect a device** opens the Tailscale setup for a project hosted here. The owner computer must stay awake with the app open.
-- **Join a team** accepts a code. Check the destination, role and project before accepting a hosted invitation. An invitation grants only the access shown. The profile button opens **Profile and teams** even before you choose a project.
+- **Join a team** accepts a code. Check the destination, role and project before accepting a hosted invitation. An invitation grants only the access shown. After you join, the project of the invitation opens right away. If the server is out of reach at that moment, the team stays in your profile and you can open the project from there. The profile button opens **Profile and teams** even before you choose a project.
 
 On servers supporting personal accounts, the same person can own a team and join projects elsewhere. Change your name and picture in your profile and choose each team where you want them shown. Team settings let owners manage projects, invitations and access. Older servers use their existing team-specific sign-in.
 

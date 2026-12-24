@@ -950,6 +950,77 @@ it.each(['success', 'failure'] as const)('ignores a late invitation acceptance %
   expect(api.inspectAccountInvitation).toHaveBeenCalledExactlyOnceWith(signedIn.account.id, code);
 });
 
+const joinedTeam: Membership = { workspaceId: invite.workspaceId, workspaceName: invite.workspaceName, memberId: 'viewer-new',
+  displayName: 'Alex New', role: 'viewer', projects: [{ id: 'new', name: invite.projectName }] };
+const joinedWorkspace = (projects: { id: string; name: string }[] = joinedTeam.projects) => ({ workspaceName: joinedTeam.workspaceName, projects,
+  member: { id: joinedTeam.memberId, workspaceId: joinedTeam.workspaceId, role: joinedTeam.role, revokedAt: null } });
+const joinedTarget = { workspaceId: 'ws-new', projectId: 'new', expectedMemberId: 'viewer-new', workspaceName: 'New Studio', projectName: 'New editor' };
+function accepted(projects = joinedTeam.projects) {
+  const hub = setup({ page: 'join', code });
+  hub.api.personalAccount.mockResolvedValueOnce({ ...signedIn, teams: [...signedIn.teams, { ...joinedTeam, projects }] });
+  hub.api.teamWorkspace.mockResolvedValue(joinedWorkspace(projects));
+  return hub;
+}
+
+it.each([
+  ['the only project', [{ id: 'new', name: invite.projectName }]],
+  ['the only project, renamed since the preview', [{ id: 'new', name: 'Renamed' }]],
+  ['the invited one of several projects', [{ id: 'first', name: 'Another plan' }, { id: 'new', name: invite.projectName }]],
+])('opens %s right after joining', async (_, projects) => {
+  const { api, actions, render, click } = accepted(projects);
+  await render();
+  await click(t('join'));
+  expect(api.openMembership).toHaveBeenCalledExactlyOnceWith({ accountId: 'alex-id', workspaceId: 'ws-new', expectedMemberId: 'viewer-new' });
+  expect(actions.onOpen).toHaveBeenCalledExactlyOnceWith({ ...joinedTarget, projectName: projects.at(-1)!.name }, false, false);
+});
+
+it('connects the new team without guessing when the invited project is not clear', async () => {
+  const { api, actions, render, host, click } = accepted([{ id: 'first', name: 'Another plan' }, { id: 'second', name: 'Renamed' }]);
+  await render();
+  await click(t('join'));
+  expect(api.openMembership).toHaveBeenCalledExactlyOnceWith({ accountId: 'alex-id', workspaceId: 'ws-new', expectedMemberId: 'viewer-new' });
+  expect(actions.refresh).toHaveBeenCalled();
+  expect(actions.onOpen).not.toHaveBeenCalled();
+  expect(host.querySelector('.account-directory')!.textContent).toContain('New Studio');
+  expect(host.textContent).toContain(a.joined);
+});
+
+it.each(['CLOUD_UNAVAILABLE', "Error invoking remote method 'studio:teamWorkspace': Error: Coordinator is unavailable."])(
+  'keeps the joined team and says so when its project cannot be opened yet: %s', async message => {
+  const { api, actions, render, host, click } = accepted();
+  let fail!: (reason: Error) => void;
+  api.teamWorkspace.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+  await render();
+  await click(t('join'));
+  expect(host.textContent).toContain(a.joined);
+  expect(host.textContent).toContain(t('opening'));
+  expect(host.querySelector('.account-directory')).toBeNull();
+  await act(async () => fail(new Error(message)));
+  expect(actions.onOpen).not.toHaveBeenCalled();
+  expect(host.textContent).not.toContain(t('opening'));
+  expect(host.textContent).toContain(a.joined);
+  expect([...host.querySelectorAll('[role="alert"]')].map(el => el.textContent)).toEqual([a.offline]);
+  const team = [...host.querySelectorAll<HTMLButtonElement>('.account-directory button')].find(el => el.textContent!.includes('New editor'))!;
+  await click(team);
+  expect(api.personalAccount).toHaveBeenCalledOnce();
+  expect(actions.onOpen).toHaveBeenCalledExactlyOnceWith(joinedTarget, false, false);
+});
+
+it('opens nothing when the account changes while the joined project is opening', async () => {
+  const { api, actions, render, host, click } = accepted();
+  let finish!: () => void;
+  api.teamWorkspace.mockReturnValueOnce(new Promise(resolve => { finish = () => resolve(joinedWorkspace()); }));
+  await render();
+  await click(t('join'));
+  expect(host.textContent).toContain(t('opening'));
+  await render({ account: { ...signedIn.account, id: 'max-id', username: 'max_2', displayName: 'Max' }, teams: [] });
+  await act(async () => finish());
+  expect(actions.onOpen).not.toHaveBeenCalled();
+  expect(host.querySelector('.account-directory')!.textContent).toContain('@max_2');
+  expect(host.textContent).not.toContain(a.joined);
+  expect(host.textContent).not.toContain(t('opening'));
+});
+
 it('discards the previous team name and photo consent when the active account changes in a preview', async () => {
   const { api, render, host, click } = setup({ page: 'join', code }, portrait);
   await render();

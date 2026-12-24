@@ -80,6 +80,7 @@ const copy = {
   more: line('So arbeitest du mit Agenten', 'Working with agents', 'Travailler avec les agents', '如何与智能体协作', 'Работа с агентами'),
   open: line('Öffnen', 'Open', 'Ouvrir', '打开', 'Открыть'),
   joinHint: line('Mit dem Code deines Teams', 'With your team’s code', 'Avec le code de votre équipe', '使用团队邀请码', 'По коду команды'),
+  opening: line('Projekt wird geöffnet …', 'Opening the project…', 'Ouverture du projet…', '正在打开项目…', 'Проект открывается…'),
   checking: line('Wird geprüft …', 'Checking…', 'Vérification…', '正在检查…', 'Проверка…'),
   otherDevice: line('Über Tailscale', 'With Tailscale', 'Avec Tailscale', '通过 Tailscale', 'Через Tailscale'),
   plan: line('Gemeinsamer Plan', 'Shared plan', 'Plan partagé', '共享计划', 'Общий план'),

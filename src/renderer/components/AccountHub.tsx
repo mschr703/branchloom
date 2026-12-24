@@ -5,6 +5,7 @@ import type { AccountAction, EndedAccount, PersonalAccount } from '../../shared/
 import type { Project, StudioAPI } from '../../shared/types';
 import type { SharedProjectTarget, TeamProjects } from '../use-team-projects';
 import { lastProject, type LastProject } from '../last-project';
+import { isTransportOutage } from '../failure-text';
 import { useUiLanguage } from '../ui-language';
 import { accountText } from './account-language';
 import { useAccountExpiry } from './useAccountExpiry';
@@ -44,6 +45,16 @@ function confirmsTrial(account: PersonalAccount | null, accountId: string, works
     team.access.status === 'active' && Date.parse(team.access.endsAt) > Date.now());
 }
 
+type Invited = { workspaceId: string; projectName: string };
+type Destination = Omit<LastProject, 'projectId'> & { projectId?: string; done?: string };
+/** Where an accepted invitation leads. Without one clear project the person chooses from the list. */
+function invitedTo(account: PersonalAccount | null, { workspaceId, projectName }: Invited): Destination | null {
+  const team = account?.teams.find(row => row.workspaceId === workspaceId);
+  if (!team) return null;
+  const project = team.projects.length === 1 ? team.projects[0] : team.projects.find(item => item.name === projectName);
+  return { workspaceId, memberId: team.memberId, projectId: project?.id };
+}
+
 export function AccountHub({ target, personal, ended, replace, reload, projects, activeId, activeShared, checked, connections, teamProjects, close,
   refresh, beforeTransfer, onSignedOut, onTransferred, onCreateLocal, onOpenLocal, onConnected, onOpen }: Props) {
   const language = useUiLanguage();
@@ -71,11 +82,14 @@ export function AccountHub({ target, personal, ended, replace, reload, projects,
   const pendingTrial = useRef<{ accountId: string; workspaceId: string } | null>(null);
   const clearError = useCallback(() => { pendingTrial.current = null; setError(''); }, []);
   const [notice, setNotice] = useState('');
+  // The account that just joined. Its project opens next, so the team list would only flash by.
+  const [entering, setEntering] = useState<string>();
   const origin = useCloudOrigin(true);
   const teams = accountTeams(local, personal, connections, teamProjects, origin, checked);
   const owners = teams.filter(team => team.role === 'owner' && team.source !== 'remote' &&
     (!connectingDevice || team.source === 'local'));
   const person = personal?.account;
+  const opening = entering !== undefined && entering === person?.id;
   const changedDuringJoin = acceptingAs !== undefined && acceptingAs !== person?.id;
   const github = useGithubAccount(person?.id);
   const previousPerson = useRef(person?.id);
@@ -122,10 +136,11 @@ export function AccountHub({ target, personal, ended, replace, reload, projects,
   useLayoutEffect(() => {
     const previous = previousPerson.current;
     previousPerson.current = person?.id;
-    if (previous && previous !== person?.id &&
-        (changedDuringJoin || selected?.source === 'personal' || page === 'security' || page === 'github' ||
-          page === 'logout' || page === 'redeemBeta')) go('teams');
-  }, [person?.id, selected, page, go, changedDuringJoin]);
+    if (!previous || previous === person?.id) return;
+    setEntering(undefined);
+    if (changedDuringJoin || entering !== undefined || selected?.source === 'personal' || page === 'security' || page === 'github' ||
+        page === 'logout' || page === 'redeemBeta') go('teams');
+  }, [person?.id, selected, page, go, changedDuringJoin, entering]);
   useLayoutEffect(() => {
     if (page !== 'manage' || !selected || selected.source === 'local') return;
     const current = checked?.get(selected.workspaceId);
@@ -146,6 +161,8 @@ export function AccountHub({ target, personal, ended, replace, reload, projects,
     if (page === 'join' && code && String(reason).includes('CLOUD_CONFLICT')) return t('inviteConflict');
     if (String(reason).includes('CLOUD_INVITE_GITHUB')) return githubText(language)('inviteLost');
     if (/CLOUD_CONFLICT|CLOUD_EXPIRED/.test(String(reason))) return t('changed');
+    // Advice about creating an account is only for someone without a session.
+    if (person && (String(reason).includes('CLOUD_UNAVAILABLE') || isTransportOutage(String(reason)))) return a.offline;
     return cloudAccountError(reason, page === 'login', false, language);
   };
   useEffect(() => {
@@ -209,10 +226,10 @@ export function AccountHub({ target, personal, ended, replace, reload, projects,
     return () => { live = false; };
   }, [page, loginMode, a, loading, attempt]);
 
-  async function run(work: () => Promise<void>): Promise<boolean> {
+  async function run(work: () => Promise<void>, done = ''): Promise<boolean> {
     if (inFlight.current || busy) return false;
     inFlight.current = true;
-    setBusy(true); setError(''); setNotice('');
+    setBusy(true); setError(''); setNotice(done);
     try { await work(); return true; }
     catch (e) { setError(errorMessage(e)); return false; }
     finally { inFlight.current = false; setBusy(false); }
@@ -238,7 +255,7 @@ export function AccountHub({ target, personal, ended, replace, reload, projects,
     });
   }
 
-  function submit(action: AccountAction, challenge?: () => void, trialWorkspaceId?: string) {
+  function submit(action: AccountAction, challenge?: () => void, trialWorkspaceId?: string, invited?: Invited) {
     if (action.action === 'logout' && !beforeTransfer()) return Promise.resolve(false);
     return run(async () => {
       const generation = accountGeneration.current;
@@ -276,7 +293,12 @@ export function AccountHub({ target, personal, ended, replace, reload, projects,
         go('teams');
         if (action.action === 'login') reopen.current = lastProject();
         if (action.action === 'share') setNotice(t('published'));
-        if (action.action === 'accept') setNotice(a.joined);
+        if (action.action === 'accept') {
+          const to = invited ? invitedTo(result, invited) : null;
+          reopen.current = to && { ...to, done: a.joined };
+          if (to?.projectId) setEntering(action.accountId);
+          setNotice(a.joined);
+        }
         if (action.action === 'activateBeta') setNotice(t('betaActive'));
       }
     });
@@ -310,9 +332,9 @@ export function AccountHub({ target, personal, ended, replace, reload, projects,
     if (team.source === 'personal') void reload().catch(() => { if (current()) setError(a.offline); });
   }
 
-  function open(team: AccountTeam, id?: string, area?: 'members' | 'manager') {
+  function open(team: AccountTeam, id?: string, area?: 'members' | 'manager', done?: string) {
     const generation = accountGeneration.current;
-    void run(async () => {
+    return run(async () => {
       if (team.source === 'local') {
         if (!id) {
           const rows = await window.studio.localTeamDirectory().catch(() => null);
@@ -351,17 +373,21 @@ export function AccountHub({ target, personal, ended, replace, reload, projects,
       if (!active) throw new Error('CLOUD_CONFLICT');
       onOpen({ workspaceId: team.workspaceId, projectId: active.id, expectedMemberId: team.memberId,
         workspaceName: state.workspaceName, projectName: active.name }, !!area, area === 'manager');
-    });
+    }, done);
   }
 
-  // Signing in leads back to where the person was. Without that project the team list stays open.
-  const reopen = useRef<LastProject | null>(null);
+  // Signing in leads back to where the person was, joining to the project of the invitation.
+  // Without that project the team list stays open.
+  const reopen = useRef<Destination | null>(null);
   useEffect(() => {
-    const last = reopen.current;
-    if (busy || !person || !last) return;
+    const to = reopen.current;
+    if (busy || !person || !to) return;
     reopen.current = null;
-    const team = teams.find(row => row.source === 'personal' && row.workspaceId === last.workspaceId && row.memberId === last.memberId);
-    if (team?.projects.some(item => item.id === last.projectId)) open(team, last.projectId);
+    const team = teams.find(row => row.source === 'personal' && row.workspaceId === to.workspaceId && row.memberId === to.memberId);
+    if (team?.projects.some(item => item.id === to.projectId))
+      void open(team, to.projectId, undefined, to.done).then(() => setEntering(undefined));
+    // A new team is connected in any case, or its projects would stay out of the start page.
+    else { setEntering(undefined); if (team && to.done) void run(() => connect(team), to.done); }
   }, [busy, person?.id]);
 
   function choose(team: AccountTeam) {
@@ -395,12 +421,13 @@ export function AccountHub({ target, personal, ended, replace, reload, projects,
     requestDirectory();
   }
 
-  const title = page === 'teams' ? t('profileTeams') : page === 'publish' ? t('publish') :
+  const title = opening ? t('join') : page === 'teams' ? t('profileTeams') : page === 'publish' ? t('publish') :
     page === 'host' ? t('devices') : page === 'confirmLocal' || page === 'transfer' ? t('share') :
     page === 'security' ? teamAccountText[language].security : page === 'github' ? githubText(language)('title') : t(page);
 
   function content() {
     if (loading) return <p role="status">{t('checking')}</p>;
+    if (opening) return <p role="status">{t('opening')}</p>;
     if (page === 'redeemBeta') return person ?
       <AccountBeta key={person.id} profile={person} busy={busy}
         submit={(action, workspaceId) => submit(action, undefined, workspaceId)}
@@ -452,7 +479,8 @@ export function AccountHub({ target, personal, ended, replace, reload, projects,
     // Do not inspect a submitted code again under the replacement account.
     if (page === 'join' && changedDuringJoin) return null;
     if (page === 'join') return person && code ?
-      <PersonalInvite key={person.id + '/' + person.revision} profile={person} code={code} github={github} busy={busy} onBusy={setBusy} submit={submit}
+      <PersonalInvite key={person.id + '/' + person.revision} profile={person} code={code} github={github} busy={busy} onBusy={setBusy}
+        submit={(action, invited) => submit(action, undefined, undefined, invited)}
         showTeams={() => { go('teams'); requestDirectory(); }}
         clearError={clearError} back={() => { setCode(''); setError(''); }} /> :
       <TeamWorkspaceSettings mode="start" joinOnly onAccountCode={onCode} onBusyChange={setBusy}
@@ -513,7 +541,7 @@ export function AccountHub({ target, personal, ended, replace, reload, projects,
     <header>
       {page !== 'teams' && <button className="icon-button" disabled={busy} type="button" onClick={back} aria-label={t('back')}><ArrowLeft size={18} /></button>}
       <h2 id="account-heading">{title}</h2>
-      {page === 'teams' && <button className="icon-button" disabled={busy || loading} type="button" aria-label={a.refresh}
+      {page === 'teams' && !opening && <button className="icon-button" disabled={busy || loading} type="button" aria-label={a.refresh}
         onClick={() => { refresh(); requestDirectory(); }}><RefreshCw size={16} /></button>}
       <button className="icon-button" disabled={busy} type="button" onClick={close} aria-label={a.close}><X size={19} /></button>
     </header>
