@@ -2,6 +2,7 @@
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
+import { ProjectMonogram } from '../../src/renderer/components/ProjectMonogram';
 import { namedProjectOwner, ProjectDialog, TeamProjectProfile } from '../../src/renderer/components/TeamProjectProfile';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
 import { projectProfileUpdates } from '../../src/renderer/project-profile-events';
@@ -90,6 +91,14 @@ async function setup({ editable = true, unsupported = false, profile = initial }
   return { call, saved, refresh, render, renderNode, host, open, dialog, input, change, description, describeProject, save,
     color, chooseColor, goal, standards, draft, expand, type, editDetails, writes };
 }
+
+it.each([['Board plan', 'B'], ['\u{1F6B2} rental', '\u{1F6B2}'], ['', '·']])('shows the letter of the project list for %j', async (name, letter) => {
+  const ui = await setup({ profile: { ...initial, name } });
+  await ui.open();
+  expect(ui.dialog()!.querySelector('.profile-preview')!.textContent).toBe(letter);
+  await ui.renderNode(<ProjectMonogram name={name} />);
+  expect(document.querySelector('.project-monogram')!.textContent).toBe(letter);
+});
 
 it('updates the displayed title and invalidates lists only after an exact server receipt', async () => {
   const { host, call, open, save, change, saved, refresh, dialog } = await setup();

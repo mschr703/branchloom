@@ -49,11 +49,12 @@ export function ShareExtension({ item, language, shared, busy, run }: Shared & {
   </div>;
 }
 
-export function ProjectExtensions({ language, shared, busy, run, plugins, library, project, matches, onPlugin, onManage }: Shared & {
+export function ProjectExtensions({ language, shared, busy, run, plugins, library, project, matches, onPlugin, onManage, onBrowse }: Shared & {
   plugins: ExtensionState[]; library: DeviceLibrary; project?: RoleScope;
   matches: (item: TeamExtensionItem, text: string[]) => boolean;
   onPlugin: (entry: ExtensionState, action: ExtensionChange['action']) => Promise<void>;
   onManage?: (target: LibraryPanel) => void;
+  onBrowse: () => void;
 }) {
   const t = extensionCopy(language), role = roleCopy(language);
   const [open, setOpen] = useState<string>();
@@ -102,7 +103,10 @@ export function ProjectExtensions({ language, shared, busy, run, plugins, librar
   return <div ref={root}>
     {shared.state === 'failed' && <p className="extension-note" role="alert">{t('projectFailed')}{' '}
       <button type="button" className="text-button" disabled={busy} onClick={reload}>{t('reload')}</button></p>}
-    {!entries.length && <p className="extension-note" role="status">{t(list.entries.length ? 'empty' : 'projectEmpty')}</p>}
+    {!entries.length && <div className="extension-note"><p role="status">{t(list.entries.length ? 'empty' : 'projectEmpty')}</p>
+      {/* With something of your own, the button to add it already stands below. */}
+      {!list.entries.length && !own.length && list.canAdd && !shared.readOnly && <><p>{t('projectFirst')}</p>
+        <button type="button" className="secondary-button" disabled={busy} onClick={onBrowse}>{t('browse')}</button></>}</div>}
     {entries.map(entry => {
       const { item } = entry;
       const status = extensionStatus(item, plugins, library);

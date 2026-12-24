@@ -10,7 +10,8 @@ import { checkedLocalProjectProfile } from '../../shared/local-project-profile';
 import { projectProfileUpdates } from '../project-profile-events';
 import { readProjectProfile, rememberProjectMark, type ProjectScope } from '../project-marks';
 import { useUiLanguage } from '../ui-language';
-import { makePortrait, memberMonogram, Portrait } from './TeamProfile';
+import { projectMonogram } from './ProjectMonogram';
+import { makePortrait, Portrait } from './TeamProfile';
 import { teamPeopleText } from './team-people-language';
 import { projectProfileText } from './team-project-profile-language';
 import './team-project-profile.css';
@@ -189,7 +190,7 @@ function ProjectInfo({ name, profile, ownerName, failure, close }: {
     </header>
     <div className="team-project-info-head">
       <span className="profile-preview" data-color={profile?.picture || color === 'none' ? undefined : color} aria-hidden="true">
-        {profile?.picture ? <Portrait value={profile.picture} /> : memberMonogram(profile?.name || name)}</span>
+        {profile?.picture ? <Portrait value={profile.picture} /> : projectMonogram(profile?.name || name)}</span>
       <div><strong><bdi>{profile?.name || name}</bdi></strong>
         {profile?.description && <p><bdi>{profile.description}</bdi></p>}</div>
     </div>
@@ -343,7 +344,7 @@ function ProjectEditor({ scope, baseline, onReload, saved, close }: {
     <form onSubmit={submit}>
       <div className="profile-picture">
         <span className="profile-preview" data-color={picture || details.color === 'none' ? undefined : details.color} aria-hidden="true">
-          {picture ? <Portrait value={picture} /> : memberMonogram(next)}</span>
+          {picture ? <Portrait value={picture} /> : projectMonogram(next)}</span>
         <div>
           <input ref={file} type="file" hidden accept="image/jpeg,image/png,image/webp" disabled={busy || stale} onChange={event => {
             const image = event.currentTarget.files?.[0]; event.currentTarget.value = '';

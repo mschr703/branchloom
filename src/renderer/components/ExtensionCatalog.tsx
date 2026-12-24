@@ -170,6 +170,7 @@ export function ExtensionCatalog({ language, project, shared, onClose, onManage 
         <div aria-busy={busy || (!entries && !failed)} className="extension-list">
           {tab === 'project' && shared && entries && (!project || held.scope === scope) && <ProjectExtensions language={language} shared={shared} busy={busy} run={run} plugins={entries}
             library={library} project={project} onPlugin={change} onManage={onManage}
+            onBrowse={() => { setTab('catalog'); setFailure(undefined); setTopic(''); setQuery(''); closeDetails(); searchField.current?.focus(); }}
             matches={(item, text) => matches(...text) && about(item.kind === 'skill' ? skillTopics[item.role] : item.kind === 'role' ? areas.roles
               : areas[item.id as ExtensionState['id']] ?? [])} />}
           {visible?.map(entry => <article key={entry.id}>

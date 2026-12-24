@@ -280,6 +280,33 @@ it('offers a retry when the list cannot be loaded', async () => {
   expect(row('plugin:repository-report')).toBeTruthy();
 });
 
+it('shows the way to the first entry while the list is empty', async () => {
+  const { host, button, click, tab } = await mount();
+  const note = host.querySelector('.extension-note')!;
+  expect(note.textContent).toContain('Installiere ein Plugin oder lege eine Rolle oder einen Skill an');
+  const search = host.querySelector<HTMLInputElement>('input[type=search]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'zzz');
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await click('Erweiterungen ansehen');
+  expect(tab()).toBe('Alle');
+  expect(host.textContent).toContain('Repository Report');
+  expect(document.activeElement).toBe(search);
+  expect(button('Erweiterungen ansehen')).toBeUndefined();
+});
+
+it.each([
+  ['something of the own device can be added right away', { installed: ['repository-report'] }, 'Ins Projekt aufnehmen'],
+  ['the member may only read', { canAdd: false }, undefined],
+  ['the project is archived', { readOnly: true }, undefined],
+])('leaves that hint out when %s', async (_, options, action) => {
+  const { host, button } = await mount(options);
+  expect(host.querySelector('.extension-note')!.textContent).toBe('Noch nichts aufgenommen. Hier steht, was alle im Projekt nutzen.');
+  expect(button('Erweiterungen ansehen')).toBeUndefined();
+  expect(!!button('Ins Projekt aufnehmen')).toBe(!!action);
+});
+
 it('never shows a late answer for another account', async () => {
   let release!: (result: TeamExtensionResult) => void;
   const late = new Promise<TeamExtensionResult>(resolve => { release = resolve; });
