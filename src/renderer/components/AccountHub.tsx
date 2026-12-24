@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowLeft, ChevronRight, Cloud, Folder, Laptop, Plus, RefreshCw, X } from 'lucide-react';
 import type { SavedTeamConnection } from '../../main/team-connection-store';
-import type { AccountAction, EndedAccount, PersonalAccount } from '../../shared/personal-account';
+import type { AccountAction, EndedAccount, Membership, PersonalAccount } from '../../shared/personal-account';
 import type { Project, StudioAPI } from '../../shared/types';
 import type { SharedProjectTarget, TeamProjects } from '../use-team-projects';
 import { lastProject, type LastProject } from '../last-project';
@@ -39,10 +39,17 @@ type Props = {
   onConnected: (workspaceId: string) => void; onOpen: (project: SharedProjectTarget, manage: boolean, manager?: boolean) => void;
 };
 
-function confirmsTrial(account: PersonalAccount | null, accountId: string, workspaceId: string | undefined) {
-  return account?.account.id === accountId && account.teams.some(team =>
-    team.workspaceId === workspaceId && team.role === 'owner' && team.access?.kind === 'beta' &&
-    team.access.status === 'active' && Date.parse(team.access.endsAt) > Date.now());
+type TrialNotice = { accountId: string; workspaceId: string; memberId: string };
+
+function activeTrial(team: Membership) {
+  return team.role === 'owner' && team.access?.kind === 'beta' && team.access.status === 'active' &&
+    Date.parse(team.access.endsAt) > Date.now();
+}
+
+function confirmedTrial(account: PersonalAccount | null, accountId: string, workspaceId: string | undefined): TrialNotice | undefined {
+  if (account?.account.id !== accountId) return;
+  const team = account.teams.find(team => team.workspaceId === workspaceId && activeTrial(team));
+  if (team) return { accountId, workspaceId: team.workspaceId, memberId: team.memberId };
 }
 
 type Invited = { workspaceId: string; projectName: string };
@@ -81,7 +88,7 @@ export function AccountHub({ target, personal, ended, replace, reload, projects,
   const [error, setError] = useState('');
   const pendingTrial = useRef<{ accountId: string; workspaceId: string } | null>(null);
   const clearError = useCallback(() => { pendingTrial.current = null; setError(''); }, []);
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useState<string | TrialNotice>('');
   // The account that just joined. Its project opens next, so the team list would only flash by.
   const [entering, setEntering] = useState<string>();
   const origin = useCloudOrigin(true);
@@ -98,6 +105,12 @@ export function AccountHub({ target, personal, ended, replace, reload, projects,
   const available = localFailed ? [] : projects.filter(p => !local.some(team => team.projects.some(localProject => localProject.id === p.id)));
   const [attempt, setAttempt] = useState(0);
   const [accountOffline, setAccountOffline] = useState(false);
+  const staleTrial = typeof notice !== 'string' && (accountOffline || person?.id !== notice.accountId ||
+    !teams.some(team => team.source === 'personal' && team.workspaceId === notice.workspaceId &&
+      team.memberId === notice.memberId && activeTrial(team)));
+  useLayoutEffect(() => {
+    if (staleTrial) setNotice('');
+  }, [staleTrial]);
   const [localOnly, setLocalOnly] = useState(target.page === 'localTeam' || target.page === 'devices');
   function requestDirectory(deviceOnly = false) {
     setLocalOnly(deviceOnly);
@@ -249,9 +262,10 @@ export function AccountHub({ target, personal, ended, replace, reload, projects,
       if (current === undefined) { setError(t('betaRetry')); return; }
       if (!current || current.account.id !== trial.accountId) { go('teams'); return; }
       setAccountOffline(false);
-      if (!confirmsTrial(current, trial.accountId, trial.workspaceId)) { setError(t('betaUnconfirmed')); return; }
+      const confirmed = confirmedTrial(current, trial.accountId, trial.workspaceId);
+      if (!confirmed) { setError(t('betaUnconfirmed')); return; }
       go('teams');
-      setNotice(t('betaActive'));
+      setNotice(confirmed);
     });
   }
 
@@ -274,7 +288,8 @@ export function AccountHub({ target, personal, ended, replace, reload, projects,
         if (action.action === 'accept') setAcceptingAs(undefined);
       }
       if (isInvitation && generation !== accountGeneration.current) return;
-      if (action.action === 'activateBeta' && !confirmsTrial(result, action.accountId, trialWorkspaceId)) {
+      const trial = action.action === 'activateBeta' && confirmedTrial(result, action.accountId, trialWorkspaceId);
+      if (action.action === 'activateBeta' && !trial) {
         if (trialWorkspaceId) pendingTrial.current = { accountId: action.accountId, workspaceId: trialWorkspaceId };
         setError(t('betaUnconfirmed'));
         return;
@@ -299,7 +314,7 @@ export function AccountHub({ target, personal, ended, replace, reload, projects,
           if (to?.projectId) setEntering(action.accountId);
           setNotice(a.joined);
         }
-        if (action.action === 'activateBeta') setNotice(t('betaActive'));
+        if (trial) setNotice(trial);
       }
     });
   }
@@ -548,7 +563,7 @@ export function AccountHub({ target, personal, ended, replace, reload, projects,
     </header>
     {error && <div className="account-line"><p className="inline-error" role="alert">{error}</p>
       <button type="button" className="text-button" disabled={busy} onClick={retry}>{a.refresh}</button></div>}
-    {notice && <p className="inline-note" role="status">{notice}</p>}
+    {notice && !staleTrial && <p className="inline-note" role="status">{typeof notice === 'string' ? notice : t('betaActive')}</p>}
     <fieldset disabled={busy} aria-busy={busy}>{content()}</fieldset>
   </dialog>;
 }
