@@ -73,6 +73,7 @@ function FeedEntry({ item, props, recap = false, grouped = false, excerpt }: {
       {short && (!excerpt || unfold) && <p className="agent-entry-answer" aria-label={t('report')}><ModelAnswerText text={short} /></p>}
       {long && <button className="agent-feed-action" type="button" aria-expanded={unfold} onClick={() => setUnfold(!unfold)}>
         {t(unfold ? 'less' : 'more')}</button>}
+      {item.limit && <p>{item.limit}</p>}
       {item.detail && (shared || item.questionId || recap && !text) && <p>{item.detail}</p>}
       {item.state === 'running' && !!events?.length && <p role="status" className="agent-run-update">
         {t(events[0]!.kind)} · {stamp(events[0]!.at, language)}</p>}

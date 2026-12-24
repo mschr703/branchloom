@@ -500,6 +500,8 @@ export class StudioStore {
         ${noActiveIntegration} AND NOT (${externalWork}) THEN ?
       ELSE 'Branchloom wurde neu gestartet. Sieh dir die begonnenen Karten an und schalte die Automatik dann wieder ein.'
       END, updated_at = ? WHERE state = 'running'`).run(interruptedAt, IDLE_QUEUE_RESTART_PAUSE_REASON, interruptedAt);
+    // Earlier versions asked for a check after every pause, even without a card to look at.
+    this.db.prepare("UPDATE project_queues SET pause_reason = 'Vom Nutzer pausiert.' WHERE pause_reason = 'Vom Nutzer pausiert; aktiven Workflow vor Fortsetzung prüfen.'").run();
     this.db.prepare("UPDATE sessions SET state = 'failed', ended_at = ?, interrupted_at = ?, output = substr(output || ?, -200000), last_output_at = ? WHERE state = 'running'")
       .run(interruptedAt, interruptedAt, '\n[Branchloom restarted; this session was not replayed.]\n', interruptedAt);
     this.db.prepare("UPDATE command_terminals SET state = 'failed', ended_at = ?, output = substr(output || ?, -100000) WHERE state = 'running'")

@@ -1570,7 +1570,7 @@ export function App() {
       </div>
     </main>
     <ManagerPulse feed={feed} language={language} onOpen={showFeed} local={localChatReady}
-      onWork={showWorkItem}
+      onWork={showWorkItem} onCard={openFeedCard}
       hidden={!selectedProject || accessLost || chatDockOpen || view === 'chat' || resultPage ||
         creatingProject || searchOpen || !!identity.target || view === 'browser'} />
     {identity.target && <Suspense fallback={null}><AccountHub key={JSON.stringify([identity.target.page, identity.target.projectId])}

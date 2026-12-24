@@ -129,9 +129,13 @@ it('names the usage limit and the planned time instead of a plain stop', () => {
   const held: Session = { ...session, state: 'stopped', exitCode: null, limitWait };
   const [row] = agentRunReports({ ...snapshot, sessions: [held] }, 'de');
   expect(row).toMatchObject({ state: 'stopped', label: 'Nutzungslimit erreicht' });
-  expect(row!.detail).toMatch(/^Geht .* weiter$/);
-  expect(agentRunReports({ ...snapshot, sessions: [{ ...held, limitWait: { ...limitWait, resumeAt: null, ask: 'weekly' } }] }, 'en')[0])
-    .toMatchObject({ label: 'Usage limit reached', detail: 'Usage limit reached, waiting for you' });
+  expect(row!.limit).toMatch(/^Geht .* weiter$/);
+  const next = (change: object) => agentRunReports({ ...snapshot, sessions: [{ ...held, limitWait: { ...limitWait, ...change } }] }, 'en')[0]!;
+  expect(next({ resumeAt: null, ask: 'weekly' })).toMatchObject({ state: 'attention', label: 'Usage limit reached',
+    limit: 'The weekly limit is reached. Branchloom continues only if you agree.' });
+  // A start error can name a folder. It stays on the card.
+  expect(next({ resumeAt: null, ask: 'blocked', detail: '/private/folder is missing' }).limit).toBe('Branchloom does not go on by itself here.');
+  expect(next({ waitsForSlot: true }).limit).toBe('Waiting for a free slot');
 });
 
 it('keeps failed and interrupted attempts in history after a retry, independent of exit order', () => {

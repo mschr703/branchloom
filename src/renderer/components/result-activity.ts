@@ -70,7 +70,7 @@ export function resultActivity({ projectId, language, snapshot, remote, items, f
     const report = session && completed(item) ? item.report?.trim() : undefined;
     const status = question ? item.label : item.checkFailed ? t('checkFailed') : progress
       ? t(progress.kind === 'changesReported' ? 'file-change' : 'turn-completed')
-      : item.source === 'team' && item.detail ? item.detail : item.label;
+      : item.source === 'team' && item.detail ? item.detail : item.limit ? item.label + ' · ' + item.limit : item.label;
     const ended = !needsAttention(item) && (completed(item) || item.state === 'stopped');
     const result = item.commit && proof?.gitResult?.git.head === item.commit ? proof.gitResult : undefined;
     const start = proof?.launch?.git;

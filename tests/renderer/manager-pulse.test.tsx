@@ -37,16 +37,17 @@ function setup() {
   const root = createRoot(host);
   const open = vi.fn();
   const work = vi.fn();
+  const card = vi.fn();
   const pulse: NonNullable<AgentFeed['pulse']> = {
     key: 'p', team: target, level: 'balanced', choose: vi.fn(), temporary: false,
   };
   onTestFinished(() => { act(() => root.unmount()); vi.unstubAllGlobals(); vi.useRealTimers(); });
   return {
-    api, host, pulse, open, work,
+    api, host, pulse, open, work, card,
     render: (items: AgentFeedItem[], extra: Partial<AgentFeed> = {}, hidden = false) => act(async () => {
       const feed: AgentFeed = { items, evidence: [], fresh: new Set(items.map(item => item.id)),
         unread: items.length, since: '', loading: false, unavailable: false, partial: false, pulse, ...extra };
-      root.render(<ManagerPulse feed={feed} language="en" hidden={hidden} onOpen={open} onWork={work} />);
+      root.render(<ManagerPulse feed={feed} language="en" hidden={hidden} onOpen={open} onWork={work} onCard={card} />);
     }),
     tick: (ms = 1200) => act(async () => { await vi.advanceTimersByTimeAsync(ms); }),
   };
@@ -167,6 +168,26 @@ it('offers a precise follow-up for a single verified target without projecting l
   await f.tick();
   expect(f.host.querySelectorAll('.manager-pulse-line')).toHaveLength(1);
   expect(f.host.querySelector('.manager-pulse-revise')).toBeNull();
+});
+
+it('says when a run at its usage limit goes on, and leads to its card instead of asking for a change', async () => {
+  const f = setup();
+  const held: AgentFeedItem = { ...local, state: 'stopped', label: 'Usage limit reached', limit: 'Continues at 14:22', report: undefined };
+  await f.render([]);
+  await f.render([held]);
+  await f.tick();
+  const line = f.host.querySelector('.manager-pulse-line')!;
+  expect([...line.children].map(part => part.textContent)).toEqual(['Ada · Usage limit reached', 'Continues at 14:22', 'CSV import']);
+  expect(f.host.textContent).not.toMatch(/Request a change|PRIVATE/);
+  act(() => [...f.host.querySelectorAll('button')].find(button => button.textContent === 'Open card')!.click());
+  expect(f.card).toHaveBeenCalledExactlyOnceWith('card');
+  expect(f.work).not.toHaveBeenCalled();
+  // The card opens below the notice.
+  expect(f.host.querySelector('.manager-pulse')).toBeNull();
+  await f.render([{ ...held, id: 'archived', canOpenCard: false }]);
+  await f.tick();
+  expect(f.host.textContent).toContain('Continues at 14:22');
+  expect(f.host.textContent).not.toContain('Open card');
 });
 
 it('uses only fresh progress on the exact live run, even after its start was read, at most once per minute', async () => {

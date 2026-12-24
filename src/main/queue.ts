@@ -193,7 +193,7 @@ export class ProjectQueueEngine {
     this.clearLaunchRetry(input.projectId);
     this.clearDeadline(input.projectId);
     this.store.saveProjectQueue({ projectId: input.projectId, state: input.state, templateWorkflowId, activeWorkflowId: current.activeWorkflowId,
-      pauseReason: input.state === 'paused' ? 'Vom Nutzer pausiert; aktiven Workflow vor Fortsetzung prüfen.' : null, runUntil: input.state === 'off' ? null : undefined });
+      pauseReason: input.state === 'paused' ? 'Vom Nutzer pausiert.' : null, runUntil: input.state === 'off' ? null : undefined });
     for (const id of queueWorkflowIds(current)) {
       const { state, cardIds } = this.store.workflow(id);
       if (state === 'running') this.workflows.setState({ id, state: 'paused' });

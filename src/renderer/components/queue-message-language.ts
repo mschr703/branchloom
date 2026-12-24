@@ -31,6 +31,7 @@ export const queueMessages = {
   'Queue hat 50 sofortige Übergänge erreicht. Ergebnisse prüfen und bewusst fortsetzen.': ['The queue reached 50 immediate transitions. Check the results and continue it yourself.', 'La file a atteint 50 passages immédiats. Vérifiez les résultats et reprenez-la vous-même.', '队列已达到 50 次即时转换。请检查结果并自行继续。', 'Очередь достигла 50 мгновенных переходов. Проверьте результаты и продолжите сами.'],
   'Warteschlange angehalten: {0}': ['Queue stopped: {0}', 'File arrêtée : {0}', '队列已停止：{0}', 'Очередь остановлена: {0}'],
   // Halts and waits
+  'Vom Nutzer pausiert.': ['Paused by a person.', 'File suspendue par une personne.', '已由人员暂停。', 'Приостановлено человеком.'],
   'Vom Nutzer pausiert; aktiven Workflow vor Fortsetzung prüfen.': ['Paused by a person. Check the active workflow before you continue.', 'File suspendue par une personne. Vérifiez le workflow actif avant de reprendre.', '已由人员暂停。继续之前请检查当前工作流。', 'Приостановлено человеком. Перед продолжением проверьте активный процесс.'],
   'Gerät meldete offline.': ['The device went offline.', 'L’appareil était hors ligne.', '设备已离线。', 'Устройство было не в сети.'],
   'Lauf und mögliche Änderungen prüfen; nach Rückkehr nur bewusst fortsetzen.': ['Check the run and possible changes. Once the network is back, continue the queue yourself.', 'Vérifiez l’exécution et les modifications éventuelles. Une fois le réseau rétabli, reprenez la file vous-même.', '请检查运行情况和可能的更改。网络恢复后，请自行继续队列。', 'Проверьте запуск и возможные изменения. Когда сеть вернётся, продолжите очередь сами.'],

@@ -15,6 +15,7 @@ interface Props {
   onOpen: () => void;
   local?: boolean;
   onWork?: (item: AgentFeedItem, intent: 'revise' | 'why') => void;
+  onCard?: (cardId: string) => void;
 }
 
 export function ManagerPulseLevel({ pulse, language }: { pulse: Settings; language: LanguagePreference }) {
@@ -46,7 +47,7 @@ export function ManagerPulse(props: Props) {
   return <Notices key={pulse.key + pulse.level} {...props} pulse={pulse} />;
 }
 
-function Notices({ feed, pulse, language, onOpen, onWork, local = true }: Props & { pulse: Settings }) {
+function Notices({ feed, pulse, language, onOpen, onWork, onCard, local = true }: Props & { pulse: Settings }) {
   const t = feedCopy(language);
   const observed = useRef(new Set<string>());
   const [batch, setBatch] = useState<string[]>([]);
@@ -140,6 +141,7 @@ function Notices({ feed, pulse, language, onOpen, onWork, local = true }: Props 
           const progress = live ? liveProgress(item, feed.evidence, Date.now()) : undefined;
           return <span className="manager-pulse-line" key={item.id}>
             <strong><bdi>{managerStatus(item, language, progress?.kind)}</bdi></strong>
+            {item.limit && <span>{item.limit}</span>}
             <bdi>{item.cardTitle}</bdi>
           </span>;
         })}
@@ -152,5 +154,8 @@ function Notices({ feed, pulse, language, onOpen, onWork, local = true }: Props 
     {single && onWork && canReact(single, local, feed.unavailable) &&
       <button className="manager-pulse-revise" type="button" aria-description={single.cardTitle}
         onClick={() => onWork(single, 'revise')}>{t('revise')}</button>}
+    {single?.limit && onCard && single.canOpenCard !== false &&
+      <button className="manager-pulse-revise" type="button" aria-description={single.cardTitle}
+        onClick={() => { dismiss(); onCard(single.cardId); }}>{t('openCard')}</button>}
   </aside>;
 }

@@ -18,6 +18,11 @@ export function limitSummary(language: LanguagePreference, wait: LimitWait): str
   return wait.waitsForSlot ? t.slot : wait.resumeAt ? t.continues(limitTime(language, wait.resumeAt)) : t.needsYou;
 }
 
+/** What follows, where it is already said that the limit is reached. */
+export function limitNext(language: LanguagePreference, wait: LimitWait): string {
+  return wait.ask ? usageLimitCopy(language).asks[wait.ask].replace('{program}', wait.program) : limitSummary(language, wait);
+}
+
 /** The state word of a run that this app ended without a result. Null for every other run. */
 export function heldRunLabel(language: LanguagePreference, session: Session): string | null {
   return session.limitWait ? usageLimitCopy(language).reached : session.answerPausedAt ? answerPauseCopy(language).paused : null;

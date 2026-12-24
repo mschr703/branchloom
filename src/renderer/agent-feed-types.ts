@@ -19,6 +19,8 @@ export interface AgentFeedItem {
   label: string;
   /** Short, safe, source-backed text. No raw terminal logs or hidden reasoning. */
   detail?: string;
+  /** The run ended at its usage limit and its work is not done. When it goes on, or what it waits for. */
+  limit?: string;
   report?: string;
   commit?: string;
   checks?: string;

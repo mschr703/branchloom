@@ -29,7 +29,7 @@ export const needsAttention = (item: AgentFeedItem) =>
 export const completed = (item: AgentFeedItem) => item.state === 'finished' || item.state === 'integrated';
 
 export function canReact(item: AgentFeedItem, local: boolean, teamUnavailable: boolean) {
-  return item.canOpenCard !== false && !item.superseded && !item.questionId &&
+  return item.canOpenCard !== false && !item.superseded && !item.questionId && !item.limit &&
     (item.source === 'team' ? !!item.runId && !teamUnavailable : !!item.sessionId && local) &&
     (completed(item) || needsAttention(item) || item.state === 'stopped' || item.state === 'running');
 }
