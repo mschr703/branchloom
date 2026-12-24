@@ -1,10 +1,13 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import type { IPty } from 'node-pty';
+import { endRun, markRun, type MarkedRun } from './git-bash-processes';
 
 /** The narrow process surface used by a card session. A one-shot run has no terminal resize. */
 export type AgentProcess = Pick<IPty, 'pid' | 'cols' | 'rows' | 'onData' | 'onExit' | 'write' | 'resize' | 'kill'> & {
   onDiagnostic?: (listener: (text: string) => void) => { dispose(): void };
+  /** Ends the run with every command it started, while the app stays open. Its exit is reported when nothing of it is left. */
+  stop?: () => void;
 };
 
 /**
@@ -21,10 +24,13 @@ export class CodexPipeProcess implements AgentProcess {
   private readonly stderrListeners = new Set<(text: string) => void>();
   private readonly exitListeners = new Set<(event: { exitCode: number }) => void>();
   private readonly child: ChildProcessWithoutNullStreams;
+  private readonly marked: MarkedRun;
+  private stopping: Promise<unknown> | null = null;
 
   constructor(executable: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv; stdin?: string }) {
+    this.marked = markRun(options.env, options.cwd);
     this.child = spawn(executable, args, {
-      cwd: options.cwd, env: options.env, shell: false, windowsHide: true,
+      cwd: options.cwd, env: this.marked.env, shell: false, windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     this.pid = this.child.pid ?? -1;
@@ -56,7 +62,8 @@ export class CodexPipeProcess implements AgentProcess {
     // path: an unknown or missing exit code becomes a failed run.
     this.child.on('error', () => undefined);
     this.child.on('close', (code) => {
-      for (const listener of this.exitListeners) listener({ exitCode: deliveryFailed ? -1 : code ?? -1 });
+      const end = () => { for (const listener of this.exitListeners) listener({ exitCode: deliveryFailed ? -1 : code ?? -1 }); };
+      if (this.stopping) void this.stopping.then(end, end); else end();
     });
   }
 
@@ -81,14 +88,20 @@ export class CodexPipeProcess implements AgentProcess {
 
   resize(): void { /* Pipes carry records independently of the visible terminal size. */ }
 
-  kill(): void {
-    if (this.child.exitCode !== null || !this.child.pid) return;
-    if (process.platform !== 'win32') { this.child.kill(); return; }
+  kill(): void { this.endTree(); }
+
+  stop(): void {
+    this.stopping = Promise.all([this.stopping, endRun(this.marked, () => new Promise<void>(ended => this.endTree(ended)))]);
+  }
+
+  private endTree(ended = () => { /* Closing the app waits for nothing. */ }): void {
+    if (this.child.exitCode !== null || !this.child.pid) { ended(); return; }
+    if (process.platform !== 'win32') { this.child.kill(); ended(); return; }
     // An explicit stop must include tool children started by this CLI.
     const stopper = spawn('taskkill.exe', ['/PID', String(this.child.pid), '/T', '/F'], {
       windowsHide: true, stdio: 'ignore',
     });
-    stopper.on('error', () => this.child.kill());
-    stopper.on('close', (code) => { if (code !== 0) this.child.kill(); });
+    stopper.on('error', () => { this.child.kill(); ended(); });
+    stopper.on('close', (code) => { if (code !== 0) this.child.kill(); ended(); });
   }
 }

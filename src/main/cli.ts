@@ -855,7 +855,7 @@ export class SessionRunner {
     const session = this.store.session(sessionId);
     if (session.state === 'stopped' && sessionFinalization(this.store, sessionId)?.stopRequestedAt) {
       // A still-attached PTY can be asked to stop again, without inventing an exit.
-      child.kill();
+      if (child.stop) child.stop(); else child.kill();
       return;
     }
     if (session.state !== 'running') throw new Error('Session is not running');
@@ -874,7 +874,7 @@ export class SessionRunner {
     if (pending) clearTimeout(pending);
     this.pendingFirstTurn.delete(sessionId);
     this.stopAwaitingExit.add(sessionId);
-    child.kill();
+    if (child.stop) child.stop(); else child.kill();
     this.emit({ sessionId, cardId: session.cardId, type: 'state', data: 'Stop requested; process exit not yet confirmed', state: 'stopped' });
   }
 

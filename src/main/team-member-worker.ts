@@ -2,6 +2,7 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, realpathSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, relative } from 'node:path';
 import { memberWorktreeDestination } from './team-member-device';
+import { endRun, markRun } from './git-bash-processes';
 import { StringDecoder } from 'node:string_decoder';
 import { claudeRunArgs } from '../shared/agent-run-rights';
 import type { CodexTokenUsage, RunContextCounts } from '../shared/usage';
@@ -270,8 +271,9 @@ export function runLocalMemberProcess(input: { executable: string; args: string[
       BRANCHLOOM_CARD_METADATA_URL: '', BRANCHLOOM_CARD_METADATA_TOKEN: '',
       BRANCHLOOM_AGENT_QUESTION_URL: '', BRANCHLOOM_AGENT_QUESTION_TOKEN: '',
       BRANCHLOOM_AGENT_BROWSER_URL: '', BRANCHLOOM_AGENT_BROWSER_TOKEN: '' };
+    const marked = markRun(env, input.cwd);
     let child: ReturnType<typeof spawn>;
-    try { child = spawn(input.executable, input.args, { cwd: input.cwd, env, shell: false,
+    try { child = spawn(input.executable, input.args, { cwd: input.cwd, env: marked.env, shell: false,
       detached: process.platform !== 'win32', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); }
     catch (error) { reject(error); return; }
     const decoder = input.codexJson ? new CodexJsonlOutput(false, input.protectSupplement ? supplementDisplay : undefined) : null;
@@ -313,14 +315,21 @@ export function runLocalMemberProcess(input: { executable: string; args: string[
     child.once('exit', () => { exited = true; });
     const stop = () => {
       if (stopResult) return;
-      stopResult = stopLocalProcessTree(child, exited);
-      // The helper and the agent can close in either order. Never infer one from the other.
-      void stopResult.then(() => {
+      const endAgent = async () => {
+        // It may have ended by itself while its commands were looked up.
+        if (closed) return;
+        await stopLocalProcessTree(child, exited);
+        // The helper and the agent can close in either order. Never infer one from the other.
         if (process.platform === 'win32' && !closed) {
           closeTimer = setTimeout(() => reject(new ProcessStopUnconfirmedError(
             'Der Agent hat das Schließen seiner Ausgabekanäle nicht bestätigt.')), WINDOWS_AGENT_CLOSE_MS);
         }
-      }, reject);
+      };
+      // Claude Code runs its commands in Git Bash. A follow-up run of Codex also stops when the app closes, which cannot wait.
+      stopResult = endRun(marked, endAgent, !decoder).then(ended => {
+        if (!ended) throw new ProcessStopUnconfirmedError('In Git Bash läuft möglicherweise noch ein Befehl dieses Laufs.');
+      });
+      stopResult.catch(reject);
     };
     input.signal?.addEventListener('abort', stop, { once: true });
     if (input.signal?.aborted) stop();

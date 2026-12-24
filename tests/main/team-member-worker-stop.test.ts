@@ -14,6 +14,11 @@ vi.mock('node:child_process', async original => ({
   ...await original<typeof import('node:child_process')>(), spawn: launch, spawnSync: git,
 }));
 
+// The commands in Git Bash have their own test.
+vi.mock('../../src/main/git-bash-processes', () => ({
+  markRun: (env: NodeJS.ProcessEnv) => ({ env }), endRun: async (_run: unknown, endAgent: () => Promise<unknown>) => { await endAgent(); return true; },
+}));
+
 // No OS processes are involved. Simulate both completion orders, delayed pipes and stale PIDs.
 function syntheticChild(pid: number) {
   return Object.assign(new EventEmitter(), {
