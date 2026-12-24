@@ -35,9 +35,12 @@ export class PersonalPrompts {
   private async context({projectId,team,action}:PersonalPromptRequest) {
     if (!uuid(projectId)) return;
     if (team===undefined) {
-      if (this.store.db.prepare('SELECT 1 FROM team_projects WHERE project_id=?').get(projectId)) return;
-      const project = this.store.project(projectId).name;
-      return {project,verify:async () => this.store.project(projectId).name===project};
+      // A project can join a team while the private library is being read or saved.
+      const localName = () => this.store.db.prepare('SELECT 1 FROM team_projects WHERE project_id=?').get(projectId)
+        ? undefined : this.store.project(projectId).name;
+      const project = localName();
+      if (project===undefined) return;
+      return {project,verify:async () => localName()===project};
     }
     if (!team || !uuid(team.workspaceId) || !uuid(team.expectedMemberId)) return;
     const {workspaceId,expectedMemberId} = team;

@@ -7,7 +7,7 @@ import { UiLanguageContext } from '../../src/renderer/ui-language';
 import { QuickPrompts, type PromptRun } from '../../src/renderer/components/QuickPrompts';
 import { agentPrompts, quickPromptText } from '../../src/renderer/components/quick-prompt-language';
 import { managerPromptText } from '../../src/renderer/components/manager-prompt-language';
-import { validPromptText } from '../../src/shared/personal-prompts';
+import { promptPreview, validPromptText, type PersonalPromptRequest, type PersonalPromptResult } from '../../src/shared/personal-prompts';
 
 const project = '11111111-1111-4111-8111-111111111111';
 const team = { workspaceId: 'team', expectedMemberId: 'me' };
@@ -15,9 +15,16 @@ const own = (name: string, message: string, favorite = false) => ({ id: name, na
 const run: PromptRun = { key: 'run-1', cardId: 'card-1', sessionId: 'session-1', agent: 'Lou', card: 'Kasse prüfen' };
 
 async function setup({ prompts = [own('Wochenplan', 'Plane die Woche für {project}.')], scope = { projectId: project } as { projectId: string; team?: typeof team },
-  runs = [] as PromptRun[], language = 'de' as LanguagePreference, personal = undefined as unknown, shared = undefined as unknown, publicDraft = false } = {}) {
+  runs = [] as PromptRun[], language = 'de' as LanguagePreference, personal = undefined as PersonalPromptResult | undefined, shared = undefined as unknown, publicDraft = false } = {}) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  const personalPrompts = vi.fn(async () => personal ?? { library: { revision: 'r', prompts } });
+  const personalPrompts = vi.fn(async (request: PersonalPromptRequest): Promise<PersonalPromptResult> => {
+    if (request.action === 'read') return personal ?? { library: { revision: 'r', prompts } };
+    if (request.action !== 'prepare') return { error: 'invalid' };
+    const prompt = prompts.find(item => item.id === request.id);
+    if (!prompt || request.revision !== 'r') return { error: 'changed' };
+    const preview = promptPreview(prompt.message, 'Radverleih', request.values);
+    return preview.valid ? { text: preview.text } : { error: 'invalid' };
+  });
   const teamPrompts = vi.fn(async () => shared ?? { library: { workspaceId: 'team', projectId: project, memberId: 'me', canPublish: false, receipt: null, entries: [
     { id: 't1', revision: 2, authorId: 'a', state: 'published', prompt: { name: 'Teamstand', icon: 'check', message: 'Was hat das Team geschafft?' } },
     { id: 't2', revision: 1, authorId: 'me', state: 'pending', prompt: { name: 'Noch offen', icon: 'check', message: 'Wartet auf Prüfung.' } }] } });
@@ -26,9 +33,10 @@ async function setup({ prompts = [own('Wochenplan', 'Plane die Woche für {proje
   const host = document.body.appendChild(document.createElement('div'));
   const root = createRoot(host);
   onTestFinished(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
-  const render = (now = runs) => act(async () => root.render(<UiLanguageContext.Provider value={language}>
-    <QuickPrompts language={language} scope={scope} project="Radverleih" runs={now} cards={['Kasse prüfen']} labelled publicDraft={publicDraft}
-      onManager={onManager} onRun={onRun} /></UiLanguageContext.Provider>));
+  const render = (now = runs, { publicDraft: visibleToTeam = publicDraft, disabled = false } = {}) =>
+    act(async () => root.render(<UiLanguageContext.Provider value={language}>
+      <QuickPrompts language={language} scope={scope} project="Radverleih" runs={now} cards={['Kasse prüfen']} labelled
+        publicDraft={visibleToTeam} disabled={disabled} onManager={onManager} onRun={onRun} /></UiLanguageContext.Provider>));
   await render();
   const trigger = host.querySelector<HTMLButtonElement>('.quick-prompts-button')!;
   const panel = () => host.querySelector<HTMLElement>('.quick-prompts-panel');
@@ -124,6 +132,139 @@ it('writes to a running agent only after that agent was chosen, with its card fi
   expect(f.onManager).toHaveBeenCalledOnce();
 });
 
+async function fillReviewPrompt(forRun: boolean) {
+  const f = await setup({ runs: forRun ? [run] : [], prompts: [own('Review', 'Review {selection}')] });
+  await f.open();
+  const target = () => f.panel()!.querySelector<HTMLSelectElement>('.quick-prompts-target select')!;
+  if (forRun) await f.type(target(), run.key);
+  await act(async () => f.options()[0]!.click());
+  const field = () => f.panel()!.querySelector<HTMLInputElement>('form input')!;
+  await f.type(field(), 'the invoice');
+  expect(f.panel()!.querySelector<HTMLButtonElement>('[type=submit]')!.disabled).toBe(false);
+  const submit = () => act(async () => {
+    f.panel()!.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  });
+  return { ...f, target, field, submit };
+}
+
+it('prepares the saved prompt by revision and id with only the requested card, omitting the page selection', async () => {
+  const prompt = { ...own('Review', 'Review {card}'), id: 'review-card' };
+  const scope = { projectId: project, team };
+  const f = await setup({ prompts: [prompt], runs: [run], scope });
+  const note = f.host.appendChild(document.createElement('span'));
+  note.textContent = 'Unrelated selection';
+  const selection = window.getSelection()!;
+  selection.selectAllChildren(note);
+  expect(selection.toString()).toBe(note.textContent);
+  await f.open();
+  selection.removeAllRanges();
+  await f.type(f.panel()!.querySelector<HTMLSelectElement>('.quick-prompts-target select')!, run.key);
+  await act(async () => f.options()[f.names().indexOf(prompt.name)]!.click());
+  expect(f.personalPrompts.mock.calls.at(-1)![0]).toStrictEqual({
+    ...scope, action: 'prepare', revision: 'r', id: prompt.id, values: { card: run.card },
+  });
+  expect(f.onRun).toHaveBeenCalledExactlyOnceWith(run, 'Review ' + run.card);
+  expect(f.onManager).not.toHaveBeenCalled();
+});
+
+it.each(['changed', 'unsafe', 'rejected', 'different text'] as const)('keeps a failed preparation in the panel (%s)', async failure => {
+  const f = await fillReviewPrompt(false);
+  if (failure === 'rejected') f.personalPrompts.mockRejectedValueOnce(Error('Unavailable'));
+  else f.personalPrompts.mockResolvedValueOnce(failure === 'different text' ? { text: 'Review another invoice' } : { error: failure });
+  await f.submit();
+  expect(f.onManager).not.toHaveBeenCalled();
+  expect(f.onRun).not.toHaveBeenCalled();
+  expect(f.panel()!.querySelector('[role=alert]')?.textContent?.trim()).toBeTruthy();
+});
+
+it.each(['editing the text', 'changing the recipient', 'Escape'])('ignores a late preparation after %s', async change => {
+  const f = await fillReviewPrompt(true);
+  const pending = Promise.withResolvers<PersonalPromptResult>();
+  f.personalPrompts.mockReturnValueOnce(pending.promise);
+  await f.submit();
+  expect(f.personalPrompts.mock.calls.at(-1)![0]).toStrictEqual({
+    projectId: project, action: 'prepare', revision: 'r', id: 'Review', values: { selection: 'the invoice' },
+  });
+  if (change === 'editing the text') await f.type(f.field(), 'the receipt');
+  else if (change === 'changing the recipient') await f.type(f.target(), 'manager');
+  else await f.press('Escape');
+  await act(async () => { pending.resolve({ text: 'Review the invoice' }); });
+  expect(f.onRun).not.toHaveBeenCalled();
+  expect(f.onManager).not.toHaveBeenCalled();
+});
+
+it.each([
+  { change: 'the run ends', runs: [], publicDraft: false },
+  { change: 'the same key points to another session', runs: [{ ...run, sessionId: 'session-2' }], publicDraft: false },
+  { change: 'the same key points to another card', runs: [{ ...run, cardId: 'card-2' }], publicDraft: false },
+  { change: 'the private manager is replaced by the team chat', runs: [], publicDraft: true },
+])('requires a new destination when $change while filling a prompt', async ({ runs, publicDraft }) => {
+  const f = await fillReviewPrompt(!publicDraft);
+  await f.render(runs, { publicDraft });
+  expect(document.activeElement).toBe(f.target());
+  await f.submit();
+  expect(f.onRun).not.toHaveBeenCalled();
+  expect(f.onManager).not.toHaveBeenCalled();
+  expect(f.target().value).toBe('');
+  expect(f.field().value).toBe('the invoice');
+  if (publicDraft) expect(f.target().textContent).toContain('Teamchat, für alle sichtbar');
+
+  await f.type(f.target(), 'manager');
+  expect(f.panel()!.contains(document.activeElement)).toBe(true);
+  expect(f.onManager).not.toHaveBeenCalled();
+  expect(f.panel()!.querySelector<HTMLButtonElement>('[type=submit]')!.disabled).toBe(false);
+  await f.submit();
+  expect(f.onManager).toHaveBeenCalledExactlyOnceWith('Review the invoice');
+  expect(f.onRun).not.toHaveBeenCalled();
+});
+
+it('blocks Enter and clicks after the chosen team run disappears until a recipient is explicitly chosen', async () => {
+  const agent = { ...run, sessionId: undefined, runId: 'running' };
+  const f = await setup({ runs: [agent], publicDraft: true });
+  const target = () => f.panel()!.querySelector<HTMLSelectElement>('.quick-prompts-target select')!;
+  const search = () => f.panel()!.querySelector<HTMLInputElement>('[role=combobox]')!;
+  await f.open();
+  await f.type(target(), agent.key);
+  await f.type(search(), 'Wochenplan');
+  await f.render([]);
+  search().focus();
+  await f.press('Enter');
+  expect(f.onManager).not.toHaveBeenCalled();
+  await act(async () => f.options()[0]!.click());
+  expect(f.onManager).not.toHaveBeenCalled();
+  await f.render([agent]);
+  expect(target().value).toBe('');
+  await f.type(target(), agent.key);
+  search().focus();
+  await f.press('Enter');
+  expect(f.onManager).not.toHaveBeenCalled();
+  expect(f.onRun).toHaveBeenCalledExactlyOnceWith(agent, 'Plane die Woche für Radverleih.');
+});
+
+it.each(['Escape', 'back'])('drops filled values before picking another template after %s', async mode => {
+  const f = await setup({ publicDraft: true, prompts: [own('One', 'Review {selection}'), own('Two', 'Check {selection}')] });
+  await f.open();
+  await act(async () => f.options()[0]!.click());
+  const field = () => f.panel()!.querySelector<HTMLInputElement>('form input')!;
+  await f.type(field(), 'private marker');
+  if (mode === 'Escape') await f.press('Escape');
+  else await act(async () => f.panel()!.querySelector<HTMLButtonElement>('form button')!.click());
+  await act(async () => f.options()[1]!.click());
+  expect(f.onManager).not.toHaveBeenCalled();
+  expect(field().value).toBe('');
+  expect(f.panel()!.textContent).not.toContain('private marker');
+  expect(f.personalPrompts).toHaveBeenCalledOnce();
+});
+
+it('closes the open prompt form without handing off its text when access is lost', async () => {
+  const f = await fillReviewPrompt(true);
+  await f.render([run], { disabled: true });
+  expect(f.trigger.disabled).toBe(true);
+  expect(f.panel()).toBeNull();
+  expect(f.onManager).not.toHaveBeenCalled();
+  expect(f.onRun).not.toHaveBeenCalled();
+});
+
 it('keeps the ready prompts when saved ones cannot be read, and reads them again on request', async () => {
   const f = await setup({ scope: { projectId: project, team }, personal: { error: 'unavailable' }, shared: { error: 'unavailable' } });
   await f.open();
@@ -142,6 +283,10 @@ it('says when the draft goes to the whole team', async () => {
 
 it.each(['de', 'en', 'fr', 'zh-CN', 'ru'] as const)('has every text in %s, and every ready question fits the composer', language => {
   const t = quickPromptText(language), german = quickPromptText('de');
+  for (const key of ['chooseAgain', 'checking'] as const) {
+    expect(t(key).trim()).not.toBe('');
+    if (language !== 'de') expect(t(key)).not.toBe(german(key));
+  }
   for (const key of agentPrompts) {
     expect(validPromptText(t(`${key}Question`)), key).toBe(true);
     if (language !== 'de') expect(t(`${key}Question`)).not.toBe(german(`${key}Question`));

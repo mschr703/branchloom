@@ -51,8 +51,8 @@ type Destination = Omit<LastProject, 'projectId'> & { projectId?: string; done?:
 function invitedTo(account: PersonalAccount | null, { workspaceId, projectName }: Invited): Destination | null {
   const team = account?.teams.find(row => row.workspaceId === workspaceId);
   if (!team) return null;
-  const project = team.projects.length === 1 ? team.projects[0] : team.projects.find(item => item.name === projectName);
-  return { workspaceId, memberId: team.memberId, projectId: project?.id };
+  const matches = team.projects.length === 1 ? team.projects : team.projects.filter(item => item.name === projectName);
+  return { workspaceId, memberId: team.memberId, projectId: matches.length === 1 ? matches[0]!.id : undefined };
 }
 
 export function AccountHub({ target, personal, ended, replace, reload, projects, activeId, activeShared, checked, connections, teamProjects, close,

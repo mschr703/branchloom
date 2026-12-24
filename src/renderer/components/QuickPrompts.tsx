@@ -1,17 +1,18 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { ArrowLeft, Bot, CircleHelp, CodeXml, CornerDownLeft, Lightbulb, ListChecks, Search, SlidersHorizontal, StickyNote, X, Zap } from 'lucide-react';
 import type { RoleScope } from '../../shared/custom-roles';
-import { promptPreview, promptTextLimit, type PersonalPrompt } from '../../shared/personal-prompts';
+import { promptPreview, promptTextLimit } from '../../shared/personal-prompts';
 import type { LanguagePreference } from '../language';
 import { managerPrompts, managerPromptText } from './manager-prompt-language';
 import { PersonalPrompts } from './PersonalPrompts';
+import { personalPromptText } from './personal-prompt-language';
+import { checkPrompt, readSavedPrompts, type Item, type PromptIssue, type Saved } from './quick-prompt-check';
 import { agentPrompts, quickPromptText } from './quick-prompt-language';
 import './quick-prompts.css';
 
 /** A run that is working on a card right now. */
 export type PromptRun = { key: string; cardId: string; sessionId?: string; runId?: string; agent: string; card: string };
-type Item = { key: string; group: 'team' | 'own' | 'ready'; name: string; message: string; icon: PersonalPrompt['icon']; favorite?: boolean };
-type Saved = { own?: Item[]; team?: Item[]; failedOwn?: boolean; failedTeam?: boolean };
+export { readSavedPrompts };
 
 const icons = { note: StickyNote, idea: Lightbulb, check: ListChecks, question: CircleHelp, code: CodeXml };
 const readyIcons = { board: 'check', models: 'code', ideas: 'idea', repeats: 'note', status: 'question', checks: 'check', extent: 'note', handoff: 'code' } as const;
@@ -20,25 +21,6 @@ const readyIcons = { board: 'check', models: 'code', ideas: 'idea', repeats: 'no
 function pageSelection() {
   const text = window.getSelection()?.toString().replace(/\s+/g, ' ').trim() ?? '';
   return text.slice(0, promptTextLimit);
-}
-
-/** The person's own prompts and those the team has published. One failing part does not hide the other. */
-export async function readSavedPrompts(scope: RoleScope): Promise<Saved> {
-  const saved: Saved = {};
-  await Promise.all([
-    typeof window.studio.personalPrompts === 'function' && window.studio.personalPrompts({ ...scope, action: 'read' }).then(result => {
-      if (!('library' in result)) { saved.failedOwn = true; return; }
-      saved.own = result.library.prompts.map(({ id, name, message, icon, favorite }) => ({ key: 'own:' + id, group: 'own', name, message, icon, favorite }));
-    }).catch(() => { saved.failedOwn = true; }),
-    scope.team && typeof window.studio.teamPrompts === 'function' && window.studio.teamPrompts({ projectId: scope.projectId,
-      workspaceId: scope.team.workspaceId, expectedMemberId: scope.team.expectedMemberId, operation: { action: 'read' } }).then(result => {
-      if (!('library' in result) || result.library.projectId !== scope.projectId || result.library.workspaceId !== scope.team!.workspaceId ||
-        result.library.memberId !== scope.team!.expectedMemberId) { saved.failedTeam = true; return; }
-      saved.team = result.library.entries.filter(entry => entry.state === 'published')
-        .map(({ id, prompt }) => ({ key: 'team:' + id, group: 'team', ...prompt }));
-    }).catch(() => { saved.failedTeam = true; }),
-  ]);
-  return saved;
 }
 
 /** Fills a draft for the manager or a running agent. The composer still owns sending and consent. */
@@ -66,16 +48,34 @@ export function QuickPrompts({ language, scope, project, runs, cards = [], label
   const [managing, setManaging] = useState(false);
   const [place, setPlace] = useState({ top: 0, right: 8 });
   const [query, setQuery] = useState('');
-  const [target, setTarget] = useState('manager');
+  const targetField = useRef<HTMLSelectElement>(null);
+  const [target, setTarget] = useState<PromptRun | 'manager' | 'team'>();
   const [selected, select] = useState<string>();
   const [filling, setFilling] = useState<Item>();
   const [values, setValues] = useState<{ card?: string; selection?: string }>({});
   const [saved, setSaved] = useState<Saved>();
   const [version, setVersion] = useState(0);
+  const [checking, setChecking] = useState(false);
+  const [issue, setIssue] = useState<PromptIssue>();
+  const pending = useRef<symbol | undefined>(undefined);
   const scopeKey = JSON.stringify([scope?.projectId, scope?.team?.workspaceId, scope?.team?.expectedMemberId]);
-  const run = runs.find(item => item.key === target);
+  const defaultTarget = publicDraft ? 'team' : 'manager';
+  const run = typeof target === 'object' ? runs.find(item => item.key === target.key &&
+    item.cardId === target.cardId && item.sessionId === target.sessionId && item.runId === target.runId) : undefined;
+  const needsTarget = !run && target !== defaultTarget;
+  const latest = useRef({ onRun, onManager, run });
+  useLayoutEffect(() => { latest.current = { onRun, onManager, run }; });
 
-  useLayoutEffect(() => { setOpen(false); setManaging(false); setSaved(undefined); }, [scopeKey]);
+  // Dismissed, edited and retargeted drafts no longer belong to the check in flight.
+  useLayoutEffect(() => {
+    setIssue(undefined); setChecking(false);
+    return () => { pending.current = undefined; };
+  }, [open, scopeKey, disabled, project, target, needsTarget, run?.card, query, filling, values, version]);
+
+  useLayoutEffect(() => {
+    setOpen(false); setManaging(false); setSaved(undefined); setTarget(undefined);
+    setFilling(undefined); setValues({}); setQuery(''); select(undefined);
+  }, [scopeKey, disabled]);
   useEffect(() => {
     if (!open || !scope) return;
     let live = true;
@@ -93,7 +93,6 @@ export function QuickPrompts({ language, scope, project, runs, cards = [], label
     position();
     // The top layer keeps the list above the board, wherever the button sits.
     node.showPopover?.();
-    search.current?.focus();
     const outside = (event: Event) => {
       const place = event.target as Node;
       if (!node.contains(place) && !trigger.current?.contains(place)) setOpen(false);
@@ -108,10 +107,20 @@ export function QuickPrompts({ language, scope, project, runs, cards = [], label
     };
   }, [open]);
 
+  useLayoutEffect(() => {
+    if (!open) return;
+    if (needsTarget) {
+      // Even if the run returns, the person needs to choose the recipient again.
+      setTarget(undefined); select(undefined); targetField.current?.focus();
+    } else if (!filling) search.current?.focus();
+    else if (!targetField.current) panel.current?.querySelector<HTMLInputElement>('form input')?.focus();
+  }, [open, needsTarget, filling]);
+
   function show() {
+    setSaved(undefined);
     setValues({ selection: pageSelection() });
     setQuery(''); select(undefined); setFilling(undefined);
-    if (!runs.some(item => item.key === target)) setTarget('manager');
+    setTarget(run ?? defaultTarget);
     setOpen(true);
   }
   function close() { setOpen(false); trigger.current?.focus(); }
@@ -128,12 +137,27 @@ export function QuickPrompts({ language, scope, project, runs, cards = [], label
     if (activeId && document.activeElement === search.current) document.getElementById(activeId)?.scrollIntoView?.({ block: 'nearest' });
   }, [activeId]);
 
-  const filled = (item: Item, own = values) => promptPreview(item.message, project, { ...own, ...(run && { card: run.card }) });
-  function use(item: Item) {
+  const details = run ? { ...values, card: run.card } : values;
+  const filled = (item: Item) => promptPreview(item.message, project, details);
+  async function use(item: Item) {
+    if (disabled || !scope || pending.current) return;
+    if (needsTarget) { targetField.current?.focus(); return; }
     const result = filled(item);
     if (!result.valid) { setFilling(item); return; }
+    if (item.group !== 'ready') {
+      const token = Symbol();
+      pending.current = token;
+      setChecking(true); setIssue(undefined);
+      const problem = await checkPrompt(scope, item, result.text, details);
+      if (pending.current !== token) return;
+      pending.current = undefined;
+      setChecking(false);
+      if (problem) { setIssue(problem); return; }
+    }
+    const destination = latest.current;
     setOpen(false);
-    if (run) onRun(run, result.text); else onManager(result.text);
+    if (destination.run) destination.onRun(destination.run, result.text);
+    else destination.onManager(result.text);
   }
   function searchKeys(event: KeyboardEvent<HTMLInputElement>) {
     if (event.nativeEvent.isComposing || !['Enter', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
@@ -146,6 +170,30 @@ export function QuickPrompts({ language, scope, project, runs, cards = [], label
   const preview = filling && filled(filling);
   const fields = filling ? (['card', 'selection'] as const).filter(key => filling.message.includes('{' + key + '}') && !(key === 'card' && run)) : [];
 
+  function backToList() {
+    setFilling(undefined); setValues({});
+  }
+  function reload() {
+    backToList(); setSaved(undefined); select(undefined);
+    setVersion(value => value + 1);
+    search.current?.focus();
+  }
+  const notice = checking ? <small role="status">{t('checking')}</small> : issue && <p role="alert">
+    {issue === 'failedTeam' ? t(issue) : personalPromptText(language)(issue)}{' '}
+    {issue !== 'invalid' && issue !== 'unsafe' && <button type="button" className="text-button" onClick={reload}>{t('retry')}</button>}
+  </p>;
+  const recipient = open && <label className="quick-prompts-target"><span>{t('target')}</span>
+    {runs.length || needsTarget ? <select ref={targetField} value={needsTarget ? '' : run?.key ?? 'manager'} onChange={event => {
+      const key = event.currentTarget.value;
+      setTarget(key === 'manager' ? defaultTarget : runs.find(item => item.key === key)); select(undefined);
+    }}>
+      {needsTarget && <option value="" disabled>{t('chooseAgain')}</option>}
+      <option value="manager">{t(publicDraft ? 'teamChat' : 'manager')}</option>
+      {!!runs.length && <optgroup label={t('running')}>{runs.map(item =>
+        <option key={item.key} value={item.key}>{item.agent} · {item.card}</option>)}</optgroup>}
+    </select> : <strong>{t(publicDraft ? 'teamChat' : 'manager')}</strong>}
+  </label>;
+
   return <div className="quick-prompts">
     <button ref={trigger} type="button" className={labelled ? 'project-pause-button quick-prompts-button' : 'icon-button quick-prompts-button'}
       aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined} disabled={disabled || !scope}
@@ -157,18 +205,21 @@ export function QuickPrompts({ language, scope, project, runs, cards = [], label
       onKeyDown={event => {
         if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
         event.preventDefault(); event.stopPropagation();
-        if (filling) setFilling(undefined); else close();
+        if (filling) backToList(); else close();
       }}>
       {filling ? <form onSubmit={event => { event.preventDefault(); if (preview!.valid) use(filling); }}>
-        <button type="button" className="text-button" onClick={() => setFilling(undefined)}><ArrowLeft size={14} aria-hidden />{t('back')}</button>
+        <button type="button" className="text-button" onClick={backToList}><ArrowLeft size={14} aria-hidden />{t('back')}</button>
         <h3><bdi>{filling.name}</bdi></h3>
+        {recipient}
         {fields.map((field, index) => <label key={field}>{t(field)}
           <input autoFocus={index === 0} autoComplete="off" required maxLength={promptTextLimit} value={values[field] ?? ''}
             list={field === 'card' ? id + 'cards' : undefined} onChange={event => setValues({ ...values, [field]: event.target.value })} /></label>)}
         {fields.includes('card') && <datalist id={id + 'cards'}>{cards.slice(0, 200).map((title, index) => <option key={index} value={title} />)}</datalist>}
         <p className="quick-prompts-preview" dir="auto">{preview!.text}</p>
         {preview!.text.length > promptTextLimit && <small role="alert">{t('length')}</small>}
-        <button type="submit" className="primary-button" disabled={!preview!.valid}>{t('apply')}</button>
+        {notice}
+        <button type="submit" className="primary-button" aria-disabled={checking || undefined}
+          disabled={needsTarget || !preview!.valid}>{t('apply')}</button>
       </form> : <>
         <div className="quick-prompts-search">
           <Search size={16} aria-hidden />
@@ -178,12 +229,7 @@ export function QuickPrompts({ language, scope, project, runs, cards = [], label
           {query && <button type="button" className="icon-button" aria-label={t('clear')} title={t('clear')}
             onClick={() => { setQuery(''); search.current?.focus(); }}><X size={15} aria-hidden /></button>}
         </div>
-        <label className="quick-prompts-target"><span>{t('target')}</span>
-          {runs.length ? <select value={run ? target : 'manager'} onChange={event => { setTarget(event.target.value); select(undefined); }}>
-            <option value="manager">{t(publicDraft ? 'teamChat' : 'manager')}</option>
-            <optgroup label={t('running')}>{runs.map(item => <option key={item.key} value={item.key}>{item.agent} · {item.card}</option>)}</optgroup>
-          </select> : <strong>{t(publicDraft ? 'teamChat' : 'manager')}</strong>}
-        </label>
+        {recipient}
         <div className="quick-prompts-list" id={id + 'list'} role="listbox" aria-label={t('open')}>
           {(['team', 'own', 'ready'] as const).map(group => {
             const rows = items.filter(item => item.group === group);
@@ -191,7 +237,7 @@ export function QuickPrompts({ language, scope, project, runs, cards = [], label
               <h3 id={id + group}>{t(group)}</h3>
               {rows.map(item => {
                 const Icon = run && item.group === 'ready' ? Bot : icons[item.icon];
-                return <button key={item.key} id={id + item.key} type="button" role="option" tabIndex={-1} aria-selected={item === active}
+                return <button key={item.key} id={id + item.key} type="button" role="option" tabIndex={-1} disabled={checking || needsTarget} aria-selected={item === active}
                   title={item.message} onMouseDown={event => event.preventDefault()} onMouseMove={() => { if (item !== active) select(item.key); }}
                   onClick={() => use(item)}>
                   <Icon size={16} aria-hidden /><span><bdi>{item.name}</bdi><small>{item.message}</small></span>
@@ -202,6 +248,7 @@ export function QuickPrompts({ language, scope, project, runs, cards = [], label
           })}
           {!items.length && <p role="status">{t('noMatches')}</p>}
         </div>
+        {notice}
         {!saved && <small role="status">{t('loading')}</small>}
         {(['failedOwn', 'failedTeam'] as const).map(key => saved?.[key] && <p key={key} role="alert">{t(key)}{' '}
           <button type="button" className="text-button" onClick={() => setVersion(value => value + 1)}>{t('retry')}</button></p>)}
