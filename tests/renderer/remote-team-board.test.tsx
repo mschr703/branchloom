@@ -7,6 +7,7 @@ import type { AgentPreset } from '../../src/shared/types';
 import type { TeamPresenceMember } from '../../src/shared/team-presence';
 import { memberAgentPreferenceKey } from '../../src/renderer/member-agent-preference';
 import { boardCardLocation } from '../../src/renderer/team-presence-location';
+import { filterChoice } from './filter-choice';
 
 vi.mock('../../src/renderer/components/TeamCardDraftEditor', () => ({
   TeamCardDraftEditor: ({ canEdit }: { canEdit: boolean }) => <p>{canEdit ? 'Editable shared draft' : 'Read-only shared draft'}</p>,
@@ -138,15 +139,15 @@ it('keeps rights and planning in their menus and clears search, assignee and pri
     expect(onTeam).toHaveBeenCalledOnce();
     const filters = view.host.querySelector<HTMLDetailsElement>('.remote-team-metadata-filter')!;
     const select = filters.querySelector<HTMLSelectElement>('.remote-team-assignee-filter select')!;
-    const priority = filters.querySelector<HTMLSelectElement>('label:not(.remote-team-assignee-filter) select')!;
+    const priority = filterChoice(filters, 'Filter by priority');
     const search = view.host.querySelector<HTMLInputElement>('.board-search input')!;
     await act(async () => {
       filters.querySelector('summary')!.click();
       select.value = 'unassigned'; select.dispatchEvent(new Event('change', { bubbles: true }));
-      priority.value = 'urgent'; priority.dispatchEvent(new Event('change', { bubbles: true }));
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'Build');
       search.dispatchEvent(new Event('input', { bubbles: true }));
     });
+    await priority.choose('Urgent');
     expect(view.host.querySelector('.board-active-filters')?.textContent).toContain('Unassigned');
     expect(view.host.querySelector('.board-active-filters')?.textContent).toContain('Urgent');
     await act(async () => view.host.querySelector<HTMLButtonElement>('button[aria-label="Clear all filters"]')!.click());
@@ -2651,25 +2652,21 @@ it('limits bulk moves to the visible cards across both layouts and clears a draf
     await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
       projectId={projectId} projectName="Board" onTeam={() => undefined} />));
     const button = (sel: string) => view.host.querySelector<HTMLButtonElement>(sel)!;
-    const set = (selector: string, value: string) => act(async () => {
-      const field = view.host.querySelector<HTMLSelectElement>(selector)!;
-      field.value = value;
-      field.dispatchEvent(new Event('change', { bubbles: true }));
-    });
     await act(async () => button('.board-selection-toggle').click());
     await act(async () => button('.team-selection-tools input').click());
     expect(view.host.querySelectorAll('.team-selection-card input:checked')).toHaveLength(2);
     expect(button('.task-card').draggable).toBe(false);
-    await set('.remote-team-metadata-filter select', 'high');
+    await filterChoice(view.host, 'Priorität filtern').choose('Hoch');
     expect(view.host.querySelector('.team-selection-tools')).toBeNull();
-    await set('.remote-team-metadata-filter label:last-child select', 'access');
+    await filterChoice(view.host, 'Label filtern').choose('Access');
     expect(view.host.querySelectorAll('.task-card')).toHaveLength(1);
     await act(async () => button('.board-selection-toggle').click());
     await act(async () => button('.team-selection-card input').click());
     await act(async () => button('.board-layout-switch button:last-child').click());
     expect(view.host.querySelectorAll('.team-planner-table-task .team-selection-card input:checked')).toHaveLength(1);
     await act(async () => button('.team-selection-tools button[aria-haspopup]').click());
-    await set('.team-selection-preview select', secondLane.id);
+    const target = view.host.querySelector<HTMLSelectElement>('.team-selection-preview select')!;
+    await act(async () => { target.value = secondLane.id; target.dispatchEvent(new Event('change', { bubbles: true })); });
     expect(change).not.toHaveBeenCalled();
     await act(async () => button('.team-selection-preview button.primary-button').click());
     expect(change).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId, expectedMemberId: uuid('000000000097'),

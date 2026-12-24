@@ -4,6 +4,29 @@
 .decision-page .team-project-reviews h2 { font-size: 17px; margin: 0; font-weight: 600; }
 .decision-page .view-header { margin-bottom: 4px; }
 .decision-page .view-header p { max-width: 70ch; font-size: 13px; }
+.decision-quiet {
+  display: flex; align-items: center; gap: 20px; margin: 20px 0 24px; padding: 28px 32px;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--surface);
+}
+.decision-quiet > svg { flex: none; fill: none; stroke: var(--positive); stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round; }
+.decision-quiet circle { fill: var(--positive-bg); stroke: none; }
+.decision-quiet path { stroke-dasharray: 1; }
+.decision-quiet strong { display: block; font-size: 17px; font-weight: 620; line-height: 1.35; }
+.decision-quiet p { margin: 3px 0 0; color: var(--muted); font-size: 14px; line-height: 1.5; }
+.decision-wait { margin: 20px 0; color: var(--muted); font-size: 13px; }
+/* What stays of a part that has nothing open: its history and what a person can start from here, as plain rows. */
+:is(.decision-page, .team-project-reviews) section[data-spoken-for] { display: block; min-height: 0; margin: 0; padding: 0; border: 0; }
+:is(.decision-page, .team-project-reviews) section[data-spoken-for][hidden] { display: none; }
+:is(.decision-page, .team-project-reviews) section[data-spoken-for] > details { margin: 0; padding: 0; border: 0; border-top: 1px solid var(--border); }
+:is(.decision-page, .team-project-reviews) section[data-spoken-for] > details > summary { width: auto; padding: 13px 2px; font-size: 14px; font-weight: 550; }
+:is(.decision-page, .team-project-reviews) section[data-spoken-for] > details[open] { padding-bottom: 20px; }
+@media (prefers-reduced-motion: no-preference) {
+  .decision-quiet { animation: decision-quiet-enter 180ms ease-out; }
+  .decision-quiet path { animation: decision-quiet-check 240ms 90ms cubic-bezier(.3, 0, .2, 1) backwards; }
+  .decision-wait { animation: decision-quiet-enter 180ms 250ms backwards; }
+  @keyframes decision-quiet-enter { from { opacity: 0; } }
+  @keyframes decision-quiet-check { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+}
 .agent-questions { margin: 0 0 16px; padding-block: 12px; border-bottom: 1px solid var(--border); }
 .agent-questions-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; min-height: 36px; }
 .agent-questions-heading h3 { margin: 0; font-size: 16px; font-weight: 600; }
@@ -99,14 +122,11 @@ label.agent-question-choice { cursor: pointer; }
 .global-team-request-rows strong { overflow-wrap: anywhere; font-size: 14px; font-weight: 600; }
 .global-team-request-rows small { color: var(--muted); font-size: 12px; }
 .global-team-request-rows .secondary-button { flex: none; display: inline-flex; align-items: center; gap: 6px; }
-.decision-empty { display: flex; align-items: center; gap: 8px; padding: 8px 0; font-size: 13px; color: var(--muted); }
+.decision-empty { margin: 0; padding: 8px 0; font-size: 14px; color: var(--muted); }
 .decision-page :is(button,input,summary,textarea,select):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .decision-page :is(.decision-subaction, .secondary-button, .primary-button):enabled:active { transform: scale(.97); }
 .decision-page .requirement-conflicts { margin: 16px 0; padding: 16px 0; }
 .decision-page .requirement-conflicts__intro h3 { font-size: 16px; font-weight: 600; }
-.decision-page .requirement-conflicts[data-empty="true"] { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: start; border-bottom: 0; }
-.requirement-conflicts[data-empty="true"] > :is(details, p) { grid-column: 1 / -1; margin: 0; }
-.requirement-conflicts[data-empty="true"] > .text-button { font-size: 13px; }
 @container decisions (max-width: 660px) {
   .decision-item { flex-direction: column; gap: 12px; align-items: stretch; }
   .decision-actions { display: flex; flex-wrap: wrap; flex-basis: auto; gap: 4px 16px; }
@@ -116,7 +136,7 @@ label.agent-question-choice { cursor: pointer; }
   .agent-question-row { grid-template-columns: minmax(0, 1fr); }
   label.agent-question-choice + .agent-question-links { padding-left: 28px; }
   .global-team-request-rows li { align-items: start; flex-direction: column; }
-  .decision-page .requirement-conflicts[data-empty="true"] { grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 4px; }
+  .decision-quiet { align-items: flex-start; gap: 14px; padding: 20px 16px; }
   .requirement-conflicts :is(.requirement-conflicts__pair, .requirement-conflicts__keys, .requirement-conflicts__resolve) { grid-template-columns: minmax(0, 1fr); }
 }
 .nav-count { margin-left: auto; min-width: 21px; padding: 1px 5px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface-2); color: var(--text); font-size: 11px; font-variant-numeric: tabular-nums; text-align: center; }

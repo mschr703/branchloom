@@ -3928,6 +3928,7 @@ function createWindow(): void {
               if (!ideaDialog?.querySelector('#trello-import-title')?.textContent?.includes('Trello') || !ideaDialog.textContent?.includes('Ideen')) throw new Error('Trello-Ideen-Vorschau wurde nicht geöffnet.');
               const trelloIdeaFileTab = [...ideaDialog.querySelectorAll('.trello-source-tabs button')].find((item) => item.textContent?.includes('JSON-Datei'));
               if (!trelloIdeaFileTab) throw new Error('Trello-Ideen: JSON-Datei-Einstieg fehlt.');
+              for (let attempt = 0; attempt < 100 && trelloIdeaFileTab.disabled; attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               trelloIdeaFileTab.click();
               for (let attempt = 0; attempt < 100 && !ideaDialog.querySelector('input[type="file"]'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               const ideaFile = ideaDialog.querySelector('input[type="file"]');
@@ -3937,10 +3938,6 @@ function createWindow(): void {
               trelloIdeaTransfer.items.add(new File([changedSource], 'synthetic-trello.json', { type: 'application/json' }));
               ideaFile.files = trelloIdeaTransfer.files;
               ideaFile.dispatchEvent(new Event('change', { bubbles: true }));
-              for (let attempt = 0; attempt < 100 && ![...ideaDialog.querySelectorAll('button')].some((item) => item.textContent?.includes('Datei prüfen') && !item.disabled); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
-              const inspectFile = [...ideaDialog.querySelectorAll('button')].find((item) => item.textContent?.includes('Datei prüfen'));
-              if (!(inspectFile instanceof HTMLButtonElement) || inspectFile.disabled) throw new Error('Trello-Ideen: synthetische Datei wurde nicht gelesen.');
-              inspectFile.click();
               for (let attempt = 0; attempt < 100 && !ideaDialog.querySelector('.trello-preview-item button'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               const trelloIdeaCompareButton = ideaDialog.querySelector('.trello-preview-item button');
               if (!(trelloIdeaCompareButton instanceof HTMLButtonElement) || !ideaDialog.textContent?.includes('Trello-Quelle geändert')) throw new Error('Trello-Ideen: Quelländerung wurde nicht sichtbar.');
@@ -6509,7 +6506,11 @@ function createWindow(): void {
               open.click();
               for (let attempt = 0; attempt < 100 && !document.querySelector('.trello-import-dialog'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               const dialog = document.querySelector('.trello-import-dialog');
-              if (!dialog?.textContent?.includes('Trello verbinden') || !dialog.textContent.includes('Lesefreigabe im Browser öffnen')) throw new Error('Trello-Verbindungsansicht fehlt.');
+              const connectTab = [...dialog.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Trello verbinden');
+              for (let attempt = 0; attempt < 100 && connectTab?.disabled; attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
+              connectTab?.click();
+              for (let attempt = 0; attempt < 100 && !dialog.textContent.includes('Lesefreigabe im Browser öffnen'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
+              if (!dialog.textContent.includes('Lesefreigabe im Browser öffnen')) throw new Error('Trello-Verbindungsansicht fehlt.');
               const fileTab = [...dialog.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'JSON-Datei');
               if (!(fileTab instanceof HTMLButtonElement)) throw new Error('JSON-Alternative fehlt.');
               for (let attempt = 0; attempt < 100 && fileTab.disabled; attempt++) await new Promise((resolve) => setTimeout(resolve, 50));

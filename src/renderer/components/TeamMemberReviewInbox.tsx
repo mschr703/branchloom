@@ -11,6 +11,7 @@ import type { StudioAPI } from '../../shared/types';
 import type { HostedTeamWorkspace } from '../../main/team-local-service';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import { failureText } from '../failure-text';
+import { useDecisionPart } from './DecisionParts';
 import { reviewDiffText } from './review-diff-language';
 import { TeamMemberReviewChanges } from './TeamMemberReviewChanges';
 import { useTeamWorkText } from './team-work-phrases-language';
@@ -246,7 +247,9 @@ export function TeamMemberReviewInbox({ hosted, board }: {
     } finally { if (request.current === currentRequest) setIntegrationBusy(false); }
   }
 
-  return <section className="team-member-review-inbox" aria-label={t.results} data-empty={!loading && !receipts.length && !error || undefined}>
+  const spokenFor = useDecisionPart(receipts.length || error ? 'open' : loading ? 'loading' : 'quiet');
+  return <section className="team-member-review-inbox" aria-label={t.results} data-empty={!loading && !receipts.length && !error || undefined}
+    data-spoken-for={spokenFor || undefined} hidden={spokenFor}>
     <div className="team-section-heading"><div><h3>{t.received}</h3>
       <p>{t.packageHint}</p></div>
       <button type="button" className="text-button" onClick={() => {

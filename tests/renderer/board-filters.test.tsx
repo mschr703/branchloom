@@ -8,6 +8,7 @@ import { filterBoardCards } from '../../src/renderer/board-filters';
 import { BoardView, boardEmptyMessage, isMoveShortcut, moveDestinations } from '../../src/renderer/components/BoardView';
 import { CardPanel } from '../../src/renderer/components/CardPanel';
 import { readBoardLayout, readBoardTableSort, saveBoardTableSort } from '../../src/renderer/board-view-preference';
+import { filterChoice } from './filter-choice';
 
 const stamp = '2026-01-01T00:00:00.000Z';
 const cards: Card[] = [
@@ -45,8 +46,8 @@ describe('board filters and archive visibility', () => {
     });
     await render();
     await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.board-layout-switch button')].find(button => button.textContent === layout)!.click(); });
-    const filter = host.querySelector<HTMLSelectElement>('[aria-label="Filter by column"]')!;
-    await act(async () => { filter.value = 'review'; filter.dispatchEvent(new Event('change', { bubbles: true })); });
+    const filter = filterChoice(host, 'Filter by column');
+    await filter.choose('Review');
     if (openForm) await act(async () => { host.querySelector<HTMLButtonElement>('.board-new-task')!.click(); });
     return { host, filter, projectId, createCard, removeReview: () => render(snapshot.columns.slice(0, 1)) };
   }
@@ -91,11 +92,7 @@ describe('board filters and archive visibility', () => {
       agents: [], sessions: [], workflows: [], notes: [] } as ProjectSnapshot;
     const shown = () => [...host.querySelectorAll('.board-card-wrap[data-card-id], .planner-table-view tr[data-card-id]')]
       .map(item => item.getAttribute('data-card-id')).sort();
-    const choose = (name: string) => act(async () => {
-      const select = host.querySelector<HTMLSelectElement>('[aria-label="Filter by area"]')!;
-      select.value = [...select.options].find(option => option.text === name)!.value;
-      select.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    const { choose } = filterChoice(host, 'Filter by area');
     const render = (next = snapshot) => act(async () => root.render(<BoardView snapshot={next} mutate={(action) => action()} language="en" />));
     await render();
     await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.board-layout-switch button')].find(button => button.textContent === layout)!.click(); });
@@ -127,7 +124,7 @@ describe('board filters and archive visibility', () => {
     await enterTitle(input, 'Verify sign-in');
     await send(form);
     expect(createCard).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ projectId, columnId: 'review', title: 'Verify sign-in' }));
-    expect(filter.value).toBe('review');
+    expect(filter.value).toBe('Review');
     expect(document.querySelector('.task-composer')).toBeNull();
   });
 

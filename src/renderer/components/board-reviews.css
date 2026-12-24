@@ -177,7 +177,6 @@
   :root[data-theme] .board-page .board-filters:has(.review-toggle) {
     display: flex; padding-block: 6px 10px; align-items: center; gap: 6px;
   }
-  :root[data-theme] .board-page .board-filters:has(.review-toggle) .board-layout-label { display: none; }
   :root[data-theme] .board-page .board-filters:has(.review-toggle) .board-search {
     min-width: 90px; flex: 1 1 140px; width: auto;
   }

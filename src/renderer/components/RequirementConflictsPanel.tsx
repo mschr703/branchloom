@@ -7,6 +7,7 @@ import type { CardCriterion } from '../../shared/card-acceptance';
 import type { RequirementConflictBoard, RequirementConflictSuggestion, RequirementStance } from '../../shared/requirement-conflicts';
 import { failureText } from '../failure-text';
 import { useTaskToolText, type TaskToolPhrase } from './task-tool-phrases-language';
+import { useDecisionPart } from './DecisionParts';
 import './requirement-conflicts.css';
 
 interface Props { projectId: string; cards: Card[]; onOpenCard: (cardId: string) => void }
@@ -112,10 +113,12 @@ export function RequirementConflictsPanel({ projectId, cards, onOpenCard }: Prop
     finally { setBusy(false); }
   }
   const quiet = board && !error && !board.limited && !board.suggestionsLimited && !board.conflicts.length && !board.suggestions.length;
-  return <section className="requirement-conflicts" aria-label={t.conflicts} data-empty={quiet || undefined}>
-    <div className="requirement-conflicts__intro"><h3>{t.conflicts}</h3><p>{quiet ? t.noConflicts : t.conflictHint}</p></div>
+  const spokenFor = useDecisionPart(quiet ? 'quiet' : board || error ? 'open' : 'loading');
+  const reload = (board || error) && <button type="button" className="text-button" disabled={busy} onClick={() => void reloadHints()}>{t.refreshSuggestions}</button>;
+  return <section data-glide className="requirement-conflicts" aria-label={t.conflicts} data-empty={quiet || undefined} data-spoken-for={spokenFor || undefined}>
+    {!spokenFor && <div className="requirement-conflicts__intro"><h3>{t.conflicts}</h3><p>{quiet ? t.noConflicts : t.conflictHint}</p></div>}
     {board && !quiet && <RequirementSuggestionList suggestions={board.suggestions} limited={board.suggestionsLimited} busy={busy} onSelect={inspectSuggestion} onOpenCard={onOpenCard} />}
-    {(board || error) && <button type="button" className="text-button" disabled={busy} onClick={() => void reloadHints()}>{t.refreshSuggestions}</button>}
+    {!spokenFor && reload}
     <details ref={setupRef} className="requirement-conflicts__setup"><summary>{t.addRule}</summary><form onSubmit={(event) => void add(event)}>
       {quiet && <p className="requirement-conflicts__prefill">{t.conflictHint}</p>}
       <label>{t.card}<select value={cardId} onChange={(event) => { setCardId(event.target.value); setSelectedSuggestion(null); }}>{activeCards.map((card) => <option key={card.id} value={card.id}>{card.title}</option>)}</select></label>
@@ -123,7 +126,7 @@ export function RequirementConflictsPanel({ projectId, cards, onOpenCard }: Prop
       {selectedSuggestion ? <p className="requirement-conflicts__prefill">{p('Aus Wortlaut-Hinweis vorbelegt. Prüfe den vermuteten Bereich und beide Originalaussagen oben. Erst „Regel markieren“ speichert diese Klassifikation.')}</p> : null}
       {!criteria.length ? <p>{t.criterion}</p> : null}
       <div className="requirement-conflicts__keys"><label>{t.component}<input required maxLength={80} value={component} onChange={(event) => { setComponent(event.target.value); setSelectedSuggestion(null); }} placeholder={t.navigation} /></label><label>{t.ruleScope}<input required maxLength={120} value={scope} onChange={(event) => { setScope(event.target.value); setSelectedSuggestion(null); }} placeholder={t.mobile} /></label><label>{t.property}<input required maxLength={80} value={property} onChange={(event) => { setProperty(event.target.value); setSelectedSuggestion(null); }} placeholder={t.visibility} /></label><label>{t.stance}<select value={stance} onChange={(event) => { setStance(event.target.value as RequirementStance); setSelectedSuggestion(null); }}><option value="required">{t.required}</option><option value="forbidden">{t.forbidden}</option></select></label></div>
-      <button type="submit" className="secondary-button" disabled={busy || !criterionId || !criteria.some((item) => item.id === criterionId) || !board}>{t.mark}</button>
+      <div className="requirement-conflicts__actions"><button type="submit" className="secondary-button" disabled={busy || !criterionId || !criteria.some((item) => item.id === criterionId) || !board}>{t.mark}</button>{spokenFor && reload}</div>
     </form></details>
     {error ? <p className="inline-error" role="alert">{p.message(error)}</p> : null}{notice ? <p className="inline-note" role="status">{p(notice)}</p> : null}
     {board ? <>{!quiet && <div className="requirement-conflicts__list"><h4>{t.hints}</h4>
@@ -138,6 +141,6 @@ export function RequirementConflictsPanel({ projectId, cards, onOpenCard }: Prop
       {board.claims.length > 0 && <details className="requirement-conflicts__rules"><summary>{t.rules} · {board.claims.length}</summary>{board.claims.map((claim) => <div key={claim.id}><span>{claim.cardTitle}: {claim.statement}</span><small>{claim.component} · {claim.scope} · {claim.property} · {claim.stance === 'required' ? p('muss') : p('darf nicht')}{claim.current ? '' : ` · ${p('veraltet')}`}</small>{!claim.current ? <button type="button" disabled={busy} onClick={() => void refresh(claim.id, claim.cardId)}>{p('Quellstand übernehmen')}</button> : null}<button type="button" disabled={busy} onClick={() => void remove(claim.id)}>{p('Markierung entfernen')}</button></div>)}</details>}
       {board.decisionHistory.length > 0 && <details className="requirement-conflicts__history"><summary>{t.decisionsHistory} · {board.decisionHistory.length}</summary>{board.decisionHistory.map((entry) => <div key={entry.id}><time dateTime={entry.decidedAt}>{new Date(entry.decidedAt).toLocaleString(locale)}</time><p>{p('„{0}“', entry.leftStatement)} / {p('„{0}“', entry.rightStatement)}</p><small>{p('Kartenstände {0} und {1}', entry.leftCardRevision, entry.rightCardRevision)} · {entry.current ? p('aktuell') : p('historisch')}</small><p>{p('{0}: {1}', entry.status === 'chosen' ? p('Gewählte Regel: „{0}“', entry.winnerStatement ?? '') : p('Hinweis verworfen'), entry.reason)}</p><button type="button" onClick={() => onOpenCard(entry.leftCardId)}>{p('Erste Karte')}</button><button type="button" onClick={() => onOpenCard(entry.rightCardId)}>{p('Zweite Karte')}</button></div>)}</details>}
       {board.limited ? <p className="requirement-conflicts__limit">{p('Nur die ersten 200 Regeln, 100 Hinweise und 500 Entscheidungen werden hier geprüft bzw. angezeigt.')}</p> : null}
-    </> : !error && <p role="status">{t.loadingRules}</p>}
+    </> : !error && !spokenFor && <p role="status">{t.loadingRules}</p>}
   </section>;
 }

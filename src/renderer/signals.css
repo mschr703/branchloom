@@ -291,8 +291,6 @@
   border: 0;
   text-align: left;
 }
-:root[data-theme] .board-filter-fields { width: min(360px, calc(100vw - 40px)); }
-:root[data-theme] .board-filter-fields label > span:not(.sr-only) { display: block; margin-bottom: 4px; color: var(--muted); font-size: 11px; }
 /* Cards keep the reference's information rhythm while using only persisted card and run data. */
 :root[data-theme] .board-card-wrap > .task-card { border-radius: 6px; padding-top: 11px; background: var(--surface); }
 :root[data-theme] .board-card-wrap > .task-card .task-card-kicker { min-height: 17px; margin-bottom: 6px; font-size: 11px; letter-spacing: .01em; }
@@ -581,8 +579,6 @@
   :root[data-theme] .board-filters.is-table .board-table-sort select { min-width: 0; max-width: 100%; }
   :root[data-theme] .board-filters.is-table .board-filter-options { grid-column: 2; }
   :root[data-theme] .remote-team-board .board-filters { grid-template-columns: minmax(0, 1fr) auto; }
-  :root[data-theme] .remote-team-board .board-filters .remote-team-assignee-filter { grid-column: 1; }
-  :root[data-theme] .remote-team-board .board-filters.is-table .remote-team-assignee-filter { grid-row: 3; }
   :root[data-theme] .remote-team-board .board-filters.is-table .board-group-switch { grid-row: 2; }
   :root[data-theme] .remote-team-board .board-filters.is-table .board-table-sort:not(.remote-team-assignee-filter) { grid-column: 2; grid-row: 3; }
   :root[data-theme] .remote-team-board .board-filters .board-filter-count { grid-column: 1; }

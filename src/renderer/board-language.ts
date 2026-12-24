@@ -3,7 +3,6 @@ import { languageLocale, type LanguagePreference } from './language';
 // Keep project names, card content and identifiers separate from the translated UI.
 const labels = {
   layout: { de: 'Boarddarstellung', en: 'Board layout', fr: 'Affichage du tableau', 'zh-CN': '看板布局', ru: 'Вид доски' },
-  view: { de: 'Ansicht', en: 'View', fr: 'Vue', 'zh-CN': '视图', ru: 'Вид' },
   table: { de: 'Tabelle', en: 'Table', fr: 'Tableau', 'zh-CN': '表格', ru: 'Таблица' },
   kanban: { de: 'Kanban', en: 'Kanban', fr: 'Kanban', 'zh-CN': '看板', ru: 'Канбан' },
   board: { de: 'Board', en: 'Board', fr: 'Tableau', 'zh-CN': '看板', ru: 'Доска' },

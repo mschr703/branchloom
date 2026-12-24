@@ -3,6 +3,8 @@ import { knownFilters, matchesKnown, type KnownFilter } from '../idea-filters';
 import { groupIdeas, ideaGroupings, readIdeaSorting, saveIdeaSorting, type IdeaGrouping } from '../idea-groups';
 import { useUiLanguage } from '../ui-language';
 import { agentLabels } from './agent-language';
+import { ActiveFilters, FilterChoice } from './FilterMenu';
+import { ideaFilters } from './IdeaFilters';
 import { ideasCopy } from './ideas-language';
 import { ideaPlacement, ideaRoomPhrases } from './idea-room-phrases-language';
 import { failureText } from '../failure-text';
@@ -193,6 +195,14 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
     return sort === 'own' || by && ownOrder ? matching.sort(compareIdeas('own')) : matching;
   }, [stage, source, filter, known, query, sort, ownOrder]);
   const visible = useMemo(() => arrange(ideas), [arrange, ideas]);
+  const categoryOptions = categories.map((value) => ({ value, name: t[value] }));
+  const filters = ideaFilters({ language, known, options: knownOptions, onKnown(value) { setKnown(value); setPage(1); },
+    source: typeof source === 'string' ? source : 'list:' + source.list, onSource(value) { setSource(value === 'all' || value === 'own' ? value : { list: value.slice(5) }); setPage(1); },
+    sources: trelloLists.items.length ? [{ value: 'own', name: t.own, count: trelloLists.own }, ...trelloLists.items.map(([name, count]) => ({ value: 'list:' + name, name, count }))] : [],
+    more: { active: { field: t.area, name: filter === 'all' ? '' : t[filter], clear: () => { setFilter('all'); setPage(1); } },
+      control: <FilterChoice language={language} name={t.area} label={t.area} value={filter === 'all' ? '' : filter} options={categoryOptions}
+        onChange={(value) => { setFilter(value || 'all'); setPage(1); }} /> } });
+  const filtered = filters.active.length > 0 || Boolean(query.trim());
   const groups = useMemo(() => {
     if (!by) return undefined;
     // Lists stand as they were collected, so an edited idea never moves its whole list. What was written here comes first.
@@ -532,23 +542,17 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
     {error ? <p ref={report} role="alert" className="ideas-feedback error">{told(error)}</p> : null}
     {savedNotice ? <p role="status" className="ideas-feedback">{savedNotice}</p> : null}
     <div className="ideas-flow">
-      <section className="ideas-shelf" aria-label={t.savedNotes} ref={shelf}><div className="ideas-shelf-head"><h3>{t.notes} <span>{ideas.length}</span></h3><div className="ideas-shelf-controls"><label className="ideas-search-label"><span className="sr-only">{t.search}</span><input type="search" aria-label={t.search} value={query} onChange={(event) => { setQuery(event.target.value); setPage(1); }} placeholder={t.search} /></label>{trelloLists.items.length > 0 && <label>{t.source} <select className="ideas-source" aria-label={t.source} value={typeof source === 'string' ? source : 'list:' + source.list}
-          onChange={(event) => { const value = event.target.value; setSource(value === 'all' || value === 'own' ? value : { list: value.slice(5) }); setPage(1); }}>
-          <option value="all">{t.all}</option><option value="own">{t.own} ({trelloLists.own})</option>
-          {trelloLists.items.map(([name, count]) => <option key={name} value={'list:' + name}>{name} ({count})</option>)}</select></label>}<label>{t.area} <select value={filter} onChange={(event) => { setFilter(event.target.value as IdeaCategory | 'all'); setPage(1); }}><option value="all">{t.all}</option>{categories.map((category) => <option key={category} value={category}>{t[category]}</option>)}</select></label>
-          {knownOptions && <label>{t.known} <select className="ideas-source" aria-label={t.known} value={known} onChange={(event) => { setKnown(event.target.value as KnownFilter); setPage(1); }}>
-            <option value="all">{t.all}</option>{knownOptions.decision.map(({ filter: value, count }) => <option key={value} value={value}>{t.decision} ({count})</option>)}
-            {knownOptions.kinds.length > 0 && <optgroup label={t.type}>{knownOptions.kinds.map(({ filter: value, count }) => <option key={value} value={value}>
-              {value === 'none' ? t.unsorted : p(value.slice(5) as 'task')} ({count})</option>)}</optgroup>}
-            {knownOptions.areas.length > 0 && <optgroup label={t.topic}>{knownOptions.areas.map(({ filter: value, count }) => <option key={value} value={value}>{value.slice(5)} ({count})</option>)}</optgroup>}</select></label>}
+      <section className="ideas-shelf" aria-label={t.savedNotes} ref={shelf}><div className="ideas-shelf-head"><h3>{t.notes} <span>{ideas.length}</span></h3><div className="ideas-shelf-controls"><label className="ideas-search-label"><span className="sr-only">{t.search}</span><input type="search" aria-label={t.search} value={query} onChange={(event) => { setQuery(event.target.value); setPage(1); }} placeholder={t.search} /></label>{filters.menu}
           {ideas.length > 1 && <label>{t.order} <select aria-label={t.order} value={sort} onChange={(event) => { setSort(event.target.value); saveIdeaSorting(projectId, event.target.value); setPlaced(''); setPage(1); }}>
             {groupings.map((value) => <option key={value} value={value}>{value === 'list' ? t.byList : value === 'kind' ? t.type : boardLabels(language)('priority')}</option>)}
             <option value="recent">{t.recent}</option><option value="own">{t.ownOrder}</option></select></label>}</div></div>
+        {filtered && <ActiveFilters language={language} count={visible.length} active={filters.active}
+          reset={() => { setSource('all'); setKnown('all'); setFilter('all'); setQuery(''); setPage(1); }} />}
         <p className="sr-only" aria-live="polite">{placed}</p>
         {!snapshot.team && (stage === 'processed' || justTransferred && stage === 'open') ? <IdeaTransferUndo key={stage} projectId={projectId} language={language} ideas={ideas}
           disabled={busy || dirty} onBusy={setBusy} onUndone={() => Promise.all([reloadIdeas(), onPlanApplied?.()])} onOpenCard={onOpenCard}
           onShowOpen={stage === 'open' ? undefined : () => { setJustTransferred(false); setStage('open'); setPage(1); }} /> : null}
-        {loading ? <p className="ideas-muted">{t.loading}</p> : visible.length === 0 ? ideasLoadFailed && !ideas.length ? null : <p className="ideas-muted">{ideas.length ? t.noMatches : t.empty}</p> : <>{groups ? <IdeaGroups key={by} groups={groups} name={groupName} heading="h4" className="ideas-note-grid">{note}</IdeaGroups> : <><p className="ideas-result-count">{boardCount(language, 'matches', visible.length)} · {Math.min((currentPage - 1) * NOTES_PER_PAGE + 1, visible.length)}–{Math.min(currentPage * NOTES_PER_PAGE, visible.length)} {t.visible}</p><div className="idea-group"><ul className={'ideas-note-grid' + (sort === 'own' ? '' : ' idea-blocks')}>{shown.map(note)}</ul></div>{totalPages > 1 ? <nav className="ideas-pagination" aria-label={t.pages}><button className="text-button" type="button" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}>{t.back}</button><span>{t.page.replace('{page}', String(currentPage)).replace('{total}', String(totalPages))}</span><button className="text-button" type="button" disabled={currentPage === totalPages} onClick={() => setPage(currentPage + 1)}>{t.next}</button></nav> : null}</>}</>}
+        {loading ? <p className="ideas-muted">{t.loading}</p> : visible.length === 0 ? ideasLoadFailed && !ideas.length ? null : <p className="ideas-muted">{ideas.length ? t.noMatches : t.empty}</p> : <>{groups ? <IdeaGroups key={by} groups={groups} name={groupName} heading="h4" className="ideas-note-grid">{note}</IdeaGroups> : <>{(!filtered || totalPages > 1) && <p className="ideas-result-count">{boardCount(language, 'matches', visible.length)} · {Math.min((currentPage - 1) * NOTES_PER_PAGE + 1, visible.length)}–{Math.min(currentPage * NOTES_PER_PAGE, visible.length)} {t.visible}</p>}<div className="idea-group"><ul className={'ideas-note-grid' + (sort === 'own' ? '' : ' idea-blocks')}>{shown.map(note)}</ul></div>{totalPages > 1 ? <nav className="ideas-pagination" aria-label={t.pages}><button className="text-button" type="button" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}>{t.back}</button><span>{t.page.replace('{page}', String(currentPage)).replace('{total}', String(totalPages))}</span><button className="text-button" type="button" disabled={currentPage === totalPages} onClick={() => setPage(currentPage + 1)}>{t.next}</button></nav> : null}</>}</>}
       </section>
       <section className={`ideas-conversation ${dropActive ? 'drop-active' : ''}`} aria-label={t.discussion} onDragOver={(event) => { if (event.dataTransfer.types.includes(IDEA_DRAG_TYPE)) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; setDropActive(true); } }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDropActive(false); }} onDrop={dropIdea}>
         <div className="ideas-conversation-head"><MessageCircle size={20} aria-hidden="true" /><h3>{t.explore}</h3></div>

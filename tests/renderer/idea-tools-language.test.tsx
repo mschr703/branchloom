@@ -83,7 +83,9 @@ async function trelloTour(language: LanguagePreference): Promise<Seen> {
   const panel = <TrelloImportPanel projectId="p" columns={columns} onClose={() => undefined} mutate={async <T,>(run: () => Promise<T>) => run()} />;
   const offline = { trelloConnectionStatus: async () => ({ connected: false, memberName: null }), trelloSignInAvailable: async () => false, trelloBoards: async () => [] };
   await show(panel, language, offline); collect(seen);
-  await click(host.querySelectorAll('.trello-source-tabs button')[1]);
+  // Without a sign-in the file comes first.
+  await click(host.querySelectorAll('.trello-source-tabs button')[1]); collect(seen);
+  await click(host.querySelectorAll('.trello-source-tabs button')[0]);
   const file = host.querySelector<HTMLInputElement>('input[type="file"]')!;
   Object.defineProperty(file, 'files', { configurable: true, value: [{ name: 'sample.json', size: 3, text: async () => ' ' }] });
   await act(async () => { file.dispatchEvent(new Event('change', { bubbles: true })); });

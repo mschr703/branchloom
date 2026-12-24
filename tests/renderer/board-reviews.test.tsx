@@ -9,6 +9,7 @@ import { BoardView } from '../../src/renderer/components/BoardView';
 import { RemoteTeamBoardView } from '../../src/renderer/components/RemoteTeamBoardView';
 import { BoardReviews, ReviewCardLink } from '../../src/renderer/components/BoardReviews';
 import { useBoardReviewData } from '../../src/renderer/components/useBoardReviewData';
+import { filterChoice } from './filter-choice';
 
 const stamp = '2026-03-01T10:00:00Z';
 const projectId = '00000000-0000-4000-8000-000000000001';
@@ -283,7 +284,7 @@ it('shows only supplied suggestions with a reason, adds one explicitly and filte
   expect(api).toHaveBeenLastCalledWith({ projectId, action: 'assign', role: 'design', required: true, cardIds: ['card-0'], revision: 1 });
   expect(document.querySelectorAll('.review-suggestion')).toHaveLength(0);
   await click('.review-top button');
-  await select('.board-filter-fields label:last-child select', 'blank');
+  await filterChoice(document, 'Prüfungen').choose('Ohne Prüfer');
   expect(document.querySelectorAll('.task-card')).toHaveLength(1);
   expect(element('.task-card').textContent).toContain('API contract');
 });

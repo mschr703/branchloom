@@ -10,6 +10,7 @@ import { verdictIcon } from './DesignReviewResult';
 import { reviewCopy } from './board-review-language';
 import { reviewTitles, useDesignReviewText } from './design-review-language';
 import { BoardReviewPanel, ReviewError, ReviewIcon, type ReviewPanel } from './BoardReviewPanel';
+import { FilterChoice } from './FilterMenu';
 import { ReviewPicker } from './ReviewPicker';
 import type { ReviewCard, ReviewData } from './useBoardReviewData';
 import './board-reviews.css';
@@ -28,15 +29,11 @@ const Reviews = createContext<Controls | null>(null);
 export const ReviewToggle = () => useContext(Reviews)?.toggle ?? null;
 export const ReviewRail = () => useContext(Reviews)?.rail ?? null;
 
+const reviewStates = ['blank', 'planned', 'ready', 'approved', 'stale'] as const;
 export function ReviewFilter({ model }: { model: ReviewData }) {
   if (!model.data) return null;
-  return <label><span>{model.t('checks')}</span>
-    <select value={model.filter} onChange={event => model.setFilter(event.currentTarget.value)}>
-      <option value="">{boardLabels(model.language)('allCards')}</option>
-      {(['blank', 'planned', 'ready', 'approved', 'stale'] as const).map(key =>
-        <option key={key} value={key}>{model.t(key)}</option>)}
-    </select>
-  </label>;
+  return <FilterChoice language={model.language} name={model.t('checks')} label={model.t('checks')} value={model.filter} onChange={model.setFilter}
+    options={reviewStates.map(value => ({ value, name: model.t(value) }))} />;
 }
 
 /** As a fact of the card, the other checks of the card stand next to its reviewers, also where nobody may assign one. */

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { FileJson2, LoaderCircle, Upload, X } from 'lucide-react';
+import { Check, FileJson2, LoaderCircle, Upload, X } from 'lucide-react';
 import type { Column, TrelloBoardSummary, TrelloConnectionStatus, TrelloImportCard, TrelloImportPreview, TrelloImportResult } from '../../shared/types';
 import type { TrelloIdeaComparison, TrelloIdeaImportResult } from '../../shared/types';
 import type { IdeaCategory } from '../../shared/ideas';
@@ -57,7 +57,8 @@ export function TrelloImportPanel({ projectId, columns, mutate, onClose, destina
   const ideasTarget = target === 'ideas';
   const fileRequestId = useRef(0);
   const cardListRef = useRef<HTMLDivElement>(null);
-  const [mode, setMode] = useState<'live' | 'file'>('live');
+  /** Unknown until it is clear which way works here. */
+  const [mode, setMode] = useState<'live' | 'file' | null>(null);
   const [connection, setConnection] = useState<TrelloConnectionStatus | null>(null);
   const [signInAvailable, setSignInAvailable] = useState(false);
   const [key, setKey] = useState('');
@@ -112,11 +113,12 @@ export function TrelloImportPanel({ projectId, columns, mutate, onClose, destina
       if (!current) return;
       setSignInAvailable(available);
       setConnection(saved);
+      setMode(saved.connected || available ? 'live' : 'file');
       if (saved.connected) {
         const next = await window.studio.trelloBoards();
         if (current) { setBoards(next); setBoardId(next[0]?.id ?? ''); }
       }
-    }).catch((reason) => { if (current) setError(problem(reason)); })
+    }).catch((reason) => { if (current) { setMode(known => known ?? 'file'); setError(problem(reason)); } })
       .finally(() => { if (current) setBusy(null); });
     return () => { current = false; };
   }, []);
@@ -179,18 +181,20 @@ export function TrelloImportPanel({ projectId, columns, mutate, onClose, destina
 
   async function readFile(event: React.ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
+    // Otherwise a second export under the same name would not count as a change.
+    event.target.value = '';
     const requestId = ++fileRequestId.current;
     setFileName(file?.name ?? ''); setJson(''); clearPreview(); setBusy(null);
     if (!file) return;
     if (file.size > MAX_FILE_BYTES) { setError(t('fileTooLarge')); return; }
     setBusy('read');
-    try { const content = await file.text(); if (fileRequestId.current === requestId) { setJson(content); if (!content.trim()) setError(t('fileEmpty')); } }
+    try { const content = await file.text(); if (fileRequestId.current !== requestId) return; if (!content.trim()) { setError(t('fileEmpty')); return; } setJson(content); await inspect(content); }
     catch (reason) { if (fileRequestId.current === requestId) setError(`${t('fileUnreadable')}: ${coreMessage(reason)}`); }
     finally { if (fileRequestId.current === requestId) setBusy(null); }
   }
 
-  async function inspect() {
-    if (mode === 'file' && !json || mode === 'live' && !boardId) return;
+  async function inspect(json: string, ideasTarget = target === 'ideas') {
+    if (!mode || mode === 'file' && !json || mode === 'live' && !boardId) return;
     setBusy('preview'); setError(''); setPreview(null); setResult(null); setComparison(null); setReconciled(false);
     try {
       const selectedBoard = boardId;
@@ -200,6 +204,11 @@ export function TrelloImportPanel({ projectId, columns, mutate, onClose, destina
       setPreview(next); setPreviewMode(mode); setPreviewBoardId(mode === 'live' ? selectedBoard : ''); setSelectedIds(defaultTrelloSelection(next)); setPage(0); setColumnByListId(null); setOwnLabels({}); setLabelError('');
     } catch (reason) { setError(problem(reason)); }
     finally { setBusy(null); }
+  }
+
+  function switchTarget(next: 'cards' | 'ideas') {
+    setTarget(next); clearPreview();
+    if (mode === 'file' && json) void inspect(json, next === 'ideas');
   }
 
   const boardPreview = () => previewMode === 'live' ? window.studio.previewTrelloBoard({ projectId, boardId: previewBoardId }) : window.studio.previewTrelloImport({ projectId, json });
@@ -275,17 +284,20 @@ export function TrelloImportPanel({ projectId, columns, mutate, onClose, destina
     <section className="dialog wide trello-import-dialog" role="dialog" aria-modal="true" aria-labelledby="trello-import-title">
       <div className="dialog-heading"><div><small>{t(ideasTarget ? 'kickerIdeas' : 'kickerBoard')}</small><h2 id="trello-import-title">{t(ideasTarget ? 'titleIdeas' : 'titleBoard')}</h2></div><button className="icon-button" type="button" aria-label={t('close')} disabled={busy !== null} onClick={onClose}><X size={18} /></button></div>
       <p className="field-help">{t('intro')}</p>
-      <div className="trello-destination"><span>{t('where')}</span><div role="group" aria-label={t('destination')}><button type="button" aria-pressed={ideasTarget} disabled={busy !== null} onClick={() => { setTarget('ideas'); clearPreview(); }}>{t('toIdeas')} <small>{t('toIdeasNote')}</small></button><button type="button" aria-pressed={!ideasTarget} disabled={busy !== null} onClick={() => { setTarget('cards'); clearPreview(); }}>{t('toBoard')} <small>{t('toBoardNote')}</small></button></div><p>{t(ideasTarget ? 'ideasHint' : 'boardHint')}</p></div>
-      <div className="trello-source-tabs" role="group" aria-label={t('source')}><button type="button" className={mode === 'live' ? 'secondary-button active' : 'secondary-button'} aria-pressed={mode === 'live'} disabled={busy !== null} onClick={() => { setMode('live'); clearPreview(); }}>{t('connectTab')}</button><button type="button" className={mode === 'file' ? 'secondary-button active' : 'secondary-button'} aria-pressed={mode === 'file'} disabled={busy !== null} onClick={() => { setMode('file'); clearPreview(); }}>{t('fileTab')}</button></div>
-      {mode === 'live' ? connection?.connected ? <div className="trello-live-source"><div className="trello-account-row"><span>{t('connected')} <strong>{connection.memberName}</strong></span><button className="text-button" type="button" disabled={busy !== null} onClick={() => void disconnect()}>{t('disconnect')}</button></div><label>{t('chooseBoard')}<select value={boardId} disabled={busy !== null || boards.length === 0} onChange={(event) => { setBoardId(event.target.value); clearPreview(); }}>{boards.length ? boards.map((board) => <option key={board.id} value={board.id}>{board.name}</option>) : <option value="">{t('noBoards')}</option>}</select></label><div className="trello-source-actions"><button className="secondary-button" type="button" disabled={busy !== null} onClick={() => void refreshBoards()}>{t('refreshBoards')}</button><button className="primary-button" type="button" disabled={busy !== null || !boardId} onClick={() => void inspect()}>{busy === 'preview' ? <LoaderCircle size={15} className="spin" /> : <Upload size={15} />} {t('showCards')}</button></div></div>
-        : <div className="trello-live-source"><p className="field-help">{t('signInHint')}</p><div className="trello-signin-actions"><button className="primary-button" type="button" disabled={!signInAvailable || busy !== null} onClick={() => void signIn()}>{busy === 'signin' ? <LoaderCircle size={15} className="spin" /> : null} {t('signIn')}</button>{busy === 'signin' ? <button className="secondary-button" type="button" onClick={() => void cancelSignIn()}>{t('cancelSignIn')}</button> : null}</div>{!signInAvailable ? <p className="field-help" role="status">{t('noSignIn')}</p> : null}<details className="trello-advanced"><summary>{t('ownKey')}</summary><div className="trello-advanced-body"><p className="field-help">{t('ownKeyHint')}</p><button className="text-button" type="button" disabled={busy !== null} onClick={() => void openAppAdmin()}>{t('openAdmin')}</button><label>{t('apiKey')}<input value={key} onChange={(event) => setKey(event.target.value)} autoComplete="off" spellCheck={false} disabled={busy !== null} /></label><button className="secondary-button" type="button" disabled={busy !== null || !key.trim()} onClick={() => void openAuthorization()}>{t('authorize')}</button><label>{t('token')}<input type="password" value={token} onChange={(event) => setToken(event.target.value)} autoComplete="off" spellCheck={false} disabled={busy !== null} /></label><button className="secondary-button" type="button" disabled={busy !== null || !key.trim() || !token.trim()} onClick={() => void connect()}>{busy === 'connect' ? <LoaderCircle size={15} className="spin" /> : null} {t('saveConnection')}</button></div></details></div>
-      : <div className="trello-live-source"><p className="field-help">{t('fileHint')}</p><label className="trello-file-label"><FileJson2 size={19} /> {t('chooseFile')}<input type="file" accept=".json,application/json" onChange={(event) => void readFile(event)} disabled={busy !== null} /></label>{fileName ? <p className="trello-file-name">{fileName} · {t('fileLimit')}</p> : null}<button className="secondary-button" type="button" disabled={!json || busy !== null} onClick={() => void inspect()}>{busy === 'preview' ? <LoaderCircle size={15} className="spin" /> : <Upload size={15} />} {t('checkFile')}</button></div>}
+      <div className="trello-destination"><span>{t('where')}</span><div role="group" aria-label={t('destination')}><button type="button" aria-pressed={ideasTarget} disabled={busy !== null} onClick={() => switchTarget('ideas')}>{t('toIdeas')} <small>{t('toIdeasNote')}</small></button><button type="button" aria-pressed={!ideasTarget} disabled={busy !== null} onClick={() => switchTarget('cards')}>{t('toBoard')} <small>{t('toBoardNote')}</small></button></div><p>{t(ideasTarget ? 'ideasHint' : 'boardHint')}</p></div>
+      <div className="trello-source-tabs" role="group" aria-label={t('source')}>{(connection?.connected || signInAvailable || !connection ? ['live', 'file'] as const : ['file', 'live'] as const).map(way =>
+        <button key={way} type="button" className={mode === way ? 'secondary-button active' : 'secondary-button'} aria-pressed={mode === way} disabled={busy !== null} onClick={() => { setMode(way); clearPreview(); }}>{t(way === 'live' ? 'connectTab' : 'fileTab')}</button>)}</div>
+      {mode === 'live' ? connection?.connected ? <div className="trello-live-source"><div className="trello-account-row"><span>{t('connected')} <strong>{connection.memberName}</strong></span><button className="text-button" type="button" disabled={busy !== null} onClick={() => void disconnect()}>{t('disconnect')}</button></div><label>{t('chooseBoard')}<select value={boardId} disabled={busy !== null || boards.length === 0} onChange={(event) => { setBoardId(event.target.value); clearPreview(); }}>{boards.length ? boards.map((board) => <option key={board.id} value={board.id}>{board.name}</option>) : <option value="">{t('noBoards')}</option>}</select></label><div className="trello-source-actions"><button className="secondary-button" type="button" disabled={busy !== null} onClick={() => void refreshBoards()}>{t('refreshBoards')}</button><button className="primary-button" type="button" disabled={busy !== null || !boardId} onClick={() => void inspect(json)}>{busy === 'preview' ? <LoaderCircle size={15} className="spin" /> : <Upload size={15} />} {t('showCards')}</button></div></div>
+        : <div className="trello-live-source">{signInAvailable ? <><p className="field-help">{t('signInHint')}</p><div className="trello-signin-actions"><button className="primary-button" type="button" disabled={busy !== null} onClick={() => void signIn()}>{busy === 'signin' ? <LoaderCircle size={15} className="spin" /> : null} {t('signIn')}</button>{busy === 'signin' ? <button className="secondary-button" type="button" onClick={() => void cancelSignIn()}>{t('cancelSignIn')}</button> : null}</div></> : <p className="field-help">{t('noSignIn')}</p>}<details className="trello-advanced"><summary>{t('ownKey')}</summary><div className="trello-advanced-body"><p className="field-help">{t('ownKeyHint')}</p><button className="text-button" type="button" disabled={busy !== null} onClick={() => void openAppAdmin()}>{t('openAdmin')}</button><label>{t('apiKey')}<input value={key} onChange={(event) => setKey(event.target.value)} autoComplete="off" spellCheck={false} disabled={busy !== null} /></label><button className="secondary-button" type="button" disabled={busy !== null || !key.trim()} onClick={() => void openAuthorization()}>{t('authorize')}</button><label>{t('token')}<input type="password" value={token} onChange={(event) => setToken(event.target.value)} autoComplete="off" spellCheck={false} disabled={busy !== null} /></label><button className="secondary-button" type="button" disabled={busy !== null || !key.trim() || !token.trim()} onClick={() => void connect()}>{busy === 'connect' ? <LoaderCircle size={15} className="spin" /> : null} {t('saveConnection')}</button></div></details></div>
+      : mode === 'file' ? <div className="trello-live-source">{fileName ? null : <p className="field-help">{t('fileHint')}</p>}<label className="trello-file-label" data-chosen={Boolean(fileName) || undefined}>{busy === 'read' || busy === 'preview' ? <LoaderCircle size={18} className="spin" aria-hidden /> : <FileJson2 size={18} aria-hidden />}
+          <span><strong>{t('chooseFile')}</strong><small>{fileName ? <bdi>{fileName}</bdi> : t('fileLimit')}</small></span><input type="file" accept=".json,application/json" onChange={(event) => void readFile(event)} disabled={busy !== null} /></label>
+        {json && !preview && busy === null ? <button className="secondary-button" type="button" onClick={() => void inspect(json)}><Upload size={15} /> {t('checkFile')}</button> : null}</div> : null}
       {error ? <p className="inline-error" role="alert">{error}</p> : null}
       {preview ? <div className="trello-preview">
-        <div className="trello-preview-head"><div><h3>{preview.boardName ?? t('boardFallback')}</h3><p>{boardCount(language, 'cards', preview.total)} · {t('importable', { n: preview.eligible })} · {t('duplicates', { n: preview.duplicates })}</p></div><span className="state-badge">{t('preview')}</span></div>
+        <div className="trello-preview-head"><div><h3>{preview.boardName ?? t('boardFallback')}</h3><p>{boardCount(language, 'cards', preview.total)} · {t('importable', { n: preview.eligible })}{preview.duplicates ? ` · ${t('duplicates', { n: preview.duplicates })}` : null}</p></div></div>
         {ideasTarget ? <details className="trello-advanced"><summary>{t('sortNow')}</summary><label>{t('area')}<select value={category} disabled={busy !== null} onChange={(event) => setCategory(event.target.value as IdeaCategory)}><option value="idea">{ideasCopy[language].idea}</option><option value="backlog">{ideasCopy[language].backlog}</option><option value="roadmap">{ideasCopy[language].roadmap}</option></select></label><p className="field-help">{t('areaHint')}</p></details>
           : <><label>{t(columnByListId ? 'targetRest' : 'target')}<select value={columnId} onChange={(event) => setColumnId(event.target.value)} disabled={busy !== null}>{columns.map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}</select></label>{sourceLists.length > 0 ? <div className="trello-list-mapping"><label><input type="checkbox" checked={columnByListId !== null} disabled={busy !== null} onChange={(event) => setColumnByListId(event.target.checked ? suggestedTrelloListColumns(preview, columns, columnId) : null)} /> {t('mapLists')}</label>{columnByListId ? <div className="trello-list-mapping-rows">{sourceLists.map(([listId, listName]) => { const count = preview.cards.filter((card) => card.listId === listId).length; return <label key={listId}><span>{listName || t('unnamedList')} <small>({boardCount(language, 'cards', count)})</small></span><select aria-label={t('targetFor', { name: listName || t('unnamedList') })} value={columnByListId[listId] ?? columnId} disabled={busy !== null} onChange={(event) => setColumnByListId((old) => ({ ...old, [listId]: event.target.value }))}>{columns.map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}</select></label>; })}</div> : null}</div> : null}</>}
-        <p className="field-help">{ideasTarget ? t('ideasEffect') : `${t(columnByListId ? 'mappedEffect' : 'oneEffect')} ${t('keepArchived')}`} {t('noAgents')}</p>
+        <p className="field-help">{ideasTarget ? t('ideasEffect') : `${t(columnByListId ? 'mappedEffect' : 'oneEffect')} ${t('keepArchived')}`} {t('archivedOff')}</p>
         <div className="trello-selection-row"><span>{t('chosen', { all: selectedIds.length, page: selectedOnPage })}</span><button className="text-button" type="button" onClick={() => setSelectedIds([])} disabled={busy !== null || selectedIds.length === 0}>{t('clear')}</button><button className="text-button" type="button" onClick={() => setSelectedIds((old) => [...new Set([...old, ...shown.filter(importable).map((card) => card.sourceId)])])} disabled={busy !== null || shown.length === 0}>{t('choosePage')}</button></div>
         <label className="sr-only" htmlFor="trello-filter">{t('filter')}</label><input id="trello-filter" value={filter} onChange={(event) => { setFilter(event.target.value); setPage(0); }} placeholder={t('filterHint')} />
         {selectedMatches.length < selectedIds.length && <div className="trello-selection-row">
@@ -308,9 +320,14 @@ export function TrelloImportPanel({ projectId, columns, mutate, onClose, destina
         </section> : null}
         <TrelloSameLabels labels={same} all={preview.labels ?? []} own={ownLabels} error={labelError} disabled={busy !== null}
           onChange={next => { setOwnLabels(next); setLabelError(''); }} />
-        <div className="dialog-actions"><button className="secondary-button" type="button" disabled={busy !== null} onClick={onClose}>{t('cancel')}</button><button className="primary-button" type="button" disabled={busy !== null || !ideasTarget && !columnId || selectedIds.length === 0} onClick={() => void accept()}>{busy === 'accept' ? <LoaderCircle size={15} className="spin" /> : null} {trelloImportCount(language, ideasTarget ? 'collect' : 'import', selectedIds.length)}</button></div>
+        <div className="dialog-actions">
+          {result ? <p className="trello-import-result" role="status"><Check size={16} aria-hidden />{[trelloImportCount(language, ideasTarget ? 'collected' : 'importedCards', result.created.length),
+          result.skippedDuplicateIds.length ? trelloImportCount(language, 'skipped', result.skippedDuplicateIds.length) : ''].filter(Boolean).join(' ')}</p> : null}
+          <button className="secondary-button" type="button" disabled={busy !== null} onClick={onClose}>{t(result ? 'close' : 'cancel')}</button>
+          {result && !selectedIds.length ? <button className="primary-button" type="button" disabled={busy !== null} onClick={ideasTarget ? onClose : onBoardImported ?? onClose}>{t(ideasTarget ? 'viewIdeas' : 'viewBoard')}</button>
+            : <button className="primary-button" type="button" disabled={busy !== null || !ideasTarget && !columnId || selectedIds.length === 0} onClick={() => void accept()}>{busy === 'accept' ? <LoaderCircle size={15} className="spin" /> : null} {
+              selectedIds.length ? trelloImportCount(language, ideasTarget ? 'collect' : 'import', selectedIds.length) : t(ideasTarget ? 'collectNone' : 'importNone')}</button>}</div>
       </div> : null}
-      {result ? <div className="trello-import-result" role="status">{trelloImportCount(language, ideasTarget ? 'collected' : 'importedCards', result.created.length)} {trelloImportCount(language, 'skipped', result.skippedDuplicateIds.length)}{ideasTarget ? <button className="text-button" type="button" onClick={onClose}>{t('viewIdeas')}</button> : <button className="text-button" type="button" onClick={onBoardImported ?? onClose}>{t('viewBoard')}</button>}</div> : null}
     </section>
   </div>;
 }

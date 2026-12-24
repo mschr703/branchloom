@@ -6,7 +6,7 @@ import { reviewEntry } from './inbox-entry-language';
 import { notificationCopy } from './notification-language';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AgentCaption } from './AgentCaption';
-import { ArrowRight, Inbox } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
 import type { ProjectSnapshot } from '../../shared/types';
 import type { ReviewInboxItem, ReviewInboxPage } from '../../shared/review-inbox';
 import type { GlobalInboxItem } from '../../shared/global-inbox';
@@ -15,6 +15,8 @@ import { decisionItems, filterDecisionItems, type DecisionFilter } from '../deci
 import { CrossProjectInbox } from './CrossProjectInbox';
 import { RequirementConflictsPanel } from './RequirementConflictsPanel';
 import { AgentQuestions } from './AgentQuestions';
+import { DecisionParts } from './DecisionParts';
+import { ListGlide } from './ListGlide';
 import { inboxFirstPageChanged, useVisibleInboxRefresh } from '../inbox-refresh';
 import { notifyInboxChanged } from '../decision-navigation';
 import '../decision-inbox.css';
@@ -59,8 +61,8 @@ export function ReviewInboxList({ items, hasMore, busy, loadingMore, onOpenPlan,
     design: { label: labels.design, action: t.capture, open: (item: ReviewInboxItem) => onOpenQaReport(item.sourceId, item.id, 'design') },
     disclosure: { label: labels.disclosure, action: t.check, open: (item: ReviewInboxItem) => onOpenQaReport(item.sourceId, item.id, 'disclosure') },
   };
-  return <section className="decision-review-section" aria-label={t.reviews}><h3>{t.reviews}</h3><p>{t.noApproval}</p>
-    <div className="decision-list">{items.map((item) => ({ item, text: reviewEntry(language, item) })).map(({ item, text }) => <article className="decision-item decision-review-item"
+  return <section className="decision-review-section" aria-label={t.reviews}><h3 data-glide>{t.reviews}</h3><p>{t.noApproval}</p>
+    <div className="decision-list">{items.map((item) => ({ item, text: reviewEntry(language, item) })).map(({ item, text }) => <article data-glide className="decision-item decision-review-item"
       data-disclosure-id={item.kind === 'disclosure' ? item.id : undefined}
       data-qa-report-id={item.kind === 'qa' ? item.id : undefined} data-design-report-id={item.kind === 'design' ? item.id : undefined} key={`${item.kind}:${item.id}`}>
       <div className="decision-item-body"><div className="decision-meta"><span className="decision-kind">
@@ -221,9 +223,10 @@ export function DecisionInbox({ snapshot, focusQuestion, onFocusConsumed, teamRe
     finally { if (activeProject.current === projectId) setReviewBusy(null); }
   }
 
+  const shown = visible.length + visibleReviews.length + visibleTeamRequests.length;
+  const nothingFound = filtering && Boolean(reviews) && !shown;
   return <div className="standard-page decision-page">
-    <div className="view-header"><div><h2>{t.decisions}</h2>
-      {scope === 'all' && <p>{t.allHint}</p>}</div></div>
+    <div className="view-header"><h2>{t.decisions}</h2></div>
     {onOpenGlobalItem ? <div className="decision-scope" role="group" aria-label={t.scope}>
       <button type="button" aria-pressed={scope === 'project'} onClick={() => setScope('project')}>{t.project}</button>
       <button type="button" aria-pressed={scope === 'all'} onClick={() => setScope('all')}>{t.projects}</button>
@@ -231,6 +234,7 @@ export function DecisionInbox({ snapshot, focusQuestion, onFocusConsumed, teamRe
     {scope === 'all' && onOpenGlobalItem && <CrossProjectInbox onOpen={onOpenGlobalItem}
       onOpenTeamPlanRequest={onOpenTeamPlanRequest ? target => { setScope('project'); onOpenTeamPlanRequest(target); } : undefined} />}
     <div hidden={scope === 'all' && Boolean(onOpenGlobalItem)}>
+    <DecisionParts key={snapshot.project.id} own={shown || filtering || reviewError || teamRequestError || reviewUpdateAvailable ? 'open' : reviews ? 'quiet' : 'loading'}>
     <AgentQuestions key={snapshot.project.id} projectId={snapshot.project.id} focusQuestion={focusQuestion} onFocusConsumed={onFocusConsumed} onOpenCard={onOpenCard} onOpenSession={onOpenSession} />
     {teamReviews}
     {itemCount > 4 || filtering || query ? <div className="decision-controls">
@@ -241,20 +245,18 @@ export function DecisionInbox({ snapshot, focusQuestion, onFocusConsumed, teamRe
     </div> : null}
     {teamRequestError ? <p className="inline-error" role="alert">{t.teamFailed}: {shownFailure(language, teamRequestError)}</p> : null}
     {visibleTeamRequests.length ? <section className="decision-review-section" aria-label={t.teamPlans}>
-      <h3>{t.teamPlans}</h3><p>{t.teamHint}</p>
-      <div className="decision-list">{visibleTeamRequests.map((request) => <article className="decision-item" key={request.id}>
+      <h3 data-glide>{t.teamPlans}</h3><p>{t.teamHint}</p>
+      <div className="decision-list">{visibleTeamRequests.map((request) => <article data-glide className="decision-item" key={request.id}>
         <div className="decision-item-body"><div className="decision-meta"><span className="decision-kind">{t.approval} · {request.requesterName}</span><time dateTime={request.createdAt}>{pauseTime(request.createdAt, locale)}</time></div>
           <h4>{request.title}</h4>{request.description && <p>{request.description}</p>}<p className="decision-context">{t.boxVersion} {request.sourceRevision}</p></div>
         <div className="decision-actions"><button type="button" className="secondary-button" onClick={() => onOpenTeamPlanRequest?.({ workspaceId: teamWorkspaceId, projectId: snapshot.project.id, requestId: request.id })}>{t.reviewRequest} <ArrowRight size={15} aria-hidden="true" /></button></div>
       </article>)}</div></section> : null}
 
-    {!reviews && !reviewError ? <p className="section-copy" role="status">{t.loadingReviews}</p> : null}
     {reviewError ? <p className="inline-error" role="alert">{t.reviewFailed}: {shownFailure(language, reviewError)}</p> : null}
     {reviewNotice ? <p className="inline-note" role="status">{reviewNotice}</p> : null}
     {reviewUpdateAvailable && scope === 'project' ? <p className="inline-note" role="status">{t.changed} <button type="button" className="decision-subaction" onClick={() => void reloadReviews()}>{t.reload}</button></p> : null}
-    {reviews && !reviewError && !teamRequestError && !visible.length && !visibleReviews.length && !visibleTeamRequests.length
-      ? <div className="decision-empty" role="status"><Inbox size={18} aria-hidden="true" />{filtering ? t.noResults : t.empty}</div> : null}
-    {visible.length ? <section className="decision-list" aria-label={t.open}>{visible.map((item) => <article className="decision-item" key={item.id}>
+    {nothingFound && !reviewError && !teamRequestError && <p className="decision-empty" role="status">{t.noResults}</p>}
+    {visible.length ? <section className="decision-list" aria-label={t.open}>{visible.map((item) => <article data-glide className="decision-item" key={item.id}>
             <div className="decision-item-body">
               <div className="decision-meta"><span className="decision-kind">{labels[item.kind]}</span>{pauseTime(item.updatedAt, locale) ? <time dateTime={item.updatedAt ?? undefined}>{t.updated} {pauseTime(item.updatedAt, locale)}</time> : null}</div>
               <h3>{item.title}</h3>{item.context ? <p className="decision-context">{item.agentCaption ? <AgentCaption caption={item.agentCaption} /> : item.context}</p> : null}
@@ -271,6 +273,8 @@ export function DecisionInbox({ snapshot, focusQuestion, onFocusConsumed, teamRe
         {visibleReviews.length ? <ReviewInboxList items={visibleReviews} hasMore={Boolean(reviews?.hasMore)} busy={reviewBusy} loadingMore={reviewLoadingMore}
           onOpenPlan={onOpenPlan} onOpenDiffComment={onOpenDiffComment} onOpenQaReport={onOpenQaReport} onOpenCard={onOpenCard} onAcknowledge={(item) => void acknowledge(item)} onLoadMore={() => void loadMore()} /> : null}
     <RequirementConflictsPanel projectId={snapshot.project.id} cards={snapshot.cards} onOpenCard={onOpenCard} />
+    <ListGlide within=".decision-page" on={[...visibleTeamRequests, ...visible, ...visibleReviews].map(item => item.id).join()} />
+    </DecisionParts>
     </div>
   </div>;
 }

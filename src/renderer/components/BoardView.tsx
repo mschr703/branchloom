@@ -8,13 +8,14 @@ import { CardTrashButton } from './CardTrash';
 import { TeamCardArchive } from './TeamCardArchive';
 import { localArchiveText } from './local-archive-language';
 import { cardTrashText } from './card-trash-language';
-import { BoardTools, ResetBoardFilters } from './BoardTools';
+import { BoardTools } from './BoardTools';
 import { useBoardAreaFilter } from './BoardAreaFilter';
 import { BoardReviews, ReviewFilter, ReviewMarks, ReviewRail, ReviewToggle, useReviewTargets } from './BoardReviews';
 import { useBoardReviewData } from './useBoardReviewData';
 import { useBoardCardDrag } from '../use-board-card-drag';
 import { boardLabels, boardCount } from '../board-language';
 import { BoardGlide } from './BoardGlide';
+import { BoardViewGlide } from './BoardViewGlide';
 import { ColumnCards } from './ColumnCards';
 import { AgentIdentity, agentKindName, agentOptionLabel } from './AgentIdentity';
 import { FixedAgentHint, FixedAgentMoved } from './CardAgentChoice';
@@ -84,7 +85,8 @@ import { ColumnGrip, ColumnOrder } from './ColumnGrip';
 import type { ProjectLabel } from '../../shared/project-labels';
 import { BoardCardLabels } from './BoardCardLabels';
 import { CardLabelAssignment } from './CardLabelAssignment';
-import { ProjectLabelsContext } from './LabelMark';
+import { ActiveFilters, FilterChoice, FilterMenu, PriorityMark, type ActiveFilter } from './FilterMenu';
+import { NamedLabelMark, ProjectLabelsContext } from './LabelMark';
 import { projectLabelText } from './project-label-language';
 import { ProjectLabelManager } from './ProjectLabelManager';
 import { BoardLayoutSwitch } from './BoardLayoutSwitch';
@@ -214,7 +216,17 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
   const hasActiveCards = snapshot.cards.some((card) => !card.archivedAt);
   const hasAssignedCards = snapshot.cards.some((card) => Boolean(card.assigneeMemberId));
   const projectMembers = memberRoster?.projectId === snapshot.project.id ? memberRoster.members : null;
-  const filtersActive = Boolean(reviews.filter || query.trim() || filterColumnId || filterPriority || filterLabel || area.key) || visibility !== 'active';
+  const statusName = (value: Exclude<BoardVisibility, 'active'>) => value === 'all' ? t('allCards')
+    : value === 'archived' ? `${t('archive')} (${archivedCount})` : `${referenceText(language)('references')} (${references.size})`;
+  const activeFilters: ActiveFilter[] = [
+    { field: t('priority'), name: filterPriority && t(filterPriority), clear: () => setFilterPriority('') },
+    { field: t('label'), name: filterLabel, clear: () => setFilterLabel('') },
+    area.active,
+    { field: t('column'), name: columns.find(column => column.id === filterColumnId)?.name ?? '', clear: () => setFilterColumnId('') },
+    { field: t('status'), name: visibility === 'active' ? '' : statusName(visibility), clear: () => setVisibility('active') },
+    reviews.active,
+  ].filter(item => item.name);
+  const filtersActive = Boolean(query.trim()) || activeFilters.length > 0;
   const selected = snapshot.cards.find((card) => card.id === selectedId) ?? null;
   const requestedCardAvailable = Boolean(openCard && snapshot.cards.some((card) => card.id === openCard.id));
   const requestedTeamCardAvailable = Boolean(teamReviewFocus && snapshot.cards.some((card) => card.id === teamReviewFocus.cardId));
@@ -566,20 +578,22 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
       <label className="board-search"><Search size={16} aria-hidden="true" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('searchHint')} aria-label={t('search')} aria-describedby="board-filter-help" /></label>
       {boardLayout === 'table' ? <div className="board-group-switch" role="group" aria-label={t('group')}><button type="button" aria-pressed={groupBy === 'area'} onClick={() => chooseGrouping('area')}>{t('area')}</button><button type="button" aria-pressed={groupBy === 'stage'} onClick={() => chooseGrouping('stage')}>{t('stage')}</button></div> : null}
       {boardLayout === 'table' ? <label className="board-table-sort">{t('sort')}<select value={tableSort} onChange={(event) => chooseTableSort(event.target.value as BoardTableSort)} aria-label={t('sortTable')} title={t('sortHint')}><option value="board">{t('boardOrder')}</option><option value="due">{t('dueSoon')}</option></select></label> : null}
-      <details className="board-filter-options"><summary>{t('filter')}{reviews.filter || filterPriority || filterLabel || area.key || filterColumnId || visibility !== 'active' ? ' · ' + t('active') : ''}</summary><div className="board-filter-fields"><label><span>{t('priority')}</span><select value={filterPriority} onChange={(event) => setFilterPriority(event.target.value as CardPriority | '')} aria-label={t('byPriority')}><option value="">{t('priorities')}</option>{CARD_PRIORITIES.map((item) => <option key={item.value} value={item.value}>{t(item.value)}</option>)}</select></label>
-      <label><span>{t('label')}</span><select value={filterLabel} onChange={(event) => setFilterLabel(event.target.value)} aria-label={t('byLabel')}><option value="">{t('labels')}</option>{labels.map((label) => <option key={label} value={label}>{label}</option>)}</select></label>
-      {area.control}
-      <label><span>{t('column')}</span><select value={filterColumnId} onChange={(event) => setFilterColumnId(event.target.value)} aria-label={t('byColumn')}><option value="">{t('columns')}</option>{columns.map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}</select></label>
-      <label><span>{t('status')}</span><select value={visibility} onChange={(event) => setVisibility(event.target.value as BoardVisibility)} aria-label={t('byArchive')}><option value="active">{t('activeCards')}</option><option value="archived">{t('archive')} ({archivedCount})</option><option value="all">{t('allCards')}</option>{references.size || visibility === 'references' ? <option value="references">{referenceText(language)('references')} ({references.size})</option> : null}</select></label>
-      <ReviewFilter model={reviews} />
-      </div></details>
+      <FilterMenu language={language} count={activeFilters.length}>
+        <FilterChoice language={language} name={t('priority')} label={t('byPriority')} value={filterPriority} onChange={setFilterPriority}
+          options={CARD_PRIORITIES.map(({ value }) => ({ value, name: t(value), mark: <PriorityMark priority={value} /> }))} />
+        <FilterChoice language={language} name={t('label')} label={t('byLabel')} value={filterLabel} onChange={setFilterLabel}
+          options={labels.map(value => ({ value, name: value, mark: <NamedLabelMark name={value} /> }))} />
+        {area.control}
+        <FilterChoice language={language} name={t('column')} label={t('byColumn')} value={filterColumnId} onChange={setFilterColumnId}
+          options={columns.map(({ id: value, name }) => ({ value, name }))} />
+        <FilterChoice language={language} name={t('status')} label={t('byArchive')} value={visibility === 'active' ? '' : visibility}
+          onChange={value => setVisibility(value || 'active')} options={(['archived', 'all', 'references'] as const)
+            .filter(value => value !== 'references' || references.size || visibility === value).map(value => ({ value, name: statusName(value) }))} />
+        <ReviewFilter model={reviews} />
+      </FilterMenu>
       <ReviewToggle />
-      {filtersActive && <ResetBoardFilters language={language} count={visibleCards.length}
-        labels={[filterPriority && t(filterPriority), filterLabel, area.label, columns.find(column => column.id === filterColumnId)?.name ?? '',
-          visibility === 'archived' ? t('archive') : visibility === 'all' ? t('allCards') : visibility === 'references' ? referenceText(language)('references') : '', reviews.filter ? reviews.t('checks') : '']}
-        reset={() => {
-          setQuery(''); setFilterPriority(''); setFilterLabel(''); area.reset(); setFilterColumnId(''); setVisibility('active'); reviews.setFilter('');
-        }} />}
+      {filtersActive && <ActiveFilters language={language} count={visibleCards.length} active={activeFilters}
+        reset={() => { setQuery(''); for (const filter of activeFilters) filter.clear(); }} />}
       {boardLayout === 'kanban' && selectableCards.length > 0 ? <button className="board-selection-toggle secondary-button" type="button" aria-pressed={bulkMode} onClick={() => { setBulkMode((current) => !current); setBulkIds(new Set()); setConfirmBulkArchive(false); setConfirmBulkPriority(null); setBulkNotice(''); }}>{bulkMode ? t('selectDone') : t('selectCards')}</button> : null}
       {workflowEvidenceError ? <span className="board-workflow-error" role="status">{t('partialWorkflow')} <button type="button" onClick={() => setWorkflowEvidenceRetry((value) => value + 1)}>{t('reload')}</button></span> : null}
       <span id="board-filter-help" className="sr-only">{boardLayout === 'kanban'
@@ -655,6 +669,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
         onSavePlanning={async (cardId, area, nextStep, plannedDueDate) => Boolean(await mutate(() => window.studio.updateCard({ id: cardId, planningArea: area, nextStep, plannedDueDate })))}
         onSavePriority={async (cardId, priority) => Boolean(await mutate(() => window.studio.updateCard({ id: cardId, priority })))} />
     </div>}
+    <BoardViewGlide layout={boardLayout} view={JSON.stringify([query.trim(), activeFilters.map(item => item.name), groupBy, tableSort])} />
     <BoardDependencyTrace language={language} projectId={snapshot.project.id} cards={snapshot.cards} onOpenCard={openBoardCard} />
     {(boardSize.runs || runsShown) && <BoardSessionDock language={language} key={snapshot.project.id} snapshot={snapshot} memberActivity={memberActivity}
       memberActivityError={memberActivityError}

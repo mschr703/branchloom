@@ -99,7 +99,9 @@ export async function runCardLifecycleVisibleSmoke(window: BrowserWindow, store:
     choice.click();
     [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
       .find((button) => button.querySelector('.nav-label')?.textContent?.trim() === 'Board')?.click();
-    await wait(() => document.querySelector('.board-filters select[aria-label="Archivstatus filtern"]'), 'archive filter');
+    const archiveFilter = () => [...document.querySelectorAll('.board-filters .filter-choice[aria-label="Archivstatus filtern"] button')]
+      .find((button) => button.textContent?.startsWith('Archiv ('));
+    await wait(archiveFilter, 'archive filter');
     if ((await window.studio.snapshot(projectId)).cards.some((card) => card.id === unusedId))
       throw new Error('Trashed card reappeared after renderer reload.');
     const tools = document.querySelector('.board-more-tools:not(.board-team-tools)');
@@ -118,10 +120,7 @@ export async function runCardLifecycleVisibleSmoke(window: BrowserWindow, store:
     await wait(() => trash.textContent?.includes('Karte endgültig gelöscht.') && trash.textContent?.includes('Der Papierkorb ist leer.'), 'empty trash');
     trash.querySelector('button[aria-label="Schließen"]').click();
     await wait(() => !document.querySelector('dialog.card-trash'), 'closed trash');
-    const filter = document.querySelector('.board-filters select[aria-label="Archivstatus filtern"]');
-    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
-    setter.call(filter, 'archived');
-    filter.dispatchEvent(new Event('change', { bubbles: true }));
+    archiveFilter().click();
     const archived = await wait(() => document.getElementById('board-card-' + usedId), 'archived card after reload');
     if (!archived.getAttribute('aria-label')?.includes('archiviert')) throw new Error('Archive state is not visible.');
     archived.click();
@@ -129,8 +128,8 @@ export async function runCardLifecycleVisibleSmoke(window: BrowserWindow, store:
     window.confirm = () => true;
     drawer.querySelector('.archive-controls button.secondary-button')?.click();
     await wait(async () => !(await window.studio.snapshot(projectId)).cards.find((card) => card.id === usedId)?.archivedAt, 'restored card');
-    setter.call(filter, 'active');
-    filter.dispatchEvent(new Event('change', { bubbles: true }));
+    // A second click takes the filter back.
+    archiveFilter().click();
     await wait(() => document.getElementById('board-card-' + usedId), 'restored card in active Board');
     return true;
   })()`);

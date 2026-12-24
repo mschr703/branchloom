@@ -4,6 +4,8 @@ import { ResumePausedRun } from './AnswerPause';
 import { decisionCopy } from './decision-language';
 import { languageLocale } from '../language';
 import { AgentIdentity } from './AgentIdentity';
+import { useDecisionPart } from './DecisionParts';
+import { ListGlide } from './ListGlide';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AgentQuestion, AgentQuestionSuggestion } from '../../shared/agent-questions';
 import { suggestAgentQuestionGroups } from '../../shared/agent-question-suggestions';
@@ -138,7 +140,7 @@ export function AgentQuestions({ projectId, focusQuestion, onFocusConsumed, onOp
   function renderQuestion(item: AgentQuestion) {
     const selectable = item.receivable && canGroup;
     const Choice = selectable ? 'label' : 'div';
-    return <article className="agent-question-row" key={item.id} data-agent-question-id={item.id} tabIndex={-1}>
+    return <article data-glide className="agent-question-row" key={item.id} data-agent-question-id={item.id} tabIndex={-1}>
       <Choice className="agent-question-choice">
         {selectable && <input type="checkbox" checked={selected.includes(item.id)} disabled={busy}
           onChange={event => {
@@ -169,13 +171,14 @@ export function AgentQuestions({ projectId, focusQuestion, onFocusConsumed, onOp
     </article>;
   }
 
-  return <section className="agent-questions" aria-label={t.questions}>
-    <div className="agent-questions-heading">
+  const spokenFor = useDecisionPart(open.length || error || selected.length ? 'open' : loading ? 'loading' : 'quiet');
+  return <section className="agent-questions" aria-label={t.questions} data-spoken-for={spokenFor || undefined} hidden={spokenFor && !notice && !history.length}>
+    {!spokenFor && <div className="agent-questions-heading">
       <h3>{t.questions}</h3>
       {!loading && !error && <span>{open.length ? `${open.length} ${t.openCount}` : t.noQuestions}</span>}
       <button className="decision-subaction" type="button" disabled={loading || busy} onClick={() => void refresh()}>{t.refresh}</button>
-    </div>
-    {loading && <p role="status">{t.loadingQuestions}</p>}
+    </div>}
+    {loading && !spokenFor && <p role="status">{t.loadingQuestions}</p>}
     {error && <p className="inline-error" role="alert">{shownFailure(language, error)}</p>}
     {notice && <p className="inline-note" role="status">{notice}</p>}
     {open.length > 0 && <div className="agent-question-list">
@@ -202,5 +205,6 @@ export function AgentQuestions({ projectId, focusQuestion, onFocusConsumed, onOp
       <summary>{t.questionHistory} ({history.length})</summary>
       {history.map(renderQuestion)}
     </details>}
+    <ListGlide within=".decision-page" on={open.map(item => item.id).join()} />
   </section>;
 }

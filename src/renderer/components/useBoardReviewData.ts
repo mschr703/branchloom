@@ -47,7 +47,7 @@ export function useBoardReviewData(scope: RoleScope | null, cards: ReviewCard[],
   const [snapshot, setSnapshot] = useState<{ scope: RoleScope; state: BoardReviewState }>();
   const [error, setError] = useState(false);
   const [pending, setPending] = useState<Action>();
-  const [filter, setFilter] = useState('');
+  const [filter, setFilter] = useState<BoardReview['status'] | 'blank' | ''>('');
   const generation = useRef(0);
   const lock = useRef<Action | undefined>(undefined);
   const { projectId, team } = scope ?? {};
@@ -142,5 +142,6 @@ export function useBoardReviewData(scope: RoleScope | null, cards: ReviewCard[],
       .toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
   });
   return { data, paused, error, localProjectId, teamScope, ownWork, chooses, markOf, reloadMarks, pending, request, refresh, ready: Boolean(identity), language, t, byCard, roles, agents, names,
-    filter: data ? filter : '', setFilter, matches, matchesQuery };
+    filter: data ? filter : '' as const, setFilter,
+    active: { field: t('checks'), name: data && filter ? t(filter) : '', clear: () => setFilter('') }, matches, matchesQuery };
 }

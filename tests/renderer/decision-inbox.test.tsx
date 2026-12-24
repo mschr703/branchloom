@@ -114,7 +114,8 @@ describe('decision inbox', () => {
     const quiet = { ...snapshot, queue: { ...snapshot.queue, state: 'running' as const }, workflows: [{ ...approval, state: 'done' as const }] };
     expect(decisionItems(quiet)).toEqual([]);
     const html = renderToStaticMarkup(createElement(DecisionInbox, { snapshot: quiet, onOpenWorkflow: () => undefined, onOpenQueue: () => undefined }));
-    expect(html).toContain('Reviews und Feedback werden geladen');
+    expect(html).toContain('Entscheidungen werden geladen');
+    expect(html).not.toContain('Nichts zu entscheiden');
     expect(html).not.toContain('Freigabe prüfen');
   });
 

@@ -7,6 +7,7 @@ import { TeamIdeaCollection } from '../../src/renderer/components/TeamIdeaCollec
 import { LANGUAGE_OPTIONS, type LanguagePreference } from '../../src/renderer/language';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
 import type { TeamIdeaList, TeamIdeaRow } from '../../src/shared/team-trello';
+import { filterChoice } from './filter-choice';
 
 const scope = { projectId: 'p', workspaceId: 'w', expectedMemberId: 'reader' };
 const row = (id: string, extra: Partial<TeamIdeaRow> = {}): TeamIdeaRow => ({ id, title: 'Idea ' + id, list: 'World', collectedAt: '2026-03-01T10:00:00Z', taken: false, ...extra });
@@ -43,9 +44,11 @@ it('shows every reader the open ideas by title and list and leads a transferred 
   expect(f.titles()).toEqual(['Idea a', 'Idea b', 'Idea e']);
   expect(f.host.querySelector('.team-ideas')!.textContent).toContain('Beschreibungen sehen Besitzer und Admins');
   expect(f.host.querySelector('.team-ideas li [aria-expanded]')).toBeNull();
-  await f.change('.team-ideas select[aria-label="Herkunft"]', 'list:Rules');
+  await filterChoice(f.host, 'Herkunft').choose('Rules (1)');
   expect(f.titles()).toEqual(['Idea b']);
-  await f.change('.team-ideas select[aria-label="Herkunft"]', 'all');
+  expect(f.host.querySelector('.active-filter')?.textContent).toBe('Herkunft: Rules');
+  await f.click(f.host.querySelector('[aria-label="Alle Filter zurücksetzen"]'));
+  expect(f.titles()).toEqual(['Idea a', 'Idea b', 'Idea e']);
   await f.click(f.button('Im Board'));
   expect(f.titles()).toEqual(['Idea c', 'Idea d']);
   const open = [...f.host.querySelectorAll<HTMLButtonElement>('.team-ideas li button')];

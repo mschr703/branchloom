@@ -14,6 +14,9 @@ export const useLabelColor = () => {
 /** The color of a label. It always stands next to the name and is left out when there is none. */
 export const LabelMark = ({ color }: { color: LabelColor }) => color === 'default' ? null : <i className="label-mark" data-label-color={color} aria-hidden="true" />;
 
+/** For places that only know the name of a label. */
+export const NamedLabelMark = ({ name }: { name: string }) => <LabelMark color={useLabelColor()(name)} />;
+
 export function LabelColors({ value, language, disabled, onChange }: {
   value: LabelColor; language: LanguagePreference; disabled?: boolean; onChange: (color: LabelColor) => void;
 }) {

@@ -3,6 +3,7 @@ import { decisionCopy } from './decision-language';
 import { languageLocale } from '../language';
 import { shownFailure } from '../phrase-book';
 import { AgentIdentity } from './AgentIdentity';
+import { useDecisionPart } from './DecisionParts';
 import { managerReplyLabel } from './manager-reply-language';
 import { focusTeamRequest } from './TeamRequestGroup';
 import { useEffect, useRef, useState } from 'react';
@@ -206,8 +207,9 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, memberId, 
     }
   };
   const empty = !loading && !error && !items.length && !limited && !changeProblem;
-  return <section className="team-manager-decisions" aria-label={t.myDecisions} data-empty={empty || undefined}>
-    <header>{!empty && <h3>{t.pending}</h3>}
+  const spokenFor = useDecisionPart(empty ? 'quiet' : loading ? 'loading' : 'open');
+  return <section className="team-manager-decisions" aria-label={t.myDecisions} data-empty={empty || undefined} data-spoken-for={spokenFor || undefined} hidden={spokenFor && !notice}>
+    {!spokenFor && <><header>{!empty && <h3>{t.pending}</h3>}
       {observedAt ? <time dateTime={observedAt}>{t.asOf} {new Date(observedAt).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}</time> : null}
     </header>
     {loading ? <p role="status">{t.loadingDecisions}</p> : error ?
@@ -246,7 +248,7 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, memberId, 
           onClick={() => setExpanded(value => !value)}>{expanded ? t.less : `${t.moreRequests} (${items.length - MAX_VISIBLE})`}</button>}
         {limited ? <p>{t.limited}</p> : null}
       </> : <p>{limited ? t.noLimited
-        : t.noProject}</p>}
+        : t.noProject}</p>}</>}
     {changeProblem && <p className="inline-error" role="alert">{teamCardChangeText.text(language, 'Die Vorschläge sind gerade nicht erreichbar.')} {shownFailure(language, changes.failure)}</p>}
     {notice ? <p role="status">{notice}</p> : null}
   </section>;

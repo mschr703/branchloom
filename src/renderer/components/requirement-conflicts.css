@@ -9,13 +9,14 @@
 .requirement-conflicts__suggestions article > button { margin-top: 8px; }
 .requirement-conflicts__suggestions .requirement-conflicts__pair { margin-block: 8px; }
 .requirement-conflicts__prefill { margin: 0; }
+.requirement-conflicts__setup form > p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
 .requirement-conflicts__setup { margin-top: 14px; }
 .requirement-conflicts__setup summary, .requirement-conflicts__rules summary, .requirement-conflicts__history summary { width: fit-content; cursor: pointer; font-size: 13px; font-weight: 600; }
 .requirement-conflicts__setup form { display: grid; gap: 12px; margin-top: 15px; max-width: 900px; }
 .requirement-conflicts__setup label, .requirement-conflicts__resolve label { display: grid; gap: 5px; font-size: 12px; font-weight: 600; }
 .requirement-conflicts input, .requirement-conflicts select { min-width: 0; width: 100%; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); color: var(--text); padding: 8px 9px; font: inherit; }
 .requirement-conflicts__keys { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
-.requirement-conflicts__setup form > button { justify-self: start; }
+
 .requirement-conflicts__list { margin-top: 23px; }
 .requirement-conflicts__list h4 { margin: 0 0 8px; font-size: 14px; }
 .requirement-conflicts__item { padding: 14px 0 16px; border-top: 1px solid var(--border); }
@@ -45,3 +46,4 @@
 .card-requirement-status > div { margin-top: 10px; }
 .card-requirement-status button { padding: 0; border: 0; background: none; color: var(--text); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; font: inherit; font-size: 12px; }
 .card-requirement-status button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.requirement-conflicts__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }

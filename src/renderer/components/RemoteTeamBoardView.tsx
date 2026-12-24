@@ -1,5 +1,6 @@
 import type { LanguagePreference } from '../language';
-import { BoardTools, ResetBoardFilters } from './BoardTools';
+import { BoardTools } from './BoardTools';
+import { ActiveFilters } from './FilterMenu';
 import { boardLabels, boardCount } from '../board-language';
 import { failureText, isTransportOutage, isUnanswered } from '../failure-text';
 import { teamFailure } from '../team-failure';
@@ -8,6 +9,7 @@ import { ColumnCards } from './ColumnCards';
 import { BoardSizeButton } from './BoardSizeSettings';
 import { BoardStatusMenu } from './BoardStatusMenu';
 import { BoardGlide } from './BoardGlide';
+import { BoardViewGlide } from './BoardViewGlide';
 import { ColumnFrame } from './ColumnFrame';
 import { CardWidthHandle } from './PanelSizeHandle';
 import { useBoardSize } from '../board-size';
@@ -725,7 +727,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
     ? t('unassigned') : effectiveAssigneeFilter === 'member:' + ownMemberId ? t('mine')
     : members?.find(item => 'member:' + item.id === effectiveAssigneeFilter)?.displayName ?? t('responsibility');
   const metadata = useTeamBoardMetadataFilters(board?.cards, language, reviews, {
-    label: assigneeLabel,
+    active: { field: t('responsibility'), name: assigneeLabel, clear: () => chooseAssigneeFilter('all') },
     control: <label className="remote-team-assignee-filter"><span>{t('responsibility')}</span><select value={effectiveAssigneeFilter} onChange={(event) => chooseAssigneeFilter(event.target.value as TeamBoardAssigneeFilter)} aria-label={t('byOwner')} title={t('personalView')}><option value="all">{t('allCards')}</option>{board && rights && ownMemberId ? <option value={`member:${ownMemberId}`}>{t('mine')}</option> : null}<option value="unassigned">{t('unassigned')}</option>{board && rights && ownMemberId ? members?.filter((member) => member.id !== ownMemberId).map((member) => <option key={member.id} value={`member:${member.id}`}>{member.displayName}</option>) : null}</select></label>,
   }, references.ids);
   const chooseAgent = (agentId: string) => {
@@ -740,7 +742,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
   const runLabel = (card: CollaborativeTeamBoard['cards'][number]) => (card.memberRun?.actorName ?? t('host')) + ' · ' + card.title;
   const search = query.trim().toLocaleLowerCase();
   const matches = (value: string | undefined) => value?.toLocaleLowerCase().includes(search);
-  const filtered = Boolean(query || effectiveAssigneeFilter !== 'all' || metadata.active);
+  const filtered = Boolean(query || metadata.active);
   const matching = board?.cards.filter((card) => reviews.matches(card.id) && metadata.matches(card) && teamBoardAssigneeMatches(card.assigneeMemberId, effectiveAssigneeFilter)
     && (!search || reviews.matchesQuery(card.id, search) || matches(card.title) || card.labels?.some(matches) || (card.assigneeMemberId && matches(memberNames[card.assigneeMemberId]))
       || (isRunning(card) && matches(card.memberRun?.actorName))
@@ -909,8 +911,8 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
         roleRevision={members?.find(member => member.id === ownMemberId)?.roleRevision} key={ownMemberId + projectId} workspaceId={workspaceId}
         projectId={projectId} memberId={ownMemberId} board={board} offline={offline} onOpenCard={switchDetail} />}
       {selection.toggle}
-      {filtered && <ResetBoardFilters language={language} count={matching.length} labels={metadata.labels}
-        reset={() => { setQuery(''); chooseAssigneeFilter('all'); metadata.reset(); }} />}
+      {filtered && <ActiveFilters language={language} count={matching.length} active={metadata.activeFilters}
+        reset={() => { setQuery(''); for (const filter of metadata.activeFilters) filter.clear(); }} />}
       {refresh}</div>}
     {error ? <p className="inline-error remote-team-board-error" role="alert">{offline
       ? <OfflineHelp language={language} key={ownMemberId} workspaceId={workspaceId} memberId={ownMemberId} showsEarlier={Boolean(board)} />
@@ -1037,7 +1039,9 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
             disabled={!createReady} onClick={addHere}><Plus size={17} aria-hidden /> {t('addTaskFooter')}</button>
         </footer>}
       </ColumnFrame>;
-    })}</BoardScroll><BoardGlide cards={board.cards} {...drag.glide} /></ColumnOrder>}<TeamMemberActivityDock cards={board.cards} recentMemberRuns={board.recentMemberRuns} events={runEvents}
+    })}</BoardScroll><BoardGlide cards={board.cards} {...drag.glide} /></ColumnOrder>}
+      <BoardViewGlide layout={boardLayout} view={JSON.stringify([search, metadata.activeFilters.map(item => item.name), groupBy, tableSort])} />
+      <TeamMemberActivityDock cards={board.cards} recentMemberRuns={board.recentMemberRuns} events={runEvents}
       eventsError={runEventsError} observedAt={board.observedAt} ownMemberId={ownMemberId} offline={offline}
       localActivity={workerActivity} onOpenCard={selectCard} />
       {board.truncated ? <p className="remote-team-board-limit">{board.totalCards === undefined

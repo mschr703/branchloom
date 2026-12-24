@@ -1,6 +1,7 @@
 import { useUiLanguage } from '../ui-language';
 import { teamFailure } from '../team-failure';
 import { decisionCopy } from './decision-language';
+import { useDecisionPart } from './DecisionParts';
 import { focusTeamRequest, TeamRequestGroup } from './TeamRequestGroup';
 import { languageLocale } from '../language';
 import { useEffect, useRef, useState } from 'react';
@@ -72,10 +73,12 @@ export function TeamPlanBundleInbox({ workspaceId, projectId, board, canDecide, 
   const pending = requests.filter((item) => item.status === 'pending');
   const decided = requests.filter((item) => item.status !== 'pending');
   const columnName = (id: string) => board?.columns.find((column) => column.id === id)?.name ?? t.columnGone;
-  return <section className="team-plan-bundle-inbox" aria-label={t.linked} data-empty={!loading && !pending.length && !error || undefined}>
+  const spokenFor = useDecisionPart(pending.length || error ? 'open' : loading ? 'loading' : 'quiet');
+  return <section className="team-plan-bundle-inbox" aria-label={t.linked} data-empty={!loading && !pending.length && !error || undefined}
+    data-spoken-for={spokenFor || undefined} hidden={spokenFor && !notice && !decided.length}>
     {error ? <p role="alert" className="inline-error">{error}</p> : null}
     {notice ? <p role="status" className="inline-note">{notice}</p> : null}
-    <TeamRequestGroup title={t.linkedTasks} canDecide={canDecide} count={pending.length}>
+    {!spokenFor && <TeamRequestGroup title={t.linkedTasks} canDecide={canDecide} count={pending.length}>
     {loading ? <p role="status">{t.loadingLinked}</p> : pending.length ? <ul>{pending.map((request) => <li key={request.id} tabIndex={-1} id={`team-plan-bundle-request-${request.id}`}>
       <div className="team-plan-bundle-inbox-heading"><strong>{request.preview.source.title} → {request.preview.target.title}</strong><span>{request.requesterName} · <time dateTime={request.createdAt}>
         {new Date(request.createdAt).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' })}</time></span></div>
@@ -97,7 +100,7 @@ export function TeamPlanBundleInbox({ workspaceId, projectId, board, canDecide, 
         <button type="button" disabled={Boolean(busyId) || Boolean(error)} onClick={() => void decide(request, 'approve')}>{t.acceptPlan}</button>
         <button type="button" disabled={Boolean(busyId) || Boolean(error) || !(reason[request.id] ?? '').trim()} onClick={() => void decide(request, 'reject')}>{t.reject}</button></div> : <small>{t.awaiting}</small>}
     </li>)}</ul> : !error && !decided.length ? <p className="team-workspace-muted">{t.noProposals}</p> : null}
-    </TeamRequestGroup>
+    </TeamRequestGroup>}
     {decided.length ? <details><summary>{decided.length} {t.decided}</summary><ul>{decided.map((request) => <li key={request.id}>
       <strong>{request.preview.source.title} → {request.preview.target.title}</strong> · {request.status === 'approved' ? t.accepted : t.rejected}
       {request.decidedByName ? ` ${t.by} ${request.decidedByName}` : ''}

@@ -72,13 +72,14 @@ describe('board column settings', () => {
   it('keeps search visible and groups priority, label, column and archive filters', () => {
     const html = renderToStaticMarkup(createElement(BoardView, { snapshot, mutate }));
     expect(html).toContain('aria-label="Boarddarstellung"');
-    expect(html).toContain('>Ansicht</span>');
+    expect(html).not.toContain('Ansicht<');
     expect(html.indexOf('aria-label="Boarddarstellung"')).toBeLessThan(html.indexOf('aria-label="Karten suchen"'));
     expect(html).toContain('aria-label="Karten suchen"');
-    expect(html).toContain('<summary>Filter</summary>');
+    expect(html).toMatch(/<summary><svg[^]*?<\/svg>Filter<\/summary>/);
     expect(html.indexOf('aria-label="Karten suchen"')).toBeLessThan(html.indexOf('<details class="board-filter-options"'));
     expect(html.indexOf('<details class="board-filter-options"')).toBeLessThan(html.indexOf('aria-label="Priorität filtern"'));
-    expect(html).toContain('aria-label="Label filtern"');
+    // The cards of this board carry no label, so there is nothing to choose.
+    expect(html).not.toContain('aria-label="Label filtern"');
     expect(html).toContain('aria-label="Spalte filtern"');
     expect(html).toContain('aria-label="Archivstatus filtern"');
   });

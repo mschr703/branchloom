@@ -5,6 +5,7 @@ import { expect, it, onTestFinished, vi } from 'vitest';
 import { RemoteTeamBoardView } from '../../src/renderer/components/RemoteTeamBoardView';
 import { memberAgentPreferenceKey } from '../../src/renderer/member-agent-preference';
 import type { SharedDraftState } from '../../src/renderer/components/TeamCardDraftEditor';
+import { filterChoice } from './filter-choice';
 
 let write: (state: SharedDraftState) => void;
 vi.mock('../../src/renderer/components/TeamCardDraftEditor', () => ({
@@ -251,8 +252,7 @@ it.each(['kanban', 'table'] as const)('moves a card from the %s and from its det
 
 it('filters shared references by status and resets them with the other filters', async () => {
   const f = await open();
-  const select = f.host.querySelector('.remote-team-metadata-filter option[value="references"]')!.closest('select')!;
-  await act(async () => { select.value = 'references'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+  await filterChoice(f.host, 'Archivstatus filtern').choose('Referenzen (1)');
   const shown = () => [...f.host.querySelectorAll('.board-card-wrap')].map(item => item.getAttribute('data-card-id'));
   expect(shown()).toEqual([shop]);
   expect(f.host.querySelector('.board-active-filters')!.textContent).toContain('Referenzen');

@@ -33,24 +33,18 @@ describe('Trello import UI', () => {
     expect(defaultTrelloSelection({ ...preview, cards: [staged] })).toEqual([]);
   });
 
-  it('shows connection first, keeps JSON as an explicit fallback and imports nothing before preview', () => {
+  it('offers both sources and imports nothing before preview', () => {
     const columns: Column[] = [{ id: 'todo', projectId: 'p', name: 'To Do', position: 0, autoStart: false, agentId: null, model: null, effort: null }];
     const html = renderToStaticMarkup(createElement(TrelloImportPanel, { projectId: 'p', columns, mutate: async <T,>(action: () => Promise<T>) => action(), onClose: () => undefined, destination: 'cards' }));
     expect(html).toContain('Karten aus Trello');
     expect(html).toContain('Trello verbinden');
     expect(html).toContain('JSON-Datei');
-    expect(html).toContain('Mit Trello anmelden');
-    expect(html).toContain('Eigener API-Key (erweitert)');
-    expect(html.indexOf('Mit Trello anmelden')).toBeLessThan(html.indexOf('Eigener API-Key (erweitert)'));
-    expect(html).toContain('Trello-API-Key');
-    expect(html).toContain('Lesefreigabe im Browser öffnen');
-    expect(html).toContain('type="password"');
     expect(html).not.toContain('Karten importieren');
     expect(html).not.toContain('type="file"');
-    expect(html).toContain('nur nach deinem Klick');
+    expect(html).toContain('bevor etwas übernommen wird');
     const ideasHtml = renderToStaticMarkup(createElement(TrelloImportPanel, { projectId: 'p', columns, mutate: async <T,>(action: () => Promise<T>) => action(), onClose: () => undefined }));
     expect(ideasHtml).toContain('Trello-Karten als Ideen sammeln');
-    expect(ideasHtml).toContain('Du entscheidest später, welche davon zur Board-Aufgabe werden');
+    expect(ideasHtml).toContain('Welche davon Aufgaben werden, entscheidest du später');
     expect(ideasHtml).toContain('aria-label="Importziel"');
     expect(ideasHtml).not.toContain('Zielspalte');
     expect(ideasHtml).not.toContain('trello-preview');

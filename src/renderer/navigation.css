@@ -44,6 +44,17 @@
 .nav-running-indicator { flex: none; width: 6px; height: 6px; margin-left: auto; border-radius: 50%; background: #7180a1; }
 :root[data-theme='dark'] .nav-running-indicator { background: #afc0e0; }
 .nav-item { position: relative; }
+/* One marker for the whole navigation. It slides to the page that was opened. */
+.side-nav { position: relative; }
+.side-nav .nav-item.active { anchor-name: --nav-here; }
+:root[data-theme] .side-nav .nav-item.active { border-color: transparent; background: transparent; box-shadow: none; }
+.side-nav:has(.nav-item.active)::before {
+  position: absolute; position-anchor: --nav-here; inset: anchor(top) anchor(right) anchor(bottom) anchor(left); box-sizing: border-box; border: 1px solid var(--border); border-radius: 6px;
+  background: color-mix(in srgb, var(--surface) 62%, var(--sidebar)); content: '';
+}
+@media (prefers-reduced-motion: no-preference) {
+  .side-nav::before { transition: inset 200ms cubic-bezier(.2, 0, 0, 1); }
+}
 .nav-presence { display: inline-flex; align-items: center; flex: none; margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
 .nav-item:has(.nav-running-indicator) .nav-presence { margin-left: 3px; }
 .nav-presence-face { display: inline-grid; place-items: center; min-width: 19px; height: 19px; padding-inline: 2px; border: 1px solid var(--border); border-radius: 50%; background: var(--surface); color: var(--text); font-size: 9px; font-weight: 650; line-height: 1; }

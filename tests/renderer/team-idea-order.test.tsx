@@ -6,6 +6,7 @@ import { TeamIdeaCollection } from '../../src/renderer/components/TeamIdeaCollec
 import { LANGUAGE_OPTIONS, type LanguagePreference } from '../../src/renderer/language';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
 import type { TeamIdeaList, TeamIdeaOrder, TeamIdeaRow } from '../../src/shared/team-trello';
+import { filterChoice } from './filter-choice';
 
 const scope = { projectId: 'p', workspaceId: 'w', expectedMemberId: 'owner' };
 const row = (id: string, extra: Partial<TeamIdeaRow> = {}): TeamIdeaRow => ({ id, title: 'Idea ' + id, list: 'World', collectedAt: '2026-03-01T10:00:00Z', taken: false, ...extra });
@@ -136,10 +137,10 @@ it('drops an idea next to another one and passes the neighbour that a filter sho
   await drag('drop', rows()[0]!, -1);
   expect(rows()[0]!.dataset.drop).toBeUndefined();
   expect(f.titles()).toBe('dabc');
-  await f.choose('Herkunft', 'list:World');
+  await filterChoice(document, 'Herkunft').choose('World (3)');
   await f.press('Nach oben: Idea c');
   expect(f.orderTeamIdea.mock.lastCall?.[0]).toMatchObject({ ideaId: 'c', targetId: 'a', after: false });
-  await f.choose('Herkunft', 'all');
+  await filterChoice(document, 'Herkunft').choose('World (3)');
   expect(f.titles()).toBe('dcab');
   // Something else that is dragged over the list changes nothing.
   data.clear();

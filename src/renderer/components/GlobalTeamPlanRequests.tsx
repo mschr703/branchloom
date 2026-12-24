@@ -1,4 +1,5 @@
 import { useUiLanguage } from '../ui-language';
+import { useDecisionPart } from './DecisionParts';
 import { decisionCopy } from './decision-language';
 import { languageLocale } from '../language';
 import { useEffect, useRef, useState } from 'react';
@@ -147,17 +148,20 @@ export function GlobalTeamPlanRequests({ query, onOpen, scanDeadlineMs = 12_000,
     return () => { active.current = false; generation.current += 1; clearInterval(timer); document.removeEventListener('visibilitychange', onVisibility); };
   }, []);
 
-  if (!loading && !result && !error) return null;
   const normalized = query.trim().toLocaleLowerCase();
   const rows = result?.rows.filter((row) => `${row.projectName} ${row.workspaceId} ${row.kind === 'single' ? `${row.request.title} ${row.request.description}` : `${row.request.preview.source.title} ${row.request.preview.target.title}`} ${row.request.requesterName}`
     .toLocaleLowerCase().includes(normalized)) ?? [];
+  const partial = result && (result.workspaceOmissions > 0 || result.projectOmissions > 0 || result.rowLimit || result.timedOut);
+  // Without a connected team there is nothing to say at all.
+  const spokenFor = useDecisionPart(rows.length || error || partial ? 'open' : loading ? 'loading' : 'quiet');
+  if (spokenFor || !loading && !result && !error) return null;
   return <section className="global-team-requests" aria-label={t.teamOpen}>
     <div className="global-team-requests-head"><div><h3>{t.teamPlans}{rows.length ? ` · ${rows.length} ${t.displayed}` : ''}</h3>
       {rows.length > 0 && <p>{t.teamIntro}</p>}</div>
       <button type="button" className="decision-subaction" disabled={loading} onClick={() => void refresh(true)} aria-label={t.reloadTeam}><RefreshCw size={15} aria-hidden="true" /> {t.refresh}</button></div>
     {loading ? <p className="section-copy" role="status">{t.checking}</p> : null}
     {error ? <p className="inline-error" role="alert">{error}</p> : null}
-    {result && (result.workspaceOmissions > 0 || result.projectOmissions > 0 || result.rowLimit || result.timedOut) ?
+    {result && partial ?
       <p className="inline-note" role="status">{t.partial}{result.timedOut ? t.timeout : ''}: {t.omissions.replace('{workspaces}', String(result.workspaceOmissions)).replace('{projects}', String(result.projectOmissions))}{result.rowLimit ? t.rowLimit : ''}{t.teamCheck}</p> : null}
     {result && rows.length === 0 ? <p className="section-copy">{normalized ? t.noneTeam : t.noneOpen}</p> : null}
     {rows.length ? <ol className="global-team-request-rows">{rows.map((row) =>

@@ -260,7 +260,7 @@ function TeamImportDialog({ scope, destination, disabled, onShared, close }: Pro
         <p>{t('preview')}</p>
       </div>
       <footer>
-        <button className="text-button tt-file" type="button" disabled={fileDisabled} title={t('hint')} onClick={() => chooser.current?.click()}>
+        <button className={(pending || available || connection?.connected ? 'text-button' : 'primary-button') + ' tt-file'} type="button" disabled={fileDisabled} title={t('hint')} onClick={() => chooser.current?.click()}>
           <FileJson2 size={16} aria-hidden />{t('file')}
         </button>
         {pending === 'signIn' ? <button className="secondary-button" type="button" onClick={() => void cancelLogin()}>
@@ -349,7 +349,7 @@ function TeamImportDialog({ scope, destination, disabled, onShared, close }: Pro
         </> : <>
           <button type="button" className="text-button" disabled={busy} onClick={reset}>{t('change')}</button>
           <button type="button" className="primary-button" disabled={busy || !!error || !chosen.length} onClick={() => setChecking(true)}>
-            {t('review')} ({chosen.length})<ArrowRight size={16} aria-hidden />
+            {t('review')}{chosen.length > 0 && ` (${chosen.length})`}<ArrowRight size={16} aria-hidden />
           </button>
         </>}
       </footer>

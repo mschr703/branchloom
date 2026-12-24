@@ -8,6 +8,8 @@ import { boardLabels } from '../board-language';
 import { knownFilters, matchesKnown, type KnownFilter } from '../idea-filters';
 import { groupIdeas, ideaGroupings, readIdeaSorting, saveIdeaSorting, type IdeaGrouping } from '../idea-groups';
 import { useUiLanguage } from '../ui-language';
+import { ActiveFilters } from './FilterMenu';
+import { ideaFilters } from './IdeaFilters';
 import { IdeaGroups } from './IdeaGroups';
 import { IdeaTransferUndo } from './IdeaTransferUndo';
 import { useTeamIdeaOrder } from './TeamIdeaMove';
@@ -115,6 +117,8 @@ export function TeamIdeaCollection({ workspaceId, projectId, expectedMemberId, v
     wasChoosing.current = choosing;
     (choosing ? every : start).current?.focus();
   }, [choosing]);
+  const filters = ideaFilters({ language, source, sources: lists.map(([name, count]) => ({ value: 'list:' + name, name, count })), known, options: knownOptions,
+    onSource(value) { setSource(value); setLimit(PAGE); }, onKnown(value) { setKnown(value); setLimit(PAGE); } });
   // Arranging needs the one order that the whole team shares.
   const by = active || sorting === 'own' ? undefined : groupings.find(item => item === sorting) ?? groupings.find(item => item === 'list');
   const groups = useMemo(() => by && groupIdeas(hits, by, ideas), [by, list, query, stage, source, known]);
@@ -167,23 +171,15 @@ export function TeamIdeaCollection({ workspaceId, projectId, expectedMemberId, v
     <div className="team-idea-filter">
       <input type="search" value={query} aria-label={trello('searchIdeas')} placeholder={trello('searchIdeas')}
         onChange={event => { setQuery(event.target.value); setLimit(PAGE); }} />
-      {lists.length > 0 && <label>{t.source} <select aria-label={t.source} value={source} onChange={event => { setSource(event.target.value); setLimit(PAGE); }}>
-        <option value="all">{t.all}</option>
-        {lists.map(([name, count]) => <option key={name} value={'list:' + name}>{name} ({count})</option>)}
-      </select></label>}
-      {knownOptions && <label>{t.known} <select aria-label={t.known} value={known} onChange={event => { setKnown(event.target.value as KnownFilter); setLimit(PAGE); }}>
-        <option value="all">{t.all}</option>
-        {knownOptions.decision.map(({ filter, count }) => <option key={filter} value={filter}>{t.decision} ({count})</option>)}
-        {knownOptions.kinds.length > 0 && <optgroup label={t.type}>{knownOptions.kinds.map(({ filter, count }) => <option key={filter} value={filter}>
-          {filter === 'none' ? t.unsorted : p(filter.slice(5) as 'task')} ({count})</option>)}</optgroup>}
-        {knownOptions.areas.length > 0 && <optgroup label={t.topic}>{knownOptions.areas.map(({ filter, count }) => <option key={filter} value={filter}>{filter.slice(5)} ({count})</option>)}</optgroup>}
-      </select></label>}
+      {filters.menu}
       {groupings.length > 0 && !active && <label>{t.order} <select className="idea-grouping" aria-label={t.order} value={by ?? 'own'}
         onChange={event => { setSorting(event.target.value); saveIdeaSorting(projectId, event.target.value); setLimit(PAGE); }}>
         {groupings.map(value => <option key={value} value={value}>{groupingName[value]}</option>)}
         <option value="own">{t.ownOrder}</option>
       </select></label>}
     </div>
+    {(filters.active.length > 0 || term) && <ActiveFilters language={language} count={hits.length} active={filters.active}
+      reset={() => { setSource('all'); setKnown('all'); setQuery(''); setLimit(PAGE); }} />}
     <div className="ideas-stage-filter" role="group" aria-label={common('status')}>
       {([['open', t.open], ['board', t.inBoard], ['all', t.all]] as const).map(([value, name]) =>
         <button key={value} type="button" className={stage === value ? 'active' : ''} aria-pressed={stage === value}

@@ -65,7 +65,7 @@ describe('Trello Ideas import flow', () => {
       await act(async () => { [...host.querySelectorAll('button')].find((button) => button.textContent?.includes('Ideenraum ansehen'))!.click(); });
       expect(onClose).toHaveBeenCalledOnce();
       await act(async () => { [...host.querySelectorAll('.trello-destination button')].find((button) => button.textContent?.includes('Board'))!.click(); });
-      expect(host.textContent).toContain('Direkter Import legt sofort Board-Karten an');
+      expect(host.textContent).toContain('Die Karten liegen sofort auf dem Board');
       expect(host.querySelector('.trello-preview')).toBeNull();
       await act(async () => { [...host.querySelectorAll('button')].find((button) => button.textContent?.includes('Karten anzeigen'))!.click(); });
       expect(previewTrelloBoard).toHaveBeenCalledWith({ projectId: 'p', boardId: 'board-a' });

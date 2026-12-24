@@ -4,6 +4,8 @@ Die Ansicht **Entscheidungen** startet mit offenen Prüfungen aus dem aktiven Pr
 
 Im aktiven Projekt stehen außerdem [Fragen laufender Kartenagenten](AGENT_QUESTIONS.md) mit Sitzung und Auftragsrevision. Zwei Fragen verschiedener Karten können nach bewusster Auswahl dieselbe Antwort erhalten. Terminalzustellung und inhaltliche Übernahme werden getrennt ausgewiesen. Die projektübergreifende Sammelansicht enthält diese Fragen noch nicht.
 
+Ist nirgends etwas offen, steht dort nur ein Block **Nichts zu entscheiden**. Agentenfragen, Prüfungen, Teamfreigaben und Widersprüche melden sich also nicht einzeln als leer. Lädt ein Teil noch oder scheitert er, behauptet die Seite nicht, dass nichts offen ist. Ein erledigter Eintrag verlässt die Liste, und die übrigen rücken nach.
+
 - pausierte Workflows mit Grund **Freigabe**, **manueller Schritt**, **Review** oder **vom Nutzer pausiert**;
 - eine pausierte To-Do-Warteschlange mit ihrem gespeicherten Pausengrund und, falls vorhanden, ihren begonnenen Karten.
 - Karten, die die laufende Warteschlange [zur Seite gelegt hat](QUEUE.md#mehrere-karten-gleichzeitig), mit dem Grund. Dazu gehören fertige Karten, deren automatischer Test oder deren Browser-QA nicht bestanden ist.

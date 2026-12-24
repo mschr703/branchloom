@@ -278,7 +278,7 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
         if (!actions.open || !actions.textContent?.includes('Trello-Ideen sammeln') || !actions.textContent?.includes('UI-Prüfung')) throw new Error('Board actions did not open.');
         actions.querySelector('summary')?.click();
         filters.querySelector('summary')?.click();
-        if (!filters.open || filters.querySelectorAll('select').length !== 4) throw new Error('Board filters did not open.');
+        if (!filters.open || filters.querySelectorAll('.filter-choice').length < 3) throw new Error('Board filters did not open.');
         filters.querySelector('summary')?.click();
         return true;
       })()`);
@@ -354,9 +354,8 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
         + (current?.textContent ?? 'team settings unavailable').slice(-600));
     });
     ${selectTeamArea('reviews')}
-    await wait(() => document.querySelector('.team-member-review-inbox')?.checkVisibility() &&
-      document.querySelector('.team-member-review-inbox')?.textContent
-        ?.includes('Noch kein Ergebnis wurde ausdrücklich geteilt.'), 'empty owner result inbox');
+    await wait(() => document.querySelector('.decision-quiet')?.checkVisibility() &&
+      document.querySelector('.team-member-review-inbox')?.checkVisibility() === false, 'empty owner result inbox');
     ${selectTeamArea('members')}
     const hosted = await window.studio.hostedTeamProject(${JSON.stringify(project.id)});
     if (hosted.name !== 'Synthetic team' || hosted.members.length !== 1) throw new Error('Team creation was not persisted.');

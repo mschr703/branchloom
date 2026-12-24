@@ -564,7 +564,6 @@
 :root[data-theme] .drawer-header small,
 :root[data-theme] .section-copy,
 :root[data-theme] .trello-preview-head p,
-:root[data-theme] .trello-file-name,
 :root[data-theme] .trello-card-row small,
 :root[data-theme] .trello-card-row em,
 :root[data-theme] .session-state { color: var(--muted); }
@@ -575,7 +574,6 @@
 :root[data-theme] .session-state.running { color: var(--positive); border-color: var(--positive); }
 :root[data-theme] .voice-button { background: var(--surface-2); border-color: var(--border); color: var(--accent); }
 :root[data-theme] .voice-button.recording { background: var(--danger-bg); border-color: var(--danger); color: var(--danger); }
-:root[data-theme] .trello-import-dialog .trello-file-label,
 :root[data-theme] .trello-card-list { background: var(--surface-2); border-color: var(--border); color: var(--text); }
 :root[data-theme] .trello-card-row { border-color: var(--border); color: var(--text); }
 :root[data-theme] .trello-card-row:hover { background: var(--surface-3); }

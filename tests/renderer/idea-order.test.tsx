@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { IdeasView } from '../../src/renderer/components/IdeasView';
 import { compareIdeas, type Idea, type IdeaOrderInput } from '../../src/shared/ideas';
 import type { ProjectSnapshot } from '../../src/shared/types';
+import { filterChoice } from './filter-choice';
 
 const snapshot = {
   project: { id: 'p', name: 'Synthetic project', path: 'C:\\synthetic', createdAt: '' },
@@ -91,10 +92,11 @@ it('drops a note next to another one and opens an arranged collection in its own
 it('moves past the neighbour that the current filter shows', async () => {
   await show([idea('a', 5, { trelloList: 'Welt' }), idea('b', 4), idea('c', 3, { trelloList: 'Welt' }), idea('d', 2)]);
   await choose('Reihenfolge', 'Eigene');
-  await choose('Herkunft', 'Welt');
+  await filterChoice(host, 'Herkunft').choose('Welt (2)');
   await act(async () => { mover('Nach oben: Note c').click(); });
   expect(orderIdea.mock.lastCall?.[0]).toMatchObject({ ideaId: 'c', targetId: 'a', after: false });
-  await choose('Herkunft', 'Alle');
+  // The same button takes the filter back.
+  await filterChoice(host, 'Herkunft').choose('Welt (2)');
   expect(titles()).toEqual(['Note c', 'Note a', 'Note b', 'Note d']);
 });
 
@@ -113,22 +115,22 @@ it('shows what is known about a note and filters by type, topic and open decisio
     idea('c', 4, { review: { kind: 'mixed' } }), idea('d', 3, { review: { kind: 'unclear' } }), idea('e', 2), idea('f', 1, { cardId: 'x', review: { kind: 'task', area: 'Wirtschaft' } })]);
   expect(host.querySelector('.ideas-note-known')?.textContent).toBe('Aufgabe · Wirtschaft · Hoch · Bug, Später');
   expect(host.querySelectorAll('.ideas-note-known')).toHaveLength(4);
-  expect([...select('Einordnung')!.options].map(item => item.textContent)).toEqual(['Alle', 'Entscheidung offen (2)', 'Aufgabe (1)', 'Konzept (1)', 'Noch nicht eingeordnet (1)', 'Welt (1)', 'Wirtschaft (1)']);
-  expect([...select('Einordnung')!.querySelectorAll('optgroup')].map(item => item.label)).toEqual(['Typ', 'Thema']);
-  await choose('Einordnung', 'Entscheidung');
+  const known = filterChoice(host, 'Einordnung');
+  expect(known.names).toEqual(['Entscheidung offen (2)', 'Aufgabe (1)', 'Konzept (1)', 'Noch nicht eingeordnet (1)', 'Welt (1)', 'Wirtschaft (1)']);
+  await known.choose('Entscheidung offen (2)');
   expect(titles()).toEqual(['Note c', 'Note d']);
-  await choose('Einordnung', 'Wirtschaft');
+  await known.choose('Wirtschaft (1)');
   expect(titles()).toEqual(['Note a']);
   // Opening a note keeps the filter and the list as they are.
   await act(async () => { host.querySelector<HTMLButtonElement>('.ideas-note-open')!.click(); });
-  expect([select('Einordnung')!.value, titles()]).toEqual(['area:Wirtschaft', ['Note a']]);
-  await choose('Einordnung', 'Noch nicht');
+  expect([known.value, titles()]).toEqual(['Wirtschaft (1)', ['Note a']]);
+  await known.choose('Noch nicht eingeordnet (1)');
   expect(titles()).toEqual(['Note e']);
 });
 
 it('stays simple while nothing is known and nothing can be arranged', async () => {
   await show([idea('a', 1)]);
-  expect(select('Einordnung')).toBeNull();
+  expect(filterChoice(host, 'Einordnung').names).toEqual([]);
   expect(select('Reihenfolge')).toBeNull();
   expect(host.querySelector('.ideas-note-known')).toBeNull();
 });

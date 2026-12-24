@@ -252,10 +252,8 @@
 :root[data-theme='light'] .browser-empty { color: #08716b; }
 :root[data-theme='light'] .browser-empty h2 { color: #1b3b4a; }
 :root[data-theme='light'] .browser-empty p { color: #4a6373; }
-:root[data-theme='light'] .trello-file-label { background: #edf7f7; border-color: #82b0af; color: #164f56; }
 :root[data-theme='light'] .trello-preview { border-color: #bfd1d9; }
 :root[data-theme='light'] .trello-preview-head p,
-:root[data-theme='light'] .trello-file-name,
 :root[data-theme='light'] .trello-card-row small,
 :root[data-theme='light'] .trello-card-row em { color: #4e6777; }
 :root[data-theme='light'] .trello-card-list { background: #fff; border-color: #b9cad5; }

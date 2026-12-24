@@ -8,6 +8,7 @@ import { BoardView } from '../../src/renderer/components/BoardView';
 import { CardReferenceNotice } from '../../src/renderer/components/CardReference';
 import type { ReferencePreview, ReferenceRequest } from '../../src/shared/card-reference';
 import type { Card, ProjectSnapshot } from '../../src/shared/types';
+import { filterChoice } from './filter-choice';
 
 const stamp = '2026-01-01T00:00:00.000Z';
 const card = (id: string, title: string, position: number): Card => ({ id, projectId: 'p', columnId: 'todo', title, description: '',
@@ -131,9 +132,7 @@ describe('turning cards into references on the board', () => {
     expect(marked.querySelector('.card-reference-mark')?.textContent).toBe('Referenz');
     expect(marked.textContent).not.toContain('Synthetic agent');
     expect(f.host.querySelectorAll('.card-reference-mark')).toHaveLength(1);
-    const status = f.host.querySelector<HTMLSelectElement>('select[aria-label="Archivstatus filtern"]')!;
-    expect([...status.options].map(option => option.textContent)).toContain('Referenzen (1)');
-    await act(async () => { status.value = 'references'; status.dispatchEvent(new Event('change', { bubbles: true })); });
+    await filterChoice(f.host, 'Archivstatus filtern').choose('Referenzen (1)');
     expect([...f.host.querySelectorAll('.board-card-wrap')].map(item => item.getAttribute('data-card-id'))).toEqual(['map']);
 
     f.setRows([row('map', { reference: true, stamp: 'marker' })]);

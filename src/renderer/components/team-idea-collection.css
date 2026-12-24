@@ -5,7 +5,8 @@
 .team-ideas h2 span, .team-idea-more span, .team-idea-every span { margin-left: 4px; color: var(--muted); font-size: 13px; font-weight: 450; font-variant-numeric: tabular-nums; }
 .team-idea-filter { margin-block: 10px 0; }
 .team-idea-filter input { flex: 1; min-width: 0; }
-.team-idea-filter :is(input, select) { min-height: 36px; font-size: 14px; }
+.team-idea-filter :is(input, select) { min-height: 38px; font-size: 14px; }
+.team-ideas > .board-active-filters { display: flex; margin-top: 10px; }
 .team-idea-filter label { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
 .team-idea-filter select { max-width: 220px; }
 .team-ideas .ideas-stage-filter { padding: 10px 0; }

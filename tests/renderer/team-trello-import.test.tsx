@@ -175,7 +175,8 @@ it('closes an outstanding browser login with the dialog and offers JSON without 
   expect(cancel).toHaveBeenCalledOnce();
   available.mockResolvedValue(false);
   await click('.team-trello-trigger');
-  expect(document.querySelector(primary)).toBeNull();
+  // Without a sign-in the file is the way in, so it is the main button.
+  expect(get(primary)).toBe(get('.tt-dialog .tt-file'));
   expect(get<HTMLButtonElement>('.tt-dialog .tt-file').disabled).toBe(false);
   await choose();
   expect(inspect).toHaveBeenCalledExactlyOnceWith({ ...scope, json });
@@ -249,7 +250,10 @@ it('keeps JSON available during a slow board lookup and ignores its late authori
   await click('.team-trello-trigger');
   expect(get<HTMLButtonElement>('.tt-dialog .tt-file').disabled).toBe(false);
   await choose();
+  // Nothing is chosen yet, so there is nothing to count.
+  expect(get(primary).textContent).toBe('Auswahl prüfen');
   await click('.tt-dialog .pp-row input');
+  expect(get(primary).textContent).toBe('Auswahl prüfen (1)');
   await act(async () => request.reject(new Error('Trello-Zugriff abgelaufen')));
   expect(document.querySelector('.tt-dialog [role=alert]')).toBeNull();
   await click(primary);

@@ -1,0 +1,71 @@
+.board-filter-options { position: relative; flex: none; }
+.board-filter-options > summary {
+  display: inline-flex; align-items: center; gap: 7px; box-sizing: border-box; min-height: 38px; padding: 0 12px;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text);
+  font-size: 13px; font-weight: 550; white-space: nowrap; list-style: none; cursor: pointer; user-select: none;
+}
+.board-filter-options > summary::-webkit-details-marker { display: none; }
+.board-filter-options > summary > svg { flex: none; color: var(--muted); }
+.board-filter-options > summary:hover, .board-filter-options[open] > summary { border-color: var(--muted); }
+.board-filter-options > summary > b {
+  display: inline-grid; place-items: center; box-sizing: border-box; min-width: 18px; height: 18px; padding: 0 5px;
+  border-radius: 9px; background: var(--focus); color: var(--surface); font-size: 11px; font-weight: 650; font-variant-numeric: tabular-nums;
+}
+.board-filter-fields {
+  position: absolute; z-index: 12; top: calc(100% + 5px); left: 0; display: grid; gap: 14px; box-sizing: border-box;
+  width: min(460px, calc(100vw - 40px)); max-height: min(70vh, 520px); padding: 16px; overflow-y: auto; overscroll-behavior: contain;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--surface); box-shadow: 0 12px 32px #00000024; outline: 0;
+}
+.board-filter-options[data-side='end'] > .board-filter-fields { right: 0; left: auto; }
+
+.filter-choice, .board-filter-fields > label { display: grid; grid-template-columns: 104px minmax(0, 1fr); align-items: start; gap: 4px 12px; margin: 0; }
+.filter-choice > span, .board-filter-fields > label > span { padding-top: 6px; color: var(--muted); font-size: 13px; line-height: 18px; }
+.filter-choice > div { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.filter-choice button {
+  display: inline-flex; align-items: center; gap: 6px; box-sizing: border-box; min-width: 0; max-width: 100%; min-height: 30px; padding: 4px 10px;
+  border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--text); font: inherit; font-size: 13px; cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.filter-choice button > bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.filter-choice button:hover { border-color: var(--muted); }
+.filter-choice button[aria-pressed='true'] { border-color: var(--focus); background: color-mix(in srgb, var(--focus) 11%, var(--surface)); color: var(--focus); }
+.filter-choice button.filter-choice-more { border-color: transparent; color: var(--muted); }
+.filter-choice button.filter-choice-more:hover { color: var(--text); text-decoration: underline; }
+.board-filter-fields > label > select { width: 100%; min-width: 0; max-width: none; }
+
+.board-active-filters { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; max-width: 100%; margin-left: 0; color: var(--muted); font-size: 13px; }
+.board-active-filters > [role='status'] { flex: none; margin-right: 2px; }
+.active-filter {
+  display: inline-flex; align-items: center; gap: 6px; box-sizing: border-box; min-width: 0; max-width: 30ch; min-height: 30px; padding: 3px 8px 3px 10px;
+  border: 1px solid color-mix(in srgb, var(--focus) 36%, var(--border)); border-radius: 6px; background: color-mix(in srgb, var(--focus) 8%, var(--surface));
+  color: var(--soft); font: inherit; font-size: 13px; cursor: pointer;
+}
+.active-filter > bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.active-filter b { color: var(--text); font-weight: 600; }
+.active-filter > svg { flex: none; color: var(--muted); }
+.active-filter:hover { border-color: var(--focus); }
+.active-filter:hover > svg { color: var(--text); }
+.board-active-filters > .text-button { min-height: 30px; padding: 3px 6px; font-size: 13px; }
+
+:is(.board-filter-options > summary, .filter-choice button, .board-filter-fields > label > select, .board-active-filters > button):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* There the panel takes the width of the whole row, below everything in it. */
+@media (max-width: 700px) {
+  :is(.board-filters, .ideas-shelf-controls, .team-idea-filter) { position: relative; }
+  .board-filter-options { position: static; }
+  .board-filter-options > .board-filter-fields { top: calc(100% + 5px); right: 0; left: 0; width: auto; }
+  .board-filters > .board-filter-options > .board-filter-fields { top: calc(100% - 8px); }
+  .board-filter-options > summary, .filter-choice button, .active-filter, .board-active-filters > .text-button { min-height: 44px; }
+  .filter-choice > span, .board-filter-fields > label > span { padding-top: 13px; }
+}
+@media (max-width: 480px) {
+  .filter-choice, .board-filter-fields > label { grid-template-columns: minmax(0, 1fr); }
+  .filter-choice > span, .board-filter-fields > label > span { padding-top: 0; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .active-filter { animation: active-filter-enter 150ms ease-out; }
+  @keyframes active-filter-enter { from { opacity: 0; scale: .94; } }
+}
+@media (forced-colors: active) {
+  .filter-choice button[aria-pressed='true'] { background: Highlight; color: HighlightText; forced-color-adjust: none; }
+}

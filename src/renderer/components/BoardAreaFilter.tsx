@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { boardLabels } from '../board-language';
 import { languageLocale, type LanguagePreference } from '../language';
+import { FilterChoice } from './FilterMenu';
 
 const NONE = '\0none';
 const keyOf = (area: string | null | undefined) => area?.trim().toLocaleLowerCase() || NONE;
@@ -23,14 +24,8 @@ export function useBoardAreaFilter<C>(cards: readonly C[] | undefined, areaOf: (
   useEffect(() => { if (selected && !key) setSelected(''); }, [selected, key]);
   return {
     key, matches: (card: C) => !key || keyOf(areaOf(card)) === key, reset: () => setSelected(''),
-    label: key === NONE ? t('noArea') : areas.find(([area]) => area === key)?.[1] ?? '',
-    control: areas.length > 0 ? <label>
-      <span>{t('area')}</span>
-      <select aria-label={t('byArea')} value={key} onChange={event => setSelected(event.currentTarget.value)}>
-        <option value="">{t('areas')}</option>
-        {areas.map(([area, name]) => <option key={area} value={area}>{name}</option>)}
-        <option value={NONE}>{t('noArea')}</option>
-      </select>
-    </label> : null,
+    active: { field: t('area'), name: key === NONE ? t('noArea') : areas.find(([area]) => area === key)?.[1] ?? '', clear: () => setSelected('') },
+    control: areas.length > 0 ? <FilterChoice language={language} name={t('area')} label={t('byArea')} value={key} onChange={setSelected}
+      options={[...areas.map(([value, name]) => ({ value, name })), { value: NONE, name: t('noArea') }]} /> : null,
   };
 }

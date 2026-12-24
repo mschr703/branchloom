@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { IdeasView } from '../../src/renderer/components/IdeasView';
 import type { Idea } from '../../src/shared/ideas';
 import type { ProjectSnapshot } from '../../src/shared/types';
+import { filterChoice } from './filter-choice';
 
 const card = { id: 'card-one', projectId: 'p', columnId: 'todo', title: 'Existing task', position: 0, archivedAt: null, createdAt: '', updatedAt: '' };
 const snapshot = {
@@ -29,13 +30,6 @@ async function show(ideas: Idea[], api: Record<string, unknown> = {}) {
   await act(async () => { root.render(<IdeasView snapshot={snapshot} mutate={async action => action()} onOpenCard={onOpenCard} />); });
 }
 const titles = () => [...host.querySelectorAll('.ideas-note-open strong')].map(item => item.textContent);
-const source = () => host.querySelector<HTMLSelectElement>('select[aria-label="Herkunft"]');
-async function choose(select: HTMLSelectElement, value: string) {
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, value);
-    select.dispatchEvent(new Event('change', { bubbles: true }));
-  });
-}
 const stage = (name: string) => act(async () => {
   [...host.querySelectorAll<HTMLButtonElement>('.ideas-stage-filter button')].find(item => item.textContent?.startsWith(name))!.click();
 });
@@ -44,13 +38,14 @@ it('filters the collection by Trello list and keeps the selection', async () => 
   await show([idea('a', { trelloList: 'Welt' }), idea('b', { trelloList: 'Bedienung' }), idea('c'), idea('d', { trelloList: 'Welt', cardId: 'card-one' }),
     idea('e', { trelloList: 'Welt', body: 'Lange Erklärung\n\nTrello-Liste: Welt\nTrello-Labels: Idee' })]);
   // Every number belongs to the open notes that are shown right now.
-  expect([...source()!.options].map(item => item.textContent)).toEqual(['Alle', 'Eigene Notizen (1)', 'Bedienung (1)', 'Welt (2)']);
+  const source = filterChoice(host, 'Herkunft');
+  expect(source.names).toEqual(['Eigene Notizen (1)', 'Bedienung (1)', 'Welt (2)']);
   await act(async () => { host.querySelector<HTMLInputElement>('.ideas-note-select input[aria-label*="Note a"]')!.click(); });
-  await choose(source()!, source()!.options[2]!.value);
+  await source.choose('Bedienung (1)');
   expect(titles()).toEqual(['Note b']);
-  await choose(source()!, source()!.options[1]!.value);
+  await source.choose('Eigene Notizen (1)');
   expect(titles()).toEqual(['Note c']);
-  await choose(source()!, source()!.options[3]!.value);
+  await source.choose('Welt (2)');
   expect(titles()).toEqual(['Note a', 'Note e']);
   expect(host.querySelector<HTMLInputElement>('.ideas-note-select input')!.checked).toBe(true);
   // The heading names the list, so no block and no excerpt says it again.
@@ -64,7 +59,25 @@ it('filters the collection by Trello list and keeps the selection', async () => 
 
 it('offers no source filter without an import', async () => {
   await show([idea('a'), idea('b')]);
-  expect(source()).toBeNull();
+  expect(filterChoice(host, 'Herkunft').names).toEqual([]);
+});
+
+it('says what is filtered and clears it together with the search', async () => {
+  await show([idea('a', { trelloList: 'Welt' }), idea('b', { trelloList: 'Welt', category: 'idea' }), idea('c')]);
+  const active = () => [...host.querySelectorAll('.active-filter')].map(item => item.textContent);
+  expect(host.querySelector('.board-active-filters')).toBeNull();
+  await filterChoice(host, 'Herkunft').choose('Welt (2)');
+  await filterChoice(host, 'Bereich').choose('Idee');
+  expect([active(), titles()]).toEqual([['Herkunft: Welt', 'Bereich: Idee'], ['Note b']]);
+  expect(host.querySelector('.board-active-filters [role=status]')?.textContent).toBe('1 Treffer');
+  await act(async () => { host.querySelector<HTMLButtonElement>('.active-filter')!.click(); });
+  expect(active()).toEqual(['Bereich: Idee']);
+  expect(document.activeElement).toBe(host.querySelector('.board-filter-options > summary'));
+  const search = host.querySelector<HTMLInputElement>('.ideas-search-label input')!;
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'nothing like it'); search.dispatchEvent(new Event('input', { bubbles: true })); });
+  expect(titles()).toEqual([]);
+  await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Alle Filter zurücksetzen"]')!.click(); });
+  expect([active(), search.value, titles()]).toEqual([[], '', ['Note c', 'Note a', 'Note b']]);
 });
 
 it('leads from a used note straight to its existing card', async () => {

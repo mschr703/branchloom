@@ -50,6 +50,8 @@ import { TeamJointResults, TeamShareSwitch } from './TeamJointResults';
 import { LocalTeamUsage } from './LocalTeamUsage';
 import { ManagerRunOrder } from './TeamRunDependencies';
 import { TeamMemberReviewRoutePanel } from './TeamMemberReviewRoutePanel';
+import { decisionCopy } from './decision-language';
+import { DecisionParts } from './DecisionParts';
 import { TeamManagerDecisionOverview } from './TeamManagerDecisionOverview';
 import { TeamCalendarView } from './TeamCalendarView';
 import './team-workspace-view.css';
@@ -673,8 +675,10 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
   </div>;
 
   if (area === 'reviews') return <div key={memberId} className="standard-page team-project-reviews">
-    <h2>{t.approvals}</h2>{status}
-    {selectedProject && <>
+    <DecisionParts own={error || workspace && !selectedProject ? 'open' : workspace ? 'quiet' : 'loading'} heading={(spokenFor, inside) => <>
+      {inside ? !spokenFor && <h2>{t.approvals}</h2> : <div className="view-header"><h2>{decisionCopy[language].decisions}</h2></div>}
+      {(error || workspace) && status}
+    </>}>{selectedProject && <>
       {admin && selectedProject.canAcceptPlan && <TeamManagerDecisionOverview {...scoped} memberId={memberId} onOpenNode={openNode}
         onOpenCard={(id, request) => {
           if (!onOpenCard) return false;
@@ -683,7 +687,7 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
       <TeamPlanRequestInbox {...scoped} board={board} canDecide={selectedProject.canAcceptPlan} focusRequestId={requestId} onOpenNode={openNode} />
       <TeamPlanBundleInbox {...scoped} board={board} canDecide={selectedProject.canAcceptPlan} focusRequestId={requestId} onOpenNode={openNode} />
       {hosted && <TeamMemberReviewInbox hosted={hosted} board={board} />}
-    </>}
+    </>}</DecisionParts>
   </div>;
 
   return <div className="team-workspace-page standard-page">

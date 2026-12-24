@@ -5,11 +5,13 @@ import { shownFailure } from '../phrase-book';
 import { inboxEntry } from './inbox-entry-language';
 import { notificationCopy } from './notification-language';
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Inbox } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
 import type { GlobalInboxCategory, GlobalInboxItem, GlobalInboxPage } from '../../shared/global-inbox';
 import { inboxFirstPageChanged, useVisibleInboxRefresh } from '../inbox-refresh';
 import { notifyInboxChanged } from '../decision-navigation';
 import { AgentIdentity } from './AgentIdentity';
+import { DecisionParts } from './DecisionParts';
+import { ListGlide } from './ListGlide';
 import { GlobalTeamPlanRequests } from './GlobalTeamPlanRequests';
 
 const reviewKind = (kind: GlobalInboxItem['kind']): kind is 'plan' | 'diff' | 'qa' | 'guest' | 'design' | 'disclosure' =>
@@ -115,19 +117,19 @@ export function CrossProjectInbox({ onOpen, onOpenTeamPlanRequest }: { onOpen: (
     finally { if (generation.current === current) setBusy(null); }
   }
 
-  return <section className="cross-project-inbox" aria-label={t.across}>
-    <p className="section-copy">{t.sourceHint}</p>
-    <div className="decision-controls">
+  const filtering = category !== 'all' || Boolean(query.trim());
+  return <DecisionParts scope="all" own={visiblePage?.items.length || filtering || error || updateAvailable ? 'open' : visiblePage ? 'quiet' : 'loading'}><section className="cross-project-inbox" aria-label={t.across}>
+    {(filtering || (visiblePage?.items.length ?? 0) > 4) && <div className="decision-controls">
       <label>{t.searchAll}<input type="search" maxLength={200} value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t.searchProjects} /></label>
       <label>{t.reason}<select value={category} onChange={(event) => setCategory(event.target.value as GlobalInboxCategory)}><option value="all">{t.all}</option><option value="approval">{t.approval}</option><option value="review">{t.review}</option><option value="manual">{t.manual}</option><option value="paused">{t.paused}</option></select></label>
-    </div>
+    </div>}
     {error ? <p className="inline-error" role="alert">{shownFailure(language, error)}</p> : null}
     {notice ? <p className="inline-note" role="status">{notice}</p> : null}
     {updateAvailable ? <p className="inline-note" role="status">{t.changed} <button type="button" className="decision-subaction" onClick={() => void reload()}>{t.reload}</button></p> : null}
-    {!visiblePage && !error ? <p className="section-copy" role="status">{t.loadingAll}</p> : null}
+    {!visiblePage && !error && filtering ? <p className="section-copy" role="status">{t.loadingAll}</p> : null}
     {onOpenTeamPlanRequest && (category === 'all' || category === 'approval') ? <GlobalTeamPlanRequests query={query} onOpen={onOpenTeamPlanRequest} /> : null}
-    {visiblePage?.items.length === 0 ? <div className="decision-empty"><Inbox size={18} aria-hidden="true" />{t.noMore}</div> : null}
-    {visiblePage?.items.length ? <div className="decision-list" aria-label={t.openAll}>{visiblePage.items.map((item) => ({ item, text: inboxEntry(language, item) })).map(({ item, text }) => <article className="decision-item" data-global-inbox-id={item.id} key={item.id}>
+    {filtering && visiblePage?.items.length === 0 ? <p className="decision-empty" role="status">{t.noResults}</p> : null}
+    {visiblePage?.items.length ? <div className="decision-list" aria-label={t.openAll}>{visiblePage.items.map((item) => ({ item, text: inboxEntry(language, item) })).map(({ item, text }) => <article data-glide className="decision-item" data-global-inbox-id={item.id} key={item.id}>
       <div className="decision-item-body">
         <div className="decision-meta">
           <span className="decision-kind">{labels[item.kind]}{item.kind === 'workflow' && ` · ${t[item.category]}`}</span>
@@ -147,5 +149,6 @@ export function CrossProjectInbox({ onOpen, onOpenTeamPlanRequest }: { onOpen: (
     </article>)}</div> : null}
     {visiblePage?.hasMore ? <div className="decision-review-more"><p>{t.more}</p><button className="secondary-button" type="button" disabled={loadingMore} onClick={() => void loadMore()}>{loadingMore ? t.loading : t.older}</button></div> : null}
     {visiblePage?.limitReached ? <p className="inline-note" role="status">{t.limit}</p> : null}
-  </section>;
+    <ListGlide within=".decision-page" on={visiblePage?.items.map(item => item.id).join() ?? ''} />
+  </section></DecisionParts>;
 }

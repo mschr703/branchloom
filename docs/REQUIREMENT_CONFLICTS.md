@@ -1,6 +1,6 @@
 # Requirement conflicts (F04 first slice)
 
-The **Decisions → Conflicting requirements** section compares explicit card acceptance criteria. It does not infer meaning from titles or arbitrary prose.
+The **Decisions → Conflicting requirements** section compares explicit card acceptance criteria. It does not infer meaning from titles or arbitrary prose. Without a possible conflict the page only offers the row **Tag a rule from a card** and, if there are any, earlier decisions.
 
 1. Create concrete acceptance criteria on two cards. In **Decisions**, select each source criterion and mark its component, scope, property, and stance (**required** or **forbidden**). The original criterion text stays unchanged.
 2. Branchloom shows a possible conflict only when two active rules belong to different cards, have the same normalized component, scope, and property, and have opposite stances. The UI displays both verbatim statements, card links, the presumed common scope, and why the pair was flagged.

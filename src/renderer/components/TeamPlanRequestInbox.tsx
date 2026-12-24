@@ -1,6 +1,7 @@
 import { useUiLanguage } from '../ui-language';
 import { teamFailure } from '../team-failure';
 import { decisionCopy } from './decision-language';
+import { useDecisionPart } from './DecisionParts';
 import { focusTeamRequest, TeamRequestGroup } from './TeamRequestGroup';
 import { languageLocale } from '../language';
 import { useEffect, useRef, useState } from 'react';
@@ -123,10 +124,12 @@ export function TeamPlanRequestInbox({ workspaceId, projectId, board, canDecide,
   const pending = requests.filter((request) => request.status === 'pending');
   const recent = requests.filter((request) => request.status !== 'pending').slice(0, 8);
   const visibleCard = (cardId: string | null | undefined) => board?.cards.find((card) => card.id === cardId);
-  return <section className="team-plan-requests" aria-label={t.planRequests} data-empty={!loading && !pending.length && !error || undefined}>
+  const spokenFor = useDecisionPart(pending.length || error ? 'open' : loading ? 'loading' : 'quiet');
+  return <section className="team-plan-requests" aria-label={t.planRequests} data-empty={!loading && !pending.length && !error || undefined}
+    data-spoken-for={spokenFor || undefined} hidden={spokenFor && !notice && !recent.length}>
     {error ? <p className="team-plan-error" role="alert">{error}</p> : null}
     {notice ? <p className="team-plan-notice" role="status">{notice}</p> : null}
-    <TeamRequestGroup title={canDecide ? t.whiteboard : t.myWhiteboard} canDecide={canDecide} count={pending.length}
+    {!spokenFor && <TeamRequestGroup title={canDecide ? t.whiteboard : t.myWhiteboard} canDecide={canDecide} count={pending.length}
       refresh={<button type="button" className="team-plan-reload" onClick={() => void reload()} aria-label={t.refreshRequests}><RefreshCw size={16} aria-hidden="true" /></button>}>
       {loading && <p className="team-plan-muted" role="status">{t.loadingRequests}</p>}
       {!loading && !error && !requests.length && <p className="team-plan-muted">{t.noPending}</p>}
@@ -163,7 +166,7 @@ export function TeamPlanRequestInbox({ workspaceId, projectId, board, canDecide,
             <button type="button" disabled={Boolean(busy) || !(reason[request.id] ?? '').trim()} onClick={() => void decide(request, 'reject')}>{t.reasonedReject}</button></div>
         </details> : null}
       </li>)}</ul> : null}
-    </TeamRequestGroup>
+    </TeamRequestGroup>}
     {recent.length ? <details className="team-plan-history"><summary>{t.latest} ({recent.length})</summary><ul>{recent.map((request) => <li key={request.id}>
         <strong>{request.title}</strong><span>{request.status === 'approved' ? t.approved : t.rejected}{request.decidedByName ? ` ${t.by} ${request.decidedByName}` : ''}</span>
         {request.reason ? <small>{request.reason}</small> : null}</li>)}</ul></details> : null}

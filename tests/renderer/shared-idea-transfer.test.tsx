@@ -7,6 +7,7 @@ import { LANGUAGE_OPTIONS, type LanguagePreference } from '../../src/renderer/la
 import { UiLanguageContext } from '../../src/renderer/ui-language';
 import type { IdeaTransfer } from '../../src/shared/idea-transfer';
 import type { TeamIdeaRow, TeamTransferRequest } from '../../src/shared/team-trello';
+import { filterChoice } from './filter-choice';
 
 vi.mock('../../src/renderer/components/ProjectPlanning', async original => ({ ...await original<object>(),
   ProjectPlanningButton: ({ onApplied }: { onApplied(): void }) => <button type="button" className="plan" onClick={onApplied}>Plan</button> }));
@@ -126,24 +127,23 @@ it('filters by type, topic and open decision and says who can see this', async (
   const f = setup({ transfer: null, ideas: [row('a', { review: { kind: 'task', area: 'World', priority: 'high' } }), row('b', { review: { kind: 'unclear' } }),
     row('c', { review: { kind: 'concept', area: 'Money' } }), row('d'), row('e', { taken: true })] });
   await f.render();
-  const field = () => f.host.querySelector<HTMLSelectElement>('.team-ideas select[aria-label="Einordnung"]')!;
-  const choose = (value: string) => act(async () => { field().value = value; field().dispatchEvent(new Event('change', { bubbles: true })); });
-  expect([...field().options].map(item => item.textContent)).toEqual(['Alle', 'Entscheidung offen (1)', 'Aufgabe (1)', 'Konzept (1)', 'Noch nicht eingeordnet (1)', 'Money (1)', 'World (1)']);
+  const known = filterChoice(f.host, 'Einordnung');
+  expect(known.names).toEqual(['Entscheidung offen (1)', 'Aufgabe (1)', 'Konzept (1)', 'Noch nicht eingeordnet (1)', 'Money (1)', 'World (1)']);
   expect(f.host.querySelector('.team-ideas li')!.textContent).toContain('Aufgabe · World · Hoch');
   expect(f.host.querySelector('.team-ideas')!.textContent).toContain('Die Einordnung siehst nur du.');
-  await choose('area:Money');
+  await known.choose('Money (1)');
   expect(f.titles()).toEqual(['Idea c']);
-  await choose('decision');
+  await known.choose('Entscheidung offen (1)');
   expect(f.titles()).toEqual(['Idea b']);
-  await choose('none');
+  await known.choose('Noch nicht eingeordnet (1)');
   expect(f.titles()).toEqual(['Idea d']);
   // Ideas on the board carry no private choice, so the filter steps aside without hiding them.
   await f.click(f.button('Im Board'));
-  expect(field()).toBeNull();
+  expect(known.names).toEqual([]);
   expect(f.titles()).toEqual(['Idea e']);
   const plain = setup({ transfer: null });
   await plain.render();
-  expect(plain.host.querySelector('.team-ideas select[aria-label="Einordnung"]')).toBeNull();
+  expect(filterChoice(plain.host, 'Einordnung').names).toEqual([]);
   expect(plain.host.textContent).not.toContain('Die Einordnung siehst nur du.');
 });
 

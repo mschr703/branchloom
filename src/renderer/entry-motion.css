@@ -8,7 +8,7 @@
   ),
   .activity-page > :is(.activity-browser, .usage-panel),
   .project-chat-host.page {
-    animation: page-enter 145ms ease-out;
+    animation: page-enter 160ms ease-out;
   }
 
   .modal-backdrop:not(:has(> .memory-vault-dialog)),
@@ -20,23 +20,28 @@
 
   /* Without any weight of its own, so that a dialog can still bring its own motion.
      The 3D viewer draws its canvas anew for every frame. */
-  :where(dialog[open]:not(.project-chat-layer, .result-model-viewer)) { animation: panel-enter 140ms ease-out; }
+  :where(dialog[open]:not(.project-chat-layer, .result-model-viewer)),
+  .modal-backdrop > .dialog:not(.memory-vault-dialog) {
+    animation: panel-enter 180ms cubic-bezier(.2, 0, 0, 1);
+  }
 
-  .modal-backdrop > .dialog:not(.memory-vault-dialog),
+  /* A menu comes from the button above it. */
   .project-switcher-panel, .notification-panel,
   .card-quick-popover, .card-move-popover, .card-tabs-menu, .work-picker,
   .project-actions[open] > .project-actions-menu,
   details[open] > :is(.board-more-tools-content, .board-filter-fields) {
-    animation: panel-enter 140ms ease-out;
+    animation: menu-enter 140ms ease-out;
   }
 
   .drawer-backdrop > :is(.card-drawer, .task-draft-panel),
   .column-settings-sheet, .remote-team-card-detail, .project-chat-host.dock:not([hidden]) {
-    animation: sheet-enter 150ms ease-out;
+    animation: sheet-enter 220ms cubic-bezier(.2, 0, 0, 1);
   }
 
-  @keyframes page-enter { from { opacity: .76; } }
+  /* What comes in over the page is solid soon, so that nothing shines through while it moves. */
+  @keyframes page-enter { from { opacity: .4; } }
   @keyframes backdrop-enter { from { opacity: .25; } }
-  @keyframes panel-enter { from { opacity: .65; translate: 0 3px; } }
-  @keyframes sheet-enter { from { opacity: .85; translate: 5px 0; } }
+  @keyframes panel-enter { from { opacity: .1; translate: 0 10px; } 60% { opacity: 1; } }
+  @keyframes menu-enter { from { opacity: .3; translate: 0 -5px; } }
+  @keyframes sheet-enter { from { opacity: .1; translate: 48px 0; } 40% { opacity: 1; } }
 }
