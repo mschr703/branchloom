@@ -466,4 +466,35 @@ export const teamReports: Record<string, readonly [string, string, string, strin
     'Pause the run first and wait for it to finish.',
     'Mettez d’abord l’exécution en pause et attendez qu’elle se termine.',
     '请先暂停运行并等待其结束。', 'Сначала приостановите запуск и дождитесь его завершения.'],
+  // Claude Code on the device that answers for the team
+  'Selected team manager CLI is unavailable or failed. Claude Code was not found there.': [
+    'Auf dem Gerät des Team-Owners fehlt Claude Code. Dort lässt es sich unter „Agenten“ einrichten.',
+    'Claude Code is missing on the device of the team owner. It can be set up there in Agents.',
+    'Claude Code manque sur l’appareil du propriétaire. Il se configure là-bas dans Agents.',
+    '团队所有者的设备上没有 Claude Code。可在该设备的“智能体”中进行设置。',
+    'На устройстве владельца команды нет Claude Code. Его можно настроить там в разделе «Агенты».'],
+  'Selected team manager CLI is unavailable or failed. Its version of Claude Code is too old.': [
+    'Claude Code ist auf dem Gerät des Team-Owners zu alt dafür. Es muss dort aktualisiert werden.',
+    'Claude Code on the device of the team owner is too old for this. It needs an update there.',
+    'La version de Claude Code sur l’appareil du propriétaire est trop ancienne. Elle doit y être mise à jour.',
+    '团队所有者设备上的 Claude Code 版本过旧，需要在该设备上更新。',
+    'Версия Claude Code на устройстве владельца команды слишком старая. Её нужно там обновить.'],
+  'Selected team manager CLI is unavailable or failed. Claude Code is not signed in there.': [
+    'Claude Code ist auf dem Gerät des Team-Owners nicht angemeldet. Dort hilft im Terminal „claude auth login“.',
+    'Claude Code is not signed in on the device of the team owner. Running “claude auth login” in a terminal there helps.',
+    'Claude Code n’est pas connecté sur l’appareil du propriétaire. Il suffit d’y exécuter « claude auth login » dans un terminal.',
+    '团队所有者设备上的 Claude Code 尚未登录。请在该设备的终端运行“claude auth login”。',
+    'Claude Code на устройстве владельца команды не выполнил вход. Там поможет команда «claude auth login» в терминале.'],
+  'Selected team manager CLI is unavailable or failed. The usage limit of Claude Code is reached there.': [
+    'Das Nutzungslimit von Claude Code ist beim Team-Owner erreicht. Frag später noch einmal.',
+    'The team owner has reached the usage limit of Claude Code. Ask again later.',
+    'Le propriétaire de l’équipe a atteint la limite d’utilisation de Claude Code. Réessayez plus tard.',
+    '团队所有者的 Claude Code 使用额度已用完。请稍后再问。',
+    'У владельца команды исчерпан лимит использования Claude Code. Спросите позже.'],
+  'Selected team manager CLI is unavailable or failed. Claude Code cannot use the chosen model there.': [
+    'Claude Code kann das Modell des Team-Managers nicht nutzen. Der Team-Owner kann ein anderes wählen.',
+    'Claude Code cannot use the model of the team manager. The team owner can choose another one.',
+    'Claude Code ne peut pas utiliser le modèle du gestionnaire d’équipe. Le propriétaire peut en choisir un autre.',
+    'Claude Code 无法使用团队管理器的模型。团队所有者可以选择其他模型。',
+    'Claude Code не может использовать модель менеджера команды. Владелец команды может выбрать другую.'],
 };

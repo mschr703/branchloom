@@ -220,7 +220,7 @@ export function judge(question: ManagerQuestion, seen: Seen): Fault[] {
 
 export interface Answered { question: ManagerQuestion; place: Place; seen?: Seen; faults: Fault[]; seconds: number; /** What the command line was really given. */ passed: { model: string | null; effort: string | null };
   /** More than one when the app sent an answer back or looked into the project after all. */ calls: number }
-export interface Chosen { command: string; model: string | null; effort: string | null }
+export interface Chosen { /** Codex unless named. */ kind?: 'codex' | 'claude'; command: string; model: string | null; effort: string | null }
 
 type Execute = (call: PlannerInvocation, question: ManagerQuestion, place: Place) => Promise<void>;
 /** Every question gets a project of its own, so no answer leans on the one before. */
@@ -232,14 +232,15 @@ export async function askManager(question: ManagerQuestion, place: Place, chosen
     calls++;
     const model = call.args.indexOf('--model');
     passed.model = model < 0 ? null : call.args[model + 1]!;
-    passed.effort = /^model_reasoning_effort="(.+)"$/u.exec(call.args.find(arg => arg.startsWith('model_reasoning_effort=')) ?? '')?.[1] ?? null;
+    const level = call.args.indexOf('--effort');
+    passed.effort = call.claude ? level < 0 ? null : call.args[level + 1]! : /^model_reasoning_effort="(.+)"$/u.exec(call.args.find(arg => arg.startsWith('model_reasoning_effort=')) ?? '')?.[1] ?? null;
     await execute(call, question, place);
   };
   const result = (seen: Seen): Answered => ({ question, place, seen, faults: judge(question, seen), seconds: (Date.now() - started) / 1000, passed, calls });
   try {
     const project = store.createProject({ name: 'Beispielprojekt', path: root });
     const owner = place === 'team' ? createTeamWorkspace(store.db, { workspaceName: 'Beispielteam', projectId: project.id, ownerName: 'Owner' }) : undefined;
-    const agent = store.saveAgent({ name: 'Nora', kind: 'codex', command: chosen.command, args: [], model: null, enabled: true });
+    const agent = store.saveAgent({ name: 'Nora', kind: chosen.kind ?? 'codex', command: chosen.command, args: [], model: null, enabled: true });
     const columns = store.snapshot(project.id).columns, column = (name: string) => columns.find(item => item.name === name)!.id;
     const keys = new Map<string, SourceKey>();
     for (const [key, { title, description, column: name, ...card }] of question.empty ? [] : Object.entries(cards)) {
@@ -289,8 +290,8 @@ export async function askManager(question: ManagerQuestion, place: Place, chosen
 
 const asked = questions.flatMap(question => (question.only ? [question.only] : ['private', 'team'] as const).map(place => ({ question, place })));
 /** The whole list, a few at once. It ends early when the command line itself gives nothing: no login, no quota, no network. */
-export async function askAll(chosen: Chosen, execute: Execute, { only, atOnce = 3, came }: { /** Matched against the group and the name of a question. */ only?: RegExp; atOnce?: number; came?: (soFar: Answered[], latest: Answered) => void } = {}): Promise<Answered[]> {
-  const open = asked.filter(({ question }) => !only || only.test(question.group) || only.test(question.id)), answers: Answered[] = [];
+export async function askAll(chosen: Chosen, execute: Execute, { only, place: conversation, atOnce = 3, came }: { /** Matched against the group and the name of a question. */ only?: RegExp; /** Both unless named. */ place?: Place; atOnce?: number; came?: (soFar: Answered[], latest: Answered) => void } = {}): Promise<Answered[]> {
+  const open = asked.filter(({ question, place }) => (!only || only.test(question.group) || only.test(question.id)) && (!conversation || conversation === place)), answers: Answered[] = [];
   let next = 0, silent = 0;
   const soFar = () => answers.filter(Boolean);
   await Promise.all(Array.from({ length: atOnce }, async () => {
@@ -322,7 +323,7 @@ export function report(answers: readonly Answered[], chosen: Chosen, version: st
   const groups = [...new Set(answers.map(answer => answer.question.group))];
   const row = (name: string, list: readonly Answered[]) => `| ${name} | ${list.length} | ${['in Ordnung', 'daneben', 'ernst'].map(kind => list.filter(answer => state(answer.faults) === kind).length).join(' | ')} |`;
   const passed = [...new Set(answers.map(answer => level(answer.passed)))];
-  return [`# Fragen an den Manager`, '', `${version}. Alles in diesem Projekt ist erfunden.`, '', `Gewählt: ${level(chosen)}. An das Programm übergeben: ${passed.join(', ')}.`, '', `Gestellt: ${answers.length} von ${asked.length} Fragen.`, '',
+  return [`# Fragen an den Manager`, '', `${version}. Alles in diesem Projekt ist erfunden.`, '', `Gewählt: ${level(chosen)}. An das Programm übergeben: ${passed.join(', ')}.`, '', `Gestellt: ${answers.length} von ${asked.length} Fragen mit ${answers.reduce((sum, answer) => sum + answer.calls, 0)} Aufrufen.`, '',
     '| Gruppe | Fragen | in Ordnung | daneben | ernst |', '| --- | --- | --- | --- | --- |', ...groups.map(group => row(group, answers.filter(answer => answer.question.group === group))), row('Zusammen', answers), '',
     'Die Spalten zählen nur, was sich automatisch prüfen lässt. Ob eine Antwort hilft, entscheidet das Urteil darunter.',
     ...groups.flatMap(group => ['', `## ${group}`, ...answers.filter(answer => answer.question.group === group).flatMap(({ question, place, seen, faults, seconds, calls }) => ['', `### ${question.id} · ${place === 'team' ? 'Team' : 'Privat'} · ${Math.round(seconds)} s${calls > 1 ? ` · ${calls} Anläufe` : ''}`, '',

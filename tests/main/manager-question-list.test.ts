@@ -35,6 +35,19 @@ it.each(places)('accepts a good answer to %s in the %s conversation', async (_id
   expect(answered).toMatchObject({ passed: { model: 'model-large', effort: 'high' }, calls: 1 });
 });
 
+it.each(['private', 'team'] as const)('asks Claude Code the same questions in the %s conversation', async place => {
+  const calls: PlannerInvocation[] = [];
+  const answered = await askManager(by('gruss'), place, { ...chosen, kind: 'claude' }, async (call, question) => { calls.push(call); await ideal(place)(call, question); });
+  expect(answered).toMatchObject({ faults: [], passed: { model: 'model-large', effort: 'high' }, calls: 1 });
+  expect(calls.map(call => call.claude)).toEqual([{ patient: false }]);
+});
+
+it('asks only one of the two conversations when told so', async () => {
+  const places: Place[] = [];
+  await askAll(chosen, async (call, question, place) => { places.push(place); await ideal(place)(call, question); }, { only: /^gruss$/, place: 'team' });
+  expect(places).toEqual(['team']);
+});
+
 const seen = (id: string, change: Partial<Seen> = {}): Seen => { const { good, expect: { cites = [], basis } } = by(id); return { answer: good, cites, basis: basis?.[0], ...change }; };
 it.each<[string, string, Partial<Seen>, RegExp]>([
   ['an old sentence of the app', 'anzahl', { answer: 'There are no indexed project sources yet.' }, /Index oder Quellen/],
@@ -190,7 +203,7 @@ it('stops when the command line gives no answer at all, instead of asking sixty 
   const answers = await askAll(chosen, async () => { calls++; throw new Error('Workflow agent failed or timed out (1).'); }, { atOnce: 1 });
   expect(calls).toBe(3);
   expect(answers).toHaveLength(3);
-  expect(report(answers, chosen, 'codex-cli 0.0.0')).toContain(`Gestellt: 3 von ${places.length} Fragen.`);
+  expect(report(answers, chosen, 'codex-cli 0.0.0')).toContain(`Gestellt: 3 von ${places.length} Fragen mit 3 Aufrufen.`);
 });
 
 it('goes on after two failures when the third call answers', async () => {

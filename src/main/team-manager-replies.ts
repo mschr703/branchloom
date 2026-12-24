@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { whileReplying } from './team-typing';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type Database from 'better-sqlite3';
-import { codexPackagedArgs, resolveAgentLauncher } from './agent-launcher';
+import { adviceCall, adviceLauncher, canAdvise } from './advice-call';
 import { removeFolder } from './remove-folder';
 import { assertSafeModelContext } from './sensitive-content';
 import type { StudioStore } from './store';
@@ -542,10 +542,8 @@ async function generateReply(store: StudioStore, input: ReplyRequest, execute: P
   if (actor.role !== 'owner') assertMemberReplyAllowance(store, actor.workspaceId, actor.id);
   if (!settings.agentId) throw new Error('Choose a team manager agent first.');
   const agent = store.agent(settings.agentId);
-  if (!agent.enabled || agent.kind !== 'codex')
-    throw new Error('Manager replies currently require an enabled Codex CLI agent.');
-  const launcher = resolveAgentLauncher(agent.command);
-  if (!launcher) throw new Error('The selected team manager CLI is unavailable.');
+  if (!canAdvise(agent)) throw new Error('Manager replies require an enabled Codex CLI or Claude Code agent.');
+  const launcher = adviceLauncher(agent, 'The selected team manager CLI is unavailable.');
   const count = (store.db.prepare('SELECT COUNT(*) AS count FROM team_manager_replies WHERE project_id = ?')
     .get(input.projectId) as { count: number }).count;
   if (count >= MAX_REPLIES_PER_PROJECT) throw new Error('The team manager reply limit is reached.');
@@ -572,7 +570,7 @@ async function generateReply(store: StudioStore, input: ReplyRequest, execute: P
       requireTeamProjectCapability(store.db, input.credential, input.projectId, 'propose_plan');
     if (describes) requireTeamProjectCapability(store.db, input.credential, input.projectId, 'start_agent');
     const currentAgent = store.agents().find((candidate) => candidate.id === agent.id);
-    if (!currentAgent || !currentAgent.enabled || currentAgent.kind !== 'codex' ||
+    if (!currentAgent || !currentAgent.enabled || currentAgent.kind !== agent.kind ||
       currentAgent.command !== agent.command || currentAgent.model !== agent.model ||
       JSON.stringify(currentAgent.args) !== JSON.stringify(agent.args))
       throw new Error('Team manager agent changed. Request a fresh reply.');
@@ -588,17 +586,8 @@ async function generateReply(store: StudioStore, input: ReplyRequest, execute: P
     return current;
   };
   const directory = mkdtempSync(join(tmpdir(), 'branchloom-manager-reply-'));
-  const schemaPath = join(directory, 'schema.json');
-  const outputPath = join(directory, 'reply.json');
   try {
-    writeFileSync(schemaPath, JSON.stringify(describes ? describedSchema : schema));
-    const args = [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent), 'exec',
-      '--ignore-user-config', '--ephemeral', '--sandbox', 'read-only', '--skip-git-repo-check',
-      '--output-schema', schemaPath, '--output-last-message', outputPath];
-    const model = settings.model ?? agent.model;
-    if (model) args.push('--model', model);
-    if (settings.effort) args.push('--config', `model_reasoning_effort="${settings.effort}"`);
-    args.push('-');
+    const call = adviceCall(agent, launcher, directory, describes ? describedSchema : schema, settings);
     // One second look, for an unusable answer or for cards that changed meanwhile. It belongs to the same request of the member.
     for (let attempt = 0, correction = ''; ; attempt++) {
       const catalog = teamCardContext(store, input.projectId, input.question, source.body, source.topic_card_id, earlier, answered);
@@ -614,10 +603,10 @@ async function generateReply(store: StudioStore, input: ReplyRequest, execute: P
       if (actor.role !== 'owner' && !attempt) reserveMemberAttempt(store, { workspaceId: actor.workspaceId,
         memberId: actor.id, projectId: input.projectId, sourceMessageId: source.id,
         question: input.question, mutationId: input.mutationId, includeDescriptions: describes });
-      rmSync(outputPath, { force: true });
-      await whileReplying(store, input.projectId, source.topic_card_id, () => execute({ executable: launcher.executable, args,
-        cwd: directory, outputPath, stdin: managerPrompt(input.question, human, catalog, describes, input.language) + correction }));
-      const raw = readFileSync(outputPath, 'utf8');
+      rmSync(call.outputPath, { force: true });
+      await whileReplying(store, input.projectId, source.topic_card_id, () => execute({ ...call,
+        stdin: managerPrompt(input.question, human, catalog, describes, input.language) + correction }));
+      const raw = readFileSync(call.outputPath, 'utf8');
       if (!raw || raw.length > 24_000) throw new Error('Team manager returned no bounded reply.');
       const isCurrent = (cited: readonly string[]) => before.relied(cited) === suppliedState(store, input.projectId, catalog).relied(cited);
       let answer: CheckedAnswer | undefined;

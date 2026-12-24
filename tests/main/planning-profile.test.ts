@@ -17,7 +17,8 @@ const given = (args: string[], flag: string) => args.flatMap((arg, index) => arg
 
 it('knows every file that starts the read-only command line', () => {
   // cli.ts writes the last message of a card run. That start is an agent at work, not advice.
-  const starting = readdirSync('src/main').filter(name => name.endsWith('.ts') && name !== 'cli.ts' && !name.startsWith('smoke-') && readFileSync(join('src/main', name), 'utf8').includes("'--output-last-message'"));
+  // advice-call.ts puts the command line together for the places that call it.
+  const starting = readdirSync('src/main').filter(name => name.endsWith('.ts') && !['cli.ts', 'advice-call.ts'].includes(name) && !name.startsWith('smoke-') && /'--output-last-message'|\badviceCall\(/.test(readFileSync(join('src/main', name), 'utf8')));
   expect([...new Set(Object.keys(planningPaths).map(name => name.split(',')[0]))].sort()).toEqual(starting.sort());
 });
 

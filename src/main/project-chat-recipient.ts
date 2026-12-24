@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { recipientChanged } from '../shared/project-chat';
+import { canAdvise } from './advice-call';
 import type { StudioStore } from './store';
 
 function selectedProfile(store: StudioStore) {
@@ -9,11 +10,11 @@ function selectedProfile(store: StudioStore) {
   let agent;
   try { agent = store.agent(settings.agentId); }
   catch { return missing; }
-  if (!agent.enabled || agent.kind !== 'codex') return missing;
+  if (!canAdvise(agent)) return missing;
   const model = settings.model ?? agent.model;
   // Keep the CLI path and profile arguments out of the conversation history.
   const key = createHash('sha256').update(JSON.stringify([
-    agent.id, agent.name, agent.command, agent.args, model, settings.effort,
+    agent.id, agent.name, agent.command, agent.args, model, settings.effort, ...(agent.kind === 'claude' ? [agent.kind] : []),
   ])).digest('hex');
   return { settings, agent, recipient: { key, name: agent.name, model, effort: settings.effort,
     ...(model && !settings.model && { modelFrom: 'profile' as const }) } };

@@ -1,12 +1,13 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, delimiter, isAbsolute, join } from 'node:path';
+import { basename, join } from 'node:path';
 import { visualCheckErrors } from '../shared/card-checks';
 import { answerLanguage, type AnswerLanguage } from '../shared/answer-language';
 import { deviceManagerEfforts, type DeviceManagerEffort } from '../shared/device-manager';
 import { codexTokenUsage, type CodexTokenUsage } from '../shared/usage';
 import { beginModelCall } from './model-calls';
 import type { AgentPreset } from '../shared/types';
+import { reviewerEnvironment } from './agent-launcher';
 import { resolveAgentLauncher, resolveExecutable } from './cli';
 import { CodexPipeProcess } from './codex-pipe-process';
 import { removeFolder } from './remove-folder';
@@ -23,18 +24,6 @@ const disabled = ['shell_tool', 'unified_exec', 'shell_snapshot', 'view_image', 
   'computer_use', 'browser_use', 'image_generation', 'multi_agent', 'multi_agent_v2', 'memories'];
 const failure = 'Die visuelle Zweitmeinung ist fehlgeschlagen. Prüfe Codex CLI, Anmeldung und Modell.';
 const cancelled = 'Visuelle Zweitmeinung abgebrochen.';
-
-/** Nothing of the person's environment reaches an isolated reviewer unless it is named here or by its program. */
-export function reviewerEnvironment(own: readonly string[]): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {};
-  for (const key of ['SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'TMPDIR', 'HOME', 'USERPROFILE', 'APPDATA',
-    'LOCALAPPDATA', ...own]) {
-    if (process.env[key]) env[key] = process.env[key];
-  }
-  env.PATH = (process.env.PATH ?? '').split(delimiter)
-    .filter((entry) => isAbsolute(entry) && !/[\\/]node_modules[\\/]\.bin[\\/]?$/i.test(entry)).join(delimiter);
-  return env;
-}
 
 const environment = () => reviewerEnvironment(['CODEX_HOME', 'CODEX_API_KEY', 'OPENAI_API_KEY']);
 

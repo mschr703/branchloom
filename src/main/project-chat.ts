@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { localRunEvidence } from './local-session-report';
@@ -9,7 +9,7 @@ import type { ChatOverview, ChatSource, ProjectChatBasis, ProjectChatRun, Projec
 import type { ProjectMemoryHit } from '../shared/project-memory-index';
 import type { Card, Column } from '../shared/types';
 import { describeSketch, openSketch, readSketch } from '../shared/chat-sketch';
-import { codexPackagedArgs, resolveAgentLauncher } from './cli';
+import { adviceCall, adviceLauncher, canAdvise } from './advice-call';
 import { projectMemoryIndexStatus, refreshProjectMemoryIndex, searchProjectMemoryIndex, taskSearchBody, visibleText } from './project-memory-index';
 import { columnArrivals } from './card-state-source';
 import { removeFolder } from './remove-folder';
@@ -364,22 +364,13 @@ async function askAgent(store: StudioStore, recipientKey: string | undefined, pr
   const settings = verified?.settings ?? store.workflowAgentSettings();
   if (!settings.agentId) throw new Error('Choose a workflow agent in Settings before starting a project conversation.');
   const agent = verified?.agent ?? store.agent(settings.agentId);
-  if (!agent.enabled || agent.kind !== 'codex') throw new Error('Project conversation currently requires an enabled Codex CLI agent.');
-  const launcher = resolveAgentLauncher(agent.command);
-  if (!launcher) throw new Error('The selected Codex CLI is unavailable.');
+  if (!canAdvise(agent)) throw new Error('Project conversation requires an enabled Codex CLI or Claude Code agent.');
+  const launcher = adviceLauncher(agent, 'The selected Codex CLI is unavailable.');
   const directory = mkdtempSync(join(tmpdir(), 'branchloom-project-chat-'));
-  const schemaPath = join(directory, 'schema.json');
-  const outputPath = join(directory, 'reply.json');
   try {
-    writeFileSync(schemaPath, JSON.stringify(schema));
-    const args = [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent), 'exec', '--ignore-user-config', '--ephemeral', '--sandbox', 'read-only', '--skip-git-repo-check',
-      '--output-schema', schemaPath, '--output-last-message', outputPath];
-    const model = settings.model ?? agent.model;
-    if (model) args.push('--model', model);
-    if (settings.effort) args.push('--config', `model_reasoning_effort="${settings.effort}"`);
-    args.push('-');
-    await execute({ executable: launcher.executable, args, cwd: directory, outputPath, stdin: prompt });
-    const raw = readFileSync(outputPath, 'utf8');
+    const call = adviceCall(agent, launcher, directory, schema, settings);
+    await execute({ ...call, stdin: prompt });
+    const raw = readFileSync(call.outputPath, 'utf8');
     if (!raw || raw.length > 24_000) throw new Error('The project agent returned no bounded answer');
     return raw;
   } finally {

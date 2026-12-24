@@ -40,6 +40,12 @@ export function resolveExecutable(command: string, env: NodeJS.ProcessEnv = proc
     const installed = join(env.HOME, '.local', 'bin', 'agy');
     if (existsSync(installed) && statSync(installed).isFile()) return installed;
   }
+  // The same goes for the installer of Claude Code, on every system.
+  const home = process.platform === 'win32' ? env.USERPROFILE : env.HOME;
+  if (/^claude(?:\.exe)?$/i.test(command) && home && isAbsolute(home)) {
+    const installed = join(home, '.local', 'bin', process.platform === 'win32' ? 'claude.exe' : 'claude');
+    if (existsSync(installed) && statSync(installed).isFile()) return installed;
+  }
   return null;
 }
 
@@ -92,6 +98,11 @@ export function resolveAgentLauncher(command: string, env: NodeJS.ProcessEnv = p
   const source = readShim(executable);
   if (!source) return null;
   const last = source.trimEnd().split(/\r?\n/).at(-1) ?? '';
+  // Claude Code from npm is a native program, so its wrapper names no script. Accept only the place inside its own package.
+  if (/^"(?:%dp0%|%~dp0)[\\/]node_modules[\\/]@anthropic-ai[\\/]claude-code[\\/]bin[\\/]claude\.exe"\s+%\*$/i.test(last)) {
+    const target = join(dirname(executable), 'node_modules', '@anthropic-ai', 'claude-code', 'bin', 'claude.exe');
+    return existsSync(target) && statSync(target).isFile() ? { executable: target, prefixArgs: [] } : null;
+  }
   // Both npm's %~dp0 and pnpm/Yarn's %dp0% forms are common. The prefix of
   // the last line may contain cmd's endLocal boilerplate; it is never run.
   const match = last.match(/"(?:%_prog%|%NODE_EXE%|%~dp0[\\/]node\.exe)"\s+"((?:%dp0%|%~dp0)[\\/][^"%]+\.(?:js|cjs|mjs))"\s+%\*\s*$/i);
@@ -102,4 +113,16 @@ export function resolveAgentLauncher(command: string, env: NodeJS.ProcessEnv = p
   const localNode = join(dirname(executable), 'node.exe');
   const node = existsSync(localNode) ? localNode : resolveExecutable('node', env);
   return node && /\.exe$/i.test(node) ? { executable: node, prefixArgs: [script] } : null;
+}
+
+/** Nothing of the person's environment reaches an isolated reviewer unless it is named here or by its program. */
+export function reviewerEnvironment(own: readonly string[]): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const key of ['SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'TMPDIR', 'HOME', 'USERPROFILE', 'APPDATA',
+    'LOCALAPPDATA', ...own]) {
+    if (process.env[key]) env[key] = process.env[key];
+  }
+  env.PATH = (process.env.PATH ?? '').split(delimiter)
+    .filter((entry) => isAbsolute(entry) && !/[\\/]node_modules[\\/]\.bin[\\/]?$/i.test(entry)).join(delimiter);
+  return env;
 }

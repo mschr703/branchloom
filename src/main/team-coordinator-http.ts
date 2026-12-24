@@ -104,6 +104,7 @@ import { listTeamCalendarEvents, saveTeamCalendarEvent } from './team-calendar';
 import { readTeamManagerSettings, saveTeamManagerSettings } from './team-manager-settings';
 import { readTeamDeputy, changeTeamDeputy } from './team-manager-deputy';
 import { deputyChanged, deputyDenied } from '../shared/team-manager-deputy';
+import { claudeCause, teamClaudeFailures } from '../shared/claude-failures';
 import { teamManagerFailures } from '../shared/team-manager-failures';
 import { teamDesign } from './team-design';
 import { createTeamManagerBrief } from './team-manager-brief';
@@ -1867,9 +1868,11 @@ export class TeamCoordinatorHttp {
         reply(response, 400, { error: message });
       } else if (message === 'Choose a human team message for the manager.') {
         reply(response, 400, { error: message });
+      } else if (claudeCause(message)) {
+        reply(response, 503, { error: teamClaudeFailures[claudeCause(message)!] });
       } else if (message === 'Manager briefs currently require an enabled Codex CLI agent.' ||
         message === 'Manager analysis requires an enabled Codex CLI agent.' ||
-        message === 'Manager replies currently require an enabled Codex CLI agent.' ||
+        message === 'Manager replies require an enabled Codex CLI or Claude Code agent.' ||
         message === 'The selected team manager CLI is unavailable.' ||
         message.startsWith('Workflow agent failed or timed out')) {
         reply(response, 503, { error: 'Selected team manager CLI is unavailable or failed.' });

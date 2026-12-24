@@ -51,7 +51,7 @@ it.each(['main/project-chat.ts', 'main/project-chat-history.ts', 'main/ideas.ts'
 });
 
 it('says in the language of the window why there is no answer, and says it anew after a change of language', async () => {
-  const f = await chat('fr', { discussProject: async () => { throw refused('Project conversation currently requires an enabled Codex CLI agent.'); } });
+  const f = await chat('fr', { discussProject: async () => { throw refused('Project conversation requires an enabled Codex CLI or Claude Code agent.'); } });
   await f.send('Que manque-t-il ?');
   const french = f.alert();
   expect(french).toMatch(/Codex/);

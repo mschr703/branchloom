@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { WorkflowProposal } from '../shared/types';
 import { answerTime } from '../shared/device-manager';
+import { adviseWithClaude } from './advice-call';
 import { codexPackagedArgs, resolveAgentLauncher } from './agent-launcher';
 import { CodexJsonlOutput } from './codex-jsonl';
 import { beginModelCall } from './model-calls';
@@ -17,11 +18,13 @@ import { savedWhiteboardProjectContext } from './whiteboard-card-context';
 
 const MAX_PLANNER_OUTPUT = 200_000;
 
-export interface PlannerInvocation { executable: string; args: string[]; cwd: string; outputPath: string; stdin?: string }
+export interface PlannerInvocation { executable: string; args: string[]; cwd: string; outputPath: string; stdin?: string;
+  /** Set for Claude Code, which reads and reports in a form of its own. `patient`: the chosen level takes longer. */ claude?: { patient: boolean } }
 export type PlannerExecutor = (invocation: PlannerInvocation) => Promise<void>;
 
 /** No shell, no inherited project MCP configuration, and a hard timeout. The answer comes in a file, events are only read for their token count. */
-export const executePlanner: PlannerExecutor = (invocation) => new Promise<void>((resolve, reject) => {
+export const executePlanner: PlannerExecutor = (invocation) => invocation.claude
+  ? adviseWithClaude(invocation, answerTime(invocation.claude.patient ? 'xhigh' : null)) : new Promise<void>((resolve, reject) => {
   const call = beginModelCall();
   const events = new CodexJsonlOutput();
   const child = spawn(invocation.executable, invocation.args.flatMap(arg => arg === 'exec' ? [arg, '--json'] : [arg]), {

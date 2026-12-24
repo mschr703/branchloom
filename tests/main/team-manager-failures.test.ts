@@ -8,6 +8,7 @@ import type { TeamConnectionStore } from '../../src/main/team-connection-store';
 import type { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
 import { TeamRemoteClient } from '../../src/main/team-remote-client';
 import type { PlannerExecutor } from '../../src/main/workflow-planner';
+import { claudeFailures, teamClaudeFailures, type ClaudeCause } from '../../src/shared/claude-failures';
 import { teamCardFixture } from './team-card-fixture';
 
 const secret = 'ghp_' + 'a1B2'.repeat(9);
@@ -36,6 +37,14 @@ it('names the agent when it cannot answer, not the server that was reachable all
   // The same request does not start a second time. The person hears that, too.
   await expect(f.ask(undefined, mutationId)).rejects.toThrow('This member manager request already started.');
   expect(f.execute).toHaveBeenCalledOnce();
+});
+
+it.each(Object.keys(claudeFailures) as ClaudeCause[])('passes on why Claude Code did not answer: %s', async cause => {
+  const f = await fixture();
+  f.execute.mockRejectedValue(Error(claudeFailures[cause]));
+  await expect(f.ask()).rejects.toThrow(teamClaudeFailures[cause]);
+  // An older app knows the first sentence and shows that one.
+  expect(teamClaudeFailures[cause]).toMatch(/^Selected team manager CLI is unavailable or failed\. /);
 });
 
 const told = { answer: 'Der Automat steht.', basis: 'project', organizeGoal: '', citedMessageIds: [], citedCardIds: [] };
