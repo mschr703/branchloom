@@ -268,6 +268,7 @@ export function DesignInspectionView({ projectId, workspaceId, active, cards, st
   const openGuide = (mode: 'chat' | 'rules') => { setGuideOpened(true); setWorkspaceMode(mode); };
   return <section className={`design-inspection${wireframeFocus ? ' wireframe-focus' : ''}`} aria-label={t('workspace')} data-mode={workspaceMode}>
     {!wireframeFocus ? <nav className="design-workspace-modes" aria-label={t('choose')}>
+      <h2>{t('title')}</h2>
       <button type="button" data-design-view="chat" title={t('talk')} aria-pressed={workspaceMode === 'chat'} onClick={() => openGuide('chat')}><MessageCircle size={16} aria-hidden />{t('chat')}</button>
       <button type="button" data-design-view="rules" aria-pressed={workspaceMode === 'rules'} onClick={() => openGuide('rules')}><ListChecks size={16} aria-hidden />{t('rules')}</button>
       <button type="button" data-design-view="overview" aria-pressed={workspaceMode === 'overview' || workspaceMode === 'draft'} onClick={() => setWorkspaceMode('overview')}><Images size={16} aria-hidden />{t('overview')}</button>

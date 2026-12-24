@@ -24,12 +24,12 @@ const snapshot: ProjectSnapshot = {
 };
 
 it.each([
-  ['de', 'Titel', 'Dringend', 'Agent für diesen Start', 'Auftrag', 'Agent starten', 'Git-Worktree prüfen', 'Termin speichern'],
-  ['en', 'Title', 'Urgent', 'Agent for this run', 'Instructions', 'Start agent', 'Review Git worktree', 'Save date'],
-  ['fr', 'Titre', 'Urgente', 'Agent pour cette exécution', 'Consignes', 'Lancer l’agent', 'Vérifier le worktree Git', 'Enregistrer la date'],
-  ['zh-CN', '标题', '紧急', '本次运行的智能体', '指令', '启动智能体', '检查 Git 工作树', '保存日期'],
-  ['ru', 'Название', 'Срочный', 'Агент для этого запуска', 'Задание', 'Запустить агента', 'Проверить рабочее дерево Git', 'Сохранить дату'],
-] as const)('shows card controls in %s without altering project data or entering a prompt', (language, title, urgent, choose, prompt, start, review, saveDate) => {
+  ['de', 'Titel', 'Dringend', 'Agent für diesen Start', 'Auftrag', 'Agent starten', 'Git-Werkzeuge', 'Termin speichern'],
+  ['en', 'Title', 'Urgent', 'Agent for this run', 'Instructions', 'Start agent', 'Git tools', 'Save date'],
+  ['fr', 'Titre', 'Urgente', 'Agent pour cette exécution', 'Consignes', 'Lancer l’agent', 'Outils Git', 'Enregistrer la date'],
+  ['zh-CN', '标题', '紧急', '本次运行的智能体', '指令', '启动智能体', 'Git 工具', '保存日期'],
+  ['ru', 'Название', 'Срочный', 'Агент для этого запуска', 'Задание', 'Запустить агента', 'Инструменты Git', 'Сохранить дату'],
+] as const)('shows card controls in %s without altering project data or entering a prompt', (language, title, urgent, choose, prompt, start, gitTools, saveDate) => {
   const mutate = vi.fn();
   const host = document.createElement('div');
   host.innerHTML = renderToStaticMarkup(<UiLanguageContext.Provider value={language}>
@@ -50,7 +50,7 @@ it.each([
   expect(instructions.closest('label')?.textContent).toBe(prompt);
   expect(instructions.value).toBe('');
   expect(host.querySelector('.agent-actions .primary-button')?.textContent?.trim()).toBe(start);
-  expect(host.textContent).toContain(review);
+  expect(host.textContent).toContain(gitTools);
   expect(host.querySelector('.card-schedule-controls button')?.textContent).toBe(saveDate);
   expect(host.querySelector<HTMLInputElement>('.card-schedule-controls input')?.value).toBe(card.plannedDueDate);
   expect(mutate).not.toHaveBeenCalled();

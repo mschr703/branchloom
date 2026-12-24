@@ -883,6 +883,7 @@ export function App() {
   const ui = (key: LanguageKey) => languageText(language, key);
   const decisionStatus = decisionNavigationStatus(snapshot, projectId, decisionIndicator);
   const currentProjectName = projectId ? projects.find((project) => project.id === projectId)?.name ?? ui('project') : null;
+  const placeName = remoteBoard?.projectName ?? currentProjectName;
   const teammates = navigationPresence?.workspaceId === selectedWorkspace && navigationPresence?.projectId === selectedProject
     ? navigationPresence?.members ?? [] : [];
   function openTeamDiscussion(target: { workspaceId: string; projectId: string; memberId: string;
@@ -899,7 +900,7 @@ export function App() {
   const collaboration = (area: 'team' | 'calendar' | 'whiteboard' | 'reviews' | 'activity') =>
     <Suspense fallback={<div className="content-message" role="status">{text.loadingProject}</div>}>
       <TeamWorkspaceView key={`${selectedWorkspace}/${selectedProject}/${area}`} area={area}
-        workspaceId={selectedWorkspace} projectId={selectedProject} projectName={remoteBoard?.projectName ?? currentProjectName ?? undefined}
+        workspaceId={selectedWorkspace} projectId={selectedProject} projectName={placeName ?? undefined}
         expectedMemberId={remoteMemberId ?? undefined} localOwner={Boolean(projectId && selectedWorkspace)} onEntryBusyChange={onTeamEntryBusyChange}
         onConnected={connectedToTeam} onSignedOut={(id) => {
           setTeamEpoch(value => value + 1);
@@ -1299,7 +1300,7 @@ export function App() {
     <main className="main-area">
       <header className={projectId || remoteBoard ? view === 'board' ? 'topbar topbar-board' : 'topbar topbar-context' : 'topbar'}>
         <div className="topbar-title">{welcoming && <div className="welcome-brand"><BranchloomMark />Branchloom
-          {showCloud && <span className="brand-cloud"><Cloud size={14} aria-hidden="true" />Cloud</span>}</div>}<h1>{resultPage ? <><span>{ui('projects')}</span><span className="topbar-breadcrumb-divider" aria-hidden="true">/</span>{resultPreviewCopy(language)('title')}</> : remoteBoard ? <><span>{remoteBoard.projectName}</span><span className="topbar-breadcrumb-divider" aria-hidden="true">/</span>{sharedViewName(view, language)}</> : projectId && view === 'board' ? <><span>{ui('projects')}</span><span className="topbar-breadcrumb-divider" aria-hidden="true">/</span>{viewName('board', language)}</> : projectId ? <><span>{ui('projects')}</span><span className="topbar-breadcrumb-divider" aria-hidden="true">/</span><span className="topbar-project-name">{currentProjectName}</span></> : view === 'team' ? viewName('team', language) : view === 'settings' ? ui('settings') : ui('start')}</h1></div>
+          {showCloud && <span className="brand-cloud"><Cloud size={14} aria-hidden="true" />Cloud</span>}</div>}<h1>{placeName ? <><span>{placeName}</span><span className="topbar-breadcrumb-divider" aria-hidden="true">/</span>{resultPage ? resultPreviewCopy(language)('title') : sharedViewName(view, language)}</> : view === 'team' ? viewName('team', language) : view === 'settings' ? ui('settings') : ui('start')}</h1></div>
         <div className="topbar-actions">
           {selectedProject && <div className={searchOpen ? 'topbar-search-slot is-open' : 'topbar-search-slot'}>
             <button ref={searchButtonRef} className="search-trigger" type="button" title={ui('searchProject') + (searchKeys[0] ? ` (${comboLabel(searchKeys[0], language)})` : '')}
@@ -1399,7 +1400,7 @@ export function App() {
       }}>
       <CardChatLayout.Provider value={chatWindow.cardLayout}>{projectPage()}</CardChatLayout.Provider>
     {resultPage && selectedProject && <Suspense fallback={null}><ProjectResultView key={pageKey} inline
-      projectId={selectedProject} projectName={remoteBoard?.projectName ?? currentProjectName ?? ''}
+      projectId={selectedProject} projectName={placeName ?? ''}
       snapshot={localSnapshot} remote={shared || undefined} items={feed.items} language={language}
       feed={feed} onQuestion={openFeedQuestion} onWork={showWorkItem}
       onClose={closeResults} onFeed={showFeed} onOpenCard={openFeedCard}
@@ -1410,7 +1411,7 @@ export function App() {
       {selectedProject && (remoteBoard || localSnapshot) ? <ProjectChatHost key={'chat:' + pageKey}
         page={view === 'chat' && !resultPage} open={chatVisible} onClose={closeChat}
         side={chatWindow.side || besideResults} onSideChange={besideResults ? undefined : chatWindow.onSideChange}
-        projectName={remoteBoard?.projectName ?? currentProjectName ?? ''} scope={chatScope}
+        projectName={placeName ?? ''} scope={chatScope}
         onAgents={accessLost ? undefined : besideResults ? () => {
           if (chatScope !== 'agents' && guards.current.chat && !guards.current.chat()) return;
           setWorkTarget(undefined); setChatScope('agents');

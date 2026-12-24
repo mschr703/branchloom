@@ -83,7 +83,6 @@
 :root[data-theme] .topbar-context { min-height: 46px; padding-block: 3px; }
 :root[data-theme] .topbar-context .topbar-title h1 { display: flex; align-items: center; gap: 9px; min-width: 0; font-size: 12px; font-weight: 600; letter-spacing: 0; }
 :root[data-theme] .topbar-context .topbar-title h1 > span:first-child { flex: none; color: var(--muted); font-weight: 450; }
-:root[data-theme] .topbar-context .topbar-project-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 @media (max-width: 900px) and (min-width: 601px) {
   .brand strong { display: block; }

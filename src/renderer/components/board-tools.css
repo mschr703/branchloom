@@ -4,8 +4,7 @@
 :root[data-theme] .board-project-masthead .board-more-tools > summary { min-width: 34px; padding-inline: 8px; justify-content: center; }
 .board-more-tools > summary > svg { flex: none; }
 :root[data-theme] .board-project-masthead .board-more-tools-content { width: min(250px, calc(100vw - 32px)); }
-:root[data-theme] .board-project-masthead .board-more-tools-content > button,
-:root[data-theme] .board-project-masthead .board-view-tabs > button {
+:root[data-theme] .board-project-masthead .board-more-tools-content > button {
   min-height: 36px;
   width: 100%;
   padding: 6px 9px;
@@ -15,14 +14,7 @@
   text-align: left;
   font-size: 13px;
 }
-:root[data-theme] .board-project-masthead .board-view-tabs {
-  display: grid;
-  gap: 2px;
-  padding-top: 4px;
-  border-top: 1px solid var(--border);
-}
-:root[data-theme] .board-project-masthead .board-more-tools-content > button:hover,
-:root[data-theme] .board-project-masthead .board-view-tabs > button:hover { background: var(--surface-2); }
+:root[data-theme] .board-project-masthead .board-more-tools-content > button:hover { background: var(--surface-2); }
 .board-archive-pending { color: var(--text); font-weight: 600; }
 :root[data-theme] .board-page .board-filters .review-toggle { justify-content: center; padding: 0 12px; }
 :root[data-theme] .board-project-masthead summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

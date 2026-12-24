@@ -176,11 +176,11 @@ describe('the pull request of a card', () => {
     expect(headline()).toBeNull();
   });
 
-  it('says so if the project has no repository on GitHub', async () => {
+  it('stays away if the project has no repository on GitHub', async () => {
     here.mockResolvedValue(card({ repository: null }));
     await render();
-    expect(host.textContent).toContain('kein eindeutiges Repository auf GitHub');
-    expect(host.querySelectorAll('button')).toHaveLength(0);
+    expect(here).toHaveBeenCalled();
+    expect(host.textContent).toBe('');
   });
 
   it('tells where the card folder stands and shortens long lists', async () => {

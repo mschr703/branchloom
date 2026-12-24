@@ -685,8 +685,8 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
     {selectedProject && <TeamCalendarView key={memberId} currentMemberId={memberId} {...scoped} canManage={admin && selectedProject.canManageTask}
       registerLeaveGuard={registerLeaveGuard}
       focusEvent={calendar?.eventId && calendar.startsAt ? { id: calendar.eventId, startsAt: calendar.startsAt, token: calendar.token } : null}
-      members={members} cards={board?.cards.map(({ id, title, completedAt }) => ({ id, title, completedAt })) ?? []}
-      boardObservedAt={board?.observedAt ?? null} boardTruncated={board?.truncated ?? false} onOpenCard={openCard} />}
+      members={members} cards={board?.cards.map(({ id, title, plannedDueDate, completedAt }) => ({ id, title, plannedDueDate, completedAt })) ?? []}
+      boardTruncated={board?.truncated ?? false} onOpenCard={openCard} />}
   </div>;
 
   if (area === 'reviews') return <div key={memberId} className="standard-page team-project-reviews">

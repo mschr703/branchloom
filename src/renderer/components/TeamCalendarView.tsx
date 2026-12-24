@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { CalendarDays, Check, ChevronLeft, ChevronRight, Clock3, Plus, RefreshCw } from 'lucide-react';
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { CalendarDays, ChevronLeft, ChevronRight, Clock3, Plus, RefreshCw, X } from 'lucide-react';
 import type { TeamCalendarEvent, TeamCalendarMutationInput, TeamCalendarSnapshot } from '../../shared/team-calendar';
 import { calendarMonthDays, localDateKey } from '../calendar-model';
-import { teamCardCompletions, type TeamCalendarCard } from '../team-calendar-progress';
+import { teamCardCompletions, teamCardPlans, type TeamCalendarCard } from '../team-calendar-progress';
 import type { MeetingProposal } from '../meeting-proposal';
 import type { TeamProjectMember } from '../../main/team-remote-client';
 import { memberColor } from '../../shared/team-member-color';
 import { shownFailure } from '../phrase-book';
 import { useUiLanguage } from '../ui-language';
+import { CalendarDay, type CalendarDayEntry } from './CalendarDay';
 import { calendarCopy, calendarFormat } from './calendar-language';
 import { GoogleCalendarDialog } from './GoogleCalendarDialog';
 import { teamRoleName } from './team-access-language';
@@ -16,8 +17,21 @@ import './team-calendar-view.css';
 
 type Form = Omit<TeamCalendarMutationInput, 'eventId' | 'expectedRevision' | 'mutationId' | 'startsAt' | 'endsAt' | 'timeZone' | 'cancelled'> &
   { startLocal: string; endLocal: string; startInstant: string | null; endInstant: string | null };
-const emptyForm = (day?: string): Form => ({ kind: 'meeting', title: '', startLocal: day ? day + 'T' : '', endLocal: day ? day + 'T' : '',
-  startInstant: null, endInstant: null, agenda: '', participantIds: [], cardId: null });
+const MEETING_MS = 30 * 60_000;
+const wallTime = (value: string): number => Date.parse(value + ':00Z');
+const laterBy = (value: string, ms: number): string => new Date(wallTime(value) + ms).toISOString().slice(0, 16);
+/** Today starts with the next full hour, any other day at nine. */
+function firstSlot(day: string): string {
+  const now = new Date();
+  if (day !== localDateKey(now)) return day + 'T09:00';
+  now.setHours(now.getHours() + 1, 0, 0, 0);
+  return localInput(now.toISOString());
+}
+function emptyForm(day?: string): Form {
+  const startLocal = day ? firstSlot(day) : '';
+  return { kind: 'meeting', title: '', startLocal, endLocal: startLocal && laterBy(startLocal, MEETING_MS),
+    startInstant: null, endInstant: null, agenda: '', participantIds: [], cardId: null };
+}
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
 const accessLost = (reason: unknown) => /access was revoked|not permitted|account changed|not saved on this device/i.test(messageOf(reason));
 type CalendarError = string | { key: 'staleLink' | 'reloadFailed' | 'required' | 'gap' | 'repeated' | 'order' | 'invalidParticipants' | 'eventChanged' };
@@ -106,7 +120,7 @@ function MemberName({ member, current }: { member: TeamProjectMember; current: b
 interface TeamCalendarProps {
   workspaceId: string; projectId: string; currentMemberId: string; canManage: boolean;
   members: TeamProjectMember[] | null; cards: TeamCalendarCard[];
-  boardObservedAt?: string | null; boardTruncated?: boolean;
+  boardTruncated?: boolean;
   focusEvent?: { id: string; startsAt: string; token: number | string } | null;
   onOpenCard: (cardId: string) => void;
   registerLeaveGuard?: (guard: () => boolean) => () => void;
@@ -122,7 +136,7 @@ export function TeamCalendarView(props: TeamCalendarProps) {
 }
 
 function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, members, cards,
-  boardObservedAt, boardTruncated, focusEvent, onOpenCard, registerLeaveGuard, proposal, onConfirmed }: TeamCalendarProps) {
+  boardTruncated, focusEvent, onOpenCard, registerLeaveGuard, proposal, onConfirmed }: TeamCalendarProps) {
   const language = useUiLanguage();
   const t = calendarCopy[language];
   const format = useMemo(() => calendarFormat(language), [language]);
@@ -145,6 +159,9 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [editing, setEditing] = useState<TeamCalendarEvent | null>(proposal?.original ?? null);
   const [form, setForm] = useState<Form>(() => proposedForm(proposal));
+  // The month keeps the page until someone opens an event or plans one.
+  const [open, setOpen] = useState(Boolean(proposal));
+  const duration = useRef(MEETING_MS);
   const cancelOnly = proposal?.action === 'cancel';
   const conflict = !!editing && !editing.cancelledAt && !!snapshot && !snapshot.events.some(event =>
     event.id === editing.id && event.projectId === projectId && !event.cancelledAt &&
@@ -152,6 +169,8 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
   const [busy, setBusy] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const detail = useRef<HTMLElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const [arrival, setArrival] = useState<{ title: boolean } | null>(null);
   const mutationId = useRef<string | null>(null);
   const snapshotRequestEpoch = useRef(0);
   const focusedSourcePending = useRef(false);
@@ -170,8 +189,8 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
   const clearAccess = useCallback(() => {
     snapshotRequestEpoch.current++;
     focusedSourcePending.current = false;
-    setSnapshot(null); setNotice(''); setStale(false); resetEditor(null);
-  }, [resetEditor]);
+    setSnapshot(null); setNotice(''); setStale(false); resetEditor(null); setOpen(Boolean(proposal));
+  }, [resetEditor, proposal]);
 
   // A read-only detail must follow the confirmed event, never the former editor's draft.
   useLayoutEffect(() => {
@@ -218,12 +237,12 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
   // A user can edit the open form while the linked source is being checked.
   const openConfirmedEvent = useEffectEvent((target: TeamCalendarEvent) => {
     if (busy) return;
-    if (editing?.id === target.id && editing.revision === target.revision && hasEdits()) { showDetails(); return; }
+    if (editing?.id === target.id && editing.revision === target.revision && hasEdits()) { reveal(); return; }
     if (!mayLeave()) return;
     const start = new Date(target.startsAt);
     setMonth(new Date(start.getFullYear(), start.getMonth(), 1));
     setSelectedDay(eventDay(target));
-    resetEditor(target);
+    resetEditor(target); reveal();
     setNotice('opened'); setError('');
   });
   useEffect(() => {
@@ -256,18 +275,27 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
     eventDay(event).startsWith(monthPrefix) && (selectedDay === null || eventDay(event) === selectedDay)),
   [snapshot, monthPrefix, selectedDay]);
   const completions = useMemo(() => teamCardCompletions(cards), [cards]);
-  const visibleCompletions = completions.filter((item) => item.date.startsWith(monthPrefix) &&
-    (selectedDay === null || item.date === selectedDay));
-  const completionCounts = new Map<string, number>();
-  for (const item of completions) completionCounts.set(item.date, (completionCounts.get(item.date) ?? 0) + 1);
-  const counts = useMemo(() => {
-    const value = new Map<string, number>();
-    for (const event of snapshot?.events ?? []) if (!event.cancelledAt) {
-      const day = eventDay(event);
-      value.set(day, (value.get(day) ?? 0) + 1);
-    }
-    return value;
-  }, [snapshot]);
+  const plans = useMemo(() => teamCardPlans(cards), [cards]);
+  const inView = (date: string) => date.startsWith(monthPrefix) && (selectedDay === null || date === selectedDay);
+  const visibleCompletions = completions.filter((item) => inView(item.date));
+  const visiblePlans = plans.filter((item) => inView(item.date));
+  const days = calendarMonthDays(month.getFullYear(), month.getMonth());
+  const clock = (iso: string) => new Date(iso).toLocaleTimeString(format.locale, { hour: '2-digit', minute: '2-digit' });
+  const byDay = new Map<string, CalendarDayEntry[]>();
+  const enter = (date: string, entry: CalendarDayEntry) => byDay.set(date, [...(byDay.get(date) ?? []), entry]);
+  if (snapshot) {
+    for (const event of snapshot.events) if (!event.cancelledAt)
+      enter(eventDay(event), { id: event.id, kind: 'event', title: event.title, time: clock(event.startsAt), onOpen: () => selectEvent(event) });
+    for (const item of plans) enter(item.date, { id: item.cardId + ':planned', kind: 'planned', title: item.title, onOpen: () => onOpenCard(item.cardId) });
+    for (const item of completions) enter(item.date, { id: item.cardId + ':completed', kind: 'completed', title: item.title, onOpen: () => onOpenCard(item.cardId) });
+  }
+  const countOf = (date: string, kind: CalendarDayEntry['kind']) => (byDay.get(date) ?? []).filter(entry => entry.kind === kind).length;
+  // One list for the month: appointments, planned cards and finished cards in the order of their days.
+  const agendaRows = [
+    ...visiblePlans.map(item => ({ sort: item.date, item, kind: 'planned' as const, at: null })),
+    ...visible.map(event => ({ sort: localInput(event.startsAt), event })),
+    ...visibleCompletions.map(item => ({ sort: localInput(item.completedAt), item, kind: 'completed' as const, at: item.completedAt })),
+  ].sort((a, b) => a.sort.localeCompare(b.sort));
   const roster = new Map((members ?? []).map((member) => [member.id, member]));
   const unavailable = members ? form.participantIds.filter((id) => !roster.has(id)) : [];
   const cardNames = new Map(cards.map((card) => [card.id, card.title]));
@@ -287,15 +315,27 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
       const [date = '', time = ''] = (field === 'start' ? current.startLocal : current.endLocal).split('T');
       const local = part === 'date' ? value + 'T' + time : date + 'T' + value;
       if (field === 'end') return { endLocal: local, endInstant: null };
-      const sameDay = !editing && (!current.endLocal || current.endLocal.split('T')[0] === date);
-      const syncEnd = part === 'date' && sameDay
-        ? { endLocal: value + 'T' + (current.endLocal.split('T')[1] ?? ''), endInstant: null } : {};
-      return { startLocal: local, startInstant: null, ...syncEnd };
+      // The end follows the start, also after a moment in which the start field was half empty.
+      const before = wallTime(current.startLocal), length = wallTime(current.endLocal) - before;
+      if (length > 0) duration.current = length;
+      const moved = Number.isNaN(wallTime(local)) || Number.isNaN(wallTime(current.endLocal)) ? {}
+        : { endLocal: laterBy(local, duration.current), endInstant: null };
+      return { startLocal: local, startInstant: null, ...moved };
     });
   }
-  function showDetails() {
-    if (detail.current && detail.current.getBoundingClientRect().top > window.innerHeight * .45)
-      detail.current.scrollIntoView?.({ block: 'start' });
+  function reveal(title = false) {
+    if (!open) opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setOpen(true); setArrival({ title });
+  }
+  useLayoutEffect(() => {
+    if (!arrival || !detail.current) return;
+    if (detail.current.getBoundingClientRect().top > window.innerHeight * .45) detail.current.scrollIntoView?.({ block: 'start' });
+    if (arrival.title) detail.current.querySelector<HTMLInputElement>('input[maxlength="160"]')?.focus({ preventScroll: true });
+  }, [arrival]);
+  function close() {
+    if (!mayLeave()) return;
+    beginForm(null); setOpen(false); setNotice(''); setError('');
+    opener.current?.focus({ preventScroll: true });
   }
   function hasEdits() {
     const initial = initialForm.current;
@@ -310,17 +350,20 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
     return !busy && (!dirty || window.confirm(t.leave));
   }
   useLayoutEffect(() => registerLeaveGuard?.(mayLeave), [registerLeaveGuard, dirty, busy, t]);
-  function selectDay(day: string) {
+  function showDay(day: string) {
     setSelectedDay(day);
     if (!day.startsWith(monthPrefix)) setMonth(new Date(day + 'T12:00:00'));
-    if (canManage && !editing && !busy && !hasEdits()) beginForm(null, day);
+  }
+  function pickDay(day: string) {
+    showDay(day);
+    if (!canManage || busy || hasEdits()) return;
+    beginForm(null, day); reveal(true); setNotice(''); setError('');
   }
   function selectEvent(event: TeamCalendarEvent) {
     if (busy) return;
-    if (dirty && editing?.id === event.id && editing.revision === event.revision) { showDetails(); return; }
+    if (dirty && editing?.id === event.id && editing.revision === event.revision) { reveal(); return; }
     if (!mayLeave()) return;
-    showDetails();
-    beginForm(event); setNotice(''); setError('');
+    beginForm(event); reveal(); setNotice(''); setError('');
   }
   function startNew() {
     if (busy) return;
@@ -329,8 +372,7 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
       beginForm(null, selectedDay ?? localDateKey(new Date()));
       setNotice(''); setError('');
     }
-    showDetails();
-    detail.current?.querySelector<HTMLInputElement>('input[maxlength="160"]')?.focus({ preventScroll: true });
+    reveal(true);
   }
   async function save(cancelled = false) {
     if (!snapshot || !canManage || busy || stale || conflict || (cancelled && !editing) ||
@@ -366,7 +408,7 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
         Boolean(result.event.cancelledAt) !== cancelled) { clearAccess(); setError({ key: 'eventChanged' }); return; }
       window.dispatchEvent(new Event('branchloom:calendar-changed'));
       if (proposal && onConfirmed) { onConfirmed(result.event); return; }
-      beginForm(result.event);
+      if (editing) beginForm(result.event); else { beginForm(null); setOpen(false); }
       const day = new Date(result.event.startsAt);
       setMonth(new Date(day.getFullYear(), day.getMonth(), 1));
       setSelectedDay((current) => current ? localDateKey(day) : null);
@@ -393,9 +435,27 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
     setSelectedDay(null);
   }
 
+  const shown = open && snapshot && (canManage || editing);
+  const eventRow = (event: TeamCalendarEvent) => <li key={event.id} className={event.cancelledAt ? 'cancelled' : ''}>
+    <time dateTime={event.startsAt}>{new Date(event.startsAt).toLocaleDateString(format.locale, { day: '2-digit', month: 'short' })}<br />{new Date(event.startsAt).toLocaleTimeString(format.locale, { hour: '2-digit', minute: '2-digit' })}–{new Date(event.endsAt).toLocaleString(format.locale, { ...(eventDay(event) !== localDateKey(new Date(event.endsAt)) ? { day: '2-digit', month: 'short' } : {}), hour: '2-digit', minute: '2-digit' })}</time>
+    <div><small>{event.kind === 'review' ? t.review : t.meeting}{event.cancelledAt ? t.cancelled : ''}</small>
+      <button type="button" onClick={() => selectEvent(event)}>{event.title}</button>
+      {event.cardId ? cardNames.has(event.cardId) ? <button type="button" className="team-calendar-card-link" onClick={() => onOpenCard(event.cardId!)}>{cardNames.get(event.cardId)}</button> : <span>{t.cardUnavailable}</span> : null}
+      {event.participantIds.length ? <div className="calendar-guests" aria-label={t.people}>{event.participantIds.map((id) => {
+        const member = roster.get(id);
+        return member ? <span key={id}><bdi>{member.displayName}</bdi>{id === currentMemberId ? t.you : ''}</span> : null;
+      })}</div> : null}</div>
+  </li>;
+
   return <section className="team-calendar" aria-label={t.teamCalendar}>
-    {!proposal && <header className="team-calendar-header"><div><h3>{t.teamCalendar}</h3><p>{t.meetings}</p></div>
+    {!proposal && <header className="team-calendar-header"><h3>{t.teamCalendar}</h3>
+      <div className="team-calendar-month"><button type="button" aria-label={t.previous} onClick={() => shiftMonth(-1)}><ChevronLeft size={17} /></button>
+        <strong>{format.month(month)}</strong>
+        <button type="button" aria-label={t.nextMonth} onClick={() => shiftMonth(1)}><ChevronRight size={17} /></button>
+        <button type="button" className="team-calendar-today" onClick={() => showDay(localDateKey(new Date()))}>{t.today}</button>
+        {selectedDay ? <button type="button" className="team-calendar-month-all" onClick={() => setSelectedDay(null)}>{t.wholeMonth}</button> : null}</div>
       <div className="team-calendar-top-actions">
+        {notice ? <span className="team-calendar-notice" role="status">{t[notice]}</span> : null}
         {googleAvailable && snapshot && <GoogleCalendarDialog scope={scope} snapshot={snapshot} stale={stale} />}
         <button type="button" className="icon-button" aria-label={t.refresh} title={t.refresh} onClick={() => void refresh('manual')}><RefreshCw size={16} /><span className="sr-only">{t.refresh}</span></button>
         {canManage && snapshot && <button type="button" className="primary-button" aria-label={t.newEvent} disabled={busy} onClick={startNew}><Plus size={16} />{t.newItem}</button>}
@@ -404,78 +464,59 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
     {conflict && !error && <p className="inline-error" role="alert">{t.eventChanged}</p>}
     {proposal && !snapshot && !error && <p role="status">{t.loadingCalendar}</p>}
     {stale && snapshot ? <p className="team-calendar-stale" role="status">{t.stale.replace('{time}', new Date(snapshot.observedAt).toLocaleTimeString(format.locale))}</p> : null}
-    {notice ? <p className="inline-note" role="status">{t[notice]}</p> : null}
     {snapshot?.truncated ? <p className="inline-note">{t.truncated}</p> : null}
-    <div className="team-calendar-layout">
+    <div className={`team-calendar-layout${shown ? ' has-detail' : ''}`}>
       {!proposal && <div className="team-calendar-main">
-        <div className="team-calendar-month"><button type="button" aria-label={t.previous} onClick={() => shiftMonth(-1)}><ChevronLeft size={17} /></button>
-          <strong>{format.month(month)}</strong>
-          <button type="button" aria-label={t.nextMonth} onClick={() => shiftMonth(1)}><ChevronRight size={17} /></button>
-          <button type="button" className="team-calendar-today" onClick={() => selectDay(localDateKey(new Date()))}>{t.today}</button>
-          {selectedDay ? <button type="button" className="team-calendar-month-all" onClick={() => setSelectedDay(null)}>{t.wholeMonth}</button> : null}</div>
-        <div className="team-calendar-grid" role="group" aria-label={t.days}>
+        <div className="team-calendar-grid" role="group" aria-label={t.days} style={{ '--weeks': days.length / 7 } as CSSProperties}>
           {format.weekdays.map((day) => <span key={day}>{day}</span>)}
-          {calendarMonthDays(month.getFullYear(), month.getMonth()).map((day) =>
-            <button type="button" key={day.date} className={`${day.inMonth ? '' : 'outside'}${selectedDay === day.date ? ' selected' : ''}`}
-              aria-current={day.date === todayKey ? 'date' : undefined} aria-pressed={selectedDay === day.date} aria-label={language === 'de'
-                ? `${day.date}, ${counts.get(day.date) ?? 0} Termine, ${completionCounts.get(day.date) ?? 0} Kartenabschlüsse`
-                : `${format.day(day.date)}, ${format.count('events', counts.get(day.date) ?? 0)}, ${format.count('completions', completionCounts.get(day.date) ?? 0)}`}
-              onClick={() => selectDay(day.date)}>
-              <span>{day.day}</span><span className="team-calendar-day-signals">{counts.get(day.date) ? <i aria-hidden="true" /> : null}{completionCounts.get(day.date) ? <small aria-hidden="true"><Check size={10} />{completionCounts.get(day.date)}</small> : null}</span></button>)}
+          {days.map((day) => <CalendarDay key={day.date} day={day} today={day.date === todayKey} selected={selectedDay === day.date}
+            label={language === 'de'
+              ? `${day.date}, ${countOf(day.date, 'event')} Termine, ${countOf(day.date, 'planned')} geplante Karten, ${countOf(day.date, 'completed')} Kartenabschlüsse`
+              : `${format.day(day.date)}, ${format.count('events', countOf(day.date, 'event'))}, ${countOf(day.date, 'planned')} ${t.planned}, ${format.count('completions', countOf(day.date, 'completed'))}`}
+            entries={byDay.get(day.date) ?? []} more={count => t.more.replace('{count}', String(count))} onPick={() => pickDay(day.date)} />)}
         </div>
-        <div className="team-calendar-agenda"><div className="team-calendar-agenda-head"><h4>{t.agenda}</h4><small>{selectedDay ? new Date(selectedDay + 'T12:00:00').toLocaleDateString(format.locale, { dateStyle: 'medium' }) : format.month(month)} · {format.count('events', visible.length)} · {format.count('completions', visibleCompletions.length)}</small></div>
-          {snapshot ? visible.length ? <ol>{visible.map((event) => <li key={event.id} className={event.cancelledAt ? 'cancelled' : ''}>
-            <time dateTime={event.startsAt}>{new Date(event.startsAt).toLocaleDateString(format.locale, { day: '2-digit', month: 'short' })}<br />{new Date(event.startsAt).toLocaleTimeString(format.locale, { hour: '2-digit', minute: '2-digit' })}–{new Date(event.endsAt).toLocaleString(format.locale, { ...(eventDay(event) !== localDateKey(new Date(event.endsAt)) ? { day: '2-digit', month: 'short' } : {}), hour: '2-digit', minute: '2-digit' })}</time>
-            <div><small>{event.kind === 'review' ? t.review : t.meeting}{event.cancelledAt ? t.cancelled : ''}</small>
-              <button type="button" onClick={() => selectEvent(event)}>{event.title}</button>
-              {event.cardId ? cardNames.has(event.cardId) ? <button type="button" className="team-calendar-card-link" onClick={() => onOpenCard(event.cardId!)}>{cardNames.get(event.cardId)}</button> : <span>{t.cardUnavailable}</span> : null}
-              {event.participantIds.length ? <div className="calendar-guests" aria-label={t.people}>{event.participantIds.map((id) => {
-                const member = roster.get(id);
-                return member ? <span key={id}><bdi>{member.displayName}</bdi>{id === currentMemberId ? t.you : ''}</span> : null;
-              })}</div> : null}</div>
-          </li>)}</ol> : !visibleCompletions.length ? <p>{t.noTeamEvents}</p> : null
-            : <p>{error ? t.unavailable : t.loadingCalendar}</p>}
-          {snapshot && visibleCompletions.length ? <section className="team-calendar-completions" aria-label={t.completions}><h5>{t.completions} <small>{t.fromBoard}{boardObservedAt && Number.isFinite(Date.parse(boardObservedAt)) ? ` · ${t.asOf} ${new Date(boardObservedAt).toLocaleTimeString(format.locale, { hour: '2-digit', minute: '2-digit' })}` : ''}{boardTruncated ? t.boardLimit : ''}</small></h5>
-            <ol>{visibleCompletions.map((item) => <li key={item.cardId}>
-              <time dateTime={item.completedAt}>{new Date(item.completedAt).toLocaleDateString(format.locale, { day: '2-digit', month: 'short' })}<br />{new Date(item.completedAt).toLocaleTimeString(format.locale, { hour: '2-digit', minute: '2-digit' })}</time>
-              <div><small>{t.done}</small><button type="button" onClick={() => onOpenCard(item.cardId)}>{item.title}</button></div>
-            </li>)}</ol></section> : null}
+        <div className="team-calendar-agenda"><div className="team-calendar-agenda-head"><h4>{t.agenda}</h4><small>{selectedDay ? new Date(selectedDay + 'T12:00:00').toLocaleDateString(format.locale, { dateStyle: 'medium' }) : format.month(month)} · {format.count('events', visible.length)} · {format.count('completions', visibleCompletions.length)}{boardTruncated ? t.boardLimit : ''}</small></div>
+          {!snapshot ? <p>{error ? t.unavailable : t.loadingCalendar}</p> : !agendaRows.length ? <p>{t.noTeamEvents}</p> : <ol>{agendaRows.map((row) => 'event' in row
+            ? eventRow(row.event)
+            : <li key={row.item.cardId + row.kind} className={row.kind}>
+              <time dateTime={row.at ?? row.item.date}>{new Date(row.at ?? row.item.date + 'T12:00:00').toLocaleDateString(format.locale, { day: '2-digit', month: 'short' })}{row.at && <><br />{clock(row.at)}</>}</time>
+              <div><small>{row.kind === 'planned' ? t.planDetail : t.done}</small><button type="button" onClick={() => onOpenCard(row.item.cardId)}>{row.item.title}</button></div>
+            </li>)}</ol>}
         </div>
       </div>}
-      {snapshot && <aside ref={detail} className="team-calendar-detail" aria-label={t.details}>
-        <div className="team-calendar-detail-head"><h4>{editing ? t.event : canManage ? t.newEvent : t.details}</h4></div>
-        {!canManage && !editing ? <p>{t.selectEvent}</p> : <>
-          <fieldset disabled={!canManage || busy || cancelOnly || Boolean(editing?.cancelledAt)}><div className="calendar-title-row"><label>{t.kind}<select value={form.kind} onChange={(event) => change({ kind: event.currentTarget.value as Form['kind'] })}><option value="meeting">{t.meeting}</option><option value="review">{t.review}</option></select></label>
-            <label>{t.title}<input value={form.title} maxLength={160} onChange={(event) => change({ title: event.currentTarget.value })} /></label></div>
-            <div className="team-calendar-time">
-              <CalendarTime label={t.start} value={form.startLocal} instants={startInstants} instant={form.startInstant}
-                onChange={(part, value) => changeTime('start', part, value)} onOccurrence={(startInstant) => change({ startInstant })} />
-              <CalendarTime label={t.end} value={form.endLocal} instants={endInstants} instant={form.endInstant}
-                onChange={(part, value) => changeTime('end', part, value)} onOccurrence={(endInstant) => change({ endInstant })} />
-            </div>
-            <small>{t.zone} · {zone}</small>
-            <label>{t.agenda}<textarea value={form.agenda} maxLength={4_000} rows={3} onChange={(event) => change({ agenda: event.currentTarget.value })} /></label>
-            <label>{t.card}<select value={form.cardId ?? ''} onChange={(event) => change({ cardId: event.currentTarget.value || null })}><option value="">{t.noCard}</option>{form.cardId && !cardNames.has(form.cardId) ? <option value={form.cardId}>{t.cardUnavailable}</option> : null}{cards.map((card) => <option key={card.id} value={card.id}>{card.title}</option>)}</select></label>
-            <fieldset className="team-calendar-participants"><legend>{t.people} · {form.participantIds.length} {t.selected}</legend>
-              {!members ? <p>{t.membersLoading}</p> : !members.length ? <p>{t.noMembers}</p> : null}
-              {members?.map((member) => <label key={member.id}>
-                <MemberName member={member} current={member.id === currentMemberId} />
-                <input type="checkbox" checked={form.participantIds.includes(member.id)}
-                  onChange={(event) => change({ participantIds: event.currentTarget.checked ? [...form.participantIds, member.id] : form.participantIds.filter((id) => id !== member.id) })} />
-              </label>)}
-              {unavailable.map((id) => <label key={id}><span>{t.memberGone}</span>
-                <input type="checkbox" checked onChange={() => change({ participantIds: form.participantIds.filter((value) => value !== id) })} /></label>)}
-              {members && members.length > 1 && <p>{t.accounts}</p>}
-            </fieldset>
+      {shown && <aside ref={detail} className="team-calendar-detail" aria-label={t.details}
+        onKeyDown={(event) => { if (event.key === 'Escape' && !proposal) { event.stopPropagation(); close(); } }}>
+        <div className="team-calendar-detail-head"><h4>{editing ? t.event : t.newEvent}</h4>
+          {!proposal && <button type="button" className="icon-button" aria-label={t.close} title={t.close} onClick={close}><X size={17} /></button>}</div>
+        <fieldset disabled={!canManage || busy || cancelOnly || Boolean(editing?.cancelledAt)}><div className="calendar-title-row"><label>{t.kind}<select value={form.kind} onChange={(event) => change({ kind: event.currentTarget.value as Form['kind'] })}><option value="meeting">{t.meeting}</option><option value="review">{t.review}</option></select></label>
+          <label>{t.title}<input value={form.title} maxLength={160} onChange={(event) => change({ title: event.currentTarget.value })} /></label></div>
+          <div className="team-calendar-time">
+            <CalendarTime label={t.start} value={form.startLocal} instants={startInstants} instant={form.startInstant}
+              onChange={(part, value) => changeTime('start', part, value)} onOccurrence={(startInstant) => change({ startInstant })} />
+            <CalendarTime label={t.end} value={form.endLocal} instants={endInstants} instant={form.endInstant}
+              onChange={(part, value) => changeTime('end', part, value)} onOccurrence={(endInstant) => change({ endInstant })} />
+          </div>
+          <small>{t.zone} · {zone}</small>
+          <label>{t.agenda}<textarea value={form.agenda} maxLength={4_000} rows={3} onChange={(event) => change({ agenda: event.currentTarget.value })} /></label>
+          <label>{t.card}<select value={form.cardId ?? ''} onChange={(event) => change({ cardId: event.currentTarget.value || null })}><option value="">{t.noCard}</option>{form.cardId && !cardNames.has(form.cardId) ? <option value={form.cardId}>{t.cardUnavailable}</option> : null}{cards.map((card) => <option key={card.id} value={card.id}>{card.title}</option>)}</select></label>
+          <fieldset className="team-calendar-participants"><legend>{t.people} · {form.participantIds.length} {t.selected}</legend>
+            {!members ? <p>{t.membersLoading}</p> : !members.length ? <p>{t.noMembers}</p> : null}
+            {members?.map((member) => <label key={member.id}>
+              <MemberName member={member} current={member.id === currentMemberId} />
+              <input type="checkbox" checked={form.participantIds.includes(member.id)}
+                onChange={(event) => change({ participantIds: event.currentTarget.checked ? [...form.participantIds, member.id] : form.participantIds.filter((id) => id !== member.id) })} />
+            </label>)}
+            {unavailable.map((id) => <label key={id}><span>{t.memberGone}</span>
+              <input type="checkbox" checked onChange={() => change({ participantIds: form.participantIds.filter((value) => value !== id) })} /></label>)}
           </fieldset>
-          {canManage && !editing?.cancelledAt && <div className="team-calendar-actions">
-            <button type="button" className="primary-button small" disabled={busy || stale || conflict}
-              onClick={() => void save(cancelOnly)}>{busy ? t.saving : cancelOnly ? t.confirmCancel : editing ? t.save : t.create}</button>
-            {editing && !proposal && <button type="button" className="text-button" disabled={busy || stale || conflict}
-              onClick={() => { if (confirmCancel) void save(true); else { mutationId.current = null; setConfirmCancel(true); } }}>
-              {confirmCancel ? t.confirmCancel : t.cancel}</button>}
-          </div>}
-        </>}
+        </fieldset>
+        {canManage && !editing?.cancelledAt && <div className="team-calendar-actions">
+          <button type="button" className="primary-button small" disabled={busy || stale || conflict}
+            onClick={() => void save(cancelOnly)}>{busy ? t.saving : cancelOnly ? t.confirmCancel : editing ? t.save : t.create}</button>
+          {editing && !proposal && <button type="button" className="text-button" disabled={busy || stale || conflict}
+            onClick={() => { if (confirmCancel) void save(true); else { mutationId.current = null; setConfirmCancel(true); } }}>
+            {confirmCancel ? t.confirmCancel : t.cancel}</button>}
+        </div>}
       </aside>}
     </div>
   </section>;

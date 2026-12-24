@@ -12,6 +12,6 @@ dialog.manager-meeting {
 .manager-meeting > p { font-size: 14px; color: var(--muted); line-height: 1.5; margin: 4px 0 12px; overflow-wrap: anywhere; }
 .manager-meeting > p[role=alert] { color: var(--danger); }
 .manager-meeting .team-calendar { padding-bottom: 12px; }
-.manager-meeting .team-calendar-layout { grid-template-columns: minmax(0, 1fr); }
+.manager-meeting .team-calendar-layout.has-detail { grid-template-columns: minmax(0, 1fr); }
 .manager-meeting .team-calendar-detail { padding: 0; border: 0; }
 .manager-meeting .team-calendar-detail-head { display: none; }

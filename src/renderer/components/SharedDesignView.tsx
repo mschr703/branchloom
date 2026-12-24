@@ -80,6 +80,7 @@ export function SharedDesignView(props: ConversationAccessProps & {
     onOpenCard={onOpenCard} refresh={proofRefresh} />;
   return <section className="shared-design" aria-label={t('team')} data-mode={view}>
     <nav className="design-workspace-modes" aria-label={t('choose')}>
+      <h2>{t('title')}</h2>
       {snapshot.ownerGuide && <button type="button" data-design-view="chat" title={t('talk')} aria-pressed={view === 'chat'} onClick={() => open('chat')}>
         <MessageCircle size={16} aria-hidden />{t('chat')}</button>}
       <button type="button" data-design-view="rules" aria-pressed={view === 'rules'} onClick={() => open('rules')}>

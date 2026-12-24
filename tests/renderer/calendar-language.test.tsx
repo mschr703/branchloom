@@ -62,6 +62,8 @@ it.each([
   try {
     await render(language);
     expect(host.querySelector('.team-calendar-header h3')?.textContent).toBe(team);
+    expect(host.querySelector('.team-calendar-actions')).toBeNull();
+    await act(async () => host.querySelector<HTMLButtonElement>('.team-calendar-top-actions .primary-button')!.click());
     expect(host.querySelector('.team-calendar-actions button')?.textContent).toBe(create);
     expect(host.querySelector('.team-calendar-agenda time')?.getAttribute('datetime')).toBe(stamp);
     expect(host.querySelector('.team-calendar-agenda time')?.textContent).toContain(time);

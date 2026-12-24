@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, createRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CardDiffFile, CardDiffPreview, CardDiffView, DiffLine, ReviewComment } from '../../src/shared/diff-review';
@@ -97,6 +97,18 @@ describe('chosen comparison', () => {
     await choose(scope(), 'commit');
     await act(async () => late(preview()));
     expect(sections()).toEqual(['src/app/shop.ts']);
+  });
+
+  it('reads again when it is opened from elsewhere, also for a card without changes so far', async () => {
+    const panel = createRef<{ showAll: () => void }>();
+    read.mockResolvedValueOnce(null);
+    await act(async () => root.render(<ReviewDiffPanel ref={panel} cardId="card" projectId="project" />));
+    expect(text()).toContain('noch keine Änderungen');
+    expect(scope()).toBeNull();
+    await act(async () => panel.current!.showAll());
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(sections()).toContain('src/app/shop.ts');
+    expect(document.activeElement?.textContent).toBe('Änderungen');
   });
 
   it('notices a changed state only within the same comparison', async () => {

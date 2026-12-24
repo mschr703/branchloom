@@ -80,19 +80,15 @@ export function DesignProjectOverview({ cards, index, captures, selections, load
   const { message } = useDesignToolText();
   const cardById = new Map(cards.map((card) => [card.id, card]));
   const available = cards.filter((card) => !card.archivedAt);
+  // A finished card rarely needs its first draft.
+  const drawable = [...available.filter((card) => !card.completedAt), ...available.filter((card) => card.completedAt)];
   const hasCaptures = Boolean(captures?.items.length);
   const refreshing = loading || captureLoading || selectionLoading;
   return <div className="design-overview">
-    <header className="design-overview-header">
-      <p>{t('agentHint')}</p>
-      <button type="button" className="text-button design-overview-refresh" disabled={refreshing} onClick={onRefresh}>
-        <RefreshCw size={15} aria-hidden="true" />{refreshing ? t('loading') : t('refresh')}
-      </button>
-    </header>
     <div className={`design-overview-primary${hasCaptures ? ' has-captures' : ''}`}>
       <section className="design-overview-section" aria-label={t('savedDrafts')}>
         <div className="design-overview-section-heading"><h3>{t('drafts')}</h3>
-          {index && !error && !loading ? <span>{index.items.length}{index.moreAvailable ? '+' : ''} {t('saved')}</span> : null}
+          {index?.items.length && !error && !loading ? <span>{index.items.length}{index.moreAvailable ? '+' : ''}</span> : null}
           <button type="button" data-design-view="draft" onClick={() => onOpenDraft()}>{t('openDraft')} <ArrowUpRight size={15} aria-hidden /></button>
         </div>
         {loading ? <p role="status">{t('loadingDrafts')}</p>
@@ -114,7 +110,7 @@ export function DesignProjectOverview({ cards, index, captures, selections, load
               {available.length ? <>
                 <p>{t('draftHint')}</p>
                 <div className="design-overview-start-cards" aria-label={t('chooseDraft')}>
-                  {available.slice(0, 3).map((card) => <button key={card.id} type="button" onClick={() => onOpenDraft(card.id)}>
+                  {drawable.slice(0, 3).map((card) => <button key={card.id} type="button" onClick={() => onOpenDraft(card.id)}>
                     <span>{card.title}</span><ArrowUpRight size={15} aria-hidden="true" />
                   </button>)}
                   {available.length > 3 && <button type="button" onClick={() => onOpenDraft()}>{t('anotherCard')} <ArrowUpRight size={15} aria-hidden="true" /></button>}
@@ -125,7 +121,9 @@ export function DesignProjectOverview({ cards, index, captures, selections, load
       </section>
       <section className="design-overview-section" aria-label={t('savedCaptures')}>
         <div className="design-overview-section-heading"><h3>{t('captures')}</h3>
-          {captures && !captureError && !captureLoading ? <span>{captures.items.length}{captures.moreAvailable ? '+' : ''} {t('fromQA')}</span> : null}
+          {captures?.items.length && !captureError && !captureLoading ? <span>{captures.items.length}{captures.moreAvailable ? '+' : ''}</span> : null}
+          <button type="button" className="design-overview-refresh" disabled={refreshing} title={t('refresh')} onClick={onRefresh}
+            aria-label={refreshing ? t('loading') : t('refresh')}><RefreshCw size={15} aria-hidden="true" /></button>
         </div>
         {!hasCaptures && !captureError && !captureLoading &&
           <p className="design-overview-empty">{t('startLocal')}</p>}
@@ -140,6 +138,7 @@ export function DesignProjectOverview({ cards, index, captures, selections, load
                 onUseReference={(image) => onOpenReference(capture, image)} />)}</div>
           </> : null}
         <details className="design-overview-help"><summary>{t('when')}</summary>
+          <p>{t('agentHint')}</p>
           <p>{t('latestImages')}</p>
           <p>{t('qaLimits')}</p>
           <p>{t('temporary')}</p>

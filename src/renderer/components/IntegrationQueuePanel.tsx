@@ -145,20 +145,14 @@ export function IntegrationQueuePanel({ card, cards, queueState, onIntegrated, o
   </section>;
 
   return <section className="stacked-form" aria-label={t('Integrationswarteschlange')}>
-    <h4>{t('Integrationswarteschlange')}</h4>
-    <p className="section-copy">{t('Fertige Karten werden pro Repository und Zielbranch nacheinander übernommen. Bei Divergenz entsteht auf Wunsch ein eigener Integrations-Worktree; Quell- und Zielcheckout bleiben erhalten.')}</p>
-    <div className="integration-policy">
-      <label><input type="checkbox" checked={policy?.mode === 'automatic'} disabled={busy || !policy || (!evidence?.configuredScript && policy.mode !== 'automatic') || (queueState === 'running' && policy.mode !== 'automatic')} onChange={(event) => void changePolicy(event.target.checked ? 'automatic' : 'manual')} /> {t('Nach aktuellen Belegen automatisch übernehmen')}</label>
-      <small>{t('Projektweit, standardmäßig aus. Automatik verlangt einen ausdrücklich geprüften Diff und einen aktuellen bestandenen npm-Test. Sie startet weder Tests noch löst sie Konflikte. Eine frühere Karte oder sichere Projektpause hält sie an.')}</small>
-      {queueState === 'running' ? <small>{t('Während die Queue läuft, kannst du diese Automatik ausschalten. Ein bereits begonnener Git-Schritt läuft zu Ende. Zum Aktivieren zuerst die Queue pausieren und danach ihren Start erneut prüfen.')}</small> : null}
-      {!evidence?.configuredScript && policy?.mode !== 'automatic' ? <small>{t('Richte zuerst unten ein Integrationstest-Skript ein.')}</small> : null}
-    </div>
+    <h3>{t('Ins Projekt übernehmen')}</h3>
+    <p className="section-copy">{t('Fertige Karten kommen der Reihe nach in deinen Projektstand.')}</p>
     {loading ? <p className="inline-note" role="status">{t('Integrationsliste wird geladen…')}</p> : items.length ? <ol className="integration-queue-list">{items.map((entry, index) => <li key={entry.id} aria-current={entry.cardId === card.id ? 'true' : undefined}>
       <strong>{cards.find((candidate) => candidate.id === entry.cardId)?.title ?? t('Entfernte Karte')}</strong>
       <span>{t('Platz {0}', index + 1)} · {entry.sourceKind === 'member-transfer' ? `${t('Team-Ergebnis')} · ` : ''}{entry.state === 'ready' && entry.sourceKind !== 'member-transfer' && policy?.mode === 'automatic' ? t('Automatik prüft') : t(names[entry.state])} · {entry.targetBranch} · <code title={entry.sourceHead}>{entry.sourceHead.slice(0, 8)}</code>{entry.state === 'integrated' && entry.approvalMode ? ` · ${t(entry.approvalMode === 'automatic' ? 'automatisch' : 'manuell')}` : ''}{entry.reviewMode === 'queue-unattended' ? ` · ${t('ohne Einzelreview')}` : ''}</span>
       {entry.reason ? <small>{t.message(entry.reason)}</small> : null}
       {entry.integratedHead ? <small>{t('Git-Ziel:')} <code title={entry.integratedHead}>{entry.integratedHead.slice(0, 12)}</code></small> : null}
-    </li>)}</ol> : <p className="inline-note">{t('Noch keine Karten zur Integration vorgemerkt.')}</p>}
+    </li>)}</ol> : null}
     {!loading && items.length ? <IntegrationResultFolder projectId={card.projectId} queueRevision={items.map((entry) => `${entry.id}:${entry.state}:${entry.updatedAt}`).join('|')} /> : null}
     <div className="agent-actions">
       {!loading && (!current || current.state === 'integrated') ? <button className="secondary-button" type="button" disabled={busy} onClick={() => void act('enqueue')}>{t('Diese Karte vormerken')}</button> : null}
@@ -204,6 +198,13 @@ export function IntegrationQueuePanel({ card, cards, queueState, onIntegrated, o
       {evidence?.test?.outputTail ? <details><summary>{t('Testausgabe ansehen')}</summary><pre className="terminal-output">{evidence.test.outputTail}</pre></details> : null}
       {evidence?.review ? <p className="section-copy">{t('Diff-Prüfung: {0}', t(evidence.review.current ? 'aktuell' : 'veraltet'))} · {t.date(evidence.review.reviewedAt)}</p> : null}
     </div> : null}
+    <details className="integration-policy">
+      <summary>{t(policy?.mode === 'automatic' ? 'Automatisch übernehmen: an' : 'Automatisch übernehmen: aus')}</summary>
+      <label><input type="checkbox" checked={policy?.mode === 'automatic'} disabled={busy || !policy || (!evidence?.configuredScript && policy.mode !== 'automatic') || (queueState === 'running' && policy.mode !== 'automatic')} onChange={(event) => void changePolicy(event.target.checked ? 'automatic' : 'manual')} /> {t('Nach aktuellen Belegen automatisch übernehmen')}</label>
+      <small>{t('Projektweit, standardmäßig aus. Automatik verlangt einen ausdrücklich geprüften Diff und einen aktuellen bestandenen npm-Test. Sie startet weder Tests noch löst sie Konflikte. Eine frühere Karte oder sichere Projektpause hält sie an.')}</small>
+      {queueState === 'running' ? <small>{t('Während die Queue läuft, kannst du diese Automatik ausschalten. Ein bereits begonnener Git-Schritt läuft zu Ende. Zum Aktivieren zuerst die Queue pausieren und danach ihren Start erneut prüfen.')}</small> : null}
+      {!evidence?.configuredScript && policy?.mode !== 'automatic' ? <small>{t('Richte zuerst unten ein Integrationstest-Skript ein.')}</small> : null}
+    </details>
     {error ? <p className="inline-error" role="alert">{error}</p> : null}
   </section>;
 }

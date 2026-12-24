@@ -34,7 +34,7 @@ describe('calendar and schedule interactions', () => {
     const onOpenCard = vi.fn();
     try {
       await act(async () => { root.render(<ProjectCalendarView snapshot={snapshot} onOpenCard={onOpenCard} />); });
-      const day = host.querySelector<HTMLButtonElement>(`.project-calendar-day[aria-label*="1 geplant"]`);
+      const day = host.querySelector<HTMLButtonElement>(`.calendar-day-pick[aria-label*="1 geplant"]`);
       expect(day).not.toBeNull();
       await act(async () => { day!.click(); });
       expect(host.querySelector('.project-calendar-agenda')?.textContent).toContain('Synthetic task');
@@ -59,7 +59,7 @@ describe('calendar and schedule interactions', () => {
       await act(async () => { root.render(<ProjectCalendarView snapshot={snapshot} onOpenCard={() => undefined} />); });
       expect(host.querySelector('.project-calendar-agenda')?.textContent).toContain('Atlas gestartet');
       expect(host.querySelector('.project-calendar-agenda-scope [aria-pressed="true"]')?.textContent).toBe('Monat');
-      const day = host.querySelector<HTMLButtonElement>('.project-calendar-day[aria-label*="gestartete Läufe 1, beendete Läufe 0"]');
+      const day = host.querySelector<HTMLButtonElement>('.calendar-day-pick[aria-label*="gestartete Läufe 1, beendete Läufe 0"]');
       expect(day).not.toBeNull();
       await act(async () => { day!.click(); });
       expect(host.querySelector('.project-calendar-agenda-scope [aria-pressed="true"]')?.textContent).toBe('Tag');

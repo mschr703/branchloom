@@ -2,11 +2,8 @@ import type { LanguagePreference } from '../language';
 
 /** One form after `|` is used for every count except one. */
 const copy = {
-  title: ['Diff und Kommentare', 'Diff and comments', 'Diff et commentaires', '差异和评论', 'Изменения и комментарии'],
-  hint: ['Nur zum Lesen. Kommentare bleiben auf diesem Gerät und gehören zum angezeigten Vergleich.',
-    'Read only. Comments stay on this device and belong to the comparison shown.',
-    'Lecture seule. Les commentaires restent sur cet appareil et sont liés à la comparaison affichée.',
-    '仅供查看。评论保留在此设备上，并属于当前显示的对比。', 'Только для чтения. Комментарии остаются на этом устройстве и относятся к показанному сравнению.'],
+  title: ['Änderungen', 'Changes', 'Modifications', '更改', 'Изменения'],
+  hint: ['Klick auf eine Zeile, um sie zu kommentieren.', 'Click a line to comment on it.', 'Cliquez sur une ligne pour la commenter.', '点击某一行即可评论。', 'Нажмите на строку, чтобы оставить комментарий.'],
   refresh: ['Aktualisieren', 'Refresh', 'Actualiser', '刷新', 'Обновить'],
   enlarge: ['Groß öffnen', 'Open large view', 'Ouvrir en grand', '在大窗口中打开', 'Открыть крупно'],
   close: ['Schließen', 'Close', 'Fermer', '关闭', 'Закрыть'],
@@ -24,9 +21,7 @@ const copy = {
     'The Git state has changed. Review the changes again. Earlier comments are listed below.',
     'L’état Git a changé. Vérifiez de nouveau les modifications. Les commentaires précédents figurent plus bas.',
     'Git 状态已更改。请重新检查更改。较早的评论列在下方。', 'Состояние Git изменилось. Проверьте изменения ещё раз. Прежние комментарии показаны ниже.'],
-  none: ['Gerade ist kein Vergleich verfügbar. Gespeicherte Kommentare bleiben unten lesbar.', 'No comparison is available right now. Saved comments remain readable below.',
-    'Aucune comparaison n’est disponible pour le moment. Les commentaires enregistrés restent lisibles plus bas.', '目前没有可用的对比。已保存的评论仍可在下方查看。',
-    'Сейчас сравнение недоступно. Сохранённые комментарии можно прочитать ниже.'],
+  none: ['Diese Karte hat noch keine Änderungen.', 'This card has no changes yet.', 'Cette carte n’a pas encore de modifications.', '此卡片还没有更改。', 'В этой карточке пока нет изменений.'],
 
   scope: ['Vergleich', 'Comparison', 'Comparaison', '对比', 'Сравнение'],
   base: ['Alles seit dem Basisbranch', 'Everything since the base branch', 'Tout depuis la branche de base', '自基础分支以来的全部更改', 'Всё с базовой ветки'],

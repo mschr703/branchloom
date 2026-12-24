@@ -63,7 +63,7 @@ describe('project calendar', () => {
     const html = renderToStaticMarkup(createElement(ProjectCalendarView, { snapshot, onOpenCard: () => undefined }));
     expect(html).toContain('aria-label="Projektkalender"');
     expect(html).toContain('Geplant');
-    expect(html).toContain('Erledigt (manuell markiert)');
+    expect(html).toContain('Erledigt');
     expect(html).toContain('aria-label="Vorheriger Monat"');
     expect(html).toContain('aria-label="Nächster Monat"');
   });

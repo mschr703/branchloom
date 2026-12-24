@@ -344,8 +344,6 @@ describe('board filters and archive visibility', () => {
       await act(async () => { host.querySelector<HTMLButtonElement>('.column-header-add')!.click(); });
       expect(host.querySelector<HTMLInputElement>('.new-card-form input')?.getAttribute('aria-label')).toBe('Neue Karte');
       await act(async () => { host.querySelector<HTMLButtonElement>('.new-card-form button[aria-label="Abbrechen"]')!.click(); });
-      await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.board-view-tabs button')].find((button) => button.textContent === 'Ideenraum')!.click(); });
-      expect(onNavigate).toHaveBeenCalledWith('ideas');
       await act(async () => { host.querySelector<HTMLButtonElement>('.board-decision-link')!.click(); });
       expect(onNavigate).toHaveBeenCalledWith('decisions');
       expect(host.querySelector('.board-decision-link')?.getAttribute('aria-label')).toBe('2 Entscheidungen offen');
@@ -423,11 +421,8 @@ describe('board filters and archive visibility', () => {
     expect(html).toContain('Aktive Suche');
     expect(html).toContain('board-project-masthead');
     expect(html).toContain('1 Karte · 2 Spalten');
-    expect(html).toContain('board-view-tabs');
     expect(html).toContain('aria-label="Ohne Spaltenagent"');
     expect(html).toContain('aria-label="Agent startet automatisch"');
-    expect(html).toContain('Ideenraum');
-    expect(html).toContain('Workflows');
     expect(html).not.toContain('board-live-strip');
     expect(html).not.toContain('Alte Aufgabe');
     expect(html).toContain('Archiv (1)');

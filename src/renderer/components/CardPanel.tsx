@@ -136,6 +136,13 @@ export function CardConversationActions({ card, onOpenWorkChat, onOpenPrivateCha
   </>;
 }
 
+/** Opens the folded Git tools first, if the place is in there. */
+function showGitArea(area: HTMLElement | null) {
+  area?.closest('details')?.setAttribute('open', '');
+  area?.focus({ preventScroll: true });
+  area?.scrollIntoView?.({ block: 'start' });
+}
+
 export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, onOpenHistory, coordinationByCard, card, snapshot, mutate, onClose, onOpenCard, onOpenWorktree = onOpenCard, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenBrowser, focusSession, focusSessionId, focusReviewComment, focusQaReport, focusDesignReview, focusDisclosureReview, focusQaSetup, focusWorktree, onOpenDesignOverview, teamReviewFocus, onTeamCardChanged, ownerMemberId }: Props) {
   const language = useUiLanguage();
   const t = cardPanelCopy[language];
@@ -226,7 +233,11 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
   const [worktreeBusy, setWorktreeBusy] = useState(false);
   const [worktreeError, setWorktreeError] = useState('');
   const cleanupRequest = useRef(0);
-  const [showDiffReview, setShowDiffReview] = useState(false);
+  // The comparison is read when its part opens. From then on it stays, with any comment that is still being written.
+  const [diffCard, setDiffCard] = useState<string | null>(null);
+  const [diffRound, setDiffRound] = useState(0);
+  const diffRef = useRef<{ showAll: () => void }>(null);
+  if (shownPart === 'changes' && diffCard !== card.id) setDiffCard(card.id);
   const [directDesign, setDirectDesign] = useState<{ id: string; cardId: string; token: number } | null>(null);
   useEffect(() => { setDirectDesign(null); }, [card.id, focusDesignReview?.token, focusDisclosureReview?.token]);
   /** Which run of a member the card knows and how far it is. Empty without one. */
@@ -260,7 +271,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
       setLabels((value) => value.join('\n') === previous.labels.join('\n') ? card.labels : value);
   }, [card]);
   useEffect(() => { setEditing(false); setNextRunOpen(false); setOptionsChoice(null); }, [card.id]);
-  useEffect(() => { cleanupRequest.current += 1; setTitle(card.title); setDescription(card.description); setPriority(card.priority); setLabels(card.labels); setAgentId(''); setPrompt(''); setIncludeDescription(true); setCodexStartMode('one-shot'); setMessage(''); setTrash(undefined); setWorktreeReview(undefined); setCleanupPreview(undefined); setWorktreeBusy(false); setWorktreeError(''); setShowDiffReview(false); setCriterionQaFocus(null); setCriterionReviewFocus(null); setConflictRadar(null); setConflictError(''); }, [card.id]);
+  useEffect(() => { cleanupRequest.current += 1; setTitle(card.title); setDescription(card.description); setPriority(card.priority); setLabels(card.labels); setAgentId(''); setPrompt(''); setIncludeDescription(true); setCodexStartMode('one-shot'); setMessage(''); setTrash(undefined); setWorktreeReview(undefined); setCleanupPreview(undefined); setWorktreeBusy(false); setWorktreeError(''); setCriterionQaFocus(null); setCriterionReviewFocus(null); setConflictRadar(null); setConflictError(''); }, [card.id]);
   // Wait for the native dialog to unmount. An inert drawer cannot accept focus.
   useEffect(() => {
     if (!checkFocus) return;
@@ -275,9 +286,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
   useEffect(() => { setSessionChoice(focusSessionId ?? null); }, [card.id, focusSessionId]);
   useEffect(() => {
     if (focusWorktree) {
-      const area = focusWorktree.target === 'basis' ? basisRef.current : integrationRef.current;
-      area?.focus({ preventScroll: true });
-      area?.scrollIntoView?.({ block: 'start' });
+      showGitArea(focusWorktree.target === 'basis' ? basisRef.current : integrationRef.current);
     } else if (focusQaSetup !== undefined) {
       const field = drawerRef.current?.querySelector<HTMLInputElement>('.card-qa input[type="url"]');
       field?.focus({ preventScroll: true });
@@ -287,7 +296,6 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
       sessionHeadingRef.current.focus();
     } else closeButtonRef.current?.focus();
   }, [card.id, focusSession, focusSessionId, focusQaSetup, focusWorktree?.token, focusWorktree?.target]);
-  useEffect(() => { if (focusReviewComment) setShowDiffReview(true); }, [card.id, focusReviewComment?.id, focusReviewComment?.token]);
   useEffect(() => { setCriterionReviewFocus(null); }, [focusReviewComment?.token]);
   useEffect(() => { setCriterionQaFocus(null); }, [focusQaReport?.token]);
   useEffect(() => () => { conflictRequest.current += 1; conflictInFlight.current = false; }, []);
@@ -438,7 +446,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
 
   function openAcceptanceEvidence(kind: CardCriterionEvidenceKind, sourceId: string) {
     if (kind === 'qa') showQaReport(sourceId);
-    else { openPart('changes'); setShowDiffReview(true); setCriterionReviewFocus((old) => ({ id: sourceId, token: (old?.token ?? 0) + 1 })); }
+    else { openPart('changes'); setCriterionReviewFocus((old) => ({ id: sourceId, token: (old?.token ?? 0) + 1 })); }
   }
 
   function resumeSession(sessionId: string, picker = false) {
@@ -560,7 +568,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
         {startPreview.view}
         {missingCode.length > 0 ? <MissingPredecessorCode missing={missingCode} disabled={cannotStart} starting={starting} startLabel={t.starting}
           onOpen={(id) => { if (description === card.description || window.confirm(t.discardDescription)) onOpenWorktree(id); }}
-          onUpdate={() => { flushSync(() => openPart('changes')); basisRef.current?.focus({ preventScroll: true }); basisRef.current?.scrollIntoView?.({ block: 'start' }); }}
+          onUpdate={() => { flushSync(() => openPart('changes')); showGitArea(basisRef.current); }}
           onStart={() => void startAgent(missingCode.map(({ cardId }) => cardId))}>{speakButtons}</MissingPredecessorCode>
           : <div className="agent-actions"><button className="primary-button" type="button" disabled={cannotStart} onClick={() => void startAgent()}><Play size={16} /> {starting ? t.starting : t.start}</button>{speakButtons}</div>}
         {starting && useWorktree ? <CardScriptRun cardId={card.id} /> : null}
@@ -735,57 +743,55 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
         <DevAccountPanel key={`dev-account-${card.id}`} cardId={card.id} projectId={card.projectId} />
           </div> },
           { id: 'changes', label: s('changes'), icon: GitBranch, content: <div className="card-part">
-        <div className="section-heading" tabIndex={-1} ref={basisRef}><h3>{t.review}</h3></div>
-        <p className="section-copy">{t.reviewHint}</p>
-        <div className="agent-actions"><button className="secondary-button" type="button" disabled={worktreeBusy} onClick={() => void reviewWorktree()}>{worktreeBusy ? t.checking : t.checkGit}</button><button className="secondary-button" type="button" aria-expanded={showDiffReview} onClick={() => setShowDiffReview((open) => !open)}>{showDiffReview ? t.closeDiff : t.diff}</button><button className="secondary-button" type="button" disabled={conflictBusy || worktreeBusy} onClick={() => void reviewConflicts()}>{conflictBusy ? t.checking : t.compare}</button></div>
-        {session?.state === 'running' ? <p className="run-meta">{t.refreshHint}</p> : null}
-        {worktreeError ? <p className="inline-error" role="alert">{shownFailure(language, worktreeError)}</p> : null}
-        {conflictError ? <p className="inline-error" role="alert">{t.conflict}: {shownFailure(language, conflictError)}</p> : null}
-        {conflictRadar ? <ConflictRadarNotice result={conflictRadar} /> : null}
-        {workspaceId === null && !card.archivedAt && <WorktreeBasis key={`${card.id}:${sessions[0]?.id}:${sessions[0]?.state}`} projectId={card.projectId} cardId={card.id}
-          onAdvanced={() => {
-            void mutate(async () => true);
-            cleanupRequest.current += 1;
-            conflictRequest.current += 1;
-            conflictInFlight.current = false;
-            setConflictBusy(false); setConflictError('');
-            setWorktreeReview(undefined); setCleanupPreview(undefined); setWorktreeBusy(false);
-            setWorktreeError(''); setConflictRadar(null); setShowDiffReview(false);
-            startPreview.refresh();
-          }} />}
-        {worktreeReview === null ? <p className="inline-note">{t.noWorktree}</p> : null}
-        {worktreeReview ? <div className="stacked-form"><p className="section-copy"><strong>{worktreeReview.branch}</strong><br />{t.worktree}: <code>{worktreeReview.path}</code><br />{t.target}: <code>{worktreeReview.targetPath}</code> ({worktreeReview.targetBranch ?? t.detached})<br />{t.commits.replace('{ahead}', String(worktreeReview.ahead)).replace('{behind}', String(worktreeReview.behind))}</p>
-          {worktreeReview.sourceStatus.length ? <><strong>{t.sourceChanges}</strong><pre className="terminal-output">{worktreeReview.sourceStatus.join('\n')}</pre></> : <p className="section-copy">{t.sourceClean}</p>}
-          {worktreeReview.targetStatus.length ? <><strong>{t.targetChanges}</strong><pre className="terminal-output">{worktreeReview.targetStatus.join('\n')}</pre></> : null}
-          {worktreeReview.uncommittedStat ? <><strong>{t.uncommitted}</strong><pre className="terminal-output">{worktreeReview.uncommittedStat}</pre></> : null}
-          {worktreeReview.committedStat ? <><strong>{t.committed}</strong><pre className="terminal-output">{worktreeReview.committedStat}</pre></> : null}
-          {worktreeReview.blockers.length ? <p className="inline-note">{t.mergeBlocked}: {worktreeReview.blockers.map(diagnostic).join(' ')}</p> : null}
-          <button className="text-button" type="button" disabled={worktreeBusy} onClick={() => void checkCleanup()}>{t.checkCleanup}</button>
-        </div> : null}
-        <ManualRevisionPanel key={`manual-${card.id}`} cardId={card.id} />
-        <div tabIndex={-1} ref={integrationRef}>
-        <IntegrationQueuePanel card={card} cards={snapshot.cards} queueState={snapshot.queue.state} onIntegrated={() => void reviewWorktree()} onOpenDiff={() => {
-          setShowDiffReview(true);
-          let attempts = 0;
-          const scrollToDiff = () => {
-            const panel = document.querySelector('.review-diff');
-            if (panel) panel.scrollIntoView({ block: 'start', behavior: 'smooth' });
-            else if (attempts++ < 20) window.setTimeout(scrollToDiff, 50);
-          };
-          window.setTimeout(scrollToDiff, 0);
-        }} />
-        </div>
-        {cleanupPreview === null ? <p className="inline-note">{t.noSavedWorktree}</p> : null}
-        {cleanupPreview ? <section className="stacked-form" aria-label={t.readOnlyCleanup}>
-          <h4>{t.cleanup}</h4>
-          <p className="section-copy">{t.cleanupHint.replace('{date}', new Date(cleanupPreview.checkedAt).toLocaleString(locale))}</p>
-          <p className="run-meta">{t.repository}: <code>{cleanupPreview.targetPath}</code><br />{t.worktree}: <code>{cleanupPreview.path}</code><br />{t.branch}: <code>{cleanupPreview.branch}</code> → <code>{cleanupPreview.targetBranch ?? t.detached}</code><br />{t.sourceHead}: <code>{cleanupPreview.sourceHead}</code><br />{t.targetHead}: <code>{cleanupPreview.targetHead}</code></p>
-          <p className="section-copy">{t.workingTree}: {cleanupPreview.sourceClean ? t.clean : t.dirty} · {t.ignored}: {cleanupPreview.ignoredFilesPresent ? t.present : t.notFound} · {t.target}: {cleanupPreview.targetClean ? t.clean : t.dirty} · {t.merged}: {cleanupPreview.mergedIntoTarget ? t.confirmed : t.unconfirmed} · {t.activeAgent}: {cleanupPreview.activeSession ? t.yes : t.no}</p>
-          {cleanupPreview.blockers.length ? <p className="inline-note">{t.blockers}: {cleanupPreview.blockers.map(diagnostic).join(' ')}</p> : <p className="inline-note">{t.clear}</p>}
-        </section> : null}
-        {showDiffReview ? <Suspense fallback={<p role="status">{t.loadingDiff}</p>}><ReviewDiffPanel key={`diff-${card.id}`} cardId={card.id} projectId={card.projectId} focusComment={criterionReviewFocus ?? focusReviewComment} /></Suspense> : null}
+        {conflictRadar?.state === 'overlap' ? <ConflictRadarNotice result={conflictRadar} /> : null}
+        {diffCard === card.id ? <Suspense fallback={<p role="status">{t.loadingDiff}</p>}><ReviewDiffPanel ref={diffRef} key={`diff-${card.id}-${diffRound}`} cardId={card.id} projectId={card.projectId} focusComment={criterionReviewFocus ?? focusReviewComment} /></Suspense> : null}
         <div className="drawer-divider" />
+        <div tabIndex={-1} ref={integrationRef}>
+        <IntegrationQueuePanel card={card} cards={snapshot.cards} queueState={snapshot.queue.state} onIntegrated={() => { setDiffRound((round) => round + 1); void reviewWorktree(); }}
+          onOpenDiff={() => { setDiffCard(card.id); diffRef.current?.showAll(); }} />
+        </div>
+        <div className="card-detail-groups">
         <PrDraftPanel key={`pr-${card.id}`} cardId={card.id} />
+        <details className="card-detail-group"><summary>{t.gitTools}</summary><div className="card-detail-group-content">
+          <p className="section-copy">{t.reviewHint}</p>
+          <div tabIndex={-1} ref={basisRef} role="group" aria-label={t.review}>
+            {workspaceId === null && !card.archivedAt && <WorktreeBasis key={`${card.id}:${sessions[0]?.id}:${sessions[0]?.state}`} projectId={card.projectId} cardId={card.id}
+              onAdvanced={() => {
+                void mutate(async () => true);
+                cleanupRequest.current += 1;
+                conflictRequest.current += 1;
+                conflictInFlight.current = false;
+                setConflictBusy(false); setConflictError('');
+                setWorktreeReview(undefined); setCleanupPreview(undefined); setWorktreeBusy(false);
+                setWorktreeError(''); setConflictRadar(null); setDiffRound((round) => round + 1);
+                startPreview.refresh();
+              }} />}
+          </div>
+          <div className="agent-actions"><button className="secondary-button" type="button" disabled={worktreeBusy} onClick={() => void reviewWorktree()}>{worktreeBusy ? t.checking : t.checkGit}</button><button className="secondary-button" type="button" disabled={conflictBusy || worktreeBusy} onClick={() => void reviewConflicts()}>{conflictBusy ? t.checking : t.compare}</button></div>
+          {session?.state === 'running' ? <p className="run-meta">{t.refreshHint}</p> : null}
+          {worktreeError ? <p className="inline-error" role="alert">{shownFailure(language, worktreeError)}</p> : null}
+          {conflictError ? <p className="inline-error" role="alert">{t.conflict}: {shownFailure(language, conflictError)}</p> : null}
+          {conflictRadar && conflictRadar.state !== 'overlap' ? <ConflictRadarNotice result={conflictRadar} /> : null}
+          {worktreeReview === null ? <p className="inline-note">{t.noWorktree}</p> : null}
+          {worktreeReview ? <div className="stacked-form"><p className="section-copy"><strong>{worktreeReview.branch}</strong><br />{t.worktree}: <code>{worktreeReview.path}</code><br />{t.target}: <code>{worktreeReview.targetPath}</code> ({worktreeReview.targetBranch ?? t.detached})<br />{t.commits.replace('{ahead}', String(worktreeReview.ahead)).replace('{behind}', String(worktreeReview.behind))}</p>
+            {worktreeReview.sourceStatus.length ? <><strong>{t.sourceChanges}</strong><pre className="terminal-output">{worktreeReview.sourceStatus.join('\n')}</pre></> : <p className="section-copy">{t.sourceClean}</p>}
+            {worktreeReview.targetStatus.length ? <><strong>{t.targetChanges}</strong><pre className="terminal-output">{worktreeReview.targetStatus.join('\n')}</pre></> : null}
+            {worktreeReview.uncommittedStat ? <><strong>{t.uncommitted}</strong><pre className="terminal-output">{worktreeReview.uncommittedStat}</pre></> : null}
+            {worktreeReview.committedStat ? <><strong>{t.committed}</strong><pre className="terminal-output">{worktreeReview.committedStat}</pre></> : null}
+            {worktreeReview.blockers.length ? <p className="inline-note">{t.mergeBlocked}: {worktreeReview.blockers.map(diagnostic).join(' ')}</p> : null}
+            <button className="text-button" type="button" disabled={worktreeBusy} onClick={() => void checkCleanup()}>{t.checkCleanup}</button>
+          </div> : null}
+          <ManualRevisionPanel key={`manual-${card.id}`} cardId={card.id} />
+          {cleanupPreview === null ? <p className="inline-note">{t.noSavedWorktree}</p> : null}
+          {cleanupPreview ? <section className="stacked-form" aria-label={t.readOnlyCleanup}>
+            <h4>{t.cleanup}</h4>
+            <p className="section-copy">{t.cleanupHint.replace('{date}', new Date(cleanupPreview.checkedAt).toLocaleString(locale))}</p>
+            <p className="run-meta">{t.repository}: <code>{cleanupPreview.targetPath}</code><br />{t.worktree}: <code>{cleanupPreview.path}</code><br />{t.branch}: <code>{cleanupPreview.branch}</code> → <code>{cleanupPreview.targetBranch ?? t.detached}</code><br />{t.sourceHead}: <code>{cleanupPreview.sourceHead}</code><br />{t.targetHead}: <code>{cleanupPreview.targetHead}</code></p>
+            <p className="section-copy">{t.workingTree}: {cleanupPreview.sourceClean ? t.clean : t.dirty} · {t.ignored}: {cleanupPreview.ignoredFilesPresent ? t.present : t.notFound} · {t.target}: {cleanupPreview.targetClean ? t.clean : t.dirty} · {t.merged}: {cleanupPreview.mergedIntoTarget ? t.confirmed : t.unconfirmed} · {t.activeAgent}: {cleanupPreview.activeSession ? t.yes : t.no}</p>
+            {cleanupPreview.blockers.length ? <p className="inline-note">{t.blockers}: {cleanupPreview.blockers.map(diagnostic).join(' ')}</p> : <p className="inline-note">{t.clear}</p>}
+          </section> : null}
+        </div></details>
+        </div>
           </div> },
         ]} />
       </div>

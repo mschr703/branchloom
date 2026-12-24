@@ -90,7 +90,8 @@ describe('code of an earlier card that this start would not find', () => {
     expect(button('Erst übernehmen')).toBeUndefined();
     await click('Erst aktualisieren');
     expect(openWorktree).not.toHaveBeenCalled();
-    expect(document.activeElement!.textContent).toBe('Git-Worktree prüfen');
+    expect(document.activeElement!.getAttribute('aria-label')).toBe('Arbeitsordner');
+    expect(document.activeElement!.closest('details')!.open).toBe(true);
   });
 
   it('says what to do about loose changes in the project folder and looks again when the person comes back', async () => {
@@ -126,7 +127,7 @@ describe('code of an earlier card that this start would not find', () => {
       onClose={() => undefined} onOpenCard={openCard} focusWorktree={{ target: 'integration', token: 1 }} />));
     await settle();
     expect(host.querySelector('.terminal')).toBeNull();
-    expect(document.activeElement!.textContent).toContain('Integrationswarteschlange');
+    expect(document.activeElement!.textContent).toContain('Ins Projekt übernehmen');
     const agentTab = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((tab) => tab.textContent?.includes('Agent'))!;
     await act(async () => { agentTab.focus(); agentTab.click(); });
     await settle();

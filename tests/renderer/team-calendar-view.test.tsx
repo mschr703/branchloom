@@ -49,6 +49,7 @@ it('requires an explicit overlap choice and saves the selected UTC instants', as
   const { saveTeamCalendarEvent } = setup(true, { ...snapshot, events: [] });
   await act(async () => { root!.render(<TeamCalendarView {...calendarProps}
     canManage members={[]} cards={[]} onOpenCard={() => undefined} />); });
+  await openForm();
   const setInput = (input: HTMLInputElement, value: string) => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
     input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -100,6 +101,9 @@ it('keeps the later occurrence when an existing overlap event is edited', async 
     startsAt: saved.startsAt, endsAt: saved.endsAt, title: 'Review after clock change',
   }));
 });
+
+/** The form stays away until someone plans an appointment. */
+const openForm = () => act(async () => { mount!.querySelector<HTMLButtonElement>('[aria-label="Neuer Termin"]')!.click(); });
 
 function setup(canManage: boolean, source = snapshot) {
   const teamCalendarEvents = vi.fn(async () => source);
@@ -193,12 +197,11 @@ it('shows only explicit team-card completions for the selected period and opens 
       { id: 'old', title: 'Old completion', completedAt: outside },
       { id: 'open', title: 'Not completed', completedAt: null },
       { id: 'bad', title: 'Invalid timestamp', completedAt: 'tomorrow' },
-    ]} boardObservedAt={snapshot.observedAt} boardTruncated onOpenCard={onOpenCard} />); });
+    ]} boardTruncated onOpenCard={onOpenCard} />); });
   expect(mount?.textContent).toContain('1 Abschluss');
   expect(mount?.textContent).toContain('Reviewed navigation');
   expect(mount?.textContent).not.toContain('Old completion');
   expect(mount?.textContent).not.toContain('Not completed');
-  expect(mount?.textContent).toContain('aus dem Teamboard · ausdrücklich markiert');
   expect(mount?.textContent).toContain('nur die ersten Karten');
   const completedDay = new Date(completed);
   const completedDate = `${completedDay.getFullYear()}-${String(completedDay.getMonth() + 1).padStart(2, '0')}-12`;
@@ -210,7 +213,7 @@ it('shows only explicit team-card completions for the selected period and opens 
   const otherDate = `${otherDay.getFullYear()}-${String(otherDay.getMonth() + 1).padStart(2, '0')}-13`;
   await act(async () => { mount!.querySelector<HTMLButtonElement>(`button[aria-label^="${otherDate}"]`)!.click(); });
   expect(mount?.textContent).toContain('0 Abschlüsse');
-  expect(mount?.textContent).not.toContain('Reviewed navigation');
+  expect(mount?.querySelector('.team-calendar-agenda')?.textContent).not.toContain('Reviewed navigation');
 });
 
 it('opens a reminder source event in another month instead of only opening the calendar', async () => {
@@ -318,6 +321,7 @@ it('lets an admin explicitly save a new event through the team API', async () =>
   const { saveTeamCalendarEvent } = setup(true, { ...snapshot, events: [] });
   await act(async () => { root!.render(<TeamCalendarView {...calendarProps}
     canManage members={[]} cards={[]} onOpenCard={() => undefined} />); });
+  await openForm();
   const title = mount!.querySelector('input[maxlength="160"]') as HTMLInputElement;
   const times = mount!.querySelectorAll('.team-calendar-time input');
   await act(async () => {
@@ -379,7 +383,7 @@ it('never carries an open form or its late cancellation across accounts with ide
     title().dispatchEvent(new Event('input', { bubbles: true }));
   });
   await render('second');
-  expect(title().value).toBe('');
+  expect(title()).toBeNull();
   await click(event.title);
   await click('Absagen');
   let finish!: (value: { event: TeamCalendarEvent; repeated: boolean }) => void;
@@ -392,7 +396,7 @@ it('never carries an open form or its late cancellation across accounts with ide
   await act(async () => finish({ event: { ...event, title: 'Delayed response' }, repeated: false }));
   expect(teamCalendarEvents).toHaveBeenCalledTimes(3);
   expect(teamCalendarEvents).toHaveBeenLastCalledWith({ workspaceId, projectId, expectedMemberId: 'third' });
-  expect(title().value).toBe('');
+  expect(title()).toBeNull();
   expect(mount!.textContent).not.toMatch(/Termin abgesagt|Delayed response|Unsent edit/);
 });
 
@@ -404,14 +408,15 @@ it('prefills the chosen day, identifies the signed-in account and saves only exp
     currentMemberId="local" canManage members={[{ ...account, id: 'local' }, { ...account, displayName: 'Demo Team Tablet', id: 'other' },
       { ...account, displayName: 'Demo Planner', id: 'plan', role: 'developer', planningOnly: true }]}
     cards={[]} onOpenCard={() => undefined} />); });
+  expect(mount!.querySelector('.team-calendar-detail')).toBeNull();
+  const day = mount!.querySelector<HTMLButtonElement>('.team-calendar-grid button:not(.outside)')!;
+  const date = day.getAttribute('aria-label')!.split(',')[0]!;
+  await act(async () => day.click());
   const people = mount!.querySelectorAll('.team-calendar-participants label');
   expect(people[0]!.textContent).toContain('Du auf diesem Gerät');
   expect(people[1]!.textContent).not.toContain('Du auf diesem Gerät');
   expect(people[2]!.textContent).toContain('Nur Planung');
   expect(people[2]!.textContent).not.toContain('Entwicklung');
-  const day = mount!.querySelector<HTMLButtonElement>('.team-calendar-grid button:not(.outside)')!;
-  const date = day.getAttribute('aria-label')!.split(',')[0]!;
-  await act(async () => day.click());
   expect([...mount!.querySelectorAll<HTMLInputElement>('.team-calendar-time input[type="date"]')].map((field) => field.value)).toEqual([date, date]);
   const enter = (selector: string, value: string) => {
     const field = mount!.querySelector<HTMLInputElement>(selector)!;
@@ -470,6 +475,7 @@ it('protects unsaved new appointments and edits when switching agenda entries', 
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(title(), value);
       title().dispatchEvent(new Event('input', { bubbles: true }));
     });
+    await select('Neu');
     await edit('New draft');
     await select(event.title);
     expect(title().value).toBe('New draft');
@@ -505,6 +511,7 @@ it('guards tab changes and checks the current draft once before opening a verifi
   const title = () => mount!.querySelector<HTMLInputElement>('input[maxlength="160"]')!;
   try {
     await render();
+    await openForm();
     expect(guard?.()).toBe(true);
     let respond!: (result: TeamCalendarSnapshot) => void;
     teamCalendarEvents.mockImplementationOnce(() => new Promise(resolve => { respond = resolve; }));
@@ -557,6 +564,7 @@ it('keeps the last confirmed agenda visible but blocks writes during a fetch out
   const { teamCalendarEvents } = setup(true);
   await act(async () => { root!.render(<TeamCalendarView {...calendarProps}
     canManage members={[]} cards={[]} onOpenCard={() => undefined} />); });
+  await openForm();
   teamCalendarEvents.mockRejectedValueOnce(new Error('Coordinator is unavailable.'));
   const refresh = [...mount!.querySelectorAll('button')].find((button) => button.textContent === 'Aktualisieren')!;
   await act(async () => { refresh.click(); });
@@ -653,4 +661,33 @@ it('explains an invalid participant without discarding the unsent event form', a
   await act(async () => { save.click(); });
   expect(field.value).toBe('Review with a colleague');
   expect(mount?.textContent).toContain('Mitglieder aktualisieren und den Termin erneut auswählen');
+});
+
+it('names appointments, planned and finished cards on their days and closes the panel again', async () => {
+  const now = new Date();
+  const day = (date: number) => `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(date).padStart(2, '0')}`;
+  const at = (date: number, hour: number) => new Date(now.getFullYear(), now.getMonth(), date, hour).toISOString();
+  const talk = { ...event, startsAt: at(9, 10), endsAt: at(9, 11) };
+  setup(true, { ...snapshot, events: [talk, { ...talk, id: 'off', title: 'Called off', cancelledAt: at(8, 9) }] });
+  const onOpenCard = vi.fn();
+  await act(async () => { root!.render(<TeamCalendarView {...calendarProps} canManage members={[]} onOpenCard={onOpenCard} cards={[
+    { id: 'plan', title: 'Paint the boat', plannedDueDate: day(9) },
+    { id: 'late', title: 'Plan already finished', plannedDueDate: day(9), completedAt: at(10, 12) },
+    { id: 'more-1', title: 'Second plan', plannedDueDate: day(9) }, { id: 'more-2', title: 'Third plan', plannedDueDate: day(9) },
+  ]} />); });
+  const cell = (date: number) => mount!.querySelector(`button[aria-label^="${day(date)}"]`)!.parentElement!;
+  const entries = (date: number) => [...cell(date).querySelectorAll('.calendar-day-entry span')].map(item => item.textContent);
+  expect(entries(9)).toEqual([event.title, 'Paint the boat']);
+  expect(cell(9).textContent).toContain('noch 2');
+  expect(entries(10)).toEqual(['Plan already finished']);
+  await act(async () => { cell(9).querySelector<HTMLButtonElement>('.calendar-day-entry.planned')!.click(); });
+  expect(onOpenCard).toHaveBeenCalledExactlyOnceWith('plan');
+  expect(mount!.querySelector('.team-calendar-detail')).toBeNull();
+  const opener = cell(9).querySelector<HTMLButtonElement>('.calendar-day-entry.event')!;
+  opener.focus();
+  await act(async () => { opener.click(); });
+  expect(mount!.querySelector<HTMLInputElement>('input[maxlength="160"]')!.value).toBe(event.title);
+  await act(async () => { mount!.querySelector('input[maxlength="160"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+  expect(mount!.querySelector('.team-calendar-detail')).toBeNull();
+  expect(document.activeElement).toBe(opener);
 });

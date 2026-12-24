@@ -93,7 +93,8 @@ export function DiffComparison<P extends DiffPreview>({ title, hint, source, sco
   useEffect(() => { void load(); return () => { request.current += 1; }; }, [source, scope, ignoreWhitespace]);
 
   useImperativeHandle(ref, () => ({ showAll: () => {
-    setScope('base'); change({ ignoreWhitespace: false });
+    if (scope === 'base' && !ignoreWhitespace) void load();
+    else { setScope('base'); change({ ignoreWhitespace: false }); }
     heading.current?.focus({ preventScroll: true });
     heading.current?.scrollIntoView({ block: 'start' });
   } }));
@@ -254,20 +255,21 @@ export function DiffComparison<P extends DiffPreview>({ title, hint, source, sco
   const check = (key: 'ignoreWhitespace' | 'fold' | 'wrap', label: string, title?: string) => <label className="review-diff-check" title={title}>
     <input type="checkbox" checked={preferences[key]} onChange={event => change({ [key]: event.target.checked })} />{label}</label>;
 
+  const blank = Boolean(notes) && preview === null && !busy && !error;
   const content = <div className="review-diff-content" ref={watchWidth} data-side={large && width >= SIDE_LIST_WIDTH && files.length > 1 || undefined} aria-busy={busy}>
-    <div className="review-diff-tools">
+    {!blank && <div className="review-diff-tools">
       {scopes.length > 1 ? <label className="review-diff-scope">{t('scope')}<select value={scope} onChange={event => setScope(event.target.value as DiffScope)}>
         {scopes.map(([item, name]) => <option key={item} value={item}>{name}</option>)}</select></label> : null}
       <button type="button" className="secondary-button" disabled={busy} onClick={() => void load()}><RefreshCw size={14} aria-hidden="true" /> {t('refresh')}</button>
       {canSplit ? <div className="review-diff-choice" role="group" aria-label={t('layout')}>{(['split', 'unified'] as const).map(layout => <button type="button" key={layout}
         aria-pressed={preferences.layout === layout} onClick={() => change({ layout })}>{t(layout)}</button>)}</div> : null}
       <div className="review-diff-checks">{check('ignoreWhitespace', t('whitespace'), t('whitespaceHint'))}{check('fold', t('fold'))}{check('wrap', t('wrap'))}</div>
-    </div>
+    </div>}
     {busy ? <p className="review-diff-meta" role="status">{t('loading')}</p> : null}
     {error ? <p className="inline-error" role="alert">{error}</p> : null}
     {notice ? <p className="inline-note" role="status">{notice}</p> : null}
     {changed && preview && notes ? <p className="review-diff-warning" role="status">{t('changed')}</p> : null}
-    {preview === null && !busy && notes ? <p className="inline-note">{t('none')}</p> : null}
+    {preview === null && !busy && notes ? <p className="review-diff-meta">{t('none')}</p> : null}
     {preview && words ? <>
       <p className="review-diff-meta">{words.summary}</p>
       {words.warning ? <p className="review-diff-warning">{words.warning}</p> : null}
@@ -289,13 +291,15 @@ export function DiffComparison<P extends DiffPreview>({ title, hint, source, sco
   </div>;
 
   return <section className="review-diff" aria-label={title}>
-    <div className="review-diff-head"><div><h4 ref={heading} tabIndex={-1}>{title}</h4><p>{hint}</p></div>
-      <button ref={enlarge} type="button" className="secondary-button" onClick={() => setLarge(true)}><Maximize2 size={14} aria-hidden="true" /> {t('enlarge')}</button></div>
+    <div className="review-diff-head"><div><h4 ref={heading} tabIndex={-1}>{title}</h4>{!blank && <p>{hint}</p>}</div>
+      {blank ? <button type="button" className="icon-button" aria-label={t('refresh')} title={t('refresh')} onClick={() => void load()}><RefreshCw size={15} aria-hidden="true" /></button>
+        : <button ref={enlarge} type="button" className="secondary-button" onClick={() => setLarge(true)}><Maximize2 size={14} aria-hidden="true" /> {t('enlarge')}</button>}</div>
     {large ? <LargeView title={title} close={t('close')} onClose={() => { setLarge(false); enlarge.current?.focus(); }}>{content}</LargeView> : content}
   </section>;
 }
 
-export function ReviewDiffPanel({ cardId, projectId, focusComment }: { cardId: string; projectId?: string; focusComment?: { id: string; token: number } | null }) {
+export function ReviewDiffPanel({ cardId, projectId, focusComment, ref }: { cardId: string; projectId?: string; focusComment?: { id: string; token: number } | null;
+  ref?: Ref<{ showAll: () => void }> }) {
   const language = useUiLanguage(), t = reviewDiffText(language);
   const source = useMemo(() => ({
     read: (view: CardDiffView) => window.studio.previewCardDiff(cardId, view),
@@ -311,7 +315,7 @@ export function ReviewDiffPanel({ cardId, projectId, focusComment }: { cardId: s
       <ul>{untracked.paths.map(path => <li key={path}><bdi>{path}</bdi></li>)}
         {untracked.count > untracked.paths.length ? <li>{t('further', untracked.count - untracked.paths.length)}</li> : null}</ul></details> : null,
   });
-  return <DiffComparison title={t('title')} hint={t('hint')} source={source} describe={describe}
+  return <DiffComparison ref={ref} title={t('title')} hint={t('hint')} source={source} describe={describe}
     scopes={(['base', 'working', 'commit'] as const).map(item => [item, t(item)] as const)}
     comments={{ list: () => window.studio.listReviewComments(cardId), create: input => window.studio.createReviewComment({ cardId, ...input }), focus: focusComment,
       promote: projectId ? comment => window.studio.createReviewRuleFromComment({ projectId, sourceKind: 'diff', sourceId: comment.id }) : undefined }} />;

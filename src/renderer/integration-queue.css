@@ -7,7 +7,10 @@
 .integration-checks label { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 12px; }
 .integration-checks label span, .integration-checks small { color: var(--muted); }
 .integration-checks input { width: 130px; min-width: 0; }
-.integration-policy { display: grid; gap: 4px; padding: 8px 0 12px; border-bottom: 1px solid var(--border); }
+.integration-policy { font-size: 13px; }
+.integration-policy summary { width: fit-content; color: var(--muted); cursor: pointer; }
+.integration-policy small { display: block; margin-top: 4px; }
+.integration-policy label { margin-top: 8px; }
 .integration-policy label { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; }
 .integration-policy input { margin: 0; }
 .integration-policy small { color: var(--muted); font-size: 12px; }

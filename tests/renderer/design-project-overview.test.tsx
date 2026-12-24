@@ -71,7 +71,7 @@ it('explains why a finished run is insufficient and offers a local browser check
   try {
     await view.render([card]);
     expect(view.host.textContent).toContain('Ein Agentenlauf allein');
-    expect(view.host.textContent).toContain('Website oder dein Browserspiel lokal');
+    expect(view.host.textContent).toContain('Starte deine App lokal');
     expect(view.host.textContent).toContain('CSS-Werte');
     expect(view.host.querySelector('.design-overview-capture, .design-overview-document')).toBeNull();
     expect(view.screenshot).not.toHaveBeenCalled();

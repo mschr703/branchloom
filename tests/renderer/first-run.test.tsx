@@ -242,13 +242,13 @@ it('restores project actions after a saved project loads', async () => {
     expect(mount.querySelector('.topbar .project-chat-launcher')).toBeTruthy();
     expect(mount.querySelector<HTMLSelectElement>('#project-select')?.value).toBe('synthetic-project');
     expect(mount.querySelector('.project-switcher-trigger')).toBeTruthy();
-    expect(mount.querySelector('.topbar-board .topbar-title h1')?.textContent).toBe('Projekte/Board');
+    expect(mount.querySelector('.topbar-board .topbar-title h1')?.textContent).toBe('Synthetic project/Board');
     await act(async () => { mount.querySelector<HTMLElement>('.header-tools summary')!.click(); });
     expect(mount.querySelector('.header-tools[open] [aria-label="Agenten"]')).toBeTruthy();
     expect(mount.querySelector('.header-tools[open] [aria-label="Webvorschau"]')).toBeTruthy();
     await act(async () => { mount.querySelector<HTMLButtonElement>('.header-tools[open] button[aria-label="Einstellungen"]')!.click(); });
     expect(mount.querySelector('.header-tools[open]')).toBeNull();
-    expect(mount.querySelector('.topbar-context .topbar-title h1')?.textContent).toBe('Projekte/Synthetic project');
+    expect(mount.querySelector('.topbar-context .topbar-title h1')?.textContent).toBe('Synthetic project/Einstellungen');
     expect(mount.querySelector('.topbar-actions button[aria-label="Einstellungen"]')?.getAttribute('aria-current')).toBe('page');
   } finally {
     await act(async () => { root.unmount(); });

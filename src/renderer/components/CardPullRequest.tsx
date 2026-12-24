@@ -77,10 +77,11 @@ export function CardPullRequest({ cardId }: { cardId: string }) {
 
   const list = (names: string[]) => names.length > SHOWN ? t('more', names.slice(0, SHOWN).join(', '), String(names.length - SHOWN)) : names.join(', ');
   const status = reading?.status ?? null, why = status && reason(status, t, list), known = card?.branch || card?.linked;
-  if (!card && !error) return null;
+  // Without a repository on GitHub there is no pull request to talk about.
+  if (!error && !card?.repository) return null;
   return <section ref={section} tabIndex={-1} className="card-pull-request" aria-label={t('title')} aria-busy={busy || undefined}>
     <div className="section-heading"><h3>{t('title')}</h3></div>
-    <p className="section-copy">{card && !card.repository ? t('noRepository') : t('hint')}</p>
+    <p className="section-copy">{t('hint')}</p>
     {error ? <p className="inline-error" role="alert">{shownFailure(language, error)}</p> : null}
     {!card ? <div><button type="button" className="secondary-button" aria-disabled={busy || undefined} onClick={() => void read()}>{t(busy ? 'reading' : 'again')}</button></div> : null}
     {card?.repository ? <>
