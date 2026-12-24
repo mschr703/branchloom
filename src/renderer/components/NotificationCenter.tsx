@@ -267,6 +267,14 @@ export function NotificationCenter({ onOpenSettings, onOpenItem, onOpenInbox, on
     setOpen(false);
     onOpenItem(target);
   });
+  // Team notices are dropped before every new look. Until the answers are in, nobody knows whether nothing is open.
+  const [checks, setChecks] = useState(0);
+  const checking = useRef(<T,>(read: Promise<T>) => {
+    const done = () => setChecks((count) => count - 1);
+    setChecks((count) => count + 1);
+    read.then(done, done);
+    return read;
+  }).current;
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const request = useRef(0);
@@ -299,9 +307,9 @@ export function NotificationCenter({ onOpenSettings, onOpenItem, onOpenInbox, on
       if (document.hidden || epoch !== reminderEpoch.current) return;
       const requestId = ++generation;
       setDueCards([]); setDueCardsLimited(false); setDueCardsError('');
-      void loadTeamCardDueNotices(activeProjectId, true,
+      void checking(loadTeamCardDueNotices(activeProjectId, true,
         { start: reminderPreferences.quietStart, end: reminderPreferences.quietEnd },
-        availableStorage(), undefined, reminderAccount).then((page) => {
+        availableStorage(), undefined, reminderAccount)).then((page) => {
           if (active && epoch === reminderEpoch.current && requestId === generation) {
             setDueCards(page.items); setDueCardsLimited(page.limited);
           }
@@ -330,7 +338,7 @@ export function NotificationCenter({ onOpenSettings, onOpenItem, onOpenInbox, on
       if (document.hidden || epoch !== reminderEpoch.current) return;
       const requestId = ++generation;
       setCalendarNotices([]); setCalendarLimited(false); setCalendarError('');
-      void loadTeamCalendarNotices(activeProjectId, reminderPreferences, availableStorage(), undefined, reminderAccount).then((page) => {
+      void checking(loadTeamCalendarNotices(activeProjectId, reminderPreferences, availableStorage(), undefined, reminderAccount)).then((page) => {
         if (active && epoch === reminderEpoch.current && requestId === generation) {
           const currentTime = Date.now();
           const storage = availableStorage();
@@ -374,7 +382,7 @@ export function NotificationCenter({ onOpenSettings, onOpenItem, onOpenInbox, on
       const current = ++generation;
       // Recheck access before keeping any cached team text or badge in the UI.
       setTeamNotices([]); setTeamLimited(false); setTeamError('');
-      void loadTeamDiscussionNotices(activeProjectId).then((next) => {
+      void checking(loadTeamDiscussionNotices(activeProjectId)).then((next) => {
         if (alive && current === generation) {
           const known = teamBaselinesRef.current;
           const freshScopes = next.scopes.filter((scope) => !known.includes(teamScopeKey(scope)));
@@ -430,7 +438,7 @@ export function NotificationCenter({ onOpenSettings, onOpenItem, onOpenInbox, on
       const current = ++generation;
       // Discard cached facts until access and topic mute state have been checked again.
       setRunNotices([]); setRunLimited(false); setRunTruncated(false); setRunError('');
-      void loadTeamRunNotices(activeProjectId).then((next) => {
+      void checking(loadTeamRunNotices(activeProjectId)).then((next) => {
         if (!active || current !== generation) return;
         if (next.mutedIds.length) setRunSeen((old) => recordRunIds(availableStorage(),
           TEAM_RUN_SEEN_KEY, old, next.mutedIds, MAX_TEAM_SEEN));
@@ -639,6 +647,7 @@ export function NotificationCenter({ onOpenSettings, onOpenItem, onOpenInbox, on
     {open ? <section className="notification-panel" role="dialog" aria-label={label}>
       <header className="notification-heading"><h2>{label}</h2><div className="notification-heading-actions">{onOpenSettings && <button type="button" className="icon-button" aria-label={t.settings} title={t.settings} onClick={() => { setOpen(false); onOpenSettings(); }}><SlidersHorizontal size={16} /></button>}<button type="button" className="icon-button" aria-label={t.close} onClick={() => { setOpen(false); trigger.current?.focus(); }}><X size={16} /></button></div></header>
       {clickedError ? <p className="notification-error" role="status">{t[clickedError]}</p> : null}
+      {checks || !page && !error ? <p className="notification-empty notification-loading">{t.loading}</p> : null}
       {preferences.updates && update && update.phase !== 'unsupported' && update.phase !== 'current' && !showUpdateDock ? <ReleaseUpdateNotice state={update} onState={setUpdate} language={language} /> : null}
       {reminderPreferences.enabled && activeProjectId && onOpenTeamCalendar &&
         (calendarNotices.length > 0 || calendarError || calendarLimited) ? <>
@@ -867,10 +876,9 @@ export function NotificationCenter({ onOpenSettings, onOpenItem, onOpenInbox, on
         </button>)}
         {newEvents.length > 5 ? <p className="notification-more">{eventText.more}</p> : null}
       </> : null}
-      <div className="notification-list-heading"><strong>{t.openWork}</strong>{unseen > 0 && shownPage ? <button type="button" onClick={() => markSeen(shownPage.items)}>{t.markRead}</button> : null}</div>
+      {error || shownPage && (shownPage.items.length || !checks) ? <div className="notification-list-heading"><strong>{t.openWork}</strong>{unseen > 0 && shownPage ? <button type="button" onClick={() => markSeen(shownPage.items)}>{t.markRead}</button> : null}</div> : null}
       {error ? <p className="notification-error" role="alert">{t.inboxError}</p> : null}
-      {!page && !error ? <p className="notification-empty">{t.loading}</p> : null}
-      {shownPage && shownPage.items.length === 0 ? <p className="notification-empty">{t.empty}</p> : null}
+      {shownPage && !shownPage.items.length && !checks ? <p className="notification-empty">{t.empty}</p> : null}
       {shownPage?.items.slice(0, 5).map((item) => {
         const fresh = !seen.includes(notificationFingerprint(item));
         const text = inboxEntry(language, item);

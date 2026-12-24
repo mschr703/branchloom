@@ -297,6 +297,72 @@ describe('notification center', () => {
     }
   });
 
+  it('says that nothing is open only after the team has answered too', async () => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const first = message('66666666-6666-4666-8666-666666666666'), second = message('88888888-8888-4888-8888-888888888888');
+    let answer!: (messages: object[]) => void, items: GlobalInboxItem[] = [];
+    const later = () => new Promise<object[]>(resolve => { answer = resolve; });
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('studio', {
+      globalInboxItems: async () => ({ ...page, items }), releaseUpdateState: async () => current, onReleaseUpdateState: () => () => undefined,
+      teamConnections: async () => [{ workspaceId, memberId }],
+      teamWorkspace: async () => ({ member: { id: memberId }, projects: [{ id: projectId, name: 'Sample project' }] }),
+      listTeamProjectMessages: vi.fn(later).mockResolvedValueOnce([first]),
+    });
+    const show = (key: string) => act(async () => { root.render(<NotificationCenter key={key} activeProjectId={projectId} onOpenTeamDiscussion={() => undefined}
+      onOpenItem={() => undefined} onOpenInbox={() => undefined} />); });
+    const press = () => act(async () => host.querySelector<HTMLButtonElement>('.notification-trigger')!.click());
+    const said = () => [...host.querySelectorAll('.notification-empty')].map(line => line.textContent);
+    try {
+      await show('quiet'); await press();
+      expect(said()).toEqual(['Lade Hinweise…']);
+      expect(host.textContent).not.toContain('Offene Arbeit');
+      await act(async () => answer([first, second]));
+      expect(host.textContent).toContain('Peer');
+      expect(said()).toEqual(['Keine angezeigten offenen Vorgänge.']);
+      await press(); await press();
+      expect(said()).toEqual(['Lade Hinweise…']);
+      await act(async () => answer([]));
+      expect(said()).toEqual(['Keine angezeigten offenen Vorgänge.']);
+      // What is known on this device does not wait for the team.
+      items = [item];
+      await show('busy'); await press();
+      expect(said()).toEqual(['Lade Hinweise…']);
+      expect(host.textContent).toContain('Review card');
+    } finally { await act(async () => root.unmount()); vi.unstubAllGlobals(); }
+  });
+
+  it('waits for the runs of the team as well, and stops waiting when the team cannot be read', async () => {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    let answer!: (page: object) => void, connected = async () => [{ workspaceId, memberId }];
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('studio', {
+      globalInboxItems: async () => ({ ...page, items: [] }), releaseUpdateState: async () => current, onReleaseUpdateState: () => () => undefined,
+      teamConnections: () => connected(), listTeamProjectMessages: async () => [], listTeamTopicMutes: async () => [],
+      teamWorkspace: async () => ({ member: { id: memberId }, projects: [{ id: projectId, name: 'Sample project' }] }),
+      teamManagerSettings: async () => ({ workspaceId, initiative: 'quiet' }),
+      teamMemberRunEvents: () => new Promise(resolve => { answer = resolve; }),
+    });
+    const press = () => act(async () => host.querySelector<HTMLButtonElement>('.notification-trigger')!.click());
+    const said = () => [...host.querySelectorAll('.notification-empty')].map(line => line.textContent);
+    try {
+      await act(async () => { root.render(<NotificationCenter activeProjectId={projectId} onOpenTeamDiscussion={() => undefined}
+        onOpenItem={() => undefined} onOpenInbox={() => undefined} />); });
+      await act(async () => answer({ events: [], hasMore: false }));
+      await press();
+      expect(said()).toEqual(['Lade Hinweise…']);
+      await act(async () => answer({ events: [], hasMore: false }));
+      expect(said()).toEqual(['Keine angezeigten offenen Vorgänge.']);
+      await press();
+      connected = async () => { throw new Error('offline'); };
+      await press();
+      expect(host.querySelector('.notification-error')).not.toBeNull();
+      expect(said()).toEqual(['Keine angezeigten offenen Vorgänge.']);
+    } finally { await act(async () => root.unmount()); vi.unstubAllGlobals(); }
+  });
+
   it('rechecks team read access and opens the notified card topic', async () => {
     const host = document.createElement('div'); document.body.append(host);
     const root = createRoot(host);

@@ -37,7 +37,6 @@
   max-width: none;
   max-height: calc(100dvh - 40px);
   overflow-y: auto;
-  scrollbar-width: thin;
   box-sizing: border-box;
   padding: 20px 22px 22px;
 }

@@ -98,7 +98,10 @@ export function WhiteboardTools(props: ToolProps) {
         event.preventDefault(); palette.current?.querySelector<HTMLButtonElement>('button[draggable="true"]')?.focus();
       }
     }}>
-    <div className="sketch-rail"><div className="sketch-shortcuts">
+    <div className="sketch-rail"><div className="sketch-shortcuts"
+      // The next stroke often begins right beside the symbols, so the names step aside. A key press has no pointer in the way.
+      onClick={event => { if (event.detail) event.currentTarget.classList.add('is-chosen'); }}
+      onPointerLeave={event => event.currentTarget.classList.remove('is-chosen')}>
       {props.selection}
       <button className={prefix + '-tool-connect'} type="button" aria-pressed={props.connecting} disabled={props.connectDisabled} onClick={props.onConnect}
         data-key={keyOf('wb:connect')} aria-keyshortcuts={aria('wb:connect')} aria-label={tx('Verbinden')}

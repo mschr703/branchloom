@@ -20,6 +20,8 @@
 .notification-list-heading button:hover, .notification-all:hover { text-decoration: underline; }
 .notification-list-heading button:focus-visible, .notification-all:focus-visible, .notification-item:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .notification-empty, .notification-error, .notification-more { margin: 6px 0 13px; color: var(--muted); font-size: 12px; line-height: 1.45; }
+.notification-loading { margin-top: 13px; animation: notification-loading 120ms 150ms ease-out both; }
+@keyframes notification-loading { from { opacity: 0; } }
 .notification-error { color: var(--danger); }
 .notification-item { position: relative; display: grid; gap: 3px; width: 100%; min-height: 78px; padding: 9px 24px 9px 0; border: 0; border-top: 1px solid var(--border); background: transparent; color: var(--text); text-align: left; font: inherit; cursor: pointer; }
 .notification-item:hover { background: var(--surface-2); }

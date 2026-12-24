@@ -66,9 +66,9 @@
   content: attr(data-count); position: absolute; top: 1px; left: 20px; box-sizing: border-box; min-width: 15px; height: 15px; padding: 0 3px;
   border-radius: 8px; opacity: calc(1 - var(--rail-names)); background: var(--focus); color: var(--surface); font-size: 10px; font-weight: 650; line-height: 15px; text-align: center;
 }
-/* Reaching for the panel opens it. It stays small under an open palette and while a tool is dragged over the canvas. */
+/* Reaching for the panel opens it. It stays small under an open palette, while a tool is dragged over the canvas and after a tool was chosen. */
 @media (hover: hover) {
-  .sketch-tools:not(.is-dragging, :has([aria-expanded=true])) .sketch-shortcuts:is(:hover, :has(:focus-visible)) { --rail-names: 1; width: 208px; }
+  .sketch-tools:not(.is-dragging, :has([aria-expanded=true])) .sketch-shortcuts:is(:hover:not(.is-chosen), :has(:focus-visible)) { --rail-names: 1; width: 208px; }
 }
 /* A finger cannot reach without pressing, so there every tool always shows its name. */
 @media (hover: none) {

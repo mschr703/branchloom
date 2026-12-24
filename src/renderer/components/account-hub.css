@@ -2,7 +2,7 @@
   background: var(--surface); color: var(--text); width: min(570px, calc(100vw - 32px)); max-width: none;
   padding: 0 clamp(19px, 4vw, 30px) 28px; border: 1px solid var(--border); border-radius: 13px;
   box-shadow: 0 20px 70px #0002; max-height: min(88dvh, 880px); overflow: auto; overscroll-behavior: contain;
-  box-sizing: border-box; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; scrollbar-width: thin;
+  box-sizing: border-box; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere;
 }
 .account-hub::backdrop { background: rgb(18 18 21 / 33%); }
 .account-hub > header {

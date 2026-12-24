@@ -58,7 +58,6 @@
   border: 0; border-left: 1px solid var(--border); color: var(--text); background: var(--surface); overflow-wrap: anywhere; overscroll-behavior: contain;
 }
 body:has(.cl-inspector[open]) .view-area { overflow: hidden; }
-.cl-inspector { scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
 .cl-inspector::backdrop { background: rgb(26 28 34 / 22%); }
 .cl-inspector header, .cl-link, .cl-file, .cl-inspector header button { display: flex; align-items: center; gap: 10px; }
 .cl-inspector header { position: sticky; top: 0; z-index: 1; background: var(--surface); padding: 11px 20px; border-bottom: 1px solid var(--border); color: var(--muted); }

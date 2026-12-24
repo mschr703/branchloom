@@ -129,7 +129,7 @@
 .team-entry-note { margin: 12px 0; color: var(--muted); line-height: 1.5; font-size: 14px; }
 .team-access-dialog {
   margin: auto; width: min(468px, calc(100vw - 28px)); max-width: none; max-height: calc(100vh - 48px);
-  padding: 24px; box-shadow: 0 10px 45px #0002; scrollbar-width: thin; overscroll-behavior: contain;
+  padding: 24px; box-shadow: 0 10px 45px #0002; overscroll-behavior: contain;
 }
 .team-access-dialog::backdrop { background: rgb(18 18 21 / 30%); }
 .team-access-dialog > header { margin-bottom: 20px; }
