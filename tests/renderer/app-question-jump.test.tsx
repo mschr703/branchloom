@@ -8,7 +8,10 @@ import type { ProjectSnapshot } from '../../src/shared/types';
 let unsaved = false;
 vi.mock('../../src/renderer/components/BoardView', () => ({ BoardView: () => <div data-testid="board-content">Board</div> }));
 vi.mock('../../src/renderer/components/TeamPresenceReporter', () => ({ TeamPresenceReporter: () => null }));
-vi.mock('../../src/renderer/components/NotificationCenter', () => ({ NotificationCenter: () => null }));
+let openCard: (target: { workspaceId: string; projectId: string; cardId: string }) => Promise<void>;
+vi.mock('../../src/renderer/components/NotificationCenter', () => ({
+  NotificationCenter: (props: { onOpenTeamCard: typeof openCard }) => { openCard = props.onOpenTeamCard; return null; },
+}));
 vi.mock('../../src/renderer/components/MemoryView', () => ({ MemoryView: ({ registerLeaveGuard }: { registerLeaveGuard: (guard: () => boolean) => () => void }) => {
   useLayoutEffect(() => registerLeaveGuard(() => !unsaved || window.confirm('Discard?')));
   return <div data-testid="memory-content">Memory</div>;
@@ -62,6 +65,7 @@ it('opens the question in its own project and says why the view changed', async 
   await pass(6);
   expect((await settle('decision-content'))!.textContent).toBe('project-b:question-b');
   expect(mount.querySelector('.package-notice')!.textContent).toContain('„Speisekarte“ wartet auf deine Antwort');
+  expect(mount.querySelector('.package-notice')!.hasAttribute('data-tone')).toBe(false);
   expect(confirm).not.toHaveBeenCalled();
 });
 
@@ -76,4 +80,11 @@ it('keeps unsaved work and does not interrupt with a question about it', async (
   expect(find('decision-content')).toBeNull();
   expect(confirm).not.toHaveBeenCalled();
   expect(window.confirm).toBe(confirm);
+});
+
+it('says calmly that a team project behind a notification is gone', async () => {
+  await act(async () => openCard({ workspaceId: 'gone', projectId: 'elsewhere', cardId: 'c' }));
+  const notice = mount.querySelector('.package-notice')!;
+  expect(notice.textContent).toContain('Das Teamprojekt ist nicht verfügbar.');
+  expect(notice.getAttribute('data-tone')).toBe('plain');
 });

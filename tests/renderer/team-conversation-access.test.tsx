@@ -48,17 +48,18 @@ it('never restores consent, a deleted history or a cleared question from another
   const view = (member?: string) => <SharedIdeasView {...f.scope} registerLeaveGuard={f.registerLeaveGuard} expectedMemberId={member} />;
   const checkbox = () => f.host.querySelector<HTMLInputElement>('.brainstorm-context input')!;
   const field = '.ideas-ask textarea';
+  const send = () => f.host.querySelector<HTMLButtonElement>('.ideas-ask [aria-label="Privat besprechen"]')!;
   try {
     await act(async () => f.root.render(view('first')));
     await act(async () => checkbox().click());
     await f.type(field, 'Original');
-    await act(async () => f.button('Privat besprechen').click());
+    await act(async () => send().click());
     await f.type(field, 'Pending');
-    await act(async () => f.button('Privat besprechen').click());
+    await act(async () => send().click());
     expect(f.canLeave()).toBe(false);
     await act(async () => f.root.render(null));
     await act(async () => f.root.render(view('first')));
-    await act(async () => f.button('Gespräch löschen').click());
+    await act(async () => f.host.querySelector<HTMLButtonElement>('[aria-label="Gespräch löschen"]')!.click());
     await f.type(field, 'New unsent draft');
     await act(async () => complete({ reply: 'Stale answer', features: [] }));
     await act(async () => f.root.render(null));

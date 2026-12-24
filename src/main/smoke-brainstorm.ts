@@ -30,20 +30,18 @@ export async function smokeBrainstorm(window: BrowserWindow, store: StudioStore,
     select.dispatchEvent(new Event('change', { bubbles: true }));
     (await wait(() => [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')].find(button => button.querySelector('.nav-label')?.textContent?.trim() === 'Ideenraum'))).click();
     const field = await wait(() => document.querySelector('.ideas-ask textarea:enabled'));
-    const active = await wait(() => document.querySelector('.conversation-agent summary'));
-    if (!active.textContent.includes('Andere Aufgabe') || !active.textContent.includes('workflow'))
-      throw new Error('Missing workflow fallback label');
+    const active = await wait(() => document.querySelector('.ideas-ask .agent-chip:enabled'));
+    if (active.textContent !== 'Andere Aufgabe') throw new Error('Missing workflow fallback label');
     active.click();
-    const option = await wait(() => [...document.querySelectorAll('.conversation-agent option')].find(item => item.value === ${JSON.stringify(agent.id)}));
+    const option = await wait(() => [...document.querySelectorAll('.project-agent-picker option')].find(item => item.value === ${JSON.stringify(agent.id)}));
     option.parentElement.value = option.value;
     option.parentElement.dispatchEvent(new Event('change', { bubbles: true }));
-    (await wait(() => document.querySelector('.conversation-agent .ideas-agent-controls button:enabled'))).click();
-    await wait(() => document.querySelector('.conversation-agent summary')?.textContent.includes('Synthetic planner'));
-    if (active.parentElement.open) active.click();
+    (await wait(() => document.querySelector('.project-agent-picker .secondary-button:enabled'))).click();
+    await wait(() => !document.querySelector('.project-agent-picker') && document.querySelector('.agent-chip')?.textContent === 'Synthetic planner');
     const ask = async (value, n) => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(field, value);
       field.dispatchEvent(new Event('input', { bubbles: true }));
-      (await wait(() => document.querySelector('.ideas-ask button:enabled'))).click();
+      (await wait(() => document.querySelector('.ideas-ask button[type=submit]:enabled'))).click();
       await wait(() => document.querySelectorAll('.brainstorm-feature').length === n);
     };
     await ask(${JSON.stringify(question)}, 2);

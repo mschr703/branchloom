@@ -106,7 +106,9 @@
   .remote-team-card-detail .team-card-draft-heading p { margin-bottom: 0; }
 }
 .remote-team-board>.text-button{align-self:flex-start;padding-inline:0}
-.remote-team-board-error,.remote-team-board-limit{margin:12px 0;color:var(--muted);font-size:12px}
+.remote-team-board-limit{margin:12px 0;color:var(--muted);font-size:12px}
+/* The board below stays readable, so this is a remark with its own room and not a line of red text on the columns. */
+:root[data-theme] .remote-team-board>.remote-team-board-error{margin:0 29px 12px 0;padding:9px 12px;border-radius:7px;background:var(--warning-bg);color:var(--warning);font-size:13px;line-height:1.45}
 .remote-team-board-pause{margin:4px 0 10px;padding:7px 0;border-bottom:1px solid var(--border);color:var(--muted);font-size:12px}
 .remote-team-card-backdrop[open] {
   position: fixed; inset: 0; width: 100%; max-width: none; height: 100%; max-height: none;

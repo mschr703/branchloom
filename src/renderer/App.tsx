@@ -1436,7 +1436,7 @@ export function App() {
         <SignedOutNotice onSignIn={() => identity.open({ page: 'login' })} onHide={identity.hideEnded} />}
       <RequestedPlanning language={language} onApplied={refresh} />
       {error ? <FailureBanner key={error} text={shownFailure(language, error)} dismissLabel={text.dismissError} onDismiss={() => setError('')} /> : null}
-      {notice ? <div className="package-notice" role="status"><span>{notice}</span><button type="button" onClick={() => setNotice('')} aria-label={text.dismissNotice}>×</button></div> : null}
+      {notice ? <div className="package-notice" role="status" data-tone={notice === text.accessRevoked || notice === text.teamProjectUnavailable ? 'plain' : undefined}><span>{notice}</span><button type="button" onClick={() => setNotice('')} aria-label={text.dismissNotice}>×</button></div> : null}
       <div className={chatWindow.side || besideResults ? 'project-stage has-side-chat' : 'project-stage'} ref={chatWindow.stage}>
       <TeamNewsContext.Provider value={unreadHere?.topics ?? noTeamNews}><SketchHandoff.Provider value={accessLost ? null : sketchHandoff}><ConversationPlanProvider pageKey={accessLost ? null : pageKey} workflows={view === 'workflows'} open={() => {
         if ((currentView.current === 'workflows' && !canLeaveCurrentView()) || !setView('workflows')) return false;

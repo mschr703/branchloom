@@ -171,7 +171,7 @@ it('lets an editor without an agent write a separate blank draft and open only t
   await view.render();
   const message = document.querySelector<HTMLTextAreaElement>('.ideas-ask textarea')!;
   await act(async () => field(message, 'Unsent personal question'));
-  expect(button('Privat besprechen').disabled).toBe(true);
+  expect(document.querySelector<HTMLButtonElement>('.ideas-ask [aria-label="Privat besprechen"]')!.disabled).toBe(true);
   await write();
   expect(view.canLeave()).toBe(false);
   expect(document.activeElement).toBe(title());

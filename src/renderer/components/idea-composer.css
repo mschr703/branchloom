@@ -1,0 +1,48 @@
+/* One field for every question in the ideas room, like the field of the project chat. */
+.ideas-ask {
+  box-sizing: border-box; min-width: 0; padding: 6px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface);
+  transition: border-color 140ms ease-out;
+}
+.ideas-ask:has(textarea:focus) { border-color: var(--focus); box-shadow: 0 0 0 1px var(--focus); }
+:root[data-theme] .ideas-ask textarea {
+  display: block; box-sizing: border-box; field-sizing: content; width: 100%; min-height: 40px; max-height: min(30vh, 220px); margin: 0; padding: 7px 8px;
+  border: 0; border-radius: 0; background: transparent; color: var(--text); box-shadow: none; font-size: 14px; line-height: 1.5; resize: none; scrollbar-width: thin;
+}
+:root[data-theme] .ideas-ask textarea:focus { outline: 0; box-shadow: none; }
+.ideas-ask textarea::placeholder { color: var(--muted); }
+.ideas-ask-tools { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ideas-ask-tools > small { min-width: 0; overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.ideas-ask > p { margin: 6px 8px 4px; color: var(--danger); font-size: 13px; }
+.project-agent-trigger.agent-chip {
+  min-width: 0; max-width: 100%; min-height: 32px; justify-content: start; gap: 4px; padding: 4px 8px;
+  background: transparent; color: var(--soft); font-weight: 500;
+}
+.agent-chip bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-agent-trigger.agent-chip:is(:hover, [aria-expanded='true']):enabled { background: var(--surface-3); color: var(--text); }
+.ideas-ask .project-agent-choose { min-height: 32px; padding: 4px 10px; }
+/* The round mark is smaller than the area that reacts. */
+:root[data-theme] .ideas-ask-send {
+  position: relative; flex: none; display: grid; place-items: center; width: 36px; height: 36px; min-height: 36px; margin-left: auto; padding: 0;
+  border: 0; border-radius: 10px; background: transparent; color: var(--surface);
+}
+.ideas-ask-send::before { content: ''; position: absolute; width: 28px; height: 28px; border-radius: 50%; background: var(--accent); transition: background-color 120ms ease-out; }
+.ideas-ask-send svg { position: relative; }
+:root[data-theme] .ideas-ask-send:disabled { opacity: 1; color: var(--muted); cursor: default; }
+.ideas-ask-send:disabled::before { background: var(--surface-3); }
+.ideas-ask-send:enabled:hover::before { background: var(--accent-2); }
+.ideas-ask-send:enabled:active::before { transform: scale(.94); }
+.ideas-ask-send:focus-visible { outline: 2px solid var(--focus); outline-offset: -1px; }
+
+/* The question stands on the right, the answer is plain text. */
+.idea-turns {
+  position: relative; display: grid; align-content: start; gap: 14px; min-width: 0; max-height: min(340px, 36vh); padding: 2px 6px 2px 2px; overflow-y: auto;
+  overflow-wrap: anywhere; font-size: 14px; line-height: 1.55;
+}
+.idea-turns:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 6px; }
+.idea-turns p { margin: 0; white-space: pre-wrap; }
+.idea-turns .idea-question { justify-self: end; max-width: 88%; padding: 7px 12px; border-radius: 14px 14px 4px 14px; background: var(--surface-2); }
+@media (max-width: 650px) {
+  .project-agent-trigger.agent-chip, .ideas-ask .project-agent-choose { min-height: 44px; }
+  :root[data-theme] .ideas-ask-send { width: 44px; height: 44px; min-height: 44px; }
+  :root[data-theme] .ideas-ask textarea { font-size: 16px; }
+}

@@ -116,7 +116,7 @@
   border-radius: 6px;
   list-style: none;
 }
-.team-people .team-member-menu[open] > summary { width: 36px; background: var(--surface-2); color: var(--text); }
+.team-people .team-member-menu[open] > summary { justify-content: center; width: 36px; background: var(--surface-2); color: var(--text); }
 .team-people .team-member-menu[open] > summary::after { content: none; }
 /* The menu stays where its button is. The browser rule for open rows must not turn it into a sheet. */
 .team-people .team-member-actions .team-member-menu[open] { inset: auto; z-index: 5; width: auto; padding: 0; border: 0; background: none; box-shadow: none; }

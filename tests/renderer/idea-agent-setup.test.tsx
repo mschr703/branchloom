@@ -263,7 +263,7 @@ it.each([1, 2])('keeps %i saved note(s) on the workflow agent and rechecks the l
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
   const click = (label: string) => act(async () => {
-    [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === label)!.click();
+    [...document.querySelectorAll('button')].find(button => button.textContent?.trim() === label)!.click();
   });
   try {
     await act(async () => root.render(<IdeasView snapshot={snapshot}
@@ -276,7 +276,10 @@ it.each([1, 2])('keeps %i saved note(s) on the workflow agent and rechecks the l
       expect(api.previewIdeaSelection).toHaveBeenCalledOnce();
     }
     expect(workflowAgentSettings).toHaveBeenCalledExactlyOnceWith('codex');
-    const setup = host.querySelector('.ideas-agent-setup')!;
+    // The field names no agent as long as the chosen one cannot answer. The reason opens above it.
+    expect(host.querySelector('.ideas-agent-setup')).toBeNull();
+    await click('Agent auswählen');
+    const setup = document.querySelector('.project-agent-picker')!;
     expect(setup.textContent).toContain('findet die Codex CLI');
     expect(setup.textContent).toContain('alle lokalen Projekte');
     expect(setup.textContent).toContain('Agenten öffnen');
@@ -290,7 +293,8 @@ it.each([1, 2])('keeps %i saved note(s) on the workflow agent and rechecks the l
     expect(send.disabled).toBe(true);
     await click('Erneut prüfen');
     expect(workflowAgentSettings).toHaveBeenCalledTimes(2);
-    expect(host.querySelector('.ideas-agent-setup')).toBeNull();
+    expect(setup.textContent).not.toContain('findet die Codex CLI');
+    expect(host.querySelector('.agent-chip')?.textContent).toBe(snapshot.agents[0]!.name);
     expect(send.disabled).toBe(false);
     expect(message.value).toBe('Keep this question');
     for (const action of [api.saveWorkflowAgentSettings, api.saveConversationAgent, api.discussIdea,
@@ -347,7 +351,7 @@ it('points a first user without an enabled Codex profile to agent setup without 
   }
 });
 
-it('keeps an unsent question and blocks model work until a Codex profile is explicitly chosen', async () => {
+it('keeps an unsent question when another agent is chosen for a saved note and saves nothing but that choice', async () => {
   const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
   let settings: WorkflowAgentSettings = { agentId: null, model: null, effort: null };
   const saveWorkflowAgentSettings = vi.fn(async (value: WorkflowAgentSettings) => { settings = value; return settings; });
@@ -366,18 +370,18 @@ it('keeps an unsent question and blocks model work until a Codex profile is expl
       onOpenCard={() => undefined} />); });
     await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.ideas-note-foot button')]
       .find((button) => button.textContent?.includes('Weiterdenken'))!.click(); });
-    expect(host.querySelector('.ideas-agent-setup')?.textContent).toContain('fehlt ein aktiver Workflow-Agent mit Codex oder Claude Code');
     const message = host.querySelector<HTMLTextAreaElement>('.ideas-ask textarea')!;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(message, 'How should this work?');
       message.dispatchEvent(new Event('input', { bubbles: true }));
     });
     const send = host.querySelector<HTMLButtonElement>('.ideas-ask button[type="submit"]')!;
-    expect(send.disabled).toBe(true);
+    expect(saveWorkflowAgentSettings).not.toHaveBeenCalled();
+    await act(async () => { host.querySelector<HTMLButtonElement>('.agent-chip')!.click(); });
+    await act(async () => { document.querySelector<HTMLButtonElement>('.project-agent-picker .secondary-button')!.click(); });
+    expect(saveWorkflowAgentSettings).toHaveBeenCalledExactlyOnceWith({ agentId: 'codex-one', model: null, effort: null });
+    expect(document.querySelector('.project-agent-picker')).toBeNull();
     expect(discussIdea).not.toHaveBeenCalled();
-    await act(async () => { host.querySelector<HTMLButtonElement>('.ideas-agent-setup button')!.click(); });
-    expect(saveWorkflowAgentSettings).toHaveBeenCalledWith({ agentId: 'codex-one', model: null, effort: null });
-    expect(host.querySelector('.ideas-agent-setup')).toBeNull();
     expect(message.value).toBe('How should this work?');
     expect(send.disabled).toBe(false);
     expect(saveIdea).not.toHaveBeenCalled();

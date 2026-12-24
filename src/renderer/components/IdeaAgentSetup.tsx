@@ -6,9 +6,9 @@ import { AgentModelFields, levelNeedsProof, useCodexModels } from './AgentSetup'
 import { agentSetupText } from './agent-setup-language';
 import { ManagerGap, useSwitchedOn } from './ManagerGap';
 import { choiceProblem, missingPrograms, standardProgramChecks, type StandardPrograms } from './ConversationAgentOptions';
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Bot, Settings, X } from 'lucide-react';
+import { Bot, ChevronDown, Settings, X } from 'lucide-react';
 import { canAdvise, isAdviceProgram } from '../../shared/advice';
 import { deviceManagerEfforts } from '../../shared/device-manager';
 import type { ColumnEffort, ProjectSnapshot, WorkflowAgentSettings } from '../../shared/types';
@@ -17,7 +17,7 @@ import './idea-agent-setup.css';
 
 type Agent = ProjectSnapshot['agents'][number];
 /** The agent that answers while nobody has chosen one. The first question makes the choice. */
-export interface AgentOffer { agent: Agent; take: () => Promise<ProjectChatRecipient> }
+export interface AgentOffer<Taken = ProjectChatRecipient> { agent: Agent; take: () => Promise<Taken> }
 
 export function usableIdeaAgent(agent: Agent | undefined): boolean {
   return Boolean(agent && canAdvise(agent));
@@ -27,8 +27,8 @@ export function ideaAgentReady(settings: WorkflowAgentSettings | null, agents: A
   return Boolean(settings?.agentId && usableIdeaAgent(agents.find((agent) => agent.id === settings.agentId)));
 }
 
-function ProjectAgentPicker({ id, anchor, loading, dismiss, children }: {
-  id: string; anchor: HTMLButtonElement; loading: boolean; dismiss: () => void; children: ReactNode;
+export function ProjectAgentPicker({ id, title, anchor, loading, dismiss, children }: {
+  id: string; title?: string; anchor: HTMLButtonElement; loading: boolean; dismiss: () => void; children: ReactNode;
 }) {
   const t = chatAgentText[useUiLanguage()];
   const panel = useRef<HTMLDivElement>(null);
@@ -85,7 +85,7 @@ function ProjectAgentPicker({ id, anchor, loading, dismiss, children }: {
   // Keep the popup outside the composer form, but inside the native chat dialog's focus boundary.
   return createPortal(<div ref={panel} id={id} role="dialog" aria-labelledby={id + '-title'} tabIndex={-1}
     className="ideas-agent-setup project-agent-picker">
-    <div className="project-agent-heading"><strong id={id + '-title'}>{t.workflow}</strong>
+    <div className="project-agent-heading"><strong id={id + '-title'}>{title ?? t.workflow}</strong>
       <button type="button" className="icon-button" aria-label={t.closePicker} title={t.closePicker} onClick={close}>
         <X aria-hidden="true" size={16} />
       </button>
@@ -94,12 +94,24 @@ function ProjectAgentPicker({ id, anchor, loading, dismiss, children }: {
   </div>, anchor.closest('dialog') ?? document.body);
 }
 
-export function IdeaAgentSetup({ agents: read, onReadyChange, onOpenAgents, onConfigured, onRecipient, onOffer, disabled = false, context = 'ideas', active = true }: {
+/** The agent that answers, by name. Everything about the choice opens above it. */
+export function AgentChip({ name, title, panel, open, disabled, onClick }: {
+  name?: string; title: string; panel: string; open: boolean; disabled: boolean; onClick(event: MouseEvent<HTMLButtonElement>): void;
+}) {
+  const t = chatAgentText[useUiLanguage()];
+  return <button type="button" className={`project-agent-trigger ${name ? 'agent-chip' : 'project-agent-choose'}`} disabled={disabled}
+    aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? panel : undefined} title={title} aria-label={name ? title : undefined} onClick={onClick}>
+    {name ? <><bdi>{name}</bdi><ChevronDown size={14} aria-hidden="true" /></> : <><Bot size={17} aria-hidden="true" />{t.chooseAgent}</>}</button>;
+}
+
+export function IdeaAgentSetup({ agents: read, onReadyChange, onOpenAgents, onConfigured, onRecipient, onOffer, disabled = false, context = 'ideas', active = true, popup: small = false }: {
   agents: Agent[]; onReadyChange: (ready: boolean) => void; onOpenAgents?: () => void; disabled?: boolean;
   onRecipient?: (recipient: ProjectChatRecipient | null | undefined) => void;
   /** Undefined while the choice is still being read. */
   onOffer?: (offer: AgentOffer | null | undefined) => void;
   context?: 'ideas' | 'project' | 'task'; active?: boolean; onConfigured?: () => void;
+  /** Only the name of the agent stands in the field. The project chat always does it like this. */
+  popup?: boolean;
 }) {
   const language = useUiLanguage();
   const t = chatAgentText[language];
@@ -113,7 +125,7 @@ export function IdeaAgentSetup({ agents: read, onReadyChange, onOpenAgents, onCo
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const project = context === 'project';
+  const project = context === 'project', popup = small || project;
   const pickerId = useId();
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
   const generation = useRef(0);
@@ -136,7 +148,7 @@ export function IdeaAgentSetup({ agents: read, onReadyChange, onOpenAgents, onCo
     setChoice(agentId); setModel(own?.model ?? ''); setEffort(own?.effort ?? '');
   }
 
-  const canSend = ready && !(project && (loading || saving));
+  const canSend = ready && !(popup && (loading || saving));
   useLayoutEffect(() => { onRecipient?.(canSend ? settings?.recipient : null); }, [canSend, settings, onRecipient]);
   useEffect(() => { onReadyChange(canSend); }, [canSend, onReadyChange]);
   useEffect(() => {
@@ -148,7 +160,7 @@ export function IdeaAgentSetup({ agents: read, onReadyChange, onOpenAgents, onCo
     if (onConfigured) onConfigured();
     else trigger.focus({ preventScroll: true });
   }, [canSend, anchor, disabled, onConfigured, settings]);
-  useLayoutEffect(() => { if (!active || disabled || !project) dismiss(); }, [active, disabled, project, dismiss]);
+  useLayoutEffect(() => { if (!active || disabled || !popup) dismiss(); }, [active, disabled, popup, dismiss]);
   useLayoutEffect(() => {
     generation.current++;
     returnAfterSave.current = null;
@@ -185,8 +197,8 @@ export function IdeaAgentSetup({ agents: read, onReadyChange, onOpenAgents, onCo
     if (current.agentId !== agentId || !current.recipient) throw new Error(t.workflowError);
     return current;
   }
-  const waiting = project && active && !!onOffer && !loading && !!settings && !settings.agentId && 'recipient' in settings;
-  const offered = waiting ? available.find(agent => agent.role === 'management') ?? available[0] : undefined;
+  const waiting = popup && active && !!onOffer && !loading && !!settings && !settings.agentId && (!project || 'recipient' in settings);
+  const offered = waiting ? available.find(agent => agent.role === (project ? 'management' : 'planning')) ?? available[0] : undefined;
   const take = useRef<AgentOffer['take']>(undefined);
   take.current = async () => {
     if (!offered) throw new Error(t.workflowError);
@@ -253,20 +265,22 @@ export function IdeaAgentSetup({ agents: read, onReadyChange, onOpenAgents, onCo
       : !agents.some(agent => isAdviceProgram(agent.kind)) && <p>{t.createHint}</p>}
   </>;
 
-  if (project) {
+  if (popup) {
     const agent = offered ?? (ready && available.find(item => item.id === settings?.agentId));
     const title = agent ? `${t.changeWorkflow} · ${agent.name} ${t.via.replace('{0}', agentKindName(agent.kind, language))}` : t.workflow;
     const open = active && !disabled && anchor;
+    const toggle = (event: MouseEvent<HTMLButtonElement>) => {
+      if (open) { dismiss(); return; }
+      if (agent && !saving) choose(agent.id);
+      setAnchor(event.currentTarget);
+    };
     return <>
+      {!project ? <AgentChip name={agent ? agent.name : undefined} title={title} panel={pickerId} open={!!open} disabled={disabled || !active || loading} onClick={toggle} /> :
       <button type="button" className={`project-agent-trigger ${agent ? 'project-chat-recipient' : 'project-agent-choose'}`}
         disabled={disabled || !active} aria-haspopup="dialog" aria-expanded={!!open} aria-controls={open ? pickerId : undefined}
-        title={title} aria-label={agent ? title : undefined} onClick={event => {
-          if (open) { dismiss(); return; }
-          if (agent && !saving) choose(agent.id);
-          setAnchor(event.currentTarget);
-        }}>
+        title={title} aria-label={agent ? title : undefined} onClick={toggle}>
         {agent ? <Settings size={17} aria-hidden="true" /> : <><Bot size={17} aria-hidden="true" />{t.chooseAgent}</>}
-      </button>
+      </button>}
       {open && <ProjectAgentPicker id={pickerId} anchor={open} loading={loading} dismiss={dismiss}>
         {loading ? <p role="status">{t.checking}</p> : <>
           {settings && selection}
@@ -276,7 +290,7 @@ export function IdeaAgentSetup({ agents: read, onReadyChange, onOpenAgents, onCo
             {onOpenAgents && <button className="text-button project-agent-open-agents" type="button" disabled={saving}
               onClick={() => { dismiss(); onOpenAgents(); }}>{t.openAgents}</button>}
           </div>}
-          {settings && <small>{t.workflowScope}</small>}
+          {settings && <small>{project ? t.workflowScope : t.notice}</small>}
         </>}
       </ProjectAgentPicker>}
     </>;

@@ -32,7 +32,7 @@ import { whiteboardFit, whiteboardFocus, WhiteboardShortcuts, useWhiteboardKeys 
 import { whiteboardEdgeTypes } from './WhiteboardLine';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ReactFlow, Background, Controls, MiniMap, MarkerType, NodeChangeset, NodeResizer, Position, SelectionMode, useNodesState, type Connection, type Edge, type Node, type ReactFlowInstance } from '@xyflow/react';
-import { ArrowLeft, ArrowRight, CheckSquare2, Columns2, ExternalLink, FileText, Folder, FolderInput, FolderTree, Image as ImageIcon, Layers2, LayoutList, Link2, Minus, MousePointer2, Plus, Ruler, StickyNote, Trash2 } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CheckSquare2, Columns2, ExternalLink, FileText, Folder, FolderInput, FolderTree, Image as ImageIcon, LassoSelect, Layers2, LayoutList, Link2, Minus, Plus, Ruler, Search, StickyNote, Trash2 } from 'lucide-react';
 import type { ProjectSnapshot, WhiteboardEdge, WhiteboardEdgeDependencyPreview, WhiteboardFreeLine, WhiteboardNode, WhiteboardNodeShape, WhiteboardReference, WhiteboardSection, WhiteboardSnapshot, WhiteboardTaskPromotionPreview } from '../../shared/types';
 import { MAX_WHITEBOARD_IMAGE_SOURCE_BYTES } from '../../shared/types';
 import type { RepoMapProposal, RepoMapImportResult } from '../../shared/repo-map';
@@ -1974,7 +1974,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
   const selectAll = <><WhiteboardSelectAll total={board.nodes.length} selected={selectArea ? areaIds.length : 0}
     onSelect={shortcuts.selectAll} onClear={clearAreaSelection} />
     {selectArea && <button type="button" onClick={toggleAreaMode} title={tx('Auswahl beenden') + ' (Esc)'}
-      aria-label={tx('Auswahl beenden')} disabled={areaBusy}><ArrowLeft /><span>{t('Esc')}</span></button>}</>;
+      aria-label={tx('Auswahl beenden')} disabled={areaBusy} data-key={t('Esc')}><ArrowLeft /><span className="sketch-name">{tx('Auswahl beenden')}</span></button>}</>;
   // A new note is written in place. Only a list draft has more to offer beside it.
   const selectionVisible = !review.open && !showRepository && !loading && !connector.picking && !batchOpen && (selectArea ? areaIds.length > 0
     : Boolean(newNodeDraft ? newNodeDraft.contentKind === 'checklist' : selectedNode || selectedSection || edge || selectedFreeLine));
@@ -2024,7 +2024,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
           {tx('Sammelvorschau')} · {areaIds.length}</button> : null}
         {hasInbox ? <WhiteboardInboxButton inbox={inbox} /> : null}
         {!loading && !showRepository && !selectArea && whole.nodes.length > 0 ? <details ref={nodeIndexRef} className="wb-node-index" onKeyDown={(event) => { if (event.key === 'Escape') { event.currentTarget.open = false; event.currentTarget.querySelector<HTMLElement>('summary')?.focus(); } }}>
-          <summary>{tx('Box finden')}</summary>
+          <summary title={tx('Box finden')}><Search size={16} aria-hidden="true" /><span>{tx('Box finden')}</span></summary>
           <div className="wb-node-index-panel">
             <label>{t('Boxentitel')}<input type="search" value={nodeQuery} onChange={(event) => { setNodeQuery(event.target.value); setNodeFocusId(null); }} placeholder={t('Titel suchen')} /></label>
             {nodeQuery.trim() ? <>
@@ -2038,12 +2038,12 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
           </div>
         </details> : null}
         {!loading && !inspectorVisible && board.edges.length > 0 ? <details className="wb-connection-index"><summary>{tx('Verbindungen')} · {board.edges.length}</summary><div>{board.edges.map((item) => <button type="button" key={item.id} onClick={() => { if (!mayLeaveNode()) return; connectionIndexFocus.current = true; setSelectedEdge(item.id); setSelected(null); setCardDraft(null); }}><span>{nodeTitleById(item.sourceId)} → {nodeTitleById(item.targetId)}</span></button>)}</div></details> : null}
-        {!selectArea && !boardId ? <button className="secondary-button wb-view-toggle" type="button" disabled={loading || Boolean(freeLineDraft) || lineMode}
+        {!selectArea && !boardId ? <button className={'secondary-button wb-view-toggle' + (canvasMode === 'repository' ? ' is-open' : '')} type="button" disabled={loading || Boolean(freeLineDraft) || lineMode}
           aria-label={canvasMode === 'repository' ? tx('Arbeitsfläche ansehen') : tx('Git-Struktur ansehen')}
           title={canvasMode === 'repository' ? tx('Arbeitsfläche ansehen') : tx('Git-Struktur ansehen')}
           onClick={switchCanvasMode}><FolderTree size={16} /><span>{canvasMode === 'repository' ? tx('Arbeitsfläche ansehen') : tx('Git-Struktur ansehen')}</span></button> : null}
         {!showRepository && board.nodes.length ? <button className={'secondary-button wb-select-toggle' + (selectArea ? ' wb-select-active' : '')} type="button" aria-pressed={selectArea}
-          title={selectArea ? tx('Auswahl beenden') : tx('Bereich wählen')} disabled={areaBusy || sketching || connector.picking} onClick={toggleAreaMode}><MousePointer2 size={16} /> <span>{selectArea ? tx('Auswahl beenden') : tx('Bereich wählen')}</span></button> : null}
+          title={selectArea ? tx('Auswahl beenden') : tx('Bereich wählen')} disabled={areaBusy || sketching || connector.picking} onClick={toggleAreaMode}><LassoSelect size={16} aria-hidden="true" /><span>{selectArea ? tx('Auswahl beenden') : tx('Bereich wählen')}</span></button> : null}
         {!showRepository ? <WhiteboardShortcuts actions={shortcuts} /> : null}
         <WhiteboardFullToggle full={full} />
       </div></div>

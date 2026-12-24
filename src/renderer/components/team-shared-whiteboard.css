@@ -38,8 +38,17 @@
 .team-wb-actions button:disabled { opacity: .45; cursor: default; }
 .team-wb-error, .team-wb-notice, .team-wb-unsaved { margin: 0 0 8px; padding: 8px 10px; font-size: 13px; border-radius: 6px; }
 .team-wb-error { color: var(--danger, #963e38); background: var(--danger-bg, #fff2ef); }
-.team-wb-notice { color: var(--positive, #42644b); background: transparent; padding: 0; }
-.team-wb-notice.is-note { color: var(--text); }
+/* A short message lies over the top of the canvas. In the flow it would push the canvas down under the pointer. */
+.team-wb-heading > .team-wb-notice {
+  position: absolute; z-index: 5; top: 100%; left: 50%; translate: -50% 16px;
+  width: max-content; max-width: min(560px, calc(100% - 140px)); box-sizing: border-box; margin: 0; padding: 8px 14px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text);
+  box-shadow: 0 4px 14px color-mix(in srgb, #000 10%, transparent); line-height: 1.45; text-align: center; pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .team-wb-heading > .team-wb-notice { animation: team-wb-notice-in 160ms ease-out; }
+}
+@keyframes team-wb-notice-in { from { opacity: 0; translate: -50% 8px; } }
 .team-wb-request-feedback { color: var(--text); line-height: 1.5; }
 .team-wb-request-feedback bdi { display: block; max-height: 6em; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
 .team-wb-request-feedback button { display: block; padding-inline: 0; min-height: 32px; text-decoration: underline; text-underline-offset: 3px; }
@@ -74,9 +83,9 @@
 .team-wb-node.state-accepted { background: #f7f6f3; }
 .team-wb-node.remote-selected { outline: 2px dashed color-mix(in srgb, var(--text) 60%, transparent); outline-offset: 3px; }
 .team-wb-node.selected { border-color: #7565a5; box-shadow: 0 0 0 2px #7565a52e; }
-.team-wb-box-content { display: grid; gap: 5px; padding: 12px 14px; max-width: 220px; }
-.team-wb-box-content strong { font-size: 13px; font-weight: 650; overflow-wrap: anywhere; }
-.team-wb-box-content small { color: #6e6b73; font-size: 11px; line-height: 1.35; max-height: 45px; overflow: hidden; }
+.team-wb-box-content { display: grid; gap: 4px; padding: 11px 14px; max-width: 232px; }
+.team-wb-box-content strong { font-size: 15px; font-weight: 620; line-height: 1.3; overflow-wrap: anywhere; }
+.team-wb-box-content small { color: #6e6b73; font-size: 13px; line-height: 1.4; max-height: 55px; overflow: hidden; }
 .team-wb-edge.dashed path { stroke-dasharray: 5 5; }
 .team-wb-presence {
   position: absolute; top: 8px; right: 8px; z-index: 5; display: flex; flex-wrap: wrap; justify-content: flex-end;

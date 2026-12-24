@@ -310,12 +310,26 @@ const labels = {
     'zh-CN': '检查后在本地集成，无需逐张批准卡片',
     ru: 'Интегрировать локально после проверок без отдельного одобрения карточек',
   },
+  testsShort: {
+    de: 'Das Testskript läuft mit deinen Benutzerrechten.',
+    en: 'The test script runs with your permissions.',
+    fr: 'Le script de test s’exécute avec vos droits.',
+    'zh-CN': '测试脚本以你的权限运行。',
+    ru: 'Тестовый скрипт работает с вашими правами.',
+  },
   testsHint: {
     de: 'Vorher im Kartendrawer ein npm-Integrationstestskript für das Projekt wählen. Nach einer abgeschlossenen Karte mit committeten Änderungen im Karten-Worktree läuft das Skript einmal in einem getrennten Checkout. Das Skript selbst kann mit deinen Benutzerrechten weitere Aktionen ausführen. Fehlende Commits, ein blockierter Git-Stand oder ein nicht bestandener Test halten die Queue an. Bei mehreren Karten gleichzeitig wird nur diese Karte zur Seite gelegt. Für eine lokale Übernahme ohne menschlichen Einzelreview brauchst du eine letzte schreibgeschützte Codex-Review-Stufe, die separat bestätigte Integrationsautomatik und eine Queue-Endzeit; Branchloom pusht keine Commits.',
     en: 'First choose an npm integration test script for the project in the card details. When a card finishes with changes committed in its worktree, the script runs once in a separate checkout. It can perform other actions with your permissions. Missing commits, a blocked Git state or a failed test pause the queue. With several cards at the same time, only this card is set aside. Local integration without individual human review requires a final read-only Codex review step, separately confirmed automatic integration and a queue deadline. Branchloom does not push commits.',
     fr: 'Choisissez d’abord un script de test d’intégration npm pour ce projet dans les détails de la carte. À la fin d’une carte dont les modifications sont commitées dans son arbre de travail, le script s’exécute une fois dans une copie distincte. Il peut effectuer d’autres actions avec vos droits. Un commit manquant, un blocage Git ou un échec du test suspend la file. Avec plusieurs cartes en même temps, seule cette carte est mise de côté. L’intégration locale sans revue humaine individuelle exige une dernière revue Codex en lecture seule, l’accord distinct pour l’intégration automatique et une heure de fin. Branchloom ne pousse aucun commit.',
     'zh-CN': '请先在卡片详情中为项目选择 npm 集成测试脚本。完成一张卡片并在其工作树中提交更改后，系统会在独立的代码副本中执行一次脚本。脚本可使用你的权限执行其他操作。缺少提交、Git 状态受阻或测试失败都会暂停队列。同时处理多张卡片时，只会搁置这张卡片。如果无需逐一人工审查便在本地集成，则必须以只读 Codex 审核作为最后一步，另行确认自动集成，并为队列设置结束时间。Branchloom 不会推送提交。',
     ru: 'Сначала выберите скрипт интеграционного теста npm для проекта в сведениях о карточке. После завершения карточки с коммитами в её рабочем дереве скрипт выполнится один раз в отдельной копии. Скрипт может выполнять другие действия с вашими правами. Отсутствие коммитов, блокировка Git или ошибка теста приостановят очередь. Если карточек несколько, откладывается только эта карточка. Для локальной интеграции без ручной проверки каждой карточки нужны итоговая проверка Codex только для чтения, отдельное подтверждение автоматической интеграции и срок очереди. Branchloom не отправляет коммиты на сервер.',
+  },
+  browserShort: {
+    de: 'Startet das Programm der Karte und lädt deine Startseite.',
+    en: 'Starts the program of the card and loads your home page.',
+    fr: 'Lance le programme de la carte et charge votre page d’accueil.',
+    'zh-CN': '启动卡片的程序并加载你的首页。',
+    ru: 'Запускает программу карточки и загружает вашу главную страницу.',
   },
   browserHint: {
     de: 'Die Browser-QA braucht zusätzlich ein gespeichertes Karten-Vorschauprofil. Bei Aktivierung darf Branchloom nach dem npm-Test dessen Programm im Karten-Worktree starten, die lokale Startseite in Desktop-Größe laden und den Server wieder stoppen. Die Seite führt dabei ihr eigenes JavaScript aus und kann an ihre lokale Origin schreiben. Ein fehlender, unvollständiger oder fehlerhafter Bericht hält die Queue an. Bei mehreren Karten gleichzeitig wird nur diese Karte zur Seite gelegt. Ein bestandener Seitenaufruf ist keine visuelle Freigabe, Code-Review oder Berechtigung für Integration und Push.',
@@ -324,12 +338,26 @@ const labels = {
     'zh-CN': '浏览器测试还需要已保存的卡片预览配置。启用后，Branchloom 可以在 npm 测试之后在卡片工作树中启动预览程序，以桌面尺寸加载本地首页，然后停止服务器。页面会运行自己的 JavaScript，并可向其本地源写入数据。报告缺失、不完整或出错都会暂停队列。同时处理多张卡片时，只会搁置这张卡片。页面加载成功不代表通过外观审核或代码审查，也不授予集成或推送权限。',
     ru: 'Для проверки в браузере нужен сохранённый профиль предпросмотра карточки. Если проверка включена, после теста npm Branchloom может запустить программу из профиля в рабочем дереве карточки, загрузить локальную главную страницу в размере окна ПК и остановить сервер. Страница выполняет свой JavaScript и может записывать данные в свой локальный источник. Отсутствующий, неполный или ошибочный отчёт приостановит очередь. Если карточек несколько, откладывается только эта карточка. Успешная загрузка страницы не заменяет проверку внешнего вида или кода и не разрешает интеграцию либо отправку изменений.',
   },
+  resumeShort: {
+    de: 'Beides braucht eine Endzeit und gilt nur, wenn gerade keine Karte läuft.',
+    en: 'Both need an end time and apply only while no card is running.',
+    fr: 'Les deux exigent une heure de fin et ne valent que si aucune carte n’est en cours.',
+    'zh-CN': '两项都需要结束时间，并且仅在没有卡片运行时适用。',
+    ru: 'Для обоих вариантов нужно время окончания, и действуют они, только когда карточки не выполняются.',
+  },
   resumeHint: {
     de: 'Nach Netzrückkehr oder App-Neustart darf nur eine vorher ruhende Queue ohne aktiven Workflow oder Agentenlauf innerhalb ihrer Frist weitergehen, wenn die jeweilige Option vorher aktiviert war. Für beide automatischen Wiederaufnahmen ist eine Endzeit nötig. Begonnene Schritte und Nutzer-Pausen brauchen weiter eine bewusste Prüfung. Diese Einstellungen ändern keine CLI- oder Git-Rechte.',
     en: 'After reconnecting or restarting the app, only a previously idle queue with no active workflow or agent run can resume within its deadline, and only if the corresponding option was already enabled. Both auto-resume options require a deadline. Steps already started and manual pauses still require review. CLI and Git permissions stay unchanged.',
     fr: 'Après reconnexion ou redémarrage, seule une file en attente sans flux ni agent actif peut reprendre avant son échéance, si l’option correspondante était déjà activée. Les deux modes de reprise automatique exigent une heure de fin. Les étapes commencées et les pauses manuelles nécessitent toujours une vérification. Les droits CLI et Git restent inchangés.',
     'zh-CN': '网络恢复或应用重启后，仅当相应选项已提前开启、队列原本处于空闲状态且没有活动的工作流或智能体运行时，才能在截止时间前自动继续。两种自动恢复方式都需要设置结束时间。已经启动的步骤和手动暂停仍须人工检查。这些设置不会更改 CLI 或 Git 权限。',
     ru: 'После восстановления сети или перезапуска приложения до истечения срока может продолжиться лишь ранее ожидавшая очередь без активных процессов и запусков агентов, если соответствующий параметр уже был включён. Для обоих вариантов нужен срок. Начатые шаги и ручные паузы требуют отдельной проверки. Права CLI и Git не меняются.',
+  },
+  completedShort: {
+    de: '{0} Karten abgeschlossen. Agenten laufen mit deinen Benutzerrechten.',
+    en: 'Completed cards · {0}. Agents run with your permissions.',
+    fr: 'Cartes terminées · {0}. Les agents utilisent vos droits.',
+    'zh-CN': '已完成卡片 · {0}。智能体以你的权限运行。',
+    ru: 'Завершено карточек · {0}. Агенты работают с вашими правами.',
   },
   completedHint: {
     de: '{0} Karten abgeschlossen. Die Queue startet nur freie, nicht archivierte To-Do-Karten ohne bestehenden Workflow. Bewusstes Pausieren stoppt die laufenden Agenten der Queue; eine Netzpause lässt bestehende Prozesse in Ruhe. Arbeit und Protokoll bleiben erhalten. CLI-Agenten laufen mit deinen Benutzerrechten im Ordner ihrer Karte oder des Projekts; die App selbst pusht keine Git-Änderungen.',

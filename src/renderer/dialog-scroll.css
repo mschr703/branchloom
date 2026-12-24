@@ -1,9 +1,9 @@
-/* A window that scrolls as a whole keeps its round corners. The bar of the system would cover both on its side. */
-:is(.dialog, dialog)::-webkit-scrollbar { width: 12px; }
-:is(.dialog, dialog)::-webkit-scrollbar-button { display: none; }
-:is(.dialog, dialog)::-webkit-scrollbar-track { margin-block: 14px; background: transparent; }
-:is(.dialog, dialog)::-webkit-scrollbar-thumb {
+/* A window or a panel that scrolls as a whole keeps its round corners. The bar of the system would cover both on its side. */
+:is(.dialog, dialog, .ideas-side, .idea-turns)::-webkit-scrollbar { width: 12px; }
+:is(.dialog, dialog, .ideas-side, .idea-turns)::-webkit-scrollbar-button { display: none; }
+:is(.dialog, dialog, .ideas-side, .idea-turns)::-webkit-scrollbar-track { margin-block: 14px; background: transparent; }
+:is(.dialog, dialog, .ideas-side, .idea-turns)::-webkit-scrollbar-thumb {
   min-height: 32px; border: 3px solid transparent; border-radius: 8px;
   background: color-mix(in srgb, var(--muted) 55%, transparent) padding-box;
 }
-:is(.dialog, dialog)::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--text) 55%, transparent); }
+:is(.dialog, dialog, .ideas-side, .idea-turns)::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--text) 55%, transparent); }

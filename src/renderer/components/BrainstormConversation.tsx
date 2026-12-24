@@ -2,7 +2,8 @@ import { shownFailure } from '../phrase-book';
 import { useUiLanguage } from '../ui-language';
 import { agentLabels } from './agent-language';
 import { ideasCopy } from './ideas-language';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Trash2, X } from 'lucide-react';
 import { ModelAnswerText } from './ModelAnswerText';
 import { ConversationPlanButton } from './ConversationPlan';
 import { BRAINSTORM_HISTORY, BRAINSTORM_LIMIT, FEATURE_BODY, FEATURE_TITLE,
@@ -94,10 +95,13 @@ export function useBrainstorm(scope: Scope, setBusy: (busy: boolean) => void, sa
     } };
 }
 
-export function BrainstormConversation({ chat, busy, noteTitle, onOpen, canSave = true, canPlan = !chat.team, onPropose }: {
+export function BrainstormConversation({ chat, busy, noteTitle, onOpen, canSave = true, canPlan = !chat.team, onPropose, onForgetNote, children }: {
   chat: ReturnType<typeof useBrainstorm>; busy: boolean; noteTitle?: string; onOpen?: (id: string) => void; canSave?: boolean;
   canPlan?: boolean;
   onPropose?: (draft: FeatureRequest & { savedId: string }) => void;
+  onForgetNote?: () => void;
+  /** The field for the next question. */
+  children?: ReactNode;
 }) {
   const language = useUiLanguage();
   const t = ideasCopy[language];
@@ -112,14 +116,15 @@ export function BrainstormConversation({ chat, busy, noteTitle, onOpen, canSave 
     if (node) node.scrollTop = node.lastElementChild instanceof HTMLElement ? node.lastElementChild.offsetTop : node.scrollHeight;
   }, [chat.rounds.length, chat.rounds.at(-1)?.question]);
   return <div className="brainstorm">
-    {noteTitle && <p className="brainstorm-note">{t.withNote.replace('{title}', () => noteTitle)}</p>}
+    {noteTitle && <p className="brainstorm-note"><span>{t.withNote.replace('{title}', () => noteTitle)}</span>
+      {onForgetNote && <button type="button" className="icon-button" disabled={busy} title={t.clear} aria-label={t.clear} onClick={onForgetNote}><X size={15} aria-hidden="true" /></button>}</p>}
     {chat.rounds.length === 0
-      ? <p>{chat.team ? t.teamHint : t.localHint}</p>
+      ? !chat.team && !noteTitle && <p className="ideas-muted">{t.localHint}</p>
       : <>
-        <div ref={log} className="brainstorm-log" role="log" tabIndex={0} aria-label={t.private}>
+        <div ref={log} className="idea-turns brainstorm-log" role="log" tabIndex={0} aria-label={t.private}>
           {chat.rounds.map((round, index) => <article key={index}>
-            <strong>{t.you}</strong><p>{round.question}</p>
-            <strong>{agentLabels(language)('agent')}</strong><p><ModelAnswerText text={round.reply} /></p>
+            <p className="idea-question"><strong className="sr-only">{t.you}: </strong>{round.question}</p>
+            <p><strong className="sr-only">{agentLabels(language)('agent')}: </strong><ModelAnswerText text={round.reply} /></p>
             {round.features.map((feature, number) => <div key={feature.id} className="brainstorm-feature">
               {editing === feature.id && !feature.savedId ? <>
                 <label>{t.title}<input maxLength={FEATURE_TITLE} value={feature.title} disabled={busy}
@@ -144,13 +149,16 @@ export function BrainstormConversation({ chat, busy, noteTitle, onOpen, canSave 
         </div>
         <div className="brainstorm-actions">
           {canPlan && <ConversationPlanButton scope={chat.scope} disabled={busy} goal={goal} />}
-          <button type="button" className="text-button" disabled={busy} onClick={chat.reset}>{t.deleteChat}</button>
+          <button type="button" className="icon-button" title={t.deleteChat} aria-label={t.deleteChat} disabled={busy} onClick={chat.reset}><Trash2 size={16} aria-hidden="true" /></button>
         </div>
       </>}
-    <label className="brainstorm-context"><input type="checkbox" checked={chat.includeProject} disabled={busy}
-      onChange={event => chat.include(event.currentTarget.checked)} />
-      {chat.team ? t.teamContext : t.localContext}</label>
     {chat.error && <p role="alert" className="inline-error">{shownFailure(language, chat.error)}</p>}
+    {children}
+    <div className="brainstorm-foot">
+      <label className="brainstorm-context"><input type="checkbox" checked={chat.includeProject} disabled={busy}
+        onChange={event => chat.include(event.currentTarget.checked)} />{t.localContext}</label>
+      <BrainstormDisclosure team={chat.team} />
+    </div>
   </div>;
 }
 

@@ -1699,11 +1699,11 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
           <span className={status.tone === 'live' ? 'sr-only' : undefined}>{statusText}</span>
         </span>
         <button type="button" onClick={() => void refresh()} aria-label={hints.refresh} title={hints.refresh}><RefreshCw size={16} /></button>
-        <WhiteboardFullToggle full={full} /></div></div>
+        <WhiteboardFullToggle full={full} /></div>
+      {typeof notice === 'string' && notice ? <p className={notice === SAVED ? 'sr-only' : 'team-wb-notice is-note'} role="status">{t.message(notice)}</p> : null}</div>
     {error ? <p className="team-wb-error" role="alert">{inWords(t, error)}</p> : null}
     {outboxError ? <p className="team-wb-error" role="alert">{inWords(t, outboxError)}</p> : null}
     {leaveNotice}
-    {typeof notice === 'string' && notice ? <p className={notice === SAVED ? 'sr-only' : 'team-wb-notice is-note'} role="status">{t.message(notice)}</p> : null}
     <p className="sr-only" aria-live="polite">{boardId ? levelText.opened(levels.path.at(-1)!.title) : ''}</p>
     {feedback && <RequestFeedback request={feedback} onOpenCard={onOpenCard} />}
     {outboxLoading ? <p className="team-wb-outbox-loading" role="status">{t('Lokale Änderungen werden geprüft…')}</p> : outbox.length ?

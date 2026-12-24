@@ -187,7 +187,8 @@ describe('taking back own edits in the team view', () => {
     await others({ kind: 'update-node', id: price.id, expectedRevision: 0, title: 'Betrag' });
     await press('z', true);
     expect(titles()).toEqual(['Betrag']);
-    expect(find('.team-wb-notice')?.textContent).toContain('inzwischen geändert');
+    // It floats over the top of the canvas and does not push it down.
+    expect(find('.team-wb-heading > .team-wb-notice')?.textContent).toContain('inzwischen geändert');
     expect(button('Rückgängig')?.disabled).toBe(true);
     expect(button('Wiederholen')?.disabled).toBe(true);
     expect(waiting).toEqual([]);

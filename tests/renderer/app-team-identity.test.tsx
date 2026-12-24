@@ -236,6 +236,8 @@ it.each(['ended', 'revoked'])('does not mistake a sign-in for the access to a pr
   await act(async () => { await Promise.resolve(); });
   expect(host.querySelector('[data-board]')).toBeNull();
   expect(host.textContent!.includes('Dieses Projekt ist nicht mehr für dich freigegeben.')).toBe(what === 'revoked');
+  // Losing access is no success, so the message does not look like one.
+  if (what === 'revoked') expect(host.querySelector('.package-notice')!.getAttribute('data-tone')).toBe('plain');
   expect(host.textContent!.includes('Du bist vom Team abgemeldet')).toBe(what === 'ended');
 });
 

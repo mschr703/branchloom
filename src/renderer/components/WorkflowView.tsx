@@ -73,6 +73,11 @@ export function stepsFromForm(
   }));
 }
 
+/** The sentence that matters stays in sight beside its switch. The long version opens on request. */
+function QueueRule({ short, children, all }: { short: string; children: string; all?: boolean }) {
+  return <details className={all ? 'queue-rule is-general' : 'queue-rule'}><summary>{short}</summary><p>{children}</p></details>;
+}
+
 export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflow, openPlan, queueCommand, onQueueCommandHandled, onOpenCard, onOpenSession, onOpenWorktree, language: preference }: Props) {
   const plannerSection = useRef<HTMLDetailsElement>(null);
   const queueSection = useRef<HTMLDetailsElement>(null);
@@ -284,14 +289,14 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
       <label className="queue-policy"><input type="checkbox" checked={severalCards || snapshot.queue.continueBlocked === true} disabled={severalCards || snapshot.queue.state === 'running'} onChange={(event) => { const enabled = event.currentTarget.checked; void mutate(() => window.studio.setQueueContinueBlocked({ projectId: snapshot.project.id, enabled })); }} /><span>{t('continueBlocked')}{severalCards ? ` (${queueCardsText.text(language, 'bei mehreren Karten gleichzeitig immer an')})` : ''}</span></label>
       <label className="queue-policy"><input type="checkbox" checked={snapshot.queue.autoResumeIdle === true} disabled={snapshot.queue.state === 'running'} onChange={(event) => { const enabled = event.currentTarget.checked; void mutate(() => window.studio.setQueueAutoResumeIdle({ projectId: snapshot.project.id, enabled })); }} /><span>{t('autoNetwork')}</span></label>
       <label className="queue-policy"><input type="checkbox" checked={snapshot.queue.autoResumeAfterRestart === true} disabled={snapshot.queue.state === 'running'} onChange={(event) => { const enabled = event.currentTarget.checked; void mutate(() => window.studio.setQueueAutoResumeAfterRestart({ projectId: snapshot.project.id, enabled })); }} /><span>{t('autoRestart')}</span></label>
+      <QueueRule short={t('resumeShort')}>{t('resumeHint')}</QueueRule>
       <label className="queue-policy"><input type="checkbox" checked={snapshot.queue.autoTest === true} disabled={snapshot.queue.state === 'running'} onChange={(event) => { const enabled = event.currentTarget.checked; void mutate(() => window.studio.setQueueAutoTest({ projectId: snapshot.project.id, enabled, confirm: enabled })); }} /><span>{t('autoTest')}</span></label>
+      <QueueRule short={t('testsShort')}>{t('testsHint')}</QueueRule>
       <label className="queue-policy"><input type="checkbox" checked={snapshot.queue.autoQa === true} disabled={snapshot.queue.state === 'running'} onChange={(event) => { const enabled = event.currentTarget.checked; void mutate(() => window.studio.setQueueAutoQa({ projectId: snapshot.project.id, enabled, confirm: enabled })); }} /><span>{t('autoPreview')}</span></label>
+      <QueueRule short={t('browserShort')}>{t('browserHint')}</QueueRule>
       <label className="queue-policy"><input type="checkbox" checked={snapshot.queue.autoApproveRouteSteps === true} disabled={snapshot.queue.state === 'running'} onChange={(event) => { const enabled = event.currentTarget.checked; if (enabled && !window.confirm(t('preapproveQuestion'))) { event.currentTarget.checked = false; return; } void mutate(() => window.studio.setQueueAutoApproveRouteSteps({ projectId: snapshot.project.id, enabled, confirm: enabled })); }} /><span>{t('preapprove')}</span></label>
       <label className="queue-policy"><input type="checkbox" checked={snapshot.queue.autoIntegrateUnreviewed === true} disabled={snapshot.queue.state === 'running'} onChange={(event) => { const enabled = event.currentTarget.checked; if (enabled && !window.confirm(t('integrateQuestion'))) { event.currentTarget.checked = false; return; } void mutate(() => window.studio.setQueueAutoIntegrateUnreviewed({ projectId: snapshot.project.id, enabled, confirm: enabled })); }} /><span>{t('integrate')}</span></label>
-      <p className="section-copy">{t('testsHint')}</p>
-      <p className="section-copy">{t('browserHint')}</p>
-      <p className="section-copy">{t('resumeHint')}</p>
-      <p className="section-copy">{t('completedHint', snapshot.queue.completedCount)}</p>
+      <QueueRule all short={t('completedShort', snapshot.queue.completedCount)}>{t('completedHint', snapshot.queue.completedCount)}</QueueRule>
       <QueueNextCards outlook={outlook} error={outlookAnswer?.projectId === snapshot.project.id ? outlookAnswer.error : null} language={language} />
       {!hasTodoColumn ? <p className="inline-note" role="status">{t('requiresTodo')}</p> : null}
       {snapshot.queue.pauseReason ? <p className="inline-note" role="status">{shownFailure(language, snapshot.queue.pauseReason)}</p> : null}

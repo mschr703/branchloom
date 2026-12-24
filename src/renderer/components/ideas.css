@@ -1,4 +1,4 @@
-.ideas-page { max-width: 1500px; margin: 0 auto; padding: 0 clamp(20px, 3vw, 48px) 60px; color: var(--text); }
+.ideas-page { container: ideas / inline-size; max-width: 1500px; margin: 0 auto; padding: 0 clamp(20px, 3vw, 48px) 60px; color: var(--text); }
 .ideas-heading { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 20px 0 12px; border-bottom: 1px solid var(--border); }
 .ideas-heading h2 { margin: 0 auto 0 0; font-size: 21px; font-weight: 580; }
 .ideas-heading p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.5; }
@@ -31,6 +31,9 @@
 .ideas-title-option input { min-height: 38px; font-size: 13px; }
 .ideas-dirty { color: var(--muted); font-size: 12px; white-space: nowrap; padding-top: 10px; }
 .ideas-editor-foot .primary-button { min-height: 39px; white-space: nowrap; }
+.ideas-capture { display: block; width: 100%; min-height: 61px; padding: 0; border: 0; border-bottom: 1px solid var(--border); background: transparent; color: var(--muted); font-size: 17px; text-align: left; cursor: text; }
+.ideas-capture:enabled:hover { color: var(--text); }
+.ideas-capture:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .ideas-editor.compact { padding: 8px 0; }
 .ideas-editor.compact .ideas-editor-head, .ideas-editor.compact .ideas-editor-foot { display: none; }
 :root[data-theme] .ideas-editor.compact .ideas-note-field textarea { min-height: 44px; height: 44px; padding: 8px 0; resize: none; font-size: 17px; }
@@ -42,8 +45,9 @@
 .ideas-stage-filter button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .ideas-stage-filter span { font-variant-numeric: tabular-nums; opacity: .8; }
 
-.ideas-flow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(290px, 340px); gap: clamp(28px, 4vw, 56px); padding-top: 20px; align-items: start; }
-.ideas-shelf { min-width: 0; }
+.ideas-flow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(340px, 32%); gap: 28px; align-items: start; }
+.ideas-main { min-width: 0; }
+.ideas-shelf { padding-top: 20px; }
 .ideas-shelf-head { margin-bottom: 16px; }
 .ideas-shelf-head h3 { margin: 0; font-size: 17px; font-weight: 650; }
 .ideas-shelf-head h3 span { margin-left: 6px; color: var(--muted); font-size: 13px; font-weight: 450; font-variant-numeric: tabular-nums; }
@@ -87,29 +91,73 @@
 .ideas-note-actions button { display: inline-flex; align-items: center; gap: 3px; min-height: 24px; padding: 2px 0; font-size: 13px; white-space: nowrap; }
 .ideas-muted { margin: 16px 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
 
-.ideas-conversation { min-height: 280px; padding: 2px 0 0 28px; border-left: 1px solid var(--border); transition: background-color 140ms ease-out, border-color 140ms ease-out; }
-.ideas-conversation.drop-active { background: var(--surface-2); border-color: var(--accent); }
-.ideas-conversation-head { display: flex; align-items: center; gap: 10px; }
-.ideas-conversation-head svg { color: var(--accent); }
-.ideas-conversation-head h3 { margin: 0; font-size: 21px; font-weight: 650; letter-spacing: -.03em; }
-.ideas-drop-instruction { margin: 21px 0 25px; max-width: 34ch; color: var(--muted); font-size: 14px; line-height: 1.55; }
+/* The conversation, or the note that is open. It stays in view while the list scrolls, and it fits below the page heading before anything scrolled. */
+.ideas-side {
+  position: sticky; top: 16px; box-sizing: border-box; min-width: 0; max-height: calc(100dvh - var(--ideas-above, 152px)); margin-top: 16px; overflow-y: auto; overscroll-behavior: contain;
+  padding: 16px 18px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); transition: background-color 140ms ease-out, border-color 140ms ease-out;
+}
+.ideas-side.drop-active { background: var(--surface-2); border-color: var(--accent); }
+.ideas-open { outline: 0; }
+.ideas-open .ideas-editor { padding: 0 0 14px; }
+.ideas-open .ideas-editor-head { gap: 8px; margin-bottom: 8px; }
+.ideas-open .ideas-editor-head h3 { margin-right: auto; color: var(--muted); font-size: 13px; font-weight: 500; letter-spacing: 0; }
+.ideas-open .ideas-editor-head select { min-height: 32px; padding: 3px 8px; font-size: 13px; }
+:root[data-theme] .ideas-open-close { width: 32px; min-width: 32px; height: 32px; min-height: 32px; margin-right: -6px; padding: 0; border: 0; background: transparent; color: var(--soft); }
+:root[data-theme] .ideas-open-close:enabled:hover { background: var(--surface-3, var(--surface-2)); color: var(--text); }
+:root[data-theme] .ideas-open :is(.ideas-open-title, .ideas-note-field textarea) {
+  display: block; box-sizing: border-box; width: calc(100% + 16px); margin: 0 -8px; padding: 6px 7px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--text); box-shadow: none;
+  transition: border-color 120ms ease-out;
+}
+:root[data-theme] .ideas-open .ideas-open-title { font-size: 17px; font-weight: 620; line-height: 1.35; }
+:root[data-theme] .ideas-open .ideas-note-field textarea { field-sizing: content; min-height: 56px; max-height: 38vh; margin-top: 2px; resize: none; font-size: 14px; line-height: 1.55; }
+:root[data-theme] .ideas-open :is(.ideas-open-title, .ideas-note-field textarea):enabled:hover { border-color: var(--border); }
+:root[data-theme] .ideas-open :is(.ideas-open-title, .ideas-note-field textarea):focus { border-color: var(--focus); box-shadow: 0 0 0 1px var(--focus); outline: 0; }
+.ideas-open-origin { margin: 8px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.ideas-open .ideas-editor-foot { align-items: center; padding-top: 4px; }
+.ideas-open > .ideas-conversation { padding: 14px 0; }
+.ideas-open .ideas-dirty { padding: 0; }
+.ideas-open .ideas-editor-foot button { min-height: 36px; }
+.ideas-open .ideas-convert { display: grid; gap: 10px; margin: 0; padding: 14px 0; }
+.ideas-open :is(.ideas-convert, .idea-split) h3 { margin: 0; font-size: 14px; }
+.ideas-open .ideas-convert-controls { display: grid; grid-template-columns: 1fr 1fr; }
+.ideas-open .ideas-convert-controls select { width: 100%; min-width: 0; }
+.ideas-open .ideas-convert-controls :is(button, small) { grid-column: 1 / -1; }
+.ideas-open .ideas-convert button { justify-content: center; }
+.ideas-open .ideas-placement-draft { margin: 0 0 14px; }
+.ideas-open .ideas-conversion-preview { flex-direction: column; margin-bottom: 14px; padding: 14px; border-radius: 8px; }
+.ideas-open .ideas-conversion-preview .ideas-conversion-actions { justify-content: flex-end; }
+.ideas-open .ideas-feedback { margin: 0 0 14px; }
+.ideas-open .ideas-synthesis-sources { padding: 0 0 14px; border: 0; }
+.ideas-open .idea-split { gap: 10px; padding: 14px 0; }
+.ideas-open .idea-split-parts { grid-template-columns: 1fr; }
+.ideas-open .ideas-similar { padding-top: 12px; }
+/* Nothing is open: the questions and answers scroll, the field for the next question stays in view. */
+.ideas-side:not(.has-note) { display: flex; flex-direction: column; }
+.ideas-side:not(.has-note) :is(.ideas-conversation, .brainstorm):has(> .brainstorm, > .brainstorm-log) { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; }
+.ideas-side:not(.has-note) .brainstorm-log { flex: 0 1 auto; min-height: 120px; max-height: none; }
+/* In a narrow window the open note lies over the list, at the place where the person is reading. */
+@container ideas (max-width: 820px) {
+  .ideas-flow { grid-template-columns: minmax(0, 1fr); }
+  .ideas-side:not(.has-note) { position: static; max-height: none; }
+  .ideas-side:not(.has-note) .brainstorm-log { max-height: min(460px, 50vh); }
+  .ideas-flow:has(> .has-note) > * { grid-area: 1 / 1; }
+  .ideas-side.has-note { z-index: 5; justify-self: end; width: min(440px, 100%); height: calc(100dvh - var(--ideas-above, 152px)); box-shadow: 0 8px 36px #0003; }
+}
+@media (max-width: 600px) { .ideas-side { --ideas-above: 192px; top: 8px; } }
+@media (prefers-reduced-motion: no-preference) {
+  .ideas-open { animation: ideas-open-enter 180ms cubic-bezier(.2, 0, 0, 1); }
+  @keyframes ideas-open-enter { from { opacity: .1; translate: 14px 0; } 60% { opacity: 1; } }
+}
+.ideas-conversation { display: grid; gap: 12px; min-width: 0; }
+.ideas-conversation > h3 { margin: 0; font-size: 15px; font-weight: 620; }
+.ideas-conversation > .brainstorm { margin: 0; }
 .ideas-conversation-subject { margin: 10px 0 18px; color: var(--soft); font-size: 13px; line-height: 1.45; }
-.ideas-turns { display: grid; gap: 12px; max-height: 320px; overflow-y: auto; margin-bottom: 16px; }
-.ideas-turn { padding-left: 12px; border-left: 2px solid var(--border); overflow-wrap: anywhere; }
-.ideas-turn.assistant { border-color: var(--accent); }
-.ideas-turn strong { color: var(--muted); font-size: 12px; }
-.ideas-turn p { margin: 4px 0 0; white-space: pre-wrap; font-size: 13px; line-height: 1.5; }
-.ideas-ask { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--border); }
-.ideas-ask label { display: grid; gap: 7px; color: var(--soft); font-size: 12px; }
-.ideas-ask textarea { width: 100%; resize: vertical; font-size: 13px; line-height: 1.45; }
-.ideas-ask textarea:is(:focus, :not(:placeholder-shown)) { min-height: 150px; }
-.ideas-ask .secondary-button { justify-self: end; display: inline-flex; align-items: center; gap: 7px; }
-.ideas-disclosure { margin-top: 19px; color: var(--muted); font-size: 11px; line-height: 1.5; }
+.ideas-disclosure { color: var(--muted); font-size: 12px; line-height: 1.5; }
 .ideas-disclosure summary { cursor: pointer; width: max-content; max-width: 100%; }
 .ideas-disclosure p { margin: 9px 0 0; }
 .ideas-selection-discussion { display: grid; justify-items: start; gap: 14px; padding-top: 6px; }
 .ideas-selection-discussion > .ideas-conversation-subject { margin: 0; }
-.ideas-selection-discussion > .ideas-turns, .ideas-selection-discussion > .ideas-ask { width: 100%; }
+.ideas-selection-discussion > :is(.idea-turns, .ideas-ask) { width: 100%; }
 .ideas-selection-preview { width: 100%; padding: 14px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
 .ideas-selection-preview h4 { margin: 0 0 10px; font-size: 13px; }
 .ideas-selection-preview ol { display: grid; gap: 8px; margin: 0; padding-left: 22px; }
@@ -170,6 +218,5 @@
 .ideas-feedback { margin: 16px 0 0; padding: 10px 12px; border-left: 3px solid var(--accent); background: var(--surface-2); font-size: 13px; }
 .ideas-feedback.error { border-color: var(--danger); color: var(--danger); }
 
-@media (max-width: 1080px) { .ideas-flow { grid-template-columns: 1fr; } .ideas-conversation { min-height: 0; padding: 22px 0 0; border-left: 0; border-top: 1px solid var(--border); } }
 @media (max-width: 700px) { .ideas-page { padding: 0 16px 42px; } .ideas-heading { align-items: start; flex-direction: column; } .ideas-editor-head { align-items: start; } .ideas-editor-meta { flex-wrap: wrap; justify-content: flex-end; } .ideas-shelf-head { align-items: start; flex-direction: column; } .ideas-shelf-controls { width: 100%; } .ideas-shelf-controls { flex: none; justify-content: flex-start; } .ideas-shelf-controls .ideas-search-label { flex: 1 1 100%; max-width: none; } .ideas-shelf-controls label:not(.ideas-search-label) { display: grid; flex: 1 1 40%; gap: 4px; min-width: 0; } .ideas-shelf-controls label select { width: 100%; min-width: 0; max-width: none; } .ideas-note { grid-template-columns: 36px minmax(0, 1fr); padding: 12px 0 8px 4px; } .ideas-note-foot { grid-column: 2; justify-items: start; } .ideas-note.arranging { grid-template-columns: 36px minmax(0, 1fr) 44px; } .ideas-note.arranging .ideas-note-foot { grid-column: 2; } .ideas-note-move { grid-column: 3; grid-row: 1 / span 2; flex-direction: column; margin-top: -8px; } :root[data-theme] .ideas-note-move .icon-button { width: 44px; min-width: 44px; height: 44px; min-height: 44px; } .ideas-note-foot small { max-width: 100%; } .ideas-note-actions { justify-content: flex-start; } .ideas-note-actions button { min-height: 40px; font-size: 13px; } .ideas-note-select { width: 36px; height: 44px; margin-top: -10px; } .ideas-shelf-controls input, .ideas-shelf-head select { min-height: 44px; } .ideas-note-field textarea { font-size: 17px; } .ideas-editor-foot { align-items: end; flex-wrap: wrap; } .ideas-editor-foot .primary-button { margin-left: auto; } .ideas-convert { align-items: stretch; flex-direction: column; } .ideas-convert-controls, .ideas-conversion-preview { flex-wrap: wrap; } }
-@media (prefers-reduced-motion: reduce) { .ideas-conversation { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .ideas-side { transition: none; } }

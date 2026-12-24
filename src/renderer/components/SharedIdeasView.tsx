@@ -1,14 +1,14 @@
 import { useUiLanguage } from '../ui-language';
 import { ideasCopy } from './ideas-language';
 import { useEffect, useLayoutEffect, useState } from 'react';
-import { ArrowUpRight, PenLine, Send } from 'lucide-react';
+import { ArrowUpRight, PenLine } from 'lucide-react';
 import { BRAINSTORM_QUESTION, type FeatureRequest } from '../../shared/brainstorm';
 import type { TeamWhiteboardSnapshot } from '../../shared/team-whiteboard';
 import { readConfirmedProject } from './useTeamProjectRead';
 import { TeamWhiteboardBatch } from './TeamWhiteboardBatch';
 import type { AgentPreset } from '../../shared/types';
-import { BrainstormConversation, BrainstormDisclosure, useBrainstorm } from './BrainstormConversation';
-import { ConversationAgentSetup } from './ConversationAgentSetup';
+import { BrainstormConversation, useBrainstorm } from './BrainstormConversation';
+import { IdeaComposer } from './IdeaComposer';
 import { HostedDraftPreview } from './HostedDraftPreview';
 import { ProjectPlanningButton, planningLimitation } from './ProjectPlanning';
 import { TeamTrelloImport, type TeamTrelloReceipt } from './TeamTrelloImport';
@@ -41,7 +41,6 @@ function TeamIdeas({ workspaceId, projectId, onOpenAgents, onOpenWhiteboard, onO
   const key = JSON.stringify([workspaceId, projectId, access.memberId]);
   const [message, setMessage] = useState(questions.get(key) ?? '');
   const [agents, setAgents] = useState<AgentPreset[] | null>();
-  const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [writing, setWriting] = useState(false);
   const [shared, setShared] = useState<{ id: string; title: string }>();
@@ -56,7 +55,7 @@ function TeamIdeas({ workspaceId, projectId, onOpenAgents, onOpenWhiteboard, onO
         const value = await window.studio.agents();
         if (active) setAgents(value);
       } catch {
-        if (active) { setReady(false); setAgents(null); }
+        if (active) setAgents(null);
       }
     }
     void loadAgents();
@@ -81,7 +80,7 @@ function TeamIdeas({ workspaceId, projectId, onOpenAgents, onOpenWhiteboard, onO
     if (text) questions.set(key, text);
   }
   async function send() {
-    if (!ready || busy || !message.trim()) return;
+    if (busy || !message.trim()) return;
     if (await chat.ask(message)) remember('');
   }
   async function propose(item: FeatureRequest & { savedId: string }) {
@@ -142,23 +141,16 @@ function TeamIdeas({ workspaceId, projectId, onOpenAgents, onOpenWhiteboard, onO
     <h2>{t.private}</h2>
     <p>{access.writable ? t.privacy :
       t.readOnly}</p>
-    {agents ? <ConversationAgentSetup scope={{ role: 'ideas', projectId, team }} agents={agents} onReadyChange={setReady}
-      onOpenAgents={onOpenAgents} disabled={busy} /> : <p role="status">{agents === null
-        ? t.agentError : t.loadingAgents}</p>}
     <BrainstormConversation chat={chat} busy={busy} onOpen={onOpenWhiteboard} canSave={access.writable}
-      canPlan={access.plan} onPropose={access.propose ? item => void propose(item) : undefined} />
+      canPlan={access.plan} onPropose={access.propose ? item => void propose(item) : undefined}>
+      {agents ? <IdeaComposer agents={agents} scope={{ role: 'ideas', projectId, team }} value={message} limit={BRAINSTORM_QUESTION} label={t.message}
+        placeholder={t.brainstorm} send={t.askPrivate} busy={busy} onChange={remember} onAsk={send} onOpenAgents={onOpenAgents} />
+        : <p role="status">{agents === null ? t.agentError : t.loadingAgents}</p>}
+    </BrainstormConversation>
     {problem && <p role="alert">{t.missing}</p>}
     {proposal && access.propose && <TeamWhiteboardBatch workspaceId={workspaceId} projectId={projectId}
       memberId={access.memberId} snapshot={proposal.snapshot} ids={[proposal.id]} accept={false} disabled={false}
       onClose={() => setProposal(undefined)} onBusyChange={setBusy} refresh={async () => setPublished(crypto.randomUUID())} />}
-    <form className="ideas-ask" onSubmit={event => { event.preventDefault(); void send(); }}>
-      <label>{t.message}<textarea rows={3} value={message} maxLength={BRAINSTORM_QUESTION} onChange={event => remember(event.target.value)}
-        placeholder={t.brainstorm} disabled={busy} /></label>
-      <button type="submit" className="secondary-button" disabled={!ready || busy || !message.trim()}>
-        <Send size={16} aria-hidden />{busy ? t.wait : t.askPrivate}
-      </button>
-    </form>
-    <BrainstormDisclosure team />
   </section>;
 }
 

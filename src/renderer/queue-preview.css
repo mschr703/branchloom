@@ -7,3 +7,10 @@
 .queue-policy input{width:16px;height:16px;margin:0;accent-color:var(--accent);flex:none}
 .queue-policy input:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 .queue-policy:has(input:disabled){cursor:default;opacity:.65}
+.queue-rule{max-width:74ch;margin:0 0 10px 25px;font-size:13px;line-height:1.5;color:var(--muted)}
+.queue-rule>summary{width:fit-content;max-width:100%;padding:2px 0;border-radius:4px;cursor:pointer}
+.queue-rule>summary:hover{color:var(--text)}
+.queue-rule>summary:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.queue-rule>p{margin:4px 0 0}
+.queue-rule.is-general{margin:16px 0 0}
+.wf-queue-disclosure .workflow-card>p:first-child{margin-bottom:12px}

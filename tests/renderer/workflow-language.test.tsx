@@ -47,3 +47,22 @@ it.each([
     expect(host.querySelector('.workflow-plan-citations')?.textContent).toContain('To Do');
     expect(workflowPauseCopy('approval', language).action).toBe(approve);
   });
+
+it.each(['de', 'en', 'fr', 'zh-CN', 'ru'] as const)('keeps the long rules of the queue folded in %s, each with its most important sentence beside its switch', language => {
+  const host = document.createElement('main');
+  host.innerHTML = renderToStaticMarkup(<UiLanguageContext.Provider value={language}>
+    <WorkflowView snapshot={{ ...snapshot, queue: { ...snapshot.queue, completedCount: 7 } }} mutate={vi.fn()} />
+  </UiLanguageContext.Provider>);
+  const rules = [...host.querySelectorAll<HTMLDetailsElement>('#workflow-queue .queue-rule')];
+  expect(rules).toHaveLength(4);
+  for (const rule of rules) {
+    expect(rule.open).toBe(false);
+    const short = rule.querySelector('summary')!.textContent!, long = rule.querySelector('p')!.textContent!;
+    expect(short.length).toBeGreaterThan(5);
+    expect(long.length).toBeGreaterThan(short.length);
+  }
+  for (const part of ['summary', 'p']) expect(new Set(rules.map(rule => rule.querySelector(part)!.textContent)).size).toBe(4);
+  // Each one follows the switches that it explains, the last one closes the list.
+  expect(rules.slice(0, 3).map(rule => rule.previousElementSibling!.className)).toEqual(['queue-policy', 'queue-policy', 'queue-policy']);
+  expect(rules[3]!.querySelector('summary')!.textContent).toContain('7');
+});

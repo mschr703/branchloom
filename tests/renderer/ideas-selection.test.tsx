@@ -128,8 +128,9 @@ it('reviews two sources and saves an edited synthesis only after a second previe
 });
 
 it('keeps the question field at its height when the pointer leaves it, so the first click on the button counts', () => {
+  document.documentElement.dataset.theme = 'light';
   const style = document.createElement('style');
-  style.textContent = readFileSync(resolve(__dirname, '../../src/renderer/components/ideas.css'), 'utf8');
+  style.textContent = readFileSync(resolve(__dirname, '../../src/renderer/components/idea-composer.css'), 'utf8');
   document.head.append(style);
   document.body.innerHTML = '<form class="ideas-ask"><textarea placeholder="Question"></textarea><button>Discuss</button></form>';
   const field = document.querySelector('textarea')!;
@@ -137,13 +138,12 @@ it('keeps the question field at its height when the pointer leaves it, so the fi
   // jsdom keeps computed styles until the document changes, focus and typing alone do not count.
   const height = () => { document.body.dataset.step = String(++step); return getComputedStyle(field).minHeight; };
   try {
-    expect(height()).not.toBe('150px');
+    const before = height();
+    expect(before).toBe('40px');
     field.focus();
-    expect(height()).toBe('150px');
+    expect(height()).toBe(before);
     field.value = 'How do they fit?';
     document.querySelector('button')!.focus();
-    expect(height()).toBe('150px');
-    field.value = '';
-    expect(height()).not.toBe('150px');
-  } finally { style.remove(); }
+    expect(height()).toBe(before);
+  } finally { style.remove(); delete document.documentElement.dataset.theme; }
 });

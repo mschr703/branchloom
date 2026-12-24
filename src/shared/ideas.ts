@@ -81,9 +81,16 @@ export const compareIdeas = (sort: IdeaSort) => (a: Pick<Idea, 'id' | 'updatedAt
   (sort === 'own' ? (a.position ?? -1) - (b.position ?? -1) : 0) || (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : a.id < b.id ? 1 : -1);
 
 /** The text without the source lines that an import adds below the description. */
-export function ideaText({ body, trelloList }: Pick<Idea, 'body' | 'trelloList'>): string {
+export function ideaText(idea: Pick<Idea, 'body' | 'trelloList'>): string {
+  const { text, source } = ideaTextParts(idea);
+  return source ? text.trimEnd() : text;
+}
+
+/** The origin of an imported note stands below its text. Both together are the body again, with a blank line between them. */
+export function ideaTextParts({ body, trelloList }: Pick<Idea, 'body' | 'trelloList'>): { text: string; source: string } {
   const lines = trelloList === undefined ? -1 : body.lastIndexOf('Trello-Liste: ' + trelloList);
-  return lines < 0 || /\n\n/.test(body.slice(lines).trim()) ? body : body.slice(0, lines).trimEnd();
+  return lines < 0 || /\n\n/.test(body.slice(lines).trim()) ? { text: body, source: '' }
+    : { text: body.slice(0, lines).replace(/\n{1,2}$/, ''), source: body.slice(lines) };
 }
 
 export interface IdeaReply {

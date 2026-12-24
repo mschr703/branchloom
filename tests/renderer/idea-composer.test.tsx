@@ -1,0 +1,212 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { IdeasView } from '../../src/renderer/components/IdeasView';
+import { SharedIdeasView } from '../../src/renderer/components/SharedIdeasView';
+import { ideasCopy } from '../../src/renderer/components/ideas-language';
+import type { Idea } from '../../src/shared/ideas';
+import type { ProjectSnapshot } from '../../src/shared/types';
+
+const projectId = 'garden', t = ideasCopy.de;
+const agent = (id: string, name: string, more: object = {}) => ({ id, name, kind: 'codex', command: 'codex-' + id, args: [], model: null, enabled: true, ...more });
+const one = agent('one', 'Codex'), two = agent('two', 'Claude Code', { kind: 'claude', role: 'planning' });
+const idea = { id: 'a', projectId, title: 'Water', body: 'Daily', category: 'idea', turns: [], cardId: null, acceptedPlanNodeId: null, mergedIntoIdeaId: null,
+  createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' } satisfies Idea;
+const nobody = { settings: { agentId: null }, workflowId: null, overrideId: null };
+let host: HTMLElement, root: Root, order: string[];
+
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  host = document.body.appendChild(document.createElement('main'));
+  root = createRoot(host); order = [];
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  document.body.replaceChildren(); vi.unstubAllGlobals(); vi.restoreAllMocks();
+});
+
+function api(more: object = {}) {
+  const studio = {
+    ideas: async () => [idea],
+    conversationAgent: vi.fn(async () => nobody as object),
+    saveConversationAgent: vi.fn(async ({ agentId }: { agentId: string }) => { order.push('choose ' + agentId); return { settings: { agentId }, workflowId: null, overrideId: agentId }; }),
+    brainstormIdeas: vi.fn(async () => { order.push('ask'); return { reply: 'Sure.', features: [] }; }),
+    workflowAgentSettings: vi.fn(async () => ({ agentId: null, model: null, effort: null })),
+    saveWorkflowAgentSettings: vi.fn(async (input: { agentId: string }) => { order.push('choose ' + input.agentId); return input; }),
+    discussIdea: vi.fn(async () => { order.push('ask'); return { reply: 'How often?', suggestedTitle: '', suggestedBody: '', suggestedCategory: null }; }),
+    ...more,
+  };
+  vi.stubGlobal('studio', studio);
+  return studio;
+}
+const snapshot = (agents: object[]) => ({ project: { id: projectId, name: 'Garden', path: '/garden', createdAt: '' },
+  columns: [], cards: [], agents, sessions: [], workflows: [], notes: [], queue: { state: 'off' } }) as unknown as ProjectSnapshot;
+const local = (agents: object[], props: object = {}) => act(async () => { root.render(<IdeasView snapshot={snapshot(agents)} mutate={async action => action()} onOpenCard={() => undefined} {...props} />); });
+const at = <E extends HTMLElement>(css: string) => document.querySelector<E>(css);
+const click = (css: string) => act(async () => at(css)!.click());
+const field = () => at<HTMLTextAreaElement>('.ideas-ask textarea')!;
+const type = (value: string) => act(async () => {
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field(), value);
+  field().dispatchEvent(new Event('input', { bubbles: true }));
+});
+const enter = (more: KeyboardEventInit = {}) => act(async () => { field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...more })); });
+const send = () => at<HTMLButtonElement>('.ideas-ask button[type=submit]')!;
+const chip = () => at<HTMLButtonElement>('.ideas-ask .project-agent-trigger')!;
+
+it('asks at once with an agent that is named before, and stores it with the first question', async () => {
+  const studio = api();
+  await local([one, two]);
+  expect(chip().textContent).toBe('Claude Code');
+  expect(at('.conversation-agent')).toBeNull();
+  expect(send().disabled).toBe(true);
+  await type('What next?');
+  expect(studio.saveConversationAgent).not.toHaveBeenCalled();
+  await enter();
+  expect(order).toEqual(['choose two', 'ask']);
+  expect(studio.saveConversationAgent).toHaveBeenCalledExactlyOnceWith({ scope: { role: 'ideas', projectId }, agentId: 'two' });
+  expect(field().value).toBe('');
+  await type('And then?');
+  await click('.ideas-ask button[type=submit]');
+  expect(order).toEqual(['choose two', 'ask', 'ask']);
+});
+
+it.each(['stays', 'goes elsewhere'])('returns to the field after the answer only when the person %s', async where => {
+  let answer!: (value: object) => void;
+  api({ brainstormIdeas: () => new Promise(resolve => { answer = resolve; }) });
+  await local([two]);
+  // A browser takes the focus from a locked field. jsdom does not, so nothing has the focus from the start.
+  await type('What next?');
+  await enter();
+  expect(field().disabled).toBe(true);
+  const search = at<HTMLInputElement>('.ideas-search-label input')!;
+  if (where !== 'stays') search.focus();
+  await act(async () => answer({ reply: 'Sure.', features: [] }));
+  expect(document.activeElement).toBe(where === 'stays' ? field() : search);
+});
+
+it('closes the small window of the agent as soon as the question is on its way', async () => {
+  api({ brainstormIdeas: () => new Promise(() => undefined) });
+  await local([two]);
+  await type('What next?');
+  await click('.ideas-ask .project-agent-trigger');
+  expect(at('.project-agent-picker')).not.toBeNull();
+  await enter();
+  expect(at('.project-agent-picker')).toBeNull();
+});
+
+it('sends nothing when the choice cannot be stored, and keeps the question', async () => {
+  const studio = api({ saveConversationAgent: vi.fn(async () => { throw new Error('locked'); }) });
+  await local([two]);
+  await type('What next?');
+  await enter();
+  expect(studio.brainstormIdeas).not.toHaveBeenCalled();
+  expect(field().value).toBe('What next?');
+  expect(field().disabled).toBe(false);
+  expect(host.querySelectorAll('[role=alert]')).toHaveLength(1);
+});
+
+it('never replaces an agent that was chosen and is gone', async () => {
+  const studio = api({ conversationAgent: async () => ({ settings: { agentId: 'gone' }, workflowId: 'gone', overrideId: null }) });
+  await local([two]);
+  expect(chip().textContent).toBe('Agent auswählen');
+  await type('What next?');
+  await enter();
+  expect(send().disabled).toBe(true);
+  expect([studio.saveConversationAgent, studio.brainstormIdeas].map(call => call.mock.calls.length)).toEqual([0, 0]);
+});
+
+it('chooses another agent in the small window and returns to it afterwards', async () => {
+  const studio = api();
+  await local([one, two]);
+  await click('.ideas-ask .project-agent-trigger');
+  const picker = at('.project-agent-picker')!;
+  const select = picker.querySelector('select')!;
+  await act(async () => { select.value = 'one'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+  await act(async () => picker.querySelector<HTMLButtonElement>('.secondary-button')!.click());
+  expect(studio.saveConversationAgent).toHaveBeenCalledExactlyOnceWith({ scope: { role: 'ideas', projectId }, agentId: 'one' });
+  expect(at('.project-agent-picker')).toBeNull();
+  expect(chip().textContent).toBe('Codex');
+  expect(document.activeElement).toBe(chip());
+});
+
+it('forgets a choice that was only looked at', async () => {
+  api({ conversationAgent: async () => ({ settings: { agentId: 'one' }, workflowId: null, overrideId: 'one' }) });
+  await local([one, two]);
+  await click('.ideas-ask .project-agent-trigger');
+  const select = at('.project-agent-picker')!.querySelector('select')!;
+  await act(async () => { select.value = 'two'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+  await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+  expect(at('.project-agent-picker')).toBeNull();
+  await type('What next?');
+  expect(send().disabled).toBe(false);
+  expect(chip().textContent).toBe('Codex');
+});
+
+it('writes a new line instead of sending while a word is being composed', async () => {
+  const studio = api();
+  await local([two]);
+  await type('What next?');
+  await enter({ isComposing: true });
+  await enter({ shiftKey: true });
+  await enter({ repeat: true });
+  expect(studio.brainstormIdeas).not.toHaveBeenCalled();
+});
+
+it('talks about the open note with the agent of the workflow and shows the conversation in the note', async () => {
+  const studio = api();
+  vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockImplementation(function (this: HTMLElement) { return 40 * [...this.parentElement!.children].indexOf(this); });
+  await local([two]);
+  await click('.ideas-note-open');
+  expect(host.querySelectorAll('.ideas-ask')).toHaveLength(1);
+  expect(at('.ideas-open')!.contains(field())).toBe(true);
+  expect(chip().textContent).toBe('Claude Code');
+  await type('How often?');
+  await enter();
+  expect(order).toEqual(['choose two', 'ask']);
+  expect(studio.saveWorkflowAgentSettings).toHaveBeenCalledExactlyOnceWith({ agentId: 'two', model: null, effort: null });
+  expect(studio.saveConversationAgent).not.toHaveBeenCalled();
+  expect([...host.querySelectorAll('.idea-turns p')].map(item => item.textContent)).toEqual(['Du: How often?', 'Agent: How often?']);
+  // The answer begins at the top of its own area, however long the talk is.
+  expect(at('.idea-turns')!.scrollTop).toBe(40);
+});
+
+it('says in one short line what may go along and keeps the full list one click away', async () => {
+  api();
+  await local([two]);
+  expect(at('.brainstorm-context')!.textContent).toBe(t.localContext);
+  expect(t.localContext.length).toBeLessThan(25);
+  expect(at('.ideas-disclosure')!.textContent).toContain('300 Kartentitel');
+});
+
+it('asks privately in the team with the same field', async () => {
+  const studio = api({
+    teamWorkspace: async () => ({ member: { workspaceId: 'w', id: 'm' }, projects: [{ id: projectId, canEditDraft: true }] }), agents: async () => [two],
+  });
+  await act(async () => { root.render(<SharedIdeasView workspaceId="w" projectId={projectId} />); });
+  expect(chip().textContent).toBe('Claude Code');
+  await type('What next?');
+  await enter();
+  const team = { workspaceId: 'w', expectedMemberId: 'm' };
+  expect(studio.saveConversationAgent).toHaveBeenCalledExactlyOnceWith({ scope: { role: 'ideas', projectId, team }, agentId: 'two' });
+  expect(studio.brainstormIdeas).toHaveBeenCalledExactlyOnceWith({ projectId, team, includeProject: false, turns: [{ role: 'user', text: 'What next?' }] });
+});
+
+it('lets a question about a changed note be written, but sends it only after the note is saved', async () => {
+  const studio = api();
+  await local([two]);
+  await click('.ideas-note-open');
+  await click('.ideas-note-select input');
+  const text = at<HTMLTextAreaElement>('.ideas-note-field textarea')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(text, 'Twice a day');
+    text.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await type('Is that too much?');
+  expect(document.body.textContent).toContain(t.saveFirst);
+  expect(send().disabled).toBe(true);
+  await enter();
+  expect(order).toEqual([]);
+  expect(studio.saveConversationAgent).not.toHaveBeenCalled();
+  expect(field().value).toBe('Is that too much?');
+});

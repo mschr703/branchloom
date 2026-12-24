@@ -12,7 +12,7 @@ import type { LanguagePreference } from '../../src/renderer/language';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
 import type { Idea } from '../../src/shared/ideas';
 import type { IdeaMatchPreview } from '../../src/shared/idea-matches';
-import type { Column, TrelloIdeaComparison, TrelloImportCard, TrelloImportPreview } from '../../src/shared/types';
+import type { AgentPreset, Column, TrelloIdeaComparison, TrelloImportCard, TrelloImportPreview } from '../../src/shared/types';
 
 const languages = ['en', 'fr', 'zh-CN', 'ru'] as const;
 type Seen = Set<string>;
@@ -158,20 +158,21 @@ async function matchTour(language: LanguagePreference): Promise<Seen> {
 
 async function selectionTour(language: LanguagePreference): Promise<Seen> {
   const seen: Seen = new Set();
-  const panel = (dirty: boolean) => <IdeaSelectionDiscussion key={String(dirty)} projectId="p" ideaIds={['a', 'b']} dirtySelected={dirty} agentReady
+  const panel = (dirty: boolean) => <IdeaSelectionDiscussion key={String(dirty)} projectId="p" ideaIds={['a', 'b']} dirtySelected={dirty} agents={agents}
     onClear={() => undefined} onSynthesisSaved={() => undefined} />;
+  const agents = [{ id: 'a', name: 'Sample agent', kind: 'codex', enabled: true, role: 'planning', command: 'codex', args: [], model: null }] as unknown as AgentPreset[];
   const ideas = (['idea', 'backlog', 'roadmap'] as const).map((category) => ({ id: category, title: `Sample ${category}`, body: '', category, updatedAt: '2026-01-05T12:00:00.000Z' }));
   const confirm = vi.fn((text: string) => { seen.add(text); return false; });
   vi.stubGlobal('confirm', confirm);
   let answer: (value: unknown) => void = () => undefined;
   await show(panel(true), language, {}); collect(seen);
-  await show(panel(false), language, { previewIdeaSelection: async () => ({ projectId: 'p', ideas, previewToken: 't' }),
+  await show(panel(false), language, { workflowAgentSettings: async () => ({ agentId: 'a', model: null, effort: null }), previewIdeaSelection: async () => ({ projectId: 'p', ideas, previewToken: 't' }),
     discussIdeaSelection: () => new Promise((done) => { answer = done; }),
     previewIdeaSynthesis: async () => ({ projectId: 'p', sourceIdeas: ideas.map(({ id, title }) => ({ id, title, reviewedUpdatedAt: '' })), title: 'Sample result', body: '', category: 'idea', previewToken: 'u' }) });
   collect(seen);
   await click(host.querySelector('.ideas-selection-discussion > button')); collect(seen);
   await type(host.querySelector('.ideas-ask textarea'), 'Sample question');
-  await click(host.querySelector('.ideas-ask button')); collect(seen);
+  await click(host.querySelector('.ideas-ask button[type=submit]')); collect(seen);
   await act(async () => { answer({ reply: 'Sample answer', suggestedTitle: 'Sample result', suggestedBody: '', suggestedCategory: 'idea' }); }); collect(seen);
   await click(host.querySelector('.ideas-selection-suggestion > button')); collect(seen);
   await type(host.querySelector('.ideas-ask textarea'), 'Sample follow-up');

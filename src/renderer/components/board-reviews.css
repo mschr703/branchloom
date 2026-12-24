@@ -75,6 +75,10 @@
 :root[data-theme] .board-card-wrap:has(> .review-marks) > .task-card:not(.is-running, [data-priority=high], [data-priority=urgent]) {
   border-left: 0;
 }
+/* The frame of the open card goes around the whole card, with the row of the checks. */
+:root[data-theme] .remote-team-board .board-card-wrap:not([data-review-pick]):has(> .review-marks):is(
+  :has(> .task-card[aria-pressed=true]), :has(> .team-selection-card :checked)) { outline: 2px solid var(--focus); outline-offset: -1px; }
+:root[data-theme] .remote-team-board .board-card-wrap:has(> .review-marks) > .task-card:not(:focus-visible) { outline-color: transparent; }
 .board-card-wrap > .review-marks {
   position: relative; padding-top: 2px; border-radius: 0 0 7px 7px;
   background: color-mix(in srgb, var(--column-wash, var(--surface-2)) 28%, var(--surface));

@@ -3,6 +3,9 @@
   min-height: 36px; width: fit-content; font-size: 14px; font-weight: 500;
 }
 .team-people .team-member-access .team-result-grant { display: flex; margin-top: 2px; }
+/* The words stay beside the switch and wrap there. */
+.team-people .team-member-access .team-agent-start { flex-wrap: nowrap; gap: 8px; text-align: left; }
+.team-people .team-member-access .team-agent-start > span { flex: none; }
 .team-people .team-member-access:has(.team-result-grant) { min-width: 0; }
 @container people (max-width: 740px) {
   .team-people .team-member-access .team-grant-description { flex-basis: 100%; }

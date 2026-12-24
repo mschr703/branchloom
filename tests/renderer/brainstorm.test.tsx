@@ -26,7 +26,7 @@ it('keeps a personal team brainstorming draft through navigation and only shares
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(question, 'Personal question');
       question.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    await act(async () => { host.querySelector<HTMLButtonElement>('.ideas-ask button')!.click(); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('.ideas-ask button[type=submit]')!.click(); });
     expect(brainstormIdeas).toHaveBeenCalledWith({ projectId: 'p', team: { workspaceId: 'w', expectedMemberId: 'm' },
       includeProject: false, turns: [{ role: 'user', text: 'Personal question' }] });
     await act(async () => { root.render(null); });
@@ -79,7 +79,7 @@ it('lets a proposing member submit only the approved feature, never an acceptanc
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(question, 'Private request');
       question.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    await click('.ideas-ask button');
+    await click('.ideas-ask button[type=submit]');
     await click('.brainstorm-feature .text-button');
     await click('.brainstorm-feature .secondary-button');
     expect(submit).not.toHaveBeenCalled();

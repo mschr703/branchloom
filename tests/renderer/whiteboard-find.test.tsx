@@ -53,7 +53,13 @@ describe('Whiteboard box finder', () => {
         queue: { state: 'idle' } } as ProjectSnapshot} mutate={async <T,>(action: () => Promise<T>) => action()}
         onOpenCard={() => undefined} />); });
       fitView.mockClear();
-      await act(async () => { host.querySelector<HTMLElement>('.wb-node-index summary')!.click(); });
+      // The tools of the heading show an icon and still have their names.
+      const find = host.querySelector<HTMLElement>('.wb-node-index summary')!;
+      expect([find.title, find.textContent]).toEqual(['Box finden', 'Box finden']);
+      expect(find.querySelector('svg')).not.toBeNull();
+      const area = host.querySelector<HTMLButtonElement>('.wb-select-toggle')!;
+      expect([area.title, area.textContent]).toEqual(['Bereich wählen', 'Bereich wählen']);
+      await act(async () => find.click());
       const search = host.querySelector<HTMLInputElement>('.wb-node-index input[type="search"]')!;
       await act(async () => {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, 'kuche');

@@ -255,9 +255,18 @@
 .wb-view .wb-source-scope { font-size: 12px; color: var(--muted); }
 .wb-view .wb-source-scope summary { cursor: pointer; }
 .wb-view .wb-source-scope small { display: block; margin-top: 6px; font-size: 12px; line-height: 1.5; }
-@media (max-width: 1150px) {
-  .wb-view .wb-view-toggle > span { display: none; }
-  .wb-view .wb-view-toggle { padding-inline: 8px; }
+/* Tools that are used now and then show only their icon. While one is on, its words say how to leave it. */
+.wb-view .wb-heading-actions :is(.wb-view-toggle:not(.is-open), .wb-select-toggle:not(.wb-select-active)), .wb-view .wb-node-index > summary {
+  justify-content: center; width: 36px; min-height: 36px; padding: 0;
+}
+.wb-view :is(.wb-view-toggle:not(.is-open), .wb-select-toggle:not(.wb-select-active), .wb-node-index > summary) > span {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+@media (max-width: 600px), (pointer: coarse) {
+  .wb-view .wb-heading-actions :is(.wb-view-toggle:not(.is-open), .wb-select-toggle:not(.wb-select-active)), .wb-view .wb-node-index > summary { width: 44px; }
+}
+@container whiteboard (max-width: 920px) {
+  .wb-view .wb-heading-actions :is(.wb-view-toggle:not(.is-open), .wb-select-toggle:not(.wb-select-active), .wb-full-toggle), .wb-view .wb-node-index > summary { width: 44px; }
 }
 @container whiteboard (max-width: 760px) {
   .wb-view .wb-select-toggle > span { display: none; }

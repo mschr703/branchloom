@@ -90,11 +90,10 @@ it('shows a processed note as its preserved source while leaving new-note captur
     await act(async () => { flow.host.querySelector<HTMLButtonElement>('.ideas-note-open')!.click(); });
     expect(flow.host.querySelector('.ideas-editor-head h3')?.textContent).toBe('Übernommene Notiz');
     expect(flow.host.querySelector<HTMLTextAreaElement>('.ideas-note-field textarea')?.disabled).toBe(true);
-    expect(flow.host.querySelector<HTMLButtonElement>('.ideas-editor-foot button[type="submit"]')?.disabled).toBe(true);
+    expect(flow.host.querySelector('.ideas-editor-foot button[type="submit"]')).toBeNull();
     expect(flow.host.querySelector('.ideas-dirty')?.textContent).toContain('Quelle bleibt unverändert');
     expect(flow.host.querySelector('.ideas-note-foot')?.textContent).not.toContain('Weiterdenken');
-    await act(async () => { [...flow.host.querySelectorAll<HTMLButtonElement>('.ideas-editor-head button')]
-      .find((button) => button.textContent?.includes('Neue Notiz'))!.click(); });
+    await act(async () => { flow.host.querySelector<HTMLButtonElement>('.ideas-capture')!.click(); });
     expect(flow.host.querySelector<HTMLTextAreaElement>('.ideas-note-field textarea')?.disabled).toBe(false);
   } finally {
     await act(async () => { flow.root.unmount(); });
@@ -134,7 +133,7 @@ it('previews the actual existing card identity and column before a separate conf
       .find((button) => button.textContent?.includes('Bestehende Karte bestätigen'))!.click(); });
     expect(convertIdeaToCard).toHaveBeenCalledWith({ projectId: snapshot.project.id, ideaId: idea.id,
       columnId: 'todo', previewToken: 'reviewed-link' });
-    expect(flow.host.querySelector('[role="status"]')?.textContent).toContain(card.id);
+    expect(flow.host.querySelector('.ideas-open > [role="status"]')?.textContent).toContain(card.id);
   } finally {
     await act(async () => { flow.root.unmount(); });
     if (flow.previousApi) Object.defineProperty(window, 'studio', flow.previousApi);
@@ -263,7 +262,7 @@ it('shows a saved placement after reopening and waits for an explicit choice and
     await act(async () => { flow.host.querySelector<HTMLButtonElement>('.ideas-note-open')!.click(); });
     const position = flow.host.querySelector<HTMLSelectElement>('select[aria-label="Position der neuen Karte"]')!;
     expect(position.value).toBe('end');
-    expect(flow.host.querySelector<HTMLButtonElement>('.ideas-editor-foot button[type="submit"]')?.disabled).toBe(true);
+    expect(flow.host.querySelector('.ideas-editor-foot button[type="submit"]')).toBeNull();
     expect(flow.host.querySelector('.ideas-placement-draft')?.textContent).toContain('Gespeicherter Platzierungsentwurf');
     expect(window.studio.previewIdeaCardConversion).not.toHaveBeenCalled();
     await act(async () => { flow.host.querySelector<HTMLButtonElement>('.ideas-placement-draft button')!.click(); });

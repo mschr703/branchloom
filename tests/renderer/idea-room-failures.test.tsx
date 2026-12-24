@@ -113,19 +113,23 @@ it('says above the list that the notes could not be loaded and brings the report
   try {
     const host = await open('de', { ideas: refuse('Idea not found in this project') });
     expect(host.querySelectorAll('[role="alert"]')).toHaveLength(1);
-    expect(before(host.querySelector('[role="alert"]')!, host.querySelector('.ideas-flow')!)).toBe(true);
+    expect(before(host.querySelector('[role="alert"]')!, host.querySelector('.ideas-shelf')!)).toBe(true);
     expect(scrolled).toEqual([['alert', { block: 'nearest' }]]);
     // Nobody knows whether there are notes, so the page does not call the collection empty.
     expect(host.textContent).not.toContain(ideasCopy.de.empty);
   } finally { Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView'); }
 });
 
-it('confirms a saved note above the list', async () => {
+it('confirms a new note above the list', async () => {
   const host = await open('de', { saveIdea: async () => note('one', 'Sow') });
-  await press(host, '.ideas-note-open');
+  const field = host.querySelector<HTMLTextAreaElement>('.ideas-note-field textarea')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'Sow');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
   await act(async () => { host.querySelector('.ideas-editor')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
   const confirmed = [...host.querySelectorAll('[role="status"]')].find(item => item.textContent === ideasCopy.de.savedLocal)!;
-  expect(before(confirmed, host.querySelector('.ideas-flow')!)).toBe(true);
+  expect(before(confirmed, host.querySelector('.ideas-shelf')!)).toBe(true);
 });
 
 it('keeps a report about the new card where the card is made', async () => {

@@ -22,7 +22,7 @@ describe('ideas room surface', () => {
     expect(html).toContain('Notiz festhalten');
     expect(html).toContain('Kurztitel optional');
     expect(html).toContain('Bereich der Notiz');
-    expect(html).toContain('Frag direkt nach neuen Funktionen');
+    expect(html).toContain('Stell eine Frage oder zieh eine Notiz hierher');
     expect(html).toContain('3.000 Zeichen der README');
     expect(html).toContain('bis zu 300 Kartentitel');
     expect(html).toContain('Nur bestätigte Vorschläge werden übernommen');

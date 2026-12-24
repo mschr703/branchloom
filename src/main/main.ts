@@ -461,6 +461,8 @@ function installIpc(): void {
     void disclosures.runNext().catch(() => console.error('[Branchloom] Lokale Datenschutzprüfung nicht verfügbar.'));
   }, 5_000);
   disclosureTimer.unref();
+  // Every service below ends itself with its own listener. That is many, but not a leak.
+  app.setMaxListeners(40);
   app.once('before-quit', () => clearInterval(disclosureTimer));
   const gitSessions = new Map<string,{ fingerprint: string; abort: AbortController; api: ProjectRepositories }>();
   const clearTeamSessions = () => {
@@ -3990,20 +3992,20 @@ function createWindow(): void {
               const discussNote = [...(openNote?.querySelectorAll('.ideas-note-foot button') ?? [])].find((item) => item.textContent?.includes('Weiterdenken'));
               if (!openNote || !(discussNote instanceof HTMLButtonElement)) throw new Error('Tastaturweg zum Weiterdenken für offene Notizen fehlt.');
               discussNote.click();
-              for (let attempt = 0; attempt < 100 && !document.querySelector('.ideas-conversation-subject')?.textContent?.includes('Trello-Idee aktualisiert'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
+              for (let attempt = 0; attempt < 100 && !document.querySelector('.ideas-open[aria-label="Trello-Idee aktualisiert"] .ideas-ask'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               if (document.querySelector('.ideas-ask textarea')?.disabled || !(await sessionsUnchanged())) throw new Error('Weiterdenken öffnete nicht nur die offene Notiz.');
-              const leaveDiscussion = [...document.querySelectorAll('.ideas-editor-head button')].find((item) => item.textContent?.includes('Neue Notiz'));
+              const leaveDiscussion = document.querySelector('.ideas-open-close');
               if (!(leaveDiscussion instanceof HTMLButtonElement)) throw new Error('Diskussion lässt sich vor dem Drop nicht schließen.');
               leaveDiscussion.click();
-              for (let attempt = 0; attempt < 100 && document.querySelector('.ideas-conversation-subject'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
-              if (document.querySelector('.ideas-conversation-subject')) throw new Error('Die vorherige Diskussion blieb vor dem Drop offen.');
+              for (let attempt = 0; attempt < 100 && document.querySelector('.ideas-open'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
+              if (document.querySelector('.ideas-open')) throw new Error('Die vorherige Diskussion blieb vor dem Drop offen.');
               const dragData = new DataTransfer();
               openNote.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: dragData }));
               const discussionDrop = document.querySelector('.ideas-conversation');
               discussionDrop?.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dragData }));
               discussionDrop?.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dragData }));
-              for (let attempt = 0; attempt < 100 && !document.querySelector('.ideas-conversation-subject')?.textContent?.includes('Trello-Idee aktualisiert'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
-              if (!document.querySelector('.ideas-conversation-subject')?.textContent?.includes('Trello-Idee aktualisiert') || !(await sessionsUnchanged())) throw new Error('Offene Notiz ließ sich nicht lokal per Drop besprechen oder startete einen Agenten.');
+              for (let attempt = 0; attempt < 100 && !document.querySelector('.ideas-open[aria-label="Trello-Idee aktualisiert"] .ideas-ask'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
+              if (!document.querySelector('.ideas-open[aria-label="Trello-Idee aktualisiert"] .ideas-ask') || !(await sessionsUnchanged())) throw new Error('Offene Notiz ließ sich nicht lokal per Drop besprechen oder startete einen Agenten.');
               const ideaImport = document.querySelector('.ideas-heading button.ideas-trello-entry');
               const selectedTrelloIdea = [...document.querySelectorAll('.ideas-note-open')].find((item) => item.textContent?.includes('Trello-Idee aktualisiert'));
               if (!(ideaImport instanceof HTMLButtonElement) || !(selectedTrelloIdea instanceof HTMLButtonElement)) throw new Error('Aktualisierte Trello-Idee oder Import-Einstieg fehlt im Ideenraum.');
