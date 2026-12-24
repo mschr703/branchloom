@@ -1,5 +1,7 @@
 import { codexTokenUsage, type CodexTokenUsage, type RunReceipt, type RunWorkCounts } from '../shared/usage';
 import type { CodexEventBatch } from './codex-observed-events';
+import type { CodexUsageLimit } from './codex-usage-limit';
+import { claudeUsageLimit } from './claude-usage-limit';
 
 /** One line can hold a whole file that the agent wrote or read. */
 const MAX_LINE = 4 * 1024 * 1024;
@@ -16,6 +18,11 @@ export const claudeStreamArgs = (args: readonly string[]): string[] =>
     : [...args, FORMAT, 'stream-json', ...(args.includes('--verbose') ? [] : ['--verbose'])];
 export const streamsClaude = (args: readonly string[]): boolean =>
   args[args.indexOf(FORMAT) + 1] === 'stream-json' && args.includes(FORMAT) || args.includes(FORMAT + '=stream-json');
+
+const OWN_CONVERSATION = /^(?:--(?:session-id|resume|continue|fork-session|no-session-persistence)(?:=|$)|-[cr]$)/;
+/** Claude Code saves every conversation. A profile that decides about it itself, or prints in another form, cannot go on in the same one. */
+export const keepsClaudeConversation = (args: readonly string[]): boolean =>
+  streamsClaude(claudeStreamArgs(args)) && !args.some(arg => OWN_CONVERSATION.test(arg));
 
 type Fields = Record<string, unknown>;
 const fields = (value: unknown): Fields | null => value && typeof value === 'object' && !Array.isArray(value) ? value as Fields : null;
@@ -46,9 +53,16 @@ export class ClaudeJsonlOutput {
   private changed = false;
   private receiptChanged = false;
   private ended = false;
+  private conversation: string | null = null;
+  private limit: CodexUsageLimit | null = null;
   private readonly calls = new Map<string, string>();
   private readonly work = { commands: 0, fileChanges: 0, tools: 0, subagents: 0 };
 
+  /** `keeps`: the conversation of this run may be continued later, so its ID is reported. */
+  constructor(private readonly keeps = false) {}
+
+  /** The usage limit that ended the run. Null while it works and after any other end. */
+  usageLimit(): CodexUsageLimit | null { return this.answer === null ? this.limit : null; }
   /** Claude Code goes on after a refused edit and says so itself. */
   incompleteFileChange(): boolean { return false; }
   tokenUsage(): CodexTokenUsage | null { return this.tokens && { ...this.tokens }; }
@@ -69,7 +83,14 @@ export class ClaudeJsonlOutput {
     return batch;
   }
 
-  feed(chunk: string): { display: string; threadId: null } {
+  /** The ID is told once, like Codex does. */
+  private told(): string | null {
+    const id = this.conversation;
+    this.conversation = null;
+    return id;
+  }
+
+  feed(chunk: string): { display: string; threadId: string | null } {
     let display = '';
     if (this.dropping) {
       const end = chunk.indexOf('\n');
@@ -85,14 +106,14 @@ export class ClaudeJsonlOutput {
       this.dropping = true;
       this.lost();
     }
-    return { display, threadId: null };
+    return { display, threadId: this.told() };
   }
 
-  flush(): { display: string; threadId: null } {
+  flush(): { display: string; threadId: string | null } {
     const rest = this.pending;
     this.pending = '';
     this.ended = true;
-    return { display: rest ? this.line(rest, '') : '', threadId: null };
+    return { display: rest ? this.line(rest, '') : '', threadId: this.told() };
   }
 
   private lost(): void { this.partial = true; this.changed = true; }
@@ -112,12 +133,17 @@ export class ClaudeJsonlOutput {
     if (event.type === 'system') return this.start(event);
     if (event.type === 'assistant') return this.assistant(event);
     if (event.type === 'user') return this.toolResults(event);
+    if (event.type === 'rate_limit_event') {
+      this.limit = claudeUsageLimit(fields(event.rate_limit_info) ?? {});
+      return '';
+    }
     return event.type === 'result' ? this.result(event) : '';
   }
 
   private start(event: Fields): string {
     if (event.subtype !== 'init') return '';
     this.sawModel(event.model);
+    if (this.keeps && typeof event.session_id === 'string') this.conversation = event.session_id;
     return 'Claude Code bearbeitet den Auftrag.\r\n';
   }
 

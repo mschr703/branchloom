@@ -1,6 +1,6 @@
 import { basisWorkflowBlocker } from './worktree-basis-receipts';
 import type { AgentPreset, Card, ProjectQueue, QueueState, Session, Workflow } from '../shared/types';
-import { QUEUE_AT_LIMIT, QUEUE_LIMIT_PAUSE, type LimitWait } from '../shared/usage-limit';
+import { queueAtLimit, queueGoesOnAfterLimit, queueLimitPause, type LimitWait } from '../shared/usage-limit';
 import type { IntegrationTestEvidence } from '../shared/integration-evidence';
 import { StudioStore } from './store';
 import { WorkflowEngine } from './workflows';
@@ -257,14 +257,16 @@ export class ProjectQueueEngine {
   private pauseForLimit(projectId: string): void {
     const queue = this.store.projectQueue(projectId);
     const cards = new Set(queueWorkflowIds(queue).flatMap(id => this.store.workflow(id).cardIds));
-    const planned = limitWaits(this.store.db).filter(wait => cards.has(wait.cardId) && wait.resumeAt);
+    const waits = limitWaits(this.store.db).filter(wait => cards.has(wait.cardId));
+    const planned = waits.filter(wait => wait.resumeAt);
     const first = Math.min(...planned.map(wait => Date.parse(wait.resumeAt!)));
     const reason = queue.requestStopAtDeadline
       ? 'Die Zusage, den Agenten zur Endzeit zu stoppen, endet mit dieser Pause. Starte die Warteschlange deshalb selbst neu.'
       : planned.length && queue.runUntil && Date.parse(queue.runUntil) <= first
         ? 'Die Endzeit der Warteschlange liegt vor dem Ende des Limits. Starte sie danach selbst neu.' : null;
     if (reason) for (const wait of planned) askAboutLimitWait(this.store.db, wait.sessionId, 'blocked', reason);
-    this.pause(projectId, reason ? QUEUE_AT_LIMIT + reason : QUEUE_LIMIT_PAUSE);
+    const program = (planned[0] ?? waits[0])?.program ?? 'Codex';
+    this.pause(projectId, reason ? queueAtLimit(program) + reason : queueLimitPause(program));
   }
 
   /** The cards of this queue go on after the usage limit. Any other pause stays the decision of the person. */
@@ -273,7 +275,7 @@ export class ProjectQueueEngine {
     if (queue.state === 'running') { this.pump(projectId); return; }
     const flows = queueWorkflowIds(queue).map(id => this.store.workflow(id));
     const limited = this.limited();
-    if (queue.state !== 'paused' || queue.pauseReason !== QUEUE_LIMIT_PAUSE || !flows.some(flow => flow.state === 'running')
+    if (queue.state !== 'paused' || !queueGoesOnAfterLimit(queue.pauseReason) || !flows.some(flow => flow.state === 'running')
       || flows.some(flow => flow.state !== 'running' && !limited.has(flow.id))) return;
     try { this.setState({ projectId, state: 'running' }); }
     catch (error) { this.pause(projectId, `Die Karte arbeitet weiter, die Warteschlange nicht: ${errorText(error)}`); }

@@ -1,4 +1,5 @@
 import type { Session } from '../shared/types';
+import { queueAtLimit, type LimitProgram } from '../shared/usage-limit';
 import { continueCodexSession, resumeObstacle } from './answer-pause';
 import type { SessionRunner } from './cli';
 import { recordedCodexConversation, type CodexRun } from './codex-conversation-record';
@@ -7,7 +8,7 @@ import { cardRunGate } from './parallel-runs';
 import { sessionProcess } from './session-processes';
 import { continueLimitedRun, limitedStep, type LimitRoutes } from './usage-limit-route';
 import type { StudioStore } from './store';
-import { askAboutLimitWait, closeLimitWait, closeOutdatedWaits, discardLimitWait, giveNotice, holdForSlot, limitContinueEnabled, limitWait, limitWaits, openLimitWait } from './usage-limit-wait';
+import { askAboutLimitWait, closeLimitWait, closeOutdatedWaits, discardLimitWait, giveNotice, holdForSlot, limitContinueEnabled, limitProgram, limitWait, limitWaits, openLimitWait } from './usage-limit-wait';
 
 const EVERY = 15_000;
 /** Codex redraws its screen all the time while it works. After its limit it is silent. */
@@ -16,7 +17,9 @@ const SILENCE = 10_000;
 const GAP = 2 * 60_000;
 
 interface Found { conversation: string; limit: CodexUsageLimit }
-type LimitRunner = Pick<SessionRunner, 'stop' | 'hasLiveProcess' | 'hasUnsentInput' | 'resumeCodex'>;
+type LimitRunner = Pick<SessionRunner, 'stop' | 'hasLiveProcess' | 'hasUnsentInput' | 'resumeCodex' | 'usageLimit'>;
+
+const endedAtLimit = (program: LimitProgram) => `\r\n[Branchloom: ${queueAtLimit(program)}Der Prozess ist beendet, das Gespräch bleibt gespeichert.]\r\n`;
 
 async function recordedLimit(run: CodexRun): Promise<Found | null> {
   const conversation = await recordedCodexConversation(run);
@@ -24,7 +27,10 @@ async function recordedLimit(run: CodexRun): Promise<Found | null> {
   return conversation && limit ? { conversation, limit } : null;
 }
 
-/** Ends a run that is stuck at the usage limit of Codex and continues its conversation after the reset. */
+/**
+ * Continues a conversation after the reset of its usage limit. In a terminal Codex is stuck at its limit and is ended for
+ * that. Claude Code waits there and goes on by itself, so it is left alone.
+ */
 export class UsageLimitMonitor {
   private timer: ReturnType<typeof setInterval> | null = null;
   private polling = false;
@@ -101,14 +107,14 @@ export class UsageLimitMonitor {
       if (!session.codexThreadId) this.store.linkCodexThread(sessionId, found.conversation);
       openLimitWait(this.store, sessionId, found.limit);
       this.runner.stop(sessionId);
-      this.store.appendOutput(sessionId, '\r\n[Branchloom: Codex hat sein Nutzungslimit erreicht. Der Prozess ist beendet, das Gespräch bleibt gespeichert.]\r\n');
+      this.store.appendOutput(sessionId, endedAtLimit('Codex'));
     } catch {
       if (this.store.session(sessionId).state === 'running') discardLimitWait(this.store.db, sessionId);
     }
   }
 
   /**
-   * `codex exec` ends by itself at the limit. Called before the workflow learns that its run has ended, so that the
+   * `codex exec` and `claude -p` end by themselves at the limit. Called before the workflow learns that its run has ended, so that the
    * step waits instead of failing. A run without a kept conversation has no record and stays what it is.
    * Returns whether it waits now.
    */
@@ -116,14 +122,16 @@ export class UsageLimitMonitor {
     const { db } = this.store;
     if (session.state !== 'failed' || !session.codexThreadId || !session.codexEphemeral || !limitContinueEnabled(db)
       || !db.prepare("SELECT 1 FROM workflow_progress WHERE session_id = ? AND state = 'running'").get(session.id)) return false;
-    const limit = await (this.options.limitOf ?? codexUsageLimit)({ conversation: session.codexThreadId, since: session.startedAt }).catch(() => null);
+    const { kind } = this.store.agent(session.agentId);
+    const limit = kind === 'claude' ? this.runner.usageLimit(session.id)
+      : await (this.options.limitOf ?? codexUsageLimit)({ conversation: session.codexThreadId, since: session.startedAt }).catch(() => null);
     // A continued conversation still carries its earlier limit until the first new turn.
     if (!limit || Date.parse(limit.reachedAt) < Date.parse(session.startedAt) || !db.open || this.store.latestSession(session.cardId)?.id !== session.id) return false;
     db.transaction(() => {
       openLimitWait(this.store, session.id, limit);
       db.prepare("UPDATE sessions SET state = 'stopped' WHERE id = ? AND state = 'failed'").run(session.id);
     }).immediate();
-    this.store.appendOutput(session.id, '\r\n[Branchloom: Codex hat sein Nutzungslimit erreicht. Der Prozess ist beendet, das Gespräch bleibt gespeichert.]\r\n');
+    this.store.appendOutput(session.id, endedAtLimit(limitProgram(kind)));
     return true;
   }
 

@@ -7,7 +7,7 @@ import { QueueSwitchDialog, runningQueueCards } from './QueueSwitch';
 import { queueSwitchText } from './queue-switch-language';
 import { isQueueRoute } from '../../shared/queue-route';
 import { queueWorkflowIds, type QueueOutlook } from '../../shared/queue-cards';
-import { QUEUE_AT_LIMIT } from '../../shared/usage-limit';
+import { queueStoppedAtLimit } from '../../shared/usage-limit';
 import { FixedCardAgents } from './CardAgentChoice';
 import { FlowWorkspaces } from './CardWorkspace';
 import { AgentIdentity } from './AgentIdentity';
@@ -237,7 +237,7 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
   const [switchOpen, setSwitchOpen] = useState(false);
   const q = queueSwitchText.speak(language);
   const listed = snapshot.workflows.filter(item => !isQueueRoute(item));
-  const queueWaitsForLimit = snapshot.queue.pauseReason?.startsWith(QUEUE_AT_LIMIT)
+  const queueWaitsForLimit = queueStoppedAtLimit(snapshot.queue.pauseReason)
     && snapshot.workflows.some(workflow => activeIds.includes(workflow.id) && workflow.limitWait);
   const queueActions = (
       <div className="workflow-actions"><span>{snapshot.queue.state === 'running' ? t('runningHint') : snapshot.queue.state === 'paused' ? t('waitingHint') : t('offHint')}</span>

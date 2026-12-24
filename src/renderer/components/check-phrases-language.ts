@@ -454,6 +454,7 @@ export const checkText = phraseBook({
   'Ausgewähltes Projektwissen': ['Selected project knowledge', 'Connaissances du projet choisies', '所选项目知识', 'Выбранные знания проекта'],
   'Team-Memory': ['Team memory', 'Mémoire d’équipe', '团队记忆', 'Память команды'],
   'Gespeicherte Codex-Gesprächs-ID': ['Saved Codex conversation ID', 'Identifiant de conversation Codex enregistré', '已保存的 Codex 对话 ID', 'Сохранённый ID беседы Codex'],
+  'Gespeicherte Claude-Gesprächs-ID': ['Saved Claude conversation ID', 'Identifiant de conversation Claude enregistré', '已保存的 Claude 对话 ID', 'Сохранённый ID беседы Claude'],
   'Codex-Gesprächsauswahl im Terminal': ['Codex conversation picker in the terminal', 'Choix de la conversation Codex dans le terminal', '终端中的 Codex 对话选择', 'Выбор беседы Codex в терминале'],
   Laufbeleg: ['Run record', 'Relevé d’exécution', '运行记录', 'Запись о запуске'],
   '{0} zugeordnete Browser-QA': ['{0} assigned browser QA', '{0} {0|test du navigateur associé|tests du navigateur associés}', '{0} 项已关联的浏览器测试', 'Привязано проверок в браузере: {0}'],

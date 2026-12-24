@@ -5,7 +5,7 @@ import { globalInboxItems } from '../../src/main/global-inbox';
 import { continueLimitedRun } from '../../src/main/usage-limit-route';
 import { endLimitWait, limitWait } from '../../src/main/usage-limit-wait';
 import { WAITING_FOR_LIMIT } from '../../src/shared/queue-cards';
-import { QUEUE_AT_LIMIT, QUEUE_LIMIT_PAUSE } from '../../src/shared/usage-limit';
+import { queueAtLimit, queueLimitPause } from '../../src/shared/usage-limit';
 import { board, closeBoards, type Board } from './queue-side-by-side-fixture';
 
 afterEach(() => { vi.useRealTimers(); closeBoards(); });
@@ -133,7 +133,7 @@ describe('the usage limit of a provider while several cards run', () => {
     const f = board({ cards: 4, capacity: 2 });
     f.start();
     await f.reachLimit('Karte 1'); await f.reachLimit('Karte 2', 70);
-    expect(f.now()).toMatchObject({ state: 'paused', pauseReason: QUEUE_LIMIT_PAUSE });
+    expect(f.now()).toMatchObject({ state: 'paused', pauseReason: queueLimitPause('Codex') });
     expect(f.active()).toEqual(['Karte 1', 'Karte 2']);
     expect(deviceRunOverview(f.store).paused.map(item => item.kind)).toEqual(['session', 'session']);
     if (closed) f.reopen();
@@ -156,7 +156,7 @@ describe('the usage limit of a provider while several cards run', () => {
     expect(asks()).toContain('queue');
     await f.at(62);
     expect(f.running()).toEqual(['Karte 1']);
-    expect(f.now()).toMatchObject({ state: 'paused', pauseReason: QUEUE_LIMIT_PAUSE });
+    expect(f.now()).toMatchObject({ state: 'paused', pauseReason: queueLimitPause('Codex') });
     expect(f.starts.map(start => start.title)).toEqual(['Karte 1', 'Karte 2', 'Karte 1']);
   }, TIME);
 
@@ -189,7 +189,7 @@ describe('the usage limit of a provider while several cards run', () => {
     f.start({ runUntil: until(30) });
     await f.reachLimit('Karte 1'); await f.reachLimit('Karte 2');
     expect(f.now().state).toBe('paused');
-    expect(f.now().pauseReason).toMatch(new RegExp(`^${QUEUE_AT_LIMIT}Die Endzeit der Warteschlange`));
+    expect(f.now().pauseReason).toMatch(new RegExp(`^${queueAtLimit('Codex')}Die Endzeit der Warteschlange`));
     for (const title of ['Karte 1', 'Karte 2']) expect(wait(f, title)).toMatchObject({ ask: 'blocked', resumeAt: null, detail: expect.stringMatching(/^Die Endzeit/) });
     await f.at(62);
     expect(f.running()).toEqual([]);
@@ -199,7 +199,7 @@ describe('the usage limit of a provider while several cards run', () => {
     const f = board({ cards: 2, capacity: 2 });
     f.start({ runUntil: until(120), requestStopAtDeadline: true });
     await f.reachLimit('Karte 1'); await f.reachLimit('Karte 2');
-    expect(f.now().pauseReason).toMatch(new RegExp(`^${QUEUE_AT_LIMIT}Die Zusage`));
+    expect(f.now().pauseReason).toMatch(new RegExp(`^${queueAtLimit('Codex')}Die Zusage`));
     expect(wait(f, 'Karte 2')).toMatchObject({ ask: 'blocked' });
   }, TIME);
 

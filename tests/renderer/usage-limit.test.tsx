@@ -20,7 +20,7 @@ import type { LimitWait } from '../../src/shared/usage-limit';
 
 // Local times, so that the shown clock does not depend on the time zone of the computer.
 const today = (hour: number, minute = 0) => { const date = new Date(); date.setHours(hour, minute, 0, 0); return date.toISOString(); };
-const planned: LimitWait = { reachedAt: today(0, 1), resetsAt: today(23, 57), resumeAt: today(23, 58), ask: null, detail: null, waitsForSlot: false };
+const planned: LimitWait = { program: 'Codex', reachedAt: today(0, 1), resetsAt: today(23, 57), resumeAt: today(23, 58), ask: null, detail: null, waitsForSlot: false };
 const nextWeek = new Date(Date.now() + 6 * 86_400_000);
 nextWeek.setHours(9, 0, 0, 0);
 const weekly: LimitWait = { ...planned, resumeAt: null, resetsAt: nextWeek.toISOString(), ask: 'weekly' };
@@ -173,7 +173,7 @@ it('points out the automatic continuation once and lets the person switch it off
   expect(host.textContent).toBe('');
   expect(api.deviceRuns).not.toHaveBeenCalled();
   await render(<LimitContinueNotice language="de" active />);
-  expect(host.querySelector('[role=status]')!.textContent).toContain('macht Branchloom danach im selben Gespräch von selbst weiter');
+  expect(host.querySelector('[role=status]')!.textContent).toContain('Erreicht Codex oder Claude Code sein Nutzungslimit');
   await click(button('Verstanden'));
   expect(host.textContent).toBe('');
   expect(api.setLimitContinue).not.toHaveBeenCalled();

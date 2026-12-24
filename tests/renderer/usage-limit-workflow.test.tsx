@@ -11,12 +11,12 @@ import { decisionItems } from '../../src/renderer/decision-inbox';
 import { LANGUAGE_OPTIONS } from '../../src/renderer/language';
 import { shownFailure } from '../../src/renderer/phrase-book';
 import type { ProjectSnapshot, Session, Workflow } from '../../src/shared/types';
-import { QUEUE_LIMIT_PAUSE, type LimitWait } from '../../src/shared/usage-limit';
+import { queueLimitPause, type LimitWait } from '../../src/shared/usage-limit';
 import type { WorkflowRunEvidence } from '../../src/shared/workflow-evidence';
 
 const today = (hour: number, minute = 0) => { const date = new Date(); date.setHours(hour, minute, 0, 0); return date.toISOString(); };
 const at = today(0);
-const planned: LimitWait = { reachedAt: today(0, 1), resetsAt: today(23, 57), resumeAt: today(23, 58), ask: null, detail: null, waitsForSlot: false };
+const planned: LimitWait = { program: 'Codex', reachedAt: today(0, 1), resetsAt: today(23, 57), resumeAt: today(23, 58), ask: null, detail: null, waitsForSlot: false };
 const weekly: LimitWait = { ...planned, resumeAt: null, ask: 'weekly' };
 const workflow = (limitWait?: LimitWait): Workflow => ({ id: 'flow', projectId: 'project', name: 'Bauen und prüfen', cardIds: ['card'],
   steps: [{ id: 'build', columnId: 'build', agentId: 'agent', requireApproval: false }, { id: 'review', columnId: 'review', agentId: 'agent', requireApproval: false }],
@@ -45,14 +45,14 @@ it('says when the workflow goes on and offers to go on now instead of repeating 
 });
 
 it('offers no start of the queue while its card waits, because the queue goes on together with the card', () => {
-  const buttons = (limitWait?: LimitWait) => renderToStaticMarkup(<WorkflowView snapshot={snapshot(limitWait, QUEUE_LIMIT_PAUSE)} mutate={mutate} />);
+  const buttons = (limitWait?: LimitWait) => renderToStaticMarkup(<WorkflowView snapshot={snapshot(limitWait, queueLimitPause('Codex'))} mutate={mutate} />);
   expect(buttons(planned)).not.toContain('Queue fortsetzen');
   expect(buttons(planned)).toContain('Ausschalten');
   expect(buttons()).toContain('Queue fortsetzen');
 });
 
 it('says why it did not go on in every language', () => {
-  for (const reason of [QUEUE_LIMIT_PAUSE, 'Die aktive Karte wartet auf das Ende des Nutzungslimits. Setze zuerst diese Karte fort.',
+  for (const reason of [queueLimitPause('Codex'), 'Die aktive Karte wartet auf das Ende des Nutzungslimits. Setze zuerst diese Karte fort.',
     'Codex hat sein Nutzungslimit erreicht. Die Zusage, den Agenten zur Endzeit zu stoppen, endet mit dieser Pause. Starte die Warteschlange deshalb selbst neu.',
     'Codex hat sein Nutzungslimit erreicht. Die Endzeit der Warteschlange liegt vor dem Ende des Limits. Starte sie danach selbst neu.',
     'Die Karte arbeitet weiter, die Warteschlange nicht: Der Ablauf wurde inzwischen geändert.', 'Der Ablauf wurde inzwischen geändert.', 'Der Arbeitsordner der Karte hat sich geändert.',
@@ -70,10 +70,10 @@ it('lists the workflow as waiting and not as needing a review', () => {
 });
 
 it('asks only about the card, not also about its workflow and its queue', () => {
-  expect(decisionItems(snapshot(planned, QUEUE_LIMIT_PAUSE))).toEqual([]);
-  expect(decisionItems(snapshot(weekly, QUEUE_LIMIT_PAUSE)).map(item => item.id)).toEqual(['card:card:run']);
+  expect(decisionItems(snapshot(planned, queueLimitPause('Codex')))).toEqual([]);
+  expect(decisionItems(snapshot(weekly, queueLimitPause('Codex'))).map(item => item.id)).toEqual(['card:card:run']);
   expect(decisionItems(snapshot(planned, 'Vom Nutzer pausiert.')).map(item => item.id)).toEqual(['queue']);
-  expect(decisionItems(snapshot(undefined, QUEUE_LIMIT_PAUSE)).map(item => item.id)).toEqual(['queue', 'workflow:flow']);
+  expect(decisionItems(snapshot(undefined, queueLimitPause('Codex'))).map(item => item.id)).toEqual(['queue', 'workflow:flow']);
 });
 
 it('marks the step on the tile without calling for a review', () => {

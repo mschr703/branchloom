@@ -25,6 +25,7 @@ import { buildAntigravityArgs } from './antigravity';
 import { codexWorkflowProfileArgs, projectCodexWorkflowAccess } from './project-agent-rights';
 import type { CodexWorkflowAccessMode } from '../shared/project-agent-rights';
 import { claudeRunArgs } from '../shared/agent-run-rights';
+import type { CodexUsageLimit } from './codex-usage-limit';
 import { ClaudeJsonlOutput, claudeStreamArgs, streamsClaude } from './claude-jsonl';
 import { CODEX_PATCH_INCOMPLETE, CodexJsonlOutput } from './codex-jsonl';
 import { recordFinalReport } from './local-session-report';
@@ -65,7 +66,7 @@ export interface CardStart extends CardStartRequest, Pick<StartRequest, 'stage' 
   overrides?: { model: string | null; effort: ColumnEffort | null };
   beforeRoundSpawn?: () => void; beforePlanSpawn?: (sessionId: string) => void;
   /**
-   * Only for one run of Codex. It keeps its conversation, so that it can go on after a usage limit. With an `id` it goes
+   * Only for one run of Codex or Claude Code. It keeps its conversation, so that it can go on after a usage limit. With an `id` it goes
    * on there with a short message, or with the whole task again if the card has `changed` since then.
    */
   conversation?: { id: string | null; changed?: boolean };
@@ -161,6 +162,7 @@ export function buildAgentArgs(agent: AgentPreset, prompt: string, mode: 'intera
   if (mode === 'one-shot' && agent.kind === 'codex' && conversation?.id) args.push('resume', conversation.id);
   // These CLIs accept a positional or -p prompt in one-shot mode and exit when
   // the turn ends. A custom adapter can place {prompt} in one of its args.
+  if (mode === 'one-shot' && agent.kind === 'claude' && conversation?.id) args.push('--resume', conversation.id);
   if (mode === 'one-shot' && (agent.kind === 'claude' || agent.kind === 'gemini') && prompt) args.push('-p', prompt);
   else if (agent.kind === 'codex' && prompt) args.push(prompt);
   else if (mode === 'one-shot' && agent.kind === 'custom') {
@@ -228,6 +230,8 @@ export class SessionRunner {
   private readonly pendingFirstTurn = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly unsentInput = new Set<string>();
   private readonly submissions = new Map<string, string[]>();
+  /** Claude Code names its limit only while it runs. Kept until the end of the run has been reported. */
+  private readonly limits = new Map<string, CodexUsageLimit>();
   private readonly finalMessageFiles = new Map<string, { directory: string; path: string }>();
   private readonly stopAwaitingExit = new Set<string>();
   private readonly pendingGitCaptures = new Map<string, number>();
@@ -408,7 +412,7 @@ export class SessionRunner {
     if (input.useWorktree !== true && cardWorkspace(this.store.db, card.id)?.team) throw new Error(TEAM_BASE_OWN_FOLDER);
     const launcher = resolveAgentLauncher(agent.command);
     if (!launcher) throw new Error(`Agent executable or supported Node shim not found: ${agent.command}`);
-    if (input.conversation && (agent.kind !== 'codex' || input.mode !== 'one-shot' || input.readOnly)) throw new Error('Only a one-shot Codex run keeps its conversation.');
+    if (input.conversation && (!['codex', 'claude'].includes(agent.kind) || input.mode !== 'one-shot' || input.readOnly)) throw new Error('Only a one-shot run of Codex or Claude Code keeps its conversation.');
     const start = this.compose(input, card, agent, onlyReads);
     const { memory, shared, sharedLaunch, directTask, designContext, componentContext } = start;
     const goesOn = Boolean(input.conversation?.id) && !input.conversation!.changed;
@@ -429,7 +433,7 @@ export class SessionRunner {
     if (memory?.target) assertMemoryCheckout(memory.target, worktree?.cwd ?? project.path, runGit.head);
     const codexNarrow = onlyReads && agent.kind === 'codex' ? codexWithoutHelpers(launcher, input.mode === 'one-shot' ? null : agent.args, worktree?.cwd ?? project.path) : [];
     const row = reserveCardSession(this.store, { cardId: card.id, agentId, worktreePath: worktree?.path,
-      codexEphemeral: agent.kind === 'codex' && input.mode === 'one-shot' });
+      codexEphemeral: input.mode === 'one-shot' && (agent.kind === 'codex' || Boolean(input.conversation)) });
     let finalFile: { directory: string; path: string } | null = null;
     try {
       if (prompt) {
@@ -469,7 +473,7 @@ export class SessionRunner {
       args = [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent), ...codexNarrow,
         ...(teamEnv.BRANCHLOOM_TEAM_URL && agent.kind === 'codex' ? teamCodexArgs(teamEnv) : []),
         ...(onlyReads && !finalFile
-          ? buildAgentArgs(readOnlyAgent(agent), prompt, input.mode ?? 'interactive', undefined, launchOverrides)
+          ? buildAgentArgs(readOnlyAgent(agent), prompt, input.mode ?? 'interactive', undefined, launchOverrides, undefined, false, input.conversation)
           : buildAgentArgs(agent, prompt, input.mode ?? 'interactive', finalFile?.path, launchOverrides, codexAccess, withoutHelpers, input.conversation))];
       // A terminal on Windows would only end with the number 206.
       refuseSurplus(commandLineSurplus(launcher.executable, args));
@@ -520,7 +524,7 @@ export class SessionRunner {
     const mode = input.mode ?? 'interactive';
     const savedOnly = input.prompt === undefined && !input.stage && !input.earlier && !input.handoff && !input.review;
     const has = (...ids: StartPartId[]) => parts.some((part) => ids.includes(part.id));
-    const sources: RunSource[] = !prompt ? [] : goesOn ? ['codex-resume-id'] : [savedOnly ? 'card-text' : 'manual-prompt'];
+    const sources: RunSource[] = !prompt ? [] : goesOn ? [agent.kind === 'claude' ? 'claude-resume-id' : 'codex-resume-id'] : [savedOnly ? 'card-text' : 'manual-prompt'];
     if (has('area', 'next-step')) sources.push('saved-card-plan');
     if (taskRevision) sources.push('task-revision');
     if (has('wireframe')) sources.push('approved-wireframe');
@@ -660,7 +664,7 @@ export class SessionRunner {
   }
 
   private attachProcess(row: Session, child: AgentProcess, spawned: { executable: string; cwd: string }, writes: 'terminal' | 'codex-json' | 'claude-json' | 'answer' = 'terminal', kept = false): void {
-    const claude = writes === 'claude-json' ? new ClaudeJsonlOutput() : null;
+    const claude = writes === 'claude-json' ? new ClaudeJsonlOutput(kept) : null;
     const decoder = writes === 'codex-json' ? new CodexJsonlOutput(row.codexEphemeral === true && !kept) : claude;
     let canPersistObservedEvents = true;
     const persistObservedEvents = () => {
@@ -713,7 +717,7 @@ export class SessionRunner {
       persistObservedEvents();
       if (parsed?.threadId) {
         try { this.store.linkCodexThread(row.id, parsed.threadId); }
-        catch (reason) { parsed.display += `Codex-Gespräch konnte nicht zugeordnet werden: ${reason instanceof Error ? reason.message : String(reason)}\r\n`; }
+        catch (reason) { parsed.display += `Das Gespräch konnte nicht zugeordnet werden: ${reason instanceof Error ? reason.message : String(reason)}\r\n`; }
       }
       if (writes === 'answer') answer = (answer + data).slice(-FINAL_ANSWER);
       const display = parsed?.display ?? (writes === 'answer' ? terminalLines(data) : data);
@@ -767,6 +771,8 @@ export class SessionRunner {
             recordFinalReport(this.store, finished, report && (readHandoff(report)?.rest || report));
           } catch { /* Missing report must not prevent exit notification or workflow finalization. */ }
         }
+        const limit = kept && finished?.state === 'failed' ? claude?.usageLimit() : null;
+        if (limit) this.limits.set(row.id, limit);
         try { this.proofs?.finish(row.id, finished?.state === 'exited'); }
         catch { this.store.appendOutput(row.id, '\n[Kein Screenshot gespeichert.]\n'); }
         if (finished) this.emit({ sessionId: row.id, cardId: row.cardId, type: 'state',
@@ -793,11 +799,17 @@ export class SessionRunner {
           if (moved) this.emit({ sessionId: row.id, cardId: row.cardId, type: 'evidence', data: 'Card moved to configured Review column' });
         }
         try { if (!this.disposed && finished) await this.onFinished(finished, finalMessage); }
-        finally { if (!this.disposed) this.onReleased?.(row.id); }
+        finally {
+          this.limits.delete(row.id);
+          if (!this.disposed) this.onReleased?.(row.id);
+        }
       };
       void finalize().catch(() => { /* An observer error cannot leave an unhandled process-exit rejection. */ });
     });
   }
+
+  /** The usage limit that ended this run, while its end is being reported. */
+  usageLimit(sessionId: string): CodexUsageLimit | null { return this.limits.get(sessionId) ?? null; }
 
   writeRaw(input: { sessionId: string; data: string }): void {
     const child = this.processes.get(input.sessionId);

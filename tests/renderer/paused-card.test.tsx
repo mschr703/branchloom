@@ -22,7 +22,7 @@ const snapshot = (session: Session) => ({
   queue: { projectId: 'p', state: 'off', templateWorkflowId: null, activeWorkflowId: null, pauseReason: null, completedCount: 0, updatedAt: null },
 } as unknown as ProjectSnapshot);
 const { answerPausedAt: _paused, ...stopped } = run;
-const atLimit: Session = { ...stopped, limitWait: { reachedAt: later, resetsAt: null, resumeAt: null, ask: 'time', detail: null, waitsForSlot: false } };
+const atLimit: Session = { ...stopped, limitWait: { program: 'Codex', reachedAt: later, resetsAt: null, resumeAt: null, ask: 'time', detail: null, waitsForSlot: false } };
 const mutate = async <T,>(action: () => Promise<T>) => action();
 const panel = (session: Session) => {
   const data = snapshot(session), host = document.createElement('div');
@@ -75,7 +75,7 @@ it.each(LANGUAGE_OPTIONS.map(option => option.value))('names the usage limit on 
   host.innerHTML = renderToStaticMarkup(<BoardView snapshot={snapshot(atLimit)} mutate={mutate} language={language} />);
   const tile = host.querySelector('.task-card-agent-state')!;
   expect(tile.textContent).toBe(t.needsYou);
-  expect(tile.getAttribute('title')).toBe(t.asks.time);
+  expect(tile.getAttribute('title')).toBe(t.asks.time.replace('{program}', 'Codex'));
 });
 
 it('offers one way to continue after a usage limit', () => {

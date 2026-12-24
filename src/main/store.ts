@@ -1523,7 +1523,7 @@ export class StudioStore {
     requireReviewableLaunch(this.db,source.id,this.column(source.columnId).name);
     const selectedAgent = this.agent(input.agentId);
     if (input.codexEphemeral !== undefined && typeof input.codexEphemeral !== 'boolean') throw new Error('Ungültiger Codex-Laufmodus.');
-    if (input.codexEphemeral && (selectedAgent.kind !== 'codex' || input.codexThreadId)) throw new Error('Ein ephemerer Codex-Lauf braucht ein neues Codex-Gespräch.');
+    if (input.codexEphemeral && (!['codex', 'claude'].includes(selectedAgent.kind) || input.codexThreadId)) throw new Error('Ein Einzellauf meldet sein Gespräch erst selbst.');
     if (input.codexThreadId && (this.agent(input.agentId).kind !== 'codex' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(input.codexThreadId))) throw new Error('Ungültige Codex-Gesprächs-ID.');
     const value: Session = { id: randomUUID(), projectId: source.projectId, cardId: source.id, agentId: input.agentId, state: 'running', startedAt: now(), endedAt: null, exitCode: null, output: '', lastOutputAt: null, worktreePath: input.worktreePath ?? null, codexThreadId: input.codexThreadId ?? null, codexEphemeral: input.codexEphemeral === true };
     this.db.transaction(() => {
@@ -1535,7 +1535,9 @@ export class StudioStore {
   linkCodexThread(sessionId: string, threadId: string): void {
     if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(threadId)) throw new Error('Ungültige Codex-Gesprächs-ID.');
     const row = this.session(sessionId);
-    if (this.agent(row.agentId).kind !== 'codex' || row.state !== 'running') throw new Error('Codex-Gespräch kann dieser Sitzung nicht zugeordnet werden.');
+    const { kind } = this.agent(row.agentId);
+    // Claude Code opens its own conversations in the terminal. Only a run that this app may continue is linked.
+    if (!(kind === 'codex' || kind === 'claude' && row.codexEphemeral) || row.state !== 'running') throw new Error('Das Gespräch kann diesem Lauf nicht zugeordnet werden.');
     const changed = this.db.prepare("UPDATE sessions SET codex_thread_id = ? WHERE id = ? AND state = 'running' AND (codex_thread_id IS NULL OR codex_thread_id = ?)").run(threadId, sessionId, threadId);
     if (changed.changes !== 1) throw new Error('Codex-Gesprächs-ID der Sitzung widerspricht der vorhandenen Zuordnung.');
   }

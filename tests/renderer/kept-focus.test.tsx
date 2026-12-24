@@ -45,7 +45,7 @@ it('stays in the card when the button is gone for good', async () => {
 it('stays in the card when the wait for a usage limit is called off, and returns to the button when that fails', async () => {
   let settle!: { done: () => void; fail: (reason: Error) => void };
   vi.stubGlobal('studio', { endLimitWait: () => new Promise<void>((done, fail) => { settle = { done, fail }; }) });
-  const at = '2026-01-01T00:00:00.000Z', wait = { reachedAt: at, resetsAt: at, resumeAt: at, ask: null, detail: null, waitsForSlot: false };
+  const at = '2026-01-01T00:00:00.000Z', wait = { program: 'Codex' as const, reachedAt: at, resetsAt: at, resumeAt: at, ask: null, detail: null, waitsForSlot: false };
   const card = (waiting: boolean): void => root.render(<aside role="dialog" tabIndex={-1} onKeyDown={event => { if (event.key === 'Escape') close(); }}>
     {waiting ? <LimitWaitActions language="de" wait={wait} projectId="project" sessionId="run" title="Karte" onDone={() => card(false)} /> : null}</aside>);
   await act(async () => card(true));

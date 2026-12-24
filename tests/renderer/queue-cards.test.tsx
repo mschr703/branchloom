@@ -11,7 +11,7 @@ import type { LanguagePreference } from '../../src/renderer/language';
 import type { QueueOutlook } from '../../src/shared/queue-cards';
 import { queueStartReview, type QueueStartPlan } from '../../src/shared/queue-start-review';
 import type { ProjectSnapshot, Workflow } from '../../src/shared/types';
-import { QUEUE_LIMIT_PAUSE, type LimitWait } from '../../src/shared/usage-limit';
+import { queueLimitPause, type LimitWait } from '../../src/shared/usage-limit';
 import { clearShown, leftInGerman, press, show } from './shown-language';
 
 afterEach(clearShown);
@@ -50,7 +50,7 @@ const page = async (board: ProjectSnapshot, answer = outlook(), language: Langua
 const rows = (part: HTMLElement | null) => [...part?.querySelectorAll('li') ?? []].map(item => item.textContent ?? '');
 const setting = (host: HTMLElement) => host.querySelector<HTMLSelectElement>('[data-queue="width"] select')!;
 
-const limit: LimitWait = { reachedAt: at, resetsAt: '2028-01-01T12:00:00.000Z', resumeAt: '2028-01-01T12:01:00.000Z', ask: null, detail: null, waitsForSlot: false };
+const limit: LimitWait = { program: 'Codex', reachedAt: at, resetsAt: '2028-01-01T12:00:00.000Z', resumeAt: '2028-01-01T12:01:00.000Z', ask: null, detail: null, waitsForSlot: false };
 const busy = [flow('a'), flow('b', { currentStep: 1, state: 'paused', pauseReason: 'manual' }), flow('c', { state: 'done', currentStep: 2 }), flow('d', { state: 'paused', pauseReason: 'user', limitWait: limit })];
 const active = busy.map(item => item.id);
 const failedTest = 'Automatischer Kartentest nicht bestanden: verify';
@@ -195,7 +195,7 @@ describe('the cards of the queue', () => {
 
   it('offers no start while any of its cards waits for the limit', async () => {
     const start = (host: HTMLElement) => [...host.querySelectorAll('button')].some(button => button.textContent!.includes('Queue fortsetzen'));
-    const queue = { state: 'paused' as const, activeWorkflowId: 'flow-a', activeWorkflowIds: ['flow-a', 'flow-d'], pauseReason: QUEUE_LIMIT_PAUSE };
+    const queue = { state: 'paused' as const, activeWorkflowId: 'flow-a', activeWorkflowIds: ['flow-a', 'flow-d'], pauseReason: queueLimitPause('Codex') };
     expect(start((await page(snapshot(queue, [busy[2]!, busy[0]!, busy[3]!]))).host)).toBe(false);
     await clearShown();
     expect(start((await page(snapshot(queue, [busy[0]!, flow('d', { state: 'paused' })]))).host)).toBe(true);
@@ -211,7 +211,7 @@ describe('the decisions', () => {
   });
 
   it('leaves the pause of the queue to the cards at the limit, whichever they are', () => {
-    const queue = { state: 'paused' as const, activeWorkflowId: 'flow-a', activeWorkflowIds: ['flow-a', 'flow-d'], pauseReason: QUEUE_LIMIT_PAUSE };
+    const queue = { state: 'paused' as const, activeWorkflowId: 'flow-a', activeWorkflowIds: ['flow-a', 'flow-d'], pauseReason: queueLimitPause('Codex') };
     expect(decisionItems(snapshot(queue, [flow('a'), busy[3]!])).map(item => item.id)).toEqual([]);
     expect(decisionItems(snapshot({ ...queue, pauseReason: 'Queue pausiert.' }, [flow('a'), busy[3]!])).map(item => item.id)).toEqual(['queue']);
   });

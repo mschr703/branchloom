@@ -118,7 +118,7 @@ export function SessionRecoveryDetails({ state, limited = false }: { state: Sess
         : state.process === 'attached' ? 'Das Programm läuft auf diesem Gerät und ist mit Branchloom verbunden.'
         : state.process === 'interrupted' ? 'Seit dem Neustart der App ist das frühere Programm nicht mehr mit Branchloom verbunden. Prüfe Verlauf und Dateien vor einem neuen Start.'
           : state.process === 'unconfirmed' ? 'Hier ist ein Lauf vermerkt, aber kein laufendes Programm zu finden. Prüfe das, bevor du etwas neu startest.'
-            : limited ? 'Der Lauf ist weder fertig noch fehlgeschlagen. Codex hat sein Nutzungslimit erreicht.'
+            : limited ? 'Der Lauf ist weder fertig noch fehlgeschlagen. Sein Nutzungslimit ist erreicht.'
             : state.sessionState === 'failed' ? 'Der Lauf ist mit Fehler beendet. Ob CLI, Modellanbieter oder Prozess die Ursache war, zeigt nur der gespeicherte Terminalverlauf.'
               : state.answerPause ? 'Der Lauf ist weder fertig noch fehlgeschlagen. Sein Prozess wurde für die Pause beendet.'
               : state.sessionState === 'stopped' ? 'Für diesen Lauf wurde Stoppen angefordert. Prüfe den Terminalbeleg für das Prozessende.'

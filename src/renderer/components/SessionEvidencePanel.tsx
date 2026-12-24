@@ -25,6 +25,7 @@ const sourceLabels = (t: CheckText, memory: ReturnType<typeof cardMemoryLanguage
   'card-memory': t('Ausgewähltes Projektwissen'),
   'team-coordination': t('Team-Memory'),
   'codex-resume-id': t('Gespeicherte Codex-Gesprächs-ID'),
+  'claude-resume-id': t('Gespeicherte Claude-Gesprächs-ID'),
   'codex-resume-picker': t('Codex-Gesprächsauswahl im Terminal'),
 });
 

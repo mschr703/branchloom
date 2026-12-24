@@ -36,30 +36,33 @@ Ein pausierter Lauf gilt weder als fertig noch als fehlgeschlagen. Er bleibt auc
 
 ## Nach dem Nutzungslimit weiterarbeiten
 
-**Automatisch fortsetzen** ist eingeschaltet, bis du es in dieser Übersicht oder unter **App & Projekt** ausschaltest. Die Auswahl gilt nur für diesen Computer. Beim ersten laufenden Codex-Agenten weist Branchloom einmal darauf hin.
+**Automatisch fortsetzen** ist eingeschaltet, bis du es in dieser Übersicht oder unter **App & Projekt** ausschaltest. Die Auswahl gilt nur für diesen Computer. Beim ersten laufenden Agenten mit Codex oder Claude Code weist Branchloom einmal darauf hin.
 
 Erreicht ein interaktiver Codex-Lauf sein Nutzungslimit, beendet Branchloom den wartenden Prozess, speichert das Gespräch und gibt den Platz frei. Die Karte zeigt dann zum Beispiel **Geht um 15:45 Uhr weiter**. Zu dieser Zeit, eine Minute nach dem Ende des Limits, öffnet Branchloom dasselbe Gespräch in einer neuen Sitzung. Codex bekommt nur einen kurzen Satz, dass es weitergeht. Der Auftrag wird nicht neu gesendet. Rechte, Modell und Denkstufe kommen aus dem Gespräch und werden nicht erweitert.
+
+Ein interaktiver Lauf mit Claude Code wartet selbst. Ab Version 2.1.234 macht Claude Code nach dem Limit in seinem offenen Terminal weiter, und Branchloom lässt diesen Lauf in Ruhe. Das regelt Claude Code mit seiner eigenen Einstellung `autoContinueAtUsageLimit`, nicht dieser Schalter. Endet das Terminal oder Branchloom vorher, ist auch das Warten vorbei.
 
 - **Jetzt fortsetzen** beginnt sofort. **Nicht fortsetzen** beendet das Warten ohne neuen Lauf. Das Gespräch eines interaktiven Laufs bleibt an der Karte und lässt sich später von Hand fortsetzen.
 - Der Computer und Branchloom müssen zu dieser Zeit an sein. War die App geschlossen oder hat der Computer geschlafen, geht ein überfälliges Gespräch erst zwei Minuten nach dem Öffnen oder Aufwachen weiter. So bleibt Zeit zum Abbrechen.
 - Höchstens drei Fortsetzungen folgen von selbst aufeinander. Danach fragt Branchloom.
-- Branchloom fragt auch beim Wochenlimit, wenn Codex keine Uhrzeit nennt, wenn ein Guthaben aufgebraucht ist, wenn die Karte inzwischen verschoben oder geändert wurde und wenn das Fortsetzen nicht klappt. Diese Entscheidungen stehen auch in den Benachrichtigungen.
+- Branchloom fragt auch beim Wochenlimit, wenn der Anbieter keine Uhrzeit nennt, wenn ein Guthaben aufgebraucht ist, wenn die Karte inzwischen verschoben oder geändert wurde und wenn das Fortsetzen nicht klappt. Diese Entscheidungen stehen auch in den Benachrichtigungen.
 - Die Fortsetzung zählt als neuer Lauf. Ist kein Platz frei, wartet sie auf den nächsten.
 - Startet jemand die Karte vorher neu oder archiviert sie, entfällt die geplante Fortsetzung.
 
 ### Workflows und Warteschlange
 
-Ein Codex-Schritt in einem Workflow oder in der Warteschlange geht genauso weiter: im selben Gespräch und mit demselben kurzen Satz. Der Workflow pausiert bis dahin und zeigt die Uhrzeit. Die Karte bleibt in der Warteschlange und gibt ihren Platz so lange ab. Neue Karten mit demselben Anbieter beginnen erst nach dem Limit, andere laufen weiter. Warten nur noch Karten am Limit, hält die Warteschlange mit ihnen an und geht danach mit ihnen weiter. Eine geplante Fortsetzung gilt nicht als Fehler und steht nicht unter Entscheidungen.
+Ein Schritt mit Codex oder Claude Code in einem Workflow oder in der Warteschlange geht genauso weiter: im selben Gespräch und mit demselben kurzen Satz. Der Workflow pausiert bis dahin und zeigt die Uhrzeit. Die Karte bleibt in der Warteschlange und gibt ihren Platz so lange ab. Neue Karten mit demselben Anbieter beginnen erst nach dem Limit, andere laufen weiter. Warten nur noch Karten am Limit, hält die Warteschlange mit ihnen an und geht danach mit ihnen weiter. Eine geplante Fortsetzung gilt nicht als Fehler und steht nicht unter Entscheidungen.
 
-- Damit ein Schritt weitergehen kann, behält Codex sein Gespräch auf diesem Computer. Ist das automatische Fortsetzen ausgeschaltet, speichern neue Schritte wie bisher kein Gespräch.
+- Damit ein Schritt weitergehen kann, behält das Programm sein Gespräch auf diesem Computer. Ist das automatische Fortsetzen ausgeschaltet, setzt Branchloom keines davon fort, und Codex speichert für neue Schritte keines.
+- Claude Code nennt Limit und Uhrzeit am Ende seines Laufs. Branchloom merkt sich dazu die Kennung des Gesprächs und ruft danach `claude --resume <ID> -p` mit denselben Rechten, demselben Modell und derselben Denkstufe auf. Das geht nur, wenn das Profil nicht selbst über das Gespräch oder das Ausgabeformat bestimmt, zum Beispiel mit `--no-session-persistence`, `--session-id`, `--continue` oder `--output-format text`.
 - Hat sich die Beschreibung geändert und du setzt den Schritt fort, bekommt dasselbe Gespräch den neuen Auftrag vollständig. Hat sich der Arbeitsordner geändert, beginnt ein neues Gespräch.
 - Endet die Warteschlange vor dem Ende des Limits oder sollte sie ihren Agenten zur Endzeit stoppen, fragt Branchloom. Hast du den Ablauf oder die Warteschlange inzwischen selbst angehalten, bleibt es dabei.
 - Nach **Nicht fortsetzen** beginnt **Schritt erneut starten** ein neues Gespräch mit dem ganzen Auftrag.
-- Der Verbrauch der Fortsetzung umfasst das ganze Gespräch. Der Lauf, der am Limit endete, zeigt keinen eigenen, weil Codex dafür keinen meldet.
+- Bei Codex umfasst der Verbrauch der Fortsetzung das ganze Gespräch. Der Lauf, der am Limit endete, zeigt keinen eigenen, weil Codex dafür keinen meldet. Claude Code meldet jeden Lauf einzeln.
 
 ### Was noch nicht von selbst weitergeht
 
-Branchloom liest Limit und Uhrzeit nur aus der lokalen Codex-Aufzeichnung dieses Laufs und fragt kein Konto ab. Ein interaktiver Lauf muss dafür mindestens zehn Sekunden still sein, und sein Gespräch muss wie bei der Pause eindeutig feststehen. Andere Agenten, Karten mit Team-Absprache, unabhängige Reviews, Nacharbeitsrunden und einzelne Läufe aus einem Gespräch setzt Branchloom nach einem Limit nicht von selbst fort. Für sie gilt weiter, was die CLI meldet.
+Branchloom liest Limit und Uhrzeit nur aus der lokalen Codex-Aufzeichnung dieses Laufs oder aus der Ausgabe von Claude Code und fragt kein Konto ab. Ein interaktiver Codex-Lauf muss dafür mindestens zehn Sekunden still sein, und sein Gespräch muss wie bei der Pause eindeutig feststehen. Andere Agenten, Karten mit Team-Absprache, unabhängige Reviews, Nacharbeitsrunden und einzelne Läufe aus einem Gespräch setzt Branchloom nach einem Limit nicht von selbst fort. Für sie gilt weiter, was die CLI meldet.
 
 ## Übrig nach dem Lauf
 

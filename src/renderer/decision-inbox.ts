@@ -9,7 +9,7 @@ import { shownFailure } from './phrase-book';
 import { queueCardsText } from './components/queue-cards-language';
 import { finishedCard, queueWorkflowIds } from '../shared/queue-cards';
 import type { ProjectSnapshot, Workflow } from '../shared/types';
-import { QUEUE_AT_LIMIT } from '../shared/usage-limit';
+import { queueStoppedAtLimit } from '../shared/usage-limit';
 
 export interface DecisionItem {
   id: string;
@@ -117,7 +117,7 @@ export function decisionItems(snapshot: ProjectSnapshot, language: LanguagePrefe
   const others = [...interruptions, ...limits, ...waiting, ...workflows, ...finished];
   if (snapshot.queue.state !== 'paused') return others;
   const taken = queueWorkflowIds(snapshot.queue).flatMap((id) => snapshot.workflows.find((workflow) => workflow.id === id) ?? []);
-  if (taken.some((workflow) => workflow.limitWait) && snapshot.queue.pauseReason?.startsWith(QUEUE_AT_LIMIT)) return others;
+  if (taken.some((workflow) => workflow.limitWait) && queueStoppedAtLimit(snapshot.queue.pauseReason)) return others;
   const halted = taken.find((workflow) => workflow.state === 'paused' && !workflow.queueSkip);
   const active = halted ?? taken[0];
   const takenCards = taken.map((workflow) => cards.get(workflow.cardIds[0]!)?.title ?? workflow.name);

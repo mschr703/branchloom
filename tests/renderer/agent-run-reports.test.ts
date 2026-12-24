@@ -125,7 +125,7 @@ it('surfaces only the latest receivable question on that live card and revision'
 });
 
 it('names the usage limit and the planned time instead of a plain stop', () => {
-  const limitWait = { reachedAt: endedAt, resetsAt: endedAt, resumeAt: endedAt, ask: null, detail: null, waitsForSlot: false };
+  const limitWait = { program: 'Codex', reachedAt: endedAt, resetsAt: endedAt, resumeAt: endedAt, ask: null, detail: null, waitsForSlot: false };
   const held: Session = { ...session, state: 'stopped', exitCode: null, limitWait };
   const [row] = agentRunReports({ ...snapshot, sessions: [held] }, 'de');
   expect(row).toMatchObject({ state: 'stopped', label: 'Nutzungslimit erreicht' });

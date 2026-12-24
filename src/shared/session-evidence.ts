@@ -5,7 +5,7 @@ import type { AgentPreset, ColumnEffort } from './types';
 
 export const runSources = ['card-text', 'manual-prompt', 'saved-card-plan', 'task-revision', 'approved-wireframe',
   'linked-whiteboard', 'approved-design', 'api-contract', 'component-reference', 'card-memory', 'team-coordination',
-  'codex-resume-id', 'codex-resume-picker'] as const;
+  'codex-resume-id', 'claude-resume-id', 'codex-resume-picker'] as const;
 export type RunSource = typeof runSources[number];
 export type PromptDelivery = 'argv' | 'pty-delayed' | 'pty-written' | 'resume' | 'none' | 'unknown';
 export type VersionCheck = 'unchecked' | 'ready' | 'timeout' | 'error';

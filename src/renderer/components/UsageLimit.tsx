@@ -27,8 +27,9 @@ const ahead = (value: string | null): value is string => value !== null && Date.
 
 export function limitReason(language: LanguagePreference, wait: LimitWait): string {
   const t = usageLimitCopy(language);
-  if (!wait.ask) return t.saved;
-  return [t.asks[wait.ask], wait.detail && shownFailure(language, wait.detail), ahead(wait.resetsAt) && t.free(limitTime(language, wait.resetsAt))].filter(Boolean).join(' ');
+  const named = (text: string) => text.replace('{program}', wait.program);
+  if (!wait.ask) return named(t.saved);
+  return [named(t.asks[wait.ask]), wait.detail && shownFailure(language, wait.detail), ahead(wait.resetsAt) && t.free(limitTime(language, wait.resetsAt))].filter(Boolean).join(' ');
 }
 
 /** State and reason in one paragraph. */
@@ -90,10 +91,10 @@ export function LimitContinueChoice({ language, overview, onSaved }: {
   </div>;
 }
 
-/** A limit can only matter where Codex works. */
-export function codexAtWork(snapshot: Pick<ProjectSnapshot, 'sessions' | 'agents'> | null): boolean {
+/** Only the limits of these programs are known here. */
+export function limitedProgramAtWork(snapshot: Pick<ProjectSnapshot, 'sessions' | 'agents'> | null): boolean {
   return !!snapshot && snapshot.sessions.some(session => session.limitWait
-    || session.state === 'running' && snapshot.agents.some(agent => agent.id === session.agentId && agent.kind === 'codex'));
+    || session.state === 'running' && snapshot.agents.some(agent => agent.id === session.agentId && (agent.kind === 'codex' || agent.kind === 'claude')));
 }
 
 const SEEN = 'branchloom:limit-continue-notice:seen';

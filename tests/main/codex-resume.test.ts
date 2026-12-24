@@ -181,7 +181,7 @@ describe('explicit Codex conversation picker', () => {
     const input = { cardId: card.id, agentId: agent.id, mode: 'one-shot' as const, prompt: 'Synthetic task', conversation: { id: null } };
     try {
       for (const start of [{ ...input, mode: 'interactive' as const }, { ...input, agentId: other.id }])
-        expect(() => runner.start(start)).toThrow('Only a one-shot Codex run keeps its conversation.');
+        expect(() => runner.start(start)).toThrow('Only a one-shot run of Codex or Claude Code keeps its conversation.');
       expect(mock.launches).toHaveLength(0);
     } finally { runner.dispose(); store.close(); }
   });

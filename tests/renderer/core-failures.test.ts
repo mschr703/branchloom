@@ -92,6 +92,7 @@ it('only knows failures the main process still reports', () => {
     'Der Befehl „{0}“ ist fehlgeschlagen (Code {1}).': '“ ist fehlgeschlagen${code === null ? \'\' : ` (Code ${code})`}.\\n',
     'Der Befehl „{0}“ ist fehlgeschlagen (Code {1}).\n{2}': '“ ist fehlgeschlagen${code === null ? \'\' : ` (Code ${code})`}.\\n',
     'Obergrenze dieses Geräts erreicht: {0} von {1} Plätzen belegt.': "DEVICE_FULL = 'Obergrenze dieses Geräts erreicht'",
+    ...Object.fromEntries(['Codex', 'Claude Code'].map(program => [`${program} hat sein Nutzungslimit erreicht.`, '`${program} hat sein Nutzungslimit erreicht. `'])),
   };
   const gone = [...Object.keys(coreFailures), ...Object.keys(boardMessages), ...Object.keys(queueMessages), ...Object.keys(startMessages), ...Object.keys(toolMessages), ...Object.keys(conversationMessages), ...Object.keys(whiteboardMessages), ...Object.keys(teamWhiteboardMessages), ...Object.keys(deviceMessages)].filter(wording => assembled[wording] ? !source.includes(assembled[wording]) : !wording.split(/\{\d\}/).every(reported));
   expect(gone).toEqual([]);

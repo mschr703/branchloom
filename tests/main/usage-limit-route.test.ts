@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { Session, WorkflowStep } from '../../src/shared/types';
-import { QUEUE_LIMIT_PAUSE } from '../../src/shared/usage-limit';
+import { queueLimitPause } from '../../src/shared/usage-limit';
 import { AgentSpawnError, DONE_MARKER, type CardStart, type SessionRunner } from '../../src/main/cli';
 import type { CodexUsageLimit } from '../../src/main/codex-usage-limit';
 import { deviceRunOverview } from '../../src/main/device-run-overview';
@@ -38,7 +38,7 @@ afterEach(() => {
 const MINUTE = 60_000;
 
 /** Real workflow, queue and saved state. Only the process, the record of Codex and the clock are replaced. No agent is started. */
-function fixture(options: { cards?: number; steps?: Partial<WorkflowStep>[] } = {}) {
+function fixture(options: { cards?: number; steps?: Partial<WorkflowStep>[]; kind?: 'codex' | 'claude' } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-limit-route-'));
   roots.push(root);
   const file = join(root, 'studio.sqlite');
@@ -50,7 +50,7 @@ function fixture(options: { cards?: number; steps?: Partial<WorkflowStep>[] } = 
   if (options.steps?.some(step => step.parallel)) { git('init', '-b', 'main'); git('commit', '--allow-empty', '-m', 'Start'); }
   const project = store.createProject({ name: 'Limit', path });
   const columns = store.snapshot(project.id).columns;
-  const codex = store.agents().find(agent => agent.kind === 'codex')!;
+  const codex = store.agents().find(agent => agent.kind === (options.kind ?? 'codex'))!;
   const begin = Date.now();
   const state = { now: begin, online: true, spawnFails: false, limits: new Map<string, CodexUsageLimit>(), changes: 0 };
   const starts: Array<CardStart & { sessionId: string }> = [];
@@ -62,13 +62,14 @@ function fixture(options: { cards?: number; steps?: Partial<WorkflowStep>[] } = 
     hasLiveProcess: (id: string) => store.session(id).state === 'running',
     hasUnsentInput: () => false,
     stop: (id: string) => { store.finishSession(id, 'stopped', null); },
+    usageLimit: (id: string) => state.limits.get(store.session(id).codexThreadId!) ?? null,
     resumeCodex: () => { throw new Error('A one-shot run is never opened in a terminal'); },
     start: (input: CardStart) => {
       if (state.spawnFails) throw new AgentSpawnError('Synthetic start failure');
       const agent = store.agent(input.agentId!);
       const worktree = input.useWorktree ? ensureCardWorktree(store, input.cardId) : null;
-      const session = reserveCardSession(store, { cardId: input.cardId, agentId: agent.id, worktreePath: worktree?.path, codexEphemeral: agent.kind === 'codex' });
-      if (agent.kind === 'codex') store.linkCodexThread(session.id, input.conversation?.id ?? randomUUID());
+      const session = reserveCardSession(store, { cardId: input.cardId, agentId: agent.id, worktreePath: worktree?.path, codexEphemeral: agent.kind === 'codex' || Boolean(input.conversation) });
+      if (agent.kind === 'codex' || input.conversation) store.linkCodexThread(session.id, input.conversation?.id ?? randomUUID());
       recordSessionLaunch(store, { sessionId: session.id, agentName: agent.name, agentKind: agent.kind, mode: 'one-shot',
         configuredModel: null, configuredEffort: null, profileArgumentCount: 0, sources: [], promptDelivery: 'argv',
         git: { scope: 'project', head: null, dirty: null, checkedAt: new Date(state.now).toISOString() } });
@@ -86,7 +87,8 @@ function fixture(options: { cards?: number; steps?: Partial<WorkflowStep>[] } = 
     queue = new ProjectQueueEngine(store, workflows, () => state.online, undefined, undefined, runner);
     queues.push(queue);
     monitor = new UsageLimitMonitor(store, runner, { now: () => state.now, routes: { workflows, queue, online: () => state.online },
-      look: async () => null, limitOf: async ({ conversation }) => state.limits.get(conversation) ?? null, onChange: () => { state.changes += 1; } });
+      look: async () => null,
+      limitOf: async ({ conversation }) => { if (options.kind === 'claude') throw new Error('Claude Code leaves no record of Codex'); return state.limits.get(conversation) ?? null; }, onChange: () => { state.changes += 1; } });
   };
   open();
 
@@ -370,6 +372,35 @@ describe('a workflow after the usage limit', () => {
     expect(f.starts.slice(2).map(item => item.conversation?.id).sort()).toEqual([f.thread({ sessionId: first }), f.thread({ sessionId: second })].sort());
   });
 
+  it('does the same for Claude Code, whose limit comes with the end of the run', async () => {
+    const f = fixture({ kind: 'claude', steps: [{}, {}] });
+    const flow = f.flow();
+    f.workflows.setState({ id: flow.id, state: 'running' });
+    const first = f.latest();
+    expect(first.conversation).toEqual({ id: null });
+    await f.reachLimit(60);
+    expect(f.wait()).toMatchObject({ program: 'Claude Code', ask: null });
+    expect(f.store.session(first.sessionId)).toMatchObject({ state: 'stopped' });
+    expect(f.store.session(first.sessionId).output).toContain('Claude Code hat sein Nutzungslimit erreicht.');
+    f.reopen();
+    await f.at(64);
+    expect(f.starts).toHaveLength(2);
+    expect(f.latest()).toMatchObject({ cardId: first.cardId, conversation: { id: f.thread(first) } });
+    await f.succeed();
+    expect(f.store.workflow(flow.id).currentStep).toBe(1);
+    // The next step is a new task and a new conversation.
+    expect(f.latest().conversation).toEqual({ id: null });
+  });
+
+  it('fails like before when Claude Code ends for another reason', async () => {
+    const f = fixture({ kind: 'claude' });
+    const flow = f.flow();
+    f.workflows.setState({ id: flow.id, state: 'running' });
+    await f.fail();
+    expect(f.wait()).toBeNull();
+    expect(f.store.session(f.latest().sessionId).state).toBe('failed');
+  });
+
   it('keeps no conversation when it is switched off, for a review and for other agents', async () => {
     const f = fixture();
     setLimitContinue(f.store.db, false);
@@ -377,11 +408,15 @@ describe('a workflow after the usage limit', () => {
     expect(f.latest().conversation).toBeUndefined();
     await f.succeed();
     setLimitContinue(f.store.db, true);
-    const other = f.store.saveAgent({ name: 'Other', kind: 'claude', command: process.execPath, args: [], model: null, enabled: true });
-    const flow = f.store.createWorkflow({ projectId: f.project.id, name: 'Other', cardIds: [f.card('Other').id], steps: [{ ...f.steps[0]!, agentId: other.id }] });
-    f.workflows.setState({ id: flow.id, state: 'running' });
-    expect(f.latest()).toMatchObject({ agentId: other.id });
-    expect(f.latest().conversation).toBeUndefined();
+    // The profile of the second one takes care of its conversations itself.
+    for (const profile of [{ kind: 'gemini', args: [] }, { kind: 'claude', args: ['--no-session-persistence'] }] as const) {
+      const other = f.store.saveAgent({ name: 'Other', command: process.execPath, model: null, enabled: true, kind: profile.kind, args: [...profile.args] });
+      const flow = f.store.createWorkflow({ projectId: f.project.id, name: 'Other', cardIds: [f.card('Other').id], steps: [{ ...f.steps[0]!, agentId: other.id }] });
+      f.workflows.setState({ id: flow.id, state: 'running' });
+      expect(f.latest()).toMatchObject({ agentId: other.id });
+      expect(f.latest().conversation).toBeUndefined();
+      await f.succeed();
+    }
   });
 });
 
@@ -391,12 +426,12 @@ describe('a queue after the usage limit', () => {
     return f.queue.setState({ projectId: f.project.id, state: 'running', templateWorkflowId: template.id, ...input });
   };
 
-  it('pauses, goes on with the same card and then takes the next one', async () => {
-    const f = fixture({ cards: 2 });
+  it.each([['codex', 'Codex'], ['claude', 'Claude Code']] as const)('pauses, goes on with the same card and then takes the next one with %s', async (kind, program) => {
+    const f = fixture({ cards: 2, kind });
     start(f);
     const first = f.latest();
     await f.reachLimit();
-    expect(f.store.projectQueue(f.project.id)).toMatchObject({ state: 'paused', pauseReason: QUEUE_LIMIT_PAUSE });
+    expect(f.store.projectQueue(f.project.id)).toMatchObject({ state: 'paused', pauseReason: queueLimitPause(program) });
     expect(f.inbox()).toEqual([]);
     expect(f.notices('waiting')).toEqual([]);
     expect(f.paused()).toEqual([`limit:${first.sessionId}`]);
@@ -426,7 +461,7 @@ describe('a queue after the usage limit', () => {
     start(f);
     await f.reachLimit();
     expect(f.starts).toHaveLength(1);
-    expect(f.store.projectQueue(f.project.id)).toMatchObject({ state: 'paused', pauseReason: QUEUE_LIMIT_PAUSE });
+    expect(f.store.projectQueue(f.project.id)).toMatchObject({ state: 'paused', pauseReason: queueLimitPause('Codex') });
   });
 
   it('names the limit when the person starts it while its card still waits', async () => {
@@ -474,6 +509,6 @@ describe('a queue after the usage limit', () => {
     startReviewedProjectQueue(f.store, f.queue, { ...input, reviewToken: queueStartPreview(f.store, input).token });
     await f.reachLimit(60);
     expect(f.wait()).toMatchObject({ ask: 'blocked', resumeAt: null });
-    expect(f.store.projectQueue(f.project.id).pauseReason).not.toBe(QUEUE_LIMIT_PAUSE);
+    expect(f.store.projectQueue(f.project.id).pauseReason).not.toBe(queueLimitPause('Codex'));
   });
 });

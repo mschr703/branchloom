@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
-import type { Session } from '../shared/types';
-import { CONTINUE_GRACE, type LimitAsk, type LimitWait } from '../shared/usage-limit';
+import type { AgentPreset, Session } from '../shared/types';
+import { CONTINUE_GRACE, type LimitAsk, type LimitProgram, type LimitWait } from '../shared/usage-limit';
 import { limitPlan, type CodexUsageLimit } from './codex-usage-limit';
 import type { StudioStore } from './store';
 
@@ -46,8 +46,11 @@ export function giveNotice(db: Database.Database, now: number): void {
   db.prepare('UPDATE session_limit_waits SET resume_at = ? WHERE ended_at IS NULL AND waits_for_slot = 0 AND resume_at < ?').run(earliest, earliest);
 }
 
+/** How the program is called where its limit is named. */
+export const limitProgram = (kind: AgentPreset['kind']): LimitProgram => kind === 'claude' ? 'Claude Code' : 'Codex';
+
 interface Row {
-  sessionId: string; projectId: string; cardId: string; title: string; columnId: string; currentColumnId: string; cardRevision: number; currentRevision: number;
+  kind: AgentPreset['kind']; sessionId: string; projectId: string; cardId: string; title: string; columnId: string; currentColumnId: string; cardRevision: number; currentRevision: number;
   reachedAt: string; resetsAt: string | null; resumeAt: string | null; ask: LimitAsk | null; detail: string | null;
   round: number; approved: number; waitsForSlot: number;
 }
@@ -68,17 +71,17 @@ export const undecidedLimits = `SELECT w.session_id, s.project_id, s.card_id, s.
   WHERE w.ended_at IS NULL AND w.ask IS NOT NULL AND s.state <> 'running' AND c.archived_at IS NULL AND s.id = ${LATEST}`;
 
 export function limitWaits(db: Database.Database): SessionLimitWait[] {
-  const rows = db.prepare(`SELECT w.session_id AS sessionId, s.project_id AS projectId, s.card_id AS cardId, c.title,
+  const rows = db.prepare(`SELECT w.session_id AS sessionId, s.project_id AS projectId, s.card_id AS cardId, c.title, a.kind,
       w.column_id AS columnId, c.column_id AS currentColumnId, w.card_revision AS cardRevision, c.content_revision AS currentRevision,
       w.reached_at AS reachedAt, w.resets_at AS resetsAt, w.resume_at AS resumeAt, w.ask, w.detail, w.round, w.approved, w.waits_for_slot AS waitsForSlot
-    FROM session_limit_waits w JOIN sessions s ON s.id = w.session_id JOIN cards c ON c.id = s.card_id
+    FROM session_limit_waits w JOIN sessions s ON s.id = w.session_id JOIN cards c ON c.id = s.card_id JOIN agents a ON a.id = s.agent_id
     WHERE w.ended_at IS NULL AND s.state <> 'running' AND c.archived_at IS NULL
       AND s.id = ${LATEST}
     ORDER BY w.resume_at, w.reached_at, w.session_id`).all() as Row[];
   const enabled = rows.length > 0 && limitContinueEnabled(db);
   return rows.map(row => {
     const off = row.resumeAt !== null && !row.approved && !enabled;
-    return { sessionId: row.sessionId, projectId: row.projectId, cardId: row.cardId, title: row.title,
+    return { program: limitProgram(row.kind), sessionId: row.sessionId, projectId: row.projectId, cardId: row.cardId, title: row.title,
       changed: row.columnId !== row.currentColumnId || row.cardRevision !== row.currentRevision, revised: row.cardRevision !== row.currentRevision,
       reachedAt: row.reachedAt, resetsAt: row.resetsAt, resumeAt: off ? null : row.resumeAt, ask: off ? 'off' : row.ask, detail: row.detail,
       waitsForSlot: !off && row.waitsForSlot === 1 };
@@ -90,8 +93,8 @@ export function limitWait(db: Database.Database, sessionId: string): SessionLimi
 }
 
 /** What views need. The run is neither finished nor failed while it waits. */
-export function shownLimitWait({ reachedAt, resetsAt, resumeAt, ask, detail, waitsForSlot }: LimitWait): LimitWait {
-  return { reachedAt, resetsAt, resumeAt, ask, detail, waitsForSlot };
+export function shownLimitWait({ program, reachedAt, resetsAt, resumeAt, ask, detail, waitsForSlot }: LimitWait): LimitWait {
+  return { program, reachedAt, resetsAt, resumeAt, ask, detail, waitsForSlot };
 }
 
 export function markLimitWaits(db: Database.Database, sessions: Session[]): Session[] {

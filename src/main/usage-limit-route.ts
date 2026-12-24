@@ -1,9 +1,10 @@
 import type Database from 'better-sqlite3';
 import type { Session, Workflow } from '../shared/types';
 import { queueWorkflowIds } from '../shared/queue-cards';
-import { QUEUE_AT_LIMIT, QUEUE_LIMIT_PAUSE } from '../shared/usage-limit';
+import { queueGoesOnAfterLimit, queueStoppedAtLimitSql } from '../shared/usage-limit';
 import { assertCardApiContractResume } from './api-contract';
 import { assertCardComponentChoiceResume } from './card-component-choice';
+import { keepsClaudeConversation } from './claude-jsonl';
 import type { ProjectQueueEngine } from './queue';
 import type { StudioStore } from './store';
 import { coordinationForCard } from './team-coordination';
@@ -27,7 +28,7 @@ export const plannedWorkflows = `SELECT id FROM (${limitedWorkflows}) WHERE id N
 
 /** Queues that stopped with such workflows. The cards ask first, and the queue is a question of its own only after that. */
 export const limitedQueues = `SELECT project_id FROM project_queues WHERE state = 'paused'
-  AND pause_reason LIKE '${QUEUE_AT_LIMIT}%' AND active_workflow_id IN (${limitedWorkflows})
+  AND ${queueStoppedAtLimitSql('pause_reason')} AND active_workflow_id IN (${limitedWorkflows})
   AND NOT EXISTS (SELECT 1 FROM json_each(more_active_json) more WHERE more.value NOT IN (${limitedWorkflows}))`;
 
 type Rows = ReturnType<StudioStore['workflowProgress']>;
@@ -61,7 +62,8 @@ function assertSameWork(store: StudioStore, session: Session): void {
  */
 export function stepConversation(store: StudioStore, workflow: Workflow, cardId: string, agentId: string):
   { id: string | null; changed?: boolean; sessionId?: string } | undefined {
-  if (store.agent(agentId).kind !== 'codex' || coordinationForCard(store, cardId)) return undefined;
+  const agent = store.agent(agentId);
+  if (agent.kind !== 'codex' && !(agent.kind === 'claude' && keepsClaudeConversation(agent.args)) || coordinationForCard(store, cardId)) return undefined;
   const wait = limitWaits(store.db).find(item => item.cardId === cardId);
   const session = wait && store.session(wait.sessionId);
   if (session?.codexThreadId && session.codexEphemeral && session.agentId === agentId && limitedStep(store, session)?.workflow.id === workflow.id) {
@@ -104,7 +106,7 @@ export function continueLimitedRun(store: StudioStore, routes: LimitRoutes, sess
   const queued = queueWorkflowIds(queue).includes(workflow.id);
   if (by === 'plan') {
     if (workflow.state !== 'paused' || workflow.pauseReason !== 'review') throw new Error('Der Ablauf wurde inzwischen geändert.');
-    if (store.db.prepare('SELECT 1 FROM queue_runs WHERE workflow_id = ?').get(workflow.id) && !(queued && (queue.state === 'running' || queue.state === 'paused' && queue.pauseReason === QUEUE_LIMIT_PAUSE)))
+    if (store.db.prepare('SELECT 1 FROM queue_runs WHERE workflow_id = ?').get(workflow.id) && !(queued && (queue.state === 'running' || queue.state === 'paused' && queueGoesOnAfterLimit(queue.pauseReason))))
       throw new Error('Die Warteschlange dieser Karte wurde inzwischen angehalten oder ausgeschaltet.');
   }
   const waiting = rows.filter(row => row.state === 'needs_review').map(row => row.sessionId);

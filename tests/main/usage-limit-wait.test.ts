@@ -116,7 +116,7 @@ describe('continue after the usage limit', () => {
     expect(f.store.session(session.id)).toMatchObject({ state: 'stopped', codexThreadId: expect.any(String) });
     expect(f.store.session(session.id).output).toContain('Nutzungslimit');
     expect(deviceRunCount(f.store.db)).toBe(0);
-    expect(f.latest(session).limitWait).toEqual({ reachedAt: minute(5), resetsAt: minute(60), resumeAt: minute(61), ask: null, detail: null, waitsForSlot: false });
+    expect(f.latest(session).limitWait).toEqual({ program: 'Codex', reachedAt: minute(5), resetsAt: minute(60), resumeAt: minute(61), ask: null, detail: null, waitsForSlot: false });
     expect(deviceRunOverview(f.store)).toMatchObject({ limitContinue: true, running: [], paused: [{ kind: 'session', sourceId: session.id, cardId: session.cardId,
       title: 'Work', reason: 'limit', since: minute(5), limit: { resumeAt: minute(61) } }] });
     expect(endedAtUsageLimit(f.store.db, session.id)).toBe(true);
