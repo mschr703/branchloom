@@ -36,7 +36,7 @@ function project() {
 describe.runIf(process.platform === 'win32' && existsSync(bash))('commands a run has started in Git Bash', () => {
   it('end with a stopped run, also in the background, before its folder is free for the next one', async () => {
     const { folder, agent, started } = project();
-    const store = new StudioStore(':memory:');
+    const store = new StudioStore(join(folder, 'branchloom.db'));
     onTestFinished(() => store.close());
     const { id: projectId } = store.createProject({ name: 'Garden', path: folder });
     const card = store.createCard({ projectId, columnId: store.snapshot(projectId).columns[0]!.id, title: 'Water the beds' });
