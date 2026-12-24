@@ -23,6 +23,8 @@ const snapshot: TeamCalendarSnapshot = { projectId: 'p', observedAt: stamp, trun
   { ...event, id: 'cancelled', title: 'Cancelled review', cancelledAt: stamp },
 ] };
 const updated = { ...event, revision: event.revision + 1, title: 'Updated review' };
+const other = { ...event, id: 'planning', title: 'Release planning' };
+const pair = { ...snapshot, events: [event, other] };
 const refreshed = { ...snapshot, observedAt: new Date(Date.parse(stamp) + 5_000).toISOString(), events: [updated] };
 const connected: GoogleCalendarResult = {
   ok: true, connection: { expiresAt: Date.now() + 60_000, calendar: 'new', links: [] },
@@ -43,9 +45,9 @@ const click = (label: string) => act(async () => {
   expect(target, label).toBeDefined();
   target!.click();
 });
-const selectEvent = () => act(async () => {
+const selectEvent = (id = event.id) => act(async () => {
   const select = dialog()!.querySelector('select')!;
-  select.value = event.id;
+  select.value = id;
   select.dispatchEvent(new Event('change', { bubbles: true }));
 });
 
@@ -147,6 +149,23 @@ it('clears a rejected stale selection and waits for the refreshed event to be ch
   expect(dialog()!.textContent).toContain(t.saved);
 });
 
+it('keeps both rejected events disabled until a fresh calendar view arrives', async () => {
+  const { googleCalendar, render } = await openCalendar();
+  await render(scope, pair);
+  const blocked = () => [...dialog()!.querySelectorAll<HTMLOptionElement>('option:disabled')].map(option => option.value);
+  for (const item of pair.events) {
+    await selectEvent(item.id);
+    googleCalendar.mockResolvedValueOnce({ ok: false, issue: 'stale' });
+    await click(t.add);
+    expect(dialog()!.querySelector('select')?.value).toBe('');
+  }
+  expect(blocked()).toEqual([event.id, other.id]);
+  await render(scope, { ...pair, observedAt: refreshed.observedAt });
+  expect(blocked()).toEqual([]);
+  expect(dialog()!.querySelector('select')?.value).toBe('');
+  expect(googleCalendar).toHaveBeenCalledTimes(4);
+});
+
 it.each(['pending', 'failed'])('rechecks a rejected update without publishing again (status %s)', async status => {
   const { googleCalendar, session, render } = await openCalendar();
   await selectEvent();
@@ -238,6 +257,24 @@ it.each(['remove', 'forget'] as const)('sends the reviewed link version only aft
   expect(googleCalendar.mock.calls.slice(2)).toStrictEqual([
     [{ ...session, action, eventId: event.id, expectedRevision: event.revision, expectedLink: link.version }],
   ]);
+});
+
+it.each(['remove', 'forget'] as const)('keeps focus on the selector when changing events during %s confirmation', async action => {
+  const links = [link, { ...link, eventId: other.id, version: 'b'.repeat(64) }];
+  const { googleCalendar, render } = await openCalendar(Promise.resolve<GoogleCalendarResult>({
+    ok: true, connection: { expiresAt: Date.now() + 60_000, calendar: 'ready', links },
+  }));
+  await render(scope, pair);
+  await selectEvent();
+  await click(t[action]);
+  expect(document.activeElement).toBe(button(t.cancel));
+  const select = dialog()!.querySelector('select')!;
+  select.focus();
+  await selectEvent(other.id);
+  expect(select.value).toBe(other.id);
+  expect(document.activeElement).toBe(select);
+  expect(button(t.confirm)).toBeUndefined();
+  expect(googleCalendar).toHaveBeenCalledTimes(2);
 });
 
 it.each(['remove', 'forget'] as const)('requires a new selection and confirmation after a stale %s link', async action => {
@@ -343,6 +380,32 @@ it('discards a late reply if the session expired during the transfer', async () 
     expect(dialog()!.textContent).not.toContain(t.saved);
     expect(dialog()!.querySelector('select')).toBeNull();
   } finally { clock.mockRestore(); }
+});
+
+it.each(['resetCreation', 'resetCalendar'] as const)('reads status once after a lost %s reply and clears the old selection', async action => {
+  const { googleCalendar, session } = await openCalendar(Promise.resolve(action === 'resetCalendar' ? linkedResult() : connected));
+  await selectEvent();
+  if (action === 'resetCreation') {
+    googleCalendar.mockResolvedValueOnce({ ok: false, issue: 'uncertain' })
+      .mockResolvedValueOnce({ ok: true, connection: { expiresAt: Date.now() + 60_000, calendar: 'creating', links: [] } });
+    await click(t.add);
+  } else {
+    googleCalendar.mockResolvedValueOnce({ ok: false, issue: 'missingCalendar' });
+    await click(t.check);
+  }
+  const before = googleCalendar.mock.calls.length;
+  googleCalendar.mockRejectedValueOnce(Error('IPC reply lost')).mockResolvedValueOnce(connected);
+  await click(t[action]);
+  await click(t.confirm);
+  expect(googleCalendar.mock.calls.slice(before)).toStrictEqual([
+    [{ ...session, action }], [{ ...session, action: 'status' }],
+  ]);
+  expect(button(t[action])).toBeUndefined();
+  expect(dialog()!.querySelector('select')?.value).toBe('');
+  expect(button(t.add)).toBeUndefined();
+  await selectEvent();
+  expect(button(t.add)?.disabled).toBe(false);
+  expect(googleCalendar).toHaveBeenCalledTimes(before + 2);
 });
 
 it('keeps recovery available when checking the missing calendar fails', async () => {
