@@ -46,7 +46,8 @@ export async function runChatIdeaSmoke(window: BrowserWindow, store: StudioStore
     const field = chat.querySelector('#project-chat-message');
     if (!(field instanceof HTMLTextAreaElement)) throw new Error('Private chat editor is unavailable.');
     type(field);
-    await wait(() => chat.querySelector('.project-agent-choose'), 'agent setup guidance');
+    // The choice is there while the app still looks for agents. The field closes once it knows that there is none.
+    await wait(() => field.disabled && chat.querySelector('.project-agent-choose'), 'agent setup guidance');
     if (!field.disabled || !chat.querySelector('.project-chat-compose-actions[hidden]') ||
       !chat.querySelector('.project-chat-compose-actions button[type="submit"]')?.disabled ||
       field.value !== 'My first idea should stay here.')
