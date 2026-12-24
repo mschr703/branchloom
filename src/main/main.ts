@@ -116,6 +116,8 @@ import { activeTailnetIPv4, probeTeamTailnet, testTailnetListener } from './team
 import { bugScenarios, bugScenarioRuns, runBugScenario, saveBugScenario } from './bug-replay';
 import { qaCoverageRoutes, saveQaCoverageRoute, removeQaCoverageRoute, runQaCoverageCell } from './qa-coverage';
 import { cardCriteria, createCardCriterion, updateCardCriterion, deleteCardCriterion, linkCardCriterionEvidence, unlinkCardCriterionEvidence } from './card-acceptance';
+import { ManagerWatch } from './manager-watch';
+import { cardWatchCheck } from './manager-watch-store';
 import { acceptCriteria, criteriaOverview, dismissCriteria, proposeCriteria } from './criteria-proposals';
 import { cardSplitLinks, createCardSplit, previewCardSplit } from './card-split';
 import { createQaFixCard, previewQaFixCard } from './qa-fix-card';
@@ -634,6 +636,9 @@ function installIpc(): void {
   usageLimitMonitor = new UsageLimitMonitor(db, runner, { beforeResume: async sessionId => { await leftoverMonitor?.assertGone(sessionId); },
     routes: { workflows: workflowEngine, queue: queueEngine, online: () => net.isOnline() }, onChange: showLimitChange });
   usageLimitMonitor.start();
+  const managerWatch = new ManagerWatch(db, { online: () => net.isOnline(), onReport: () => eventNotices.changed() });
+  app.once('before-quit', () => managerWatch.dispose());
+  managerWatch.start();
   leftoverMonitor = new LeftoverMonitor(db, sessionId => runner?.hasLiveProcess(sessionId) ?? false);
   leftoverMonitor.look();
   void linkInterruptedConversations(db).catch(() => { /* Without a proven conversation the person chooses it. */ });
@@ -1686,6 +1691,12 @@ function installIpc(): void {
   });
   bind('acceptCriteria', (input: Parameters<StudioAPI['acceptCriteria']>[0]) => acceptCriteria(db, input));
   bind('dismissCriteria', (input: Parameters<StudioAPI['dismissCriteria']>[0]) => dismissCriteria(db, input));
+  bind('managerWatch', (projectId: string) => managerWatch.overview(projectId));
+  bind('saveManagerWatch', (input: Parameters<StudioAPI['saveManagerWatch']>[0]) => managerWatch.save(input));
+  bind('stopManagerWatch', (projectId: string) => managerWatch.stop(projectId));
+  bind('lookManagerWatch', (input: Parameters<StudioAPI['lookManagerWatch']>[0]) => { void managerWatch.look(input); return managerWatch.overview(input.projectId); });
+  bind('readManagerWatch', (input: Parameters<StudioAPI['readManagerWatch']>[0]) => managerWatch.read(input));
+  bind('cardWatchCheck', (cardId: string) => cardWatchCheck(db, cardId));
   bind('createCardCriterion', (input: Parameters<StudioAPI['createCardCriterion']>[0]) => createCardCriterion(db, input));
   bind('updateCardCriterion', (input: Parameters<StudioAPI['updateCardCriterion']>[0]) => updateCardCriterion(db, input));
   bind('deleteCardCriterion', (input: Parameters<StudioAPI['deleteCardCriterion']>[0]) => deleteCardCriterion(db, input));

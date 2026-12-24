@@ -775,6 +775,7 @@ export function App() {
     else if (item.kind === 'session') void openSessionFromMemory(item.sourceId);
     else if (item.kind === 'plan') { if (setView('workflows')) setOpenPlan((old) => ({ id: item.sourceId, token: (old?.token ?? 0) + 1 })); }
     else if (item.kind === 'proposal') { if (setView(item.sourceId === 'ideas' ? 'ideas' : 'board')) showProposal(item); }
+    else if (item.kind === 'manager') { if (chatScope === 'private' || !guards.current.chat || guards.current.chat()) openCardChat(null, 'private'); }
     else if (item.kind === 'diff') navigateToDiffComment(item.sourceId, item.id.slice(5));
     else if (item.kind === 'guest' || item.kind === 'card' || item.kind === 'look') navigateToEntity('card', item.sourceId);
     else if (item.kind === 'disclosure') navigateToQaReport(item.sourceId, item.id.slice('disclosure:'.length), 'disclosure');

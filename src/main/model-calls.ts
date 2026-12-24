@@ -7,7 +7,7 @@ const MAX_CALLS = 5_000;
 /** What a person asked for, named by the request that leads to the call. Anything new stays visible as "other". */
 const purposes: Record<string, ModelCallPurpose> = {
   discussProject: 'manager', startDeviceManager: 'manager', deviceManagerFollowup: 'manager', cloudPrivateChat: 'manager',
-  requestTeamManagerReply: 'manager', teamManagerBrief: 'manager', teamManagerCoordination: 'manager', answerTeamManagerQuestion: 'manager',
+  requestTeamManagerReply: 'manager', teamManagerBrief: 'manager', teamManagerCoordination: 'manager', answerTeamManagerQuestion: 'manager', managerWatch: 'manager',
   proposeWorkflow: 'planning', proposeReviewedWorkflow: 'planning', reviseReviewedPlan: 'planning', suggestWorkflowPlan: 'planning',
   projectPlanning: 'planning', discussTaskDraft: 'planning', proposeCriteria: 'planning',
   brainstormIdeas: 'ideas', discussIdea: 'ideas', discussIdeaSelection: 'ideas',

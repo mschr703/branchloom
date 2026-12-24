@@ -55,6 +55,10 @@ The conversation knows which agent, model and reasoning effort each column uses.
 
 Nobody recorded who moved a card, so an answer names no person. A run that finished only shows that the program ended normally. Work outside of Branchloom and commits on other branches do not appear. An answer may cite the list as a whole as **Verlauf dieses Projekts**, also when nothing was recorded. General questions and a question about one agent run never carry it, and the team conversation does not receive it.
 
+### Asking the manager to look regularly
+
+“Schau alle 3 Stunden, ob alles passt” is an order, not a question. The conversation opens a form for it, see [Letting the manager check regularly](MANAGER_WATCH.md). A question about it, such as “Wann schaust du wieder nach?”, is answered from the saved order and the last look.
+
 ### Changing an existing card
 
 A wish such as “the price should be visible at the cola machine” leads to a draft for the card it belongs to. The draft shows the passage it replaces and the new wording, or the text that is added at the end. The rest of the description stays as it is. The person can edit the new wording and the reason, which starts with their own message. **Änderung übernehmen** saves it as a confirmed change of the task and keeps the earlier wording in its history. Until then the card stays untouched. **Rückgängig** restores the earlier text as long as no agent has received the change.

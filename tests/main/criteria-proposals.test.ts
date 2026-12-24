@@ -89,6 +89,7 @@ describe('proposed acceptance criteria', () => {
     const f = fixture(), card = f.card('Teig kneten');
     const { proposals } = await f.propose([[{ id: 'C9', points: ['Etwas'] }], [{ id: 'C1', points: ['Der Teig ist geknetet.'] }]]);
     expect(f.prompts[1]).toContain('C9');
+    expect(f.prompts[1]).toContain('Give the whole answer again in the same form');
     expect(proposals).toMatchObject([{ cardId: card.id, points: ['Der Teig ist geknetet.'] }]);
     await expect(f.propose(['', '', 'nonsense', 'nonsense'])).rejects.toThrow();
     expect(f.overview().proposals).toHaveLength(1);

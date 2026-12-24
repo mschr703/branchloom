@@ -1,7 +1,7 @@
 import type { ReminderLanguage } from './background-reminders';
 
 /** Most urgent first. One moment on one card is announced as the first kind that applies. */
-export const EVENT_KINDS = ['question', 'crash', 'check', 'waiting', 'silent', 'plan', 'free', 'done'] as const;
+export const EVENT_KINDS = ['question', 'crash', 'check', 'waiting', 'report', 'silent', 'plan', 'free', 'done'] as const;
 export type EventKind = typeof EVENT_KINDS[number];
 export const NOTICE_SOUNDS = ['off', 'bell', 'drop', 'chord'] as const;
 export type NoticeSound = typeof NOTICE_SOUNDS[number];
@@ -21,8 +21,8 @@ export type EventNoticeChange = Partial<Omit<EventNoticePreferences, 'events'>> 
 
 /** `id` equals the ID of the same work in the inbox, where the inbox lists it too. */
 export interface EventNoticeTarget {
-  /** `proposal` is a finished plan of the manager. Its `sourceId` says whether it is about the `board` or the `ideas`. */
-  kind: 'card' | 'qa' | 'workflow' | 'queue' | 'plan' | 'proposal';
+  /** `proposal` is a finished plan of the manager. Its `sourceId` says whether it is about the `board` or the `ideas`. `manager` is what it found when it looked. */
+  kind: 'card' | 'qa' | 'workflow' | 'queue' | 'plan' | 'proposal' | 'manager';
   id: string;
   projectId: string;
   sourceId: string;

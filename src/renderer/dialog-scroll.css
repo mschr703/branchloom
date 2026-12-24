@@ -1,10 +1,10 @@
 /* A window or a panel that scrolls as a whole keeps its round corners. The bar of the system would cover both on its side.
    scrollbar-width or scrollbar-color on the same element would switch all of this off. */
-:is(.dialog, dialog, .ideas-side, .idea-turns, .notification-panel)::-webkit-scrollbar { width: 12px; }
-:is(.dialog, dialog, .ideas-side, .idea-turns, .notification-panel)::-webkit-scrollbar-button { display: none; }
-:is(.dialog, dialog, .ideas-side, .idea-turns, .notification-panel)::-webkit-scrollbar-track { margin-block: 14px; background: transparent; }
-:is(.dialog, dialog, .ideas-side, .idea-turns, .notification-panel)::-webkit-scrollbar-thumb {
+:is(.dialog, dialog, .ideas-side, .idea-turns, .notification-panel, .manager-watch)::-webkit-scrollbar { width: 12px; }
+:is(.dialog, dialog, .ideas-side, .idea-turns, .notification-panel, .manager-watch)::-webkit-scrollbar-button { display: none; }
+:is(.dialog, dialog, .ideas-side, .idea-turns, .notification-panel, .manager-watch)::-webkit-scrollbar-track { margin-block: 14px; background: transparent; }
+:is(.dialog, dialog, .ideas-side, .idea-turns, .notification-panel, .manager-watch)::-webkit-scrollbar-thumb {
   min-height: 32px; border: 3px solid transparent; border-radius: 8px;
   background: color-mix(in srgb, var(--muted) 55%, transparent) padding-box;
 }
-:is(.dialog, dialog, .ideas-side, .idea-turns, .notification-panel)::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--text) 55%, transparent); }
+:is(.dialog, dialog, .ideas-side, .idea-turns, .notification-panel, .manager-watch)::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--text) 55%, transparent); }

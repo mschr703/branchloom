@@ -3,7 +3,7 @@ import { feedCopy } from './agent-feed-copy';
 import { agentLabels } from './agent-language';
 import { projectChatText } from './project-chat-language';
 import { languageLocale } from '../language';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpRight, ArrowUp, ChevronDown, History, Lightbulb, LockKeyhole, Plus, Trash2, Clock3 } from 'lucide-react';
 import type { ProjectSnapshot } from '../../shared/types';
 import type { DraftTurn } from '../../shared/task-draft';
@@ -32,6 +32,9 @@ import { ProjectChatInfo } from './ProjectChatInfo';
 import { CardCaptureCompare } from './ProjectResultCaptures';
 import { ProjectPlanningButton } from './ProjectPlanning';
 import { ManagerPrompts, useManagerPromptChoice } from './ManagerPrompts';
+import { ManagerNews, ManagerWatchButton, ManagerWatchPanel, useManagerWatch, type WatchDraft } from './ManagerWatch';
+import { managerWatchText } from './manager-watch-language';
+import { watchOrderHours } from '../../shared/manager-watch';
 import { ConversationPlanButton } from './ConversationPlan';
 import { withShortcut } from '../shortcut-language';
 import { ariaShortcut, sendsMessage } from '../shortcuts';
@@ -158,6 +161,13 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
   const cardIntro = card ? `Zur Karte „${card.title}“ (#${card.id.slice(0, 6)}): ` : '';
   const historyAvailable = typeof window !== 'undefined' && typeof window.studio?.listProjectChatThreads === 'function';
   const queueRequest = Boolean(!runScope && onQueueCommand && isQueueTimeCommand(message));
+  const watch = useManagerWatch({ projectId, enabled: !snapshot.team && workspaceId === undefined, active, settled: !busy, turns });
+  const watchId = useId(), watchPhrase = managerWatchText.useText();
+  /** Undefined until the person decides: a question of the manager opens it by itself. */
+  const [watchOpen, setWatchOpen] = useState<boolean>();
+  const [watchDraft, setWatchDraft] = useState<WatchDraft>();
+  const watchShown = !!watch.overview && (watchOpen ?? watch.overview.order?.state === 'asks');
+  const watchHours = watch.overview && !runScope && !queueRequest ? watchOrderHours(message) : null;
   const locked = !agentReady && offer === null && !(queueOnly && onQueueCommand);
   useKeepsFocus(messageField, busy || locked);
   const mayAnswer = agentReady ? recipient !== null : !!offer;
@@ -198,6 +208,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
     setDraftEdited(false); setPendingSuggestion(null); setProblem(undefined); setSaved(false); setBusy(false);
     setIdeaDraft(null); setSavedIdeaId(null); setPlacementSaveNotice('');
     setThreadId(null); setThreads([]); setConfirmDelete(false); setPendingNavigation(null); setHistoryNote('');
+    setWatchOpen(undefined); setWatchDraft(undefined);
     if (historyAvailable) {
       setBusy(true);
       void (async () => {
@@ -221,7 +232,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
       const current = feed.querySelector<HTMLElement>('.project-chat-turn:last-child, .project-chat-idea-draft, .project-chat-draft');
       if (current) feed.scrollTop = Math.max(0, current.offsetTop - 20);
     } else feed.scrollTop = feed.scrollHeight;
-  }, [turns, Boolean(ideaDraft), Boolean(draft), active]);
+  }, [turns, watch.count, Boolean(ideaDraft), Boolean(draft), active]);
 
   function newConversation() {
     projectEpoch.current++;
@@ -282,6 +293,10 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
         if (onQueueCommand(message.trim()) === false) return;
         setQueueOnly(false); setMessage(''); setProblem(undefined);
       } catch (reason) { setProblem({ reason, during: 'queue' }); }
+      return;
+    }
+    if (!example && watchHours !== null) {
+      setWatchDraft({ goal: question, everyHours: watchHours }); setWatchOpen(true); setMessage(''); setProblem(undefined);
       return;
     }
     if (!canDiscuss) return;
@@ -470,6 +485,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
             onClick={() => { if (confirmDelete) void deleteConversation(); else setConfirmDelete(true); }}>{confirmDelete ? t.confirmDelete : <><Trash2 size={15} aria-hidden="true" /><span className="chat-sr-only">{t.delete}</span></>}</button> : null}
           {confirmDelete ? <button type="button" onClick={() => setConfirmDelete(false)}>{t.cancel}</button> : null}
         </div> : null}
+        <ManagerWatchButton watch={watch} open={watchShown} controls={watchId} onToggle={() => { setWatchOpen(!watchShown); setWatchDraft(undefined); }} />
         <ProjectChatInfo key={projectId + ':' + (threadId ?? '') + ':' + turns.length}
           active={active} reply={reply?.index.projectId === projectId ? reply : null}
           previous={latest?.role === 'assistant' ? latest : undefined} onOpenCard={onOpenCard} onOpenSession={onOpenSession} onOpenIdea={onOpenIdea} />
@@ -483,11 +499,17 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
         {threads.length === 50 ? <small className="project-chat-history-note">{t.latest}</small> : null}
       </div>
     </header>
+    {watchShown && <ManagerWatchPanel key={projectId + (watchDraft?.goal ?? '')} id={watchId} watch={watch} draft={watchDraft} onOpenCard={onOpenCard}
+      agent={mayAnswer ? recipient?.name ?? offer?.agent.name : undefined} receiver={async () => (agentReady ? recipient : await offer!.take())!.key}
+      onRecipientChanged={reportChatError} onOrdered={() => setWatchDraft(undefined)} onLeave={() => {
+        if (watchDraft && !message) setMessage(watchDraft.goal);
+        setWatchDraft(undefined); setWatchOpen(false); messageField.current?.focus();
+      }} />}
     <div className="project-chat-layout">
       <div className="project-chat-main">
         <div className="project-chat-feed" ref={transcript}>
         <div className={`project-chat-transcript${turns.length ? '' : ' is-empty'}`} aria-live="polite">
-          {turns.length ? turns.map((turn, index) => <article key={index}
+          {turns.length ? turns.map((turn, index) => <Fragment key={index}><ManagerNews reports={watch.newsAt(index)} label={t.projectAgent} onOpenCard={onOpenCard} /><article
             className={turn.role === 'user' ? 'project-chat-turn user' : 'project-chat-turn assistant'}
             aria-label={turn.role === 'user' ? t.you : t.projectAgent}>
             {turn.role === 'assistant' && <span className="project-chat-avatar" title={t.projectAgent} aria-hidden="true">
@@ -506,7 +528,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
                 className="secondary-button small" disabled={busy} onApplied={onPlanApplied} />
                 : <small role="status">{t.organizeOffline}</small>}
             </div>}
-          </article>) : !ideaDraft && !draft ? <div className="project-chat-empty">
+          </article></Fragment>) : !ideaDraft && !draft && !watch.count ? <div className="project-chat-empty">
             <h3>{phrase('Frag deinen Manager')}</h3>
             <p><LockKeyhole size={13} aria-hidden="true" />{t.privateHint}</p>
             <div className="project-chat-prompts" aria-label={t.examples}>
@@ -515,6 +537,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
             </div>
             {!runScope && !snapshot.team && <ProjectPlanningButton scope={{ projectId }} disabled={busy} onApplied={onPlanApplied} />}
           </div> : null}
+          <ManagerNews reports={watch.newsAt(turns.length)} label={t.projectAgent} onOpenCard={onOpenCard} />
         </div>
         {!runScope && !queueRequest && <ConversationPlanButton scope={{ projectId }} disabled={busy}
           goal={ideaDraft ? [ideaDraft.title, ideaDraft.body].join('\n\n') : !turns.length ? '' : message.trim() ||
@@ -629,15 +652,17 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
               <div className="project-chat-compose-actions" hidden={locked}>
                 {agentReady && !runScope && !queueRequest && <button type="button" className="chat-discuss" disabled={busy || !canDiscuss || !message.trim()}
                   onClick={() => void discussCurrentIdea()}><Lightbulb size={15} aria-hidden="true" />{t.discuss}</button>}
-                <button type="submit" data-dictation-send={queueRequest ? undefined : 'private'} data-dictation-field="project-chat-message" className="chat-send" title={queueRequest ? t.queue : withShortcut('send', t.shortcut, language) || t.ask}
+                <button type="submit" data-dictation-send={queueRequest || watchHours !== null ? undefined : 'private'} data-dictation-field="project-chat-message" className="chat-send" title={queueRequest ? t.queue : withShortcut('send', t.shortcut, language) || t.ask}
                   aria-label={busy ? t.checking : queueRequest ? t.queue : t.ask} aria-keyshortcuts={ariaShortcut('send')}
-                  disabled={busy || !message.trim() || (!canDiscuss && !queueRequest)}>
+                  disabled={busy || !message.trim() || (!canDiscuss && !queueRequest && watchHours === null)}>
                   <ArrowUp size={16} strokeWidth={2.2} aria-hidden="true" />
                 </button>
               </div>
             </div>
           </div>
           {queueRequest && <small className="project-chat-muted">{t.queue}</small>}
+          {watchHours !== null && !busy && <small className="project-chat-muted project-chat-watch-hint" role="status">{watchPhrase('Daraus wird ein Auftrag. Du bestätigst ihn gleich.')}{' '}
+            <button type="button" className="text-button" disabled={!canDiscuss} onClick={() => void ask(message.trim())}>{watchPhrase('Als normale Nachricht senden')}</button></small>}
           {busy && message && <small className="project-chat-muted" role="status">{t.checking}</small>}
         </form>
       </div>

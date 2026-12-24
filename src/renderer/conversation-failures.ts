@@ -16,6 +16,9 @@ export const conversationFailure = {
   'The last project turn must be from the user': ['Schreib erst eine Nachricht.', 'Écrivez d’abord un message.', '请先输入一条消息。', 'Сначала напишите сообщение.'],
   'Choose a workflow agent in Settings before starting a project conversation.': ['Wähle erst einen Agenten für deine Gespräche.', 'Choisissez d’abord un agent pour vos conversations.', '请先为你的对话选择智能体。', 'Сначала выберите агента для своих чатов.'],
   'Project conversation requires an enabled Codex CLI or Claude Code agent.': ['Private Gespräche brauchen einen eingeschalteten Agenten mit Codex CLI oder Claude Code.', 'Les conversations privées demandent un agent Codex CLI ou Claude Code activé.', '私人对话需要一个已启用的 Codex CLI 或 Claude Code 智能体。', 'Для личных чатов нужен включённый агент с Codex CLI или Claude Code.'],
+  // Looking regularly
+  'Say what the manager should look for.': ['Sag, worauf der Manager achten soll.', 'Indiquez ce que le manager doit vérifier.', '请说明项目经理需要注意什么。', 'Укажите, на что менеджеру обращать внимание.'],
+  'Choose how often the manager looks.': ['Wähle, wie oft der Manager nachschaut.', 'Choisissez la fréquence de vérification du manager.', '请选择项目经理多久查看一次。', 'Выберите, как часто менеджер проверяет.'],
   // Proposed criteria
   'The agent is already reading these cards.': ['Der Agent liest die Karten schon.', 'L’agent lit déjà ces cartes.', '智能体已在阅读这些卡片。', 'Агент уже читает эти карточки.'],
   'Choose at least one criterion.': ['Wähle mindestens ein Kriterium.', 'Choisissez au moins un critère.', '请至少选择一项标准。', 'Выберите хотя бы один критерий.'],
