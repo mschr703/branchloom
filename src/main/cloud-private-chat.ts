@@ -8,6 +8,7 @@ import { approvedDescription, cardsToOpen, OpenedCards, type OpenedRow } from '.
 import { runIsolatedTextReview } from './device-manager-cli';
 import { boardPrompt, correctionFor, GENERAL_KNOWLEDGE, HOW_TO_TALK, INFO_OR_TASK, languageReminder, NO_ACTION, organizeGoal, organizeRule, replyLanguage, sourceKey, today, withTitles } from './manager-prompt';
 import { BOARD_SOURCE, boardContext, evaluatedCards, type BoardContext } from './project-board-context';
+import { boardCardStates } from './project-card-states';
 import { conversationScope, unprovenText } from './project-chat-scope';
 import { projectPauseRequested } from './project-pause';
 import { scanModelContext, sharedTeamTitle } from './sensitive-content';
@@ -102,16 +103,19 @@ function projectPrompt(turns: Turns, board: BoardContext, texts: { access: Descr
 }
 
 type Board = Awaited<ReturnType<Reader['board']>>;
-/** Titles and saved planning only. Members see the same on the board. Descriptions are opened one by one. */
+/** The service hands over this many ended runs at most. */
+const RECENT_RUNS = 5;
+/** Titles, saved planning and what holds a card back. Members see the same on the board. Descriptions are opened one by one. */
 const privateBoard = (board: Board, question: string, keep: readonly string[]) => boardContext(board.cards.map((card): Card =>
   ({ id: card.id, columnId: card.columnId, title: card.title, priority: card.priority, planningArea: card.planningArea, plannedDueDate: card.plannedDueDate, completedAt: card.completedAt,
     description: '', archivedAt: null, updatedAt: board.observedAt }) as Card), board.columns, question,
-{ keep, describe: () => '', missing: !board.truncated ? 0 : board.totalCards === undefined ? 'unknown' : Math.max(0, board.totalCards - board.cards.length) });
+{ keep, describe: () => '', states: boardCardStates(board), olderRuns: (board.recentMemberRuns?.length ?? 0) >= RECENT_RUNS, missing: !board.truncated ? 0 : board.totalCards === undefined ? 'unknown' : Math.max(0, board.totalCards - board.cards.length) });
 
 /** What an answer about this card rests on. */
 const cardFacts = (board: Board, id: string, opened: boolean) => {
   const card = board.cards.find(item => item.id === id);
-  return card && JSON.stringify([opened && card.revision, card.title, board.columns.find(column => column.id === card.columnId)?.name, card.priority, card.planningArea, card.plannedDueDate, card.completedAt]);
+  return card && JSON.stringify([opened && card.revision, card.title, board.columns.find(column => column.id === card.columnId)?.name, card.priority, card.planningArea, card.plannedDueDate, card.completedAt,
+    boardCardStates(board).get(id)?.waits]);
 };
 
 type Reader = Pick<TeamRemoteClient, 'workspace' | 'board'> & Partial<Pick<TeamRemoteClient, 'cardBrief'>>;

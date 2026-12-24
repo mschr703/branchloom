@@ -25,6 +25,8 @@ import { HOW_TO_DRAW, sketchFields } from './chat-sketch';
 import { withheldCardDescription } from './team-card-brief';
 import { coordinationForCard, projectCoordinationLinks } from './team-coordination';
 import { runDependencyRows } from './parallel-runs';
+import { runsPausedPrompt, stateFields, statesPrompt } from './project-card-states';
+import { teamCardStates } from './team-card-states';
 import { descriptionSearch, mayOpenDescriptions, openingDescription, PROTECTED_REPLY_NOTICE, provenCards, visibleReply, withCardTitles,
   type SuppliedDescription, type TeamManagerCardSource, type TeamManagerFinding } from './team-manager-descriptions';
 
@@ -200,6 +202,7 @@ function teamCardContext(store: StudioStore, projectId: string, question: string
   const finished = new Map(chosen.flatMap(card => card.completedAt ? [[card.id, localDay(new Date(card.completedAt))]] : []));
   const description = (id: string, included: boolean): SuppliedDescription | null => earlier === null ? null
     : found?.get(id) ?? openingDescription(chosen.find(card => card.id === id)!, included);
+  const states = teamCardStates(store, projectId, snapshot.cards.filter(card => !card.archivedAt).map(card => card.id));
   const cards = planningCardCatalog(chosen, snapshot.columns, question + ' ' + (topicCardId ?? '')).map((card) => ({
     id: card.id, title: sharedTeamTitle(card.title), column: sharedTeamTitle(card.column),
     planningArea: safePlanning(card.planningArea), nextStep: safePlanning(card.nextStep),
@@ -209,7 +212,10 @@ function teamCardContext(store: StudioStore, projectId: string, question: string
   }));
   const columns = new Map(snapshot.columns.map(column => [column.id, sharedTeamTitle(column.name)]));
   const detailed = new Set(cards.map(card => card.id));
-  const board = broad ? undefined : boardContext(snapshot.cards, snapshot.columns, question, { references: snapshot.references,
+  // An overview has no board beside it.
+  const held = new Map(broad ? chosen.map(card => [card.id, stateFields(states.get(card.id) ?? {}, card, columns.get(card.columnId) ?? '', !!snapshot.references?.includes(card.id),
+    id => detailed.has(id) ? id : undefined)]) : []);
+  const board = broad ? undefined : boardContext(snapshot.cards, snapshot.columns, question, { references: snapshot.references, states,
     keep: chosen.map(card => card.id), describe: card => earlier === null ? '' : withheldCardDescription(card.description) ? null
       // Its longer text already stands with the matching cards.
       : detailed.has(card.id) ? '' : modelText(card.description) });
@@ -219,7 +225,7 @@ function teamCardContext(store: StudioStore, projectId: string, question: string
       updatedAt: card.updatedAt, archived: false, description: row.text ?? null }];
   });
   const active = snapshot.cards.filter(card => !card.archivedAt).length;
-  return { cards, board, listed, active, saved: snapshot, partial: cards.length < chosen.length, more: selected?.more ?? 0,
+  return { cards: cards.map(card => ({ ...card, ...held.get(card.id) })), board, listed, active, saved: snapshot, partial: cards.length < chosen.length, more: selected?.more ?? 0,
     memory: projectMemory(store, projectId, [...cards, ...listed]) };
 }
 type CardContext = ReturnType<typeof teamCardContext>;
@@ -231,13 +237,14 @@ function suppliedState(store: StudioStore, projectId: string, { cards, listed }:
   const read = new Set([...cards, ...listed].filter(card => 'description' in card && card.description).map(card => card.id));
   const snapshot = store.snapshot(projectId);
   const columns = new Map(snapshot.columns.map(column => [column.id, column.name]));
-  const now = snapshot.cards.filter(card => supplied.has(card.id));
+  const now = snapshot.cards.filter(card => supplied.has(card.id)), states = teamCardStates(store, projectId, now.map(card => card.id));
   const memory = projectMemory(store, projectId, now.map(card => ({ id: card.id, title: sharedTeamTitle(card.title), column: '',
     updatedAt: card.updatedAt, archived: !!card.archivedAt })), Infinity);
   return { relied: (cited: readonly string[]) => JSON.stringify([
     now.filter(card => read.has(card.id)).map(card => [card.id, card.description, !!card.archivedAt]).sort(),
     now.filter(card => cited.includes(card.id)).map(card => [card.id, card.title, columns.get(card.columnId), card.planningArea,
       card.nextStep, card.plannedDueDate, card.completedAt, card.priority, !!card.archivedAt]).sort(),
+    now.filter(card => cited.includes(card.id)).map(card => [card.id, states.get(card.id)?.waits]),
     memory.dependencies.filter(row => cited.includes(row.cardId) || cited.includes(row.requires)),
     memory.agreements.filter(group => group.cards.some(id => cited.includes(id))).map(group => JSON.stringify(group)).sort()]) };
 }
@@ -292,7 +299,8 @@ function managerPrompt(question: string, { source, messages, replies }: HumanCon
         proposed: proposed(change, reference, catalog), drawn: drawn && { sketchTitle: drawn.title, ...describeSketch(drawn, id => openCard(id, catalog) && reference(id)) } })))}`,
     ] : []),
     ...(board ? [...boardPrompt(board, describes), 'Project cards hold more about the cards that fit the question. boardId names the same card on the board. Every other card on the board can be cited by its short ID.']
-      : [`${today()} plannedDueDate is the planned day of a card and done the day when a person marked it as finished. ${DAYS}`]),
+      : [`${today()} plannedDueDate is the planned day of a card and done the day when a person marked it as finished. ${DAYS}`, statesPrompt(cards, false)]),
+    ...runsPausedPrompt(catalog.saved),
     ...(catalog.more ? [`${catalog.more} more matching cards only stand on the board, in short. Disclose that limit when the question needs all of them.`] : []),
     ...(catalog.partial ? ['Only a subset of the board fits in this overview. Disclose that limit. Never infer that omitted cards do not exist.'] : []),
     `Project memory: ${JSON.stringify({ latest: latest.map(reference),

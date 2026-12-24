@@ -247,7 +247,7 @@ it('finds the decisive passages of a very long description among unrelated cards
     expect(cards[0]!.description).toContain('Der Belag bekommt sechs Bohlen je Feld.');
     expect(cards[0]!.description).toContain('kostet die Miete elf Taler.');
     // The matching text, and at most 24,000 characters for the openings of all other cards.
-    expect(prompt.length).toBeLessThan(45_500);
+    expect(prompt.length).toBeLessThan(45_800);
   });
 });
 
@@ -263,7 +263,7 @@ it('shares the space between several long descriptions and leaves short ones who
       const index = long.findIndex(card => card.id === item.id);
       expect(item.description).toContain(`Bohlen für Steg ${index}: ${index + 20} Stück.`);
     }
-    expect(prompt.length).toBeLessThan(25_500);
+    expect(prompt.length).toBeLessThan(25_800);
   });
 });
 

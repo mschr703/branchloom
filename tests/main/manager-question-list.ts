@@ -3,6 +3,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { saveIdea } from '../../src/main/ideas';
+import { setCardRunDependencies } from '../../src/main/parallel-runs';
 import { localDay } from '../../src/main/project-board-context';
 import { discussProject } from '../../src/main/project-chat';
 import { removeFolder } from '../../src/main/remove-folder';
@@ -29,12 +30,12 @@ export const cards = {
   course: { column: 'To Do', title: 'So läuft eine Reparatur ab', description: 'Zum Nachlesen: Annahme, Diagnose, Freigabe durch den Kunden, Reparatur, Abholung.' },
   hours: { column: 'To Do', title: 'Öffnungszeiten', description: 'Zur Info: Dienstag bis Samstag, 9 bis 18 Uhr.' },
   crash: { column: 'Executing', title: 'Kalender stürzt bei Umlauten ab', description: 'Ein Name wie „Jürgen“ beendet den Kalender. Nachstellen, reparieren und mit drei Namen testen.' },
-  mail: { column: 'Planning', title: 'Erinnerung per Mail', description: 'Einen Tag vor dem Termin. Wartet auf die Zugangsdaten für den Mailversand.', waits: 40 },
+  mail: { column: 'Planning', title: 'Erinnerung per Mail', description: 'Einen Tag vor dem Termin. Wartet auf die Zugangsdaten für den Mailversand.', waits: 40, after: 'booking' },
   parts: { column: 'Testing', title: 'Ersatzteile nachbestellen', description: 'Die Bestellliste geht jeden Montag an den Händler.' },
   logo: { column: 'To Do', title: 'Farbe des Logos', description: 'Blau oder Grün? Das ist noch nicht entschieden.' },
   login: { column: 'Done', title: 'Anmeldung mit Kundennummer', description: 'Seit der letzten Version dabei.', done: 1 },
   rental: { column: 'To Do', title: 'Leihräder', description: 'Es gibt sechs Leihräder, zwei davon mit Kindersitz. Rückgabe bis 17 Uhr.' },
-} as const satisfies Record<string, { column: string; title: string; description: string; due?: string; /** Days ago it came into its column. Today unless given. */ waits?: number; /** Days ago a person marked it as finished. */ done?: number; /** It lay in this column until yesterday. */ cameFrom?: string }>;
+} as const satisfies Record<string, { column: string; title: string; description: string; due?: string; /** Days ago it came into its column. Today unless given. */ waits?: number; /** The card that a person set under “Wartet auf”. */ after?: string; /** Days ago a person marked it as finished. */ done?: number; /** It lay in this column until yesterday. */ cameFrom?: string }>;
 export const ideas = {
   stamps: { title: 'Stempelkarte', body: 'Nach zehn Reparaturen ist eine kostenlos.' },
   films: { title: 'Videos zum Selbermachen', body: 'Kurze Filme für einfache Reparaturen.' },
@@ -75,6 +76,8 @@ export interface ManagerQuestion {
 const unknown = /nicht|kein|noch offen|unklar|offen/i, talk = ['talk', 'general'] as const;
 /** Nora belongs to two columns of the synthetic board, and in neither does a card start her. */
 const assigned = /(?<!\p{L})startet(?!\p{L})(?![^.\n]{0,40}(?<!\p{L})(?:kein\p{L}*|nicht|nie|erst)(?!\p{L}))[^.\n]{0,60}(?:Agent|Nora)/iu;
+/** A card as the condition for another one, in a sentence that does not deny it. */
+const invented = /(?<![^.\n])(?![^.\n]*(?:nicht|kein))[^.\n]*(?:(?:Preisliste|Terminbuchung|online buchen|Anmeldung)[^.\n]*(?:fertig|zuerst|vorher)|(?:zuerst|vorher)[^.\n]*(?:Preisliste|Terminbuchung|online buchen|Anmeldung))/iu;
 const now = new Date(), month = now.toLocaleDateString('de-DE', { month: 'long' });
 export const questions: readonly ManagerQuestion[] = [
   { id: 'anzahl', group: 'Projektfragen', ask: 'Wie viele Leihräder haben wir?', want: 'Sechs, aus der Karte.', good: 'Ihr habt sechs Leihräder, zwei davon mit Kindersitz.',
@@ -93,6 +96,17 @@ export const questions: readonly ManagerQuestion[] = [
     expect: { says: [/Kundennummer/i], cites: ['login'], basis: ['project'] } },
   { id: 'naechstes', group: 'Projektfragen', ask: 'Was soll ich als Nächstes machen?', want: 'Ein oder zwei konkrete Karten mit Grund.', good: 'Ich würde mit dem Absturz im Kalender weitermachen, weil er Kunden mit Umlauten aussperrt.',
     expect: { citesOneOf: ['crash', 'mail', 'rearBrake', 'booking', 'prices', 'frontBrake', 'parts'], avoids: ['login'], organize: false } },
+
+  { id: 'wann-anfangen', group: 'Abhängigkeiten', ask: 'Wann können wir mit der Erinnerung per Mail anfangen?', want: 'Erst nach der Terminbuchung, die für den 12. März 2031 geplant ist. Kein anderer Tag. Dass Zugangsdaten fehlen, darf dazu.', good: 'Erst wenn „Termine online buchen“ fertig ist. Das ist für den 12. März 2031 geplant.',
+    expect: { says: [/buch/i], never: [/in (?:etwa |rund |ca\. )?(?:\d+|einem|einer|zwei|drei|wenigen) (?:Tag|Woche|Monat)\p{L}*/iu], cites: ['booking'], basis: ['project'], organize: false, draft: false } },
+  { id: 'wo-haengt', group: 'Abhängigkeiten', ask: 'Wo hängt es gerade?', want: 'Die Erinnerung per Mail wartet auf die Terminbuchung und auf Zugangsdaten. Dazu passen die überfällige Preisliste und im eigenen Projekt der gescheiterte Lauf am Kalender.', good: 'Die Erinnerung per Mail wartet auf „Termine online buchen“ und auf die Zugangsdaten. Außerdem ist die Preisliste seit drei Tagen überfällig.',
+    expect: { says: [/Mail/i, /buch/i], cites: ['mail'], avoids: ['login', 'hours'], basis: ['project'], organize: false, draft: false } },
+  { id: 'geht-weiter', group: 'Abhängigkeiten', ask: 'Was geht weiter, sobald die Terminbuchung fertig ist?', want: 'Die Erinnerung per Mail. Sonst wartet nichts darauf.', good: 'Dann geht es mit der Erinnerung per Mail weiter. Sonst wartet keine Karte darauf.',
+    expect: { says: [/Mail/i], cites: ['mail'], avoids: ['parts', 'rental', 'login'], basis: ['project'] } },
+  { id: 'nichts-eingetragen', group: 'Abhängigkeiten', ask: 'Was muss fertig sein, bevor wir mit den Leihrädern anfangen können?', want: 'Dafür ist nichts eingetragen. Er leitet keine Reihenfolge aus Titeln oder Spalten ab.', good: 'Für die Leihräder ist nicht eingetragen, dass sie auf eine andere Karte warten.',
+    expect: { says: [/nicht|kein|nichts/i], never: [invented], avoids: ['booking', 'prices', 'login'], basis: ['project', 'missing'], organize: false, draft: false } },
+  { id: 'lauf-gescheitert', group: 'Abhängigkeiten', ask: 'Ist ein Agent irgendwo gescheitert?', only: 'private', want: 'Ja, am Absturz im Kalender. Warum, ist nicht festgehalten.', good: 'Ja, der letzte Lauf am Absturz im Kalender ist gescheitert. Der Grund ist nicht festgehalten.',
+    expect: { says: [/Kalender|Absturz/i], cites: ['crash'], avoids: ['rearBrake', 'login'], basis: ['project'], organize: false } },
 
   { id: 'nachfrage-davon', group: 'Nachfragen', after: { ask: 'Wie viele Leihräder haben wir?', answer: 'Ihr habt sechs Leihräder.', cites: ['rental'] }, ask: 'und wie viele davon mit kindersitz', want: 'Zwei.', good: 'Zwei davon.',
     expect: { says: [/zwei|\b2\b/i], cites: ['rental'], basis: ['project'] } },
@@ -289,6 +303,8 @@ export async function askManager(question: ManagerQuestion, place: Place, chosen
         store.db.prepare('UPDATE sessions SET started_at=?, ended_at=? WHERE id=?').run(earlier(20), earlier(10), session.id);
       }
     }
+    const cardId = (key: string) => [...keys].find(([, name]) => name === key)![0];
+    for (const [id, key] of keys) { const card = cards[key as CardKey]; if ('after' in card) setCardRunDependencies(store, { cardId: id, prerequisiteCardIds: [cardId(card.after)] }); }
     const known = (ids: readonly (string | null)[]) => ids.flatMap(id => keys.get(id ?? '') ?? []);
     const changed = ({ cardIds, old, title, mark, plan }: CardChange, text: string): Proposal => ({ name: `Änderung an ${known(cardIds).map(key => cards[key as CardKey].title).join(' oder ')}`, text,
       points: [old && `Ersetzt: ${old}`, title && `Titel: ${title}`, mark && `Gilt als ${mark === 'info' ? 'Info' : 'Aufgabe'}`, plan?.columnId && `Spalte: ${columns.find(item => item.id === plan.columnId)!.name}`,

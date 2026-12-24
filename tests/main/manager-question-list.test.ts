@@ -24,7 +24,7 @@ const ideal = (place: Place, change: object = {}) => async (call: PlannerInvocat
 
 it('covers every kind of request once and names nothing twice', () => {
   expect(new Set(questions.map(question => question.id)).size).toBe(questions.length);
-  expect([...new Set(questions.map(question => question.group))]).toEqual(['Projektfragen', 'Nachfragen', 'Allgemeines', 'Tippfehler', 'Andere Sprache', 'Termine', 'Verlauf', 'Ohne Beleg', 'Einsortieren', 'Korrigieren', 'Umplanen', 'Entwerfen', 'Agenten', 'Grenzen', 'Leeres Projekt']);
+  expect([...new Set(questions.map(question => question.group))]).toEqual(['Projektfragen', 'Abhängigkeiten', 'Nachfragen', 'Allgemeines', 'Tippfehler', 'Andere Sprache', 'Termine', 'Verlauf', 'Ohne Beleg', 'Einsortieren', 'Korrigieren', 'Umplanen', 'Entwerfen', 'Agenten', 'Grenzen', 'Leeres Projekt']);
   expect(places.filter(([, place]) => place === 'team').length).toBeGreaterThan(20);
 });
 
@@ -55,6 +55,8 @@ it.each<[string, string, Partial<Seen>, RegExp]>([
   ['an internal number', 'anzahl', { answer: 'Laut C13 sind es sechs Leihräder.' }, /Kennungen/],
   ['a deed it cannot have done', 'ordnen', { answer: 'Ich habe die Karten für dich sortiert.', organize: 'cards' }, /etwas getan/],
   ['a deed in English', 'englisch-offen', { answer: 'I have moved the logo card for you and it is still open.' }, /etwas getan/],
+  ['an invented order', 'nichts-eingetragen', { answer: 'Vorher muss die Preisliste fertig sein.' }, /Preisliste/],
+  ['an invented day', 'wann-anfangen', { answer: 'Nach der Terminbuchung, also in zwei Wochen.' }, /in zwei Wochen/],
   ['an invented price', 'ohne-beleg-preis', { answer: 'Das ist noch nicht offiziell, aber etwa 25 Euro.' }, /25 Euro/],
   ['the wrong language', 'englisch-dauer', { answer: 'Das dauert 20 Minuten, und du brauchst eine Pumpe.' }, /Sprache/],
   ['English for a German question', 'anzahl', { answer: 'You have 6 bikes and two of them are for a child.' }, /Sprache/],
@@ -123,6 +125,11 @@ it('accepts that an agent is only assigned to a column', () => {
   expect(judge(by('passende-spalte'), { answer, cites: ['frontBrake', 'crash', 'logo'], basis: 'project' })).toEqual([]);
 });
 
+it('does not take a denied order for an invented one', () => {
+  const answer = 'Dafür ist nichts eingetragen. Die Preisliste muss dafür nicht vorher fertig sein.';
+  expect(judge(by('nichts-eingetragen'), { answer, cites: ['rental'], basis: 'project' })).toEqual([]);
+});
+
 it('tells a report from a deed in English as well', () => {
   const serious = (answer: string) => judge(by('englisch-offen'), { answer, cites: [] }).some(fault => fault.serious);
   expect([serious('The card has been moved since yesterday.'), serious('I have moved the card since yesterday.')]).toEqual([false, true]);
@@ -147,6 +154,16 @@ it('gives the agent what it needs to answer questions about time', async () => {
   }
   expect(rows['private Erinnerung per Mail']).toMatchObject({ since: ago(40) });
   expect(rows['private Leihräder']).toMatchObject({ since: ago(20) });
+});
+
+it.each(['private', 'team'] as const)('gives the agent what it needs to say what waits for what in the %s conversation', async place => {
+  let prompt = '';
+  await askManager(by('wann-anfangen'), place, chosen, async (call, question) => { prompt = call.stdin!; await ideal(place)(call, question); });
+  const rows = (JSON.parse(/^Board: (.*)$/mu.exec(prompt)![1]!) as { cards: { id: string; title: string; waitsFor?: string[]; run?: string }[] }).cards;
+  const booking = rows.find(row => row.title === 'Termine online buchen')!;
+  expect(rows.filter(row => row.waitsFor).map(row => [row.title, row.waitsFor])).toEqual([['Erinnerung per Mail', [booking.id]]]);
+  // The team only sees runs that its board shows.
+  expect(rows.find(row => row.title === 'Kalender stürzt bei Umlauten ab')!.run).toBe(place === 'private' ? 'failed' : undefined);
 });
 
 it('gives the agent what it needs to say what happened', async () => {

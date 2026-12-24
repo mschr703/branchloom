@@ -92,6 +92,12 @@ export function agentQuestionDecisionCount(store: StudioStore, projectId: string
   return row.count;
 }
 
+/** The cards behind these questions. */
+export const waitingQuestionCards = (store: StudioStore, projectId: string) => store.db.prepare(`SELECT DISTINCT q.card_id FROM agent_questions q
+  JOIN cards c ON c.id = q.card_id AND c.project_id = q.project_id
+  JOIN sessions s ON s.id = q.session_id AND s.card_id = q.card_id AND s.project_id = q.project_id
+  WHERE q.project_id = ? AND (${RECEIVABLE_SQL} OR ${PAUSED_SQL})`).pluck().all(projectId) as string[];
+
 /** Across all local projects: the oldest question that each running agent provably still waits on. */
 export function receivableAgentQuestions(db: Database.Database): Array<{ id: string; projectId: string; cardId: string; sessionId: string; askedAt: string }> {
   return db.prepare(`SELECT q.id, q.project_id AS projectId, q.card_id AS cardId, q.session_id AS sessionId, min(q.asked_at) AS askedAt

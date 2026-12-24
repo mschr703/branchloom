@@ -352,6 +352,12 @@ it.each([['included', /bis zu 300 offenen Karten.*bis zu zehn passenden Karten i
   expect(f.host.querySelector('.cloud-private-compose')!.textContent).toMatch(text);
 });
 
+it.each([['de', /worauf sie warten.*letzter Agentenlauf/u], ['en', /what they are waiting for.*last agent run/u], ['fr', /attendent.*dernière exécution/u],
+  ['zh-CN', /等待.*最近一次智能体运行/u], ['ru', /ожидают.*последн\S+ запуск/u]] as const)('names what the open cards wait for and their last run before sending (%s)', async (language, text) => {
+  const f = await fixture('', true, undefined, language);
+  expect(f.host.querySelector('.cloud-private-compose')!.textContent).toMatch(text);
+});
+
 it('corrects what leaves the device as soon as an answer shows that the service hands no descriptions over', async () => {
   const f = await fixture('Was kostet die Limo?', true);
   f.api.mockResolvedValueOnce({ ...f.profile, ticket: 'answered', descriptions: 'service', answer: 'Das steht nicht im Titel.', finding: { basis: 'missing', cards: [] } });
