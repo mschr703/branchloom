@@ -165,13 +165,21 @@ it('shows purposes without any control to people who may only read', async () =>
   expect(ui.button('Aufbau kopieren')).toBeTruthy();
 });
 
-it('keeps agent rules folded and only for saved columns', async () => {
+it('shows agent and rules in a tab of their own, only for saved columns, and says that they count at once', async () => {
   const details = vi.fn((id: string) => <p>Rules {id}</p>);
-  const ui = await open({ details });
-  expect(document.querySelector<HTMLDetailsElement>('.column-manager-flow')!.open).toBe(false);
-  expect(ui.text()).toContain('Rules todo');
+  const ui = await open({ details, removal: id => <button type="button">Remove {id}</button> });
+  const panel = () => document.querySelector<HTMLElement>('.column-manager-flow')!.parentElement!;
+  expect([panel().hidden, ui.button('Remove todo') !== undefined]).toEqual([true, true]);
+  await ui.click('Agent und Ablauf');
+  expect([panel().hidden, panel().textContent]).toEqual([false, 'Rules todo']);
+  expect(document.querySelector('.column-manager-foot')!.textContent).toBe('Gilt sofortFertig');
+  // Another column keeps the tab, so the agents of all columns can be set one after the other.
+  await act(async () => document.querySelectorAll<HTMLButtonElement>('.column-manager-pick')[1]!.click());
+  expect([panel().hidden, panel().textContent]).toEqual([false, 'Rules doing']);
   await ui.click('Spalte hinzufügen');
   expect(document.querySelector('.column-manager-flow')).toBeNull();
+  expect(document.activeElement).toBe(document.querySelector('.column-manager input'));
+  expect(ui.button('Remove doing')).toBeUndefined();
 });
 
 it('opens at the column of the pencil, saves the board once and keeps the refusal readable', async () => {

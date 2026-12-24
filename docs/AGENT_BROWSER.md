@@ -37,7 +37,7 @@ Die Seite darf nicht mehr als der Agent. Führt ein Klick ohne das Recht „Zu a
 
 Jeder Lauf hat höchstens eine offene Seite mit einer neuen Sitzung im Arbeitsspeicher. Sie schließt mit dem Lauf und nach fünf Minuten ohne Schritt. Pro Lauf sind 60 Schritte möglich, einer nach dem anderen.
 
-An der Karte zeigt **Browserschritte des Agenten** unter der Karten-Vorschau, was der Agent im neuesten Lauf wirklich getan hat und was gesperrt war. Die Liste schreibt Branchloom selbst. Eingegebener Text steht nicht darin, nur seine Länge. Gespeichert werden die letzten 500 Schritte auf diesem Gerät.
+An der Karte zeigt **Browserschritte des Agenten** im Reiter **Testen** unter der Vorschau, was der Agent im neuesten Lauf wirklich getan hat und was gesperrt war. Die Liste schreibt Branchloom selbst. Eingegebener Text steht nicht darin, nur seine Länge. Gespeichert werden die letzten 500 Schritte auf diesem Gerät.
 
 ### Für Entwickler
 

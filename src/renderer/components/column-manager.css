@@ -58,9 +58,13 @@
 .column-manager-detail dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 12px 20px; margin: 0; font-size: 14px; }
 .column-manager-detail dt { color: var(--muted); }
 .column-manager-detail dd { display: flex; align-items: center; gap: 6px; margin: 0; }
-.column-manager-flow { padding-top: 14px; border-top: 1px solid var(--border); }
-.column-manager-flow > summary { min-height: 32px; font-size: 14px; font-weight: 600; cursor: pointer; }
+.column-manager-look { display: grid; gap: 18px; }
+.column-manager-detail .card-tabs { margin-top: -14px; }
+.column-manager-detail .card-tabs-bar { top: -20px; }
+.column-manager-flow .column-settings-section { padding: 22px 0; }
+.column-manager-flow .column-settings-section:first-child { padding-top: 2px; }
 .column-manager-flow .column-settings-section:last-child { border-bottom: 0; }
+.column-manager .column-settings-danger { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; padding-top: 18px; border-top: 1px solid var(--border); }
 .column-manager .column-settings { gap: 11px; }
 .column-manager .column-settings label { color: var(--muted); font-size: 12px; }
 .column-manager .column-settings :is(input, select) { min-height: 37px; font-size: 13px; }
@@ -84,6 +88,7 @@
   .column-manager-list { border-right: 0; border-bottom: 1px solid var(--border); overflow: visible; }
   .column-manager-setup { margin-top: 0; }
   .column-manager-detail { padding: 18px 16px 24px; overflow: visible; }
+  .column-manager-detail .card-tabs-bar { top: 0; }
   .column-manager-review { padding: 18px 16px; }
   .column-manager-review tr > :first-child { width: 78px; }
   .column-manager-foot { flex-wrap: wrap; padding: 10px 16px; }

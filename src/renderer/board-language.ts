@@ -507,15 +507,7 @@ const labels = {
   addCardIn: { de: 'Karte in {0} hinzufügen', en: 'Add a card to {0}', fr: 'Ajouter une carte à {0}', 'zh-CN': '向“{0}”添加卡片', ru: 'Добавить карточку в «{0}»' },
   addTaskFooter: { de: 'Karte hinzufügen', en: 'Add card', fr: 'Ajouter une carte', 'zh-CN': '添加卡片', ru: 'Добавить карточку' },
   agentFor: { de: 'Agent für {0}', en: 'Agent for {0}', fr: 'Agent pour {0}', 'zh-CN': '“{0}”的智能体', ru: 'Агент для «{0}»' },
-  manualStep: { de: 'Manueller Schritt', en: 'Manual step', fr: 'Étape manuelle', 'zh-CN': '手动步骤', ru: 'Ручной этап' },
   model: { de: 'Modell', en: 'Model', fr: 'Modèle', 'zh-CN': '模型', ru: 'Модель' },
-  chooseAgent: {
-    de: 'Wähle einen Agenten. Modell und Effort bleiben sonst leer.',
-    en: 'Choose an agent to set a model and effort.',
-    fr: 'Choisissez un agent pour définir le modèle et l’effort.',
-    'zh-CN': '请先选择智能体，再设置模型和推理强度。',
-    ru: 'Чтобы задать модель и усилие, выберите агента.',
-  },
   customModel: {
     de: 'Eigene CLI: Modellargumente im Agentenprofil setzen.',
     en: 'For a custom CLI, set model arguments in the agent profile.',
@@ -530,20 +522,8 @@ const labels = {
     'zh-CN': '此程序没有可选的推理强度。',
     ru: 'У этой программы нет выбора глубины рассуждений.',
   },
-  agentHint: {
-    de: 'Ein Workflow-Schritt mit einem anderen Agenten nutzt dessen Profilwerte.',
-    en: 'A step with another agent uses that agent’s profile settings.',
-    fr: 'Une étape confiée à un autre agent utilise les paramètres de son profil.',
-    'zh-CN': '使用其他智能体的步骤将使用该智能体的配置。',
-    ru: 'Этап с другим агентом использует настройки профиля этого агента.',
-  },
-  saveAgent: {
-    de: 'Agent-Einstellungen speichern',
-    en: 'Save agent settings',
-    fr: 'Enregistrer les paramètres de l’agent',
-    'zh-CN': '保存智能体设置',
-    ru: 'Сохранить настройки агента',
-  },
+  notSaved: { de: 'Noch nicht gespeichert.', en: 'Not saved yet.', fr: 'Pas encore enregistré.', 'zh-CN': '尚未保存。', ru: 'Ещё не сохранено.' },
+  saveAgent: { de: 'Speichern', en: 'Save', fr: 'Enregistrer', 'zh-CN': '保存', ru: 'Сохранить' },
   copied: {
     de: 'Karten-ID von „{0}“ kopiert.',
     en: 'Copied the card ID for “{0}”.',

@@ -112,7 +112,7 @@ describe('why pictures are missing', () => {
   const reasons: [PageProblem, string][] = [
     ['approval', 'Die Vorschau wurde seit deiner Freigabe geändert. Gib sie in den Projekteinstellungen unter „Designprüfung“ neu frei.'],
     ['folder', 'Die Seite wird nur für Karten mit eigenem Arbeitsordner aufgerufen.'],
-    ['preview', 'Die Seite ließ sich nicht in jeder Fenstergröße aufrufen. Prüfe an der Karte, ob die Karten-Vorschau startet.'],
+    ['preview', 'Die Seite ließ sich nicht in jeder Fenstergröße aufrufen. Prüfe an der Karte, ob die Vorschau startet.'],
   ];
 
   it.each(reasons)('names %s at the review and after small work', async (page, wording) => {
@@ -127,7 +127,7 @@ describe('why pictures are missing', () => {
     await show(check({ review: review({ state: 'failed', answer: null, problem: 'nothing', page: 'preview' }) }));
     expect(document.querySelector('.design-review h4')!.textContent).toBe('Nicht geprüft');
     expect(text()).toContain('Es gab nichts zu sehen: keine Designdatei geändert und kein Bild der Seite.');
-    expect(text()).toContain('ob die Karten-Vorschau startet');
+    expect(text()).toContain('ob die Vorschau startet');
   });
 });
 
@@ -160,7 +160,7 @@ describe('the approval in the project settings', () => {
   it('cannot be given without a preview, and says where to set one up', async () => {
     await settings(view('none'));
     expect(box()!.disabled).toBe(true);
-    expect(text()).toContain('Dafür braucht das Projekt eine Vorschau. Richte sie im Kartenfenster unter „Karten-Vorschau“ ein.');
+    expect(text()).toContain('Dafür braucht das Projekt eine Vorschau. Richte sie in einer Karte unter „Testen“ ein.');
     expect(document.querySelector('.design-check-pages code')).toBeNull();
   });
 

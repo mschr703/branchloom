@@ -46,7 +46,7 @@ async function localTests() {
   onTestFinished(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
   await render();
   const click = (selector: string) => act(async () => host.querySelector<HTMLButtonElement>(selector)!.click());
-  return { api, host, render, inspect: () => click('.section-heading button'), retry: () => click('.card-bug-actions button') };
+  return { api, host, render, inspect: () => click('.card-bug-check'), retry: () => click('.card-bug-actions button') };
 }
 
 it('checks current card and profile receipts on request, and invalidates the verdict on card changes', async () => {
@@ -102,7 +102,7 @@ it('disarms failed attempts and refreshes evidence after a separately confirmed 
   expect(host.textContent).toContain('Preview offline');
   await retry();
   expect(api.runBugScenario).toHaveBeenCalledTimes(1);
-  expect(host.textContent).toContain('Testdaten schreiben');
+  expect(host.textContent).toContain('Dabei kann sie Daten schreiben');
   await retry();
   expect(api.runBugScenario).toHaveBeenCalledTimes(2);
   expect(host.textContent).toContain('Pflichtprüfungen erfüllt');
@@ -140,7 +140,7 @@ it('shows the saved expectation and requires a second explicit click before repl
     const prepare = [...mount.querySelectorAll('button')].find((button) => button.textContent === 'Prüfung vorbereiten')!;
     await act(async () => { prepare.click(); });
     expect(runBugScenario).not.toHaveBeenCalled();
-    expect(mount.textContent).toContain('Testdaten schreiben');
+    expect(mount.textContent).toContain('Dabei kann sie Daten schreiben');
     const execute = [...mount.querySelectorAll('button')].find((button) => button.textContent === 'Jetzt im Testsystem ausführen')!;
     await act(async () => { execute.click(); });
     expect(runBugScenario).toHaveBeenCalledExactlyOnceWith(scenario.id);

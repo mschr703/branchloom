@@ -257,6 +257,8 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
   const integrationRef = useRef<HTMLDivElement | null>(null);
   const sessionHeadingRef = useRef<HTMLDivElement | null>(null);
   const bugReplayRef = useRef<HTMLElement | null>(null);
+  /** With its card: another card can open in this window, and this address is not its own. */
+  const [previewAt, setPreviewAt] = useState<{ cardId: string; url: string | null }>();
 
   const lastCard = useRef(card);
   // Incoming team edits update untouched controls without discarding local input.
@@ -737,14 +739,15 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
             {hasRunningSession ? [runArea, startArea] : [startArea, runArea]}
           </div> },
           { id: 'test', label: s('test'), icon: FlaskConical, content: <div className="card-part">
-        <CardDevEnvironmentPanel key={`dev-env-${card.id}`} cardId={card.id} projectId={card.projectId} archived={Boolean(card.archivedAt)} startedRunId={preview.runId} onOpenBrowser={preview.show} />
+        <CardDevEnvironmentPanel key={`dev-env-${card.id}`} cardId={card.id} projectId={card.projectId} archived={Boolean(card.archivedAt)} startedRunId={preview.runId} onOpenBrowser={preview.show} onAddress={url => setPreviewAt({ cardId: card.id, url })} />
         <div className="drawer-divider" />
-        <CardQaPanel key={`qa-${card.id}`} card={card} onOpenDesignOverview={onOpenDesignOverview}
+        <CardQaPanel key={`qa-${card.id}`} card={card} previewUrl={previewAt?.cardId === card.id ? previewAt.url : null} onOpenDesignOverview={onOpenDesignOverview}
           onCheckDesign={id => { openPart('details'); setDirectDesign({ id, cardId: card.id, token: Date.now() }); }} focusReport={criterionQaFocus ?? focusQaReport} />
+        <div className="card-detail-groups card-test-more">
         <CardBugReplayPanel key={`bug-replay-${card.id}`} cardId={card.id} archived={Boolean(card.archivedAt)} sectionRef={bugReplayRef}
           localCard={workspaceId === null ? card : undefined} unsaved={workspaceId === null && unsavedCard} />
-        <div className="drawer-divider" />
         <DevAccountPanel key={`dev-account-${card.id}`} cardId={card.id} projectId={card.projectId} />
+        </div>
           </div> },
           { id: 'changes', label: s('changes'), icon: GitBranch, content: <div className="card-part">
         {conflictRadar?.state === 'overlap' ? <ConflictRadarNotice result={conflictRadar} /> : null}

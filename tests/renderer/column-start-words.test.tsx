@@ -37,8 +37,7 @@ it('names in the project settings how the agent of a column starts, in the words
 it('leaves the start to the rule below the agent and does not call an offered start manual', async () => {
   for (const item of snapshot.columns.slice(0, 3)) {
     await act(async () => root.render(<ColumnFlowSettings key={item.id} column={item} snapshot={snapshot} mutate={action => action()}
-      onSelectCard={() => undefined} deleteReason="" />));
-    expect(host.querySelector('[aria-labelledby="column-agent-title"] > p')!.textContent).toBe('Local Codex');
+      onSelectCard={() => undefined}>{null}</ColumnFlowSettings>));
     expect(host.querySelector<HTMLSelectElement>('select[aria-label="Wenn eine Karte hier ankommt"]')!.value).toBe({ Plan: 'none', Build: 'ask', Check: 'auto' }[item.id]);
   }
 });

@@ -128,7 +128,6 @@
   .agent-feed .agent-feed-action, .agent-entry-card, .agent-entry-details summary { min-height: 38px; }
 }
 
-.agent-entry-who .agent-identity[data-role="unknown"] .agent-identity__role { display: none; }
 .agent-next-step {
   border: 0; background: transparent; padding: 6px 0; text-align: left; color: var(--muted);
   font: inherit; overflow-wrap: anywhere;

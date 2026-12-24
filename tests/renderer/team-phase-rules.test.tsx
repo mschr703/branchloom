@@ -107,14 +107,33 @@ it('lets the team name the agent where no device runs the project, and never an 
   await show(lanes({}, {}), { shared: true });
   expect(option('Wenn eine Karte hier ankommt', 'auto')).toBeUndefined();
   await pick('Agent dieser Spalte', 'claude');
-  expect(save).not.toHaveBeenCalled();
-  await act(async () => button('Agent übernehmen')!.click());
   expect(save).toHaveBeenLastCalledWith({ ...scope, columnId: 'plan', expectedRevision: 3, rules: plain, agent: { kind: 'claude', model: null, effort: null } });
-  await show(lanes({ start: 'ask' }), { shared: true });
+  await show(lanes({ start: 'ask' }, { agent: codex, revision: 5 }), { shared: true });
   await pick('Agent dieser Spalte', '');
-  expect(host.textContent).toContain('Ohne Agenten wird hier auch kein Start mehr angeboten.');
-  await act(async () => button('Agent übernehmen')!.click());
-  expect(save).toHaveBeenLastCalledWith({ ...scope, columnId: 'plan', expectedRevision: 3, rules: plain, agent: null });
+  expect(save).toHaveBeenLastCalledWith({ ...scope, columnId: 'plan', expectedRevision: 5, rules: plain, agent: null });
+});
+
+it('keeps a second choice made while the first is being saved and builds on its result', async () => {
+  let finish = () => {};
+  save.mockImplementationOnce(({ rules, columnId }) => new Promise(done => { finish = () => done({ columnId, revision: 4, rules }); }));
+  await show(lanes({}, {}), { shared: true });
+  await pick('Agent dieser Spalte', 'claude');
+  await pick('Wenn eine Karte hier ankommt', 'ask');
+  expect(save).toHaveBeenCalledOnce();
+  await act(async () => finish());
+  expect(save).toHaveBeenCalledTimes(2);
+  expect(save).toHaveBeenLastCalledWith({ ...scope, columnId: 'plan', expectedRevision: 4, rules: { ...plain, start: 'ask' } });
+});
+
+it('sends a typed model once its field is left and holds a level that nobody has confirmed', async () => {
+  await show(lanes({}, { agent: codex }), { shared: true });
+  const model = host.querySelector('input')!;
+  const type = (text: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(model, text); model.dispatchEvent(new Event('input', { bubbles: true })); });
+  await type('gpt-5.6');
+  expect(save).not.toHaveBeenCalled();
+  await act(async () => { model.focus(); model.blur(); });
+  expect(save).toHaveBeenCalledExactlyOnceWith({ ...scope, columnId: 'plan', expectedRevision: 3, rules: plain, agent: { kind: 'codex', model: 'gpt-5.6', effort: null } });
 });
 
 it('says in the language of the reader why the server refused a rule', async () => {

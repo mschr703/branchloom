@@ -149,7 +149,7 @@ async function openRules(f: Awaited<ReturnType<typeof open>>) {
   await f.click(f.host.querySelector('.board-more-tools:not(.board-team-tools) > summary'));
   await f.click(f.find('Alle Spalten', f.host.querySelector('.board-more-tools:not(.board-team-tools)')!));
   const manager = document.querySelector<HTMLElement>('.column-manager')!;
-  await f.click(manager.querySelector('.column-manager-flow > summary'));
+  await f.click(f.find('Agent und Ablauf', manager));
   return manager;
 }
 
@@ -165,7 +165,7 @@ it('shows a member the same rules without anything to change', async () => {
   const f = await open({ role: 'developer' }), manager = await openRules(f);
   expect(manager.textContent).toContain('Nur mit Freigabe weiter');
   expect(manager.textContent).toContain('Ändern können das nur der Owner und Admins.');
-  expect(manager.textContent).not.toContain('gelten sofort');
+  expect(manager.textContent).not.toContain('Gilt sofort');
   expect(manager.querySelectorAll('.phase-rules select')).toHaveLength(1);
 });
 

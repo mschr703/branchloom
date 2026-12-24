@@ -1,6 +1,6 @@
 # Local development accounts (F08 partial implementation)
 
-In a card drawer, first start the card's managed **Karten-Vorschau**. Open **Dev-Konto**, register a project account with the app name, environment, role, subject and a local identity endpoint such as `/api/me`, then explicitly assign it to the card. A second card can be assigned a different account. The assignments survive app restarts; they are not included in project-package exports.
+In a card drawer, first start the card's managed preview under **Testen**. Open **Testkonto** there, register a project account with the app name, environment, role, subject and a local identity endpoint such as `/api/me`, then explicitly assign it to the card. A second card can be assigned a different account. The assignments survive app restarts; they are not included in project-package exports.
 
 **Anmeldefenster öffnen** opens the ready card preview in a visible Electron window. Each account gets a separate, memory-only Chromium partition. The window can navigate and send requests only to that preview's exact local origin while its assigned card grant and managed preview run are still valid; each network request checks both again. Downloads, new windows and browser permissions are denied. Login happens in that window; Branchloom never asks for a password or stores a token in its card text, prompts or normal logs. The target app controls its own server logs and may log request headers. An agent does not receive this session. A changed card grant or a restarted preview closes the old window.
 

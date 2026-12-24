@@ -55,7 +55,7 @@ import { LocalTaskComposer } from './LocalTaskComposer';
 import { taskComposerText } from './task-composer-language';
 import { TaskDraftAssistant, type TaskDraftState } from './TaskDraftAssistant';
 import { QaCoveragePanel } from './QaCoveragePanel';
-import { ColumnFlowSettings } from './ColumnFlowSettings';
+import { ColumnFlowSettings, ColumnRemoval } from './ColumnFlowSettings';
 import { ColumnManager, columnSettingsButton } from './ColumnManager';
 import { columnManagerText } from './column-manager-language';
 import { ColumnIndicator } from './ColumnSymbol';
@@ -67,6 +67,7 @@ import { BoardStatusMenu } from './BoardStatusMenu';
 import { ColumnFrame } from './ColumnFrame';
 import { useBoardSize } from '../board-size';
 import { shownWaitStage } from '../card-waits';
+import { useInstantChoice } from '../use-instant-choice';
 import { flushSync } from 'react-dom';
 import { PlannerTableView } from './PlannerTableView';
 import { BoardWorkflowMarkers } from './BoardWorkflowMarkers';
@@ -422,13 +423,18 @@ export function BoardView({ snapshot, prompts, mutate, language = 'de', openCard
 
   function columnFlow(columnId: string, onSelectCard: (cardId: string) => void) {
     const column = columns.find((item) => item.id === columnId)!;
+    return <ColumnFlowSettings key={columnId} language={language} column={column} snapshot={snapshot} mutate={mutate} onSelectCard={onSelectCard}>
+      <ColumnAgentSettings language={language} column={column} agents={snapshot.agents} mutate={mutate} />
+    </ColumnFlowSettings>;
+  }
+
+  function columnRemoval(columnId: string) {
+    const column = columns.find((item) => item.id === columnId)!;
     const deleteReason = columns.length <= 1 ? t('lastColumn') : snapshot.cards.some((item) => item.columnId === columnId) ? t('hasCards') :
       snapshot.trash?.columnIds.includes(columnId) ? cardTrashText[language].column :
       snapshot.workflows.some((item) => !(isQueueRoute(item) && (snapshot.queue?.state ?? 'off') === 'off') && item.steps.some((step) => step.columnId === columnId)) ? t('inWorkflow') :
       columnNameKey(column.name) === 'to do' && (snapshot.queue?.state ?? 'off') !== 'off' ? t('queueLock') : '';
-    return <ColumnFlowSettings key={columnId} language={language} column={column} snapshot={snapshot} mutate={mutate} onSelectCard={onSelectCard} deleteReason={deleteReason}>
-      <ColumnAgentSettings language={language} column={column} agents={snapshot.agents} mutate={mutate} />
-    </ColumnFlowSettings>;
+    return <ColumnRemoval key={columnId} language={language} column={column} mutate={mutate} deleteReason={deleteReason} />;
   }
 
   async function moveCard(card: Card, columnId: string, approval?: PhaseApproval): Promise<boolean> {
@@ -578,7 +584,7 @@ export function BoardView({ snapshot, prompts, mutate, language = 'de', openCard
     </div>
     {movedCardId && <FixedAgentMoved language={language} snapshot={snapshot} cardId={movedCardId} mutate={mutate} onClose={() => setMovedCardId(null)} />}
     <CardReleaseStrip key={'waits-' + snapshot.project.id} language={language} snapshot={snapshot} mutate={mutate} onOpenCard={openBoardCard} />
-    {boardSize.statusBar && (runningSessions.length > 0 || Boolean(decisionCount)) ? <div className="board-live-strip" role="status">{runningSessions.length > 0 ? <><span className="board-live-summary"><i aria-hidden="true" />{boardCount(language, 'agents', runningSessions.length)}</span><span className="board-live-divider" aria-hidden="true" />{runningSessions.slice(0, 2).map((session) => { const card = snapshot.cards.find((item) => item.id === session.cardId); const agent = snapshot.agents.find((item) => item.id === session.agentId); return <button key={session.id} type="button" onClick={() => openBoardCard(session.cardId, true, session.id)} title={t('openAgent', agent?.name ?? t('agent'), card?.title ?? t('task'))}>{agent ? <AgentIdentity agent={agent} /> : t('agent')} <span aria-hidden="true">→</span> {card?.title ?? t('task')}</button>; })}{runningSessions.length > 2 ? <span>+{runningSessions.length - 2} {t('more')}</span> : null}</> : null}{decisionCount ? <button className="board-decision-link" type="button" aria-label={openDecisionLabel} onClick={() => onNavigate?.('decisions')}><span className="board-decision-full">{openDecisionLabel}</span><span className="board-decision-short" aria-hidden="true">{decisionCount}{decisionHasMore ? '+' : ''} {t('open')}</span><ArrowRight size={13} aria-hidden="true" /></button> : null}</div> : null}
+    {boardSize.statusBar && runningSessions.length > 0 ? <div className="board-live-strip" role="status"><span className="board-live-summary"><i aria-hidden="true" />{boardCount(language, 'agents', runningSessions.length)}</span><span className="board-live-divider" aria-hidden="true" />{runningSessions.slice(0, 2).map((session) => { const card = snapshot.cards.find((item) => item.id === session.cardId); const agent = snapshot.agents.find((item) => item.id === session.agentId); return <button key={session.id} type="button" onClick={() => openBoardCard(session.cardId, true, session.id)} title={t('openAgent', agent?.name ?? t('agent'), card?.title ?? t('task'))}>{agent ? <AgentIdentity agent={agent} /> : t('agent')} <span aria-hidden="true">→</span> {card?.title ?? t('task')}</button>; })}{runningSessions.length > 2 ? <span>+{runningSessions.length - 2} {t('more')}</span> : null}{decisionCount ? <button className="board-decision-link" type="button" aria-label={openDecisionLabel} onClick={() => onNavigate?.('decisions')}><span className="board-decision-full">{openDecisionLabel}</span><span className="board-decision-short" aria-hidden="true">{decisionCount}{decisionHasMore ? '+' : ''} {t('open')}</span><ArrowRight size={13} aria-hidden="true" /></button> : null}</div> : null}
     <div className={`board-filters${boardLayout === 'table' ? ' is-table' : ''}`} role="search" aria-label={t('filters')}>
       <BoardLayoutSwitch value={boardLayout} onChange={chooseBoardLayout} language={language} />
       <label className="board-search"><Search size={16} aria-hidden="true" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('searchHint')} aria-label={t('search')} aria-describedby="board-filter-help" /></label>
@@ -697,7 +703,7 @@ export function BoardView({ snapshot, prompts, mutate, language = 'de', openCard
       queue={snapshot.queue?.state ?? 'off'} revision={snapshot.columnOrderRevision} focusId={managedColumn ?? undefined}
       columns={columns.map((column) => ({ ...column, startsAgent: column.autoStart && Boolean(column.agentId),
         cards: snapshot.cards.filter((card) => card.columnId === column.id && !card.archivedAt).length }))}
-      save={saveColumns} details={(columnId, leave) => columnFlow(columnId, (cardId) => leave(() => { setManagedColumn(undefined); openBoardCard(cardId); }))}
+      save={saveColumns} details={(columnId, leave) => columnFlow(columnId, (cardId) => leave(() => { setManagedColumn(undefined); openBoardCard(cardId); }))} removal={columnRemoval}
       onClose={() => setManagedColumn(undefined)} returnTo={() => columnSettingsButton(managedColumn)} /> : null}
     {labelView === 'list' && <ProjectLabelManager labels={projectLabels} project={snapshot.project.name} language={language} place={snapshot.team ? 'host' : 'own'}
       save={change => changeLabels(() => window.studio.saveProjectLabel({ projectId: snapshot.project.id, ...change }))}
@@ -774,30 +780,33 @@ function BoardColumn({ keepOpen, show, reportedRuns, coordinationByCard, languag
   </ColumnFrame>;
 }
 
+type ColumnAgentChoice = { agentId: string; model: string; effort: ColumnEffort | '' };
+const sameColumnAgent = (a: ColumnAgentChoice, b: ColumnAgentChoice) => a.agentId === b.agentId && a.model.trim() === b.model.trim() && a.effort === b.effort;
+
+/** Agent, model and level of one column. Every choice is saved at once, like the rules below it. */
 export function ColumnAgentSettings({ language = 'de', column, agents, mutate }: { language?: LanguagePreference; column: Column; agents: ProjectSnapshot['agents']; mutate: Mutate }) {
   const t = boardLabels(language);
-  const [agentId, setAgentId] = useState(column.agentId ?? '');
-  const [model, setModel] = useState(column.model ?? '');
-  const [effort, setEffort] = useState<ColumnEffort | ''>(column.effort ?? '');
-  useEffect(() => { setAgentId(column.agentId ?? ''); setModel(column.model ?? ''); setEffort(column.effort ?? ''); }, [column.id, column.agentId, column.model, column.effort]);
-  const profile = agents.find((item) => item.id === agentId);
-  const codex = useCodexModels(profile?.kind === 'codex');
+  const saved: ColumnAgentChoice = { agentId: column.agentId ?? '', model: column.model ?? '', effort: column.effort ?? '' };
   // A profile can change its program later. What that program cannot take is cleared with the next save.
-  const ownModel = profile && profile.kind !== 'custom' ? model : '';
-  const ownEffort = effort && agentLevels(profile?.kind).includes(effort) ? effort : '';
-  const changed = agentId !== (column.agentId ?? '') || ownModel !== (column.model ?? '') || ownEffort !== (column.effort ?? '');
-  const unproven = levelNeedsProof(profile, { model: ownModel, effort: ownEffort }, null, codex.models, 'card-run');
+  const fitting = (value: ColumnAgentChoice): ColumnAgentChoice => {
+    const kind = agents.find((item) => item.id === value.agentId)?.kind;
+    return { ...value, model: kind && kind !== 'custom' ? value.model : '', effort: value.effort && agentLevels(kind).includes(value.effort) ? value.effort : '' };
+  };
+  const choice = useInstantChoice<ColumnAgentChoice>({
+    saved, same: sameColumnAgent,
+    ready: (value) => !levelNeedsProof(agents.find((item) => item.id === value.agentId), value, null, codex.models, 'card-run'),
+    send: ({ agentId, model, effort }) => mutate(() => window.studio.updateColumn({ id: column.id, agentId: agentId || null, autoStart: agentId ? column.autoStart : false, model: model.trim() || null, effort: effort || null })),
+  });
+  const value = fitting(choice.value), profile = agents.find((item) => item.id === value.agentId);
+  const codex = useCodexModels(profile?.kind === 'codex');
+  const outdated = !choice.changed && !sameColumnAgent(value, saved);
 
-  async function save(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    await mutate(() => window.studio.updateColumn({ id: column.id, agentId: agentId || null, autoStart: agentId ? column.autoStart : false, model: ownModel.trim() || null, effort: ownEffort || null }));
-  }
-
-  return <form className="column-settings" onSubmit={(event) => void save(event)}>
-    <label>{t('agent')}<select aria-label={t('agentFor', column.name)} value={agentId} onChange={(event) => { setAgentId(event.target.value); setModel(''); setEffort(''); }}><option value="">{t('manualStep')}</option>{agents.filter((item) => item.enabled || item.id === agentId).map((item) => <option key={item.id} value={item.id}>{agentOptionLabel(item, item.role, language)}</option>)}</select></label>
-    <AgentModelFields profile={profile} model={ownModel} effort={ownEffort} codex={codex} place="card-run" name={column.name} onModel={setModel} onEffort={setEffort} />
-    <small>{!profile ? t('chooseAgent') : profile.kind === 'custom' ? t('customModel') : agentLevels(profile.kind).length ? null : t('noEffort')} {t('agentHint')}</small>
-    <button className="secondary-button small" type="submit" disabled={!changed || unproven}>{t('saveAgent')}</button>
+  return <form className="column-settings" onSubmit={(event) => { event.preventDefault(); void choice.settle(); }} onBlur={() => void choice.settle()}>
+    <label>{t('agent')}<select aria-label={t('agentFor', column.name)} value={value.agentId} onChange={(event) => void choice.choose({ agentId: event.target.value, model: '', effort: '' })}><option value="">{t('noAgent')}</option>{agents.filter((item) => item.enabled || item.id === value.agentId).map((item) => <option key={item.id} value={item.id}>{agentOptionLabel(item, item.role, language)}</option>)}</select></label>
+    {profile && <AgentModelFields profile={profile} model={value.model} effort={value.effort} codex={codex} place="card-run" name={column.name}
+      onModel={(model) => choice.type({ ...value, model })} onEffort={(effort) => void choice.choose({ ...value, effort })} />}
+    {profile && (profile.kind === 'custom' || !agentLevels(profile.kind).length) && <small>{t(profile.kind === 'custom' ? 'customModel' : 'noEffort')}</small>}
+    {(choice.held || outdated) && <p role="status">{t('notSaved')}{outdated && <>{' '}<button className="text-button" type="button" onClick={() => void choice.choose(value)}>{t('saveAgent')}</button></>}</p>}
   </form>;
 }
 

@@ -26,7 +26,6 @@ svg.agent-identity__role {
   color: inherit;
 }
 svg.agent-identity__role { width: 14px; height: 14px; }
-.agent-identity[data-role='unknown'] .agent-identity__role { color: var(--muted); }
 svg.agent-identity__provider[data-kind='codex'] { color: #1562a6; }
 svg.agent-identity__provider[data-kind='claude'] { color: #b04f31; }
 svg.agent-identity__provider[data-kind='gemini'] { color: #534bc4; }

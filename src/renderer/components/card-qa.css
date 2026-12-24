@@ -1,10 +1,15 @@
 .card-qa { display: grid; gap: 10px; }
-.card-qa .section-heading { margin: 0; }
+.card-qa-heading h3 { margin: 0 0 4px; font-size: 15px; }
+.card-qa-heading p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
 .card-qa .section-copy { margin: 0; }
-.card-qa-form { display: grid; gap: 8px; }
-.card-qa-form label { display: grid; gap: 5px; font-size: 12px; font-weight: 600; color: var(--soft); }
+.card-qa-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 10px; }
+.card-qa-form label { display: grid; gap: 5px; font-size: 13px; font-weight: 600; color: var(--soft); }
+.card-qa-address, .card-qa-more { grid-column: 1 / -1; }
+.card-qa-more summary { width: max-content; max-width: 100%; color: var(--muted); font-size: 13px; cursor: pointer; }
+.card-qa-more summary:hover, .card-qa-more[open] summary { color: var(--text); }
+.card-qa-more summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+.card-qa-more label { margin-top: 9px; }
 .card-qa-form input, .card-qa-form select, .card-qa-form textarea { min-width: 0; width: 100%; }
-.card-qa-form small { color: var(--muted); font-size: 11px; font-weight: 400; line-height: 1.45; }
 .card-qa-form button { justify-self: start; }
 .card-qa-reports { display: grid; gap: 6px; max-height: 340px; overflow: auto; }
 .card-qa-report { border: 1px solid var(--border); border-radius: 7px; padding: 8px 10px; background: var(--surface-2); overflow-wrap: anywhere; }
@@ -24,6 +29,9 @@
 .card-qa-page-check p { margin: 3px 0 0; color: var(--muted); }
 .card-qa-page-check ul { display: grid; gap: 4px; margin: 6px 0 0; padding-left: 18px; }
 .card-qa-limit { margin: 0; }
+.card-qa-proof { margin-top: 9px; }
+.card-qa-report .card-qa-proof summary { display: list-item; width: max-content; max-width: 100%; color: var(--muted); font-size: 11px; }
+.card-qa-proof .card-qa-source { margin-top: 5px; }
 .card-qa-screenshot { display: grid; gap: 7px; margin-top: 9px; }
 .card-qa-screenshot button { justify-self: start; }
 .card-qa-screenshot figure { margin: 0; }

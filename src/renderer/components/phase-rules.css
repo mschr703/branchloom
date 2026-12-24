@@ -1,5 +1,6 @@
 .phase-rules { display: grid; gap: 14px; }
 .phase-rules h3, .phase-rules p { margin: 0; }
+.phase-rules-agent { display: grid; gap: 14px; }
 .phase-rules-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .phase-rules .field-label { margin: 0; }
 .phase-rules .phase-rules-steps { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 10px 20px; margin: 0; font-size: 14px; line-height: 1.5; }

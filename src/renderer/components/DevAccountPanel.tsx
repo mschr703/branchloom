@@ -68,11 +68,12 @@ export function DevAccountPanel({ projectId, cardId }: { projectId: string; card
     return () => { live = false; };
   }, [open, cardId, assigned?.id, effectiveTargetId]);
 
-  return <section className="dev-account-panel" aria-label={t('Dev-Konto der Karte')}>
-    <div className="dev-account-heading"><div><h3>{t('Dev-Konto')}</h3><p>{assigned ? `${assigned.service} · ${assigned.environment} · ${assigned.role}` : t('Kein Konto zugewiesen')}</p></div><button type="button" className="text-button" aria-expanded={open} onClick={() => setOpen((value) => !value)}>{open ? t('Schließen') : t('Öffnen')}</button></div>
-    {open ? <>
-      <p className="dev-account-copy">{t('Jedes Konto nutzt ein getrenntes, flüchtiges Browserprofil. Die Anmeldung erfolgt im sichtbaren Fenster. Auf Wunsch können nur lokale Login-Cookies für einen Neustart geschützt gespeichert werden; kein Agent erhält die Sitzung.')}</p>
-      <div className="dev-account-row"><button type="button" className="text-button" disabled={busy} onClick={() => void action(refresh)}>{t('Status aktualisieren')}</button><span>{previewReady ? t('Karten-Vorschau bereit') : t('Karten-Vorschau zuerst starten')}</span></div>
+  return <section className="dev-account-panel" aria-label={t('Testkonto')}>
+    <details className="card-detail-group" open={open} onToggle={event => { if (event.target === event.currentTarget) setOpen(event.currentTarget.open); }}>
+    <summary>{t('Testkonto')}{assigned ? ` · ${assigned.service} · ${assigned.environment} · ${assigned.role}` : ''}</summary>
+    {open ? <div className="card-detail-group-content">
+      <p className="dev-account-copy">{t('Öffnet die Vorschau mit einem eigenen Konto deiner App. Du meldest dich selbst an, kein Agent bekommt die Anmeldung.')}</p>
+      <div className="dev-account-row"><button type="button" className="text-button" disabled={busy} onClick={() => void action(refresh)}>{t('Status aktualisieren')}</button><span>{previewReady ? t('Vorschau läuft') : t('Starte zuerst die Vorschau.')}</span></div>
       {overview?.accounts.length ? <div className="dev-account-row"><label>{t('Projektkonto')}<select value={selectedId} disabled={busy} onChange={(event) => { setSelectedId(event.target.value); setProbe(null); setSeedCheck(null); }}>
         {overview.accounts.map((item) => <option value={item.id} key={item.id}>{item.service} · {item.environment} · {item.role} · {item.subject}</option>)}
       </select></label><button type="button" className="secondary-button" disabled={busy || !selectedId || assigned?.id === selectedId} onClick={() => void action(async () => { setOverview(await window.studio.assignDevAccount({ projectId, cardId, accountId: selectedId, expectedCardRevision: overview.cardRevision })); setProbe(null); setSeedCheck(null); await refresh(); })}>{t('Dieser Karte zuweisen')}</button></div> : null}
@@ -80,7 +81,7 @@ export function DevAccountPanel({ projectId, cardId }: { projectId: string; card
         <div className="dev-account-row"><span role="status">{savedLogin?.state === 'restored' ? `${t('Geschützte Cookies geladen')} · ${t('Zugang erneut prüfen')}` : savedLogin?.state === 'unavailable' ? `${t('Gespeicherte Anmeldung nicht verfügbar')} · ${t('erneut anmelden oder vergessen')}` : savedLogin?.state === 'saved' ? `${t('Für Neustart geschützt gespeichert')} · ${t.date(savedLogin.savedAt!)}` : t('Für Neustart nicht gespeichert')}</span><button type="button" className="text-button" disabled={busy || !previewReady || probe?.state !== 'verified'} onClick={() => void action(async () => { setSavedLogin(await window.studio.saveDevAccountLogin(cardId)); setNotice(t('Login-Cookies dieses Kontos geschützt für den nächsten Start gespeichert.')); })}>{t('Anmeldung für Neustart speichern')}</button></div></> : null}
       {probe ? <p className={probe.state === 'verified' ? 'dev-account-result' : 'inline-error'} role="status">{probe.state === 'verified' ? t('Konto und Rolle bestätigt') : probe.state === 'login-required' ? t('Anmeldung abgelaufen oder fehlt') : probe.state === 'access-denied' ? t('Zugriff entzogen oder nicht erlaubt') : probe.state === 'wrong-account' ? t('Anderes Konto oder andere Rolle angemeldet') : t('Identitätsprüfung nicht erreichbar')} · {new Date(probe.checkedAt).toLocaleTimeString(languageLocale(t.language))}</p> : null}
       {assigned ? <details className="dev-account-create"><summary>{t('Testkonto in dieser App anlegen')}</summary>
-        <p>{t('Nur für diese lokale Karten-Vorschau.')} {t.rich('Das angemeldete Konto muss über {0} bestätigt sein.', <code>{assigned.probePath}</code>)} {t('Die Ziel-App muss den Seed-Vertrag selbst anbieten. Es werden weder Passwörter noch Sitzungen an Agenten gegeben.')}</p>
+        <p>{t('Nur für die Vorschau dieser Karte.')} {t.rich('Das angemeldete Konto muss über {0} bestätigt sein.', <code>{assigned.probePath}</code>)} {t('Die Ziel-App muss den Seed-Vertrag selbst anbieten. Es werden weder Passwörter noch Sitzungen an Agenten gegeben.')}</p>
         <div className="dev-account-fields"><label>{t('Lokaler Seed-Pfad')}<input value={seedPath} onChange={(event) => { setSeedPath(event.target.value); setSeedCheck(null); }} maxLength={121} /></label>
           <label>{t('Zielkonto')}<select value={effectiveTargetId} onChange={(event) => { setSeedTargetId(event.target.value); setSeedCheck(null); setSeedAttempt(null); }}>
             {seedTargets.map((item) => <option key={item.id} value={item.id}>{item.role} · {item.subject}</option>)}
@@ -96,6 +97,7 @@ export function DevAccountPanel({ projectId, cardId }: { projectId: string; card
         <p>{t.rich('Die lokale App muss dort nach Login JSON mit {0} und {1} liefern.', <code>subject</code>, <code>role</code>)} {t('Ein HTTP 401 bedeutet Anmeldung nötig, 403 verweigerten Zugriff. Zugangsdaten werden nicht erfasst.')}</p><button type="submit" className="secondary-button" disabled={busy}>{t('Konto erfassen')}</button>
       </form></details>
       {notice ? <p className="dev-account-result" role="status">{notice}</p> : null}{error ? <p className="inline-error" role="alert">{error}</p> : null}
-    </> : null}
+    </div> : null}
+    </details>
   </section>;
 }

@@ -61,7 +61,7 @@ function PageCall({ pages: { state, preview }, busy, save }: { pages: PreviewApp
   return <div className="design-check-pages">
     <label><input type="checkbox" name="pages" checked={state === 'on'} disabled={busy || !preview} onChange={event => save(event.currentTarget.checked ? preview!.fingerprint : null)} />
       {r('Vorher die Seite in drei Fenstergrößen aufrufen')}</label>
-    {command ?? <p>{r('Dafür braucht das Projekt eine Vorschau. Richte sie im Kartenfenster unter „Karten-Vorschau“ ein.')}</p>}
+    {command ?? <p>{r('Dafür braucht das Projekt eine Vorschau. Richte sie in einer Karte unter „Testen“ ein.')}</p>}
     {preview && <p>{r('Dabei läuft der Code der Karte auf diesem Gerät. Ein KI-Modell ist nicht beteiligt.')}</p>}
   </div>;
 }

@@ -1,4 +1,4 @@
-import { GripVertical, Plus, X } from 'lucide-react';
+import { Bot, Columns3, GripVertical, Plus, X } from 'lucide-react';
 import { useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { COLUMN_LIMIT, COLUMN_NAME_LIMIT, COLUMN_PLAN_REFUSED, COLUMN_PURPOSE_LIMIT, COLUMN_SYMBOLS, type ColumnLook, type ColumnPlanEntry } from '../../shared/column-plan';
@@ -11,6 +11,7 @@ import { failureText } from '../failure-text';
 import type { LanguagePreference } from '../language';
 import { teamFailure } from '../team-failure';
 import { useModalDialog } from '../use-modal-dialog';
+import { CardTabs } from './CardTabs';
 import { columnManagerText, columnSymbolLabel } from './column-manager-language';
 import { ColumnSymbolIcon } from './ColumnSymbol';
 import './column-grip.css';
@@ -32,8 +33,10 @@ type Props = {
   /** Why this person can only look at the columns right now. */
   locked?: 'readOnly' | 'offline';
   save: (columns: ColumnPlanEntry[]) => Promise<void>;
-  /** Agent and flow settings of a saved column. `leave` asks first when something here is not saved yet. */
+  /** Agent and flow settings of a saved column. They are saved at once. `leave` asks first when something here is not saved yet. */
   details?: (columnId: string, leave: (then: () => void) => void) => ReactNode;
+  /** Removes a saved column after its own question. */
+  removal?: (columnId: string) => ReactNode;
   onClose: () => void;
   returnTo?: () => HTMLElement | null | undefined;
 };
@@ -43,7 +46,7 @@ type Notice = 'copied' | 'inserted' | 'tooMany' | 'changedMeanwhile' | { failed:
 export const columnSettingsButton = (columnId?: string | null) => document.querySelector<HTMLElement>(columnId
   ? `[data-column-id="${columnId}"] .column-settings-trigger` : '.board-more-tools:not(.board-team-tools) > summary');
 
-export function ColumnManager({ columns, revision, source, queue, language, team, focusId, locked, save, details, onClose, returnTo }: Props) {
+export function ColumnManager({ columns, revision, source, queue, language, team, focusId, locked, save, details, removal, onClose, returnTo }: Props) {
   const t = columnManagerText(language), board = boardLabels(language);
   const dialog = useModalDialog(returnTo);
   const ids = useId();
@@ -51,6 +54,8 @@ export function ColumnManager({ columns, revision, source, queue, language, team
   const [draft, setDraft] = useState(saved.columns);
   const [held, setHeld] = useState<ReadonlySet<string>>(new Set());
   const [selectedKey, select] = useState(focusId);
+  // It stays when another column is picked, so the agents of all columns can be set one after the other.
+  const [part, setPart] = useState<'look' | 'flow'>('look');
   const [reviewing, setReviewing] = useState(false);
   const [leaving, setLeaving] = useState<() => void>();
   const [busy, setBusy] = useState(false);
@@ -108,6 +113,7 @@ export function ColumnManager({ columns, revision, source, queue, language, team
     const key = 'new-' + ++created.current;
     setDraft([...draft, { key, id: null, name: '', purpose: '', symbol: 'default', tint: 'default' }]);
     select(key);
+    setPart('look');
     setChecked(false);
     focusName.current = true;
   }
@@ -119,6 +125,8 @@ export function ColumnManager({ columns, revision, source, queue, language, team
   }
   function leave(then = onClose) {
     if (busy) return;
+    // A typed model is saved when its field is left.
+    if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur();
     if (changes.length) setLeaving(() => then);
     else then();
   }
@@ -127,7 +135,7 @@ export function ColumnManager({ columns, revision, source, queue, language, team
     if (!changes.length) return;
     const first = problem ? selected.key : Object.keys(problems)[0];
     setChecked(true);
-    if (first) { select(first); focusName.current = true; }
+    if (first) { select(first); setPart('look'); focusName.current = true; }
     else { setNotice(undefined); setReviewing(true); }
   }
   async function apply() {
@@ -149,6 +157,38 @@ export function ColumnManager({ columns, revision, source, queue, language, team
   const alert = notice === 'changedMeanwhile' || notice === 'tooMany' || typeof notice === 'object';
   const message = !notice ? null : <p className="column-manager-notice" role={alert ? 'alert' : 'status'}>
     {typeof notice === 'object' ? t('failed', notice.failed) : t(notice)}</p>;
+
+  const flow = details && selected.id && facts.has(selected.id) ? details(selected.id, leave) : null;
+  const inFlow = part === 'flow' && flow !== null;
+  const look = <div className="column-manager-look">
+    {locked ? <>
+        <dl>
+          <dt>{t('name')}</dt><dd><bdi>{selected.name}</bdi></dd>
+          <dt>{t('purpose')}</dt><dd>{selected.purpose ? <bdi>{selected.purpose}</bdi> : t('noPurpose')}</dd>
+          <dt>{t('symbol')}</dt><dd><ColumnSymbolIcon symbol={selected.symbol} /> {columnSymbolLabel(selected.symbol, language)}</dd>
+          <dt>{t('color')}</dt><dd>{board(selected.tint)}</dd>
+        </dl>
+        <p>{t(locked)}</p>
+      </> : <form onSubmit={check}>
+        <label>{t('name')}<input ref={nameField} value={selected.name} maxLength={Math.max(COLUMN_NAME_LIMIT, selected.name.length)}
+          aria-invalid={!!showProblem} aria-describedby={showProblem ? ids + 'problem' : undefined}
+          onChange={event => edit({ name: event.target.value })} /></label>
+        {showProblem && <p className="column-manager-problem" id={ids + 'problem'}>{t(problem)}</p>}
+        <label>{t('purpose')}<textarea rows={2} value={selected.purpose} maxLength={COLUMN_PURPOSE_LIMIT} aria-describedby={ids + 'purpose'}
+          onChange={event => edit({ purpose: event.target.value.replace(/[\x00-\x1f\x7f]+/g, ' ') })} /></label>
+        <small id={ids + 'purpose'}>{t('purposeHint')}</small>
+        <div className="column-settings-colors" role="group" aria-label={t('symbol')}><span>{t('symbol')}</span>
+          <div>{COLUMN_SYMBOLS.map(symbol => <button key={symbol} type="button" aria-pressed={selected.symbol === symbol}
+            onClick={() => edit({ symbol })}><ColumnSymbolIcon symbol={symbol} />{columnSymbolLabel(symbol, language)}</button>)}</div></div>
+        <div className="column-settings-colors" role="group" aria-label={t('color')}><span>{t('color')}</span>
+          <div>{TEAM_COLUMN_TINTS.map(tint => <button key={tint} type="button" data-tint={tint} aria-pressed={selected.tint === tint}
+            onClick={() => edit({ tint })}><span className="column-settings-swatch" aria-hidden="true" />{board(tint)}</button>)}</div></div>
+        {selected.id === null && <button type="button" className="text-button" onClick={() => setDraft(draft.filter(item => item !== selected))}>{t('removeNew')}</button>}
+        <button type="submit" hidden />
+      </form>}
+    {facts.get(selected.key)?.startsAgent && <p>{t('startsAgent')}</p>}
+    {!locked && removal && selected.id && facts.has(selected.id) && removal(selected.id)}
+  </div>;
 
   return createPortal(<dialog ref={dialog} className="column-manager" aria-labelledby={ids + 'title'}
     onCancel={event => { event.preventDefault(); if (leaving) setLeaving(undefined); else if (review) setReviewing(false); else leave(); }}>
@@ -180,37 +220,10 @@ export function ColumnManager({ columns, revision, source, queue, language, team
       </section>
       <section ref={detail} className="column-manager-detail" aria-label={label(selected)} key={selected.key}>
         {message}
-        {locked ? <>
-          <dl>
-            <dt>{t('name')}</dt><dd><bdi>{selected.name}</bdi></dd>
-            <dt>{t('purpose')}</dt><dd>{selected.purpose ? <bdi>{selected.purpose}</bdi> : t('noPurpose')}</dd>
-            <dt>{t('symbol')}</dt><dd><ColumnSymbolIcon symbol={selected.symbol} /> {columnSymbolLabel(selected.symbol, language)}</dd>
-            <dt>{t('color')}</dt><dd>{board(selected.tint)}</dd>
-          </dl>
-          <p>{t(locked)}</p>
-        </> : <form onSubmit={check}>
-          <label>{t('name')}<input ref={nameField} value={selected.name} maxLength={Math.max(COLUMN_NAME_LIMIT, selected.name.length)}
-            aria-invalid={!!showProblem} aria-describedby={showProblem ? ids + 'problem' : undefined}
-            onChange={event => edit({ name: event.target.value })} /></label>
-          {showProblem && <p className="column-manager-problem" id={ids + 'problem'}>{t(problem)}</p>}
-          <label>{t('purpose')}<textarea rows={2} value={selected.purpose} maxLength={COLUMN_PURPOSE_LIMIT} aria-describedby={ids + 'purpose'}
-            onChange={event => edit({ purpose: event.target.value.replace(/[\x00-\x1f\x7f]+/g, ' ') })} /></label>
-          <small id={ids + 'purpose'}>{t('purposeHint')}</small>
-          <div className="column-settings-colors" role="group" aria-label={t('symbol')}><span>{t('symbol')}</span>
-            <div>{COLUMN_SYMBOLS.map(symbol => <button key={symbol} type="button" aria-pressed={selected.symbol === symbol}
-              onClick={() => edit({ symbol })}><ColumnSymbolIcon symbol={symbol} />{columnSymbolLabel(symbol, language)}</button>)}</div></div>
-          <div className="column-settings-colors" role="group" aria-label={t('color')}><span>{t('color')}</span>
-            <div>{TEAM_COLUMN_TINTS.map(tint => <button key={tint} type="button" data-tint={tint} aria-pressed={selected.tint === tint}
-              onClick={() => edit({ tint })}><span className="column-settings-swatch" aria-hidden="true" />{board(tint)}</button>)}</div></div>
-          {selected.id === null && <button type="button" className="text-button" onClick={() => setDraft(draft.filter(item => item !== selected))}>{t('removeNew')}</button>}
-          <button type="submit" hidden />
-        </form>}
-        {facts.get(selected.key)?.startsAgent && <p>{t('startsAgent')}</p>}
-        {details && selected.id && facts.has(selected.id) && <details className="column-manager-flow">
-          <summary>{t('flow')}</summary>
-          {!locked && <p>{t('flowHint')}</p>}
-          {details(selected.id, leave)}
-        </details>}
+        {flow ? <CardTabs label={t('parts')} more={t('more')} selected={part} onSelect={setPart} tabs={[
+          { id: 'look', label: t('look'), icon: Columns3, content: look },
+          { id: 'flow', label: t('flow'), icon: Bot, content: <div className="column-manager-flow">{flow}</div> },
+        ]} /> : look}
       </section>
     </div>}
     {!locked && <footer className="column-manager-foot">
@@ -222,9 +235,11 @@ export function ColumnManager({ columns, revision, source, queue, language, team
         <button type="button" className="secondary-button" disabled={busy} onClick={() => setReviewing(false)}>{t('back')}</button>
         <button type="button" className="primary-button" autoFocus disabled={busy || blocked} onClick={() => void apply()}>{busy ? t('saving') : t(team ? 'applyTeam' : 'apply')}</button>
       </> : <>
-        <span>{changes.length ? '' : t('noChanges')}</span>
-        <button type="button" className="secondary-button" onClick={() => leave()}>{t('cancel')}</button>
-        <button type="button" className="primary-button" disabled={!changes.length} onClick={() => check()}>{t('check')}</button>
+        <span>{changes.length ? inFlow ? t('unsaved') : '' : t(inFlow ? 'flowHint' : 'noChanges')}</span>
+        {inFlow && !changes.length ? <button type="button" className="secondary-button" onClick={() => leave()}>{t('done')}</button> : <>
+          <button type="button" className="secondary-button" onClick={() => leave()}>{t('cancel')}</button>
+          <button type="button" className="primary-button" disabled={!changes.length} onClick={() => check()}>{t('check')}</button>
+        </>}
       </>}
     </footer>}
   </dialog>, document.body);

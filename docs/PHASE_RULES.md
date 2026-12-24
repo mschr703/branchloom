@@ -20,7 +20,7 @@ Mit **Nur lesen** kann ein Agent in dieser Spalte lesen und planen, aber keine D
 
 ## Vorschau
 
-Unter den Regeln zeigt eine **Beispielkarte**, was bei **Eintritt**, **Ende eines Agentenzugs** und **Austritt** passiert: welcher Agent mit welchem Modell, welcher Denkstufe und in welchem Ordner starten würde, was den Start gerade verhindert, wohin die Karte nach dem Lauf geht und welche Pflichtprüfungen noch fehlen. Die Vorschau benutzt dieselben Prüfungen wie ein echter Start und ändert nichts. Hat die Karte einen [festen Agenten](CARD_AGENT.md) oder einen eigenen [Arbeitsordner](CARD_WORKSPACE.md), steht das dabei.
+Unter den Regeln zeigt eine **Beispielkarte**, was passiert, wenn die **Karte ankommt**, der **Agent fertig** ist und die **Karte weitergeht**: welcher Agent mit welchem Modell, welcher Denkstufe und in welchem Ordner starten würde, was den Start gerade verhindert, wohin die Karte nach dem Lauf geht und welche Pflichtprüfungen noch fehlen. Die Vorschau benutzt dieselben Prüfungen wie ein echter Start und ändert nichts. Hat die Karte einen [festen Agenten](CARD_AGENT.md) oder einen eigenen [Arbeitsordner](CARD_WORKSPACE.md), steht das dabei.
 
 ## Wie es danach weitergeht
 

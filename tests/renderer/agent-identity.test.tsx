@@ -28,14 +28,15 @@ describe('agent identity', () => {
     </AgentIdentityProvider>);
     const identities = [...host.querySelectorAll<HTMLElement>('.agent-identity')];
     expect(identities.map((node) => node.title)).toEqual([
-      'Atlas · Claude Code · Design', 'Earlier name · Codex · Review', 'Atlas · Anbieter unbekannt · Ohne feste Rolle',
+      'Atlas · Claude Code · Design', 'Earlier name · Codex · Review', 'Atlas · Anbieter unbekannt',
     ]);
     expect(identities.map((node) => node.textContent)).toEqual(['Atlas', 'Earlier name', 'Atlas']);
     for (const identity of identities) {
       expect(identity.getAttribute('aria-label')).toBe(identity.title);
-      expect(identity.querySelectorAll('svg[aria-hidden="true"]')).toHaveLength(2);
       expect(identity.tabIndex).toBe(-1);
     }
+    // A profile without a role shows no sign for it.
+    expect(identities.map((node) => node.querySelectorAll('svg[aria-hidden="true"]').length)).toEqual([2, 2, 1]);
   });
 
   it('uses explicit overrides including null and never infers a role or provider from a name', () => {
@@ -45,7 +46,7 @@ describe('agent identity', () => {
       <AgentIdentity name="Codex · Review" />
     </>);
     expect([...host.querySelectorAll<HTMLElement>('.agent-identity')].map((node) => node.title)).toEqual([
-      'Atlas · Gemini CLI · Ohne feste Rolle', 'Atlas · Claude Code · Ohne feste Rolle', 'Codex · Review · Anbieter unbekannt · Ohne feste Rolle',
+      'Atlas · Gemini CLI', 'Atlas · Claude Code', 'Codex · Review · Anbieter unbekannt',
     ]);
   });
 
@@ -57,7 +58,8 @@ describe('agent identity', () => {
     expect(new Set(roles).size).toBe(AGENT_ROLES.length);
     expect(agentOptionLabel(profile)).toBe('Atlas · Claude Code · Design');
     expect(agentOptionLabel(profile, 'testing')).toBe('Atlas · Claude Code · Tests');
-    expect(agentOptionLabel({ ...profile, name: 'Claude Code' }, null)).toBe('Claude Code · Ohne feste Rolle');
+    expect(agentOptionLabel({ ...profile, name: 'Claude Code' }, null)).toBe('Claude Code');
+    expect(agentOptionLabel({ ...profile, name: 'Codex CLI', kind: 'codex' }, null)).toBe('Codex CLI');
   });
 });
 

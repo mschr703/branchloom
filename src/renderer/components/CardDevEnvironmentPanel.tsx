@@ -1,14 +1,14 @@
 import { useEffect, useState } from 'react';
 import { ArrowUpRight, Square, Play } from 'lucide-react';
-import type { DevEnvironmentProfile, CardDevEnvironment, DevEnvironmentInspection, GuidedDevEnvironmentAdvice, DevEnvironmentAuditEvent } from '../../shared/dev-environment';
+import type { DevEnvironmentProfile, CardDevEnvironment, DevEnvironmentInspection, GuidedDevEnvironmentAdvice, DevEnvironmentAuditEvent, SaveDevEnvironmentProfile } from '../../shared/dev-environment';
 import { openCurrentCardPreview } from '../card-preview-open';
 import { useCheckText } from './check-phrases-language';
 import { AgentBrowserSteps } from './AgentBrowserSteps';
 import './card-dev-environment.css';
 
-interface Props { cardId: string; projectId: string; archived: boolean; /** Started next to the card, not here. */ startedRunId?: string | null; onOpenBrowser?: () => void }
+interface Props { cardId: string; projectId: string; archived: boolean; /** Started next to the card, not here. */ startedRunId?: string | null; onOpenBrowser?: () => void; /** The address while the preview is running, otherwise null. */ onAddress?: (url: string | null) => void }
 
-export function CardDevEnvironmentPanel({ cardId, projectId, archived, startedRunId = null, onOpenBrowser }: Props) {
+export function CardDevEnvironmentPanel({ cardId, projectId, archived, startedRunId = null, onOpenBrowser, onAddress }: Props) {
   const t = useCheckText();
   const [profile, setProfile] = useState<DevEnvironmentProfile | null>(null);
   const [run, setRun] = useState<CardDevEnvironment | null>(null);
@@ -20,6 +20,7 @@ export function CardDevEnvironmentPanel({ cardId, projectId, archived, startedRu
   /** Without a profile the checked suggestion comes first. The fields open on request. */
   const [manual, setManual] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [asking, setAsking] = useState(false);
   const [error, setError] = useState('');
   const [inspection, setInspection] = useState<DevEnvironmentInspection | null>(null);
   const [advice, setAdvice] = useState<GuidedDevEnvironmentAdvice | null>(null);
@@ -56,13 +57,20 @@ export function CardDevEnvironmentPanel({ cardId, projectId, archived, startedRu
     return () => { live = false; clearInterval(timer); };
   }, [cardId, run?.state]);
 
-  async function save(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  const address = run?.managed && run.state === 'ready' ? run.url : null;
+  useEffect(() => { onAddress?.(address); }, [address]);
+
+  const fill = (from: Omit<SaveDevEnvironmentProfile, 'projectId'>) => {
+    setExecutable(from.executable); setArgsText(from.args.join('\n')); setHealthPath(from.healthPath); setHealthMarker(from.healthMarker);
+  };
+
+  /** Only keeps the command. The server starts with a click of its own. */
+  async function save(next: Omit<SaveDevEnvironmentProfile, 'projectId'>) {
     if (busy) return;
     setBusy(true); setError('');
     try {
-      const saved = await window.studio.saveDevEnvironmentProfile({ projectId, executable, args: argsText.split(/\r?\n/u).filter((arg) => arg.length > 0), healthPath, healthMarker });
-      setProfile(saved); setEditing(false); setInspection(null); setAdvice(null);
+      const saved = await window.studio.saveDevEnvironmentProfile({ projectId, executable: next.executable, args: next.args, healthPath: next.healthPath, healthMarker: next.healthMarker });
+      setProfile(saved); fill(saved); setEditing(false); setInspection(null); setAdvice(null);
       setAudit(await window.studio.devEnvironmentAudit({ projectId, cardId }));
     } catch (reason) { setError(t.message(reason)); }
     finally { setBusy(false); }
@@ -92,12 +100,12 @@ export function CardDevEnvironmentPanel({ cardId, projectId, archived, startedRu
 
   async function askAgent() {
     if (busy) return;
-    setBusy(true); setError(''); setAdvice(null);
+    setBusy(true); setAsking(true); setError(''); setAdvice(null);
     try {
       const answer = await window.studio.adviseDevEnvironment({ projectId, cardId, language: t.language });
       setInspection(answer.inspection); setAdvice(answer);
     } catch (reason) { setError(t.message(reason)); }
-    finally { setBusy(false); }
+    finally { setBusy(false); setAsking(false); }
   }
 
   async function applyAdvice() {
@@ -105,9 +113,7 @@ export function CardDevEnvironmentPanel({ cardId, projectId, archived, startedRu
     setBusy(true); setError('');
     try {
       const saved = await window.studio.applyGuidedDevEnvironment({ adviceId: advice.id, projectId, cardId });
-      setProfile(saved); setExecutable(saved.executable); setArgsText(saved.args.join('\n'));
-      setHealthPath(saved.healthPath); setHealthMarker(saved.healthMarker);
-      setEditing(false); setAdvice(null); setInspection(null);
+      setProfile(saved); fill(saved); setEditing(false); setAdvice(null); setInspection(null);
       setAudit(await window.studio.devEnvironmentAudit({ projectId, cardId }));
     } catch (reason) { setError(t.message(reason)); }
     finally { setBusy(false); }
@@ -142,40 +148,57 @@ export function CardDevEnvironmentPanel({ cardId, projectId, archived, startedRu
     finally { setBusy(false); }
   }
 
-  return <section className="card-dev-env" aria-label={t('Karten-Vorschau')}>
-    <div className="card-dev-env-heading"><div><h3>{t('Karten-Vorschau')}</h3><p>{t('Startet die Version aus dem Git-Worktree dieser Karte auf einem eigenen lokalen Port.')}</p></div>
-      {profile ? <button className="text-button" type="button" aria-expanded={editing} onClick={() => setEditing((open) => !open)}>{editing ? t('Profil schließen') : t('Projektprofil bearbeiten')}</button> : null}</div>
-    <div className="card-dev-env-guide-actions"><button className="text-button" type="button" disabled={busy || archived} onClick={() => void inspect()}>{t('Projektstand prüfen')}</button><button className="text-button" type="button" disabled={busy || archived} onClick={() => void askAgent()}>{busy ? t('Prüfung läuft…') : run?.state === 'failed' ? t('Fehler mit Agent besprechen') : t('Einrichtung mit Agent besprechen')}</button></div>
-    {inspection ? <div className="card-dev-env-guide" aria-label={t('Geprüfte Einrichtung')}>
-      <p>{inspection.warning ? t.message(inspection.warning) : t('{0} {0|belegter Startvorschlag|belegte Startvorschläge} aus Git HEAD.', inspection.candidates.length)}</p>
-      {inspection.profileMismatch.length ? <p>{t('Abweichung zum gespeicherten Profil:')} {inspection.profileMismatch.map((item) => item === 'executable' ? t('Programm') : item === 'arguments' ? t('Argumente') : item === 'health-path' ? t('Prüfpfad') : t('Marker')).join(', ')}.</p> : null}
-      {inspection.failureKind !== 'none' ? <p>{t('Letzter Fehler: {0}. Die Prozessausgabe bleibt lokal.', inspection.failureKind === 'missing-dependency' ? t('Abhängigkeit im Karten-Worktree fehlt') : inspection.failureKind === 'port-in-use' ? t('Port belegt') : inspection.failureKind === 'readiness' ? t('Bereitschaftsprüfung fehlgeschlagen') : t('Start fehlgeschlagen'))}</p> : null}
-      {inspection.evidence.length ? <details><summary>{t('Quellen ansehen')}</summary><ul>{inspection.evidence.map((item) => <li key={item.id}>{t.message(item.detail)}</li>)}</ul></details> : null}
-      {!advice && inspection.candidates.length === 1 ? <button type="button" className="text-button" disabled={busy} onClick={() => {
-        const candidate = inspection.candidates[0]!.profile;
-        setExecutable(candidate.executable); setArgsText(candidate.args.join('\n')); setHealthPath(candidate.healthPath); setHealthMarker(candidate.healthMarker); setEditing(true); setManual(true);
-      }}>{t('Kandidat ins Formular übernehmen')}</button> : null}
-      {advice ? <><p><strong>{t('Agent:')}</strong> {advice.diagnosis}</p><p>{advice.nextStep}</p>
-        {advice.candidateId ? (() => { const candidate = advice.inspection.candidates.find((item) => item.id === advice.candidateId); return candidate ? <div className="card-dev-env-proposal"><p><strong>{t('Vorgeschlagenes Profil')}</strong> · {t.message(candidate.label)}</p><code>{candidate.profile.executable} {candidate.profile.args.join(' ')}</code><small>{t('Prüfpfad {0}', candidate.profile.healthPath)} · {t('Marker {0}', candidate.profile.healthMarker)}</small><button type="button" className="secondary-button" disabled={busy} onClick={() => void applyAdvice()}>{t('Profil übernehmen')}</button><small>{t('Speichert nur das Profil. Der Server startet erst nach einem eigenen Klick.')}</small></div> : null; })() : <p>{t('Kein belegter Profilvorschlag. Das bestehende Profil bleibt erhalten.')}</p>}
-      </> : null}
+  const managed = run?.managed && (run.state === 'starting' || run.state === 'ready');
+  const leftover = run && !run.managed && (run.state === 'starting' || run.state === 'ready' || run.state === 'interrupted');
+  const mismatch = inspection?.profileMismatch ?? [];
+  const found = inspection?.candidates[0] ?? null;
+  const chosen = advice?.candidateId ? inspection?.candidates.find((item) => item.id === advice.candidateId) ?? null : null;
+  const take = profile ? t('Startbefehl ersetzen') : t('Übernehmen');
+  const command = (from: { executable: string; args: string[] }) => <code>{[from.executable, ...from.args].join(' ')}</code>;
+  const ask = <button className="text-button" type="button" disabled={busy || archived} onClick={() => void askAgent()}>{asking ? t('Agent prüft…') : run?.state === 'failed' ? t('Fehler mit Agent besprechen') : t('Agent fragen')}</button>;
+  const form = editing ? <form className="card-dev-env-form" hidden={!profile && !manual} onSubmit={(event) => { event.preventDefault(); void save({ executable, args: argsText.split(/\r?\n/u).filter((arg) => arg.length > 0), healthPath, healthMarker }); }}>
+    <label>{t('Programm')}<input value={executable} maxLength={260} onChange={(event) => setExecutable(event.target.value)} placeholder="node" /></label>
+    <label>{t('Argumente')} · {t('eine Zeile je Argument')}<textarea value={argsText} rows={5} onChange={(event) => setArgsText(event.target.value)} placeholder={'dev-server.js\n--host\n127.0.0.1\n--port\n{port}'} /></label>
+    <div className="card-dev-env-fields"><label>{t('Seite zum Prüfen')}<input value={healthPath} maxLength={200} onChange={(event) => setHealthPath(event.target.value)} placeholder="/" /></label><label>{t('Text, der dort steht')}<input value={healthMarker} maxLength={120} onChange={(event) => setHealthMarker(event.target.value)} placeholder={t('Name deiner App')} /></label></div>
+    <p>{t.rich('Die Argumente brauchen {0} und {1}. Schreib keine Schlüssel oder Passwörter hinein.', <code>{'{port}'}</code>, <code>127.0.0.1</code>)}</p>
+    <button className="secondary-button" type="submit" disabled={busy || !executable.trim() || !healthMarker.trim()}>{t('Startbefehl speichern')}</button>
+  </form> : null;
+
+  return <section className="card-dev-env" aria-label={t('Vorschau')}>
+    <div className="card-dev-env-heading"><h3>{t('Vorschau')}</h3>
+      <p>{profile ? t('Startet den Stand dieser Karte auf deinem Rechner.') : t('Zeigt den Stand dieser Karte als laufende Seite. Dafür braucht Branchloom einmal den Startbefehl deines Projekts.')}</p></div>
+    {profile ? <div className="card-dev-env-actions">
+      {managed && run.state === 'ready' ? <button className="secondary-button" type="button" disabled={busy} onClick={() => void openPreview()}>{t('Vorschau öffnen')} <ArrowUpRight size={14} aria-hidden="true" /></button> : null}
+      {managed ? <button className="text-button" type="button" disabled={busy} onClick={() => void stop()}><Square size={13} aria-hidden="true" /> {t('Stoppen')}</button>
+        : <button className="secondary-button" type="button" disabled={archived || busy || run?.state === 'starting' || run?.state === 'ready'} onClick={() => void start()}><Play size={14} aria-hidden="true" /> {t('Vorschau starten')}</button>}
+      {run?.state === 'failed' ? ask : null}</div>
+      : editing ? <div className="card-dev-env-actions"><button className="secondary-button" type="button" disabled={busy || archived} onClick={() => void inspect()}>{t('Startbefehl suchen')}</button>
+        {ask}{manual ? null : <button className="text-button" type="button" onClick={() => setManual(true)}>{t('Von Hand einrichten')}</button>}</div> : null}
+    {run ? <div className="card-dev-env-state" role="status"><strong className={run.state}>{leftover && run.state !== 'interrupted' ? t('Frühere Sitzung möglicherweise aktiv') : run.state === 'starting' ? t('Startet und prüft…') : run.state === 'ready' ? t('Bereit') : run.state === 'interrupted' ? t('Nach Unterbrechung prüfen') : run.state === 'failed' ? t('Start fehlgeschlagen') : t('Gestoppt')}</strong>
+      {leftover ? <><p>{t('Prüfe Port und Programm im Task-Manager und beende nur den verifizierten alten Server. Eine PID kann inzwischen zu einem anderen Prozess gehören. Danach Status erneut prüfen.')}</p>
+        <button className="text-button" type="button" disabled={busy} onClick={() => void refreshRun()}>{t('Status erneut prüfen')}</button></> : null}
+      <details open={Boolean(leftover)}><summary>{t('Einzelheiten')}</summary><p>{run.url} · {t('Branch {0}', run.branch)} · {t('Worktree {0}', run.worktreePath)} · {t('Start-PID {0}', run.pid ?? t('unbekannt'))}</p>
+        {run.output ? <pre>{run.output}</pre> : null}</details></div> : null}
+    {profile ? <details className="card-dev-env-setup"><summary>{t('Einrichtung')}</summary>
+      <p>{t('Gilt für alle Karten dieses Projekts.')} {command(profile)}</p>
+      <div className="card-dev-env-actions"><button className="text-button" type="button" aria-expanded={editing} onClick={() => { fill(profile); setEditing((open) => !open); }}>{editing ? t('Nicht ändern') : t('Startbefehl ändern')}</button>
+        <button className="text-button" type="button" disabled={busy || archived} onClick={() => void inspect()}>{t('Mit dem Projekt vergleichen')}</button>{run?.state === 'failed' ? null : ask}</div>
+      {form}
+      {audit.length ? <details className="card-dev-env-audit"><summary>{t('Verlauf')}</summary><ol>{audit.map((entry) => <li key={entry.id}>{t.date(entry.at)} · {entry.kind === 'profile' ? t('Startbefehl gespeichert') : entry.outcome === 'started' ? t('Start freigegeben') : entry.outcome === 'rejected' ? t('Start abgewiesen') : t('Start angefordert')} · {entry.source === 'guided' ? t('Agentenvorschlag bestätigt') : entry.source === 'manual' ? t('manuell') : t('Kartenklick')} · {entry.profileFingerprint.slice(0, 10)}</li>)}</ol></details> : null}
+    </details> : null}
+    {inspection ? <div className="card-dev-env-guide" role="status" aria-label={t('Geprüfte Einrichtung')}>
+      {inspection.warning ? <p>{t.message(inspection.warning)}</p> : null}
+      {inspection.failureKind !== 'none' ? <p>{t('Letzter Fehler: {0}.', inspection.failureKind === 'missing-dependency' ? t('Abhängigkeit im Karten-Worktree fehlt') : inspection.failureKind === 'port-in-use' ? t('Port belegt') : inspection.failureKind === 'readiness' ? t('Bereitschaftsprüfung fehlgeschlagen') : t('Start fehlgeschlagen'))}</p> : null}
+      {advice ? <p><strong>{t('Agent:')}</strong> {advice.diagnosis} {advice.nextStep}</p> : null}
+      {found && profile && !mismatch.length ? <p>{t('Der gespeicherte Startbefehl passt zum Projekt.')}</p>
+        : advice ? chosen ? <><p>{t('Vorschlag:')} {t.message(chosen.label)}. {command(chosen.profile)}</p><div className="card-dev-env-actions"><button type="button" className="secondary-button" disabled={busy} onClick={() => void applyAdvice()}>{take}</button></div></> : <p>{t('Der Agent hat keinen passenden Startbefehl gefunden.')}</p>
+        : found ? <><p>{t('Gefunden:')} {t.message(found.label)}. {command(found.profile)}</p>
+          {mismatch.length ? <p>{t('Anders als gespeichert:')} {mismatch.map((item) => item === 'executable' ? t('Programm') : item === 'arguments' ? t('Argumente') : item === 'health-path' ? t('Seite zum Prüfen') : t('Text, der dort steht')).join(', ')}.</p> : null}
+          <div className="card-dev-env-actions"><button type="button" className="secondary-button" disabled={busy} onClick={() => void save(found.profile)}>{take}</button>
+            {profile ? null : <button type="button" className="text-button" disabled={busy} onClick={() => { fill(found.profile); setManual(true); }}>{t('Anpassen')}</button>}</div></> : null}
+      {inspection.candidates.length ? <details><summary>{t('Quellen ansehen')}</summary><ul>{inspection.evidence.map((item) => <li key={item.id}>{t.message(item.detail)}</li>)}</ul></details> : null}
     </div> : null}
-    {editing && !profile && !manual ? <button className="text-button card-dev-env-manual" type="button" onClick={() => setManual(true)}>{t('Von Hand einrichten')}</button> : null}
-    {editing ? <form className="card-dev-env-form" hidden={!profile && !manual} onSubmit={(event) => void save(event)}>
-      <p>{t('Ein Projektprofil gilt für alle Karten. Es führt erst nach deinem Startklick ein direktes Programm im Karten-Worktree aus.')}</p>
-      <label>{t('Programm')}<input value={executable} maxLength={260} onChange={(event) => setExecutable(event.target.value)} placeholder="node" /></label>
-      <label>{t('Argumente')} · {t('eine Zeile je Argument')}<textarea value={argsText} rows={5} onChange={(event) => setArgsText(event.target.value)} placeholder={'dev-server.js\n--host\n127.0.0.1\n--port\n{port}'} /></label>
-      <div className="card-dev-env-fields"><label>{t('Prüfpfad')}<input value={healthPath} maxLength={200} onChange={(event) => setHealthPath(event.target.value)} placeholder="/" /></label><label>{t('Text auf der bereiten Seite')}<input value={healthMarker} maxLength={120} onChange={(event) => setHealthMarker(event.target.value)} placeholder={t('Name deiner App')} /></label></div>
-      <small>{t.rich('Die Argumente brauchen {0} und {1}. Der Text muss im HTTP-Ergebnis des Prüfpfads stehen. Keine Schlüssel in Befehle schreiben.', <code>{'{port}'}</code>, <code>127.0.0.1</code>)}</small>
-      <button className="secondary-button" type="submit" disabled={busy || !executable.trim() || !healthMarker.trim()}>{t('Projektprofil speichern')}</button>
-    </form> : null}
-    {profile ? <div className="card-dev-env-actions"><button className="secondary-button" type="button" disabled={archived || busy || run?.state === 'starting' || run?.state === 'ready'} onClick={() => void start()}><Play size={14} aria-hidden="true" /> {t('Für diese Karte starten')}</button>
-      {run?.managed && (run.state === 'starting' || run.state === 'ready') ? <button className="text-button" type="button" disabled={busy} onClick={() => void stop()}><Square size={13} aria-hidden="true" /> {t('Stoppen')}</button> : null}
-      {run?.managed && run.state === 'ready' ? <button className="text-button" type="button" disabled={busy} onClick={() => void openPreview()}>{t('Vorschau öffnen')} <ArrowUpRight size={14} aria-hidden="true" /></button> : null}</div> : null}
-    {run ? <div className="card-dev-env-state" role="status"><strong>{!run.managed && (run.state === 'starting' || run.state === 'ready') ? t('Frühere Sitzung möglicherweise aktiv') : run.state === 'starting' ? t('Startet und prüft…') : run.state === 'ready' ? t('Bereit') : run.state === 'interrupted' ? t('Nach Unterbrechung prüfen') : run.state === 'failed' ? t('Start fehlgeschlagen') : t('Gestoppt')}</strong><span>{run.url}</span><small>{t('Branch {0}', run.branch)} · {t('Worktree {0}', run.worktreePath)} · {t('Start-PID {0}', run.pid ?? t('unbekannt'))}</small>
-      {!run.managed && (run.state === 'starting' || run.state === 'ready' || run.state === 'interrupted') ? <p>{t('Prüfe Port und Programm im Task-Manager und beende nur den verifizierten alten Server. Eine PID kann inzwischen zu einem anderen Prozess gehören. Danach Status erneut prüfen.')}</p> : null}
-      {!run.managed && (run.state === 'starting' || run.state === 'ready' || run.state === 'interrupted') ? <button className="text-button" type="button" disabled={busy} onClick={() => void refreshRun()}>{t('Status erneut prüfen')}</button> : null}
-      {run.output ? <details><summary>{t('Prozessausgabe')}</summary><pre>{run.output}</pre></details> : null}</div> : null}
-    {audit.length ? <details className="card-dev-env-audit"><summary>{t('Einrichtungsbelege')}</summary><ol>{audit.map((entry) => <li key={entry.id}>{t.date(entry.at)} · {entry.kind === 'profile' ? t('Profil gespeichert') : entry.outcome === 'started' ? t('Start freigegeben') : entry.outcome === 'rejected' ? t('Start abgewiesen') : t('Start angefordert')} · {entry.source === 'guided' ? t('Agentenvorschlag bestätigt') : entry.source === 'manual' ? t('manuell') : t('Kartenklick')} · {entry.profileFingerprint.slice(0, 10)}</li>)}</ol></details> : null}
+    {profile ? null : form}
     <AgentBrowserSteps cardId={cardId} />
     {error ? <p className="inline-error" role="alert">{error}</p> : null}
   </section>;

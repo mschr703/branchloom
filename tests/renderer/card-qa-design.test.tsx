@@ -87,7 +87,7 @@ it('does not offer an older screenshot after a single check without an image', a
 it('keeps the batch counts and the Design action in one status when only the middle route has an image', async () => {
   await submitBatch(routes.map((url, i) => report(String(i), url, i === 1)));
   const status = result();
-  expect(status.textContent).toContain('3 von 3 Routen gespeichert');
+  expect(status.textContent).toContain('3 von 3 Seiten geprüft');
   expect(status.textContent).toContain('In Design ansehen');
   expect(openDesign).not.toHaveBeenCalled();
   await act(async () => { designButton()!.click(); });
@@ -97,7 +97,7 @@ it('keeps the batch counts and the Design action in one status when only the mid
 
 it('does not use past captures to advertise a batch without any screenshot', async () => {
   await submitBatch(routes.map((url, i) => report(String(i), url, false)));
-  expect(result().textContent).toContain('3 von 3 Routen gespeichert');
+  expect(result().textContent).toContain('3 von 3 Seiten geprüft');
   expect(result().textContent).toContain('kein Screenshot');
   expect(designButton()).toBeUndefined();
 });
@@ -108,7 +108,7 @@ it('replaces a successful single result with only the batch notice when no new r
   expect(designButton()).toBeDefined();
   await submitBatch([], 'Preview unavailable');
   const status = result();
-  expect(status.textContent).toContain('0 von 3 Routen gespeichert');
+  expect(status.textContent).toContain('0 von 3 Seiten geprüft');
   expect(status.textContent).toContain('Preview unavailable');
   expect(status.textContent).not.toMatch(/Aufnahme gespeichert|Prüfbericht gespeichert|Screenshot/);
   expect(designButton()).toBeUndefined();

@@ -118,28 +118,29 @@ it('takes no model for an own program and clears a level that a changed profile 
   const column: Column = { id: 'work', projectId: 'p', name: 'Umsetzung', position: 0, autoStart: false, agentId: 'Tool', model: 'model-a', effort: 'high' };
   const host = await mount(<ColumnAgentSettings language="de" column={column} agents={[agent('Tool', 'custom')]} mutate={async action => action()} />);
   expect(host.querySelector('input')!.disabled).toBe(true);
-  await act(async () => (host.querySelector('button[type=submit]') as HTMLButtonElement).click());
+  expect(host.textContent).toContain('Noch nicht gespeichert.');
+  await act(async () => [...host.querySelectorAll('button')].find(item => item.textContent === 'Speichern')!.click());
   expect(updateColumn).toHaveBeenCalledExactlyOnceWith({ id: 'work', agentId: 'Tool', autoStart: false, model: null, effort: null });
 });
 
-it('saves a level for a Claude column and blocks a Codex level that the model lacks', async () => {
+it('saves every choice for a column at once and holds a Codex level that the model lacks', async () => {
   const updateColumn = vi.fn(async (input: unknown) => input);
   vi.stubGlobal('studio', { codexModels: async () => models, updateColumn });
   const column: Column = { id: 'work', projectId: 'p', name: 'Umsetzung', position: 0, autoStart: false, agentId: 'Nora', model: 'model-old', effort: 'medium' };
   const host = await mount(<ColumnAgentSettings language="de" column={column} agents={[agent('Nora', 'codex'), agent('Cleo', 'claude')]} mutate={async action => action()} />);
   const [who, level] = host.querySelectorAll('select') as unknown as [HTMLSelectElement, HTMLSelectElement];
-  const model = host.querySelector('input')!, button = host.querySelector('button[type=submit]') as HTMLButtonElement;
-  expect([level.value, button.disabled]).toEqual(['medium', true]);
+  const model = host.querySelector('input')!, saved = () => updateColumn.mock.calls.map(([input]) => input);
+  expect(level.value).toBe('medium');
   await set(model, 'model-a');
+  expect(host.textContent).not.toContain('Noch nicht gespeichert.');
+  await act(async () => { model.focus(); model.blur(); });
   expect(host.textContent).toContain('nicht bestätigt');
-  expect(button.disabled).toBe(true);
+  expect(host.textContent).toContain('Noch nicht gespeichert.');
+  expect(saved()).toEqual([]);
   await set(level, 'xhigh');
-  expect(button.disabled).toBe(false);
   await set(who, 'Cleo');
-  expect([model.value, level.value]).toEqual(['', '']);
-  await set(level, 'max');
-  await act(async () => button.click());
-  expect(updateColumn).toHaveBeenCalledExactlyOnceWith({ id: 'work', agentId: 'Cleo', autoStart: false, model: null, effort: 'max' });
+  expect(saved()).toEqual([{ id: 'work', agentId: 'Nora', autoStart: false, model: 'model-a', effort: 'xhigh' },
+    { id: 'work', agentId: 'Cleo', autoStart: false, model: null, effort: null }]);
 });
 
 it('keeps a saved step as it is and blocks a new level that its model lacks', async () => {

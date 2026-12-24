@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { BoardView, ColumnAgentSettings } from '../../src/renderer/components/BoardView';
-import { ColumnFlowSettings } from '../../src/renderer/components/ColumnFlowSettings';
+import { ColumnFlowSettings, ColumnRemoval } from '../../src/renderer/components/ColumnFlowSettings';
 import type { Column, ProjectSnapshot } from '../../src/shared/types';
 
 const stamp = '2026-01-01T00:00:00Z';
@@ -17,8 +17,8 @@ const snapshot: ProjectSnapshot = {
   queue: { projectId: 'p', state: 'off', templateWorkflowId: null, activeWorkflowId: null, pauseReason: null, completedCount: 0, updatedAt: null },
 };
 
-function renderFlow(current: ProjectSnapshot, column: Column, deleteReason = ''): string {
-  return renderToStaticMarkup(<ColumnFlowSettings column={column} snapshot={current} mutate={mutate} onSelectCard={() => undefined} deleteReason={deleteReason}><ColumnAgentSettings column={column} agents={current.agents} mutate={mutate} /></ColumnFlowSettings>);
+function renderFlow(current: ProjectSnapshot, column: Column): string {
+  return renderToStaticMarkup(<ColumnFlowSettings column={column} snapshot={current} mutate={mutate} onSelectCard={() => undefined}><ColumnAgentSettings column={column} agents={current.agents} mutate={mutate} /></ColumnFlowSettings>);
 }
 
 describe('board column settings', () => {
@@ -46,8 +46,7 @@ describe('board column settings', () => {
 
   it('explains a blocked deletion', () => {
     const todo = { ...snapshot.columns[1]!, name: 'To Do' };
-    const paused = { ...snapshot, columns: [snapshot.columns[0]!, todo], queue: { ...snapshot.queue, state: 'paused' as const } };
-    const html = renderFlow(paused, todo, 'Spalte enthält aktive oder archivierte Karten');
+    const html = renderToStaticMarkup(<ColumnRemoval column={todo} mutate={mutate} deleteReason="Spalte enthält aktive oder archivierte Karten" />);
     expect(html).toContain('Spalte enthält aktive oder archivierte Karten');
     expect(html).toMatch(/<button[^>]*(?=[^>]*disabled="")(?=[^>]*aria-label="Spalte To Do löschen")[^>]*>/);
   });
@@ -61,7 +60,7 @@ describe('board column settings', () => {
       { id: 'run', projectId: 'p', cardId: card.id, agentId: 'codex', state: 'running' as const, startedAt: stamp, endedAt: null, exitCode: null, output: '' },
       { id: 'other-run', projectId: 'p', cardId: elsewhere.id, agentId: 'codex', state: 'exited' as const, startedAt: stamp, endedAt: stamp, exitCode: 0, output: '' },
     ] };
-    const flow = renderFlow(current, first, 'Spalte enthält aktive oder archivierte Karten');
+    const flow = renderFlow(current, first);
     const html = flow.slice(flow.indexOf('aria-labelledby="column-sessions-title"'));
     expect(html).toContain('Sitzungen aktueller Karten');
     expect(html).toContain('Draft');

@@ -86,7 +86,7 @@ export async function runF01VisibleSmoke(window: BrowserWindow, store: StudioSto
         await wait(() => !document.querySelector('.card-drawer'), 'closed card');
       };
       const launch = async (cardId, variant) => {
-        await click('Für diese Karte starten');
+        await click('Vorschau starten');
         const run = await wait(async () => {
           const current = await window.studio.cardDevEnvironment(cardId);
           return current?.state === 'ready' ? current : null;
@@ -108,8 +108,8 @@ export async function runF01VisibleSmoke(window: BrowserWindow, store: StudioSto
       setField(inputs[0], 'node');
       setField(args, 'server.cjs\\n--host\\n127.0.0.1\\n--port\\n{port}');
       setField(inputs[2], 'READY:');
-      await click('Projektprofil speichern');
-      await wait(() => button('Für diese Karte starten') && !panel()?.querySelector('form.card-dev-env-form'), 'saved profile');
+      await click('Startbefehl speichern');
+      await wait(() => button('Vorschau starten') && !panel()?.querySelector('form.card-dev-env-form'), 'saved profile');
       const firstRun = await launch(${JSON.stringify(first.id)}, 'A');
       await close();
       await open('F01 Variant B');

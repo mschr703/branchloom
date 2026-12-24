@@ -345,9 +345,14 @@ describe('board filters and archive visibility', () => {
       await act(async () => { host.querySelector<HTMLButtonElement>('.column-header-add')!.click(); });
       expect(host.querySelector<HTMLInputElement>('.new-card-form input')?.getAttribute('aria-label')).toBe('Neue Karte');
       await act(async () => { host.querySelector<HTMLButtonElement>('.new-card-form button[aria-label="Abbrechen"]')!.click(); });
+      // The menu on the left already counts open decisions. Without a run they get no row of their own.
+      expect(host.querySelector('.board-live-strip')).toBeNull();
+      const run = { id: 'run', cardId: 'active', projectId: 'p', agentId: 'a', state: 'running', output: '', startedAt: stamp, endedAt: null, exitCode: null };
+      await act(async () => { root.render(createElement(BoardView, { snapshot: { ...snapshot, sessions: [run] } as ProjectSnapshot, mutate: async <T,>(action: () => Promise<T>) => action(), decisionCount: 2, onNavigate })); });
       await act(async () => { host.querySelector<HTMLButtonElement>('.board-decision-link')!.click(); });
       expect(onNavigate).toHaveBeenCalledWith('decisions');
       expect(host.querySelector('.board-decision-link')?.getAttribute('aria-label')).toBe('2 Entscheidungen offen');
+      await act(async () => { root.render(createElement(BoardView, { snapshot, mutate: async <T,>(action: () => Promise<T>) => action(), decisionCount: 2, onNavigate })); });
       await act(async () => { host.querySelector<HTMLButtonElement>('.card-quick-trigger')!.click(); });
       await act(async () => { [...document.querySelectorAll<HTMLButtonElement>('.card-quick-actions button')].find((button) => button.textContent?.includes('Verschieben'))!.click(); });
       expect(document.querySelector('.card-move-form')).not.toBeNull();

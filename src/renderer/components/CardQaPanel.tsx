@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { notifyInboxChanged } from '../decision-navigation';
-import { FlaskConical } from 'lucide-react';
 import type { Card, CardQaBatchResult, CardQaPageObservation, CardQaReport, CardQaViewport } from '../../shared/types';
 import { CardQaComparison } from './CardQaComparison';
 import { CardQaViewportMatrix } from './CardQaViewportMatrix';
@@ -15,9 +14,9 @@ const statusOf = (t: CheckText, report: CardQaReport): string => report.status =
 const viewportOf = (t: CheckText, report: CardQaReport): string => report.viewportWidth > 0 && report.viewportHeight > 0
   ? `${report.viewportWidth} × ${report.viewportHeight} px` : t('nicht erfasst');
 const observationOf = (t: CheckText, item: CardQaPageObservation): string => {
-  if (item.kind === 'missing-title') return t('Kein Seitentitel im geladenen Dokument.');
-  if (item.kind === 'missing-image-alt') return t('{0} von {1} geprüften Bildern ohne alt-Attribut. Ein leeres alt für dekorative Bilder zählt nicht als Fund.', item.count, item.scanned);
-  return t('Dokument ist {0} px breiter als der sichtbare Inhaltsbereich ({1} px).', item.pixels, item.clientWidth);
+  if (item.kind === 'missing-title') return t('Die Seite hat keinen Titel.');
+  if (item.kind === 'missing-image-alt') return t('{0} von {1} geprüften Bildern haben keinen Bildtext (alt).', item.count, item.scanned);
+  return t('Die Seite ist {0} px breiter als das Fenster ({1} px).', item.pixels, item.clientWidth);
 };
 
 function CardQaScreenshot({ cardId, reportId }: { cardId: string; reportId: string }) {
@@ -46,27 +45,27 @@ function CardQaReportItem({ card, report, initiallyOpen, onCheckDesign }: { card
   const t = useCheckText();
   const [open, setOpen] = useState(initiallyOpen);
   useEffect(() => { setOpen(initiallyOpen); }, [initiallyOpen]);
-  return <details className="card-qa-report" id={"card-qa-report-" + report.id} tabIndex={-1} open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-    <summary><span className={`card-qa-state ${report.status}`}>{statusOf(t, report)}</span>{report.pageObservations.length ? <span className="card-qa-observation-count">{t('{0} Seitenhinweise', report.pageObservations.length)}</span> : null}<time dateTime={report.endedAt}>{t.date(report.endedAt)}</time><span className="card-qa-viewport">{viewportOf(t, report)}</span></summary>
+  return <details className="card-qa-report" id={"card-qa-report-" + report.id} tabIndex={-1} open={open} onToggle={(event) => { if (event.target === event.currentTarget) setOpen(event.currentTarget.open); }}>
+    <summary><span className={`card-qa-state ${report.status}`}>{statusOf(t, report)}</span>{report.pageObservations.length ? <span className="card-qa-observation-count">{t('{0} {0|Hinweis|Hinweise} zur Seite', report.pageObservations.length)}</span> : null}<time dateTime={report.endedAt}>{t.date(report.endedAt)}</time><span className="card-qa-viewport">{viewportOf(t, report)}</span></summary>
     <p className="card-qa-source"><strong>{t('Seite:')}</strong> {report.requestedUrl}{report.finalUrl && report.finalUrl !== report.requestedUrl ? <> · <strong>{t('Geladen:')}</strong> {report.finalUrl}</> : null}</p>
-    <p className="card-qa-source">{t.message(qaGitLabel(report))}. {t('Dies ist nur der zugeordnete Checkout; welche Dateien der lokale Server ausgeliefert hat, ist nicht belegt.')}</p>
     {report.note ? <p className="inline-note">{t.message(report.note)}</p> : null}
     {report.diagnostics.length ? <ol className="card-qa-findings">{report.diagnostics.map((item) => <li key={item.id}><strong>{item.kind === 'console' ? t('Konsole') : t('Laden')}:</strong> {t.message(item.message)}{item.sourceUrl ? <small>{item.sourceUrl}{item.line ? `:${item.line}` : ''}</small> : null}</li>)}</ol> : null}
     <div className="card-qa-page-check"><strong>{t('Seitenstruktur')}</strong>
-      {report.pageCheck === 'not-run' ? <p>{t('Für diesen Bericht nicht geprüft.')}</p> : report.pageCheck === 'unavailable' ? <p>{t('Die drei DOM-Prüfungen waren nicht verfügbar.')}</p> : <>
-        <p>{report.pageCheck === 'partial' ? t('Seitentitel, Bild-Alt-Attribute und Dokumentbreite am gewählten Viewport geprüft; bei mehr als 200 Bildern nur die ersten 200.') : t('Seitentitel, Bild-Alt-Attribute und Dokumentbreite am gewählten Viewport geprüft.')}</p>
-        {report.pageObservations.length ? <ul>{report.pageObservations.map((item) => <li key={item.kind}>{observationOf(t, item)}</li>)}</ul> : <p>{t('Bei diesen drei Prüfungen kein Hinweis.')}</p>}
+      {report.pageCheck === 'not-run' ? <p>{t('Für diesen Bericht nicht geprüft.')}</p> : report.pageCheck === 'unavailable' ? <p>{t('Titel, Bildtexte und Breite ließen sich nicht prüfen.')}</p> : <>
+        <p>{report.pageCheck === 'partial' ? t('Titel, Bildtexte und Breite geprüft, bei den Bildern nur die ersten 200.') : t('Titel, Bildtexte und Breite geprüft.')}</p>
+        {report.pageObservations.length ? <ul>{report.pageObservations.map((item) => <li key={item.kind}>{observationOf(t, item)}</li>)}</ul> : <p>{t('Dabei ist nichts aufgefallen.')}</p>}
       </>}
     </div>
     {open && report.screenshotAvailable ? <CardQaScreenshot cardId={card.id} reportId={report.id} /> : null}
     {open && report.screenshotAvailable && onCheckDesign && !card.archivedAt &&
       <button type="button" className="text-button" onClick={() => onCheckDesign(report.id)}>{t('Design dieser Aufnahme prüfen')}</button>}
+    <details className="card-qa-proof"><summary>{t('Einzelheiten')}</summary><p className="card-qa-source">{t.message(qaGitLabel(report))}. {t('Welche Dateien der Server wirklich gezeigt hat, ist nicht belegt.')}</p></details>
     {open && report.screenshotAvailable ? <TeamReviewPanel card={card} report={report} /> : null}
     {open && report.status !== 'passed' ? <CardQaFixCard sourceCard={card} report={report} /> : null}
   </details>;
 }
 
-export function CardQaPanel({ card, focusReport, onOpenDesignOverview, onCheckDesign }: { card: Card; onCheckDesign?: (id: string) => void; onOpenDesignOverview?: () => void; focusReport?: { id: string; token: number } | null }) {
+export function CardQaPanel({ card, previewUrl = null, focusReport, onOpenDesignOverview, onCheckDesign }: { card: Card; /** Address of the running preview of this card. */ previewUrl?: string | null; onCheckDesign?: (id: string) => void; onOpenDesignOverview?: () => void; focusReport?: { id: string; token: number } | null }) {
   const t = useCheckText();
   const [url, setUrl] = useState('');
   const [extraRoutes, setExtraRoutes] = useState('');
@@ -78,6 +77,8 @@ export function CardQaPanel({ card, focusReport, onOpenDesignOverview, onCheckDe
   const [error, setError] = useState('');
   const [showLatest, setShowLatest] = useState(false);
   const focusedToken = useRef<number | null>(null);
+  /** What the app put into the address field. */
+  const suggested = useRef('');
 
   useEffect(() => { setShowLatest(false); focusedToken.current = null; }, [card.id, focusReport?.token]);
 
@@ -87,10 +88,18 @@ export function CardQaPanel({ card, focusReport, onOpenDesignOverview, onCheckDe
     void window.studio.cardQaReports(card.id).then((items) => {
       if (!alive) return;
       setReports(items); setLoading(false);
-      setUrl((current) => current || items[0]?.requestedUrl || '');
+      setUrl((current) => current || (suggested.current = items[0]?.requestedUrl || ''));
     }).catch((reason: unknown) => { if (alive) { setError(t.message(reason)); setLoading(false); } });
     return () => { alive = false; };
   }, [card.id]);
+
+  // The preview gets another port each time. An address typed by hand stays.
+  useEffect(() => {
+    if (!previewUrl) return;
+    const before = suggested.current;
+    suggested.current = previewUrl;
+    setUrl((current) => !current || current === before ? previewUrl : current);
+  }, [card.id, previewUrl]);
 
   useLayoutEffect(() => {
     if (loading || !focusReport || showLatest || focusedToken.current === focusReport.token || !reports.some((item) => item.id === focusReport.id)) return;
@@ -104,7 +113,7 @@ export function CardQaPanel({ card, focusReport, onOpenDesignOverview, onCheckDe
     event.preventDefault();
     if (busy || card.archivedAt) return;
     const additional = extraRoutes.split(/\r?\n/).map((item) => item.trim()).filter(Boolean);
-    if (additional.length > 4) { setError(t('Gib höchstens vier weitere Routen ein.')); return; }
+    if (additional.length > 4) { setError(t('Gib höchstens vier weitere Seiten ein.')); return; }
     setBusy(true); setError(''); setBatchResult(null);
     try {
       if (additional.length) {
@@ -124,28 +133,28 @@ export function CardQaPanel({ card, focusReport, onOpenDesignOverview, onCheckDe
   }
 
   const savedReports = batchResult?.reports ?? (showLatest ? reports.slice(0, 1) : []);
-  return <section className="card-qa" aria-label={t('Lokale Browser-QA')}>
-    <div className="section-heading"><FlaskConical size={19} aria-hidden="true" /><h3>{t('Lokale Browser-QA')}</h3></div>
-    <p className="section-copy">{t('Öffnet deine lokale Seite in einem frischen Browser, macht ein Bild und meldet Fehler.')}</p>
+  const pages = 1 + extraRoutes.split(/\r?\n/).filter((item) => item.trim()).length;
+  return <section className="card-qa" aria-label={t('Seite prüfen')}>
+    <div className="card-qa-heading"><h3>{t('Seite prüfen')}</h3><p>{t('Öffnet die Seite einmal in einem frischen Browser, macht ein Bild und meldet Fehler.')}</p></div>
     <form className="card-qa-form" onSubmit={(event) => void run(event)}>
-      <label>{t('Vorschau-URL')}<input type="url" value={url} required maxLength={2048} disabled={busy || Boolean(card.archivedAt)} onChange={(event) => setUrl(event.target.value)} placeholder="http://127.0.0.1:5173/" /></label>
-      <label>{t('Weitere Routen, optional')}<textarea rows={3} value={extraRoutes} maxLength={8195} disabled={busy || Boolean(card.archivedAt)} onChange={(event) => setExtraRoutes(event.target.value)} placeholder={'http://127.0.0.1:5173/settings\nhttp://127.0.0.1:5173/profile'} /><small>{t('Eine vollständige lokale URL pro Zeile, höchstens vier. Die Prüfung läuft in dieser Reihenfolge.')}</small></label>
+      <label className="card-qa-address">{t('Adresse')}<input type="url" value={url} required maxLength={2048} disabled={busy || Boolean(card.archivedAt)} onChange={(event) => setUrl(event.target.value)} placeholder="http://127.0.0.1:5173/" /></label>
       <label>{t('Prüfgröße')}<select value={viewport} disabled={busy || Boolean(card.archivedAt)} onChange={(event) => setViewport(event.target.value as CardQaViewport)}><option value="desktop">{t('Desktop')} · 1280 × 800</option><option value="tablet">{t('Tablet')} · 768 × 1024</option><option value="mobile">{t('Mobile')} · 390 × 844</option></select></label>
-      <button className="secondary-button" type="submit" disabled={busy || Boolean(card.archivedAt) || !url.trim()}>{busy ? t('Prüft…') : extraRoutes.trim() ? t('Lokale Routen prüfen') : t('Lokale Seite prüfen')}</button>
+      <button className="secondary-button" type="submit" disabled={busy || Boolean(card.archivedAt) || !url.trim()}>{busy ? t('Prüft…') : pages > 1 ? t('{0} Seiten prüfen', pages) : t('Jetzt prüfen')}</button>
+      <details className="card-qa-more"><summary>{t('Weitere Seiten mitprüfen')}</summary><label>{t('Eine Adresse je Zeile, höchstens vier')}<textarea rows={3} value={extraRoutes} maxLength={8195} disabled={busy || Boolean(card.archivedAt)} onChange={(event) => setExtraRoutes(event.target.value)} placeholder={'http://127.0.0.1:5173/settings\nhttp://127.0.0.1:5173/profile'} /></label></details>
     </form>
     {error ? <p className="inline-error" role="alert">{error}</p> : null}
     {!busy && (batchResult || (showLatest && !error && onOpenDesignOverview)) && <p className="inline-note" role="status">
-      {batchResult && <>{t('{0} von {1} Routen gespeichert', batchResult.reports.length, batchResult.requested)} · {t('{0} ohne erfasste Fehler', batchResult.reports.filter((item) => item.status === 'passed').length)} · {t('{0} mit Fehlern', batchResult.reports.filter((item) => item.status === 'failed').length)} · {t('{0} nicht abgeschlossen.', batchResult.reports.filter((item) => item.status === 'error').length)}{batchResult.error ? <> {t('Lauf vorzeitig beendet: {0}', t.message(batchResult.error))}</> : null} </>}
+      {batchResult && <>{t('{0} von {1} Seiten geprüft', batchResult.reports.length, batchResult.requested)} · {t('{0} ohne erfasste Fehler', batchResult.reports.filter((item) => item.status === 'passed').length)} · {t('{0} mit Fehlern', batchResult.reports.filter((item) => item.status === 'failed').length)} · {t('{0} nicht abgeschlossen.', batchResult.reports.filter((item) => item.status === 'error').length)}{batchResult.error ? <> {t('Lauf vorzeitig beendet: {0}', t.message(batchResult.error))}</> : null} </>}
       {savedReports.length > 0 && onOpenDesignOverview && (savedReports.some((item) => item.screenshotAvailable)
         ? <>{t('Aufnahme gespeichert.')} <button className="text-button" type="button" onClick={onOpenDesignOverview}>{t('In Design ansehen')}</button></>
         : t('Prüfbericht gespeichert. Für Design ist kein Screenshot verfügbar.'))}
     </p>}
     {!loading && !showLatest && focusReport && !reports.some((item) => item.id === focusReport.id) ? <p className="inline-note" role="status">{t('Dieser QA-Bericht ist nicht mehr gespeichert.')}</p> : null}
-    {loading ? <p className="section-copy" role="status">{t('Gespeicherte Prüfungen werden geladen…')}</p> : reports.length === 0 ? <p className="section-copy">{t('Für diese Karte liegt noch kein Browser-QA-Bericht vor.')}</p> : <div className="card-qa-reports">
+    {loading ? <p className="section-copy" role="status">{t('Gespeicherte Prüfungen werden geladen…')}</p> : reports.length === 0 ? null : <div className="card-qa-reports">
       {reports.map((report) => <CardQaReportItem key={report.id} card={card} report={report} onCheckDesign={onCheckDesign} initiallyOpen={report.id === (showLatest ? reports[0]?.id : focusReport?.id ?? reports[0]?.id)} />)}
     </div>}
     {!loading && reports.length > 0 ? <CardQaComparison cardId={card.id} reports={reports} /> : null}
     {!loading && reports.length > 0 ? <CardQaViewportMatrix cardId={card.id} reports={reports} /> : null}
-    {reports.length > 0 && <p className="card-qa-limit">{t('Der Bericht belegt diesen Seitenaufruf, Lade-/Konsolenfehler und bis zu drei einfache DOM-Beobachtungen bei der gewählten Größe. Interaktionen, vollständiges Layout und Barrierefreiheit bleiben separat zu prüfen.')}</p>}
+    {reports.length > 0 && <p className="card-qa-limit">{t('Geprüft ist nur dieser Seitenaufruf. Bedienung, Aussehen und Barrierefreiheit prüfst du selbst.')}</p>}
   </section>;
 }

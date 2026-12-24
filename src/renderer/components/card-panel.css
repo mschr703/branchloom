@@ -7,6 +7,9 @@
 .card-drawer .card-detail-group { border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
 /* Neighboring sections share one line. */
 .card-drawer :is(.card-overview, .card-planning-editor, .card-waits, .card-detail-group, .team-coordination) + :is(.card-detail-group, .team-coordination) { border-top: 0; }
+/* Sticks to the very top. Otherwise text shows in the padding above the tabs. */
+:root[data-theme] .card-drawer .drawer-content .card-tabs-bar { top: -19px; }
+.card-drawer .card-test-more > * + * > .card-detail-group { border-top: 0; }
 .card-drawer .card-detail-groups { display: flex; flex-direction: column; }
 .card-drawer .card-detail-groups .card-pull-request { margin-bottom: 14px; }
 .card-drawer .card-detail-group > summary,

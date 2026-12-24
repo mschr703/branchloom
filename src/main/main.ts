@@ -4260,7 +4260,7 @@ function createWindow(): void {
               }
               if (qaReport?.status !== 'failed' || qaReport.viewportWidth !== 768 || qaReport.viewportHeight !== 1024 || !qaReport.diagnostics.some((item) => item.message.includes('BRANCHLOOM_QA_SMOKE_ERROR')) || qaReport.pageCheck !== 'complete' || !qaReport.pageObservations.some((item) => item.kind === 'missing-image-alt') || !qaReport.pageObservations.some((item) => item.kind === 'horizontal-overflow')) throw new Error('Lokale Karten-QA hat Tablet-Viewport, Browserfehler oder DOM-Hinweise nicht gespeichert: ' + JSON.stringify({ report: qaReport, form: qaForm.textContent, value: qaInput.value, disabled: qaButton?.disabled, error: document.querySelector('.card-qa .inline-error')?.textContent }));
               for (let attempt = 0; attempt < 100 && !document.querySelector('.card-qa-report')?.textContent?.includes('BRANCHLOOM_QA_SMOKE_ERROR'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
-              if (!document.querySelector('.card-qa-report')?.textContent?.includes('BRANCHLOOM_QA_SMOKE_ERROR') || !document.querySelector('.card-qa-report')?.textContent?.includes('Bildern ohne alt-Attribut') || !document.querySelector('.card-qa-report')?.textContent?.includes('breiter als der sichtbare Inhaltsbereich') || !document.querySelector('.card-qa-report')?.textContent?.includes('Git im Projektordner')) throw new Error('Karten-QA-Bericht wurde nicht samt DOM- und Git-Belegen sichtbar gerendert.');
+              if (!document.querySelector('.card-qa-report')?.textContent?.includes('BRANCHLOOM_QA_SMOKE_ERROR') || !document.querySelector('.card-qa-report')?.textContent?.includes('haben keinen Bildtext') || !document.querySelector('.card-qa-report')?.textContent?.includes('breiter als das Fenster') || !document.querySelector('.card-qa-report')?.textContent?.includes('Git im Projektordner')) throw new Error('Karten-QA-Bericht wurde nicht samt DOM- und Git-Belegen sichtbar gerendert.');
               const teamReview = document.querySelector('.card-qa-report .team-review-panel');
               if (!teamReview) throw new Error('Saved QA screenshot has no local review panel.');
               teamReview.querySelector('summary')?.click();
@@ -4497,16 +4497,16 @@ function createWindow(): void {
               if (!qaExtra || !qaExtraSetter) throw new Error('Mehrfach-Routenfeld fehlt im Karten-QA-Formular.');
               qaExtraSetter.call(qaExtra, ${JSON.stringify(`${qaUrl}second\n${qaUrl}third`)});
               qaExtra.dispatchEvent(new Event('input', { bubbles: true }));
-              for (let attempt = 0; attempt < 100 && !qaButton.textContent?.includes('Lokale Routen prüfen'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
-              if (!qaButton.textContent?.includes('Lokale Routen prüfen')) throw new Error('Mehrfach-Routenlauf wurde nicht angeboten.');
+              for (let attempt = 0; attempt < 100 && !qaButton.textContent?.includes('3 Seiten prüfen'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
+              if (!qaButton.textContent?.includes('3 Seiten prüfen')) throw new Error('Mehrfach-Routenlauf wurde nicht angeboten.');
               qaButton.click();
               let batchReports;
               for (let attempt = 0; attempt < 500; attempt++) {
                 batchReports = await window.studio.cardQaReports(qaCard.id);
-                if (batchReports.length === 5 && document.querySelector('.card-qa [role="status"]')?.textContent?.includes('3 von 3 Routen gespeichert')) break;
+                if (batchReports.length === 5 && document.querySelector('.card-qa [role="status"]')?.textContent?.includes('3 von 3 Seiten geprüft')) break;
                 await new Promise((resolve) => setTimeout(resolve, 50));
               }
-              if (batchReports?.length !== 5 || !batchReports.some((item) => item.requestedUrl.endsWith('/second')) || !batchReports.some((item) => item.requestedUrl.endsWith('/third')) || !document.querySelector('.card-qa [role="status"]')?.textContent?.includes('3 von 3 Routen gespeichert')) throw new Error('Mehrfach-Routenlauf speicherte oder zeigte nicht alle drei QA-Berichte.');
+              if (batchReports?.length !== 5 || !batchReports.some((item) => item.requestedUrl.endsWith('/second')) || !batchReports.some((item) => item.requestedUrl.endsWith('/third')) || !document.querySelector('.card-qa [role="status"]')?.textContent?.includes('3 von 3 Seiten geprüft')) throw new Error('Mehrfach-Routenlauf speicherte oder zeigte nicht alle drei QA-Berichte.');
               if (!(await sessionsUnchanged())) throw new Error('Mehrfach-Routenlauf startete einen Agenten.');
               const matchingMobile = batchReports.find((item) => item.id !== comparisonReports[0].id && item.requestedUrl === ${JSON.stringify(qaUrl)} && item.viewportWidth === 390 && item.viewportHeight === 844 && item.screenshotAvailable);
               if (!matchingMobile) throw new Error('Zweiter gespeicherter Mobile-Screenshot derselben Route fehlt.');
@@ -5173,7 +5173,7 @@ function createWindow(): void {
               settingsTrigger.click();
               for (let attempt = 0; attempt < 100 && !document.querySelector('.column-manager-flow'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               const settingsSheet = document.querySelector('.column-manager');
-              if (!settingsSheet?.querySelector('.column-settings select[aria-label^="Agent für"]') || !settingsSheet.textContent?.includes('Sitzungen aktueller Karten') || document.querySelector('.column-footer .column-settings')) throw new Error('Spaltenagent, Automatik oder Sitzungen liegen nicht im Kopfpanel.');
+              if (!settingsSheet?.querySelector('.column-settings select[aria-label^="Agent für"]') || !settingsSheet.textContent?.includes('Regeln dieser Spalte') || document.querySelector('.column-footer .column-settings')) throw new Error('Spaltenagent oder Regeln liegen nicht in den Spalteneinstellungen.');
               // A modal dialog reports Escape as a request to close.
               settingsSheet.dispatchEvent(new Event('cancel', { cancelable: true }));
               for (let attempt = 0; attempt < 100 && document.querySelector('.column-manager'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
@@ -6774,8 +6774,8 @@ http.createServer((_request,response)=>{response.writeHead(200,{'Content-Type':'
               card.click();
               for (let attempt = 0; attempt < 100 && !document.querySelector('.card-drawer .dev-account-panel'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               const panel = document.querySelector('.card-drawer .dev-account-panel');
-              if (!panel?.textContent?.includes('Dev-Konto')) throw new Error('F08 card drawer has no account section.');
-              panel.querySelector('button[aria-expanded="false"]')?.click();
+              if (!panel?.textContent?.includes('Testkonto')) throw new Error('F08 card drawer has no account section.');
+              panel.querySelector('summary')?.click();
               for (let attempt = 0; attempt < 100 && !panel.querySelector('.dev-account-actions'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               if (!panel.textContent?.includes('Smoke shop · local · admin') || !panel.textContent.includes('Anmeldefenster öffnen') || !panel.textContent.includes('Zugang prüfen')) throw new Error('F08 assigned account controls are missing in the card drawer.');
               const probe = [...panel.querySelectorAll('button')].find((item) => item.textContent?.trim() === 'Zugang prüfen');
@@ -6834,7 +6834,7 @@ http.createServer((_request,response)=>{response.writeHead(200,{'Content-Type':'
               const button = (label) => [...panel.querySelectorAll('button')].find((item) => item.textContent?.trim() === label);
               button('Status aktualisieren')?.click();
               for (let attempt = 0; attempt < 100 && button('Zielkonto prüfen')?.disabled; attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
-              const section = [...panel.querySelectorAll('details')].find((item) => item.querySelector('summary')?.textContent?.includes('Testkonto'));
+              const section = [...panel.querySelectorAll('details')].find((item) => item.querySelector('summary')?.textContent === 'Testkonto in dieser App anlegen');
               if (!section) throw new Error('F08 visible seed section is missing.');
               section.open = true;
               const check = button('Zielkonto prüfen');
@@ -6888,12 +6888,15 @@ http.createServer((_request,response)=>{response.writeHead(200,{'Content-Type':'
               card.click();
               for (let attempt = 0; attempt < 100 && !document.querySelector('.card-drawer .card-dev-env'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               const panel = document.querySelector('.card-drawer .card-dev-env');
-              const inspect = [...(panel?.querySelectorAll('button') ?? [])].find((item) => item.textContent?.trim() === 'Projektstand prüfen');
+              // The section stands there before the saved command has been read.
+              const compare = () => [...(panel?.querySelectorAll('button') ?? [])].find((item) => item.textContent?.trim() === 'Mit dem Projekt vergleichen');
+              for (let attempt = 0; attempt < 100 && !compare(); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
+              const inspect = compare();
               if (!(inspect instanceof HTMLButtonElement)) throw new Error('F01 guided inspection action is missing.');
               inspect.click();
-              for (let attempt = 0; attempt < 100 && !panel?.textContent?.includes('1 belegter Startvorschlag'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
-              if (!panel?.textContent?.includes('1 belegter Startvorschlag') || !panel.textContent.includes('Einrichtung mit Agent besprechen')) throw new Error('F01 guided evidence did not render.');
-              const start = [...panel.querySelectorAll('button')].find((item) => item.textContent?.includes('Für diese Karte starten'));
+              for (let attempt = 0; attempt < 100 && !panel?.querySelector('.card-dev-env-guide'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
+              if (!panel?.querySelector('.card-dev-env-guide')?.textContent?.includes('Der gespeicherte Startbefehl passt zum Projekt.') || !panel.textContent.includes('Agent fragen')) throw new Error('F01 guided evidence did not render.');
+              const start = [...panel.querySelectorAll('button')].find((item) => item.textContent?.includes('Vorschau starten'));
               if (!(start instanceof HTMLButtonElement) || start.disabled) throw new Error('F01 explicit start action is missing.');
               start.click();
               for (let attempt = 0; attempt < 100 && !panel.textContent?.includes('Bereit'); attempt++) await new Promise((resolve) => setTimeout(resolve, 100));

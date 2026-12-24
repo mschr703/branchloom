@@ -2,10 +2,12 @@ import { useRef, useState } from 'react';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import { canOnlyRead, type PhaseRules } from '../../shared/phase-rules';
 import { FIXABLE_KINDS, validTeamModel, type AgentKind, type TeamAgentSetting } from '../../shared/team-card-agent';
-import type { TeamRulesChange } from '../../shared/team-phase-rules';
+import type { TeamRulesChange, TeamRulesReceipt } from '../../shared/team-phase-rules';
+import { boardLabels } from '../board-language';
 import type { LanguagePreference } from '../language';
 import { teamAgentName, teamAgentOf } from '../team-card-agent-view';
 import { teamFailure } from '../team-failure';
+import { useInstantChoice } from '../use-instant-choice';
 import { nextColumns, phaseColumns, teamApproval, teamPhasePreview } from '../team-phase-view';
 import { agentKindName } from './AgentIdentity';
 import { AgentModelFields, levelNeedsProof, useCodexModels } from './AgentSetup';
@@ -32,26 +34,32 @@ const nextText: Record<PhaseRules['next'], PhaseRulesText> = { project: 'nextPro
 export function TeamPhaseRulesSettings({ language, scope, columns, cards, column, teamAgents, canEdit, reload }: Settings) {
   const t = phaseRulesCopy(language, true), references = useTeamReferences()?.ids;
   const [sent, setSent] = useState<PhaseRules | null>(null), [problem, setProblem] = useState(''), [chosen, setChosen] = useState<string | null>(null);
-  // A field that is locked while saving would drop the focus.
-  const saving = useRef(false);
+  // A field that is locked while saving would drop the focus. A second choice waits its turn instead and builds on what the first one saved.
+  const line = useRef<Promise<unknown>>(Promise.resolve()), receipt = useRef<TeamRulesReceipt | null>(null), latest = useRef(column);
+  latest.current = column;
   if (!column.rules) return null;
   const { start, access, next, nextColumnId } = column.rules, saved: PhaseRules = { start, access, next, nextColumnId }, rules = sent ?? saved;
   const agent = column.agent ?? null, { later, byItself } = nextColumns(columns, column.id);
   const open = cards.filter(card => !card.completedAt), lanes = phaseColumns(columns);
   const card = open.find(item => item.id === chosen) ?? exampleOf(open, lanes, lanes.find(item => item.id === column.id)!);
 
-  async function save(change: Partial<PhaseRules>, nextAgent?: TeamAgentSetting | null): Promise<boolean> {
-    if (saving.current || column.revision === undefined) return false;
-    saving.current = true;
-    const wanted = { ...saved, ...change };
+  function save(change: Partial<PhaseRules>, nextAgent?: TeamAgentSetting | null): Promise<boolean> {
+    const turn = line.current.then(() => send(change, nextAgent));
+    line.current = turn;
+    return turn;
+  }
+
+  async function send(change: Partial<PhaseRules>, nextAgent?: TeamAgentSetting | null): Promise<boolean> {
+    const base = receipt.current && receipt.current.revision > (latest.current.revision ?? 0) ? receipt.current : latest.current;
+    if (base.revision === undefined || !base.rules) return false;
+    const { start, access, next, nextColumnId } = base.rules, wanted: PhaseRules = { start, access, next, nextColumnId, ...change };
     let done = false;
     setSent(wanted); setProblem('');
     try {
-      await window.studio.setTeamPhaseRules({ ...scope, columnId: column.id, expectedRevision: column.revision, rules: wanted, ...(nextAgent !== undefined && { agent: nextAgent }) });
+      receipt.current = await window.studio.setTeamPhaseRules({ ...scope, columnId: column.id, expectedRevision: base.revision, rules: wanted, ...(nextAgent !== undefined && { agent: nextAgent }) });
       done = true;
     } catch (reason) { setProblem(teamFailure(reason, language)); }
     try { await reload(); } catch { /* The board shows its own connection status. */ }
-    saving.current = false;
     setSent(null);
     return done;
   }
@@ -87,33 +95,29 @@ const same = (a: TeamAgentSetting | null, b: TeamAgentSetting | null) => a?.kind
 function ColumnAgent({ language, t, agent, rules, save }: {
   language: LanguagePreference; t: Text; agent: TeamAgentSetting | null; rules: PhaseRules; save: (change: Partial<PhaseRules>, agent: TeamAgentSetting | null) => Promise<boolean>;
 }) {
-  const [draft, setDraft] = useState<{ from: TeamAgentSetting | null; value: TeamAgentSetting | null } | null>(null), [busy, setBusy] = useState(false);
-  // An unsent choice ends once somebody else has set another agent.
-  const value = draft && same(draft.from, agent) ? draft.value : agent, changed = !same(value, agent);
-  const profile = value ? { id: value.kind, kind: value.kind, model: null } : undefined;
-  const codex = useCodexModels(value?.kind === 'codex');
+  const programOf = (value: TeamAgentSetting | null) => value ? { id: value.kind, kind: value.kind, model: null } : undefined;
+  const choice = useInstantChoice<TeamAgentSetting | null>({
+    saved: agent, same,
+    ready: value => !(value?.model && !validTeamModel(value.model)) && !levelNeedsProof(programOf(value), { model: value?.model ?? '', effort: value?.effort ?? '' },
+      agent && { agentId: agent.kind, model: agent.model, effort: agent.effort }, codex.models, 'card-run'),
+    // Without an agent there is nothing to start, so the offer goes with it.
+    send: value => save(value ? {} : { start: 'none' }, value),
+  });
+  const { value } = choice, codex = useCodexModels(value?.kind === 'codex');
   const badModel = Boolean(value?.model && !validTeamModel(value.model));
-  const unproven = levelNeedsProof(profile, { model: value?.model ?? '', effort: value?.effort ?? '' },
-    agent && { agentId: agent.kind, model: agent.model, effort: agent.effort }, codex.models, 'card-run');
-  const choose = (next: TeamAgentSetting | null) => setDraft({ from: agent, value: next });
 
-  async function apply() {
-    setBusy(true);
-    if (await save(value ? {} : { start: 'none' }, value)) setDraft(null);
-    setBusy(false);
-  }
-  return <>
-    <label className="field-label">{t('columnAgent')}<select aria-label={t('columnAgent')} value={value?.kind ?? ''} disabled={busy}
-      onChange={event => choose(event.target.value ? { kind: event.target.value as AgentKind, model: null, effort: null } : null)}>
+  return <form className="phase-rules-agent" onSubmit={event => { event.preventDefault(); void choice.settle(); }} onBlur={() => void choice.settle()}>
+    <label className="field-label">{t('columnAgent')}<select aria-label={t('columnAgent')} value={value?.kind ?? ''}
+      onChange={event => void choice.choose(event.target.value ? { kind: event.target.value as AgentKind, model: null, effort: null } : null)}>
       <option value="">{t('noAgent')}</option>
       {FIXABLE_KINDS.map(kind => <option key={kind} value={kind} disabled={rules.access === 'read-only' && !canOnlyRead(kind)}>{agentKindName(kind, language)}</option>)}
     </select></label>
-    {value && <AgentModelFields profile={profile} model={value.model ?? ''} effort={value.effort ?? ''} codex={codex} place="card-run" disabled={busy}
-      onModel={model => choose({ ...value, model: model.trim() || null })} onEffort={effort => choose({ ...value, effort: effort || null })} />}
+    {value && <AgentModelFields profile={programOf(value)} model={value.model ?? ''} effort={value.effort ?? ''} codex={codex} place="card-run"
+      onModel={model => choice.type({ ...value, model: model.trim() || null })} onEffort={effort => void choice.choose({ ...value, effort: effort || null })} />}
     {badModel && <p className="inline-error" role="alert">{cardAgentCopy(language)('badModel')}</p>}
-    <p>{!value && rules.start !== 'none' ? t('loses') : t('agentHint')}</p>
-    {changed && <button className="secondary-button small" type="button" disabled={busy || badModel || unproven} onClick={() => void apply()}>{t('agentSave')}</button>}
-  </>;
+    <p>{t('agentHint')}</p>
+    {choice.held && <p role="status">{boardLabels(language)('notSaved')}</p>}
+  </form>;
 }
 
 /** An approval that would also start an agent on the device of the owner says so. */

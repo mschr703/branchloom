@@ -43,7 +43,7 @@ it('shows the saved rules and what they do with a card of the column before', as
   expect(preview).toHaveBeenLastCalledWith({ projectId: 'p1', columnId: 'plan', cardId: 'c1' });
   expect(select('Beispielkarte').selectedOptions[0]!.textContent).toBe('Startseite');
   expect([...select('Beispielkarte').options].map(item => item.value)).toEqual(['c1', 'c2']);
-  expect([...host.querySelectorAll('dt')].map(item => item.textContent)).toEqual(['Eintritt', 'Ende eines Agentenzugs', 'Austritt']);
+  expect([...host.querySelectorAll('dt')].map(item => item.textContent)).toEqual(['Karte kommt an', 'Agent ist fertig', 'Karte geht weiter']);
   expect(host.querySelector('dd')!.textContent).toContain('Planer startet erst, wenn du es an der Karte freigibst');
   expect(host.querySelector('dd')!.textContent).toContain('gpt-6 · High · arbeitet im eigenen Ordner · Nur lesen');
 });

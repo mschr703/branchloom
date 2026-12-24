@@ -42,8 +42,9 @@ export function withProgram(name: string, kind: AgentKind, language: LanguagePre
 }
 
 function identityLabel(name: string, kind?: AgentKind | null, role?: AgentRole | null, language: LanguagePreference = 'de') {
-  const provider = kind && Object.hasOwn(AGENT_KIND_NAMES, kind) ? agentKindName(kind, language) : agentLabels(language)('unknownProvider');
-  return [name, name === provider ? null : provider, agentRoleName(role, language)].filter(Boolean).join(' · ');
+  const who = kind && Object.hasOwn(AGENT_KIND_NAMES, kind) ? withProgram(name, kind, language) : name + ' · ' + agentLabels(language)('unknownProvider');
+  // Most profiles have no role. Saying so everywhere would only push the names away.
+  return roleKey(role) === 'unknown' ? who : who + ' · ' + agentRoleName(role, language);
 }
 
 /** Native select options support text only. Keep the profile name first for keyboard search. */
@@ -124,6 +125,6 @@ export function AgentIdentity({ agent, agentId, sessionId, name, kind, role, cla
     data-kind={provider ?? 'unknown'} data-role={roleKey(purpose)} role="img" aria-label={label} title={label}>
     <AgentProviderMark kind={provider} />
     <bdi className="agent-identity__name">{displayName}</bdi>
-    <AgentRoleMark role={purpose} />
+    {roleKey(purpose) !== 'unknown' && <AgentRoleMark role={purpose} />}
   </bdi>;
 }

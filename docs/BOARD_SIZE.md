@@ -21,7 +21,7 @@ Ein Klick öffnet die Spalte mit allen Knöpfen. **Wieder schmal zeigen** schlie
 
 | Schalter | Ohne ihn |
 | --- | --- |
-| Statusleiste über dem Board | Ein Knopf oben rechts nennt laufende Agenten und offene Entscheidungen. Sein Menü öffnet jeden Lauf, dort lässt er sich stoppen, und die Entscheidungen. |
+| Statusleiste über dem Board. Sie erscheint nur, solange ein Agent läuft. | Ein Knopf oben rechts nennt laufende Agenten und offene Entscheidungen. Sein Menü öffnet jeden Lauf, dort lässt er sich stoppen, und die Entscheidungen. |
 | Agentenläufe unter dem Board | Derselbe Knopf holt sie für diesen Besuch zurück. Gilt für lokale Boards, im Teamboard ist es schon ein schmaler Griff. |
 | Kurzbeschreibung auf den Karten | Die ganze Beschreibung steht in der geöffneten Karte. |
 

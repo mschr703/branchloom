@@ -159,3 +159,15 @@ it('hands the keyboard to the terminal when the card opens on a running agent', 
   await show({ snapshot: { ...snapshot, sessions: [session('running')] } });
   expect(host.querySelector<HTMLElement>('[data-testid="terminal"]')?.dataset.focus).toBe('true');
 });
+
+it('keeps the address of a running preview with its own card', async () => {
+  const address = () => host.querySelector<HTMLInputElement>('.card-qa-address input')?.value;
+  Object.assign(studio, { devEnvironmentProfile: async () => null, devEnvironmentAudit: async () => [], cardQaReports: async () => [],
+    cardDevEnvironment: async (cardId: string) => cardId === 'card' ? { id: 'env', projectId: 'p', cardId, state: 'ready', managed: true, url: 'http://127.0.0.1:4100/', port: 4100, branch: 'b', worktreePath: '/w', pid: 1, output: '' } : null });
+  await show();
+  await act(async () => tabs()[2]!.click());
+  expect(address()).toBe('http://127.0.0.1:4100/');
+  await show({ card: snapshot.cards[1]! });
+  await act(async () => tabs()[2]!.click());
+  expect(address()).toBe('');
+});
