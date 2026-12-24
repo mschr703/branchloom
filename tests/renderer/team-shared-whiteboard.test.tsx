@@ -11,6 +11,7 @@ const fitView = vi.hoisted(() => vi.fn().mockResolvedValue(true));
 const initialFit = vi.hoisted(() => vi.fn());
 const controlsFit = vi.hoisted(() => vi.fn());
 
+const dropped = { x: 340, y: 180 };
 vi.mock('@xyflow/react', () => ({
   MarkerType: { ArrowClosed: 'arrow' }, Position: { Left: 'left', Right: 'right' }, SelectionMode: { Partial: 'partial' },
   Background: () => null, Handle: () => null,
@@ -33,7 +34,7 @@ vi.mock('@xyflow/react', () => ({
       onInit({ fitView, screenToFlowPosition: (point: unknown) => point });
     }, []);
     return <div data-testid="flow">{nodes.map((node) => <button key={node.id} type="button" data-node={node.id} className={node.className} data-x={node.position.x} data-selected={node.selected ? 'true' : 'false'}
-    onClick={() => onNodeClick({}, node)} onDoubleClick={() => onNodeDragStop({}, { ...node, position: { x: 340, y: 180 } })}>{node.data.label}</button>)}
+    onClick={() => onNodeClick({}, node)} onDoubleClick={() => onNodeDragStop({}, { ...node, position: { ...dropped } })}>{node.data.label}</button>)}
     {edges.map((edge) => <button key={edge.id} type="button" data-edge={edge.id} onClick={() => onEdgeClick({}, edge)}>{edge.id}</button>)}
     {nodes.map((node) => node.data.editor ? <div key={`editor:${node.id}`}>{node.data.editor as ReactNode}</div> : null)}
     <button type="button" data-pane onClick={onPaneClick}>Canvas background</button>
@@ -52,6 +53,7 @@ afterEach(() => { if (previousApi) Object.defineProperty(window, 'studio', previ
   fitView.mockClear();
   initialFit.mockClear();
   controlsFit.mockClear();
+  Object.assign(dropped, { x: 340, y: 180 });
   vi.useRealTimers(); });
 
 const node = (id: string, planState: 'draft' | 'accepted' = 'draft') => ({ id, projectId: 'p', title: id, description: '', x: 80, y: 70,
@@ -384,6 +386,69 @@ it('keeps typing queued before the live refresh paints', async () => {
       kind: 'update-node', id: 'draft', expectedRevision: 2,
       description: 'Queued typing', base: { description: '' },
     } }));
+  } finally { await view.cleanup(); }
+});
+
+/** Answers like the host, which rounds places to two decimals and drops spaces at the ends of a text. */
+function hostKeeps(view: ReturnType<typeof setup>) {
+  let saved = node('draft');
+  const snapshot = () => ({ projectId: 'p', revision: saved.revision, nodes: [saved, node('accepted', 'accepted')], edges: [] });
+  const round = (value: number) => Math.round(value * 100) / 100;
+  view.load.mockImplementation(async () => snapshot());
+  view.mutate.mockImplementation(async ({ operation }: { operation: Partial<typeof saved> & { base?: Partial<typeof saved> } }) => {
+    for (const [field, value] of Object.entries(operation.base ?? {}))
+      if (saved[field as keyof typeof saved] !== value) throw new Error('409 revision conflict');
+    saved = { ...saved, revision: saved.revision + 1,
+      ...(operation.title !== undefined && { title: operation.title.trim() }),
+      ...(operation.description !== undefined && { description: operation.description.trim() }),
+      ...(operation.x !== undefined && { x: round(operation.x) }), ...(operation.y !== undefined && { y: round(operation.y) }) };
+    return { projectId: 'p', revision: saved.revision, repeated: false, node: saved };
+  });
+  return () => saved;
+}
+
+it('takes a moved box as saved although the host rounds its place', async () => {
+  const view = setup(), saved = hostKeeps(view);
+  try {
+    await view.render();
+    Object.assign(dropped, { x: 639.590312, y: 352.684119 });
+    await act(async () => { view.host.querySelector('[data-node="draft"]')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); });
+    await waitForAutoSave();
+    expect(saved()).toMatchObject({ x: 639.59, y: 352.68 });
+    await waitForAutoSave();
+    expect(view.mutate).toHaveBeenCalledTimes(1);
+    expect(view.host.querySelector<HTMLInputElement>('.team-wb-coordinates input')?.value).toBe('639.59');
+    // The next move starts from the place the host kept.
+    Object.assign(dropped, { x: 100.004999, y: 352.68 });
+    await act(async () => { view.host.querySelector('[data-node="draft"]')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); });
+    await waitForAutoSave(); await waitForAutoSave();
+    expect(view.mutate).toHaveBeenCalledTimes(2);
+    expect(view.mutate).toHaveBeenLastCalledWith(expect.objectContaining({ operation: {
+      kind: 'update-node', id: 'draft', expectedRevision: 2, x: 100.004999, base: { x: 639.59 },
+    } }));
+    expect(saved()).toMatchObject({ x: 100, y: 352.68 });
+  } finally { await view.cleanup(); }
+});
+
+it('saves a text ending in a space once and leaves the space to the person typing', async () => {
+  const view = setup(), saved = hostKeeps(view);
+  const type = (field: HTMLTextAreaElement, value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, value);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  try {
+    await view.render();
+    await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="draft"]')!.click());
+    const description = () => view.host.querySelector<HTMLTextAreaElement>('.team-wb-inspector form textarea')!;
+    await type(description(), 'Open at nine ');
+    await waitForAutoSave(); await waitForAutoSave();
+    expect(view.mutate).toHaveBeenCalledTimes(1);
+    expect(saved().description).toBe('Open at nine');
+    expect(description().value).toBe('Open at nine ');
+    await type(description(), 'Open at nine o\u2019clock');
+    await waitForAutoSave(); await waitForAutoSave();
+    expect(view.mutate).toHaveBeenCalledTimes(2);
+    expect(saved().description).toBe('Open at nine o\u2019clock');
   } finally { await view.cleanup(); }
 });
 

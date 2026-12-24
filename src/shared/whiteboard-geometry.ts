@@ -3,6 +3,8 @@ export const WHITEBOARD_MAX_WIDTH = 1000;
 export const WHITEBOARD_MIN_HEIGHT = 72;
 export const WHITEBOARD_MAX_HEIGHT = 700;
 export const WHITEBOARD_MAX_POSITION = 100_000;
+/** Places are kept with two decimals. */
+export const savedWhiteboardPosition = (value: number): number => Math.round(value * 100) / 100;
 
 export const WHITEBOARD_COLUMN_WIDTH = 372;
 export const WHITEBOARD_COLUMN_MIN_HEIGHT = 180;

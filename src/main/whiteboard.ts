@@ -7,7 +7,7 @@ import { isWhiteboardSelectionTask } from '../shared/whiteboard-selection-task';
 import {
   WHITEBOARD_COLUMN_GAP, WHITEBOARD_COLUMN_MIN_HEIGHT, WHITEBOARD_COLUMN_PADDING, WHITEBOARD_COLUMN_TOP,
   WHITEBOARD_COLUMN_WIDTH, WHITEBOARD_MAX_HEIGHT, WHITEBOARD_MAX_POSITION, WHITEBOARD_MAX_WIDTH,
-  WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MIN_WIDTH, WHITEBOARD_SECTION_MAX_HEIGHT, whiteboardColumnNodeSize,
+  WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MIN_WIDTH, WHITEBOARD_SECTION_MAX_HEIGHT, savedWhiteboardPosition, whiteboardColumnNodeSize,
 } from '../shared/whiteboard-geometry';
 import type { StudioStore } from './store';
 import { cardRunGate, validateCardRunDependencyAddition } from './parallel-runs';
@@ -170,7 +170,7 @@ function label(value: unknown, field: string, max: number, allowEmpty = false): 
 
 function position(value: unknown): number {
   if (typeof value !== 'number' || !Number.isFinite(value) || Math.abs(value) > WHITEBOARD_MAX_POSITION) throw new Error('Whiteboard-Position ist ungültig.');
-  return Math.round(value * 100) / 100;
+  return savedWhiteboardPosition(value);
 }
 
 function dimension(value: unknown, min: number, max: number): number | null {

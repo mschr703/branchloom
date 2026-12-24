@@ -20,7 +20,7 @@ import { ArrowDown, ArrowRight, ArrowUp, Columns2, Focus, FolderInput, Layers2, 
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
 import { projectMemberColor } from '../../shared/team-member-color';
 import type { WhiteboardNode, WhiteboardNodeShape, WhiteboardSection } from '../../shared/types';
-import { whiteboardColumnNodeSize } from '../../shared/whiteboard-geometry';
+import { savedWhiteboardPosition, whiteboardColumnNodeSize } from '../../shared/whiteboard-geometry';
 import { useWorkspaceText } from '../workspace-language';
 import { whiteboardStatus } from '../whiteboard-surface';
 import { useSectionNames } from '../whiteboard-names';
@@ -175,13 +175,24 @@ function nodeDraft(node: TeamWhiteboardNode): NodeDraft {
   return { id: node.id, boardId: node.boardId ?? null, expectedRevision: node.revision, ...nodeFields(node), base: nodeFields(node) };
 }
 
+/** The host rounds places and drops spaces at the ends of a text. Values that differ only by that are saved. */
+function differs(one: string | number, other: string | number): boolean {
+  const kept = (value: string | number) => typeof value === 'number' ? savedWhiteboardPosition(value) : value.trim();
+  return kept(one) !== kept(other);
+}
+const NODE_FIELDS = ['title', 'description', 'x', 'y', 'shape'] as const;
+const draftChanged = (draft: NodeDraft) => NODE_FIELDS.some(key => differs(draft[key], draft.base[key]));
+
 function rebaseNodeDraft(draft: NodeDraft, node: TeamWhiteboardNode): NodeDraft {
   const latest = nodeFields(node);
   const field = <K extends keyof NodeFields>(key: K) => {
     // Keep an edited field and its original base so a same-field host change
     // produces a visible conflict. Refresh every untouched field immediately.
-    const locallyChanged = draft[key] !== draft.base[key] && draft[key] !== latest[key];
-    return { value: locallyChanged ? draft[key] : latest[key], base: locallyChanged ? draft.base[key] : latest[key] };
+    const settled = !differs(draft[key], latest[key]);
+    const locallyChanged = differs(draft[key], draft.base[key]) && !settled;
+    // The space someone just typed stays in the field, the host has everything before it.
+    const typed = settled && typeof draft[key] === 'string';
+    return { value: locallyChanged || typed ? draft[key] : latest[key], base: locallyChanged ? draft.base[key] : latest[key] };
   };
   const title = field('title'); const description = field('description');
   // A place on one level means nothing on another.
@@ -189,18 +200,16 @@ function rebaseNodeDraft(draft: NodeDraft, node: TeamWhiteboardNode): NodeDraft 
   const place = <K extends 'x' | 'y'>(key: K) => boardId === draft.boardId ? field(key) : { value: latest[key], base: latest[key] };
   const x = place('x'); const y = place('y'); const shape = field('shape');
   const base = { title: title.base, description: description.base, x: x.base, y: y.base, shape: shape.base };
-  const dirty = title.value !== base.title || description.value !== base.description || x.value !== base.x ||
-    y.value !== base.y || shape.value !== base.shape;
-  return { ...draft, boardId, title: title.value, description: description.value, x: x.value, y: y.value, shape: shape.value,
-    base, expectedRevision: dirty ? draft.expectedRevision : node.revision };
+  const next = { ...draft, boardId, title: title.value, description: description.value, x: x.value, y: y.value, shape: shape.value, base };
+  return { ...next, expectedRevision: draftChanged(next) ? draft.expectedRevision : node.revision };
 }
 
 function nodeDraftOperation(draft: NodeDraft): TeamWhiteboardOperation {
   const fields = {
-    ...(draft.title !== draft.base.title ? { title: draft.title } : {}),
-    ...(draft.description !== draft.base.description ? { description: draft.description } : {}),
-    ...(draft.x !== draft.base.x ? { x: draft.x } : {}),
-    ...(draft.y !== draft.base.y ? { y: draft.y } : {}),
+    ...(differs(draft.title, draft.base.title) ? { title: draft.title } : {}),
+    ...(differs(draft.description, draft.base.description) ? { description: draft.description } : {}),
+    ...(differs(draft.x, draft.base.x) ? { x: draft.x } : {}),
+    ...(differs(draft.y, draft.base.y) ? { y: draft.y } : {}),
     ...(draft.shape !== draft.base.shape ? { shape: draft.shape } : {}),
   };
   const base = {
@@ -648,8 +657,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     setEdgeBase(selectedEdge);
     setEdgeAppearance({ label: selectedEdge.label, lineStyle: selectedEdge.lineStyle, endMarker: selectedEdge.endMarker });
   }, [selectedEdge, edgeBase, edgeAppearanceDirty]);
-  const dirtyDraft = Boolean(draft && (draft.title !== draft.base.title || draft.description !== draft.base.description ||
-    draft.x !== draft.base.x || draft.y !== draft.base.y || draft.shape !== draft.base.shape));
+  const dirtyDraft = Boolean(draft && draftChanged(draft));
   const requestPreviewCurrent = Boolean(requestPreview && selected && requestPreview.nodeId === selected.id &&
     requestPreview.sourceRevision === selected.revision && requestPreview.targetColumnId === selectedTargetColumnId &&
     requestPreview.cardId === selectedExistingCardId &&
@@ -1418,9 +1426,9 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
           const current = draftRef.current;
           // The host just accepted this write. A subsequent keystroke must use that
           // accepted field as its base, not the revision before our own write.
+          const accepted = nodeFields(result.node);
           const rebased = current?.id === result.node.id ? rebaseNodeDraft({ ...current,
-            base: { ...current.base, ...(operation.title !== undefined && { title: result.node.title }),
-              ...(operation.description !== undefined && { description: result.node.description }) },
+            base: { ...current.base, ...Object.fromEntries(NODE_FIELDS.filter(key => operation[key] !== undefined).map(key => [key, accepted[key]])) },
             expectedRevision: result.node.revision,
           }, result.node) : nodeDraft(result.node);
           draftRef.current = rebased; setDraft(rebased);
