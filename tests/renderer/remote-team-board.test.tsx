@@ -1679,6 +1679,24 @@ it('requests a fresh authorized card only on a jump outside the truncated board 
   } finally { await view.cleanup(); }
 });
 
+it('says that an open card left the board and lets the message be closed', async () => {
+  const view = setup(false);
+  const click = (selector: string) => act(async () => view.host.querySelector<HTMLButtonElement>(selector)!.click());
+  try {
+    await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
+      projectName="Synthetic app" onTeam={() => undefined} />));
+    await click('.task-card');
+    expect(view.host.querySelector('.remote-team-card-detail')).not.toBeNull();
+    view.teamBoard.mockResolvedValue({ ...board, cards: [] });
+    await click('.board-refresh');
+    expect(view.host.querySelector('.remote-team-card-detail')).toBeNull();
+    const messages = () => view.host.querySelector('.board-messages')!.textContent;
+    expect(messages()).toBe('Die angeforderte Karte ist nicht mehr verfügbar.');
+    await click('[aria-label="Meldung schließen"]');
+    expect(messages()).toBe('');
+  } finally { await view.cleanup(); }
+});
+
 it('keeps large groups compact, includes their names in search and clears presence during an outage', async () => {
   const view = setup(false);
   const people: TeamPresenceMember[] = ['Alex', 'Sam', 'Frieda', 'Robin'].map((displayName, index) => ({

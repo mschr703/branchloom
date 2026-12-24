@@ -1,0 +1,17 @@
+/* No height of its own: the board keeps its place, and a long table keeps the message in view. */
+.board-messages {
+  position: sticky; bottom: 52px; z-index: 6; flex: none; height: 0; padding-right: 29px;
+  display: flex; align-items: flex-end; justify-content: center;
+}
+.board-messages > div { flex: none; display: grid; justify-items: center; gap: 8px; max-width: min(560px, 100%); }
+:root[data-theme] .board-messages > div > :is(.inline-note, .inline-error) {
+  margin: 0; padding: 9px 14px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface);
+  box-shadow: 0 3px 14px rgb(0 0 0 / 15%); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere;
+}
+:root[data-theme] .board-messages > div > .board-message { display: flex; align-items: center; gap: 6px; padding: 4px 4px 4px 14px; }
+.board-message > span { min-width: 0; }
+.board-message > .icon-button { flex: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .board-messages > div > :not(.sr-only) { animation: board-message-enter 160ms cubic-bezier(.2, 0, 0, 1); }
+  @keyframes board-message-enter { from { opacity: .1; translate: 0 8px; } }
+}

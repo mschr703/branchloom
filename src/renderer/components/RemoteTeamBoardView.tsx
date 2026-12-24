@@ -59,6 +59,7 @@ import { queueTakesFrom } from '../../shared/queue-route';
 import { TeamCardCreateControl, type TeamCardCreateHandle } from './TeamCardCreateControl';
 import { useTeamBoardMetadataFilters } from './TeamBoardMetadataFilters';
 import { planningLimitation, ProjectPlanningButton } from './ProjectPlanning';
+import { BoardMessage, BoardMessages } from './BoardMessage';
 import { BoardReviews, ReviewCardLink, ReviewMarks, ReviewRail, ReviewTarget, ReviewToggle } from './BoardReviews';
 import { useBoardReviewData } from './useBoardReviewData';
 import { useTeamBoardSelection } from './TeamBoardSelection';
@@ -938,7 +939,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
       ? <OfflineHelp language={language} key={ownMemberId} workspaceId={workspaceId} memberId={ownMemberId} showsEarlier={Boolean(board)} />
       : refusal}</p> : null}
     {refused && <div className="remote-team-board-refused">{teamAccessDenied(error) && <JoinAgain />}{refresh}</div>}
-    {!selected && moveFeedback}{control}
+    {control}
     {managedColumn !== undefined && hasColumnPlan && board && ownMemberId && <ColumnManager team key={'columns:' + ownMemberId + projectId} language={language}
       source={projectName} queue={board.queueState ?? 'off'} revision={board.columnOrderRevision!} focusId={managedColumn ?? undefined}
       locked={!showSettings ? 'readOnly' : editable ? undefined : 'offline'}
@@ -959,9 +960,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
       onClose={() => setLabelsOpen(false)} returnTo={() => columnSettingsButton()} />}
     <ReviewRail />
     {selection.toolbar}
-    {positions.feedback}
     {waits && <CardReleaseStrip key={'waits:' + ownMemberId} language={language} {...waits} onOpenCard={switchDetail} />}
-    {focusNotice ? <p className="inline-note" role="status">{focusNotice}</p> : null}
     {board && !error && selectedId && !selected && <p className="inline-note" role="status">{t('loadingCard')}</p>}
     {!board && !error ? <p className="content-message" role="status">{t('loadingBoard')}</p> : null}
     {board ? <>{boardLayout === 'table' ? <TeamPlannerTableView checkbox={selection.checkbox} board={{ ...board, cards: matching }} allCards={board.cards} waits={waits?.snapshot} members={members} presence={presence} groupBy={groupBy} sortBy={tableSort} language={language}
@@ -1330,5 +1329,10 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
         {offline && <p className="inline-note" role="status">{t('draftsOffline')}</p>}
         {notice && !offline && <p className="inline-note" role="status">{notice}</p>}</div>}
     </aside><CardWidthHandle language={language} /></dialog> : null}
+    <BoardMessages>
+      {!selected && moveFeedback}
+      {positions.feedback}
+      {focusNotice && <BoardMessage text={focusNotice} language={language} onClose={() => setFocusNotice('')} />}
+    </BoardMessages>
   </div></BoardReviews></TeamReferences></ProjectLabelsContext.Provider>;
 }

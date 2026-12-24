@@ -63,7 +63,8 @@ export function useTeamBoardPositions({ workspaceId, projectId, memberId, enable
       setNotice({ text: t('reordered', card.title, columnName, t(direction)), error: false });
   }
   const feedback = notice && <p className={notice.error ? 'inline-error' : 'sr-only'}
-    role={notice.error ? 'alert' : 'status'}>{notice.text}</p>;
+    role={notice.error ? 'alert' : 'status'}>{notice.text}{notice.error && <>{' '}
+    <button type="button" className="text-button" onClick={() => setNotice(null)}>{t('closeNotice')}</button></>}</p>;
   return { busy, reorder, feedback, movedIds, move: (cards: Card[], id: string) => submit('move', cards, id) };
 }
 
