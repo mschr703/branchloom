@@ -20,15 +20,16 @@
 .team-planner-table-task button { display: grid; grid-template-columns: 58px minmax(0, 1fr); align-items: center; gap: 8px; width: 100%; min-height: 57px; padding: 7px 12px; border: 0; background: transparent; color: inherit; text-align: left; font: inherit; cursor: pointer; }
 .team-planner-table-task button:hover strong { text-decoration: underline; text-underline-offset: 2px; }
 .team-planner-table-task:has(.team-table-card-actions .card-quick-trigger) { position: relative; padding-inline-end: 34px !important; }
-.team-planner-table-task .team-table-card-actions .card-quick-trigger {
+:root[data-theme] .team-planner-table-task .team-table-card-actions .card-quick-trigger {
   position: absolute;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   inset-inline-end: 5px;
-  top: 5px;
+  top: 50%; transform: translateY(-50%);
   width: 30px;
   height: 30px;
+  min-height: 30px;
   padding: 0;
   opacity: 1;
   color: var(--muted);

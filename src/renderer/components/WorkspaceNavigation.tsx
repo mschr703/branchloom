@@ -98,6 +98,15 @@ type NavigationProps = Pick<Props, 'activeView' | 'language' | 'teammates' | 'on
 
 function useNavigationRail(activeView: View | 'results') {
   const rail = useRef<HTMLElement>(null);
+  // The marker glides from page to page. When it appears, its place is only known after the first picture, and it would grow there.
+  useLayoutEffect(() => {
+    const nav = rail.current!;
+    if (!nav.querySelector('[aria-current="page"]')) nav.removeAttribute('data-marked');
+    else if (!nav.hasAttribute('data-marked')) {
+      let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => nav.setAttribute('data-marked', '')); });
+      return () => cancelAnimationFrame(frame);
+    }
+  }, [activeView]);
   useLayoutEffect(() => {
     const reveal = () => {
       const nav = rail.current;

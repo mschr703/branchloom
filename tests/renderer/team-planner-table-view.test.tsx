@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -148,4 +149,12 @@ it('shows the empty board without making up tasks', async () => {
     expect(view.host.textContent).toContain('No tasks on this board.');
     expect(view.host.querySelectorAll('tbody tr')).toHaveLength(0);
   } finally { await view.cleanup(); }
+});
+
+it('keeps the card menu inside its row, so that a table has no scrollbar of its own', () => {
+  const css = readFileSync('src/renderer/components/team-planner-table-view.css', 'utf8').replace(/\r\n/g, '\n');
+  const menu = css.match(/\n(?::root\[data-theme\] )?\.team-planner-table-task \.team-table-card-actions \.card-quick-trigger \{([^}]*)\}/)![1]!;
+  // Every other button in this cell is as high as the row. The menu once took that over and hung out of the last row.
+  expect(menu).toMatch(/top: 50%; transform: translateY\(-50%\);/);
+  expect(menu).toMatch(/min-height: 30px;/);
 });

@@ -53,7 +53,7 @@
   background: color-mix(in srgb, var(--surface) 62%, var(--sidebar)); content: '';
 }
 @media (prefers-reduced-motion: no-preference) {
-  .side-nav::before { transition: inset 200ms cubic-bezier(.2, 0, 0, 1); }
+  .side-nav[data-marked]::before { transition: inset 200ms cubic-bezier(.2, 0, 0, 1); }
 }
 .nav-presence { display: inline-flex; align-items: center; flex: none; margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
 .nav-item:has(.nav-running-indicator) .nav-presence { margin-left: 3px; }
