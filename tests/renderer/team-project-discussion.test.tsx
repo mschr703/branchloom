@@ -670,7 +670,7 @@ it('offers an owner on the host only the choice while no manager is set', async 
     listTeamProjectMessages: vi.fn().mockResolvedValue([sample()]) }, true, [], true);
   try {
     await act(async () => { view.root.render(view.view()); });
-    expect(view.host.querySelector('.team-manager-configure')?.textContent).toBe('Agent wählen');
+    expect(view.host.querySelector('.team-manager-configure')?.textContent).toBe('Team-Manager festlegen');
     expect(view.host.querySelector('.team-manager-reason')).toBeNull();
   } finally { await view.unmount(); }
 });

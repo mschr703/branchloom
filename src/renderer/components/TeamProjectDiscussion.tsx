@@ -35,7 +35,7 @@ import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../../shared/team-whiteboard-
 import { TeamCardRunUpdates } from './TeamCardRunUpdates';
 import { TeamManagerReplyItem } from './TeamManagerReplyItem';
 import { TeamReplySketch } from './TeamReplySketch';
-import { TeamManagerReason } from './TeamManagerReason';
+import { TeamManagerReason, teamManagerStop, useTeamManagerReason } from './TeamManagerReason';
 import { TeamCardChange } from './TeamCardChange';
 import { useTeamCardChanges } from './use-team-card-changes';
 import { shownFailure } from '../phrase-book';
@@ -313,6 +313,15 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
   // A mention remains an ordinary, visible message. It never makes the manager post by itself on a hosted team.
   const hosted = manager?.repliesSupported === false;
   const answersHere = hosted && managerRole && canPost && typeof window.studio.cloudPrivateChat === 'function' && window.studio.supportsDeviceManager?.() === true;
+  // What keeps the manager of a team that runs on its owner's device from answering this person.
+  const reasonOf = useTeamManagerReason();
+  const managerReason = manager && !managerHostDisabled ? reasonOf(manager, { owner: canAskManager, canPropose }) : '';
+  const managerStop = manager && !managerHostDisabled ? teamManagerStop(manager) : null;
+  function managerSilence() {
+    if (managerStop !== 'unset') return managerReason || mention('Der Manager kann hier gerade nicht antworten.');
+    if (canAskManager) return canConfigure ? managerReason : `${managerReason} ${mention('Wähle ihn auf dem Gerät mit dem Teamserver.')}`;
+    return owner ? mention('{0} hat noch keinen Team-Manager festgelegt.', owner.name) : mention('Der Team-Owner hat noch keinen Team-Manager festgelegt.');
+  }
   // The outbox is shared with other windows. A pending send only overlays this window's draft.
   const composerBody = pending?.topicCardId === topicCardId ? pending.body : body;
   const trimmed = composerBody.trim();
@@ -350,7 +359,8 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
   const writingLocked = busy || loading || refused || Boolean(pending), composeLocked = writingLocked || Boolean(readError);
   useKeepsFocus(composer, writingLocked);
   const list = useMentionList({ text: composerBody, people, me: memberId, field: composer, onChange: next => { setBody(next); setError(''); setNotice(''); },
-    managerNote: !hosted ? mention('antwortet im Chat') : managerRole ? deviceManager?.name ?? mention('antwortet im Chat')
+    managerNote: !manager ? undefined : !hosted ? mention(managerStop === 'unset' ? 'noch nicht festgelegt' : managerStop === 'off' ? 'ausgeschaltet'
+      : managerHostDisabled || managerReason ? 'antwortet dir hier nicht' : 'antwortet im Chat') : managerRole ? deviceManager?.name ?? mention('antwortet im Chat')
       : mention('antwortet über {0}', owner?.name ?? mention('den Team-Owner')) });
 
   const [planDirty, setPlanDirty] = useState(false);
@@ -378,7 +388,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
         local={canConfigure} canPropose={canPropose} disabled={managerBusy || busy} />}
     {canConfigure && manager && <button className="team-manager-configure" type="button" aria-haspopup="dialog"
       aria-label={t.chooseManager} title={t.chooseManager} disabled={managerBusy || busy} onClick={() => setSettingsOpen(true)}>
-      <Settings2 size={16} aria-hidden="true" />{!manager.agentId && t.chooseAgent}</button>}
+      <Settings2 size={16} aria-hidden="true" />{managerStop === 'unset' && t.chooseManager}</button>}
     {managerUnavailable && <button type="button" onClick={() => setManagerReload((n) => n + 1)}>{t.reload}</button>}
     {!mayAnswer && flagged.length > 0 && <select className="manager-marked-questions" aria-label={entryText.marked} value=""
       onChange={event => focusMessage(event.currentTarget.value)}>
@@ -936,7 +946,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
         {!onlyCard && <><MessageSquare size={24} aria-hidden="true" />
         <strong>{t.empty}</strong></>}
         <span>{topicCardId ? t.about : t.shared}</span>
-        {canPost && !onlyCard && <span>{mention('Mit @ sprichst du jemanden direkt an. Mit @Manager fragst du den Manager.')}</span>}
+        {canPost && !onlyCard && <span>{mention(hosted || mayAskManager ? 'Mit @ sprichst du jemanden direkt an. Mit @Manager fragst du den Manager.' : 'Mit @ sprichst du jemanden direkt an.')}</span>}
       </div> : null}
     {!loading && entries.length ? <ol className="team-discussion-messages" ref={listRef} tabIndex={0} aria-label={t.messages}
       title={topicCardId && !onlyCard ? t.forCard : undefined}
@@ -1103,8 +1113,9 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
         : managerRole ? mention('Der Manager antwortet nur in der Windows-App. Deine Nachricht geht trotzdem ans Team.')
           : owner ? mention('Der Manager läuft bei {0}. Von dort kommt die Antwort, sobald jemand sie freigibt.', owner.name)
             : mention('Der Manager läuft auf dem Gerät des Owners. Von dort kommt die Antwort, sobald jemand sie freigibt.')
-        : mayAskManager ? mention('Der Manager antwortet hier im Chat, für alle sichtbar.')
-          : mention('Der Manager kann hier gerade nicht antworten. Deine Nachricht geht trotzdem ans Team.'))
+        : mayAskManager ? mention(describes ? 'Der Manager antwortet hier im Chat.' : 'Der Manager antwortet hier im Chat, für alle sichtbar.')
+          : <>{managerSilence()} {mention('Deine Nachricht geht trotzdem ans Team.')}{canConfigure && managerStop === 'unset' && <button type="button" className="text-button" aria-haspopup="dialog"
+            disabled={managerBusy || busy} onClick={() => setSettingsOpen(true)}>{t.chooseManager}</button>}</>)
         : !asked ? mention('Schreib nach @Manager deine Frage.') : mention('Eine Frage an den Manager darf höchstens {0} Zeichen haben.', questionLimit)}</small>}
       {mayAskManager && <small className="team-manager-privacy" id="team-manager-disclosure">
         {!marked && trimmed.length > 600 ? t.managerLimit :
@@ -1135,7 +1146,10 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
       {notice ? <p className="team-discussion-notice" role="status">{notice}</p> : null}
     </form>}
     {settingsOpen && canConfigure && active && !readError && <TeamManagerDialog key={workspaceId} workspaceId={workspaceId} expectedMemberId={memberId}
-      onClose={() => setSettingsOpen(false)} />}
+      onClose={() => {
+        setSettingsOpen(false);
+        if (marked) requestAnimationFrame(() => composer.current?.focus());
+      }} />}
       </div>
     </div>
   </section>;

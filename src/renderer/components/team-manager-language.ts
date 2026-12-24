@@ -411,6 +411,13 @@ const labels = {
     ru: 'Профиль отвечает во всех проектах команды. Ответ запрашивается только кнопкой «Спросить менеджера». «Отправить» публикует сообщение в чате.',
   },
   loadingSettings: { de: 'Lade Einstellung …', en: 'Loading settings…', fr: 'Chargement des paramètres…', 'zh-CN': '正在加载设置…', ru: 'Загрузка настроек…' },
+  fromPrivate: {
+    de: 'Vorschlag: derselbe Agent wie in deinem privaten Gespräch. Er gilt erst, wenn du speicherst.',
+    en: 'Suggestion: the same agent as in your private chat. It only counts once you save.',
+    fr: 'Suggestion : le même agent que dans votre discussion privée. Il ne compte qu’une fois enregistré.',
+    'zh-CN': '建议：与你私聊相同的智能体。保存后才会生效。',
+    ru: 'Предложение: тот же агент, что и в вашем личном чате. Выбор действует только после сохранения.',
+  },
   assigned: { de: 'Festes Agentenprofil', en: 'Assigned agent profile', fr: 'Profil d’agent attitré', 'zh-CN': '固定智能体配置', ru: 'Профиль агента' },
   missing: { de: 'Nicht verfügbar', en: 'Unavailable', fr: 'Indisponible', 'zh-CN': '不可用', ru: 'Недоступно' },
   notRunnable: { de: '(nicht ausführbar)', en: '(cannot run)', fr: '(non exécutable)', 'zh-CN': '（无法运行）', ru: '(запуск недоступен)' },

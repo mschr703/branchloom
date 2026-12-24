@@ -237,7 +237,6 @@ const labels = {
     ru: 'Ответы на сервере недоступны',
   },
   chooseManager: { de: 'Team-Manager festlegen', en: 'Set team manager', fr: 'Définir le gestionnaire d’équipe', 'zh-CN': '设置团队管理器', ru: 'Настроить менеджера команды' },
-  chooseAgent: { de: 'Agent wählen', en: 'Choose agent', fr: 'Choisir un agent', 'zh-CN': '选择智能体', ru: 'Выбрать агента' },
   reload: { de: 'Erneut laden', en: 'Reload', fr: 'Recharger', 'zh-CN': '重新加载', ru: 'Обновить' },
   replySaved: {
     de: 'Manager-Antwort im Teamgespräch gespeichert.',

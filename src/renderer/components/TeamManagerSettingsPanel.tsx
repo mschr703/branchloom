@@ -23,6 +23,14 @@ export function teamManagerSetup(settings: TeamManagerSettings, profile?: Pick<A
     ...(!settings.model && inherited && { modelFrom: 'profile' as const }) };
 }
 
+/** The agent that already answers this person in private on this device, with the same model and level. */
+async function privateManager() {
+  try {
+    const [own, agents] = await Promise.all([window.studio.workflowAgentSettings(), window.studio.agents()]);
+    return agents.some(agent => agent.id === own.agentId && canAdvise(agent)) ? { ...own, agentId: own.agentId! } : null;
+  } catch { return null; }
+}
+
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
 interface SettingsProps {
   workspaceId: string;
@@ -31,6 +39,7 @@ interface SettingsProps {
   localOwner?: boolean;
   profiles?: AgentPreset[];
   suggestedAgent?: AgentPreset;
+  /** Suggests this person's private manager while the team has none. */ suggestPrivate?: boolean;
   onSaved?: () => void;
   onBusyChange?: (busy: boolean) => void;
   /** Opens the team chat with a question for the manager. */ onQuestion?: () => void;
@@ -41,7 +50,7 @@ interface SettingsProps {
   children?: ReactNode;
 }
 
-export function TeamManagerSettingsPanel({ workspaceId, expectedMemberId, isOwner, localOwner = isOwner, profiles, suggestedAgent,
+export function TeamManagerSettingsPanel({ workspaceId, expectedMemberId, isOwner, localOwner = isOwner, profiles, suggestedAgent, suggestPrivate,
   onSaved, onBusyChange, onQuestion, host, hosts, onAskPrivately, scope, children }: SettingsProps) {
   const language = useUiLanguage();
   const t = teamManagerText[language];
@@ -51,6 +60,7 @@ export function TeamManagerSettingsPanel({ workspaceId, expectedMemberId, isOwne
   const [saved, setSaved] = useState<TeamManagerSettings | null>(null);
   const [agents, setAgents] = useState<AgentPreset[]>([]);
   const [agentId, setAgentId] = useState('');
+  const [fromPrivate, setFromPrivate] = useState('');
   const [model, setModel] = useState('');
   const [effort, setEffort] = useState<ColumnEffort | ''>('');
   const [initiative, setInitiative] = useState<TeamManagerInitiative>('attentive');
@@ -85,20 +95,23 @@ export function TeamManagerSettingsPanel({ workspaceId, expectedMemberId, isOwne
   useEffect(() => {
     let active = true;
     viewGeneration.current += 1;
-    setSaved(null); setAgents([]); setBusy(false); setError(''); setNotice('');
-    void (expectedMemberId ? window.studio.teamManagerSettings(workspaceId, expectedMemberId) : window.studio.teamManagerSettings(workspaceId)).then((value) => {
+    setSaved(null); setFromPrivate(''); setAgents([]); setBusy(false); setError(''); setNotice('');
+    void (expectedMemberId ? window.studio.teamManagerSettings(workspaceId, expectedMemberId) : window.studio.teamManagerSettings(workspaceId)).then(async (value) => {
+      const own = suggestPrivate && teamManagerStop(value) === 'unset' ? await privateManager() : null;
       if (!active) return;
       const suggested = suggestedAgent && canAdvise(suggestedAgent) && suggestedAgent.id !== value.agentId
-        ? suggestedAgent : null;
-      setSaved(value); setAgentId(suggested?.id ?? value.agentId ?? ''); setModel(suggested ? '' : value.model ?? '');
-      setEffort(suggested ? '' : value.effort ?? ''); setInitiative(value.initiative);
+        ? { agentId: suggestedAgent.id, model: null, effort: null } : own;
+      setFromPrivate(own?.agentId ?? '');
+      const shown = suggested ?? value;
+      setSaved(value); setAgentId(shown.agentId ?? ''); setModel(shown.model ?? '');
+      setEffort(shown.effort ?? ''); setInitiative(value.initiative);
       setMemberQuestionsEnabled(!suggested && value.memberQuestionsEnabled === true);
     }).catch((reason: unknown) => { if (active) setError(messageOf(reason)); });
     if (isOwner && localOwner && !profiles) void window.studio.agents().then((items) => {
       if (active) setAgents(items);
     }).catch((reason: unknown) => { if (active) setError(messageOf(reason)); });
     return () => { active = false; viewGeneration.current += 1; };
-  }, [workspaceId, expectedMemberId, isOwner, localOwner, Boolean(profiles), suggestedAgent?.id, refresh]);
+  }, [workspaceId, expectedMemberId, isOwner, localOwner, Boolean(profiles), suggestedAgent?.id, suggestPrivate, refresh]);
 
   const save = async () => {
     if (!currentSaved || !canEdit || !executableAgent || levelBlocked || busy) return;
@@ -133,6 +146,7 @@ export function TeamManagerSettingsPanel({ workspaceId, expectedMemberId, isOwne
         : <p>{t.scope}</p>}
       {!currentSaved && !error ? <p>{t.loadingSettings}</p> : null}
       {currentSaved && canEdit ? <>
+        {fromPrivate && agentId === fromPrivate && <p role="status">{t.fromPrivate}</p>}
         <div className="team-manager-fields">
           <label>{t.assigned}<select value={agentId} disabled={busy} onChange={(event) => {
             const id = event.currentTarget.value;
@@ -193,6 +207,6 @@ export function TeamManagerDialog({ workspaceId, expectedMemberId, onClose, sugg
     <header><h2>{t.configure}</h2>
       <button type="button" className="icon-button" disabled={busy} aria-label={t.close} onClick={onClose}><X size={18} /></button>
     </header>
-    <TeamManagerSettingsPanel workspaceId={workspaceId} expectedMemberId={expectedMemberId} isOwner suggestedAgent={suggestedAgent} onBusyChange={setBusy} onSaved={onClose} />
+    <TeamManagerSettingsPanel workspaceId={workspaceId} expectedMemberId={expectedMemberId} isOwner suggestedAgent={suggestedAgent} suggestPrivate={!suggestedAgent} onBusyChange={setBusy} onSaved={onClose} />
   </dialog>;
 }
