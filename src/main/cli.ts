@@ -754,9 +754,10 @@ export class SessionRunner {
         finished = current.state === 'running'
           ? this.store.finishSession(row.id, exitCode === 0 && !patchIncomplete ? 'exited' : 'failed', exitCode) : null;
         if (finished && finalMessage) {
+          const report = claude ? claude.report() : finalMessage;
           try {
             recordFinalHandoff(this.store, finished, finalMessage);
-            recordFinalReport(this.store, finished, readHandoff(finalMessage)?.rest || finalMessage);
+            recordFinalReport(this.store, finished, report && (readHandoff(report)?.rest || report));
           } catch { /* Missing report must not prevent exit notification or workflow finalization. */ }
         }
         try { this.proofs?.finish(row.id, finished?.state === 'exited'); }

@@ -1,0 +1,33 @@
+import type { DiffPreview, ExpandCardDiff } from './diff-review';
+import type { UsageSession } from './usage';
+
+/** One request covers what the result page shows at once. */
+export const RUN_RESULTS_LIMIT = 200;
+export const RUN_COMMITS_LIMIT = 12;
+
+export interface RunCommit { commit: string; subject: string; at: string }
+
+/** What this device recorded about one run, and what Git says today about the revision at its end. */
+export interface RunResult {
+  run: UsageSession;
+  /** Commits between the start and the end of the run without merges, newest first. Null when Git no longer finds them.
+   * It does not say who made them. */
+  commits: RunCommit[] | null;
+  /** All of them, also those beyond the limit. */
+  commitCount: number;
+  /** The end of the run is part of the project's current revision. Null when the run made no commit or nobody can tell. */
+  inProject: boolean | null;
+}
+
+export interface RunDiffRequest { projectId: string; sessionId: string; ignoreWhitespace: boolean }
+
+/** Only committed work, from the revision at the start to the one at the end of a run. */
+export interface RunDiffPreview extends DiffPreview {
+  sessionId: string;
+  /** The recorded end also had changes without a commit. They are not part of this comparison. */
+  open: boolean;
+  /** Earlier open changes, a merge or another run in the same folder are part of the comparison. */
+  mixed: boolean;
+}
+
+export type ExpandRunDiff = RunDiffRequest & Pick<ExpandCardDiff, 'fingerprint' | 'paths'>;

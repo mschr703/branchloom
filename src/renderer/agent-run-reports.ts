@@ -142,7 +142,7 @@ export function agentRunReports(snapshot: ProjectSnapshot, language: LanguagePre
     const launch = receipt?.launch;
     const end = !running && endedAt && Date.parse(endedAt) >= Date.parse(startedAt) ? endedAt : undefined;
     const git = end ? gitObservation(session, receipt, t) : undefined;
-    const report = end && state === 'exited' && exitCode === 0 && launch?.agentKind === 'codex' && launch.mode === 'one-shot'
+    const report = end && state === 'exited' && exitCode === 0 && launch?.mode === 'one-shot' && ['codex', 'claude'].includes(launch.agentKind)
       ? finalReport(receipt?.finalMessage, t) : undefined;
     const notes = git?.notes ?? [];
     if (!running && exitCode !== null) notes.unshift(t.code + ' ' + exitCode);

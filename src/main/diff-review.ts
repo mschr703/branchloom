@@ -51,6 +51,9 @@ function git(cwd: string, args: string[], maxBuffer = 32_000, input?: string): s
   return result.stdout;
 }
 
+/** The same careful Git call for comparisons that do not belong to the folder of a card. */
+export const repositoryDiff = (cwd: string): DiffGit => (args, maxBuffer) => git(cwd, args, maxBuffer);
+
 function safePath(path: string): string {
   if (!path || path.length > 500 || path.startsWith('/') || path.includes('\\') || /[\x00-\x1f]/.test(path)
     || path.split('/').some((part) => !part || part === '.' || part === '..')) throw new Error('Diff enthält einen nicht unterstützten Dateipfad. Bitte direkt in Git prüfen.');

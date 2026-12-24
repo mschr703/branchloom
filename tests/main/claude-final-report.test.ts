@@ -8,6 +8,7 @@ import * as launchers from '../../src/main/agent-launcher';
 import { SessionRunner } from '../../src/main/cli';
 import { runHandoffs } from '../../src/main/run-handoff';
 import { StudioStore } from '../../src/main/store';
+import { localRunEvidence } from '../../src/main/local-session-report';
 import { earlierTeamRun } from '../../src/main/team-shared-runs';
 import { WorkflowEngine } from '../../src/main/workflows';
 
@@ -115,6 +116,21 @@ describe('the report of Claude Code in a run nobody watches', () => {
     await stopped.settled();
     expect(stopped.store.session(id).state).toBe('stopped');
     expect(stopped.handoffs()).toEqual([]);
+  });
+
+  it('shows its closing answer among the results, but never what was only printed', async () => {
+    const stream = (result: object) => [{ type: 'system', subtype: 'init', model: 'claude-opus-5-6', session_id: 'synthetic' }, result]
+      .map(event => JSON.stringify(event)).join('\n') + '\n';
+    const reported = async (answer: string, code = 0) => {
+      const f = fixture({ answer, code });
+      const { id } = await f.run();
+      return localRunEvidence(f.store, { projectId: f.project.id, sessionId: id }).finalMessage;
+    };
+    expect(await reported(stream({ type: 'result', subtype: 'success', is_error: false, result: report })))
+      .toMatch(/^Done, the beds know their day\.$/);
+    expect(await reported(stream({ type: 'result', subtype: 'success', is_error: false, result: `Saved with ${secret}` }))).not.toContain('ghp_');
+    expect(await reported(stream({ type: 'result', subtype: 'success', is_error: true, result: 'API Error' }), 1)).toBeUndefined();
+    expect(await reported('The beds know their day.\n')).toBeUndefined();
   });
 
   it('carries a workflow on, also when the program adds a note after its answer', async () => {

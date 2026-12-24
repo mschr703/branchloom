@@ -34,6 +34,7 @@ function local() {
 
 function setup() {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('studio', {});
   const host = document.createElement('div');
   const root = createRoot(host);
   onTestFinished(() => { act(() => root.unmount()); vi.unstubAllGlobals(); });
@@ -63,7 +64,7 @@ it('compares the nearest earlier run, distinguishes file lists from content, and
   expect(earlier.textContent).not.toMatch(/first|shared.ts|PRIVATE LOG|without recorded errors/);
   act(() => earlier.querySelector('button')!.click());
   expect(check).toHaveBeenLastCalledWith(cardId, 'earlier-qa');
-  act(() => host.querySelector<HTMLButtonElement>('.result-overview-actions button')!.click());
+  act(() => host.querySelector<HTMLButtonElement>('.result-check')!.click());
   expect(check).toHaveBeenLastCalledWith(cardId, 'latest-qa');
   evidence[1]!.gitResult!.files = ['shared.ts', 'latest.ts'];
   render(props());

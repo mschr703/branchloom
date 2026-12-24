@@ -17,7 +17,7 @@ interface Props extends ActivitySource {
   onCheck?: (cardId: string, reportId: string) => void;
 }
 
-function Stamp({ at, language }: { at: string; language: LanguagePreference }) {
+export function Stamp({ at, language }: { at: string; language: LanguagePreference }) {
   const date = new Date(at);
   const today = date.toDateString() === new Date().toDateString();
   const locale = languageLocale(language);

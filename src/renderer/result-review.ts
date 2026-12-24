@@ -1,0 +1,59 @@
+import type { IntegrationItem } from '../shared/integration-queue';
+import type { RunResult } from '../shared/run-results';
+import type { Card, Session } from '../shared/types';
+import type { ActivityRow } from './components/result-activity';
+
+/** What the records say about the latest run of a card. Never a guess about the quality of the work. */
+export type ResultStage = 'failed' | 'stopped' | 'checkFailed' | 'review' | 'queued' | 'ready' | 'blocked' | 'integrating'
+  | 'adopted' | 'closed' | 'local' | 'unchanged' | 'ended';
+export const resultGroups = ['review', 'trouble', 'done'] as const;
+export type ResultGroup = typeof resultGroups[number];
+
+const groups: Partial<Record<ResultStage, ResultGroup>> = {
+  checkFailed: 'review', review: 'review', queued: 'review', ready: 'review', blocked: 'review', integrating: 'review',
+  failed: 'trouble', stopped: 'trouble', adopted: 'done', closed: 'done',
+};
+export const groupOf = (stage: ResultStage): ResultGroup | null => groups[stage] ?? null;
+
+export interface ResultFacts {
+  row: ActivityRow;
+  /** Only for a run on this device. */
+  session?: Session;
+  card?: Card;
+  result?: RunResult;
+  integration?: IntegrationItem;
+  /** A shared team record names this run as adopted. */
+  teamAdopted?: boolean;
+  teamCheckFailed?: boolean;
+}
+
+/** Files that differ at the end of the run, from the counted lines or from the older receipt. */
+export const changedFiles = ({ row, result }: Pick<ResultFacts, 'row' | 'result'>): number | null =>
+  result?.run.changes?.files ?? row.fileCount ?? row.files?.length ?? null;
+
+export function resultStage(facts: ResultFacts): ResultStage {
+  const { row: { item }, session, card, result, integration, teamAdopted, teamCheckFailed } = facts;
+  if (item.source === 'team') return teamAdopted || item.state === 'integrated' ? 'adopted'
+    : item.state === 'attention' ? 'failed' : item.state === 'stopped' ? 'stopped'
+      : item.checkFailed || teamCheckFailed ? 'checkFailed' : 'ended';
+  if (item.state === 'attention') return 'failed';
+  if (item.state === 'stopped') return 'stopped';
+  // An older adoption says nothing about work that came after it.
+  const current = integration && (!session || integration.updatedAt >= session.startedAt) ? integration : undefined;
+  if (current?.state === 'integrated' || item.state === 'integrated' || result?.inProject === true) return 'adopted';
+  if (item.checkFailed) return 'checkFailed';
+  if (current) return current.state as Exclude<IntegrationItem['state'], 'integrated'>;
+  const files = changedFiles(facts);
+  if (files === 0) return 'unchanged';
+  // The person finished the card after this run, for example with a pull request that Git cannot match.
+  if (card?.completedAt && card.completedAt >= item.at) return 'closed';
+  if (files === null) return 'ended';
+  return session?.worktreePath ? 'review' : 'local';
+}
+
+/** Adoption needs a finished run with own commits in the folder of its card. Every check follows in the main process. */
+export function canAdopt({ row, session, card, result }: ResultFacts, stage: ResultStage): boolean {
+  return row.item.source === 'local' && ['review', 'queued', 'ready', 'blocked'].includes(stage) && !!session?.worktreePath
+    && session.state === 'exited' && session.exitCode === 0 && !!card && !card.archivedAt
+    && !!result?.run.changes && result.run.changes.base !== result.run.changes.head;
+}

@@ -52,12 +52,13 @@ export function projectReport(message: string | null | undefined): string | unde
 
 const completedLaunch = `FROM sessions s JOIN session_run_evidence e ON e.session_id = s.id
   WHERE s.id = ? AND s.project_id = ? AND s.card_id = ? AND s.state = 'exited' AND s.exit_code = 0
-    AND s.codex_ephemeral = 1 AND s.ended_at IS NOT NULL AND e.agent_kind = 'codex' AND e.mode = 'one-shot'`;
+    AND s.ended_at IS NOT NULL AND e.mode = 'one-shot'
+    AND (e.agent_kind = 'claude' OR e.agent_kind = 'codex' AND s.codex_ephemeral = 1)`;
 
-// The last-message file belongs to this process. Never infer a reply from PTY text,
-// which also contains prompts, commands, diagnostics and partial tool output.
+// Codex writes its last message to a file of this process, Claude Code sends it as its closing event.
+// Never infer a reply from PTY text, which also contains prompts, commands, diagnostics and partial tool output.
 export function recordFinalReport(store: StudioStore, session: Session, message: string | null): void {
-  if (session.state !== 'exited' || session.exitCode !== 0 || !session.codexEphemeral) return;
+  if (session.state !== 'exited' || session.exitCode !== 0) return;
   const safe = projectReport(message);
   if (!safe) return;
   store.db.prepare(`INSERT OR IGNORE INTO session_local_reports(session_id, message)

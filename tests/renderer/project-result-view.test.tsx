@@ -23,7 +23,11 @@ it('discovers Studio only on request, binds an existing path and a card, and kee
   const { onOpenCard } = await mount(api);
   expect(api.resultStudioTargets).not.toHaveBeenCalled();
   expect(api.resultModels).toHaveBeenCalledWith(expect.objectContaining({ projectId }));
+  // Nothing loads the site before somebody looks at it.
+  expect(api.resultWebsiteFrame).not.toHaveBeenCalled();
+  await tab('project');
   expect(node('.result-site-image img')).toBeTruthy();
+  await tab('models');
   await act(async () => node('.result-studio-connect')!.click());
   await act(async () => node('.result-preview-choices button')!.click());
   expect(api.resultStudioTargets).toHaveBeenCalledTimes(1);
@@ -56,8 +60,8 @@ it('discovers Studio only on request, binds an existing path and a card, and kee
   await act(async () => node('.result-studio-disconnect')!.click());
   expect(api.resultModels).toHaveBeenLastCalledWith(expect.objectContaining({ projectId, studioId: null }));
   expect(text()).not.toContain('Workspace/Dock/Crane');
-  await act(async () => node('.result-preview-switch button:last-child')!.click());
-  expect(node('.result-website')!.hidden).toBe(false);
+  await tab('project');
+  expect(node('.result-website')!.closest<HTMLElement>('[role=tabpanel]')!.hidden).toBe(false);
   expect(api.startProjectStaticPreview).not.toHaveBeenCalled();
   expect(api.resultWebsiteFrame).toHaveBeenCalledTimes(1);
   api.extensionCatalog.mockResolvedValue([]);
@@ -336,6 +340,8 @@ function setup(api: ReturnType<typeof studio>) {
   return root;
 }
 
+const tab = (name: string) => act(async () => node(`[data-tab=${name}]`)!.click());
+
 async function mount(api = studio(), options: Partial<Props> = {}) {
   const root = setup(api);
   const callbacks = { onClose: vi.fn(), onOpenCard: vi.fn(), onBrowser: vi.fn(), onChanges: vi.fn(), onFeed: vi.fn(), onCheck: vi.fn() };
@@ -347,24 +353,25 @@ async function mount(api = studio(), options: Partial<Props> = {}) {
   return { api, render, ...callbacks };
 }
 
-it.each([false, true])('keeps the toolbar in place on repeated Checks clicks (team: %s)', async team => {
+it.each([false, true])('shows one part at a time, keeps the others mounted and starts each at its top (team: %s)', async team => {
   await mount(studio(), team ? { inline: true, remote, snapshot: null } : { inline: true });
   const pane = node('.project-result-content')!;
-  const button = node('.result-preview-checks')!;
+  const bar = node('.result-preview-switch')!;
+  const panels = () => [...document.querySelectorAll<HTMLElement>('[role=tabpanel]')];
+  const open = () => panels().filter(panel => !panel.hidden).map(panel => document.getElementById(panel.getAttribute('aria-labelledby')!)!.dataset.tab);
+  expect(pane.contains(bar)).toBe(false);
+  expect(bar.textContent).toBe('KartenProjektstandAgentenPrüfungen');
+  expect(open()).toEqual(['cards']);
   const checks = node('.result-checks')!;
-  expect(pane.contains(button)).toBe(false);
-  expect(pane.contains(checks)).toBe(true);
-  Object.defineProperty(checks, 'offsetTop', { value: 680 });
-  const moveAncestors = vi.fn();
-  checks.scrollIntoView = moveAncestors;
-  for (let i = 0; i < 2; i++) {
-    await act(async () => button.click());
-    expect(document.activeElement).toBe(checks);
-    expect(pane.scrollTop).toBe(668);
-    expect(moveAncestors).not.toHaveBeenCalled();
-  }
-  await act(async () => node('.result-preview-switch button')!.click());
+  pane.scrollTop = 300;
+  await tab('checks');
+  expect(open()).toEqual(['checks']);
+  expect(checks.isConnected).toBe(true);
   expect(pane.scrollTop).toBe(0);
+  // The arrow keys go round, as in every other row of tabs.
+  await act(async () => { bar.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })); });
+  expect(open()).toEqual(['cards']);
+  expect((document.activeElement as HTMLElement).dataset.tab).toBe('cards');
 });
 
 it('links separate Git and draft evidence and opens only the selected static revision on request', async () => {
@@ -439,14 +446,18 @@ it('separates local run evidence from adoption and excludes other projects, team
   api.projectChangelog.mockResolvedValue({ ...report, integrationReceipts: [] });
   const item = { source: 'local', state: 'finished', projectId, cardId, id: 'item', sessionId: 'session', at,
     cardTitle: 'Import', label: 'Prozess beendet', agentName: 'Agent A', commit: 'e'.repeat(40), report: 'Hidden report' } as const;
-  await mount(api, { items: [item,
-    { ...item, cardId: 'card-b', projectId: 'another-project', label: 'Other project' },
-    { ...item, cardId: 'card-b', source: 'team', label: 'Other scope' },
-    { ...item, cardId: 'card-b', superseded: true, label: 'Earlier attempt' }] });
-  expect(text()).toContain('Prozess beendet');
-  expect(text()).toContain('e'.repeat(12));
-  expect(text()).toContain('Keine Übernahme');
-  expect(text()).not.toMatch(/Hidden report|Other project|Other scope|Earlier attempt|Im Git-Verlauf dieses Stands/);
+  const session = { id: 'session', projectId, cardId, agentId: 'agent', state: 'exited', startedAt: at, endedAt: at, exitCode: 0 };
+  await mount(api, { snapshot: { ...snapshot, sessions: [session] } as Props['snapshot'], items: [item,
+    { ...item, cardId: 'card-b', projectId: 'another-project', cardTitle: 'Other project' },
+    { ...item, cardId: 'card-b', source: 'team', cardTitle: 'Other scope' },
+    { ...item, cardId: 'card-b', superseded: true, cardTitle: 'Earlier attempt' }] });
+  expect(document.querySelectorAll('.result-item')).toHaveLength(1);
+  expect(node('.result-item')?.textContent).toContain('Import');
+  expect(node('[data-stage]')?.dataset.stage).toBe('ended');
+  expect(node('.result-checks')?.textContent).toContain('Keine Übernahme');
+  // A finished run has one place in the page. The list of checks does not repeat it as if it were an adoption.
+  expect(node('.result-checks')?.textContent).not.toContain('Import');
+  expect(text()).not.toMatch(/Other project|Other scope|Earlier attempt|Im Git-Verlauf dieses Stands/);
 });
 
 it('rechecks managed worktrees before opening the browser and never starts a server', async () => {
@@ -653,23 +664,24 @@ it('shows a script without a website, image or Studio, separates agent claims fr
     snapshot: { ...snapshot, sessions: [{ id: 'session', cardId, projectId, state: 'exited', worktreePath: 'worktree' }] } as ProjectSnapshot,
     feed: { evidence: [{ projectId, sessionId: 'session', cardId, gitResult: { git: { head }, files: ['tools/loader.py'] } }] } as Props['feed'],
   });
-  expect(node('.result-overview')?.textContent).toContain('Entwurf');
+  expect(node('.result-stage')?.textContent).toBe('Zu prüfen');
   expect(node('.result-overview')?.textContent).toContain('Agent A');
   expect(node('.result-overview')?.textContent).toContain('tools/loader.py');
-  expect(node('.result-overview')?.textContent).toContain('Agentenbericht · Alle Tests bestanden.');
+  expect(node('.result-overview')?.textContent).toContain('Bericht des AgentenAlle Tests bestanden.');
   expect(node('.result-overview')?.textContent).toContain('Kein Prüfbeleg zum Lauf');
-  expect(node('.result-preview-switch')?.textContent).toBe('Übersicht');
+  expect(node('.result-preview-switch')?.textContent).toBe('KartenProjektstandAgentenPrüfungen');
   expect(text()).toContain('tools/import.py');
   expect(text()).not.toMatch(/Studio verbinden|index\.html|Im Git-Verlauf dieses Stands/);
   expect(api.resultWebsiteFrame).not.toHaveBeenCalled();
   expect(api.resultStudioTargets).not.toHaveBeenCalled();
-  await act(async () => node('.result-overview-actions button')!.click());
+  await act(async () => node('.result-revise')!.click());
   expect(onWork).toHaveBeenCalledWith(item, 'revise');
   await click('directory');
   expect(api.openResultDirectory).toHaveBeenCalledWith(projectId);
   await render({ items: [{ ...item, qaReportId: 'qa', checks: 'QA mit Fehlern', checkFailed: true }] });
   expect(node('.result-overview')?.textContent).toContain('QA mit Fehlern');
-  await act(async () => node('.result-overview-actions button')!.click());
+  expect(node('.result-stage')?.textContent).toBe('Prüfung mit Fehlern');
+  await act(async () => node('.result-check')!.click());
   expect(onCheck).toHaveBeenCalledWith(cardId, 'qa');
 });
 
@@ -682,17 +694,15 @@ it('shows mixed sources without assigning a project model or a different test sn
     integrationReceipts: [{ ...report.integrationReceipts[0], test: { matchesSnapshot: false, state: 'passed',
       exitCode: 0, scriptName: 'old-test' } }] });
   await mount(api);
-  expect(node('.result-preview-switch')?.textContent).toMatch(/Übersicht.*Website.*3D-Modelle/);
+  expect(node('.result-preview-switch')?.textContent).toBe('KartenProjektstand3D-ModelleAgentenPrüfungen');
   expect(text()).toContain('fix.ps1');
   expect(text()).toContain('Kein passender Testbeleg');
   expect(text()).not.toContain('old-test');
   expect(node('.result-studio-connect')).toBeNull();
-  const pane = node('.project-result-content')!;
   const model = node('.result-preview-stage')!;
-  Object.defineProperty(model, 'offsetTop', { value: 430 });
-  await act(async () => node('.result-preview-switch button:last-child')!.click());
-  expect(document.activeElement).toBe(model);
-  expect(pane.scrollTop).toBe(418);
+  expect(model.closest<HTMLElement>('[role=tabpanel]')!.hidden).toBe(true);
+  await tab('models');
+  expect(model.isConnected && !model.closest<HTMLElement>('[role=tabpanel]')!.hidden).toBe(true);
 });
 
 it.each([['en', 'Open static preview'], ['fr', 'Ouvrir l’aperçu statique'], ['zh-CN', '打开静态预览'],

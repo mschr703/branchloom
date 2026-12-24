@@ -44,6 +44,7 @@ interface Props {
   onChanges?: () => void;
   onFeed: () => void;
   onDesign?: () => void;
+  onWorktree?: (cardId: string) => void;
 }
 
 type Copy = ReturnType<typeof projectResultCopy>;
@@ -371,15 +372,13 @@ function LocalResults(props: ViewProps & { snapshot: ProjectSnapshot }) {
 
   const pending = new Map(queue?.filter(item => item.state !== 'integrated' && cards.has(item.cardId))
     .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)).map(item => [item.cardId, item]));
-  const newest = new Map(updates.slice().reverse().map(item => [item.cardId, item]));
-  const separate = new Set([...runs.map(run => run.cardId), ...pending.keys(), ...updates.filter(item => {
-    const receipt = history?.integrationReceipts.find(row => row.cardId === item.cardId);
-    return item.sessionId && newest.get(item.cardId) === item && item.state !== 'integrated' &&
-      (!receipt || Date.parse(receipt.integratedAt) < Date.parse(item.at));
-  }).map(item => item.cardId)]);
+  // Every run already has its place in the list of cards. This list only holds a running preview or a prepared adoption.
+  const separate = new Set([...runs.map(run => run.cardId), ...pending.keys()]);
 
   return <Dialog props={props} refresh={() => setVersion(v => v + 1)} busy={!!action}>
-    <ResultPreview {...props} version={version} webHead={available && head ? head : undefined} website={<>
+    <ResultPreview {...props} version={version} queue={queue} previews={new Set(runs.map(run => run.cardId))}
+      onPreview={id => { const run = runs.find(entry => entry.cardId === id); if (run) void openDraft(run); }}
+      onAdopted={() => setVersion(v => v + 1)} webHead={available && head ? head : undefined} website={<>
     <section>
       {preview === undefined ? <p role="status">{t.loading}</p> : <>
         <h3>{commit ? <bdi>{commit.subject}</bdi> : head ? t.local : t.noHead}</h3>
@@ -447,18 +446,12 @@ function LocalResults(props: ViewProps & { snapshot: ProjectSnapshot }) {
         if (!card) return null;
         const item = pending.get(id);
         const run = runs.find(entry => entry.cardId === id);
-        const update = newest.get(id);
         return <li key={id}>
           <div>
             <CardLink title={card.title} open={() => onOpenCard(id)} />
             <div className="project-result-source">
               {run && <span>{t.worktree} · <bdi>{run.branch}</bdi></span>}
-              {item && item.state !== 'integrated' ? <><span>{t[item.state]}</span><Revision hash={item.sourceHead} /></>
-                : !run && update && <>
-                  <span><bdi>{update.agentName}</bdi> · {update.label}</span>
-                  {update.commit && <span>{t.afterRun} <Revision hash={update.commit} /></span>}
-                  {update.checks && <span>{update.checks}</span>}
-                </>}
+              {item && item.state !== 'integrated' && <><span>{t[item.state]}</span><Revision hash={item.sourceHead} /></>}
             </div>
           </div>
           {run && onBrowser && <button type="button" className="secondary-button project-result-draft"

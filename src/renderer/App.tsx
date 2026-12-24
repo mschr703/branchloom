@@ -1067,8 +1067,6 @@ export function App() {
   function showProject() {
     if (!pageKey || accessLost || resultPage) return;
     setResultsFor(pageKey);
-    setResultChat(true);
-    if (!chatDockOpen && !guards.current.chat) setChatScope('agents');
   }
   function closeResults() {
     setResultsFor(null);
@@ -1114,9 +1112,9 @@ export function App() {
     });
   }
   const showWorkItem = localChatReady || workTeam ? (item: AgentFeedItem, intent: 'why' | 'revise') => {
-    if (besideResults) {
+    if (resultPage && chatWindow.onSideChange) {
       if (guards.current.chat && !guards.current.chat()) return;
-      setWorkTarget(undefined); setChatScope('agents');
+      setResultChat(true); setWorkTarget(undefined); setChatScope('agents');
       openWorkItem(item, intent);
     } else if (showFeed()) openWorkItem(item, intent);
   } : undefined;
@@ -1367,7 +1365,7 @@ export function App() {
             disabled={!remoteBoard && (!snapshot || snapshot.project.id !== projectId)} onClick={() => {
               if (openNewTeamMessage()) return;
               if (chatVisible) closeChat();
-              else if (resultPage && chatWindow.onSideChange) setResultChat(true);
+              else if (resultPage && chatWindow.onSideChange) { setResultChat(true); if (!guards.current.chat) setChatScope('agents'); }
               else if (feed.unread && !guards.current.chat) showFeed();
               else setView('chat');
             }} />}
@@ -1453,7 +1451,8 @@ export function App() {
       onCheck={(id, reportId) => goFromResults(() => navigateToQaReport(id, reportId))}
       onBrowser={() => goFromResults(() => setView('browser'))}
       onChanges={() => goFromResults(() => setView('changelog'))}
-      onDesign={() => goFromResults(() => setView('design'))} /></Suspense>}
+      onDesign={() => goFromResults(() => setView('design'))}
+      onWorktree={localSnapshot && !localSnapshot.team ? id => goFromResults(() => { navigateToWorktree(id, 'integration'); return true; }) : undefined} /></Suspense>}
       {selectedProject && (remoteBoard || localSnapshot) ? <ProjectChatHost key={'chat:' + pageKey}
         page={view === 'chat' && !resultPage} open={chatVisible} onClose={closeChat}
         side={chatWindow.side || besideResults} onSideChange={besideResults ? undefined : chatWindow.onSideChange}

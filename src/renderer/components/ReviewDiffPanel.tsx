@@ -291,15 +291,15 @@ export function DiffComparison<P extends DiffPreview>({ title, hint, source, sco
   </div>;
 
   return <section className="review-diff" aria-label={title}>
-    <div className="review-diff-head"><div><h4 ref={heading} tabIndex={-1}>{title}</h4>{!blank && <p>{hint}</p>}</div>
+    <div className="review-diff-head"><div><h4 ref={heading} tabIndex={-1}>{title}</h4>{!blank && hint ? <p>{hint}</p> : null}</div>
       {blank ? <button type="button" className="icon-button" aria-label={t('refresh')} title={t('refresh')} onClick={() => void load()}><RefreshCw size={15} aria-hidden="true" /></button>
         : <button ref={enlarge} type="button" className="secondary-button" onClick={() => setLarge(true)}><Maximize2 size={14} aria-hidden="true" /> {t('enlarge')}</button>}</div>
     {large ? <LargeView title={title} close={t('close')} onClose={() => { setLarge(false); enlarge.current?.focus(); }}>{content}</LargeView> : content}
   </section>;
 }
 
-export function ReviewDiffPanel({ cardId, projectId, focusComment, ref }: { cardId: string; projectId?: string; focusComment?: { id: string; token: number } | null;
-  ref?: Ref<{ showAll: () => void }> }) {
+export function ReviewDiffPanel({ cardId, projectId, focusComment, ref, onShown }: { cardId: string; projectId?: string; focusComment?: { id: string; token: number } | null;
+  ref?: Ref<{ showAll: () => void }>; onShown?: (preview: CardDiffPreview | null) => void }) {
   const language = useUiLanguage(), t = reviewDiffText(language);
   const source = useMemo(() => ({
     read: (view: CardDiffView) => window.studio.previewCardDiff(cardId, view),
@@ -315,7 +315,7 @@ export function ReviewDiffPanel({ cardId, projectId, focusComment, ref }: { card
       <ul>{untracked.paths.map(path => <li key={path}><bdi>{path}</bdi></li>)}
         {untracked.count > untracked.paths.length ? <li>{t('further', untracked.count - untracked.paths.length)}</li> : null}</ul></details> : null,
   });
-  return <DiffComparison ref={ref} title={t('title')} hint={t('hint')} source={source} describe={describe}
+  return <DiffComparison ref={ref} title={t('title')} hint={t('hint')} source={source} describe={describe} onShown={onShown}
     scopes={(['base', 'working', 'commit'] as const).map(item => [item, t(item)] as const)}
     comments={{ list: () => window.studio.listReviewComments(cardId), create: input => window.studio.createReviewComment({ cardId, ...input }), focus: focusComment,
       promote: projectId ? comment => window.studio.createReviewRuleFromComment({ projectId, sourceKind: 'diff', sourceId: comment.id }) : undefined }} />;

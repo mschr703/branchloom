@@ -1,0 +1,223 @@
+// @vitest-environment jsdom
+import { act, type ComponentProps } from 'react';
+import { createRoot } from 'react-dom/client';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { agentRunReports } from '../../src/renderer/agent-run-reports';
+import { ResultOverview } from '../../src/renderer/components/ResultOverview';
+import { countText, groupText, resultReviewText, stageText } from '../../src/renderer/components/result-review-language';
+import { resultStage, type ResultFacts, type ResultStage } from '../../src/renderer/result-review';
+import type { CardDiffPreview } from '../../src/shared/diff-review';
+import type { IntegrationItem } from '../../src/shared/integration-queue';
+import type { RunResult } from '../../src/shared/run-results';
+import type { SessionRunEvidence } from '../../src/shared/session-evidence';
+import type { ProjectSnapshot, StudioApi } from '../../src/shared/types';
+import type { RunGitChanges } from '../../src/shared/usage';
+
+type Props = ComponentProps<typeof ResultOverview>;
+const projectId = 'garden';
+const base = 'a'.repeat(40), head = 'b'.repeat(40), target = 'c'.repeat(40);
+const at = (minute: number) => new Date(Date.UTC(2026, 2, 1, 10, minute)).toISOString();
+const changes = (more: Partial<RunGitChanges> = {}): RunGitChanges =>
+  ({ base, head, open: false, files: 3, added: 40, removed: 6, uncounted: 0, mixed: false, keys: [], ...more });
+
+describe('stage of a result', () => {
+  const facts = (more: { item?: object; changes?: Partial<RunGitChanges> | null; inProject?: boolean | null; integration?: Partial<IntegrationItem>;
+    card?: object; session?: object; team?: Partial<ResultFacts> } = {}) => ({
+    row: { item: { source: 'local', state: 'finished', cardId: 'card', at: at(5), ...more.item } },
+    session: { startedAt: at(0), worktreePath: 'folder', ...more.session }, card: { ...more.card },
+    result: { run: { changes: more.changes === null ? undefined : changes(more.changes) }, commits: [], commitCount: 0, inProject: more.inProject ?? null },
+    integration: more.integration && { updatedAt: at(6), ...more.integration }, ...more.team,
+  }) as unknown as ResultFacts;
+  const team = { source: 'team' };
+
+  it.each<[string, Parameters<typeof facts>[0], ResultStage]>([
+    ['own folder with changes', {}, 'review'],
+    ['a failed program, whatever it changed', { item: { state: 'attention' } }, 'failed'],
+    ['stopped by a person', { item: { state: 'stopped' } }, 'stopped'],
+    ['no difference at the end', { changes: { files: 0 } }, 'unchanged'],
+    ['no Git record', { changes: null }, 'ended'],
+    ['work right in the project folder', { session: { worktreePath: null } }, 'local'],
+    ['its end is part of the project', { inProject: true }, 'adopted'],
+    ['a recorded adoption after the run', { integration: { state: 'integrated' } }, 'adopted'],
+    ['an adoption from before this run', { integration: { state: 'integrated', updatedAt: '2026-02-28T10:00:00.000Z' } }, 'review'],
+    ['a prepared adoption', { integration: { state: 'ready' } }, 'ready'],
+    ['a blocked adoption', { integration: { state: 'blocked' } }, 'blocked'],
+    ['errors in the check', { item: { checkFailed: true } }, 'checkFailed'],
+    ['errors in the check of adopted work', { item: { checkFailed: true }, inProject: true }, 'adopted'],
+    ['card finished after the run', { card: { completedAt: at(9) } }, 'closed'],
+    ['card finished before the run', { card: { completedAt: at(1) } }, 'review'],
+    ['team run without a record', { item: team }, 'ended'],
+    ['team run with a shared adoption', { item: team, team: { teamAdopted: true } }, 'adopted'],
+    ['team run with a failed shared check', { item: team, team: { teamCheckFailed: true } }, 'checkFailed'],
+  ])('%s', (_, input, stage) => expect(resultStage(facts(input))).toBe(stage));
+});
+
+it('has every text in five languages and counts in each of them', () => {
+  for (const language of ['de', 'en', 'fr', 'zh-CN', 'ru'] as const) {
+    expect(stageText('review', language)).not.toBe('');
+    expect(groupText('trouble', language)).not.toBe('');
+    expect(resultReviewText(language)('confirm', 'main')).toContain('main');
+  }
+  expect([1, 2].map(n => countText('files', n, 'de'))).toEqual(['1\u00a0Datei', '2\u00a0Dateien']);
+  expect([1, 3, 5, 21].map(n => countText('commits', n, 'ru'))).toEqual(['1\u00a0коммит', '3\u00a0коммита', '5\u00a0коммитов', '21\u00a0коммит']);
+});
+
+const titles = ['Beds', 'Pump', 'Fence'];
+function garden() {
+  const cards = titles.map(title => ({ id: title, projectId, title, archivedAt: null }));
+  const sessions = titles.map((id, i) => ({ id: 'run-' + id, projectId, cardId: id, agentId: 'agent', state: i === 1 ? 'failed' : 'exited', exitCode: i === 1 ? 1 : 0,
+    startedAt: at(20 - i * 5), endedAt: at(22 - i * 5), worktreePath: 'folder-' + id }));
+  const snapshot = { project: { id: projectId }, sessions, cards, agents: [{ id: 'agent', kind: 'claude' }] } as unknown as ProjectSnapshot;
+  const evidence = sessions.map(({ id: sessionId, cardId }) => ({ projectId, cardId, sessionId, finalMessage: `## Done\n- ${cardId} is **ready**`,
+    launch: { sessionId, agentKind: 'claude', mode: 'one-shot', agentName: 'Claude Code', git: { scope: 'card-worktree', head: base, dirty: false, checkedAt: at(5) } },
+    gitResult: { git: { scope: 'card-worktree', head, dirty: false, checkedAt: at(22) }, files: [`src/${cardId}.ts`], fileCount: 3 } })) as unknown as SessionRunEvidence[];
+  const results: RunResult[] = sessions.map(({ id, cardId, startedAt, endedAt }, i) => ({ inProject: i === 2, commitCount: 1, commits: [{ commit: head, subject: 'Add ' + cardId, at: at(21) }],
+    run: { id, cardId, cardTitle: cardId, agentId: 'agent', state: 'exited', startedAt, endedAt, exitCode: 0, origin: 'direct', workflowId: null, workflowName: null,
+      changes: changes(), time: { activeMs: 240_000, waitingMs: 0, questions: 0 }, reportedCost: 0.42,
+      work: { commands: 12, fileChanges: 5, tools: 0, subagents: 0, cacheWriteTokens: null, partial: false } } }));
+  return { snapshot, evidence, results };
+}
+const diff = (more: Partial<CardDiffPreview> = {}): CardDiffPreview => ({ cardId: 'Beds', scope: 'base', ignoreWhitespace: false, sourceHead: head, targetHead: target,
+  targetBranch: 'main', baseHead: target, from: target, head: { commit: head, subject: 'Add Beds', at: at(21) }, fingerprint: 'f1', untracked: { count: 0, paths: [] },
+  files: [{ path: 'src/Beds.ts', status: 'added', added: 1, removed: 0, binary: false, hidden: 0, lines: [{ kind: 'added', text: '+beds', oldLine: null, newLine: 1 }] }], ...more });
+const item = (more: Partial<IntegrationItem> = {}) => ({ id: 1, projectId, cardId: 'Beds', sourceKind: 'local-run', targetBranch: 'main', sourceHead: head, targetHead: target,
+  state: 'ready', reason: null, updatedAt: at(30), ...more }) as IntegrationItem;
+
+async function mount(api: Partial<StudioApi> = {}, options: Partial<Props> = {}) {
+  const { snapshot, evidence, results } = garden();
+  const calls: string[] = [];
+  const log = <T,>(name: string, value: T) => vi.fn(async () => { calls.push(name); return value; });
+  const studio = {
+    runResults: vi.fn(async () => results), previewCardDiff: vi.fn(async () => diff()), listReviewComments: vi.fn(async () => []),
+    integrationQueue: vi.fn(async () => [] as IntegrationItem[]), enqueueIntegration: log('enqueue', item({ state: 'queued' })), prepareIntegration: log('prepare', item()),
+    divergentIntegration: vi.fn(async () => null), integrationEvidence: vi.fn(async () => ({ configuredScript: null, test: null, review: null })),
+    attestIntegrationReview: log('review', {}), approveIntegration: log('adopt', item({ state: 'integrated' })), runIntegrationTest: log('test', { state: 'passed' }), ...api,
+  };
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('studio', studio);
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  onTestFinished(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
+  const handlers = { onOpenCard: vi.fn(), onAdopted: vi.fn(), onWorktree: vi.fn() };
+  await act(async () => root.render(<ResultOverview projectId={projectId} snapshot={snapshot} language="en"
+    items={agentRunReports(snapshot, 'en', evidence)} feed={{ evidence } as Props['feed']} {...handlers} {...options} />));
+  const click = (label: string | RegExp) => act(async () => {
+    const button = [...host.querySelectorAll('button')].find(entry => typeof label === 'string' ? entry.textContent === label : label.test(entry.textContent ?? ''));
+    if (!button) throw Error('No button ' + label);
+    button.click();
+  });
+  return { host, studio, calls, click, results, ...handlers };
+}
+const bar = (host: HTMLElement) => host.querySelector('.result-adoption-bar')!;
+
+it('sorts cards by what is left to do and shows the recorded numbers of the picked one', async () => {
+  const { host, click } = await mount();
+  const list = () => [...host.querySelectorAll('.result-item')].map(entry => entry.querySelector('.result-item-title')!.textContent);
+  expect(list()).toEqual(titles);
+  expect([...host.querySelectorAll('.result-filters button')].map(entry => entry.textContent)).toEqual(['All3', 'To review1', 'Not finished1', 'Done1']);
+  const detail = host.querySelector('.result-detail')!;
+  expect(detail.querySelector('h3')!.textContent).toBe('Beds');
+  expect(detail.querySelector('.result-report h5')!.textContent).toBe('Done');
+  expect(detail.querySelector('.result-report strong')!.textContent).toBe('ready');
+  for (const text of ['To review', 'Claude Code', '4 min', '$0.42 reported by the program', 'Add Beds', 'src/Beds.ts', '+40 −6', '12\u00a0commands · 5\u00a0file edits']) {
+    expect(detail.textContent).toContain(text);
+  }
+  await click(/^Done1$/);
+  expect(list()).toEqual(['Fence']);
+  expect(host.querySelector('.result-stage')!.textContent).toBe('In the project');
+  expect([...host.querySelectorAll('button')].some(entry => entry.textContent === 'Adopt')).toBe(false);
+});
+
+it('adopts only after the whole comparison was shown and a second answer', async () => {
+  const { host, calls, click, onAdopted, studio } = await mount();
+  await click('Adopt');
+  expect(calls).toEqual([]);
+  expect(host.querySelector('.review-diff-file')).toBeTruthy();
+  await click('Reviewed, continue');
+  expect(calls).toEqual(['enqueue', 'prepare']);
+  expect(bar(host).textContent).toContain('Adopt these changes into main now?');
+  expect(document.activeElement?.textContent).toBe('Adopt now');
+  await click('Adopt now');
+  expect(calls).toEqual(['enqueue', 'prepare', 'review', 'adopt']);
+  expect(studio.approveIntegration).toHaveBeenCalledExactlyOnceWith({ cardId: 'Beds', confirm: true });
+  expect(host.querySelector('.result-adopted')!.textContent).toBe('Adopted into main');
+  expect(onAdopted).toHaveBeenCalledOnce();
+});
+
+it.each([['part of the work', { scope: 'commit' as const }], ['hidden white space', { ignoreWhitespace: true, files: [{ ...diff().files[0]!, hidden: 2 }] }]])(
+  'does not continue from %s', async (_, part) => {
+    const { host, click } = await mount({ previewCardDiff: vi.fn(async () => diff(part)) });
+    await click('Adopt');
+    expect(bar(host).querySelector<HTMLButtonElement>('.primary-button')!.disabled).toBe(true);
+  });
+
+it('asks to look again when the work moved, and changes nothing after a cancel', async () => {
+  const { host, calls, click } = await mount({ prepareIntegration: vi.fn(async () => item({ sourceHead: 'd'.repeat(40) })) });
+  await click('Adopt');
+  await click('Reviewed, continue');
+  expect(bar(host).textContent).toContain('Something was added');
+  await click('Cancel');
+  expect(host.querySelector('.result-adoption-bar')).toBeNull();
+  expect(calls).toEqual(['enqueue']);
+});
+
+it('leads to the card when Git blocks the adoption', async () => {
+  const { host, click, onWorktree, calls } = await mount({ prepareIntegration: vi.fn(async () => item({ state: 'blocked', reason: 'Checkout is dirty.' })) });
+  await click('Adopt');
+  await click('Reviewed, continue');
+  expect(bar(host).querySelector('[role=alert]')!.textContent).not.toBe('');
+  await click('Continue on the card');
+  expect(onWorktree).toHaveBeenCalledWith('Beds');
+  expect(calls).not.toContain('adopt');
+});
+
+it('runs the required test only on request and stops at a failed one', async () => {
+  let state: 'failed' | 'passed' = 'failed', ran = false;
+  const { host, click, calls } = await mount({
+    integrationQueue: vi.fn(async () => [item()]),
+    integrationEvidence: vi.fn(async () => ({ configuredScript: 'check', review: null, test: ran ? { state, current: true } : null })) as never,
+    runIntegrationTest: vi.fn(async () => { ran = true; return { state }; }) as never,
+  });
+  await click('Adopt');
+  await click('Reviewed, continue');
+  expect(bar(host).textContent).toContain('npm run check');
+  expect(ran).toBe(false);
+  await click('Run the test');
+  expect(bar(host).textContent).toContain('The test did not pass');
+  state = 'passed';
+  await click('Run the test');
+  expect(bar(host).textContent).toContain('into main now?');
+  expect(calls).toEqual(['prepare']);
+});
+
+it('compares adopted work from the history of Git and says when it is gone', async () => {
+  const previewRunDiff = vi.fn(async () => ({ ...diff(), sessionId: 'run-Fence', open: true, mixed: false }));
+  const { host, click, studio } = await mount({ previewRunDiff });
+  await click(/^Fence/);
+  await click('View changes');
+  expect(previewRunDiff).toHaveBeenCalledWith({ projectId, sessionId: 'run-Fence', ignoreWhitespace: false });
+  expect(studio.previewCardDiff).not.toHaveBeenCalled();
+  expect(host.querySelector('.review-diff-warning')!.textContent).toContain('More changes were open');
+  previewRunDiff.mockResolvedValue(null as never);
+  await click(/Aktualisieren|Refresh/);
+  expect(host.textContent).toContain('Git no longer finds the commits of this run.');
+});
+
+it('never offers adoption in a team project or for work without a commit', async () => {
+  const { results } = garden();
+  results[0]!.run.changes = changes({ head: base, open: true });
+  const open = await mount({ runResults: vi.fn(async () => results) });
+  expect(open.host.querySelector('.result-detail')!.textContent).toContain('Not committed yet');
+  expect([...open.host.querySelectorAll('button')].map(entry => entry.textContent)).toContain('View changes');
+  expect([...open.host.querySelectorAll('button')].map(entry => entry.textContent)).not.toContain('Adopt');
+});
+
+it('moves between results with the arrow keys and says when there are none', async () => {
+  const { host } = await mount();
+  const buttons = [...host.querySelectorAll<HTMLButtonElement>('.result-item')];
+  buttons[0]!.focus();
+  await act(async () => { buttons[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })); });
+  expect(document.activeElement).toBe(buttons[1]);
+  const empty = await mount({}, { items: [] });
+  expect(empty.host.textContent).toContain('No results yet.');
+});

@@ -960,6 +960,9 @@ export interface StudioAPI {
   previewPrDraft(cardId: string, language?: import('./answer-language').AnswerLanguage): Promise<PrDraftPreview | null>;
   previewCardDiff(cardId: string, view?: CardDiffView): Promise<CardDiffPreview | null>;
   expandCardDiff(input: ExpandCardDiff): Promise<ExpandedCardDiff>;
+  runResults(input: { projectId: string; sessionIds: string[] }): Promise<import('./run-results').RunResult[]>;
+  previewRunDiff(input: import('./run-results').RunDiffRequest): Promise<import('./run-results').RunDiffPreview | null>;
+  expandRunDiff(input: import('./run-results').ExpandRunDiff): Promise<ExpandedCardDiff>;
   listReviewComments(cardId: string): Promise<ReviewComment[]>;
   createReviewComment(input: CreateReviewComment): Promise<ReviewComment>;
   reviewInboxItems(input: ReviewInboxQuery): Promise<ReviewInboxPage>;

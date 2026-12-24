@@ -56,6 +56,8 @@ export class ClaudeJsonlOutput {
   workCounts(): RunWorkCounts | null { return this.begun ? { ...this.work, cacheWriteTokens: this.written, partial: this.partial } : null; }
   /** The closing answer. Without a stream it is what the program printed, and null after a reported failure. */
   finalMessage(): string | null { return this.answer === undefined ? this.plain.trim() ? this.plain : null : this.answer; }
+  /** Only what the closing event named as the answer. Printed text can also be a prompt or a warning. */
+  report(): string | null { return this.answer ?? null; }
 
   /** Only totals. The history of single events belongs to Codex and names it. */
   drainEvents(): CodexEventBatch {

@@ -1,10 +1,10 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Box, Globe, ListChecks, Plug, X } from 'lucide-react';
+import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { Plug, X } from 'lucide-react';
 import { studioPathNames, type ModelRequest, type ModelResults, type ModelScope, type StudioTarget } from '../../shared/result-models';
 import type { TeamHistory } from '../team-changelog';
 import { resultActivity, type ActivityRow } from './result-activity';
 import { studioPathOffers, type StudioPathOffer } from './studio-path-offer';
-import { ResultOverview } from './ResultOverview';
+import { ResultOverview, type ResultReviewProps } from './ResultOverview';
 import { RepositoryReport } from './RepositoryReport';
 import { resultPreviewCopy } from './result-preview-copy';
 import { ResultActivity } from './ResultActivity';
@@ -13,7 +13,7 @@ import { ResultSite } from './ResultSite';
 
 const Viewer = lazy(() => import('./ResultModelViewer').then(m => ({ default: m.ResultModelViewer })));
 
-type Props = React.ComponentProps<typeof ResultActivity> & {
+type Props = React.ComponentProps<typeof ResultActivity> & ResultReviewProps & {
   version: number; website: ReactNode; children: ReactNode; webHead?: string; teamHistory?: TeamHistory;
 };
 
@@ -28,6 +28,10 @@ function drafts(history: ActivityRow[], remote: Props['remote']) {
   }
   return sources;
 }
+
+const tabs = ['cards', 'project', 'models', 'agents', 'checks'] as const;
+type Tab = typeof tabs[number];
+const modelFile = /\.(?:gltf|glb|rbxmx?|rbxlx?)$/iu;
 
 function useModels(props: Props, draft: ModelRequest['draft'], suggest?: string) {
   const { projectId, remote, version, items } = props;
@@ -251,10 +255,9 @@ export function ResultPreview(input: Props) {
   const enabled = useStudioExtension();
   const [card, setCard] = useState<string>();
   const [setup, setSetup] = useState(false);
+  const [picked, setPicked] = useState<Tab>('cards');
   const content = useRef<HTMLDivElement>(null);
-  const details = useRef<HTMLDivElement>(null);
-  const stage = useRef<HTMLDivElement>(null);
-  const site = useRef<HTMLDivElement>(null);
+  const id = useId();
   const cards = remote ? teamHistory?.resultCards ?? [] :
     snapshot?.cards.filter(card => card.projectId === projectId && !card.archivedAt) ?? [];
   const visible = new Set(cards.map(row => row.id));
@@ -275,77 +278,88 @@ export function ResultPreview(input: Props) {
   const hasModels = !!models?.length;
   const partial = !!results?.rejected || !!results?.missingTextures || models?.some(model => model.skipped > 0);
   const showStage = hasModels || partial || !!draft || !!studio || failed || results?.noCheckout;
+  // A project without any model keeps this page out of its way.
+  const models3d = enabled || hasModels || partial || !!studio || !!selected || history.some(row => row.files?.some(file => modelFile.test(file)));
+  const running = props.items.filter(item => item.projectId === projectId && !item.superseded && item.state === 'running').length;
+  const names: Record<Tab, string> = { cards: t('cards'), project: t('project'), models: t('models'), agents: t('agents'), checks: t('checks') };
+  const offered = tabs.filter(name => name !== 'models' || models3d);
+  const tab = offered.includes(picked) ? picked : 'cards';
 
-  function jump(target?: HTMLDivElement | null) {
-    const pane = content.current;
-    if (!pane) return;
-    // scrollIntoView also moves the app shell and can clip the header on repeated clicks.
-    target?.focus({ preventScroll: true });
-    pane.scrollTop = target ? target.offsetTop - 12 : 0;
+  function show(next: Tab) {
+    setPicked(next);
+    if (content.current) content.current.scrollTop = 0;
   }
+  function turn(event: KeyboardEvent<HTMLDivElement>) {
+    const by = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+    if (!by) return;
+    event.preventDefault();
+    const next = offered[(offered.indexOf(tab) + by + offered.length) % offered.length]!;
+    show(next);
+    event.currentTarget.querySelector<HTMLElement>(`[data-tab=${next}]`)?.focus();
+  }
+  // Pages stay mounted, so a preview, a filter or an open comparison survives a look at another one.
+  const panel = (name: Tab) => ({ id: `${id}-${name}`, role: 'tabpanel', 'aria-labelledby': `${id}-${name}-tab`, hidden: tab !== name, className: 'result-panel', tabIndex: -1 });
 
   return <>
     <div className="result-preview-bar">
-      <div className="result-preview-switch" role="group" aria-label={t('title')}>
-        <button type="button" onClick={() => jump()}>{t('overview')}</button>
-        {props.webHead && <button type="button" onClick={() => jump(site.current)}><Globe size={17} />{t('web')}</button>}
-        {hasModels && <button type="button" onClick={() => jump(stage.current)}><Box size={17} />{t('models')}</button>}
-      </div>
-      <div className="result-preview-tools">
-        {sources.size > 0 && <select aria-label={t('source')} value={draft?.cardId ?? ''} onChange={e => {
-          setSetup(false); setCard(e.target.value); jump();
-        }}>
-          <option value="">{t('source')} · {t(remote ? 'team' : 'current')}</option>
-          {[...sources].map(([id, entry]) => <option key={id} value={id}>{t('draft')} · {entry.title}</option>)}
-        </select>}
-        {canConnect && <button type="button" className="result-studio-connect" aria-expanded={setup}
-          onClick={() => { jump(); setSetup(!setup); }}>
-          <Plug size={15} />{studio ? 'Studio' : t('connect')}</button>}
-        <button className="result-preview-checks" type="button" onClick={() => jump(details.current)}>
-          <ListChecks size={16} />{t('checks')}</button>
+      <div className="result-preview-switch" role="tablist" aria-label={t('title')} onKeyDown={turn}>
+        {offered.map(name => <button key={name} type="button" role="tab" id={`${id}-${name}-tab`} data-tab={name} aria-controls={`${id}-${name}`}
+          aria-selected={tab === name} tabIndex={tab === name ? 0 : -1} onClick={() => show(name)}>{names[name]}
+          {name === 'agents' && running > 0 && <span>{t('running').replace('{0}', String(running))}</span>}</button>)}
       </div>
     </div>
     <div className="project-result-content" ref={content}>
-      {canConnect && setup && <StudioPicker key={JSON.stringify([memory.key, draft?.cardId])} t={t} cards={cards} offers={offers}
-        scope={scope} busy={busy} initial={studio} memory={draft ? undefined : memory} choose={(target, path, id) => {
-          setSetup(false); setCard(''); connect(target.id, path, id);
-        }} />}
-      {studio && <div className="result-studio-binding result-preview-tools">
-        <bdi>{studio.file}</bdi><code><bdi>{studio.objectPath}</bdi></code>
-        {linked && <button type="button" onClick={() => props.onOpenCard(linked.id)}><bdi>{linked.title}</bdi></button>}
-        {!setup && memory.key && (memory.saved === studio.objectPath
-          ? <button type="button" onClick={() => memory.save()}>{t('forgetPath')}</button>
-          : !results?.issue && models?.some(model => model.source === 'studio') &&
-            <button type="button" disabled={busy} onClick={() => memory.save(studio.objectPath)}>
-              {t(memory.saved ? 'replacePath' : 'savePath')}</button>)}
-        <button className="result-studio-disconnect" type="button" onClick={() => { setSetup(false); void read(null); }}>
-          {t('disconnect')}<X size={14} /></button>
-      </div>}
-      {memory.failed && (setup || studio) && <p role="alert">{t('savePathError')}</p>}
-      <ResultOverview {...props} />
-      <div className="result-preview" aria-busy={busy}>
-        {showStage && <div ref={stage} className="result-preview-stage" role="region" aria-label={t('models')} tabIndex={-1}>
-          {failed && <p role="status">{t(enabled && !draft ? 'refused' : 'denied')}</p>}
-          {studio && results?.issue && <p role="status">{t(results.issue)}</p>}
-          {results?.noCheckout && !studio && <p role="status">{t('denied')}</p>}
-          {partial && <p role="status">{t('partial')}</p>}
-          {draft && results && !hasModels && <p role="status">{t('folder')}</p>}
-          {hasModels && <Suspense fallback={<p role="status">{t('loading')}</p>}>
-            <Viewer models={models!} active language={language} draft={!!draft} />
-          </Suspense>}
-        </div>}
-        {busy && (enabled || draft) && <p role="status">{t('loading')}</p>}
-        <div ref={site} className="result-website" tabIndex={-1}>
+      <div {...panel('cards')} data-panes><ResultOverview {...props} /></div>
+      <div {...panel('project')}>
+        <div className="result-website">
           {website}
           {props.webHead && !remote && typeof window.studio.resultWebsiteFrame === 'function' &&
-            <ResultSite key={props.webHead} head={props.webHead} projectId={projectId} language={language} active />}
+            <ResultSite key={props.webHead} head={props.webHead} projectId={projectId} language={language} active={tab === 'project'} />}
         </div>
         {!remote && !snapshot?.team && <RepositoryReport key={projectId} language={language} projectId={projectId} />}
       </div>
-      <ResultActivity {...props} />
-      <div className="result-checks" tabIndex={-1} ref={details} aria-label={t('checks')} role="region">
-        {children}
-      </div>
+      {models3d && <div {...panel('models')}>
+        <div className="result-preview-tools">
+          {sources.size > 0 && <select aria-label={t('source')} value={draft?.cardId ?? ''} onChange={e => { setSetup(false); setCard(e.target.value); }}>
+            <option value="">{t('source')} · {t(remote ? 'team' : 'current')}</option>
+            {[...sources].map(([id, entry]) => <option key={id} value={id}>{t('draft')} · {entry.title}</option>)}
+          </select>}
+          {canConnect && <button type="button" className="result-studio-connect" aria-expanded={setup} onClick={() => setSetup(!setup)}>
+            <Plug size={15} />{studio ? 'Studio' : t('connect')}</button>}
+        </div>
+        {canConnect && setup && <StudioPicker key={JSON.stringify([memory.key, draft?.cardId])} t={t} cards={cards} offers={offers}
+          scope={scope} busy={busy} initial={studio} memory={draft ? undefined : memory} choose={(target, path, id) => {
+            setSetup(false); setCard(''); connect(target.id, path, id);
+          }} />}
+        {studio && <div className="result-studio-binding result-preview-tools">
+          <bdi>{studio.file}</bdi><code><bdi>{studio.objectPath}</bdi></code>
+          {linked && <button type="button" onClick={() => props.onOpenCard(linked.id)}><bdi>{linked.title}</bdi></button>}
+          {!setup && memory.key && (memory.saved === studio.objectPath
+            ? <button type="button" onClick={() => memory.save()}>{t('forgetPath')}</button>
+            : !results?.issue && models?.some(model => model.source === 'studio') &&
+              <button type="button" disabled={busy} onClick={() => memory.save(studio.objectPath)}>
+                {t(memory.saved ? 'replacePath' : 'savePath')}</button>)}
+          <button className="result-studio-disconnect" type="button" onClick={() => { setSetup(false); void read(null); }}>
+            {t('disconnect')}<X size={14} /></button>
+        </div>}
+        {memory.failed && (setup || studio) && <p role="alert">{t('savePathError')}</p>}
+        <div className="result-preview" aria-busy={busy}>
+          {showStage && <div className="result-preview-stage" role="region" aria-label={t('models')}>
+            {failed && <p role="status">{t(enabled && !draft ? 'refused' : 'denied')}</p>}
+            {studio && results?.issue && <p role="status">{t(results.issue)}</p>}
+            {results?.noCheckout && !studio && <p role="status">{t('denied')}</p>}
+            {partial && <p role="status">{t('partial')}</p>}
+            {draft && results && !hasModels && <p role="status">{t('folder')}</p>}
+            {hasModels && <Suspense fallback={<p role="status">{t('loading')}</p>}>
+              <Viewer models={models!} active={tab === 'models'} language={language} draft={!!draft} />
+            </Suspense>}
+          </div>}
+          {busy && (enabled || draft) && <p role="status">{t('loading')}</p>}
+          {!showStage && !busy && !setup && <p>{t('noModels')}</p>}
+        </div>
+      </div>}
+      <div {...panel('agents')}><ResultActivity {...props} /></div>
+      <div {...panel('checks')}><div className="result-checks">{children}</div></div>
     </div>
   </>;
 }

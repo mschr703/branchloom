@@ -2,8 +2,10 @@ import type { LanguagePreference } from '../language';
 
 const labels = {
   title: ['Ergebnisse', 'Results', 'Résultats', '结果', 'Результаты'],
-  overview: ['Übersicht', 'Overview', 'Vue d’ensemble', '概览', 'Обзор'],
-  recent: ['Ergebnisse nach Karte', 'Results by card', 'Résultats par carte', '卡片结果', 'Результаты по карточкам'],
+  cards: ['Karten', 'Cards', 'Cartes', '卡片', 'Карточки'],
+  project: ['Projektstand', 'Project state', 'État du projet', '项目状态', 'Состояние проекта'],
+  agents: ['Agenten', 'Agents', 'Agents', '智能体', 'Агенты'],
+  running: ['{0} aktiv', '{0} active', '{0} en cours', '{0} 个运行中', 'в работе: {0}'],
   compareRun: ['Mit früherem Lauf vergleichen', 'Compare with earlier run', 'Comparer à une exécution précédente', '与先前运行比较', 'Сравнить с предыдущим запуском'],
   differencesFrom: ['Abweichende Dateien gegenüber', 'File differences from', 'Fichiers différents par rapport à', '与此版本有差异的文件', 'Отличия файлов от версии'],
   onlyLatest: ['Nur im letzten Lauf', 'Latest run only', 'Dernière exécution uniquement', '仅最近一次运行', 'Только в последнем запуске'],
@@ -15,8 +17,8 @@ const labels = {
   commitFiles: ['Dateien im Commit', 'Files in commit', 'Fichiers du commit', '提交中的文件', 'Файлы в коммите'],
   noTest: ['Kein passender Testbeleg', 'No matching test record', 'Aucun test correspondant', '无匹配测试记录', 'Нет соответствующей проверки'],
   models: ['3D-Modelle', '3D models', 'Modèles 3D', '3D 模型', '3D-модели'],
-  web: ['Website', 'Website', 'Site web', '网站', 'Сайт'],
   checks: ['Prüfungen', 'Checks', 'Vérifications', '检查', 'Проверки'],
+  noModels: ['Dieses Projekt enthält noch keine 3D-Modelle.', 'This project has no 3D models yet.', 'Ce projet ne contient pas encore de modèles 3D.', '此项目还没有 3D 模型。', 'В этом проекте пока нет 3D-моделей.'],
   current: ['Projektordner', 'Project folder', 'Dossier du projet', '项目文件夹', 'Папка проекта'],
   team: ['Lokale Teamkopie', 'Local team checkout', 'Copie locale d’équipe', '本地团队副本', 'Локальная копия команды'],
   draft: ['Entwurf', 'Draft', 'Brouillon', '草稿', 'Черновик'],
