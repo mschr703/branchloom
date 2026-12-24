@@ -78,8 +78,6 @@ export class WorkflowEngine {
     return this.store.workflow(workflow.id);
   }
 
-  /** IPC plan starts always require the actual displayed card. Queue claims
-   * and round starts have their own checked entry points. Stopping stays unconditional. */
   /** A person moved the card past a last step that has no agent. That is the confirmation this route was waiting for. */
   finishMovedOn(projectId: string): void {
     const waiting = this.store.db.prepare(`SELECT DISTINCT w.id FROM workflows w JOIN workflow_progress p ON p.workflow_id = w.id AND p.step_index = w.current_step
@@ -94,6 +92,8 @@ export class WorkflowEngine {
     }
   }
 
+  /** IPC plan starts always require the actual displayed card. Queue claims
+   * and round starts have their own checked entry points. Stopping stays unconditional. */
   setStateFromView(input: WorkflowCommand): Workflow {
     if (input.state === 'running' && this.store.workflow(input.id).plan && typeof input.expected?.cardStamp !== 'string')
       throw Error(staleCardReview);

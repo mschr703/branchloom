@@ -756,6 +756,20 @@ try {
   })()`);
   if (memberPlanning.area !== sharedPlanningArea || !memberPlanning.step?.includes(sharedNextStep) || memberPlanning.controls !== 0)
     throw new Error(`Member planning drawer is not a read-only canonical view: ${JSON.stringify(memberPlanning)}`);
+  // Rolled down, the tabs stay at the upper edge of the card. In a gap above them its text would show again.
+  const memberTabs = await member.page.evaluate(`(async () => {
+    const card = document.querySelector('.remote-team-card-detail');
+    const settled = () => new Promise((resolve) => setTimeout(resolve, 400));
+    await settled();
+    card.scrollTop = card.scrollHeight;
+    await settled();
+    const tabs = card.querySelector('.card-tabs-bar').getBoundingClientRect(), edge = card.getBoundingClientRect().top;
+    const result = { rolled: Math.round(card.scrollTop), edge, tabs: tabs.top,
+      covered: Boolean(document.elementFromPoint(tabs.left + 30, edge + 4)?.closest('.card-tabs-bar')) };
+    card.scrollTop = 0;
+    return result;
+  })()`);
+  if (memberTabs.rolled < 40 || !memberTabs.covered) throw new Error(`Shared card shows its text above the tabs: ${JSON.stringify(memberTabs)}`);
   const proposedStep = 'Confirm the shared plan with the team';
   await member.page.evaluate(`(() => {
     const form = document.querySelector('.remote-team-card-detail .team-planning-requests form');

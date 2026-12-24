@@ -96,7 +96,8 @@
 .wb-inbox-hidden li { padding-left: 8px; }
 .wb-inbox-hidden li span { padding: 7px 0; color: var(--muted); overflow-wrap: anywhere; }
 .wb-inbox-hidden .wb-inbox-icon { margin-top: 3px; }
-/* The column placement opens upwards and may be wider than the tray. */
+/* The column placement opens upwards and may be wider than the tray. While it is open, the tray lies in front of the tools. */
+.wb-inbox:has(.wb-board-map-panel) { z-index: 15; }
 .wb-inbox .wb-board-map { position: static; padding: 8px; border-top: 1px solid var(--border); }
 .wb-inbox .wb-board-map > button { width: 100%; justify-content: center; min-height: 34px; font-size: 13px; }
 .wb-inbox .wb-board-map-panel { top: auto; right: auto; bottom: 56px; left: 8px; width: min(344px, calc(100cqw - 24px)); max-height: calc(100% - 72px); }

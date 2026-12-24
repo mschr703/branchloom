@@ -2921,6 +2921,43 @@ async function runBoardActualSmoke(smokeWindow: BrowserWindow, smokeStore: Studi
       }
       throw new Error('Actual Board timed out: ' + label);
     };
+    // Long enough for everything that slides in.
+    const settled = () => new Promise((resolve) => setTimeout(resolve, 400));
+    const show = async (name) => (await wait(() => [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
+      .find((item) => item.querySelector('.nav-label')?.textContent?.trim() === name), name + ' navigation')).click();
+    (await wait(() => document.querySelector('.planner-table-view tr[data-card-id=${JSON.stringify(created[0]!.id)}] .planner-table-task button'), 'card in the table')).click();
+    const card = await wait(() => document.querySelector('.card-drawer .drawer-content'), 'open card');
+    await settled();
+    card.scrollTop = card.scrollHeight;
+    await settled();
+    if (card.scrollTop < 40) throw new Error('The open card is too short to scroll.');
+    // The tabs stay at the upper edge. In a gap above them the text of the card would show again.
+    const tabs = card.querySelector('.card-tabs-bar').getBoundingClientRect(), edge = card.getBoundingClientRect().top;
+    if (!document.elementFromPoint(tabs.left + 30, edge + 4)?.closest('.card-tabs-bar')) throw new Error('The card shows its text above the tabs: ' + [edge, tabs.top]);
+    document.querySelector('.card-drawer .drawer-header button[aria-label="Karte schließen"]').click();
+    await show('Whiteboard');
+    const tray = await wait(() => document.querySelector('[data-wb-inbox="toggle"]'), 'tray of the whiteboard');
+    if (tray.getAttribute('aria-expanded') !== 'true') tray.click();
+    (await wait(() => document.querySelector('.wb-inbox [data-wb-board-map="preview"]'), 'placement by column')).click();
+    const panel = await wait(() => document.querySelector('.wb-board-map-panel:has([data-wb-board-map="sync"])'), 'cards for the placement');
+    await settled();
+    // This panel is wider than the tray that holds it. It lies in front of the tools.
+    const box = panel.getBoundingClientRect(), covered = [];
+    for (let x = box.left + 8; x < box.right - 4; x += 16) for (let y = box.top + 8; y < box.bottom - 4; y += 16)
+      if (!document.elementFromPoint(x, y)?.closest('.wb-board-map-panel')) covered.push([Math.round(x), Math.round(y)]);
+    if (covered.length) throw new Error('Whiteboard tools cover the placement by column at ' + covered.length + ' places: ' + JSON.stringify(covered.slice(0, 3)));
+    await show('Board');
+    await wait(() => document.querySelector('.planner-table-view'), 'table after the whiteboard');
+    return true;
+  })()`);
+  await smokeWindow.webContents.executeJavaScript(`(async () => {
+    const wait = async (predicate, label) => {
+      for (let attempt = 0; attempt < 120; attempt += 1) {
+        const found = predicate(); if (found) return found;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      throw new Error('Actual Board timed out: ' + label);
+    };
     const cardId = ${JSON.stringify(created[0]!.id)};
     const row = await wait(() => document.querySelector('.planner-table-view tr[data-card-id="' + cardId + '"]'), 'planned card row');
     const edit = row.querySelector('.planner-table-edit-trigger');

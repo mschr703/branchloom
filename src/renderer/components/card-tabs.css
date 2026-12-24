@@ -1,5 +1,6 @@
 .card-tabs-bar {
-  position: sticky; top: 0; z-index: 2; display: flex; align-items: stretch;
+  /* A sticky row stops below the padding of the area that scrolls. Without this the text of the card shows again above the tabs. */
+  position: sticky; top: calc(0px - var(--card-edge, 0px)); z-index: 2; display: flex; align-items: stretch;
   background: var(--surface); border-bottom: 1px solid var(--border); margin-bottom: 18px;
 }
 .card-tabs-bar > [role="tablist"] { display: flex; min-width: 0; }
