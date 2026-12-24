@@ -69,6 +69,10 @@ const tray = () => find('.wb-inbox:not([hidden])');
 const listed = () => [...host.querySelectorAll('.wb-inbox-list > li strong')].map(item => item.textContent);
 const note = () => find('.wb-inbox-note')?.textContent;
 const nodeId = (title: string) => board().nodes.find(node => node.title === title)!.id;
+const marks = () => {
+  const { nodes } = flow.props as Flow;
+  return { selected: nodes.filter(node => node.selected).map(node => node.id), arrived: nodes.filter(node => node.className?.includes('wb-arrived')).map(node => node.id) };
+};
 const choose = async (id: string) => { await act(async () => { const { nodes, onNodeClick } = flow.props as Flow; onNodeClick({}, nodes.find(item => item.id === id)!); }); };
 const others = async (operation: TeamWhiteboardOperation) => { send(operation); await arrive(); };
 /** Another member's edit, or the regular look at the host. */
@@ -177,8 +181,15 @@ describe('cards from the board beside the shared whiteboard', () => {
     expect(listed()).toEqual(['Anmeldung']);
     expect(note()).toBe('„Startseite“ liegt jetzt auf der Fläche.');
     expect(flow.center).not.toHaveBeenCalled();
-    // The new box is the one to go on with.
-    expect((flow.props as Flow).nodes.filter(node => node.selected).map(node => node.id)).toEqual([nodeId('Startseite')]);
+    // The details would take room from the canvas, and the next card would land beside its place.
+    expect(marks()).toEqual({ selected: [], arrived: [nodeId('Startseite')] });
+    expect(find('.team-wb-inspector')).toBeNull();
+    await drag('drop', store.snapshot(projectId).cards.find(item => item.title === 'Anmeldung')!.id, 700, 600);
+    expect(marks()).toEqual({ selected: [], arrived: [nodeId('Anmeldung')] });
+    expect(find('.team-wb-inspector')).toBeNull();
+    await click(button('Rückgängig'));
+    await choose(nodeId('Startseite'));
+    expect(find('.team-wb-inspector')).not.toBeNull();
     await click(button('Rückgängig'));
     expect(linked()).toEqual([]);
     expect(listed()).toEqual(['Anmeldung', 'Startseite']);
@@ -214,8 +225,8 @@ describe('cards from the board beside the shared whiteboard', () => {
     expect([boxes.Eins!.sectionId, boxes.Zwei!.sectionId]).toEqual([column.id, column.id]);
     expect(boxes.Zwei!.y).toBeGreaterThan(boxes.Eins!.y);
     expect(boxes.Drei).toMatchObject({ boardId: shop.id, sectionId: null });
-    // The sub-board that took the card is marked. The box itself lies on another level.
-    expect((flow.props as Flow).nodes.filter(node => node.selected).map(node => node.id)).toEqual([shop.id]);
+    // The sub-board that took the card stands out. The box itself lies on another level.
+    expect(marks()).toEqual({ selected: [], arrived: [shop.id] });
     const four = card('Vier'); await arrive();
     await drag('drop', four, 2_160, 200);
     expect(linked().find(node => node.title === 'Vier')).toMatchObject({ x: 2_016, y: 155, sectionId: null });
@@ -285,6 +296,18 @@ describe('cards from the board beside the shared whiteboard', () => {
     expect((flow.props as Flow).nodes.map(node => node.data.label)).toEqual(['Startseite']);
   });
 
+  it('keeps the chosen column, so that several cards in a row go into it', async () => {
+    for (const title of ['Eins', 'Zwei']) card(title);
+    const column = send({ kind: 'create-column', title: 'Spalte A', x: 0, y: 0 }).section!;
+    await open();
+    await choose('whiteboard-section:' + column.id);
+    expect(find('.team-wb-inspector')).not.toBeNull();
+    for (const _ of [1, 2]) await click(find('.wb-inbox-list [data-wb-inbox=place]'));
+    expect(linked().map(node => node.sectionId)).toEqual([column.id, column.id]);
+    expect(find('.team-wb-inspector')).not.toBeNull();
+    expect(marks().selected).toEqual([]);
+  });
+
   it('sends nothing for a card that someone has placed by now, even on another level', async () => {
     const id = card('Startseite');
     const shop = send({ kind: 'create-node', title: 'Shop', x: 0, y: 0, subBoard: true }).node!;
@@ -318,7 +341,7 @@ describe('cards from the board beside the shared whiteboard', () => {
     expect(button('Rückgängig')!.disabled).toBe(false);
     loses = 'request';
     await drag('drop', id, 700, 400);
-    expect(find('.team-wb-error')!.textContent).toContain('Host-Bestätigung offen');
+    expect(find('[role=alert]')!.textContent).toContain('noch nicht gespeichert');
     expect(find('.team-wb-outbox strong')!.textContent).toBe('Neue Box: Startseite');
     expect(listed()).toEqual(['Anmeldung']);
     expect(button('Rückgängig')!.disabled).toBe(true);

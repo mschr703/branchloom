@@ -669,7 +669,7 @@ it('previews a group drag in absolute coordinates, stores once and retries with 
     operation: { kind: 'update-column', id: column.id, x: 100, y: 30, expectedUpdatedAt: column.updatedAt },
   }));
   expect(node('first').position).toEqual({ x: 75, y: 52 });
-  expect(find('.team-wb-unsaved').textContent).toContain('Spalte ändern');
+  expect(find('.team-wb-unsaved').textContent).toContain('Spalte verschieben');
   await click('.team-wb-unsaved button');
   expect(mutate.mock.calls[1]![0]).toEqual(mutate.mock.calls[0]![0]);
 });

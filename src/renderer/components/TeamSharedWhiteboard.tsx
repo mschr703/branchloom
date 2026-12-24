@@ -29,7 +29,7 @@ import { useWhiteboardFull } from '../whiteboard-full';
 import { columnMembers, previewColumns, type ColumnDrop, type ColumnMove } from '../whiteboard-column';
 import { columnAppend, columnPosition, dragPoint, protectedMember, shiftsProtectedMember,
   teamColumnDrop, usesTeamColumns } from '../team-whiteboard-columns';
-import type { TeamPlanRequest, TeamWhiteboardMutationResult, TeamWhiteboardNode, TeamWhiteboardOperation, TeamWhiteboardPromotionPreview, TeamWhiteboardSelectionMember, TeamWhiteboardSnapshot } from '../../shared/team-whiteboard';
+import type { TeamPlanRequest, TeamWhiteboardMove, TeamWhiteboardMutationResult, TeamWhiteboardNode, TeamWhiteboardOperation, TeamWhiteboardPromotionPreview, TeamWhiteboardSelectionMember, TeamWhiteboardSnapshot } from '../../shared/team-whiteboard';
 import { NO_TEAM_STEPS, rememberTeamStep, teamStepOperation, teamWhiteboardStep, tookTeamStep, type TeamStepDirection } from '../../shared/team-whiteboard-steps';
 import { MAX_WHITEBOARD_DEPTH, whiteboardInside, whiteboardLevel } from '../../shared/whiteboard-levels';
 import { whiteboardMoveKey, whiteboardMovePlan } from '../../shared/whiteboard-move';
@@ -98,20 +98,26 @@ function RequestFeedback({ request, onOpenCard }: { request: TeamPlanRequest; on
   </div>;
 }
 
-function outboxSummary(t: TeamWhiteboardPhrases, operation: TeamWhiteboardOperation): string {
-  const known = 'id' in operation ? operation.id.slice(0, 8) : '';
+/** A change of nothing but the place. Whoever saves first decides it, so nobody has to settle it by hand. */
+const movesOnly = (operation: TeamWhiteboardOperation) => operation.kind === 'place-node'
+  || (operation.kind === 'update-node' && !CONTENT_FIELDS.some(key => operation[key] !== undefined))
+  || (operation.kind === 'update-column' && operation.title === undefined);
+
+/** `name` says what the change is about in the words of the canvas. */
+function outboxSummary(t: TeamWhiteboardPhrases, operation: TeamWhiteboardOperation, name: (id: string) => string | undefined): string {
+  const known = 'id' in operation ? name(operation.id) ?? t('nicht mehr da') : '';
   switch (operation.kind) {
     case 'set-board-auto-fill': return t('Automatik für Board-Karten');
     case 'sync-board-cards': return `${t('Board-Karten verknüpfen')} · ${operation.cardIds.length}`;
     case 'hide-cards': return `${operation.hidden ? t('Karten für alle ausblenden') : t('Ausgeblendete Karten wieder zeigen')} · ${operation.cardIds.length}`;
     case 'create-node': return operation.subBoard ? t('Neues Unterboard: {0}', operation.title) : t('Neue Box: {0}', operation.title);
-    case 'update-node': return t('Box ändern: {0}', operation.title ?? known);
+    case 'update-node': return movesOnly(operation) ? t('Box verschieben: {0}', known) : t('Box ändern: {0}', operation.title ?? known);
     case 'delete-node': return t('Box löschen: {0}', known);
     case 'delete-board': return t('Unterboard löschen: {0}', known);
     case 'move-items': return `${t('Auf eine andere Ebene verschieben')} · ${operation.nodeIds.length}`;
     case 'take-back': return t('Schritt auf dem Whiteboard zurücknehmen');
     case 'create-column': return t('Neue Spalte: {0}', operation.title);
-    case 'update-column': return t('Spalte ändern: {0}', operation.title ?? known);
+    case 'update-column': return movesOnly(operation) ? t('Spalte verschieben: {0}', known) : t('Spalte ändern: {0}', operation.title ?? known);
     case 'delete-column': return t('Spalte entfernen: {0}', known);
     case 'place-node': return operation.sectionId ? t('Box in Spalte verschieben: {0}', known) : t('Box aus Spalte lösen: {0}', known);
     case 'create-edge': return t('Neue Verbindung');
@@ -125,7 +131,7 @@ function outboxSummary(t: TeamWhiteboardPhrases, operation: TeamWhiteboardOperat
 }
 
 const SAVED = 'Host hat die Änderung bestätigt.' satisfies TeamWhiteboardPhrase;
-const UNCONFIRMED = 'Host-Bestätigung offen. Die Änderung liegt in der geschützten lokalen Warteliste. Prüfe den aktuellen Stand und sende sie bewusst erneut.' satisfies TeamWhiteboardPhrase;
+const UNCONFIRMED = 'Deine Änderung ist noch nicht gespeichert. Unten kannst du sie noch einmal senden oder verwerfen.' satisfies TeamWhiteboardPhrase;
 
 function ConfirmRemoval({ label, short, about, disabled, onRemove }: { label: string; short?: string; about?: string; disabled: boolean; onRemove: () => void }) {
   const t = useTeamWhiteboardPhrases();
@@ -180,8 +186,10 @@ function differs(one: string | number, other: string | number): boolean {
   const kept = (value: string | number) => typeof value === 'number' ? savedWhiteboardPosition(value) : value.trim();
   return kept(one) !== kept(other);
 }
-const NODE_FIELDS = ['title', 'description', 'x', 'y', 'shape'] as const;
+const CONTENT_FIELDS = ['title', 'description', 'shape'] as const;
+const NODE_FIELDS = [...CONTENT_FIELDS, 'x', 'y'] as const;
 const draftChanged = (draft: NodeDraft) => NODE_FIELDS.some(key => differs(draft[key], draft.base[key]));
+const samePlace = (one: { x: number; y: number }, other: { x: number; y: number }) => !differs(one.x, other.x) && !differs(one.y, other.y);
 
 function rebaseNodeDraft(draft: NodeDraft, node: TeamWhiteboardNode): NodeDraft {
   const latest = nodeFields(node);
@@ -195,9 +203,11 @@ function rebaseNodeDraft(draft: NodeDraft, node: TeamWhiteboardNode): NodeDraft 
     return { value: locallyChanged || typed ? draft[key] : latest[key], base: locallyChanged ? draft.base[key] : latest[key] };
   };
   const title = field('title'); const description = field('description');
-  // A place on one level means nothing on another.
+  // A place on one level means nothing on another. On the same level the place that was saved first counts:
+  // both people see the box there, and whoever still wants it elsewhere moves it again.
   const boardId = node.boardId ?? null;
-  const place = <K extends 'x' | 'y'>(key: K) => boardId === draft.boardId ? field(key) : { value: latest[key], base: latest[key] };
+  const untouched = boardId === draft.boardId && samePlace(latest, draft.base);
+  const place = <K extends 'x' | 'y'>(key: K) => untouched ? field(key) : { value: latest[key], base: latest[key] };
   const x = place('x'); const y = place('y'); const shape = field('shape');
   const base = { title: title.base, description: description.base, x: x.base, y: y.base, shape: shape.base };
   const next = { ...draft, boardId, title: title.value, description: description.value, x: x.value, y: y.value, shape: shape.value, base };
@@ -324,6 +334,11 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   const outboxPoll = useRef(false);
   const outboxRequest = useRef(0);
   const [busy, setBusy] = useState(false);
+  /** What does not reach the host by itself. A request on its way only joins the list once it is over,
+   * otherwise the list would push the canvas down for a moment. */
+  const outboxBefore = useRef(outbox);
+  if (!busy) outboxBefore.current = outbox;
+  const unsettled = busy ? outbox.filter(item => outboxBefore.current.some(({ mutationId }) => mutationId === item.mutationId)) : outbox;
   const [stale, setStale] = useState(false);
   const [error, setError] = useState<Trouble>('');
   const [notice, setNotice] = useState<string | RequestNotice>('');
@@ -336,6 +351,11 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   const tray = { projectId, ...waitingCards, ...trayState, setOpen: (open: boolean) => { trayState.setOpen(open); if (open) waitingCards.readNames(); } };
   const trayText = useWhiteboardInboxText(true);
   const [placedCard, setPlacedCard] = useState<{ id: string; title: string; where?: string } | null>(null);
+  /** The box that just came from there, or the sub-board that took it. It stands out for a moment. */
+  const [arrived, setArrived] = useState('');
+  /** A box that was moved here while someone else put it at this place. The host says who, sometimes a little later. */
+  const [overtaken, setOvertaken] = useState<{ id: string; x: number; y: number; name?: string } | null>(null);
+  const lastMoves = useRef(new Map<string, TeamWhiteboardMove>());
   const [fallbackMembers, setFallbackMembers] = useState<TeamProjectMember[] | null>(null);
   useEffect(() => {
     if (projectMembers !== undefined || typeof window.studio.teamProjectMembers !== 'function') return;
@@ -380,6 +400,20 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   const shownSketch = useRef<SketchRequest | null>(null);
   const comparingRef = useRef(comparing);
   comparingRef.current = comparing;
+
+  const moverOf = useCallback((node: TeamWhiteboardNode) => {
+    const move = lastMoves.current.get(node.id);
+    return move && samePlace(move, node) ? move : undefined;
+  }, []);
+  const sayOvertaken = useCallback((node: TeamWhiteboardNode) => {
+    const move = moverOf(node);
+    setOvertaken({ id: node.id, x: node.x, y: node.y, ...(move && move.memberId !== memberId && { name: move.displayName }) });
+  }, [memberId, moverOf]);
+  useEffect(() => {
+    if (!overtaken) return;
+    const timer = setTimeout(() => setOvertaken(null), 6_000);
+    return () => clearTimeout(timer);
+  }, [overtaken]);
 
   /** Puts the boxes of one level on the canvas. A box that is being edited keeps its unsaved place. */
   const draw = useCallback((next: TeamWhiteboardSnapshot, level: string | null, marked: readonly string[]) => {
@@ -445,6 +479,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
         const latest = next.nodes.find((node) => node.id === localDraft.id);
         if (latest) {
           draftRef.current = rebaseNodeDraft(localDraft, latest);
+          if (!samePlace(localDraft, localDraft.base) && !samePlace(localDraft, draftRef.current)) sayOvertaken(latest);
           setDraft((current) => {
             if (!current || current.id !== latest.id) return current;
             const rebased = rebaseNodeDraft(current, latest);
@@ -480,7 +515,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
         }
       }
     }
-  }, [workspaceId, projectId, memberId, openNodeId, openRequest, setNodes, draw, openLevel, nearestLevel]);
+  }, [workspaceId, projectId, memberId, openNodeId, openRequest, setNodes, draw, openLevel, nearestLevel, sayOvertaken]);
 
   const refreshOutbox = useCallback(async (): Promise<OutboxItem[] | null> => {
     const currentGeneration = generation.current;
@@ -492,7 +527,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
       return items;
     } catch (reason) {
       if (currentGeneration === generation.current && request === outboxRequest.current) {
-        setOutboxError({ reason: message(reason), wording: 'Lokale ausstehende Änderungen können nicht gelesen werden: {0}' }); setOutboxLoading(false);
+        setOutboxError({ reason: message(reason), wording: 'Nicht gespeicherte Änderungen können nicht gelesen werden: {0}' }); setOutboxLoading(false);
       }
       return null;
     }
@@ -504,6 +539,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     policyWrite.current = null; setSavingPolicy(false); setPolicyError(false);
     openedNode.current = ''; returnedNode.current = '';
     selectedIdsRef.current = []; setSteps(NO_TEAM_STEPS);
+    lastMoves.current.clear(); setOvertaken(null); setArrived('');
     resetLevels(); setWaitingLevel(null); setFlowReady(false);
     setWhole(null); setNodes([]); setSelectedId(''); setSelectedIds([]); setSelectedEdgeId(''); setDraft(null);
     setSelectedColumnId(''); setMovingColumn(null); setInsertion(null); dragStart.current = null;
@@ -522,7 +558,15 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
       if (!active || event.watchId !== watchId) return;
       if ('type' in event && event.type === 'connected') { clearSelections(); setConnection('live'); void refresh(); return; }
       if ('type' in event && event.type === 'error') { clearSelections(); setConnection('offline'); setError(event.message); return; }
-      if ('event' in event && event.event.type === 'revision') { void refresh(); return; }
+      if ('event' in event && event.event.type === 'revision') {
+        const { moved } = event.event;
+        if (moved) {
+          lastMoves.current.set(moved.nodeId, moved);
+          setOvertaken(current => current && !current.name && current.id === moved.nodeId && samePlace(current, moved) && moved.memberId !== memberId
+            ? { ...current, name: moved.displayName } : current);
+        }
+        void refresh(); return;
+      }
       if ('event' in event && event.event.type === 'selection' && !document.hidden) {
         // A successful snapshot refresh alone cannot renew the separate stream's selection evidence.
         clearTimeout(selectionExpiry);
@@ -772,10 +816,11 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   const flowBoxes = useMemo(() => {
     const links = snapshot?.edges ?? [];
     const ports = whiteboardPorts(snapshot?.nodes ?? [], edgeDraft && currentLink ? [...links, edgeDraft] : links);
-    return boxes.map(box => ({ ...box, ...ports.get(box.id), ...(box.id === dropBoardId && { className: box.className + ' wb-board-drop' }),
+    return boxes.map(box => ({ ...box, ...ports.get(box.id), ...(box.id === dropBoardId ? { className: box.className + ' wb-board-drop' }
+      : box.id === arrived && { className: box.className + ' wb-arrived' }),
       draggable: box.draggable && (box.id === draftNodeId || (!unsaved && !connector.picking && !busy && writable &&
         (!box.className?.includes('team-wb-column-member') || canChangeColumns))) }));
-  }, [snapshot, edgeDraft, currentLink, boxes, dropBoardId, connector.picking, unsaved, busy, writable, canChangeColumns]);
+  }, [snapshot, edgeDraft, currentLink, boxes, dropBoardId, arrived, connector.picking, unsaved, busy, writable, canChangeColumns]);
   const canvasNodes = snapshot ? previewColumns([...geometry, ...flowBoxes], snapshot, movingColumn, insertion) : [];
   const savedSpots = useMemo(() => [...snapshot?.sections ?? [], ...snapshot?.nodes ?? []], [snapshot]);
   const shownFlow = comparing ? review.preview({ nodes: canvasNodes, edges: flowEdges }) : { nodes: canvasNodes, edges: flowEdges };
@@ -917,7 +962,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     const marked = openLevel(next, { selected: selectedIds.length === 1 ? selectedIds[0]! : null, focus, all: all.nodes });
     const node = all.nodes.find(item => item.id === marked);
     const ids = node ? [node.id] : [];
-    clearColumnSelection(); setToolPaletteOpen(false); setEditing(''); setNewShape(null); setEdgeDraft(null); setSelectedEdgeId('');
+    clearColumnSelection(); setToolPaletteOpen(false); setEditing(''); setNewShape(null); setEdgeDraft(null); setSelectedEdgeId(''); setArrived('');
     setSelectedId(marked ?? ''); selectedIdsRef.current = ids; setSelectedIds(ids);
     draftRef.current = node ? nodeDraft(node) : null; setDraft(draftRef.current);
     draw(all, next, ids);
@@ -946,7 +991,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
 
   function chooseNode(node: TeamWhiteboardNode, edit = false) {
     if (comparing || !mayLeave() || pendingRef.current) return;
-    clearColumnSelection();
+    clearColumnSelection(); setArrived('');
     setEditing(edit && writable && editable(node) && node.reference?.kind !== 'card' ? node.id : '');
     setSelectedId(node.id); setSelectedIds([node.id]); setSelectedEdgeId(''); setNewShape(null); setEdgeDraft(null); setPending(null); setNotice(''); setToolPaletteOpen(false);
     setDraft(nodeDraft(node));
@@ -1135,7 +1180,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     if (!card || !snapshot || trayBlocked || trayBusy || pendingRef.current || !mayLeave()) return;
     const point = canvasPoint(dropped), into = dropped ? subBoardAt(point) : null;
     const columnId = into ? null : dropped ? teamColumnDrop(snapshot, point)?.id : selectedColumn?.id;
-    setPlacedCard(null); setBusy(true); setNotice('');
+    setPlacedCard(null); setArrived(''); setBusy(true); setNotice('');
     const before = savedBoard.current;
     await refresh();
     const now = savedBoard.current;
@@ -1155,7 +1200,9 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     setPlacedCard({ id: cardId, title: card.title, where: into ? saved.find(node => node.id === into)?.title : sections?.find(section => section.id === spot.sectionId)?.title });
     const shown = saved.find(node => node.id === (into ?? id));
     if (!shown || levels.at() !== boardId) return;
-    clearColumnSelection(); markBox(shown);
+    // The details stay closed until someone clicks the box. They would take room from the canvas,
+    // and the next card would land beside its place.
+    setArrived(shown.id);
     if (!dropped) follow({ x: spot.x + spot.width / 2, y: spot.y + cardBoxHeight(card.title) / 2 });
   }
 
@@ -1368,8 +1415,9 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
       await Promise.all([refreshOutbox(), refresh()]);
     } catch (reason) {
       if (generation.current !== currentGeneration) return;
-      await refreshOutbox();
-      if (generation.current === currentGeneration) setOutboxError({ reason: message(reason), wording: '{0} · Die Änderung bleibt lokal ausstehend. Bei Konflikt zuerst den Host-Stand prüfen.' });
+      const refused = (await refreshOutbox())?.find(entry => entry.mutationId === item.mutationId);
+      if (refused && await giveWay(refused)) return;
+      if (generation.current === currentGeneration) setOutboxError({ reason: message(reason), wording: '{0} · Die Änderung ist noch nicht gespeichert.' });
     } finally { if (generation.current === currentGeneration) setOutboxBusyId(''); }
   }
 
@@ -1380,10 +1428,39 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     try {
       await window.studio.discardTeamWhiteboardMutation({ workspaceId, projectId, mutationId: item.mutationId });
       if (generation.current !== currentGeneration) return;
-      setDiscardConfirmId(''); setNotice('Nur die lokale ausstehende Änderung wurde verworfen. Der bestätigte Whiteboard-Stand bleibt erhalten.' satisfies TeamWhiteboardPhrase);
+      setDiscardConfirmId(''); setNotice('Deine Änderung ist verworfen. Das Whiteboard bleibt, wie es ist.' satisfies TeamWhiteboardPhrase);
       await Promise.all([refreshOutbox(), refresh()]);
-    } catch (reason) { if (generation.current === currentGeneration) setOutboxError({ reason: message(reason), wording: 'Lokale Änderung konnte nicht verworfen werden: {0}' }); }
+    } catch (reason) { if (generation.current === currentGeneration) setOutboxError({ reason: message(reason), wording: 'Die Änderung konnte nicht verworfen werden: {0}' }); }
     finally { if (generation.current === currentGeneration) setOutboxBusyId(''); }
+  }
+
+  /** Two people moved the same thing and the host kept the first place. That is not a conflict to solve: the canvas shows that place,
+   * says so once and forgets the refused move. Other content that was refused stays with its own version. True once nothing is left to do. */
+  async function giveWay({ mutationId, operation, state }: OutboxItem): Promise<boolean> {
+    if (state !== 'conflict' || !(operation.kind === 'place-node' || ((operation.kind === 'update-node' || operation.kind === 'update-column')
+      && (operation.x !== undefined || operation.y !== undefined)))) return false;
+    const earlier = whole?.nodes.find(node => node.id === operation.id), before = savedBoard.current;
+    await refresh();
+    if (generation.current !== scope) return true;
+    const now = savedBoard.current, node = now?.nodes.find(item => item.id === operation.id);
+    // Without the new state nobody can tell what became of the box.
+    if (!now || now === before) return false;
+    // Text that was written at the same time is only refused with the place. It stays in the draft and is saved on its own.
+    if (!movesOnly(operation) && !(operation.kind === 'update-node' && node && draftRef.current?.id === node.id
+      && CONTENT_FIELDS.every(key => operation[key] === undefined || node[key] === operation.base?.[key]))) return false;
+    try { await window.studio.discardTeamWhiteboardMutation({ workspaceId, projectId, mutationId }); } catch { return false; }
+    await refreshOutbox();
+    if (generation.current !== scope) return true;
+    if (pendingRef.current?.mutationId === mutationId) { setPending(null); pendingRef.current = null; }
+    setError('');
+    if (operation.kind === 'update-column') setNotice('Die Spalte hat sich inzwischen geändert. Prüfe den neuen Stand und verschiebe sie erneut.' satisfies TeamWhiteboardPhrase);
+    else if (!node) {
+      if (draftRef.current?.id === operation.id) { draftRef.current = null; setDraft(null); setSelectedId(''); setEditing(''); }
+      setNotice('Die Box wurde gerade gelöscht.' satisfies TeamWhiteboardPhrase);
+    } else if (operation.kind === 'update-node' || moverOf(node) || (earlier && ((earlier.sectionId ?? null) !== (node.sectionId ?? null)
+      || (earlier.boardId ?? null) !== (node.boardId ?? null) || (!node.sectionId && !samePlace(earlier, node))))) sayOvertaken(node);
+    else setNotice('Das Whiteboard hat sich inzwischen geändert. Prüfe die Reihenfolge und ziehe die Box erneut.' satisfies TeamWhiteboardPhrase);
+    return true;
   }
 
   async function submit(operation: TeamWhiteboardOperation, automatic = false) {
@@ -1445,7 +1522,9 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
       if (generation.current !== scope) return;
       const items = await refreshOutbox();
       if (generation.current !== scope) return;
-      if (items?.some((item) => item.mutationId === next.mutationId)) {
+      const kept = items?.find((item) => item.mutationId === next.mutationId);
+      if (kept) {
+        if (await giveWay(kept) || generation.current !== scope) return;
         setSteps(NO_TEAM_STEPS);
         const latest = operation.kind === 'create-node' ? newDraftRef.current : draftRef.current;
         if ((operation.kind === 'create-node' || operation.kind === 'update-node') && submittedText && latest
@@ -1458,9 +1537,11 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
         if (!aside) {
           setDraft(null); setNewShape(null); setEdgeDraft(null);
           clearColumnSelection(); setSelectedId(''); setSelectedIds([]); setSelectedEdgeId('');
+          // The canvas would hand its own selection back and open details without a box.
+          setNodes(current => current.map(node => node.selected ? { ...node, selected: false } : node));
         }
         setError(UNCONFIRMED);
-      } else setError({ reason: message(reason), wording: '{0} Eine geschützte lokale Kopie ist nicht bestätigt. Der Entwurf bleibt hier; erneut senden oder bewusst verwerfen.' });
+      } else setError({ reason: message(reason), wording: '{0} Dein Entwurf bleibt hier. Sende ihn noch einmal oder verwirf ihn.' });
     }
     finally { if (generation.current === scope) setBusy(false); }
   }
@@ -1638,7 +1719,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     full: full.toggle,
   };
   const keys = useWhiteboardKeys(shortcuts);
-  const conflicts = outbox.filter(item => item.state === 'conflict').length;
+  const conflicts = unsettled.filter(item => item.state === 'conflict').length;
   const canNest = !!snapshot?.levelsEnabled && levels.path.length < MAX_WHITEBOARD_DEPTH;
   const removable = here && selected && selectedEditable && !selected.subBoard && !selected.reference && !snapshot?.edges.some(edge => edge.cardId && (edge.sourceId === selected.id || edge.targetId === selected.id));
   const removeSelected = () => { if (selected) void submit({ kind: 'delete-node', id: selected.id, expectedRevision: selected.revision }); };
@@ -1675,9 +1756,16 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
         </> : <ConfirmRemoval key={selectedEdge!.id + '/' + selectedEdge!.revision} label={t('Verbindung löschen')} short={tx('Entfernen')} disabled={busy || unsaved}
           onRemove={() => void submit({ kind: 'delete-edge', id: selectedEdge!.id, expectedRevision: selectedEdge!.revision })} />}
     </WhiteboardSelectionBar> : null;
-  const status = whiteboardStatus({ connection, stale, conflicts, pending: outbox.length - conflicts });
+  const status = whiteboardStatus({ connection, stale, conflicts, pending: unsettled.length - conflicts });
+  /** What a waiting change is about. Undefined once it is gone from the whiteboard. */
+  const outboxName = (id: string): string | undefined => {
+    if (!whole) return '…';
+    const title = (nodeId: string) => { const node = whole.nodes.find(item => item.id === nodeId); return node && titleOf(node); };
+    const edge = whole.edges.find(item => item.id === id);
+    return edge ? `${title(edge.sourceId)} → ${title(edge.targetId)}` : title(id) ?? whole.sections?.find(item => item.id === id)?.title;
+  };
   const statusText = status.parts.map(part => part === 'conflict' ? hints.conflict + ': ' + conflicts
-    : part === 'pending' ? hints.pending + ': ' + (outbox.length - conflicts) : hints[part]).join(' · ');
+    : part === 'pending' ? hints.pending + ': ' + (unsettled.length - conflicts) : hints[part]).join(' · ');
   const boardMap = !stale && !boardId && (projectPolicy || (cardPreview && canEdit)) && <BoardMapPanel preview={cardPreview} error={mapError && tx('Team-Board konnte nicht geprüft werden.') + ' ' + t.message(mapError)}
       team={{ truncated: !!mapBoard?.truncated, checking: checkingBoard, onOpen: checkBoard, canEdit,
         project: projectPolicy && { ...projectPolicy, saving: savingPolicy, error: policyError,
@@ -1700,43 +1788,46 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
         </span>
         <button type="button" onClick={() => void refresh()} aria-label={hints.refresh} title={hints.refresh}><RefreshCw size={16} /></button>
         <WhiteboardFullToggle full={full} /></div>
-      {typeof notice === 'string' && notice ? <p className={notice === SAVED ? 'sr-only' : 'team-wb-notice is-note'} role="status">{t.message(notice)}</p> : null}</div>
-    {error ? <p className="team-wb-error" role="alert">{inWords(t, error)}</p> : null}
+      {overtaken ? <p className="team-wb-notice is-note" role="status">
+        {overtaken.name ? t.rich('{0} hat die Box gerade verschoben.', <bdi>{overtaken.name}</bdi>) : t('Die Box wurde gerade verschoben.')}</p>
+        : typeof notice === 'string' && notice ? <p className={notice === SAVED ? 'sr-only' : 'team-wb-notice is-note'} role="status">{t.message(notice)}</p> : null}</div>
+    {/* The list below already shows the change that is not saved. It is only said aloud. */}
+    {error ? <p className={error === UNCONFIRMED ? 'sr-only' : 'team-wb-error'} role="alert">{inWords(t, error)}</p> : null}
     {outboxError ? <p className="team-wb-error" role="alert">{inWords(t, outboxError)}</p> : null}
     {leaveNotice}
     <p className="sr-only" aria-live="polite">{boardId ? levelText.opened(levels.path.at(-1)!.title) : ''}</p>
     {feedback && <RequestFeedback request={feedback} onOpenCard={onOpenCard} />}
-    {outboxLoading ? <p className="team-wb-outbox-loading" role="status">{t('Lokale Änderungen werden geprüft…')}</p> : outbox.length ?
-      <section className="team-wb-outbox" aria-label={t('Ausstehende lokale Whiteboard-Änderungen')}><header><h4>{t('Ausstehende Änderungen')}</h4><p>{t('Diese Entwürfe sind geschützt lokal gespeichert, aber noch nicht vom Host bestätigt. Ein erneuter Versand erfolgt nur nach deinem Klick.')}</p></header>
-        <ul>{outbox.map((item) => <li key={item.mutationId}><div><strong>{outboxSummary(t, item.operation)}</strong>
-          <span className={`team-wb-outbox-state state-${item.state}`}>{item.state === 'conflict' ? t('Konflikt mit Host-Stand') : item.state === 'uncertain' ? t('Antwort unklar') : t('Host-Bestätigung offen')}</span>
-          <small>{unsupported(item.operation) ? t('Der Host unterstützt diese Änderung gerade nicht.')
+    {outboxLoading ? <p className="team-wb-outbox-loading" role="status">{t('Lokale Änderungen werden geprüft…')}</p> : unsettled.length ?
+      <section className="team-wb-outbox" aria-label={t('Nicht gespeicherte Änderungen')}><header><h4>{t('Nicht gespeicherte Änderungen')}</h4><p>{t('Sie liegen nur auf diesem Gerät. Dein Team sieht sie noch nicht.')}</p></header>
+        <ul>{unsettled.map((item) => <li key={item.mutationId}><div><strong>{outboxSummary(t, item.operation, outboxName)}</strong>
+          <span className={`team-wb-outbox-state state-${item.state}`}>{item.state === 'conflict' ? t('Inzwischen anders geändert') : item.state === 'uncertain' ? t('Antwort unklar') : t('Noch nicht bestätigt')}</span>
+          <small>{unsupported(item.operation) ? t('Der Team-Server kennt diese Änderung noch nicht.')
             : item.operation.kind === 'sync-board-cards' && item.state === 'conflict'
               ? t('Die Kartenauswahl ist nicht mehr aktuell. Prüfe das Board vor einer neuen Übernahme.')
             : item.operation.kind === 'delete-board' && item.state === 'conflict' ? levelText.teamChanged
             : item.operation.kind === 'move-items' && item.state === 'conflict' ? levelText.moveAgain
             : item.operation.kind === 'take-back' && item.state === 'conflict' ? hints.stepConflict
             : item.state === 'conflict' ? usesTeamColumns(item.operation)
-              ? t('Die Spalte oder Reihenfolge hat sich geändert. Prüfe den Host-Stand und wiederhole die Änderung bei Bedarf auf der Fläche.')
-              : t('Prüfe zuerst die aktuelle Box oder Verbindung. Derselbe Versuch kann erneut abgewiesen werden.')
-            : t('Die Original-ID bleibt für eine sichere Wiederholung erhalten.')}</small>
+              ? t('Die Spalte oder Reihenfolge hat sich geändert. Wiederhole die Änderung auf der Fläche, wenn du sie noch brauchst.')
+              : t('Jemand im Team war schneller. Auf der Fläche siehst du den neuen Stand.')
+            : t('Du kannst sie noch einmal senden. Sie wird nicht doppelt gespeichert.')}</small>
           {(item.operation.kind === 'create-node' || item.operation.kind === 'update-node') &&
             (item.operation.title !== undefined || item.operation.description !== undefined) ?
-            <details className="team-wb-outbox-review"><summary>{t('Lokale Fassung ansehen')}</summary>
-              <p>{t('Diese Werte liegen nur in deiner geschützten lokalen Warteliste. Du kannst sie zum Abgleich mit dem Host-Stand kopieren.')}</p>
+            <details className="team-wb-outbox-review"><summary>{t('Meine Fassung ansehen')}</summary>
+              <p>{t('Nur du siehst diesen Text. Kopiere ihn, wenn du ihn behalten willst.')}</p>
               {item.operation.title !== undefined ? <label>{t('Titel')}<input readOnly value={item.operation.title} /></label> : null}
               {item.operation.description !== undefined ? <label>{t('Beschreibung')}<textarea readOnly value={item.operation.description} rows={4} /></label> : null}
             </details> : null}</div>
           <div className="team-wb-outbox-actions"><button type="button" disabled={!canEdit || stale || connection !== 'live' || busy || Boolean(outboxBusyId)
             || unsupported(item.operation)} onClick={() => void retryOutbox(item)}>
-            {outboxBusyId === item.mutationId ? t('Prüft…') : item.state === 'conflict' ? t('Mit Original-ID erneut prüfen') : t('Erneut senden')}</button>
-            {discardConfirmId === item.mutationId ? <><button type="button" className="team-wb-danger" disabled={busy || Boolean(outboxBusyId)} onClick={() => void discardOutbox(item)}>{t('Lokal endgültig verwerfen')}</button>
+            {outboxBusyId === item.mutationId ? t('Prüft…') : item.state === 'conflict' ? t('Noch einmal versuchen') : t('Erneut senden')}</button>
+            {discardConfirmId === item.mutationId ? <><button type="button" className="team-wb-danger" disabled={busy || Boolean(outboxBusyId)} onClick={() => void discardOutbox(item)}>{t('Endgültig verwerfen')}</button>
               <button type="button" disabled={busy || Boolean(outboxBusyId)} onClick={() => setDiscardConfirmId('')}>{t('Abbrechen')}</button></>
-              : <button type="button" disabled={busy || Boolean(outboxBusyId)} onClick={() => setDiscardConfirmId(item.mutationId)}>{t('Lokal verwerfen…')}</button>}</div>
+              : <button type="button" disabled={busy || Boolean(outboxBusyId)} onClick={() => setDiscardConfirmId(item.mutationId)}>{t('Verwerfen…')}</button>}</div>
         </li>)}</ul></section> : null}
     {unsentText && <div className="team-wb-unsent" role="alert">
       <strong>{t('Neuere Eingabe noch nicht gesichert')}</strong>
-      <p>{t('Die lokale Warteliste enthält den früheren Stand. Kopiere deine neuere Eingabe vor dem Verlassen.')}</p>
+      <p>{t('Gesichert ist nur dein früherer Text. Kopiere den neueren, bevor du weggehst.')}</p>
       <label>{t('Titel')}<input readOnly value={unsentText.title} /></label>
       <label>{t('Beschreibung')}<textarea readOnly value={unsentText.description} /></label>
       <button type="button" className="secondary-button" onClick={() => {
@@ -1744,7 +1835,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
       }}>{t('Neuere Eingabe verwerfen')}</button>
     </div>}
     {pending && !busy ? <div className="team-wb-unsaved" role="status">{t('Änderung nicht bestätigt.')}
-      {(usesTeamColumns(pending.operation) || pending.operation.kind === 'sync-board-cards') && <span>{outboxSummary(t, pending.operation)}</span>}
+      {(usesTeamColumns(pending.operation) || pending.operation.kind === 'sync-board-cards') && <span>{outboxSummary(t, pending.operation, outboxName)}</span>}
       <button type="button" disabled={busy || !writable || unsupported(pending.operation)}
         onClick={() => void submit(pending.operation, pending.operation.kind === 'create-node' || pending.operation.kind === 'update-node')}>{t('Erneut senden')}</button>
       <button type="button" disabled={busy} onClick={discardAndReload}>{t('Entwurf verwerfen und Stand laden')}</button></div> : promotionMutationId ? <div className="team-wb-unsaved" role="status">{t('Kartenfreigabe noch ungeklärt.')}
@@ -1837,7 +1928,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
             }
             chooseNode(source, event.target instanceof HTMLElement && (event.target.tagName === 'STRONG' || event.detail === 2));
           }}
-          onNodeDragStart={() => { dragStart.current = snapshot; }}
+          onNodeDragStart={() => { dragStart.current = snapshot; setOvertaken(null); }}
           onNodeDrag={previewDrag}
           onNodeDragStop={finishDrag}
           onEdgeClick={(_event, edge) => { if (comparing || edgeDraft || !mayLeave()) return; connector.stop(); const source = snapshot.edges.find((item) => item.id === edge.id); if (!source) return;

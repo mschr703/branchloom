@@ -473,7 +473,7 @@ it('does not rebase a local Whiteboard text edit over a colleague edit to the sa
       description: 'Local context', base: { description: '' },
     } }));
     expect(description.value).toBe('Local context');
-    expect(view.host.textContent).toContain('Eine geschützte lokale Kopie ist nicht bestätigt');
+    expect(view.host.textContent).toContain('Dein Entwurf bleibt hier');
   } finally { await view.cleanup(); }
 });
 
@@ -524,7 +524,7 @@ it('retains an uncertain mutation ID for deliberate retry and refreshes from coo
     await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(description, 'Unsent edit');
       description.dispatchEvent(new Event('input', { bubbles: true })); });
     await waitForAutoSave();
-    expect(view.host.textContent).toContain('Eine geschützte lokale Kopie ist nicht bestätigt');
+    expect(view.host.textContent).toContain('Dein Entwurf bleibt hier');
     await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="accepted"]')!.click());
     expect(view.host.textContent).toContain('Änderung nicht bestätigt. Erneut senden');
     await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="draft"]')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
@@ -549,7 +549,7 @@ it('restores a protected uncertain mutation after remount and retries only on an
     await waitForAutoSave();
     expect(stored).toHaveLength(1);
     expect(first.host.textContent).toContain('Antwort unklar');
-    expect(first.host.textContent).toContain('geschützten lokalen Warteliste');
+    expect(first.host.textContent).toContain('Deine Änderung ist noch nicht gespeichert');
   } finally { await first.cleanup(); }
 
   const second = setup();
@@ -573,7 +573,7 @@ it('keeps a conflicting mutation local until explicit retry or two-step discard'
   view.listOutbox.mockResolvedValue([item]);
   view.mutate.mockRejectedValue(new Error('409 revision conflict'));
   try { await view.render();
-    expect(view.host.textContent).toContain('Konflikt mit Host-Stand');
+    expect(view.host.textContent).toContain('Inzwischen anders geändert');
     expect(view.mutate).not.toHaveBeenCalled();
     await act(async () => view.host.querySelector<HTMLElement>('.team-wb-outbox-review summary')!.click());
     expect(view.host.querySelector<HTMLInputElement>('.team-wb-outbox-review input')?.value).toBe('New title');
@@ -584,9 +584,9 @@ it('keeps a conflicting mutation local until explicit retry or two-step discard'
     await act(async () => view.host.querySelector<HTMLButtonElement>('.team-wb-outbox-actions button')!.click());
     expect(view.mutate).toHaveBeenCalledWith({ workspaceId: 'w', projectId: 'p', expectedMemberId: 'owner-member',
       mutationId: item.mutationId, operation: item.operation });
-    expect(view.host.textContent).toContain('Konflikt mit Host-Stand');
+    expect(view.host.textContent).toContain('Inzwischen anders geändert');
     expect(view.host.textContent).not.toContain('Host hat die Änderung bestätigt');
-    const discard = [...view.host.querySelectorAll<HTMLButtonElement>('.team-wb-outbox-actions button')].find((button) => button.textContent?.includes('Lokal verwerfen'))!;
+    const discard = [...view.host.querySelectorAll<HTMLButtonElement>('.team-wb-outbox-actions button')].find((button) => button.textContent === 'Verwerfen…')!;
     await act(async () => discard.click());
     expect(view.discardOutbox).not.toHaveBeenCalled();
     await act(async () => view.host.querySelector<HTMLButtonElement>('.team-wb-outbox-actions .team-wb-danger')!.click());

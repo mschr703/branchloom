@@ -140,7 +140,7 @@ import type { TeamManagerCheck, TeamManagerProof } from '../shared/team-manager-
 import { listTeamManagerReplies, requestTeamManagerReply, teamManagerReplySource } from './team-manager-replies';
 import { withModelCalls } from './model-calls';
 import { executePlanner, type PlannerExecutor } from './workflow-planner';
-import type { TeamPlanBundleInput, TeamWhiteboardSelectionMember } from '../shared/team-whiteboard';
+import type { TeamPlanBundleInput, TeamWhiteboardMove, TeamWhiteboardMutationResult, TeamWhiteboardOperation, TeamWhiteboardSelectionMember } from '../shared/team-whiteboard';
 import { activeTailnetIPv4, isTailnetIPv4 } from './team-review-tailnet';
 import { TeamMemberTransferStore, type MemberTransferManifest } from './team-member-transfer-store';
 import { assertProjectCanStart, PROJECT_PAUSE_MESSAGE } from './project-pause';
@@ -1024,8 +1024,9 @@ export class TeamCoordinatorHttp {
         const result = applyTeamWhiteboardMutation(this.store, { credential: actorCredential,
           projectId: whiteboardMutations[1]!, mutationId: value.mutationId as string,
           operation: value.operation });
+        const moved = result.repeated ? undefined : this.whiteboardMove(whiteboardMutations[1]!, actorCredential, value.operation as TeamWhiteboardOperation, result);
         reply(response, 200, result);
-        if (!result.repeated) this.broadcastWhiteboardRevision(whiteboardMutations[1]!, result.revision);
+        if (!result.repeated) this.broadcastWhiteboardRevision(whiteboardMutations[1]!, result.revision, moved);
         return;
       }
       if (whiteboardPromotionPreview && request.method === 'POST') {
@@ -2082,11 +2083,18 @@ export class TeamCoordinatorHttp {
     }
   }
 
-  private broadcastWhiteboardRevision(projectId: string, revision: number): void {
+  private broadcastWhiteboardRevision(projectId: string, revision: number, moved?: TeamWhiteboardMove): void {
     this.liveState.whiteboardLastRevision.set(projectId, revision);
     for (const subscriber of this.liveState.whiteboardSubscribers) {
-      if (subscriber.projectId === projectId) this.sendWhiteboard(subscriber, 'revision', { revision });
+      if (subscriber.projectId === projectId) this.sendWhiteboard(subscriber, 'revision', { revision, ...(moved && { moved }) });
     }
+  }
+
+  /** Someone who was moving the same box at that moment gets to know why it lies elsewhere. */
+  private whiteboardMove(projectId: string, credentialValue: string, operation: TeamWhiteboardOperation, { node }: TeamWhiteboardMutationResult): TeamWhiteboardMove | undefined {
+    if (!node || !(operation.kind === 'place-node' || (operation.kind === 'update-node' && (operation.x !== undefined || operation.y !== undefined)))) return undefined;
+    const { id: memberId, displayName } = requireTeamProjectCapability(this.store.db, credentialValue, projectId, 'read');
+    return { nodeId: node.id, memberId, displayName, x: node.x, y: node.y };
   }
 
   private matching(projectId: string, cardId: string): DraftSubscriber[] {

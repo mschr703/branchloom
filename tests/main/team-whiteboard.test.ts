@@ -192,6 +192,26 @@ it('parses a bounded busy-team selection event above the former 32 KiB limit', a
   expect(received).toEqual([{ type: 'selection', members }]);
 });
 
+it('reads who moved a box, and leaves out what it cannot check', async () => {
+  const projectId = randomUUID(), clientId = randomUUID();
+  const moved = { nodeId: randomUUID(), memberId: randomUUID(), displayName: 'Ben', x: 40, y: -500 };
+  const frames = [moved, undefined, null, 'Ben', { ...moved, nodeId: 'box' }, { ...moved, memberId: 7 }, { ...moved, displayName: '' }, { ...moved, displayName: 'B'.repeat(500) },
+    { ...moved, x: '40' }, { ...moved, y: null }, { ...moved, extra: 'ignored' }]
+    .map((move, revision) => `event: revision\ndata: ${JSON.stringify({ revision, moved: move })}\n\n`);
+  const controller = new AbortController();
+  const received: unknown[] = [];
+  const request = async () => new Response(new ReadableStream<Uint8Array>({
+    start(stream) { stream.enqueue(new TextEncoder().encode(frames.join(''))); },
+  }), { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+  const client = new TeamRemoteClient({ get: async () => ({ coordinatorUrl: 'http://127.0.0.1:12345', credential: 'a'.repeat(43) }) } as unknown as TeamConnectionStore,
+    {} as TeamJoinAttemptStore, request as typeof fetch);
+  await client.streamWhiteboard({ workspaceId: randomUUID(), projectId, clientId }, (event) => {
+    received.push(event);
+    if (received.length === frames.length) controller.abort();
+  }, controller.signal);
+  expect(received).toEqual(frames.map((_, revision) => ({ type: 'revision', revision, ...([0, 10].includes(revision) && { moved }) })));
+});
+
 it('promotes only an admin-confirmed exact draft preview to one task without launching an agent', async () => {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-team-promotion-'));
   roots.push(root);

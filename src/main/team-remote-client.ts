@@ -111,7 +111,7 @@ import { checkedDescriptionReceipt, checkedDescriptionRequest, checkedDescriptio
 import type { TeamCardDraft } from './team-card-draft';
 import type { TeamCardPlanningDecisionList, TeamCardPlanningRequest, TeamCardPlanningSource } from './team-card-planning-requests';
 import type { TeamPlanBundleInput, TeamPlanBundlePreview, TeamPlanBundleRequest, TeamPlanBundleResult,
-  TeamPlanRequest, TeamPlanRequestResult, TeamWhiteboardMutationResult, TeamWhiteboardOperation, TeamWhiteboardSelectionMember,
+  TeamPlanRequest, TeamPlanRequestResult, TeamWhiteboardMove, TeamWhiteboardMutationResult, TeamWhiteboardOperation, TeamWhiteboardSelectionMember,
   TeamWhiteboardSnapshot, TeamWhiteboardStreamEvent, TeamWhiteboardPromotionPreview,
   TeamWhiteboardPromotionResult } from '../shared/team-whiteboard';
 import { TeamDraftOutboxStore, type OwnedTeamDraftUpdate, type PendingTeamDraftUpdate,
@@ -360,6 +360,14 @@ export type TeamDraftStreamEvent =
 
 function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
+}
+
+/** Only says who moved a box. Without it, or with something unknown in it, the new state still counts. */
+function whiteboardMove(value: unknown): TeamWhiteboardMove | null {
+  const { nodeId, memberId, displayName, x, y } = record(value) ?? {};
+  return typeof nodeId === 'string' && UUID.test(nodeId) && typeof memberId === 'string' && UUID.test(memberId) &&
+    typeof displayName === 'string' && !!displayName.trim() && displayName.length <= 200 && Number.isFinite(x) && Number.isFinite(y)
+    ? { nodeId, memberId, displayName, x: x as number, y: y as number } : null;
 }
 
 const invalidCoordination = 'Ungültige Team-Absprache.';
@@ -3810,7 +3818,8 @@ export class TeamRemoteClient {
             if (type === 'revision') {
               if (!item || !Number.isSafeInteger(item.revision) || Number(item.revision) < 0)
                 throw new Error('Invalid Whiteboard event.');
-              onEvent({ type: 'revision', revision: item.revision as number });
+              const moved = whiteboardMove(item.moved);
+              onEvent({ type: 'revision', revision: item.revision as number, ...(moved && { moved }) });
             } else if (type === 'selection') {
               if (!item || !Array.isArray(item.members) || item.members.length > 100 ||
                 item.members.some((member: unknown) => !record(member) ||

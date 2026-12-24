@@ -155,6 +155,7 @@ const operations: TeamWhiteboardOperation[] = [
   { kind: 'delete-board', id: 'sub', expectedRevision: 1, contents: 2 }, { kind: 'take-back', id: 'step' }, { kind: 'create-column', title: 'Gemüse', x: 0, y: 0 },
   { kind: 'update-column', id: 'free', expectedUpdatedAt: at, title: 'Gemüse' }, { kind: 'delete-column', id: 'free', expectedUpdatedAt: at },
   { kind: 'place-node', id: 'draft', expectedRevision: 1, expectedBoardRevision: 4, sectionId: 'free', x: 0, y: 0 }, { kind: 'place-node', id: 'draft', expectedRevision: 1, expectedBoardRevision: 4, sectionId: null, x: 0, y: 0 },
+  { kind: 'update-node', id: 'draft', expectedRevision: 1, x: 5 }, { kind: 'update-node', id: 'gone', expectedRevision: 1, x: 5 }, { kind: 'update-column', id: 'free', expectedUpdatedAt: at, x: 5 },
   { kind: 'create-edge', sourceId: 'draft', targetId: 'plan' }, { kind: 'update-edge', id: 'open', expectedRevision: 1, label: 'Säen' }, { kind: 'delete-edge', id: 'open', expectedRevision: 1 }, { kind: 'change-set', changes: [] },
 ] as TeamWhiteboardOperation[];
 
@@ -163,18 +164,18 @@ it.each(languages)('lists every change that still waits for the host in %s', asy
   const host = await open(language, { pendingTeamWhiteboardMutations: async () => waiting, discardTeamWhiteboardMutation: refuse('Whiteboard change is still being sent.') });
   expect(host.querySelectorAll('.team-wb-outbox li')).toHaveLength(waiting.length);
   expect(rest(host, language)).toEqual([]);
-  await pressText(host, say(language, 'Lokal verwerfen…'));
+  await pressText(host, say(language, 'Verwerfen…'));
   expect(rest(host, language)).toEqual([]);
-  await pressText(host, say(language, 'Lokal endgültig verwerfen'));
-  expect(host.querySelector('[role="alert"]')!.textContent).toBe(say(language, 'Lokale Änderung konnte nicht verworfen werden: {0}', told(language, 'Whiteboard change is still being sent.')));
+  await pressText(host, say(language, 'Endgültig verwerfen'));
+  expect(host.querySelector('[role="alert"]')!.textContent).toBe(say(language, 'Die Änderung konnte nicht verworfen werden: {0}', told(language, 'Whiteboard change is still being sent.')));
   expect(rest(host, language)).toEqual([]);
 });
 
-it.each([['de', 'Lokale ausstehende Änderungen können nicht gelesen werden: Die gespeicherten Whiteboard-Änderungen konnten nicht entschlüsselt werden.'],
-  ['en', 'Pending local changes cannot be read: Saved team Whiteboard changes could not be decrypted.'],
-  ['fr', 'Impossible de lire les modifications locales en attente : Impossible de déchiffrer les modifications enregistrées du tableau blanc.'],
-  ['zh-CN', '无法读取本地待发送的更改：无法解密已保存的白板更改。'],
-  ['ru', 'Не удалось прочитать локальные неотправленные изменения: Не удалось расшифровать сохранённые изменения холста.']] as const)('explains in %s why the waiting changes cannot be read', async (language, shown) => {
+it.each([['de', 'Nicht gespeicherte Änderungen können nicht gelesen werden: Die gespeicherten Whiteboard-Änderungen konnten nicht entschlüsselt werden.'],
+  ['en', 'Unsaved changes cannot be read: Saved team Whiteboard changes could not be decrypted.'],
+  ['fr', 'Impossible de lire les modifications non enregistrées : Impossible de déchiffrer les modifications enregistrées du tableau blanc.'],
+  ['zh-CN', '无法读取未保存的更改：无法解密已保存的白板更改。'],
+  ['ru', 'Не удалось прочитать несохранённые изменения: Не удалось расшифровать сохранённые изменения холста.']] as const)('explains in %s why the waiting changes cannot be read', async (language, shown) => {
   const host = await open(language, { pendingTeamWhiteboardMutations: refuse('Saved team Whiteboard changes could not be decrypted.') });
   // French keeps its colons and question marks on the line with a narrow space.
   expect([...host.querySelectorAll('[role="alert"]')].map(item => item.textContent!.replace(/[\u00a0\u202f]/g, ' '))).toContain(shown);
@@ -188,7 +189,7 @@ it.each(languages)('keeps an unsaved text and says why it was refused in %s', as
   expect(rest(host, language)).toEqual([]);
   await settled();
   expect(host.querySelector('.team-wb-error')!.textContent).toBe(say(language,
-    '{0} Eine geschützte lokale Kopie ist nicht bestätigt. Der Entwurf bleibt hier; erneut senden oder bewusst verwerfen.', told(language, reason)));
+    '{0} Dein Entwurf bleibt hier. Sende ihn noch einmal oder verwirf ihn.', told(language, reason)));
   expect(host.textContent).toContain(say(language, 'Entwurf verwerfen und Stand laden'));
   expect(rest(host, language)).toEqual([]);
   await press(host, '[data-node="plan"]');

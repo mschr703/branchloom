@@ -28,9 +28,15 @@
 
   :root:not([data-motion='reduced']) .team-shared-whiteboard .team-wb-node { transition: box-shadow 150ms ease, border-color 150ms ease; }
 
+  :root:not([data-motion='reduced']) .team-wb-node.wb-arrived { animation: wb-arrived 1.5s ease-out forwards; }
+  @keyframes wb-arrived { 0% { outline-offset: 12px; } 14%, 60% { outline-color: var(--accent); outline-offset: 4px; } to { outline-color: transparent; outline-offset: 4px; } }
+
   @keyframes wb-panel-enter { from { opacity: .4; translate: 0 -3px; } }
 }
 
 /* A lifted box reads as lifted without any movement of its own. */
 .wb-view .react-flow__node-default.wb-node.dragging,
 .team-shared-whiteboard .team-wb-node.dragging { box-shadow: 0 8px 20px rgb(20 20 22 / 14%) !important; }
+
+/* A box that was just placed stands out for a moment. Nothing opens beside the canvas, so the next one can follow at once. */
+.team-wb-node.wb-arrived { outline: 2px solid var(--accent); outline-offset: 4px; }

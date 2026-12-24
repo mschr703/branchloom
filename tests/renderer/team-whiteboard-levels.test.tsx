@@ -394,7 +394,7 @@ describe('sub-boards in the team view', () => {
     older = true;
     waiting = [{ mutationId: randomUUID(), state: 'uncertain', operation: { kind: 'delete-board', id: automat.id, expectedRevision: automat.revision, contents: 0 } }];
     await open();
-    expect(find('.team-wb-outbox')!.textContent).toContain('unterstützt diese Änderung gerade nicht');
+    expect(find('.team-wb-outbox')!.textContent).toContain('kennt diese Änderung noch nicht');
     expect(button('Erneut senden', find('.team-wb-outbox')!)!.disabled).toBe(true);
   });
 

@@ -17,7 +17,7 @@ import { MAX_FULL_TEAM_BOARD_CARDS, MAX_WHITEBOARD_NODES } from '../../src/share
 import { acceptTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace, revokeTeamMember,
   setTeamCapabilityGrant } from '../../src/main/team-workspace';
 import { createWhiteboardNode, createWhiteboardSection } from '../../src/main/whiteboard';
-import type { TeamWhiteboardOperation } from '../../src/shared/team-whiteboard';
+import type { TeamWhiteboardOperation, TeamWhiteboardStreamEvent } from '../../src/shared/team-whiteboard';
 
 function syntheticOutbox(root: string) {
   return new TeamWhiteboardOutboxStore(root, {
@@ -365,6 +365,36 @@ it('keeps the original command queued if a receipt names a different project or 
     { section: { ...target, projectId: randomUUID() } });
   await rejected(move, { node: { ...draft, revision: 1, sectionId: randomUUID() } });
   await rejected(move, { node: { ...draft, revision: 1, sectionId: target.id, x: 100001 } });
+});
+
+it('tells everyone who moved a box and where it lies now, but not who changed its text', async () => {
+  const { store, projectId, server, owner, editor } = fixture();
+  const scope = { projectId, workspaceId: owner.workspaceId };
+  const base = await server.start();
+  const client = (credential: string, memberId: string) =>
+    new TeamRemoteClient({ get: async () => ({ coordinatorUrl: base, credential, memberId }) } as unknown as TeamConnectionStore, {} as TeamJoinAttemptStore);
+  const host = client(owner.credential, owner.owner.id), guest = client(editor.credential, editor.member.id);
+  const send = (operation: TeamWhiteboardOperation) => guest.mutateWhiteboard({ ...scope, operation, mutationId: randomUUID() });
+  const events: TeamWhiteboardStreamEvent[] = [];
+  const abort = new AbortController();
+  const stream = host.streamWhiteboard({ ...scope, clientId: randomUUID() }, event => { if (event.type === 'revision') events.push(event); }, abort.signal);
+  const last = (revision: number) => vi.waitFor(() => { expect(events.at(-1)).toMatchObject({ revision }); return events.at(-1); });
+  const mover = { memberId: editor.member.id, displayName: editor.member.displayName };
+  try {
+    await last(0);
+    const box = (await send({ kind: 'create-node', title: 'Versand', x: 0, y: 0 })).node!;
+    expect(await last(1)).toEqual({ type: 'revision', revision: 1 });
+    // The host rounds. Everyone gets the place it has saved.
+    const moved = (await send({ kind: 'update-node', id: box.id, expectedRevision: box.revision, x: 40.4, base: { x: 0 } })).node!;
+    expect(await last(2)).toEqual({ type: 'revision', revision: 2, moved: { nodeId: box.id, ...mover, x: moved.x, y: 0 } });
+    const written = (await send({ kind: 'update-node', id: box.id, expectedRevision: moved.revision, title: 'Versand heute' })).node!;
+    expect(await last(3)).toEqual({ type: 'revision', revision: 3 });
+    const column = (await send({ kind: 'create-column', title: 'Ablauf', x: 500, y: 0 })).section!;
+    await last(4);
+    const placed = (await send({ kind: 'place-node', id: box.id, expectedRevision: written.revision, expectedBoardRevision: 4, sectionId: column.id, x: 1, y: 1 })).node!;
+    expect(placed.x).toBeGreaterThan(500);
+    expect(await last(5)).toEqual({ type: 'revision', revision: 5, moved: { nodeId: box.id, ...mover, x: placed.x, y: placed.y } });
+  } finally { abort.abort(); await stream; await server.close(); store.close(); }
 });
 
 it('streams committed revisions to another member and recovers a lost placement receipt across restart', async () => {

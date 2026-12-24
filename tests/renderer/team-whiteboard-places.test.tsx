@@ -364,7 +364,7 @@ describe('places an agent suggests for cards beside the shared whiteboard', () =
     await click(button('Vorschlag holen · 2'));
     loses = true;
     await click(button('Übernehmen · 1'));
-    expect(find('.team-wb-error')!.textContent).toContain('Host-Bestätigung offen');
+    expect(find('[role=alert]')!.textContent).toContain('noch nicht gespeichert');
     expect(find('.wb-proposal')).toBeNull();
     expect(listed()).toEqual(['Rechnung']);
     // The answer is used up, so the same cards are not offered a second time.

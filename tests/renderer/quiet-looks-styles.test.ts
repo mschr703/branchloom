@@ -50,6 +50,11 @@ it('lays a message of the shared whiteboard over the canvas, so that nothing bel
   expect(look('.team-wb-heading').position).toBe('relative');
   expect(look('.team-wb-notice').position).toBe('absolute');
   expect(look('.team-wb-notice').pointerEvents).toBe('none');
+  // The names of the others stand at the top too. They would cover the end of the message.
+  const top = () => parseInt(look('.team-shared-whiteboard').getPropertyValue('--notice-top') || '16', 10);
+  expect(top()).toBe(16);
+  document.querySelector('.team-shared-whiteboard')!.insertAdjacentHTML('beforeend', '<div class="team-wb-presence"></div>');
+  expect(top()).toBeGreaterThan(50);
 });
 
 it('keeps the words of a switch beside it', () => {

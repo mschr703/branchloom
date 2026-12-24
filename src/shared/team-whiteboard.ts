@@ -175,8 +175,17 @@ export interface TeamWhiteboardSelectionMember {
   nodeIds: string[];
 }
 
+/** Who put a box where it lies now. A host before this version leaves it out. */
+export interface TeamWhiteboardMove {
+  nodeId: string;
+  memberId: string;
+  displayName: string;
+  x: number;
+  y: number;
+}
+
 export type TeamWhiteboardStreamEvent =
-  | { type: 'revision'; revision: number }
+  | { type: 'revision'; revision: number; moved?: TeamWhiteboardMove }
   | { type: 'selection'; members: TeamWhiteboardSelectionMember[] };
 
 export type TeamWhiteboardWindowEvent =
