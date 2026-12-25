@@ -279,6 +279,21 @@ describe('fetching without a window', () => {
     expect(await goesOn()).toBe(false);
   });
 
+  it('does not wait for something that outlives Git and still holds its output', async () => {
+    const { root, store, project, path, started } = await hanging(), over = join(root, 'over');
+    // Its own shell is gone, so Windows no longer knows that it belongs to Git. It ends by itself when the test is over.
+    const outlives = `( (for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do [ -e ${quote(over)} ] && exit; sleep 1; done) & )`;
+    const alive = `while :; do echo . >> ${quote(join(root, 'alive'))}; sleep 0.1; done`;
+    git(path, 'config', 'core.sshCommand', quote(program(root, 'ssh', `${outlives}\n${alive}`)));
+    const timers = vi.spyOn(globalThis, 'setTimeout'), attempt = fetchRemote(store, project.id);
+    await started();
+    const limit = timers.mock.calls.find(([, wait]) => wait === 90_000)![0];
+    timers.mockRestore();
+    limit();
+    try { expect(await Promise.race([attempt, new Promise(resolve => setTimeout(resolve, 10_000, 'still waiting'))])).toMatchObject({ problem: 'offline' }); }
+    finally { writeFileSync(over, ''); await attempt; }
+  });
+
   it('ends a running fetch when the app closes and does not call that a failure', async () => {
     const { store, project, save, started, goesOn } = await hanging();
     save({ autoFetch: true });

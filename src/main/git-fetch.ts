@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import type { GitFetchProblem, GitFetchState } from '../shared/git-defaults';
 import { checkedOutRef, defaultsOf, enabledFetches, fetchStateOf, git, repositoryOf, saveFetchState, type Repository } from './git-defaults';
 import { fetchEnvironment } from './git-fetch-environment';
+import { letGoOnceStopped } from './stopped-output';
 import type { StudioStore } from './store';
 import { gitOptions } from './worktree-inspection';
 
@@ -47,7 +48,8 @@ export function talk(repository: Repository, args: string[], { automatic, timeou
     // A group of its own outside Windows, so that it can be ended as a whole.
     const child = spawn('git', args, { cwd: repository.root, env, stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true, detached: process.platform !== 'win32' });
     let message = '', early: GitTalk['early'] = null;
-    const stop = (reason: 'ended' | 'late') => { early ??= reason; endTree(child); };
+    const release = letGoOnceStopped(child, () => early !== null);
+    const stop = (reason: 'ended' | 'late') => { early ??= reason; endTree(child); release(); };
     const entry = { end: () => stop('ended') }, limit = setTimeout(() => stop('late'), timeout);
     const finish = (code: number | null) => {
       clearTimeout(limit); processes.delete(entry); stopped?.removeEventListener('abort', entry.end);
