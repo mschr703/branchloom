@@ -16,7 +16,7 @@ Die Einstellung erscheint nur, wenn Roblox Studio auf dem Computer installiert i
 - **Nur dieses Spiel.** Branchloom legt das Spiel fest, der Agent kann kein anderes ansprechen. Ist es nicht offen, zweimal offen oder läuft gerade das Testspiel, wartet die Karte in der Warteschlange. Ein direkter Start nennt den Grund.
 - **Vorher speichern.** Vor der ersten Änderung speichert Branchloom eine Fassung mit dem Titel der Karte und danach noch eine. Liegt das Spiel bei Roblox, geht es in Studio über den Versionsverlauf zurück. Liegt es als Datei auf dem Computer, schreibt Studio in diese Datei, und Branchloom legt von der Fassung vor der Karte eine Kopie an, höchstens 20 je Projekt. Wo sie liegt, steht im Bericht. Gelingt das Speichern nicht, ändert der Agent nichts.
 - **Selbst testen.** Der Startauftrag bittet den Agenten, das Testspiel zu starten, die Ausgabe zu lesen, Fehler zu beheben und das Testspiel zu beenden.
-- **Bericht.** Am Ende des Verlaufs steht, welche Skripte geändert wurden, wie oft getestet wurde und ob der Stand danach gespeichert ist.
+- **Bericht.** Am Ende des Verlaufs steht, welche Skripte im Editor geändert wurden, ob der Agent sonst im Spiel gearbeitet hat, wie oft getestet wurde und ob der Stand danach gespeichert ist.
 
 ## Was gesperrt bleibt
 

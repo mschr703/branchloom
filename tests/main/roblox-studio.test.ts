@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { removeFolder } from '../../src/main/remove-folder';
-import { RobloxStudio, setProjectStudio, studioPlace } from '../../src/main/roblox-studio';
+import { RobloxStudio, setProjectStudio, studioPlace, studioReport } from '../../src/main/roblox-studio';
 import { StudioStore } from '../../src/main/store';
 import { studioStandIn, type StandInPlace } from './roblox-studio-stand-in';
 
@@ -155,7 +155,23 @@ it('saves a version before the first change and after the last one, but not for 
   const saves = f.outside.read().calls.filter(call => call.name === 'save_place').map(call => call.arguments.notes);
   expect(saves).toEqual(['Branchloom: vor „Tische“', 'Branchloom: nach „Tische“']);
   expect(f.outside.read().studios[0]!.mode).toBe('Edit');
-  expect(summary).toEqual({ place: 'Synthetic Garden', scripts: ['game.ServerScriptService.Main', 'game.ServerScriptService.Seats'], plays: 1, backup: null, saved: true, playing: false });
+  expect(summary).toEqual({ place: 'Synthetic Garden', scripts: ['game.ServerScriptService.Main', 'game.ServerScriptService.Seats'], built: true, plays: 1, backup: null, saved: true, playing: false });
+  expect(studioReport(summary!)).toContain('2 Skripte geändert (game.ServerScriptService.Main, game.ServerScriptService.Seats), direkt im Spiel gearbeitet, 1-mal getestet.');
+});
+
+it.each([
+  // An agent can also write scripts with Luau, so the report must not claim that there are none. A failed call may have changed something before it failed.
+  ['execute_luau', { code: 'x' }, 'Roblox Studio, „Synthetic Garden“: direkt im Spiel gearbeitet, nicht im Spiel getestet.'],
+  ['execute_luau', { code: 'x', fails: true }, 'Roblox Studio, „Synthetic Garden“: direkt im Spiel gearbeitet, nicht im Spiel getestet.'],
+  ['insert_asset', { asset_id: 1 }, 'Roblox Studio, „Synthetic Garden“: direkt im Spiel gearbeitet, nicht im Spiel getestet.'],
+  ['start_stop_play', { is_start: true }, 'Roblox Studio, „Synthetic Garden“: 1-mal getestet.'],
+])('reports only what is known after %s %o', async (tool, args, line) => {
+  const f = fixture();
+  choose(f);
+  await f.studio.look();
+  f.studio.begin({ id: 'run', projectId: f.project.id, title: 'Tische' });
+  await f.studio.call('run', tool, args);
+  expect(studioReport((await f.studio.finish('run'))!).split('\n')[0]).toBe(line);
 });
 
 it('changes nothing when the version before could not be saved', async () => {

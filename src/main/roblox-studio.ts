@@ -78,9 +78,10 @@ export const studioNote = (place: string) => `The game “${place}” is open in
   + 'Never publish. Say in your final message which scripts and objects you changed in the game and what the test showed. If Studio does not answer, say so and do not describe work as done.';
 
 /** What a run did there, as the last lines of its history. */
-export function studioReport({ place, scripts, plays, backup, saved, playing }: StudioSummary): string {
-  return [`Roblox Studio, „${place}“: ${scripts.length ? `${scripts.length === 1 ? 'ein Skript' : `${scripts.length} Skripte`} geändert (${scripts.slice(0, 12).join(', ')}${scripts.length > 12 ? ', …' : ''})` : 'keine Skripte über den Editor geändert'}`
-    + `, ${plays ? `${plays}-mal getestet` : 'nicht im Spiel getestet'}.`,
+export function studioReport({ place, scripts, built, plays, backup, saved, playing }: StudioSummary): string {
+  const did = [...(scripts.length ? [`${scripts.length === 1 ? 'ein Skript' : `${scripts.length} Skripte`} geändert (${scripts.slice(0, 12).join(', ')}${scripts.length > 12 ? ', …' : ''})`] : []),
+    ...(built ? ['direkt im Spiel gearbeitet'] : []), plays ? `${plays}-mal getestet` : 'nicht im Spiel getestet'];
+  return [`Roblox Studio, „${place}“: ${did.join(', ')}.`,
   backup ? `Kopie von vorher: ${backup}` : 'Die Fassung von vorher steht im Versionsverlauf des Spiels.',
   ...(playing ? ['Das Testspiel läuft noch. Beende es in Studio.'] : []),
   ...(saved ? [] : ['Der Stand danach ist noch nicht gespeichert. Speichere das Spiel in Studio.'])].join('\n');
@@ -95,6 +96,8 @@ const reads = new Set(['script_read', 'script_search', 'script_grep', 'search_ga
  */
 const changes = new Set(['multi_edit', 'execute_luau', 'start_stop_play', 'character_navigation', 'user_keyboard_input', 'user_mouse_input', 'subagent',
   'insert_asset', 'generate_mesh', 'generate_material', 'generate_procedural_model', 'generate_texture', 'generate_scene', 'segment_mesh']);
+/** Of these the report knows more, or they only play. What the others changed, scripts included, stands only in the message of the agent. */
+const told = new Set(['multi_edit', 'start_stop_play', 'character_navigation', 'user_keyboard_input', 'user_mouse_input']);
 
 /** Claude Code loads the rest only when it needs them. These it needs on every card, and Studio itself marks its guides like this. */
 const AT_ONCE = 'anthropic/alwaysLoad';
@@ -124,8 +127,8 @@ function openPlaces(answer: StudioAnswer): FoundPlace[] {
   return [...places.values()];
 }
 
-/** What a run did in Studio, for its report. Null when it changed nothing. */
-export interface StudioSummary { place: string; scripts: string[]; plays: number; backup: string | null; saved: boolean; playing: boolean }
+/** What a run did in Studio, for its report. Null when it changed nothing. `scripts` are those changed in the editor, `built` means everything else in the game. */
+export interface StudioSummary { place: string; scripts: string[]; built: boolean; plays: number; backup: string | null; saved: boolean; playing: boolean }
 
 interface Run {
   id: string; projectId: string; title: string; place: StudioPlace;
@@ -271,7 +274,7 @@ export class RobloxStudio {
     const reason = this.wait(projectId);
     if (reason) throw new Error(reason);
     this.run = { id, projectId, title, place, over: new AbortController(), before: null,
-      summary: { place: place.name, scripts: [], plays: 0, backup: null, saved: false, playing: false } };
+      summary: { place: place.name, scripts: [], built: false, plays: 0, backup: null, saved: false, playing: false } };
   }
 
   /** The title of a team card is only known after the team server answered. */
@@ -298,6 +301,8 @@ export class RobloxStudio {
     try {
       if (changes.has(name)) await (run.before ??= this.saveBefore(run).catch(error => { run.before = null; throw error; }));
       const { id: studio } = await this.window(run);
+      // Before the answer, because a call can change something and fail afterwards.
+      if (changes.has(name) && !told.has(name)) run.summary.built = true;
       const answer = await this.connection().call(name, { ...args, studio_id: studio }, CALL_LIMIT, run.over.signal);
       if (!answer.isError) this.note(run, name, args);
       return answer;

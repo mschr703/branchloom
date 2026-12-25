@@ -41,6 +41,7 @@ function call(name, args) {
   if (name === 'list_roblox_studios') return state.raw ?? { studios: state.studios.slice(0, state.shows?.[asked++]).map(({ path, ...place }) => place) };
   const place = state.studios.find(item => item.id === args.studio_id);
   if (!place) return { error: 'No Studio with this ID.' };
+  if (args.fails) return { error: 'It stopped halfway.' };
   if (name === 'save_place') return save(place, state.save);
   if (name === 'start_stop_play') { place.mode = args.is_start ? 'Play' : 'Edit'; write(state); return args.is_start ? 'Game Started' : 'Game Stopped'; }
   return name + ' done in ' + place.name;
