@@ -22,11 +22,20 @@ Deine Nachricht wartet und geht von selbst raus, sobald der Lauf fertig ist. **Z
 
 War die App zu, bevor der Lauf fertig war, steht dort **Unterbrochen**. Du kannst trotzdem weiterschreiben. Claude Code erfährt davon und soll zuerst nachsehen, was schon fertig ist. Der Eintrag unter [Entscheidungen](DECISION_INBOX.md) ist mit deiner Nachricht erledigt.
 
+## Was Prüfer und Nachbesserung davon wissen
+
+Deine gesendeten Nachrichten gehören zum Auftrag der Karte. Schreibst du „Ja, passe den Test an“, obwohl die Beschreibung etwas anderes sagt, gilt die Nachricht. Das wissen die [Prüfer](DESIGN_CHECK.md#der-prüflauf), der Manager beim Nachschauen, die Nachbesserung und jeder weitere Schritt eines Workflows.
+
+- Es gehen nur Nachrichten mit, die der Agent bekommen hat. Was noch wartet, was du zurückgeholt hast und was der Agent geantwortet hat, geht nicht mit.
+- Änderst du danach Titel oder Beschreibung oder fängst neu an, gilt wieder die Karte. Die Nachricht ist dann als älter gekennzeichnet.
+- Hast du den Lauf zu einer Nachricht gestoppt, steht das dabei.
+- Zusammen gehen bis zu 8.000 Zeichen mit, die neuesten zuerst.
+
 ## Wenn das Gespräch fehlt
 
 Claude Code speichert seine Gespräche in seinem eigenen Ordner auf diesem Gerät und löscht alte nach einiger Zeit. Fehlt das Gespräch, sagt Branchloom das am Schreibfeld. Claude Code bekommt dann den ganzen [Auftrag der Karte](CARD_CONTEXT.md#was-der-agent-beim-start-bekommt) und deine letzten Nachrichten und liest den Stand der Dateien neu. Das gilt auch, wenn das Agentenprofil Gespräche nicht speichert.
 
-**Neu anfangen** startet jederzeit einen Lauf ohne das frühere Gespräch.
+**Neu anfangen** startet jederzeit einen Lauf ohne das frühere Gespräch und ohne deine früheren Nachrichten.
 
 ## Grenzen
 

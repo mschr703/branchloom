@@ -6,6 +6,7 @@ import { claudeRunArgs } from '../shared/agent-run-rights';
 import type { AgentPreset, Session, SessionState } from '../shared/types';
 import { agentBrowserPolicy } from './agent-browser-policy';
 import { agentCardMetadataEnabled } from './agent-card-metadata';
+import { cardTextHash } from './card-messages';
 import { claudeCommands } from './claude-commands';
 import { claudeConversationSaved } from './claude-conversation';
 import { keepsClaudeConversation } from './claude-jsonl';
@@ -56,14 +57,14 @@ const turnsTable = `CREATE TABLE IF NOT EXISTS card_conversation_turns (
     revision_id TEXT REFERENCES task_revisions(id) ON DELETE SET NULL,
     body TEXT NOT NULL CHECK(length(body) BETWEEN 1 AND ${CARD_TALK_LIMIT}),
     delivery TEXT NOT NULL CHECK(delivery IN ('started','submitted','prepared','uncertain')),
-    created_at TEXT NOT NULL, context_hash TEXT
+    created_at TEXT NOT NULL, context_hash TEXT, task_hash TEXT
   );`;
 
 /** Earlier versions allowed shorter messages. SQLite only changes such a rule with a new table. */
 function widenTurns(db: Database.Database): void {
   const saved = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='card_conversation_turns'").pluck().get() as string;
   if (saved.includes(`AND ${CARD_TALK_LIMIT})`)) return;
-  const names = 'id, project_id, card_id, session_id, revision_id, body, delivery, created_at, context_hash';
+  const names = 'id, project_id, card_id, session_id, revision_id, body, delivery, created_at, context_hash, task_hash';
   db.transaction(() => {
     db.exec(`ALTER TABLE card_conversation_turns RENAME TO card_conversation_turns_before; ${turnsTable}
       INSERT INTO card_conversation_turns (rowid, ${names}) SELECT rowid, ${names} FROM card_conversation_turns_before ORDER BY rowid;
@@ -86,6 +87,8 @@ export function installCardConversation(db: Database.Database): void {
   // Older messages remain readable, but an unknown launch configuration cannot be reused.
   const columns = db.pragma('table_info(card_conversation_turns)') as Array<{ name: string }>;
   if (!columns.some(column => column.name === 'context_hash')) db.exec('ALTER TABLE card_conversation_turns ADD COLUMN context_hash TEXT');
+  // Which text the card had when the message was sent. Unknown for older messages.
+  if (!columns.some(column => column.name === 'task_hash')) db.exec('ALTER TABLE card_conversation_turns ADD COLUMN task_hash TEXT');
   widenTurns(db);
   approvalKeys.set(db, randomBytes(32));
 }
@@ -342,10 +345,11 @@ export function sendCardMessage(store: StudioStore, runner: Runner, input: SendC
     throw new Error('Enter one line of plain text without terminal commands.');
   const turnId = randomUUID();
   const reserve = (sessionId: string | null, revisionId: string | null, contextHash: string | null = null) => {
+    const { title, description } = store.card(input.cardId);
     store.db.prepare(`INSERT INTO card_conversation_turns
-      (id, project_id, card_id, session_id, revision_id, body, delivery, created_at, context_hash) VALUES (?,?,?,?,?,?,?,?,?)`)
+      (id, project_id, card_id, session_id, revision_id, body, delivery, created_at, context_hash, task_hash) VALUES (?,?,?,?,?,?,?,?,?,?)`)
       .run(turnId, input.projectId, input.cardId, sessionId, revisionId, text, revisionId ? 'prepared' : 'uncertain',
-        new Date().toISOString(), contextHash);
+        new Date().toISOString(), contextHash, cardTextHash(title, description));
     // A waiting message that starts its run is no longer waiting, also when the app ends right now.
     if (sessionId) store.db.prepare('DELETE FROM card_waiting_messages WHERE card_id=? AND body=?').run(input.cardId, text);
   };
@@ -359,6 +363,9 @@ export function sendCardMessage(store: StudioStore, runner: Runner, input: SendC
       assertSafeModelContext([{ field: 'Title', text: card.title }, { field: 'Description', text: description }]);
       const updated = confirmTaskRevision(store, { projectId: card.projectId, cardId: card.id, title: card.title, description,
         reason: 'Change requested in the card conversation.', expectedContentRevision: revision });
+      // The description only gained this wish. Earlier messages still belong to it.
+      store.db.prepare('UPDATE card_conversation_turns SET task_hash=? WHERE card_id=? AND task_hash=?')
+        .run(cardTextHash(card.title, description), card.id, cardTextHash(card.title, card.description));
       reserve(null, updated.revisions[0]!.id);
     } else if (view.route === 'wait') {
       const body = [waitingMessage(store, card.id)?.text, text].filter(Boolean).join('\n\n');

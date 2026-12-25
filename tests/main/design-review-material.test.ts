@@ -45,8 +45,9 @@ describe('what a design reviewer gets', () => {
     card.store.db.prepare("UPDATE sessions SET state = 'running' WHERE id = ?").run(id);
     recordAgentHandoff(card.store, id, { new: 'Prices are larger now.', open: 'Dark mode is missing.' });
     card.store.finishSession(id, 'exited', 0);
+    card.write('Round them after all.');
     const text = await prompt();
-    for (const part of ['Shop page', 'Bigger prices.', 'Prices are readable from far away.', 'Corners are never round.', 'Prices are larger now.', 'Dark mode is missing.'])
+    for (const part of ['Shop page', 'Bigger prices.', '- Round them after all.', 'Prices are readable from far away.', 'Corners are never round.', 'Prices are larger now.', 'Dark mode is missing.'])
       expect(text).toContain(part);
     // This line asks the building agent for a file. A reviewer writes none.
     expect(text).not.toContain('BRANCHLOOM_DESIGN_SCREENSHOT');

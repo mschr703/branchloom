@@ -51,6 +51,7 @@ describe('a look of the manager', () => {
   it('judges a finished card by its change and quotes what it found', async () => {
     const id = criterion('Der Knopf ist grün.');
     await card.run(page);
+    card.write('Doch ohne Schatten.');
     answers = [{ cards: [{ id: 'C1', reason: 'Der Knopf ist jetzt grün.', points: [{ id: 'P1', state: 'met', source: 'files', quote: 'button { color: green }' }] }] }];
     now = Date.now() + 1_000;
     await look();
@@ -58,6 +59,7 @@ describe('a look of the manager', () => {
       points: [{ criterionId: id, text: 'Der Knopf ist grün.', state: 'met', source: 'files', quote: 'button { color: green }' }] }] }]);
     expect(prompts[0]).toContain('+button { color: green }');
     expect(prompts[0]).toContain('Der Knopf Bezahlen ist grün.');
+    expect(prompts[0]).toContain('- Doch ohne Schatten.');
     expect(cardWatchCheck(card.store, card.cardId)).toMatchObject({ state: 'fits', outdated: false, points: [{ criterionId: id, state: 'met' }] });
     now -= 60_000;
     card.store.db.prepare('UPDATE manager_watch_cards SET checked_at = ?').run(new Date(now).toISOString());

@@ -8,6 +8,7 @@ import * as launchers from '../../src/main/agent-launcher';
 import { cardConversation, createConversationCard, sendCardMessage } from '../../src/main/card-conversation';
 import { SessionRunner, type CardStart } from '../../src/main/cli';
 import { cardStartParts, composeStart } from '../../src/main/start-package';
+import { reviewTask } from '../../src/main/design-review-material';
 import { setDirectReviewRoute } from '../../src/main/direct-auto-review';
 import * as worktrees from '../../src/main/git-worktree';
 import { reserveCardSession } from '../../src/main/parallel-runs';
@@ -134,6 +135,8 @@ describe('local card conversation', () => {
     expect(prepared.turns.at(-1)).toMatchObject({ delivery: 'prepared', sessionId: null, revisionId: prepared.pendingRevisionId });
     expect(taskRevisionHistory(next, key).revisions[0]).toMatchObject({ sourceSessionId: second.sessionId, delivery: 'prepared' });
     expect(next.card(key.cardId).description).toContain('Use sentence case.');
+    // The description only gained this wish. It does not take back the ones before it.
+    expect(reviewTask(next, key.cardId).task.messages?.list).toBe('- Add a heading.\n- Make the heading compact.');
     await vi.waitFor(() => expect(continued.completed).toHaveBeenCalledOnce(), { timeout: 8000 });
     expect(next.snapshot(projectId).sessions).toHaveLength(2);
     const after = cardConversation(next, continued.cli, key);

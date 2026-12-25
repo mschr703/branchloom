@@ -7,6 +7,7 @@ import { cardCriteria, createCardCriterion, deleteCardCriterion } from '../../sr
 import { cardConversation, sendCardMessage, sendWaitingMessage, takeBackCardMessage } from '../../src/main/card-conversation';
 import { setClaudeCommands } from '../../src/main/claude-commands';
 import { SessionRunner } from '../../src/main/cli';
+import { reviewTask } from '../../src/main/design-review-material';
 import * as worktrees from '../../src/main/git-worktree';
 import { setDeviceRunLimit } from '../../src/main/device-runs';
 import { reserveCardSession } from '../../src/main/parallel-runs';
@@ -342,6 +343,36 @@ describe('writing on a card after Claude Code has worked on it', () => {
     expect((await f.write('Go on')).state).toBe('exited');
   });
 
+  it('lets those who check and correct the work know what the person wrote, but nothing that was not sent or that the agent said', async () => {
+    const f = board();
+    const known = () => { const { task, report } = reviewTask(f.store, f.card.id); return { said: task.messages?.list, report }; };
+    await f.start();
+    expect(known().said).toBeUndefined();
+    await f.write('Yes, adapt the test');
+    expect(known()).toMatchObject({ said: '- Yes, adapt the test', report: expect.stringContaining('Answer 2') });
+
+    // A correction is a new conversation. The next message goes on in it, so it has to know what came before.
+    const rework = [{ about: 'missing' as const, command: null, reason: 'Synthetic.', points: [{ place: null, text: 'Add a test.' }] }];
+    const corrected = await f.ended(f.runner.start({ cardId: f.card.id, agentId: f.agent.id, mode: 'one-shot', useWorktree: true, rework }).id);
+    expect(f.starts().at(-1)).toMatchObject({ resumed: null, prompt: expect.stringContaining('count before it where they differ:\n- Yes, adapt the test\n') });
+    await f.write('Now bigger');
+    expect(f.starts().at(-1)).toMatchObject({ resumed: corrected.codexThreadId, prompt: 'New message from the user on this card:\nNow bigger' });
+
+    const running = sendCardMessage(f.store, f.runner, f.input(f.view(), 'work until stopped')).sessionId!;
+    await vi.waitFor(() => expect(f.store.session(running).codexThreadId).not.toBeNull(), { interval: 20 });
+    sendCardMessage(f.store, f.runner, f.input(f.view(), 'Make the line green'));
+    expect(known().said).not.toContain('green');
+    f.runner.stop(running);
+    await f.ended(running);
+    expect(takeBackCardMessage(f.store, f.runner, f.key).text).toBe('Make the line green');
+    f.restart();
+    expect(known().said).toBe('- Yes, adapt the test\n- Now bigger\n- (its run was stopped) work until stopped');
+
+    await f.start();
+    expect(f.starts().at(-1)!.prompt).not.toContain('adapt the test');
+    expect(known().said).toContain('- (older) Now bigger');
+  });
+
   it('takes a longer message with pasted lines, also in a database from before', async () => {
     const f = board();
     await f.start();
@@ -352,9 +383,10 @@ describe('writing on a card after Claude Code has worked on it', () => {
       card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE, session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
       revision_id TEXT REFERENCES task_revisions(id) ON DELETE SET NULL, body TEXT NOT NULL CHECK(length(body) BETWEEN 1 AND 1000),
       delivery TEXT NOT NULL CHECK(delivery IN ('started','submitted','prepared','uncertain')), created_at TEXT NOT NULL, context_hash TEXT);
-      INSERT INTO card_conversation_turns SELECT * FROM newer; DROP TABLE newer; CREATE INDEX idx_card_conversation ON card_conversation_turns(card_id);`);
+      INSERT INTO card_conversation_turns SELECT id, project_id, card_id, session_id, revision_id, body, delivery, created_at, context_hash FROM newer; DROP TABLE newer; CREATE INDEX idx_card_conversation ON card_conversation_turns(card_id);`);
     f.restart();
     expect(f.view().turns.map(turn => turn.text)).toEqual(['Make the line green']);
+    expect(reviewTask(f.store, f.card.id).task.messages?.list).toBe('- Make the line green');
     const log = 'It still fails:\r\n\tat garden.ts:12\n' + 'a line of the log\n'.repeat(120);
     expect((await f.write(log)).state).toBe('exited');
     expect(f.starts()[2]!.prompt).toContain('It still fails:\n  at garden.ts:12\na line of the log');

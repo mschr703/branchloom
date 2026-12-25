@@ -89,7 +89,7 @@ Karten ohne eigenen Arbeitsordner bekommen keine Bilder, weil im Projektordner a
 
 Prüfen können Codex und Claude Code, sofern ihr Profil unter **Agenten** keine eigenen Startoptionen hat. Wer prüft, mit welchem Modell und welcher Denkstufe, steht unter **Einstellungen → Prüfungen → Designprüfung**. Ohne Wahl fragt die Karte beim ersten Start.
 
-Jeder Prüfer beginnt neu und bekommt Titel, Beschreibung und Abnahmekriterien der Karte und den letzten Bericht des Agenten. Dazu kommt nur, was zu seiner Prüfung gehört:
+Jeder Prüfer beginnt neu und bekommt Titel, Beschreibung und Abnahmekriterien der Karte, [deine Nachrichten an der Karte](CARD_CONVERSATION.md#was-prüfer-und-nachbesserung-davon-wissen) und den letzten Bericht des Agenten. Dazu kommt nur, was zu seiner Prüfung gehört:
 
 | Designprüfung | Testprüfung |
 | --- | --- |
@@ -97,7 +97,7 @@ Jeder Prüfer beginnt neu und bekommt Titel, Beschreibung und Abnahmekriterien d
 | Die Änderung an den Designdateien, von anderen Dateien nur die Namen | Die Änderung am Code. Bei einem roten Test auch andere Dateien, wenn die Ausgabe sie nennt |
 | Bis zu drei Bilder der Seite, neue oder schon vorhandene | Die Namen der vorhandenen Testdateien, wenn Tests fehlen könnten |
 
-Eine Änderung geht mit höchstens 100.000 Zeichen mit, lange Dateien werden gekürzt. Gespräche, andere Karten und übriger Code gehen nicht mit. Dateien und Ausgaben, in denen Zugangsdaten stehen könnten, werden zurückgehalten, ebenso Dateien mit privaten Pfaden. In der Ausgabe werden Ordner dieses Geräts gekürzt. Unter **Was der Prüfer bekommen hat** steht das Ergebnis Datei für Datei.
+Eine Änderung geht mit höchstens 100.000 Zeichen mit, lange Dateien werden gekürzt. Andere Gespräche, andere Karten und übriger Code gehen nicht mit. Dateien und Ausgaben, in denen Zugangsdaten stehen könnten, werden zurückgehalten, ebenso Dateien mit privaten Pfaden. In der Ausgabe werden Ordner dieses Geräts gekürzt. Unter **Was der Prüfer bekommen hat** steht das Ergebnis Datei für Datei.
 
 Er läuft in einem leeren Ordner ohne Werkzeuge, liest die Unterlagen über die Standardeingabe und kann weder Dateien öffnen noch etwas ändern. Versucht er doch ein Werkzeug, bricht Branchloom ab. Nach fünf Minuten ist Schluss.
 

@@ -8,6 +8,7 @@ import type { ReviewedFile, ReviewedImage, ReviewPoint } from '../shared/design-
 import { surfaceKind, type SurfaceRules } from '../shared/design-surface';
 import type { HandoffNotes } from '../shared/run-handoff';
 import { cardCriteria } from './card-acceptance';
+import { sentMessages, type SentMessages } from './card-messages';
 import { checkedRules, designGuide } from './design-guide';
 import type { FinishedFile, FinishedWork } from './finished-work';
 import { previousRun } from './run-handoff';
@@ -31,7 +32,7 @@ export interface ReviewImage extends ReviewedImage { png: Buffer }
 export const plainImages = (images: ReviewImage[]): ReviewedImage[] => images.map(({ png, ...image }) => image);
 export interface ShownFile extends ReviewedFile { note: string; text: string }
 export interface ReviewTask {
-  task: { title: string; description: string; criteria: string[] };
+  task: { title: string; description: string; criteria: string[]; /** What the person wrote on the card after that. */ messages?: SentMessages | null };
   report: string;
 }
 export interface ReviewMaterial extends ReviewTask {
@@ -125,20 +126,20 @@ export function reviewImages(store: StudioStore, cardId: string): ReviewImage[] 
 }
 
 /** What the card asks for, and what the building agent said about its work. */
-export function aboutTask({ title, description, criteria }: ReviewTask['task'], notes: HandoffNotes | null | undefined): ReviewTask {
-  const task = { title, description: description.slice(0, MAX_DESCRIPTION), criteria };
+export function aboutTask({ title, description, criteria, messages }: ReviewTask['task'], notes: HandoffNotes | null | undefined): ReviewTask {
+  const task = { title, description: description.slice(0, MAX_DESCRIPTION), criteria, ...(messages && { messages }) };
   const report = notes ? [notes.new, notes.checked && 'Checked: ' + notes.checked, notes.open && 'Open: ' + notes.open].filter(Boolean).join('\n') : '';
   assertSafeModelContext([{ field: 'Titel', text: task.title }, { field: 'Beschreibung', text: task.description },
-    { field: 'Abnahmekriterien', text: task.criteria.join('\n') }, { field: 'Übergabe', text: report }]);
+    { field: 'Abnahmekriterien', text: task.criteria.join('\n') }, { field: 'Kartengespräch', text: messages?.list ?? '' }, { field: 'Übergabe', text: report }]);
   return { task, report };
 }
 
 export function reviewTask(store: StudioStore, cardId: string): ReviewTask {
   const { id, title, description } = store.card(cardId);
-  return aboutTask({ title, description, criteria: cardCriteria(store, id).map(item => item.text) }, previousRun(store, id)?.notes);
+  return aboutTask({ title, description, criteria: cardCriteria(store, id).map(item => item.text), messages: sentMessages(store, id) }, previousRun(store, id)?.notes);
 }
 
-/** Only what a design reviewer needs. No conversation, no other card and no other code. */
+/** Only what a design reviewer needs. Of a conversation only what the person wrote, no other card and no other code. */
 export async function surfaceMaterial(work: FinishedWork, surface: SurfaceRules, about: ReviewTask, more: Pick<ReviewMaterial, 'images' | 'rules'>): Promise<ReviewMaterial> {
   const change = await shownFiles(work, work.files.filter(file => surfaceKind(file.path, surface)).sort(largestFirst));
   return { ...about, files: change.map(({ path, seen }) => ({ path, seen })), change, ...more };
@@ -161,7 +162,8 @@ export function markedBlocks() {
 }
 export type Block = ReturnType<typeof markedBlocks>;
 export const taskPart = (block: Block, { task, report }: ReviewTask) => ({
-  task: block('task', [task.title, task.description, task.criteria.length > 0 && 'Done when:\n' + task.criteria.map(text => '- ' + text).join('\n')].filter(Boolean).join('\n\n')),
+  task: [block('task', [task.title, task.description, task.criteria.length > 0 && 'Done when:\n' + task.criteria.map(text => '- ' + text).join('\n')].filter(Boolean).join('\n\n')),
+    task.messages && `${task.messages.head}\n${block('messages', task.messages.list)}`].filter(Boolean).join('\n\n'),
   report: report && `Report of the building agent, not verified:\n${block('report', report)}`,
 });
 export function changeParts(block: Block, title: string, change: ShownFile[]): (string | false)[] {

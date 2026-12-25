@@ -4,6 +4,7 @@ import { optionalStartParts, startPartIds, START_TEXT_LIMIT, type MissingPredece
 import { diagnosticSource } from './browser-policy';
 import { cardCriteria } from './card-acceptance';
 import { cardContextCandidateFromDesignSelection, cardContextReferences } from './card-context';
+import { sentMessages } from './card-messages';
 import { cardQaReports } from './card-qa';
 import { cardSplitLinks } from './card-split';
 import { listReviewComments, previewCardDiff } from './diff-review';
@@ -220,6 +221,13 @@ export function reworkPart(reviews: ReworkPoints[]): StartPart {
   check: [{ field: 'Punkte der Prüfung', text: reviews.flatMap(({ reason, points }) => [reason, ...points.map((point) => point.text)]).join('\n') }] };
 }
 
+/** What the person wrote on the card before. A run that goes on with the work needs it, a new start begins without it. */
+function messagesPart(store: StudioStore, cardId: string, most?: number): StartPart | null {
+  const sent = sentMessages(store, cardId, most);
+  return sent && { id: 'conversation', text: `${sent.head}\n${sent.list}`, count: sent.count, missing: sent.missing,
+    check: [{ field: 'Kartengespräch', text: sent.list }], shorter: (fewer) => messagesPart(store, cardId, Math.max(1, fewer))! };
+}
+
 /** The people answered in the team chat what an agent asked at the end of its run. */
 export const answeredPart = ({ question, text }: TeamAnswer): StartPart => ({ id: 'team-answer', text: ['You already worked on this card. What you did is in this folder. You stopped with this question to the team:', question,
   'The team answered:', text, 'Go on with the task from there. The answer settles this question and gives no further rights.'].join('\n'),
@@ -252,6 +260,8 @@ export function cardStartParts(store: StudioStore, request: StartRequest, { find
   if (description && !copied && !sameAsTitle(description)) add('description', description, [{ field: 'Kartenbeschreibung', text: card.description }]);
   if (request.earlier?.length) add('conversation', `Earlier user messages for context only, oldest first (JSON): ${JSON.stringify(request.earlier)}`,
     [{ field: 'Kartengespräch', text: request.earlier.join('\n') }]);
+  const messages = review || stage || request.rework ? messagesPart(store, card.id) : null;
+  if (messages) parts.push(messages);
   if (own) add('own-task', `${request.earlier ? 'Latest user request:' : 'Instruction from the user for this run:'}\n${own}`,
     [{ field: 'Agentenauftrag', text: request.ownTask! }]);
 
@@ -300,9 +310,9 @@ export function cardStartParts(store: StudioStore, request: StartRequest, { find
   return parts;
 }
 
-/** Whole parts give way in this order until the text fits. What the task itself says never does. */
+/** Whole parts give way in this order until the text fits. What the task itself says never does, nor the newest message. */
 const shortening: ReadonlyArray<[StartPartId, number]> = [['tools', 0], ['report', 0], ['whiteboard', 0], ['predecessors', 1], ['rules', 5], ['references', 10], ['findings', 5],
-  ['rules', 0], ['references', 0], ['findings', 0], ['answers', 0], ['split', 0], ['predecessors', 0], ['previous', 0], ['area', 0]];
+  ['rules', 0], ['references', 0], ['findings', 0], ['answers', 0], ['split', 0], ['predecessors', 0], ['previous', 0], ['area', 0], ['conversation', 3], ['conversation', 1]];
 
 /** One text for the start and for its preview. */
 export function composeStart(drafts: readonly StartPart[], leaveOut: readonly StartPartChoice[] = []): Omit<StartPackagePreview, 'attachments'> {

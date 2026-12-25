@@ -22,8 +22,9 @@ describe('what the test agent gets', () => {
     await card.run(cwd => { put(cwd, 'src/price.ts', 'export const tax = 0.2;\n'); put(cwd, 'tests/price.test.ts', 'expect(tax).toBe(0.19);\n'); commit(cwd); put(cwd, 'notes.md', 'secret plan\n'); });
     const found = await testReviewMaterial(card.store, await work(), failed);
     expect(found.files.map(file => [file.path, file.seen]).sort()).toEqual([['notes.md', 'name'], ['src/price.ts', 'whole'], ['tests/price.test.ts', 'whole']]);
+    card.write('Yes, adapt the test.');
     const text = await prompt('failed');
-    for (const part of ['Shop page', 'Add the tax.', 'The tax is 19 percent.', '+export const tax = 0.2;', '+expect(tax).toBe(0.19);', 'npm run test', 'exit code 1', 'expected 3, got 4', 'in German']) expect(text).toContain(part);
+    for (const part of ['Shop page', 'Add the tax.', '- Yes, adapt the test.', 'The tax is 19 percent.', '+export const tax = 0.2;', '+expect(tax).toBe(0.19);', 'npm run test', 'exit code 1', 'expected 3, got 4', 'in German']) expect(text).toContain(part);
     expect(text).not.toContain('secret plan');
     expect(text).not.toContain(card.root);
   });

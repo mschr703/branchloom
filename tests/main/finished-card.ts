@@ -1,8 +1,10 @@
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deflateSync, crc32 } from 'node:zlib';
+import { cardTextHash } from '../../src/main/card-messages';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
 import { captureRunGit, recordSessionGitResult, recordSessionLaunch } from '../../src/main/session-evidence';
 import type { Session } from '../../src/shared/types';
@@ -65,6 +67,12 @@ export function finishedCard({ title = 'Shop page', description = '' } = {}) {
       return session.id;
     },
     run(work: (cwd: string) => void, { exit = 0, ...where }: { card?: string; own?: boolean; exit?: number } = {}) { return this.finish(this.begin(where), work, exit); },
+    /** A message the person sent on the card, which the last run got. */
+    write(body: string) {
+      const { title, description } = store.card(cardId);
+      store.db.prepare(`INSERT INTO card_conversation_turns (id, project_id, card_id, session_id, body, delivery, created_at, task_hash) VALUES (?, ?, ?, ?, ?, 'started', ?, ?)`)
+        .run(randomUUID(), projectId, cardId, store.latestSession(cardId)!.id, body, new Date().toISOString(), cardTextHash(title, description));
+    },
     /** A saved page call of the browser check. */
     page(width: number, height: number, { card = cardId, minutes = 1, image = png(width, height) as Buffer | null } = {}) {
       const at = new Date(Date.now() + minutes * 60_000).toISOString();
