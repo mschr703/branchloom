@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -16,6 +16,7 @@ import { runResults } from '../../src/main/run-results';
 import { captureRunGit, recordSessionGitResult, recordSessionLaunch } from '../../src/main/session-evidence';
 import { StudioStore } from '../../src/main/store';
 import { lookAtTakeBack, recoverTakeBacks, takeBack, testTakeBack } from '../../src/main/take-back';
+import { folderOccupied } from '../../src/main/without-change';
 import { integrationResultsMarkdown } from '../../src/shared/integration-results';
 
 vi.setConfig({ testTimeout: 120_000 });
@@ -289,6 +290,14 @@ describe('the project folder', () => {
     const f = setup(), id = await f.adopted('Shed', { 'shed.txt': 'shed\n' }), other = f.card('Bench');
     reserveCardSession(f.store, { cardId: other, agentId: f.agent.id, worktreePath: null });
     expect(f.look(id)!.stop).toEqual({ kind: 'agent' });
+  });
+
+  it('knows the project folder of an agent however the path is written', () => {
+    const f = setup(), names = [f.repo, realpathSync.native(f.repo), git(f.repo, 'rev-parse', '--show-toplevel')], occupied = () => names.map(name => folderOccupied(f.store.db, name));
+    expect(occupied()).toEqual([false, false, false]);
+    reserveCardSession(f.store, { cardId: f.card('Pond'), agentId: f.agent.id, worktreePath: null });
+    expect(occupied()).toEqual([true, true, true]);
+    expect(folderOccupied(f.store.db, f.root)).toBe(false);
   });
 
   it('waits while another window brings a card into the project', async () => {

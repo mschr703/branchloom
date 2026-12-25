@@ -8,6 +8,7 @@ import type { TakeBackCard, TakeBackLook, TakeBackStop, TakeBackTest, TakeBackWa
 import { checkedDiffPaths, checkedDiffView, expandChanges, readCommit, readFittingChanges, withSizes, type DiffGit } from './diff-review';
 import { diffPictures, storedBytes } from './diff-pictures';
 import { withoutHooks } from './divergent-integration';
+import { sameDirectory } from './git-worktree';
 import { runNpm } from './integration-evidence';
 import { CHANGES, moveForward, openFiles, overlap, readChanges, undecided } from './open-project-files';
 import { contains, gitBusy, gitIn, line, names, namedBy, NOT_GIT, objectsOf, treeOf, type Git } from './project-git';
@@ -175,7 +176,7 @@ export function moveWithout(change: Change, input: { token: string; confirm: tru
   }) ?? gone();
 }
 
-/** Whether an agent works in the project folder itself. */
+/** Whether an agent works in the project folder itself. Git and Windows write the same folder differently. */
 export const folderOccupied = (db: Database.Database, root: string): boolean =>
   (db.prepare(`SELECT p.path FROM sessions s JOIN projects p ON p.id = s.project_id WHERE s.state = 'running' AND s.worktree_path IS NULL`).pluck().all() as string[])
-    .some(path => { try { return line(gitIn(path), 'rev-parse', '--show-toplevel') === root; } catch { return false; } });
+    .some(path => { try { return sameDirectory(line(gitIn(path), 'rev-parse', '--show-toplevel'), root); } catch { return false; } });

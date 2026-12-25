@@ -49,7 +49,7 @@ export function worktreeRepositoryKey(path: string): string {
   return process.platform === 'win32' ? directory.toLowerCase() : directory;
 }
 
-function sameDirectory(first: string, second: string): boolean {
+export function sameDirectory(first: string, second: string): boolean {
   const left = statSync(first, { bigint: true });
   const right = statSync(second, { bigint: true });
   // Git can emit an 8.3 Windows path for one checkout and a long path for
