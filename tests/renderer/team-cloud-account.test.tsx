@@ -4,6 +4,8 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { TeamWorkspaceSettings } from '../../src/renderer/components/TeamWorkspaceSettings';
+import { accountText } from '../../src/renderer/components/account-language';
+import { teamAccessText } from '../../src/renderer/components/team-access-language';
 import { makeTeamInviteCode } from '../../src/shared/team-invite-code';
 
 const origin = 'https://cloud.example.org';
@@ -143,6 +145,40 @@ it('guides manual entry locally, previews on request and redeems the same canoni
   await click(submit());
   expect(api.connectCloudAccount).toHaveBeenCalledExactlyOnceWith({ username, password, inviteCode: shortCode });
   expect(api.joinTeam).not.toHaveBeenCalled();
+});
+
+it.each(['typing', 'pasting'])('explains a beta code locally after %s it as a project invitation', async method => {
+  const { api, host, form, input, fill, click, submit, enter } = await setup();
+  const beta = 'BLB1.' + 'A'.repeat(43);
+  const purpose = accountText('de')('betaPurpose');
+  const field = '.team-code-field input';
+  if (method === 'typing') await fill(field, beta);
+  else {
+    const paste = new Event('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(paste, 'clipboardData', { value: { getData: () => beta } });
+    await act(async () => { input(field).dispatchEvent(paste); });
+  }
+  expect(form().textContent).toContain(purpose);
+  expect(form().textContent).not.toContain(teamAccessText.de.ambiguous);
+  expect(form().textContent).not.toContain(teamAccessText.de.unknownCode);
+  expect(host.innerHTML).not.toContain(beta);
+  await act(async () => { form().dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+  expect(form().querySelector('.team-code-summary, input[name=username], input[name=password]')).toBeNull();
+  expect(api.inspectTeamInviteCode).not.toHaveBeenCalled();
+  expect(api.previewCloudInvitation).not.toHaveBeenCalled();
+  expect(api.connectCloudAccount).not.toHaveBeenCalled();
+  expect(api.connectHostedOwner).not.toHaveBeenCalled();
+  expect(api.joinTeam).not.toHaveBeenCalled();
+
+  await fill(field, shortCode);
+  expect(form().textContent).not.toContain(purpose);
+  expect(api.previewCloudInvitation).not.toHaveBeenCalled();
+  await click(submit());
+  expect(api.previewCloudInvitation).toHaveBeenCalledExactlyOnceWith(shortCode);
+  expect(host.querySelector('.team-code-summary')?.textContent).toContain('Papierladen');
+  await enter();
+  await click(submit());
+  expect(api.connectCloudAccount).toHaveBeenCalledExactlyOnceWith({ username, password, inviteCode: shortCode });
 });
 
 it('reveals the code only on demand and masks it after 15 seconds without sending it', async () => {

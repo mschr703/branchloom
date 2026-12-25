@@ -5,6 +5,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowRight, ClipboardPaste, Eye, EyeOff, X } from 'lucide-react';
 import type { CloudInvitationPreview } from '../../shared/cloud-account';
 import { cloudInvitePattern, normalizeCloudInviteCode } from '../../shared/team-invite-code';
+import { betaTeamCode } from '../../shared/personal-account';
+import { accountText } from './account-language';
 import { cloudAccountError } from './TeamCloudAccount';
 
 export function useInvitationCheck(code: string, origin: string | null) {
@@ -118,7 +120,7 @@ export function InvitationCodeField({ value, busy, canPaste, origin, onChange }:
     onChange(value);
   };
   function insert(text: string) {
-    const parsed = invitationText(text, origin);
+    const parsed = origin && text.length <= 500 && betaTeamCode(text.trim()) ? text.trim() : invitationText(text, origin);
     visibility.hide();
     edit(parsed ?? '');
     if (!parsed) setFailure(t.unknownCode);
@@ -182,13 +184,23 @@ function entryHint(code: string, language: LanguagePreference): string {
   return t.groups;
 }
 
-export function CheckInvitationButton({ incompleteCode, problem, busy, origin, blocked }: {
+export function CheckInvitationButton({ incompleteCode, problem, busy, origin, blocked, onRedeemBeta }: {
   incompleteCode: string; problem: string | null; busy: boolean; origin: string | null | undefined; blocked: boolean;
+  onRedeemBeta?: () => void;
 }) {
   const language = useUiLanguage();
   const t = teamAccessText[language];
   if (origin === undefined) return <p role="status">{t.checkingCloud}</p>;
   if (!origin) return <p className="team-workspace-code-error" role="alert">{t.wrongApp}</p>;
+  if (incompleteCode.startsWith('BLB1.')) {
+    const account = accountText(language);
+    return <>
+      <p className="team-workspace-code-destination" role="status">{account('betaPurpose')}</p>
+      {onRedeemBeta && <button type="button" className="text-button" disabled={busy} onClick={onRedeemBeta}>
+        {account('redeemBeta')}
+      </button>}
+    </>;
+  }
   return <>
     {incompleteCode
       ? <p className="team-workspace-code-destination" role="status">{entryHint(incompleteCode, language)}</p>

@@ -5,10 +5,11 @@ import { languageLocale } from '../language';
 import { useUiLanguage } from '../ui-language';
 import { accountText } from './account-language';
 import { teamAccessText } from './team-access-language';
+import { invitationText } from './TeamInvitationCheck';
 import { usePreviewExpiry } from './useAccountExpiry';
 
-export function AccountBeta({ profile, busy, submit, clearError, join }: {
-  profile: PersonalProfile; busy: boolean;
+export function AccountBeta({ profile, origin, busy, submit, clearError, join }: {
+  profile: PersonalProfile; origin: string | null | undefined; busy: boolean;
   submit: (action: Extract<AccountAction, { action: 'activateBeta' }>, workspaceId: string) => Promise<boolean>;
   clearError: () => void; join: (invitation: string | null) => void;
 }) {
@@ -67,7 +68,17 @@ export function AccountBeta({ profile, busy, submit, clearError, join }: {
       <input ref={input} type="password" autoComplete="off" spellCheck={false} required maxLength={500}
         aria-invalid={issue === 'betaWrongCode' || issue === 'betaUnavailable' ? true : undefined}
         aria-describedby={issue ? issueId : undefined}
-        disabled={checking} onChange={() => setIssue('')} />
+        disabled={checking} onChange={() => setIssue('')}
+        onPaste={event => {
+          // Parse a copied invitation before the password field strips its line breaks.
+          const text = event.clipboardData.getData('text');
+          if (!/[\r\n]/.test(text.trim())) return;
+          event.preventDefault();
+          const invitation = invitationText(text, origin);
+          event.currentTarget.value = invitation ?? '';
+          setInvitation(null);
+          setIssue(invitation ? '' : 'betaUnavailable');
+        }} />
     </label>
     {issue && <p id={issueId} role="alert">{t(issue)}</p>}
     {issue === 'betaWrongCode' && <button className="text-button" type="button" onClick={() => join(invitation)}>{t('join')}</button>}
