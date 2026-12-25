@@ -5,10 +5,12 @@ import { expect, it, onTestFinished, vi } from 'vitest';
 import { App } from '../../src/renderer/App';
 import type { PrivateChatRequest, PrivateChatView } from '../../src/shared/cloud-private-chat';
 import { deviceManagerErrors as codes } from '../../src/shared/device-manager';
+import type { EventNoticeTarget } from '../../src/shared/event-notices';
 
 vi.mock('../../src/renderer/components/RemoteTeamBoardView', () => ({ RemoteTeamBoardView: () => <div>Board</div> }));
 vi.mock('../../src/renderer/components/TeamPresenceReporter', () => ({ TeamPresenceReporter: () => null }));
-vi.mock('../../src/renderer/components/NotificationCenter', () => ({ NotificationCenter: () => null }));
+let openItem: (item: EventNoticeTarget) => void;
+vi.mock('../../src/renderer/components/NotificationCenter', () => ({ NotificationCenter: (props: { onOpenItem: typeof openItem }) => { openItem = props.onOpenItem; return null; } }));
 
 async function setup(projects = [{ id: 'project', name: 'Plan' }]) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -88,6 +90,15 @@ it('opens with the conversation of the whole team', async () => {
   await f.click('.project-chat-launcher');
   await f.settle(() => f.visible(privateField));
   expect(f.host.querySelector('.project-chat-scope [aria-current=page]')!.textContent).toBe('Manager');
+});
+
+it('leads from the notice about a look of the manager to the team chat, also from the private tab', async () => {
+  const f = await setup();
+  await f.tab('Manager');
+  await f.settle(() => f.visible(privateField));
+  await act(async () => openItem({ kind: 'manager', id: 'team-report:project', projectId: 'project', sourceId: 'project', team: { workspaceId: 'team', expectedMemberId: 'me' } }));
+  await f.settle(() => f.visible(teamField));
+  expect(f.host.querySelector('.project-chat-scope [aria-current=page]')!.textContent).toBe('Team');
 });
 
 it('keeps a private question running while the member writes to the team, and never mixes the two', async () => {

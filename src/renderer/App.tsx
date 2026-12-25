@@ -743,6 +743,11 @@ export function App() {
         .then((opened) => { if (opened) showProposal(item); });
       return;
     }
+    if (item.kind === 'manager' && item.team) {
+      void openTeamTarget({ workspaceId: item.team.workspaceId, projectId: item.projectId }, 'board')
+        .then((opened) => { if (opened && (chatScope === 'team' || !guards.current.chat || guards.current.chat())) openCardChat(null, 'team'); });
+      return;
+    }
     if (!projects.some((project) => project.id === item.projectId)) {
       setError(text.missingProject);
       return false;

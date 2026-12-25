@@ -29,12 +29,15 @@ button.chat-card-title:hover { text-decoration: underline; text-underline-offset
 .team-compose-answer > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .team-compose-answer button { display: grid; flex: none; place-items: center; width: 30px; min-width: 30px; height: 30px; min-height: 30px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
 .team-compose-answer button:hover:enabled { color: var(--text); }
-@container team-chat (max-width: 520px) {
-  .chat-cards li { padding-left: 10px; }
-  .chat-card-action, .chat-card-choice button { min-height: 44px; }
+/* Beside the list of conversations the chat is as narrow as below 520 pixels. */
+@container team-chat ((min-width: 651px) and (max-width: 760px)) or (max-width: 520px) {
   /* A long button goes under the words, so it does not squeeze them. */
   .chat-cards li:is([data-act="adopt"], [data-act="send"], [data-act="continue"], [data-act="again"]) > div:not(.chat-card-choice) { flex-basis: calc(100% - 26px); }
   .chat-cards li:is([data-act="adopt"], [data-act="send"], [data-act="continue"], [data-act="again"]) > div + .chat-card-action { margin-left: 26px; }
+}
+@container team-chat (max-width: 520px) {
+  .chat-cards li { padding-left: 10px; }
+  .chat-card-action, .chat-card-choice button { min-height: 44px; }
   .chat-card-choice { padding-left: 4px; }
   .team-compose-answer button { width: 44px; height: 44px; }
 }

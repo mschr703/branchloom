@@ -870,8 +870,8 @@ export function NotificationCenter({ onOpenSettings, onOpenItem, onOpenInbox, on
           <button type="button" onClick={() => markSeen(newEvents.map(eventNoticeItem))}>{eventText.markRead}</button></div>
         {newEvents.slice(0, 5).map((item) => <button key={item.key} type="button" className="notification-item event-notice-item"
           onClick={() => { markSeen([eventNoticeItem(item)]); setOpen(false); onOpenItem(item.open); }}>
-          <span className="notification-item-meta"><span>{[eventNoticeText[language][item.kind], item.projectName].filter(Boolean).join(' · ')}</span><span className="notification-new">{t.fresh}</span></span>
-          <strong>{item.open.kind === 'proposal' ? planningText(language, item.open.sourceId === 'ideas')('title') : item.title}</strong><span className="notification-item-detail">{noticeTime(item.at, language)}</span>
+          <span className="notification-item-meta"><span>{[item.kind === 'report' ? '' : eventNoticeText[language][item.kind], item.projectName || (item.open.team && t.discussion)].filter(Boolean).join(' · ')}</span><span className="notification-new">{t.fresh}</span></span>
+          <strong>{item.open.kind === 'proposal' ? planningText(language, item.open.sourceId === 'ideas')('title') : item.title || eventNoticeText[language][item.kind]}</strong><span className="notification-item-detail">{noticeTime(item.at, language)}</span>
           <ArrowRight size={14} aria-hidden="true" />
         </button>)}
         {newEvents.length > 5 ? <p className="notification-more">{eventText.more}</p> : null}

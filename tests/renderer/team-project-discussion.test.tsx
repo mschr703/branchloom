@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -246,6 +247,36 @@ it('keeps the reading position on refresh and jumps to the latest message on dem
     expect(document.activeElement).toBe(messages);
     expect(view.host.querySelector('.team-chat-jump')).toBeNull();
   } finally { await view.unmount(); }
+});
+
+it('shows the own message right away, even when an earlier one was being read', async () => {
+  const listTeamProjectMessages = vi.fn().mockResolvedValue([sample()]);
+  const postTeamProjectMessage = vi.fn().mockImplementation(async (input: { mutationId: string; body: string }) => {
+    const message = sample({ id: 'mine', authorId: memberId, mutationId: input.mutationId, body: input.body, createdAt: '2026-11-29T05:10:00.000Z' });
+    listTeamProjectMessages.mockResolvedValue([sample(), message]);
+    return { message };
+  });
+  const view = mount({ listTeamProjectMessages, postTeamProjectMessage });
+  try {
+    await act(async () => view.root.render(view.view()));
+    const messages = view.host.querySelector<HTMLOListElement>('.team-discussion-messages')!;
+    Object.defineProperties(messages, { scrollHeight: { value: 800 }, clientHeight: { value: 300 } });
+    messages.scrollTop = 90;
+    await act(async () => messages.dispatchEvent(new Event('scroll')));
+    const field = view.host.querySelector<HTMLTextAreaElement>('#team-discussion-body')!;
+    await typeInto(field, 'Ich bin wieder da.');
+    await act(async () => sendButton(field)!.button.click());
+    expect(postTeamProjectMessage).toHaveBeenCalledOnce();
+    expect(messages.scrollTop).toBe(800);
+    expect(view.host.querySelector('.team-chat-jump')).toBeNull();
+  } finally { await view.unmount(); }
+});
+
+it('keeps the way to the latest message under the pointer while it is pressed', () => {
+  // A pressed button in the chat shrinks by `transform`. Whoever centres it with the same property lets it jump aside, and the click is lost.
+  const rule = /\.team-chat-jump button \{([^}]*)\}/.exec(readFileSync('src/renderer/components/team-project-discussion.css', 'utf8'))![1]!;
+  expect(rule).toContain('left: 50%');
+  expect(rule).not.toMatch(/transform:/);
 });
 
 it('shows one sourced reservation-end notice in the card topic without a second manager projection', async () => {

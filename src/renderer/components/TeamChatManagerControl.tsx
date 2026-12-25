@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Bot } from 'lucide-react';
 import { deviceManagerErrors as codes, type DeviceManagerScope, type DeviceManagerSettings } from '../../shared/device-manager';
+import { DEFAULT_WATCH_HOURS } from '../../shared/manager-watch';
 import type { TeamChatManagerRequest, TeamChatManagerView } from '../../shared/team-chat-manager';
 import { withProgram } from './AgentIdentity';
 import { privateChatFailure } from './cloud-private-chat-language';
 import { chatManagerText } from './team-chat-manager-language';
+import { chatWatchText } from './team-chat-watch-language';
 import './team-chat-manager.css';
 
 type Command = TeamChatManagerRequest extends infer Request ? Request extends unknown ? Omit<Request, keyof DeviceManagerScope> : never : never;
@@ -25,7 +27,7 @@ export function useTeamChatManager({ workspaceId, projectId, memberId }: DeviceM
   useEffect(() => {
     setView(undefined);
     if (!available) return;
-    const read = () => { if (!document.hidden) void send({ action: 'status' }).catch(() => undefined); };
+    const read = () => { if (!document.hidden) void send({ action: 'status', ...(document.hasFocus() && { seen: true }) }).catch(() => undefined); };
     read();
     const timer = setInterval(read, 1_500);
     return () => { clearInterval(timer); turn.current++; };
@@ -37,7 +39,8 @@ export function useTeamChatManager({ workspaceId, projectId, memberId }: DeviceM
 export function TeamChatManagerSetup({ scope, manager, onReady, onManage, onClose }: {
   scope: DeviceManagerScope; manager: ChatManager; /** The manager takes part from now on. */ onReady: () => void; onManage?: () => void; onClose: () => void;
 }) {
-  const t = chatManagerText.useText();
+  const t = chatManagerText.useText(), look = chatWatchText.useText();
+  const [watch, setWatch] = useState(false);
   const [profiles, setProfiles] = useState<DeviceManagerSettings['profiles']>();
   const [chosen, setChosen] = useState('');
   const [busy, setBusy] = useState(false);
@@ -59,7 +62,7 @@ export function TeamChatManagerSetup({ scope, manager, onReady, onManage, onClos
     if (!profile || busy) return;
     setBusy(true); setFailure('');
     try {
-      await manager.send({ action: 'on', agentId: profile.id, language: t.language,
+      await manager.send({ action: 'on', agentId: profile.id, language: t.language, ...(watch && { everyHours: DEFAULT_WATCH_HOURS }),
         greeting: t('Ich lese hier ab jetzt mit. Schreibt einfach, was ihr braucht. Ich antworte euch und lege die Karten an.') });
       onReady();
     } catch (reason) { failed(reason); setBusy(false); }
@@ -71,6 +74,8 @@ export function TeamChatManagerSetup({ scope, manager, onReady, onManage, onClos
     {!!profiles?.length && <div className="team-chat-manager-agents">{profiles.map(item => <label key={item.id}>
       <input type="radio" name="team-chat-manager" checked={item.id === chosen} disabled={busy} onChange={() => setChosen(item.id)} />
       <span>{withProgram(item.name, item.kind, t.language)}{item.model && <small>{item.model}</small>}</span></label>)}</div>}
+    {!!profiles?.length && <label className="team-chat-manager-watch"><input type="checkbox" checked={watch} disabled={busy} onChange={event => setWatch(event.currentTarget.checked)} />
+      <span>{look('Alle 3 Stunden nachschauen und hier melden, was fertig oder gescheitert ist und was auf euch wartet.')}</span></label>}
     {profiles && !profiles.length && !failure && <p>{t('Auf diesem Gerät gibt es noch keinen Agenten, der antworten kann.')}</p>}
     {failure && <p role="alert">{failure}</p>}
     <div className="team-chat-manager-actions">

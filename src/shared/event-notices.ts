@@ -26,7 +26,7 @@ export interface EventNoticeTarget {
   id: string;
   projectId: string;
   sourceId: string;
-  /** Only for a proposal in a team project. */
+  /** Only for a proposal or a look of the manager in a team project. */
   team?: { workspaceId: string; expectedMemberId: string };
 }
 export interface EventNotice {

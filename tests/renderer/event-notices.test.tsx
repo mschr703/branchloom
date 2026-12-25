@@ -134,6 +134,15 @@ describe('event notices in the notification centre', () => {
       .toEqual([['Plan is ready · Synthetic', 'Organize board'], ['Plan is ready', 'Plan ideas']]);
   });
 
+  it('leaves no empty line where the manager found something in a project or in the team chat', async () => {
+    const report = (key: string, projectName: string, team?: object) => ({ ...notice(key, 'report', { kind: 'manager', id: key, sourceId: 'p', ...(team && { team }) }), title: '', projectName });
+    status = { ...status, recent: [report('a', 'Synthetic'), report('b', '', { workspaceId: 'w', expectedMemberId: 'm' })] };
+    await show();
+    await act(async () => document.querySelector<HTMLButtonElement>('.notification-trigger')!.click());
+    expect([...document.querySelectorAll('.event-notice-item')].map((item) => [item.querySelector('.notification-item-meta span')!.textContent, item.querySelector('strong')!.textContent]))
+      .toEqual([['Synthetic', 'Der Manager hat etwas gefunden'], ['Teamgespräch', 'Der Manager hat etwas gefunden']]);
+  });
+
   it('opens the card from a clicked notification and the list when it stood for several events', async () => {
     status = { ...status, recent: [notice('a', 'question'), notice('b', 'question')] };
     await show();

@@ -7,6 +7,8 @@ import { finishedColumnName } from '../shared/review-destination';
 import { CARD_DETAILS_INVALID, CARD_DETAILS_PROTECTED, CARD_DETAILS_TOO_LARGE } from '../shared/new-card';
 import { isTodoColumn, queueTakesFrom } from '../shared/queue-route';
 import type { TeamChatManagerRequest, TeamChatManagerView } from '../shared/team-chat-manager';
+import { chatWatchOrder, orderText } from '../shared/team-chat-watch';
+import { answerLanguage } from '../shared/answer-language';
 import { isManagerQuestion, type TeamProjectMessage } from '../shared/team-project-discussion';
 import { validManagerId } from '../shared/team-manager-check-validation';
 import type { ProjectChatInput } from '../shared/project-chat';
@@ -16,6 +18,7 @@ import { correctionFor } from './manager-prompt';
 import type { CollaborativeTeamBoard, TeamRemoteClient } from './team-remote-client';
 import type { StudioStore } from './store';
 import { chatTurnPrompt, type ChatLine, type ChatTurn, type NewChatLine } from './team-chat-prompt';
+import { TeamChatWatch } from './team-chat-watch';
 import { scanModelContext } from './sensitive-content';
 
 type Remote = Pick<TeamRemoteClient, 'board' | 'memberRunEvents' | 'projectMembers' | 'discussionPage' | 'createCard' | 'postProjectMessage' | 'listManagerQuestions' | 'answerManagerQuestion'>;
@@ -108,6 +111,7 @@ export class TeamChatManager {
   private readonly looking = new Set<string>();
   private readonly seen = new Map<string, { last: string; at: number; first: number }>();
   private timer?: ReturnType<typeof setInterval>;
+  private readonly watch: TeamChatWatch;
 
   constructor(private readonly store: StudioStore, private readonly remote: Remote, private readonly device: TeamChatDevice, private readonly now = Date.now) {
     store.db.exec(`CREATE TABLE IF NOT EXISTS team_chat_manager (
@@ -118,6 +122,7 @@ export class TeamChatManager {
       id INTEGER PRIMARY KEY, scope TEXT NOT NULL, started_at INTEGER NOT NULL, plan TEXT, tries INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS team_chat_turns_recent ON team_chat_turns(scope, started_at);`);
+    this.watch = new TeamChatWatch(store, remote, () => this.now());
   }
 
   /** Reads the chat again and again while the app is open. Does nothing where nobody switched it on. */
@@ -141,30 +146,40 @@ export class TeamChatManager {
       if (input.action === 'off') {
         this.store.db.prepare('DELETE FROM team_chat_manager WHERE scope = ?').run(key);
         this.store.db.prepare('UPDATE team_chat_turns SET plan = NULL WHERE scope = ?').run(key);
+        this.watch.forget(key);
         this.device.cancel(scope.projectId);
         return { state: 'off', agentId: null };
       }
+      if (input.action === 'status' && input.seen) this.watch.seen(key);
       if (input.action === 'status') return this.view(scope, await this.device.chosen(scope));
       const lead = await this.device.lead(scope);
       if (input.action === 'on') {
         const agent = validManagerId(input.agentId) && this.device.agent(input.agentId), greeting = input.greeting?.trim();
         if (!agent) throw Error(errors.profile);
-        if (greeting && greeting.length > GREETING) throw Error(errors.input);
+        if ((greeting && greeting.length > GREETING) || !TeamChatWatch.allows(input.everyHours ?? null)) throw Error(errors.input);
         if (lead.agentId !== input.agentId) await this.device.choose(scope, input.agentId);
         const { messages } = await this.remote.discussionPage({ workspaceId: scope.workspaceId, projectId: scope.projectId, expectedMemberId: scope.memberId, topicCardId: null }, true);
         // What was said before stays between the people.
         const last = messages.at(-1), fresh = !this.row(scope);
         this.store.db.prepare(`INSERT INTO team_chat_manager(scope, workspace_id, project_id, member_id, since_at, since_id, language) VALUES (?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(scope) DO UPDATE SET language = excluded.language, failure = NULL, retry_at = 0`).run(key, scope.workspaceId, scope.projectId, scope.memberId, last?.createdAt ?? new Date(0).toISOString(), last?.id ?? null, input.language ?? null);
-        if (fresh && greeting) {
-          const plan: Plan = { agent: nameOf(agent), reply: greeting, cards: [], cited: [], mutationId: randomUUID(), question: null };
-          this.store.db.prepare('INSERT INTO team_chat_turns(scope, started_at, plan) VALUES (?, ?, ?)').run(key, this.now(), JSON.stringify(plan));
-        }
+        if (fresh && greeting) this.say(key, { agent: nameOf(agent), reply: greeting, mutationId: randomUUID() });
+        if (input.everyHours) this.watch.set(key, input.everyHours);
         return this.view(scope, input.agentId);
+      }
+      if (input.action === 'watch') {
+        if (!TeamChatWatch.allows(input.everyHours) || !this.row(scope)) throw Error(errors.input);
+        this.watch.set(key, input.everyHours);
       }
       if (input.action === 'retry') this.store.db.prepare('UPDATE team_chat_manager SET failure = NULL, retry_at = 0 WHERE scope = ?').run(key);
       return this.view(scope, lead.agentId);
     } catch (reason) { throw deviceManagerFailure(reason); }
+  }
+
+  /** Words that no model wrote. They wait like an answer until they are sent. */
+  private say(key: string, words: Pick<Plan, 'agent' | 'reply' | 'mutationId'> & Partial<Plan>) {
+    const plan: Plan = { cards: [], cited: [], question: null, ...words };
+    this.store.db.prepare('INSERT INTO team_chat_turns(scope, started_at, plan) VALUES (?, ?, ?)').run(key, this.now(), JSON.stringify(plan));
   }
 
   private view(scope: DeviceManagerScope, agentId: string | null): TeamChatManagerView {
@@ -172,7 +187,8 @@ export class TeamChatManager {
     if (!row) return { state: 'off', agentId };
     const state = this.device.paused(scope.projectId) ? 'paused' : this.working.has(row.scope) ? 'answering' : row.failure === errors.limit ? 'limit'
       : row.failure === errors.unavailable ? 'waiting' : row.failure ? 'failed' : 'reading';
-    return { state, agentId, since: row.since_at, ...(row.failure && { failure: row.failure }) };
+    const watch = this.watch.view(row.scope);
+    return { state, agentId, since: row.since_at, ...(row.failure && { failure: row.failure }), ...(watch && { watch }) };
   }
 
   /** One look at every chat that somebody switched on. */
@@ -192,8 +208,35 @@ export class TeamChatManager {
       if (open) {
         if (open.started_at < this.now() - PLAN_AGE) this.store.db.prepare('UPDATE team_chat_turns SET plan = NULL WHERE id = ?').run(open.id);
         else await this.whileWorking(row.scope, () => this.carryOut(scope, open.id, JSON.parse(open.plan) as Plan));
-      } else await this.answer(scope, row);
+      } else {
+        let silent: unknown;
+        try { await this.answer(scope, row); } catch (reason) { silent = reason; }
+        // Nobody who waits for an answer hears something else first. A look asks no model, so it also comes while the model gives no answer.
+        if (!this.seen.has(row.scope) && this.watch.due(row.scope)) await this.lookAround(scope, row);
+        if (silent) throw silent;
+      }
     } catch (reason) { this.failed(row, deviceManagerFailure(reason).message, open?.id); }
+  }
+
+  /** What it finds is said like an answer, but no model is asked. */
+  private async lookAround(scope: DeviceManagerScope, row: Row) {
+    const { agentId } = await this.device.lead(scope), agent = agentId ? this.device.agent(agentId) : undefined;
+    if (!agent) throw Error(errors.profile);
+    await this.watch.look(row.scope, { workspaceId: scope.workspaceId, projectId: scope.projectId, expectedMemberId: scope.memberId }, row.language,
+      ({ text, cards, occasion }) => this.say(row.scope, { agent: nameOf(agent), reply: text, cited: cards, mutationId: commandId(scope.projectId, 'look', occasion) }));
+  }
+
+  /** The app itself carries out an order to look regularly, so the manager never promises it without doing it. */
+  private async takeOrder(scope: DeviceManagerScope, row: Row, message: TeamProjectMessage, everyHours: number | null) {
+    const { agentId, grant } = await this.device.lead(scope), agent = agentId ? this.device.agent(agentId) : undefined, own = message.authorId === scope.memberId;
+    if (!agent) throw Error(errors.profile);
+    return this.store.db.transaction(() => {
+      if (!this.watch.takes(row.scope, message.id)) return false;
+      if (own) this.watch.set(row.scope, everyHours);
+      this.say(row.scope, { agent: nameOf(agent), reply: orderText(answerLanguage(row.language), own ? everyHours : 'refused'), mutationId: commandId(scope.projectId, message.id, 'order'),
+        question: !own && isManagerQuestion(message.body) && message.managerAnswerId === null ? message.id : null, ...(grant && { grant }) });
+      return true;
+    }).immediate();
   }
 
   private async whileWorking<T>(key: string, work: () => Promise<T>): Promise<T> {
@@ -234,9 +277,15 @@ export class TeamChatManager {
     const last = news.at(-1);
     if (!last) return;
     const read = () => this.advance(row, last);
-    const asked = news.filter(message => !readManagerPost(message.body) && !withAgent(message) && !message.managerQuestionId && !message.usesDescriptions).slice(-FRESH_LINES);
-    if (!asked.length) { read(); return; }
+    const wishes = news.filter(message => !readManagerPost(message.body) && !withAgent(message) && !message.managerQuestionId && !message.usesDescriptions).slice(-FRESH_LINES);
+    if (!wishes.length) { read(); return; }
     if (this.stillTalking(row.scope, last.id, (page.activity?.people.length ?? 0) > 0)) return;
+    const orders = new Map(wishes.flatMap(message => { const order = chatWatchOrder(message.body); return order ? [[message.id, order] as const] : []; }));
+    const given = wishes.filter(message => orders.has(message.id)), order = given.filter(message => message.authorId === scope.memberId).at(-1) ?? given.at(-1);
+    // The model may need minutes for the rest. The confirmation does not wait for it.
+    if (order && await this.takeOrder(scope, row, order, orders.get(order.id)!.everyHours)) return;
+    const asked = wishes.flatMap(message => { const rest = orders.get(message.id)?.rest; return rest === '' ? [] : [rest === undefined ? message : { ...message, body: rest }]; });
+    if (!asked.length) { read(); return; }
 
     const { agentId, proof, grant } = await this.device.lead(scope);
     const agent = agentId ? this.device.agent(agentId) : undefined;

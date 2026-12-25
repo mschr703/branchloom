@@ -28,6 +28,7 @@ import { useTeamNews } from '../team-news';
 import { MentionList, useMentionList, useTeamPeople, type TeamPerson } from './TeamMentions';
 import type { ResultWay } from '../chat-card-state';
 import { AgentWords, ChatCards, ownRunOf, useChatBoard, type OpenChatCard } from './ChatCards';
+import { TeamChatWatch } from './TeamChatWatch';
 import { TeamChatManagerProblem, TeamChatManagerSetup, useTeamChatManager } from './TeamChatManagerControl';
 import { chatManagerText } from './team-chat-manager-language';
 import { TeamManagerAnswer, type PreparedAnswers } from './TeamManagerAnswer';
@@ -416,6 +417,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
       <span className="team-manager-where">{reads ? along('liest mit') : mention('auf diesem Gerät')}</span>}</>}
     {hosted && !managerRole && <span className="team-manager-where">{reads && owner ? along('liest mit, solange Branchloom bei {0} offen ist', owner.name)
       : reads ? along('liest mit') : mention('antwortet über {0}', owner?.name ?? mention('den Team-Owner'))}</span>}
+    {readsAlong && <TeamChatWatch manager={chatManager} disabled={busy || !!pending} onNotice={setNotice} onFailure={showFailure} />}
     {!topicCardId && chatManager.view && (chatManager.on ? <button type="button" disabled={busy || !!pending} onClick={() => void stopReading()}>{along('Ausschalten')}</button>
       : !settingUp && <button type="button" className="team-chat-manager-switch" disabled={answering} onClick={() => setSettingUp(true)}>
         <Bot size={14} aria-hidden="true" />{along('Mitlesen lassen')}</button>)}
@@ -662,6 +664,8 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
         result.message.topicCardId !== attempt.topicCardId)
         throw new Error(t.otherMessage);
       finishSend(attempt, t.sent);
+      nearBottom.current = true;
+      setReadingEarlier(false);
       const answered = readAgentAnswer(result.message.body), run = answered && ownRunOf(chatBoard.own, answered.card);
       if (answered) setAnswerTo(null);
       // Whoever answers the own agent wants it to go on.

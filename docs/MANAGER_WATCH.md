@@ -31,6 +31,8 @@ The manager uses the same places as every other agent. If none is free, the work
 
 An order from before this choice existed keeps **Nur berichten**. If others work on the board too, the manager only reports.
 
+In a hosted team the manager looks [from the team chat](TEAM_SYNC.md#the-manager-looks-at-the-board-by-itself) instead. There it reports what the shared board shows and does nothing by itself.
+
 ## What it reads
 
 One look covers up to 20 cards of the project whose last run ended well since the last look. For each card the agent receives:

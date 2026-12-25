@@ -102,6 +102,24 @@ The row also shows the way of a finished result. Whoever ran the agent is led to
 
 Before the first start from the chat the app asks once whether Claude Code may also run commands in this project on this computer. In a team this is off until each person decides, and without the question nobody would know why their agent never tests anything. The device is read again at the click, so another agent chosen on the card in the meantime is asked about too. The answer can be changed in the project options.
 
+### The manager looks at the board by itself
+
+Where the manager reads along, **Nachschauen** beside its name lets it look at the shared board every hour up to once a day. It is off by default. The person whose device it runs on can also choose it together with **Mitlesen lassen**, or write a sentence such as “Schau alle 3 Stunden nach” into **Allgemein**. The app recognizes such a sentence with fixed words, carries it out and confirms it. “Du musst nicht mehr regelmäßig nachschauen” ends it. The same sentence from somebody else is answered with the reason why nothing was switched on.
+
+A look compares the board, the ended runs and the chat with the look before. If something is new, one message says how many cards
+
+- ended without a result,
+- have an agent whose device has not reported for more than ten minutes,
+- wait for people: an unanswered question, an answer that nobody has passed on to the agent yet, an open question between agents or an approval of the column,
+- are finished and not checked off yet,
+- can start now because everything they waited for is done.
+
+Up to six of these cards stand below the message, the most urgent first, with the same buttons as everywhere in the chat. Each occasion is mentioned once. What an agent or the manager already said in the chat about the same run is not repeated, a question counts only after an hour without an answer, and a run that somebody stopped on purpose is left out. If nothing is new, the chat stays quiet.
+
+The look asks no model and costs nothing. It also comes while the model gives no answer, for example because its limit is used up. It rests on what every member sees on the board and in the chat, names no people, starts no agent and changes no card. Whether a result is right is not checked here, that is what the [regular look in a project on this device](MANAGER_WATCH.md) does.
+
+The first look follows at once. It happens only while Branchloom is open on that device, and a missed one is made up for after the next start. A paused project and an unreachable team server postpone it by five minutes. The message is saved together with what was mentioned, so a restart neither repeats nor loses it. Its author is the person at the device, so other members see a new message as usual, and that person gets the [notification](NOTIFICATIONS.md) **Der Manager hat etwas gefunden** unless they are looking at the chat. **Ausschalten** ends the looks together with reading along.
+
 **Team → Manager & Agenten** names the agent and model of the manager and the device it runs on. Other members see the agent of the last answer that was sent, with its time, because the team server does not hand out the current choice.
 
 A lost connection holds back only the sending. A started message stays in the field and can be continued.

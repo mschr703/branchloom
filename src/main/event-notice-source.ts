@@ -5,6 +5,7 @@ import { projectPauseRequested } from './project-pause';
 import type { FinishedProposal } from './project-planning-service';
 import { IDLE_QUEUE_RESTART_PAUSE_REASON, IDLE_RECONNECT_PAUSE_REASON } from './queue-activations';
 import type { StudioStore } from './store';
+import { teamLooks } from './team-chat-watch';
 import { returnedQueueRuns } from './queue-holds';
 import { limitedQueues, limitedWorkflows } from './usage-limit-route';
 import { undecidedLimits } from './usage-limit-wait';
@@ -79,6 +80,8 @@ export function noticeSources(store: StudioStore, kind: EventKind, since: string
           "r.state = 'done' AND r.attention > 0 AND r.seen = 0 AND r.ended_at >= ?", since).map(row => found(row, `report:${row.id}`)),
         ...read("w.question AS id, '' AS title, w.next_at AS at, NULL AS agentId, '' AS cardId", 'manager_watch w JOIN projects p ON p.id = w.project_id', "w.state = 'asks'")
           .map(row => found(row, `report:${row.id}:${row.projectId}`)),
+        ...teamLooks(store, since).map(({ workspaceId, projectId, memberId, at }): NoticeSource => ({ key: `team-report:${projectId}:${at}`, projectId, projectName: '', title: '', at, agentId: null, cards: [],
+          open: { kind: 'manager', id: `team-report:${projectId}`, projectId, sourceId: projectId, team: { workspaceId, expectedMemberId: memberId } } })),
       ];
     }
     case 'plan':
