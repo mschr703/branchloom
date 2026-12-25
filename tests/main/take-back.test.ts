@@ -19,7 +19,8 @@ import { lookAtTakeBack, recoverTakeBacks, takeBack, testTakeBack } from '../../
 import { folderOccupied } from '../../src/main/without-change';
 import { integrationResultsMarkdown } from '../../src/shared/integration-results';
 
-vi.setConfig({ testTimeout: 120_000 });
+// The longest one here asks Git more than 900 times. That takes half a minute alone on Windows, and much longer next to other work.
+vi.setConfig({ testTimeout: 300_000 });
 const cleanup: Array<() => void> = [];
 afterEach(() => { vi.restoreAllMocks(); for (const run of cleanup.splice(0).reverse()) run(); });
 
