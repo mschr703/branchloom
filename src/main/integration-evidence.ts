@@ -12,7 +12,8 @@ import { memberReviewPath } from './member-integration-source';
 import { openFiles } from './open-project-files';
 import { untestedResult } from './untested-result';
 import { assertProjectCanStart } from './project-pause';
-import { removeFolder } from './remove-folder';
+import { discardFolder, removeFolder } from './remove-folder';
+import { letGoOnceStopped } from './stopped-output';
 
 const MAX_OUTPUT = 8_000;
 const TEST_TIMEOUT_MS = 180_000;
@@ -339,11 +340,13 @@ export async function runNpm(checkout: string, script: string | string[], timeou
       detached: !windows, stdio: ['ignore', 'pipe', 'pipe'] });
     let output = '';
     let timedOut = false;
+    let stopped = false;
     let settled = false;
     const collect = (chunk: Buffer) => { output = (output + chunk.toString('utf8')).slice(-MAX_OUTPUT); };
     child.stdout?.on('data', collect); child.stderr?.on('data', collect);
-    const timer = setTimeout(() => { timedOut = true; killTree(child.pid); }, timeoutMs);
-    const stop = () => killTree(child.pid);
+    const release = letGoOnceStopped(child, () => stopped);
+    const stop = () => { stopped = true; killTree(child.pid); release(); };
+    const timer = setTimeout(() => { timedOut = true; stop(); }, timeoutMs);
     signal?.addEventListener('abort', stop, { once: true });
     const finish = (exitCode: number | null) => {
       if (settled) return;
@@ -360,7 +363,7 @@ function cleanTemporaryRoot(root: string): void {
   const target = resolve(root);
   if (dirname(target) !== parent || !basename(target).startsWith('branchloom-integration-test-'))
     throw new Error('Refusing to remove an unexpected test directory.');
-  removeFolder(target);
+  discardFolder(target);
 }
 
 /** Tests that run right now, by card. */

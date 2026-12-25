@@ -1,10 +1,10 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { attestIntegrationReview, integrationEvidence, npmScriptApprovalHash, runIntegrationTest, setIntegrationTestScript } from '../../src/main/integration-evidence';
+import { attestIntegrationReview, integrationEvidence, npmScriptApprovalHash, runIntegrationTest, runNpm, setIntegrationTestScript, stopIntegrationTest } from '../../src/main/integration-evidence';
 import { approveIntegration, enqueueIntegration, prepareIntegration } from '../../src/main/integration-queue';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
 import { createCardCriterion } from '../../src/main/card-acceptance';
@@ -15,6 +15,7 @@ import { CustomRoles } from '../../src/main/custom-roles';
 import { WorkflowEngine } from '../../src/main/workflows';
 import { queueResults } from '../../src/main/queue-results';
 import type { SessionRunner } from '../../src/main/cli';
+import { outlivingScript, withinSeconds } from './outliving-process';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
@@ -252,5 +253,35 @@ describe('commit-bound integration evidence', () => {
       expect(result.outputTail).toContain('timed out');
       expect(() => approveIntegration(store, { cardId: card.id, confirm: true })).toThrow('configured test');
     } finally { store.close(); }
+  });
+
+  it('keeps the result although something that outlives the test still sits in its folder, which goes later', async () => {
+    const { store, project, card, tree, repo } = fixture('node leaves.cjs', false), alive = join(repo, '..', 'alive'), over = join(repo, '..', 'over');
+    commit(tree.path, 'leaves.cjs', outlivingScript(alive, over, true));
+    enqueueIntegration(store, card.id); prepareIntegration(store, card.id);
+    setIntegrationTestScript(store, { projectId: project.id, scriptName: 'verify' });
+    attestIntegrationReview(store, { cardId: card.id, confirm: true });
+    const run = runIntegrationTest(store, card.id);
+    try {
+      await vi.waitFor(() => expect(readFileSync(alive, 'utf8')).toContain('checkout'), { timeout: 30_000 });
+      stopIntegrationTest(card.id);
+      expect(await run).toMatchObject({ state: 'failed', outputTail: expect.stringContaining('Test stopped') });
+    } finally { writeFileSync(over, ''); await run.catch(() => undefined); store.close(); }
+    await vi.waitFor(() => expect(existsSync(readFileSync(alive, 'utf8'))).toBe(false), { timeout: 30_000 });
+  });
+});
+
+describe('stopping a script of the project', () => {
+  it.each(['stopped', 'out of time'])('does not wait for something that outlives it and still holds its output, when %s', async how => {
+    const root = mkdtempSync(join(tmpdir(), 'branchloom-npm-')), alive = join(root, 'alive'), over = join(root, 'over'), stopper = new AbortController();
+    roots.push(root);
+    writeFileSync(join(root, 'test.cjs'), outlivingScript(alive, over));
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'shop', scripts: { test: 'node test.cjs' } }));
+    const run = runNpm(root, 'test', how === 'stopped' ? 60_000 : 6_000, stopper.signal);
+    try {
+      await vi.waitFor(() => expect(existsSync(alive)).toBe(true), { timeout: 20_000 });
+      if (how === 'stopped') stopper.abort();
+      expect(await withinSeconds(run)).toMatchObject({ timedOut: how !== 'stopped' });
+    } finally { writeFileSync(over, ''); await run; }
   });
 });

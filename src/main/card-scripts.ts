@@ -4,6 +4,7 @@ import { lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { delimiter, isAbsolute, join, posix } from 'node:path';
 import type { ApproveCardScript, CardScriptsView, ReviewCardScript, RunningCardScript, ScriptFile, ScriptKind, ScriptReview, WaitingCard } from '../shared/card-scripts';
 import { cardBase, readSetting, repositoryOf, writeSetting, type Repository } from './git-defaults';
+import { letGoOnceStopped } from './stopped-output';
 import type { StudioStore } from './store';
 import { gitEnvironment, gitOptions } from './worktree-inspection';
 
@@ -190,8 +191,8 @@ function start(step: string, cwd: string): ChildProcess {
 
 async function runSteps(cardId: string, kind: ScriptKind, steps: string[], cwd: string): Promise<void> {
   if (running.has(cardId)) throw new Error('Für diese Karte läuft schon ein Skript.');
-  let ended: Ending | null = null, child: ChildProcess | null = null;
-  const end = (why: Ending) => { ended ??= why; if (child) endTree(child); }, now = { kind, step: steps[0]! };
+  let ended: Ending | null = null, child: ChildProcess | null = null, release = () => { /* Nothing runs yet. */ };
+  const end = (why: Ending) => { ended ??= why; if (child) endTree(child); release(); }, now = { kind, step: steps[0]! };
   running.set(cardId, { now, end });
   const limit = setTimeout(() => end('late'), LIMIT_MINUTES * 60_000);
   try {
@@ -200,6 +201,7 @@ async function runSteps(cardId: string, kind: ScriptKind, steps: string[], cwd: 
       now.step = step;
       const code = await new Promise<number | null>(resolve => {
         child = start(step, cwd);
+        release = letGoOnceStopped(child, () => ended !== null);
         const collect = (data: Buffer) => { output = (output + data.toString('utf8')).slice(-MAX_OUTPUT); };
         child.stdout!.on('data', collect); child.stderr!.on('data', collect);
         child.on('error', error => { output += error.message; resolve(null); }).on('close', resolve);

@@ -10,6 +10,7 @@ import { ensureCardWorktree } from '../../src/main/git-worktree';
 import { StudioStore } from '../../src/main/store';
 import { cardFolders, FolderCleanupSchedule, removeCardFolder } from '../../src/main/worktree-removal';
 import type { ScriptKind } from '../../src/shared/card-scripts';
+import { outlivingScript, withinSeconds } from './outliving-process';
 
 const roots: string[] = [], stores: StudioStore[] = [];
 afterEach(() => {
@@ -197,6 +198,16 @@ describe('preparing a new card folder', () => {
     await second;
     await new Promise(resolve => setTimeout(resolve, 3000));
     expect(lines().map(line => line.split(' ')[0])).toEqual(['wait', 'wait']);
+  });
+
+  it('does not wait for something that outlives the command and still holds its output', async () => {
+    const { root, path, store, card, approve } = fixture(), one = card(), alive = join(root, 'alive'), over = join(root, 'over');
+    commit(path, 'tools/leaves.cjs', outlivingScript(alive, over));
+    approve('prepare', 'node tools/leaves.cjs');
+    const run = prepareCardFolder(store, one).then(() => 'done', error => String(error));
+    await expect.poll(() => existsSync(alive), { timeout: 15_000 }).toBe(true);
+    endCardScript(one);
+    try { expect(await withinSeconds(run)).toContain('von dir beendet'); } finally { writeFileSync(over, ''); await run; }
   });
 });
 

@@ -14,7 +14,7 @@ import { worktreeRepositoryKey } from './git-worktree';
 import { integrationScriptDefinition, runNpm } from './integration-evidence';
 import { CHANGES, moveForward, OPEN_OVERLAP, openFiles, overlap, readChanges, undecided, type OpenFile } from './open-project-files';
 import { contains, gitBusy, gitIn, line, names, namedBy, NOT_GIT, objectsOf, treeOf, type Git } from './project-git';
-import { removeFolder } from './remove-folder';
+import { discardFolder, removeFolder } from './remove-folder';
 import { linkPackages, stateCopy } from './state-copy';
 import { subject } from './taken-back';
 import { TeamAdoptions, type TeamAdoption } from './team-adoptions';
@@ -349,7 +349,7 @@ export class TeamResultAdoption {
     } catch (error) {
       this.evidence.delete(token);
       throw error;
-    } finally { removeFolder(folder); }
+    } finally { discardFolder(folder); }
     const found = this.evidence.get(token);
     return { ...test, state: found?.state ?? 'open', output: found?.output ?? '' };
   }

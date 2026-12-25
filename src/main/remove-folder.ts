@@ -63,3 +63,14 @@ export async function removeFolderLater(path: string): Promise<void> {
   if (found?.isDirectory()) await clearLater(path);
   else if (found) await patientlyLater(() => unlink(path));
 }
+
+const LATER_MS = [5_000, 60_000, 600_000];
+
+/** For a copy that nobody needs any more. A program that still uses it must not cost the result, so then it goes later. */
+export function discardFolder(path: string): void {
+  const again = (attempt: number) => {
+    const pause = LATER_MS[attempt];
+    if (pause) setTimeout(() => { removeFolderLater(path).catch(() => again(attempt + 1)); }, pause).unref();
+  };
+  try { removeFolder(path); } catch { again(0); }
+}

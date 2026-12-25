@@ -12,7 +12,7 @@ import { sameDirectory } from './git-worktree';
 import { runNpm } from './integration-evidence';
 import { CHANGES, moveForward, openFiles, overlap, readChanges, undecided } from './open-project-files';
 import { contains, gitBusy, gitIn, line, names, namedBy, NOT_GIT, objectsOf, treeOf, type Git } from './project-git';
-import { removeFolder } from './remove-folder';
+import { discardFolder, removeFolder } from './remove-folder';
 import { linkPackages, stateCopy } from './state-copy';
 
 export const TAKE_BACK_MOVED = 'The project or the card changed since it was shown.';
@@ -148,7 +148,7 @@ export async function testWithout(change: Change, token: string): Promise<TakeBa
     evidence.set(token, result);
     return result;
   } catch (error) { evidence.delete(token); throw error; }
-  finally { removeFolder(copy.folder); }
+  finally { discardFolder(copy.folder); }
 }
 export const stopTakeBackTest = ({ token }: { token: string }): void => evidence.get(token)?.running?.abort();
 
