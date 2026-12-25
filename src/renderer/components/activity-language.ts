@@ -7,6 +7,7 @@ const labels = {
   notRecorded: { de: 'nicht erfasst', en: 'not recorded', fr: 'non enregistré', 'zh-CN': '未记录', ru: 'нет данных' },
   all: { de: 'Alle', en: 'All', fr: 'Tout', 'zh-CN': '全部', ru: 'Все' },
   running: { de: 'Läuft', en: 'Running', fr: 'En cours', 'zh-CN': '运行中', ru: 'В работе' },
+  waitsForYou: { de: 'Wartet auf dich', en: 'Waiting for you', fr: 'En attente de votre action', 'zh-CN': '等待你处理', ru: 'Ожидает вашего действия' },
   attention: { de: 'Zu prüfen', en: 'Needs review', fr: 'À vérifier', 'zh-CN': '待检查', ru: 'На проверку' },
   finished: { de: 'Beendet', en: 'Ended', fr: 'Terminé', 'zh-CN': '已结束', ru: 'Завершено' },
   stopped: { de: 'Gestoppt', en: 'Stopped', fr: 'Arrêté', 'zh-CN': '已停止', ru: 'Остановлено' },
@@ -322,7 +323,7 @@ export const activityFormats = {
 
 // Only fixed UI labels emitted by activity-data belong here. Never use this map on project text or session output.
 const activityLabels = [
-  'running', 'interrupted', 'failed', 'stopped', 'finished', 'done', 'startFailed', 'draft', 'design', 'haltpoint',
+  'running', 'waitsForYou', 'interrupted', 'failed', 'stopped', 'finished', 'done', 'startFailed', 'draft', 'design', 'haltpoint',
   'paused', 'review', 'confirm', 'approval', 'noneVisible', 'checkStart', 'notStarted', 'wireframe', 'waiting',
   'userPause', 'reviewRun', 'manual', 'nextStep', 'pauseReason', 'lastRun', 'agentRun', 'card', 'archived',
   'live', 'withoutRun', 'unknownTime', 'today', 'yesterday', 'slotWait', 'slotDevice', 'slotProject', 'slotReview',

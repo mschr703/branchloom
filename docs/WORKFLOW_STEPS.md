@@ -22,7 +22,7 @@ Unter **Einstellungen → Rechte → Codex in Workflows** kann der Nutzer pro Pr
 
 ### Rechte von Claude Code
 
-In einem automatischen Lauf fragt Claude Code niemanden. Deshalb legt Branchloom vor dem Start fest, was es darf. Das gilt für Workflow-Schritte, die Queue, einzelne automatische Läufe auf Karten und Läufe für Teamkarten. Du stellst es unter **Einstellungen → Rechte → Claude Code in automatischen Läufen** je Projekt ein. Die Wahl liegt nur auf diesem Computer und gilt ab dem nächsten Start.
+In einem automatischen Lauf fragt Claude Code niemanden. Deshalb legt Branchloom vor dem Start fest, was es darf. Das gilt für Workflow-Schritte, die Queue, den automatischen Start einer Spalte, den Start an der Karte mit **Selbstständig** und Läufe für Teamkarten. Du stellst es unter **Einstellungen → Rechte → Claude Code in automatischen Läufen** je Projekt ein. Die Wahl liegt nur auf diesem Computer und gilt ab dem nächsten Start.
 
 | Einstellung | Was Claude Code darf | Vorgabe |
 | --- | --- | --- |
@@ -43,7 +43,9 @@ Der Startauftrag bittet dann darum, die Arbeit selbst zu testen und das Ergebnis
 
 **Nur Dateien** startet mit `--permission-mode acceptEdits`. Andere Befehle lehnt Claude Code dann ab, zum Beispiel `npm test`, `git commit` oder Netzwerkzugriffe. Einzelne Befehle kannst du in Claude Code unter `/permissions` freigeben, zum Beispiel `Bash(npm test)`.
 
-Steht `--permission-mode` oder `--settings` schon in den Argumenten des Profils, entscheidet das Profil. Ein Profil mit `--dangerously-skip-permissions`, `--permission-mode bypassPermissions` oder einem weiteren Ordner über `--add-dir` startet nicht automatisch, die Meldung nennt das Argument. Spalten, die nur Lesen erlauben, behalten ihre engeren Rechte. Gespräche im Terminal, die du selbst führst, ändern sich nicht. Der volle CLI-Zugriff des Projekts gilt nur für Codex.
+Steht `--permission-mode` oder `--settings` schon in den Argumenten des Profils, entscheidet das Profil. Ein Profil mit `--dangerously-skip-permissions`, `--permission-mode bypassPermissions` oder einem weiteren Ordner über `--add-dir` startet nicht automatisch, die Meldung nennt das Argument. Spalten, die nur Lesen erlauben, behalten ihre engeren Rechte. Der volle CLI-Zugriff des Projekts gilt nur für Codex.
+
+Mit **Im Terminal** startet Claude Code an der Karte wie in deinem eigenen Terminal, mit deinen Einstellungen und Rechten aus Claude Code. Den Auftrag bekommt es gleich beim Start. Ist Claude Code auf diesem Computer noch nicht eingerichtet oder kennt es den Ordner der Karte nicht, fragt es zuerst danach. Karte und Board zeigen dann **Wartet auf dich** statt eines laufenden Agenten. Branchloom beantwortet diese Fragen nie für dich und schickt so lange auch keine Nachricht ab. Hast du sie im Terminal beantwortet, beginnt der Auftrag von selbst. Mit **Selbstständig** gibt es diese Fragen nicht. Fehlt dort die Anmeldung, endet der Lauf und der Verlauf nennt den nächsten Schritt: einmal `claude` in einem Terminal öffnen und anmelden.
 
 Die Vorschau **Projektlauf prüfen** nennt die Rechte jedes Profils. Ändern sie sich danach, fragt die Queue noch einmal. Übernommene Abläufe mit Claude-Schritten verlangen nach einer Änderung einmal **Profil für diesen Schritt bestätigen**, gespeicherte Vorlagen einmal neues Speichern.
 

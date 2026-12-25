@@ -8,6 +8,7 @@ import { ReferenceMark } from './CardReference';
 import { CardWaitsLine } from './CardWaits';
 import { LocalCardMenu, type LocalCardCommands } from './LocalCardMenu';
 import { boardLabels, boardCount } from '../board-language';
+import { heldRunLabel } from './UsageLimit';
 import { TeamQuestionHint } from './TeamQuestionHint';
 import { Fragment, useState } from 'react';
 import type { FormEvent } from 'react';
@@ -60,14 +61,14 @@ function nextStep(card: Card, session: Session | null, language: LanguagePrefere
   if (card.archivedAt) return { label: t('archived'), tone: 'muted' };
   if (card.completedAt) return { label: t('completed'), tone: 'complete' };
   if (card.nextStep?.trim()) return { label: card.nextStep.trim(), tone: 'planned' };
-  if (session?.state === 'running') return { label: t('agentRunning'), tone: 'running' };
+  if (session?.state === 'running') return { label: heldRunLabel(language, session) ?? t('agentRunning'), tone: 'running' };
   if (session?.state === 'failed') return { label: t('failed'), tone: 'failed' };
   return { label: t('notSet'), tone: 'muted' };
 }
 
 function observedRunStatus(session: Session | null, language: LanguagePreference): { label: string; tone: 'running' | 'failed' } | null {
   const t = boardLabels(language);
-  if (session?.state === 'running') return { label: t('agentRunning'), tone: 'running' };
+  if (session?.state === 'running') return { label: heldRunLabel(language, session) ?? t('agentRunning'), tone: 'running' };
   if (session?.state === 'failed') return { label: t('failed'), tone: 'failed' };
   return null;
 }

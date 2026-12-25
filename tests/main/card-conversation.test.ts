@@ -276,6 +276,11 @@ describe('local card conversation', () => {
     expect(cardConversation(store, { ...fake, hasLiveProcess: () => false }, key))
       .toMatchObject({ route: 'blocked', blockedCode: 'process-unavailable' });
     const input = request(view, 'Use a smaller heading.');
+    // Nothing was sent, so nothing is uncertain and the same message can go out once the question is answered.
+    store.appendOutput(session.id, 'Trust this folder?');
+    expect(() => sendCardMessage(store, fake, input)).toThrow('Claude Code wartet im Terminal auf dich.');
+    expect(read().turns).toEqual([]);
+    store.appendOutput(session.id, '\x1b]0;Claude Code\x07');
     for (const text of ['\nStart', 'Confirm\r', 'x\x1by', '\x03', 'yes\t', '/permissions', '\u200b/permissions', ' !command', 'a\u0085b',
       'OPENAI_API_KEY=' + 'x'.repeat(20), 'password: example', '', 'x'.repeat(1001)]) {
       expect(() => sendCardMessage(store, fake, { ...input, text })).toThrow();

@@ -74,7 +74,7 @@ export async function runMemoryLinkSmoke(window: BrowserWindow, store: StudioSto
     if (checkbox.checked || document.querySelector('.card-memory-preview')) throw new Error('Memory must start unselected.');
     checkbox.click();
     await wait(() => document.querySelector('.card-memory-preview pre')?.textContent.includes('Synthetic output for the Memory graph.'), 'exact prompt addition');
-    const mode = document.querySelector('select[aria-label="Codex-Laufmodus"]');
+    const mode = document.querySelector('select[name="start-mode"]');
     Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(mode, 'interactive');
     mode.dispatchEvent(new Event('change', { bubbles: true }));
     await wait(() => document.querySelector('.card-memory-source input')?.checked === false, 'selection cleared after changing launch mode');

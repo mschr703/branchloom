@@ -106,7 +106,8 @@ it('previews and starts with the same request, allows opting out and never saves
     await act(async () => start().click());
     const { memory: _, ...asked } = previewCardStart.mock.lastCall![0];
     expect(startSession).toHaveBeenLastCalledWith(asked);
-    expect(asked).toMatchObject({ prompt: 'Additional task' });
+    // Claude Code works by itself unless somebody wants to sit at its terminal.
+    expect(asked).toMatchObject({ prompt: 'Additional task', mode: 'one-shot' });
     expect(asked.leaveOut).toBeUndefined();
     await act(async () => toggle.click());
     await act(async () => host.querySelector<HTMLInputElement>('.card-start-preview li input')!.click());
@@ -124,6 +125,10 @@ it('previews and starts with the same request, allows opting out and never saves
     await act(async () => start().click());
     expect(startSession.mock.lastCall![0]).toMatchObject({ effort: 'high' });
     expect(startSession.mock.lastCall![0]).not.toHaveProperty('model');
+    const mode = host.querySelector<HTMLSelectElement>('select[name=start-mode]')!;
+    await act(async () => { mode.value = 'interactive'; mode.dispatchEvent(new Event('change', { bubbles: true })); });
+    await act(async () => start().click());
+    expect(startSession.mock.lastCall![0]).toMatchObject({ mode: 'interactive' });
     await edit(input, 'X'.repeat(30_001));
     await settled();
     expect(start().disabled).toBe(true);

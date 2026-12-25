@@ -1,5 +1,7 @@
 import { CardAgentSettings } from './CardAgentChoice';
 import { RunAgentChoice, useRunSettings } from './RunAgentChoice';
+import { claudeSetup } from '../../shared/claude-setup';
+import { worksAlone } from '../../shared/agent-run-rights';
 import { PhaseNotice } from './PhaseRules';
 import { agentOfCard } from '../../shared/card-agent-choice';
 import { AgentAvailability, useAgentAvailability } from './AgentAvailability';
@@ -219,7 +221,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
   const [memoryRevision, setMemoryRevision] = useState(0);
   const [memoryNotice, setMemoryNotice] = useState<'' | 'memoryChanged' | 'memoryStale' | 'memoryUnknown'>('');
   const [starting, setStarting] = useState(false);
-  const [codexStartMode, setCodexStartMode] = useState<'one-shot' | 'interactive'>('one-shot');
+  const [modeChoice, setModeChoice] = useState<{ agentId: string; mode: 'one-shot' | 'interactive' } | null>(null);
   const workspace = useCardWorkspace(card, JSON.stringify([snapshot.cardWorkspaces?.[card.id], ...snapshot.sessions.flatMap(item => item.cardId === card.id ? [item.id] : [])]));
   const useWorktree = workspace.own;
   /** Work that is not in the project yet lies in the folder of the card. A run that has to change it must not start anywhere else. */
@@ -286,7 +288,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
       setLabels((value) => value.join('\n') === previous.labels.join('\n') ? card.labels : value);
   }, [card]);
   useEffect(() => { setEditing(false); setNextRunOpen(false); setOptionsChoice(null); }, [card.id]);
-  useEffect(() => { cleanupRequest.current += 1; setTitle(card.title); setDescription(card.description); setPriority(card.priority); setLabels(card.labels); setAgentId(''); setPrompt(''); setIncludeDescription(true); setCodexStartMode('one-shot'); setMessage(''); setTrash(undefined); setWorktreeReview(undefined); setCleanupPreview(undefined); setWorktreeBusy(false); setWorktreeError(''); setCriterionQaFocus(null); setCriterionReviewFocus(null); setConflictRadar(null); setConflictError(''); }, [card.id]);
+  useEffect(() => { cleanupRequest.current += 1; setTitle(card.title); setDescription(card.description); setPriority(card.priority); setLabels(card.labels); setAgentId(''); setPrompt(''); setIncludeDescription(true); setModeChoice(null); setMessage(''); setTrash(undefined); setWorktreeReview(undefined); setCleanupPreview(undefined); setWorktreeBusy(false); setWorktreeError(''); setCriterionQaFocus(null); setCriterionReviewFocus(null); setConflictRadar(null); setConflictError(''); }, [card.id]);
   // Wait for the native dialog to unmount. An inert drawer cannot accept focus.
   useEffect(() => {
     if (!checkFocus) return;
@@ -345,7 +347,8 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
     const timer = window.setInterval(() => setClockNow(Date.now()), 30_000);
     return () => window.clearInterval(timer);
   }, [session?.id, session?.state, sessionInputMode]);
-  const inactiveMinutes = inactiveInteractiveMinutes(session, sessionInputMode, clockNow);
+  const setup = session?.state === 'running' ? claudeSetup(session.output) : null;
+  const inactiveMinutes = setup ? null : inactiveInteractiveMinutes(session, sessionInputMode, clockNow);
   const enabledAgents = snapshot.agents.filter((item) => item.enabled);
   const cardColumn = snapshot.columns.find((column) => column.id === card.columnId);
   const overviewSession = sessions.find((item) => item.state === 'running') ?? sessions[0] ?? null;
@@ -368,19 +371,21 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
   const ownText = prompt.trim() || undefined;
   const tooLong = (ownText?.length ?? 0) > START_TEXT_LIMIT;
   const memoryAvailable = !tooLong && chosenAgent && chosenAgent.kind !== 'custom' && !card.archivedAt && !hasRunningSession;
+  const alone = chosenAgent ? worksAlone(chosenAgent) : false, choosesMode = chosenAgent?.kind === 'codex' || chosenAgent?.kind === 'claude';
+  const startMode = modeChoice && modeChoice.agentId === chosenAgentId ? modeChoice.mode : chosenAgent?.kind === 'claude' && !alone ? 'interactive' : 'one-shot';
   const request = useMemo(() => ({
     projectId: card.projectId, cardId: card.id, agentId: chosenAgentId, prompt: ownText, useWorktree,
   }), [card.projectId, card.id, chosenAgentId, ownText, useWorktree]);
   // Never reuse an earlier choice after a recipient, task, or launch setting changes.
   const memoryKey = JSON.stringify([request, card.updatedAt, unsavedCard, chosenAgent?.kind, chosenAgent?.model,
-    codexStartMode, useWorktree, hasRunningSession, memoryRevision]);
+    startMode, useWorktree, hasRunningSession, memoryRevision]);
   const previewChoice = usePreviewChoice(card.id, chosenAgentId, JSON.stringify([memoryKey, chosenAgent]),
     Boolean(memoryAvailable && useWorktree && workspaceId === null && !unsavedCard), language, starting);
   const memory = memoryAvailable && !unsavedCard && memoryChoice?.key === memoryKey ? memoryChoice.selection : undefined;
   const startPreview = useStartPreview(!chosenAgent || card.archivedAt || hasRunningSession ? null : {
     cardId: card.id, agentId: chosenAgentId, prompt: ownText, useWorktree,
     ...(previewChoice.approval ? { previewApproval: previewChoice.approval } : {}),
-    ...(chosenAgent.kind === 'codex' ? { mode: codexStartMode } : {}),
+    ...(choosesMode ? { mode: startMode } : {}),
     ...(memory ? { memory } : {}),
     ...(ownText && !includeDescription ? { leaveOut: ['description'] } : {}),
   }, JSON.stringify([card.updatedAt, session?.id, session?.state, contextRevision, snapshot.cardWaits?.[card.id]]), starting);
@@ -576,7 +581,10 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
           <div className="card-detail-group-content">
         {card.archivedAt ? <p className="section-copy">{t.archivedAgent}</p> : <CardAgentSettings key={`agent-${card.id}`} language={language} snapshot={snapshot} card={card} running={hasRunningSession} mutate={mutate} />}
         <CardWorkspaceSettings key={`workspace-${card.id}`} language={language} workspace={workspace} card={card} running={hasRunningSession} mutate={mutate} />
-        {chosenAgent?.kind === 'codex' ? <><label className="field-label">{t.codexMode}<select aria-label={t.codexMode} value={codexStartMode} disabled={Boolean(card.archivedAt)} onChange={(event) => setCodexStartMode(event.target.value as 'one-shot' | 'interactive')}><option value="one-shot">{t.oneShot}</option><option value="interactive">{t.interactive}</option></select></label><p className="field-help">{codexStartMode === 'one-shot' ? t.oneShotHint : t.interactiveHint}</p></> : null}
+        {choosesMode ? <><label className="field-label">{chosenAgent.kind === 'claude' ? t.claudeMode : t.codexMode}<select name="start-mode" value={startMode} disabled={starting || Boolean(card.archivedAt)}
+          onChange={(event) => setModeChoice({ agentId: chosenAgent.id, mode: event.target.value as 'one-shot' | 'interactive' })}>
+          <option value="one-shot">{chosenAgent.kind === 'claude' ? t.claudeAlone : t.oneShot}</option><option value="interactive">{chosenAgent.kind === 'claude' ? t.claudeTerminal : t.interactive}</option></select></label>
+          <p className="field-help">{startMode === 'one-shot' ? chosenAgent.kind === 'claude' ? t.claudeAloneHint : t.oneShotHint : chosenAgent.kind === 'claude' ? t.claudeTerminalHint : t.interactiveHint}</p></> : null}
         {previewChoice.option}
         <ParallelRunPanel key={`parallel-${card.id}`} card={card} waits={snapshot.cardWaits?.[card.id]} mutate={mutate} onGate={acceptRunGate} />
         {parallelWarning ? <p className="inline-note">{diagnostic(parallelWarning)}</p> : null}
@@ -600,20 +608,21 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
   </details>;
   const runArea = <div key="run" className="card-run">
         <CardMemberRunSection key={card.id} projectId={card.projectId} cardId={card.id} onState={setMemberRun} />
-        {session ? <div ref={sessionHeadingRef} className="section-heading" tabIndex={-1}><Terminal size={19} /><h3>{t.terminal}</h3><span className={session?.state === 'running' ? 'session-state running' : 'session-state'}>{session && heldRunLabel(language, session) ? heldRunLabel(language, session) : session?.state === 'running' ? t.running : session?.state === 'failed' ? t.failed : session?.state === 'exited' ? t.ended : session?.state === 'stopped' ? t.requested : t.noRun}</span></div> : null}
+        {session ? <div ref={sessionHeadingRef} className="section-heading" tabIndex={-1}><Terminal size={19} /><h3>{t.terminal}</h3><span className={session?.state === 'running' && !setup ? 'session-state running' : 'session-state'}>{session && heldRunLabel(language, session) ? heldRunLabel(language, session) : session?.state === 'running' ? t.running : session?.state === 'failed' ? t.failed : session?.state === 'exited' ? t.ended : session?.state === 'stopped' ? t.requested : t.noRun}</span></div> : null}
         <TaskRevisionPanel card={card} session={session} inputMode={sessionInputMode} mutate={mutate} />
-        {session && observedSessionActivity(session.output) ? <p className="card-observed-activity">{t.lastOutput}: {observedSessionActivity(session.output)}</p> : null}
+        {session && !setup && observedSessionActivity(session.output) ? <p className="card-observed-activity">{t.lastOutput}: {observedSessionActivity(session.output)}</p> : null}
         {sessions.length > 1 ? <label className="field-label">{t.selectSession}<select aria-label={t.selectSession} value={session?.id ?? ''} onChange={(event) => setSessionChoice(event.target.value)}>{sessions.map((item) => {
           const agent = snapshot.agents.find((preset) => preset.id === item.agentId);
           return <option key={item.id} value={item.id}>{agent ? cardAgentLabel(language, agent) : t.unknownAgent} · {new Date(item.startedAt).toLocaleString(locale)} · {heldRunLabel(language, item) ?? (item.state === 'running' ? t.running : item.state === 'failed' ? t.failed : item.state === 'stopped' ? t.requested : t.ended)}</option>;
         })}</select></label> : null}
         {workflowHaltpoints.map((flow) => <p className="section-copy" role="status" key={flow.id}><strong>{flow.name}:</strong> {(flow.haltpoint!.state === 'reached' ? t.haltReached : t.haltRequested).replace('{step}', String(flow.haltpoint!.afterStepIndex + 1))}</p>)}
         {session ? <>
+          {setup ? <div className="card-session-inactivity before-work" role="status"><div><strong>{t.claudeWaits}</strong><p>{setup === 'trust' ? t.claudeTrust : t.claudeSetup}</p></div></div> : null}
           {/* Out of sight a terminal measures every sign as empty, again and again. That freezes the window. */}
           {shownPart === 'agent' && <Suspense fallback={<div className="terminal-empty">{t.terminalLoading}</div>}><SessionTerminal key={session.id} session={session} autoFocus={!focusWorktree && !part?.chosen} allowInput={sessionInputMode === 'interactive'} ariaLabel={sessionInputMode === 'interactive' ? t.terminalInteractive : t.terminalReadonly} /></Suspense>}
           {inactiveMinutes !== null ? <div className="card-session-inactivity" role="status"><div><strong>{t.inactive.replace('{minutes}', String(inactiveMinutes))}</strong><p>{t.inactiveHint}</p></div><button type="button" className="danger-button" onClick={() => void mutate(() => window.studio.stopSession(session.id))}><CircleStop size={15} /> {t.stop}</button></div> : null}
           <SessionRecoveryPanel key={`recovery-${session.id}-${basisRestriction ?? ''}`} session={session} card={card} columns={snapshot.columns} mutate={mutate} />
-          {session.state === 'running' ? <div className="terminal-controls">{sessionInputMode === 'interactive'
+          {session.state === 'running' ? <div className="terminal-controls">{setup ? null : sessionInputMode === 'interactive'
             ? <form onSubmit={(event) => void send(event)}><input aria-label={t.message} value={message} onChange={(event) => setMessage(event.target.value)} placeholder={t.messageHint} /><button type="submit" className="icon-button" disabled={!message.trim()} aria-label={t.send}><Send size={17} /></button></form>
             : <p className="inline-note" role="status">{sessionInputMode === 'one-shot' ? t.readOnlyHint : t.modeUnknown}</p>}
             {inactiveMinutes === null ? <button type="button" className="danger-button" onClick={() => void mutate(() => window.studio.stopSession(session.id))}><CircleStop size={15} /> {t.stop}</button> : null}</div> : null}
@@ -749,7 +758,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
         </div>
         {archiveError ? <p className="inline-error" role="alert">{shownFailure(language, archiveError)}</p> : null}
           </> },
-          { id: 'agent', label: board('agent'), icon: Bot, live: hasRunningSession ? board('agentRunning') : undefined, content: <div className="card-part">
+          { id: 'agent', label: board('agent'), icon: Bot, live: hasRunningSession ? heldRunLabel(language, overviewSession!) ?? board('agentRunning') : undefined, content: <div className="card-part">
             {/* The run in progress comes first. Without one the start does. */}
             {hasRunningSession ? [runArea, startArea] : [startArea, runArea]}
           </div> },

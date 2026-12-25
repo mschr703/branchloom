@@ -273,6 +273,7 @@ import { AgentBrowserLive } from './agent-browser-live';
 import { agentBrowserSteps } from './agent-browser-steps';
 import { projectCodexWorkflowAccess, setProjectCodexWorkflowAccess } from './project-agent-rights';
 import { claudeCommands, setClaudeCommands } from './claude-commands';
+import { worksAlone } from '../shared/agent-run-rights';
 import { queueOutlook } from './queue-outlook';
 import { queueStartPreview, startReviewedProjectQueue } from './queue-start-review';
 import { AgentBrowserBridge } from './agent-browser-bridge';
@@ -590,6 +591,8 @@ function installIpc(): void {
     if (window && !window.isDestroyed()) window.webContents.send('studio:session-event', event);
     eventNotices.changed();
   };
+  /** Nobody sits at the terminal when a column starts the agent. */
+  const ownWay = (agentId: string) => worksAlone(db.agent(agentId)) ? { mode: 'one-shot' as const } : {};
   runner = new SessionRunner(db, (event: SessionEvent) => {
     if (window && !window.isDestroyed()) window.webContents.send('studio:session-event', event);
     if (event.type === 'state') eventNotices.changed();
@@ -606,7 +609,7 @@ function installIpc(): void {
     if (waits) showLimitChange(session);
     else if (session.state === 'failed') eventNotices.changed();
   }, agentCardMetadataBridge, agentBrowserBridge, undefined, teamAgentBridge, designProofCollector, () => placeFree());
-  teamLocalService.setAgentStarter((cardId, agentId) => runner!.start({ cardId, agentId, useWorktree: true }));
+  teamLocalService.setAgentStarter((cardId, agentId) => runner!.start({ cardId, agentId, useWorktree: true, ...ownWay(agentId) }));
   workflowEngine = new WorkflowEngine(db, runner, () => net.isOnline());
   app.prependOnceListener('before-quit', () => workflowEngine.rounds.dispose());
   const devRunner = new DevEnvironmentRunner(db);
@@ -1784,7 +1787,7 @@ function installIpc(): void {
     }
     const moved = db.moveCard(input);
     if (autoAgentId) {
-      try { runner?.start({ cardId: moved.id, agentId: autoAgentId, useWorktree }); }
+      try { runner?.start({ cardId: moved.id, agentId: autoAgentId, useWorktree, ...ownWay(autoAgentId) }); }
       catch (error) {
         // A failed launch must not make the board look as though an agent ran.
         db.moveCard({ id: moved.id, columnId: before.columnId, approval: { cardUpdatedAt: db.card(moved.id).updatedAt, sessionId: db.latestSession(moved.id)?.id ?? null } });

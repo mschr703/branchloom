@@ -1,5 +1,6 @@
 import { queueWorkflowIds } from '../shared/queue-cards';
 import { queueWidth } from './queue-width';
+import { refuseDuringSetup } from '../shared/claude-setup';
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type { ConfirmTaskRevisionInput, TaskRevision, TaskRevisionHistory, TaskRevisionDelivery } from '../shared/task-revisions';
@@ -157,6 +158,7 @@ export function submitTaskRevision(store: StudioStore, runner: SessionRunner, in
     if (!launch || (launch.mode !== 'interactive' &&
       !(launch.mode === 'resume' && launch.agent_kind === 'codex')))
       throw new Error('Die bestätigte Revision kann nur an ein belegtes interaktives Terminal gesendet werden. Beim nächsten geeigneten Start wird sie in den Auftrag aufgenommen.');
+    refuseDuringSetup(session.output);
     const text = `Task revision ${current.number}, confirmed by the user. The new scope supersedes the earlier one.\n`
       + `Current title: ${current.toTitle}\nCurrent description: ${current.toDescription || '[none]'}\n`
       + `Reason: ${current.reason}\nCheck existing work before removing it. Please explain what still applies and what needs another check.`;

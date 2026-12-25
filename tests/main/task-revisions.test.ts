@@ -82,6 +82,10 @@ describe('confirmed task revisions', () => {
       const runner = { hasLiveProcess: (id: string) => id === source.id, send } as unknown as SessionRunner;
       expect(() => submitTaskRevision(f.store, runner, { projectId: 'other', cardId: f.card.id,
         revisionId: current.id, sessionId: source.id })).toThrow();
+      f.store.appendOutput(source.id, 'Select login method:');
+      expect(() => submitTaskRevision(f.store, runner, { projectId: f.project.id, cardId: f.card.id,
+        revisionId: current.id, sessionId: source.id })).toThrow('Claude Code wartet im Terminal auf dich.');
+      f.store.appendOutput(source.id, '\x1b]0;Claude Code\x07');
       const result = submitTaskRevision(f.store, runner, { projectId: f.project.id, cardId: f.card.id,
         revisionId: current.id, sessionId: source.id });
       expect(send).toHaveBeenCalledOnce();

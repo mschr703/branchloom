@@ -116,6 +116,10 @@ describe('the event stream of Claude Code', () => {
     expect(turns.shown.slice(-2)).toEqual(['Too many turns', 'Claude Code hat abgebrochen (error_max_turns).']);
     expect(turns.output.finalMessage()).toBeNull();
     expect(run(start, done()).output.finalMessage()).toBe('The beds know their day.');
+    // Nobody can follow "run /login" in a run without a terminal.
+    const reason = 'Not logged in · Please run /login';
+    const signedOut = run(start, { ...says([text(reason)]), error: 'authentication_failed' }, done({ is_error: true, result: reason }));
+    expect(signedOut.shown.slice(-3)).toEqual([reason, 'Claude Code hat abgebrochen (Fehler).', 'Claude Code ist nicht angemeldet. Öffne ein Terminal, gib claude ein und melde dich dort einmal an.']);
   });
 
   it('reads any split of the stream the same way and keeps lines that are no events', () => {

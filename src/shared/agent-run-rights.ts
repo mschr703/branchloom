@@ -36,6 +36,9 @@ export function profileRights(profile: Pick<AgentPreset, 'kind' | 'args'>): Prof
   return rights.type === 'commands' ? { type: 'project' } : rights;
 }
 
+/** Whether Claude Code can do a card by itself. A profile that reaches further, or only plans, needs somebody at its terminal. */
+export const worksAlone = (profile: Pick<AgentPreset, 'kind' | 'args'>): boolean => profile.kind === 'claude' && ['commands', 'files'].includes(runRights(profile, true).type);
+
 /** The arguments of a Claude profile for a run nobody watches. Without a mode Claude Code would refuse every change there and still end without an error. */
 export function claudeRunArgs(args: readonly string[]): string[] {
   const rights = runRights({ kind: 'claude', args: [...args] });

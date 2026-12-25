@@ -26,6 +26,7 @@ import { buildAntigravityArgs } from './antigravity';
 import { codexWorkflowProfileArgs, projectCodexWorkflowAccess } from './project-agent-rights';
 import type { CodexWorkflowAccessMode } from '../shared/project-agent-rights';
 import { claudeRunArgs, runRights } from '../shared/agent-run-rights';
+import { refuseDuringSetup } from '../shared/claude-setup';
 import { claudeCommands, commandAgent, COMMANDS_NOTE, SHARED_COMMANDS_NOTE, sharedFoldersNote, withoutPush } from './claude-commands';
 import type { CodexUsageLimit } from './codex-usage-limit';
 import { ClaudeJsonlOutput, claudeStreamArgs, streamsClaude } from './claude-jsonl';
@@ -167,6 +168,8 @@ export function buildAgentArgs(agent: AgentPreset, prompt: string, mode: 'intera
   if (mode === 'one-shot' && agent.kind === 'claude' && conversation?.id) args.push('--resume', conversation.id);
   if (mode === 'one-shot' && (agent.kind === 'claude' || agent.kind === 'gemini') && prompt) args.push('-p', prompt);
   else if (agent.kind === 'codex' && prompt) args.push(prompt);
+  // In a terminal Claude Code keeps the task until its setup is done and the folder is trusted.
+  else if (agent.kind === 'claude' && prompt) args.push('--', prompt);
   else if (mode === 'one-shot' && agent.kind === 'custom') {
     const index = args.findIndex((arg) => arg.includes('{prompt}'));
     if (index >= 0) args[index] = args[index]!.replace('{prompt}', () => prompt);
@@ -538,7 +541,7 @@ export class SessionRunner {
     if (has('components')) sources.push('component-reference');
     if (memory) sources.push('card-memory');
     if (sharedLaunch) sources.push('team-coordination');
-    const promptDelivery: PromptDelivery = !prompt ? 'none' : agent.kind === 'codex' || agent.kind === 'antigravity' || (mode === 'one-shot' && ['claude', 'gemini'].includes(agent.kind))
+    const promptDelivery: PromptDelivery = !prompt ? 'none' : ['codex', 'antigravity', 'claude'].includes(agent.kind) || (mode === 'one-shot' && agent.kind === 'gemini')
       || (mode === 'one-shot' && agent.kind === 'custom' && agent.args.some((arg) => arg.includes('{prompt}')))
       ? 'argv' : mode === 'interactive' ? 'pty-delayed' : 'unknown';
     if (taskRevision && promptDelivery === 'argv') {
@@ -556,7 +559,7 @@ export class SessionRunner {
       }
       this.checkVersion(row.id, agent, launcher);
     } catch { this.store.appendOutput(row.id, '\n[Startbeleg konnte nicht gespeichert werden.]\n'); }
-    if ((input.mode ?? 'interactive') === 'interactive' && agent.kind !== 'codex' && agent.kind !== 'antigravity' && prompt) {
+    if (promptDelivery === 'pty-delayed') {
       // The CLI may show a login/trust prompt. Delay only the initial turn;
       // users can inspect the terminal and send it manually if it did not land.
       this.pendingFirstTurn.set(row.id, setTimeout(() => {
@@ -829,6 +832,7 @@ export class SessionRunner {
     const child = this.processes.get(input.sessionId);
     if (!child || this.store.session(input.sessionId).state !== 'running') throw new Error('Session is not running');
     if (!input.text.trim() || input.text.length > 10_000 || /\0/.test(input.text)) throw new Error('Message must be 1-10000 characters');
+    refuseDuringSetup(this.store.session(input.sessionId).output);
     this.submit(input.sessionId, child, input.text);
     this.unsentInput.delete(input.sessionId);
     this.recordCapability(input.sessionId, 'input');

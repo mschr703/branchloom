@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildAgentArgs } from '../../src/main/cli';
 import { readOnlyAgent } from '../../src/main/phase-access';
 import { memberLaunchArgs } from '../../src/main/team-member-agent';
+import { worksAlone } from '../../src/shared/agent-run-rights';
 import type { AgentPreset } from '../../src/shared/types';
 
 const claude = (...args: string[]): AgentPreset => ({ id: 'claude', name: 'Claude Code', kind: 'claude', command: 'claude', args, model: null, enabled: true });
@@ -24,8 +25,18 @@ describe('the rights of Claude Code in a run nobody watches', () => {
     expect(launch(readOnlyAgent(claude('--dangerously-skip-permissions')))).not.toContain('acceptEdits');
   });
 
-  it('leaves a conversation somebody watches as it is', () => {
-    expect(buildAgentArgs(claude('--dangerously-skip-permissions', '--add-dir', '/data'), 'Synthetic task', 'interactive')).toEqual(['--dangerously-skip-permissions', '--add-dir', '/data']);
+  it('leaves the rights of a conversation somebody watches as they are and hands the task over with the start', () => {
+    const own = ['--dangerously-skip-permissions', '--add-dir', '/data'];
+    // Behind the two dashes a task may begin with one, and no option in front of them takes it for its own value.
+    expect(buildAgentArgs(claude(...own), '- Synthetic task\nsecond line', 'interactive')).toEqual([...own, '--', '- Synthetic task\nsecond line']);
+    expect(buildAgentArgs(claude(...own), '', 'interactive')).toEqual(own);
+    expect(buildAgentArgs(claude(), 'Synthetic task', 'interactive', undefined, { model: 'synthetic-model', effort: 'high' }))
+      .toEqual(['--model', 'synthetic-model', '--effort', 'high', '--', 'Synthetic task']);
+  });
+
+  it('works on a card by itself unless the profile reaches further or only plans', () => {
+    expect([claude(), claude('--permission-mode', 'acceptEdits'), claude('--dangerously-skip-permissions'), claude('--add-dir', '/data'), claude('--permission-mode', 'plan'),
+      { ...claude(), kind: 'codex' as const }].map(worksAlone)).toEqual([true, true, false, false, false, false]);
   });
 
   it('keeps the mode that stands in the profile', () => {

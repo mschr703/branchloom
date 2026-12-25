@@ -2,6 +2,7 @@ import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type { CardConversation, CardConversationBlockCode, CardConversationKey, CardConversationTurn, CreateConversationCardInput, SendCardMessageInput } from '../shared/card-conversation';
 import type { SessionState } from '../shared/types';
+import { refuseDuringSetup } from '../shared/claude-setup';
 import { agentBrowserPolicy } from './agent-browser-policy';
 import { agentCardMetadataEnabled } from './agent-card-metadata';
 import type { SessionRunner } from './cli';
@@ -290,7 +291,10 @@ export function sendCardMessage(store: StudioStore, runner: Runner, input: SendC
       const updated = confirmTaskRevision(store, { projectId: card.projectId, cardId: card.id, title: card.title, description,
         reason: 'Change requested in the card conversation.', expectedContentRevision: revision });
       reserve(null, updated.revisions[0]!.id);
-    } else if (view.route === 'interactive') reserve(view.sessionId, null);
+    } else if (view.route === 'interactive') {
+      refuseDuringSetup(store.session(view.sessionId!).output);
+      reserve(view.sessionId, null);
+    }
     return checked;
   }).immediate();
   if (current.view.route === 'interactive') {

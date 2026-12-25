@@ -49,7 +49,7 @@ import { CardPanel } from './CardPanel';
 import type { TeamReviewFocus } from './CardTeamDraftSection';
 import { TrelloImportPanel } from './TrelloImportPanel';
 import { answerPauseCopy } from './answer-pause-language';
-import { limitReason, limitSummary } from './UsageLimit';
+import { heldRunLabel, limitReason, limitSummary } from './UsageLimit';
 import { cardExcerpt } from './CardText';
 import { LocalTaskComposer } from './LocalTaskComposer';
 import { taskComposerText } from './task-composer-language';
@@ -851,6 +851,7 @@ function BoardCard({ reportedRun, coordination, language, card, column, columns,
   const reference = snapshot.references?.includes(card.id);
   const active = sessions.some((session) => session.state === 'running');
   const runningSession = sessions.find((session) => session.state === 'running');
+  const waits = runningSession && heldRunLabel(language, runningSession);
   const latestSession = [...sessions].sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
   const latestAgent = snapshot.agents.find((item) => item.id === latestSession?.agentId);
   const pause = latestSession?.answerPausedAt ? answerPauseCopy(language) : null;
@@ -926,7 +927,7 @@ function BoardCard({ reportedRun, coordination, language, card, column, columns,
       {card.assigneeMemberId ? <span id={`board-card-assignee-${card.id}`} className="task-card-assignee-row"><TeamCardAssigneeIdentity language={language} memberId={card.assigneeMemberId} members={projectMembers} /></span> : null}
       {hasRunLine ? <span className="task-card-footer">
         <span><span className="task-card-agent-state" title={reportedRun ?? (limit ? limitReason(language, limit) : pause?.saved)} id={`board-card-agent-${card.id}`}>{active
-          ? <>{assignedAgent ? <AgentIdentity agent={assignedAgent} /> : t('agent')} {t('working')}</>
+          ? <>{assignedAgent ? <AgentIdentity agent={assignedAgent} /> : t('agent')} {waits ? `· ${waits}` : t('working')}</>
           : reference ? <ReferenceMark language={language} />
           : reportedRun ? reportedRun
           : limit ? <span className="task-card-limit">{limitSummary(language, limit)}</span>

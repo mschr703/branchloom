@@ -43,6 +43,7 @@ export class ClaudeJsonlOutput {
   private dropping = false;
   private plain = '';
   private said = '';
+  private signedOut = false;
   private answer: string | null | undefined;
   private tokens: CodexTokenUsage | null = null;
   private written: number | null = null;
@@ -166,6 +167,7 @@ export class ClaudeJsonlOutput {
   }
 
   private assistant(event: Fields): string {
+    if (event.error === 'authentication_failed') this.signedOut = true;
     const parts = fields(event.message)?.content;
     if (!Array.isArray(parts)) return '';
     // Helpers of the agent count, but only the agent itself speaks here.
@@ -238,7 +240,8 @@ export class ClaudeJsonlOutput {
     // The answer usually was the last thing the agent said.
     const shown = words && words !== this.said ? lines(words) + '\r\n' : '';
     this.said = '';
-    return shown + (failed ? `Claude Code hat abgebrochen (${label(event.subtype === 'success' ? 'Fehler' : event.subtype, 'Fehler')}).\r\n` : 'Claude Code ist fertig.\r\n');
+    return shown + (failed ? `Claude Code hat abgebrochen (${label(event.subtype === 'success' ? 'Fehler' : event.subtype, 'Fehler')}).\r\n` : 'Claude Code ist fertig.\r\n')
+      + (failed && this.signedOut ? 'Claude Code ist nicht angemeldet. Öffne ein Terminal, gib claude ein und melde dich dort einmal an.\r\n' : '');
   }
 
   /** Totals of the whole run. Only the figures by model contain the helpers, the others count the agent alone. */
