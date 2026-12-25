@@ -439,6 +439,16 @@ it('changes a picture that was suggested, kept or chosen from the computer', asy
   expect(f.asked).toEqual([]);
 });
 
+it('hands in a changed picture for the one that was given back', async () => {
+  const f = fixture(); codexHome();
+  f.paintings.push(['Hafen', 'Boot'], ['Hafen mit Nebel']);
+  const { id } = (await f.draw('Hafen', f.own, { kind: 'picture' })).rounds[0]!.icons[0]!, cardId = f.card('Hafen bauen');
+  await f.call({ action: 'keep', creationId: id }); await f.call({ action: 'hangCreation', creationId: id, cardId, on: true });
+  f.store.db.prepare("INSERT INTO creation_checks VALUES (?, 'Mehr Nebel')").run(id);
+  const next = (await f.draw('Mehr Nebel', f.own, { basis: id })).rounds.at(-1)!.icons[0]!;
+  expect((await f.call({ action: 'keep', creationId: next.id })).collection).toMatchObject([{ id: next.id, name: 'Hafen mit Nebel', here: true, cards: [cardId] }]);
+});
+
 it('has pictures made only by Codex and says so', async () => {
   const f = fixture(); codexHome();
   const claude = f.store.saveAgent({ name: 'Mika', kind: 'claude', command: process.execPath, args: [], model: null, enabled: true }), other = f.store.saveAgent({ name: 'Ada', kind: 'codex', command: process.execPath, args: [], model: null, enabled: true });

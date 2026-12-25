@@ -15,6 +15,8 @@ export interface ReviewInboxItem {
 export interface ReviewInboxPage {
   items: ReviewInboxItem[];
   hasMore: boolean;
+  /** Things in the collection that wait for somebody to say that they fit. They have their own part on the page. */
+  creations?: number;
 }
 
 export interface ReviewInboxQuery {

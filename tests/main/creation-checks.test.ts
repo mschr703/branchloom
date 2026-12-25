@@ -1,13 +1,16 @@
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { projectNeeds, waitedNeeds } from '../../src/main/card-needs';
+import { installCreationChecks } from '../../src/main/creation-checks';
+import { CreationDesk, installCreationDesk } from '../../src/main/creation-desk';
 import { startCardCreations } from '../../src/main/creation-files';
 import { CreationService } from '../../src/main/creation-service';
-import { cardCreations, projectCreations } from '../../src/main/creations';
+import { cardCreations, changeCreations, projectCreations } from '../../src/main/creations';
 import { removeFolder } from '../../src/main/remove-folder';
+import { reviewInboxItems } from '../../src/main/review-inbox';
 import { StudioStore } from '../../src/main/store';
 import { setTeamCapabilityGrant } from '../../src/main/team-workspace';
 import { checkedCreations, type CreationKind, type CreationsView } from '../../src/shared/creations';
@@ -150,8 +153,168 @@ it('works the same on the device of a member', async () => {
   expect((await editor.call({ action: 'passCreation', creationId: sound!.id })).collection).toHaveLength(1);
 });
 
+it('reads what a team server says about a thing that was given back strictly', () => {
+  const read = (more: object) => checkedCreations({ may: true, items: [{ id: randomUUID(), kind: 'icon', name: 'Tor', cards: [], mine: false, ...more }], pictures: [] }).items[0]!;
+  expect([read({ waits: true, notYet: 'Das  Dach' }).notYet, read({ waits: true, notYet: '' }).notYet, read({ waits: true })]).toEqual(['Das Dach', '', expect.not.objectContaining({ notYet: expect.anything() })]);
+  // Whatever fits is no longer given back.
+  expect(read({ notYet: 'Höher' })).not.toHaveProperty('notYet');
+  for (const notYet of [7, null, 'x'.repeat(301)]) expect(() => read({ waits: true, notYet })).toThrow('Ungültige Sammlung.');
+});
+
 it('reads what a team server says about it strictly', () => {
   const read = (checks: unknown) => checkedCreations({ may: true, items: [], pictures: [], needs: [], ...(checks !== undefined && { checks }) }).checks, good = { kinds: ['model'], may: false, people: [{ id: 'm', name: 'Mira', on: true }] };
   expect([read(undefined), read(good), read({ kinds: [], may: true })]).toEqual([undefined, good, { kinds: [], may: true }]);
   for (const wrong of [null, { ...good, kinds: ['video'] }, { ...good, may: 1 }, { ...good, people: [{ id: 'm', name: 7, on: true }] }, { ...good, people: [{ id: 'm', name: 'x', on: 1 }] }, { ...good, people: {} }]) expect(() => read(wrong)).toThrow('Ungültige Sammlung.');
+});
+
+it('gives something back with a few words and still lets it fit later', async () => {
+  const f = await team(), needId = randomUUID();
+  await f.rules(['icon'], [f.editor.member.id]);
+  await f.ask(f.admin, { action: 'addNeed', needId, cardId: f.cardId, kind: 'icon', name: 'Tor', wait: true });
+  const id = await f.keep(f.admin), other = await f.keep(f.admin);
+  await f.ask(f.admin, { action: 'hangCreation', creationId: id, cardId: f.cardId, on: true, needId });
+  const item = async (who = f.admin, creationId = id) => (await f.ask(who)).items.find(each => each.id === creationId)!, start = () => startCardCreations(f.store, { id: f.cardId, projectId: f.projectId }, 'codex', { report: 'message' });
+  expect(await item()).not.toHaveProperty('notYet');
+
+  for (const who of [f.admin, f.viewer]) await expect(f.ask(who, { action: 'returnCreation', creationId: id })).rejects.toThrow('not permitted');
+  await expect(f.ask(f.editor, { action: 'returnCreation', creationId: randomUUID() })).rejects.toThrow('Das gibt es in der Sammlung nicht mehr.');
+  await f.ask(f.editor, { action: 'returnCreation', creationId: id, say: '  Das Dach\n höher  ' });
+  await f.ask(f.boss, { action: 'returnCreation', creationId: other });
+  expect([await item(f.viewer), await item(f.admin, other)]).toMatchObject([{ waits: true, notYet: 'Das Dach höher' }, { waits: true, notYet: '' }]);
+  expect(cardCreations(f.store, f.cardId)[0]).toMatchObject({ waits: true, notYet: 'Das Dach höher' });
+  // For the agent nothing changes. It neither gets the thing nor what was said about it.
+  expect(waitedNeeds(f.store.db, [f.cardId]).get(f.cardId)).toEqual(['Tor']);
+  expect(start().built).toEqual([]);
+  expect(start().part!.text).not.toContain('Dach');
+
+  // Somebody may think again, first about the words and then about the whole thing.
+  await f.ask(f.boss, { action: 'returnCreation', creationId: id, say: 'Doch nur breiter' });
+  expect((await item()).notYet).toBe('Doch nur breiter');
+  await f.ask(f.boss, { action: 'passCreation', creationId: id });
+  expect(await item()).not.toHaveProperty('notYet');
+  expect(start()).toMatchObject({ built: [{ needId, creationId: id }] });
+  await expect(f.ask(f.editor, { action: 'returnCreation', creationId: id })).rejects.toThrow('Dazu hat schon jemand „Passt“ gesagt.');
+});
+
+it('gives nothing back that makes no sense or names a secret', async () => {
+  const f = await team();
+  await f.rules(['icon']);
+  const id = await f.keep(f.admin), secret = `sk-${'a1B2'.repeat(12)}`, say = (words: unknown, creationId: unknown = id) => f.ask(f.boss, { action: 'returnCreation', creationId, say: words });
+  for (const wrong of [7, null, 'x'.repeat(301)]) await expect(say(wrong)).rejects.toThrow('Der Teamserver hat den Eintrag abgelehnt');
+  await expect(say('Höher', 'x')).rejects.toThrow('Der Teamserver hat den Eintrag abgelehnt');
+  await expect(say(`Nimm ${secret}`)).rejects.toThrow('Zugangsdaten aus dem Text entfernen.');
+  expect(projectCreations(f.store, f.projectId)[0]).not.toHaveProperty('notYet');
+  await say('x'.repeat(300));
+  expect(projectCreations(f.store, f.projectId)[0]!.notYet).toHaveLength(300);
+  await say('   ');
+  expect(projectCreations(f.store, f.projectId)[0]!.notYet).toBe('');
+});
+
+it('knows an earlier database that only had what waits', async () => {
+  const f = await team();
+  await f.rules(['icon']);
+  const id = await f.keep(f.admin);
+  f.store.db.exec('ALTER TABLE creation_checks DROP COLUMN not_yet');
+  installCreationChecks(f.store.db); installCreationChecks(f.store.db);
+  expect(f.waits(id)).toBe(true);
+  await f.ask(f.boss, { action: 'returnCreation', creationId: id, say: 'Höher' });
+  expect(projectCreations(f.store, f.projectId)[0]!.notYet).toBe('Höher');
+
+  // The same for the suggestions on this device.
+  const desk = new CreationDesk(f.store), scope = { projectId: f.projectId }, round = (wish: string, instead?: string) => ({ id: randomUUID(), wish, ...(instead && { instead }), icons: [] });
+  desk.add(scope, round('Tor'));
+  f.store.db.exec('ALTER TABLE creation_rounds DROP COLUMN instead');
+  installCreationDesk(f.store.db); installCreationDesk(f.store.db);
+  desk.add(scope, round('Turm', id));
+  expect(desk.rounds(scope).map(({ wish, instead }) => [wish, instead])).toEqual([['Tor', undefined], ['Turm', id]]);
+});
+
+it('gives it back from the device of the owner and from the one of a member', async () => {
+  const f = await team(), root = mkdtempSync(join(tmpdir(), 'branchloom-creation-back-')), store = new StudioStore(join(root, 'studio.sqlite'));
+  onTestFinished(() => { store.close(); removeFolder(root); });
+  await f.rules(['icon'], [f.editor.member.id]);
+  const [first, second] = [await f.keep(f.admin), await f.keep(f.admin)], { projectId, workspaceId, expectedMemberId } = f.scopeOf(f.editor);
+  const away = new CreationService({ store, remote: f.client(f.editor), owner: async () => null, raster: async () => Buffer.from('png') }), here = new CreationService({ store: f.store, remote: {} as never, owner: async () => null, raster: async () => Buffer.from('png') });
+  await away.handle({ projectId, team: { workspaceId, expectedMemberId }, action: 'returnCreation', creationId: first, say: 'Höher' });
+  const { collection } = await here.handle({ projectId, action: 'returnCreation', creationId: second });
+  expect(collection.map(({ id, notYet }) => [id, notYet])).toEqual([[first, 'Höher'], [second, '']]);
+  expect((await away.handle({ projectId, team: { workspaceId, expectedMemberId }, action: 'read' })).collection.map(({ notYet }) => notYet)).toEqual(['Höher', '']);
+  await expect(here.handle({ projectId, action: 'returnCreation', creationId: first, say: 5 } as never)).rejects.toThrow('Ungültige Sammlung.');
+});
+
+it('counts for the page of decisions what nobody has looked at', async () => {
+  const f = await team(), page = (projectId = f.projectId) => reviewInboxItems(f.store, { projectId }), folder = mkdtempSync(join(tmpdir(), 'branchloom-creation-count-'));
+  onTestFinished(() => removeFolder(folder));
+  const other = f.store.createProject({ name: 'Zweites Beispiel', path: folder }).id;
+  await f.rules(['icon']);
+  expect(page()).not.toHaveProperty('creations');
+  const [first] = [await f.keep(f.admin), await f.keep(f.admin), await f.keep(f.boss), await f.keep(f.admin, 'sound')];
+  expect([page().creations, page(other).creations, page().items]).toEqual([2, undefined, []]);
+  // Whoever said "not yet" has decided. The maker is next.
+  await f.ask(f.boss, { action: 'returnCreation', creationId: first });
+  expect(page().creations).toBe(1);
+});
+
+it('puts a new version in the place of the one that was given back', async () => {
+  const f = await team(), needId = randomUUID(), second = f.store.createCard({ projectId: f.projectId, columnId: f.store.snapshot(f.projectId).columns[0]!.id, title: 'Hafen' }).id;
+  await f.rules(['icon']);
+  await f.ask(f.admin, { action: 'addNeed', needId, cardId: f.cardId, kind: 'icon', name: 'Tor', wait: true });
+  const old = await f.keep(f.admin), star = readIcon('<svg viewBox="0 0 64 64"><path d="M8 8 L56 56 Z"/></svg>');
+  await f.ask(f.admin, { action: 'hangCreation', creationId: old, cardId: f.cardId, on: true, needId });
+  await f.ask(f.admin, { action: 'hangCreation', creationId: old, cardId: second, on: true });
+  const renew = (who = f.admin, instead: unknown = old, creationId = randomUUID()) => f.ask(who, { action: 'keepCreation', creationId, kind: 'icon', name: 'Tor mit Dach', svg: star, instead }).then(() => creationId), ids = () => projectCreations(f.store, f.projectId).map(({ id }) => id);
+
+  // As long as nobody has said "not yet", both stay side by side.
+  const beside = await renew();
+  expect([ids(), projectNeeds(f.store, f.projectId)[0]!.creationId]).toEqual([[old, beside], old]);
+  await f.ask(f.boss, { action: 'returnCreation', creationId: old, say: 'Ein Dach' });
+  // It belongs to somebody else, so it does not go away by the hand of another member.
+  await expect(renew(f.editor)).rejects.toThrow('not permitted');
+  await expect(renew(f.admin, 'x')).rejects.toThrow('Der Teamserver hat den Eintrag abgelehnt');
+  expect(ids()).toEqual([old, beside]);
+  const next = await renew();
+  expect(projectCreations(f.store, f.projectId)).toMatchObject([{ id: beside, cards: [] }, { id: next, name: 'Tor mit Dach', waits: true, cards: [f.cardId, second] }]);
+  expect(projectCreations(f.store, f.projectId)[1]).not.toHaveProperty('notYet');
+  expect(projectNeeds(f.store, f.projectId)[0]!.creationId).toBe(next);
+  // The card goes on waiting, now for the look at the new one.
+  expect(waitedNeeds(f.store.db, [f.cardId]).get(f.cardId)).toEqual(['Tor']);
+  await f.ask(f.boss, { action: 'passCreation', creationId: next });
+  expect(startCardCreations(f.store, { id: f.cardId, projectId: f.projectId }, 'codex', { report: 'message' })).toMatchObject({ built: [{ needId, creationId: next }] });
+  // The answer got lost and is asked for once more, or the old one is long gone.
+  await renew(f.admin, old, next);
+  await renew(f.admin, randomUUID());
+  expect(ids()).toHaveLength(3);
+  // Nothing of another project goes away, not even by the hand of the owner.
+  const folder = mkdtempSync(join(tmpdir(), 'branchloom-creation-other-')); onTestFinished(() => removeFolder(folder));
+  const other = f.store.createProject({ name: 'Zweites Beispiel', path: folder }).id, foreign = randomUUID();
+  changeCreations(f.store, other, { action: 'keepCreation', creationId: foreign, kind: 'icon', name: 'Turm', svg: coin }, null);
+  f.store.db.prepare("INSERT INTO creation_checks (creation_id, not_yet) VALUES (?, '')").run(foreign);
+  for (const who of [f.admin, f.boss]) await renew(who, foreign);
+  expect(projectCreations(f.store, other)).toMatchObject([{ id: foreign, notYet: '' }]);
+});
+
+it('remembers over several rounds what a suggestion is meant to replace', async () => {
+  const f = await team(), root = mkdtempSync(join(tmpdir(), 'branchloom-creation-rounds-')), store = new StudioStore(join(root, 'studio.sqlite'));
+  onTestFinished(() => { store.close(); removeFolder(root); });
+  let made = 0;
+  const icon = () => ({ name: `Tor ${++made}`, svg: `<svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="${10 + made}"/></svg>` });
+  const open = () => new CreationService({ store, remote: f.client(f.admin), owner: async () => null, raster: async () => Buffer.from('png'), execute: async ({ outputPath }) => writeFileSync(outputPath, JSON.stringify({ icons: [icon(), icon(), icon(), icon()] })) }), { projectId, workspaceId, expectedMemberId } = f.scopeOf(f.admin), scope = { projectId, team: { workspaceId, expectedMemberId } };
+  let service = open();
+  const call = (input: object): Promise<CreationsView> => service.handle({ ...scope, ...input } as never), draw = async (basis: string | undefined, words: string) => { const { rounds } = await call({ action: 'read' }); await call({ action: 'draw', words, language: 'de', ...(basis && { basis }) }); return vi.waitFor(async () => { const view = await call({ action: 'read' }); expect(view.failure).toBeUndefined(); expect(view.rounds.length).toBe(rounds.length + 1); return view.rounds.at(-1)!; }); };
+  store.saveWorkflowAgentSettings({ agentId: store.saveAgent({ name: 'Nora', kind: 'codex', command: process.execPath, args: [], model: null, enabled: true }).id, model: 'synthetic', effort: null });
+  await f.rules(['icon']);
+  const other = await f.keep(f.editor), first = (await draw(undefined, 'Ein Tor')).icons[0]!.id;
+  await call({ action: 'keep', creationId: first });
+  expect((await draw(first, 'Breiter')).instead).toBeUndefined();
+  await f.ask(f.boss, { action: 'returnCreation', creationId: first, say: 'Ein Dach' });
+  const round = await draw(first, 'Ein Dach'), later = await draw(round.icons[0]!.id, 'Dickerer Rand');
+  service = open();
+  expect((await call({ action: 'read' })).rounds.map(({ instead }) => instead)).toEqual([undefined, undefined, first, first]);
+  // Whoever improves the thing of somebody else leaves that one alone.
+  await f.ask(f.boss, { action: 'returnCreation', creationId: other, say: 'Runder' });
+  const mine = (await draw(other, 'Runder')).icons[0]!.id;
+  expect((await call({ action: 'keep', creationId: mine })).collection.map(({ id }) => id)).toEqual([other, first, mine]);
+  await f.ask(f.boss, { action: 'removeCreation', creationId: other }); await f.ask(f.boss, { action: 'removeCreation', creationId: mine });
+  const { collection } = await call({ action: 'keep', creationId: later.icons[0]!.id });
+  expect(collection.map(({ id, waits, notYet }) => [id, waits, notYet])).toEqual([[later.icons[0]!.id, true, undefined]]);
 });

@@ -95,3 +95,13 @@ it('opens the decision view from a live review count in the sidebar', async () =
     expect(onView).toHaveBeenCalledWith('decisions');
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
+
+it('also counts what waits for somebody to say that it fits', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  Object.defineProperty(window, 'studio', { configurable: true, value: { reviewInboxItems: vi.fn(async () => ({ items: [{ id: 'a' }], hasMore: false, creations: 2 })), agentQuestionDecisionCount: vi.fn(async () => 1) } });
+  const host = document.createElement('div'), root = createRoot(host);
+  try {
+    await act(async () => { root.render(<Indicator projectId="first" />); });
+    expect(host.textContent).toBe('first:4:false');
+  } finally { await act(async () => { root.unmount(); }); vi.unstubAllGlobals(); }
+});

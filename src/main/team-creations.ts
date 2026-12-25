@@ -33,11 +33,12 @@ export function teamCreations(store: StudioStore, credential: string, projectId:
       ({ pictures } = request);
     } else {
       if (!may) throw new Error(NOT_PERMITTED);
-      if (request.action === 'renameCreation' || request.action === 'removeCreation') {
-        const item = projectCreations(store, projectId).find(({ id }) => id === request.creationId);
+      const own = request.action === 'renameCreation' || request.action === 'removeCreation' ? request.creationId : request.action === 'keepCreation' ? request.instead : undefined;
+      if (own !== undefined) {
+        const item = projectCreations(store, projectId).find(({ id }) => id === own);
         if (item && !isMine(item.memberId)) throw new Error(NOT_PERMITTED);
       }
-      if (request.action === 'setChecks' && !owner || request.action === 'passCreation' && !mayPass(store, projectId, actor.id)) throw new Error(NOT_PERMITTED);
+      if (request.action === 'setChecks' && !owner || (request.action === 'passCreation' || request.action === 'returnCreation') && !mayPass(store, projectId, actor.id)) throw new Error(NOT_PERMITTED);
       try { if (isNeed(request)) changeNeeds(store, projectId, request, actor.id); else if (isCheck(request)) changeChecks(store, projectId, request); else changeCreations(store, projectId, request, actor.id); }
       catch (reason) { throw creationAnswers.includes((reason as Error).message) ? reason : new Error('Invalid request body'); }
     }

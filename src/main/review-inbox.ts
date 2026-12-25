@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 import type { AcknowledgeGuestInboxComment, AcknowledgeQaInboxReport, AcknowledgeReviewInboxComment, ReviewInboxItem, ReviewInboxPage, ReviewInboxQuery, ReviewInboxSource } from '../shared/review-inbox';
 import type { StudioStore } from './store';
+import { uncheckedCreations } from './creation-checks';
 import { designInvitationSources } from './design-invitations';
 
 const LIMIT = 100;
@@ -79,7 +80,8 @@ export function reviewInboxItems(store: StudioStore, input: ReviewInboxQuery): R
   ) WHERE (? = '' OR instr(review_search_fold(source_title), ?) > 0 OR instr(review_search_fold(location), ?) > 0 OR instr(review_search_fold(body), ?) > 0)
     ORDER BY created_at DESC, id DESC, kind DESC LIMIT ? OFFSET ?`)
     .all(projectId, projectId, projectId, projectId, projectId, projectId, query, query, query, query, LIMIT + 1, input.offset ?? 0) as Row[];
-  return { items: rows.slice(0, LIMIT).map(fromRow), hasMore: rows.length > LIMIT };
+  const creations = uncheckedCreations(store, projectId);
+  return { items: rows.slice(0, LIMIT).map(fromRow), hasMore: rows.length > LIMIT, ...(creations && { creations }) };
 }
 
 /** A QA acknowledgement hides one local report from the inbox, without changing the report or any workflow. */

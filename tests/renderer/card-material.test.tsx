@@ -22,7 +22,7 @@ const hang = (creationId: string, cardId: string, on: boolean, needId?: string) 
   view.collection = view.collection.map(item => item.id === creationId ? { ...item, cards: on ? [...item.cards, cardId] : item.cards.filter(id => id !== cardId) } : item);
   view.needs = view.needs.map(item => item.id === needId ? { ...item, creationId } : item);
 };
-const passes = (creationId: string) => { view.collection = view.collection.map(({ waits, ...item }) => item.id === creationId ? item : { ...item, ...(waits && { waits }) }); };
+const passes = (creationId: string) => { view.collection = view.collection.map(({ waits, notYet, ...item }) => item.id === creationId ? item : { ...item, ...(waits && { waits }), ...(notYet !== undefined && { notYet }) }); };
 const fails = () => { if (!refuse) return; const reason = refuse; refuse = undefined; throw new Error(reason); };
 /** Stand in for the main process, with the same steps for one card and for the project. */
 const cardCreations = vi.fn(async ({ cardId, change }: CardCreationsCall) => {
@@ -41,6 +41,7 @@ const creations = vi.fn(async (call: CreationCall) => {
   if (call.action === 'hangCreation') hang(call.creationId, call.cardId, call.on, call.needId);
   if (call.action === 'addSound') { view.collection.push(roblox('r1', call.name || 'Big Explosion')); if (call.cardId) hang('r1', call.cardId, true, call.needId); }
   if (call.action === 'passCreation') passes(call.creationId);
+  if (call.action === 'returnCreation') view.collection = view.collection.map(item => item.id === call.creationId ? { ...item, notYet: call.say ?? '' } : item);
   if (call.action === 'setChecks') view.checks = { ...view.checks!, kinds: call.kinds, people: view.checks!.people!.map(person => ({ ...person, on: call.people.includes(person.id) })) };
   return structuredClone(view);
 });
@@ -441,6 +442,7 @@ it('tells the others what has to wait and for whom', async () => {
   expect(node.querySelector('.creation-unchecked')!.textContent).toContain('Ein Agent bekommt es erst, wenn der Owner oder jemand für ihn „Passt“ sagt.');
   await act(async () => { node.querySelector<HTMLButtonElement>('.creation-unchecked li button')!.click(); });
   expect(node.querySelector('dialog')!.textContent).toContain('Wartet auf „Passt“');
+  expect([...node.querySelectorAll('dialog footer button')].map(({ textContent }) => textContent)).not.toContain('Noch nicht');
   view.checks = { kinds: [], may: false }; view.collection = [];
   await studio({ key: 'x' });
   expect([node.querySelector('.creation-checks'), node.querySelector('.creation-unchecked')]).toEqual([null, null]);
@@ -472,6 +474,55 @@ it('says at the card that something still has to be looked at', async () => {
   await card({ runs: 2 });
   expect(rows()).toEqual(['BummWartet auf „Passt“']);
   expect(button('„Bumm“ passt')).toBeDefined();
+});
+
+it('tells the maker what should be different, and starts with these words', async () => {
+  view.checks = { kinds: ['icon', 'sound'], may: false };
+  view.collection = [kept('a', { name: 'Tor', waits: true, notYet: 'Das Dach höher', cards: ['c1'] }), roblox('r', 'Bumm', { waits: true, notYet: '', cards: ['c1'] })];
+  await card();
+  expect(rows()).toEqual(['TorNoch nicht: Das Dach höher', 'BummNoch nicht']);
+  await studio({ key: 'back' });
+  expect([...node.querySelectorAll('.creation-unchecked li button:first-child')].map(item => item.textContent)).toEqual(['TorNoch nicht: Das Dach höher', 'BummNoch nicht']);
+  await act(async () => { node.querySelector<HTMLButtonElement>('.creation-unchecked li button')!.click(); });
+  expect(node.querySelector('dialog')!.textContent).toContain('Noch nicht: Das Dach höher');
+  expect(node.querySelector('dialog')!.textContent).not.toContain('Wartet auf');
+  await act(async () => { [...node.querySelectorAll<HTMLButtonElement>('dialog footer button')].find(({ textContent }) => textContent === 'Nachbessern')!.click(); });
+  expect([node.querySelector('dialog'), node.querySelector<HTMLTextAreaElement>('.creation-ask textarea')!.value]).toEqual([null, 'Das Dach höher']);
+});
+
+it('hands in a new version for what was given back, as long as it waits for one', async () => {
+  const round = (id: string, instead?: string) => ({ id, wish: 'Tor', change: 'Dach', icons: [{ id: `${id}1`, name: `Tor ${id}`, svg }], ...(instead && { instead }) });
+  const say = async (id: string) => { await act(async () => { node.querySelector<HTMLButtonElement>(`[data-tile="${id}1"]`)!.click(); }); return node.querySelector('.creation-choose')!.lastElementChild!.textContent; };
+  view.checks = { kinds: ['icon'], may: false };
+  view.collection = [kept('a', { waits: true, notYet: 'Dach' }), kept('b', { waits: true }), kept('c', { waits: true, notYet: '', mine: false })];
+  for (const [id, instead, words] of [['x', 'a', 'Neue Fassung abgeben'], ['y', 'b', 'In die Sammlung'], ['z', 'c', 'In die Sammlung'], ['v', 'gone', 'In die Sammlung'], ['w', undefined, 'In die Sammlung']] as const) {
+    view.rounds = [round(id, instead)];
+    await studio({ key: id });
+    expect([id, await say(id)]).toEqual([id, words]);
+  }
+  view.rounds = [round('x', 'a')]; await studio({ key: 'last' }); await say('x'); await press('Neue Fassung abgeben');
+  expect(steps()).toEqual([{ action: 'keep', creationId: 'x1' }]);
+});
+
+it('lets the owner answer in the closer look, and still agree after a no', async () => {
+  view.checks = { kinds: ['icon'], may: true, people };
+  view.collection = [kept('a', { name: 'Tor', waits: true, by: 'Mira' })];
+  await studio();
+  const footer = (name: string) => [...node.querySelectorAll<HTMLButtonElement>('dialog footer button')].find(({ textContent }) => textContent === name);
+  await act(async () => { node.querySelector<HTMLButtonElement>('.creation-unchecked li button')!.click(); });
+  expect(node.querySelector('dialog')!.textContent).not.toContain('Wartet auf');
+  await act(async () => { footer('Noch nicht')!.click(); });
+  // A key that only closes the field leaves the window open.
+  const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+  await act(async () => { node.querySelector('.creation-not-yet input')!.dispatchEvent(escape); });
+  expect([escape.defaultPrevented, node.querySelector('.creation-not-yet'), node.querySelector('dialog'), document.activeElement]).toEqual([true, null, expect.anything(), footer('Noch nicht')]);
+  await act(async () => { footer('Noch nicht')!.click(); });
+  await type('Breiter', node.querySelector<HTMLInputElement>('.creation-not-yet input')!);
+  await act(async () => { node.querySelector<HTMLFormElement>('.creation-not-yet')!.requestSubmit(); });
+  expect(steps()).toEqual([{ action: 'returnCreation', creationId: 'a', say: 'Breiter' }]);
+  expect([node.querySelector('dialog')!.textContent!.includes('Noch nicht: Breiter'), footer('Noch nicht'), node.querySelector('.creation-unchecked small')!.textContent]).toEqual([true, undefined, 'Noch nicht: Breiter']);
+  await act(async () => { footer('Passt')!.click(); });
+  expect(steps().at(-1)).toEqual({ action: 'passCreation', creationId: 'a' });
 });
 
 it('lists what the project still misses, and serves it from there', async () => {

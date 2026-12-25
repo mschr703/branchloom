@@ -20,13 +20,13 @@ const icons = { workflow: GitBranch, queue: ListVideo, session: RotateCcw, card:
 export type DecisionRowKind = keyof typeof icons;
 
 /** One open thing: what it is, where it stands, one text, and at the end of the line what to do about it. */
-export function DecisionRow({ language, icon, heading: Heading = 'h3', title, kind, context, at, children, actions, ...rest }: {
-  language: LanguagePreference; icon: string; heading?: 'h3' | 'h4'; title: string; kind?: ReactNode; context?: ReactNode; at?: string | null;
+export function DecisionRow({ language, icon, sign, heading: Heading = 'h3', title, kind, context, at, children, actions, ...rest }: {
+  language: LanguagePreference; icon: string; /** What it looks like, in place of the icon. */ sign?: ReactNode; heading?: 'h3' | 'h4'; title: string; kind?: ReactNode; context?: ReactNode; at?: string | null;
   children?: ReactNode; actions?: ReactNode; className?: string; [data: `data-${string}`]: string | undefined;
 }) {
   const Icon = icons[icon as DecisionRowKind] ?? FileText, time = at && Number.isFinite(Date.parse(at)) ? new Date(at) : null, locale = languageLocale(language);
   return <article data-glide {...rest} className={'decision-item' + (rest.className ? ' ' + rest.className : '')}>
-    <Icon className="decision-icon" size={17} aria-hidden="true" />
+    {sign ?? <Icon className="decision-icon" size={17} aria-hidden="true" />}
     <div className="decision-item-body">
       <Heading>{title}</Heading>
       <p className="decision-context">{kind && <span className="decision-kind">{kind}</span>}{context && <span>{context}</span>}{time && <time dateTime={at!} title={`${decisionCopy[language].updated} ${time.toLocaleString(locale, { dateStyle: 'full', timeStyle: 'short' })}`}>

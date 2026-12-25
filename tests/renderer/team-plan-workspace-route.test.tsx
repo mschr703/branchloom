@@ -174,6 +174,23 @@ it('lists for the owner of a cloud project which results wait, and opens the car
   expect(open).toHaveBeenCalledExactlyOnceWith(card.id, 't1');
 });
 
+it('asks for what waits in the collection here at the device of the team, and at the team server elsewhere', async () => {
+  const waits = { id: 'a', name: 'Tor', kind: 'sound', roblox: '9112854440', cards: [card.id], mine: false, waits: true }, creations = vi.fn(async (_: object) => ({ projectId: scope.projectId, may: true, paused: false, rounds: [], needs: [], collection: [waits], checks: { kinds: ['sound'], may: true } }));
+  const v = setup('owner'), open = vi.fn(), member = setup();
+  vi.stubGlobal('studio', { ...window.studio, creations });
+  await v.render(<TeamWorkspaceView {...scope} localOwner area="reviews" onOpenCard={open} />);
+  expect(creations.mock.calls).toEqual([[{ projectId: scope.projectId, action: 'read' }]]);
+  expect(v.host.querySelector('.creation-decision .decision-context')!.textContent).toContain(card.title);
+  creations.mockClear();
+  HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
+  HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.open = false; };
+  await member.render(<TeamWorkspaceView {...scope} area="reviews" onOpenCard={open} />);
+  expect(creations.mock.calls).toEqual([[{ projectId: scope.projectId, team: { workspaceId: scope.workspaceId, expectedMemberId: 'member' }, action: 'read' }]]);
+  await member.click('.creation-decision .decision-subaction');
+  await member.click('.creation-cards .text-button');
+  expect(open).toHaveBeenCalledExactlyOnceWith(card.id);
+});
+
 it('shows waiting results neither to a colleague nor where the team runs on this device', async () => {
   const withResult = { ...board, cards: [{ ...card, lastResult: { transferId: 't1', runId: 'run', memberId: teammate.id, receivedAt: board.observedAt, decision: null } }] };
   const other = setup('admin');

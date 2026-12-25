@@ -160,6 +160,8 @@ export class CreationService {
   private drawn(scope: CreationScope, id: string): Suggestion & { wish: string } | undefined {
     for (const { wish, icons } of this.desk.rounds(scope)) { const icon = icons.find(item => item.id === id); if (icon) return { ...icon, wish }; }
   }
+  /** What somebody gave back before this suggestion was made, also when it took several rounds. */
+  private replaces(scope: CreationScope, id: string | undefined): string | undefined { return this.desk.rounds(scope).find(({ icons }) => icons.some(item => item.id === id))?.instead; }
   /** Where the file of a suggested or kept picture, sound or model lies on this device. */
   private lies(scope: CreationScope, id: string, file: CreationFile): string {
     const path = this.desk.draft(id, file) ?? this.files.path(scope, id, file);
@@ -177,10 +179,12 @@ export class CreationService {
       case 'draw': this.draw(scope, shared, call); return this.view(scope, shared);
       case 'forget': this.desk.forget(scope, String(call.roundId)); return this.view(scope, shared);
       case 'keep': {
-        const { id, name, svg, model, file } = this.drawing(scope, shared, String(call.creationId));
-        if (svg !== undefined) return this.view(scope, await this.change(scope, shared, { action: 'keepCreation', creationId: id, kind: 'icon', name, svg }));
-        if (model !== undefined) return this.view(scope, await this.change(scope, shared, { action: 'keepCreation', creationId: id, kind: 'model', name, model }));
-        if (!shared.collection.some(item => item.id === id)) await this.take(scope, shared, id, name, { kind: 'picture', file, bytes: await readFile(this.lies(scope, id, file)) });
+        const { id, name, svg, model, file } = this.drawing(scope, shared, String(call.creationId)), old = this.replaces(scope, id);
+        // Only what belongs to this person goes away for it.
+        const instead = shared.collection.some(item => item.id === old && item.mine) ? { instead: old } : {}, kept = { action: 'keepCreation' as const, creationId: id, name, ...instead };
+        if (svg !== undefined) return this.view(scope, await this.change(scope, shared, { ...kept, kind: 'icon', svg }));
+        if (model !== undefined) return this.view(scope, await this.change(scope, shared, { ...kept, kind: 'model', model }));
+        if (!shared.collection.some(item => item.id === id)) await this.take(scope, shared, id, name, { kind: 'picture', file, bytes: await readFile(this.lies(scope, id, file)) }, instead);
         return this.view(scope, await this.shared(scope));
       }
       case 'searchSounds': await this.parts.browse?.(robloxSearch(this.said(call.words))); return this.view(scope, shared);
@@ -196,6 +200,7 @@ export class CreationService {
       case 'hangCreation': return this.view(scope, await this.change(scope, shared, { action: call.action, creationId: call.creationId, cardId: call.cardId, on: call.on, ...(call.needId !== undefined && { needId: call.needId }) }));
       case 'setChecks': return this.view(scope, await this.change(scope, shared, { action: call.action, kinds: call.kinds, people: call.people }));
       case 'passCreation': return this.view(scope, await this.change(scope, shared, { action: call.action, creationId: call.creationId }));
+      case 'returnCreation': return this.view(scope, await this.change(scope, shared, { action: call.action, creationId: call.creationId, ...(call.say !== undefined && { say: call.say }) }));
       default: throw new Error('Ungültige Sammlung.');
     }
   }
@@ -233,7 +238,7 @@ export class CreationService {
     const { settings } = conversationProfile(store, { role: roles[kind], projectId: scope.projectId, team: scope.team }), agent = settings.agentId ? store.agent(settings.agentId) : null;
     if (kind === 'picture' && (!agent?.enabled || agent.kind !== 'codex')) throw new Error(ONLY_CODEX);
     if (!agent || !canAdvise(agent)) throw new Error(kind === 'model' ? NO_BUILD_AGENT : NO_DRAWING_AGENT);
-    const wish = from?.wish ?? said, change = from && said, usage: AdvisoryUsage = { name: agent.name, kind: agent.kind, role: 'design' }, stop = new AbortController(), bytes = new Map<string, Buffer>();
+    const wish = from?.wish ?? said, change = from && said, instead = shared.collection.some(({ id, notYet }) => id === from?.id && notYet !== undefined) ? from!.id : this.replaces(scope, from?.id), usage: AdvisoryUsage = { name: agent.name, kind: agent.kind, role: 'design' }, stop = new AbortController(), bytes = new Map<string, Buffer>();
     const set = shared.collection.flatMap(({ id, svg }) => svg && svg.length <= SET_LENGTH && id !== from?.id ? [svg] : []).slice(-SET);
     const pictures = async (): Promise<Suggestion[]> => (await askForPictures({ project: shared, wish, ...(path && { basis: { file: from!.file!.file, bytes: await readFile(path), change: said } }), agent, settings, language, signal: stop.signal }, paint))
       .map(({ name, own }) => { const id = randomUUID(); bytes.set(id, own.bytes); return { id, name, file: { ...own.file, file: `${fileName(name, 'picture')}.${fileEnding(own.file.file)}` } }; });
@@ -246,7 +251,7 @@ export class CreationService {
     this.failures.delete(key);
     this.asking.set(key, { stop, kind, wish, ...(change && { change }), ...(finer && { finer }) });
     const mine = () => this.asking.get(key)?.stop === stop;
-    void { icon: icons, picture: pictures, model: models }[kind]().then(made => { if (mine()) this.desk.add(scope, { id: randomUUID(), wish, ...(change && { change }), icons: made, usage }, bytes); })
+    void { icon: icons, picture: pictures, model: models }[kind]().then(made => { if (mine()) this.desk.add(scope, { id: randomUUID(), wish, ...(change && { change }), ...(instead && { instead }), icons: made, usage }, bytes); })
       .catch(reason => { if (mine()) this.failures.set(key, reason instanceof Error ? reason.message : String(reason)); })
       .finally(() => { if (mine()) this.asking.delete(key); });
   }
@@ -324,8 +329,8 @@ export class CreationService {
   }
 
   /** The project learns what it is, the file itself stays on this device. */
-  private async take(scope: CreationScope, shared: Shared, creationId: string, name: string, own: OwnFile): Promise<void> {
-    await this.change(scope, shared, { action: 'keepCreation', creationId, kind: own.kind, name, file: own.file });
+  private async take(scope: CreationScope, shared: Shared, creationId: string, name: string, own: OwnFile, instead: { instead?: string } = {}): Promise<void> {
+    await this.change(scope, shared, { action: 'keepCreation', creationId, kind: own.kind, name, file: own.file, ...instead });
     try { this.files.keep(scope, creationId, own); } catch (reason) {
       await this.change(scope, shared, { action: 'removeCreation', creationId }).catch(() => {});
       throw reason;

@@ -33,6 +33,8 @@ export const NEEDS_MOST = 200;
 export const NEEDS_FOUND = 12;
 export const NEED_NAME = 60;
 export const NEED_PLACE = 200;
+/** What should be different about something that was given back. */
+export const CREATION_BACK = 300;
 
 export type CreationScope = StyleScope;
 /** `id` is the name it keeps when the person puts it into the collection. */
@@ -52,6 +54,8 @@ export interface CreationRound {
   wish: string;
   /** What should be different from the picture this round began with. */
   change?: string;
+  /** Somebody gave this one back, and the round grew out of it. In the collection it takes its place. */
+  instead?: string;
   icons: Suggestion[];
   usage?: AdvisoryUsage;
 }
@@ -75,6 +79,8 @@ export interface Creation {
   here?: true;
   /** Somebody still has to say that it fits. Until then no agent gets it. */
   waits?: true;
+  /** Somebody looked and said "not yet", with these words or without any. It still waits. */
+  notYet?: string;
   /** Cards whose agents get it. */
   cards: string[];
   /** Who put it there, in a team. */
@@ -126,11 +132,10 @@ export interface CreationsView {
   asking?: { kind: MadeKind; wish: string; change?: string; finer?: true };
   failure?: string;
 }
+type Kept = { action: 'keepCreation'; creationId: string; name: string; /** The version that somebody gave back and that this one replaces, on its cards as well. */ instead?: string }
+  & ({ kind: 'icon'; svg: string } | { kind: FileKind; file: CreationFile } | { kind: 'model'; model: string } | { kind: 'sound'; roblox: string });
 export type CreationChange =
-  | { action: 'keepCreation'; creationId: string; kind: 'icon'; name: string; svg: string }
-  | { action: 'keepCreation'; creationId: string; kind: FileKind; name: string; file: CreationFile }
-  | { action: 'keepCreation'; creationId: string; kind: 'model'; name: string; model: string }
-  | { action: 'keepCreation'; creationId: string; kind: 'sound'; name: string; roblox: string }
+  | Kept
   | { action: 'renameCreation'; creationId: string; name: string }
   | { action: 'removeCreation'; creationId: string }
   /** With `needId` it is what that card was waiting for. */
@@ -144,7 +149,9 @@ export type NeedChange =
 export type CheckChange =
   /** Only the owner. `people` are the members who may say that something fits. */
   | { action: 'setChecks'; kinds: CreationKind[]; people: string[] }
-  | { action: 'passCreation'; creationId: string };
+  | { action: 'passCreation'; creationId: string }
+  /** It does not fit yet. `say` tells what should be different. */
+  | { action: 'returnCreation'; creationId: string; say?: string };
 export type CreationCall = CreationScope & (
   | { action: 'read' }
   /** With a basis, a suggestion or something from the collection, the words say what should be different about it. */
@@ -193,7 +200,7 @@ export interface SharedCreations {
 }
 export type TeamCreationsRequest = { projectId: string; workspaceId: string; expectedMemberId: string } & (CreationChange | NeedChange | CheckChange | { action: 'creations'; pictures: string[] });
 export const needActions = ['addNeed', 'changeNeed', 'removeNeed', 'reportNeeds'] as const;
-export const checkActions = ['setChecks', 'passCreation'] as const;
+export const checkActions = ['setChecks', 'passCreation', 'returnCreation'] as const;
 export const creationActions = ['creations', 'keepCreation', 'renameCreation', 'removeCreation', 'hangCreation', ...needActions, ...checkActions] as const;
 
 export const CREATION_GONE = 'Das gibt es in der Sammlung nicht mehr.';
@@ -203,8 +210,10 @@ export const CREATION_LINKS_FULL = 'An den Karten hängt schon sehr viel. Nimm z
 export const NEED_GONE = 'Das fehlt an der Karte nicht mehr.';
 export const NEEDS_FULL = `Mehr als ${NEEDS_CARD} Sachen können an einer Karte nicht fehlen. Entferne zuerst etwas.`;
 export const NEED_OTHER = 'Das passt nicht zu dem, was hier fehlt.';
+export const CREATION_PASSED = 'Dazu hat schon jemand „Passt“ gesagt.';
+export const BACK_SECRET = 'Zugangsdaten aus dem Text entfernen.';
 /** Refusals that a team server may give in these very words. */
-export const creationAnswers: readonly unknown[] = [CREATION_GONE, CREATION_CARD_GONE, CREATIONS_FULL, CREATION_LINKS_FULL, NEED_GONE, NEEDS_FULL, NEED_OTHER];
+export const creationAnswers: readonly unknown[] = [CREATION_GONE, CREATION_CARD_GONE, CREATIONS_FULL, CREATION_LINKS_FULL, NEED_GONE, NEEDS_FULL, NEED_OTHER, CREATION_PASSED, BACK_SECRET];
 /** Why no agent starts on a card that waits for something. */
 export const needsMissing = (names: readonly string[]) => `Es fehlt noch: ${names.map(name => `„${name}“`).join(', ')}. Gib es der Karte unter „Material“ oder lass den Agenten dort mit einem Platzhalter anfangen.`;
 /** An icon can also come as a picture that somebody made. */
@@ -221,6 +230,9 @@ export function creationLine(value: unknown, most: number): string {
   if (!text || text.length > most) throw wrong();
   return text;
 }
+
+/** Nobody has to say what should be different. */
+export const backWords = (value: unknown): string => typeof value === 'string' && !value.trim() ? '' : creationLine(value, CREATION_BACK);
 
 export const isCreationKind = (value: unknown): value is CreationKind => (creationKinds as readonly unknown[]).includes(value);
 export const fileEnding = (file: string) => file.slice(file.lastIndexOf('.') + 1).toLowerCase();
@@ -266,7 +278,7 @@ export function checkedCreations(value: unknown): SharedCreations {
   return { may, items: items.map(item => {
     if (!item || !isCreationId(item.id) || !isCreationKind(item.kind) || typeof item.mine !== 'boolean' || !Array.isArray(item.cards) || item.cards.length > CREATION_LINKS || !item.cards.every(isCreationId)
       || item.by !== undefined && (typeof item.by !== 'string' || item.by.length > 200)) throw wrong();
-    return { id: item.id, kind: item.kind, name: creationLine(item.name, CREATION_NAME), cards: item.cards, ...(item.kind !== 'icon' && checkedSource(item as Creation & { kind: FileKind })), ...(item.by && { by: item.by }), ...(item.waits === true && { waits: true as const }), mine: item.mine };
+    return { id: item.id, kind: item.kind, name: creationLine(item.name, CREATION_NAME), cards: item.cards, ...(item.kind !== 'icon' && checkedSource(item as Creation & { kind: FileKind })), ...(item.by && { by: item.by }), ...(item.waits === true && { waits: true as const, ...(item.notYet !== undefined && { notYet: backWords(item.notYet) }) }), mine: item.mine };
   }), pictures: pictures.map(picture => {
     if (!isCreationId(picture?.id)) throw wrong();
     try { return picture.model === undefined ? { id: picture.id, svg: readIcon(picture.svg) } : { id: picture.id, model: blockModel(picture.model) }; } catch { throw wrong(); }

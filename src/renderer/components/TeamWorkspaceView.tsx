@@ -59,6 +59,7 @@ import { SharedUsagePanel } from './SharedUsagePanel';
 import { ManagerRunOrder } from './TeamRunDependencies';
 import { TeamMemberReviewRoutePanel } from './TeamMemberReviewRoutePanel';
 import { decisionCopy } from './decision-language';
+import { CreationDecisions } from './CreationDecisions';
 import { DecisionParts } from './DecisionParts';
 import { TeamManagerDecisionOverview } from './TeamManagerDecisionOverview';
 import { TeamCalendarView } from './TeamCalendarView';
@@ -744,6 +745,7 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
           if (!onOpenCard) return false;
           onOpenCard(id, request); return true;
         }} />}
+      <CreationDecisions scope={{ projectId, ...(!localOwner && { team: { workspaceId, expectedMemberId: memberId } }) }} host={workspaceId} cards={board?.cards} onOpenCard={onOpenCard} />
       <TeamPlanRequestInbox {...scoped} board={board} canDecide={selectedProject.canAcceptPlan} focusRequestId={requestId} onOpenNode={openNode} />
       <TeamPlanBundleInbox {...scoped} board={board} canDecide={selectedProject.canAcceptPlan} focusRequestId={requestId} onOpenNode={openNode} />
       {hosted && <TeamMemberReviewInbox hosted={hosted} board={board} />}

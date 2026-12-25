@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { BadgeCheck, ChevronDown } from 'lucide-react';
-import { creationKinds, type Creation, type CreationChecks as Checks, type CreationKind, type CreationScope } from '../../shared/creations';
+import { CREATION_BACK, creationKinds, type Creation, type CreationChecks as Checks, type CreationKind, type CreationScope } from '../../shared/creations';
 import { creationPhrases } from '../creations-language';
 import { CreationThing, kindIcons, ListenButton } from './CreationThing';
 import './team-agent-setup.css';
@@ -25,13 +25,27 @@ export function CheckRules({ checks: { kinds, people }, busy, onChange }: { chec
   </section>;
 }
 
-/** What somebody brought in and nobody has looked at yet. */
+/** What became of the question whether it fits, as long as nobody has agreed. */
+export const checkSaid = (t: ReturnType<typeof creationPhrases.useText>, { notYet }: Pick<Creation, 'notYet'>) => notYet === undefined ? t('Wartet auf „Passt“') : notYet ? t('Noch nicht: {0}', notYet) : t('Noch nicht');
+
+/** A few words for whoever made it. Nobody has to write any. */
+export function NotYet({ busy, onSend, onClose }: { busy: boolean; onSend(say?: string): void; onClose(): void }) {
+  const t = creationPhrases.useText(), [say, setSay] = useState(''), field = useRef<HTMLInputElement>(null);
+  useEffect(() => { field.current?.focus(); }, []);
+  return <form className="creation-not-yet" onSubmit={event => { event.preventDefault(); if (!busy) onSend(say.trim() || undefined); }}
+    onKeyDown={event => { if (event.key === 'Escape' && !event.nativeEvent.isComposing) { event.preventDefault(); event.stopPropagation(); onClose(); } }}>
+    <input ref={field} value={say} maxLength={CREATION_BACK} aria-label={t('Was soll daran anders sein?')} placeholder={t('Was soll anders sein? (freiwillig)')} onChange={event => setSay(event.target.value)} />
+    <button type="submit" className="secondary-button" disabled={busy}>{t('Zurückgeben')}</button>
+  </form>;
+}
+
+/** What somebody brought in and nobody has agreed to yet. */
 export function Unchecked({ scope, items, titles, may, busy, onOpen, onPass, onListen, onError }: { scope: CreationScope; items: readonly Creation[]; titles: ReadonlyMap<string, string>; may: boolean; busy: boolean;
   onOpen(creationId: string): void; onPass(creationId: string): void; onListen(creationId: string): void; onError(reason: unknown): void }) {
   const t = creationPhrases.useText();
   return items.length ? <section className="creation-missing creation-unchecked" aria-label={t('Zu prüfen')}><h3>{t('Zu prüfen')}</h3>
-    <ul>{items.map(item => { const about = [item.by && t('Von {0}', item.by), item.cards.flatMap(id => titles.get(id) ?? []).join(', ')].filter(Boolean).join(' · '); return <li key={item.id}>
-      <button type="button" aria-haspopup="dialog" onClick={() => onOpen(item.id)}><i><CreationThing scope={scope} item={item} /></i><span><b>{item.name}</b>{about && <small>{about}</small>}</span></button>
+    <ul>{items.map(item => { const about = item.notYet !== undefined ? checkSaid(t, item) : [item.by && t('Von {0}', item.by), item.cards.flatMap(id => titles.get(id) ?? []).join(', ')].filter(Boolean).join(' · '); return <li key={item.id}>
+      <button type="button" aria-haspopup="dialog" onClick={() => onOpen(item.id)}><i><CreationThing scope={scope} item={item} /></i><span><b>{item.name}</b>{about && <small title={about} data-back={item.notYet !== undefined || undefined}>{about}</small>}</span></button>
       <ListenButton scope={scope} item={item} onOpen={() => onListen(item.id)} onError={onError} />
       {may && <button type="button" className="secondary-button" disabled={busy} aria-label={t('„{0}“ passt', item.name)} onClick={() => onPass(item.id)}>{t('Passt')}</button>}</li>; })}</ul>
     {!may && <p className="creation-note">{t('Ein Agent bekommt es erst, wenn der Owner oder jemand für ihn „Passt“ sagt.')}</p>}

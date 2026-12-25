@@ -111,7 +111,7 @@ function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
     else wrote.current = false;
   };
   const pick = (icon: Suggestion) => { setPicked(old => old?.id === icon.id ? undefined : icon); setChange(''); };
-  const improve = (icon: Suggestion) => { improving.current = true; setOpen(undefined); setPicked(icon); setChange(''); };
+  const improve = (icon: Suggestion, wish = '') => { improving.current = true; setOpen(undefined); setPicked(icon); setChange(wish); };
   const returnTo = () => { const back = improving.current; improving.current = false; return back ? field.current : page.current?.querySelector<HTMLElement>(`[data-creation="${open}"] button`); };
   const keep = async (icon: Suggestion) => {
     const from = page.current?.querySelector(`[data-tile="${icon.id}"] img`)?.getBoundingClientRect();
@@ -134,7 +134,7 @@ function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
   const listen = (creationId: string) => void run({ action: 'openSound', creationId });
   const aimAt = ({ cardId, id: needId, kind, name }: CardNeed) => aimCreation({ projectId: scope.projectId, cardId, needId, kind, name, title: titles.get(cardId) ?? '' });
   const look = (icon: Suggestion) => <CreationThing scope={scope} item={{ id: icon.id, kind: madeKind(icon), name: icon.name, svg: icon.svg, model: icon.model, here: true }} name={icon.name} />;
-  const inRound = Boolean(picked && round?.icons.some(({ id }) => id === picked.id)), shown = inRound ? picked : round?.icons[0], rough = picked?.model !== undefined && isRough(picked.model), next = rough ? 'secondary-button' : 'primary-button';
+  const inRound = Boolean(picked && round?.icons.some(({ id }) => id === picked.id)), shown = inRound ? picked : round?.icons[0], rough = picked?.model !== undefined && isRough(picked.model), next = rough ? 'secondary-button' : 'primary-button', renews = collection.some(({ id, mine, notYet }) => id === round?.instead && mine && notYet !== undefined);
   // The next step for a rough model. It can also be kept the way it is.
   const workOut = rough && <button type="button" className="primary-button" disabled={!free} onClick={() => void draw(true)}>{t('Ausarbeiten')}</button>;
   const question = t(picked ? 'Was soll daran anders sein?' : say.question), failure = error ?? playError ?? (sounds ? undefined : view.failure);
@@ -191,7 +191,7 @@ function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
         {picked && inRound ? <span className="creation-choose">
           <button type="button" className="icon-button" aria-label={t(picked.model === undefined ? 'Als PNG speichern' : 'Als GLB speichern')} title={t(picked.model === undefined ? 'Als PNG speichern' : 'Als GLB speichern')} disabled={busy} onClick={() => void creations.save(picked.id, picked.file ? 'file' : picked.model === undefined ? 'png' : 'glb')}><Download size={16} aria-hidden /></button>{workOut}
           {aim && view.may && !view.unsupported ? <button type="button" className={next} disabled={busy} onClick={() => void place(picked)}>{t('An die Karte hängen')}</button> : inCollection ? <button type="button" className={next} disabled={busy} onClick={() => setOpen(picked.id)}>{t('An Karte hängen')}</button>
-            : view.may && !view.unsupported && <button type="button" className={next} disabled={busy} onClick={() => void keep(picked)}>{t('In die Sammlung')}</button>}</span>
+            : view.may && !view.unsupported && <button type="button" className={next} disabled={busy} onClick={() => void keep(picked)}>{t(renews ? 'Neue Fassung abgeben' : 'In die Sammlung')}</button>}</span>
           : <button type="button" className="icon-button" aria-label={t('Vorschläge verwerfen')} title={t('Vorschläge verwerfen')} disabled={busy} onClick={() => void run({ action: 'forget', roundId: round.id })}><Trash2 size={16} aria-hidden /></button>}
       </div>
     </div>}
@@ -213,7 +213,7 @@ function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
           : view.may && <p className="creation-note">{t('Was du aufnimmst, liegt hier für alle Karten bereit.')}</p>}
         {!view.may && !view.unsupported && <p className="creation-note">{t('Aufnehmen kann, wer hier Agenten starten oder Karten verwalten darf.')}</p>}
     </section></div></div>
-    {detail && <CreationDetail key={detail.id} {...{ scope, cards, needs: missing, creations, returnTo, onOpenCard }} item={detail} may={view.may} onPass={view.checks?.may ? () => void pass(detail.id) : undefined} onClose={() => setOpen(undefined)} onImprove={improvable(detail) && (() => improve(improvable(detail)!))} />}
+    {detail && <CreationDetail key={detail.id} {...{ scope, cards, needs: missing, creations, returnTo, onOpenCard }} item={detail} may={view.may} onPass={view.checks?.may ? () => void pass(detail.id) : undefined} onReturn={view.checks?.may ? say => void run({ action: 'returnCreation', creationId: detail.id, ...(say && { say }) }) : undefined} onClose={() => setOpen(undefined)} onImprove={improvable(detail) && (() => improve(improvable(detail)!, detail.notYet))} />}
   </section>;
 }
 

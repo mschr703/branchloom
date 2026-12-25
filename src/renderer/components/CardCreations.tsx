@@ -4,6 +4,7 @@ import { creationKinds, NEED_NAME, type CardCreations as Material, type CardMate
 import type { CreationAim } from '../creation-aim';
 import { creationPhrases } from '../creations-language';
 import { useTeamProjectNews } from '../team-project-news';
+import { checkSaid } from './CreationChecks';
 import { CreationThing, kindIcons, kindNames, ListenButton } from './CreationThing';
 import './creations.css';
 
@@ -81,7 +82,7 @@ function CardMaterial({ projectId, team, host, cardId, title, runs, onCreate, on
       </li>; })}
       {unseen.map(item => { const Sign = kindIcons[item.kind]; return <li key={item.id}>
         <Sign size={16} aria-label={t(kindNames[item.kind])} />
-        <span><b>{item.name}</b><small>{t('Wartet auf „Passt“')}</small></span>
+        <span><b>{item.name}</b><small title={item.notYet}>{checkSaid(t, item)}</small></span>
         {passes && <button type="button" className="text-button" disabled={busy} aria-label={t('„{0}“ passt', item.name)} onClick={() => void change({ action: 'passCreation', creationId: item.id })}>{t('Passt')}</button>}
       </li>; })}
       {away.map(({ need, item }) => { const Sign = kindIcons[item.kind], label = `${need.name}: ${t('Dieselbe Datei hier wählen')}`; return <li key={need.id}>

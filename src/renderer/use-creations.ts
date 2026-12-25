@@ -4,7 +4,7 @@ import { useTeamProjectNews } from './team-project-news';
 
 const LOOK_MS = 1_000;
 /** A window that only shows a part of the app makes nothing. */
-const known = () => typeof window.studio.creations === 'function';
+export const makesCreations = () => typeof window.studio.creations === 'function';
 type Step = CreationCall extends infer Call ? Call extends CreationCall ? Omit<Call, keyof CreationScope> : never : never;
 
 /** What a project has made for it, while that part of the Design tab is open. */
@@ -24,11 +24,11 @@ export function useCreations(scope: CreationScope, host?: string) {
   }, []);
   useEffect(() => {
     live.current = true;
-    if (known()) look();
+    if (makesCreations()) look();
     return () => { live.current = false; };
   }, []);
   const news = scope.team?.workspaceId ?? host;
-  useTeamProjectNews(news ?? '', scope.projectId, look, Boolean(news) && known());
+  useTeamProjectNews(news ?? '', scope.projectId, look, Boolean(news) && makesCreations());
   const asking = Boolean(view?.asking);
   useEffect(() => {
     if (!asking) return;

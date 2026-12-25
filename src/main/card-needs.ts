@@ -100,6 +100,7 @@ export function fillNeed(store: Store, cardId: string, creation: { id: string; k
   if (!fitsNeed(need.kind, creation.kind)) throw new Error(NEED_OTHER);
   store.db.prepare('UPDATE card_needs SET creation_id = ? WHERE id = ?').run(creation.id, need.id);
 }
+export const moveNeeds = ({ db }: Store, from: string, to: string): void => { db.prepare('UPDATE card_needs SET creation_id = ? WHERE creation_id = ?').run(to, from); };
 export const openNeedAgain = ({ db }: Store, cardId: string, creationId: string): void => { db.prepare('UPDATE card_needs SET creation_id = NULL WHERE card_id = ? AND creation_id = ?').run(cardId, creationId); };
 
 /** It goes to agents and, in a team, to everybody. */

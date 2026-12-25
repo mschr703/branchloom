@@ -2,18 +2,19 @@ import type Database from 'better-sqlite3';
 import { blockModel } from '../shared/block-model';
 import { checkedSource, CREATION_CARD_GONE, CREATION_GONE, CREATION_LINKS, CREATION_LINKS_FULL, CREATION_NAME, creationLine, CREATIONS_FULL, CREATIONS_MOST, isCreationId, isCreationKind, type Creation, type CreationChange, type Drawn } from '../shared/creations';
 import { readIcon } from '../shared/icon-svg';
-import { fillNeed, openNeedAgain } from './card-needs';
-import { askForCheck } from './creation-checks';
+import { fillNeed, moveNeeds, openNeedAgain } from './card-needs';
+import { askForCheck, wasReturned } from './creation-checks';
 import type { StudioStore } from './store';
 import { containsKnownCredential } from './team-member-content-scan';
 
 type Store = Pick<StudioStore, 'db'>;
-export type StoredCreation = Pick<Creation, 'id' | 'kind' | 'name' | 'file' | 'roblox' | 'built' | 'waits' | 'cards'> & { memberId: string | null };
-export type CardCreation = Pick<Creation, 'id' | 'kind' | 'name' | 'svg' | 'file' | 'roblox' | 'model' | 'waits'>;
+export type StoredCreation = Pick<Creation, 'id' | 'kind' | 'name' | 'file' | 'roblox' | 'built' | 'waits' | 'notYet' | 'cards'> & { memberId: string | null };
+export type CardCreation = Pick<Creation, 'id' | 'kind' | 'name' | 'svg' | 'file' | 'roblox' | 'model' | 'waits' | 'notYet'>;
 type Row = Pick<Creation, 'id' | 'kind' | 'name'> & { content: string };
-/** Whether somebody still has to look at it. */
-const WAITS = 'EXISTS (SELECT 1 FROM creation_checks w WHERE w.creation_id = p.id) AS waits';
-type Checked = Row & { waits: number };
+/** Whether somebody still has to say that it fits, and what somebody said instead. */
+const WAITS = 'w.creation_id IS NOT NULL AS waits, w.not_yet AS notYet', CHECKS = 'LEFT JOIN creation_checks w ON w.creation_id = p.id';
+type Checked = Row & { waits: number; notYet: string | null };
+const checked = ({ waits, notYet }: Pick<Checked, 'waits' | 'notYet'>): Pick<Creation, 'waits' | 'notYet'> => waits ? { waits: true, ...(notYet !== null && { notYet }) } : {};
 const wrong = () => new Error('Ungültige Sammlung.');
 /** A built model is a list of its parts, a file an object. */
 const BUILT = "p.kind = 'model' AND p.content LIKE '[%'";
@@ -38,8 +39,8 @@ export function projectCreations({ db }: Store, projectId: string): StoredCreati
   const cards = new Map<string, string[]>();
   for (const { creation_id: id, card_id: cardId } of db.prepare(`SELECT l.creation_id, l.card_id FROM creation_cards l JOIN project_creations p ON p.id = l.creation_id WHERE p.project_id = ? ORDER BY l.rowid`).all(projectId) as { creation_id: string; card_id: string }[])
     cards.set(id, [...cards.get(id) ?? [], cardId]);
-  return (db.prepare(`SELECT id, kind, name, CASE WHEN kind = 'icon' OR ${BUILT} THEN '' ELSE content END AS content, ${BUILT} AS built, member_id AS memberId, ${WAITS} FROM project_creations p WHERE project_id = ? ORDER BY rowid`).all(projectId) as (Checked & { built: number; memberId: string | null })[])
-    .map(({ id, kind, name, content, built, waits, memberId }) => ({ id, kind, name, ...(content && source(content)), ...(built && { built: true as const }), ...(waits && { waits: true as const }), cards: cards.get(id) ?? [], memberId }));
+  return (db.prepare(`SELECT id, kind, name, CASE WHEN kind = 'icon' OR ${BUILT} THEN '' ELSE content END AS content, ${BUILT} AS built, member_id AS memberId, ${WAITS} FROM project_creations p ${CHECKS} WHERE project_id = ? ORDER BY p.rowid`).all(projectId) as (Checked & { built: number; memberId: string | null })[])
+    .map(({ id, kind, name, content, built, memberId, ...check }) => ({ id, kind, name, ...(content && source(content)), ...(built && { built: true as const }), ...checked(check), cards: cards.get(id) ?? [], memberId }));
 }
 
 /** In the order they were asked for. What is no longer there is left out. */
@@ -50,8 +51,8 @@ export function creationPictures({ db }: Store, projectId: string, ids: readonly
 
 /** What the agent of this card gets. */
 export const cardCreations = ({ db }: Store, cardId: string): CardCreation[] =>
-  (db.prepare(`SELECT p.id, p.kind, p.name, p.content, ${WAITS} FROM creation_cards l JOIN project_creations p ON p.id = l.creation_id JOIN cards c ON c.id = l.card_id AND c.project_id = p.project_id
-    WHERE l.card_id = ? ORDER BY l.rowid`).all(cardId) as Checked[]).map(({ content, waits, ...item }) => ({ ...item, ...(item.kind === 'icon' ? { svg: content } : item.kind === 'model' && content.startsWith('[') ? { model: content } : source(content)), ...(waits && { waits: true as const }) }));
+  (db.prepare(`SELECT p.id, p.kind, p.name, p.content, ${WAITS} FROM creation_cards l JOIN project_creations p ON p.id = l.creation_id JOIN cards c ON c.id = l.card_id AND c.project_id = p.project_id ${CHECKS}
+    WHERE l.card_id = ? ORDER BY l.rowid`).all(cardId) as Checked[]).map(({ content, waits, notYet, ...item }) => ({ ...item, ...(item.kind === 'icon' ? { svg: content } : item.kind === 'model' && content.startsWith('[') ? { model: content } : source(content)), ...checked({ waits, notYet }) }));
 
 const sourceText = (change: Parameters<typeof checkedSource>[0]) => { const about = checkedSource(change); return JSON.stringify(about.file ?? about); };
 function builtModel({ model }: { model: string }): string {
@@ -73,6 +74,7 @@ export function changeCreations({ db }: Store, projectId: string, change: Creati
       if (db.prepare('SELECT count(*) FROM project_creations WHERE project_id = ?').pluck().get(projectId) as number >= CREATIONS_MOST) throw new Error(CREATIONS_FULL);
       db.prepare('INSERT INTO project_creations VALUES (?, ?, ?, ?, ?, ?, ?)').run(creationId, projectId, change.kind, name, content, memberId, new Date().toISOString());
       askForCheck({ db }, projectId, { id: creationId, kind: change.kind }, memberId);
+      if (change.instead !== undefined) takePlace({ db }, projectId, change.instead, creationId);
       return;
     }
     if (!['renameCreation', 'removeCreation', 'hangCreation'].includes(change.action)) throw wrong();
@@ -93,6 +95,15 @@ export function changeCreations({ db }: Store, projectId: string, change: Creati
       fill();
     }
   }).immediate();
+}
+
+/** The new version goes to the cards of the one that was given back. If somebody has agreed to that one after all, both stay. */
+function takePlace({ db }: Store, projectId: string, old: unknown, creationId: string): void {
+  if (!isCreationId(old)) throw wrong();
+  if (!wasReturned({ db }, projectId, old)) return;
+  db.prepare('UPDATE creation_cards SET creation_id = ? WHERE creation_id = ?').run(creationId, old);
+  moveNeeds({ db }, old, creationId);
+  db.prepare('DELETE FROM project_creations WHERE id = ?').run(old);
 }
 
 /** The name goes to agents and, in a team, to everybody. */

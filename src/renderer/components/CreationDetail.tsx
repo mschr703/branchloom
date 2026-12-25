@@ -7,6 +7,7 @@ import { showsModel } from '../creation-media';
 import { creationPhrases } from '../creations-language';
 import { useModalDialog } from '../use-modal-dialog';
 import type { useCreations } from '../use-creations';
+import { checkSaid, NotYet } from './CreationChecks';
 import { CreationThing, ListenButton } from './CreationThing';
 import { ModelStage } from './ModelStage';
 
@@ -27,10 +28,11 @@ export function useCardChoices({ projectId, team }: CreationScope, here: readonl
 }
 
 /** One thing the project keeps: what it is called, which cards get it, and everything else that can be done with it. */
-export function CreationDetail({ scope, item, may, cards: known, needs, creations, returnTo, onClose, onPass, onImprove, onOpenCard }: {
-  scope: CreationScope; item: Creation; may: boolean; cards?: readonly CardChoice[]; /** What is still missing on cards. */ needs: readonly CardNeed[]; creations: ReturnType<typeof useCreations>; returnTo(): HTMLElement | null | undefined; onClose(): void; /** This person can say that it fits. */ onPass?: () => void; onImprove?: () => void; onOpenCard?: (cardId: string) => void;
+export function CreationDetail({ scope, item, may, cards: known, needs, creations, returnTo, onClose, onPass, onReturn, onImprove, onOpenCard }: {
+  scope: CreationScope; item: Creation; may: boolean; cards?: readonly CardChoice[]; /** What is still missing on cards. */ needs: readonly CardNeed[]; creations: ReturnType<typeof useCreations>; returnTo(): HTMLElement | null | undefined; onClose(): void; /** This person can say that it fits. */ onPass?: () => void; /** Or that it does not fit yet. */ onReturn?: (say?: string) => void; onImprove?: () => void; onOpenCard?: (cardId: string) => void;
 }) {
   const t = creationPhrases.useText(), dialog = useModalDialog(returnTo), { busy, error, run, add, save } = creations, aim = useCreationAim(scope.projectId), [playError, setPlayError] = useState<unknown>();
+  const [back, setBack] = useState(false), answer = useRef<HTMLButtonElement>(null), returns = item.waits && item.notYet === undefined && onReturn;
   const [name, setName] = useState(item.name), [query, setQuery] = useState(''), search = useRef<HTMLInputElement>(null);
   // The first field would be the name, but nobody comes here to change that.
   useLayoutEffect(() => { search.current?.focus(); }, []);
@@ -65,7 +67,7 @@ export function CreationDetail({ scope, item, may, cards: known, needs, creation
           <button type="button" className="icon-button" aria-label={t('Schließen')} title={t('Schließen')} onClick={onClose}><X size={18} aria-hidden /></button></header>
         {(item.by || item.file || item.roblox || parts) && <p className="creation-note">{[item.by && t('Von {0}', item.by), item.file && `${item.file.file}, ${size(item.file.size)}`, item.roblox && `Roblox ${item.roblox}`, parts && t('{0} {0|Teil|Teile}', placed(parts).length), parts && t('{0} Studs', modelSize(parts).map(side => side.toLocaleString(t.language)).join(' × '))].filter(Boolean).join(' · ')}</p>}
         {item.file && !item.here && <p className="creation-note">{item.by ? t('Die Datei liegt auf dem Computer von {0}.', item.by) : t.message('Die Datei liegt auf einem anderen Computer.')} <button type="button" className="text-button" disabled={busy} onClick={() => void add({ creationId: item.id })}>{t('Dieselbe Datei hier wählen')}</button></p>}
-        {item.waits && !onPass && <p className="creation-note">{t('Wartet auf „Passt“')}</p>}
+        {item.waits && (item.notYet !== undefined || !onPass) && <p className="creation-note">{checkSaid(t, item)}</p>}
         {item.cards.length > 0 && <section aria-label={t('Hängt an')}><h3>{t('Hängt an')}</h3>
           <ul className="creation-cards">{item.cards.map(cardId => { const title = titles.get(cardId) ?? t('Karte {0}', `#${cardId.slice(0, 6)}`); return <li key={cardId}>
             {onOpenCard ? <button type="button" className="text-button" onClick={() => { onClose(); onOpenCard(cardId); }}>{title}</button> : <span>{title}</span>}
@@ -79,8 +81,10 @@ export function CreationDetail({ scope, item, may, cards: known, needs, creation
             : known && (wanted || !item.cards.length) && <p className="creation-note">{t('Keine offene Karte gefunden.')}</p>}
           <p className="creation-note">{t(item.roblox ? 'Der Agent dieser Karte bekommt die Nummer bei Roblox.' : 'Der Agent dieser Karte bekommt es als Datei.')}</p></section>}
         {(error ?? playError) !== undefined && <p role="alert" className="inline-error">{t.message(error ?? playError)}</p>}
+        {back && returns && <NotYet busy={busy} onSend={returns} onClose={() => { setBack(false); answer.current?.focus(); }} />}
         <footer>
           {item.waits && onPass && <button type="button" className="primary-button" disabled={busy} onClick={onPass}>{t('Passt')}</button>}
+          {returns && <button ref={answer} type="button" className="secondary-button" aria-expanded={back} disabled={busy} onClick={() => setBack(!back)}>{t('Noch nicht')}</button>}
           {onImprove && <button type="button" className="secondary-button" onClick={onImprove}>{t('Nachbessern')}</button>}
           {item.roblox && <button type="button" className="secondary-button" disabled={busy} onClick={listen}>{t('Bei Roblox anhören')}</button>}
           {formats && <span className="creation-files" role="group" aria-label={t('Als Datei speichern')} title={t('Als Datei speichern')}><Download size={15} aria-hidden />

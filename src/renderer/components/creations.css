@@ -105,6 +105,7 @@
 .creation-missing span { display: grid; min-width: 0; }
 .creation-missing :is(b, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .creation-missing b { font-weight: 510; }
+.creation-missing small[data-back] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; white-space: normal; overflow-wrap: anywhere; }
 .creation-missing small { color: var(--muted); font-size: 13px; }
 .creation-missing > .text-button { justify-self: start; }
 .creation-aim { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 2px 4px 2px 12px; border-radius: 10px; background: var(--surface-2); font-size: 13px; }
@@ -234,4 +235,19 @@ dialog.creation-detail { width: min(760px, calc(100vw - 32px)); max-height: calc
   .creation-detail-body { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .creation-detail-body > .creation-field { width: 45%; }
   .creation-basis button { width: 24px; height: 24px; }
+}
+
+/* On the page of decisions the thing itself stands where other entries have an icon. */
+.decision-item.creation-decision { grid-template-columns: 56px minmax(0, 1fr) auto; column-gap: 14px; }
+.decision-sign, .decision-sign img { display: block; box-sizing: border-box; width: 56px; height: 56px; object-fit: contain; }
+.decision-sign { display: grid; place-items: center; overflow: hidden; padding: 0; border: 0; border-radius: 10px; background: var(--surface-2); color: var(--muted); cursor: pointer; }
+.decision-sign .creation-sign { width: 24px; height: 24px; }
+.creation-decision .decision-item-body { padding-top: 5px; }
+.creation-decision .decision-actions { padding-top: 10px; }
+.creation-not-yet { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+.creation-not-yet input { flex: 1 1 220px; min-width: 0; min-height: 36px; }
+.creation-not-yet button { flex: none; }
+@container decisions (max-width: 660px) {
+  .decision-item.creation-decision { grid-template-columns: 56px minmax(0, 1fr); }
+  .creation-decision .decision-actions { padding-top: 0; }
 }
