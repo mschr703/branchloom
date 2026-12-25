@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import { StudioStore } from '../../src/main/store';
@@ -558,7 +558,7 @@ describe('a folder that stays behind', () => {
       symlinkSync(other, path, 'junction');
       expect(leftIntegrations(store, second.id)).toEqual([]);
       expect(readFileSync(join(other, 'kept.txt'), 'utf8')).toBe('kept');
-      rmSync(path);
+      unlinkSync(path);
     } finally { store.close(); }
   }, 240_000);
 });
