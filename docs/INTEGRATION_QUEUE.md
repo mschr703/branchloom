@@ -11,7 +11,7 @@ Im Reiter **Änderungen** steht oben eine Leiste mit genau einem nächsten Schri
 | Das Projekt verlangt einen Test | Er startet nach **Übernehmen** von selbst. **Abbrechen** stoppt ihn |
 | Zusammengeführt, aber das Projekt hat keinen Test | [**Ohne Test übernehmen**](G02_DIVERGENT_INTEGRATION.md#ohne-automatischen-test) nach einer Warnung |
 | Test nicht bestanden | **Vom Agenten beheben lassen** oder **Test wiederholen** |
-| Alles belegt | **Geprüft, jetzt übernehmen** nennt den Zielbranch und schreibt |
+| Alles belegt | **Geprüft, jetzt übernehmen** schreibt ins Projekt. Ist das Ziel nicht `main` oder `master`, steht der Branch dabei |
 | Eine Datei lässt sich nicht mitnehmen | Die Leiste nennt sie, **Ordner öffnen** |
 | Offene Dateien im Projektordner | Die Dateien stehen darunter, **Projektordner öffnen** |
 | Im Projekt kam seitdem Neues dazu | Branchloom führt beide Stände [in einem eigenen Ordner](G02_DIVERGENT_INTEGRATION.md) zusammen und zeigt das Ergebnis |
@@ -24,6 +24,19 @@ Das sind meist zwei Klicks, mit und ohne Test. Der zweite ist die Erklärung, di
 **Abbrechen** stoppt einen laufenden Test und nimmt die Karte wieder aus der Reihe. Das Projekt und der Ordner der Karte bleiben, wie sie sind. Ein Ordner für die Zusammenführung verschwindet nur, wenn niemand darin gearbeitet hat. Bestätigung und Testergebnis dieses Versuchs gelten danach nicht mehr. Solange die Übernahme schon schreibt oder die laufende Projekt-Queue über die Karte entscheidet, geht das nicht.
 
 Jede Karte geht für sich. Eine, die nicht weiterkommt, hält die anderen nicht auf.
+
+## Nach dem Übernehmen
+
+Mit dem Übernehmen ist die Karte fertig. Das gilt für jeden Weg, also auch für mehrere Karten zusammen und für die Automatik:
+
+- **Spalte:** Die Karte geht in die Spalte für fertige Arbeit. Branchloom erkennt sie am Namen, etwa **Done**, **Erledigt** oder **Abgeschlossen**, sonst am Symbol „Fertig“. Hat das Board keine, nimmt Branchloom die letzte Spalte, solange dort kein Agent eingestellt ist und ihr Name nicht nach Arbeit, Ideen oder Ablage klingt. Passt auch die nicht, bleibt die Karte liegen und ist als erledigt markiert. Eine Karte, die schon weiter rechts liegt, bleibt dort.
+- **Ablauf:** Ein offener oder pausierter Workflow der Karte ist beendet und sagt „Mit dem Übernehmen beendet“. Wartete er nur noch auf den Blick eines Menschen, gilt dieser Schritt als bestätigt. Nicht gelaufene Schritte bekommen keinen erfundenen Beleg. Arbeitet der Workflow an mehreren Karten, geht er mit den anderen weiter.
+- **Wartende Karten:** Karten, die auf diese gewartet haben, sind frei. In einer laufenden Warteschlange beginnt die nächste von selbst.
+- **Zurückziehen:** Wer die Karte nach links zieht, öffnet sie wieder, und wartende Karten warten wieder. Der Code bleibt im Projekt, das ändert nur Git.
+
+Liegen bleibt eine Karte, an der gerade ein Agent arbeitet, die nach der Übernahme schon jemand verschoben oder neu gestartet hat, oder deren Spalte eine Pflichtprüfung verlangt, die noch fehlt. Die Übernahme selbst gilt trotzdem.
+
+Beim ersten Start mit dieser Fassung holt Branchloom das für früher übernommene Karten nach, solange ihr Commit noch im Projekt ist. Karten, die auf sie warten, gibt es dabei nicht frei. So setzt ein Update nichts in Gang.
 
 ## Arbeit ohne Commit
 

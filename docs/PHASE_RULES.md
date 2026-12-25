@@ -33,7 +33,7 @@ Ein beendeter Zug allein gilt nicht als fertige Arbeit. Was danach mit der Karte
 | Nach belegter Änderung von selbst weiter | Nach einem direkten Einzellauf mit Codex, der sauber endet und eine neue Änderung in Git hinterlässt, geht die Karte in die **nächste Spalte**. In allen anderen Fällen bleibt sie hier. |
 | Nur mit meiner Freigabe weiter | Nach rechts geht die Karte nur, wenn du sie freigibst. Zurück geht sie immer frei. |
 
-Von selbst geht eine Karte nie in die letzte Spalte, in eine Spalte namens „Fertig“ oder ähnlich und nie in eine Spalte, die sofort einen Agenten startet. So entsteht keine Kette von Läufen. Ändert sich die Regel oder die Karte während des Laufs, bleibt die Karte liegen.
+Nach einem Lauf geht eine Karte nie von selbst in die letzte Spalte, in eine Spalte namens „Fertig“ oder ähnlich und nie in eine Spalte, die sofort einen Agenten startet. So entsteht keine Kette von Läufen. Fertig ist sie erst, wenn ihr Ergebnis [übernommen](INTEGRATION_QUEUE.md#nach-dem-übernehmen) ist. Ändert sich die Regel oder die Karte während des Laufs, bleibt die Karte liegen.
 
 Bei **Nur mit meiner Freigabe weiter** lehnt Branchloom bloßes Ziehen, die Sammelleiste und den Spaltenwechsel in der Karte ab. Freigeben kannst du an der Karte mit **Freigeben und nach … verschieben** oder über **Verschieben** im Kartenmenü, dort auch in eine andere Spalte. Die Freigabe gilt genau für den Stand, den du siehst: Hat sich die Karte seitdem geändert, lief inzwischen ein weiterer Lauf oder arbeitet gerade ein Agent, wird sie abgelehnt. Startet die nächste Spalte sofort einen Agenten, steht das vor der Freigabe dabei. Endet ein Lauf ohne Fehler, zeigt die Karte **wartet auf Freigabe**.
 

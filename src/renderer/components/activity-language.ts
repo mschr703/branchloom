@@ -247,6 +247,7 @@ const labels = {
   done: { de: 'Fertig', en: 'Done', fr: 'Terminé', 'zh-CN': '已完成', ru: 'Готово' },
   startFailed: { de: 'Start fehlgeschlagen', en: 'Start failed', fr: 'Échec du lancement', 'zh-CN': '启动失败', ru: 'Ошибка запуска' },
   checkStart: { de: 'Startbedingungen prüfen', en: 'Check start requirements', fr: 'Vérifier les conditions de démarrage', 'zh-CN': '检查启动条件', ru: 'Проверить условия запуска' },
+  adoptedEnd: { de: 'Mit dem Übernehmen beendet', en: 'Ended with the adoption', fr: 'Terminé avec l’intégration', 'zh-CN': '随集成一起结束', ru: 'Завершён вместе с переносом' },
   notStarted: { de: 'Noch nicht gestartet', en: 'Not started yet', fr: 'Pas encore lancé', 'zh-CN': '尚未启动', ru: 'Ещё не запущено' },
   design: { de: 'Designfreigabe nötig', en: 'Design approval needed', fr: 'Approbation du design requise', 'zh-CN': '需要设计审批', ru: 'Нужно согласовать дизайн' },
   wireframe: { de: 'Wireframe prüfen', en: 'Review wireframe', fr: 'Vérifier la maquette', 'zh-CN': '检查线框图', ru: 'Проверить макет' },
@@ -327,7 +328,7 @@ const activityLabels = [
   'paused', 'review', 'confirm', 'approval', 'noneVisible', 'checkStart', 'notStarted', 'wireframe', 'waiting',
   'userPause', 'reviewRun', 'manual', 'nextStep', 'pauseReason', 'lastRun', 'agentRun', 'card', 'archived',
   'live', 'withoutRun', 'unknownTime', 'today', 'yesterday', 'slotWait', 'slotDevice', 'slotProject', 'slotReview',
-  'held', 'usageLimit',
+  'held', 'usageLimit', 'adoptedEnd',
 ] as const;
 const generatedLabels = new Map(activityLabels.map(key => [labels[key].de, key]));
 

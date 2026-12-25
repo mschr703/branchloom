@@ -84,6 +84,9 @@ describe('joint local results', () => {
       expect(git(card.path, 'rev-parse', 'HEAD')).toBe(card.head);
     }
     expect(git(f.repo, 'status', '--porcelain')).toBe('');
+    // Both are in the project now, so both cards are finished.
+    const board = f.store.snapshot(f.projectId);
+    expect([f.a, f.b].map(({ card }) => board.columns.find(column => column.id === f.store.card(card.id).columnId)!.name)).toEqual(['Done', 'Done']);
     f.store.close();
     const db = new StudioStore(f.dbPath);
     try {

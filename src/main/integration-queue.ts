@@ -1,3 +1,4 @@
+import { finishAdoptedCard, mayNotMove } from './adopted-card';
 import { pendingReview } from './pending-reviews';
 import { basisFingerprint, basisSessionBlocker } from './worktree-basis-receipts';
 import { spawnSync } from 'node:child_process';
@@ -154,7 +155,7 @@ function priorIntegrationIsPresent(path: string, integratedHead: string | null, 
 
 function gitRead(path: string, args: string[]): string {
   const result = spawnSync('git', args, {
-    cwd: path, encoding: 'utf8', windowsHide: true, timeout: 30_000,
+    cwd: path, encoding: 'utf8', windowsHide: true, timeout: 30_000, maxBuffer: 64 * 1024 * 1024,
     env: recoveryGitEnvironment(),
   });
   if (result.error || result.status !== 0) throw new Error('Git target could not be verified.');
@@ -188,6 +189,46 @@ function ownerIsAlive(pid: number | null): boolean {
   catch (error) { return (error as NodeJS.ErrnoException).code !== 'ESRCH'; }
 }
 
+/**
+ * The result is in the project, so its card is finished. The review and the test of exactly this result keep counting,
+ * because only the place of the card changed and not its work. Git has already moved, so nothing here may undo the adoption.
+ */
+function finishCard(store: StudioStore, row: Row, earlier?: () => boolean): boolean {
+  try {
+    return store.db.transaction(() => {
+      const before = cardFingerprint(store, row.card_id);
+      if (!finishAdoptedCard(store, { itemId: row.id, cardId: row.card_id, byPerson: row.approval_mode !== 'automatic', since: row.updated_at, ...(earlier && { earlier }) })) return false;
+      const after = cardFingerprint(store, row.card_id);
+      for (const [table, key] of [['integration_items', 'id'], ['integration_reviews', 'item_id'], ['integration_test_runs', 'item_id']])
+        store.db.prepare(`UPDATE ${table} SET card_fingerprint = ? WHERE ${key} = ? AND card_fingerprint = ?`).run(after, row.id, before);
+      return true;
+    })();
+  } catch (error) {
+    if (!mayNotMove(error)) console.error('[Branchloom] an adopted card stays in its column', error);
+    return false;
+  }
+}
+
+/** Results that came into the project before Branchloom finished their cards by itself. Whatever happened to a card since then stays. Once per result. */
+export function finishEarlierAdoptions(store: StudioStore): string[] {
+  const rows = store.db.prepare(`SELECT i.* FROM integration_items i WHERE i.state = 'integrated'
+    AND NOT EXISTS (SELECT 1 FROM card_adoptions WHERE item_id = i.id) ORDER BY i.id`).all() as Row[];
+  const projects = new Set<string>(), branches = new Map<string, string[]>();
+  for (const row of rows) {
+    // Somebody may have taken the commits out of the branch again.
+    const present = () => {
+      const path = store.project(row.project_id).path, key = `${path}\0${row.target_branch}`;
+      if (!branches.has(key)) {
+        try { branches.set(key, gitRead(path, ['rev-list', `refs/heads/${row.target_branch}`, '--']).split('\n')); }
+        catch { branches.set(key, []); }
+      }
+      return branches.get(key)!.includes(row.source_head);
+    };
+    if (finishCard(store, row, present)) projects.add(row.project_id);
+  }
+  return [...projects];
+}
+
 function update(store: StudioStore, id: number, state: IntegrationState, reason: string | null, integratedHead: string | null = null): IntegrationItem {
   store.db.transaction(() => {
     const now = stamp();
@@ -196,6 +237,8 @@ function update(store: StudioStore, id: number, state: IntegrationState, reason:
     const batch = store.db.prepare(`SELECT b.id, b.item_ids FROM integration_batches b JOIN integration_items i
       ON i.id = b.first_item_id AND i.preview_token = b.id WHERE i.id = ? AND i.state = 'integrating'`)
       .get(id) as { id: string; item_ids: string } | undefined;
+    const adopted = state !== 'integrated' ? [] : store.db.prepare(`SELECT * FROM integration_items WHERE id = @id
+      OR id IN (SELECT value FROM json_each(@ids)) AND preview_token = @batch ORDER BY id`).all({ id, ids: batch?.item_ids ?? '[]', batch: batch?.id ?? null }) as Row[];
     if (batch) {
       store.db.prepare(`UPDATE integration_items SET state = ?, reason = ?, updated_at = ?, integrated_head = ?
         WHERE id IN (SELECT value FROM json_each(?)) AND preview_token = ?`)
@@ -204,6 +247,7 @@ function update(store: StudioStore, id: number, state: IntegrationState, reason:
     }
     store.db.prepare('UPDATE integration_items SET state = ?, reason = ?, updated_at = ?, integrated_head = ?, owner_pid = NULL WHERE id = ?')
       .run(state, reason, now, integratedHead, id);
+    for (const row of adopted) finishCard(store, row);
   })();
   return item(store.db.prepare('SELECT * FROM integration_items WHERE id = ?').get(id) as Row);
 }

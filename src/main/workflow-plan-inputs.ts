@@ -1,6 +1,7 @@
 import { planInputBlocker } from './workflow-manual-review';
 import type { Workflow } from '../shared/types';
 import type { StudioStore } from './store';
+import { adoptionStands } from './adopted-card';
 import { reviewCardWorktree, assertCleanWorktreeBase } from './git-worktree';
 
 export function openRoundQuestion(store: StudioStore, sessionId: string): boolean {
@@ -11,6 +12,8 @@ export function openRoundQuestion(store: StudioStore, sessionId: string): boolea
 /** A done route alone cannot establish that the current task and checkout still match the evidence. */
 function verifyParent(store: StudioStore, parent: Workflow): string {
   const cardId = parent.cardIds[0]!;
+  // Its result came into the project before the last step. The card is finished, as long as nothing happened to it since.
+  if (parent.state === 'done' && adoptionStands(store, parent.id)) return cardId;
   const steps = store.db.prepare(`SELECT p.step_index, p.state, p.session_id, s.exit_code, s.state AS session_state,
     s.worktree_path, r.content_revision = c.content_revision AS current
     FROM workflow_progress p JOIN cards c ON c.id = p.card_id

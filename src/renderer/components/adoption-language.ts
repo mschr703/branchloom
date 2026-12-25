@@ -126,5 +126,24 @@ const labels = {
 } satisfies Record<string, ReturnType<typeof line>>;
 
 export type AdoptionTextKey = keyof typeof labels;
+
+/** Work from the main branch is what everybody calls the project. Only another branch needs its name. The branch is the last value of each of these. */
+const project: Partial<Record<AdoptionTextKey, ReturnType<typeof line>>> = {
+  open: labels.openProject,
+  confirm: line('Alles geprüft? Dann kommt es jetzt ins Projekt.', 'All reviewed? It then goes into the project now.', 'Tout est vérifié ? Cela entre alors dans le projet.', '都检查过了吗？确认后立即进入项目。', 'Всё проверено? Тогда это сейчас попадёт в проект.'),
+  joined: line('Im Projekt kam seitdem Neues dazu. Unten steht, was zusammen herauskommt.', 'The project has moved on since. Below is what comes out of both together.',
+    'Le projet a avancé depuis. Le résultat des deux est affiché ci-dessous.', '项目之后又有了新内容。下方是合并后的结果。', 'В проекте с тех пор появилось новое. Ниже показан общий результат.'),
+  adopted: line('Ins Projekt übernommen', 'Adopted into the project', 'Intégré au projet', '已集成到项目', 'Перенесено в проект'),
+  order: line('Gerade kommt eine andere Karte ins Projekt. Das dauert nur kurz.', 'Another card is going into the project right now. This only takes a moment.', 'Une autre carte entre dans le projet en ce moment. Cela ne dure qu’un instant.',
+    '另一张卡片正在进入项目，稍等片刻即可。', 'Сейчас в проект переносится другая карточка. Это недолго.'),
+  conflicts: line('Diese Karte und das Projekt ändern dieselben Stellen. Hier muss jemand entscheiden, was gilt.', 'This card and the project change the same places. Someone has to decide what counts.',
+    'Cette carte et le projet modifient les mêmes endroits. Quelqu’un doit décider ce qui vaut.', '此卡片和项目修改了相同的位置，需要有人决定以哪个为准。', 'Эта карточка и проект меняют одни и те же места. Кто-то должен решить, что верно.'),
+  marksLeft: line('Hier stehen noch offene Konfliktstellen. So kommt es nicht ins Projekt.', 'There are still open conflicts here. It does not go into the project like this.', 'Il reste des conflits ouverts ici. Cela n’entrera pas ainsi dans le projet.',
+    '这里还有未解决的冲突，因此不会进入项目。', 'Здесь ещё есть нерешённые конфликты. В таком виде это не попадёт в проект.'),
+  joinedHere: line('Der Stand des Projekts ist schon eingearbeitet.', 'The state of the project is already worked in.', 'L’état du projet est déjà pris en compte.', '已并入项目的当前状态。', 'Состояние проекта уже учтено.'),
+  fromBranch: line('{0} (aus dem Projekt)', '{0} (from the project)', '{0} (du projet)', '{0}（来自项目）', '{0} (из проекта)'),
+  mergeDiff: line('Das kommt ins Projekt', 'This goes into the project', 'Voici ce qui entre dans le projet', '将进入项目的内容', 'Это попадёт в проект'),
+};
+
 export const adoptionText = (language: LanguagePreference) => (key: AdoptionTextKey, ...values: string[]) =>
-  labels[key][language].replace(/\{(\d)\}/g, (_, index: string) => values[Number(index)] ?? '');
+  ((/^(?:main|master)$/.test(values.at(-1) ?? '') && project[key]) || labels[key])[language].replace(/\{(\d)\}/g, (_, index: string) => values[Number(index)] ?? '');

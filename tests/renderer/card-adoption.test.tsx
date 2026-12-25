@@ -91,17 +91,17 @@ const step = (view: { bar: () => HTMLElement | null }) => view.bar()?.dataset.st
 describe('the way of a card into the project', () => {
   it('needs two clicks, and the second one is the confirmation for exactly what is shown', async () => {
     const view = await mount();
-    expect(view.bar()!.textContent).toContain('Noch nicht in main');
+    expect(view.bar()!.textContent).toContain('Noch nicht im Projekt');
     expect(view.buttons()).toEqual(['Übernehmen']);
     // It comes before everything that was changed.
     expect(view.bar()!.compareDocumentPosition(view.host.querySelector('.review-diff')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await view.press('Übernehmen');
     expect(view.calls).toEqual(['enqueue', 'prepare']);
-    expect(view.bar()!.textContent).toContain('Alles geprüft? Dann kommt es jetzt in main.');
+    expect(view.bar()!.textContent).toContain('Alles geprüft? Dann kommt es jetzt ins Projekt.');
     await view.press('Geprüft, jetzt übernehmen');
     expect(view.calls).toEqual(['enqueue', 'prepare', 'review', 'adopt']);
     expect(view.studio.approveIntegration).toHaveBeenCalledWith({ cardId: 'card', confirm: true });
-    expect(view.bar()!.textContent).toBe('In main übernommen');
+    expect(view.bar()!.textContent).toBe('Ins Projekt übernommen');
     expect(view.onAdopted).toHaveBeenCalledOnce();
   });
 
@@ -306,7 +306,7 @@ describe('work without a commit', () => {
     expect(view.studio.previewCardDiff).toHaveBeenCalledOnce();
     await view.press('Geprüft, jetzt übernehmen');
     expect(view.calls).toEqual(['save', 'enqueue', 'prepare', 'review', 'adopt']);
-    expect(view.bar()!.textContent).toBe('In main übernommen');
+    expect(view.bar()!.textContent).toBe('Ins Projekt übernommen');
   });
 
   it('shows the changes again when the folder holds something else by now', async () => {
@@ -406,7 +406,7 @@ describe('what is in the way', () => {
     const busy = Error('Another card is going into this target branch right now.');
     const view = await mount({ api: { approveIntegration: vi.fn().mockRejectedValueOnce(busy).mockResolvedValue(row({ id: 6, state: 'integrated' })) } });
     await view.press('Übernehmen'); await view.press('Geprüft, jetzt übernehmen');
-    expect(view.bar()!.textContent).toContain('Gerade kommt eine andere Karte in main.');
+    expect(view.bar()!.textContent).toContain('Gerade kommt eine andere Karte ins Projekt.');
     await view.press('Erneut prüfen'); await view.press('Geprüft, jetzt übernehmen');
     expect(step(view)).toBe('done');
   });
@@ -426,7 +426,7 @@ describe('two states that moved apart', () => {
     await view.press('Übernehmen');
     expect(step(view)).toBe('confirm');
     expect(view.calls).toEqual(['enqueue', 'prepare', 'join', 'prepare', 'test']);
-    expect(view.bar()!.textContent).toContain('In main kam seitdem Neues dazu. Unten steht, was zusammen herauskommt. „npm run verify“ ist bestanden.');
+    expect(view.bar()!.textContent).toContain('Im Projekt kam seitdem Neues dazu. Unten steht, was zusammen herauskommt. „npm run verify“ ist bestanden.');
     expect(view.host.querySelector('.adoption-merge')!.textContent).toContain('+merged beds');
     await view.press('Geprüft, jetzt übernehmen');
     expect(view.calls.slice(5)).toEqual(['review', 'adopt']);
@@ -450,7 +450,7 @@ describe('two states that moved apart', () => {
     expect(view.studio.openDivergentIntegration).toHaveBeenCalledWith('card');
     await view.press('Ohne Test übernehmen');
     expect(view.studio.approveIntegration).toHaveBeenCalledExactlyOnceWith({ cardId: 'card', confirm: true, withoutTest: true });
-    expect(view.bar()!.textContent).toBe('In main übernommen');
+    expect(view.bar()!.textContent).toBe('Ins Projekt übernommen');
   });
 
   it('does not take a double click for that answer, and nothing happens when the person steps back', async () => {
@@ -522,7 +522,7 @@ describe('two states that moved apart', () => {
   it('begins the merge for the agent, which gets the files as a draft and no Git commands to run', async () => {
     const view = await mount({ ...conflict, begun: { whole: [{ path: 'logo.png', from: 'card' }] } });
     await view.press('Übernehmen');
-    expect(view.bar()!.querySelector('[role=alert]')!.textContent).toContain('Diese Karte und main ändern dieselben Stellen.');
+    expect(view.bar()!.querySelector('[role=alert]')!.textContent).toContain('Diese Karte und das Projekt ändern dieselben Stellen.');
     expect(view.bar()!.textContent).toContain('Du schickst ihn selbst ab.');
     expect(list(view)).toEqual(['src/menu.ts', 'logo.png']);
     expect(view.calls).not.toContain('begin');
@@ -547,11 +547,11 @@ describe('two states that moved apart', () => {
     // It stopped with one place left.
     view.state.shown = diff({ open: true, fingerprint: 'f3', merge: { branch: 'main', open: ['src/menu.ts'], whole: [], worked: true } });
     await view.render(false); await view.press('Aktualisieren');
-    expect(view.bar()!.querySelector('[data-wrong]')!.textContent).toContain('Hier stehen noch offene Konfliktstellen. So kommt es nicht in main.');
+    expect(view.bar()!.querySelector('[data-wrong]')!.textContent).toContain('Hier stehen noch offene Konfliktstellen. So kommt es nicht ins Projekt.');
     expect(view.buttons()).not.toContain('Übernehmen');
     view.state.shown = diff({ open: true, fingerprint: 'f4', merge: { branch: 'main', open: [], whole: [], worked: true } });
     await view.press('Gelöst, weiter');
-    expect(view.bar()!.textContent).toContain('Noch nicht in mainDer Stand von main ist schon eingearbeitet.');
+    expect(view.bar()!.textContent).toContain('Noch nicht im ProjektDer Stand des Projekts ist schon eingearbeitet.');
     expect(view.buttons()).toEqual(['Übernehmen', 'Zusammenführen abbrechen']);
     view.studio.prepareIntegration.mockImplementation(async () => { view.calls.push('prepare'); return row({ state: 'ready', sourceHead: 'd'.repeat(40) }); });
     view.calls.length = 0;
@@ -589,7 +589,7 @@ describe('two states that moved apart', () => {
 
   it('offers no way back for a merge that an agent committed with open places', async () => {
     const view = await mount({ shown: diff({ open: true, merge: { branch: 'main', open: ['src/menu.ts'], whole: [], worked: true, committed: true } }) });
-    expect(view.bar()!.textContent).toContain('Hier stehen noch offene Konfliktstellen. So kommt es nicht in main.');
+    expect(view.bar()!.textContent).toContain('Hier stehen noch offene Konfliktstellen. So kommt es nicht ins Projekt.');
     expect(view.buttons()).toEqual(['Vom Agenten lösen lassen']);
   });
 
@@ -605,7 +605,7 @@ describe('two states that moved apart', () => {
     const view = await mount({ goOn: true, shown: diff({ open: true, files: [], merge: { branch: 'main', worked: false, ...left } }) });
     await vi.waitFor(async () => { await act(async () => undefined); expect(view.onGoingOn).toHaveBeenCalledOnce(); });
     expect([step(view), view.calls]).toEqual(['open', []]);
-    if (left.whole.length) expect([view.buttons(), list(view)]).toEqual([['Übernehmen', 'Zusammenführen abbrechen'], ['logo.png (aus main)']]);
+    if (left.whole.length) expect([view.buttons(), list(view)]).toEqual([['Übernehmen', 'Zusammenführen abbrechen'], ['logo.png (aus dem Projekt)']]);
   });
 
   it('still shows a conflict when the card is opened again', async () => {
@@ -698,7 +698,20 @@ it('sends the result of a member to the team review and reads nothing local for 
 it.each(['de', 'en', 'fr', 'zh-CN', 'ru'] as const)('fills in names and scripts in %s', language => {
   const t = adoptionText(language);
   for (const key of ['open', 'confirm', 'joined', 'passed', 'adopted', 'testing', 'fixDraft', 'order', 'conflicts', 'mergeDiff', 'joinDraftWhole', 'fromCard'] as const) expect(t(key, 'verify')).toContain('verify');
-  for (const key of ['joinDraft', 'joinedHere', 'marksLeft'] as const) expect(t(key, 'main')).toContain('main');
+  for (const key of ['joinDraft', 'joinedHere', 'marksLeft'] as const) expect(t(key, 'release')).toContain('release');
   expect(t('joinDraftMarks', 'main', 'src/menu.ts')).toMatch(/src\/menu\.ts.*<<<<<<<.*\|\|\|\|\|\|\|.*=======.*main/);
   expect(t('joinDraftEnd')).toMatch(/git add.*git merge.*git commit/);
+});
+
+it.each(['de', 'en', 'fr', 'zh-CN', 'ru'] as const)('calls the main branch the project in %s and names any other branch', language => {
+  const t = adoptionText(language);
+  for (const key of ['open', 'confirm', 'joined', 'adopted', 'order', 'conflicts', 'mergeDiff', 'joinedHere', 'marksLeft'] as const)
+    for (const branch of ['main', 'master']) {
+      expect(t(key, branch)).not.toMatch(/main|master|\{0\}/);
+      expect(t(key, `${branch}-2`)).toContain(`${branch}-2`);
+    }
+  expect(t('fromBranch', 'main.ts', 'main')).toContain('main.ts');
+  expect(t('fromBranch', 'main.ts', 'main')).not.toBe(t('fromCard', 'main.ts'));
+  // The agent works with Git, so its task names the branch.
+  expect(t('joinDraft', 'main')).toContain('main');
 });

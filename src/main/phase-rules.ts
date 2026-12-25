@@ -174,7 +174,7 @@ export const waitingCards = `SELECT c.id AS card_id, c.title, b.project_id, b.id
       ELSE r.next = 'approval' AND (own.state = 'exited' AND own.exit_code = 0 OR shared.state = 'succeeded' AND shared.exit_code = 0) END`;
 
 /** The last run of a card, whoever started it. */
-function latestCardRun(store: StudioStore, cardId: string): { id: string; startedAt: string; running: boolean; shared: boolean } | null {
+export function latestCardRun(store: StudioStore, cardId: string): { id: string; startedAt: string; running: boolean; shared: boolean } | null {
   const own = store.latestSession(cardId), shared = store.db.prepare(`SELECT id, created_at AS startedAt, state IN ('reserved','dispatching','running') AS running
     FROM team_member_runs m WHERE card_id = ? AND ${taken('m')} ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(cardId) as { id: string; startedAt: string; running: number } | undefined;
   return shared && (!own || shared.startedAt > own.startedAt) ? { ...shared, running: shared.running === 1, shared: true }

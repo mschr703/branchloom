@@ -35,7 +35,8 @@ function result(row: Attempt): RoundAttemptResult {
 }
 
 /** A retry can replace workflow_progress without changing the historical attempt.
- * Check today's actual progress independently, including steps from earlier rounds. */
+ * Check today's actual progress independently, including steps from earlier rounds.
+ * A route that ended because its result was adopted misses none of its later steps. */
 function currentIssue(store: StudioStore, member: Member): RoundTaskResult['currentIssue'] {
   if (member.lastState === 'running') return 'active';
   const progress = store.db.prepare(`SELECT p.state AS progress, s.id, s.state, s.interrupted_at, s.exit_code,
@@ -49,7 +50,8 @@ function currentIssue(store: StudioStore, member: Member): RoundTaskResult['curr
     LEFT JOIN session_card_revisions r ON r.session_id=s.id AND r.card_id=c.id
     LEFT JOIN card_worktrees tree ON tree.card_id=c.id AND tree.project_id=c.project_id
     WHERE w.id=? AND (p.session_id IS NOT NULL OR
-      (w.state='done' AND json_extract(step.value, '$.agentId') IS NOT NULL)) ORDER BY step.key DESC`)
+      (w.state='done' AND json_extract(step.value, '$.agentId') IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM workflow_adoptions WHERE workflow_id=w.id))) ORDER BY step.key DESC`)
     .all(member.cardId, member.workflowId) as Array<{
       id: string | null; progress: string; state: SessionState | null; interrupted_at: string | null;
       exit_code: number | null; current: number | null; checkout: number | null;

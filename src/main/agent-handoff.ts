@@ -45,7 +45,7 @@ function checkedSource(store: StudioStore, input: { projectId: string; cardId: s
   const source = store.sessionForProject(input.projectId, input.sourceSessionId);
   if (source.cardId !== card.id) throw new Error('Quelllauf gehört nicht zu dieser Karte.');
   if (source.state === 'running') throw new Error('Laufenden Quellagenten zuerst beenden.');
-  if (store.interruptedSessions(input.projectId).some((item) => item.sessionId === source.id)) throw new Error('Unterbrochenen Quelllauf zuerst in der Decision Inbox prüfen.');
+  if (store.interruptedSessions(input.projectId).some((item) => item.sessionId === source.id)) throw new Error('Prüfe den unterbrochenen Lauf zuerst unter „Entscheidungen“.');
   if (store.projectQueue(input.projectId).state === 'running') throw new Error('Projektwarteschlange vor dem Agentenwechsel pausieren.');
   if (store.latestSession(card.id)?.id !== source.id) throw new Error('Inzwischen wurde ein neuer Kartenlauf gestartet. Paket neu vorbereiten.');
   const target = store.agent(input.targetAgentId);

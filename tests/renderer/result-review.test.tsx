@@ -143,11 +143,11 @@ it('checks at once, shows the whole comparison and adopts only after a second an
   await click('Adopt');
   expect(calls).toEqual(['enqueue', 'prepare']);
   expect(host.querySelector('.review-diff-file')).toBeTruthy();
-  expect(bar(host).textContent).toContain('It then goes into main now.');
+  expect(bar(host).textContent).toContain('It then goes into the project now.');
   await answer('Reviewed, adopt now');
   expect(calls).toEqual(['enqueue', 'prepare', 'review', 'adopt']);
   expect(studio.approveIntegration).toHaveBeenCalledExactlyOnceWith({ cardId: 'Beds', confirm: true });
-  expect(bar(host).textContent).toBe('Adopted into main');
+  expect(bar(host).textContent).toBe('Adopted into the project');
   expect(onAdopted).toHaveBeenCalledOnce();
 });
 
@@ -248,7 +248,7 @@ it('names a conflict and leads to the card with a draft for its agent', async ()
     startCardMerge: vi.fn(async () => { calls.push('begin'); return { branch: 'main', open: ['src/Beds.ts'], whole: [], worked: false }; }),
   });
   await click('Adopt');
-  expect(bar(host).textContent).toContain('This card and main change the same places.');
+  expect(bar(host).textContent).toContain('This card and the project change the same places.');
   expect(host.querySelector('.adoption-more')!.textContent).toContain('src/Beds.ts');
   expect(onWorktree).not.toHaveBeenCalled();
   await answer('Let the agent resolve it');

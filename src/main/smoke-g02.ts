@@ -31,6 +31,7 @@ export async function runG02VisibleSmoke(window: BrowserWindow, store: StudioSto
     scripts: { verify: 'node -e "process.stdout.write(\'G02_TEST_OK\\n\')"' } }));
   const project = store.createProject({ name: 'G02 Integration Smoke', path: repo });
   const columnId = store.snapshot(project.id).columns[0]!.id;
+  const doneId = store.snapshot(project.id).columns.find((column) => column.name === 'Done')!.id;
   const first = store.createCard({ projectId: project.id, columnId, title: 'G02 Login' });
   const second = store.createCard({ projectId: project.id, columnId, title: 'G02 Navigation' });
   const agentId = store.agents()[0]!.id;
@@ -129,6 +130,9 @@ export async function runG02VisibleSmoke(window: BrowserWindow, store: StudioSto
     if (!(await window.studio.integrationEvidence(${JSON.stringify(first.id)})).review) throw new Error('G02 merged without a stored review.');
     document.querySelector('.card-drawer button[aria-label="Karte schließen"]')?.click();
     await wait(() => !document.querySelector('.card-drawer'), 'closed first card');
+    // Its result is in the project, so the board shows it as finished. Well before the board reads itself again after 15 seconds.
+    const finished = (id) => wait(() => document.getElementById('board-card-' + id)?.closest('[data-column-id]')?.dataset.columnId === ${JSON.stringify(doneId)}, 'finished card on the board', 100);
+    await finished(${JSON.stringify(first.id)});
     panel = await openCard('G02 Navigation');
     await wait(() => currentPanel() && !currentPanel().textContent?.includes('Integrationsliste wird geladen'), 'second queue loaded');
     await wait(async () => {
@@ -163,6 +167,7 @@ export async function runG02VisibleSmoke(window: BrowserWindow, store: StudioSto
     await step('done', 'second visible integration', 400);
     const rows = await window.studio.integrationQueue(${JSON.stringify(project.id)});
     if (rows.length !== 2 || rows.some((row) => row.state !== 'integrated')) throw new Error('G02 did not adopt both cards one after the other.');
+    await finished(${JSON.stringify(second.id)});
     return attempt;
   })()`) as DivergentIntegration;
 

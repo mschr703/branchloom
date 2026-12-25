@@ -46,6 +46,21 @@ export function recordManualPlanResult(store: StudioStore, flow: Workflow): void
   save(store, flow.id, evidence(store, flow).digest);
 }
 
+/** Plan routes of this card whose confirmation by a person still counts. */
+export function manualResults(store: StudioStore, cardId: string): string[] {
+  const ids = store.db.prepare(`SELECT m.workflow_id FROM workflow_plan_members m JOIN workflows w ON w.id=m.workflow_id
+    WHERE m.card_id=? AND w.state='done'`).pluck().all(cardId) as string[];
+  return ids.filter(id => { const flow = store.workflow(id); return manual(flow) && !issue(store, flow); });
+}
+
+/** The card only moved because its result was adopted. Nobody has to confirm the same work again for that. */
+export function renewManualResults(store: StudioStore, ids: Iterable<string>): void {
+  for (const id of ids) {
+    const flow = store.workflow(id);
+    if (manual(flow) && flow.state === 'done') save(store, id, evidence(store, flow).digest);
+  }
+}
+
 function issue(store: StudioStore, flow: Workflow): WorkflowManualIssue | undefined {
   if (!manual(flow) || flow.state !== 'done') return;
   const { digest, revision } = evidence(store, flow);

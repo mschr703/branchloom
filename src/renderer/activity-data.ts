@@ -49,6 +49,7 @@ function workflowStatus(workflow: Workflow): { status: ActivityStatus; label: st
   if (workflow.state === 'running' && workflow.slotWait) return { status: 'idle', label: 'Wartet auf Platz',
     detail: workflow.slotWait === 'device' ? 'Wartet auf einen freien Platz auf diesem Gerät' : 'Alle Plätze dieses Projekts sind belegt' };
   if (workflow.state === 'running') return { status: 'running', label: 'Läuft', detail: `Schritt ${Math.min(workflow.currentStep + 1, workflow.steps.length)} von ${workflow.steps.length}` };
+  if (workflow.adoptedAt) return { status: 'finished', label: 'Fertig', detail: 'Mit dem Übernehmen beendet' };
   if (workflow.state === 'done') return { status: 'finished', label: 'Fertig', detail: `${workflow.steps.length} ${workflow.steps.length === 1 ? 'Schritt' : 'Schritte'} abgeschlossen` };
   if (workflow.state === 'cancelled') return { status: 'stopped', label: 'Abgebrochen', detail: 'Offene Schritte wurden aus dem Ablauf gelöst' };
   if (workflow.startError) return { status: 'attention', label: 'Start fehlgeschlagen', detail: 'Startbedingungen prüfen' };

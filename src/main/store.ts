@@ -25,6 +25,7 @@ import { installProjectMemoryIndex } from './project-memory-index';
 import { installProjectChatHistory } from './project-chat-history';
 import { installCardTrash, linkedInProjectChat, trashSummary } from './card-trash';
 import { installCardReferences, referenceIds } from './card-reference-lock';
+import { installAdoptedCards, reopenAdopted } from './adopted-card';
 import { installCardStateSources, stateSources } from './card-state-source';
 import { installSessionRecovery } from './session-recovery';
 import { installLaunchObservations } from './local-launch-observations';
@@ -154,6 +155,8 @@ import { installWireframeComponents } from './wireframe-components';
 import { wireframeStartBlockReason } from './card-wireframe-gate';
 
 const now = (): string => new Date().toISOString();
+/** A card leaves a route of several cards when its result is adopted. What was recorded about it stays, but the route no longer waits for it. */
+const stillInRoute = 'card_id IN (SELECT value FROM json_each((SELECT card_ids_json FROM workflows WHERE id = workflow_id)))';
 export const MAX_SESSION_RAW_LOG_CHARACTERS = 524_288;
 const asBool = (value: number): boolean => value === 1;
 const json = (value: unknown): string => JSON.stringify(value);
@@ -455,6 +458,7 @@ export class StudioStore {
     installTeamRepairs(this.db);
     installTeamFollowStarts(this.db);
     installCardReferences(this.db);
+    installAdoptedCards(this.db);
     installCardStateSources(this.db);
     installVisualChecks(this.db);
     installDesignInvitations(this.db);
@@ -1016,6 +1020,15 @@ export class StudioStore {
     }).immediate();
   }
 
+  /** The route of a card ended outside of the queue. A queue that stopped because of it says so and waits for the person as before. */
+  leaveQueue(projectId: string, workflowId: string): void {
+    for (const table of ['queue_run_holds', 'queue_launch_retries']) this.db.prepare(`DELETE FROM ${table} WHERE workflow_id = ?`).run(workflowId);
+    const queue = this.projectQueue(projectId), active = queueWorkflowIds(queue), rest = active.filter(id => id !== workflowId);
+    if (rest.length === active.length) return;
+    this.saveProjectQueue({ projectId, state: queue.state, templateWorkflowId: queue.templateWorkflowId, activeWorkflowId: null, activeWorkflowIds: rest,
+      pauseReason: queue.state !== 'paused' || rest.length ? queue.pauseReason : 'Das Ergebnis der Karte ist im Projekt. Setze die Warteschlange für die nächste Karte fort.' });
+  }
+
   /** Changes only which routes the queue is working on. */
   saveActiveQueueWorkflows(projectId: string, activeWorkflowIds: string[]): ProjectQueue {
     const queue = this.projectQueue(projectId);
@@ -1179,6 +1192,7 @@ export class StudioStore {
       if (destination.id !== old.columnId) requireBoardReviews(this.db, old.projectId, old.id, destination.name);
       const value = { ...old, columnId: destination.id, position: (this.db.prepare('SELECT COALESCE(MAX(position), -1) + 1 AS next FROM cards WHERE column_id = ?').get(destination.id) as { next: number }).next, updatedAt: now() };
       this.db.prepare('UPDATE cards SET column_id = ?, position = ?, updated_at = ? WHERE id = ?').run(value.columnId, value.position, value.updatedAt, input.id);
+      if (reopenAdopted(this.db, old, destination, value.updatedAt)) value.completedAt = null;
       if (old.columnId !== destination.id) {
         const source = this.column(old.columnId);
         this.db.prepare('INSERT INTO card_column_events (id, card_id, from_column_id, to_column_id, from_column_name, to_column_name, recorded_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
@@ -1239,6 +1253,7 @@ export class StudioStore {
           requirePhaseApproval(this, item, destination!);
           requireBoardReviews(this.db, input.projectId, item.id, destination!.name);
           update.run(destination!.id, position++, stamp, shared ? 1 : 0, item.id);
+          reopenAdopted(this.db, item, destination!, stamp);
           record.run(randomUUID(), item.id, item.columnId, destination!.id, this.column(item.columnId).name, destination!.name, stamp);
         }
       }
@@ -1639,6 +1654,10 @@ export class StudioStore {
     const hold = this.db.prepare(`SELECT reason, held_at FROM (${openQueueHolds}) WHERE workflow_id = ?`).get(value.id) as { reason: string; held_at: string } | undefined;
     if (hold) value.queueHold = { reason: hold.reason, at: hold.held_at };
     if (['draft', 'paused', 'done'].includes(value.state) && this.db.prepare(`${returnedQueueRuns} AND w.id = ?`).get(value.id)) value.queueReturned = true;
+    if (value.state === 'done') {
+      const adoptedAt = this.db.prepare('SELECT adopted_at FROM workflow_adoptions WHERE workflow_id = ?').pluck().get(value.id) as string | undefined;
+      if (adoptedAt) value.adoptedAt = adoptedAt;
+    }
     if (value.state !== 'paused') return value;
     const step = value.steps[value.currentStep];
     const progress = this.workflowProgress(value.id, value.currentStep);
@@ -1842,7 +1861,7 @@ export class StudioStore {
     this.db.transaction(() => { for (const cardId of cardIds) insert.run(id, stepIndex, cardId); })();
   }
   workflowProgress(id: string, stepIndex: number): Array<{ cardId: string; sessionId: string | null; state: 'pending' | 'running' | 'complete' | 'needs_review' | 'manual_wait' }> {
-    const rows = this.db.prepare('SELECT card_id, session_id, state FROM workflow_progress WHERE workflow_id = ? AND step_index = ? ORDER BY rowid').all(id, stepIndex) as Array<{ card_id: string; session_id: string | null; state: 'pending' | 'running' | 'complete' | 'needs_review' | 'manual_wait' }>;
+    const rows = this.db.prepare(`SELECT card_id, session_id, state FROM workflow_progress WHERE workflow_id = ? AND step_index = ? AND ${stillInRoute} ORDER BY rowid`).all(id, stepIndex) as Array<{ card_id: string; session_id: string | null; state: 'pending' | 'running' | 'complete' | 'needs_review' | 'manual_wait' }>;
     return rows.map((row) => ({ cardId: row.card_id, sessionId: row.session_id, state: row.state }));
   }
   beginWorkflowCard(id: string, stepIndex: number, cardId: string, sessionId: string): void {
@@ -1863,7 +1882,7 @@ export class StudioStore {
     this.db.prepare("UPDATE workflow_progress SET state = 'manual_wait' WHERE workflow_id = ? AND step_index = ? AND card_id = ? AND state = 'pending'").run(id, stepIndex, cardId);
   }
   confirmManualWait(id: string, stepIndex: number): boolean {
-    const row = this.db.prepare("SELECT card_id FROM workflow_progress WHERE workflow_id = ? AND step_index = ? AND state = 'manual_wait' ORDER BY rowid LIMIT 1").get(id, stepIndex) as { card_id: string } | undefined;
+    const row = this.db.prepare(`SELECT card_id FROM workflow_progress WHERE workflow_id = ? AND step_index = ? AND state = 'manual_wait' AND ${stillInRoute} ORDER BY rowid LIMIT 1`).get(id, stepIndex) as { card_id: string } | undefined;
     if (!row) return false;
     this.db.prepare("UPDATE workflow_progress SET state = 'complete' WHERE workflow_id = ? AND step_index = ? AND card_id = ? AND state = 'manual_wait'").run(id, stepIndex, row.card_id);
     return true;
@@ -1877,7 +1896,7 @@ export class StudioStore {
       .run(id, stepIndex, now(), queueActivationId ? 'queue' : 'manual', queueActivationId ?? null);
   }
   resetWorkflowReview(id: string, stepIndex: number): void {
-    this.db.prepare("UPDATE workflow_progress SET state = 'pending', session_id = NULL WHERE workflow_id = ? AND step_index = ? AND state = 'needs_review'").run(id, stepIndex);
+    this.db.prepare(`UPDATE workflow_progress SET state = 'pending', session_id = NULL WHERE workflow_id = ? AND step_index = ? AND state = 'needs_review' AND ${stillInRoute}`).run(id, stepIndex);
   }
   finishWorkflowCard(sessionId: string, complete: boolean): void {
     this.db.prepare("UPDATE workflow_progress SET state = ? WHERE session_id = ? AND state = 'running'").run(complete ? 'complete' : 'needs_review', sessionId);

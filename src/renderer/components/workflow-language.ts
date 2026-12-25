@@ -431,6 +431,7 @@ const labels = {
     'zh-CN': '可首次启动。',
     ru: 'Готово к первому запуску.',
   },
+  adoptedHint: { de: 'Mit dem Übernehmen beendet, das Ergebnis ist im Projekt.', en: 'Ended with the adoption, the result is in the project.', fr: 'Terminé avec l’intégration, le résultat est dans le projet.', 'zh-CN': '随集成一起结束，结果已进入项目。', ru: 'Завершён вместе с переносом, результат уже в проекте.' },
   completeHint: { de: 'Alle Schritte abgeschlossen.', en: 'All steps completed.', fr: 'Toutes les étapes sont terminées.', 'zh-CN': '所有步骤已完成。', ru: 'Все шаги завершены.' },
   pause: { de: 'Pausieren', en: 'Pause', fr: 'Suspendre', 'zh-CN': '暂停', ru: 'Приостановить' },
   start: { de: 'Starten', en: 'Start', fr: 'Démarrer', 'zh-CN': '启动', ru: 'Запустить' },

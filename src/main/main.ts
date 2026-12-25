@@ -161,7 +161,7 @@ import { prepareCardFolder } from './card-folder-preparation';
 import { assertPredecessorCode } from './predecessor-code';
 import { approveCardScript, cardScripts, endCardScript, endCardScripts, removeCardScript, reviewCardScript, runningCardScript } from './card-scripts';
 import { fetchRemote, GitFetchSchedule } from './git-fetch';
-import { advanceAutomaticIntegrations, approveIntegration, enqueueIntegration, enqueueMemberIntegration, integrationPolicy, integrationQueue, memberIntegrationProject, prepareIntegration, releaseIntegration, setIntegrationPolicy, withdrawIntegration } from './integration-queue';
+import { advanceAutomaticIntegrations, approveIntegration, enqueueIntegration, enqueueMemberIntegration, finishEarlierAdoptions, integrationPolicy, integrationQueue, memberIntegrationProject, prepareIntegration, releaseIntegration, setIntegrationPolicy, withdrawIntegration } from './integration-queue';
 import { divergentIntegration, divergentIntegrationDiff, finishAttempts, joinDivergentIntegration, sweepAttempts } from './divergent-integration';
 import { leftIntegrationPath, leftIntegrations, removeLeftIntegration } from './left-integration';
 import { integrationResultFolder } from './integration-results';
@@ -458,6 +458,14 @@ if (sharedProfileInstance && ownsSharedProfile && !reminderCheck) {
 function mustStore(): StudioStore {
   if (!store) throw new Error('Store is not ready');
   return store;
+}
+
+/** Results came into the project and finished their cards. Cards behind them may be free, and the window shows the board as it is now. */
+function boardFinished(db: StudioStore, projectId: string, cardIds: readonly string[]): void {
+  queueEngine.onBoardChanged(projectId);
+  if (!window || window.isDestroyed()) return;
+  for (const cardId of cardIds) window.webContents.send('studio:session-event',
+    { sessionId: db.latestSession(cardId)?.id ?? '', cardId, type: 'evidence', data: 'Card finished by its adoption' } satisfies SessionEvent);
 }
 
 function installIpc(): void {
@@ -2217,7 +2225,9 @@ function installIpc(): void {
   });
   bind('integrateResultBatch', async (input: Parameters<StudioAPI['integrateResultBatch']>[0]) => {
     await localBatch(input.projectId);
-    return batchWorker(db, { action: 'apply', input });
+    const receipt = await batchWorker(db, { action: 'apply', input });
+    boardFinished(db, input.projectId, input.cardIds);
+    return receipt;
   });
   const presentation = new LivePresentation(teamLocalService!, teamRemoteClient, teamMemberDevice, jointResults,
     async (projectId, source) => {
@@ -2347,8 +2357,10 @@ function installIpc(): void {
   bind('approveIntegration', async (input: Parameters<StudioAPI['approveIntegration']>[0]) => {
     await requireMemberIntegrationOwner(input.cardId);
     const result = approveIntegration(db, input);
-    queueEngine.onBoardChanged(result.projectId);
-    if (result.state === 'integrated') void finishAttempts(db, [result.cardId]).catch(() => undefined);
+    if (result.state === 'integrated') {
+      boardFinished(db, result.projectId, [result.cardId]);
+      void finishAttempts(db, [result.cardId]).catch(() => undefined);
+    } else queueEngine.onBoardChanged(result.projectId);
     return result;
   });
   bind('integrationEvidence', (cardId: string) => integrationEvidence(db, cardId));
@@ -7348,6 +7360,8 @@ else if (ownsSharedProfile) app.whenReady().then(async () => {
   installIpc();
   void teamLocalService?.resumeSavedHost().catch((error: unknown) =>
     console.error('[Branchloom] saved local team coordinator could not restart', error));
+  try { finishEarlierAdoptions(store); }
+  catch (error) { console.error('[Branchloom] cards adopted earlier could not be finished', error); }
   createWindow();
   queueEngine.resumeIdleAfterRestart();
   // Folders of earlier adoptions, for example after the app was closed in between.
@@ -7357,6 +7371,7 @@ else if (ownsSharedProfile) app.whenReady().then(async () => {
     try {
       const adopted = advanceAutomaticIntegrations(store);
       if (adopted.length) void finishAttempts(store, adopted.map(item => item.cardId)).catch(() => undefined);
+      for (const item of adopted) boardFinished(store, item.projectId, [item.cardId]);
       queueEngine.checkWaiting();
     }
     catch (error) { console.error('[Branchloom] automatic integration scan failed', error); }
