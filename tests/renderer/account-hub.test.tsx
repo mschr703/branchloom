@@ -752,6 +752,76 @@ it.each([
   expect(api.personalAccount).not.toHaveBeenCalled();
 });
 
+async function pasteCode(input: HTMLInputElement, text: string) {
+  const event = new Event('paste', { bubbles: true, cancelable: true });
+  Object.defineProperty(event, 'clipboardData', { value: { getData: () => text } });
+  await act(async () => { input.dispatchEvent(event); });
+  // jsdom does not insert clipboard text when the field lets the browser handle a paste.
+  if (!event.defaultPrevented) await enter(input, text);
+}
+
+it.each([['LF', '\n'], ['CRLF', '\r\n']] as const)(
+  'checks a pasted project invitation in the trial form only after choosing to join (%s)', async (_, newline) => {
+    const { api, host, render, click } = setup();
+    await render();
+    await click(t('redeemBeta'));
+    const input = host.querySelector<HTMLInputElement>('.account-form input[type="password"]')!;
+    await pasteCode(input, 'https://account.example/cloud/join' + newline + '0123456789abcdef');
+    await click(t('betaCheck'));
+    expect(input.value).toBe('');
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe(t('betaWrongCode'));
+    expect(api.inspectAccountInvitation).not.toHaveBeenCalled();
+    await click(t('join'));
+    expect(api.inspectAccountInvitation).toHaveBeenCalledExactlyOnceWith(signedIn.account.id, '0123-4567-89AB-CDEF');
+    expect(host.querySelector('.team-code-summary')?.textContent).toContain(invite.projectName);
+    expect(api.personalAccount).not.toHaveBeenCalled();
+  });
+
+it.each([
+  ['another origin', 'https://account.example.invalid/cloud/join\n0123456789abcdef'],
+  ['an extra line', 'https://account.example/cloud/join\n0123456789abcdef\nextra'],
+] as const)('does not forward a pasted invitation with %s from the trial form', async (_, text) => {
+  const { api, host, render, click, button } = setup();
+  await render();
+  await click(t('redeemBeta'));
+  await pasteCode(host.querySelector<HTMLInputElement>('.account-form input[type="password"]')!, text);
+  await click(t('betaCheck'));
+  expect(button(t('join'))).toBeFalsy();
+  expect(button(t('betaStart'))).toBeFalsy();
+  expect(api.inspectAccountInvitation).not.toHaveBeenCalled();
+  expect(api.personalAccount).not.toHaveBeenCalled();
+});
+
+it.each([['paste', true], ['type', true], ['paste', false]] as const)(
+  'offers the trial form for a trial code in the join field without forwarding it (%s, signed in %s)', async (mode, loggedIn) => {
+    const { api, host, render, click, button } = setup({ page: 'join' }, loggedIn ? signedIn : null);
+    const inspectTeamInviteCode = vi.fn(), previewCloudInvitation = vi.fn();
+    Object.assign(api, { inspectTeamInviteCode, previewCloudInvitation });
+    await render();
+    const input = host.querySelector<HTMLInputElement>('.team-code-field input')!;
+    const trial = 'BLB1.' + randomBytes(32).toString('base64url');
+    if (mode === 'paste') await pasteCode(input, trial);
+    else await enter(input, trial);
+    expect(host.textContent).toContain(t('betaPurpose'));
+    expect(host.querySelector('h2')?.textContent).toBe(t('join'));
+    expect(button(t('betaCheck'))).toBeFalsy();
+    expect(host.innerHTML).not.toContain(trial);
+    await click(t('redeemBeta'));
+    expect(host.querySelector('.team-code-field')).toBeNull();
+    if (loggedIn) {
+      expect(host.querySelector<HTMLInputElement>('.account-form input[type="password"]')?.value).toBe('');
+      expect(button(t('betaCheck'))).toBeTruthy();
+    } else {
+      expect(host.textContent).toContain(t('betaSignIn'));
+      expect(button(t('login'))).toBeTruthy();
+      expect(host.querySelector('input')).toBeNull();
+    }
+    expect(inspectTeamInviteCode).not.toHaveBeenCalled();
+    expect(previewCloudInvitation).not.toHaveBeenCalled();
+    expect(api.inspectAccountInvitation).not.toHaveBeenCalled();
+    expect(api.personalAccount).not.toHaveBeenCalled();
+  });
+
 it.each([
   ['viewer', a.viewer, false], ['editor', a.member, true], ['developer', a.developer, false],
   ['admin', a.admin, true], ['owner', a.owner, false],

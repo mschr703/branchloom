@@ -453,8 +453,9 @@ export function AccountHub({ target, personal, ended, replace, reload, projects,
   function content() {
     if (loading) return <p role="status">{t('checking')}</p>;
     if (opening) return <p role="status">{t('opening')}</p>;
+    const showOffers = !!origin && !accountOffline && (!error || localFailed);
     if (page === 'redeemBeta') return person ?
-      <AccountBeta key={person.id} profile={person} busy={busy}
+      <AccountBeta key={person.id} profile={person} origin={origin} busy={busy}
         submit={(action, workspaceId) => submit(action, undefined, workspaceId)}
         clearError={clearError} join={invitation => { if (invitation) onCode(invitation); else go('join'); }} /> :
       <div className="account-form">
@@ -510,6 +511,7 @@ export function AccountHub({ target, personal, ended, replace, reload, projects,
         showTeams={() => { go('teams'); requestDirectory(); }}
         clearError={clearError} back={() => { setCode(''); setError(''); }} /> :
       <TeamWorkspaceSettings mode="start" joinOnly onAccountCode={onCode} onBusyChange={setBusy}
+        onRedeemBeta={showOffers ? () => go('redeemBeta') : undefined}
         onConnectionChange={onConnected} onSignedOut={refresh} />;
     if (page === 'devices') return <DevicePairing projects={projects} activeId={activeId} busy={setBusy}
       resumeHosting={target.resumeHosting}
@@ -553,7 +555,6 @@ export function AccountHub({ target, personal, ended, replace, reload, projects,
         <button type="button" className="secondary-button" onClick={() => go('login')}><Cloud size={16} />{t('login')}</button>}
       {!waiting && <button type="button" className="text-button" onClick={() => go('localTeam')}><Plus size={16} />{t('localTeam')}</button>}
     </div>;
-    const showOffers = !!origin && !accountOffline && (!error || localFailed);
     return <AccountDirectory personal={personal} github={github.status} teams={teams} go={go} open={open}
       accountOffline={accountOffline} localFailed={localFailed} canRedeem={showOffers}
       showCloudBeta={showOffers && !personal?.inactiveOwnedTeams?.length && !owners.some(team => team.source !== 'local') &&

@@ -53,6 +53,7 @@ interface TeamAccessProps {
   createOnly?: boolean;
   startLogin?: boolean;
   onAccountCode?: (code: string) => void;
+  onRedeemBeta?: () => void;
   onConnectionChange?: (workspaceId: string, projectId?: string) => void;
   onCreateProject?: () => void;
   onBusyChange?: (busy: boolean) => void;
@@ -66,7 +67,7 @@ export function TeamWorkspaceSettings(props: TeamAccessProps) {
 }
 
 function WorkspaceSettings({ projectId, projectName, workspaceId, expectedMemberId, mode = 'start', onConnectionChange,
-  onCreateProject, onBusyChange, joinOnly, deviceOnly, createOnly, startLogin, onAccountCode, onSignedOut }: TeamAccessProps) {
+  onCreateProject, onBusyChange, joinOnly, deviceOnly, createOnly, startLogin, onAccountCode, onRedeemBeta, onSignedOut }: TeamAccessProps) {
   const identity = useContext(AccountActions);
   const language = useUiLanguage();
   const t = teamAccessText[language];
@@ -698,7 +699,7 @@ function WorkspaceSettings({ projectId, projectName, workspaceId, expectedMember
             setInviteCode(value); setRejoin(false); setError(''); setNotice('');
             if (normalizeCloudInviteCode(value) || value.trim().startsWith('BLC1.')) { setOwnerCredential(''); setInviteSecret(''); setDisplayName(''); }
           }} />}
-          {cloud ? !signingIn && !check.preview ? <CheckInvitationButton origin={cloudOrigin}
+          {cloud ? !signingIn && !check.preview ? <CheckInvitationButton origin={cloudOrigin} onRedeemBeta={onRedeemBeta}
             incompleteCode={cloudCode ? '' : rawCode} blocked={!verifiedOrigin} problem={cloudProblem || check.problem} busy={busy || check.busy} /> : <>
             {check.preview && <InvitationSummary preview={check.preview} onChange={() => resetJoin()} busy={busy} />}
             <TeamCloudAccountFields key={signingIn ? 'login' : String(rejoin)} origin={cloudOrigin}
