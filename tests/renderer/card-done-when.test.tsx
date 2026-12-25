@@ -81,10 +81,12 @@ describe('when a card is done', () => {
   });
 
   it('has its number on the board', () => {
-    const board = (criteriaCounts?: Record<string, number>) => renderToStaticMarkup(createElement(BoardView, { mutate: async <T,>(action: () => Promise<T>) => action(), snapshot: {
+    const board = (criteriaCounts?: Record<string, number>, more: Partial<ProjectSnapshot> = {}) => renderToStaticMarkup(createElement(BoardView, { mutate: async <T,>(action: () => Promise<T>) => action(), snapshot: {
       project: { id: 'project', name: 'Sample', path: '/synthetic', createdAt: stamp }, columns: [{ id: 'todo', projectId: 'project', name: 'To Do', position: 0, autoStart: false, agentId: null, model: null, effort: null }],
-      cards: [card], agents: [], sessions: [], workflows: [], notes: [], ...(criteriaCounts && { criteriaCounts }) } as unknown as ProjectSnapshot }));
+      cards: [card], agents: [], sessions: [], workflows: [], notes: [], ...(criteriaCounts && { criteriaCounts }), ...more } as unknown as ProjectSnapshot }));
+    expect(board({}, { cardQuestions: { till: 2 } })).toMatch(/class="task-card-asks"[^>]*title="2 offene Fragen vor dem Start"/);
     expect(board({ till: 3 })).toMatch(/class="task-card-points"[^>]*title="Fertig, wenn … \(3\)"/);
     expect(board()).not.toContain('task-card-points');
+    expect(board()).not.toContain('task-card-asks');
   });
 });

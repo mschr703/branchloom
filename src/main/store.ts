@@ -149,6 +149,7 @@ import { installDesignProofs } from './design-proofs';
 import { installTeamDesignProofs } from './team-design-proofs';
 import { installDisclosureMonitor } from './disclosure-monitor';
 import { installAgentQuestions } from './agent-questions';
+import { installCardQuestions, openQuestionCounts } from './card-questions';
 import { installCardQa } from './card-qa';
 import { installTeamReview } from './team-review';
 import { installTeamBoard } from './team-board';
@@ -516,6 +517,7 @@ export class StudioStore {
     installApiContracts(this.db);
     installRequirementConflicts(this.db);
     installAgentQuestions(this.db);
+    installCardQuestions(this.db);
     installTaskRevisions(this.db);
     installCardConversation(this.db);
     installCardComponentChoices(this.db);
@@ -714,7 +716,7 @@ export class StudioStore {
     const columns = (this.db.prepare('SELECT * FROM columns WHERE project_id = ? ORDER BY position, id').all(projectId) as ColumnRow[]).map(column);
     const rules = projectPhaseRules(this.db, projectId, columns), waits = phaseWaits(this, projectId);
     const shared = Object.entries(phaseRuns(this, projectId)).flatMap(([id, run]) => run?.shared ? [{ id, run }] : []), busy = shared.filter(item => item.run.running).map(item => item.id);
-    const confirmed = stateSources(this.db, projectId), fromManager = managerCards(this.db, projectId), gaps = managerGaps(this.db, projectId), counts = criteriaCounts(this.db, projectId), proofs = proofCounts(this.db, projectId);
+    const confirmed = stateSources(this.db, projectId), fromManager = managerCards(this.db, projectId), gaps = managerGaps(this.db, projectId), counts = criteriaCounts(this.db, projectId), proofs = proofCounts(this.db, projectId), questions = openQuestionCounts(this.db, projectId);
     return {
       project: this.project(projectId),
       ...(trash ? { trash } : {}),
@@ -731,6 +733,7 @@ export class StudioStore {
       ...(Object.keys(gaps).length ? { managerGaps: gaps } : {}),
       ...(Object.keys(counts).length ? { criteriaCounts: counts } : {}),
       ...(Object.keys(proofs).length ? { proofCounts: proofs } : {}),
+      ...(Object.keys(questions).length ? { cardQuestions: questions } : {}),
       columnOrderRevision: columnOrderRevision(this.db, projectId),
       columns,
       cards: rows.map(card),

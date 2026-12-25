@@ -10,6 +10,7 @@ export const criteriaProposalText = phraseBook({
   'Kriterium {0} übernehmen': ['Use criterion {0}', 'Reprendre le critère {0}', '采用第 {0} 项标准', 'Взять критерий {0}'],
   'Kriterium {0}': ['Criterion {0}', 'Critère {0}', '第 {0} 项标准', 'Критерий {0}'],
   'Offene Frage': ['Open question', 'Question ouverte', '待解答的问题', 'Открытый вопрос'],
+  Beantwortet: ['Answered', 'Répondu', '已回答', 'Есть ответ'],
   'Karte öffnen': ['Open card', 'Ouvrir la carte', '打开卡片', 'Открыть карточку'],
   'Die Karte wurde seitdem geändert.': ['The card has been changed since.', 'La carte a été modifiée depuis.', '此后卡片已被更改。', 'С тех пор карточка изменилась.'],
   '„{0}“ wurde nicht gelesen, weil der Text nach Zugangsdaten aussieht.': ['“{0}” was not read because its text looks like it contains credentials.', '« {0} » n’a pas été lue, car son texte semble contenir des identifiants.', '未阅读“{0}”，因为其文本疑似包含登录凭据。', '«{0}» не прочитана: похоже, в тексте есть данные для входа.'],

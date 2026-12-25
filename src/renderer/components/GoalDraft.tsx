@@ -5,6 +5,7 @@ import type { ProjectSnapshot } from '../../shared/types';
 import { useUiLanguage } from '../ui-language';
 import { languageLocale } from '../language';
 import { goalText } from './project-goal-language';
+import { QuestionChoice } from './QuestionChoice';
 import './project-goals.css';
 
 interface Props {
@@ -61,6 +62,8 @@ export function GoalDraft({ snapshot, goal, proposal, disabled, onEdit, onCreate
             <small>{t('Schon am Board, bleibt wie sie ist')}</small>
           </> : <>
             <Line label={t('Titel der Karte {0}', number)} value={part.title} limit={GOAL_LIMITS.partTitle} disabled={disabled || !!part.out} onChange={title => change(part.key, { title })} />
+            {!part.out && part.questions?.map((question, place) => <QuestionChoice key={question.text} question={question} disabled={disabled}
+              onAnswer={answer => change(part.key, { questions: part.questions!.map((item, index) => index === place ? { ...item, answer } : item) })} />)}
             {!part.out && <><small>{first.length ? t('Wartet auf {0}', list.format(first)) : t('Kann gleich beginnen')}</small>
               <details><summary>{t('Beschreibung und Punkte')}</summary>
                 <label>{t('Beschreibung')}<textarea rows={4} value={part.description} maxLength={GOAL_LIMITS.partText} disabled={disabled} onChange={event => change(part.key, { description: event.target.value })} /></label>

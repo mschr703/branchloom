@@ -1,5 +1,6 @@
 import { localRunEvidence } from './local-session-report';
 import { localProject } from './worktree-basis';
+import { readQuestions } from '../shared/card-questions';
 import { MAX_CHAT_SOURCES, projectChatBases } from '../shared/project-chat';
 import type { MissingSetting } from '../shared/setup-hints';
 import type { ChatOverview, ChatSource, ProjectChatBasis, ProjectChatRun, ProjectChatInput, ProjectChatReply, ProjectChatSuggestion } from '../shared/project-chat';
@@ -33,11 +34,12 @@ import { suggestRules } from './rule-suggestions';
 import { HOW_TO_DRAW, sketchFields } from './chat-sketch';
 import { goalContext, goalFields, goalsPrompt, NO_GOAL, readGoal, type GoalView } from './goal-prompt';
 import { projectGoals } from './project-goal-store';
+import { questionFields } from './question-rule';
 import { conversationScope, mentionsCode, unprovenText, withoutGeneralLabel, type ChatScope } from './project-chat-scope';
 
 const schema = {
   type: 'object', additionalProperties: false,
-  required: ['answer', 'basis', 'citedSourceIds', 'organizeGoal', 'suggestionKind', 'suggestionTitle', 'suggestionBody', 'suggestionSteps', ...Object.keys(sketchFields), ...Object.keys(changeFields), ...Object.keys(organizeFields), ...Object.keys(goalFields), ...Object.keys(ruleFields), ...Object.keys(decisionFields)],
+  required: ['answer', 'basis', 'citedSourceIds', 'organizeGoal', 'suggestionKind', 'suggestionTitle', 'suggestionBody', 'suggestionSteps', 'suggestionQuestions', ...Object.keys(sketchFields), ...Object.keys(changeFields), ...Object.keys(organizeFields), ...Object.keys(goalFields), ...Object.keys(ruleFields), ...Object.keys(decisionFields)],
   properties: {
     answer: { type: 'string' },
     basis: { type: 'string', enum: [...projectChatBases] },
@@ -47,6 +49,7 @@ const schema = {
     suggestionTitle: { type: 'string' },
     suggestionBody: { type: 'string' },
     suggestionSteps: { type: 'array', items: { type: 'string' } },
+    suggestionQuestions: questionFields,
     ...sketchFields,
     ...changeFields,
     ...organizeFields,
@@ -191,10 +194,12 @@ function parseReply(raw: string, { sources, board, ideas, decided, agents, happe
     problem: scope === 'general' ? undefined : unknown.length ? `cited IDs that were not supplied (${JSON.stringify(unknown.slice(0, 5))})`
       : 'made a statement about this project without citing the supplied source behind it' };
   const kind = item.suggestionKind as 'none' | ProjectChatSuggestion['kind'];
+  // Only on a card of this device there is a place for them.
+  const questions = kind === 'task' && changeable ? readQuestions(item.suggestionQuestions).map(({ text, options }) => ({ text, options })) : [];
   const listedSteps = (steps as string[]).map(step => step.trim()).filter(Boolean);
   const suggestion: ProjectChatSuggestion | null = kind === 'change' ? change?.suggestion ?? null : kind === 'goal' ? goal?.suggestion ?? null : scope !== 'general' && !run && kind !== 'none' && item.suggestionTitle.trim() && (item.suggestionBody.trim() || sketch)
     ? { kind, title: item.suggestionTitle.trim(), body: item.suggestionBody.trim(), ...(sketch
-      ? { steps: sketch.boxes.map(({ title, text }) => text ? `${title}: ${text}` : title), sketch } : { steps: listedSteps }) }
+      ? { steps: sketch.boxes.map(({ title, text }) => text ? `${title}: ${text}` : title), sketch } : { steps: listedSteps }), ...(questions.length && { questions }) }
     : null;
   return { reply: { answer: withTitles(withoutGeneralLabel(item.answer.trim()), cited, board, ideas, decided), basis,
     // Nothing is hidden, but the person sees that no card supports this answer to a project question.
@@ -252,7 +257,7 @@ function generalPrompt(turns: ProjectChatInput['turns'], language: ProjectChatIn
     replyLanguage('the last user message', language), HOW_TO_TALK, today(),
     'You have not received anything about the project of this person. Never claim anything about it, its implementation, status or actions.',
     'Use basis talk for greetings, thanks and ordinary conversation and basis general for explanations and ideas. Use basis missing when a helpful answer needs the cards of this project, when the person decides something about it or asks you to remember something, and also when the person names something that people should be able to do in their product, because it can become a plan. The app then hands them to you and asks again.', GENERAL_KNOWLEDGE,
-    'Leave citedSourceIds, suggestionSteps, suggestionBoxes and suggestionLines empty, suggestionKind none, and organizeGoal, suggestionTitle and suggestionBody empty.', NO_CHANGE, NO_IDEAS, NO_GOAL, NO_RULE, NO_DECISION,
+    'Leave citedSourceIds, suggestionSteps, suggestionQuestions, suggestionBoxes and suggestionLines empty, suggestionKind none, and organizeGoal, suggestionTitle and suggestionBody empty.', NO_CHANGE, NO_IDEAS, NO_GOAL, NO_RULE, NO_DECISION,
     NO_ACTION, languageReminder('the last user message'), `Conversation: ${JSON.stringify(turns.map(({ role, text }) => ({ role, text })))}`].join('\n\n');
 }
 
@@ -359,7 +364,7 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
       ...settingsPrompt(missing, AGENTS_SOURCE),
       ...watched,
       ...(happened ? recentPrompt(happened) : []),
-      `When the person asks for a new card${changeable ? ' or a note' : ', note or plan'}, fill suggestionKind task or canvas with a finished draft they can edit. Do not claim that it was saved or started, and do not suggest a new card when an existing one already covers it. Use suggestionKind none when no useful suggestion follows.`,
+      `When the person asks for a new card${changeable ? ' or a note' : ', note or plan'}, fill suggestionKind task or canvas with a finished draft they can edit. Do not claim that it was saved or started, and suggest no card that already exists. Use suggestionKind none when no useful suggestion follows.${changeable ? ' suggestionQuestions of a task follow the rule for questions of a goal part.' : ' Leave suggestionQuestions empty.'}`,
       ...(change ? [openChangeRule] : []),
       ...rules, ...(own ? [ruleRule] : [NO_RULE]),
       ...(decided ? [...decisionsPrompt(decided), decisionRule] : [NO_DECISION]),
@@ -368,7 +373,7 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
       'Draw with suggestionKind canvas when the person asks for a flow, a structure, a diagram or a sketch of several parts. ' + HOW_TO_DRAW +
         ', keep suggestionBody to one or two sentences and suggestionSteps empty. The app places the boxes, and the person compares the sketch on the whiteboard before anything is saved. Leave both lists empty for a card or a single note.',
       ...(sketch ? ['Current sketch is the open draft of this conversation. When the person wants it changed, return the complete corrected sketch, keep what they did not mention and answer in one sentence what is different. Otherwise use suggestionKind none.'] : []),
-    ] : ['Leave organizeGoal empty and use suggestionKind none.', NO_CHANGE, NO_IDEAS, NO_GOAL, NO_RULE, NO_DECISION]),
+    ] : ['Leave organizeGoal and suggestionQuestions empty and use suggestionKind none.', NO_CHANGE, NO_IDEAS, NO_GOAL, NO_RULE, NO_DECISION]),
     NO_ACTION,
     `Project: ${JSON.stringify(project.name)}`,
     ...(mentionsCode([question.text, ...conversation.questions.slice(-2)]) ? [codeState(index)] : []),

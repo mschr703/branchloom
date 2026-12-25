@@ -8,15 +8,15 @@ import type { GoalAnswer, GoalCall, GoalPart, GoalProposal, ProjectGoal } from '
 import type { Card, ProjectSnapshot } from '../../src/shared/types';
 
 const part = (key: string, title: string, more: Partial<GoalPart> = {}): GoalPart => ({ key, title, description: '', points: [], after: [], signs: [], ...more });
-const loading: GoalProposal = { title: 'Spieler können Züge beladen', text: 'Ware kommt in den Zug.', signs: ['Man kann eine Kiste tragen.', 'Die Kiste fährt mit.'],
-  parts: [part('station', 'Bahnhof', { cardId: 'station' }), part('p2', 'Kisten tragen', { after: ['station'], signs: [0], points: ['Eine Taste hebt sie auf.'] }), part('p3', 'Kisten abstellen', { after: ['p2'], signs: [1] })] };
+const booking: GoalProposal = { title: 'Kunden können Termine buchen', text: 'Die Zeit steht im Kalender.', signs: ['Man sieht eine freie Zeit.', 'Der Termin bleibt stehen.'],
+  parts: [part('calendar', 'Kalender', { cardId: 'calendar' }), part('p2', 'Zeiten zeigen', { after: ['calendar'], signs: [0], points: ['Eine Liste zeigt sie.'] }), part('p3', 'Zeiten sperren', { after: ['p2'], signs: [1] })] };
 const card = (id: string, title: string, more: Partial<Card> = {}) => ({ id, projectId: 'p1', columnId: 'todo', title, description: '', position: 0, ...more }) as Card;
-const goalOf = (more: Partial<ProjectGoal>): ProjectGoal => ({ id: 'g1', title: loading.title, text: loading.text, signs: loading.signs, cards: [], createdAt: '', ...more });
+const goalOf = (more: Partial<ProjectGoal>): ProjectGoal => ({ id: 'g1', title: booking.title, text: booking.text, signs: booking.signs, cards: [], createdAt: '', ...more });
 const index = { projectId: 'p1', state: 'ready', indexedAt: null, gitRef: null, counts: { task: 0, conversation: 0, commit: 0, code: 0 }, codeFilesSeen: 0, codeFilesIndexed: 0, warning: null };
 
 interface Setup { goals?: ProjectGoal[]; cards?: Card[]; board?: Partial<ProjectSnapshot>; goal?: { goalId?: string; proposal: GoalProposal }; language?: UiLanguage; fails?: (call: GoalCall) => string | undefined }
 /** The goals live in this test the way the main process keeps them: every call answers with all of them. */
-async function setup({ goals = [], cards = [], board = {}, goal = { proposal: loading }, language = 'de', fails }: Setup = {}) {
+async function setup({ goals = [], cards = [], board = {}, goal = { proposal: booking }, language = 'de', fails }: Setup = {}) {
   let kept = goals;
   const calls: GoalCall[] = [];
   const projectGoals = vi.fn(async (call: GoalCall): Promise<GoalAnswer> => {
@@ -44,7 +44,7 @@ async function setup({ goals = [], cards = [], board = {}, goal = { proposal: lo
     releaseCardWaits: vi.fn(async (_input: unknown) => ({ projectId: 'p1', free: [] })) };
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   Object.defineProperty(window, 'studio', { configurable: true, value: api });
-  const snapshot = () => ({ project: { id: 'p1', name: 'Zugspiel', path: '/synthetic', createdAt: '' }, columns: [{ id: 'todo', name: 'To Do' }, { id: 'done', name: 'Done' }], cards: [card('station', 'Bahnhof', { columnId: 'done' }), ...cards],
+  const snapshot = () => ({ project: { id: 'p1', name: 'Terminseite', path: '/synthetic', createdAt: '' }, columns: [{ id: 'todo', name: 'To Do' }, { id: 'done', name: 'Done' }], cards: [card('calendar', 'Kalender', { columnId: 'done' }), ...cards],
     sessions: [], workflows: [], notes: [], queue: { state: 'off' }, agents: [{ id: 'codex', name: 'Codex', kind: 'codex', command: 'codex', args: [], model: null, enabled: true }], goals: kept, ...board }) as unknown as ProjectSnapshot;
   const openCard = vi.fn(), host = document.body.appendChild(document.createElement('div')), root = createRoot(host);
   onTestFinished(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
@@ -60,46 +60,59 @@ async function setup({ goals = [], cards = [], board = {}, goal = { proposal: lo
 
 it('turns a goal into cards only after the click, with everything the person changed', async () => {
   const { api, calls, host, type, click, send, draft, button } = await setup();
-  await send('Mein Ziel: Spieler sollen Züge beladen können.');
+  await send('Mein Ziel: Kunden sollen Termine buchen können.');
   // The draft is there again after a restart, so it was saved right away.
-  expect(calls).toEqual([{ projectId: 'p1', action: 'propose', proposal: loading }]);
+  expect(calls).toEqual([{ projectId: 'p1', action: 'propose', proposal: booking }]);
   expect(button('Ziel: Entwurf offen')).toBeTruthy();
   expect([...draft()!.querySelectorAll('.goal-draft-cards small')].map(row => row.textContent)).toEqual(['Schon am Board, bleibt wie sie ist', 'Wartet auf 1', 'Wartet auf 2']);
-  await type(draft()!.querySelector<HTMLTextAreaElement>('[aria-label="Titel der Karte 2"]')!, 'Kisten\nheben und tragen');
-  await act(async () => draft()!.querySelector<HTMLInputElement>('[aria-label="„Kisten abstellen“ mitnehmen"]')!.click());
+  await type(draft()!.querySelector<HTMLTextAreaElement>('[aria-label="Titel der Karte 2"]')!, 'Zeiten\nlesen und zeigen');
+  await act(async () => draft()!.querySelector<HTMLInputElement>('[aria-label="„Zeiten sperren“ mitnehmen"]')!.click());
   expect(draft()!.querySelector('.goal-draft-signs [role=status]')!.textContent).toBe('Keine der gewählten Karten sorgt dafür.');
   await click('Punkt 2 entfernen');
   await click('1 Karte anlegen');
-  expect(calls.at(-1)).toMatchObject({ action: 'create', goalId: 'g1', proposal: { signs: ['Man kann eine Kiste tragen.'], parts: [{ key: 'station' }, { title: 'Kisten heben und tragen', signs: [0] }, { out: true, signs: [] }] } });
+  expect(calls.at(-1)).toMatchObject({ action: 'create', goalId: 'g1', proposal: { signs: ['Man sieht eine freie Zeit.'], parts: [{ key: 'calendar' }, { title: 'Zeiten lesen und zeigen', signs: [0] }, { out: true, signs: [] }] } });
   expect(calls.at(-1)).not.toHaveProperty('hold');
   expect(draft()).toBeNull();
   expect(host.textContent).toContain('1 Karte angelegt. Kein Agent ist gestartet.');
   expect(api.discussProject).toHaveBeenCalledOnce();
 });
 
+it('asks right in the draft and takes a tap as the answer', async () => {
+  const asked = { ...booking, parts: booking.parts.map(item => item.key === 'p2' ? { ...item, questions: [{ text: 'Wie zeigt man Zeiten?', options: ['Als Liste', 'Als Woche'] }] } : item) };
+  const { calls, host, click, send, draft, button } = await setup({ goal: { proposal: asked } });
+  await send('Mein Ziel: Kunden sollen Termine buchen können.');
+  expect(draft()!.querySelector('.card-question')!.textContent).toContain('Wie zeigt man Zeiten?');
+  await click('Als Woche');
+  expect(button('Als Woche')).toBeUndefined();
+  expect(draft()!.querySelector('.card-question[data-answered] strong')!.textContent).toBe('Als Woche');
+  await click('2 Karten anlegen');
+  expect(calls.at(-1)).toMatchObject({ action: 'create', proposal: { parts: [{}, { questions: [{ answer: 'Als Woche' }] }, {}] } });
+  expect(host.textContent).toContain('2 Karten angelegt.');
+});
+
 it('sends what the person changed along with the next message', async () => {
   const { api, calls, type, send, draft } = await setup();
   await send('Mein Ziel');
-  await type(draft()!.querySelector<HTMLTextAreaElement>('.goal-draft-title')!, 'Züge beladen');
+  await type(draft()!.querySelector<HTMLTextAreaElement>('.goal-draft-title')!, 'Termine buchen');
   await send('Bitte ohne Geld');
-  expect(calls[1]).toMatchObject({ action: 'propose', goalId: 'g1', proposal: { title: 'Züge beladen' } });
+  expect(calls[1]).toMatchObject({ action: 'propose', goalId: 'g1', proposal: { title: 'Termine buchen' } });
   expect(api.discussProject.mock.calls[1]![0]).toMatchObject({ goalId: 'g1' });
 });
 
 it('saves new cards for a goal that exists already as a draft too', async () => {
-  const { calls, click, draft } = await setup({ goals: [goalOf({ cards: [{ cardId: 'station', signs: [0] }] })], goal: { goalId: 'g1', proposal: { ...loading, parts: [part('p1', 'Kisten abstellen', { after: ['station'], signs: [1] })] } } });
+  const { calls, click, draft } = await setup({ goals: [goalOf({ cards: [{ cardId: 'calendar', signs: [0] }] })], goal: { goalId: 'g1', proposal: { ...booking, parts: [part('p1', 'Zeiten sperren', { after: ['calendar'], signs: [1] })] } } });
   await click('Ziel: 1 von 1 fertig');
   await click('Was fehlt noch?');
   expect(calls).toMatchObject([{ action: 'propose', goalId: 'g1' }]);
   expect(draft()!.querySelector('h3')!.textContent).toBe('Neue Karten für dieses Ziel');
-  expect(draft()!.querySelector('.goal-draft-cards small')!.textContent).toBe('Wartet auf „Bahnhof“');
+  expect(draft()!.querySelector('.goal-draft-cards small')!.textContent).toBe('Wartet auf „Kalender“');
   // The cards of the goal point to its signs, so those stay as they are.
   expect(draft()!.querySelectorAll('.goal-draft-signs p')).toHaveLength(2);
 });
 
 it('shows a draft that was left open and drops it after a click', async () => {
-  const { calls, host, click, draft } = await setup({ goals: [goalOf({ draft: loading })] });
-  expect(host.textContent).toContain('Der Entwurf für „Spieler können Züge beladen“ ist noch offen.');
+  const { calls, host, click, draft } = await setup({ goals: [goalOf({ draft: booking })] });
+  expect(host.textContent).toContain('Der Entwurf für „Kunden können Termine buchen“ ist noch offen.');
   await click('Ansehen');
   expect(draft()).not.toBeNull();
   await click('Verwerfen');
@@ -108,17 +121,17 @@ it('shows a draft that was left open and drops it after a click', async () => {
 });
 
 it('keeps the draft and says why when the cards cannot be created', async () => {
-  const { host, click, type, draft } = await setup({ goals: [goalOf({ draft: loading })], fails: call => call.action === 'create' ? '„Bahnhof“ liegt nicht mehr am Board. Nimm die Karte aus dem Vorschlag.' : undefined });
+  const { host, click, type, draft } = await setup({ goals: [goalOf({ draft: booking })], fails: call => call.action === 'create' ? '„Kalender“ liegt nicht mehr am Board. Nimm die Karte aus dem Vorschlag.' : undefined });
   await click('Ansehen');
   await click('2 Karten anlegen');
-  expect(host.querySelector('.project-chat-error, [role=alert]')!.textContent).toContain('„Bahnhof“ liegt nicht mehr am Board.');
+  expect(host.querySelector('.project-chat-error, [role=alert]')!.textContent).toContain('„Kalender“ liegt nicht mehr am Board.');
   expect(draft()).not.toBeNull();
-  await type(draft()!.querySelector<HTMLTextAreaElement>('.goal-draft-title')!, 'Beladen');
+  await type(draft()!.querySelector<HTMLTextAreaElement>('.goal-draft-title')!, 'Buchen');
   expect(host.textContent).not.toContain('nicht mehr am Board');
 });
 
 it('holds new cards back from the running queue unless the person says otherwise', async () => {
-  const { calls, host, click } = await setup({ goals: [goalOf({ draft: loading })], board: { queue: { state: 'running' } as ProjectSnapshot['queue'] } });
+  const { calls, host, click } = await setup({ goals: [goalOf({ draft: booking })], board: { queue: { state: 'running' } as ProjectSnapshot['queue'] } });
   await click('Ansehen');
   const hold = host.querySelector<HTMLInputElement>('.goal-draft-hold input')!;
   expect(hold.checked).toBe(true);
@@ -131,29 +144,29 @@ it('holds new cards back from the running queue unless the person says otherwise
 });
 
 it('shows the order, what is next and what is still missing, counted from the cards', async () => {
-  const cards = [card('carry', 'Kisten tragen', { completedAt: '2027-01-01' }), card('store', 'Kisten abstellen'), card('money', 'Geld'), card('look', 'Anzeige')];
+  const cards = [card('times', 'Zeiten zeigen', { completedAt: '2027-01-01' }), card('store', 'Zeiten sperren'), card('money', 'Geld'), card('look', 'Anzeige')];
   const wait = (cardId: string, title: string, state: string) => ({ cardId, title, source: 'manual', state, revision: 3 });
-  const { api, calls, rows, panel, click, openCard } = await setup({ cards, goals: [goalOf({ signs: [...loading.signs, 'Man sieht den Stand.'], cards: [{ cardId: 'station', signs: [] }, { cardId: 'carry', signs: [0] }, { cardId: 'store', signs: [1] }, { cardId: 'money', signs: [1] }, { cardId: 'look', signs: [] }] })],
-    board: { cardWaits: { store: [wait('carry', 'Kisten tragen', 'confirm')], money: [wait('store', 'Kisten abstellen', 'open')] }, managerCards: { look: { because: null, at: '', held: true } }, proofCounts: { carry: { shown: 1, of: 2 } } } as unknown as Partial<ProjectSnapshot> });
+  const { api, calls, rows, panel, click, openCard } = await setup({ cards, goals: [goalOf({ signs: [...booking.signs, 'Man sieht den Stand.'], cards: [{ cardId: 'calendar', signs: [] }, { cardId: 'times', signs: [0] }, { cardId: 'store', signs: [1] }, { cardId: 'money', signs: [1] }, { cardId: 'look', signs: [] }] })],
+    board: { cardWaits: { store: [wait('times', 'Zeiten zeigen', 'confirm')], money: [wait('store', 'Zeiten sperren', 'open')] }, managerCards: { look: { because: null, at: '', held: true } }, proofCounts: { times: { shown: 1, of: 2 } } } as unknown as Partial<ProjectSnapshot> });
   await click('Ziel: 2 von 5 fertig');
-  expect(rows('.goal-cards')).toEqual(['BahnhofFertig', 'Kisten tragenFertig · 1 von 2 belegt', 'Kisten abstellen„Kisten tragen“ ist erledigt, Freigabe fehlt noch', 'GeldWartet auf „Kisten abstellen“', 'AnzeigeWartet auf deine Freigabe']);
-  expect(rows('.goal-signs')).toEqual(['Man kann eine Kiste tragen.Karten dazu fertig', 'Die Kiste fährt mit.Noch offen', 'Man sieht den Stand.Noch keine Karte dafür']);
+  expect(rows('.goal-cards')).toEqual(['KalenderFertig', 'Zeiten zeigenFertig · 1 von 2 belegt', 'Zeiten sperren„Zeiten zeigen“ ist erledigt, Freigabe fehlt noch', 'GeldWartet auf „Zeiten sperren“', 'AnzeigeWartet auf deine Freigabe']);
+  expect(rows('.goal-signs')).toEqual(['Man sieht eine freie Zeit.Karten dazu fertig', 'Der Termin bleibt stehen.Noch offen', 'Man sieht den Stand.Noch keine Karte dafür']);
   expect(panel()!.textContent).not.toContain('%');
-  await click('Kisten abstellen');
+  await click('Zeiten sperren');
   expect(openCard).toHaveBeenCalledExactlyOnceWith('store');
   await click('Alle freigeben');
-  expect(api.releaseCardWaits).toHaveBeenCalledExactlyOnceWith({ prerequisiteCardId: 'carry', revision: 3, cardIds: ['store'], released: true });
+  expect(api.releaseCardWaits).toHaveBeenCalledExactlyOnceWith({ prerequisiteCardId: 'times', revision: 3, cardIds: ['store'], released: true });
   expect(calls).toEqual([{ projectId: 'p1', action: 'release', goalId: 'g1' }]);
 });
 
 it('leaves it to the person whether the goal is reached, and asks before it is removed', async () => {
   const confirm = vi.fn(() => false);
   vi.stubGlobal('confirm', confirm); window.confirm = confirm;
-  const { calls, panel, click } = await setup({ goals: [goalOf({ signs: [], cards: [{ cardId: 'station', signs: [] }] })] });
+  const { calls, panel, click } = await setup({ goals: [goalOf({ signs: [], cards: [{ cardId: 'calendar', signs: [] }] })] });
   await click('Ziel: 1 von 1 fertig');
   expect(panel()!.querySelector('[role=status]')!.textContent).toBe('Alle Karten sind fertig. Probier es aus. Ob das Ziel erreicht ist, sagst du.');
   await click('Ziel entfernen');
-  expect(confirm).toHaveBeenCalledExactlyOnceWith('Ziel „Spieler können Züge beladen“ entfernen? Die Karten bleiben am Board.');
+  expect(confirm).toHaveBeenCalledExactlyOnceWith('Ziel „Kunden können Termine buchen“ entfernen? Die Karten bleiben am Board.');
   expect(calls).toEqual([]);
   await click('Ziel erreicht');
   expect(panel()!.querySelector('details summary')!.textContent).toBe('Erreicht (1)');
@@ -162,7 +175,7 @@ it('leaves it to the person whether the goal is reached, and asks before it is r
 });
 
 it('does not replace a message that is not sent yet', async () => {
-  const { host, type, button, click } = await setup({ goals: [goalOf({ cards: [{ cardId: 'station', signs: [0] }] })] });
+  const { host, type, button, click } = await setup({ goals: [goalOf({ cards: [{ cardId: 'calendar', signs: [0] }] })] });
   await type(host.querySelector<HTMLTextAreaElement>('#project-chat-message')!, 'Noch nicht fertig');
   await click('Ziel: 1 von 1 fertig');
   expect(button('Was fehlt noch?')).toMatchObject({ disabled: true, title: 'Sende oder leere zuerst, was im Feld steht.' });
@@ -177,7 +190,7 @@ it('offers goals only where the project belongs to this device', async () => {
 });
 
 it.each(['en', 'fr', 'zh-CN', 'ru'] as const)('speaks %s in the draft and in the panel', async language => {
-  const { host, draft, panel } = await setup({ language, goals: [goalOf({ cards: [{ cardId: 'station', signs: [0] }], draft: { ...loading, parts: loading.parts.slice(1) } })] });
+  const { host, draft, panel } = await setup({ language, goals: [goalOf({ cards: [{ cardId: 'calendar', signs: [0] }], draft: { ...booking, parts: booking.parts.slice(1) } })] });
   await act(async () => host.querySelector<HTMLButtonElement>('.project-chat-goal-open button')!.click());
   await act(async () => host.querySelector<HTMLButtonElement>('.goals-open')!.click());
   const said = [draft()!, panel()!].map(area => { for (const own of area.querySelectorAll('textarea, .goal-card, .goal-signs span, .goal-draft-signs p, .goals-panel h3, .goal-muted')) own.remove(); return area.textContent; }).join(' ');

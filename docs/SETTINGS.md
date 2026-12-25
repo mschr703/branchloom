@@ -52,7 +52,7 @@ Ein Schalter je Profil legt fest, ob es bei neuen Läufen und in Workflows zur W
 
 ## Agentenläufe
 
-**Gleichzeitig arbeiten** enthält die eigene Obergrenze und **Computer wach halten, solange Agenten arbeiten**. **Wenn ein Agent wartet** enthält die Pause bei offener Frage, das Weiterarbeiten nach dem Nutzungslimit und den Sprung zu offenen Fragen. Einzelheiten beschreibt [Läufe auf diesem Gerät](DEVICE_RUNS.md).
+**Gleichzeitig arbeiten** enthält die eigene Obergrenze und **Computer wach halten, solange Agenten arbeiten**. **Wenn ein Agent wartet** enthält die Pause bei offener Frage, das Weiterarbeiten nach dem Nutzungslimit und den Sprung zu offenen Fragen. **Vor dem Start nachfragen** lässt den Manager Karten lesen, die fast nichts sagen, siehe [Rückfragen vor dem Start](START_QUESTIONS.md). Einzelheiten beschreibt [Läufe auf diesem Gerät](DEVICE_RUNS.md).
 
 ## Änderungen
 

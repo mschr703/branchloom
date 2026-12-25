@@ -14,6 +14,7 @@ import { CriteriaProposals } from './CriteriaProposals';
 import { leftOutText, QueueTakenCards, QueueWidthNote } from './QueueCards';
 import { QueueStartPreview } from './QueueStartPreview';
 import { queueCardsText } from './queue-cards-language';
+import { QueuedCardQuestions } from './StartQuestions';
 import { queueSwitchText } from './queue-switch-language';
 import type { Mutate } from './shared';
 import { workflowLabels } from './workflow-language';
@@ -194,7 +195,8 @@ export function QueueSwitchDialog({ snapshot, mutate, language, onOpenCard, onOp
       <QueueTakenCards snapshot={snapshot} language={language} mutate={mutate} beforeRetry={off && !routeId ? async () => !complete || Boolean(await saveRoute()) : undefined}
         onOpenCard={onOpenCard && (id => { onClose(); onOpenCard(id); })} />
       {next}
-      <CriteriaProposals projectId={project.id} agents={snapshot.agents} onOpenCard={onOpenCard && (id => { onClose(); onOpenCard(id); })} onTaken={() => void mutate(async () => null)} />
+      {!snapshot.team && outlook ? <QueuedCardQuestions projectId={project.id} cards={outlook.next} counts={snapshot.cardQuestions} /> : null}
+      <CriteriaProposals projectId={project.id} agents={snapshot.agents} askedAbove={snapshot.team ? undefined : outlook?.next.map(card => card.id)} onOpenCard={onOpenCard && (id => { onClose(); onOpenCard(id); })} onTaken={() => void mutate(async () => null)} />
       <footer>
         {onOpenRules ? <button type="button" className="text-button" onClick={() => { onClose(); onOpenRules(); }}>{t('Tests und weitere Regeln')}</button> : null}
         <span />

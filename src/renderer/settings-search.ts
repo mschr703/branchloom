@@ -6,6 +6,7 @@ import { agentLabels } from './components/agent-language';
 import { appInfoText } from './components/app-info-language';
 import { answerPauseCopy } from './components/answer-pause-language';
 import { usageLimitCopy } from './components/usage-limit-language';
+import { cardQuestionText } from './components/card-questions-language';
 import { questionJumpCopy } from './components/QuestionJumpSetting';
 import { cardTestText } from './components/card-test-language';
 import { designCheckText } from './components/design-check-language';
@@ -65,6 +66,7 @@ function entries(source: SettingsSource): Entry[] {
     add('deviceRuns', language => deviceRunCopy(language).title, w.deviceRuns, 'device', { section: 'runs', target: '.device-run-settings' }),
     add('answerPause', language => answerPauseCopy(language).title, w.answerPause, 'device', { section: 'runs', target: '.answer-pause-settings' }),
     add('limitContinue', language => usageLimitCopy(language).title, w.limitContinue, 'device', { section: 'runs', target: '.limit-continue-settings' }),
+    add('askFirst', language => cardQuestionText.text(language, 'Vor dem Start nachfragen'), w.askFirst, 'device', { section: 'runs', target: '.ask-before-start-settings' }),
     add('questionJump', language => questionJumpCopy(language).title, w.questionJump, 'device', { section: 'runs', target: '.question-jump-settings' }),
     add('keepAwake', language => settingsSectionText(language)('keepAwake'), w.keepAwake, 'device', { section: 'runs', target: '.keep-awake-settings' }),
     add('diff', language => settingsSectionText(language)('diffTitle'), w.diff, 'device', { section: 'changes', target: '.diff-settings' }),

@@ -3,19 +3,23 @@ import type { CriteriaAnswer, CriteriaOverview, CriteriaProposal } from '../../s
 import type { AgentPreset } from '../../shared/types';
 import { useWhiteboardRecipient, WhiteboardRecipient } from './WhiteboardRecipient';
 import { criteriaProposalText } from './criteria-proposals-language';
+import { DECISIONS_CHANGED } from './DecisionDrafts';
+import { QuestionChoice } from './QuestionChoice';
 import './criteria-proposals.css';
 
 interface Props {
   projectId: string; agents: AgentPreset[];
   /** One open card. Without it the next free cards in To Do are meant. */
   cardIds?: string[];
+  /** Cards whose question stands above this list. */
+  askedAbove?: readonly string[];
   onTaken?: () => void; onOpenCard?: (cardId: string) => void; onOpenAgents?: () => void;
 }
 type Point = { text: string; on: boolean };
 const chosen = (points: Point[]) => points.filter(point => point.on && point.text.trim()).map(point => point.text.trim());
 
 /** An agent suggests when a card is done. Nothing reaches a card before the person takes it. */
-export function CriteriaProposals({ projectId, agents, cardIds, onTaken, onOpenCard, onOpenAgents }: Props) {
+export function CriteriaProposals({ projectId, agents, cardIds, askedAbove, onTaken, onOpenCard, onOpenAgents }: Props) {
   const t = criteriaProposalText.useText();
   const [overview, setOverview] = useState<CriteriaOverview>();
   const [withheld, setWithheld] = useState<CriteriaAnswer['withheld']>([]);
@@ -40,6 +44,12 @@ export function CriteriaProposals({ projectId, agents, cardIds, onTaken, onOpenC
     load().then(next => { if (active) receive(next); }, (reason: unknown) => { if (active) setError(t.message(reason)); });
     return () => { active = false; };
   }, [load, receive]);
+  // The same question can be answered beside this list.
+  useEffect(() => {
+    const again = () => { load().then(receive, () => undefined); };
+    window.addEventListener(DECISIONS_CHANGED, again);
+    return () => window.removeEventListener(DECISIONS_CHANGED, again);
+  }, [load, receive]);
   // A question also goes on while this view is closed, so its answer can arrive at any time.
   const waiting = overview?.asking && !busy;
   useEffect(() => {
@@ -59,11 +69,14 @@ export function CriteriaProposals({ projectId, agents, cardIds, onTaken, onOpenC
   const ask = () => run('ask', async () => {
     const answer = await window.studio.proposeCriteria({ projectId, ...(cardIds && { cardIds }), recipientKey: recipient.key, language: t.language });
     setWithheld(answer.withheld); receive(answer);
+    if (answer.proposals.some(item => item.question)) window.dispatchEvent(new Event(DECISIONS_CHANGED));
   });
 
   if (!overview) return error ? <p role="alert" className="inline-error">{error}</p> : null;
   const pointsOf = (item: CriteriaProposal) => points[`${item.cardId}:${item.createdAt}`] ?? [];
   const ready = overview.proposals.map(item => ({ cardId: item.cardId, points: chosen(pointsOf(item)) })).filter(item => item.points.length);
+  // Nobody has to read a question twice, and what is answered already stands on the card.
+  const listed = overview.proposals.filter(item => !item.question || (cardIds ? item.question.answer === undefined : !askedAbove?.includes(item.cardId)));
   const total = ready.reduce((sum, item) => sum + item.points.length, 0);
   const change = (item: CriteriaProposal, index: number, next: Partial<Point>) => setPoints(before => {
     const key = `${item.cardId}:${item.createdAt}`;
@@ -73,32 +86,35 @@ export function CriteriaProposals({ projectId, agents, cardIds, onTaken, onOpenC
   if (!overview.open.length && !taken) return null;
 
   const content = (item: CriteriaProposal) => <div>
-    {item.missing ? <p><strong>{t('Offene Frage')}:</strong> {item.missing}</p> : null}
+    {item.question ? <QuestionChoice question={item.question} disabled={!!busy} onAnswer={answer => void run('save', async () => {
+      await window.studio.cardQuestions({ action: 'answer', projectId, cardId: item.cardId, id: item.question!.id, answer });
+      receive(await load()); window.dispatchEvent(new Event(DECISIONS_CHANGED)); onTaken?.();
+    })} /> : item.missing ? <p><strong>{t('Offene Frage')}:</strong> {item.missing}</p> : null}
     {pointsOf(item).map((point, index) => <div key={index} className="criteria-proposals-point">
       <input type="checkbox" checked={point.on} disabled={!!busy} aria-label={t('Kriterium {0} übernehmen', index + 1)} onChange={event => change(item, index, { on: event.target.checked })} />
       <textarea rows={1} value={point.text} maxLength={500} disabled={!!busy || !point.on} aria-label={t('Kriterium {0}', index + 1)}
         onKeyDown={event => { if (event.key === 'Enter') event.preventDefault(); }} onChange={event => change(item, index, { text: event.target.value })} />
     </div>)}
     {item.outdated ? <p>{t('Die Karte wurde seitdem geändert.')}</p> : null}
-    {item.missing && onOpenCard ? <div><button type="button" className="text-button" onClick={() => onOpenCard(item.cardId)}>{t('Karte öffnen')}</button></div> : null}
+    {item.missing && !item.question && onOpenCard ? <div><button type="button" className="text-button" onClick={() => onOpenCard(item.cardId)}>{t('Karte öffnen')}</button></div> : null}
   </div>;
 
-  return <section className="criteria-proposals" aria-label={t('Vorgeschlagene Kriterien')} data-proposed={overview.proposals.length > 0}>
-    {overview.proposals.length ? <h3>{t('Vorgeschlagene Kriterien')}</h3> : null}
+  return <section className="criteria-proposals" aria-label={t('Vorgeschlagene Kriterien')} data-proposed={listed.length > 0}>
+    {listed.length ? <h3>{t('Vorgeschlagene Kriterien')}</h3> : null}
     {overview.open.length ? <div className="criteria-proposals-start">
       {asking ? <p role="status">{t('Die Karten werden gelesen. Du kannst weiterarbeiten.')}</p> : <>
-        {overview.proposals.length ? null : <p>{t('{0} {0|Karte sagt|Karten sagen} noch nicht, wann sie fertig {0|ist|sind}.', overview.open.length)}</p>}
+        {listed.length ? null : <p>{t('{0} {0|Karte sagt|Karten sagen} noch nicht, wann sie fertig {0|ist|sind}.', overview.open.length)}</p>}
         {overview.proposals.length < overview.open.length || overview.proposals.some(item => item.outdated || item.missing)
           ? <button type="button" className="secondary-button criteria-proposals-ask" disabled={!!busy || !recipient.key} onClick={() => void ask()}>
-            {overview.proposals.length ? t('Neu vorschlagen lassen') : t('Kriterien vorschlagen lassen')}</button> : null}
+            {listed.length ? t('Neu vorschlagen lassen') : t('Kriterien vorschlagen lassen')}</button> : null}
       </>}
       <WhiteboardRecipient state={recipient} agents={agents} disabled={asking || !!busy} onOpenAgents={onOpenAgents} />
     </div> : null}
     {withheld.map(card => <p key={card.id}>{t('„{0}“ wurde nicht gelesen, weil der Text nach Zugangsdaten aussieht.', card.title)}</p>)}
-    {overview.proposals.length ? <ul className="criteria-proposals-cards">{overview.proposals.map((item, index) => <li key={item.cardId}>
-      {cardIds ? content(item) : <details open={index === 0}><summary><strong>{item.title}</strong><span>{item.missing ? t('Offene Frage') : t('{0} {0|Kriterium|Kriterien}', chosen(pointsOf(item)).length)}</span></summary>{content(item)}</details>}
+    {listed.length ? <ul className="criteria-proposals-cards">{listed.map((item, index) => <li key={item.cardId}>
+      {cardIds ? content(item) : <details open={index === 0}><summary><strong>{item.title}</strong><span>{item.question?.answer !== undefined ? t('Beantwortet') : item.missing ? t('Offene Frage') : t('{0} {0|Kriterium|Kriterien}', chosen(pointsOf(item)).length)}</span></summary>{content(item)}</details>}
     </li>)}</ul> : null}
-    {overview.proposals.length ? <div className="criteria-proposals-actions">
+    {listed.length ? <div className="criteria-proposals-actions">
       {overview.proposals.some(item => item.points.length) ? <button type="button" className="primary-button" disabled={!!busy || !total} onClick={() => void run('save', async () => {
         await window.studio.acceptCriteria({ projectId, cards: ready });
         receive(await load()); setTaken(total); onTaken?.();

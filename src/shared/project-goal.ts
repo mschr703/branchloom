@@ -1,3 +1,4 @@
+import { readQuestions, type DraftQuestion } from './card-questions';
 import { chosenCards } from './starter-pack';
 
 /** What a goal and one proposal may hold. */
@@ -17,6 +18,8 @@ export interface GoalPart {
   signs: number[];
   /** The card exists already and stays as it is. */
   cardId?: string;
+  /** What only the person can know about it. Without an answer it stays with the card. */
+  questions?: DraftQuestion[];
   /** The person does not want this one. */
   out?: true;
 }
@@ -68,10 +71,11 @@ export function readProposal(value: unknown): GoalProposal {
     if (typeof key !== 'string' || !key || key.length > KEY || parts.length === GOAL_LIMITS.parts || parts.some(earlier => earlier.key === key || cardId && earlier.cardId === cardId)) continue;
     // Only cards further up count, so no two of them can wait for each other.
     const after = [...new Set(list(part.after))].filter((id): id is string => typeof id === 'string' && !!id && id.length <= KEY && (keys.has(id) ? parts.some(earlier => earlier.key === id) : true));
+    const questions = cardId ? [] : readQuestions(part.questions);
     parts.push({ key, title: line(part.title, GOAL_LIMITS.partTitle), description: cardId ? '' : words(part.description, GOAL_LIMITS.partText),
       points: cardId ? [] : list(part.points).map(point => line(point, GOAL_LIMITS.point)).filter(Boolean).slice(0, GOAL_LIMITS.points),
       after: cardId ? [] : after.slice(0, GOAL_LIMITS.after), signs: [...new Set(list(part.signs).flatMap(sign => places.get(sign as number) ?? []))].sort((a, b) => a - b),
-      ...(cardId && { cardId }), ...(part.out === true && { out: true as const }) });
+      ...(cardId && { cardId }), ...(questions.length && { questions }), ...(part.out === true && { out: true as const }) });
   }
   return { title: line(item.title, GOAL_LIMITS.title), text: words(item.text, GOAL_LIMITS.text), signs, parts };
 }

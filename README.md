@@ -74,7 +74,7 @@ Link a field note to the offline map and to the relevant Git commit. Follow thos
 | Plan a release | [Calendar](docs/CALENDAR.md), milestones, labels, priorities, task splits, dependencies and [bulk updates](docs/BULK_BOARD.md). |
 | Work on independent changes | [Parallel runs](docs/PARALLEL_RUNS.md), per-card development environments, a project terminal and a [conflict check](docs/CONFLICT_RADAR.md). |
 | Automate a repeatable sequence | [Workflow steps](docs/WORKFLOW_STEPS.md), optional time-limited [queues](docs/QUEUE.md) and explicit approval points. |
-| Answer a blocked agent | The [decision inbox](docs/DECISION_INBOX.md), linked questions, [task revisions](docs/TASK_REVISIONS.md) and supported session resumes. |
+| Answer a blocked agent | The [decision inbox](docs/DECISION_INBOX.md), linked questions, [short questions before a start](docs/START_QUESTIONS.md), [task revisions](docs/TASK_REVISIONS.md) and supported session resumes. |
 | Reuse something you built | Save a finished shop or sign-in as a [building block](docs/BUILDING_BLOCKS.md) on this computer and have an agent fit it into another project. |
 | Review an interface | [Wireframes](docs/CARD_WIREFRAME.md), the [local web preview](docs/BROWSER.md), screenshot evidence and a short [bug replay](docs/BUG_REPLAY.md). |
 | Trace a change | [Results](docs/RESULTS.md) by card, [activity](docs/ACTIVITY.md), saved [session evidence](docs/SESSION_EVIDENCE.md), the [handoff of a run](docs/RUN_HANDOFF.md), Git history and the [integration queue](docs/INTEGRATION_QUEUE.md). |

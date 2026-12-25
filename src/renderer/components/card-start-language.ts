@@ -102,6 +102,7 @@ export const startPhrases = phraseBook({
   '„{0}“': ['“{0}”', '« {0} »', '“{0}”', '«{0}»'],
 
   'Die Team-Absprache kommt beim Start dazu.': ['The team agreement is added at the start.', 'L’accord d’équipe s’ajoute au lancement.', '团队约定会在启动时加入。', 'Договорённость команды добавится при запуске.'],
+  'Fragen ohne Antwort': ['Questions without an answer', 'Questions sans réponse', '未回答的问题', 'Вопросы без ответа'],
   'Ziel dahinter': ['The goal behind it', 'L’objectif visé', '背后的目标', 'Цель карточки'],
   Mitgegeben: ['Passed along', 'Transmis', '已传递', 'Передано'],
   'Nicht dabei: {0}.': ['Not included: {0}.', 'Non transmis : {0}.', '未包含：{0}。', 'Не вошло: {0}.'],
@@ -111,7 +112,7 @@ type Key = keyof typeof startPhrases.book;
 const names = { title: 'Titel', area: 'Bereich und Labels', description: 'Beschreibung', pictures: 'Bilder vom Testen', creations: 'Material', conversation: 'Frühere Nachrichten', 'own-task': 'Dein Text für diesen Start',
   criteria: 'Abnahmekriterien', stage: 'Schritt im Workflow', rework: 'Punkte der Prüfung', 'team-answer': 'Antwort aus dem Team-Chat', 'next-step': 'Geplanter Schritt', goal: 'Ziel dahinter', split: 'Teil einer größeren Karte',
   predecessors: 'Ergebnisse der Vorgängerkarten', 'missing-code': 'Fehlender Code', previous: 'Früherer Lauf dieser Karte', change: 'Grund der Änderung',
-  handoff: 'Übergabe vom letzten Agenten', findings: 'Offene Befunde', answers: 'Deine Antworten', decisions: 'Entscheidungen', references: 'Dateien, Ordner und Links', blocks: 'Bausteine', rules: 'Projektregeln',
+  handoff: 'Übergabe vom letzten Agenten', findings: 'Offene Befunde', answers: 'Deine Antworten', 'open-questions': 'Fragen ohne Antwort', decisions: 'Entscheidungen', references: 'Dateien, Ordner und Links', blocks: 'Bausteine', rules: 'Projektregeln',
   repository: 'Regeln des Repositorys', role: 'Rolle des Agenten', skills: 'Skills', design: 'Designregeln', style: 'Stil fürs Projekt', wireframe: 'Freigegebener Entwurf', 'api-contract': 'API-Vertrag', components: 'Komponenten',
   whiteboard: 'Notizen vom Whiteboard', memory: 'Auszüge aus Memory', team: 'Absprachen im Team', review: 'Änderungen zum Prüfen', corrections: 'Bitte um Regelvorschläge', tools: 'Hinweise zu Werkzeugen', report: 'Bitte um eine Übergabe',
 } as const satisfies Record<StartPartId, Key>;

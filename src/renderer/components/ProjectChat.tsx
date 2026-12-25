@@ -11,6 +11,7 @@ import { currentIdeaPlacement, type IdeaCategory, type IdeaReply } from '../../s
 import { recipientChanged, type ChatSource, type ProjectChatFinding, type ProjectChatRecipient, type ProjectChatRun, type ProjectChatReply, type ProjectChatSuggestion, type ProjectChatThreadSummary } from '../../shared/project-chat';
 import type { PlanningScope } from '../../shared/project-planning';
 import type { SketchRequest } from '../chat-sketch-layout';
+import type { DraftQuestion } from '../../shared/card-questions';
 import { prepareChatCanvasNode } from '../project-chat-canvas';
 import { shownFailure } from '../phrase-book';
 import { chatProblemText, type ChatProblem } from './chat-problem';
@@ -29,6 +30,7 @@ import { teamSketchText } from './team-sketch-language';
 import './project-chat.css';
 import { mentionsBoard } from './chat-board-context';
 import { ProjectChatInfo } from './ProjectChatInfo';
+import { QuestionChoice } from './QuestionChoice';
 import { CardCaptureCompare } from './ProjectResultCaptures';
 import { ProjectPlanningButton } from './ProjectPlanning';
 import { DecisionDrafts } from './DecisionDrafts';
@@ -54,7 +56,7 @@ interface Props {
   onOpenSession?: (sessionId: string) => void;
   onOpenNote?: (noteId: string) => void;
   onOpenIdea?: (ideaId: string, placement?: NonNullable<IdeaReply['suggestedPlacement']>) => void;
-  onSaveTask?: (title: string, description: string) => Promise<void>;
+  onSaveTask?: (title: string, description: string, questions: DraftQuestion[]) => Promise<void>;
   workspaceId?: string;
   onSharedDraft?: (nodeId: string) => void;
   onSaveCanvas?: (title: string, description: string) => Promise<void>;
@@ -427,7 +429,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
     const description = [draft.body.trim(), steps.length ? `Schritte:\n${steps.map((step) => `- ${step}`).join('\n')}` : '']
       .filter(Boolean).join('\n\n');
     const epoch = projectEpoch.current;
-    try { await onSaveTask(draft.title.trim(), description); if (epoch === projectEpoch.current) setSaved(true); }
+    try { await onSaveTask(draft.title.trim(), description, draft.questions ?? []); if (epoch === projectEpoch.current) setSaved(true); }
     catch (reason) { if (epoch === projectEpoch.current) setProblem({ reason }); }
     finally { if (epoch === projectEpoch.current) setBusy(false); }
   }
@@ -670,6 +672,8 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
             <SketchBoxes {...sketch} /></>
           : <label>{t.steps}<textarea rows={4} disabled={busy} value={draft.steps.join('\n')}
             onChange={(event) => { setDraft({ ...draft, steps: event.target.value.split('\n').slice(0, Math.max(8, draft.steps.length)) }); setDraftEdited(true); setSaved(false); }} /></label>}
+          {draft.kind === 'task' && draft.questions?.map((question, place) => <QuestionChoice key={question.text} question={question} disabled={busy || saved}
+            onAnswer={answer => { setDraft({ ...draft, questions: draft.questions!.map((item, index) => index === place ? { ...item, answer } : item) }); setDraftEdited(true); }} />)}
           {draft.kind === 'task' && onSaveTask ? <button type="button" className="secondary-button" disabled={busy || saved || !draft.title.trim() || !draft.body.trim()} onClick={() => void saveTask()}>{saved ? t.cardCreated : t.createCard}</button> : null}
           {draft.kind === 'canvas' && workspaceId && onSharedDraft && !sketch ? <>
             <p className="project-chat-canvas-note">{t.reviewWhiteboard}</p>

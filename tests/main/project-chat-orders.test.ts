@@ -247,3 +247,13 @@ it('keeps a finished draft for a new card that no saved card supports', async ()
   expect(reply.suggestion).toEqual({ kind: 'task', title: 'Parkplatz bauen', body: 'Platz für sechs Autos.', steps: [] });
   expect(reply.unproven).toBeUndefined();
 });
+
+it('asks about an unclear new card right in its draft, and only there', async () => {
+  const root = fixture(shop), asked = { question: 'Für wen ist der Parkplatz?', options: ['Für Kunden', 'Für Lieferwagen'] };
+  const draft = async (kind: string, questions: unknown) => (await discussProject(root.store, { projectId: root.project.id, turns: [{ role: 'user', text: 'Leg mir eine Karte für einen Parkplatz an' }] }, async call =>
+    writeFileSync(call.outputPath, JSON.stringify({ answer: 'Hier ist ein Entwurf.', basis: 'talk', citedSourceIds: [], organizeGoal: '',
+      suggestionKind: kind, suggestionTitle: 'Parkplatz bauen', suggestionBody: 'Platz für Autos.', suggestionSteps: [], suggestionQuestions: questions })))).suggestion;
+  expect(await draft('task', [asked, { question: 'Womit?', options: ['Egal'] }])).toMatchObject({ kind: 'task', questions: [{ text: asked.question, options: asked.options }] });
+  expect(await draft('task', 'broken')).not.toHaveProperty('questions');
+  expect(await draft('canvas', [asked])).not.toHaveProperty('questions');
+});

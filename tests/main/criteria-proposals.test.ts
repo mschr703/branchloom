@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, onTestFinished } from 'vitest';
+import { answerCardQuestion, cardQuestions } from '../../src/main/card-questions';
 import { cardCriteria, createCardCriterion } from '../../src/main/card-acceptance';
 import { localCardTrash } from '../../src/main/card-trash';
 import { acceptCriteria, criteriaOverview, dismissCriteria, proposeCriteria } from '../../src/main/criteria-proposals';
@@ -10,7 +11,7 @@ import { StudioStore } from '../../src/main/store';
 import { trashRequest } from '../../src/shared/card-trash';
 import { recipientChanged } from '../../src/shared/project-chat';
 
-type Row = { id: string; points: string[]; missing?: string };
+type Row = { id: string; points: string[]; missing?: string; options?: string[] };
 
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-criteria-proposals-'));
@@ -55,6 +56,21 @@ describe('proposed acceptance criteria', () => {
     await f.propose([[{ id: 'C1', points: ['Geht'] }]]);
     expect(f.prompts[0]).toContain('Offene Karte');
     for (const title of [done.title, known.title, 'Archivierte Karte']) expect(f.prompts[0]).not.toContain(title);
+  });
+
+  it('puts its open question at the card, takes the answer into the next proposal and never asks it twice', async () => {
+    const f = fixture(), page = f.card('Seite verbessern'), oven = f.card('Ofen verbessern');
+    const { proposals } = await f.propose([[{ id: 'C1', points: [], missing: 'Welche Seite ist gemeint?', options: ['Die Startseite', 'Der Warenkorb'] }, { id: 'C2', points: ['Er zeigt Grad.'], options: ['a', 'b'] }]]);
+    const [asked] = cardQuestions(f.store, page.id).questions;
+    expect(asked).toMatchObject({ text: 'Welche Seite ist gemeint?', options: ['Die Startseite', 'Der Warenkorb'] });
+    expect(proposals.map(item => [item.cardId, item.question])).toEqual([[page.id, asked], [oven.id, undefined]]);
+    // Somebody has looked at both, so the start asks nobody again.
+    expect([page, oven].map(card => cardQuestions(f.store, card.id).unsure)).toEqual([false, false]);
+
+    answerCardQuestion(f.store, { cardId: page.id, id: asked!.id, answer: 'Der Warenkorb' });
+    expect(f.overview().proposals[0]!.question).toMatchObject({ answer: 'Der Warenkorb' });
+    await f.propose([[], [{ id: 'C1', points: ['Der Warenkorb zeigt die Summe.'] }]], [page.id]);
+    expect(f.prompts[1]).toContain('"answered":[{"question":"Welche Seite ist gemeint?","answer":"Der Warenkorb"}]');
   });
 
   it('takes the cards a person names, wherever they lie, but none of another project', async () => {

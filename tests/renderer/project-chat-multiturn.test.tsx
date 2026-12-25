@@ -73,7 +73,7 @@ it('keeps each answer linked to its own evidence and preserves an edited draft u
     await act(async () => { setValue(mount.querySelectorAll<HTMLTextAreaElement>('.project-chat-draft textarea')[1]!, 'Check UI\nReview access'); });
     await act(async () => { [...mount.querySelectorAll('button')]
       .find((button) => button.textContent === 'Karte bewusst erstellen')!.click(); });
-    expect(onSaveTask).toHaveBeenCalledWith('Draft second-card', 'Synthetic draft body.\n\nSchritte:\n- Check UI\n- Review access');
+    expect(onSaveTask).toHaveBeenCalledWith('Draft second-card', 'Synthetic draft body.\n\nSchritte:\n- Check UI\n- Review access', []);
   } finally {
     await act(async () => { root.unmount(); });
     if (previousApi) Object.defineProperty(window, 'studio', previousApi);
@@ -82,6 +82,21 @@ it('keeps each answer linked to its own evidence and preserves an edited draft u
     else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
     mount.remove();
   }
+});
+
+it('asks about an unclear new card in its draft and saves the answer with the card', async () => {
+  const mount = document.body.appendChild(document.createElement('div')), root = createRoot(mount), first = answer('first-card', 'task');
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('studio', { workflowAgentSettings, discussProject: vi.fn(async () => ({ ...first, suggestion: { ...first.suggestion!, questions: [{ text: 'For whom?', options: ['Customers', 'Admins'] }] } })) });
+  const onSaveTask = vi.fn(async (..._saved: unknown[]) => undefined), click = (name: string) => act(async () => [...mount.querySelectorAll('button')].find(button => button.textContent === name)!.click());
+  await act(async () => root.render(<ProjectChat snapshot={snapshot} onSaveTask={onSaveTask} />));
+  await act(async () => { setValue(mount.querySelector<HTMLTextAreaElement>('#project-chat-message')!, 'A shop card, please'); });
+  await act(async () => { mount.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+  await click('Admins');
+  await click('Karte bewusst erstellen');
+  expect(onSaveTask).toHaveBeenCalledExactlyOnceWith('Draft first-card', 'Synthetic draft body.', [{ text: 'For whom?', options: ['Customers', 'Admins'], answer: 'Admins' }]);
+  await act(async () => root.unmount());
+  mount.remove(); vi.unstubAllGlobals();
 });
 
 it('saves a retained canvas with the evidence from its original answer', async () => {

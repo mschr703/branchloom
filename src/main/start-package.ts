@@ -10,6 +10,7 @@ import { cardContextCandidateFromDesignSelection, cardContextReferences } from '
 import { sentMessages } from './card-messages';
 import { cardQaReports } from './card-qa';
 import { cardSplitLinks } from './card-split';
+import { cardQuestions, openQuestionsText } from './card-questions';
 import { boardTexts, cardDecisions, isReplacedAnswer, matchingDecisions, type MatchedCard } from './decisions';
 import { listReviewComments, previewCardDiff } from './diff-review';
 import { clip, compact } from './memory-passage';
@@ -73,7 +74,7 @@ export const PREVIOUS_LIMIT = 1_500;
 const LIMITS = { area: 200, goal: 1_200, split: 600, previous: PREVIOUS_LIMIT, change: 1_500, findings: 2_000, answers: 1_500, decisions: 1_500, references: 2_000, rules: 2_000 } as const;
 const names: Record<OptionalStartPart, string> = { area: 'Area and labels', pictures: 'Pictures of the app', creations: 'Material for this task', goal: 'The goal behind this card', split: 'Parts of the larger card',
   predecessors: 'Results of earlier cards', previous: 'Earlier run on this card', findings: 'Open findings',
-  answers: 'Earlier answers', decisions: 'Earlier decisions', references: 'Files and links', blocks: 'Building blocks', rules: 'Project rules', skills: 'Skills', style: 'Project style', whiteboard: 'Whiteboard notes', report: 'Request for a handoff' };
+  answers: 'Earlier answers', 'open-questions': 'Questions without an answer', decisions: 'Earlier decisions', references: 'Files and links', blocks: 'Building blocks', rules: 'Project rules', skills: 'Skills', style: 'Project style', whiteboard: 'Whiteboard notes', report: 'Request for a handoff' };
 const isOptional = (id: string): id is OptionalStartPart => (optionalStartParts as readonly string[]).includes(id);
 const lines = (text: string) => text.replace(/\r\n?/g, '\n');
 const bullet = (text: string) => `- ${lines(text).trim().replace(/\n/g, '\n  ')}`;
@@ -152,11 +153,14 @@ export function openFindings(store: StudioStore, { cardId, checkout }: Pick<Star
   return result;
 }
 
+/** What the person told the manager before the start, and what they told an agent during a run. */
 function answers(store: StudioStore, cardId: string, chosen: readonly string[]): { entries: string[]; total: number } {
-  const rows = (store.db.prepare(`SELECT q.id, a.id AS answerId, q.question, a.answer, q.card_revision < c.content_revision AS earlier
+  const rows = (store.db.prepare(`SELECT q.id, a.id AS answerId, q.question, a.answer, q.card_revision < c.content_revision AS earlier, a.created_at AS at
     FROM agent_questions q JOIN agent_question_answers a ON a.id = q.answer_id AND a.project_id = q.project_id
     JOIN cards c ON c.id = q.card_id AND c.project_id = q.project_id
-    WHERE q.card_id = ? ORDER BY a.created_at DESC, q.rowid DESC`).all(cardId) as Array<{ id: string; answerId: string; question: string; answer: string; earlier: number }>)
+    WHERE q.card_id = @cardId
+    UNION ALL SELECT id, id, question, answer, 0, answered_at FROM card_questions WHERE card_id = @cardId AND answer IS NOT NULL
+    ORDER BY at DESC, id DESC`).all({ cardId }) as Array<{ id: string; answerId: string; question: string; answer: string; earlier: number }>)
     .filter((row) => !chosen.includes(row.id) && !isReplacedAnswer(store, row.answerId));
   const entries = rows.map((row) => bullet(`${clip(compact(row.question), 240)} ${clip(compact(row.answer), 700)}`
     + (row.earlier ? ' (given before the card last changed)' : '')));
@@ -304,6 +308,9 @@ export function cardStartParts(store: StudioStore, request: StartRequest, { find
 
   const known = answers(store, card.id, request.answered ?? []);
   if (known.total) parts.push(listPart('answers', 'Answers the user already gave on this card:', known.entries, known.total));
+  // A review and a correction judge what is there. Nobody chooses between readings any more.
+  const left = review || request.rework ? '' : openQuestionsText(cardQuestions(store, card.id).questions);
+  if (left) add('open-questions', left);
   const decided = decisionsPart(store, card, own, request.answered ?? []);
   if (decided) parts.push(decided);
   const rules = listReviewRules(store, card.projectId).filter((rule) => rule.enabled).map((rule) => rule.body);
@@ -350,7 +357,7 @@ export function cardStartParts(store: StudioStore, request: StartRequest, { find
 
 /** Whole parts give way in this order until the text fits. What the task itself says never does, nor the newest message. */
 const shortening: ReadonlyArray<[StartPartId, number]> = [['corrections', 0], ['tools', 0], ['report', 0], ['whiteboard', 0], ['skills', 10], ['predecessors', 1], ['rules', 5], ['references', 10], ['findings', 5],
-  ['skills', 0], ['blocks', 0], ['rules', 0], ['references', 0], ['findings', 0], ['decisions', 0], ['answers', 0], ['goal', 0], ['split', 0], ['predecessors', 0], ['previous', 0], ['area', 0], ['style', 0], ['pictures', 5], ['creations', 6], ['conversation', 3], ['conversation', 1]];
+  ['skills', 0], ['blocks', 0], ['rules', 0], ['references', 0], ['findings', 0], ['decisions', 0], ['open-questions', 0], ['answers', 0], ['goal', 0], ['split', 0], ['predecessors', 0], ['previous', 0], ['area', 0], ['style', 0], ['pictures', 5], ['creations', 6], ['conversation', 3], ['conversation', 1]];
 
 /** One text for the start and for its preview. */
 export function composeStart(drafts: readonly StartPart[], leaveOut: readonly StartPartChoice[] = []): Omit<StartPackagePreview, 'attachments'> {

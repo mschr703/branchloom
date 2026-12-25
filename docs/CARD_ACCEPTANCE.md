@@ -4,7 +4,7 @@
 
 ## Kriterien vorschlagen lassen
 
-Hat eine Karte noch keine Kriterien, bietet Branchloom **Kriterien vorschlagen lassen** an, auf der Karte und gesammelt für die nächsten zehn freien Karten aus To Do im Fenster **Automatik**. Der Agent, der auch im privaten Projektchat antwortet, liest dafür Titel und Beschreibung dieser Karten, sonst nichts aus dem Projekt. Sein Name steht neben dem Knopf. Eine Frage nimmt höchstens 20 Karten mit und zählt im Verbrauch unter Planung.
+Hat eine Karte noch keine Kriterien, bietet Branchloom **Kriterien vorschlagen lassen** an, auf der Karte und gesammelt für die nächsten zehn freien Karten aus To Do im Fenster **Automatik**. Der Agent, der auch im privaten Projektchat antwortet, liest dafür Titel und Beschreibung dieser Karten, sonst nichts aus dem Projekt. Sein Name steht neben dem Knopf. Eine Frage nimmt höchstens 20 Karten mit und zählt im Verbrauch unter Planung. Fehlt ihm etwas, das nur du entscheiden kannst, steht es an der Karte als [kurze Frage zum Antippen](START_QUESTIONS.md).
 
 Der Vorschlag ist ein Entwurf. Er liegt neben der Karte, bleibt nach einem Neustart erhalten und geht an keinen Agenten. Erst **Kriterien übernehmen** schreibt die angehakten Punkte auf die Karten, alle zusammen oder keinen. Den Wortlaut kannst du vorher ändern. Sagt eine Karte nicht, was herauskommen soll, steht dort statt erfundener Punkte eine offene Frage. Änderst du Titel oder Beschreibung danach, steht das am Vorschlag.
 

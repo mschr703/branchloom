@@ -4,6 +4,7 @@ import { isTodoColumn } from '../shared/queue-route';
 import { finishedColumnName } from '../shared/review-destination';
 import type { Card } from '../shared/types';
 import { createCardCriterion } from './card-acceptance';
+import { keepQuestions } from './card-questions';
 import { isCardReference } from './card-reference-lock';
 import { isHeldCard, releaseManagerCard, saveManagerCard } from './manager-action-store';
 import { cardRunDependencies, setCardRunDependencies } from './parallel-runs';
@@ -80,6 +81,7 @@ export class ProjectGoals {
       } else {
         id = store.createCard({ projectId, columnId: column.id, title: part.title, description: part.description }).id;
         for (const text of part.points) createCardCriterion(store, { cardId: id, text });
+        keepQuestions(store, id, part.questions ?? []);
         // A card that is gone or only informs holds nothing back.
         const first = [...new Set(part.after.map(key => ids.get(key) ?? key))].filter(cardId => this.active(projectId, cardId) && !isCardReference(store.db, cardId));
         if (first.length) this.wait(id, first);

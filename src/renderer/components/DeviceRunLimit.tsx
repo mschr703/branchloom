@@ -7,6 +7,7 @@ import { useDeviceRuns } from '../useDeviceRuns';
 import { AnswerPauseChoice } from './AnswerPause';
 import { answerPauseCopy } from './answer-pause-language';
 import { LimitContinueChoice } from './UsageLimit';
+import { AskBeforeStartSetting } from './AskBeforeStartSetting';
 import { QuestionJumpSetting } from './QuestionJumpSetting';
 import { SettingGroup, SettingRow, SettingSwitch } from './SettingRows';
 import { deviceRunCopy } from './device-runs-language';
@@ -56,6 +57,7 @@ export function DeviceRunLimitSettings({ language }: { language: LanguagePrefere
     <SettingRow className="answer-pause-settings" id="app-answer-pause" label={pause.title} hint={pause.hint}>
       <AnswerPauseChoice language={language} overview={overview} onSaved={accept} labelledBy="app-answer-pause" /></SettingRow>
     <LimitContinueChoice language={language} overview={overview} onSaved={accept} />
+    <AskBeforeStartSetting />
     <QuestionJumpSetting language={language} />
   </SettingGroup></>;
 }

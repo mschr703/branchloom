@@ -58,6 +58,12 @@ function saved(store: Db, projectId: string): Kept[] {
     // Without its card nobody can tell what the answer was about.
     else if (named.length) answers.set(row.id, { id: row.id, kind: 'answer', what: compact(row.answer), why: '', question: compact(row.question), at: row.at, cards: named, tags: [], asked: [row.questionId], ...(replaced && { replaced }) });
   }
+  // The manager asked these before an agent began.
+  for (const row of db.prepare(`SELECT q.id, q.answer, q.answered_at AS at, q.question, q.card_id AS cardId FROM card_questions q JOIN cards c ON c.id = q.card_id
+    WHERE c.project_id = ? AND q.answer IS NOT NULL ORDER BY q.rowid`).all(projectId) as Omit<AnswerRow, 'questionId'>[]) {
+    const replaced = replacements.get(row.id), named = cards([row.cardId]);
+    if (named.length) answers.set(row.id, { id: row.id, kind: 'answer', what: compact(row.answer), why: '', question: compact(row.question), at: row.at, cards: named, tags: [], asked: [], ...(replaced && { replaced }) });
+  }
   return [...notes.flatMap((row): Kept[] => {
     const tags = list(row.tags), old = isReplaced(tags);
     return old || isDecision(tags) ? [{ id: row.id, kind: 'note', what: compact(row.title), why: row.body.trim(), ...(row.words !== null && { words: row.words }), at: row.at, cards: cards(list(row.cards)), tags: otherTags(tags), asked: [],

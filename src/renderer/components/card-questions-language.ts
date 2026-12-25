@@ -1,0 +1,30 @@
+import { phraseBook } from '../phrase-book';
+
+export const cardQuestionText = phraseBook({
+  'Kurze Frage vor dem Start': ['A quick question before the start', 'Une courte question avant le lancement', '启动前的一个小问题', 'Короткий вопрос перед запуском'],
+  'Zwei kurze Fragen vor dem Start': ['Two quick questions before the start', 'Deux courtes questions avant le lancement', '启动前的两个小问题', 'Два коротких вопроса перед запуском'],
+  'Vor dem Start geklärt': ['Settled before the start', 'Clarifié avant le lancement', '启动前已确认', 'Уточнено перед запуском'],
+  'Etwas anderes …': ['Something else …', 'Autre chose …', '其他……', 'Другое …'],
+  'Deine Antwort': ['Your answer', 'Votre réponse', '你的回答', 'Ваш ответ'],
+  Antworten: ['Answer', 'Répondre', '回答', 'Ответить'],
+  Ändern: ['Change', 'Modifier', '更改', 'Изменить'],
+  'Antwort auf „{0}“ ändern': ['Change the answer to “{0}”', 'Modifier la réponse à « {0} »', '更改对“{0}”的回答', 'Изменить ответ на «{0}»'],
+  'Ohne Antwort gestartet': ['Started without an answer', 'Lancé sans réponse', '未回答即已启动', 'Запущено без ответа'],
+  'Nach deinen Antworten startet der Agent.': ['The agent starts after your answers.', 'L’agent se lance après vos réponses.', '回答完后智能体就会启动。', 'Агент запустится после ваших ответов.'],
+  'Nach deiner Antwort startet der Agent.': ['The agent starts after your answer.', 'L’agent se lance après votre réponse.', '回答后智能体就会启动。', 'Агент запустится после вашего ответа.'],
+  'Ohne Antwort nimmt der Agent den ersten Vorschlag und sagt es dir am Ende.': ['Without an answer the agent takes the first suggestion and tells you at the end.', 'Sans réponse, l’agent retient la première proposition et vous le dit à la fin.', '如果不回答，智能体会采用第一个建议，并在结束时告诉你。', 'Без ответа агент возьмёт первый вариант и скажет об этом в конце.'],
+  'Trotzdem starten': ['Start anyway', 'Lancer quand même', '仍然启动', 'Всё равно запустить'],
+  Abbrechen: ['Cancel', 'Annuler', '取消', 'Отмена'],
+  '{0} liest die Karte …': ['{0} is reading the card …', '{0} lit la carte …', '{0} 正在阅读卡片……', '{0} читает карточку …'],
+  'Fehlt etwas Wichtiges, kommt gleich eine kurze Frage. Sonst startet der Agent.': ['If something important is missing, a quick question follows. Otherwise the agent starts.', 'S’il manque quelque chose d’important, une courte question suit. Sinon, l’agent se lance.', '如果缺少重要信息，马上会有一个小问题。否则智能体就会启动。', 'Если не хватает чего-то важного, появится короткий вопрос. Иначе агент запустится.'],
+  'Die Karte sagt noch wenig. {0} liest sie vor dem Start und fragt nach, wenn etwas Wichtiges fehlt.': ['The card does not say much yet. {0} reads it before the start and asks if something important is missing.', 'La carte dit encore peu de choses. {0} la lit avant le lancement et pose une question s’il manque quelque chose d’important.', '卡片的内容还很少。{0} 会在启动前阅读它，如果缺少重要信息就会提问。', 'В карточке пока мало сказано. {0} прочитает её перед запуском и спросит, если не хватает чего-то важного.'],
+  'Unten {0|steht|stehen} noch {0} {0|kurze Frage|kurze Fragen} dazu.': ['There {0|is|are} {0} quick {0|question|questions} about it below.', '{0} {0|courte question se trouve|courtes questions se trouvent} plus bas.', '下方还有 {0} 个相关的小问题。', 'Ниже есть {0} {0|короткий вопрос|коротких вопроса|коротких вопросов} об этом.'],
+  'Kurze Fragen zu den nächsten Karten': ['Quick questions about the next cards', 'Courtes questions sur les prochaines cartes', '关于接下来卡片的小问题', 'Короткие вопросы о следующих карточках'],
+  '{0} {0|offene Frage|offene Fragen} vor dem Start': ['{0} open {0|question|questions} before the start', '{0} {0|question ouverte|questions ouvertes} avant le lancement', '启动前有 {0} 个未回答的问题', '{0} {0|открытый вопрос|открытых вопроса|открытых вопросов} перед запуском'],
+  'Vor dem Start nachfragen': ['Ask before the start', 'Poser une question avant le lancement', '启动前提问', 'Спрашивать перед запуском'],
+  'Sagt eine Karte nur wenig, liest der Manager sie nach deinem Klick auf Starten und stellt höchstens zwei kurze Fragen. Klare Karten starten sofort.': ['If a card says little, the manager reads it after you click start and asks at most two quick questions. Clear cards start at once.', 'Si une carte dit peu de choses, le manager la lit après votre clic sur Lancer et pose au plus deux courtes questions. Les cartes claires se lancent aussitôt.', '如果卡片内容很少，项目经理会在你点击启动后阅读它，并最多提两个小问题。内容清楚的卡片会立即启动。', 'Если в карточке мало сказано, менеджер прочитает её после нажатия «Запустить» и задаст не больше двух коротких вопросов. Понятные карточки запускаются сразу.'],
+}, {
+  'Diese Frage gibt es an der Karte nicht mehr.': ['This question no longer exists on the card.', 'Cette question n’existe plus sur la carte.', '卡片上已没有这个问题。', 'Этого вопроса на карточке больше нет.'],
+  'Eine Antwort braucht 1 bis {0} Zeichen.': ['An answer needs 1 to {0} characters.', 'Une réponse doit contenir de 1 à {0} caractères.', '回答需要 1 到 {0} 个字符。', 'Ответ должен содержать от 1 до {0} символов.'],
+  'Die Antwort sieht nach Zugangsdaten oder einem privaten Pfad aus. Sie geht an den Agenten, deshalb nimm sie bitte heraus.': ['The answer looks like it contains credentials or a private path. It goes to the agent, so please take that out.', 'La réponse semble contenir des identifiants ou un chemin privé. Elle est transmise à l’agent, veuillez donc les retirer.', '回答中似乎包含登录凭据或私人路径。它会发送给智能体，请将其移除。', 'Похоже, в ответе есть данные для входа или личный путь. Он передаётся агенту, поэтому уберите их.'],
+});

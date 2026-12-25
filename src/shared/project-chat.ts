@@ -1,5 +1,6 @@
 import type { AdviceProgram } from './advice';
 import type { CardChange } from './card-change';
+import type { DraftQuestion } from './card-questions';
 import type { ChatSketch } from './chat-sketch';
 import type { DecisionDraft } from './decisions';
 import type { GoalProposal } from './project-goal';
@@ -35,6 +36,8 @@ export interface ProjectChatSuggestion {
   title: string;
   body: string;
   steps: string[];
+  /** For kind `task`: what the manager would like to know before an agent begins. The answers are the person's. */
+  questions?: DraftQuestion[];
   /** For kind `change`. `title` names the card that was most likely meant and `body` is the new text. */
   change?: CardChange;
   /** Several connected boxes. `steps` names them again for a place that takes only one note. */

@@ -63,7 +63,7 @@ Branchloom merkt sich, was du entschieden hast, wann und warum. Eine Entscheidun
 
 - **Entscheidung festhalten** speichert einen Satz und auf Wunsch den Grund. Ein angefangener Text bleibt stehen, wenn du die Seite wechselst.
 - Entscheidest du etwas im [privaten Gespräch mit dem Manager](PROJECT_CHAT.md#remembering-a-decision), steht unter seiner Antwort **Als Entscheidung merken?** mit deinen eigenen Worten. **Merken** speichert sie, **Ändern** lässt dich den Satz vorher umschreiben, **Nicht merken** legt den Vorschlag weg. Bis dahin gilt er für keinen Agenten. Derselbe Vorschlag steht auch hier.
-- Deine Antwort auf die [Frage eines Agenten](AGENT_QUESTIONS.md) zählt von selbst als Entscheidung zu ihrer Karte. Sie steht im Verlauf der Agentenfragen und nicht noch einmal in dieser Liste.
+- Deine Antwort auf die [Frage eines Agenten](AGENT_QUESTIONS.md) zählt von selbst als Entscheidung zu ihrer Karte. Sie steht im Verlauf der Agentenfragen und nicht noch einmal in dieser Liste. Genauso zählt deine Antwort auf eine [Rückfrage vor dem Start](START_QUESTIONS.md), sie steht an der Karte.
 
 Eine gemerkte Entscheidung ist eine gewöhnliche Notiz mit dem Schlagwort `entscheidung` in Memory. Ein Klick öffnet sie. Sie übersteht deshalb auch den Export und Import der Notizen.
 

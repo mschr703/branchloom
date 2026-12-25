@@ -17,7 +17,7 @@ const recipient = { key: 'key-1', name: 'Nora', kind: 'codex', model: null, effo
 const proposal = (cardId: string, title: string, points: string[], more: Partial<CriteriaProposal> = {}): CriteriaProposal => ({ cardId, title, points, missing: '', outdated: false, createdAt: '2028-01-01T10:00:00.000Z', ...more });
 const open = [{ id: 'bread', title: 'Brot backen' }, { id: 'oven', title: 'Ofen anzeigen' }];
 
-async function shown(first: Partial<CriteriaOverview>, { answer = {}, language = 'de' as LanguagePreference, cardIds, more = {} }: { answer?: object; language?: LanguagePreference; cardIds?: string[]; more?: object } = {}) {
+async function shown(first: Partial<CriteriaOverview>, { answer = {}, language = 'de' as LanguagePreference, cardIds, askedAbove, more = {} }: { answer?: object; language?: LanguagePreference; cardIds?: string[]; askedAbove?: string[]; more?: object } = {}) {
   let current: CriteriaOverview = { open, proposals: [], asking: false, ...first };
   const api = {
     workflowAgentSettings: vi.fn(async () => ({ agentId: 'agent', model: null, effort: null, recipient, codexStatus: 'found', claudeStatus: 'found' })), codexModels: vi.fn(async () => []),
@@ -27,7 +27,7 @@ async function shown(first: Partial<CriteriaOverview>, { answer = {}, language =
     dismissCriteria: vi.fn(async () => { current = { ...current, proposals: [] }; }), ...more,
   };
   const taken = vi.fn(), opened = vi.fn();
-  const host = await show(language, api, <CriteriaProposals projectId="project" agents={agents} cardIds={cardIds} onTaken={taken} onOpenCard={opened} />);
+  const host = await show(language, api, <CriteriaProposals projectId="project" agents={agents} cardIds={cardIds} askedAbove={askedAbove} onTaken={taken} onOpenCard={opened} />);
   return { host, api, taken, opened, set: (next: Partial<CriteriaOverview>) => { current = { ...current, ...next }; } };
 }
 const fields = (host: HTMLElement) => [...host.querySelectorAll('textarea')];
@@ -72,6 +72,29 @@ describe('criteria an agent proposes', () => {
     expect(host.querySelector('.primary-button')).toBeNull();
     await act(async () => { [...host.querySelectorAll('button')].find(item => item.textContent === 'Karte öffnen')!.click(); });
     expect(opened).toHaveBeenCalledWith('bread');
+  });
+
+  it('takes the answer to its question right here', async () => {
+    const question = { id: 'q1', text: 'Welches Brot?', options: ['Roggen', 'Weizen'] }, asked = [proposal('bread', 'Brot backen', [], { missing: 'Welches Brot?', question })];
+    const cardQuestions = vi.fn(async (_call: object) => ({}));
+    const { host, set, taken } = await shown({ proposals: asked }, { more: { cardQuestions } }), click = (name: string) => act(async () => [...host.querySelectorAll('button')].find(item => item.textContent === name)!.click());
+    expect([...host.querySelectorAll('button')].some(item => item.textContent === 'Karte öffnen')).toBe(false);
+    cardQuestions.mockImplementationOnce(async () => { throw new Error('Diese Frage gibt es an der Karte nicht mehr.'); });
+    await click('Roggen');
+    expect(host.querySelector('[role=alert]')!.textContent).toBe('Diese Frage gibt es an der Karte nicht mehr.');
+    set({ proposals: [{ ...asked[0]!, question: { ...question, answer: 'Roggen', answeredAt: '2028-01-01T10:00:00.000Z' } }] });
+    await click('Roggen');
+    expect(cardQuestions).toHaveBeenLastCalledWith({ action: 'answer', projectId: 'project', cardId: 'bread', id: 'q1', answer: 'Roggen' });
+    expect(host.querySelector('summary')!.textContent).toBe('Brot backenBeantwortet');
+    expect(taken).toHaveBeenCalledOnce();
+  });
+
+  it('leaves out a question that stands above it already', async () => {
+    const asked = proposal('bread', 'Brot backen', [], { missing: 'Welches Brot?', question: { id: 'q1', text: 'Welches Brot?', options: ['Roggen', 'Weizen'] } });
+    const { host } = await shown({ proposals: [asked, proposal('oven', 'Ofen anzeigen', ['Anzeige geht.'])] }, { askedAbove: ['bread'] });
+    expect([...host.querySelectorAll('summary')].map(item => item.textContent)).toEqual(['Ofen anzeigen1 Kriterium']);
+    await clearShown();
+    expect((await shown({ proposals: [asked] }, { askedAbove: ['bread'] })).host.querySelector('h3')).toBeNull();
   });
 
   it('keeps the proposal when it cannot be saved, and says why', async () => {

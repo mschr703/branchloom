@@ -47,6 +47,7 @@ import { CardCreations } from './CardCreations';
 import { CardContextPanel } from './CardContextPanel';
 import { CardMemoryPicker } from './CardMemoryPicker';
 import { useStartPreview } from './CardStartPreview';
+import { CardQuestionNotes, useCardQuestions, useStartQuestions } from './StartQuestions';
 import { CardStartWait } from './CardStartWait';
 import { MissingPredecessorCode } from './MissingPredecessorCode';
 import { CARD_MEMORY_STALE, type CardMemorySelection } from '../../shared/card-memory';
@@ -424,13 +425,14 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
   const previewChoice = usePreviewChoice(card.id, chosenAgentId, JSON.stringify([memoryKey, chosenAgent]),
     Boolean(memoryAvailable && useWorktree && workspaceId === null && !unsavedCard), language, asked);
   const memory = memoryAvailable && !unsavedCard && memoryChoice?.key === memoryKey ? memoryChoice.selection : undefined;
+  const questionView = useCardQuestions(snapshot.team ? null : card, JSON.stringify([card.updatedAt, session?.id, session?.state, snapshot.cardQuestions?.[card.id]]));
   const startPreview = useStartPreview(!chosenAgent || card.archivedAt || hasRunningSession ? null : {
     cardId: card.id, agentId: chosenAgentId, prompt: ownText, useWorktree,
     ...(previewChoice.approval ? { previewApproval: previewChoice.approval } : {}),
     ...(choosesMode ? { mode: startMode } : {}),
     ...(memory ? { memory } : {}),
     ...(ownText && !includeDescription ? { leaveOut: ['description'] } : {}),
-  }, JSON.stringify([card.updatedAt, session?.id, session?.state, contextRevision, snapshot.cardWaits?.[card.id], studioChoices]), asked);
+  }, JSON.stringify([card.updatedAt, session?.id, session?.state, contextRevision, snapshot.cardWaits?.[card.id], studioChoices, questionView.questions]), asked);
   const chooseMemory = useCallback((selection: CardMemorySelection | null) => {
     setMemoryChoice(selection ? { key: memoryKey, selection } : null);
     setMemoryNotice('');
@@ -442,6 +444,10 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
     }
   }, [memoryChoice, memory]);
   useEffect(() => { setMemoryNotice(''); }, [card.id]);
+  const beforeStart = useStartQuestions<string[]>(card, questionView, { active: !snapshot.team && !card.archivedAt && !hasRunningSession, said: Boolean(ownText),
+    // The code of an earlier card is the next thing the person decides about.
+    start: (withoutCode) => { if (withoutCode || !missingCode.length) void startAgent(withoutCode); } });
+  function pressStart(withoutCode?: string[]) { if (!beforeStart.holds(withoutCode)) void startAgent(withoutCode); }
   async function startAgent(withoutCode?: string[]) {
     const { request: start } = startPreview;
     if (!start || asked || tooLong || startPreview.blocked || previewChoice.blocked || lookup.blocked(chosenAgent)) return;
@@ -648,11 +654,12 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
           : <CardMemoryPicker key={memoryKey} request={request} onChange={chooseMemory} />)}
         {memoryNotice && !hasRunningSession && <p className="inline-note" role="status">{t[memoryNotice]}</p>}
         {startPreview.view}
-        {missingCode.length > 0 ? <MissingPredecessorCode missing={missingCode} disabled={cannotStart} starting={starting} startLabel={t.starting}
+        {beforeStart.block(cannotStart) ?? (missingCode.length > 0 ? <MissingPredecessorCode missing={missingCode} disabled={cannotStart} starting={starting} startLabel={t.starting}
           onOpen={(id) => { if (description === card.description || window.confirm(t.discardDescription)) onOpenWorktree(id); }}
           onUpdate={() => { flushSync(() => openPart('changes')); showGitArea(basisRef.current); }}
-          onStart={() => void startAgent(missingCode.map(({ cardId }) => cardId))}>{speakButtons}</MissingPredecessorCode>
-          : <div className="agent-actions"><button className="primary-button" type="button" disabled={cannotStart} onClick={() => void startAgent()}><Play size={16} /> {starting ? t.starting : place?.waitsForSlot ? t.startWhenFree : t.start}</button>{speakButtons}</div>}
+          onStart={() => pressStart(missingCode.map(({ cardId }) => cardId))}>{speakButtons}</MissingPredecessorCode>
+          : <div className="agent-actions"><button className="primary-button" type="button" disabled={cannotStart} onClick={() => pressStart()}><Play size={16} /> {starting ? t.starting : place?.waitsForSlot ? t.startWhenFree : t.start}</button>{speakButtons}</div>)}
+        {beforeStart.hint && !cannotStart && <p className="field-help">{beforeStart.hint}</p>}
         {!asked && !hasRunningSession && !card.archivedAt && <CardStartBlockers snapshot={snapshot} card={card} gate={place} onOpenCard={onOpenCard} />}
         {asked || !folderConflict || !workspace.view ? null : <StartFolderNote language={language} workspace={workspace} heldBy={folderConflict.heldBy} onOwnFolder={workInOwnFolder} />}
         {!asked && place?.waitsForSlot && !folderConflict ? <p className="field-help">{t.noPlace}{snapshot.queue?.state === 'running' && ` ${t.beforeQueue}`}</p> : null}
@@ -751,6 +758,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
           </ReviewCardLink>}
           whiteboardContent={onOpenWhiteboard ? <CardWhiteboardLinks cardId={card.id} onOpenWhiteboard={onOpenWhiteboard} /> : null}
           sourceContent={onOpenIdea ? <CardIdeaSources projectId={card.projectId} cardId={card.id} onOpenIdea={onOpenIdea} /> : null} />
+        {!snapshot.team && <CardQuestionNotes view={questionView} locked={Boolean(card.archivedAt) || hasRunningSession} />}
         <CardFeedback cardId={card.id} description={card.description} locked={Boolean(card.archivedAt)} />
         {!card.archivedAt && <CardStyle projectId={card.projectId} cardId={card.id} mayChange />}
         {!card.archivedAt && <CardCreations projectId={card.projectId} cardId={card.id} title={card.title} host={workspaceId} runs={snapshot.sessions.some(item => item.cardId === card.id && item.state === 'running')}

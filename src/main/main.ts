@@ -337,6 +337,7 @@ import { confirmManualPlanResult, workflowManualIssues } from './workflow-manual
 import { discussTaskDraft } from './task-draft';
 import { discussProject, projectChatSources } from './project-chat';
 import { projectGoals } from './project-goal-store';
+import { handleCardQuestions } from './card-question-check';
 import { localProject } from './worktree-basis';
 import { ProjectGoals } from './project-goals';
 import { deleteProjectChatThread, getProjectChatThread, listProjectChatThreads, saveProjectChatThread } from './project-chat-history';
@@ -2732,6 +2733,7 @@ function installIpc(): void {
   bind('starterCards', (input: Parameters<StudioAPI['starterCards']>[0]) => starterPack.cards(input));
   const goals = new ProjectGoals(db, projectId => queueEngine.onBoardChanged(projectId));
   bind('projectGoals', (call: Parameters<StudioAPI['projectGoals']>[0]) => goals.handle(call));
+  bind('cardQuestions', (call: Parameters<StudioAPI['cardQuestions']>[0]) => handleCardQuestions(db, call));
   sweepBlockFolders(db);
   const blocks = new BlockDesk({ store: db, remote: teamRemoteClient, studio: robloxStudio, boardChanged: projectId => queueEngine.onBoardChanged(projectId),
     checkout: async ({ projectId, team }) => (await agentSetup.localCheckout({ projectId, ...team })).checkoutPath,

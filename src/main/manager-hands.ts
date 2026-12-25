@@ -4,6 +4,7 @@ import { queueRetry, triesAgain, type QueueRetry } from '../shared/queue-cards';
 import { isTodoColumn } from '../shared/queue-route';
 import type { Session } from '../shared/types';
 import { createCardCriterion } from './card-acceptance';
+import { cardIsClear } from './card-questions';
 import { latestTest } from './card-tests';
 import { cardWorkspace } from './card-workspace';
 import type { CardStart } from './cli';
@@ -97,6 +98,8 @@ export class ManagerHands {
     const { columns } = this.store.snapshot(projectId), column = columns.find(isTodoColumn) ?? columns.find(item => !item.autoStart) ?? columns[0]!;
     const { id: cardId } = this.store.createCard({ projectId, columnId: column.id, title, description });
     for (const text of points) createCardCriterion(this.store, { cardId, text });
+    // The manager wrote it after a look at the work, so nobody has to ask about it again.
+    cardIsClear(this.store, cardId);
     saveManagerCard(this.store.db, { cardId, because, at: new Date(this.now()).toISOString() });
     return { kind: 'card', cardId, state: level === 'auto' && this.startsAlone(cardId) ? 'open' : 'done' };
   }

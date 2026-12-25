@@ -119,7 +119,8 @@ export function readChatGoal({ goal: turn, newCards }: ChatTurn, view: GoalView,
   }
   const cards = board.cards.map(({ id, title }) => ({ id, title, archivedAt: null }));
   const { suggestion, problem } = readGoal({ ...fields }, view, id => { const cardId = context.hits.get(id)?.cardId; return cards.find(card => card.id === cardId); }, cards, []);
-  const read = suggestion?.goal?.proposal, proposal = read && { ...read, parts: withFirstCards(read.parts, cards) };
+  // The chat has no place to answer them.
+  const read = suggestion?.goal?.proposal, proposal = read && { ...read, parts: withFirstCards(read.parts.map(({ questions: _none, ...part }) => part), cards) };
   if (!proposal) return { problem: problem ?? 'gave a goal without usable goalParts' };
   if (proposal.parts.length > CHAT_GOAL_PARTS) return { problem: `gave more than ${CHAT_GOAL_PARTS} goalParts` };
   // The team server would refuse such a card, but only after people have agreed to it.

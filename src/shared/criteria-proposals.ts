@@ -1,4 +1,5 @@
 import type { AnswerLanguage } from './answer-language';
+import type { CardQuestion } from './card-questions';
 import type { Card } from './types';
 
 /** Cards that one question can carry. */
@@ -12,6 +13,8 @@ export interface CriteriaProposal {
   cardId: string; title: string; points: string[];
   /** What the card would have to say first. Empty when there are points. */
   missing: string;
+  /** The same question at the card, where it can be answered with a click. */
+  question?: CardQuestion;
   /** Title or description were changed after the agent read them. */
   outdated: boolean;
   createdAt: string;
