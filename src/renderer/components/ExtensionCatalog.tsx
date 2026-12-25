@@ -10,7 +10,7 @@ import type { LanguagePreference } from '../language';
 import { noLibrary, readLibrary, sharedPlugin, sharedRole, sharedSkill, type DeviceLibrary, type ExtensionFailure, type LibraryPanel,
   type LibraryTarget, type SharedExtensions } from '../team-extensions';
 import { useSkillShelf } from '../use-skill-shelf';
-import { extensionCopy } from './extension-copy';
+import { extensionCopy, extensionFailures } from './extension-copy';
 import { PluginAccess, ProjectExtensions, sharedEntry, ShareExtension } from './ProjectExtensions';
 import { roleCopy, roleTemplates, usesTemplate, type RoleTemplate } from './role-copy';
 import { UsedSkills } from './SkillCells';
@@ -29,8 +29,6 @@ const checkRoles: SpecialistRole[] = ['design', 'disclosure', 'qa', 'architectur
 
 /** The public place a skill was loaded from. Its fixed revision stays in the details. */
 const repository = (origin?: string) => /^https:\/\/github\.com\/([^/]+\/[^/]+)\//.exec(origin ?? '')?.[1];
-
-const failureText = { unsupported: 'projectUnsupported', changed: 'changedElsewhere', unsafe: 'unsafe', full: 'full', denied: 'denied', failed: 'taskFailed' } as const;
 
 export type { LibraryTarget };
 
@@ -144,7 +142,7 @@ export function ExtensionCatalog({ language, project, shared, manager, onClose, 
       const item = sharedPlugin(entry);
       if (share && shared && !sharedEntry(shared, item)) {
         const reason = await shared.change({ action: 'put', item, expected: null });
-        if (reason) setFailure(t(failureText[reason]));
+        if (reason) setFailure(t(extensionFailures[reason]));
       }
     } catch { setFailed(true); }
     finally { setBusy(false); }
@@ -164,7 +162,7 @@ export function ExtensionCatalog({ language, project, shared, manager, onClose, 
       window.dispatchEvent(new CustomEvent('branchloom:extensions-changed'));
     }
   }
-  const run = (task: () => Promise<ExtensionFailure | null | void>) => perform(task, reason => t(failureText[reason]));
+  const run = (task: () => Promise<ExtensionFailure | null | void>) => perform(task, reason => t(extensionFailures[reason]));
   const runSkill = (task: () => Promise<SkillFailure | null>) => perform(task, reason => words.failure(reason));
   return <dialog ref={dialog} className="extension-library" aria-labelledby="extension-heading"
     onCancel={e => { e.preventDefault(); if (!busy) { if (review) leaveReview(); else if (details) closeDetails(); else onClose(); } }}>

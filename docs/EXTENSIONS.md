@@ -20,7 +20,7 @@ Ohne Team gibt es nur **In diesem Projekt**.
 
 ## Skills
 
-Die Bibliothek ist nach Bereichen geordnet: Design, Sicherheit, Qualität, Code und Roblox. **Pakete** fassen Skills zusammen, die zusammen passen. Unter **Aus GitHub** stehen bekannte Sammlungen. Dort gibst du auch die Adresse eines beliebigen öffentlichen Repositorys ein.
+Die Bibliothek ist nach Bereichen geordnet: Design, Sicherheit, Qualität, Code und Roblox. **Pakete** fassen Skills zusammen, die zusammen passen. Beim Anlegen eines Projekts schlägt das [Startpaket](STARTER_PACK.md) passende vor. Unter **Aus GitHub** stehen bekannte Sammlungen. Dort gibst du auch die Adresse eines beliebigen öffentlichen Repositorys ein.
 
 Vor dem Installieren zeigt Branchloom:
 

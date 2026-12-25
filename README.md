@@ -28,7 +28,7 @@ The simulation uses sample data and runs no agents.
 ## Your first task
 
 1. **Open a project.** Get the `Branchloom-Setup-<version>.exe` installer from the [latest Windows release](https://github.com/mschr703/branchloom/releases/latest). Open a folder with your code. For isolated parallel work, choose a Git repository with an initial commit.
-2. **Try the board.** Select **New task**, type “Document how to run the tests” and press Enter. Switch to **Table** to give the same card a next step, date or priority.
+2. **Try the board.** The [starter pack](docs/STARTER_PACK.md) can suggest first cards, rules, settings and skills. Or select **New task**, type “Document how to run the tests” and press Enter. Switch to **Table** to give the same card a next step, date or priority.
 3. **Set up an agent.** Install your CLI separately and sign in with your provider. Your provider manages your account, fees and usage limits. In **Agents**, check your setup with [agent diagnostics](docs/AGENT_DIAGNOSTICS.md) and pick a profile for this task. Branchloom supports Codex CLI, Claude Code, Gemini CLI and Antigravity CLI (preview), plus custom commands.
 4. **Choose where it works.** The default is your project folder. Enable a separate [Git worktree](docs/WORKTREES.md) before starting if you want an isolated checkout. Review the [changes](docs/DIFF_REVIEW.md) and test results before integrating them.
 

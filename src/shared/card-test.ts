@@ -4,7 +4,8 @@ export interface TestCommand { name: string; steps: string[]; fingerprint: strin
  * Whether the test runs by itself after code changes. 'changed': the approval was for another command.
  * `command` is null when no script is chosen, or the project no longer has it.
  */
-export interface TestApproval { state: 'off' | 'on' | 'changed'; script: string | null; command: TestCommand | null; scripts: string[] }
+export interface TestApproval { state: 'off' | 'on' | 'changed'; script: string | null; command: TestCommand | null; scripts: string[];
+  /** The "test" script as long as nobody chose a command. */ offer?: TestCommand }
 
 /** Why a test has no result: the card has another command than the approved one, there was no copy of its work, or it was ended. */
 export type TestProblem = 'command' | 'copy' | 'stopped' | 'interrupted' | 'changed';

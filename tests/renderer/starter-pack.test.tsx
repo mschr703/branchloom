@@ -1,0 +1,273 @@
+// @vitest-environment jsdom
+import { act, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { StarterPack, StarterPackButton } from '../../src/renderer/components/StarterPack';
+import type { LanguagePreference } from '../../src/renderer/language';
+import { columnPurposes, starterTemplates } from '../../src/renderer/starter-templates';
+import { starterPhrases } from '../../src/renderer/starter-pack-language';
+import type { SharedExtensions } from '../../src/renderer/team-extensions';
+import { UiLanguageContext } from '../../src/renderer/ui-language';
+import { withheldCardDescription } from '../../src/main/team-card-brief';
+import { builtInSkillCatalog } from '../../src/main/skill-catalog-data';
+import { suspiciousTeamPlanText } from '../../src/main/team-plan-snapshot';
+import { AGENT_RULE_LENGTH } from '../../src/shared/team-agent-context';
+import type { RoleScope } from '../../src/shared/custom-roles';
+
+import { MAX_STARTER_CARDS, MAX_STARTER_RULES, STARTER_KINDS, STARTER_RULE, STARTER_TITLE, type StarterCards, type StarterCardsCall } from '../../src/shared/starter-pack';
+import { madeUpCatalog, madeUpPack, madeUpSkill, skillDevice } from './skill-shelf-device';
+
+const languages: LanguagePreference[] = ['de', 'en', 'fr', 'zh-CN', 'ru'];
+const own: RoleScope = { projectId: 'cafe' }, cloud: RoleScope = { projectId: 'cafe', team: { workspaceId: 'team', expectedMemberId: 'me' } };
+const names = ['To Do', 'Planning', 'Mein Regal'];
+const catalog = madeUpCatalog({ skills: [madeUpSkill('colour', 'design'), madeUpSkill('copy', 'design')], packs: [madeUpPack({ id: 'website', skills: ['colour', 'copy'] })] });
+const command = { name: 'test', steps: ['node --test'], fingerprint: 'print' };
+
+let host: HTMLDivElement, root: ReturnType<typeof createRoot>, restore: Array<() => void>, cards: { title: string; archivedAt: string | null }[], bodies: string[], order: string[];
+let device: ReturnType<typeof skillDevice>, work: StarterCards, answer: (call: Extract<StarterCardsCall, { action: 'create' }>) => StarterCards;
+const onChanged = vi.fn(), onExtensions = vi.fn();
+const settings = { revision: 4, settings: { tests: null, pages: null }, tests: { state: 'off', script: null, command: null, scripts: ['test'], offer: command }, reviewer: null, reviewers: [{ id: 'claude', name: 'Claude Code', kind: 'claude', model: null }] };
+const api = {
+  snapshot: vi.fn(), reviewRules: vi.fn(async () => bodies.map(body => ({ body }))), gitDefaults: vi.fn(), designCheck: vi.fn(), projectStudio: vi.fn(), setProjectStudio: vi.fn(async () => { order.push('game'); }),
+  starterCards: vi.fn(async (call: StarterCardsCall): Promise<StarterCards> => {
+    if (call.action === 'drop') work = { cards: [] };
+    if (call.action !== 'create') return work;
+    order.push('cards');
+    return answer(call);
+  }),
+  addStarterRules: vi.fn(async ({ rules }: { rules: string[] }) => { order.push('rules'); bodies = [...rules, ...bodies]; return []; }),
+  applyColumnPlan: vi.fn(async () => { order.push('purposes'); }), saveGitDefaults: vi.fn(async () => { order.push('folder'); }), setIntegrationTestScript: vi.fn(async () => { order.push('script'); return 'test'; }),
+  teamBoard: vi.fn(), teamWorkspace: vi.fn(), teamAgentRules: vi.fn(), setTeamAgentRules: vi.fn(), applyTeamColumnPlan: vi.fn(),
+};
+const shared = (change: Partial<SharedExtensions> = {}) => ({ team: 'Garten', readOnly: false, list: { canAdd: true, entries: [] }, loading: false, change: vi.fn(async () => null), refresh: vi.fn(), ...change }) as unknown as SharedExtensions;
+
+function Shown({ scope, list, first }: { scope: RoleScope; list?: SharedExtensions; first: boolean }) {
+  const [open, setOpen] = useState(first);
+  return <><StarterPackButton onOpen={() => setOpen(true)} /><StarterPack scope={scope} shared={list} open={open} onOpen={setOpen} onChanged={onChanged} onExtensions={onExtensions} /></>;
+}
+const show = async (scope: RoleScope = own, { language = 'de', list, first = true }: { language?: LanguagePreference; list?: SharedExtensions; first?: boolean } = {}) => {
+  await act(async () => root.render(<UiLanguageContext.Provider value={language}><Shown scope={scope} list={list} first={first} /></UiLanguageContext.Provider>));
+};
+const dialog = () => host.querySelector<HTMLDialogElement>('dialog.starter-pack');
+const all = () => [...host.querySelectorAll<HTMLElement>('button, input, textarea, select')];
+const label = (item: HTMLElement) => item.getAttribute('aria-label') ?? item.closest('label')?.textContent ?? item.textContent;
+const find = <T extends HTMLElement = HTMLInputElement>(name: string) => all().find(item => label(item) === name || item.querySelector('strong')?.textContent === name) as T;
+const press = async (name: string) => { if (!find(name)) throw Error('Missing: ' + name); await act(async () => find(name).click()); };
+const type = (field: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, value: string) => act(async () => {
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')!.set!.call(field, value);
+  field.dispatchEvent(new Event(field instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
+});
+const goal = () => host.querySelector<HTMLInputElement>('.starter-goal input')!;
+const section = (title: string) => [...host.querySelectorAll('section')].find(item => item.querySelector('h3')!.textContent === title)!;
+const summary = () => host.querySelector('.starter-pack > footer [role=status]')!.textContent;
+const created = () => api.starterCards.mock.calls.map(([call]) => call).filter(call => call.action === 'create');
+const website = async (scope?: RoleScope, options?: Parameters<typeof show>[1]) => { await show(scope, options); await press('Webseite'); };
+
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); vi.clearAllMocks(); localStorage.clear();
+  cards = []; bodies = []; order = []; work = { cards: [] }; device = skillDevice({ catalog });
+  answer = call => { cards = call.cards.map(({ title }) => ({ title, archivedAt: null })); return { cards: call.cards.map(({ key, title }) => ({ key, title, cardId: key })) }; };
+  const columns = names.map((name, index) => ({ id: 'c' + index, name, position: index, autoStart: false, purpose: '', symbol: 'default', tint: 'default' }));
+  api.snapshot.mockImplementation(async () => ({ columns, cards, columnOrderRevision: 'r1', queue: { state: 'idle' }, team: null }));
+  api.gitDefaults.mockResolvedValue({ repositoryId: 'repo', branches: ['main'], defaults: { ownFolder: false } });
+  api.designCheck.mockImplementation(async ({ action }: { action: string }) => { if (action === 'save') order.push('check'); return settings; });
+  api.projectStudio.mockResolvedValue({ projectId: 'cafe', shared: false, place: null, state: 'elsewhere', open: [{ key: 'garden', name: 'Garden.rbxlx', saved: true }] });
+  api.teamBoard.mockImplementation(async () => ({ columns: columns.map(({ autoStart: _, ...column }) => ({ ...column, startsAgent: false })), cards, columnOrderRevision: 'r1', supportsColumnPlan: true, queueState: 'idle' }));
+  api.teamWorkspace.mockResolvedValue({ member: { role: 'owner' }, projects: [{ id: 'cafe', canAcceptPlan: true, canStartAgent: true, canManageTask: true, archived: false }] });
+  api.teamAgentRules.mockImplementation(async () => ({ revision: 7, rules: bodies.map(body => ({ body, enabled: true })) }));
+  vi.stubGlobal('studio', { ...api, skillLibrary: device });
+  restore = (['showModal', 'close'] as const).map(method => {
+    const saved = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, method);
+    Object.defineProperty(HTMLDialogElement.prototype, method, { configurable: true, value() { this.open = method === 'showModal'; } });
+    return () => saved ? Object.defineProperty(HTMLDialogElement.prototype, method, saved) : Reflect.deleteProperty(HTMLDialogElement.prototype, method);
+  });
+  host = document.body.appendChild(document.createElement('div')); root = createRoot(host);
+});
+afterEach(async () => { await act(async () => root.unmount()); host.remove(); restore.forEach(undo => undo()); vi.unstubAllGlobals(); });
+
+describe('a project of one’s own', () => {
+  it('shows everything first and changes nothing before it is accepted', async () => {
+    await website();
+    expect(summary()).toBe('6 Karten, 6 Regeln, 2 Einstellungen und 2 Skills');
+    expect(section('Skills').textContent).toContain('Read this about Colour');
+    expect(section('Einstellungen').textContent).toContain('Geplante Aufgaben.');
+    expect(find('Test nach jeder Arbeit').checked).toBe(false); expect(find('Ein Agent prüft das Aussehen').checked).toBe(false);
+    await press('Schließen');
+    expect(dialog()).toBeNull(); expect(order).toEqual([]); expect(created()).toEqual([]);
+    expect(device.mock.calls.some(([request]) => request.action === 'install')).toBe(false);
+  });
+
+  it('creates what is ticked, with the changed words, and settings and rules before the cards', async () => {
+    await website();
+    await type(goal(), ' Eine Seite für unser Café '); await press('Karte anlegen: Aussehen festlegen');
+    await type(section('Erste Karten').querySelector<HTMLInputElement>('input:not([type])')!, 'Speisekarte planen');
+    await press('Regel übernehmen: Jede Seite funktioniert ab 360 Pixel Breite, ohne seitlich zu scrollen.');
+    await press('Skill übernehmen: Copy'); await press('Test nach jeder Arbeit');
+    expect(summary()).toBe('5 Karten, 6 Regeln, 3 Einstellungen und 1 Skill');
+    await press('Übernehmen');
+    expect(order).toEqual(['purposes', 'folder', 'script', 'check', 'rules', 'cards']);
+    expect(api.addStarterRules.mock.calls[0]![0].rules).toHaveLength(6);
+    expect(api.addStarterRules.mock.calls[0]![0].rules[0]).toBe('Ziel des Projekts: Eine Seite für unser Café');
+    expect(api.designCheck).toHaveBeenCalledWith(expect.objectContaining({ action: 'save', revision: 4, settings: { tests: 'print', pages: null } }));
+    expect(api.applyColumnPlan).toHaveBeenCalledWith(expect.objectContaining({ expectedOrder: 'r1', columns: [expect.objectContaining({ purpose: 'Geplante Aufgaben. Oben steht, was als Nächstes drankommt.' }), expect.anything(), expect.objectContaining({ name: 'Mein Regal', purpose: '' })] }));
+    const [call] = created();
+    expect(call).toMatchObject({ projectId: 'cafe', columnId: 'c0', ordered: true });
+    // The card between them was left out, so the next one waits for the one before it.
+    expect(call!.cards.map(({ key, title, after }) => [key, title, ...after])).toEqual([['pages', 'Speisekarte planen'], ['home', 'Startseite bauen', 'pages'], ['contact', 'Kontakt und Pflichtangaben ergänzen', 'home'],
+      ['phone', 'Auf dem Handy prüfen', 'contact'], ['publish', 'Veröffentlichen vorbereiten', 'phone']]);
+    expect(device.mock.calls.map(([request]) => request).find(request => request.action === 'install')).toMatchObject({ scope: own, tickets: [expect.any(String)] });
+    expect(onChanged).toHaveBeenLastCalledWith('Übernommen: 5 Karten, 6 Regeln, 3 Einstellungen und 1 Skill.');
+    expect(dialog()).toBeNull(); expect(localStorage.length).toBe(0);
+  });
+
+  it('keeps choices and changed words until the next time, also in another pack', async () => {
+    await website();
+    await type(goal(), 'Ein Café'); await press('Karte anlegen: Aussehen festlegen'); await press('Schließen'); await act(async () => root.unmount());
+    root = createRoot(host); await show(own, { first: false }); await press('Startpaket ansehen');
+    expect(goal().value).toBe('Ein Café'); expect(find('Karte anlegen: Aussehen festlegen').checked).toBe(false);
+    await press('Andere Auswahl'); await press('Etwas anderes');
+    expect(goal().value).toBe('Ein Café'); expect(summary()).toBe('4 Karten, 5 Regeln und 2 Einstellungen');
+  });
+
+  it('marks what is there already and does not offer it again', async () => {
+    cards = [{ title: 'startseite bauen ', archivedAt: null }, { title: 'Aussehen festlegen', archivedAt: '2026-12-01' }];
+    bodies = ['Ziel des Projekts: Ein Café', 'Keine Platzhaltertexte. Fehlt ein Text, frag danach oder schreib einen echten Vorschlag.'];
+    await website();
+    expect(find('Karte anlegen: Startseite bauen')).toBeUndefined(); expect(find('Karte anlegen: Aussehen festlegen').checked).toBe(false);
+    expect(section('Erste Karten').textContent).toContain('In diesem Projekt gibt es schon etwas.');
+    expect(goal()).toBeNull(); expect(section('Regeln').querySelectorAll('[data-there]')).toHaveLength(2);
+    await press('Erste Karten: alle auswählen');
+    expect(summary()).toBe('5 Karten, 5 Regeln, 2 Einstellungen und 2 Skills');
+  });
+
+  it('keeps the window open with what failed and takes over only the rest', async () => {
+    answer = () => ({ cards: [], failure: 'Jede Karte braucht einen kurzen Titel.' }); await website();
+    await press('Übernehmen');
+    expect(section('Erste Karten').querySelector('[role=alert]')!.textContent).toBe('Jede Karte braucht einen kurzen Titel.');
+    expect(onChanged).toHaveBeenLastCalledWith(); expect(section('Regeln').querySelectorAll('[data-there]')).toHaveLength(6);
+    answer = call => ({ cards: call.cards.map(({ key, title }) => ({ key, title, cardId: key })) }); order = [];
+    await press('Rest übernehmen');
+    expect(order.filter(step => step === 'cards' || step === 'rules')).toEqual(['cards']); expect(dialog()).toBeNull();
+  });
+
+  it('says why a skill is missing, saves the others and asks for it again', async () => {
+    let lost = true;
+    device = skillDevice({ catalog, answer: request => lost && request.action === 'preview' && 'id' in request.source && request.source.id === 'copy' ? { error: 'network' } : undefined });
+    vi.stubGlobal('studio', { ...api, skillLibrary: device }); await website();
+    await press('Übernehmen');
+    expect(section('Skills').querySelector('[role=alert]')!.textContent).toContain('GitHub ist gerade nicht erreichbar.');
+    expect(section('Skills').querySelectorAll('[data-there]')).toHaveLength(1); expect(created()).toHaveLength(1);
+    lost = false; await press('Noch einmal');
+    expect(section('Skills').querySelector('[role=alert]')).toBeNull();
+    // Cards that failed nowhere are on the board now.
+    expect(summary()).toContain('1 Skill'); await press('Rest übernehmen');
+    expect(created()).toHaveLength(1); expect(dialog()).toBeNull();
+  });
+
+  it('builds in the open Roblox game and says when none is open', async () => {
+    await show(); await press('Roblox-Spiel');
+    expect(find('Karten bauen in deinem offenen Spiel').checked).toBe(true); expect(find<HTMLSelectElement>('Spiel in Roblox Studio').value).toBe('garden');
+    api.projectStudio.mockResolvedValue({ projectId: 'cafe', shared: false, place: null, state: 'closed', open: [] });
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    expect(find('Karten bauen in deinem offenen Spiel').disabled).toBe(true); expect(section('Einstellungen').textContent).toContain('Öffne dein gespeichertes Spiel in Roblox Studio');
+    api.projectStudio.mockResolvedValue({ projectId: 'cafe', shared: false, place: null, state: 'elsewhere', open: [{ key: 'garden', name: 'Garden.rbxlx', saved: true }, { key: 'pizza', name: 'Pizza', saved: true }, { key: 'new', name: 'Place1', saved: false }] });
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    expect(find('Karten bauen in deinem offenen Spiel').checked).toBe(false); await type(find<HTMLSelectElement>('Spiel in Roblox Studio'), 'pizza');
+    await press('Übernehmen');
+    expect(api.setProjectStudio).toHaveBeenCalledWith({ projectId: 'cafe', shared: false, place: { key: 'pizza', name: 'Pizza' } });
+  });
+
+  it('offers no card where an agent would start by itself', async () => {
+    api.snapshot.mockResolvedValue({ columns: [{ id: 'a', name: 'To Do', position: 0, autoStart: true }], cards: [], columnOrderRevision: 'r1', queue: { state: 'idle' }, team: null });
+    await website();
+    expect(section('Erste Karten').textContent).toContain('In jeder Spalte startet gerade von selbst ein Agent.'); expect(summary()).not.toContain('Karten');
+  });
+
+  it('can be read again after an error', async () => {
+    api.snapshot.mockRejectedValueOnce(new Error('Kaputt')); await website();
+    expect(dialog()!.querySelector('[role=alert]')!.textContent).toContain('Das Projekt lässt sich gerade nicht lesen.');
+    await press('Noch einmal'); expect(summary()).toContain('6 Karten');
+  });
+
+  it('leads to the extensions and closes', async () => {
+    await website(); await press('Mehr unter Erweiterungen');
+    expect(dialog()).toBeNull(); expect(onExtensions).toHaveBeenCalledOnce();
+  });
+});
+
+describe('a project in the cloud', () => {
+  it('shares skills with everyone and puts the rules before those of the team', async () => {
+    bodies = ['Alte Regel']; const list = shared();
+    await website(cloud, { list }); await type(goal(), 'Ein Café');
+    expect(section('Einstellungen').querySelectorAll('li')).toHaveLength(1);
+    await press('Übernehmen');
+    expect(list.change).toHaveBeenCalledTimes(2); expect(list.change).toHaveBeenCalledWith(expect.objectContaining({ action: 'put', expected: null, item: expect.objectContaining({ kind: 'agent-skill' }) }));
+    expect(api.setTeamAgentRules.mock.calls[0]![0]).toMatchObject({ expectedRevision: 7, workspaceId: 'team', expectedMemberId: 'me' });
+    const saved = api.setTeamAgentRules.mock.calls[0]![0].rules.map(({ body }: { body: string }) => body);
+    expect([saved.length, saved[0], saved.at(-1)]).toEqual([8, 'Ziel des Projekts: Ein Café', 'Alte Regel']);
+    expect(created()[0]).toMatchObject(cloud); expect(api.applyTeamColumnPlan).toHaveBeenCalledOnce();
+  });
+
+  it('takes the skills only for oneself when that is chosen', async () => {
+    const list = shared(); await website(cloud, { list });
+    await type(find<HTMLSelectElement>('Skills'), 'mine'); await press('Übernehmen');
+    expect(list.change).not.toHaveBeenCalled(); expect(device.mock.calls.filter(([request]) => request.action === 'install')).toHaveLength(1);
+  });
+
+  it('says what an admin may not change', async () => {
+    api.teamWorkspace.mockResolvedValue({ member: { role: 'admin' }, projects: [{ id: 'cafe', canAcceptPlan: true, canStartAgent: false, canManageTask: false, archived: false }] });
+    api.teamAgentRules.mockRejectedValue(new Error('no'));
+    await website(cloud, { list: shared({ list: { canAdd: false, entries: [] } as unknown as SharedExtensions['list'] }) });
+    expect(section('Erste Karten').textContent).toContain('In diesem Projekt darfst du keine Karten mit Beschreibung anlegen.');
+    expect(section('Regeln').textContent).toContain('Regeln für alle legt der Team-Owner fest.'); expect(section('Einstellungen')).toBeUndefined();
+    expect(goal()).toBeNull(); expect(find('Skills')).toBeUndefined(); expect(summary()).toBe('2 Skills');
+  });
+
+  it('opens by itself after an interruption and creates or drops the rest', async () => {
+    work = { cards: [{ key: 'pages', title: 'Seiten planen', cardId: 'k1' }, { key: 'home', title: 'Startseite bauen', cardId: null }] };
+    answer = () => ({ cards: work.cards, failure: 'Der Teamserver ist gerade nicht erreichbar. Prüfe deine Internetverbindung.' });
+    await show(cloud, { first: false });
+    expect(dialog()!.textContent).toContain('1 von 2 Karten sind angelegt.'); await press('Rest anlegen');
+    expect(created()).toEqual([{ ...cloud, action: 'create', columnId: '', cards: [], ordered: true }]);
+    expect(dialog()!.querySelector('[role=alert]')!.textContent).toContain('Der Teamserver ist gerade nicht erreichbar.');
+    answer = () => { const done = work.cards.map(card => ({ ...card, cardId: 'k' })); work = { cards: [] }; return { cards: done, unordered: true }; };
+    await press('Rest anlegen');
+    expect(onChanged).toHaveBeenLastCalledWith('Übernommen: 2 Karten. Die Karten sind da, warten aber nicht aufeinander. Die Reihenfolge kannst du an jeder Karte festlegen.'); expect(dialog()).toBeNull();
+  });
+
+  it('offers the suggestions again once the rest was dropped', async () => {
+    work = { cards: [{ key: 'home', title: 'Startseite bauen', cardId: null }] };
+    await show(cloud, { first: false }); await press('Webseite');
+    expect(find('Karte anlegen: Startseite bauen')).toBeUndefined(); await press('Rest nicht anlegen');
+    expect(find('Karte anlegen: Startseite bauen').checked).toBe(true);
+  });
+});
+
+describe('the suggestions', () => {
+  it.each(languages)('fit every limit and are safe to send in %s', async language => {
+    const { t } = { t: starterPhrases.speak(language) };
+    for (const kind of STARTER_KINDS) {
+      const { rules, cards: suggested, packs } = starterTemplates[kind], keys = Object.keys(suggested);
+      const lines = Object.values(rules).map(text => t(text));
+      expect(lines.length).toBeLessThanOrEqual(9); expect(lines.length).toBeLessThan(MAX_STARTER_RULES); expect(keys.length).toBeLessThan(MAX_STARTER_CARDS);
+      // With the longest goal all of them still reach an agent when a card starts.
+      expect(lines.join('').length + 330).toBeLessThan(2_000);
+      for (const line of lines) { expect(line.length).toBeLessThanOrEqual(Math.min(STARTER_RULE, AGENT_RULE_LENGTH)); expect(suspiciousTeamPlanText(line), line).toBe(false); }
+      Object.values(suggested).forEach(([title, text, ...after], index) => {
+        expect(t(title).length).toBeLessThanOrEqual(STARTER_TITLE); expect(withheldCardDescription(t(text)), t(text)).toBe(false); expect(suspiciousTeamPlanText(t(title))).toBe(false);
+        // Only cards further up, so nothing waits in a circle.
+        for (const before of after) expect(keys.slice(0, index)).toContain(before);
+      });
+      for (const pack of packs) expect(builtInSkillCatalog.packs.map(({ id }) => id)).toContain(pack);
+    }
+    for (const text of Object.values(columnPurposes)) expect(t(text).length).toBeLessThanOrEqual(160);
+  });
+
+  it.each(languages)('stand in the window in %s', async language => {
+    const t = starterPhrases.speak(language); await show(own, { language });
+    await press(t('Roblox-Spiel'));
+    expect(dialog()!.querySelector('h2')!.textContent).toBe(t('Startpaket: {0}', t('Roblox-Spiel')));
+    for (const text of Object.values(starterTemplates.roblox.rules)) expect(dialog()!.innerHTML).toContain(t(text).replaceAll('&', '&amp;'));
+    if (language !== 'de') expect(dialog()!.textContent).not.toMatch(/Karte|Regel|Einstellung|Übernehmen/);
+  });
+});

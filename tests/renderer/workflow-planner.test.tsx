@@ -37,8 +37,8 @@ describe('workflow planner', () => {
     expect(html).toContain('Denkstufe');
     expect(html).toContain('Projekt-README');
     expect(html).toContain('Andere Projektdateien werden nicht mitgegeben');
-    expect(html).toContain('aktivierte Projektregeln aus Reviews');
-    expect(html).toContain('Projektregeln aus Reviews');
+    expect(html).toContain('aktivierte Projektregeln (maximal');
+    expect(html).toContain('<h4>Projektregeln</h4>');
     expect(html).toContain('Noch keine Review-Regel übernommen');
     expect(html).not.toContain('Jarvis plant');
     expect(html).toContain('Noch kein CLI-Agent eingerichtet');

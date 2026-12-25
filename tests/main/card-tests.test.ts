@@ -64,6 +64,10 @@ describe('the approval of the test command', () => {
     expect(approval()).toMatchObject({ state: 'off', script: 'gone', command: null });
     setIntegrationTestScript(card.store, { projectId: card.projectId, scriptName: '' });
     expect(approval('a'.repeat(64))).toMatchObject({ state: 'off', script: null, command: null, scripts: ['test', 'pretest', 'lint'] });
+    // Nobody chose a command yet, so the usual one can be offered. It still needs somebody's word.
+    expect(approval()).toMatchObject({ command: null, offer: { name: 'test', steps: ['node prepare.js', 'node check.js'] } });
+    put(card.repo, 'package.json', scripts({ test: 'echo "Error: no test specified" && exit 1' }));
+    expect(approval()).not.toHaveProperty('offer');
     put(card.repo, 'package.json', '{ broken');
     expect(approval()).toEqual({ state: 'off', script: null, command: null, scripts: [] });
   });

@@ -5,17 +5,13 @@ import { mayShareSkill, OWN_TERMS, skillKey, type PinnedSkill, type SkillFailure
 import { languageLocale, type LanguagePreference } from '../language';
 import { textChanges } from '../text-changes';
 import type { ExtensionFailure, SharedExtensions } from '../team-extensions';
-import { askSkills, openSkillPage, sharedSkillEntry, sharedSkillItem, type SkillShelf } from '../use-skill-shelf';
+import { openSkillPage, sharedSkillEntry, sharedSkillItem, useSkillPreviews, type SkillShelf } from '../use-skill-shelf';
 import { extensionCopy } from './extension-copy';
 import { skillLibraryCopy } from './skill-library-copy';
 
 export interface SkillReviewRequest { title: string; text?: string; sources: SkillSourceRequest[]; pack?: SkillPack; /** The one skill this is about. */ skill?: Pick<PinnedSkill, 'repository' | 'path'> }
 type Copy = ReturnType<typeof skillLibraryCopy>;
-type Loaded = { preview: SkillPreview } | { error: SkillFailure };
 export const licenseName = (license: string | null, t: Copy) => license === null ? t('noLicense') : license === OWN_TERMS ? t('ownTerms') : license;
-const sourceKey = (source: SkillSourceRequest) => JSON.stringify(source);
-/** GitHub answers quicker to a few questions at once, and a pack stays readable while it loads. */
-const AT_ONCE = 4;
 /** Asking again would bring the same answer. */
 const FINAL: ReadonlySet<SkillFailure> = new Set(['withdrawn', 'unsafe', 'too-large']);
 
@@ -27,22 +23,8 @@ export function SkillReview({ language, review, project, shared, shelf, plugins,
   onBack: () => void; onPlugins: (id: string) => void;
 }) {
   const t = skillLibraryCopy(language), heading = useRef<HTMLHeadingElement>(null);
-  const [loaded, setLoaded] = useState<ReadonlyMap<string, Loaded>>(new Map()), [turn, setTurn] = useState(0);
   useEffect(() => { heading.current?.focus(); }, []);
-  useEffect(() => {
-    let live = true;
-    const waiting = review.sources.filter(source => { const known = loaded.get(sourceKey(source)); return !known || 'error' in known; });
-    const next = async (): Promise<void> => {
-      const source = waiting.shift();
-      if (!source || !live) return;
-      const answer = await askSkills({ action: 'preview', scope: project ?? null, source }, 'preview');
-      if (live) setLoaded(old => new Map(old).set(sourceKey(source), answer));
-      return next();
-    };
-    for (let index = 0; index < AT_ONCE; index += 1) void next();
-    return () => { live = false; };
-  }, [review, turn]);
-  const answers = review.sources.map(source => loaded.get(sourceKey(source))), done = answers.filter(Boolean).length, single = review.sources.length === 1;
+  const { answers, retry } = useSkillPreviews(project, review.sources), done = answers.filter(Boolean).length, single = review.sources.length === 1;
   const previews = answers.flatMap(answer => answer && 'preview' in answer ? [answer.preview] : []), failed = answers.flatMap(answer => answer && 'error' in answer ? [answer.error] : []);
   const usedBy = (preview: SkillPreview, by: 'all' | 'mine') => { const use = shelf.use(preview.skill); return use?.by === by && use.digest === preview.skill.digest; };
   const canShare = !!shared?.list?.canAdd && !shared.readOnly;
@@ -77,8 +59,7 @@ export function SkillReview({ language, review, project, shared, shelf, plugins,
     {done < review.sources.length && <p role="status" className="skill-loading">{t('loading', { n: done, m: review.sources.length })}</p>}
     {previews.map(preview => <Reviewed key={preview.skill.digest} preview={preview} single={single} t={t} about={shelf.listed(preview.skill)?.text[language]} since={single ? since : undefined} state={usedBy(preview, 'all') ? t('forAll') : usedBy(preview, 'mine') ? t('mine') : undefined} />)}
     {failed.length > 0 && <p role="alert">{[...new Set(failed)].map(reason => t.failure(reason)).join(' ')}{' '}
-      {!failed.every(reason => FINAL.has(reason)) && <button type="button" className="text-button" disabled={busy || done < review.sources.length} onClick={() => {
-        setLoaded(old => new Map([...old].filter(([, answer]) => 'preview' in answer))); setTurn(count => count + 1); }}>{t('retry')}</button>}</p>}
+      {!failed.every(reason => FINAL.has(reason)) && <button type="button" className="text-button" disabled={busy || done < review.sources.length} onClick={retry}>{t('retry')}</button>}</p>}
     {(ready || removal) && done === review.sources.length && <footer>
       {!project ? <p>{t('noProject')}</p> : <>
         {sharing || taking ? <p>{t('info')}{sharing && ' ' + t('allInfo')}{shared?.list && !canShare && !shared.readOnly && ' ' + t('leads')}</p>

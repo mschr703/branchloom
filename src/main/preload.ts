@@ -841,6 +841,7 @@ const studio: StudioAPI = {
   acknowledgeGuestInboxComment: (input) => invoke('acknowledgeGuestInboxComment', input),
   reviewRules: (projectId) => invoke('reviewRules', projectId),
   createReviewRuleFromComment: (input) => invoke('createReviewRuleFromComment', input),
+  addStarterRules: (input) => invoke('addStarterRules', input),
   updateReviewRule: (input) => invoke('updateReviewRule', input),
   deleteReviewRule: (input) => invoke('deleteReviewRule', input),
   reviewCardConflicts: (cardId) => invoke('reviewCardConflicts', cardId),
@@ -920,6 +921,7 @@ const studio: StudioAPI = {
   feedbackPicture: (input) => invoke('feedbackPicture', input),
   cardFeedback: (input) => invoke('cardFeedback', input),
   removeCardFeedbackPicture: (input) => invoke('removeCardFeedbackPicture', input),
+  starterCards: (input) => invoke('starterCards', input),
   onFeedbackRound: (callback) => {
     const listener = () => callback();
     ipcRenderer.on('studio:feedback-round', listener);

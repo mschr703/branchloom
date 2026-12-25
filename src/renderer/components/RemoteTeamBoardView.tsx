@@ -1,5 +1,6 @@
 import type { LanguagePreference } from '../language';
 import { BoardTools } from './BoardTools';
+import { StarterPackButton } from './StarterPack';
 import { ActiveFilters, FilterBar } from './FilterMenu';
 import { boardLabels, boardCount } from '../board-language';
 import { failureText, isTransportOutage, isUnanswered } from '../failure-text';
@@ -176,6 +177,7 @@ interface RemoteTeamBoardProps {
   teamReviewFocus?: { cardId: string; requestId: string; token: number } | null;
   /** The prompt list belongs to the app, its button to the board's own actions. */
   prompts?: ReactNode;
+  onStarterPack?: () => void;
 }
 
 export function SharedCardSummary({ card, ended, members, memberId, observedAt, people, offline = false, language = 'de' }: {
@@ -220,7 +222,7 @@ function RemoteProjectBoard(props: RemoteTeamBoardProps) {
 }
 
 function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId: pinnedReader, projectName, onTeam, onOpenChat, talk, onOpenBrowser, onOpenHistory, onOpenWhiteboard, teamPresence, onRefused,
-  focusCardId, focusToken, focusStart, prompts, teamReviewFocus, initialCardId, restart, registerLeaveGuard, onOpenDesignProofs }: RemoteTeamBoardProps & {
+  focusCardId, focusToken, focusStart, prompts, onStarterPack, teamReviewFocus, initialCardId, restart, registerLeaveGuard, onOpenDesignProofs }: RemoteTeamBoardProps & {
     initialCardId?: string; restart: (cardId?: string) => void;
   }) {
   const t = boardLabels(language), detailText = cardDetailLabels(language);
@@ -953,6 +955,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
               setLabelsOpen(true);
             }}><Tag size={16} aria-hidden />{projectLabelText(language)('title')}</button>}
             <BoardSizeButton language={language} />
+            {onStarterPack && ownMemberId && !offline && rights?.canCreateCard && !rights.archived && <StarterPackButton menu onOpen={onStarterPack} />}
             {archiveScope && <TeamCardArchive key={'archive:' + archiveScope.expectedMemberId} scope={archiveScope} language={language}
               disabled={!canManage || queueRuns || selection.selecting || positions.busy || moving} pending={board?.pendingArchiveRequests}
               onSaved={() => { void reload().catch(() => undefined); }} />}
@@ -1110,7 +1113,8 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
                 next={canReorder && canSwap(next) ? next : undefined}
                 reorder={(other, direction) => void positions.reorder(card, other, direction, column.name)} />}
           </div>}</ReviewTarget>;
-        }}</ColumnCards>{cards.length === 0 ? <p className="empty-column">{filtered ? t('noCards') : column.purpose ?? t('empty')}</p> : null}</div>
+        }}</ColumnCards>{cards.length === 0 ? <p className="empty-column">{filtered ? t('noCards') : column.purpose ?? t('empty')}</p> : null}
+          {onStarterPack && !filtered && !board.cards.length && column === board.columns[0] && ownMemberId && !offline && rights?.canCreateCard && <StarterPackButton onOpen={onStarterPack} />}</div>
         {showCreate && <footer className="column-footer">
           <button type="button" className="column-add-task" aria-label={t('addCardIn', column.name)}
             disabled={!createReady} onClick={addHere}><Plus size={17} aria-hidden /> {t('addTaskFooter')}</button>

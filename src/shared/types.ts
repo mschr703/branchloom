@@ -1061,6 +1061,7 @@ export interface StudioAPI {
   acknowledgeGuestInboxComment(input: AcknowledgeGuestInboxComment): Promise<void>;
   reviewRules(projectId: string): Promise<ReviewRule[]>;
   createReviewRuleFromComment(input: CreateReviewRuleFromComment): Promise<ReviewRule>;
+  addStarterRules(input: import('./review-rules').AddStarterRules): Promise<ReviewRule[]>;
   updateReviewRule(input: UpdateReviewRule): Promise<ReviewRule>;
   deleteReviewRule(input: { projectId: string; id: string }): Promise<void>;
   reviewCardConflicts(cardId: string): Promise<ConflictRadarResult>;
@@ -1158,6 +1159,7 @@ export interface StudioAPI {
   feedbackPicture(input: { roundId: string; pictureId: string } | (import('./feedback-round').CardFeedbackScope & { pictureId: string })): Promise<Uint8Array>;
   cardFeedback(input: import('./feedback-round').CardFeedbackScope): Promise<import('./feedback-round').CardFeedbackPicture[]>;
   removeCardFeedbackPicture(input: import('./feedback-round').CardFeedbackScope & { pictureId: string }): Promise<import('./feedback-round').CardFeedbackPicture[]>;
+  starterCards(input: import('./starter-pack').StarterCardsCall): Promise<import('./starter-pack').StarterCards>;
   onFeedbackRound(callback: () => void): () => void;
   speechSetup(): Promise<import('./speech-models').SpeechSetup>;
   loadSpeechModel(id: import('./speech-models').SpeechModelId): Promise<void>;

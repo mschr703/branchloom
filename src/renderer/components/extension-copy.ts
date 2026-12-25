@@ -115,3 +115,4 @@ const copy = {
   requireNewer: row('Version {version} verlangen','Require version {version}','Exiger la version {version}','要求版本 {version}','Требовать версию {version}'),
 };
 export const extensionCopy = (language: LanguagePreference) => (key: keyof typeof copy) => copy[key][language];
+export const extensionFailures = { unsupported: 'projectUnsupported', changed: 'changedElsewhere', unsafe: 'unsafe', full: 'full', denied: 'denied', failed: 'taskFailed' } as const satisfies Record<string, keyof typeof copy>;

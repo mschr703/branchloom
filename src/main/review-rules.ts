@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
-import type { CreateReviewRuleFromComment, ReviewRule, ReviewRuleSource, UpdateReviewRule } from '../shared/review-rules';
+import type { AddStarterRules, CreateReviewRuleFromComment, ReviewRule, ReviewRuleSource, UpdateReviewRule } from '../shared/review-rules';
+import { MAX_STARTER_RULES } from '../shared/starter-pack';
 import type { StudioStore } from './store';
 
 const MAX_RULES = 30;
@@ -13,19 +14,30 @@ type SourceRow = { project_id: string; body: string; source_label: string };
 const ruleOf = (row: RuleRow): ReviewRule => ({ id: row.id, projectId: row.project_id, body: row.body, enabled: row.enabled === 1,
   sourceKind: row.source_kind, sourceId: row.source_id, sourceLabel: row.source_label, createdAt: row.created_at, updatedAt: row.updated_at });
 
-export function installReviewRules(db: Database.Database): void {
-  db.exec(`CREATE TABLE IF NOT EXISTS review_rules (
+const table = (name: string) => `CREATE TABLE IF NOT EXISTS ${name} (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     body TEXT NOT NULL, enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
-    source_kind TEXT NOT NULL CHECK(source_kind IN ('plan','diff')),
+    source_kind TEXT NOT NULL CHECK(source_kind IN ('plan','diff','starter')),
     source_id TEXT NOT NULL, source_label TEXT NOT NULL,
     created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
     UNIQUE(source_kind, source_id)
-  );
-  CREATE INDEX IF NOT EXISTS idx_review_rules_project ON review_rules(project_id, updated_at DESC);`);
+  )`;
+
+export function installReviewRules(db: Database.Database): void {
+  const saved = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'review_rules'").pluck().get() as string | undefined;
+  // The first version of the table refuses rules of a starter pack. SQLite can only change that with a new table.
+  if (saved && !saved.includes("'starter'")) db.transaction(() => {
+    db.exec(`${table('review_rules_next')};
+      INSERT INTO review_rules_next (id, project_id, body, enabled, source_kind, source_id, source_label, created_at, updated_at)
+        SELECT id, project_id, body, enabled, source_kind, source_id, source_label, created_at, updated_at FROM review_rules ORDER BY rowid;
+      DROP TABLE review_rules;
+      ALTER TABLE review_rules_next RENAME TO review_rules`);
+  }).immediate();
+  else db.exec(table('review_rules'));
+  db.exec('CREATE INDEX IF NOT EXISTS idx_review_rules_project ON review_rules(project_id, updated_at DESC)');
 }
 
-function sourceFor(store: StudioStore, kind: ReviewRuleSource, id: string): SourceRow | undefined {
+function sourceFor(store: StudioStore, kind: CreateReviewRuleFromComment['sourceKind'], id: string): SourceRow | undefined {
   if (kind === 'plan') return store.db.prepare(`SELECT p.project_id, c.body,
     'Planzeile ' || c.line || ': ' || substr(c.text, 1, 100) AS source_label
     FROM plan_comments c JOIN reviewed_plans p ON p.id = c.plan_id WHERE c.id = ?`).get(id) as SourceRow | undefined;
@@ -61,6 +73,19 @@ export function createReviewRuleFromComment(store: StudioStore, input: CreateRev
     store.db.prepare('INSERT INTO review_rules VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?)')
       .run(id, input.projectId, body, input.sourceKind, input.sourceId, source.source_label, at, at);
     return ruleOf(store.db.prepare('SELECT * FROM review_rules WHERE id = ?').get(id) as RuleRow);
+  })();
+}
+
+/** The newest rule stands first and reaches agents first, so the most important one is written last. */
+export function addStarterRules(store: StudioStore, input: AddStarterRules): ReviewRule[] {
+  if (!input || typeof input.projectId !== 'string' || !Array.isArray(input.rules) || input.rules.length > MAX_STARTER_RULES) throw new Error('Ungültige Projektregel.');
+  return store.db.transaction(() => {
+    const known = new Set(listReviewRules(store, input.projectId).map(({ body }) => body));
+    const rules = [...new Set(input.rules.map(checkedBody))].filter(body => !known.has(body));
+    if (known.size + rules.length > MAX_RULES) throw new Error('Maximal 30 Projektregeln. Alte Regeln zuerst entfernen.');
+    const at = new Date().toISOString(), add = store.db.prepare("INSERT INTO review_rules VALUES (?, ?, ?, 1, 'starter', ?, '', ?, ?)");
+    for (const body of rules.reverse()) { const id = randomUUID(); add.run(id, input.projectId, body, id, at, at); }
+    return listReviewRules(store, input.projectId);
   })();
 }
 

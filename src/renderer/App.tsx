@@ -35,6 +35,7 @@ import { CommandTerminalView } from './components/CommandTerminalView';
 import { TerminalLauncher } from './components/TerminalLauncher';
 import { QuickPrompts, type PromptRun } from './components/QuickPrompts';
 import { FeedbackRound, FeedbackRoundEntry } from './components/FeedbackRound';
+import { StarterPack } from './components/StarterPack';
 import { MilestonesView } from './components/MilestonesView';
 import { SearchPalette, TeamSearchPalette } from './components/SearchPalette';
 import { ActivityView } from './components/ActivityView';
@@ -185,6 +186,8 @@ export function App() {
   }, []);
   const [extensionsOpen, setExtensionsOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
+  /** Page whose starter pack is on screen. */
+  const [starterPage, setStarterPage] = useState<string | null>(null);
   const [projectDetailsOpen, setProjectDetailsOpen] = useState(false);
   const [deviceRunsOpen, setDeviceRunsOpen] = useState(false);
   const [libraryTarget, setLibraryTarget] = useState<LibraryTarget>();
@@ -877,7 +880,7 @@ export function App() {
     if (resumeSetup.current) {
       identity.open({ ...resumeSetup.current, projectId: created.id });
       resumeSetup.current = null;
-    }
+    } else setStarterPage(created.id);
   }
 
   async function exportProjectPackage() {
@@ -1195,6 +1198,7 @@ export function App() {
         agent: item.agentName, card: item.cardTitle }))}
     onManager={openPrivatePrompt} onRun={openRunPrompt} /> : null;
   const feedbackScope = remoteBoard ? accessLost ? undefined : extensionProject : localSnapshot ? { projectId: localSnapshot.project.id } : undefined;
+  const showStarter = feedbackScope && !activeTeamProject?.archived ? () => setStarterPage(pageKey) : undefined;
   const feedbackColumns = localSnapshot && [...localSnapshot.columns].sort((a, b) => a.position - b.position)
     .map(column => ({ id: column.id, name: column.name, starts: column.autoStart || queueTakesFrom(localSnapshot.queue.state, column) }));
   const settings = { language, onLanguageChange: setLanguage, theme, onThemeChange: setTheme, onNavigate: setView, initialSection: settingsTarget.section, initialTarget: settingsTarget.target };
@@ -1230,7 +1234,7 @@ export function App() {
       ? teamProofFocus.cardId : undefined;
     return {
       ...common,
-      board: () => <RemoteTeamBoardView {...target} language={language} prompts={quickPrompts(true)} teamReviewFocus={teamReviewFocus} teamPresence={teammates}
+      board: () => <RemoteTeamBoardView {...target} language={language} prompts={quickPrompts(true)} onStarterPack={showStarter} teamReviewFocus={teamReviewFocus} teamPresence={teammates}
         onRefused={teamProjects.refresh} onOpenHistory={openCardHistory}
         registerLeaveGuard={register.board}
         onOpenDesignProofs={!scope.expectedMemberId || accessLost ? undefined : (cardId, memberId) => {
@@ -1272,7 +1276,7 @@ export function App() {
         openTeamDiscussion({ workspaceId: selectedWorkspace, projectId: snapshot.project.id, memberId, topicCardId: cardId, runId })} />;
     return {
       ...common,
-      board: () => <BoardView prompts={quickPrompts(true)} onTeamCardChanged={refresh} teamReviewFocus={teamReviewFocus} key={snapshot.project.id} snapshot={snapshot} mutate={mutate} openCard={navigationTarget?.kind === 'card' ? navigationTarget : null} decisionCount={decisionStatus?.count ?? null} decisionHasMore={decisionStatus?.hasMore} onNavigate={setView} onOpenQueue={navigateToQueue} onOpenIdea={(id) => { setIdeaOpenId(id); setView('ideas'); }} onOpenWhiteboard={(nodeId) => { setWhiteboardOpenNodeId(nodeId); setView('whiteboard'); }} onOpenDesignOverview={() => { setDesignCardId(null); setView('design'); }} onOpenDesign={(cardId) => { setDesignCardId(cardId); setView('design'); }} onOpenBrowser={() => setView('browser')} onOpenQaReport={navigateToQaReport} language={language} resumeTaskDraft={taskDraftReturn?.projectId === snapshot.project.id ? taskDraftReturn.draft : null} onResumeTaskDraftConsumed={() => setTaskDraftReturn(null)} onTaskDraftOpenAgents={(draft) => { setTaskDraftReturn({ projectId: snapshot.project.id, draft }); setView('agents'); }}
+      board: () => <BoardView prompts={quickPrompts(true)} onStarterPack={showStarter} onTeamCardChanged={refresh} teamReviewFocus={teamReviewFocus} key={snapshot.project.id} snapshot={snapshot} mutate={mutate} openCard={navigationTarget?.kind === 'card' ? navigationTarget : null} decisionCount={decisionStatus?.count ?? null} decisionHasMore={decisionStatus?.hasMore} onNavigate={setView} onOpenQueue={navigateToQueue} onOpenIdea={(id) => { setIdeaOpenId(id); setView('ideas'); }} onOpenWhiteboard={(nodeId) => { setWhiteboardOpenNodeId(nodeId); setView('whiteboard'); }} onOpenDesignOverview={() => { setDesignCardId(null); setView('design'); }} onOpenDesign={(cardId) => { setDesignCardId(cardId); setView('design'); }} onOpenBrowser={() => setView('browser')} onOpenQaReport={navigateToQaReport} language={language} resumeTaskDraft={taskDraftReturn?.projectId === snapshot.project.id ? taskDraftReturn.draft : null} onResumeTaskDraftConsumed={() => setTaskDraftReturn(null)} onTaskDraftOpenAgents={(draft) => { setTaskDraftReturn({ projectId: snapshot.project.id, draft }); setView('agents'); }}
         teamPresence={navigationPresence?.projectId === projectId && navigationPresence.workspaceId === selectedWorkspace ? navigationPresence.members : []}
         onOpenTeamCard={selectedWorkspace ? (id) => openCardChat(id, 'team') : undefined}
         onOpenHistory={openCardHistory}
@@ -1443,6 +1447,8 @@ export function App() {
             current={view === 'terminal' && !resultPage} disabled={accessLost} onOpen={() => setView('terminal')} />}
           {feedbackScope && <FeedbackRound key={'feedback:' + pageKey} scope={feedbackScope} columns={feedbackColumns ?? undefined} disabled={teamEntryBusy} open={feedbackOpen} onOpen={setFeedbackOpen} onOpenCard={openFeedCard}
             onVoiceSettings={() => openSettings('voice')} onCreated={message => { setNotice(message); setTeamEpoch(value => value + 1); void refresh().catch(reason => setError(messageOf(reason))); }} />}
+          {feedbackScope && <StarterPack key={'starter:' + pageKey} scope={feedbackScope} shared={sharedExtensions} open={starterPage === pageKey} onOpen={open => setStarterPage(open ? pageKey : null)}
+            onExtensions={() => setExtensionsOpen(true)} onChanged={message => { if (message) setNotice(message); setTeamEpoch(value => value + 1); void refresh().catch(reason => setError(messageOf(reason))); }} />}
           {quickPrompts(false)}
           <HeaderTools language={language} active={!!selectedProject}>
             {selectedProject && <>

@@ -3,7 +3,7 @@ import type { UntestedResult } from '../shared/integration-evidence';
 import type { StudioStore } from './store';
 
 /** What `npm init` writes. It is a note, not a test. */
-const NO_TEST = /no test specified/i;
+export const NO_TEST = /no test specified/i;
 
 function git(cwd: string, args: string[]): { output: string; status: number } {
   const result = spawnSync('git', ['-c', 'core.fsmonitor=false', ...args], { cwd, encoding: 'utf8', timeout: 30_000, maxBuffer: 8 * 1024 * 1024, windowsHide: true,

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { RoleScope } from '../shared/custom-roles';
-import { pinned, skillKey, type CatalogSkill, type CatalogView, type PinnedSkill, type ProjectSkill, type SkillFailure, type SkillLibraryRequest, type SkillLibraryResponse, type SkillPage } from '../shared/skill-library';
+import { pinned, skillKey, type CatalogSkill, type CatalogView, type PinnedSkill, type ProjectSkill, type SkillFailure, type SkillLibraryRequest, type SkillLibraryResponse, type SkillPage, type SkillPreview, type SkillSourceRequest } from '../shared/skill-library';
 import type { TeamExtensionItem } from '../shared/team-extensions';
 import type { SharedExtensions } from './team-extensions';
 
@@ -17,6 +17,29 @@ export const openSkillPage = (page: SkillPage) => { void askSkills({ action: 'op
 export const sharedSkillItem = (skill: PinnedSkill): Extract<TeamExtensionItem, { kind: 'agent-skill' }> => ({ kind: 'agent-skill', ...pinned(skill) });
 export const sharedSkillEntry = (shared: SharedExtensions | undefined, skill: Pick<PinnedSkill, 'repository' | 'path'>) =>
   shared?.list?.entries.find(({ item }) => item.kind === 'agent-skill' && skillKey(item) === skillKey(skill));
+
+type Loaded = { preview: SkillPreview } | { error: SkillFailure };
+/** GitHub answers quicker to a few questions at once, and a pack stays readable while it loads. */
+const AT_ONCE = 4;
+/** The exact texts of these skills in their order. `retry` asks again for those that failed. */
+export function useSkillPreviews(project: RoleScope | undefined, sources: readonly SkillSourceRequest[]): { answers: (Loaded | undefined)[]; retry: () => void } {
+  const [loaded, setLoaded] = useState<ReadonlyMap<string, Loaded>>(new Map()), [turn, setTurn] = useState(0), keys = sources.map(source => JSON.stringify(source));
+  useEffect(() => {
+    let live = true;
+    const waiting = sources.filter((_, index) => { const known = loaded.get(keys[index]!); return !known || 'error' in known; });
+    const next = async (): Promise<void> => {
+      const source = waiting.shift();
+      if (!source || !live) return;
+      const answer = await askSkills({ action: 'preview', scope: project ?? null, source }, 'preview');
+      if (live) setLoaded(old => new Map(old).set(JSON.stringify(source), answer));
+      return next();
+    };
+    for (let index = 0; index < AT_ONCE; index += 1) void next();
+    return () => { live = false; };
+  }, [keys.join(), turn]);
+  const retry = useCallback(() => { setLoaded(old => new Map([...old].filter(([, answer]) => 'preview' in answer))); setTurn(count => count + 1); }, []);
+  return { answers: keys.map(key => loaded.get(key)), retry };
+}
 
 /** Who already has it in this project, and whether that is this very version. */
 export interface SkillUse { by: 'all' | 'mine'; digest: string }

@@ -9,6 +9,7 @@ import { finishedWork, type FinishedWork } from './finished-work';
 import { assertAtRest, endsLook, missingWork } from './finished-work-guard';
 import { configuredScript, integrationEvidence, integrationScriptDefinition, runNpm } from './integration-evidence';
 import type { StudioStore } from './store';
+import { NO_TEST } from './untested-result';
 import type { EndedTest } from './test-review-material';
 
 const KEPT = 10;
@@ -36,9 +37,11 @@ function scriptNames(folder: string): string[] {
 /** `chosen` is what the project says: a fingerprint, 'off', or null as long as nobody decided. Then the approval of the queue counts. */
 export function testApproval(store: StudioStore, projectId: string, chosen: string | null): TestApproval {
   const { path } = store.project(projectId), scripts = scriptNames(path), script = scripts.length ? configuredScript(store, projectId) : null, command = testCommand(path, script);
+  const offer = !script && scripts.includes('test') ? testCommand(path, 'test') : null;
   const queue = store.db.prepare('SELECT auto_test_script_hash FROM project_queues WHERE project_id = ? AND auto_test = 1').pluck().get(projectId) as string | null | undefined;
   const approved = chosen ?? queue ?? 'off';
-  return { state: !command || approved === 'off' ? 'off' : approved === command.fingerprint ? 'on' : 'changed', script, command, scripts };
+  return { state: !command || approved === 'off' ? 'off' : approved === command.fingerprint ? 'on' : 'changed', script, command, scripts,
+    ...(offer && !NO_TEST.test(offer.steps.join('\n')) && { offer }) };
 }
 
 export function installCardTests(db: Database.Database): void {

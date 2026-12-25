@@ -91,6 +91,7 @@ import { startPictures, sweepCardPictures } from './card-feedback';
 import { startFeedback } from './feedback-app';
 import { ProjectStyleService } from './project-style-service';
 import type { FeedbackService } from './feedback-service';
+import { StarterPack } from './starter-pack';
 import { ProjectExtensions } from './project-extensions';
 import { SkillService } from './skill-service';
 import { projectChatSettings, requireProjectRecipient } from './project-chat-recipient';
@@ -216,7 +217,7 @@ import { acknowledgeGuestInboxComment, acknowledgeQaInboxReport, acknowledgeRevi
 import { agentQuestionDecisionCount, agentQuestions, answerAgentQuestions } from './agent-questions';
 import { globalInboxItems } from './global-inbox';
 import { acceptReviewedPlan, createPlanComment, listPlanComments, listReviewedPlans, reviseReviewedPlan, saveReviewedPlan } from './plan-review';
-import { createReviewRuleFromComment, deleteReviewRule, listReviewRules, updateReviewRule } from './review-rules';
+import { addStarterRules, createReviewRuleFromComment, deleteReviewRule, listReviewRules, updateReviewRule } from './review-rules';
 import { reviewCardWorktreeConflicts, reviewProjectConflicts } from './conflict-radar';
 import { basisResumeRestrictions } from './worktree-basis-receipts';
 import { advanceCardBasis, reviewCardBasis } from './worktree-basis-update';
@@ -2396,6 +2397,7 @@ function installIpc(): void {
   bind('acknowledgeGuestInboxComment', (input: Parameters<StudioAPI['acknowledgeGuestInboxComment']>[0]) => acknowledgeGuestInboxComment(db, input));
   bind('reviewRules', (projectId: string) => listReviewRules(db, projectId));
   bind('createReviewRuleFromComment', (input: Parameters<StudioAPI['createReviewRuleFromComment']>[0]) => createReviewRuleFromComment(db, input));
+  bind('addStarterRules', (input: Parameters<StudioAPI['addStarterRules']>[0]) => addStarterRules(db, input));
   bind('updateReviewRule', (input: Parameters<StudioAPI['updateReviewRule']>[0]) => updateReviewRule(db, input));
   bind('deleteReviewRule', (input: Parameters<StudioAPI['deleteReviewRule']>[0]) => deleteReviewRule(db, input));
   bind('reviewCardConflicts', (cardId: string) => reviewCardWorktreeConflicts(db, cardId));
@@ -2683,6 +2685,8 @@ function installIpc(): void {
   bind('feedbackPicture', (input: Parameters<StudioAPI['feedbackPicture']>[0]) => feedback!.picture(input));
   bind('cardFeedback', (input: Parameters<StudioAPI['cardFeedback']>[0]) => feedback!.cardPictures(input));
   bind('removeCardFeedbackPicture', (input: Parameters<StudioAPI['removeCardFeedbackPicture']>[0]) => feedback!.removeCardPicture(input));
+  const starterPack = new StarterPack({ store: db, remote: teamRemoteClient, boardChanged: projectId => queueEngine.onBoardChanged(projectId) });
+  bind('starterCards', (input: Parameters<StudioAPI['starterCards']>[0]) => starterPack.cards(input));
   bind('speechSetup', () => speech.setup());
   bind('loadSpeechModel', speech.load);
   bind('cancelSpeechModel', speech.cancel);

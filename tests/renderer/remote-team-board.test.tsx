@@ -279,6 +279,24 @@ it.each(['viewer', 'editor', 'read-only admin', 'old server', 'old client', 'arc
   },
 );
 
+it.each([['admin', true, true], ['admin without plans', false, false], ['editor', true, false]] as const)('offers the starter pack in an empty board to %s only with the right to create cards', async (who, canAcceptPlan, offered) => {
+  const view = setup(true, false, false, who === 'editor' ? who : 'admin', { canAcceptPlan }), onStarterPack = vi.fn();
+  Object.assign(window.studio, { starterCards: vi.fn() });
+  const show = (cards: typeof board.cards) => {
+    view.teamBoard.mockResolvedValue({ ...board, cards });
+    return act(async () => view.root.render(<RemoteTeamBoardView key={cards.length} workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} onStarterPack={onStarterPack} />));
+  };
+  const inMenu = () => [...view.host.querySelectorAll<HTMLButtonElement>('.board-more-tools button')].find(item => item.textContent === 'Startpaket');
+  try {
+    await show([]);
+    expect(!!view.host.querySelector('.starter-offer')).toBe(offered); expect(!!inMenu()).toBe(offered);
+    await act(async () => view.host.querySelector<HTMLButtonElement>('.starter-offer')?.click());
+    expect(onStarterPack).toHaveBeenCalledTimes(offered ? 1 : 0);
+    await show(board.cards);
+    expect(view.host.querySelector('.starter-offer')).toBeNull(); expect(!!inMenu()).toBe(offered);
+  } finally { await view.cleanup(); }
+});
+
 it.each(['admin', 'viewer'])('shows all columns to %s and lets only owner and admin change them together', async role => {
   const dialogs = HTMLDialogElement.prototype;
   Object.assign(dialogs, { showModal() { (this as unknown as HTMLDialogElement).open = true; }, close() { (this as unknown as HTMLDialogElement).open = false; } });
