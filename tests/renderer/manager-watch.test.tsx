@@ -216,6 +216,31 @@ describe('what the manager reports', () => {
     expect([...host.querySelectorAll('.project-chat-turn')].map(item => item.classList.contains('manager-news'))).toEqual([true, false, false]);
   });
 
+  it('shows where a report begins, and the end again once the person writes', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const spies = [vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(4_000),
+      vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockImplementation(function (this: HTMLElement) { return 300 * ([...this.parentElement!.children].indexOf(this) + 1); })];
+    try {
+      let reports: WatchReport[] = [];
+      const { host } = await shown({}, { more: { managerWatch: vi.fn(async (): Promise<WatchOverview> => ({ order: order(), reports, paused: false, shared: false })) } });
+      const feed = host.querySelector('.project-chat-feed')!, next = () => act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      await write(host, 'Hallo');
+      await send(host);
+      expect(feed.scrollTop).toBe(4_000);
+      reports = [report({ cards: [gaps] })];
+      await next();
+      // Behind a question and its answer. The summary is its first line.
+      expect(host.querySelectorAll('.project-chat-turn')[2]!.className).toContain('manager-news');
+      expect(feed.scrollTop).toBe(880);
+      reports = [report({ id: 2, cards: [gaps] }), ...reports];
+      await next();
+      expect(feed.scrollTop).toBe(1_180);
+      await write(host, 'Danke');
+      await send(host);
+      expect(feed.scrollTop).toBe(4_000);
+    } finally { vi.useRealTimers(); for (const spy of spies) spy.mockRestore(); }
+  });
+
   it('keeps read and quiet looks out of the chat', async () => {
     const { host, api } = await shown({ order: order(), reports: [report({ id: 3, state: 'quiet' }), report({ id: 2, seen: true, cards: [gaps] })] });
     expect(host.querySelector('.manager-news')).toBeNull();

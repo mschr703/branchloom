@@ -228,7 +228,8 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
   useEffect(() => {
     const feed = transcript.current;
     if (!feed || !active) return;
-    if (ideaDraft || draft) {
+    // A report says the most important first, so it is read from its beginning.
+    if (ideaDraft || draft || feed.querySelector('.manager-news:last-child')) {
       const current = feed.querySelector<HTMLElement>('.project-chat-turn:last-child, .project-chat-idea-draft, .project-chat-draft');
       if (current) feed.scrollTop = Math.max(0, current.offsetTop - 20);
     } else feed.scrollTop = feed.scrollHeight;

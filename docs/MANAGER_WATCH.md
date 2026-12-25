@@ -52,7 +52,7 @@ The manager judges every criterion, or up to four points that it takes from a ca
 
 A card counts as **passt** only if every point is proven that way and no test failed. This is a reading of the material, not a test of the running app and not an acceptance. The criteria on the card show the last check with its time. They keep their own [references](CARD_ACCEPTANCE.md#belege).
 
-A report with news stands in the chat at the place where it arrived. Earlier reports stay under **Regelmäßig nachschauen**, the last ten of them.
+A report with news stands in the chat at the place where it arrived. The chat then shows its beginning, also when the report is longer than the window. Earlier reports stay under **Regelmäßig nachschauen**, the last ten of them.
 
 ## Limits
 
