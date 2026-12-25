@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { RESULT_NEEDS_TEST, type TeamResultLook, type TeamResultTest } from '../../src/shared/team-result-adoption';
+import type { TeamResultLook, TeamResultTest } from '../../src/shared/team-result-adoption';
 import { TeamResultAdoption } from '../../src/renderer/components/TeamResultAdoption';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
 
@@ -77,12 +77,18 @@ it('warns without a test and still needs both clicks', async () => {
   expect(studio.adoptTeamResult).toHaveBeenCalledExactlyOnceWith({ ...target, token: 'one', confirm: true, untested: true });
 });
 
-it('says why the work of a colleague waits in a project without a test, and takes the name of another script', async () => {
-  studio.openTeamResult!.mockResolvedValue(look({ test: null, blocker: { reason: RESULT_NEEDS_TEST, files: [] } }));
-  await show();
-  expect(said()).toBe('Dieses Projekt hat keinen Test. Ergebnisse von anderen kannst du hier erst übernehmen, wenn es einen gibt.');
-  expect(button('Übernehmen')).toBeUndefined(); expect(button('Erneut prüfen')).toBeDefined(); expect(button('Nicht übernehmen')).toBeDefined();
-  expect(host.querySelector('.adoption-script input')).not.toBeNull();
+it('takes the name of another script while the project seems to have no test', async () => {
+  studio.openTeamResult!.mockResolvedValue(look({ test: null }));
+  await show(); await press('Übernehmen');
+  expect(host.querySelector('.adoption-script input')).toBeNull();
+  await press('Abbrechen');
+  studio.openTeamResult!.mockResolvedValue(look({ test: null, others: true }));
+  await show({ target: { ...target } }); await press('Übernehmen');
+  const input = host.querySelector<HTMLInputElement>('.adoption-script input')!;
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'check'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+  studio.openTeamResult!.mockResolvedValue(look({ test: { ...tested('open'), script: 'check' } }));
+  await act(async () => host.querySelector<HTMLFormElement>('.adoption-script')!.requestSubmit());
+  expect(studio.setTeamResultTestScript).toHaveBeenCalledExactlyOnceWith({ target, script: 'check' }); expect(studio.adoptTeamResult).not.toHaveBeenCalled();
 });
 
 it('holds the result back while its test fails, and takes another script', async () => {

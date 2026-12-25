@@ -4,9 +4,6 @@ import type { DiffPreview } from './diff-review';
 export type TeamResultSource = { transferId: string; runId?: undefined } | { runId: string; transferId?: undefined };
 export type TeamResultTarget = { workspaceId: string; projectId: string; cardId: string; expectedMemberId?: string } & TeamResultSource;
 
-/** The blocker in a project without a test, as long as its owner did not allow the work of colleagues without one. */
-export const RESULT_NEEDS_TEST = 'Results of colleagues need a test in this project.';
-
 export interface TeamResultTest {
   script: string;
   /** What the script runs when the result itself changed that. Nobody has seen it yet. */
@@ -32,6 +29,8 @@ export interface TeamResultLook extends DiffPreview {
   blocker: { reason: string; files: string[] } | null;
   /** Without one nothing says whether the project still works afterwards. */
   test: TeamResultTest | null;
+  /** The project has no test, but other scripts, and one of them could be it. */
+  others?: true;
 }
 
 export interface AdoptTeamResult { token: string; confirm: true; /** Somebody read that no test looked at it. */ untested?: boolean }

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, isAbsolute, join, resolve } from 'node:path';
 import type Database from 'better-sqlite3';
 import { FULL_CARD_DIFF, type CardDiffView, type ExpandCardDiff, type ExpandedCardDiff } from '../shared/diff-review';
-import { RESULT_NEEDS_TEST, type AdoptedTeamResult, type AdoptTeamResult, type TeamResultLook, type TeamResultTarget, type TeamResultTest } from '../shared/team-result-adoption';
+import type { AdoptedTeamResult, AdoptTeamResult, TeamResultLook, TeamResultTarget, TeamResultTest } from '../shared/team-result-adoption';
 import { checkedDiffPaths, checkedDiffView, DiffTooLarge, expandChanges, MAX_NEW_FILES, readCommit, readFittingChanges, type DiffGit } from './diff-review';
 import { withoutHooks } from './divergent-integration';
 import { copyGitIndex } from './git-index-copy';
@@ -138,6 +138,10 @@ function scriptIn(git: Git, tree: string, script: string): ReturnType<typeof int
   const json = fileIn(git, tree, 'package.json');
   try { return json ? integrationScriptDefinition(json, script) : null; } catch { return null; }
 }
+/** Whether the project has scripts at all besides the one that npm calls its test. */
+function otherScripts(git: Git, tree: string): boolean {
+  try { return Object.keys((JSON.parse(fileIn(git, tree, 'package.json') ?? '{}') as { scripts?: object }).scripts ?? {}).some(name => name !== 'test'); } catch { return false; }
+}
 /** npm writes this into every new package.json. */
 const placeholder = (body: string) => /no test specified/.test(body);
 
@@ -187,8 +191,6 @@ interface Dependencies {
   appDataDirectory: string;
   worktreeBase: string;
   db: Database.Database;
-  /** Whether work of a colleague may go into a project that has no test, after a warning. */
-  untestedColleagues: boolean;
   /** Git moves a branch for one result at a time. */
   busy: (repositoryKey: string) => boolean;
 }
@@ -288,10 +290,9 @@ export class TeamResultAdoption {
       const { raw, files } = readFittingChanges(diff, range, view.ignoreWhitespace);
       const token = sha(JSON.stringify([input.workspaceId, input.projectId, input.cardId, input.transferId ?? input.runId, root, branch, target, head, joined.tree, joined.conflicts]));
       const test = adopted || joined.conflicts.length ? null : this.testOf(input, git, target, joined.tree, token);
-      const untested = source.foreign && !test && !joined.conflicts.length && !this.given.untestedColleagues;
-      const blocker = adopted ? null : open?.blocker ?? blockerOf(root, branch, git, source, target, joined) ?? (untested ? { reason: RESULT_NEEDS_TEST, files: [] } : null);
+      const blocker = adopted ? null : open?.blocker ?? blockerOf(root, branch, git, source, target, joined);
       const look: TeamResultLook = { ...view, from: range[0]!, head: readCommit(diff, head).head, fingerprint: sha(token + raw), files, token, adopted, branch,
-        joined: joined.joined, conflicts: joined.conflicts, blocker, test };
+        joined: joined.joined, conflicts: joined.conflicts, blocker, test, ...(!adopted && !test && otherScripts(git, joined.tree) && { others: true }) };
       return { look, answer: work(look, diff, range, place, { ...source, head }, joined) };
     });
     // The server did not hear about it the last time.
@@ -304,7 +305,8 @@ export class TeamResultAdoption {
     return (this.given.db.prepare('SELECT script_name AS name FROM team_result_test_scripts WHERE workspace_id = ? AND project_id = ?').get(workspaceId, projectId) as { name: string } | undefined)?.name ?? 'test';
   }
   private testOf(input: TeamResultTarget, git: Git, target: string, tree: string, token: string): TeamResultTest | null {
-    const script = this.script(input), before = scriptIn(git, target, script), after = scriptIn(git, tree, script), body = after?.body ?? '';
+    // A name that no state knows must not make the usual test disappear.
+    const named = this.script(input), script = scriptIn(git, target, named) || scriptIn(git, tree, named) ? named : 'test', before = scriptIn(git, target, script), after = scriptIn(git, tree, script), body = after?.body ?? '';
     if ((!before || placeholder(before.body)) && (!after || placeholder(body))) return null;
     const found = this.evidence.get(token), changed = before?.lifecycleHash === after?.lifecycleHash ? null : [after?.pre, body, after?.post].filter(Boolean).join('\n');
     return { script, changed, state: found?.state ?? 'open', output: found?.state === 'running' ? '' : found?.output ?? '' };

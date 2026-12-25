@@ -29,7 +29,7 @@ function commit(cwd: string, files: Record<string, string>, message = 'work') {
 const lines = (change: Record<number, string> = {}) => Array.from({ length: 30 }, (_, index) => change[index] ?? `line ${index}`).join('\n') + '\n';
 
 /** Mara owns the project, Nino worked on a card on another device. Every folder and every commit is real, only the server is not. */
-async function team(start: Record<string, string> = {}, untestedColleagues = true) {
+async function team(start: Record<string, string> = {}) {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-result-adoption-')), db = new Database(':memory:');
   open.push({ root, db });
   const project = join(root, 'mara'), data = join(root, 'mara-data'), worktrees = join(root, 'mara-worktrees'), ninoData = join(root, 'nino-data');
@@ -55,7 +55,7 @@ async function team(start: Record<string, string> = {}, untestedColleagues = tru
     }),
     memberRunForCard: vi.fn(async ({ cardId: id }: { cardId: string }) => [...runs.values()].find(run => run.cardId === id) ?? null),
   };
-  const adoption = new TeamResultAdoption({ remote: remote as never, device, appDataDirectory: data, worktreeBase: worktrees, db, untestedColleagues, busy: () => false });
+  const adoption = new TeamResultAdoption({ remote: remote as never, device, appDataDirectory: data, worktreeBase: worktrees, db, busy: () => false });
 
   const run = (actorId: string, deviceId: string, at = base): TeamMemberRun => ({ id: randomUUID(), workspaceId, projectId, cardId, actorId, deviceId, mutationId: randomUUID(), cardRevision: 0, baseCommit: at,
     cardTitle: 'Card', cardBrief: '', state: 'succeeded', createdAt: new Date().toISOString(), expiresAt: new Date().toISOString(), updatedAt: new Date().toISOString(), exitCode: 0, changedPaths: [] });
@@ -309,10 +309,27 @@ it('names what cannot come along from the folder of an own run', async () => {
   expect((await f.adoption.look(target)).blocker?.reason).toBe('Worktree hat nicht committete Änderungen.');
 });
 
-it('holds the work of a colleague back without a test as long as nobody allowed that, but never an own run', async () => {
-  const f = await team({}, false), theirs = await f.handOver({ 'new.txt': 'new\n' }), look = await f.adoption.look(theirs.target);
-  expect(look).toMatchObject({ test: null, blocker: { reason: 'Results of colleagues need a test in this project.', files: [] } });
-  await expect(f.adoption.adopt({ ...theirs.target, token: look.token, confirm: true, untested: true })).rejects.toThrow('need a test'); expect(f.head()).toBe(f.base);
-  const mine = f.ownRun({ 'mine.txt': 'mine\n' });
-  expect((await f.adoption.look(mine.target)).blocker).toBeNull();
+it('takes the work of a colleague into a project without a test only after a separate answer', async () => {
+  const f = await team(), { head, target } = await f.handOver({ 'new.txt': 'new\n' }), look = await f.adoption.look(target);
+  expect(look).toMatchObject({ test: null, blocker: null }); expect(look.others).toBeUndefined();
+  await expect(f.adoption.adopt({ ...target, token: look.token, confirm: true })).rejects.toThrow('needs an explicit confirmation'); expect(f.head()).toBe(f.base);
+  await f.adoption.adopt({ ...target, token: look.token, confirm: true, untested: true }); expect(f.head()).toBe(head);
+});
+
+it('says when another script of the project could be its test', async () => {
+  const f = await team({ 'package.json': JSON.stringify({ scripts: { check: 'node check.js' } }) }), { target } = await f.handOver({ 'new.txt': 'new\n' });
+  expect(await f.adoption.look(target)).toMatchObject({ test: null, blocker: null, others: true });
+  await f.adoption.setScript(target, 'check');
+  const chosen = await f.adoption.look(target);
+  expect(chosen.test).toMatchObject({ script: 'check', state: 'open' }); expect(chosen.others).toBeUndefined();
+  // Now there is a test, so the answer without one no longer counts.
+  await expect(f.adoption.adopt({ ...target, token: chosen.token, confirm: true, untested: true })).rejects.toThrow('has to pass'); expect(f.head()).toBe(f.base);
+});
+
+it('does not lose the test of the project through the name of a script that does not exist', async () => {
+  const f = await team({ 'package.json': JSON.stringify({ scripts: { test: 'node -e "process.exit(1)"' } }) }), { target } = await f.handOver({ 'new.txt': 'new\n' });
+  await f.adoption.setScript(target, 'tset');
+  const look = await f.adoption.look(target);
+  expect(look.test).toMatchObject({ script: 'test', state: 'open' });
+  await expect(f.adoption.adopt({ ...target, token: look.token, confirm: true, untested: true })).rejects.toThrow('has to pass'); expect(f.head()).toBe(f.base);
 });

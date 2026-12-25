@@ -561,7 +561,7 @@ function installIpc(): void {
     device: teamMemberDevice, outbox: memberBundleOutbox, remote: teamRemoteClient,
     worktreeBase: db.worktreeBase, appDataDirectory: userDataDirectory });
   const teamResults = new TeamResultAdoption({ remote: teamRemoteClient, device: teamMemberDevice, db: db.db,
-    appDataDirectory: userDataDirectory, worktreeBase: db.worktreeBase, untestedColleagues: false,
+    appDataDirectory: userDataDirectory, worktreeBase: db.worktreeBase,
     busy: key => !!db.db.prepare("SELECT 1 FROM integration_items WHERE repository_key = ? AND state = 'integrating'").get(key) });
   const memberTransferStore = new TeamMemberTransferStore(db.db, userDataDirectory);
   let memberReportRecoveryActive = false;

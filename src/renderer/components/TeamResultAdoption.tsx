@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Check, GitMerge } from 'lucide-react';
 import type { CardResult } from '../../main/team-member-results';
 import type { CardDiffView, ExpandCardDiff } from '../../shared/diff-review';
-import { RESULT_NEEDS_TEST, type TeamResultLook, type TeamResultTarget, type TeamResultTest } from '../../shared/team-result-adoption';
+import type { TeamResultLook, TeamResultTarget, TeamResultTest } from '../../shared/team-result-adoption';
 import { failureText } from '../failure-text';
 import { useUiLanguage } from '../ui-language';
 import { obstacleOf } from '../use-adoption';
@@ -160,9 +160,6 @@ export function TeamResultAdoption({ target, name, declined, active, offline, on
     text = /^(?:main|master)$/.test(branch) ? t('Dieses Ergebnis und dein Projekt ändern dieselben Stellen.') : t('Dieses Ergebnis und {0} ändern dieselben Stellen.', branch); alert = refusable = true;
     note = t('Am einfachsten: nicht übernehmen und die Karte vom neuen Stand aus noch einmal laufen lassen.');
     more = files(look.conflicts); buttons = other(a('again'), again);
-  } else if (look.blocker?.reason === RESULT_NEEDS_TEST) {
-    text = t('Dieses Projekt hat keinen Test. Ergebnisse von anderen kannst du hier erst übernehmen, wenn es einen gibt.');
-    alert = refusable = true; more = otherTest; buttons = main(a('again'), again);
   } else if (look.blocker) {
     const { reason, files: paths } = look.blocker;
     text = obstacleOf(reason) === 'target' ? a('openProjectFiles') : obstacleOf(reason) === 'commit' ? a('uncommitted') : checks.message(reason);
@@ -173,6 +170,7 @@ export function TeamResultAdoption({ target, name, declined, active, offline, on
     warning = !test && t('Dieses Projekt hat keinen Test. Niemand hat geprüft, ob danach noch alles läuft.');
     note = [look.joined && a('joined', branch), test && a('passed', test.script)].filter(Boolean).join(' ');
     buttons = <>{main(a('now'), () => void adopt(look), merge)}{other(a('cancel'), () => setStep('open'))}</>;
+    more = look.others && otherTest;
   } else if (test?.state === 'failed') {
     text = a('testFailed'); alert = wrong = refusable = true;
     buttons = main(a('testAgain'), () => void runTest(look));
