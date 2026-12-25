@@ -28,6 +28,7 @@ export function KnowledgeAtlasDetail({ node, data, alike, tones, team, language,
   for (const list of connected.values()) list.sort((a, b) => b.date.localeCompare(a.date));
   const similar = alike.flatMap(pair => { const other = pair.from === node.id ? byId.get(pair.to) : pair.to === node.id ? byId.get(pair.from) : undefined; return other ? [{ other, words: pair.words }] : []; });
   const meta = [node.kind === 'run' ? node.agent?.name : data.columns.find(column => column.id === node.column)?.name, node.state && stateName(language, node.state), node.date && when(node.date)].filter(Boolean);
+  const peopleOf = (part: 'assigned' | 'worked') => (data.people ?? []).filter(person => person[part].includes(node.id)).map(person => person.name).join(', ');
   const topics = [...node.area ? [node.area] : [], ...node.labels];
   const entry = (other: AtlasNode, note?: string) => <li key={other.id}><button type="button" onClick={() => onSelect(other.id)}>
     <i className="atlas-dot" data-kind={other.kind} data-tone={tones.get(other.id)} data-state={other.state} aria-hidden="true" /><span>{nameOf(other)}{note && <small>{note}</small>}</span></button></li>;
@@ -37,6 +38,7 @@ export function KnowledgeAtlasDetail({ node, data, alike, tones, team, language,
       <button type="button" className="icon-button" aria-label={t('close')} title={t('close')} onClick={onClose}><X size={16} aria-hidden="true" /></button></header>
     <h3>{node.title}</h3>
     {meta.length > 0 && <p className="atlas-meta">{meta.join(' · ')}</p>}
+    {(['assigned', 'worked'] as const).map(part => { const names = peopleOf(part); return names && <p key={part} className="atlas-meta">{t(part, names)}</p>; })}
     {topics.length > 0 && <p className="atlas-topics">{topics.map((topic, index) => <span key={index}>{topic}</span>)}</p>}
     {text ? <>{lead && <h4>{t(lead)}</h4>}<p className="atlas-text" data-output={node.kind === 'run' || undefined}>{text}</p></>
       : team && node.kind === 'task' ? null : <p className="atlas-text is-missing">{t(node.kind === 'run' ? team ? 'teamOutput' : 'noOutput' : 'noText')}</p>}

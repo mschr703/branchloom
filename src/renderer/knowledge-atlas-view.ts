@@ -1,9 +1,12 @@
+import { netHubKinds, type NetHubKind } from './knowledge-net';
 import type { AtlasData, AtlasDetail, AtlasGroup, AtlasGrouping, AtlasNode } from './knowledge-atlas';
 
 export type AtlasColour = 'group' | 'kind' | 'agent' | 'state';
-export interface AtlasDisplay { grouping: AtlasGrouping | null; detail: AtlasDetail; colour: AtlasColour; labels: boolean; links: boolean; alike: boolean }
+export interface AtlasDisplay { grouping: AtlasGrouping | null; detail: AtlasDetail; colour: AtlasColour; labels: boolean; links: boolean; alike: boolean;
+  /** What connects the cards in the net. Without a choice the project decides, see `usualHubs`. */
+  hubs: NetHubKind[] | null }
 /** Without a chosen grouping the project decides, see `usualGrouping`. */
-export const usualDisplay: AtlasDisplay = { grouping: null, detail: 'medium', colour: 'group', labels: true, links: true, alike: false };
+export const usualDisplay: AtlasDisplay = { grouping: null, detail: 'medium', colour: 'group', labels: true, links: true, alike: false, hubs: null };
 
 const key = (projectId: string) => `branchloom:knowledge-map:v1:${encodeURIComponent(projectId)}`;
 const storage = () => { try { return typeof window === 'undefined' ? null : window.localStorage; } catch { return null; } };
@@ -15,7 +18,8 @@ export function readAtlasDisplay(projectId: string): AtlasDisplay {
     const saved = JSON.parse(storage()?.getItem(key(projectId)) ?? 'null') as Partial<Record<keyof AtlasDisplay, unknown>> | null;
     if (!saved || typeof saved !== 'object') return usualDisplay;
     return { grouping: one<AtlasGrouping | null>(saved.grouping, ['topic', 'words', 'column'], null), detail: one(saved.detail, ['coarse', 'medium', 'fine'], usualDisplay.detail),
-      colour: one(saved.colour, ['group', 'kind', 'agent', 'state'], usualDisplay.colour), labels: saved.labels !== false, links: saved.links !== false, alike: saved.alike === true };
+      colour: one(saved.colour, ['group', 'kind', 'agent', 'state'], usualDisplay.colour), labels: saved.labels !== false, links: saved.links !== false, alike: saved.alike === true,
+      hubs: Array.isArray(saved.hubs) ? netHubKinds.filter(kind => (saved.hubs as unknown[]).includes(kind)) : null };
   } catch { return usualDisplay; }
 }
 export function saveAtlasDisplay(projectId: string, display: AtlasDisplay) {

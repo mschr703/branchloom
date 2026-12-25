@@ -45,6 +45,8 @@ const texts = {
   connected: line('Belegt verbunden', 'Recorded connections', 'Liens enregistrés', '有记录的关联', 'Подтверждённые связи'),
   sameWords: line('Ähnliche Wörter', 'Similar words', 'Mots semblables', '相似用词', 'Похожие слова'),
   share: line('gemeinsam: {n}', 'in common: {n}', 'en commun : {n}', '共同用词：{n}', 'общее: {n}'),
+  assigned: line('Zuständig: {n}', 'Responsible: {n}', 'Responsable : {n}', '负责人：{n}', 'Ответственный: {n}'),
+  worked: line('Agenten gestartet von: {n}', 'Agents started by: {n}', 'Agents lancés par : {n}', '启动智能体的成员：{n}', 'Агентов запускали: {n}'),
   alone: line('Noch mit nichts verbunden.', 'Not connected to anything yet.', 'Encore lié à rien.', '尚无关联。', 'Пока ни с чем не связано.'),
   more: line('{n} weitere anzeigen', 'Show {n} more', 'Afficher {n} de plus', '再显示 {n} 项', 'Показать ещё {n}'),
   openTask: line('Aufgabe öffnen', 'Open task', 'Ouvrir la tâche', '打开任务', 'Открыть задачу'),
@@ -111,6 +113,7 @@ const relations: Record<AtlasLinkKind, [from: ReturnType<typeof line>, to: Retur
   source: [line('Daraus übernommen', 'Taken from here', 'Repris d’ici', '取自此处', 'Взято отсюда'), line('Quelle der Notiz', 'Source of the note', 'Source de la note', '笔记来源', 'Источник заметки')],
   note: [line('Verweist auf', 'Links to', 'Renvoie à', '链接到', 'Ссылается на'), line('Verlinkt von', 'Linked from', 'Citée par', '链接自', 'Ссылка из')],
   waits: [line('Wartet auf diese Aufgabe', 'Waits for this task', 'Attend cette tâche', '等待此任务', 'Ждёт эту задачу'), line('Muss vorher fertig sein', 'Has to be done first', 'À terminer avant', '需先完成', 'Нужно закончить раньше')],
+  followup: [line('Daraus entstanden', 'Created from this', 'Créée à partir d’ici', '由此产生', 'Создано на основе этого'), line('Entstanden aus', 'Created from', 'Issue de', '源自', 'Создано на основе')],
   agreed: [line('Gemeinsame Absprache', 'Shared agreement', 'Accord commun', '共同约定', 'Общая договорённость'), line('Gemeinsame Absprache', 'Shared agreement', 'Accord commun', '共同约定', 'Общая договорённость')],
 };
 export const relationName = (language: LanguagePreference, kind: AtlasLinkKind, outgoing: boolean) => relations[kind][outgoing ? 0 : 1][language];

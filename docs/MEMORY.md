@@ -14,7 +14,18 @@ Mausrad und Plus oder Minus zoomen, Ziehen verschiebt. Mit der Tastatur wechseln
 
 Durchgezogene Linien sind gespeicherte Bezüge: Lauf und Aufgabe, Notiz und Lauf, Verweise zwischen Notizen und Abhängigkeiten zwischen Karten. Gestrichelte Linien bedeuten nur, dass zwei Texte ungewöhnliche Wörter teilen. Die Details nennen diese Wörter. Branchloom berechnet das auf dem Gerät und fragt dafür kein Modell. Der Platz auf der Karte sagt nichts über die Bedeutung aus.
 
-Im Teamprojekt zeigt die Karte das geladene Teamboard, die gemeldeten Läufe aller Mitglieder und welche Karten eine Absprache teilen. Private Notizen, Beschreibungen und der Text von Läufen fehlen dort, denn sie bleiben auf ihren Geräten. Die Absprachen selbst stehen daneben unter **Absprachen**.
+## Netz im Teamprojekt
+
+Auf einem beigetretenen Gerät beginnt **Memory** mit einem Netz aus dem geladenen Teamboard. Kleine Punkte sind Karten, noch kleinere sind Läufe, größere sind das, was Karten verbindet. Ringe mit Anfangsbuchstaben sind Mitglieder. Jede Linie steht für etwas, das im Team gespeichert ist:
+
+- Die Karte trägt dieses Label oder gehört zu diesem Bereich. Ein Label, das nur eine Karte hat, verbindet nichts und steht deshalb nur in den Details.
+- Ein Mitglied ist für die Karte zuständig oder hat dort einen Agenten gestartet. Die Details sagen, was von beidem zutrifft.
+- Eine Karte wartet auf eine andere, teilt mit ihr eine Absprache oder entstand aus der Prüfung ihres Ergebnisses.
+- Ein Lauf gehört zu seiner Karte. Das Teamboard nennt den laufenden und den letzten Lauf jeder Karte und die neuesten des Projekts.
+
+Zeigst du auf einen Punkt, bleiben er und seine direkten Nachbarn hell und der Rest tritt zurück. Ein Klick auf eine Karte öffnet ihre Details, ein Klick auf ein Label oder Mitglied hebt alles hervor, was daran hängt. Punkte lassen sich ziehen, **Alles zeigen** legt sie zurück. Unter **Anzeigen** legst du fest, was die Karten verbindet. Haben weniger als die Hälfte der Karten ein gemeinsames Label oder einen gemeinsamen Bereich, kommen die Spalten von selbst dazu. **Gemeinsame Wörter** und **Ähnliche Wörter** sind nur gestrichelte Hinweise und anfangs aus. Ein gemeinsames Wort ist nur mit Karten verbunden, in denen es wirklich steht.
+
+Verbundene Punkte liegen näher beieinander, sonst sagt der Platz nichts aus. Dasselbe Board ergibt beim Öffnen immer dasselbe Netz. Ändert jemand im Team etwas, während du es ansiehst, rücken die Punkte nur nach und dein Ausschnitt bleibt stehen. Aus der Ferne stehen nur die Namen der Labels und Mitglieder da, beim Heranzoomen kommen die der Karten dazu. Private Notizen, Beschreibungen und der Text von Läufen fehlen, denn sie bleiben auf ihren Geräten. Die Absprachen selbst stehen daneben unter **Absprachen**.
 
 ## Team-Memory für zusammengehörige Karten
 

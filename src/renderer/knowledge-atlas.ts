@@ -28,9 +28,11 @@ export interface AtlasNode {
 }
 
 /** Only saved relations. Similar words never create one. */
-export type AtlasLinkKind = 'run' | 'source' | 'note' | 'waits' | 'agreed';
+export type AtlasLinkKind = 'run' | 'source' | 'note' | 'waits' | 'agreed' | 'followup';
 export interface AtlasLink { from: string; to: string; kind: AtlasLinkKind }
-export interface AtlasData { nodes: AtlasNode[]; links: AtlasLink[]; columns: Array<{ id: string; name: string }>; partial?: true }
+/** A member of the team with the cards they are responsible for or ran an agent on. */
+export interface AtlasPerson { id: string; name: string; assigned: string[]; worked: string[] }
+export interface AtlasData { nodes: AtlasNode[]; links: AtlasLink[]; columns: Array<{ id: string; name: string }>; people?: AtlasPerson[]; partial?: true }
 
 export function projectAtlas(snapshot: ProjectSnapshot): AtlasData {
   const projectId = snapshot.project.id;
@@ -65,13 +67,15 @@ export function projectAtlas(snapshot: ProjectSnapshot): AtlasData {
   return { nodes: [...nodes.values()], links, columns: snapshot.columns.map(({ id, name }) => ({ id, name })) };
 }
 
-/** What the team already shares about its open cards. Private notes and the text of runs stay on their devices. */
-export function teamAtlas(board: CollaborativeTeamBoard): AtlasData {
+/** What the team already shares about its open cards. Private notes and the text of runs stay on their devices.
+ * `roster` names the members. Without it only those are known whose runs the board names. */
+export function teamAtlas(board: CollaborativeTeamBoard, roster: ReadonlyArray<{ id: string; displayName: string }> = []): AtlasData {
   const nodes = new Map<string, AtlasNode>();
   const links: AtlasLink[] = [];
   const last = new Map<string, string>();
   const runs: Array<Omit<CollaborativeTeamBoard['recentMemberRuns'][number], 'state' | 'exitCode'> & { state: AtlasState }> = [
     ...board.recentMemberRuns.map(run => ({ ...run, state: run.state === 'failed' ? 'failed' as const : 'exited' as const })),
+    ...board.cards.flatMap(card => card.lastMemberRun ? [{ ...card.lastMemberRun, cardId: card.id, state: card.lastMemberRun.state === 'failed' ? 'failed' as const : 'exited' as const }] : []),
     ...board.cards.flatMap(card => card.memberRun?.state === 'running' ? [{ ...card.memberRun, cardId: card.id, state: 'running' as const }] : []),
   ];
   for (const run of runs) if ((last.get(run.cardId) ?? '') < run.updatedAt) last.set(run.cardId, run.updatedAt);
@@ -93,7 +97,23 @@ export function teamAtlas(board: CollaborativeTeamBoard): AtlasData {
       agent: { id: run.actorId, name: run.actorName }, state: run.state, ended: run.state === 'running' ? null : run.updatedAt });
     links.push({ from: parent, to: id, kind: 'run' });
   }
-  return { nodes: [...nodes.values()], links, columns: board.columns.map(({ id, name }) => ({ id, name })), ...(board.truncated && { partial: true }) };
+  const people = new Map<string, AtlasPerson>(roster.map(({ id, displayName }) => [id, { id: 'person:' + id, name: displayName, assigned: [], worked: [] }]));
+  const worked = (actor: { actorId: string; actorName: string } | null | undefined, cardId: string) => {
+    if (!actor) return;
+    const person = people.get(actor.actorId) ?? { id: 'person:' + actor.actorId, name: actor.actorName, assigned: [], worked: [] };
+    if (!person.worked.includes(cardId)) person.worked.push(cardId);
+    people.set(actor.actorId, person);
+  };
+  for (const run of runs) if (nodes.has('task:' + run.cardId)) worked(run, 'task:' + run.cardId);
+  for (const card of board.cards) {
+    const id = 'task:' + card.id;
+    worked(card.memberRun, id);
+    for (const { prerequisiteCardId } of card.runGate?.dependencies ?? []) if (nodes.has('task:' + prerequisiteCardId)) links.push({ from: 'task:' + prerequisiteCardId, to: id, kind: 'waits' });
+    if (card.reviewSource && card.reviewSource.cardId !== card.id && nodes.has('task:' + card.reviewSource.cardId)) links.push({ from: 'task:' + card.reviewSource.cardId, to: id, kind: 'followup' });
+  }
+  for (const card of board.cards) if (card.assigneeMemberId) people.get(card.assigneeMemberId)?.assigned.push('task:' + card.id);
+  const named = [...people.values()].filter(person => person.assigned.length || person.worked.length);
+  return { nodes: [...nodes.values()], links, columns: board.columns.map(({ id, name }) => ({ id, name })), ...(named.length && { people: named }), ...(board.truncated && { partial: true }) };
 }
 
 // ---------------------------------------------------------------- filter
@@ -148,10 +168,10 @@ export const isCommonWord = (word: string) => common.has(word.toLowerCase());
 const wordsOf = (text: string) => splitWords(text).filter(word => (/\p{Script=Han}/u.test(word) ? word.length > 1 : word.length > 3) && !/\d/.test(word) && !isCommonWord(word));
 
 export interface AtlasAlike { from: string; to: string; score: number; words: string[] }
-interface WordIndex { vectors: Map<string, Map<string, number>>; written: Map<string, string>; documents: Map<string, string[]> }
+export interface AtlasWordIndex { vectors: Map<string, Map<string, number>>; written: Map<string, string>; documents: Map<string, string[]> }
 
 /** Which words are typical for a card or note. Words that nearly every text uses say nothing about its subject. */
-export function atlasWords(nodes: readonly AtlasNode[]): WordIndex {
+export function atlasWords(nodes: readonly AtlasNode[]): AtlasWordIndex {
   const texts = nodes.filter(node => node.kind !== 'run' && !(node.kind === 'note' && node.parent));
   const counts = new Map<string, Map<string, number>>(), documents = new Map<string, string[]>(), forms = new Map<string, Map<string, number>>();
   for (const node of texts) {
@@ -183,7 +203,7 @@ export function atlasWords(nodes: readonly AtlasNode[]): WordIndex {
 }
 
 /** The closest texts by shared words. A hint for reading on, not a saved relation. */
-export function atlasAlike({ vectors, written }: WordIndex, most = 3, least = .24): AtlasAlike[] {
+export function atlasAlike({ vectors, written }: AtlasWordIndex, most = 3, least = .24): AtlasAlike[] {
   const holders = new Map<string, Array<[string, number]>>();
   for (const [id, vector] of vectors) for (const [key, value] of vector) holders.set(key, [...holders.get(key) ?? [], [id, value]]);
   const pairs = new Map<string, AtlasAlike>();
@@ -237,7 +257,7 @@ function byTopic(nodes: readonly AtlasNode[]) {
   }));
 }
 
-function byWords(nodes: readonly AtlasNode[], { vectors, written, documents }: WordIndex, detail: AtlasDetail) {
+function byWords(nodes: readonly AtlasNode[], { vectors, written, documents }: AtlasWordIndex, detail: AtlasDetail) {
   const tops = nodes.filter(node => !node.parent && vectors.has(node.id)).map(node => node.id);
   const open = new Set(tops), assigned = new Map<string, { id: string; title: string }>();
   const limit = { coarse: 5, medium: 9, fine: 16 }[detail], size = detail === 'coarse' && tops.length > 20 ? 3 : 2;
@@ -272,7 +292,7 @@ function byWords(nodes: readonly AtlasNode[], { vectors, written, documents }: W
   return assigned;
 }
 
-export function atlasGroups(data: AtlasData, words: WordIndex, by: AtlasGrouping, detail: AtlasDetail): AtlasGroup[] {
+export function atlasGroups(data: AtlasData, words: AtlasWordIndex, by: AtlasGrouping, detail: AtlasDetail): AtlasGroup[] {
   if (by === 'words') return groupsFrom(data.nodes, byWords(data.nodes, words, detail));
   if (by === 'topic') return groupsFrom(data.nodes, byTopic(data.nodes));
   const names = new Map(data.columns.map(column => [column.id, column.name]));
@@ -283,7 +303,7 @@ export function atlasGroups(data: AtlasData, words: WordIndex, by: AtlasGrouping
 }
 
 /** Areas and labels are the project's own words. Without enough of them, words that several texts share come next. */
-export function usualGrouping(data: AtlasData, words: WordIndex): AtlasGrouping {
+export function usualGrouping(data: AtlasData, words: AtlasWordIndex): AtlasGrouping {
   const tops = data.nodes.filter(node => !node.parent).length;
   const covered = (by: AtlasGrouping) => tops && (by === 'topic' ? byTopic(data.nodes) : byWords(data.nodes, words, 'medium')).size / tops;
   return covered('topic') >= .5 ? 'topic' : covered('words') >= .4 ? 'words' : data.columns.length ? 'column' : 'topic';
@@ -300,7 +320,7 @@ const beside = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 
 /** Finds the free place closest to a wish, one circle after the other. The spiral is wider than high, because windows are.
  * Hundreds of cards can stand in one column. So a grid names the few circles that can be in the way, and the next circle
  * of the same size goes on where the last one with this wish ended: what was taken is still taken. */
-function settler(largest: number, gap: number, stride: number, wide = 1) {
+export function settler(largest: number, gap: number, stride: number, wide = 1) {
   const size = 2 * largest + gap, cells = new Map<number, AtlasPlace[]>(), ended = new Map<string, number>();
   const cell = (column: number, row: number) => column * 0x100000 + row;
   return (wish: { x: number; y: number }, r: number): AtlasPlace => {
@@ -392,7 +412,7 @@ export const zoomAtlas = (view: AtlasView, factor: number, at: { x: number; y: n
   return { zoom, x: at.x - (at.x - view.x) * change, y: at.y - (at.y - view.y) * change };
 };
 
-const shorten = (title: string, most: number) => { const letters = [...title]; return letters.length > most ? letters.slice(0, most - 1).join('').trimEnd() + '…' : title; };
+export const shorten = (title: string, most: number) => { const letters = [...title]; return letters.length > most ? letters.slice(0, most - 1).join('').trimEnd() + '…' : title; };
 export interface AtlasLabel { id: string; text: string; x: number; y: number }
 
 /** Names never cover each other or a point of another card. Zooming in makes room for more of them. */

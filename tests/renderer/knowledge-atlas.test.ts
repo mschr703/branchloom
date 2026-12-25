@@ -38,6 +38,18 @@ describe('sources of the project', () => {
     expect(data.nodes.map(({ id, state, text }) => [id, state, text])).toEqual([['task:a', undefined, 'Ask'], ['task:b', undefined, ''], ['run:r1', 'failed', ''], ['run:r2', 'running', '']]);
     expect(data.links.map(link => [link.from, link.to, link.kind])).toEqual([['task:a', 'task:b', 'agreed'], ['task:a', 'run:r1', 'run'], ['task:a', 'run:r2', 'run']]);
   });
+
+  it('names who is responsible or ran an agent, what waits and what came out of a review', () => {
+    const card = (id: string, fields: object) => ({ id, title: id, columnId: 'todo', planningArea: null, nextStep: null, memberRun: null, assigneeMemberId: null, ...fields });
+    const board = { columns: [{ id: 'todo', name: 'To do' }], truncated: false, recentMemberRuns: [], cards: [
+      card('a', { assigneeMemberId: 'lena', lastMemberRun: { runId: 'r1', actorId: 'jon', actorName: 'Jon', state: 'succeeded', updatedAt: date } }),
+      card('b', { assigneeMemberId: 'gone', runGate: { dependencies: [{ prerequisiteCardId: 'a' }, { prerequisiteCardId: 'closed' }] } }),
+      card('c', { reviewSource: { cardId: 'a' } }), card('d', { reviewSource: { cardId: 'closed' } })] } as unknown as CollaborativeTeamBoard;
+    const data = teamAtlas(board, [{ id: 'lena', displayName: 'Lena' }, { id: 'mira', displayName: 'Mira' }]);
+    expect(data.people).toEqual([{ id: 'person:lena', name: 'Lena', assigned: ['task:a'], worked: [] }, { id: 'person:jon', name: 'Jon', assigned: [], worked: ['task:a'] }]);
+    expect(data.links).toEqual([{ from: 'task:a', to: 'run:r1', kind: 'run' }, { from: 'task:a', to: 'task:b', kind: 'waits' }, { from: 'task:a', to: 'task:c', kind: 'followup' }]);
+    expect(teamAtlas(board).people?.map(person => person.name)).toEqual(['Jon']);
+  });
 });
 
 describe('filter', () => {

@@ -1,0 +1,30 @@
+/* A net of thin lines and small points. Lines carry the colour of what connects the cards, so a topic is recognised without a filled area behind it. */
+.net-all[data-dim] { opacity: .16; }
+.net-lines path { fill: none; stroke: var(--atlas-line); stroke-opacity: .3; stroke-width: 1; vector-effect: non-scaling-stroke; }
+.net-lines path:is([data-kind='topic'], [data-kind='words'], [data-kind='column']) { stroke: var(--tone); stroke-opacity: .5; }
+.net-lines path:is([data-kind='waits'], [data-kind='agreed'], [data-kind='followup'], [data-kind='note']) { stroke-opacity: .62; stroke-width: 1.3; }
+.net-lines path[data-kind='person'] { stroke-opacity: .17; }
+[data-crowded] .net-lines path:is([data-kind='topic'], [data-kind='words'], [data-kind='column']) { stroke-opacity: .34; }
+[data-crowded] .net-lines path[data-kind='person'] { stroke-opacity: .08; }
+[data-crowded] .net-lines path:is([data-kind='waits'], [data-kind='agreed'], [data-kind='followup'], [data-kind='note']) { stroke-opacity: .45; stroke-width: 1.1; }
+.net-lines path:is([data-kind='alike'], [data-kind='words']) { stroke-dasharray: 3 4; }
+.net-front .net-lines path { stroke-opacity: .8; stroke-width: 1.5; }
+.net-front .net-lines[data-crowded] path { stroke-opacity: .55; stroke-width: 1.1; }
+
+.net-point > * { scale: var(--net-scale, 1); }
+.net-point :is(circle, rect) { fill: var(--tone); stroke: var(--surface); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.net-point[data-kind='run'] circle { fill: color-mix(in srgb, var(--tone) 72%, var(--surface)); stroke-width: 1; }
+.net-point:is([data-state='failed'], [data-state='stopped']) circle { fill: var(--surface); stroke: var(--tone); }
+.net-point[data-hub='person'] circle { fill: var(--surface); stroke: var(--text); }
+.net-point text { fill: var(--text); font-size: 9.5px; font-weight: 650; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
+.knowledge-net .atlas-names text[data-hub] { fill: var(--text); font-size: 13px; font-weight: 650; }
+.knowledge-net .atlas-names text[data-near] { fill: var(--text); }
+.knowledge-net .atlas-names text[data-dim] { opacity: .35; }
+.atlas-dot[data-kind='person'] { background: none; box-shadow: inset 0 0 0 1.5px var(--text); }
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion='reduced']) .knowledge-net:not([data-dragging]) .atlas-field:not([data-many]) .net-point { transition: transform .24s cubic-bezier(.2, .7, .2, 1); }
+  :root:not([data-motion='reduced']) .net-all { transition: opacity .15s ease-out; }
+  :root:not([data-motion='reduced']) .net-all .net-lines { animation: atlas-lines .25s ease-out; }
+  :root:not([data-motion='reduced']) .net-point[data-state='running'] circle { animation: atlas-running 1.8s ease-in-out infinite; }
+}
