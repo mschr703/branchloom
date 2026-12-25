@@ -1716,7 +1716,7 @@ it('requests a fresh authorized card only on a jump outside the truncated board 
     await click('.remote-board-peers-toggle');
     await click('.remote-board-peers-list button');
     expect(view.host.querySelector('.remote-team-card-detail')).toBeNull();
-    expect(view.host.textContent).toContain('Die angeforderte Karte ist nicht mehr verfügbar.');
+    expect(view.host.textContent).toContain('Diese Karte ist nicht mehr auf dem Board. Sie wurde archiviert oder gelöscht.');
     expect(view.startTeamMemberAgent).not.toHaveBeenCalled();
   } finally { await view.cleanup(); }
 });
@@ -1733,7 +1733,7 @@ it('says that an open card left the board and lets the message be closed', async
     await click('.board-refresh');
     expect(view.host.querySelector('.remote-team-card-detail')).toBeNull();
     const messages = () => view.host.querySelector('.board-messages')!.textContent;
-    expect(messages()).toBe('Die angeforderte Karte ist nicht mehr verfügbar.');
+    expect(messages()).toBe('Die Karte, die du offen hattest, wurde archiviert oder gelöscht.');
     await click('[aria-label="Meldung schließen"]');
     expect(messages()).toBe('');
   } finally { await view.cleanup(); }

@@ -766,11 +766,18 @@ const labels = {
     ru: 'Сейчас у вас нет доступа к этому проекту. Обратитесь к владельцу команды или администратору проекта.',
   },
   gone: {
-    de: 'Die angeforderte Karte ist nicht mehr verfügbar.',
-    en: 'The requested card is no longer available.',
-    fr: 'La carte demandée n’est plus disponible.',
-    'zh-CN': '请求的卡片已不可用。',
-    ru: 'Запрошенная карточка больше недоступна.',
+    de: 'Die Karte, die du offen hattest, wurde archiviert oder gelöscht.',
+    en: 'The card you had open was archived or deleted.',
+    fr: 'La carte que vous aviez ouverte a été archivée ou supprimée.',
+    'zh-CN': '你打开的卡片已被归档或删除。',
+    ru: 'Открытую у вас карточку отправили в архив или удалили.',
+  },
+  notOnBoard: {
+    de: 'Diese Karte ist nicht mehr auf dem Board. Sie wurde archiviert oder gelöscht.',
+    en: 'This card is no longer on the board. It was archived or deleted.',
+    fr: 'Cette carte n’est plus sur le tableau. Elle a été archivée ou supprimée.',
+    'zh-CN': '此卡片已不在看板上。它已被归档或删除。',
+    ru: 'Этой карточки больше нет на доске. Её отправили в архив или удалили.',
   },
   newCardMissing: {
     de: 'Die angelegte Karte ist im aktuellen Board noch nicht sichtbar. Bitte erneut prüfen.',

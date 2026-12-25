@@ -5,6 +5,7 @@ import type { AgentPreset, Session } from '../shared/types';
 import { safeReportText } from './local-session-report';
 import { clip, compact } from './memory-passage';
 import { DONE_MARKER, REVIEW_PASS_MARKER } from './run-markers';
+import { runWords, START_LINE } from './run-words';
 import { assertSafeModelContext, scanModelContext } from './sensitive-content';
 import type { StudioStore } from './store';
 import { movedRuns } from './team-moved-runs';
@@ -84,6 +85,15 @@ export function handoffQuestion(message: string | null | undefined, most: number
   const rest = lines.slice(at + 1), next = rest.findIndex(line => label.test(line));
   const text = safeReportText([question.exec(lines[at]!)![1]!, ...(next < 0 ? rest : rest.slice(0, next))].join('\n').trim());
   return text ? clip(text, most) : null;
+}
+
+/** What came of a finished run, for a list of runs: its notes, else its answer, else what it printed. A conversation begins
+ *  with the task that Branchloom typed in. That says nothing about the run. */
+export function runOutcome(saved: { notes: string | null; report: string | null; output: string }): string {
+  const notes = saved.notes ? JSON.parse(saved.notes) as HandoffNotes : readHandoff(saved.report)?.notes;
+  const said = notes && handoffFields.map((field) => notes[field]).find(Boolean);
+  const words = runWords(said ?? saved.output);
+  return !said && words.includes(START_LINE) ? '' : words;
 }
 
 function save(store: StudioStore, sessionId: string, notes: HandoffNotes, bare = false): void {

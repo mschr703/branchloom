@@ -81,6 +81,32 @@ describe('automatic project memory index', () => {
     reopened.close();
   });
 
+  it('shows what came of a run instead of the words Branchloom asked for', () => {
+    const { store, project, card } = fixture(false);
+    const run = (output: string, extra: (id: string) => void = () => undefined) => {
+      const { id } = store.createSession({ cardId: card.id, agentId: store.agents()[0]!.id });
+      store.appendOutput(id, output);
+      store.finishSession(id, 'exited', 0);
+      extra(id);
+      return id;
+    };
+    const task = 'Work on this card in the current\r\nproject folder.\r\n\r\nTask: Review relay\r\n';
+    const answer = 'Relay answers again.\r\n\r\nHandoff\r\nNew: The relay repeats a lost signal.\r\nChecked: npm test, 12 passed\r\nOpen:\r\n[JARVIS_STEP_DONE]\r\n';
+    const printed = run(answer);
+    const noted = run(task + 'Thinking…', id => store.db.prepare('INSERT INTO run_handoffs (session_id, notes_json, received_at) VALUES (?, ?, ?)')
+      .run(id, JSON.stringify({ new: 'The relay repeats a lost signal.', use: '', checked: 'npm test', open: '' }), '2026-12-24T10:00:00.000Z'));
+    const reported = run(task + 'Thinking…', id => store.db.prepare('INSERT INTO session_local_reports (session_id, message) VALUES (?, ?)')
+      .run(id, 'The lamp blinks twice.\n[JARVIS_STEP_DONE]'));
+    const typed = run(task + 'Thinking…');
+    const shown = (query: string) => Object.fromEntries(searchProjectMemoryIndex(store, { projectId: project.id, query, kind: 'conversation' }).hits
+      .map(hit => [hit.sessionId, hit.snippet]));
+    expect(shown('')).toMatchObject({ [printed]: 'Relay answers again. · The relay repeats a lost signal. · npm test, 12 passed',
+      [noted]: 'The relay repeats a lost signal.', [reported]: 'The lamp blinks twice.', [typed]: '' });
+    // A search still finds the run by its words. The cut around the hit may lie inside a marker.
+    for (const query of ['passed', 'jarvis', 'relay']) expect(shown(query)[printed], query).not.toMatch(/JARVIS|STEP|DONE|Handoff|Checked:|New:/);
+    store.close();
+  });
+
   it('updates changed sources, drops removed tasks and rejects cross-project queries', async () => {
     const { root, projectPath, store, project, card } = fixture();
     await refreshProjectMemoryIndex(store, project.id);

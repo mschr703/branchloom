@@ -7,6 +7,7 @@ import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { gitEnvironment, gitOptions } from './worktree-inspection';
 import type Database from 'better-sqlite3';
 import type { ProjectMemoryHit, ProjectMemoryIndexStatus, ProjectMemoryMapSources, ProjectMemorySearch, ProjectMemorySearchInput, ProjectMemorySourceDetail, ProjectMemorySourceInput, ProjectMemorySourceKind } from '../shared/project-memory-index';
+import { runOutcome } from './run-handoff';
 import { memorySessionFilter, searchSessionTranscripts } from './session-search';
 import { semanticTextBlocked } from './local-semantic-search';
 import type { StudioStore } from './store';
@@ -419,10 +420,12 @@ export function searchProjectMemoryIndex(store: StudioStore, input: ProjectMemor
   const hits = rows.map(sourceHit);
   if (kind === 'all' || kind === 'conversation') {
     const sessions = expression ? searchSessionTranscripts(store.db, input.projectId, input.query, 'memory').map((hit) => ({ sessionId: hit.sessionId, cardId: hit.cardId, title: hit.cardTitle, snippet: hit.snippet, updatedAt: hit.startedAt }))
-      : store.db.prepare(`SELECT s.id AS sessionId, s.card_id AS cardId, c.title AS title, substr(s.output, 1, 220) AS snippet,
-        COALESCE(s.ended_at, s.started_at) AS updatedAt FROM sessions s JOIN cards c ON c.id = s.card_id
+      : (store.db.prepare(`SELECT s.id AS sessionId, s.card_id AS cardId, c.title AS title, substr(s.output, 1, 4000) AS output,
+        h.notes_json AS notes, r.message AS report, COALESCE(s.ended_at, s.started_at) AS updatedAt FROM sessions s JOIN cards c ON c.id = s.card_id
+        LEFT JOIN run_handoffs h ON h.session_id = s.id LEFT JOIN session_local_reports r ON r.session_id = s.id
         WHERE s.project_id = ? AND s.state != 'running' AND s.output != '' AND ${memorySessionFilter}
-        ORDER BY s.started_at DESC LIMIT 12`).all(input.projectId) as Array<{ sessionId: string; cardId: string; title: string; snippet: string; updatedAt: string }>;
+        ORDER BY s.started_at DESC LIMIT 12`).all(input.projectId) as Array<{ sessionId: string; cardId: string; title: string; output: string; notes: string | null; report: string | null; updatedAt: string }>)
+        .map((run) => ({ ...run, snippet: runOutcome(run) }));
     for (const item of sessions) hits.push({ kind: 'conversation', sourceId: item.sessionId, title: item.title, snippet: cleanSnippet(item.snippet), updatedAt: item.updatedAt, gitRef: null, path: null, cardId: item.cardId, sessionId: item.sessionId });
   }
   const activeCard = store.db.prepare('SELECT archived_at FROM cards WHERE project_id=? AND id=?');

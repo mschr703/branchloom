@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import type { SessionSearchHit } from '../shared/types';
+import { runWords } from './run-words';
 
 interface SearchRow { sessionId: string; cardId: string; cardTitle: string; agentName: string; startedAt: string; snippet: string }
 
@@ -44,14 +45,6 @@ function matchExpression(query: string): string | null {
   return terms.length ? terms.map((term) => `"${term}"*`).join(' AND ') : null;
 }
 
-function readableSnippet(value: string): string {
-  return value
-    .replace(/\x1b\][^\x07]*(?:\x07|\x1b\\)/g, '')
-    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
-    .replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, ' ')
-    .replace(/\s+/g, ' ').trim().slice(0, 220);
-}
-
 /** The run history survives trashing a card. It no longer contributes evidence to project memory. */
 export const memorySessionFilter = `c.project_id = s.project_id
   AND NOT EXISTS (SELECT 1 FROM local_card_trash WHERE card_id = c.id)`;
@@ -74,5 +67,5 @@ export function searchSessionTranscripts(db: Database.Database, projectId: strin
     ORDER BY bm25(session_output_fts), s.started_at DESC
     LIMIT 15
   `).all(expression, projectId) as SearchRow[];
-  return rows.map((row) => ({ ...row, snippet: readableSnippet(row.snippet) }));
+  return rows.map((row) => ({ ...row, snippet: runWords(row.snippet).slice(0, 220) }));
 }

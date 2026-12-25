@@ -123,7 +123,7 @@ it('routes member activity to the shared board, preserving a card beyond the fir
   v.teamBoard.mockResolvedValueOnce(board);
   await refresh();
   expect(v.host.querySelector('[role="dialog"]')).toBeNull();
-  expect(v.host.textContent).toContain('Karte ist nicht mehr verfügbar');
+  expect(v.host.textContent).toContain('Die Karte, die du offen hattest, wurde archiviert oder gelöscht.');
   expect(v.host.textContent).not.toContain(farCard.title);
 });
 

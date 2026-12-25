@@ -8,7 +8,7 @@ import { BoardMessage } from '../../src/renderer/components/BoardMessage';
 const host = document.createElement('div');
 let root: ReturnType<typeof createRoot>;
 const onClose = vi.fn();
-const show = (text = 'Die angeforderte Karte ist nicht mehr verfügbar.') =>
+const show = (text = 'Die Karte, die du offen hattest, wurde archiviert oder gelöscht.') =>
   act(() => root.render(<BoardMessage text={text} language="de" onClose={onClose} />));
 const pass = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
 const hide = (hidden: boolean) => act(() => {

@@ -275,6 +275,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
   const focusedCard = useRef(initialCardId);
   const sessionMember = useRef<string | null>(pinnedReader ?? null);
   const boardRead = useRef(0);
+  const cardsRead = useRef<CollaborativeTeamBoard['cards']>([]);
   const mounted = useRef(false);
   useEffect(() => {
     mounted.current = true;
@@ -639,12 +640,14 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
       if (access instanceof Error) throw access;
       const { workspace, project, canCreateCard, canManageAsAdmin } = access;
       sessionMember.current = workspace.member.id;
+      const wasThere = cardsRead.current.some((card) => card.id === target);
+      cardsRead.current = next.cards;
       setBoard(next); setRights({ ...project, canCreateCard, codeLimit: codeLimitFor(workspace.member, project) });
       setCanRequestStop(canManageAsAdmin);
       setCanApplyPlanning(canManageAsAdmin);
       setOwnMemberId(workspace.member.id); setError('');
       if (target && focusedCard.current === target && !next.cards.some((card) => card.id === target)) {
-        selectCard(null); setFocusNotice(t('gone'));
+        selectCard(null); setFocusNotice(t(wasThere ? 'gone' : 'notOnBoard'));
       }
       return { board: next, memberId: workspace.member.id };
     } catch (reason) {
@@ -653,6 +656,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
       setError(message);
       // Keep the encrypted draft mounted for transport outages only.
       if (!isTransportOutage(message)) {
+        cardsRead.current = [];
         setBoard(null); setRights(null); setCanRequestStop(false); setCanApplyPlanning(false);
         setOwnMemberId(null); selectCard(null); setMembers(null); setQuery('');
       }
