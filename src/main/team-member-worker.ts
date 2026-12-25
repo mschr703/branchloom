@@ -39,6 +39,7 @@ import { collectManagerProof } from './team-manager-check';
 import type { TeamManagerCheck, TeamManagerProof } from '../shared/team-manager-coordination';
 import { TeamRemoteAccessDeniedError } from './team-remote-client';
 import type { PendingTeamMemberReport, TeamMemberReportOutboxStore } from './team-member-report-outbox';
+import type { MemberRunTrace } from './team-member-run-notes';
 import type { TeamMemberRun } from './team-workspace';
 import type { DesignProofCollector } from './design-proofs';
 import { commandLineSurplus } from './windows-command-line';
@@ -117,6 +118,8 @@ export interface TeamMemberWorkerInput {
   onStartPackage?: (run: TeamMemberRun, receipt: StartPackageReceipt) => void;
   /** Optional local protected store for terminal-report-only recovery. */
   reportOutbox?: Pick<TeamMemberReportOutboxStore, 'enqueue' | 'acknowledge'>;
+  /** Writes down on this device what runs, so the card gets free again even if Branchloom is closed before the report. */
+  trace?: MemberRunTrace;
   /** A device-only fingerprint of a completed, coordinated run. Does not publish any files. */
   onCoordinatedResult?: (run: TeamMemberRun, group: TeamCoordinationRef, paths: string[]) => void;
   workspaceId: string; projectId: string; cardId: string; expectedRevision: number;
@@ -156,6 +159,13 @@ function git(cwd: string, args: string[]): string {
     throw new Error('Local Git command failed. Inspect the selected checkout.');
   }
   return result.stdout.trim();
+}
+
+/** What a run that was cut off left in its folder. Nothing if that folder is gone. */
+export function interruptedWork(path: string | null, base: string, { sharePaths, handoff }: { sharePaths: boolean; handoff: boolean }): Pick<PendingTeamMemberReport, 'changedPaths' | 'handoff'> {
+  let changedPaths: string[] = [];
+  try { if (path && sharePaths) changedPaths = collectTeamMemberChangedPaths(path, base); } catch { /* The card gets free without them. */ }
+  return { changedPaths, ...(path && handoff && { handoff: { notes: null, git: runGit(path, base) } }) };
 }
 
 /** Null if Git cannot tell. */
@@ -279,6 +289,8 @@ export function runLocalMemberProcess(input: { executable: string; args: string[
   /** The last words of the agent: from its event stream, otherwise what a one-shot program printed. */
   onFinalMessage?: (text: string) => void;
   codexJson?: boolean; claudeJson?: boolean; onEvent?: (event: { type: 'state' | 'output' | 'raw'; data: string }) => void; onSpawn?: () => void;
+  /** Around the start itself. Nothing may come between the process and its ID. */
+  trace?: Pick<MemberRunTrace, 'launching' | 'launched'>;
   signal?: AbortSignal }): Promise<number | null> {
   return new Promise((resolveResult, reject) => {
     if (input.signal?.aborted) { reject(new Error('Member run was stopped before launch.')); return; }
@@ -289,8 +301,8 @@ export function runLocalMemberProcess(input: { executable: string; args: string[
       BRANCHLOOM_AGENT_BROWSER_URL: '', BRANCHLOOM_AGENT_BROWSER_TOKEN: '', ...(input.commands && withoutPush(process.env, input.cwd)) };
     const marked = markRun(env, input.cwd);
     let child: ReturnType<typeof spawn>;
-    try { child = spawn(input.executable, input.args, { cwd: input.cwd, env: marked.env, shell: false,
-      detached: process.platform !== 'win32', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); }
+    try { input.trace?.launching(input.executable); child = spawn(input.executable, input.args, { cwd: input.cwd, env: marked.env, shell: false,
+      detached: process.platform !== 'win32', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); input.trace?.launched(child.pid); }
     catch (error) { reject(error); return; }
     const claude = input.claudeJson ? new ClaudeJsonlOutput(false, input.commands) : null;
     const decoder = input.codexJson ? new CodexJsonlOutput(false, input.protectSupplement ? supplementDisplay : undefined) : claude;
@@ -499,6 +511,8 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     };
     const unlinkedArgs = binding ? null : launchArgs(start.text);
     if (unlinkedArgs && commandLineSurplus(launcher!.executable, unlinkedArgs)) throw new Error('Member task prompt is too long.');
+    const asksHandoff = run.task?.previous !== undefined && !repo;
+    input.trace?.claiming(run, { sharePaths: repo?.visibility !== 'public', handoff: asksHandoff });
     // A failed or lost claim response is uncertain. No automatic retry or process start follows it.
     const channel = receive ? newSupplementProof() : undefined;
     const response = await input.remote.claimMemberRun({ ...target, ...(binding && { coordination: binding }),
@@ -506,6 +520,8 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
       ...(channel && { supplementDigest: channel.digest }),
       ...(input.knowledge && { knowledge: input.knowledgeSources }) });
     confirmedRun(response.run, input);
+    // Whoever holds this run already is somebody else.
+    if (response.run.id === run.id && !response.claimed) input.trace?.settled();
     if (!response.claimed || response.run.id !== run.id || response.run.state !== 'dispatching') {
       throw new Error('Member run claim is uncertain or already used. Inspect it before starting another process.');
     }
@@ -661,7 +677,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
           } catch { emit('state', 'Lokale Screenshot-Ablage nicht verfügbar.'); }
         }
         processResult = !args || !launcher || startError ? null : await runLocalMemberProcess({ executable: launcher.executable, args, cwd: path, teamEnvironment,
-          designProofPath, protectSupplement: receive, commands, onIncompleteFileChange: () => { patchIncomplete = true; },
+          designProofPath, protectSupplement: receive, commands, trace: input.trace, onIncompleteFileChange: () => { patchIncomplete = true; },
           codexJson: agent?.kind === 'codex', claudeJson: agent?.kind === 'claude' && streamsClaude(args), onEvent: (event) => emit(event.type, event.data), signal: localSignal,
           ...(start.parts.some(({ id }) => id === 'report') && { onFinalMessage: (text: string) => {
             left = requestedHandoff(text);
@@ -699,6 +715,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
       childAlive = false;
       if (heartbeat) clearInterval(heartbeat);
     }
+    input.trace?.ended();
     if (runningReport) await runningReport;
     // Platform-specific failure codes (for example Windows NTSTATUS) cannot be sent as portable
     // exit codes. Never truncate to a byte: that could turn a failure into success.
@@ -738,7 +755,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
       catch { emit('state', 'Für die gemeinsame Vorschau konnte kein lokaler Dateinachweis erstellt werden.'); }
     }
     // Where nobody asks for a handoff, the team server learns nothing about commits either.
-    const handoff = left !== undefined && run.task?.previous !== undefined && !repo ? { handoff: { notes: left, git: runGit(path, run.baseCommit) } } : {};
+    const handoff = left !== undefined && asksHandoff ? { handoff: { notes: left, git: runGit(path, run.baseCommit) } } : {};
     const receipt = { ...(proof && { managerProof: proof }), ...handoff, ...(state === 'failed' && input.signal?.aborted && { stopped: true as const }) };
     const terminalReport: PendingTeamMemberReport = { workspaceId: run.workspaceId,
       projectId: run.projectId, cardId: run.cardId, runId: run.id, actorId: run.actorId,
@@ -764,6 +781,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
         emit('state', 'Final report could not be stored locally. The coordinator run remains uncertain.');
         return result(false);
       }
+      input.trace?.settled();
     }
     let reportConfirmed = false;
     try {
@@ -776,6 +794,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
         Array.isArray(reported.changedPaths) && reported.changedPaths.length === sharedPaths.length &&
         reported.changedPaths.every((path, index) => path === sharedPaths[index]);
     } catch { /* The local result remains available to inspect. */ }
+    if (reportConfirmed) input.trace?.settled();
     if (reportConfirmed && queue) {
       try { await queue.acknowledge(terminalReport); }
       catch { emit('state', 'Coordinator confirmed the result, but the local retry record remains pending.'); }
@@ -785,9 +804,9 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     return result(reportConfirmed);
   } catch (error) {
     if (!claimed && run.state === 'reserved') {
-      try { await input.remote.cancelMemberRun(target); }
+      try { await input.remote.cancelMemberRun(target); input.trace?.settled(); }
       catch { /* The coordinator may be unreachable or the claim may be uncertain. */ }
     }
     throw error;
-  } finally { bridge?.close(); }
+  } finally { bridge?.close(); input.trace?.close(); }
 }

@@ -26,7 +26,7 @@ import { TeamCardAgentControl } from './TeamCardAgentControl';
 import { TeamCardBaseControl } from './TeamCardBase';
 import { TeamCardPaths } from './TeamCardPaths';
 import { memberStart, teamAgentName, teamAgentOf } from '../team-card-agent-view';
-import type { ColumnEffort } from '../../shared/types';
+import type { ColumnEffort, PendingMemberReport } from '../../shared/types';
 import { AgentAvailability, useAgentAvailability } from './AgentAvailability';
 import { TeamAgentSetupPanel } from './TeamAgentSetupPanel';
 import { LocalTeamUsage } from './LocalTeamUsage';
@@ -240,7 +240,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
   const [agentList, setAgentList] = useState<AgentPreset[] | 'error' | null>(null);
   const [preferredAgentId, setPreferredAgentId] = useState<string | null>(null);
   const [memberRun, setMemberRun] = useState<Omit<TeamMemberRun, 'cardBrief'> | null>(null);
-  const [pendingReports, setPendingReports] = useState<Record<string, { runId: string; state: 'succeeded' | 'failed' } | null>>({});
+  const [pendingReports, setPendingReports] = useState<Record<string, PendingMemberReport | null>>({});
   const [collisionAssessment, setCollisionAssessment] = useState<TeamMemberCollisionAssessment | null>(null);
   const [members, setMembers] = useState<TeamProjectMember[] | null>(null);
   const memberNames = useMemo(() => Object.fromEntries((members ?? []).map((member) => [member.id, member.displayName])), [members]);
@@ -730,6 +730,9 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
     ? workerActivity[selected.id] : null;
   const visibleMemberRun = memberRun?.projectId === projectId && memberRun.cardId === selected?.id ? memberRun : null;
   const ownResult = visibleMemberRun?.state === 'succeeded' && visibleMemberRun.exitCode === 0 && visibleMemberRun.actorId === ownMemberId ? visibleMemberRun : null;
+  const cutOff = pendingReport && pendingReport.runId === visibleMemberRun?.id ? pendingReport.interrupted : undefined;
+  // The sentence about the closed app says more than the line about the ended run, so only one of them shows.
+  const cutFreed = cutOff === 'freed' && !!selected && !selected.memberRun && !selected.runningSince && !selected.completedAt;
   const effectiveAssigneeFilter = effectiveTeamBoardAssigneeFilter(assigneeFilter, ownMemberId,
     members?.map((member) => member.id) ?? null);
   const offline = Boolean(error && isTransportOutage(error));
@@ -1136,8 +1139,12 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
       {(ownResult || received) && !selected.memberRun && !selected.runningSince && (!selected.completedAt || received?.decision === null)
         ? adoptTarget ? <TeamResultNotice key={adoptable} name={maker} decision={adopted} open={part === 'changes'} onOpen={() => choosePart('changes')} />
           : <OwnResultNotice key={ownResult!.id} runId={ownResult!.id} rights={handover} received={delivered} open={part === 'changes'} onOpen={() => choosePart('changes')} />
-        : !offline && <OpenCardActivity language={language} key={`activity:${selected.id}`} card={selected} ended={lastRuns.get(selected.id)} observedAt={board.observedAt}
+        : !offline && !cutFreed && <OpenCardActivity language={language} key={`activity:${selected.id}`} card={selected} ended={lastRuns.get(selected.id)} observedAt={board.observedAt}
           members={members} memberId={ownMemberId} onOpenRun={showExecution} />}
+      {cutFreed && <div className="remote-open-card-activity"><div className="remote-open-card-run">
+        <span role="status">{t('cutFreed')}</span>
+        {rights.canStartAgent && !offline && <button type="button" className="text-button" onClick={showExecution}>{detailText('toExecution')}</button>}
+      </div></div>}
       <ViewBoundary place="card" about={selected.id}><CardTabs key={selected.id} label={detailText('tabs')} more={detailText('more')} selected={part} onSelect={choosePart} tabs={[
         { id: 'details', label: detailText('details'), icon: AlignLeft, content: <>
           {!selected.completedAt && <TeamPhaseNotice key={'phase:' + selected.id} language={language} columns={board.columns} card={selected} reference={references.ids.has(selected.id)}
@@ -1178,7 +1185,8 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
             {rights.canStartAgent && ownMemberId && !offline && agentList && !isActive(visibleMemberRun) && <TeamRunHandoff key={`handoff:${ownMemberId}:${selected.id}`}
               scope={{ workspaceId, projectId, expectedMemberId: ownMemberId }} cardId={selected.id} cardRevision={selected.revision} revision={`${visibleMemberRun?.id}:${visibleMemberRun?.state}:${selected.runningSince}`}
               canDelete={(runId) => canRequestStop || (runId === visibleMemberRun?.id && visibleMemberRun.actorId === ownMemberId)} />}
-            {pendingReport ? <p className="inline-note" role="status">{pendingReport.state === 'succeeded' ? t('localEnd') : t('localFailed')} {t('pendingReport', pendingReport.runId.slice(0, 8))}</p> : null}
+            {cutOff ? cutOff !== 'freed' && <p className="inline-note" role="status">{t(cutOff === 'waiting' ? 'cutWaiting' : visibleMemberRun?.stopRequestedAt ? 'cutStopping' : 'cutWorking')}</p>
+              : pendingReport?.state ? <p className="inline-note" role="status">{pendingReport.state === 'succeeded' ? t('localEnd') : t('localFailed')} {t('pendingReport', pendingReport.runId.slice(0, 8))}</p> : null}
             {ownMemberId && editable && canApplyPlanning && rights.canStartAgent && rights.canManageTask && rights.canAcceptPlan && !offline &&
               <DirectRunSupplement scope={{ workspaceId, projectId, memberId: ownMemberId }} card={selected} board={board}
                 disabled={moving || titleEditing || planningEditing || teamEditing}
@@ -1290,7 +1298,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
                   setPendingReports((current) => ({ ...current, [selected.id]: pending }));
                 } catch (reason) { setWorkerErrors((current) => ({ ...current, [selected.id]: memberRunReport(language, failureText(reason)) })); }
                 finally { setBusyWorkerCards((current) => current.filter((id) => id !== selected.id)); }
-              }}>{t('launch')}</button>{workerBusy ? <button type="button" className="text-button" onClick={() => void window.studio.stopTeamMemberAgent({ workspaceId, projectId, cardId: selected.id })}>{t('stop')}</button> : null}
+              }}>{t(visibleMemberRun?.state === 'failed' ? 'launchAgain' : 'launch')}</button>{workerBusy ? <button type="button" className="text-button" onClick={() => void window.studio.stopTeamMemberAgent({ workspaceId, projectId, cardId: selected.id })}>{t('stop')}</button> : null}
                 {visibleMemberRun && visibleMemberRun.actorId === ownMemberId && ['succeeded', 'failed'].includes(visibleMemberRun.state) ? <button type="button" className="text-button" onClick={async () => {
                   try {
                     const path = await window.studio.openTeamMemberWorktree({ workspaceId, projectId, cardId: selected.id, runId: visibleMemberRun.id });

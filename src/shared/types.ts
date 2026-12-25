@@ -154,6 +154,15 @@ export type TeamDraftWindowEvent = { watchId: string; event: import('../main/tea
 type DraftEditorTarget = import('../main/team-draft-outbox').TeamDraftTarget & { expectedMemberId: string };
 type DraftReadTarget = import('../main/team-draft-outbox').TeamDraftTarget & { expectedMemberId?: string };
 
+/** Branchloom was closed or crashed while the agent of this device worked on a shared card. */
+export interface InterruptedMemberRun {
+  runId: string;
+  /** The team does not know yet, the agent still works without Branchloom, or the card is free again. */
+  state: 'waiting' | 'working' | 'freed';
+}
+/** The end of a run that only this device knows so far. */
+export type PendingMemberReport = { runId: string; state: 'succeeded' | 'failed'; interrupted?: undefined } | { runId: string; state?: undefined; interrupted: InterruptedMemberRun['state'] };
+
 export interface StudioAPI {
   projectRepositories(input: import('./project-repositories').RepoRequest): Promise<import('./project-repositories').RepoView>;
   teamJointWatch(input: import('./team-joint-result').JointProject):
@@ -408,7 +417,7 @@ export interface StudioAPI {
   sendTeamMemberResultShare(input: { workspaceId: string; projectId: string; cardId: string; runId: string; transferId: string }): Promise<import('../main/team-member-transfer-store').MemberTransferReceipt>;
   checkTeamMemberResultShareReceipt(input: { workspaceId: string; projectId: string; cardId: string; runId: string; transferId: string }): Promise<import('../main/team-member-transfer-store').MemberTransferReceipt | null>;
   cancelTeamMemberResultShare(input: { workspaceId: string; projectId: string; cardId: string; runId: string; transferId: string }): Promise<void>;
-  pendingTeamMemberReportForCard(input: { workspaceId: string; projectId: string; cardId: string }): Promise<{ runId: string; state: 'succeeded' | 'failed' } | null>;
+  pendingTeamMemberReportForCard(input: { workspaceId: string; projectId: string; cardId: string }): Promise<PendingMemberReport | null>;
   teamMemberRunCollisions(input: { workspaceId: string; projectId: string; runId: string }): Promise<import('../main/team-member-collisions').TeamMemberCollisionAssessment>;
   localTeamMemberActivity(input: { workspaceId: string; projectId: string }): Promise<Record<string, import('../main/team-member-activity-buffer').LocalTeamMemberActivity>>;
   /** The exact task a start would hand over, or null if the team server cannot tell it yet. Reserves nothing. */

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { agentPost, readAgentAnswer, type AgentPostKind } from '../shared/agent-post';
+import { agentPost, readAgentAnswer, RUN_CUT_OFF, type AgentPostKind } from '../shared/agent-post';
 import { readCards, readManagerPost, withCards } from '../shared/manager-post';
 import { chatAgentErrors as errors, type TeamChatAgentRequest, type TeamChatAgentScope, type TeamChatAgentView } from '../shared/team-chat-agent';
 import type { TeamCheckScope } from '../shared/team-card-check';
@@ -8,6 +8,7 @@ import { validManagerId } from '../shared/team-manager-check-validation';
 import type { AgentPreset, ColumnEffort } from '../shared/types';
 import { POINTS_GONE } from './design-automation';
 import type { StudioStore } from './store';
+import type { MemberRunNote } from './team-member-run-notes';
 import type { ChatReport, TeamMemberWorkerResult } from './team-member-worker';
 import type { TeamRemoteClient } from './team-remote-client';
 import type { EarlierWork, MemberRework } from './team-rework';
@@ -66,14 +67,22 @@ export class TeamChatAgent {
   }
 
   /** The run is over. What the chat hears is saved first, so neither a lost connection nor a restart swallows it. */
-  ended({ workspaceId, projectId, memberId, cardId, title, agent, profile, result, report, repository }: ChatRunEnd): AgentPostKind {
+  ended({ result, report, agent, ...run }: ChatRunEnd): AgentPostKind {
     const kind: AgentPostKind = result.state === 'failed' ? 'failed' : report?.question ? 'question' : 'done';
-    const text = kind === 'question' ? report!.question! : kind === 'done' ? report?.result ?? '' : '';
-    this.store.db.prepare(`INSERT INTO team_chat_agent_runs(run_id, workspace_id, project_id, member_id, card_id, title, agent, agent_id, model, effort, kind, text, repository, mutation_id, ended_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(run_id) DO NOTHING`).run(result.runId, workspaceId, projectId, memberId, cardId, title,
-      agent.name, profile.agentId, profile.model ?? null, profile.effort ?? null, kind, text, Number(repository), randomUUID(), this.now());
-    void this.tick();
+    this.save({ ...run, agent: agent.name, runId: result.runId }, kind, kind === 'question' ? report!.question! : kind === 'done' ? report?.result ?? '' : '');
     return kind;
+  }
+
+  /** Branchloom was closed in the middle of the run and only now told the team. */
+  cutOff({ chat, workspaceId, projectId, cardId, actorId, runId }: MemberRunNote): void {
+    if (chat) this.save({ workspaceId, projectId, cardId, runId, memberId: actorId, title: chat.title, agent: chat.agent, profile: chat, repository: chat.repository }, 'failed', RUN_CUT_OFF);
+  }
+
+  private save({ workspaceId, projectId, memberId, cardId, runId, title, agent, profile, repository }: Omit<ChatRunEnd, 'result' | 'report' | 'agent'> & { runId: string; agent: string }, kind: AgentPostKind, text: string) {
+    this.store.db.prepare(`INSERT INTO team_chat_agent_runs(run_id, workspace_id, project_id, member_id, card_id, title, agent, agent_id, model, effort, kind, text, repository, mutation_id, ended_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(run_id) DO NOTHING`).run(runId, workspaceId, projectId, memberId, cardId, title,
+      agent, profile.agentId, profile.model ?? null, profile.effort ?? null, kind, text, Number(repository), randomUUID(), this.now());
+    void this.tick();
   }
 
   async tick(): Promise<void> {
@@ -95,8 +104,9 @@ export class TeamChatAgent {
   private async post(row: Row) {
     const target = { workspaceId: row.workspace_id, projectId: row.project_id, expectedMemberId: row.member_id };
     const card = [{ id: row.card_id, title: row.title }], wording = (text: string) => withCards(agentPost(row.agent, row.kind, text), card);
-    let everybody = false, protect = false;
-    if (row.text && !row.repository) {
+    // The agent never writes the text of a failure.
+    let everybody = row.kind === 'failed' && row.text !== '', protect = false;
+    if (row.text && !everybody && !row.repository) {
       const [members, page] = await Promise.all([this.remote.projectMembers(target), this.remote.discussionPage({ ...target, topicCardId: null }, true)]);
       everybody = members.length > 0 && members.every(member => member.canStartAgent);
       protect = !everybody && page.supportsProtectedMessages === true && members.some(member => member.id === row.member_id && member.canStartAgent);

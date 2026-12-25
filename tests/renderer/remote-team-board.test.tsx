@@ -893,6 +893,32 @@ it('lets a project admin request a stop but shows it as pending rather than fini
   } finally { confirm.mockRestore(); await view.cleanup(); }
 });
 
+it('says why a run on this device was cut off and offers to start it again', async () => {
+  const run = { id: uuid('000000000099'), workspaceId, projectId, cardId, actorId: uuid('000000000097'), deviceId: uuid('000000000095'), mutationId: uuid('000000000094'),
+    cardRevision: 0, baseCommit: 'a'.repeat(40), cardTitle: 'Build sign-in', state: 'failed', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), expiresAt: new Date().toISOString(),
+    stopRequestedAt: null, exitCode: null, changedPaths: [] };
+  const show = async (state: string, interrupted: string, more: { stopRequestedAt?: string; runId?: string } = {}) => {
+    const view = setup(true, true);
+    view.teamMemberRunForCard.mockResolvedValue({ ...run, state, stopRequestedAt: more.stopRequestedAt ?? null });
+    view.pendingTeamMemberReportForCard.mockResolvedValue({ runId: more.runId ?? run.id, interrupted });
+    try {
+      await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+      await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
+      return { text: view.host.textContent!, start: view.host.querySelector<HTMLButtonElement>('.remote-member-worker-actions .primary-button')!.textContent };
+    } finally { await view.cleanup(); }
+  };
+  const freed = await show('failed', 'freed');
+  expect(freed.text).toContain('Branchloom wurde geschlossen, während der Agent gearbeitet hat. Die Karte ist wieder frei.Zur Ausführung');
+  expect(freed.start).toBe('Noch einmal starten');
+  const working = await show('running', 'working');
+  expect(working.text).toContain('Der Agent arbeitet noch, obwohl Branchloom geschlossen wurde.');
+  expect(working.start).toBe('Agent starten');
+  expect((await show('running', 'working', { stopRequestedAt: new Date().toISOString() })).text).toContain('Branchloom beendet den Agenten gerade.');
+  expect((await show('running', 'waiting')).text).toContain('Die Karte wird frei, sobald das Team erreichbar ist.');
+  // Somebody else has started the card since then.
+  expect((await show('failed', 'freed', { runId: uuid('000000000093') })).text).not.toContain('Branchloom wurde geschlossen');
+});
+
 it('keeps a late stop receipt on its original card when the admin opens another card', async () => {
   const view = setup(true, false, false, 'admin');
   const secondCardId = uuid('000000000005');

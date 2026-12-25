@@ -60,7 +60,7 @@ export async function readProcesses(platform: NodeJS.Platform = process.platform
 }
 
 /** A start script runs inside its interpreter. Only this one question needs the command line, and nothing keeps it. */
-async function runsScript(pid: number, script: string): Promise<boolean> {
+export async function runsScript(pid: number, script: string): Promise<boolean> {
   if (process.platform === 'win32') return false;
   const command = process.platform === 'linux' ? (await readFile(`/proc/${pid}/cmdline`, 'utf8')).split('\0')
     : (await run('ps', ['-o', 'args=', '-p', String(pid)], LIST_LIMITS)).stdout.trim().split(' ');
@@ -89,29 +89,33 @@ export async function endProcess(target: RunningProcess): Promise<void> {
 }
 
 type AgentKind = AgentPreset['kind'];
-interface LostRun { sessionId: string; projectId: string; cardId: string; title: string; kind: AgentKind; pid: number; executable: string; spawnedAt: string;
+/** What was written down about the process of a run when it started. */
+export interface StartedProcess { kind: AgentKind; pid: number; executable: string; spawnedAt: string;
   /** The process held its ID at this time. */
   identifiedAt: string;
   /** The last proof that it was alive, and whether its end was confirmed. */
   aliveUntil: string; exited: 0 | 1 }
-export interface Leftover extends LostRun {
+interface LostRun extends StartedProcess { sessionId: string; projectId: string; cardId: string; title: string }
+interface Found {
   /** Proven to belong to this run. */
   own: RunningProcess[];
   /** Started by it, or only probably related. They are shown and never ended here. */
   candidates: RunningProcess[];
 }
+export type Leftover = LostRun & Found;
 
 const AGENT_PROGRAM: Partial<Record<AgentKind, string>> = { codex: 'codex', claude: 'claude', gemini: 'gemini', antigravity: 'agy' };
 
 export const programName = (path: string) => path.split(/[\\/]/).at(-1)!.replace(/\.exe$/i, '');
-function isAgent(kind: AgentKind, program: string): boolean {
+/** False for an own program, whose name says nothing. */
+export function isAgent(kind: AgentKind, program: string): boolean {
   const own = AGENT_PROGRAM[kind], name = programName(program).toLowerCase();
   return own !== undefined && (name === own || name.startsWith(`${own}-`));
 }
 /** Codex shares its background service between all conversations. Windows adds a console host to every terminal program. */
 const isNotOfRun = (program: string) => /[\\/]app-server-daemon[\\/]|(?:^|[\\/])conhost\.exe$/i.test(program);
 
-function sameProgram(left: string, right: string): boolean {
+export function sameProgram(left: string, right: string): boolean {
   const key = (path: string) => {
     let real = path;
     try { real = realpathSync.native(path); } catch { /* The recorded path is still comparable. */ }
@@ -121,12 +125,12 @@ function sameProgram(left: string, right: string): boolean {
 }
 
 /** Another process can get the same ID only after this one has ended, so it started later than the last proof. */
-function isRoot(record: LostRun, item: RunningProcess): boolean {
+function isRoot(record: StartedProcess, item: RunningProcess): boolean {
   return !record.exited && item.pid === record.pid && item.startedAt >= Date.parse(record.spawnedAt) - 10_000
     && item.startedAt <= Date.parse(record.identifiedAt) + CLOCK_GRAIN;
 }
 
-async function match(record: LostRun, processes: RunningProcess[], script: typeof runsScript): Promise<Leftover> {
+export async function processesOf<T extends StartedProcess>(record: T, processes: RunningProcess[], script: typeof runsScript = runsScript): Promise<T & Found> {
   // The ID of a parent counts only for the time in which that parent is known to have held it.
   const below = (parent: { pid: number; startedAt: number }, until = Infinity): RunningProcess[] => processes.filter(item => item.parentPid === parent.pid
     && item.pid !== parent.pid && item.startedAt >= parent.startedAt && item.startedAt <= until && !isNotOfRun(item.program));
@@ -145,7 +149,7 @@ async function match(record: LostRun, processes: RunningProcess[], script: typeo
 }
 
 /** The start script has ended, the agent behind it has not. */
-function abandonedAgent(item: Leftover): RunningProcess | undefined {
+export function abandonedAgent(item: StartedProcess & Found): RunningProcess | undefined {
   return isAgent(item.kind, item.executable) ? undefined : item.candidates.find(child => child.parentPid === item.pid && isAgent(item.kind, child.program));
 }
 
@@ -200,7 +204,7 @@ export class LeftoverMonitor {
     // A process that this app saw below a run stays known after its parent has ended.
     const seen = new Map(knownLeftovers(this.store.db).map(item => [item.sessionId, item.candidates]));
     const found = await Promise.all(records.map(async record => {
-      const item = await match(record, processes, this.script);
+      const item = await processesOf(record, processes, this.script);
       const still = (seen.get(record.sessionId) ?? []).filter(old => ![...item.own, ...item.candidates].some(now => now.pid === old.pid)
         && processes.some(now => sameProcess(now, old)));
       return { ...item, candidates: [...item.candidates, ...still] };

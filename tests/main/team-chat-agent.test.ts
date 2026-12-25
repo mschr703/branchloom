@@ -3,9 +3,10 @@ import { expect, it, onTestFinished, vi } from 'vitest';
 import { POINTS_GONE } from '../../src/main/design-automation';
 import { StudioStore } from '../../src/main/store';
 import { TeamChatAgent, type ChatRunEnd } from '../../src/main/team-chat-agent';
+import type { MemberRunNote } from '../../src/main/team-member-run-notes';
 import type { TeamRemoteClient } from '../../src/main/team-remote-client';
 import type { MemberRework } from '../../src/main/team-rework';
-import { agentAnswer, readAgentPost } from '../../src/shared/agent-post';
+import { agentAnswer, readAgentPost, RUN_CUT_OFF } from '../../src/shared/agent-post';
 import { managerPost, withCards } from '../../src/shared/manager-post';
 import { chatAgentErrors as errors } from '../../src/shared/team-chat-agent';
 import type { TeamProjectMessage } from '../../src/shared/team-project-discussion';
@@ -46,7 +47,7 @@ function fixture() {
     await vi.waitFor(() => expect((service as unknown as { posting: Set<string> }).posting.size).toBe(0));
     return kind;
   };
-  return { store, scope, mara, card, cardId, agent, messages, server, members, say, remote, handover, launch, end, wait: (ms: number) => { now += ms; }, tick: () => service.tick(),
+  return { store, scope, mara, card, cardId, agent, messages, server, members, say, remote, handover, launch, end, cutOff: (note: MemberRunNote) => service.cutOff(note), wait: (ms: number) => { now += ms; }, tick: () => service.tick(),
     restart: () => { service.stop(); service = start(); }, concerns: (id = cardId) => service.concerns(scope, id), posts: () => messages.flatMap(message => readAgentPost(message.protectedBody ?? message.body) ?? []),
     list: async () => (await service.handle({ ...scope, action: 'list' })).runs, goOn: (messageId: string, id = cardId) => service.handle({ ...scope, action: 'continue', cardId: id, messageId }) };
 }
@@ -65,6 +66,21 @@ it('says that a run has failed without repeating what the program wrote', async 
   const f = fixture();
   expect(await f.end({ result: { runId: 'lauf-1', state: 'failed' }, report: { result: 'Halb fertig', question } })).toBe('failed');
   expect(f.posts()).toMatchObject([{ kind: 'failed', text: '' }]);
+});
+
+it('tells everybody that Branchloom was closed in the middle of the run, once', async () => {
+  const f = fixture();
+  // Not everybody here may start agents. The sentence says nothing about the card, so it needs no protection.
+  f.members[1]!.canStartAgent = false; f.server.protects = true;
+  const note = { runId: 'lauf-1', workspaceId: f.scope.workspaceId, projectId: f.scope.projectId, actorId: f.scope.memberId, cardId: f.cardId, chat: { title: f.card.title, agent: 'Claude Code', agentId: f.agent.id, repository: true } } as MemberRunNote;
+  f.cutOff({ ...note, chat: null });
+  f.cutOff(note); f.cutOff(note);
+  await vi.waitFor(() => expect(f.messages).toHaveLength(1));
+  await f.tick();
+  expect(f.messages).toHaveLength(1);
+  expect(f.messages[0]!.body).toBe(`Agent (Claude Code) hat abgebrochen:\n${RUN_CUT_OFF}\n\n#${f.cardId.slice(0, 8)} ${f.card.title}`);
+  expect(f.messages[0]!.protectedBody).toBeUndefined();
+  expect(await f.list()).toEqual([{ cardId: f.cardId, kind: 'failed', text: RUN_CUT_OFF, shared: true, waits: false }]);
 });
 
 it('keeps the words of an agent from members who may not read card descriptions', async () => {

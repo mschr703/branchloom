@@ -76,6 +76,8 @@ import { importTeamMemberResultForReview } from './team-member-review-import';
 import { hostedMemberReceiptForReview, hostedMemberReceipts, openHostedMemberReview } from './team-member-review-access';
 import { expandImportedTeamMemberReviewDiff, previewImportedTeamMemberReviewDiff } from './team-member-review-diff';
 import { recoverTeamMemberReports } from './team-member-report-recovery';
+import { LostMemberRuns } from './team-member-run-recovery';
+import { MemberRunNotes } from './team-member-run-notes';
 import { TeamSecretStorage } from './team-secret-storage';
 import { TeamLocalService } from './team-local-service';
 import { DeviceManagerService } from './device-manager';
@@ -99,7 +101,7 @@ import { DeviceExtensions } from './extensions';
 import { LocalProjectProfiles } from './local-project-profile';
 import { TeamRemoteClient } from './team-remote-client';
 import { TeamPlanTransfer } from './team-plan-transfer';
-import { TeamMemberDevice } from './team-member-device';
+import { localMemberWorktreePath, TeamMemberDevice } from './team-member-device';
 import { setUpProviders, TeamProviderReporter } from './team-provider-reporter';
 import { ownCodexUsage } from './codex-usage-level';
 import { RunSupplementChannels } from './team-run-supplement-channel';
@@ -108,7 +110,7 @@ import { TeamJointService } from './team-joint-service';
 import { expandOwnResultDiff, previewOwnResultDiff } from './own-result-diff';
 import { TeamResultAdoption } from './team-result-adoption';
 import { previewConnectedTeamResult } from './team-member-result-preview';
-import { runTeamMemberWorker, type MemberCorrection, type MemberFollow, type TeamMemberWorkerResult } from './team-member-worker';
+import { interruptedWork, runTeamMemberWorker, type MemberCorrection, type MemberFollow, type TeamMemberWorkerResult } from './team-member-worker';
 import { memberRunAgent } from './team-member-agent';
 import { chosenRunKnowledge } from './team-run-knowledge';
 import { TeamFollowPilot } from './team-follow-pilot';
@@ -580,8 +582,15 @@ function installIpc(): void {
     } catch { /* Keep protected reports for a later retry or manual inspection. */ }
     finally { memberReportRecoveryActive = false; }
   };
-  setTimeout(() => { void replayPendingMemberReports(); }, 1_000).unref();
-  setInterval(() => { void replayPendingMemberReports(); }, 30_000).unref();
+  const memberRunNotes = new MemberRunNotes(db.db);
+  const lostMemberRuns = new LostMemberRuns({ notes: memberRunNotes, connections: teamConnections, outbox: memberReportOutbox, remote: teamRemoteClient,
+    work: note => interruptedWork(localMemberWorktreePath(db.worktreeBase, note.projectId, note.runId), note.baseCommit, note), freed: note => teamChatAgent.cutOff(note) });
+  const settleMemberRuns = async (): Promise<void> => {
+    await replayPendingMemberReports();
+    await lostMemberRuns.look().catch(() => undefined);
+  };
+  setTimeout(() => { void settleMemberRuns(); }, 1_000).unref();
+  setInterval(() => { void settleMemberRuns(); }, 30_000).unref();
   const memberActivity = new TeamMemberActivityBuffer();
   teamLocalService = new TeamLocalService(db, teamConnections);
   apiContractHttp = new ApiContractHttp(db);
@@ -1061,10 +1070,17 @@ function installIpc(): void {
     (await agentSetup.localCheckout(input)).checkoutPath);
   bind('chooseTeamMemberCheckout', (input: Parameters<StudioAPI['chooseTeamMemberCheckout']>[0]) =>
     agentSetup.chooseLegacy(input));
-  bind('teamMemberRunForCard', (input: Parameters<StudioAPI['teamMemberRunForCard']>[0]) =>
-    teamRemoteClient.memberRunForCard(input));
-  bind('requestTeamMemberRunStop', (input: Parameters<StudioAPI['requestTeamMemberRunStop']>[0]) =>
-    teamRemoteClient.requestMemberRunStop(input));
+  bind('teamMemberRunForCard', async (input: Parameters<StudioAPI['teamMemberRunForCard']>[0]) => {
+    const run = await teamRemoteClient.memberRunForCard(input), member = run?.stopRequestedAt && await teamConnections.get(input.workspaceId);
+    if (run && member) lostMemberRuns.seen(run, { deviceId: teamMemberDevice.deviceId(), memberId: member.memberId });
+    return run;
+  });
+  bind('requestTeamMemberRunStop', async (input: Parameters<StudioAPI['requestTeamMemberRunStop']>[0]) => {
+    const asked = await teamRemoteClient.requestMemberRunStop(input);
+    // The run may have lost its Branchloom, and then only this look can end it.
+    void lostMemberRuns.look().catch(() => undefined);
+    return asked;
+  });
   bind('previewTeamMemberResult', (input: Parameters<StudioAPI['previewTeamMemberResult']>[0]) =>
     previewConnectedTeamResult(teamRemoteClient, teamMemberDevice.deviceId(), db.worktreeBase, input));
   bind('previewOwnResultDiff', (input: Parameters<StudioAPI['previewOwnResultDiff']>[0]) =>
@@ -1103,7 +1119,9 @@ function installIpc(): void {
     const reports = await memberReportOutbox.list({ workspaceId: input.workspaceId,
       projectId: input.projectId, actorId: connection.memberId, deviceId: teamMemberDevice.deviceId() });
     const report = reports.find((item) => item.cardId === input.cardId);
-    return report ? { runId: report.runId, state: report.state } : null;
+    if (report) return { runId: report.runId, state: report.state };
+    const lost = lostMemberRuns.forCard({ ...input, actorId: connection.memberId });
+    return lost && { runId: lost.runId, interrupted: lost.state };
   });
   bind('teamMemberRunCollisions', (input: Parameters<StudioAPI['teamMemberRunCollisions']>[0]) =>
     teamRemoteClient.memberRunCollisions(input));
@@ -1151,6 +1169,8 @@ function installIpc(): void {
         workspaceId: input.workspaceId, projectId: input.projectId, cardId: input.cardId, expectedRevision: input.expectedRevision,
         deviceId: teamMemberDevice.deviceId(), mutationId: randomUUID(), checkoutPath,
         worktreeBase: db.worktreeBase, agent, effort, signal: controller.signal, reportOutbox: memberReportOutbox,
+        trace: memberRunNotes.trace({ kind: agent?.kind ?? null, chat: chatTitle && agent ? { title: chatTitle, agent: agent.name, agentId: input.agentId,
+          ...(input.model && { model: input.model }), ...(input.effort && { effort: input.effort }), repository: selected !== null } : null }),
         onUsage: (run, usage, context, launch) => recordLocalTeamUsage(db, run, usage, context, launch),
         onCoordinatedResult: (run, group, paths) => jointResults.record(run, group, paths),
         onEvent: (event) => {

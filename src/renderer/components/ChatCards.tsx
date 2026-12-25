@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, Bot, Check, CircleAlert, CircleDashed, Clock3, HelpCircle, LockKeyhole, Play, Reply, Settings2 } from 'lucide-react';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
-import type { CardVoice } from '../../shared/agent-post';
+import { RUN_CUT_OFF, type CardVoice } from '../../shared/agent-post';
 import { findCard, type NamedCard } from '../../shared/manager-post';
 import { withOlderRuns } from '../../shared/older-member-runs';
 import type { OwnChatRun } from '../../shared/team-chat-agent';
@@ -177,6 +177,7 @@ export function ChatCards({ cards, from, canStart, onOpenCard, onAnswer }: { car
 export function AgentWords({ voice: { post }, own }: { voice: Pick<CardVoice, 'post'>; own?: OwnChatRun }) {
   const t = chatManagerText.useText();
   const kept = !post.text && own?.kind === post.kind && own.text;
+  if (post.text === RUN_CUT_OFF) return <p>{t(RUN_CUT_OFF)}</p>;
   if (post.text || kept) return <>
     <p dir="auto"><ModelAnswerText text={post.text || kept || ''} /></p>
     {kept && <small className="protected-message-audience"><LockKeyhole size={12} aria-hidden="true" />{t('Das siehst nur du. Nicht alle hier dürfen lesen, was in Karten steht.')}</small>}

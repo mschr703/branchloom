@@ -7,11 +7,13 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import Database from 'better-sqlite3';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { TeamMemberRun } from '../../src/main/team-workspace';
 import type { TeamCardTask } from '../../src/shared/team-card-task';
 import type { TeamCoordinationGroup, TeamRunCoordinationTarget } from '../../src/shared/team-coordination';
-import { runLocalMemberProcess, runTeamMemberWorker, type TeamMemberRunRemote } from '../../src/main/team-member-worker';
+import { interruptedWork, runLocalMemberProcess, runTeamMemberWorker, type TeamMemberRunRemote } from '../../src/main/team-member-worker';
+import { MemberRunNotes } from '../../src/main/team-member-run-notes';
 import { TeamRemoteAccessDeniedError } from '../../src/main/team-remote-client';
 import { TeamMemberReportOutboxStore } from '../../src/main/team-member-report-outbox';
 
@@ -754,6 +756,71 @@ it('does not send an unpersisted terminal report when protected storage fails', 
   const result = await runTeamMemberWorker({ ...f.input, remote: f.remote, reportOutbox });
   expect(result).toMatchObject({ state: 'succeeded', reportConfirmed: false });
   expect(f.calls).toEqual(['reserve', 'claim', 'running']);
+});
+
+function noted() {
+  const f = fixture(), db = new Database(':memory:'), notes = new MemberRunNotes(db);
+  const row = () => db.prepare('SELECT run_id, executable, launching_at IS NOT NULL AS launching, pid, ended_at IS NOT NULL AS ended FROM team_member_run_notes').get() as
+    { run_id: string; executable: string | null; launching: 0 | 1; pid: number | null; ended: 0 | 1 } | undefined;
+  return { ...f, notes, row, input: { ...f.input, trace: notes.trace({ kind: 'custom', chat: null }) } };
+}
+
+it('writes down on this device what runs, from before the claim until the report is safe', async () => {
+  const f = noted(), seen: unknown[] = [];
+  let worked = false;
+  const remote: TeamMemberRunRemote = { ...f.remote,
+    async reserveMemberRun(input) { seen.push(['reserve', f.row()]); return f.remote.reserveMemberRun(input); },
+    async claimMemberRun(input) { seen.push(['claim', f.row()]); return f.remote.claimMemberRun(input); },
+    async reportMemberRun(input) {
+      const row = f.row();
+      if (input.state === 'running') { worked = row!.pid! > 0; seen.push(['running', row]); } else seen.push([input.state, row]);
+      return f.remote.reportMemberRun(input);
+    } };
+  const reportOutbox = { enqueue: async () => { seen.push(['save', f.row()]); }, acknowledge: async () => undefined };
+  await runTeamMemberWorker({ ...f.input, remote, reportOutbox });
+  const note = { run_id: f.run.id, executable: null, launching: 0, pid: null, ended: 0 }, started = { ...note, executable: process.execPath, launching: 1, pid: expect.any(Number) };
+  expect(seen).toEqual([['reserve', undefined], ['claim', note], ['running', started], ['save', { ...started, ended: 1 }], ['succeeded', undefined]]);
+  expect(worked).toBe(true);
+  expect(f.notes.left()).toEqual([]);
+}, 30_000);
+
+it('keeps the note as long as only this device knows how the run ended', async () => {
+  const unsaved = noted();
+  await runTeamMemberWorker({ ...unsaved.input, remote: unsaved.remote, reportOutbox: { enqueue: async () => { throw new Error('storage unavailable'); }, acknowledge: async () => undefined } });
+  expect(unsaved.row()).toMatchObject({ run_id: unsaved.run.id, ended: 1 });
+  const unheard = noted();
+  await runTeamMemberWorker({ ...unheard.input, remote: { ...unheard.remote, reportMemberRun: async () => { throw new Error('network lost'); } } });
+  expect(unheard.notes.left()).toMatchObject([{ runId: unheard.run.id, endedAt: expect.any(Number) }]);
+  const heard = noted();
+  await runTeamMemberWorker({ ...heard.input, remote: heard.remote });
+  expect(heard.row()).toBeUndefined();
+}, 30_000);
+
+it('remembers a claim without an answer, unless the reservation could be given back or belongs to somebody else', async () => {
+  const lost = noted(), claimMemberRun = async () => { throw new Error('Synthetic response lost'); };
+  await expect(runTeamMemberWorker({ ...lost.input, remote: { ...lost.remote, claimMemberRun, cancelMemberRun: async () => { throw new Error('HTTP 409'); } } })).rejects.toThrow('response lost');
+  expect(lost.notes.left()).toMatchObject([{ runId: lost.run.id, launchingAt: null }]);
+  const back = noted();
+  await expect(runTeamMemberWorker({ ...back.input, remote: { ...back.remote, claimMemberRun } })).rejects.toThrow('response lost');
+  expect(back.row()).toBeUndefined();
+  const foreign = noted();
+  await expect(runTeamMemberWorker({ ...foreign.input, remote: { ...foreign.remote, claimMemberRun: async () => ({ run: { ...foreign.run, state: 'dispatching' as const }, claimed: false }) } })).rejects.toThrow('claim is uncertain');
+  expect(foreign.row()).toBeUndefined();
+}, 30_000);
+
+it('starts nothing that it could not write down', async () => {
+  const f = noted();
+  const trace = { ...f.input.trace, claiming: () => { throw new Error('database or disk is full'); } };
+  await expect(runTeamMemberWorker({ ...f.input, trace, remote: f.remote })).rejects.toThrow('disk is full');
+  expect(f.calls).toEqual(['reserve', 'cancel']);
+});
+
+it('tells about a run that was cut off what is in its folder, and only what the team may know', () => {
+  const f = fixture(), base = f.run.baseCommit;
+  writeFileSync(join(f.input.checkoutPath, 'half.txt'), 'half');
+  expect(interruptedWork(f.input.checkoutPath, base, { sharePaths: true, handoff: true })).toEqual({ changedPaths: ['half.txt'], handoff: { notes: null, git: { head: base, committed: false, dirty: true } } });
+  expect(interruptedWork(f.input.checkoutPath, base, { sharePaths: false, handoff: false })).toEqual({ changedPaths: [] });
+  expect(interruptedWork(null, base, { sharePaths: true, handoff: true })).toEqual({ changedPaths: [] });
 });
 
 it('keeps a pending report when the coordinator returns the same state with different evidence', async () => {

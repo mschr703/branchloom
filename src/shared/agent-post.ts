@@ -5,6 +5,8 @@ export type AgentPostKind = 'done' | 'failed' | 'question';
 const words: Record<AgentPostKind, string> = { done: 'ist fertig', failed: 'hat abgebrochen', question: 'hat eine Frage' };
 const post = /^Agent \(([^()\r\n]{1,60})\) (ist fertig|hat abgebrochen|hat eine Frage)(?:\.(?=\n|$)|:\n)/;
 export const RESULT_LENGTH = 300, QUESTION_LENGTH = 600;
+/** Said by Branchloom itself and nothing the agent wrote, so everybody in the chat may read it. */
+export const RUN_CUT_OFF = 'Branchloom wurde geschlossen, während der Agent gearbeitet hat. Die Karte ist wieder frei.';
 
 /** An ordinary message of the member whose device ran the agent, so older versions show it as plain text. */
 export const agentPost = (agent: string, kind: AgentPostKind, text: string) =>

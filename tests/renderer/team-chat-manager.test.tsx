@@ -2,10 +2,11 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { AgentWords } from '../../src/renderer/components/ChatCards';
 import { TeamProjectDiscussion } from '../../src/renderer/components/TeamProjectDiscussion';
 import { saveMemberAgentPreference } from '../../src/renderer/member-agent-preference';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
-import { agentAnswer, agentPost, type AgentPostKind } from '../../src/shared/agent-post';
+import { agentAnswer, agentPost, readAgentPost, RUN_CUT_OFF, type AgentPostKind } from '../../src/shared/agent-post';
 import { managerPost, withCards } from '../../src/shared/manager-post';
 import type { OwnChatRun, TeamChatAgentRequest } from '../../src/shared/team-chat-agent';
 import type { TeamChatManagerRequest, TeamChatManagerView } from '../../src/shared/team-chat-manager';
@@ -238,6 +239,16 @@ it('shows words that the chat may not have only at the device they come from', a
   await other.settle(() => other.host.textContent!.includes('Hat eine Frage. Lesen kann sie nur Nino.'));
   await other.settle(() => other.host.textContent!.includes('Agent von Nino wartet auf eine Antwort'));
   expect(other.button('Antworten: Preis anzeigen')).toBeUndefined();
+});
+
+it('says in the language of the reader that Branchloom was closed in the middle of a run', async () => {
+  const f = await show([spoke('failed', RUN_CUT_OFF)]);
+  await f.settle(() => f.host.textContent!.includes(RUN_CUT_OFF));
+  await close!(); close = undefined;
+  const post = { ...readAgentPost(spoke('failed', RUN_CUT_OFF).body)!, id: '1', by: 'Nino', byId: 'nino', at: '' }, host = document.createElement('div'), root = createRoot(host);
+  await act(async () => root.render(<UiLanguageContext.Provider value="en"><AgentWords voice={{ post }} /></UiLanguageContext.Provider>));
+  expect(host.textContent).toBe('Branchloom was closed while the agent was working. The card is free again.');
+  await act(async () => root.unmount());
 });
 
 it('asks once whether Claude Code may run commands before the first start', async () => {

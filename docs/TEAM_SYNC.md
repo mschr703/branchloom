@@ -94,6 +94,8 @@ When a card that the manager named in **Allgemein** has been worked on, the chat
 
 What an agent writes rests on the description of its card. The chat therefore shows its words only if every member of the project may start agents. Otherwise everyone learns that there is a result or a question, and the words go into a protected message where the team service knows one, to the same members who can already read the handoff on the card. Without protected messages, and always for work in an own repository, the words stay on the device and are shown only there. A message that could not be sent is tried again for a day, also after a restart, and appears once.
 
+If Branchloom was closed in the middle of such a run, the chat says so after the next start, in a sentence of the app that everybody may read. Whoever asked for the stop gets no message.
+
 The board names only the latest five ended runs of a project. For the rows in the chat and for the answers of the manager the app adds older ones from the event list, so a finished card does not look untouched after a few other runs.
 
 Before the first start from the chat the app asks once whether Claude Code may also run commands in this project on this computer. In a team this is off until each person decides, and without the question nobody would know why their agent never tests anything. The answer can be changed in the project options.
