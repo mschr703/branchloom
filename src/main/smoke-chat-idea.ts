@@ -35,7 +35,7 @@ export async function runChatIdeaSmoke(window: BrowserWindow, store: StudioStore
     const choice = await wait(() => [...document.querySelectorAll('.project-switcher-panel .project-switcher-project > button:first-child')]
       .find((item) => item.getAttribute('aria-label') === 'Chat idea smoke auswählen'), 'project choice');
     choice.click();
-    const chatNav = await wait(() => document.querySelector('.project-chat-launcher'), 'chat navigation');
+    const chatNav = await wait(() => document.querySelector('.project-chat-launcher:enabled'), 'chat navigation');
     chatNav.click();
     const privateScope = await wait(() => document.querySelector('.project-chat-host:not([hidden]) .project-chat-scope button:first-child'), 'private scope');
     privateScope.click();
@@ -46,8 +46,8 @@ export async function runChatIdeaSmoke(window: BrowserWindow, store: StudioStore
     const field = chat.querySelector('#project-chat-message');
     if (!(field instanceof HTMLTextAreaElement)) throw new Error('Private chat editor is unavailable.');
     type(field);
-    // The choice is there while the app still looks for agents. The field closes once it knows that there is none.
-    await wait(() => field.disabled && chat.querySelector('.project-agent-choose'), 'agent setup guidance');
+    // The choice is there while the app still looks for agents, and the field also rests while the history loads. The actions leave once it knows that there is no agent.
+    await wait(() => field.disabled && chat.querySelector('.project-agent-choose') && chat.querySelector('.project-chat-compose-actions[hidden]'), 'agent setup guidance');
     if (!field.disabled || !chat.querySelector('.project-chat-compose-actions[hidden]') ||
       !chat.querySelector('.project-chat-compose-actions button[type="submit"]')?.disabled ||
       field.value !== 'My first idea should stay here.')
@@ -150,7 +150,7 @@ export async function runChatIdeaSmoke(window: BrowserWindow, store: StudioStore
       .find((item) => item.getAttribute('aria-label') === 'Chat idea smoke auswählen'), 'project choice');
     choice.click();
     await wait(() => document.querySelector('.sidebar-projects .project-switcher-trigger')?.getAttribute('aria-label') === 'Projekt auswählen: Chat idea smoke', 'selected project');
-    const chatNav = await wait(() => document.querySelector('.project-chat-launcher'), 'chat navigation');
+    const chatNav = await wait(() => document.querySelector('.project-chat-launcher:enabled'), 'chat navigation');
     chatNav.click();
     const privateScope = await wait(() => document.querySelector('.project-chat-host:not([hidden]) .project-chat-scope button:first-child'), 'private scope');
     privateScope.click();

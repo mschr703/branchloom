@@ -35,7 +35,8 @@ export async function runChatCanvasSmoke(window: BrowserWindow, store: StudioSto
       await wait(() => document.querySelector('.sidebar-projects .project-switcher-trigger')?.getAttribute('aria-label') === 'Projekt auswählen: Chat canvas smoke', 'selected project');
     };
     await chooseProject();
-    const chatNav = await wait(() => document.querySelector('.project-chat-launcher'), 'chat navigation');
+    // The button rests until the board of the chosen project has loaded. A click before that does nothing.
+    const chatNav = await wait(() => document.querySelector('.project-chat-launcher:enabled'), 'chat navigation');
     chatNav.click();
     const privateScope = await wait(() => document.querySelector('.project-chat-host:not([hidden]) .project-chat-scope button:first-child'), 'private scope');
     privateScope.click();
@@ -111,7 +112,7 @@ export async function runChatCanvasSmoke(window: BrowserWindow, store: StudioSto
     const choice = await wait(() => [...document.querySelectorAll('.project-switcher-panel .project-switcher-project > button:first-child')]
       .find((item) => item.getAttribute('aria-label') === 'Chat canvas smoke auswählen'), 'project choice');
     choice.click();
-    const chatNav = await wait(() => document.querySelector('.project-chat-launcher'), 'chat navigation after reload');
+    const chatNav = await wait(() => document.querySelector('.project-chat-launcher:enabled'), 'chat navigation after reload');
     chatNav.click();
     const privateScope = await wait(() => document.querySelector('.project-chat-host:not([hidden]) .project-chat-scope button:first-child'), 'private scope');
     privateScope.click();
