@@ -47,7 +47,7 @@ Hält jemand die Warteschlange an, enden Prüfung und Nachbessern mit ihr. Die P
 
 ## Test nach der Arbeit
 
-Hat das Projekt in seiner `package.json` einen Testbefehl, kann er nach jeder Arbeit am Code von selbst laufen, auch bei einzeln gestarteten Karten. Ein Modell ist nicht beteiligt. Gewählt und freigegeben wird er unter **Einstellungen → Prüfungen → Test nach der Arbeit**, dort steht alles, was npm dabei ausführt. Ändert sich der Befehl, läuft er bis zu einer neuen Freigabe nicht mehr von selbst. Hat jemand denselben Befehl schon für die Warteschlange freigegeben, gilt das hier auch, bis er hier ausgeschaltet wird.
+Hat das Projekt in seiner `package.json` einen Testbefehl, kann er nach jeder Arbeit am Code von selbst laufen, auch bei einzeln gestarteten Karten. Ein Modell ist nicht beteiligt. Von Hand startet ihn **Test starten** oben im Reiter **Testen** der Karte. Dort lässt sich vor dem ersten Test auch der Befehl wählen. Es ist derselbe wie für die Warteschlange und das Übernehmen. Von selbst läuft er damit noch nicht. Das wird unter **Einstellungen → Prüfungen → Test nach der Arbeit** freigegeben, dort steht alles, was npm dabei ausführt. Ändert sich der Befehl, läuft er bis zu einer neuen Freigabe nicht mehr von selbst. Hat jemand denselben Befehl schon für die Warteschlange freigegeben, gilt das hier auch, bis er hier ausgeschaltet wird.
 
 Der Test läuft in einer Kopie der Karte, mit allem, was noch nicht committet ist, und mit den installierten Paketen der Karte oder des Projekts. Was er in der Kopie schreibt, verschwindet mit ihr. Von der übrigen Festplatte trennt sie ihn nicht, er kann dort dasselbe wie ein von Hand gestarteter Test. Nach zehn Minuten wird er beendet und gilt als fehlgeschlagen. Er belegt einen Platz wie ein Agent.
 
@@ -58,7 +58,7 @@ Der Test läuft in einer Kopie der Karte, mit allem, was noch nicht committet is
 | Von Hand gestoppt | Es startet nichts von selbst |
 | Ohne Ergebnis, weil die Karte den Testbefehl selbst geändert hat oder sich keine Kopie anlegen ließ | Der Grund steht an der Karte, die Designprüfung folgt trotzdem |
 
-Wurden nur Texte, Bilder, Töne, Schriften oder 3D-Modelle geändert, läuft kein Test. Testet die Warteschlange ihre Karten schon selbst, läuft er für diese Karten nicht ein zweites Mal. Von Hand startet ihn **Test starten** an der Karte. Je Karte bleiben die letzten zehn Ergebnisse gespeichert.
+Wurden nur Texte, Bilder, Töne, Schriften oder 3D-Modelle geändert, läuft kein Test. Testet die Warteschlange ihre Karten schon selbst, läuft er für diese Karten nicht ein zweites Mal. Je Karte bleiben die letzten zehn Ergebnisse gespeichert.
 
 ## Testprüfung
 
@@ -117,7 +117,7 @@ Unterlagen, Bilder und Ausgaben bleiben auf diesem Gerät. In einem geteilten Pr
 
 Auch die Arbeit an einer Teamkarte lässt sich prüfen. Das geht nur auf dem Gerät, dessen Agent zuletzt an ihr gearbeitet hat, denn nur dort liegt der Arbeitsordner. Der Knopf steht im Fenster **Prüfer** der Karte, sobald dieser Lauf fertig ist. Ein vorgemerkter Prüfer ist dafür nicht nötig. Wer prüft, wählt jedes Mitglied für sein eigenes Gerät, und die Prüfung läuft mit dessen Konto.
 
-Der Prüfer bekommt dieselben Unterlagen wie bei einer eigenen Karte, mit drei Unterschieden: Der npm-Test läuft nicht, die Seite wird nicht in drei Größen aufgerufen, und statt der eigenen Projekteinstellungen gelten die üblichen Regeln für Designdateien. Hat der Agent ein Bild gespeichert, geht es mit.
+Der Prüfer bekommt dieselben Unterlagen wie bei einer eigenen Karte, mit drei Unterschieden: Der npm-Test läuft nicht von selbst, die Seite wird nicht in drei Größen aufgerufen, und statt der eigenen Projekteinstellungen gelten die üblichen Regeln für Designdateien. Hat der Agent ein Bild gespeichert, geht es mit.
 
 Das Gerät meldet dem Teamserver nur das Ergebnis: Urteil, Begründung und Punkte, das Programm mit Modell und wie viele Dateien und Bilder der Prüfer hatte. Dateien, Bilder und der Name des Profils bleiben dort. Dateien, die ein Mitglied auch sonst nicht teilen kann, werden im Ergebnis nicht genannt.
 

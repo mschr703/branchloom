@@ -1,5 +1,5 @@
-import { Fragment, useState } from 'react';
-import { CircleCheck, CircleSlash, CircleX, FlaskConical, LoaderCircle } from 'lucide-react';
+import { Fragment, useState, type ReactNode } from 'react';
+import { CircleCheck, CircleSlash, CircleX, FlaskConical, LoaderCircle, Play } from 'lucide-react';
 import type { TestCommand } from '../../shared/card-test';
 import type { CardDesignCheck, CardRequest } from '../../shared/design-check';
 import { readableSessionOutput } from '../activity-transcript';
@@ -22,9 +22,7 @@ export function TestSteps({ command }: { command: TestCommand }) {
   return <p className="card-test-steps">{steps(command)}</p>;
 }
 
-/** What the test of the project said about the work of this card, without any model, and what somebody said who read it. */
-export function CardTestResult({ check, assigned, writable, busy, stopped, ask, onStop, onStarted }: {
-  check: CardDesignCheck;
+type Props = {
   /** The reviewer for the function is on the card. */
   assigned: boolean;
   writable: boolean; busy: boolean;
@@ -33,7 +31,20 @@ export function CardTestResult({ check, assigned, writable, busy, stopped, ask, 
   ask: (request: CardRequest) => Promise<boolean>;
   onStop: (id: string, action: 'stop' | 'stop-test') => void;
   onStarted?: () => void;
-}) {
+  /** Where the test has a place of its own, it is there before anything has run, and says this first. */
+  note?: ReactNode;
+};
+const title = (t: ReturnType<typeof useCardTestText>) => <h3><FlaskConical size={16} aria-hidden="true" />{t('Test')}</h3>;
+
+export function CardTestResult({ check, note, ...props }: Props & { check: CardDesignCheck | undefined }) {
+  const t = useCardTestText();
+  if (check) return <Result check={check} note={note} {...props} />;
+  return note === undefined ? null : <section className="card-design-check card-test" aria-label={t('Test')} aria-busy="true">
+    {title(t)}<p>{t('Läuft ohne KI-Modell in einer Kopie der Karte.')}</p>{note}</section>;
+}
+
+/** What the test of the project said about the work of this card, without any model, and what somebody said who read it. */
+function Result({ check, assigned, writable, busy, stopped, ask, onStop, onStarted, note }: Props & { check: CardDesignCheck }) {
   const t = useCardTestText();
   const r = useDesignReviewText();
   const language = useUiLanguage();
@@ -51,7 +62,7 @@ export function CardTestResult({ check, assigned, writable, busy, stopped, ask, 
   const possible = free && reviewers.length > 0 && (failed || assigned || review !== null);
   const nobody = free && assigned && !reviewers.length;
   const answered = review?.answer && review.current !== false && failed === (review.test?.cause === 'failed');
-  if (!test && !command && !review && !theirs && !possible && !nobody && next !== 'test-review') return null;
+  if (note === undefined && !test && !command && !review && !theirs && !possible && !nobody && next !== 'test-review') return null;
   const reviewer = testReviewer ?? reviewers.find(item => item.id === chosen) ?? (reviewers.length === 1 ? reviewers[0] : undefined);
   const start = async () => {
     if (await ask({ action: 'review', kind: 'test', projectId, cardId, language, ...(!testReviewer && reviewer && { agentId: reviewer.id }) })) onStarted?.();
@@ -62,11 +73,14 @@ export function CardTestResult({ check, assigned, writable, busy, stopped, ask, 
   const blocks = decision.action === 'review' && !follows && !looking && test?.current !== false && !(design && design.current !== false);
   const correct = writable && !follows && !theirs && correctable.includes('test') && !correctable.includes('design');
   const again = writable && !running && next !== 'test' && command;
+  // Beside the preview the buttons are as large as the ones there.
+  const own = note !== undefined, size = own ? '' : ' small';
   return <section className="card-design-check card-test" data-test-state={test?.state} aria-label={t('Test')} aria-busy={busy || undefined}>
-    <h3><FlaskConical size={16} aria-hidden="true" />{t('Test')}</h3>
+    {title(t)}
+    {own && <><p>{t('Läuft ohne KI-Modell in einer Kopie der Karte.')}</p>{note}</>}
     {running && <div role="status">
       <p className="design-review-running"><LoaderCircle size={16} aria-hidden="true" />{t('{0} läuft seit {1}', `npm run ${test.script}`, at(test.startedAt))}</p>
-      {writable && <button type="button" className="secondary-button small" disabled={stopped === test.id} onClick={() => onStop(test.id, 'stop-test')}>{stopped === test.id ? t('Wird gestoppt …') : t('Test stoppen')}</button>}
+      {writable && <button type="button" className={`secondary-button${size}`} disabled={stopped === test.id} onClick={() => onStop(test.id, 'stop-test')}>{stopped === test.id ? t('Wird gestoppt …') : t('Test stoppen')}</button>}
     </div>}
     {ended && Icon && <div role="group" aria-label={t(testStateText[ended.state])}>
       <h4><Icon size={16} aria-hidden="true" />{t(testStateText[ended.state])}</h4>
@@ -86,9 +100,9 @@ export function CardTestResult({ check, assigned, writable, busy, stopped, ask, 
     {possible && !review && <p>{r('{0} bekommt nur den Kartentext, die Änderung und die Ausgabe des Tests. Geändert wird nichts.', reviewer?.name ?? r('Der Prüfer'))}</p>}
     {nobody && <p>{r('Prüfen können Codex und Claude Code. Aktiviere eines davon unter „Agenten“, ohne eigene Startoptionen.')}</p>}
     {(correct || possible || again) && <div className="card-design-check-actions">
-      {correct && <button type="button" className="primary-button small" disabled={busy} onClick={() => void ask({ action: 'rework', projectId, cardId })}>{r('Nachbessern lassen')}</button>}
-      {possible && <button type="button" className="secondary-button small" disabled={busy || !reviewer} onClick={() => void start()}>{answered ? r('Erneut prüfen') : failed ? t('Ursache suchen lassen') : t('Tests prüfen lassen')}</button>}
-      {again && <button type="button" className="secondary-button small" disabled={busy} onClick={() => void ask({ action: 'test', projectId, cardId, fingerprint: command.fingerprint })}>{ended ? t('Test erneut starten') : t('Test starten')}</button>}
+      {correct && <button type="button" className={`primary-button${size}`} disabled={busy} onClick={() => void ask({ action: 'rework', projectId, cardId })}>{r('Nachbessern lassen')}</button>}
+      {possible && <button type="button" className={`secondary-button${size}`} disabled={busy || !reviewer} onClick={() => void start()}>{answered ? r('Erneut prüfen') : failed ? t('Ursache suchen lassen') : t('Tests prüfen lassen')}</button>}
+      {again && <button type="button" className={`secondary-button${size}`} disabled={busy} onClick={() => void ask({ action: 'test', projectId, cardId, fingerprint: command.fingerprint })}>{own && <Play size={15} aria-hidden="true" />}{ended ? t('Test erneut starten') : t('Test starten')}</button>}
     </div>}
   </section>;
 }

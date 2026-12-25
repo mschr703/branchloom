@@ -87,7 +87,7 @@ describe('what somebody says about the test of a card', () => {
   });
 
   it('does not get the color of the test above it', async () => {
-    const rules = [...readFileSync('src/renderer/components/card-test.css', 'utf8').matchAll(/^([^{}@]*data-test-state=(?:failed|passed)[^{}]*)\{/gm)].map(([, selector]) => selector!.replace('.review-body ', '').trim());
+    const rules = [...readFileSync('src/renderer/components/card-test.css', 'utf8').matchAll(/^([^{}@]*data-test-state=(?:failed|passed)[^{}]*)\{/gm)].map(([, selector]) => selector!.replace(':is(.review-body, .card-project-test) ', '').trim());
     expect(rules).toHaveLength(2);
     for (const test of [failed, passed]) {
       await show(check({ test, testReview: review() }));

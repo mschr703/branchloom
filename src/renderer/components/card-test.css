@@ -1,9 +1,22 @@
-.review-body .card-test h4 { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; color: var(--text); font-size: 14px; font-weight: 620; }
-.review-body .card-test h3 svg, .review-body .card-test h4 svg { flex: none; color: var(--muted); }
-.review-body .card-test[data-test-state=failed] > [role=group]:not(.design-review) > h4 svg { color: var(--danger); }
-.review-body .card-test[data-test-state=passed] > [role=group]:not(.design-review) > h4 svg { color: var(--positive); }
+:is(.review-body, .card-project-test) .card-test h4 { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; color: var(--text); font-size: 14px; font-weight: 620; }
+:is(.review-body, .card-project-test) .card-test h3 svg, :is(.review-body, .card-project-test) .card-test h4 svg { flex: none; color: var(--muted); }
+:is(.review-body, .card-project-test) .card-test[data-test-state=failed] > [role=group]:not(.design-review) > h4 svg { color: var(--danger); }
+:is(.review-body, .card-project-test) .card-test[data-test-state=passed] > [role=group]:not(.design-review) > h4 svg { color: var(--positive); }
 .card-test-steps code { color: var(--text); font-size: 12px; overflow-wrap: anywhere; }
-.review-body .card-test details { margin: 0 0 8px; }
-.review-body .card-test pre { max-height: 280px; margin: 8px 0 0; padding: 10px 12px; overflow: auto; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-2); color: var(--text); font-family: var(--font-mono, monospace); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
-.review-body .card-test pre:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.review-body .card-test .card-test-by { color: var(--muted); font-size: 12px; line-height: 1.5; }
+:is(.review-body, .card-project-test) .card-test details { margin: 0 0 8px; }
+:is(.review-body, .card-project-test) .card-test pre { max-height: 280px; margin: 8px 0 0; padding: 10px 12px; overflow: auto; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-2); color: var(--text); font-family: var(--font-mono, monospace); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+:is(.review-body, .card-project-test) .card-test pre:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+:is(.review-body, .card-project-test) .card-test .card-test-by { color: var(--muted); font-size: 12px; line-height: 1.5; }
+
+/* In the tab for testing the test stands above the preview and the page check and looks like them. */
+.card-project-test { min-height: 104px; font-size: 13px; }
+.card-project-test > .card-test.card-design-check { margin: 0; padding-top: 0; border-top: 0; }
+.card-project-test .card-test > h3 svg { display: none; }
+.card-project-test .card-test [role=group] > h4 { margin-bottom: 6px; }
+.card-project-test .card-design-check-actions, .card-project-test [role=status] > button { margin-top: 12px; }
+.card-project-test .card-design-check-actions .secondary-button { display: inline-flex; align-items: center; gap: 6px; }
+.card-project-test .card-test p { color: var(--muted); line-height: 1.5; }
+.card-project-test .card-test .setting-row { grid-template-columns: minmax(0, 1fr); padding: 2px 0 10px; }
+.card-project-test .card-test .setting-row-label { font-size: 13px; font-weight: 600; }
+.card-project-test .card-test .setting-row small { font-size: 12px; font-weight: 400; }
+.card-project-test .card-test .setting-row select { width: 100%; max-width: 340px; }

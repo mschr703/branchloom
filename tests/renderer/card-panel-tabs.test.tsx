@@ -171,3 +171,15 @@ it('keeps the address of a running preview with its own card', async () => {
   await act(async () => tabs()[2]!.click());
   expect(address()).toBe('');
 });
+
+it('begins the testing part with the test of the project and leaves Git alone until someone looks there', async () => {
+  const designCheck = vi.fn(async () => ({ cardId: 'card', projectId: 'p', missing: 'no-run', mixed: false, earlier: false, declined: false, fingerprint: null, review: null, next: null, pages: null, images: [], testReview: null, team: [], testReviewer: null, correctable: [],
+    test: null, testable: null, reviewer: null, reviewers: [], decision: { action: 'none', reason: 'no-surface' }, surface: { size: 'none', files: 0, lines: 0, models: 0, paths: [] } }));
+  Object.assign(studio, { designCheck });
+  await show();
+  expect(designCheck).not.toHaveBeenCalled();
+  await act(async () => tabs()[2]!.click());
+  expect(designCheck).toHaveBeenCalledWith({ action: 'card', projectId: 'p', cardId: 'card' });
+  expect([...host.querySelectorAll('h3')].filter((item) => !item.closest('[hidden]')).map((item) => item.textContent)[0]).toBe('Test');
+  expect(host.querySelector('.card-project-test')!.textContent).toContain('sobald ein Agent an dieser Karte gearbeitet hat');
+});

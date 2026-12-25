@@ -46,6 +46,8 @@ export const cardTestText = phraseBook({
   'Neu freigeben': ['Approve again', 'Autoriser à nouveau', '重新批准', 'Разрешить заново'],
   'Nicht mehr von selbst': ['No longer by itself', 'Plus automatiquement', '不再自动运行', 'Больше не запускать автоматически'],
   'Dafür braucht das Projekt einen Befehl in seiner package.json, zum Beispiel „test“.': ['The project needs a command in its package.json for this, for example “test”.', 'Le projet a besoin pour cela d’une commande dans son package.json, par exemple « test ».', '为此，项目需要在其 package.json 中有一个命令，例如“test”。', 'Для этого проекту нужна команда в package.json, например «test».'],
+  'Du kannst ihn starten, sobald ein Agent an dieser Karte gearbeitet hat.': ['You can start it once an agent has worked on this card.', 'Vous pourrez le lancer dès qu’un agent aura travaillé sur cette carte.', '智能体处理过此卡片后即可启动。', 'Его можно запустить, когда агент поработает над этой карточкой.'],
+  'Du kannst ihn starten, sobald der Agent fertig ist.': ['You can start it once the agent has finished.', 'Vous pourrez le lancer dès que l’agent aura terminé.', '智能体完成后即可启动。', 'Его можно запустить, когда агент закончит.'],
   'Diesen Befehl gibt es in der package.json nicht mehr.': ['This command is no longer in the package.json.', 'Cette commande n’existe plus dans le package.json.', 'package.json 中已没有此命令。', 'Этой команды больше нет в package.json.'],
 }, { ...designCheckMessages, ...designReviewMessages });
 
