@@ -17,7 +17,7 @@ const messageOf = (reason: unknown) => reason instanceof Error ? reason.message 
 type Access = { workspaceId: string; projectId: string; memberId: string; deputyEligible: boolean; canPost: boolean; canPropose: boolean; canAskManager: boolean;
   canUseDescriptions: boolean; resultWay: Pick<ResultWay, 'pickup' | 'maySend'>;
   focusToken?: number; focusBoard?: CollaborativeTeamBoard;
-  deviceEligible: boolean; canDecide: boolean; archived: boolean; topicCards: Array<{ id: string; title: string }> };
+  deviceEligible: boolean; canDecide: boolean; canAddCards: boolean; archived: boolean; topicCards: Array<{ id: string; title: string }> };
 function deviceEligible(project: { archived?: boolean; canAcceptPlan: boolean; canManageTask: boolean; canStartAgent: boolean }) {
   return !project.archived && project.canAcceptPlan && project.canManageTask && project.canStartAgent;
 }
@@ -109,7 +109,7 @@ export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedWork
         const owner = workspace.member.role === 'owner' && !project.archived;
         setAccess({ workspaceId, projectId, memberId, canPost: project.canEditDraft, canPropose: project.canProposePlan,
           focusToken: focusTopic?.token, focusBoard: focusTopic?.intent && !project.archived ? board : undefined,
-          archived: !!project.archived, canDecide: (owner || workspace.member.role === 'admin') && project.canAcceptPlan,
+          archived: !!project.archived, canDecide: (owner || workspace.member.role === 'admin') && project.canAcceptPlan, canAddCards: (owner || workspace.member.role === 'admin') && project.canManageTask,
           deputyEligible: workspace.member.role === 'admin' && deviceEligible(project), deviceEligible: deviceEligible(project),
           canAskManager: owner, canUseDescriptions: project.canStartAgent, resultWay: resultWayOf(workspace, project), topicCards: board?.cards.map(({ id, title }) => ({ id, title })) ?? [] });
         setError(''); setLoading(false);
@@ -148,13 +148,13 @@ export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedWork
         const owner = workspace.member.role === 'owner' && !project.archived;
         const eligible = deviceEligible(project);
         const deputyEligible = workspace.member.role === 'admin' && eligible;
-        const canDecide = (owner || workspace.member.role === 'admin') && project.canAcceptPlan, resultWay = resultWayOf(workspace, project);
+        const canDecide = (owner || workspace.member.role === 'admin') && project.canAcceptPlan, canAddCards = (owner || workspace.member.role === 'admin') && project.canManageTask, resultWay = resultWayOf(workspace, project);
         setAccess(previous => previous?.workspaceId === workspaceId && previous.memberId === memberId &&
           (previous.canPost !== project.canEditDraft || previous.canPropose !== project.canProposePlan ||
-            previous.archived !== !!project.archived || previous.canDecide !== canDecide || previous.canUseDescriptions !== project.canStartAgent || previous.resultWay.pickup !== resultWay.pickup || previous.resultWay.maySend !== resultWay.maySend ||
+            previous.archived !== !!project.archived || previous.canDecide !== canDecide || previous.canAddCards !== canAddCards || previous.canUseDescriptions !== project.canStartAgent || previous.resultWay.pickup !== resultWay.pickup || previous.resultWay.maySend !== resultWay.maySend ||
             previous.canAskManager !== owner || previous.deputyEligible !== deputyEligible || previous.deviceEligible !== eligible)
           ? { ...previous, canPost: project.canEditDraft, canPropose: project.canProposePlan, canAskManager: owner,
-            canUseDescriptions: project.canStartAgent, resultWay, deputyEligible, deviceEligible: eligible, canDecide, archived: !!project.archived } : previous);
+            canUseDescriptions: project.canStartAgent, resultWay, deputyEligible, deviceEligible: eligible, canDecide, canAddCards, archived: !!project.archived } : previous);
       } catch {
         // The conversation independently blocks all actions after a failed authenticated read.
       } finally { pending = false; }
@@ -178,7 +178,7 @@ export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedWork
       <TeamChatChannel workspaceId={access.workspaceId} projectId={projectId} memberId={access.memberId}
         canPost={!access.archived && access.canPost} canPropose={!access.archived && access.canPropose} canAskManager={access.canAskManager}
         canUseDescriptions={!access.archived && access.canUseDescriptions} resultWay={access.resultWay}
-        canPlanProject={access.canDecide && access.deviceEligible}
+        canPlanProject={access.canDecide && access.deviceEligible} canAddCards={!access.archived && access.canAddCards}
         onPrivateWork={onPrivateWork} onQuestionWork={onQuestionWork} onDraftWork={onDraftWork} onBoardDiscussion={onBoardDiscussion}
         onManagerNavigate={remoteWorkspaceId && !access.archived ? onManagerNavigate : undefined}
         onAskPrivately={access.archived ? undefined : onAskPrivately}

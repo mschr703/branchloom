@@ -23,3 +23,5 @@ export interface TeamChatManagerView {
   /** Missing while the manager does not look at the board by itself. */
   watch?: TeamWatchView;
 }
+/** What the draft of a goal in the chat leaves out. Only the device of the manager has it, until the cards exist. */
+export interface TeamChatGoal { /** As in the message, see goal-post.ts. */ id: string; draft: number; /** In the order of the message. */ parts: { description: string; points: string[] }[] }

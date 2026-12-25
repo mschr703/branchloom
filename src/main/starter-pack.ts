@@ -5,6 +5,7 @@ import { MAX_STARTER_CARDS, STARTER_TITLE, type StarterCard, type StarterCards, 
 import { setCardRunDependencies } from './parallel-runs';
 import type { StudioStore } from './store';
 import { withheldCardDescription } from './team-card-brief';
+import { linkTeamCards } from './team-card-order';
 import { refused } from './team-chat-manager';
 import type { TeamRemoteClient } from './team-remote-client';
 
@@ -106,14 +107,7 @@ export class StarterPack {
   /** The cards are there already. Whoever may not decide about their order keeps them without one. */
   private async order(projectId: string, { workspaceId, expectedMemberId }: Team, { cards }: Work): Promise<void> {
     const ids = new Map(cards.map(({ key, cardId }) => [key, cardId!])), links = cards.flatMap(({ key, after }) => after.map(earlier => [ids.get(key)!, ids.get(earlier)!] as const));
-    if (!links.length) return;
-    const { remote } = this.parts, board = await remote.board({ workspaceId, projectId, cards: 'all' });
-    const revisions = new Map(board.cards.map(({ id, revision }) => [id, revision]));
-    for (const [childCardId, prerequisiteCardId] of links) {
-      const { revision } = await remote.changeTeamRunOrder({ workspaceId, projectId, expectedMemberId, childCardId, prerequisiteCardId, action: 'add', confirmed: true, mutationId: randomUUID(),
-        expectedChildRevision: revisions.get(childCardId) ?? 0, expectedPrerequisiteRevision: revisions.get(prerequisiteCardId) ?? 0 });
-      revisions.set(childCardId, revision);
-    }
+    await linkTeamCards(this.parts.remote, { workspaceId, projectId, expectedMemberId }, links);
   }
 
   private work(place: string[]): Work | null {

@@ -1,3 +1,4 @@
+import { CHAT_GOAL_PARTS } from '../shared/goal-post';
 import type { ProjectChatSuggestion } from '../shared/project-chat';
 import { GOAL_LIMITS, joinSigns, readProposal, uncoveredSigns, type GoalPart, type ProjectGoal } from '../shared/project-goal';
 import { finishedColumnName } from '../shared/review-destination';
@@ -11,22 +12,34 @@ export const goalFields = {
     properties: { card: { type: ['string', 'null'] }, title: { type: 'string' }, description: { type: 'string' }, points: { type: 'array', items: { type: 'string' } },
       after: { type: 'array', items: { type: 'integer' } }, signs: { type: 'array', items: { type: 'integer' } } } } },
 };
+export const chatGoalActions = ['none', 'propose', 'create', 'drop', 'reached'] as const;
+export const chatGoalFields = { goalAction: { type: 'string', enum: [...chatGoalActions] }, goalFrom: { type: 'string' }, goalTitle: { type: 'string' }, ...goalFields, goalWithout: { type: 'array', items: { type: 'integer' } } };
 export const NO_GOAL = 'Leave goalId, goalSigns and goalParts empty.';
+
+const partsRule = (most: number) => `goalSigns are two to ${GOAL_LIMITS.signs} short sentences about what anybody can see or try out once the goal is reached, without technical words. ` +
+  `goalParts are the cards in the order of the work, at most ${most}. One part is one result that one agent finishes alone and that a person can look at. Few good parts are better than many small ones, and never split into planning, building and testing. ` +
+  'When a card of the board already covers a part, put its board ID into card and leave title, description and points empty. That card stays as it is. Otherwise card is null, title says the result, description says in simple sentences what should be there, what belongs to it and what does not, and points are one to four checks that tell whether the card is done. ' +
+  'after holds the numbers of earlier parts, counted from 1, whose result this part really needs. Parts that can be done side by side do not wait for each other. signs holds the numbers of the goalSigns that this part brings about, and every sign needs at least one part. ';
 
 export const goalRule = 'A goal is something people should be able to do in the finished product and that takes several cards, such as “customers can book an appointment online”. When the person names one, use suggestionKind goal instead of one large card or a list in the answer. ' +
   'suggestionTitle is the goal in a few words, suggestionBody says in one to three sentences what will be different for the people who use it, suggestionSteps stays empty and goalId is empty for a new goal. ' +
-  `goalSigns are two to ${GOAL_LIMITS.signs} short sentences about what anybody can see or try out once the goal is reached, without technical words. ` +
-  `goalParts are the cards in the order of the work, at most ${GOAL_LIMITS.parts}. One part is one result that one agent finishes alone and that a person can look at. Few good parts are better than many small ones, and never split into planning, building and testing. ` +
-  'When a card of the board already covers a part, put its board ID into card and leave title, description and points empty. That card stays as it is. Otherwise card is null, title says the result, description says in simple sentences what should be there, what belongs to it and what does not, and points are one to four checks that tell whether the card is done. ' +
-  'after holds the numbers of earlier parts, counted from 1, whose result this part really needs. Parts that can be done side by side do not wait for each other. signs holds the numbers of the goalSigns that this part brings about, and every sign needs at least one part. ' +
+  partsRule(GOAL_LIMITS.parts) +
   'Add nothing that nobody asked for. Whatever you decided yourself, say it in the answer. When one card is enough, it is no goal but a task. When the wish is so open that the parts would be guesses, ask your one question first and use suggestionKind none. ' +
   'In the answer, say in two or three sentences how you would go about it and which part comes first. Do not list the cards again, they stand below. They are a draft until the person creates them, and no agent starts on its own because of it.';
 
+/** In a chat of several people. Whoever may add cards agrees there, with a click or in their own words. */
+export const teamGoalRule = 'A goal is something people should be able to do in the finished product and that takes several cards that build on each other, such as “customers can book an appointment online”. When somebody names one, use goalAction propose and leave newCards empty. Nobody needs a right for that, because it stays a draft in the chat. ' +
+  'goalTitle is the goal in a few words, goalId is empty for a new goal. ' + partsRule(CHAT_GOAL_PARTS) +
+  'Add nothing that nobody asked for. When one card is enough, or when several wishes have nothing to do with each other, it is no goal and belongs into newCards. When the wish is so open that the parts would be guesses, ask your one question first and use goalAction none. ' +
+  'In the reply, say in one or two sentences how you would go about it and which part comes first. The app shows the goal, its signs and its cards below your reply with a button to create them, so do not list them. They are not on the board yet, so never say that you have created something.';
+
+type GoalBoard = Pick<ProjectSnapshot, 'criteriaCounts' | 'proofCounts'> & { cards: readonly Pick<Card, 'id' | 'title' | 'columnId' | 'completedAt' | 'archivedAt'>[]; columns: readonly { id: string; name: string }[] };
+type KnownCard = Pick<Card, 'id' | 'title' | 'archivedAt'>;
 export interface GoalView { rows: object[]; ids: Map<string, ProjectGoal>; open?: string }
 const FULL = 8;
 
 /** Goals with short numbers. The one this conversation is about brings its whole draft along. */
-export function goalContext(goals: readonly ProjectGoal[], snapshot: Pick<ProjectSnapshot, 'cards' | 'columns' | 'criteriaCounts' | 'proofCounts'>, numbers: ReadonlyMap<string, string>, current: unknown): GoalView {
+export function goalContext(goals: readonly ProjectGoal[], snapshot: GoalBoard, numbers: ReadonlyMap<string, string>, current: unknown): GoalView {
   const ids = new Map(goals.map((goal, index) => [`G${index + 1}`, goal])), cards = new Map(snapshot.cards.map(card => [card.id, card]));
   const listed = new Set([...goals].sort((a, b) => Number(b.id === current) - Number(a.id === current) || Number(!!a.reachedAt) - Number(!!b.reachedAt) || b.createdAt.localeCompare(a.createdAt)).slice(0, FULL));
   const count = (list: readonly number[]) => list.map(index => index + 1);
@@ -43,17 +56,30 @@ export function goalContext(goals: readonly ProjectGoal[], snapshot: Pick<Projec
   });
   return { rows, ids, ...(typeof current === 'string' && { open: [...ids].find(([, goal]) => goal.id === current)?.[0] }) };
 }
-const cardState = (card: Card, columns: ProjectSnapshot['columns']) => card.completedAt || finishedColumnName(columns.find(column => column.id === card.columnId)?.name ?? '') ? 'finished' : card.archivedAt ? 'archived, not finished' : 'open';
+const cardState = (card: GoalBoard['cards'][number], columns: GoalBoard['columns']) => card.completedAt || finishedColumnName(columns.find(column => column.id === card.columnId)?.name ?? '') ? 'finished' : card.archivedAt ? 'archived, not finished' : 'open';
+
+const progressRule = 'When asked how a goal is doing or what is missing, compare its signs with its cards and read the cards on the board. Only a finished card counts, an open one is still missing. Name what is finished, what is still open and which sign no card brings about. Finished cards do not prove that people can really do it, so say what a person should try out. Never give a percentage. When parts are missing that no card covers, propose only those with ';
 
 export function goalsPrompt({ rows, ids, open }: GoalView): string[] {
   if (!rows.length) return [goalRule];
   const draft = open && ids.get(open)?.draft;
   return [goalRule,
     'Goals are what the person already plans to reach. signs are what people should be able to see at the end, cards the cards that belong to it with the numbers of the signs they bring about. points counts the checks of a card and shown those that its last run could show. draft are cards that the person has not created yet. ' +
-      'When asked how a goal is doing or what is missing, compare its signs with its cards and read the cards on the board. Only a finished card counts, an open one is still missing. Name what is finished, what is still open and which sign no card brings about. Finished cards do not prove that people can really do it, so say what a person should try out. Never give a percentage. Only the person says that a goal is reached. ' +
-      'When parts are missing that no card covers, propose only those with suggestionKind goal and the goalId of that goal. Repeat its signs word for word and in the same order, and add a new one only when the person asks for more. When nothing is missing, say so and use suggestionKind none.',
+      'Only the person says that a goal is reached. ' + progressRule + 'suggestionKind goal and the goalId of that goal. Repeat its signs word for word and in the same order, and add a new one only when the person asks for more. When nothing is missing, say so and use suggestionKind none.',
     ...(draft ? [`${open} is the open draft of this conversation. When the person wants it changed, return the complete corrected draft with goalId ${open}, keep what they did not mention and answer in one sentence what is different. Leave out parts marked leftOut unless the person asks for them. Otherwise use suggestionKind none and leave it alone.`]
       : open ? [`The last message is about ${open}.`] : []),
+    `Goals: ${JSON.stringify(rows)}`];
+}
+
+export function teamGoalsPrompt({ rows, ids, open }: GoalView): string[] {
+  if (!rows.length) return [teamGoalRule, 'Otherwise use goalAction none. Leave goalFrom, goalId and goalWithout empty.'];
+  const draft = open && ids.get(open)?.draft;
+  return [teamGoalRule,
+    'Goals are what the team already plans to reach. signs are what people should be able to see at the end, cards the cards that belong to it with the numbers of the signs they bring about. draft are cards that nobody has created yet. ' +
+      progressRule + 'goalAction propose and the goalId of that goal. Repeat its signs word for word and in the same order. When nothing is missing, say so and use goalAction none.',
+    'Only a person with mayAddCards decides about a goal. goalFrom is then the ID of their new message and goalId the goal. create: they agree to the draft. goalWithout holds the numbers of the parts they do not want, and the reply says as something done that the cards are on the board and that no agent has started. drop: they no longer want the draft. reached: they say that the goal is reached. ' +
+      'When somebody without mayAddCards says so, use goalAction none and say that the owner or an admin has to agree. When nobody names a goal, uses a draft or decides about one, use goalAction none.',
+    ...(draft ? [`${open} has the newest draft. When somebody wants it changed, use goalAction propose with goalId ${open} and the complete corrected draft, keep what they did not mention and say in one sentence what is different.`] : []),
     `Goals: ${JSON.stringify(rows)}`];
 }
 
@@ -61,7 +87,7 @@ const texts = (value: unknown): string[] | undefined => Array.isArray(value) && 
 const same = (text: string) => text.normalize('NFKC').replace(/\s+/gu, ' ').trim().toLowerCase();
 
 /** What a person can check and create. Nothing here writes to the board. */
-export function readGoal(item: Record<string, unknown>, { ids }: GoalView, known: (id: string) => Card | undefined, cards: readonly Card[], references: readonly string[]):
+export function readGoal(item: Record<string, unknown>, { ids }: GoalView, known: (id: string) => KnownCard | undefined, cards: readonly KnownCard[], references: readonly string[]):
 { suggestion: ProjectChatSuggestion | null; cards: string[]; problem?: string } {
   const signs = texts(item.goalSigns), given = Array.isArray(item.goalParts) ? item.goalParts as Record<string, unknown>[] : [], wanted = typeof item.goalId === 'string' ? item.goalId.trim() : '';
   const goal = ids.get(wanted), member = new Set(goal?.cards.map(card => card.cardId)), problems: string[] = [];

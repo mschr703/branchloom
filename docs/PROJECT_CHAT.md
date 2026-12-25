@@ -67,7 +67,7 @@ Everything in the draft can be changed there, single cards can be left out, or t
 
 **Was fehlt noch?** asks the manager. It compares the signs with the cards and proposes only what is missing, again as a draft. The signs that cards already belong to keep their wording. Removing a goal or taking a card out of it leaves the cards on the board.
 
-An agent that starts a card of an open goal is told [which goal stands behind it](CARD_CONTEXT.md#was-der-agent-beim-start-bekommt). An answer about goals follows the same rules for evidence as every other answer. Limits: at most 20 open goals. The daily limit of the [regular look](MANAGER_WATCH.md) does not count these cards, because a person created them. In a shared project goals are not offered here yet.
+An agent that starts a card of an open goal is told [which goal stands behind it](CARD_CONTEXT.md#was-der-agent-beim-start-bekommt). An answer about goals follows the same rules for evidence as every other answer. Limits: at most 20 open goals. The daily limit of the [regular look](MANAGER_WATCH.md) does not count these cards, because a person created them. In a shared project goals belong into the team chat, see [Telling the team manager a goal](TEAM_SYNC.md#telling-the-team-manager-a-goal).
 
 ### Asking the manager to look regularly
 

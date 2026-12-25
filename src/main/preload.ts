@@ -850,6 +850,7 @@ const studio: StudioAPI = {
   ruleSuggestions: (projectId) => invoke('ruleSuggestions', projectId),
   decideRuleSuggestion: (input) => invoke('decideRuleSuggestion', input),
   teamRuleSuggestions: (input) => invoke('teamRuleSuggestions', input),
+  teamChatGoalDrafts: (input) => invoke('teamChatGoalDrafts', input),
   decideTeamRuleSuggestion: (input) => invoke('decideTeamRuleSuggestion', input),
   reviewCardConflicts: (cardId) => invoke('reviewCardConflicts', cardId),
   reviewProjectConflicts: (projectId) => invoke('reviewProjectConflicts', projectId),

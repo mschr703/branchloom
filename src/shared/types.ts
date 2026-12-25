@@ -1075,6 +1075,8 @@ export interface StudioAPI {
   decideRuleSuggestion(input: DecideRuleSuggestion): Promise<ReviewRule | null>;
   /** The same out of the chat of a team. Only the device of its owner has them. */
   teamRuleSuggestions(input: import('./device-manager').DeviceManagerScope): Promise<RuleSuggestion[]>;
+  /** What the drafts of goals in a team chat leave out. Only the device of its manager has it. */
+  teamChatGoalDrafts(input: import('./device-manager').DeviceManagerScope): Promise<import('./team-chat-manager').TeamChatGoal[]>;
   /** The team server saves the rule and refuses everybody but the owner. */
   decideTeamRuleSuggestion(input: import('./rule-suggestions').DecideTeamRuleSuggestion): Promise<import('./team-agent-context').AgentRules | null>;
   reviewCardConflicts(cardId: string): Promise<ConflictRadarResult>;

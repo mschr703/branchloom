@@ -846,7 +846,7 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
           <TeamChatChannel {...scoped} memberId={memberId} canPost={!archived && selectedProject.canEditDraft}
             canPropose={!archived && selectedProject.canProposePlan} canAskManager={owner && !archived} localOwner={Boolean(localOwner)}
             canUseDescriptions={!archived && selectedProject.canStartAgent}
-            canPlanProject={!archived && !planningLimitation(admin, selectedProject)} onPlanApplied={refreshMembers}
+            canPlanProject={!archived && !planningLimitation(admin, selectedProject)} canAddCards={!archived && admin && selectedProject.canManageTask} onPlanApplied={refreshMembers}
             deviceMode={deviceManager && !managerOffline ? 'inline' : undefined} deviceDeputy={deputy.acting}
             deviceDeputyRevision={deputy.acting ? deputy.current?.revision : undefined}
             onDeviceManager={() => { if (allowLeave()) setWorkArea('manager'); }} onOpenCard={onOpenCard && (id => onOpenCard(id))} onRecheck={refreshMembers}

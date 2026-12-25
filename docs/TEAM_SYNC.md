@@ -92,6 +92,18 @@ When somebody corrects the manager or an agent in **Allgemein** and it should ho
 
 The manager follows the enabled project rules in the chat itself. Its answers are there for everyone, but only members who may start agents can read the rules, so it gets them only while every member of the project has that right.
 
+### Telling the team manager a goal
+
+Where the manager reads along, anybody can write a goal into **Allgemein**, for example “Kunden sollen online einen Termin buchen können”. The manager answers with a draft below its message: the goal, up to six cards in the order of the work with the cards each one waits for, and the signs by which people notice that the goal is reached. A card that is on the board already is only named. Nothing is on the board yet, and no agent starts.
+
+To change the draft, people write what should be different. The manager posts the whole draft again as the next number, and the older one points to it. An owner or admin can leave out single cards and choose **Karten anlegen**, or say yes in their own words. Both are ordinary messages in the chat, so everybody sees who agreed to what. A yes counts for the draft it names, only from a member who could add the cards by hand, and only for 24 hours. If a newer draft was posted in the meantime, the manager says so and creates nothing. When others say yes, it answers who can create the cards.
+
+The device of the manager then creates the cards in the first column where no agent takes them by itself, saves their order and says so in the chat. The cards stand below that message with **Starten**, and one that waits for another says which. After a restart or a lost connection the device goes on where it stopped, without a second card. A card the team service refuses is named, and the others are created all the same.
+
+“Was fehlt noch?” compares the signs with the cards and answers with a draft of what is missing. Finished cards do not prove that people can really do it, so a goal counts as reached only when an owner or admin says so. They can also drop it. The cards stay on the board in both cases.
+
+The chat shows the title and one sentence for each card. The whole description and its points are only on the device of the manager until the cards exist, because not everybody in the team may read card descriptions. After that the same people can read them who can read every other description. The device remembers at most 20 goals of a project. Older versions show a draft as plain text.
+
 ### Agents speak in the team chat
 
 When a card that the manager named in **Allgemein** has been worked on, the chat hears how it went. The device that ran the agent writes one message: the first line of its handoff as the result, or that the run ended without one. An agent that cannot go on without a decision ends its run with a question instead of guessing, and the question stands in the chat. It is asked for one short question at a time, in everyday words and with a few short choices. A run that somebody stopped on purpose is not mentioned, and neither are steps of a workflow or cards of an agreement, which ask their questions there.

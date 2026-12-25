@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { deviceManagerErrors as errors, deviceManagerFailure, type DeviceManagerScope } from '../shared/device-manager';
 import { agentVoices, readAgentAnswer, readAgentPost, type PostProof, type PostTrouble } from '../shared/agent-post';
+import { AGREEMENT_MS, readGoalAgreement, readGoalDraft, readGoalStep, withGoalDraft, withGoalStep, type GoalStep } from '../shared/goal-post';
+import type { GoalPart, GoalProposal } from '../shared/project-goal';
 import { MAX_POST_CARDS, managerPost, readCards, readManagerPost, withCards } from '../shared/manager-post';
 import { lastEndedRun, withOlderRuns } from '../shared/older-member-runs';
 import { finishedColumnName } from '../shared/review-destination';
@@ -8,9 +10,9 @@ import { CARD_DETAILS_INVALID, CARD_DETAILS_PROTECTED, CARD_DETAILS_TOO_LARGE } 
 import { isTodoColumn, queueTakesFrom } from '../shared/queue-route';
 import type { DecideTeamRuleSuggestion, RuleSuggestion } from '../shared/rule-suggestions';
 import type { AgentRules } from '../shared/team-agent-context';
-import type { TeamChatManagerRequest, TeamChatManagerView } from '../shared/team-chat-manager';
+import type { TeamChatGoal, TeamChatManagerRequest, TeamChatManagerView } from '../shared/team-chat-manager';
 import { chatWatchOrder, orderText } from '../shared/team-chat-watch';
-import { answerLanguage } from '../shared/answer-language';
+import { answerLanguage, type AnswerLanguage } from '../shared/answer-language';
 import { isManagerQuestion, type TeamProjectMessage } from '../shared/team-project-discussion';
 import { validManagerId } from '../shared/team-manager-check-validation';
 import type { ProjectChatInput } from '../shared/project-chat';
@@ -19,12 +21,15 @@ import { checkedClaim, privateBoard } from './cloud-private-chat';
 import { correctionFor } from './manager-prompt';
 import type { CollaborativeTeamBoard, TeamRemoteClient } from './team-remote-client';
 import type { StudioStore } from './store';
+import { linkTeamCards } from './team-card-order';
+import { agreedParts, chatGoalView, goalLinks, partText, readChatGoal, TeamChatGoals, type ChatGoal, type ChatGoalWish } from './team-chat-goals';
+import { goalOutcome, goalRefusal, type GoalRefusal } from './team-chat-goal-words';
 import { chatTurnPrompt, type ChatLine, type ChatTurn, type NewChatLine } from './team-chat-prompt';
 import { TeamChatWatch } from './team-chat-watch';
 import { decideTeamRule, installTeamRuleSuggestions, openTeamRules, suggestTeamRules } from './team-rule-suggestions';
 import { scanModelContext } from './sensitive-content';
 
-type Remote = Pick<TeamRemoteClient, 'board' | 'memberRunEvents' | 'projectMembers' | 'discussionPage' | 'createCard' | 'postProjectMessage' | 'listManagerQuestions' | 'answerManagerQuestion' | 'agentRules' | 'setAgentRules'>;
+type Remote = Pick<TeamRemoteClient, 'board' | 'memberRunEvents' | 'projectMembers' | 'discussionPage' | 'createCard' | 'postProjectMessage' | 'listManagerQuestions' | 'answerManagerQuestion' | 'agentRules' | 'setAgentRules' | 'changeTeamRunOrder'>;
 /** What the device lets the manager do. Every call checks the account, the role and the pause of the project again. */
 export interface TeamChatDevice {
   /** Refuses everyone who does not speak for the team here. `proof` changes with any right, choice or account. */
@@ -40,9 +45,11 @@ export interface TeamChatDevice {
 }
 
 interface Row { scope: string; workspace_id: string; project_id: string; member_id: string; since_at: string; since_id: string | null; language: string | null; failure: string | null; retry_at: number }
-interface PlannedCard { mutationId: string; columnId: string; title: string; description: string; cardId?: string }
+interface PlannedCard { mutationId: string; columnId: string; title: string; description: string; cardId?: string; /** Its part of the goal. */ key?: string; /** The team server does not want it. */ refused?: true }
+/** What the answer does for a goal: it shows a draft, creates one, or says what became of it. */
+interface PlannedGoal { id: string; draft: number; title: string; show?: GoalProposal; step?: GoalStep; parts?: GoalPart[]; /** Whether the cards wait for each other as agreed. */ ordered?: boolean; /** The model has announced the cards in its own words. */ said?: true }
 /** Everything that follows from one answer of the model. It is saved before the first step, so a restart ends it without asking again. */
-interface Plan { agent: string; reply: string; cards: PlannedCard[]; cited: { id: string; title: string }[]; mutationId: string; question: string | null; grant?: { assignmentId: string; assignmentRevision: number } }
+interface Plan { agent: string; reply: string; cards: PlannedCard[]; cited: { id: string; title: string }[]; goal?: PlannedGoal; mutationId: string; question: string | null; grant?: { assignmentId: string; assignmentRevision: number } }
 /** The server understood the command and does not want it. Repeating it changes nothing. */
 export const refused = (reason: unknown) => reason instanceof Error && (/\(HTTP (?:400|404|409|413|422)\)/.test(reason.message) || [CARD_DETAILS_INVALID, CARD_DETAILS_PROTECTED, CARD_DETAILS_TOO_LARGE].includes(reason.message));
 
@@ -59,6 +66,9 @@ const RECONNECT_MS = [5_000, 15_000, 30_000];
 /** A plan that could not be finished within a day would answer a conversation that has moved on. */
 const PLAN_AGE = DAY;
 
+/** The device with the draft may answer first, if the owner uses two of them. */
+const STRANGE_GOAL_MS = 60_000;
+
 const nameOf = (agent: AgentPreset) => [agent.name, agent.model].filter(Boolean).join(' · ');
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 /** The same message always leads to the same command, also after a restart and on a second device of the same person. */
@@ -74,6 +84,10 @@ export function restingColumn(board: Pick<CollaborativeTeamBoard, 'columns' | 'q
   const quiet = board.columns.filter(column => !column.startsAgent && !finishedColumnName(column.name) && !queueTakesFrom(board.queueState, column));
   return (quiet.find(isTodoColumn) ?? quiet[0])?.id;
 }
+
+/** Who could add a card for everybody themselves. */
+const mayAddCards = (members: Awaited<ReturnType<Remote['projectMembers']>>) =>
+  new Set(members.filter(member => member.canManageTask && member.projectAccess === 'edit' && (member.role === 'owner' || member.role === 'admin')).map(member => member.id));
 
 /** Cards of this list whose last run ended like this and that nobody has decided about yet. Who ran them stays out of it. */
 function endedCards(board: CollaborativeTeamBoard, context: ReturnType<typeof privateBoard>, state: 'succeeded' | 'failed'): string[] {
@@ -99,6 +113,16 @@ const troubleWords: Record<PostTrouble['kind'], (count: number) => string> = { s
 const pointWords = { shown: 'found in its work', open: 'open', unproven: 'claimed by the agent, but not found in its work', silent: 'not mentioned by the agent' };
 /** Branchloom looked this up on the device of the agent. */
 const lookedUp = ({ shown, of, points }: PostProof) => ` Branchloom found ${shown} of ${of} points of the card in its work. ${points.map(({ state, text, words }) => `“${text}”: ${pointWords[state]}${words ? ` (${words})` : ''}`).join('; ')}.`;
+/** The goals come along on their own. Of a draft in the chat its name is enough. */
+function ownWords(text: string): string {
+  const { text: words, goal } = readGoalDraft(text);
+  return goal ? `${words} (Below it stands the draft of the goal “${goal.title}”.)` : readGoalStep(text).text;
+}
+/** Where the newest draft of a goal stands in the chat, or -1 when it is older than what was read. */
+const draftPlace = (messages: readonly TeamProjectMessage[], goals: readonly ChatGoal[], id: string) => messages.findIndex(({ body }) => {
+  const own = readManagerPost(body), shown = own && readGoalDraft(readCards(own.text).text).goal;
+  return !!shown && id.startsWith(shown.id) && goals.some(({ goal, draft }) => goal.id === id && draft === shown.draft);
+});
 const secret = (text: string) => scanModelContext([{ field: 'chat', text }]).length > 0;
 function line(message: TeamProjectMessage): ChatLine | null {
   // The text behind this notice rests on descriptions that not everyone may read.
@@ -106,8 +130,8 @@ function line(message: TeamProjectMessage): ChatLine | null {
   // Whose agent it was is none of the model's business.
   const agent = readAgentPost(message.body), said = agent && `On the card “${agent.card.title}” the agent ${agentWords[agent.kind]}${agent.trouble ? `: ${troubleWords[agent.trouble.kind](agent.trouble.count)}` : agent.text && `: ${agent.text}`}${agent.proof ? (agent.text ? '' : '.') + lookedUp(agent.proof) : ''}`;
   if (said) return secret(said) ? null : { author: 'Agent', text: said.slice(0, LINE) };
-  const answer = readAgentAnswer(message.body);
-  const own = readManagerPost(message.body), text = (own ? readCards(own.text).text : answer ? `Answer to the agent on the card “${answer.card.title}”: ${answer.text}` : message.body).slice(0, LINE);
+  const answer = readAgentAnswer(message.body), agreed = readGoalAgreement(message.body);
+  const own = readManagerPost(message.body), text = (own ? ownWords(readCards(own.text).text) : agreed ? `agrees to the draft of the goal “${agreed.title}”` : answer ? `Answer to the agent on the card “${answer.card.title}”: ${answer.text}` : message.body).slice(0, LINE);
   return secret(text) || secret(message.authorName) ? null : own ? { author: 'Manager', text, manager: true } : { author: message.authorName, text };
 }
 
@@ -119,6 +143,7 @@ export class TeamChatManager {
   private readonly seen = new Map<string, { last: string; at: number; first: number }>();
   private timer?: ReturnType<typeof setInterval>;
   private readonly watch: TeamChatWatch;
+  private readonly goals: TeamChatGoals;
 
   constructor(private readonly store: StudioStore, private readonly remote: Remote, private readonly device: TeamChatDevice, private readonly now = Date.now) {
     store.db.exec(`CREATE TABLE IF NOT EXISTS team_chat_manager (
@@ -131,6 +156,7 @@ export class TeamChatManager {
     CREATE INDEX IF NOT EXISTS team_chat_turns_recent ON team_chat_turns(scope, started_at);`);
     installTeamRuleSuggestions(store.db);
     this.watch = new TeamChatWatch(store, remote, () => this.now());
+    this.goals = new TeamChatGoals(store.db);
   }
 
   /** Reads the chat again and again while the app is open. Does nothing where nobody switched it on. */
@@ -193,6 +219,12 @@ export class TeamChatManager {
   async decideRule(input: DecideTeamRuleSuggestion): Promise<AgentRules | null> {
     if (!input || ![input.workspaceId, input.projectId, input.memberId].every(validManagerId)) throw Error(errors.input);
     return decideTeamRule(this.store.db, this.remote, keyOf(input), { workspaceId: input.workspaceId, projectId: input.projectId, expectedMemberId: input.memberId }, input);
+  }
+
+  /** The whole text of drafts in the chat. Other devices only know what the message says. */
+  goalDrafts(input: DeviceManagerScope): TeamChatGoal[] {
+    if (!input || ![input.workspaceId, input.projectId, input.memberId].every(validManagerId)) throw Error(errors.input);
+    return this.goals.drafts(keyOf(input));
   }
 
   /** Words that no model wrote. They wait like an answer until they are sent. */
@@ -260,6 +292,36 @@ export class TeamChatManager {
     }).immediate();
   }
 
+  /** Somebody agreed to a draft with the button below it. No model is asked, so the cards come at once. */
+  private async takeAgreement(scope: DeviceManagerScope, row: Row, messages: readonly TeamProjectMessage[]) {
+    const message = messages.find(({ id, body, createdAt }) => Date.parse(createdAt) > this.now() - AGREEMENT_MS && readGoalAgreement(body) && !this.goals.taken(row.scope, id));
+    if (!message) return false;
+    const { id, draft, title, without } = readGoalAgreement(message.body)!, known = this.goals.find(row.scope, id), take = () => this.goals.take(row.scope, message.id, this.now());
+    if (!known) {
+      if (messages.some(item => item.createdAt > message.createdAt && readManagerPost(item.body))) { take(); return false; }
+      if (this.now() - Date.parse(message.createdAt) < STRANGE_GOAL_MS) return false;
+    }
+    const target = { workspaceId: scope.workspaceId, projectId: scope.projectId, expectedMemberId: scope.memberId };
+    const { agentId } = await this.device.lead(scope), agent = agentId ? this.device.agent(agentId) : undefined, language = answerLanguage(row.language);
+    if (!agent) throw Error(errors.profile);
+    const [board, members] = await Promise.all([this.remote.board({ ...target, cards: 'all' }), this.remote.projectMembers(target)]);
+    if (board.projectPauseState !== 'active') return false;
+    const made = !known || known.draft !== draft ? 'outdated' : !known.goal.draft ? 'already' : !mayAddCards(members).has(message.authorId) ? 'denied' : this.creation(scope, known, without, board, language);
+    return this.store.db.transaction(() => {
+      if (!take()) return false;
+      this.say(row.scope, { agent: nameOf(agent), mutationId: commandId(scope.projectId, message.id, 'goal'), ...(typeof made === 'string' ? { reply: goalRefusal(language, made), goal: { id, draft, title, step: 'failed' as const } } : { reply: '', ...made }) });
+      return true;
+    }).immediate();
+  }
+
+  /** The commands behind a yes. Every card has a fixed one, so a second yes to the same draft creates nothing twice. */
+  private creation({ projectId }: DeviceManagerScope, { goal: { id, draft: proposal }, draft }: ChatGoal, without: readonly number[], board: CollaborativeTeamBoard, language: AnswerLanguage): Pick<Plan, 'cards'> & { goal: PlannedGoal } | GoalRefusal {
+    const parts = agreedParts(proposal!, without, board), columnId = restingColumn(board), fresh = parts.filter(part => !part.cardId);
+    if (!parts.length) return 'outdated';
+    if (fresh.length && !columnId) return 'noColumn';
+    return { goal: { id, draft, title: proposal!.title, step: 'made', parts }, cards: fresh.map(part => ({ key: part.key, mutationId: commandId(projectId, id, draft, part.key), columnId: columnId!, title: part.title, description: partText(part, language) })) };
+  }
+
   private async whileWorking<T>(key: string, work: () => Promise<T>): Promise<T> {
     this.working.add(key);
     try { return await work(); } finally { this.working.delete(key); }
@@ -296,9 +358,10 @@ export class TeamChatManager {
     const at = page.messages.findIndex(message => message.id === row.since_id);
     const news = at >= 0 ? page.messages.slice(at + 1) : page.messages.filter(message => message.createdAt > row.since_at);
     const last = news.at(-1);
+    if (await this.takeAgreement(scope, row, page.messages)) return;
     if (!last) return;
     const read = () => this.advance(row, last);
-    const wishes = news.filter(message => !readManagerPost(message.body) && !withAgent(message) && !message.managerQuestionId && !message.usesDescriptions).slice(-FRESH_LINES);
+    const wishes = news.filter(message => !readManagerPost(message.body) && !withAgent(message) && !readGoalAgreement(message.body) && !message.managerQuestionId && !message.usesDescriptions).slice(-FRESH_LINES);
     if (!wishes.length) { read(); return; }
     if (this.stillTalking(row.scope, last.id, (page.activity?.people.length ?? 0) > 0)) return;
     const orders = new Map(wishes.flatMap(message => { const order = chatWatchOrder(message.body); return order ? [[message.id, order] as const] : []; }));
@@ -318,7 +381,7 @@ export class TeamChatManager {
         // An older team server has none. The answer matters more.
         this.remote.agentRules(target).then(({ rules }) => rules, () => null)]);
       if (board.projectPauseState !== 'active') return;
-      const mayAdd = new Set(members.filter(member => member.canManageTask && member.projectAccess === 'edit' && (member.role === 'owner' || member.role === 'admin')).map(member => member.id));
+      const mayAdd = mayAddCards(members);
       const fresh = asked.flatMap((message, index): (NewChatLine & { message: TeamProjectMessage })[] => {
         const said = line(message);
         return said ? [{ id: `N${index + 1}`, author: said.author, text: said.text, mayAddCards: mayAdd.has(message.authorId), message }] : [];
@@ -328,27 +391,33 @@ export class TeamChatManager {
       const before = page.messages.slice(0, page.messages.findIndex(message => message.id === asked[0]!.id));
       const earlier = before.slice(-EARLIER_LINES).flatMap(message => line(message) ?? []);
       const question = fresh.map(item => item.text).join('\n');
-      const context = privateBoard(board, question, []);
+      const goals = this.goals.list(row.scope), spoken = answerLanguage(row.language);
+      const context = privateBoard(board, question, goals.flatMap(({ goal }) => goal.reachedAt ? [] : [...goal.cards, ...goal.draft?.parts ?? []].flatMap(card => card.cardId ?? []))), view = chatGoalView(goals, board, context);
       const language = (row.language ?? undefined) as ProjectChatInput['language'];
       const asking = askingCards(page.messages, context), over = (state: 'succeeded' | 'failed') => endedCards(board, context, state).filter(number => !asking.includes(number));
       // The reply is there for everyone, so it must not rest on rules that somebody in the chat may not read.
       const open = members.every(member => member.canStartAgent) ? (rules ?? []).filter(({ body, enabled }) => enabled && !secret(body)) : [];
       const learns = rules !== null && members.some(member => member.id === scope.memberId && member.role === 'owner');
       const prompt = chatTurnPrompt({ board: context, ended: over('succeeded'), failed: over('failed'), asking, earlier, language, fresh: fresh.map(({ message: _, ...rest }) => rest),
-        rules: open.map(({ body }) => body), learns });
+        rules: open.map(({ body }) => body), learns, goals: view });
       const started = this.store.db.prepare('INSERT INTO team_chat_turns(scope, started_at) VALUES (?, ?)').run(row.scope, this.now()).lastInsertRowid as number;
       this.store.db.prepare('DELETE FROM team_chat_turns WHERE started_at < ? AND plan IS NULL').run(this.now() - 2 * DAY);
 
       const claim = (turn: ChatTurn) => checkedClaim({ answer: turn.reply, basis: turn.basis, citedCards: turn.citedCards, organizeGoal: '', openCards: [] }, context, false, language);
+      const goalOf = (turn: ChatTurn) => readChatGoal(turn, view, context, board, spoken, id => fresh.some(item => item.id === id && item.mayAddCards));
       const turn = await this.device.ask(scope, agent, async () => (await this.device.lead(scope)).proof === proof, async ask => {
         const first = await ask(prompt);
         // Announcing new cards needs no source, they are the news.
-        const problem = first.reply && !first.newCards.length && claim(first).problem;
+        const problem = first.reply && (first.goal ? goalOf(first).problem : !first.newCards.length && claim(first).problem);
         return problem ? ask(prompt + correctionFor(problem, JSON.stringify(first))) : first;
       });
       if (!turn || (await this.device.lead(scope)).proof !== proof) throw Error(errors.changed);
       if (!turn.reply) { read(); this.settled(row.scope); return; }
-      const checked = claim(turn), answer = turn.newCards.length && checked.finding.unproven ? turn.reply : checked.answer;
+      const { wish } = goalOf(turn);
+      if (turn.goal && !wish) throw Error(errors.invalidAnswer);
+      // A yes counts for the draft that stood above it, not for one that was posted in the meantime.
+      const early = wish?.action === 'create' && draftPlace(page.messages, goals, wish.goal!.id) > page.messages.findIndex(({ id }) => id === fresh.find(item => item.id === turn.goal!.from)?.message.id);
+      const checked = claim(turn), answer = (turn.newCards.length || wish) && checked.finding.unproven ? turn.reply : checked.answer;
       // A wish counts only from somebody who could have added the card themselves.
       const wanted = turn.newCards.filter(card => fresh.some(item => item.id === card.from && item.mayAddCards));
       if (wanted.length < turn.newCards.length && !wanted.length) throw Error(errors.invalidAnswer);
@@ -357,16 +426,36 @@ export class TeamChatManager {
       const waiting = fresh.filter(item => item.message.authorId !== scope.memberId && isManagerQuestion(item.message.body) && item.message.managerAnswerId === null).at(-1);
       const plan: Plan = { agent: nameOf(agent), reply: answer, mutationId: commandId(scope.projectId, last.id, 'reply'),
         cards: wanted.map((card, index) => ({ mutationId: commandId(scope.projectId, last.id, 'card', index), columnId: columnId!, title: card.title, description: card.description })),
-        cited: checked.finding.cards.slice(0, MAX_POST_CARDS).map(({ id, title }) => ({ id, title })), question: waiting?.message.id ?? null, ...(grant && { grant }) };
+        cited: (wish ? [] : checked.finding.cards).slice(0, MAX_POST_CARDS).map(({ id, title }) => ({ id, title })), question: waiting?.message.id ?? null, ...(grant && { grant }) };
       // From here on the answer belongs to these messages, whatever happens to this device.
       const claimed = this.store.db.transaction(() => {
-        if (!read() || !this.store.db.prepare('UPDATE team_chat_turns SET plan = ? WHERE id = ?').run(JSON.stringify(plan), started).changes) return false;
+        if (!read()) return false;
+        if (wish) Object.assign(plan, this.wished(scope, row.scope, last.id, wish, board, spoken, early));
+        if (!this.store.db.prepare('UPDATE team_chat_turns SET plan = ? WHERE id = ?').run(JSON.stringify(plan), started).changes) return false;
         if (learns && turn.suggestedRules) suggestTeamRules(this.store.db, { scope: row.scope, answer: plan.mutationId, now: this.now() }, turn.suggestedRules,
           fresh.map(({ message }) => ({ text: message.body, ...(message.authorId !== scope.memberId && { author: message.authorName }) })), rules!);
         return true;
       }).immediate();
       if (claimed) await this.carryOut(scope, started, plan);
     });
+  }
+
+  /** Notes at once what people want with a goal, so the answer and the memory of the manager never differ. */
+  private wished(scope: DeviceManagerScope, key: string, messageId: string, { action, goal, proposal, without }: ChatGoalWish, board: CollaborativeTeamBoard, language: AnswerLanguage, early: boolean): Partial<Plan> {
+    const now = this.now();
+    if (action === 'propose') {
+      const id = goal?.id ?? commandId(scope.projectId, messageId, 'goal'), draft = this.goals.propose(key, id, proposal!, now);
+      // What the goal has already is known. Only what the new cards bring belongs into the message.
+      const show = goal?.cards.length ? { ...proposal!, signs: proposal!.signs.filter((_, index) => proposal!.parts.some(part => part.signs.includes(index))) } : proposal!;
+      return { goal: { id, draft, title: proposal!.title, show } };
+    }
+    const known = this.goals.find(key, goal!.id)!;
+    if (action === 'create') {
+      const made = early ? 'outdated' : this.creation(scope, known, without, board, language);
+      return typeof made === 'string' ? { reply: goalRefusal(language, made), goal: { id: goal!.id, draft: known.draft, title: goal!.draft!.title, step: 'failed' } } : { ...made, goal: { ...made.goal, said: true } };
+    }
+    if (action === 'drop') this.goals.drop(key, goal!.id, now); else this.goals.reach(key, goal!.id, now);
+    return { goal: { id: goal!.id, draft: known.draft, title: action === 'drop' ? goal!.draft!.title : goal!.title, step: action === 'drop' ? 'dropped' : 'reached' } };
   }
 
   private settled(key: string) {
@@ -397,13 +486,21 @@ export class TeamChatManager {
     try {
       for (const card of plan.cards) {
         if (card.cardId) continue;
+        if (card.refused) continue;
         await current();
-        card.cardId = (await this.remote.createCard({ ...target, columnId: card.columnId, title: card.title, mutationId: card.mutationId,
-          details: { description: card.description, priority: 'none' } }, false)).cardId;
+        try {
+          card.cardId = (await this.remote.createCard({ ...target, columnId: card.columnId, title: card.title, mutationId: card.mutationId,
+            details: { description: card.description, priority: 'none' } }, false)).cardId;
+        } catch (reason) {
+          // People agreed to several cards. One that the server does not want must not cost them the others.
+          if (!plan.goal || !refused(reason)) throw reason;
+          card.refused = true;
+        }
         if (!save()) return;
       }
       await current();
-      const body = managerPost(plan.agent, withCards(plan.reply, [...plan.cards.map(card => ({ id: card.cardId!, title: card.title })), ...plan.cited]), true);
+      if (plan.goal?.parts && !await this.joinGoal(scope, plan, save)) return;
+      const body = managerPost(plan.agent, this.words(scope, plan), true);
       if (!await this.answerQuestion(target, plan, body)) await this.remote.postProjectMessage({ ...target, mutationId: plan.mutationId, body, topicCardId: null }, false);
       finish(); this.settled(keyOf(scope));
     } catch (reason) {
@@ -413,6 +510,38 @@ export class TeamChatManager {
       if (!messages.some(message => message.mutationId === plan.mutationId)) throw Error(errors.invalidAnswer);
       finish(); this.settled(keyOf(scope));
     }
+  }
+
+  /** The new cards wait for each other and belong to the goal. False when the plan is gone. */
+  private async joinGoal(scope: DeviceManagerScope, plan: Plan, save: () => boolean): Promise<boolean> {
+    const { id, parts = [] } = plan.goal!, target = { workspaceId: scope.workspaceId, projectId: scope.projectId, expectedMemberId: scope.memberId };
+    const ids = new Map(plan.cards.flatMap(card => card.cardId ? [[card.key!, card.cardId] as const] : []));
+    if (plan.goal!.ordered === undefined && ids.size) {
+      const board = await this.remote.board({ ...target, cards: 'all' }), links = goalLinks(parts, ids, board, card => lastEndedRun(board, card)?.state === 'succeeded');
+      try {
+        await linkTeamCards(this.remote, target, links);
+        if (links.length) plan.goal!.ordered = true;
+      } catch (reason) {
+        // A lost connection passes. Anything else is for a person, and the cards are there anyway.
+        if (!refused(reason) && deviceManagerFailure(reason).message === errors.unavailable) throw reason;
+        plan.goal!.ordered = false;
+      }
+      if (!save()) return false;
+    }
+    const cards = parts.flatMap(part => { const cardId = part.cardId ?? ids.get(part.key); return cardId ? [{ cardId, signs: part.signs }] : []; });
+    if (cards.length) this.goals.join(keyOf(scope), id, cards, this.now());
+    return true;
+  }
+
+  private words(scope: DeviceManagerScope, { reply, cards, cited, goal }: Plan): string {
+    const made = cards.flatMap(card => card.cardId ? [{ id: card.cardId, title: card.title, key: card.key }] : []);
+    if (goal?.show) return withGoalDraft(reply, goal, goal.show);
+    if (!goal?.step) return withCards(reply, [...made, ...cited]);
+    if (goal.step !== 'made') return withGoalStep(reply, goal, goal.step);
+    const refusedTitles = cards.flatMap(card => card.refused ? [card.title] : []), language = answerLanguage(this.row(scope)?.language);
+    const said = goalOutcome(language, { created: made.length, refused: refusedTitles, ordered: goal.ordered }, goal.said && reply);
+    const all = goal.parts!.flatMap(part => part.cardId ? [{ id: part.cardId, title: part.title }] : made.filter(card => card.key === part.key));
+    return withCards(withGoalStep(said || goalRefusal(language, 'already'), goal, all.length ? 'made' : 'failed'), all);
   }
 
   /** The question of a colleague waits for a linked answer. Only without one it is an ordinary message. */

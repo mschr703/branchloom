@@ -29,6 +29,7 @@ import { useTeamChatDrafts } from '../team-chat-drafts';
 import { useTeamNews } from '../team-news';
 import { MentionList, useMentionList, useTeamPeople, type TeamPerson } from './TeamMentions';
 import type { ResultWay } from '../chat-card-state';
+import { ChatGoal, ChatGoalAgreement, ChatGoalStep } from './ChatGoal';
 import { AgentTrouble, AgentWords, ChatCards, ownRunOf, useChatBoard, type OpenChatCard } from './ChatCards';
 import { RuleSuggestions } from './RuleSuggestions';
 import { TeamChatWatch } from './TeamChatWatch';
@@ -38,7 +39,10 @@ import { TeamManagerAnswer, type PreparedAnswers } from './TeamManagerAnswer';
 import { teamMentionText } from './team-mentions-language';
 import { forManager, MANAGER, managerPost, mentions, mentionsManager, readManagerPost } from '../team-mentions';
 import { agentAnswer, agentTroubles, agentVoices, endsRun, readAgentAnswer, readAgentPost } from '../../shared/agent-post';
+import { goalAgreement, readGoalAgreement, readGoalDraft, readGoalStep, type GoalRef } from '../../shared/goal-post';
 import { readCards, withCards, type NamedCard } from '../../shared/manager-post';
+import type { TeamChatGoal } from '../../shared/team-chat-manager';
+import { chatGoalStates } from '../chat-goal-state';
 import { MAX_TEAM_CHAT_LINES, MAX_TEAM_QUESTION } from '../../shared/cloud-private-chat';
 import { questionLabel } from './manager-question-language';
 import type { TeamManagerReply } from '../../main/team-manager-replies';
@@ -123,6 +127,8 @@ type DiscussionProps = {
   /** Who has this project in front of them. Undefined while nobody knows. */
   viewers?: readonly TeamPresenceMember[];
   canPlanProject?: boolean;
+  /** An owner or admin who may add cards for everybody. */
+  canAddCards?: boolean;
   onPlanApplied?: () => unknown;
   deviceDeputy?: DeputyAssignment;
   deviceDeputyRevision?: number;
@@ -151,7 +157,9 @@ export function TeamProjectDiscussion(props: DiscussionProps) {
 /** The manager writes through the account of an owner or admin. The line of anybody else is only their own text. */
 function managerVoice(message: TeamProjectMessage, people: readonly TeamPerson[]) {
   const post = message.usesDescriptions ? null : readManagerPost(message.body);
-  return post && people.find(person => person.id === message.authorId)?.leads !== false ? { agent: post.agent, reading: post.reading, ...readCards(post.text) } : null;
+  if (!post || people.find(person => person.id === message.authorId)?.leads === false) return null;
+  const { cards, text } = readCards(post.text), step = readGoalStep(text), draft = step.goal ? undefined : readGoalDraft(text);
+  return { agent: post.agent, reading: post.reading, cards, text: (draft ?? step).text, goal: draft?.goal, step: step.goal };
 }
 
 function withoutManager(snapshot?: TypingSnapshot) {
@@ -164,7 +172,7 @@ const unanswered = (reason: unknown) => isUnanswered(errorText(reason));
 const sizeOf = (list: HTMLElement) => `${list.clientWidth}x${list.clientHeight}`;
 
 function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropose = false, canAskManager = false, canUseDescriptions = false, localOwner = canAskManager, active, topicCards: boardCards = [], onlyCard, onOpenChat, focusTopic, onDeviceManager, deviceManager,
-  focusBoard, checkingDevice, runSettings, canPlanProject, onPlanApplied,
+  focusBoard, checkingDevice, runSettings, canPlanProject, canAddCards = false, onPlanApplied,
   onDiscussMessage, onDiscussCard, onClarify, managerDraft, onDraftHandled, deviceDeputy, deviceDeputyRevision,
   onAskPrivately, onManagerChosen, onOpenCard, resultWay, viewers, onQuestionWork, onDraftWork, onBoardDiscussion, revealAgentQuestion, onRevealed }: DiscussionProps) {
   const language = useUiLanguage();
@@ -358,6 +366,16 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     void window.studio.teamRuleSuggestions?.({ workspaceId, projectId, memberId }).then(found => { if (current && found.length) setLearned(old => new Set([...old, ...found.map(({ answer }) => answer!)])); }, () => undefined);
     return () => { current = false; };
   }, [answersHere, topicCardId, loading, workspaceId, projectId, memberId, last?.id]);
+  /** The whole text of the drafts that this device wrote into the chat. */
+  const [goalDrafts, setGoalDrafts] = useState<TeamChatGoal[]>([]);
+  useEffect(() => {
+    if (!answersHere || topicCardId || loading) return;
+    let current = true;
+    void window.studio.teamChatGoalDrafts?.({ workspaceId, projectId, memberId }).then(found => { if (current) setGoalDrafts(found); }, () => undefined);
+    return () => { current = false; };
+  }, [answersHere, topicCardId, loading, workspaceId, projectId, memberId, last?.id]);
+  const goalStates = chatGoalStates(topicCardId ? [] : messages, id => voices.get(id));
+  const goalOf = (agreed: GoalRef) => [...voices.values()].find(({ goal }) => goal?.id === agreed.id && goal.draft === agreed.draft)?.goal;
   /** Agents only speak in the general channel, where their cards come from. */
   const agentTalk = agentVoices(topicCardId ? [] : messages), troubles = agentTroubles(topicCardId ? [] : messages);
   /** The newest message that names cards. A board from before it cannot know them. */
@@ -1067,6 +1085,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
         const voice = entry.kind === 'human' ? voices.get(entry.id) : undefined;
         const agent = !voice && sent && !topicCardId ? readAgentPost(sent.protectedBody ?? sent.body) : null;
         const toAgent = !voice && !agent && sent && !topicCardId ? readAgentAnswer(sent.protectedBody ?? sent.body) : null;
+        const agreed = !voice && !agent && sent && !topicCardId ? readGoalAgreement(sent.body) : null, goalState = goalStates.get(entry.id);
         const compact = entry.kind === 'human' && previous?.kind === 'human' && !newDay && !voice && !agent && !voices.has(previous.id) && !readAgentPost(previous.message.protectedBody ?? previous.message.body) &&
           previous.message.authorId === entry.message.authorId &&
           Date.parse(entry.time) - Date.parse(previous.time) < 5 * 60_000;
@@ -1102,6 +1121,10 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
           <time dateTime={entry.message.createdAt} title={new Date(entry.time).toLocaleString(languageLocale(language))}>
             {clock(entry.time, language, compact)}</time></div>
           {voice ? <>{voice.text && <p dir="auto"><ModelAnswerText text={voice.text} /></p>}
+            {voice.goal && goalState && <ChatGoal goal={voice.goal} state={goalState} whole={goalDrafts.find(({ id, draft }) => id === voice.goal!.id && draft === voice.goal!.draft)} me={memberId}
+              mayCreate={canAddCards && canPost} reads={reads || !!readError} later={later} disabled={busy || loading || !!readError || answering || !!pending}
+              onCreate={without => void post(goalAgreement(voice.goal!, without), false, false)} onShow={focusMessage} />}
+            {voice.step && <ChatGoalStep step={voice.step} />}
             {voice.cards.length > 0 && <ChatCards cards={voice.cards} at={entry.time} from={chatBoard} canStart={canPost && canUseDescriptions} onOpenCard={onOpenCard} onAnswer={canPost && !answering ? answerAgent : undefined} />}
             {learned.has(entry.message.mutationId) && <RuleSuggestions projectId={projectId} team={{ workspaceId, projectId, memberId }} answer={entry.message.mutationId} />}</>
             : agent ? <>{endsRun(agent.kind) ? <AgentWords voice={{ post: { ...agent, kind: agent.kind, id: entry.id, by: entry.message.authorName, byId: entry.message.authorId, at: entry.time } }}
@@ -1109,6 +1132,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
                 : <AgentTrouble post={agent} at={entry.time} own={entry.message.authorId === memberId && troubles.get(agent.card.id)?.id === entry.id ? chatBoard.stuck.find(run => run.cardId.startsWith(agent.card.id)) : undefined} />}
               <ChatCards cards={[agent.card]} at={entry.time} from={chatBoard} canStart={canPost && canUseDescriptions} onOpenCard={onOpenCard} onAnswer={canPost && !answering ? answerAgent : undefined} /></>
             : toAgent ? <><small className="team-agent-answer">{along('Antwort an den Agenten: {0}', toAgent.card.title)}</small><MessageText message={{ ...entry.message, body: toAgent.text }} people={people} me={memberId} /></>
+            : agreed ? <ChatGoalAgreement agreed={agreed} goal={goalOf(agreed)} />
             : <MessageText message={entry.message} people={people} me={memberId} />}
           {entry.message.managerQuestionId && <small className="manager-question-link">
             {questionLink(entry.message.managerQuestionId, mention('Zur Frage'), q('replyTo'))}</small>}
