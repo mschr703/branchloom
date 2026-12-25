@@ -16,7 +16,7 @@ import { ResultStageIcon } from './ResultStageIcon';
 import { heldRunLabel } from './UsageLimit';
 import { daySentence, periodText, reasonText, resultDayText, sectionText } from './result-day-language';
 import { resultReviewText } from './result-review-language';
-import { useCardTest } from './use-card-test';
+import { useCardTest, type CardTestResult } from './use-card-test';
 import './result-day.css';
 
 export interface ResultDayActions {
@@ -44,13 +44,14 @@ function useMinute() {
   return now;
 }
 
+export const testWords = { running: 'testRuns', passed: 'testPassed', failed: 'testFailed' } as const;
 /** Only a check that has really run is named, and only while it still belongs to this work. */
-export function Proofs({ card: { row: { item } }, test, language }: { card: ResultCard; test: ReturnType<typeof useCardTest>; language: LanguagePreference }) {
+export function Proofs({ card: { row: { item } }, test, language }: { card: ResultCard; test?: CardTestResult | null; language: LanguagePreference }) {
   const t = resultDayText(language);
   const looked = item.source === 'local' && !!item.qaReportId && !item.checkFailed;
   return <>
-    {test && <span className="result-proof" data-passed={test === 'passed'}><FlaskConical size={15} aria-hidden />{t(test === 'passed' ? 'testPassed' : 'testFailed')}</span>}
-    {looked && <span className="result-proof" data-passed><Globe2 size={15} aria-hidden />{t('looked')}</span>}
+    {test && (test.current || test.state === 'running') && <span className="result-proof" data-state={test.state}><FlaskConical size={15} aria-hidden />{t(testWords[test.state])}</span>}
+    {looked && <span className="result-proof" data-state="passed"><Globe2 size={15} aria-hidden />{t('looked')}</span>}
   </>;
 }
 
@@ -94,7 +95,7 @@ function Waiting({ entry: { id, group, at, outcome }, card, stage, projectId, la
   const { item, report } = card.row;
   const t = resultDayText(language), test = useCardTest(card, projectId);
   // After a failed test the first step is a look, not the adoption.
-  const adopt = group === 'needs' && actions.mayAdopt && test !== 'failed' && canAdopt(card.facts, stage);
+  const adopt = group === 'needs' && actions.mayAdopt && !(test?.current && test.state === 'failed') && canAdopt(card.facts, stage);
   // Without a sentence for others, the first line of the report is still the agent's own word.
   const teaser = !outcome.sentence && !outcome.points.length && report ? reportTeaser(report) : '';
   const broken = stage === 'failed' || stage === 'stopped' || stage === 'unchanged';

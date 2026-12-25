@@ -144,6 +144,12 @@ export function markWaitingWorkflows(db: StudioStore['db'], flows: Workflow[]): 
   return line.size ? flows.map(flow => line.has(flow.id) ? { ...flow, slotWait: line.get(flow.id)!.reason } : flow) : flows;
 }
 
+/** Tests by hand or by themselves, and those of the line that adopts results. */
+function lastTest(store: StudioStore): string | null {
+  return store.db.prepare(`SELECT max(at) FROM (SELECT coalesce(finished_at, started_at) AS at FROM card_test_runs
+    UNION ALL SELECT coalesce(ended_at, started_at) FROM integration_test_runs)`).pluck().get() as string | null;
+}
+
 /** Reads recorded state across all local projects. Nothing is started, paused or acknowledged here. */
 export function deviceRunOverview(store: StudioStore): DeviceRunOverview {
   return store.db.transaction((): DeviceRunOverview => {
@@ -174,6 +180,6 @@ export function deviceRunOverview(store: StudioStore): DeviceRunOverview {
         effective: limit !== null && limit <= own.value ? { value: limit, source: 'device' } : own };
     }).sort((left, right) => left.projectName.localeCompare(right.projectName));
     return { observedAt: new Date().toISOString(), limit, answerPauseMinutes: answerPauseMinutes(store.db), limitContinue: limitContinueEnabled(store.db), keepAwake: keepAwakeEnabled(store.db), occupied: deviceRunCount(store.db), running, waiting,
-      leftovers: leftoverRows(store, projects), paused: paused.slice(0, SHOWN_PAUSED), morePaused: Math.max(0, paused.length - SHOWN_PAUSED), projects: limits };
+      leftovers: leftoverRows(store, projects), paused: paused.slice(0, SHOWN_PAUSED), morePaused: Math.max(0, paused.length - SHOWN_PAUSED), testedAt: lastTest(store), projects: limits };
   })();
 }

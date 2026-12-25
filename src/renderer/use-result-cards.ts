@@ -6,6 +6,7 @@ import type { ActivityRow, ActivitySource } from './components/result-activity';
 import { resultActivity } from './components/result-activity';
 import { resultStage, type ResultFacts, type ResultStage } from './result-review';
 import { historyAccessDenied, type TeamHistory } from './team-changelog';
+import { useDeviceRuns } from './useDeviceRuns';
 import { useRunResults } from './use-run-results';
 
 export interface ResultCardSource extends ActivitySource {
@@ -62,6 +63,14 @@ function useTeamRecords(targets: TeamRecordTarget[]): ReadonlyMap<string, TeamRu
   return found;
 }
 
+/** Changes when a test of a card starts or ends, which no event tells. The first answer is only where it begins. */
+function useTestNews(every?: number): number {
+  const { overview } = useDeviceRuns(every);
+  const first = useRef<string | null>(undefined);
+  if (overview && first.current === undefined) first.current = overview.testedAt;
+  return overview?.testedAt && overview.testedAt !== first.current ? Date.parse(overview.testedAt) : 0;
+}
+
 /** The latest run of every card with what the records say about it. `live` are the runs that have not ended. */
 export function useResultCards(props: ResultCardSource, picked: string | null) {
   const { projectId, snapshot, remote, teamHistory, queue } = props;
@@ -79,7 +88,7 @@ export function useResultCards(props: ResultCardSource, picked: string | null) {
   const live = latest.filter(({ item }) => item.state === 'running' || item.starting);
   const rows = latest.filter(({ item }) => item.state !== 'running');
   const results = useRunResults(projectId, rows.flatMap(({ item }) => item.source === 'local' && item.sessionId ? [item.sessionId] : []),
-    (props.version ?? 0) + adoptions);
+    (props.version ?? 0) + adoptions + useTestNews(remote ? undefined : 5_000));
   const ended = remote ? rows.filter(({ item }) => item.state !== 'update' && item.runId) : [];
   const records = useTeamRecords([...ended.filter(({ item }) => item.cardId === picked), ...ended.filter(({ item }) => item.cardId !== picked).slice(0, TEAM_RECORDS)]
     .map(({ item }) => ({ scope: teamHistory!.scope, cardId: item.cardId, revision: visible.get(item.cardId)!.revision, runId: item.runId! })));

@@ -18,7 +18,7 @@ import { ResultStageIcon } from './ResultStageIcon';
 import { ReviewDiffPanel } from './ReviewDiffPanel';
 import { TeamRunReport } from './TeamRunReport';
 import { money } from './usage-format';
-import { useCardTest } from './use-card-test';
+import { useCardTest, type CardTestResult } from './use-card-test';
 
 /** Signs keep both numbers readable without their color. */
 export function LineCounts({ added, removed, language }: { added: number; removed: number; language: LanguagePreference }) {
@@ -54,7 +54,7 @@ export function ResultDetail({ card, projectId, language, actions, adopting = fa
   /** The person already chose to adopt before this opened. */
   adopting?: boolean;
   /** Records that need the whole history, such as the check and an earlier run. */
-  children: ReactNode; headingRef?: Ref<HTMLHeadingElement>;
+  children: (test: CardTestResult | null | undefined) => ReactNode; headingRef?: Ref<HTMLHeadingElement>;
 }) {
   const { facts, stage, teamRecord } = card;
   const { row: { item, provider, report, files, fileCount }, result, session, notes } = facts;
@@ -142,7 +142,7 @@ export function ResultDetail({ card, projectId, language, actions, adopting = fa
         {changes?.open && !adoptable && adoption !== 'done' && <p className="result-quiet">{t('uncommitted')}</p>}
         {changes?.mixed && <p className="result-quiet">{t('mixed')}</p>}
       </section>}
-      {children}
+      {children(test)}
     </details>
   </article>;
 }

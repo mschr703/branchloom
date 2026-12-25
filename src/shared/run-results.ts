@@ -20,7 +20,7 @@ export interface RunResult {
   inProject: boolean | null;
   /** The report the agent left at the end. `bare` is its whole last message, which it did not write for others. */
   handoff?: { notes: HandoffNotes; bare?: true };
-  /** A test of the project ended after this run. Whether it still belongs to the same work, only Git can say. */
+  /** A test of the project was started after this run. Whether it still belongs to the same work, only Git can say. */
   tested?: true;
 }
 

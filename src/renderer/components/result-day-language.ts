@@ -49,6 +49,7 @@ const labels = {
   now: line('So sieht es jetzt aus', 'How it looks now', 'À quoi cela ressemble maintenant', '现在的样子', 'Как это выглядит теперь'),
   enlarge: line('Bild vergrößern', 'Enlarge picture', 'Agrandir l’image', '放大图片', 'Увеличить изображение'),
   shrink: line('Bild verkleinern', 'Shrink picture', 'Réduire l’image', '缩小图片', 'Уменьшить изображение'),
+  testRuns: line('Test läuft', 'Test running', 'Test en cours', '测试进行中', 'Тест выполняется'),
   testPassed: line('Test bestanden', 'Test passed', 'Test réussi', '测试通过', 'Тест пройден'),
   testFailed: line('Test nicht bestanden', 'Test failed', 'Test échoué', '测试未通过', 'Тест не пройден'),
   looked: line('Im Browser geprüft, keine Fehler', 'Checked in the browser, no errors', 'Vérifié dans le navigateur, sans erreur', '已在浏览器中检查，无错误', 'Проверено в браузере, ошибок нет'),

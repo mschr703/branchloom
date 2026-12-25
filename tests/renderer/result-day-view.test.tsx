@@ -39,7 +39,7 @@ async function mount(options: Partial<Props> = {}, api: Partial<Record<keyof Stu
   const results = given.filter(run => run.state !== 'running').map((run): RunResult => ({ commits: [], commitCount: 0, inProject: run.stage === 'adopted',
     run: { id: run.id, changes: { base: 'a', head: 'b', open: false, files: 1, added: 1, removed: 0 } } as RunResult['run'],
     ...(run.said && { handoff: { notes: { new: run.said, use: 'buyHat()', checked: 'npm test', open: run.open ?? '' } } }), ...(run.tested && { tested: true }) }));
-  const studio = { runResults: vi.fn(async () => results), approveIntegration: vi.fn(), designCheck: vi.fn(async () => ({ test: { state: 'passed', current: true } })), ...api };
+  const studio = { runResults: vi.fn(async () => structuredClone(results)), approveIntegration: vi.fn(), designCheck: vi.fn(async () => ({ test: { state: 'passed', current: true } })), ...api };
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('studio', studio);
   const host = document.body.appendChild(document.createElement('div')), root = createRoot(host);
@@ -82,6 +82,61 @@ it('names a test only after it ran on this work', async () => {
   const failed = await mount({}, { designCheck: vi.fn(async () => ({ test: { state: 'failed', current: true } })) });
   expect(failed.card('hats').textContent).toContain('Test failed');
   expect([...failed.card('hats').querySelectorAll('button')].map(entry => entry.textContent)).toEqual(['Take a look', 'Request a change']);
+});
+
+it('says the same about a test in full as on the card, and names a missing one only once it has looked', async () => {
+  localStorage.setItem('branchloom:result-details', 'on');
+  onTestFinished(() => localStorage.clear());
+  const checks = async (id: string, api: object) => {
+    const { click, host } = await mount({}, api);
+    // The list opens on its newest card, here the one with the hats.
+    await (id === 'hats' ? click('.result-day-list') : click(`[data-card=${id}] button`, 'Take a look'));
+    return [...host.querySelectorAll('.result-technical section')].find(entry => entry.querySelector('h4')?.textContent === 'Checks')?.textContent;
+  };
+  const last = (state: string, current: boolean | null) => ({ designCheck: vi.fn(async () => ({ test: { state, current } })) });
+  expect(await checks('hats', {})).toBe('ChecksTest passed');
+  expect(await checks('hats', last('running', true))).toBe('ChecksTest running');
+  expect(await checks('hats', last('failed', false))).toBe('ChecksTest failedThe card has changed since this test.');
+  expect(await checks('hats', { designCheck: vi.fn(async () => { throw Error('Git'); }) })).toBeUndefined();
+  expect(await checks('talk', {})).toBe('ChecksNo check recorded for this run');
+  expect(await checks('hats', { runResults: vi.fn(async () => { throw Error('Git'); }) })).toBeUndefined();
+});
+
+it('knows the test of the line, also after the adoption, and takes the newest that fits', async () => {
+  const heads = { sourceHead: 'work', targetHead: 'project' };
+  const line = (state: string) => ({ queue: [{ id: 1, projectId, cardId: 'hats', state, ...heads }] as unknown as Props['queue'] });
+  const proof = (test: object | null) => ({ integrationEvidence: vi.fn(async () => ({ configuredScript: 'check', review: null, test })) });
+  const untested = runs.map(({ tested: _, ...run }) => run);
+  const shown = async (options: Partial<Props>, api: object, list = untested) => {
+    const { click, one } = await mount(options, api, list);
+    await click('[data-card=hats] button', 'Take a look');
+    return one('.result-proofs').textContent;
+  };
+  expect(await shown(line('ready'), proof({ state: 'passed', current: true, startedAt: ago(5), ...heads }))).toBe('Test passed');
+  // Git no longer counts the prepared work as current once it is in the project.
+  expect(await shown(line('integrated'), proof({ state: 'passed', current: false, startedAt: ago(5), ...heads }))).toBe('Test passed');
+  expect(await shown(line('integrated'), proof({ state: 'passed', current: false, startedAt: ago(5), ...heads, sourceHead: 'older' }))).toBe('');
+  expect(await shown(line('ready'), proof({ state: 'interrupted', current: true, startedAt: ago(5), ...heads }))).toBe('');
+  const own = (startedAt: string) => ({ designCheck: vi.fn(async () => ({ test: { state: 'failed', current: true, startedAt } })) });
+  const passed = proof({ state: 'passed', current: true, startedAt: ago(5), ...heads });
+  expect(await shown(line('ready'), { ...passed, ...own(ago(2)) }, runs)).toBe('Test failed');
+  expect(await shown(line('ready'), { ...passed, ...own(ago(8)) }, runs)).toBe('Test passed');
+});
+
+it('shows a test that ends while the page is open', async () => {
+  const visible = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  onTestFinished(() => visible.mockRestore());
+  let testedAt: string | null = null, state = 'failed';
+  const { card, studio } = await mount({}, { deviceRuns: vi.fn(async () => ({ testedAt })), designCheck: vi.fn(async () => ({ test: { state, current: true } })) });
+  const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  expect(card('hats').textContent).toContain('Test failed');
+  await wait(20_000);
+  // Without news Git is left alone.
+  expect([studio.runResults, studio.designCheck].map(read => read.mock.calls.length)).toEqual([1, 1]);
+  testedAt = ago(0); state = 'passed';
+  await wait(5_000);
+  expect(card('hats').textContent).toContain('Test passed');
+  expect([studio.runResults, studio.designCheck].map(read => read.mock.calls.length)).toEqual([2, 2]);
 });
 
 it('invents nothing where the agent left no plain sentence, and repeats no success of a run that broke off', async () => {

@@ -52,7 +52,7 @@
 .result-day-state > span, .result-proof { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .result-day-state svg, .result-proof svg { flex: none; }
 .result-proof { color: var(--positive); }
-.result-proof[data-passed=false] { color: var(--danger); }
+.result-proof[data-state=failed] { color: var(--danger); }
 .result-day-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; }
 
 .result-day-pictures { display: flex; gap: 10px; align-self: start; padding: 0; color: var(--muted); background: transparent; border: 0; font: inherit; font-size: 13px; text-align: start; cursor: zoom-in; }

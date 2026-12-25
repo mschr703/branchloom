@@ -90,7 +90,8 @@ it.each(['truncated', 'different start', 'other checkout', 'missing receipt'])(
     expect(earlier.textContent).not.toMatch(/File differences from|run only|Both file lists/);
     if (reason === 'missing receipt') {
       expect(earlier.textContent).not.toMatch(/earlier.ts|earlier answer|1 with errors/);
-      expect(earlier.textContent).toContain('No check recorded');
+      // Nobody looked for a test of an earlier run, so the page does not claim that there is none.
+      expect(earlier.textContent).not.toContain('No check recorded');
     } else {
       expect(earlier.textContent).toContain('earlier.ts');
       expect(earlier.textContent).toContain('1 with errors');

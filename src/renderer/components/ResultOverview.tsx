@@ -8,11 +8,13 @@ import type { ActivityRow } from './result-activity';
 import { resultPreviewCopy } from './result-preview-copy';
 import { projectResultCopy } from './project-result-copy';
 import { feedCopy, reportTeaser } from './agent-feed-copy';
-import { ResultDay } from './ResultDay';
+import { cardTestText } from './card-test-language';
+import { ResultDay, testWords } from './ResultDay';
 import { LineCounts, ResultDetail } from './ResultDetail';
 import { resultDayText } from './result-day-language';
 import { groupText, resultReviewText, stageText } from './result-review-language';
 import { ResultStageIcon } from './ResultStageIcon';
+import type { CardTestResult } from './use-card-test';
 import './result-overview.css';
 
 export interface ResultReviewProps extends Pick<ResultCardSource, 'version' | 'queue'> {
@@ -36,23 +38,26 @@ export function ResultFiles({ files, label, total, limit = 4 }: {
   </div>;
 }
 
-/** The check and the adoption that belong to exactly this run. */
-function ResultCheck({ row: { item }, props: { language, teamHistory, onCheck }, earlier }: { row: ActivityRow; props: Props; earlier?: boolean }) {
+/** The check and the adoption that belong to exactly this run. `test` is null when none was found, and undefined
+ * when nobody looked, as for an earlier run, or while the answer is missing. Then nothing is said about it. */
+function ResultCheck({ row: { item }, props: { language, teamHistory, onCheck }, test, earlier }: { row: ActivityRow; props: Props; test?: CardTestResult | null; earlier?: boolean }) {
   const local = item.source === 'local';
   const matches = local ? [] : teamHistory?.entries.filter(entry => entry.links.some(link =>
     link.cardId === item.cardId && link.runId === item.runId)) ?? [];
   const adopted = matches.find(entry => entry.revision);
   const check = matches.find(entry => !entry.revision);
-  const t = resultPreviewCopy(language);
+  const t = resultPreviewCopy(language), report = local && item.qaReportId;
   return <>
     {adopted && <div className="project-result-source">{projectResultCopy(language).adopted}<code>{adopted.commit.slice(0, 12)}</code></div>}
-    <div className="project-result-source" data-failed={local ? item.checkFailed : check?.tone === 'failed'}>
-      {local && item.qaReportId && item.checks ? item.checks : check ?
+    {test && <div className="project-result-source" data-failed={test.state === 'failed'}>{resultDayText(language)(testWords[test.state])}
+      {test.current === false && <span>{cardTestText.text(language, 'Seit diesem Test hat sich die Karte geändert.')}</span>}</div>}
+    {(report || !local || test === null) && <div className="project-result-source" data-failed={local ? item.checkFailed : check?.tone === 'failed'}>
+      {report && item.checks ? item.checks : check ?
         <>{check.title}<code>{check.commit.slice(0, 12)}</code></> : t('unchecked')}
-      {earlier && local && item.qaReportId && onCheck && <button className="text-button" type="button"
-        onClick={() => onCheck(item.cardId, item.qaReportId!)} aria-description={item.cardTitle}>
+      {earlier && report && onCheck && <button className="text-button" type="button"
+        onClick={() => onCheck(item.cardId, report)} aria-description={item.cardTitle}>
         <FileText size={14} aria-hidden />{t('earlierCheck')}</button>}
-    </div>
+    </div>}
   </>;
 }
 
@@ -191,16 +196,15 @@ export function ResultOverview(props: Props) {
       onWorktree: props.onWorktree ? draft => props.onWorktree!(item.cardId, draft) : undefined,
       onAdopted: () => { setPicked(item.cardId); source.adopted(); props.onAdopted?.(); },
       canAdopt: local && !remote && typeof window.studio.approveIntegration === 'function',
-    }}>
-      <section>
+    }}>{test => (!local || item.qaReportId || earlier || test !== undefined) && <section>
         <h4>{t('checks')}</h4>
-        <ResultCheck row={row} props={props} />
+        <ResultCheck row={row} props={props} test={test} />
         {earlier && <details className="result-run-comparison" key={earlier.item.id}>
           <summary aria-description={item.cardTitle}>{t('compareRun')} · <time dateTime={earlier.at}>
             {copy.longDate.format(Date.parse(earlier.at))}</time></summary>
           <EarlierRun row={earlier} latest={row} props={props} />
         </details>}
-      </section>
+      </section>}
     </ResultDetail>
   </section></div>;
 }

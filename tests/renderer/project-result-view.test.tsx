@@ -660,6 +660,7 @@ it('shows a script without a website, image or Studio, separates agent claims fr
     commits: [{ ...report.commits[0], files: [{ path: 'tools/import.py' }] }], integrationReceipts: [] });
   const item = { source: 'local', state: 'finished', projectId, cardId, id: 'item', sessionId: 'session', at,
     cardTitle: 'Import', label: 'Prozess beendet', agentName: 'Agent A', commit: head, report: 'Alle Tests bestanden.' } as const;
+  Object.assign(api, { runResults: vi.fn(async () => [{ run: { id: 'session' }, commits: [], commitCount: 0, inProject: null }]) });
   const onWork = vi.fn();
   const { render, onCheck } = await mount(api, { onWork, items: [item],
     snapshot: { ...snapshot, sessions: [{ id: 'session', cardId, projectId, state: 'exited', worktreePath: 'worktree' }] } as ProjectSnapshot,

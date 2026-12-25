@@ -50,10 +50,10 @@ function reachable(from: string, commits: Map<string, Commit>, without?: Set<str
   return { found, whole };
 }
 
-/** Runs whose card was tested after they ended. */
+/** Runs whose card was tested after they ended, or is being tested now. */
 const testedRuns = (store: StudioStore, ids: readonly string[]) => new Set(store.db.prepare(`SELECT s.id FROM sessions s
   WHERE s.id IN (SELECT value FROM json_each(?)) AND EXISTS (SELECT 1 FROM card_test_runs t
-    WHERE t.card_id = s.card_id AND t.state IN ('passed', 'failed') AND t.started_at >= s.ended_at)`).pluck().all(JSON.stringify(ids)) as string[]);
+    WHERE t.card_id = s.card_id AND t.state <> 'none' AND t.started_at >= s.ended_at)`).pluck().all(JSON.stringify(ids)) as string[]);
 
 export async function runResults(store: StudioStore, input: { projectId: string; sessionIds: string[] }, read: ReadGit = readGit): Promise<RunResult[]> {
   if (!input || typeof input.projectId !== 'string' || !Array.isArray(input.sessionIds) || input.sessionIds.length > RUN_RESULTS_LIMIT

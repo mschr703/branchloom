@@ -101,6 +101,8 @@ describe('what a run left behind', () => {
     expect(rows.get(bare.id)!.handoff).toMatchObject({ bare: true });
     expect(rows.get(bare.id)).not.toHaveProperty('tested');
     expect(rows.get(silent.id)).not.toHaveProperty('tested');
+    test('now', silent.id, 'running', 2);
+    expect((await f.read(silent.id)).get(silent.id)).toMatchObject({ tested: true });
     expect(rows.get(silent.id)).not.toHaveProperty('handoff');
   });
 

@@ -118,5 +118,7 @@ export interface DeviceRunOverview {
   leftovers: DeviceLeftover[];
   /** Older paused entries beyond the shown ones. */
   morePaused: number;
+  /** When a test of a card last started or ended. Views read their results again once this changes. */
+  testedAt: string | null;
   projects: DeviceProjectLimit[];
 }

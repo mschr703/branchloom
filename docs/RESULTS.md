@@ -21,7 +21,7 @@ Statt des Kartentitels steht vorn ein Satz für Menschen, die nicht programmiere
 - Nach einem Abbruch steht dort nur, was offen ist. Eine frühere Erfolgsmeldung wird nicht wiederholt.
 - Titel und Beschreibung der Karte ändern sich dadurch nie.
 
-**Test bestanden** oder **Test nicht bestanden** steht nur da, wenn nach dem Lauf ein Test lief und er noch zum jetzigen Stand der Arbeit gehört. **Im Browser geprüft, keine Fehler** braucht einen verknüpften Prüfbericht. Schätzungen in Prozent gibt es nicht.
+**Test bestanden** oder **Test nicht bestanden** steht nur da, wenn nach dem Lauf ein Test lief und er noch zum jetzigen Stand der Arbeit gehört. Es zählt auch ein Test, den du später von Hand startest, und der Test vor dem Übernehmen. Endet ein Test, während die Seite offen ist, ändert sie sich nach wenigen Sekunden von selbst. Hat sich die Karte seit dem Test geändert, steht das unter **Details** bei den Prüfungen. **Im Browser geprüft, keine Fehler** braucht einen verknüpften Prüfbericht. Schätzungen in Prozent gibt es nicht.
 
 Bilder erscheinen, wenn seit dem Start des Laufs eine Aufnahme aus der Browser-QA gespeichert wurde. Gibt es dieselbe Seite in derselben Größe von vorher, stehen beide nebeneinander. Aufnahmen bleiben auf dem Gerät, das sie gemacht hat.
 

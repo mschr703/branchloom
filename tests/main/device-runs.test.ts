@@ -451,4 +451,19 @@ describe('overview of this device', () => {
     expect(deviceRunOverview(reopened)).toMatchObject({ occupied: 0, running: [],
       paused: [{ kind: 'session', sourceId: run.id, title: 'Interrupted', reason: 'interrupted' }] });
   });
+
+  it('tells when a test last started or ended, by hand or in the line', () => {
+    const f = fixture(), shop = f.project('Island shop'), card = shop.card('Hats');
+    const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 10, minute)).toISOString();
+    expect(deviceRunOverview(f.store).testedAt).toBeNull();
+    f.store.db.prepare(`INSERT INTO card_test_runs (id, card_id, project_id, origin, script, work, state, started_at)
+      VALUES ('hand', ?, ?, 'person', 'test', 'work', 'running', ?)`).run(card.id, shop.id, at(1));
+    expect(deviceRunOverview(f.store).testedAt).toBe(at(1));
+    f.store.db.prepare("UPDATE card_test_runs SET state = 'passed', finished_at = ? WHERE id = 'hand'").run(at(2));
+    expect(deviceRunOverview(f.store).testedAt).toBe(at(2));
+    f.store.db.pragma('foreign_keys = OFF');
+    f.store.db.prepare(`INSERT INTO integration_test_runs (item_id, card_id, source_head, target_head, card_fingerprint, script_name, script_hash, state, output_tail, started_at)
+      VALUES (1, ?, 'a', 'b', 'c', 'test', 'd', 'running', '', ?)`).run(card.id, at(3));
+    expect(deviceRunOverview(f.store).testedAt).toBe(at(3));
+  });
 });
