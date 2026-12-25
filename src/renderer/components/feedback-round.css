@@ -10,8 +10,12 @@
   .feedback-round-button[data-state] { width: 32px; }
   .feedback-round-button span { display: none; }
 }
-@media (min-width: 801px) {
+@media (min-width: 801px) and (max-width: 1090px), (min-width: 1181px) {
   :root[data-theme] .topbar .header-tools-list .feedback-round-entry { display: none; }
+}
+/* Next to the title there is no room for one more button. Until a round is there, the menu has it. */
+@media (min-width: 1091px) and (max-width: 1180px) {
+  :root[data-theme] .topbar .feedback-round-button:not([data-state]) { display: none; }
 }
 @media (min-width: 801px) and (max-width: 1090px) {
   .topbar:has(.feedback-round-button):has(.quick-prompts):has(.project-pause-button) { --side-room: 242px; }

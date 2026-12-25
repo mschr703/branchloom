@@ -10,8 +10,8 @@
   border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border)); border-radius: 999px;
 }
 .topbar-profile.has-cloud-plan .cloud-plan-badge { padding: 0; border: 0; }
-/* Without room for the word, the cloud sits on the edge of the picture. */
-@media (max-width: 1210px) {
+/* Without room for the word, the cloud sits on the edge of the picture. Off the board, the header holds two more buttons, and the search in the middle pays for each of them twice. */
+@media (max-width: 1400px) {
   .topbar-actions .topbar-profile.has-cloud-plan { position: relative; padding: 0; border: 0; border-radius: 50%; }
   .topbar-profile.has-cloud-plan .cloud-plan-badge {
     position: absolute; right: -6px; bottom: -5px; justify-content: center; width: 15px; height: 15px;

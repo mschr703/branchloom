@@ -3252,21 +3252,26 @@ async function runBoardActualSmoke(smokeWindow: BrowserWindow, smokeStore: Studi
       if (panResult.scrollLeft < 150 || panResult.panning || panResult.dragPreview) throw new Error(`Kanban background pan failed: ${JSON.stringify(panResult)}`);
     }
   }
-  // The profile also names the cloud access. However wide it gets, the search field stays in the middle and ends before the first control.
-  for (const width of [1240, 1300, 1440]) {
+  // The profile also names the cloud access, here in the longest words it has. On every page the search field stays in the middle, ends before the first control and keeps room for its own words.
+  for (const page of ['Whiteboard', 'Board']) for (const width of [1200, 1240, 1300, 1440]) {
     smokeWindow.setSize(width, 900);
     const header = await smokeWindow.webContents.executeJavaScript(`(async () => {
+      const board = ${page === 'Board'}, shown = () => !!document.querySelector('.topbar .topbar-search-slot') && !document.querySelector('.topbar .project-pause-button') === board;
+      if (!shown()) [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')].find((item) => item.querySelector('.nav-label')?.textContent?.trim() === ${JSON.stringify(page)})?.click();
+      for (let attempt = 0; attempt < 120 && !shown(); attempt += 1) await new Promise((resolve) => setTimeout(resolve, 50));
       const field = document.querySelector('.topbar-search-slot'), profile = field?.parentElement.lastElementChild;
-      if (!profile?.matches('.account-trigger, .topbar-profile')) throw new Error('Project header missing.');
-      profile.style.width = '140px';
+      if (!shown() || !profile?.matches('.account-trigger, .topbar-profile')) throw new Error('Project header missing.');
+      const looks = profile.className, plan = document.createElement('span');
+      plan.className = 'cloud-plan-badge'; plan.innerHTML = '<svg width="13" height="13"></svg><span>Облако, бета</span>';
+      profile.classList.add('topbar-profile', 'has-cloud-plan'); profile.append(plan);
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const box = field.getBoundingClientRect(), bar = field.closest('.topbar').getBoundingClientRect();
       const covered = [...field.parentElement.children].filter((item) => item !== field && item.checkVisibility() && item.getBoundingClientRect().left < box.right)
         .map((item) => item.className || item.tagName);
-      profile.style.width = '';
-      return { width: innerWidth, field: Math.round(box.width), offCenter: Math.round((box.left + box.right - bar.left - bar.right) / 2), covered };
+      plan.remove(); profile.className = looks;
+      return { page: ${JSON.stringify(page)}, width: innerWidth, field: Math.round(box.width), offCenter: Math.round((box.left + box.right - bar.left - bar.right) / 2), covered };
     })()`);
-    if (header.covered.length || header.offCenter || header.field < 200) throw new Error(`Project search covers the header: ${JSON.stringify(header)}`);
+    if (header.covered.length || header.offCenter || header.field < 200) throw new Error(`The header leaves the project search no room: ${JSON.stringify(header)}`);
   }
   smokeWindow.setSize(1440, 900);
   await smokeWindow.webContents.executeJavaScript(`(async () => {
