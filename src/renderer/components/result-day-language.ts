@@ -84,6 +84,7 @@ const reasons: Partial<Record<ResultStage, ReturnType<typeof line>>> = {
   adopted: line('Übernommen', 'Adopted', 'Intégré', '已集成', 'Перенесено'),
   closed: line('Erledigt', 'Done', 'Terminé', '已完成', 'Готово'),
   local: line('Fertig, direkt im Projekt', 'Finished right in the project', 'Terminé directement dans le projet', '已直接在项目中完成', 'Готово, сразу в проекте'),
+  game: line('Fertig, direkt im Spiel', 'Finished right in the game', 'Terminé directement dans le jeu', '已直接在游戏中完成', 'Готово, сразу в игре'),
   ended: line('Fertig', 'Finished', 'Terminé', '已完成', 'Готово'),
 };
 

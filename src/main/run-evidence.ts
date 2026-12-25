@@ -5,6 +5,7 @@ import { previewCardDiff } from './diff-review';
 import { localRunEvidence } from './local-session-report';
 import type { OwnResultDiff, OwnResultTarget } from './own-result-diff';
 import { cut, modelText, openingTexts } from './project-board-context';
+import { studioLine } from './roblox-studio';
 import { runHandoffs } from './run-handoff';
 import { previewRunDiff, runResults } from './run-results';
 import { redactSensitiveText } from './sensitive-content';
@@ -60,10 +61,9 @@ function messages({ db }: StudioStore, cardId: string, runId: string, started: s
   return wrote.length || answered.length ? [{ source: 'messages', reasons: true, value: { ...(wrote.length && { wrote }), ...(answered.length && { answered }) } }] : [];
 }
 
-/** What Branchloom itself wrote behind a run in Studio, at the very end. Its other lines name the place of the copy of the game, which stays here. */
-const studioEnd = /\n\[(Roblox Studio, „[^\r\n]+)(?:\r?\n[^\r\n]+){1,3}\]\s*$/;
+/** What Branchloom itself wrote behind a run in Studio. */
 const studio = (output: string): RunEvidence[] => {
-  const line = safe(studioEnd.exec(output)?.[1], 1_200);
+  const line = safe(studioLine(output), 1_200);
   return line ? [{ source: 'studio', work: true, value: { summary: line } }] : [];
 };
 

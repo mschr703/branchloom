@@ -23,10 +23,10 @@ const changes = (more: Partial<RunGitChanges> = {}): RunGitChanges =>
 
 describe('stage of a result', () => {
   const facts = (more: { item?: object; changes?: Partial<RunGitChanges> | null; inProject?: boolean | null; integration?: Partial<IntegrationItem>;
-    card?: object; session?: object; team?: Partial<ResultFacts> } = {}) => ({
+    card?: object; session?: object; team?: Partial<ResultFacts>; inGame?: true } = {}) => ({
     row: { item: { source: 'local', state: 'finished', cardId: 'card', at: at(5), ...more.item } },
     session: { startedAt: at(0), worktreePath: 'folder', ...more.session }, card: { ...more.card },
-    result: { run: { changes: more.changes === null ? undefined : changes(more.changes) }, commits: [], commitCount: 0, inProject: more.inProject ?? null },
+    result: { run: { changes: more.changes === null ? undefined : changes(more.changes) }, commits: [], commitCount: 0, inProject: more.inProject ?? null, inGame: more.inGame },
     integration: more.integration && { updatedAt: at(6), ...more.integration }, ...more.team,
   }) as unknown as ResultFacts;
   const team = { source: 'team' };
@@ -37,6 +37,9 @@ describe('stage of a result', () => {
     ['ended at the usage limit, whatever it changed', { session: { limitWait: { ask: null } } }, 'stopped'],
     ['stopped by a person', { item: { state: 'stopped' } }, 'stopped'],
     ['no difference at the end', { changes: { files: 0 } }, 'unchanged'],
+    ['no file changed, but the game in Roblox Studio', { changes: { files: 0 }, inGame: true }, 'game'],
+    ['the game, on a card that was finished after the run', { changes: { files: 0 }, inGame: true, card: { completedAt: at(9) } }, 'closed'],
+    ['broken off after it changed the game', { changes: { files: 0 }, inGame: true, item: { state: 'attention' } }, 'failed'],
     ['no Git record', { changes: null }, 'ended'],
     ['work right in the project folder', { session: { worktreePath: null } }, 'local'],
     ['its end is part of the project', { inProject: true }, 'adopted'],

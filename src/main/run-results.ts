@@ -4,6 +4,7 @@ import { RUN_COMMITS_LIMIT, RUN_RESULTS_LIMIT, type ExpandRunDiff, type RunDiffP
 import type { ExpandedCardDiff } from '../shared/diff-review';
 import { USAGE_DAYS } from '../shared/usage';
 import { checkedDiffPaths, expandChanges, readCommit, readFittingChanges, repositoryDiff, type DiffGit } from './diff-review';
+import { changedTheGame } from './roblox-studio';
 import { handoffNotes } from './run-handoff';
 import { RUN_SAVE } from './run-saves';
 import type { StudioStore } from './store';
@@ -56,6 +57,11 @@ const testedRuns = (store: StudioStore, ids: readonly string[]) => new Set(store
   WHERE s.id IN (SELECT value FROM json_each(?)) AND EXISTS (SELECT 1 FROM card_test_runs t
     WHERE t.card_id = s.card_id AND t.state <> 'none' AND t.started_at >= s.ended_at)`).pluck().all(JSON.stringify(ids)) as string[]);
 
+/** Of runs without a changed file: those that worked in Roblox Studio instead. */
+const gameRuns = ({ db }: StudioStore, runs: readonly RunResult['run'][]) => new Set((db.prepare(`SELECT id, substr(output, -6000) AS output FROM sessions
+  WHERE id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(runs.filter(run => !run.changes?.files).map(run => run.id))) as Array<{ id: string; output: string }>)
+  .flatMap(({ id, output }) => changedTheGame(output) ? id : []));
+
 export async function runResults(store: StudioStore, input: { projectId: string; sessionIds: string[] }, read: ReadGit = readGit): Promise<RunResult[]> {
   if (!input || typeof input.projectId !== 'string' || !Array.isArray(input.sessionIds) || input.sessionIds.length > RUN_RESULTS_LIMIT
     || input.sessionIds.some(id => typeof id !== 'string')) throw new Error('Diese Abfrage der Ergebnisse ist ungültig.');
@@ -84,10 +90,10 @@ export async function runResults(store: StudioStore, input: { projectId: string;
     own.sort((a, b) => order.get(a.commit)! - order.get(b.commit)!);
     return { run, commits: own.slice(0, RUN_COMMITS_LIMIT).map(({ commit, subject, at }) => ({ commit, subject, at })), commitCount: own.length, inProject };
   };
-  const known = runs.map(run => run.id), notes = handoffNotes(store.db, known), tested = testedRuns(store, known);
+  const known = runs.map(run => run.id), notes = handoffNotes(store.db, known), tested = testedRuns(store, known), games = gameRuns(store, runs);
   return runs.map((run): RunResult => {
     const handoff = notes.get(run.id);
-    return { ...inGit(run), ...(handoff && { handoff }), ...(tested.has(run.id) && { tested: true as const }) };
+    return { ...inGit(run), ...(handoff && { handoff }), ...(tested.has(run.id) && { tested: true as const }), ...(games.has(run.id) && { inGame: true as const }) };
   });
 }
 

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { removeFolder } from '../../src/main/remove-folder';
-import { RobloxStudio, setProjectStudio, studioPlace, studioReport } from '../../src/main/roblox-studio';
+import { changedTheGame, RobloxStudio, setProjectStudio, studioPlace, studioReport } from '../../src/main/roblox-studio';
 import { StudioStore } from '../../src/main/store';
 import { studioStandIn, type StandInPlace } from './roblox-studio-stand-in';
 
@@ -171,7 +171,11 @@ it.each([
   await f.studio.look();
   f.studio.begin({ id: 'run', projectId: f.project.id, title: 'Tische' });
   await f.studio.call('run', tool, args);
-  expect(studioReport((await f.studio.finish('run'))!).split('\n')[0]).toBe(line);
+  const report = studioReport((await f.studio.finish('run'))!);
+  expect(report.split('\n')[0]).toBe(line);
+  // A test alone changes nothing, and only the last lines of a history are the report.
+  const history = `Done.\n[${report}]\n`.replaceAll('\n', '\r\n');
+  expect([changedTheGame(history), changedTheGame(`${history}More words.\r\n`)]).toEqual([tool !== 'start_stop_play', false]);
 });
 
 it('keeps what the agent saw before its first change and at the end, and takes no picture itself', async () => {

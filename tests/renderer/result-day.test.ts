@@ -16,7 +16,7 @@ const group = (card: ResultCard, me?: string) => dayEntries({ all: [card], live:
 
 describe('where a card belongs', () => {
   it.each<[ResultStage, DayGroup]>([['review', 'needs'], ['queued', 'needs'], ['ready', 'needs'], ['blocked', 'needs'], ['checkFailed', 'needs'], ['failed', 'needs'],
-    ['stopped', 'needs'], ['unchanged', 'needs'], ['integrating', 'running'], ['adopted', 'done'], ['closed', 'done'], ['local', 'done'], ['ended', 'done']])(
+    ['stopped', 'needs'], ['unchanged', 'needs'], ['integrating', 'running'], ['adopted', 'done'], ['closed', 'done'], ['local', 'done'], ['game', 'done'], ['ended', 'done']])(
     '%s: %s', (stage, expected) => expect(group(result(stage))).toBe(expected));
 
   it('leaves nothing to do on a card that a person finished after the run', () => {

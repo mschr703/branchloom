@@ -22,6 +22,8 @@ export interface RunResult {
   handoff?: { notes: HandoffNotes; bare?: true };
   /** A test of the project was started after this run. Whether it still belongs to the same work, only Git can say. */
   tested?: true;
+  /** It changed no file, but the game that is open in Roblox Studio. */
+  inGame?: true;
 }
 
 export interface RunDiffRequest { projectId: string; sessionId: string; ignoreWhitespace: boolean }

@@ -106,6 +106,18 @@ describe('what a run left behind', () => {
     expect(rows.get(silent.id)).not.toHaveProperty('handoff');
   });
 
+  it('knows that a run without a changed file worked in Roblox Studio', async () => {
+    const f = fixture(), report = (did: string) => `Done.\r\n\r\n[Roblox Studio, „Synthetic Garden“: ${did}.\r\nDie Fassung von vorher steht im Versionsverlauf des Spiels.]\r\n`;
+    const game = await f.run(() => undefined), played = await f.run(() => undefined), claimed = await f.run(() => undefined);
+    const both = await f.run(cwd => { f.commit(cwd, 'beds.txt', 'one\n', 'Beds'); });
+    f.store.appendOutput(game.id, report('2 Skripte geändert (Water, Beds), 1-mal getestet'));
+    f.store.appendOutput(both.id, report('ein Skript geändert (Water), nicht im Spiel getestet'));
+    f.store.appendOutput(played.id, report('2-mal getestet'));
+    f.store.appendOutput(claimed.id, `${report('direkt im Spiel gearbeitet, nicht im Spiel getestet')}Said by the agent.\r\n`);
+    const rows = await f.read(game.id, played.id, claimed.id, both.id);
+    expect([game, played, claimed, both].map(({ id }) => [rows.get(id)!.run.changes?.files, rows.get(id)!.inGame])).toEqual([[0, true], [0, undefined], [0, undefined], [1, undefined]]);
+  });
+
   it('reads the history once for all runs and keeps the numbers without Git', async () => {
     const f = fixture();
     const ids = [];

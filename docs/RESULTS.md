@@ -8,7 +8,7 @@ Oben steht in einem Satz, was heute fertig geworden ist und wie viel auf dich wa
 
 - **Braucht dich:** offene Fragen von Agenten, fertige Arbeit, die noch nicht im Projekt ist, und Läufe, die abgebrochen sind. Fragen stehen vorn. Hat dein Agent im [Team-Chat](TEAM_SYNC.md) eine Frage gestellt und deshalb aufgehört, steht die Frage hier und nicht „fertig“.
 - **Läuft gerade:** woran Agenten arbeiten und seit wann. Ein Lauf, der am Nutzungslimit wartet und danach von selbst weitergeht, steht mit der Uhrzeit auch hier.
-- **Heute fertig:** was übernommen, direkt im Projekt erledigt oder von einem Menschen als erledigt markiert wurde, mit Uhrzeit.
+- **Heute fertig:** was übernommen, direkt im Projekt oder im Roblox-Spiel erledigt oder von einem Menschen als erledigt markiert wurde, mit Uhrzeit.
 - **Hängt bei anderen** gibt es nur im Team: abgebrochene Läufe von Agenten anderer Mitglieder und Läufe, die auf eine Antwort im Team-Chat warten.
 
 **Gestern**, **Diese Woche** und **Auch ältere** blicken zurück und zeigen nur, was fertig wurde. Grundlage sind die letzten 200 Läufe des Projekts. Eine Woche beginnt am Montag, Tage zählen nach der Uhr dieses Geräts. Im Team lässt sich nach Person filtern.
@@ -68,6 +68,7 @@ Der Zustand folgt nur aus gespeicherten Belegen:
 | Fehlgeschlagen, Gestoppt | Ende des Laufs, auch am Nutzungslimit |
 | Im Projekt | Git bestätigt die Übernahme |
 | Im Projektordner | Der Lauf hat direkt im Projektordner gearbeitet, es gibt nichts zu übernehmen |
+| Im Spiel | Der Lauf hat keine Datei geändert, aber laut seinem Protokoll das Spiel in [Roblox Studio](ROBLOX_STUDIO.md) |
 | Karte erledigt, Nichts geändert, Beendet | Der Lauf ist zu Ende, und es liegt nichts zur Prüfung bereit |
 
 ## Änderung ansehen

@@ -88,6 +88,12 @@ export function studioReport({ place, scripts, built, plays, backup, saved, play
   ...(saved ? [] : ['Der Stand danach ist noch nicht gespeichert. Speichere das Spiel in Studio.'])].join('\n');
 }
 
+/** The first line of that report, when it is the very end of a history. Its other lines name the place of the copy of the game, which stays here. */
+const reportAtEnd = /\n\[(Roblox Studio, „[^\r\n]+)(?:\r?\n[^\r\n]+){1,3}\]\s*$/;
+export const studioLine = (output: string): string | null => reportAtEnd.exec(output)?.[1] ?? null;
+/** The work of the run is in the game, where Git does not see it. Playing alone changes nothing. */
+export const changedTheGame = (output: string): boolean => /“: (?:ein Skript|\d+ Skripte|direkt im Spiel)/.test(studioLine(output) ?? '');
+
 /** Tools that only look at the game. Other names of the same tools come from other versions of Studio. */
 const reads = new Set(['script_read', 'script_search', 'script_grep', 'search_game_tree', 'inspect_instance', 'get_studio_state', 'get_console_output', 'screen_capture', 'video_capture',
   'get_best_practices', 'list_roblox_skills', 'get_roblox_skill', 'list_skills', 'skill', 'http_get', 'search_asset', 'wait_job_finished']);

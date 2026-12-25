@@ -17,6 +17,7 @@ const stages: Record<ResultStage, ReturnType<typeof line>> = {
   adopted: line('Im Projekt', 'In the project', 'Dans le projet', '已在项目中', 'В проекте'),
   closed: line('Karte erledigt', 'Card done', 'Carte terminée', '卡片已完成', 'Карточка готова'),
   local: line('Im Projektordner', 'In the project folder', 'Dans le dossier du projet', '在项目文件夹中', 'В папке проекта'),
+  game: line('Im Spiel', 'In the game', 'Dans le jeu', '在游戏中', 'В игре'),
   unchanged: line('Nichts geändert', 'Nothing changed', 'Aucune modification', '没有更改', 'Без изменений'),
   ended: line('Beendet', 'Ended', 'Terminé', '已结束', 'Завершено'),
 };

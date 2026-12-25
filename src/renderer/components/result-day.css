@@ -78,7 +78,7 @@
 .result-day svg:is([data-stage=review], [data-stage=ready], [data-stage=queued], [data-stage=integrating]) { color: var(--focus); }
 .result-day svg:is([data-stage=blocked], [data-stage=checkFailed]) { color: var(--warning); }
 .result-day svg[data-stage=failed] { color: var(--danger); }
-.result-day svg:is([data-stage=adopted], [data-stage=closed], [data-stage=local], [data-stage=ended]) { color: var(--positive); }
+.result-day svg:is([data-stage=adopted], [data-stage=closed], [data-stage=local], [data-stage=game], [data-stage=ended]) { color: var(--positive); }
 
 @container result-day (min-width: 900px) {
   .result-day-sections:has(> div + div) { grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); gap: 40px; }

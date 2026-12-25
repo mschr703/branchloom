@@ -8,7 +8,7 @@ import type { ActivityRow } from './components/result-activity';
 
 /** What the records say about the latest run of a card. Never a guess about the quality of the work. */
 export type ResultStage = 'failed' | 'stopped' | 'checkFailed' | 'review' | 'queued' | 'ready' | 'blocked' | 'integrating'
-  | 'adopted' | 'closed' | 'local' | 'unchanged' | 'ended';
+  | 'adopted' | 'closed' | 'local' | 'game' | 'unchanged' | 'ended';
 export const resultGroups = ['review', 'trouble', 'done'] as const;
 export type ResultGroup = typeof resultGroups[number];
 
@@ -55,9 +55,12 @@ export function resultStage(facts: ResultFacts): ResultStage {
   if (item.checkFailed) return 'checkFailed';
   if (current) return current.state as Exclude<IntegrationItem['state'], 'integrated'>;
   const files = changedFiles(facts);
-  if (files === 0) return 'unchanged';
+  // Work in Roblox Studio is in the game at once. Git knows nothing about it.
+  const inGame = !files && result?.inGame;
+  if (files === 0 && !inGame) return 'unchanged';
   // The person finished the card after this run, for example with a pull request that Git cannot match.
   if (card?.completedAt && card.completedAt >= item.at) return 'closed';
+  if (inGame) return 'game';
   if (files === null) return 'ended';
   return session?.worktreePath ? 'review' : 'local';
 }
