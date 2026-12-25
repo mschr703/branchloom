@@ -112,4 +112,6 @@ Die Spracherkennung ist im Paket enthalten und braucht kein Python. Ihre nativen
 
 `npm run typecheck`, `npm test`, `npm run build`, `npm audit --audit-level=high` und `node scripts/check-public.mjs` ausführen. Der Public-Check prüft gestagte Dateien sowie die erreichbare Git-Historie auf typische Schlüssel, private Dateipfade und Datenbanken. Danach den geplanten Diff und den ZIP-Inhalt prüfen. Ein grüner Quellbuild beweist weder eine erfolgreiche native Paketierung noch, dass fremde Dienste einen Login im eingebetteten Browser erlauben.
 
+Neuerungen für das Fenster [Was ist neu](WHATS_NEW.md) vor dem Bau eintragen. In `src/renderer/whats-new/notes.ts` steht dabei die Version des Releases. Ist sie höher als die in `package.json`, bleibt das Fenster nach dem Update zu.
+
 Technischer Hintergrund: [Electron-Paketierung](https://www.electronjs.org/docs/latest/tutorial/application-distribution), [native Module](https://www.electronjs.org/docs/latest/tutorial/using-native-node-modules/) und [Forge-Konfiguration](https://www.electronforge.io/config/configuration).

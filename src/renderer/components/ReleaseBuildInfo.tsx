@@ -5,6 +5,7 @@ import type { LanguagePreference } from '../language';
 import type { SharedProjectTarget } from '../use-team-projects';
 import { SettingGroup } from './SettingRows';
 import { TeamReleaseInfo } from './TeamReleaseInfo';
+import { WhatsNewButton } from './WhatsNew';
 import { releaseCopy } from './release-language';
 import './release-update.css';
 
@@ -36,7 +37,7 @@ export function ReleaseBuildInfo({ language, team }: { language: LanguagePrefere
     <dl className="release-build-info">
       {release?.currentVersion && <div>
         <dt>{t.appVersion}</dt>
-        <dd>{release.currentVersion}</dd>
+        <dd>{release.currentVersion}<WhatsNewButton version={release.currentVersion} language={language} /></dd>
       </div>}
       <div>
         <dt>{t.revision}</dt>

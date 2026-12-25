@@ -1,6 +1,7 @@
 import { HeaderTools, ToolbarMenu } from './components/HeaderTools';
 import { extensionsLabel } from './components/extension-copy';
 import { LanguageSuggestion } from './components/LanguageSuggestion';
+import { AppVersion } from './components/WhatsNew';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AgentIdentityProvider } from './components/AgentIdentity';
 import { ReviewFollowupProvider } from './components/ReviewFollowups';
@@ -1356,6 +1357,7 @@ export function App() {
         <div className="brand-name"><strong>Branchloom</strong>
           {showCloud && <span className="brand-cloud"><Cloud size={14} aria-hidden="true" />Cloud</span>}
         </div>
+        <AppVersion language={language} />
       </div>
       {projects.length || remoteBoard || teamProjects.projects.length ? <div className="sidebar-projects">
         <span className="side-section-title">{ui('project')}</span>

@@ -40,7 +40,7 @@ it('shows app version and public commit separately and copies only the full SHA 
     expect(panel.querySelector('code')?.textContent).toBe(sha.slice(0, 12) + '…');
     expect(panel.textContent).toContain('entpacke das neue Paket');
     expect(writeText).not.toHaveBeenCalled();
-    await act(async () => { panel.querySelector('button')!.click(); });
+    await act(async () => { panel.querySelector<HTMLButtonElement>('code + button')!.click(); });
     expect(writeText).toHaveBeenCalledExactlyOnceWith(sha);
     expect(panel.querySelector('[role=status]')?.textContent).toBe('Kopiert');
     expect(installReleaseUpdate).not.toHaveBeenCalled();
@@ -53,7 +53,7 @@ it('provides a manually selectable SHA when the clipboard is unavailable', async
   try {
     expect(panel.textContent).toContain('Core revision');
     expect(panel.textContent).toContain('Windows app');
-    await act(async () => { panel.querySelector('button')!.click(); });
+    await act(async () => { panel.querySelector<HTMLButtonElement>('code + button')!.click(); });
     expect(panel.querySelector('code')?.textContent).toBe(sha);
     expect(panel.querySelector('[role=status]')?.textContent).toContain('manually');
   } finally { await close(); }
@@ -62,7 +62,7 @@ it('provides a manually selectable SHA when the clipboard is unavailable', async
 it.each([null, '1.2.3', 'unconfirmed text', sha + 'suffix'])('does not present an unverified revision as a commit', async revision => {
   const { panel, close } = await showPanel(revision);
   try {
-    expect(panel.querySelector('.release-build-info :is(code, button)')).toBeNull();
+    expect(Array.from(panel.querySelectorAll('.release-build-info :is(code, button)'), item => item.textContent)).toEqual(['Was ist neu']);
     expect(panel.textContent).toContain('Öffentlicher Commit nicht bestätigt');
     expect(panel.textContent).not.toContain('unconfirmed text');
     expect(panel.textContent).not.toContain(sha);

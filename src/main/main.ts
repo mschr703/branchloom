@@ -338,6 +338,7 @@ import { applyThemeTokenEdit, previewThemeTokenEdit } from './theme-token-edit';
 import { TrelloConnection } from './trello-connection';
 import { TrelloSignIn, trelloPublicAppKey } from './trello-sign-in';
 import { ReleaseUpdateActivity, ReleaseUpdateController } from './release-updater';
+import { ReleaseNews } from './release-news';
 
 let window: BrowserWindow | null = null;
 let store: StudioStore | null = null;
@@ -395,6 +396,7 @@ let agentBrowserBridge: AgentBrowserBridge | null = null;
 let cardPages: ReturnType<typeof joinCardPages> | null = null;
 let teamAgentBridge: TeamAgentBridge | null = null;
 let releaseUpdater: ReleaseUpdateController;
+let releaseNews: ReleaseNews;
 let releaseCheckTimer: NodeJS.Timeout | null = null;
 let releaseStartTimer: NodeJS.Timeout | null = null;
 let integrationAutoTimer: NodeJS.Timeout | null = null;
@@ -1520,6 +1522,8 @@ function installIpc(): void {
   });
   bind('installReleaseUpdate', () => releaseUpdater.update());
   bind('laterReleaseUpdate', () => releaseUpdater.later());
+  bind('releaseNews', () => releaseNews.state());
+  bind('releaseNewsSeen', () => releaseNews.markSeen());
   const transfers = new TeamPlanTransfer(db, cloudAccounts, teamMemberDevice, undefined, teamRemoteClient);
   bind('previewTeamTransfer', (input: Parameters<StudioAPI['previewTeamTransfer']>[0]) => transfers.preview(input));
   bind('confirmTeamTransfer', (input: Parameters<StudioAPI['confirmTeamTransfer']>[0]) => transfers.confirm(input));
@@ -7618,7 +7622,10 @@ if (ownsSharedProfile && reminderCheck) void app.whenReady().then(checkReminders
 else if (ownsSharedProfile) app.whenReady().then(async () => {
   const directory = app.getPath('userData');
   mkdirSync(directory, { recursive: true });
-  store = new StudioStore(join(directory, 'studio.sqlite'));
+  const profile = join(directory, 'studio.sqlite');
+  const firstStart = !existsSync(profile);
+  store = new StudioStore(profile);
+  releaseNews = new ReleaseNews(store.db, app.getVersion(), firstStart);
   recoverCardMerges(store);
   projectStaticPreviewManager = new ProjectStaticPreviewManager(store);
   agentCardMetadataBridge = new AgentCardMetadataBridge(store, (sessionId, cardId, kind) => {

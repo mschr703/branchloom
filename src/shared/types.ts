@@ -34,6 +34,7 @@ import type { DirectReviewRoute } from './direct-auto-review';
 import type { CardRunGate } from './parallel-runs';
 import type { ProjectMemoryIndexStatus, ProjectMemorySearch, ProjectMemorySearchInput, ProjectMemorySourceDetail, ProjectMemorySourceInput } from './project-memory-index';
 import type { ReleaseUpdateState } from './release-update';
+import type { ReleaseNewsState } from './release-news';
 import type { UsageSessionPage } from './usage';
 import type { IntegrationItem } from './integration-queue';
 import type { AgentQuestion, AnswerAgentQuestions } from './agent-questions';
@@ -592,6 +593,8 @@ export interface StudioAPI {
   releaseUpdateState(): Promise<ReleaseUpdateState>;
   installReleaseUpdate(): Promise<ReleaseUpdateState>;
   laterReleaseUpdate(): Promise<ReleaseUpdateState>;
+  releaseNews(): Promise<ReleaseNewsState>;
+  releaseNewsSeen(): Promise<void>;
   onReleaseUpdateState(callback: (state: ReleaseUpdateState) => void): () => void;
   agentCardMetadataEnabled(projectId: string): Promise<boolean>;
   agentCardMetadataAvailable(): Promise<boolean>;

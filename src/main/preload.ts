@@ -381,6 +381,8 @@ const studio: StudioAPI = {
   releaseUpdateState: () => invoke('releaseUpdateState'),
   installReleaseUpdate: () => invoke('installReleaseUpdate'),
   laterReleaseUpdate: () => invoke('laterReleaseUpdate'),
+  releaseNews: () => invoke('releaseNews'),
+  releaseNewsSeen: () => invoke('releaseNewsSeen'),
   onReleaseUpdateState: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, state: ReleaseUpdateState): void => callback(state);
     ipcRenderer.on('studio:release-update-state', listener);
