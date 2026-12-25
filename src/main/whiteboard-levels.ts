@@ -21,21 +21,21 @@ export function checkedBoardId(store: StudioStore, projectId: string, value: unk
   if (value == null) return null;
   const known = typeof value === 'string'
     && store.db.prepare('SELECT 1 FROM whiteboard_nodes WHERE id = ? AND project_id = ? AND is_board = 1').get(value, projectId);
-  if (!known) throw new Error('Dieses Unterboard gibt es in diesem Projekt nicht.');
+  if (!known) throw new Error('Dieses Whiteboard gibt es in diesem Projekt nicht.');
   return value as string;
 }
 
 /** The canvas of a team project is written through the team's own commands, with its rights and revisions. */
 export function refuseTeamProject(store: StudioStore, projectId: string): void {
   if (store.db.prepare('SELECT 1 FROM team_projects WHERE project_id = ?').get(projectId))
-    throw new Error('Diese Aktion ist nur in lokalen Projekten verfügbar. Bearbeite Unterboards im Team im gemeinsamen Whiteboard.');
+    throw new Error('Diese Aktion ist nur in lokalen Projekten verfügbar. Bearbeite innere Whiteboards im Team im gemeinsamen Whiteboard.');
 }
 
 export function checkSubBoardPlace(store: StudioStore, boardId: string | null): void {
   const { depth } = store.db.prepare(`WITH RECURSIVE above(id, depth) AS (
       SELECT ?, 0 UNION ALL SELECT n.board_id, above.depth + 1 FROM above JOIN whiteboard_nodes n ON n.id = above.id WHERE above.depth <= ${MAX_WHITEBOARD_DEPTH}
     ) SELECT MAX(depth) AS depth FROM above`).get(boardId) as { depth: number };
-  if (depth >= MAX_WHITEBOARD_DEPTH) throw new Error(`Unterboards lassen sich höchstens ${MAX_WHITEBOARD_DEPTH} Ebenen tief anlegen.`);
+  if (depth >= MAX_WHITEBOARD_DEPTH) throw new Error(`Whiteboards lassen sich höchstens ${MAX_WHITEBOARD_DEPTH} Ebenen tief anlegen.`);
 }
 
 export const acrossLevels = () => new Error('Verbindungen und Bereiche bleiben auf einer Ebene des Whiteboards.');

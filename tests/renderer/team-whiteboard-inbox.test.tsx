@@ -396,7 +396,7 @@ describe('cards from the board beside the shared whiteboard', () => {
     await click(button('Startseite für alle ausblenden'));
     expect(board().cardInbox).toEqual({ waiting: [second], hidden: [first] });
     expect(listed()).toEqual(['Anmeldung']);
-    expect(note()).toBe('Zieh eine Karte auf die Fläche, in eine Spalte oder auf ein Unterboard.');
+    expect(note()).toBe('Zieh eine Karte auf die Fläche, in eine Spalte oder auf ein inneres Whiteboard.');
     expect(find('.wb-inbox-hidden p')!.textContent).toBe('Für alle im Projekt ausgeblendet. Auf dem Kanban bleiben diese Karten sichtbar.');
     expect(button('Rückgängig')!.disabled).toBe(false);
     await click(button('Startseite wieder zeigen'));

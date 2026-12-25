@@ -470,7 +470,7 @@ function nextNodeTime(store: StudioStore, projectId: string, stamp: string): str
 
 /** The box shows what lies behind it, so it stays one plain box with a name. */
 function checkSubBoard(box: { shape: WhiteboardNodeShape; contentKind: string; reference: WhiteboardReference | null; materialUrl: string | null }): void {
-  if (box.shape !== 'card' || box.contentKind !== 'plain' || box.reference || box.materialUrl) throw new Error('Ein Unterboard hat nur Titel und Beschreibung.');
+  if (box.shape !== 'card' || box.contentKind !== 'plain' || box.reference || box.materialUrl) throw new Error('Ein inneres Whiteboard hat nur Titel und Beschreibung.');
 }
 
 export function createWhiteboardNode(store: StudioStore, input: { projectId: string; title: string; description?: string; x: number; y: number; width?: number | null; height?: number | null; shape?: WhiteboardNodeShape; reference?: WhiteboardReference | null; materialUrl?: string | null; contentKind?: 'plain' | 'checklist' | 'image'; checklistItems?: WhiteboardChecklistItem[]; sectionId?: string | null; planState?: 'draft' | 'accepted'; boardId?: string | null; subBoard?: boolean },
@@ -615,7 +615,7 @@ export function previewWhiteboardTaskPromotion(store: StudioStore, input: Whiteb
   store.project(input.projectId);
   const saved = requiredNode(store, input.nodeId);
   if (saved.projectId !== input.projectId) throw new Error('Whiteboard item does not belong to this project.');
-  if (saved.subBoard) throw new Error('Ein Unterboard kann keine Karte werden.');
+  if (saved.subBoard) throw new Error('Ein inneres Whiteboard kann keine Karte werden.');
   if (input.acceptDraft === true) {
     if (store.db.prepare('SELECT 1 FROM team_projects WHERE project_id = ?').get(input.projectId))
       throw new Error('Review team drafts on the shared Whiteboard.');
@@ -701,8 +701,8 @@ export function deleteWhiteboardNode(store: StudioStore, input: { projectId: str
       WHERE edge.source_id IN (SELECT value FROM json_each(@ids)) OR edge.target_id IN (SELECT value FROM json_each(@ids)) LIMIT 1`).get({ ids }))
       throw new Error('Bestätigte Whiteboard-Abhängigkeit zuerst durch bewusstes Entfernen der Verbindung lösen.');
     if (inside && inside.total !== (input.contents ?? 0))
-      throw new Error(inside.total === 1 ? 'In diesem Unterboard liegt 1 Element. Prüfe es noch einmal, bevor du es entfernst.'
-        : `In diesem Unterboard liegen ${inside.total} Elemente. Prüfe es noch einmal, bevor du es entfernst.`);
+      throw new Error(inside.total === 1 ? 'In diesem Whiteboard liegt 1 Element. Prüfe es noch einmal, bevor du es entfernst.'
+        : `In diesem Whiteboard liegen ${inside.total} Elemente. Prüfe es noch einmal, bevor du es entfernst.`);
     for (const table of ['whiteboard_free_lines', 'whiteboard_sections'])
       if (inside) store.db.prepare(`DELETE FROM ${table} WHERE project_id = ? AND board_id IN (SELECT value FROM json_each(?))`).run(input.projectId, ids);
     store.db.prepare('DELETE FROM whiteboard_nodes WHERE project_id = ? AND id IN (SELECT value FROM json_each(?))').run(input.projectId, ids);

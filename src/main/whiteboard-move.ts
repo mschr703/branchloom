@@ -12,9 +12,9 @@ const REFUSED: Record<WhiteboardMoveRefusal, string> = {
   empty: 'Markiere zuerst, was verschoben werden soll.',
   missing: 'Ein markiertes Element gibt es nicht mehr. Prüfe die Auswahl noch einmal.',
   levels: 'Verschiebe nur Elemente von einer Ebene gemeinsam.',
-  itself: 'Ein Unterboard kann nicht in sich selbst liegen.',
+  itself: 'Ein Whiteboard kann nicht in sich selbst liegen.',
   place: 'Dorthin lässt sich diese Auswahl nicht verschieben.',
-  depth: `Unterboards lassen sich höchstens ${MAX_WHITEBOARD_DEPTH} Ebenen tief anlegen.`,
+  depth: `Whiteboards lassen sich höchstens ${MAX_WHITEBOARD_DEPTH} Ebenen tief anlegen.`,
 };
 const isIds = (value: unknown): value is string[] => Array.isArray(value) && value.length <= 2_000 && value.every(id => typeof id === 'string');
 

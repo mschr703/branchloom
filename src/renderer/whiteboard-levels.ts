@@ -28,6 +28,13 @@ function originOf(canvas: Canvas, id: string | undefined) {
   return percent(box.left + box.width / 2 - area.left, area.width) + ' ' + percent(box.top + box.height / 2 - area.top, area.height);
 }
 
+/** Whether a dragged box is held over the names of the levels. They lie outside the canvas, so only the point can tell. */
+export function heldOverPath(event: unknown): boolean {
+  const mouse = event as { clientX?: number; clientY?: number; changedTouches?: TouchList } | null;
+  const { clientX, clientY } = mouse?.changedTouches?.[0] ?? mouse ?? {};
+  return typeof clientX === 'number' && typeof clientY === 'number' && Boolean(document.elementFromPoint?.(clientX, clientY)?.closest('.wb-path-head'));
+}
+
 /** The levels where an undone or repeated step changed something, and that can be shown now. */
 export function changedLevels(before: WhiteboardSnapshot & { lines: readonly WhiteboardFreeLine[] },
   after: WhiteboardSnapshot & { lines: readonly WhiteboardFreeLine[] }): Array<string | null> {

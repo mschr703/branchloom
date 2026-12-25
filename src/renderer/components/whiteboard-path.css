@@ -22,21 +22,44 @@
 .wb-path ul button:hover { background: var(--surface-2); text-decoration: none; }
 .wb-path-head p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* While a box is dragged, the way out shows itself. Over the names it is taken. */
+.wb-path-head[data-drop] [data-parent] > button { overflow: visible; border-radius: 2px; outline: 1.5px dashed color-mix(in srgb, var(--accent) 55%, var(--border)); outline-offset: 4px; color: var(--text); text-decoration: none; }
+.wb-path-head[data-drop='over'] [data-parent] > button { outline: 2px solid var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 16%, var(--surface)); background: color-mix(in srgb, var(--accent) 16%, var(--surface)); }
+
 /* A sub-board looks like a small stack: flat, but clearly more than one sheet. */
 .wb-node-note.wb-node-board { --wb-node-tone: #5f7f8f; }
-.wb-view .react-flow__node-default.wb-node.wb-node-board { width: 236px; }
+.wb-view .react-flow__node-default.wb-node.wb-node-board { width: 264px; }
 .wb-view .react-flow__node-default.wb-node.wb-node-board:not(.selected) { box-shadow: 0 4px 0 -1px var(--surface), 0 4px 0 0 color-mix(in srgb, var(--wb-node-tone) 28%, var(--border)) !important; }
 .wb-view .react-flow__node-default.wb-node.wb-node-board.selected { box-shadow: 0 0 0 2px color-mix(in srgb, var(--wb-node-tone) 24%, transparent), 0 5px 0 0 color-mix(in srgb, var(--wb-node-tone) 40%, var(--border)) !important; }
-.team-wb-node.team-wb-sub-board { --wb-node-tone: #5f7f8f; width: 236px; }
+.team-wb-node.team-wb-sub-board { --wb-node-tone: #5f7f8f; width: 264px; }
 .team-wb-node.team-wb-sub-board:not(.selected) { box-shadow: 0 4px 0 -1px var(--surface), 0 4px 0 0 color-mix(in srgb, var(--wb-node-tone) 28%, var(--border)); }
 .team-wb-node.team-wb-sub-board.selected { box-shadow: 0 0 0 2px #7565a52e, 0 5px 0 0 color-mix(in srgb, var(--wb-node-tone) 40%, var(--border)); }
 .team-wb-sub-board .team-wb-box-content { max-width: none; }
-.team-wb-sub-board .wb-sub-board-foot { margin: 4px -14px -12px; }
-.wb-sub-board-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 4px -15px -13px; padding: 6px 8px 6px 15px; border-top: 1px solid color-mix(in srgb, var(--wb-node-tone) 14%, var(--border)); }
+.wb-sub-board-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 5px 8px 5px 14px; border-top: 1px solid color-mix(in srgb, var(--wb-node-tone) 14%, var(--border)); }
 :is(.wb-node-content, .team-wb-box-content) .wb-sub-board-foot > span { display: block; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .wb-sub-board-open { display: inline-flex; align-items: center; gap: 5px; min-height: 28px; padding: 3px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--text); font-size: 12px; font-weight: 600; }
 .wb-sub-board-open:hover { background: var(--surface-2); }
 .wb-sub-board-open:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }
+
+/* What lies inside, as a small drawing beside the name. */
+.wb-sub-board-map { position: absolute; top: 12px; left: 12px; width: 78px; height: 54px; box-sizing: border-box; border: 1px solid color-mix(in srgb, var(--wb-node-tone) 26%, var(--border)); border-radius: 5px; background: var(--surface-2); }
+.wb-sub-board-map.is-empty { border-style: dashed; background: transparent; }
+.wb-sub-board-map rect { fill: color-mix(in srgb, var(--wb-node-tone) 38%, var(--surface)); }
+.wb-sub-board-map .is-note { fill: color-mix(in srgb, #cfa95c 62%, var(--surface)); }
+.wb-sub-board-map .is-board { fill: color-mix(in srgb, var(--wb-node-tone) 82%, var(--surface)); }
+.wb-sub-board-map .is-area { fill: color-mix(in srgb, var(--wb-node-tone) 11%, transparent); }
+.wb-sub-board-map line { stroke: color-mix(in srgb, var(--wb-node-tone) 58%, var(--surface)); stroke-width: 1; }
+.wb-view .wb-node-board .wb-node-content, .team-wb-sub-board .team-wb-box-content { position: relative; display: flex; flex-direction: column; min-height: 110px; padding: 12px 15px 0 102px; }
+.team-wb-sub-board .team-wb-box-content { min-height: 108px; }
+:is(.wb-node-board, .team-wb-sub-board) .wb-sub-board-foot { margin: auto -15px 0 -102px; }
+.wb-node-board .wb-node-content strong { font-size: 15px; }
+.team-wb-sub-board .team-wb-inline-input { min-width: 0; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .wb-sub-board-map > * { animation: wb-map-arrive 260ms cubic-bezier(.2, 0, 0, 1) both; }
+  .wb-path [data-parent] > button { transition: background 120ms, outline-color 120ms; }
+}
+@keyframes wb-map-arrive { from { opacity: 0; } }
 
 @media (max-width: 600px) {
   .wb-path-back { width: 44px; height: 44px; margin-left: -12px; }

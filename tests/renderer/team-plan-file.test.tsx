@@ -114,7 +114,7 @@ it('shows every level of a copied Whiteboard under the path that leads to it', a
       ['Machine › Purse', 'Coin', 'Rim'],
     ]);
     const label = (name: string) => [...document.querySelectorAll('.team-copy-body article')].find(item => item.querySelector('strong')?.textContent === name)!.querySelector('small')!.textContent;
-    expect(label('Machine')).toBe('Unterboard');
+    expect(label('Machine')).toBe('Whiteboard');
     expect(label('Coin')).toBe('Entwurf');
     const search = document.querySelector<HTMLInputElement>('dialog input')!;
     await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'purse'); search.dispatchEvent(new Event('input', { bubbles: true })); });

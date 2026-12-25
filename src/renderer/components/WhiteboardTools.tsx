@@ -3,8 +3,9 @@ import { useUiLanguage } from '../ui-language';
 import { useWorkspaceText } from '../workspace-language';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { CheckSquare2, Columns2, Diamond, Image, Keyboard, Minus, Plus, Spline, Square, SquareDashedMousePointer, StickyNote, TextCursorInput, Workflow, X } from 'lucide-react';
+import { CheckSquare2, Columns2, Diamond, Image, Keyboard, Layers2, Minus, Plus, Spline, Square, SquareDashedMousePointer, StickyNote, TextCursorInput, Workflow, X } from 'lucide-react';
 import type { WhiteboardNodeShape } from '../../shared/types';
+import { useWhiteboardLevelText } from './whiteboard-level-language';
 import { useWhiteboardHints } from './whiteboard-tool-language';
 import { ShortcutKeys, useKeyHints } from './ShortcutKeys';
 import { useShortcuts } from '../shortcuts';
@@ -12,12 +13,14 @@ import { comboParts } from '../shortcut-language';
 import { openWhiteboardKeys } from './WhiteboardShortcuts';
 import './whiteboard-tools.css';
 
-type Tool = 'column' | 'note' | 'text' | 'decision' | 'image' | 'checklist' | 'line' | 'card' | 'step';
+type Tool = 'column' | 'board' | 'note' | 'text' | 'decision' | 'image' | 'checklist' | 'line' | 'card' | 'step';
 type Common = {
   dragType: string; disabled: boolean; open: boolean; onOpenChange: (open: boolean) => void;
   onShape: (shape: WhiteboardNodeShape) => void; children: ReactNode;
   connectDisabled: boolean; onConnect: () => void; connecting: boolean;
   selection: ReactNode;
+  /** Makes a whiteboard inside this one. Left out where the project cannot hold any. */
+  onBoard?: () => void; boardDisabled?: boolean;
 };
 type ToolProps = Common & ({
   team: true; onColumn?: () => void;
@@ -57,6 +60,7 @@ export function WhiteboardSelectAll({ total, selected, onSelect, onClear, team }
 export function WhiteboardTools(props: ToolProps) {
   const tx = useWorkspaceText();
   const hints = useWhiteboardHints();
+  const levels = useWhiteboardLevelText();
   const { team, open, onOpenChange, disabled, dragType, onShape } = props;
   const trigger = useRef<HTMLButtonElement>(null);
   const palette = useRef<HTMLDivElement>(null);
@@ -114,6 +118,7 @@ export function WhiteboardTools(props: ToolProps) {
       {team ? tool('step', tx('Schritt hinzufügen'), tx('Schritt'), <Workflow />, () => onShape('step'))
         : tool('image', tx('Bild hinzufügen'), tx('Bild'), <Image />, props.onImage)}
       {props.onColumn && tool('column', tx('Spalte hinzufügen'), tx('Spalte'), <Columns2 />, props.onColumn)}
+      {props.onBoard && tool('board', levels.add, levels.board, <Layers2 />, props.onBoard, adding && !props.boardDisabled)}
       {tool('decision', tx('Entscheidung hinzufügen'), tx('Raute'), <Diamond />, () => onShape('decision'))}
       {!team && tool('line', tx('Linie zeichnen'), tx('Linie'), <Minus />, props.onLine, !props.lineDisabled && !props.connecting)}
       <hr />

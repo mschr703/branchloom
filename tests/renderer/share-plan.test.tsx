@@ -128,7 +128,7 @@ it.each(LANGUAGE_OPTIONS)('asks for a sub-board before what lies in it in $value
 it('does not mention sub-boards in a project without them', async () => {
   const { host, render } = setup({ choices });
   await render();
-  expect(host.textContent).not.toContain('Unterboard');
+  expect(host.textContent).not.toContain('Innere Whiteboards');
 });
 
 it('does not let a pending request pick other entries or carry its choices to another team', async () => {
@@ -451,7 +451,7 @@ it('says that the team server does not know sub-boards yet', async () => {
   api.previewTeamTransfer.mockRejectedValueOnce(new Error('PLAN_SUBBOARDS'));
   await render();
   expect(alert()).toBe(de('subBoards'));
-  expect(alert()).toContain('unterstützt Unterboards noch nicht');
+  expect(alert()).toContain('unterstützt Whiteboards im Whiteboard noch nicht');
   expect(button()).toBeNull();
 });
 

@@ -23,7 +23,8 @@ export function useWhiteboardMove({ whole, from, marked }: {
     open, plan, changing,
     /** Ready to be saved exactly as shown. */
     input: ready && target ? { ...target, expected: whiteboardMoveKey(ready) } : null,
-    begin: (items: MarkedItems, name: string, to?: string) => { const fresh = crypto.randomUUID(); setDraft({ of: key(items), to: to ?? fresh, fresh, name }); },
+    /** Without a level it goes into a new whiteboard, null is the main one. */
+    begin: (items: MarkedItems, name: string, to?: string | null) => { const fresh = crypto.randomUUID(); setDraft({ of: key(items), to: to === undefined ? fresh : to, fresh, name }); },
     choose: (to: string | null) => setDraft(current => current && { ...current, to }),
     rename: (name: string) => setDraft(current => current && { ...current, name }),
     close: () => setDraft(null),

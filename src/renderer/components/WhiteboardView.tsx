@@ -19,12 +19,13 @@ import { WhiteboardBoardMap } from './WhiteboardBoardMap';
 import { besideInbox, cardDragType, useWhiteboardInbox, WhiteboardInbox, WhiteboardInboxButton } from './WhiteboardInbox';
 import { useArrivingPlaces, useWhiteboardPlaces, WhiteboardPlaces } from './WhiteboardPlaces';
 import { useWhiteboardInboxText } from './whiteboard-inbox-language';
-import { SubBoardFoot, WhiteboardPath } from './WhiteboardPath';
+import { SubBoardFoot, WhiteboardPath, type PathDrop } from './WhiteboardPath';
+import { SubBoardPreview } from './SubBoardPreview';
 import { WhiteboardMove } from './WhiteboardMove';
 import { useWhiteboardLevelText } from './whiteboard-level-language';
-import { changedLevels, useLevelArrival, useWhiteboardLevels } from '../whiteboard-levels';
+import { changedLevels, heldOverPath, useLevelArrival, useWhiteboardLevels } from '../whiteboard-levels';
 import { useWhiteboardMove, type MarkedItems } from '../whiteboard-move';
-import { whiteboardInside, whiteboardLevel, whiteboardPath } from '../../shared/whiteboard-levels';
+import { MAX_WHITEBOARD_DEPTH, whiteboardInside, whiteboardLevel, whiteboardPath } from '../../shared/whiteboard-levels';
 import { whiteboardMoveKey, whiteboardMovePlan } from '../../shared/whiteboard-move';
 import { WhiteboardLocalBatch } from './WhiteboardLocalBatch';
 import { useKeyHints } from './ShortcutKeys';
@@ -247,6 +248,8 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
   const [insertion, setInsertion] = useState<ColumnDrop | null>(null);
   /** The sub-board a dragged box would go into. */
   const [dropBoardId, setDropBoardId] = useState<string | null>(null);
+  const [pathDrop, setPathDrop] = useState<PathDrop>('');
+  const parentId = levels.path.at(-2)?.id ?? null;
   const [movingColumn, setMovingColumn] = useState<ColumnMove | null>(null);
   const [selectedSectionId, setSelectedSectionId] = useState<string | null>(null);
   const [sectionFields, setSectionFields] = useState({ title: '', width: '', height: '' });
@@ -391,7 +394,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
     if (!query) return [];
     return whole.nodes.map((node) => {
       const level = node.boardId ?? null;
-      const where = level === boardId ? '' : whiteboardPath(whole.nodes, level).map(item => item.title).join(' / ') || 'Whiteboard';
+      const where = level === boardId ? '' : whiteboardPath(whole.nodes, level).map(item => item.title).join(' / ') || levelText.main;
       return { id: node.id, title: visibleNodeTitle(node, cardTitles), planState: node.planState, where };
     }).filter((node) => node.title.toLocaleLowerCase('de-DE').normalize('NFKD').replace(/\p{M}/gu, '').includes(query));
   }, [whole.nodes, boardId, nodeQuery, cardTitles]);
@@ -540,7 +543,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
           setSizeFields({ width: String(width), height: String(height) });
           setFlowNodes((nodes) => nodes.map((node) => node.id === item.id ? { ...node, position: { x: params.x, y: params.y }, width, height,
             style: { ...node.style, width, height } } : node));
-        }} /><div className="wb-node-content"><span className="wb-node-kind">{inside ? <Layers2 size={13} aria-hidden="true" /> : item.contentKind === 'checklist' ? <CheckSquare2 size={13} aria-hidden="true" /> : item.contentKind === 'image' ? <ImageIcon size={13} aria-hidden="true" /> : item.materialUrl ? <Link2 size={13} aria-hidden="true" /> : item.reference?.kind === 'card' ? <LayoutList size={13} aria-hidden="true" /> : item.reference?.kind === 'folder' ? <Folder size={13} aria-hidden="true" /> : item.reference?.kind === 'file' ? <FileText size={13} aria-hidden="true" /> : <StickyNote size={13} aria-hidden="true" />}{inside ? levelText.board : item.contentKind === 'checklist' ? tx('Aufgabenliste') + (item.planState === 'draft' ? ` · ${tx('Entwurf')}` : '') : item.contentKind === 'image' ? tx('Bild') + (item.planState === 'draft' ? ` · ${tx('Entwurf')}` : '') : item.planState === 'draft' ? item.reference?.kind === 'idea' ? tx('Ideenraum · Entwurf') : tx('Entwurf') : item.reference?.kind === 'idea' ? tx('Aus dem Ideenraum') : item.materialUrl ? tx('Weblink') : item.reference?.kind === 'card' ? tx('Board-Karte') : item.reference?.kind === 'folder' ? tx('Ordner') : item.reference?.kind === 'file' ? tx('Datei') : item.shape === 'note' ? '' : shapeOptions.find((option) => option.shape === item.shape)?.label ?? tx('Skizze')}</span>{item.contentKind === 'checklist' && selected === item.id && !selectArea ? <input className="wb-checklist-title nodrag nopan" aria-label={tx('Titel der Aufgabenliste')} maxLength={120} value={draft.title} onPointerDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()} onChange={(event) => setDraft((current) => ({ ...current, title: event.target.value }))} /> : editingText
+        }} /><div className="wb-node-content">{inside && <SubBoardPreview whole={wholeWithLines} boardId={item.id} />}<span className="wb-node-kind">{inside ? <Layers2 size={13} aria-hidden="true" /> : item.contentKind === 'checklist' ? <CheckSquare2 size={13} aria-hidden="true" /> : item.contentKind === 'image' ? <ImageIcon size={13} aria-hidden="true" /> : item.materialUrl ? <Link2 size={13} aria-hidden="true" /> : item.reference?.kind === 'card' ? <LayoutList size={13} aria-hidden="true" /> : item.reference?.kind === 'folder' ? <Folder size={13} aria-hidden="true" /> : item.reference?.kind === 'file' ? <FileText size={13} aria-hidden="true" /> : <StickyNote size={13} aria-hidden="true" />}{inside ? levelText.board : item.contentKind === 'checklist' ? tx('Aufgabenliste') + (item.planState === 'draft' ? ` · ${tx('Entwurf')}` : '') : item.contentKind === 'image' ? tx('Bild') + (item.planState === 'draft' ? ` · ${tx('Entwurf')}` : '') : item.planState === 'draft' ? item.reference?.kind === 'idea' ? tx('Ideenraum · Entwurf') : tx('Entwurf') : item.reference?.kind === 'idea' ? tx('Aus dem Ideenraum') : item.materialUrl ? tx('Weblink') : item.reference?.kind === 'card' ? tx('Board-Karte') : item.reference?.kind === 'folder' ? tx('Ordner') : item.reference?.kind === 'file' ? tx('Datei') : item.shape === 'note' ? '' : shapeOptions.find((option) => option.shape === item.shape)?.label ?? tx('Skizze')}</span>{item.contentKind === 'checklist' && selected === item.id && !selectArea ? <input className="wb-checklist-title nodrag nopan" aria-label={tx('Titel der Aufgabenliste')} maxLength={120} value={draft.title} onPointerDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()} onChange={(event) => setDraft((current) => ({ ...current, title: event.target.value }))} /> : editingText
           ? <SketchTextEditor focusEditor={focusEditor} typed={typed} value={draft} multiline={draft.shape === 'note'}
               onChange={(fields) => setDraft((current) => ({ ...current, ...fields }))} onFinish={() => setEditing('')} />
           : <strong>{linkedCard?.title ?? item.title}</strong>}{item.description && !(editingText && draft.shape === 'note') ? <span className="wb-node-description">{item.description}</span> : null}
@@ -906,11 +909,11 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
   }
 
   /** Opens the preview. Nothing moves before the person confirms it. */
-  function beginMove(items = markedItems, to?: string) {
+  function beginMove(items = markedItems, to?: string | null) {
     if (!canMove) return;
     const area = board.sections?.find(item => item.id === items.sectionIds[0]);
     setToolPaletteOpen(false); setEditing('');
-    levelMove.begin(items, area && !items.nodeIds.length ? area.title : levelText.board, to);
+    levelMove.begin(items, area && !items.nodeIds.length ? area.title : levelText.moveNew, to);
   }
 
   async function moveMarked(input = levelMove.input): Promise<void> {
@@ -968,10 +971,10 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
   /** A sub-board exists at once, like a column. Its name is ready to be overwritten. */
   async function addSubBoard(dropPoint?: { x: number; y: number }) {
     if (snapshot.team || busy || loading || freeLineDraft || !leaveNewDraft() || !mayLeaveNode()) return;
-    const { inColumn, ...place } = placeFor(dropPoint, 236);
+    const { inColumn, ...place } = placeFor(dropPoint, 264);
     if (!dropPoint && !inColumn) while (board.nodes.some(node => Math.abs(node.x - place.x) < 24 && Math.abs(node.y - place.y) < 24)) { place.x += 32; place.y += 32; }
-    const count = board.nodes.filter(node => node.subBoard).length;
-    const title = levelText.board + (count ? ' ' + (count + 1) : '');
+    const count = board.nodes.filter(node => node.subBoard && node.title.startsWith(levelText.moveNew)).length;
+    const title = levelText.moveNew + (count ? ' ' + (count + 1) : '');
     setToolPaletteOpen(false);
     await run(async () => {
       const created = await window.studio.createWhiteboardNode({ projectId, title, description: '', ...place, subBoard: true, ...onLevel });
@@ -1190,6 +1193,12 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
     return subBoardAt(dragPoint(event, node), node.id);
   }
 
+  /** Inside another whiteboard, its name leads out of it: for a click and for a dragged box. */
+  function held(event: unknown, node: Node): PathDrop {
+    if (!boardId || !canMove || !board.nodes.some(item => item.id === node.id)) return '';
+    return heldOverPath(event) ? 'over' : 'ready';
+  }
+
   function subBoardAt({ x, y }: { x: number; y: number }, except?: string): string | null {
     return board.nodes.find(item => {
       if (!item.subBoard || item.id === except) return false;
@@ -1206,7 +1215,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
   }
 
   function finishDrag(event: unknown, node: Node) {
-    setInsertion(null); setDropBoardId(null);
+    setInsertion(null); setDropBoardId(null); setPathDrop('');
     const section = board.sections?.find(item => 'whiteboard-section:' + item.id === node.id);
     const original = board.nodes.find(item => item.id === node.id);
     if (!mayLeaveNode(node.id)) {
@@ -1218,8 +1227,9 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
     }
     if (section) { void moveSection(section, node.position); return; }
     if (showRepository) return;
-    const into = canMove ? boardTarget(event, node) : null;
-    if (into && original) {
+    const up = held(event, node);
+    const into = up === 'over' ? parentId : canMove ? boardTarget(event, node) : null;
+    if (original && (into || up === 'over')) {
       // Until it is certain, the box stays where it was.
       setFlowNodes(nodes => nodes.map(item => item.id === node.id ? { ...item, position: { x: original.x, y: original.y } } : item));
       setSelected(node.id); setSelectedSectionId(null); setSelectedEdge(null); setSelectedFreeLineId(null); setMoveDraft(null);
@@ -2016,7 +2026,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
     </>}
   </WhiteboardSelectionBar>;
   return <div className="wb-view" {...keys}>
-    <div className="view-header wb-heading">{boardId ? <WhiteboardPath path={levels.path} inside={contents.get(boardId)!} onOpen={next => goToLevel(next)} />
+    <div className="view-header wb-heading">{boardId ? <WhiteboardPath path={levels.path} inside={contents.get(boardId)!} drop={pathDrop} onOpen={next => goToLevel(next)} />
       : <div><h2>{t('Whiteboard')}</h2><p>{t('Gedanken sammeln, im Raum ordnen und gemeinsam zu einem Plan formen.')}</p></div>}
       <div className="wb-heading-actions">
         {selectArea && !snapshot.team && areaIds.length > 0 ? <button className="secondary-button wb-batch-trigger" type="button"
@@ -2105,12 +2115,15 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
           onInit={(instance) => { flowApi.current = instance; setFlowReady(true); }}
           onNodeDrag={(event, node) => {
             if (node.type === 'whiteboardSection') return;
-            const inside = canMove ? boardTarget(event, node) : null;
+            const up = held(event, node);
+            setPathDrop(up);
+            const inside = canMove && up !== 'over' ? boardTarget(event, node) : null;
             setDropBoardId(inside);
-            const target = inside ? null : columnTarget(event, node);
+            const target = inside || up === 'over' ? null : columnTarget(event, node);
             setInsertion(previous => previous?.id === target?.id && previous?.top === target?.top ? previous : target);
           }}
-          onNodeDragStop={finishDrag}
+          // Over the names the canvas would otherwise run away under the box.
+          onNodeDragStop={finishDrag} autoPanOnNodeDrag={pathDrop !== 'over'}
           onNodeClick={(event, node) => { if (sketching || connector.pick(node.id)) return;
             const subBoard = !selectArea && !showRepository && board.nodes.find(item => item.id === node.id)?.subBoard;
             if (subBoard && event.target instanceof Element && !event.target.closest('textarea') && (event.detail === 2 || event.target.closest('.wb-sub-board-open'))) { goToLevel(node.id); return; }
@@ -2140,7 +2153,8 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
           onConnect={toggleConnector} open={toolPaletteOpen} onOpenChange={setToolPaletteOpen}
           disabled={busy || selectArea || sketching || Boolean(newEdgeDraft || freeLineDraft)} dragType={shapeDragType} onShape={addNode} drawing={lineMode}
           lineDisabled={busy || selectArea || sketching || Boolean(newEdgeDraft || freeLineDraft)} onLine={toggleLineMode} onChecklist={() => addChecklistNode()} onImage={() => void chooseImage()}
-          onColumn={snapshot.team ? undefined : () => void addSection(undefined, true)}>
+          onColumn={snapshot.team ? undefined : () => void addSection(undefined, true)}
+          onBoard={snapshot.team ? undefined : () => void addSubBoard()} boardDisabled={levels.path.length >= MAX_WHITEBOARD_DEPTH}>
           {(['Inhalt', 'Ablauf'] as const).map((group) => <div className="wb-tool-palette-group" key={group} role="group" aria-label={tx(group)}><small>{tx(group)}</small>
             {shapeOptions.filter((option) => option.group === group).map((option) => <button key={option.shape} data-wb-shape={option.shape} type="button" draggable={!busy && !lineMode} disabled={busy || lineMode} onDragStart={(event) => { event.dataTransfer.setData(shapeDragType, option.shape); event.dataTransfer.effectAllowed = 'copy'; }} onClick={() => addNode(option.shape)}><span className={`wb-shape-glyph wb-shape-glyph-${option.shape}`} aria-hidden="true" />{option.label}</button>)}
           </div>)}
@@ -2151,7 +2165,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
             {!snapshot.team && <button data-wb-tool="column" type="button" draggable={!busy && !lineMode} disabled={busy || lineMode}
               onDragStart={event => { event.dataTransfer.setData(shapeDragType, 'column'); event.dataTransfer.effectAllowed = 'copy'; }}
               onClick={() => void addSection(undefined, true)}><Columns2 size={17} aria-hidden="true" />{tx('Spalte')}</button>}
-            {!snapshot.team && <button data-wb-tool="board" type="button" draggable={!busy && !lineMode} disabled={busy || lineMode}
+            {!snapshot.team && <button data-wb-tool="board" type="button" title={levelText.about} draggable={!busy && !lineMode} disabled={busy || lineMode || levels.path.length >= MAX_WHITEBOARD_DEPTH}
               onDragStart={event => { event.dataTransfer.setData(shapeDragType, 'board'); event.dataTransfer.effectAllowed = 'copy'; }}
               onClick={() => void addSubBoard()}><Layers2 size={17} aria-hidden="true" />{levelText.board}</button>}
             <button data-wb-tool="section" type="button" draggable={!busy} onDragStart={(event) => { event.dataTransfer.setData(shapeDragType, 'section'); event.dataTransfer.effectAllowed = 'copy'; }} onClick={() => void addSection()}><FolderTree size={17} aria-hidden="true" />{tx('Bereich')}</button>
@@ -2184,7 +2198,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
         : levelMove.open ? <WhiteboardMove key={levelMove.open.fresh} move={levelMove} nodes={whole.nodes} busy={!canMove} onMove={() => void moveMarked()}
           onCancel={() => { levelMove.close(); canvasRef.current?.querySelector<HTMLElement>('[data-wb-move]')?.focus(); }}
           boards={board.nodes.filter(node => node.subBoard && !markedItems.nodeIds.includes(node.id)).map(({ id, title }) => ({ id, title, holds: levelText.count(contents.get(id)!) }))}
-          above={boardId ? { id: levels.path.at(-2)?.id ?? null, title: levels.path.at(-2)?.title ?? 'Whiteboard' } : undefined} />
+          above={boardId ? { id: parentId, title: levels.path.at(-2)?.title ?? levelText.main } : undefined} />
         : lineMode ? <><h3>{tx('Linie zeichnen')}</h3><p>{t('Ziehe eine gerade Linie auf der Fläche.')}</p>
           <button type="button" className="secondary-button" onClick={startKeyboardLine}>{t('Linie in der Mitte anlegen')}</button><button type="button" className="text-button" onClick={() => { setLineMode(false); setFreeLineDraft(null); }}>{t('Zeichnen beenden')}</button></>
         : freeLineDraft ? <><h3>{t('Freie Linie')}</h3>{!busy && <><p>{t('Die Linie ist noch nicht gespeichert.')}</p>

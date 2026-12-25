@@ -90,14 +90,14 @@ describe('levels of the Whiteboard', () => {
     const other = store.createProject({ name: 'Zweites Beispiel', path: join(root, 'other') }).id;
     const foreign = createWhiteboardNode(store, { projectId: other, title: 'Fremd', x: 0, y: 0, subBoard: true });
     for (const boardId of [plain.id, foreign.id, 'missing', 7 as never]) {
-      expect(() => add('Box', { boardId })).toThrow('Dieses Unterboard gibt es in diesem Projekt nicht.');
-      expect(() => createWhiteboardSection(store, { projectId, title: 'Bereich', x: 0, y: 0, boardId })).toThrow('Dieses Unterboard gibt es in diesem Projekt nicht.');
-      expect(() => createWhiteboardFreeLine(store, { projectId, x1: 0, y1: 0, x2: 100, y2: 0, boardId })).toThrow('Dieses Unterboard gibt es in diesem Projekt nicht.');
-      expect(() => createWhiteboardImage(store, { projectId, title: 'Bild', x: 0, y: 0, png, boardId })).toThrow('Dieses Unterboard gibt es in diesem Projekt nicht.');
+      expect(() => add('Box', { boardId })).toThrow('Dieses Whiteboard gibt es in diesem Projekt nicht.');
+      expect(() => createWhiteboardSection(store, { projectId, title: 'Bereich', x: 0, y: 0, boardId })).toThrow('Dieses Whiteboard gibt es in diesem Projekt nicht.');
+      expect(() => createWhiteboardFreeLine(store, { projectId, x1: 0, y1: 0, x2: 100, y2: 0, boardId })).toThrow('Dieses Whiteboard gibt es in diesem Projekt nicht.');
+      expect(() => createWhiteboardImage(store, { projectId, title: 'Bild', x: 0, y: 0, png, boardId })).toThrow('Dieses Whiteboard gibt es in diesem Projekt nicht.');
     }
     let level: string | null = null;
     for (let depth = 0; depth < MAX_WHITEBOARD_DEPTH; depth++) level = open('Ebene ' + depth, level).id;
-    expect(() => open('Zu tief', level)).toThrow('Unterboards lassen sich höchstens ' + MAX_WHITEBOARD_DEPTH + ' Ebenen tief anlegen.');
+    expect(() => open('Zu tief', level)).toThrow('Whiteboards lassen sich höchstens ' + MAX_WHITEBOARD_DEPTH + ' Ebenen tief anlegen.');
     // Ordinary boxes still fit on the last level.
     expect(add('Notiz', { boardId: level }).boardId).toBe(level);
   });
@@ -119,7 +119,7 @@ describe('levels of the Whiteboard', () => {
   it('keeps a sub-board a place and never turns it into a task', () => {
     const { store, projectId, open } = fixture();
     const inner = open('Automat');
-    const fixed = 'Ein Unterboard hat nur Titel und Beschreibung.';
+    const fixed = 'Ein inneres Whiteboard hat nur Titel und Beschreibung.';
     for (const extra of [{ contentKind: 'checklist', checklistItems: [], shape: 'note' }, { materialUrl: 'https://example.com' }, { reference: { kind: 'folder', path: '.' } }, { shape: 'decision' }] as const) {
       expect(() => updateWhiteboardNode(store, { projectId, id: inner.id, ...extra } as never)).toThrow(fixed);
       expect(() => createWhiteboardNode(store, { projectId, title: 'Neu', x: 0, y: 0, subBoard: true, ...extra } as never)).toThrow(fixed);
@@ -128,7 +128,7 @@ describe('levels of the Whiteboard', () => {
     expect(updateWhiteboardNode(store, { projectId, id: inner.id, title: 'Fahrkartenautomat', description: 'Alles rund um den Kauf' }))
       .toMatchObject({ title: 'Fahrkartenautomat', planState: 'accepted', subBoard: true });
     const column = store.snapshot(projectId).columns[0]!;
-    expect(() => previewWhiteboardTaskPromotion(store, { projectId, nodeId: inner.id, columnId: column.id })).toThrow('Ein Unterboard kann keine Karte werden.');
+    expect(() => previewWhiteboardTaskPromotion(store, { projectId, nodeId: inner.id, columnId: column.id })).toThrow('Ein inneres Whiteboard kann keine Karte werden.');
   });
 
   it('removes a filled sub-board only with the number of contents the person saw, and brings everything back', () => {
@@ -149,8 +149,8 @@ describe('levels of the Whiteboard', () => {
     expect(inside).toMatchObject({ boxes: 3, boards: 1, sections: 1, connections: 1, lines: 1, total: 7 });
     const remove = (contents?: number) => steps.record(projectId, () => deleteWhiteboardNode(store, { projectId, id: inner.id, contents }), [inner.id]);
 
-    expect(() => remove()).toThrow('In diesem Unterboard liegen 7 Elemente. Prüfe es noch einmal, bevor du es entfernst.');
-    expect(() => remove(6)).toThrow('In diesem Unterboard liegen 7 Elemente.');
+    expect(() => remove()).toThrow('In diesem Whiteboard liegen 7 Elemente. Prüfe es noch einmal, bevor du es entfernst.');
+    expect(() => remove(6)).toThrow('In diesem Whiteboard liegen 7 Elemente.');
     expect(visible()).toEqual(before);
     remove(inside.total);
     expect(board()).toMatchObject({ nodes: [{ id: outside.id }], edges: [], sections: [] });
