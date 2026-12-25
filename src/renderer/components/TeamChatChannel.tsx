@@ -1,5 +1,6 @@
 import { useLayoutEffect, useState, type ComponentProps } from 'react';
 import { PrivateManagerChat } from './PrivateManagerChat';
+import type { OpenChatCard } from './ChatCards';
 import { TeamProjectDiscussion, type ManagerDraft } from './TeamProjectDiscussion';
 import type { TeamProjectMessage } from '../../shared/team-project-discussion';
 import { deviceManagerErrors as codes, type DeviceManagerSettings } from '../../shared/device-manager';
@@ -15,7 +16,7 @@ type Props = ComponentProps<typeof TeamProjectDiscussion> & {
   onPrivateWork?: (held: boolean) => void;
   onRecheck?: () => void;
   /** `start` leads to the place on the card where an agent is started. */
-  onOpenCard?: (id: string, start?: boolean) => void;
+  onOpenCard?: OpenChatCard;
 };
 
 /** Keep one channel composer while switching to the verified owner's private manager. */

@@ -1981,6 +1981,31 @@ it('shows the handoff of the last run only to members who may start agents and l
   expect(await open(run.actorId, true, null)).toEqual({ asked: own.asked, text: expect.stringContaining('Anmeldung steht'), deletes: false });
 });
 
+it('leads whoever comes for a run to it, also when the board is still being read, and opens what the agent left', async () => {
+  const view = setup(false, true, false, 'developer'), seen: Element[] = [], answers = [Promise.withResolvers<typeof board>()], native = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function () { seen.push(this); };
+  view.teamBoard.mockImplementation(() => answers[0]!.promise);
+  const left = { runId: uuid('000000000099'), startedAt: '2026-12-23T09:00:00Z', endedAt: '2026-12-23T09:20:00Z', finished: true, edited: false, notes: { new: 'Anmeldung steht', use: '', checked: '', open: '' }, git: null };
+  Object.assign(window.studio, { teamRunHandoff: vi.fn(async () => left) });
+  const show = (focusStart: boolean, focusToken: number) => act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined}
+    focusCardId={cardId} focusStart={focusStart} focusToken={focusToken} />); });
+  const handoff = () => view.host.querySelector<HTMLDetailsElement>('.run-handoff');
+  try {
+    // The chat fills the window, so the board only appears with this click.
+    await show(true, 1);
+    expect(seen).toEqual([]);
+    await act(async () => answers[0]!.resolve(board));
+    await vi.waitFor(() => expect(handoff()?.open).toBe(true));
+    expect(seen.some(item => item.textContent === 'Ausführung')).toBe(true);
+    expect(document.activeElement?.textContent).toBe('Ausführung');
+    // A card that somebody opens for itself starts at its top.
+    seen.length = 0;
+    await show(false, 2);
+    expect(seen).toEqual([]);
+    expect(handoff()?.open).toBe(false);
+  } finally { Element.prototype.scrollIntoView = native; await view.cleanup(); }
+});
+
 it('lists the files and folders of a card where a hosted project keeps them, and only for people who may start agents', async () => {
   const open = async (canStartAgent: boolean, supported: boolean, archived = false) => {
     const view = setup(false, canStartAgent, false, 'developer');
@@ -2101,12 +2126,13 @@ it('does not offer to send a result in a cloud that cannot hand it over', async 
 });
 
 /** A cloud project with Mara as its owner and the result of Nino at the card. */
-async function cloudResult({ self, result, own = false, pickup = true, focus, cloud = true }: { self: 'mara' | 'nino' | 'lea'; own?: boolean; pickup?: boolean; focus?: string; cloud?: boolean;
+async function cloudResult({ self, result, own = false, listed = false, pickup = true, focus, cloud = true }: { self: 'mara' | 'nino' | 'lea'; own?: boolean; /** The board names the own run as the latest. */ listed?: boolean; pickup?: boolean; focus?: string; cloud?: boolean;
   result?: { runId?: string; decision?: 'adopted' | 'declined' | null; receivedAt?: string } }) {
   const ids = { mara: uuid('000000000090'), nino: uuid('000000000097'), lea: uuid('000000000089') }, at = new Date().toISOString(), role = self === 'mara' ? 'owner' : 'developer';
   const view = setup(false, true, true, role), transferId = uuid('000000000091'), runId = uuid('000000000099');
   const lastResult = result && { transferId, runId: uuid('000000000088'), memberId: ids.nino, receivedAt: at, decision: null, ...result };
-  const answer = (change: object = {}) => ({ ...board, cards: [{ ...board.cards[0]!, ...(lastResult && { lastResult: { ...lastResult, ...change } }) }] });
+  const recentMemberRuns = listed ? [{ runId, cardId, actorId: ids[self], actorName: self, state: 'succeeded' as const, updatedAt: at, exitCode: 0 }] : board.recentMemberRuns;
+  const answer = (change: object = {}) => ({ ...board, recentMemberRuns, cards: [{ ...board.cards[0]!, ...(lastResult && { lastResult: { ...lastResult, ...change } }) }] });
   view.teamBoard.mockResolvedValue(answer());
   const { projects } = await view.teamWorkspace();
   view.teamWorkspace.mockResolvedValue({ member: { id: ids[self], displayName: self, role }, projects, ...(cloud && (pickup ? { resultPickup: true } : { noResultPickup: true })) });
@@ -2151,6 +2177,14 @@ it('opens a waiting result directly when somebody comes for it', async () => {
   try {
     await vi.waitFor(() => expect(at.tab('Änderungen')?.getAttribute('aria-selected')).toBe('true'));
     expect(studio.openTeamResult).toHaveBeenCalledOnce();
+  } finally { await close(); }
+});
+
+it('opens the changes of an own run directly when somebody comes for them', async () => {
+  const { studio, runId, target, close, ...at } = await cloudResult({ self: 'mara', own: true, listed: true, focus: uuid('000000000099') });
+  try {
+    await vi.waitFor(() => expect(at.tab('Änderungen')?.getAttribute('aria-selected')).toBe('true'));
+    await vi.waitFor(() => expect(studio.openTeamResult).toHaveBeenCalledWith(expect.objectContaining({ ...target, runId })));
   } finally { await close(); }
 });
 

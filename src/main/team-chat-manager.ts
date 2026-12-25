@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { deviceManagerErrors as errors, deviceManagerFailure, type DeviceManagerScope } from '../shared/device-manager';
 import { agentVoices, readAgentAnswer, readAgentPost } from '../shared/agent-post';
 import { MAX_POST_CARDS, managerPost, readCards, readManagerPost, withCards } from '../shared/manager-post';
-import { withOlderRuns } from '../shared/older-member-runs';
+import { lastEndedRun, withOlderRuns } from '../shared/older-member-runs';
 import { finishedColumnName } from '../shared/review-destination';
 import { CARD_DETAILS_INVALID, CARD_DETAILS_PROTECTED, CARD_DETAILS_TOO_LARGE } from '../shared/new-card';
 import { isTodoColumn, queueTakesFrom } from '../shared/queue-route';
@@ -69,12 +69,14 @@ export function restingColumn(board: Pick<CollaborativeTeamBoard, 'columns' | 'q
   return (quiet.find(isTodoColumn) ?? quiet[0])?.id;
 }
 
-/** Cards of this list whose last run ended like this and that nobody has finished yet. Who ran them stays out of it. */
+/** Cards of this list whose last run ended like this and that nobody has decided about yet. Who ran them stays out of it. */
 function endedCards(board: CollaborativeTeamBoard, context: ReturnType<typeof privateBoard>, state: 'succeeded' | 'failed'): string[] {
-  const latest = new Map<string, CollaborativeTeamBoard['recentMemberRuns'][number]>();
-  for (const run of board.recentMemberRuns ?? []) if ((latest.get(run.cardId)?.updatedAt ?? '') < run.updatedAt) latest.set(run.cardId, run);
-  const waiting = new Set(board.cards.filter(card => !card.completedAt && !card.memberRun && !card.runningSince && latest.get(card.id)?.state === state
-    && !finishedColumnName(board.columns.find(column => column.id === card.columnId)?.name ?? '')).map(card => card.id));
+  const waiting = new Set(board.cards.filter(card => {
+    const run = lastEndedRun(board, card);
+    // A run that somebody stopped is no failure, and the decision of the owner settles a result.
+    return run?.state === state && !run.stopped && !(card.lastResult?.runId === run.runId && card.lastResult.decision)
+      && !card.completedAt && !card.memberRun && !card.runningSince && !finishedColumnName(board.columns.find(column => column.id === card.columnId)?.name ?? '');
+  }).map(card => card.id));
   return [...context.hits].flatMap(([number, { cardId }]) => cardId && waiting.has(cardId) ? [number] : []);
 }
 
@@ -320,7 +322,7 @@ export class TeamChatManager {
         if (!save()) return;
       }
       await current();
-      const body = managerPost(plan.agent, withCards(plan.reply, [...plan.cards.map(card => ({ id: card.cardId!, title: card.title })), ...plan.cited]));
+      const body = managerPost(plan.agent, withCards(plan.reply, [...plan.cards.map(card => ({ id: card.cardId!, title: card.title })), ...plan.cited]), true);
       if (!await this.answerQuestion(target, plan, body)) await this.remote.postProjectMessage({ ...target, mutationId: plan.mutationId, body, topicCardId: null }, false);
       finish(); this.settled(keyOf(scope));
     } catch (reason) {

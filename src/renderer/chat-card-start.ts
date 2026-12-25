@@ -40,12 +40,14 @@ export async function decideCommands(scope: ChatStartScope, allowed: boolean): P
   try { boardPreferenceStorage()?.setItem(askedKey(scope), 'asked'); } catch { /* Then the question comes once more. */ }
 }
 
-/** Starts the agent of this device on a card. `look` means that the card shows something the person should see before. */
+/** Starts the agent that this device has chosen now, also when that changed since the chat was opened. `look` means that the card shows something the person
+ * should see before, `ask` that the one decision about commands is missing. */
 export async function startFromChat({ workspaceId, projectId, memberId }: ChatStartScope, board: CollaborativeTeamBoard, card: Card, language: LanguagePreference,
-  onStarted: (ended: Promise<Pick<TeamMemberWorkerResult, 'startError'>>) => void): Promise<'started' | 'look'> {
+  decided: boolean, onStarted: (ended: Promise<Pick<TeamMemberWorkerResult, 'startError'>>) => void): Promise<'started' | 'look' | 'ask'> {
   const known = await readChatStart({ workspaceId, projectId, memberId });
   const choice = known.folder && chatStartAgent(board, card, known.agents, known.preferred);
   if (!choice) return 'look';
+  if (!decided && asksForCommands({ workspaceId, projectId, memberId }, known, choice.agentId)) return 'ask';
   const request = { workspaceId, projectId, cardId: card.id, expectedRevision: card.revision, expectedMemberId: memberId, agentId: choice.agentId };
   const [preview, overview, notes] = await Promise.all([window.studio.previewTeamMemberStart(request),
     window.studio.teamManagerCoordination({ workspaceId, projectId, expectedMemberId: memberId, includeWorkAreas: true }),

@@ -11,10 +11,12 @@ interface Props {
   /** Changes with the runs of the card. */
   revision: string;
   canDelete: (runId: string) => boolean;
+  /** Somebody came to see what this run left. */
+  open?: boolean;
 }
 
 /** What the last run of a team card left on the team server. Only for people who may start agents in the project. */
-export function TeamRunHandoff({ scope, cardId, cardRevision, revision, canDelete }: Props) {
+export function TeamRunHandoff({ scope, cardId, cardRevision, revision, canDelete, open = false }: Props) {
   const t = useHandoffText();
   const [run, setRun] = useState<TeamEarlierRun | null>(null);
   const [busy, setBusy] = useState(false);
@@ -45,7 +47,7 @@ export function TeamRunHandoff({ scope, cardId, cardRevision, revision, canDelet
   }
   const state = [t.date(run.endedAt, { dateStyle: 'medium', timeStyle: 'short' }), !run.finished && t('Nicht abgeschlossen'), onHost && t('Auf dem Gerät mit dem Projekt'), moved && t('Vor dem Umzug auf dem Gerät des Owners'), !notes && t('Kein Bericht vom Agenten'),
     run.edited && t('Von einer Person geändert')].filter(Boolean).join(' · ');
-  return <details className="session-evidence run-handoff">
+  return <details className="session-evidence run-handoff" open={open}>
     <summary>{t('Übergabe')} <span>{state}</span></summary>
     <div className="session-evidence-body">
       <HandoffFacts notes={notes} git={git} />

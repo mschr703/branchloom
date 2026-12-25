@@ -8,6 +8,8 @@ export interface RunOutcome {
   points: string[];
   /** What is still missing, in the words of the agent. */
   open: string[];
+  /** What the agent asked the team at the end of a run it began from the team chat. Nothing goes on before somebody answers. */
+  question?: string;
 }
 
 const LONGEST = 160;
@@ -20,10 +22,20 @@ function lines(text: string): string[] {
   return text.split('\n').map((line) => line.trim().replace(/^(?:[-*•–]|\d{1,2}[.)])\s+/, '')).map(plain).filter((line) => line && !nothing.test(line));
 }
 
+const asked = /^[\s*_-]*question[\s*_]*:[\s*_]*/im;
+/** The question stands at the very end, below whichever note came last. */
+function withoutQuestion(notes: HandoffNotes): { notes: HandoffNotes; question: string } {
+  const field = (['open', 'checked', 'use', 'new'] as const).find(name => asked.test(notes[name]));
+  if (!field) return { notes, question: '' };
+  const text = notes[field], { index, 0: label } = asked.exec(text)!;
+  return { notes: { ...notes, [field]: text.slice(0, index) }, question: lines(text.slice(index + label.length)).join(' ') };
+}
+
 /** Only sorts the words of the agent. Nothing is written for it, and code never becomes a headline. */
-export function runOutcome(notes: HandoffNotes | null | undefined): RunOutcome {
-  if (!notes) return { sentence: null, points: [], open: [] };
+export function runOutcome(handoff: HandoffNotes | null | undefined): RunOutcome {
+  if (!handoff) return { sentence: null, points: [], open: [] };
+  const { notes, question } = withoutQuestion(handoff);
   const said = lines(notes.new), first = notes.new.trim().split('\n')[0]!.trim();
   const headline = said[0] !== undefined && said[0].length <= LONGEST && !/^(?:[-*•–#]|\d{1,2}[.)])\s/.test(first) && !code.test(first) && !/[:：,]$/.test(said[0]);
-  return { sentence: headline ? said[0]!.replace(/(?<![.。])[.。]$/, '') : null, points: headline ? said.slice(1) : said, open: lines(notes.open) };
+  return { sentence: headline ? said[0]!.replace(/(?<![.。])[.。]$/, '') : null, points: headline ? said.slice(1) : said, open: lines(notes.open), ...(question && { question }) };
 }

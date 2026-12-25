@@ -4,7 +4,7 @@ import type { TeamMemberRunEvent } from '../../src/main/team-workspace';
 import { handoffQuestion } from '../../src/main/run-handoff';
 import { agentAnswer, agentPost, agentVoices, readAgentAnswer, readAgentPost } from '../../src/shared/agent-post';
 import { withCards } from '../../src/shared/manager-post';
-import { withOlderRuns } from '../../src/shared/older-member-runs';
+import { lastEndedRun, withOlderRuns } from '../../src/shared/older-member-runs';
 
 const card = { id: 'aaaaaaaa-1111', title: 'Preis anzeigen' }, line = { id: 'aaaaaaaa', title: 'Preis anzeigen' };
 
@@ -57,4 +57,11 @@ it('still knows a finished card after five other runs', async () => {
   const few = board(['1']);
   expect(await withOlderRuns(few, () => { throw Error('not needed'); })).toBe(few);
   expect(await withOlderRuns(full, () => Promise.reject(Error('offline')))).toBe(full);
+  // The board of an older server does not say that somebody asked a run to stop. A newer one says everything at the card.
+  const failed = { ...few, recentMemberRuns: [{ ...few.recentMemberRuns[0]!, state: 'failed' as const }] };
+  const asked = async () => ({ events: [event('failed', '1'), event('stop_requested', '1')] });
+  expect(lastEndedRun(await withOlderRuns(failed, asked), { id: 'card-1' })).toMatchObject({ runId: '1', stopped: true });
+  expect(lastEndedRun(await withOlderRuns(failed, events), { id: 'card-1' })).toMatchObject({ runId: '1', stopped: false });
+  const said = { ...failed, cards: [{ id: 'card-1', lastMemberRun: failed.recentMemberRuns[0]! }] };
+  expect(await withOlderRuns(said, () => { throw Error('not needed'); })).toBe(said);
 });

@@ -42,6 +42,19 @@ describe('where a card belongs', () => {
     expect(group(team(), 'me')).toBe('others');
   });
 
+  it('does not call a run finished that ended with a question to the team', () => {
+    const asks = (stage: ResultStage, personId = 'me', given: Given = {}) => {
+      const card = result(stage, { ...given, item: { source: 'team', personId } });
+      return { ...card, facts: { ...card.facts, notes: { notes: { ...notes, open: 'Question: Which hats?' } } } } as ResultCard;
+    };
+    expect(group(asks('ended'), 'me')).toBe('needs');
+    expect(group(asks('ended', 'nino'), 'me')).toBe('others');
+    expect(dayEntries({ all: [asks('ended')], live: [], byHand: [] }, 'me')[0]).toMatchObject({ stage: 'ended', outcome: { open: [], question: 'Which hats?' } });
+    // A person has decided about it since.
+    expect(group(asks('adopted'), 'me')).toBe('done');
+    expect(group(asks('ended', 'me', { card: { completedAt: later } }), 'me')).toBe('done');
+  });
+
   it('shows no run that the owner cleared up, because its result is unknown', () => {
     expect(group(result('ended', { item: { source: 'team', state: 'update' } }))).toBeUndefined();
     const starting = result('ended', { item: { source: 'team', state: 'update', starting: true } });

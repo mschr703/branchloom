@@ -65,6 +65,7 @@ export function ResultDetail({ card, projectId, language, actions, adopting = fa
   const title = useId(), adoptButton = useRef<HTMLButtonElement>(null);
   const t = resultReviewText(language), d = resultDayText(language), f = feedCopy(language);
   const pictures = useRunPictures(card), test = useCardTest(card, projectId), outcome = cardOutcome(facts, stage);
+  const missing = outcome.question ? [...outcome.open, outcome.question] : outcome.open;
   const run = result?.run, changes = run?.changes, work = run?.work;
   const cost = run && runCost(run);
   const count = changedFiles(facts);
@@ -108,9 +109,9 @@ export function ResultDetail({ card, projectId, language, actions, adopting = fa
       <h4>{d('news')}<span>{d('according', item.agentName)}</span></h4>
       <OutcomeList lines={outcome.points} />
     </section>}
-    {outcome.open.length > 0 && <section>
+    {missing.length > 0 && <section>
       <h4>{d('open')}<span>{d('according', item.agentName)}</span></h4>
-      <OutcomeList lines={outcome.open} />
+      <OutcomeList lines={missing} />
     </section>}
     <p className="result-proofs"><Proofs card={card} test={test} language={language} /></p>
     {!told && reportPart}

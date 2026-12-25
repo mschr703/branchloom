@@ -1385,6 +1385,8 @@ export function App() {
               if (openNewTeamMessage()) return;
               if (chatVisible) closeChat();
               else if (resultPage && chatWindow.onSideChange) { setResultChat(true); if (!guards.current.chat) setChatScope('agents'); }
+              // In a team the agents speak in the conversation of the team, and their questions are answered there.
+              else if (feed.unread && !guards.current.chat && remoteBoard) { if (setView('chat')) setChatScope('team'); }
               else if (feed.unread && !guards.current.chat) showFeed();
               else setView('chat');
             }} />}
@@ -1541,8 +1543,8 @@ export function App() {
               onPrivateChange={remoteBoard ? setPrivateManager : undefined}
               onPrivateWork={setPrivateChatWork} onQuestionWork={setPublicQuestionWork} onDraftWork={setTeamDraftWork}
               onManagerNavigate={remoteBoard && !accessLost ? managerNavigate : undefined} onAskPrivately={cloudChat ? askManager : undefined}
-              onOpenCard={(id, start) => {
-                if (openProjectCard(id, undefined, start) && !chatWindow.onSideChange) setChatDockOpen(false);
+              onOpenCard={(id, start, result) => {
+                if (openProjectCard(id, result, start) && !chatWindow.onSideChange) setChatDockOpen(false);
               }}
               active={chatScope === 'team' && (chatVisible || view === 'chat')}
               onDeviceManager={openTeamManager} />

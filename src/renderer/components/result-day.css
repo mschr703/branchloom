@@ -48,6 +48,7 @@
 .result-day-open { margin-top: 14px; }
 .result-day-open > b { font-size: 13px; font-weight: 600; color: var(--muted); }
 .result-day-sections article .result-day-open .result-points { margin-top: 2px; }
+.project-result-content .result-day-asked { max-width: 72ch; margin-top: 12px; color: var(--text); font-size: 14px; font-weight: 580; line-height: 1.5; overflow-wrap: anywhere; }
 .project-result-content .result-day-state { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 14px; color: var(--soft); font-size: 13px; }
 .result-day-state > span, .result-proof { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .result-day-state svg, .result-proof svg { flex: none; }

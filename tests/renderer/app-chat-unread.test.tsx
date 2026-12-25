@@ -86,6 +86,19 @@ it('puts team messages before agent reports, and never adds the two up', async (
   expect(f.launcher().getAttribute('aria-description')).toBe('Neue Teamnachrichten · 120, Neu · 5');
 });
 
+it('opens the team conversation after a run too, because the agent speaks there', async () => {
+  const f = await setup(1);
+  await f.press();
+  await f.settle(() => pane.active);
+  expect(f.scope()).toMatch(/^Team/);
+  // The part with all runs keeps its number and is one click away.
+  expect([...f.host.querySelectorAll('.project-chat-scope button')].map(row => row.textContent)).toContain('Agenten1');
+  await act(async () => [...f.host.querySelectorAll<HTMLButtonElement>('.project-chat-scope button')].find(row => row.textContent!.startsWith('Agenten'))!.click());
+  await f.press();
+  await f.press();
+  expect(f.scope()).toMatch(/^Team/);
+});
+
 it('leads from another part of the open chat to the new message instead of closing it', async () => {
   const f = await setup();
   await f.press();

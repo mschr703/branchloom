@@ -108,7 +108,9 @@ it('lets an agent speak and ask in the team chat only when its card comes from t
   const report = (more: Partial<MemberStart>) => memberStartParts({ ...start, agentKind: 'claude', chat: true, ...more }).find(({ id }) => id === 'report')?.text ?? '';
   // Also on a team server that keeps no handoffs, because the sentence goes to the chat.
   expect(report({})).toContain('The first line under New also goes to the team chat.');
-  expect(report({})).toContain('Question: one short question');
+  expect(report({})).toContain('Question: one short sentence');
+  // People answer between other things. A list of questions would stay where it is.
+  expect(report({})).toContain('Ask one thing only');
   expect(report({})).toContain('that does not make the work unfinished');
   expect(report({ commands: true })).not.toContain('that does not make the work unfinished');
   expect(report({ agentKind: 'codex' })).not.toContain('that does not make the work unfinished');

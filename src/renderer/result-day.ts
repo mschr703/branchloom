@@ -28,6 +28,9 @@ const waiting: ReadonlySet<ResultStage> = new Set(['failed', 'stopped', 'checkFa
 /** A person finished the card after the run, so nothing about it is left to decide. */
 const settled = ({ completedAt, row: { item } }: ResultCard) => !!completedAt && completedAt >= item.at;
 
+/** The run ended with a question, and nobody has decided about its work since. */
+export const asksTeam = ({ facts, stage }: Pick<ResultCard, 'facts' | 'stage'>) => stage === 'ended' && !facts.handedOver && !!cardOutcome(facts, stage).question;
+
 export function dayGroup(row: ActivityRow, card: ResultCard | undefined, me: string | undefined): DayGroup | null {
   const { item } = row;
   if (!card) return row.question ? 'needs' : 'running';
@@ -37,7 +40,7 @@ export function dayGroup(row: ActivityRow, card: ResultCard | undefined, me: str
   const wait = card.facts.session?.limitWait;
   // At the usage limit the same run goes on by itself, unless a person has to decide.
   if (card.stage === 'integrating' || (wait && !wait.ask)) return 'running';
-  if (!waiting.has(card.stage)) return 'done';
+  if (!waiting.has(card.stage) && !asksTeam(card)) return 'done';
   // What was handed over waits for the owner, also when it is an own run.
   if (card.stage === 'review' && card.facts.handedOver) return card.facts.handedOver.mine ? 'needs' : 'others';
   return item.source === 'team' && item.personId !== me ? 'others' : 'needs';

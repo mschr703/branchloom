@@ -6,10 +6,10 @@
 
 Oben steht in einem Satz, was heute fertig geworden ist und wie viel auf dich wartet. Darunter stehen drei Zahlen: **Heute fertig**, **Läuft gerade** und **Braucht dich**. Ein Klick auf eine Zahl zeigt nur diese Karten, ein zweiter wieder alles.
 
-- **Braucht dich:** offene Fragen von Agenten, fertige Arbeit, die noch nicht im Projekt ist, und Läufe, die abgebrochen sind. Fragen stehen vorn.
+- **Braucht dich:** offene Fragen von Agenten, fertige Arbeit, die noch nicht im Projekt ist, und Läufe, die abgebrochen sind. Fragen stehen vorn. Hat dein Agent im [Team-Chat](TEAM_SYNC.md) eine Frage gestellt und deshalb aufgehört, steht die Frage hier und nicht „fertig“.
 - **Läuft gerade:** woran Agenten arbeiten und seit wann. Ein Lauf, der am Nutzungslimit wartet und danach von selbst weitergeht, steht mit der Uhrzeit auch hier.
 - **Heute fertig:** was übernommen, direkt im Projekt erledigt oder von einem Menschen als erledigt markiert wurde, mit Uhrzeit.
-- **Hängt bei anderen** gibt es nur im Team: abgebrochene Läufe von Agenten anderer Mitglieder.
+- **Hängt bei anderen** gibt es nur im Team: abgebrochene Läufe von Agenten anderer Mitglieder und Läufe, die auf eine Antwort im Team-Chat warten.
 
 **Gestern**, **Diese Woche** und **Auch ältere** blicken zurück und zeigen nur, was fertig wurde. Grundlage sind die letzten 200 Läufe des Projekts. Eine Woche beginnt am Montag, Tage zählen nach der Uhr dieses Geräts. Im Team lässt sich nach Person filtern.
 

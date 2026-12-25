@@ -67,7 +67,7 @@ function fixture() {
   onTestFinished(() => { service.dispose(); store.close(); });
   store.db.prepare('INSERT INTO device_manager_profiles(scope, agent_id, revision) VALUES (?, ?, 1)').run((service as unknown as { key(scope: unknown): string }).key(scope), agentId);
   const look = async (times = 2, ms = 2_500) => { for (let i = 0; i < times; i++) { await service.teamChat.tick(); now += ms; } };
-  const posts = () => messages.flatMap(message => { const post = readManagerPost(message.body); return post ? [{ ...readCards(post.text), agent: post.agent, message }] : []; });
+  const posts = () => messages.flatMap(message => { const post = readManagerPost(message.body); return post ? [{ ...readCards(post.text), agent: post.agent, reading: post.reading, message }] : []; });
   return { scope, colleague, viewer, store, columns, board, messages, activity, remote, model, secret, project, say, look, posts, agentId,
     on: () => service.teamChat.handle({ ...scope, action: 'on', agentId, language: 'de' }), off: () => service.teamChat.handle({ ...scope, action: 'off' }),
     status: () => service.teamChat.handle({ ...scope, action: 'status' }),
@@ -255,7 +255,7 @@ it('tells everybody once that it reads along', async () => {
   await f.greet('Ich lese hier mit.');
   await f.greet('Ich lese hier mit.');
   await f.look(3);
-  expect(f.posts()).toMatchObject([{ text: 'Ich lese hier mit.', cards: [] }]);
+  expect(f.posts()).toMatchObject([{ reading: true, text: 'Ich lese hier mit.', cards: [] }]);
   expect(f.model).not.toHaveBeenCalled();
 });
 
@@ -272,6 +272,23 @@ it('knows which result waits for a look, but not whose', async () => {
   expect(prompt).toContain('no person has marked them as finished: ["C1"]');
   expect(prompt).toContain('a person has to look at them: ["C2"]');
   expect(prompt).not.toContain('Nino');
+});
+
+it('tells a result that waits for the owner from a decided one, and a stopped run from a failed one', async () => {
+  const f = fixture(), at = '2026-12-24T09:00:00.000Z';
+  const add = (title: string, state: string, more: object = {}, run: object = {}) => {
+    const id = randomUUID(), runId = randomUUID();
+    f.board.cards.push({ id, title, columnId: f.columns[0]!.id, revision: 1, ...('decision' in more && { lastResult: { transferId: randomUUID(), runId, memberId: f.colleague, receivedAt: at, ...more } }) } as never);
+    f.board.recentMemberRuns.push({ runId, cardId: id, actorId: f.colleague, actorName: 'Nino', state, updatedAt: at, exitCode: 0, ...run } as never);
+  };
+  add('Preis', 'succeeded', { decision: null }); add('Schild', 'succeeded', { decision: 'declined' }); add('Ton', 'failed', {}, { stopRequestedAt: at }); add('Kasse', 'failed');
+  await f.on();
+  f.say(f.scope.memberId, 'Wie sieht es aus?');
+  await f.look(2);
+  const prompt = f.model.mock.calls[0]![2];
+  expect(prompt).toContain('no person has marked them as finished: ["C1"]');
+  expect(prompt).toContain('a person has to look at them: ["C4"]');
+  expect(prompt).toMatch(/waits for the project owner to adopt it[^]*not adopted[^]*"run":"stopped"/);
 });
 
 it('still knows a result that the board no longer lists', async () => {

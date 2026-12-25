@@ -32,7 +32,7 @@ it.each([
   ['a question', card({ coordination: { id: 'c', openQuestions: 1 } }), {}, 'needs', 'Eine Frage ist offen', false],
   ['an earlier card', card(blocked), {}, 'waits', 'Wartet auf eine andere Karte', false],
 ] as const)('says one fact about %s', (_name, item, more, kind, label, open) => {
-  expect(chatCardState(board([item], more), item, 'me', t)).toEqual({ kind, label, open });
+  expect(chatCardState(board([item], more), item, 'me', t)).toEqual({ kind, label, open, ...(kind === 'failed' && { act: 'again' }) });
 });
 
 const voice = (kind: AgentPostKind, more: Partial<CardVoice['post']> = {}, answer?: CardVoice['answer']): CardVoice =>
@@ -51,12 +51,63 @@ it.each([
   const item = card(), state = chatCardState(board([item], ran), item, me, t, { voice: said, own: mine });
   expect(state).toEqual({ kind, label, open: false, ...(act && { act }) });
 });
+const people = [{ id: 'mara', name: 'Mara', owner: true }, { id: 'nino', name: 'Nino', owner: false }, { id: 'lea', name: 'Lea', owner: false }];
+const handed = (decision: string | null, more = {}) => ({ lastResult: { transferId: 'transfer', runId: 'succeeded', memberId: 'nino', receivedAt: '2026-12-24T09:10:00.000Z', decision }, ...more });
+const cloud = { pickup: 'open', maySend: true } as const, today = { pickup: 'closed', maySend: true } as const, nobody = 'In diesem Cloud-Projekt kann noch niemand Ergebnisse abholen.';
+it.each([
+  ['the owner to a result that waits', 'mara', handed(null), cloud, { kind: 'result', label: 'Ergebnis von Nino wartet auf dich', act: 'adopt', result: 'transfer' }],
+  ['the owner to a result that waits on a finished card', 'mara', handed(null, { completedAt: observedAt }), cloud, { kind: 'result', label: 'Ergebnis von Nino wartet auf dich', act: 'adopt', result: 'transfer' }],
+  ['the sender', 'nino', handed(null), cloud, { kind: 'waits', label: 'Dein Ergebnis wartet auf Mara', result: 'transfer' }],
+  ['somebody else', 'lea', handed(null), cloud, { kind: 'waits', label: 'Ergebnis von Nino wartet auf Mara', result: 'transfer' }],
+  ['the sender after a yes', 'nino', handed('adopted'), cloud, { kind: 'ended', label: 'Mara hat dein Ergebnis übernommen', result: 'transfer' }],
+  ['everybody after a yes that finished the card', 'lea', handed('adopted', { completedAt: observedAt }), cloud, { kind: 'done', label: 'Übernommen und erledigt' }],
+  ['the sender after a no', 'nino', handed('declined'), cloud, { kind: 'stopped', label: 'Mara hat dein Ergebnis nicht übernommen', result: 'transfer' }],
+  ['the owner to a run whose result is still with its maker', 'mara', {}, cloud, { kind: 'ended', label: 'Agent von Nino ist fertig', note: 'Nino hat das Ergebnis noch nicht geschickt.' }],
+  ['the maker to the owner', 'nino', {}, cloud, { kind: 'ended', label: 'Dein Agent ist fertig', note: 'Schick das Ergebnis an Mara.', act: 'send', result: 'succeeded' }],
+  ['a maker without the right to send', 'nino', {}, { pickup: 'open', maySend: false }, { kind: 'ended', label: 'Dein Agent ist fertig', result: 'succeeded' }],
+  // The team server of today takes no results. Nobody is told to do what cannot be done.
+  ['the owner of a project whose server takes no results yet', 'mara', {}, today, { kind: 'ended', label: 'Agent von Nino ist fertig', note: nobody }],
+  ['the maker there', 'nino', {}, today, { kind: 'ended', label: 'Dein Agent ist fertig', note: nobody, result: 'succeeded' }],
+  ['a team on the device of its owner', 'mara', {}, {}, { kind: 'ended', label: 'Agent von Nino ist fertig' }],
+] as const)('leads %s', (_name, me, more, way, expected) => {
+  const item = card(more);
+  expect(chatCardState(board([item], ran), item, me, t, { way: { people, ...way } })).toEqual({ open: false, ...expected });
+});
+it('lets the owner adopt an own run also where the server takes no results yet', () => {
+  const item = card(), mine = { recentMemberRuns: [{ ...ended('succeeded'), actorId: 'mara', actorName: 'Mara' }] };
+  expect(chatCardState(board([item], mine), item, 'mara', t, { way: { people, ...today } })).toEqual({ kind: 'ended', label: 'Dein Agent ist fertig', open: false, act: 'adopt', result: 'succeeded' });
+  // Nobody hands anything over in that case, so nobody else hears that something is missing.
+  expect(chatCardState(board([item], mine), item, 'nino', t, { way: { people, ...cloud } })).toEqual({ kind: 'ended', label: 'Agent von Mara ist fertig', open: false });
+});
+it('follows the card when it went on after a result, and a question until its result is there', () => {
+  const later = card(handed('declined')), again = { recentMemberRuns: [ended('failed', '2026-12-24T09:45:00.000Z')] };
+  expect(chatCardState(board([later], again), later, 'lea', t, { way: { people, ...cloud } }).label).toBe('Lauf von Nino ist fehlgeschlagen');
+  const waits = card(handed(null)), at = (time: string) => voice('question', { at: `2026-12-24T${time}:00.000Z` });
+  expect(chatCardState(board([waits], ran), waits, 'mara', t, { voice: at('09:30'), way: { people, ...cloud } }).act).toBe('answer');
+  expect(chatCardState(board([waits], ran), waits, 'mara', t, { voice: at('09:05'), way: { people, ...cloud } }).act).toBe('adopt');
+});
+it('does not call a run that somebody stopped a failure', () => {
+  const item = card(), stopped = { ...ended('failed'), stopRequestedAt: observedAt };
+  expect(chatCardState(board([item], { recentMemberRuns: [stopped] }), item, 'nino', t)).toEqual({ kind: 'stopped', label: 'Dein Lauf wurde gestoppt', open: false, act: 'again' });
+  // A newer team server says it at the card itself.
+  const named = card({ lastMemberRun: stopped });
+  expect(chatCardState(board([named]), named, 'mara', t)).toEqual({ kind: 'stopped', label: 'Lauf von Nino wurde gestoppt', open: false, act: 'again' });
+});
+it('offers another start after a failure only on a card that is free', () => {
+  const failed = { recentMemberRuns: [ended('failed')] }, act = (item: Card, more: object = {}) => chatCardState(board([item], { ...failed, ...more }), item, 'mara', t).act;
+  expect(act(card())).toBe('again');
+  expect(act(card({ assigneeMemberId: 'mara' }))).toBe('again');
+  expect(act(card({ assigneeMemberId: 'nino' }))).toBeUndefined();
+  expect(act(card(), { projectPauseState: 'paused' })).toBeUndefined();
+  expect(act(card(blocked))).toBeUndefined();
+  expect(act(card(run('running')))).toBeUndefined();
+});
 it('trusts the newer of board and chat', () => {
   const item = card(), later = { recentMemberRuns: [ended('failed', '2026-12-24T09:45:00.000Z')] };
   expect(chatCardState(board([item], later), item, 'mara', t, { voice: voice('question') }).label).toBe('Lauf von Nino ist fehlgeschlagen');
   // The board forgets older runs, the chat does not.
   expect(chatCardState(board([item]), item, 'mara', t, { voice: voice('done') })).toEqual({ kind: 'ended', label: 'Agent von Nino ist fertig', open: false });
-  expect(chatCardState(board([item]), item, 'nino', t, { voice: voice('failed') })).toEqual({ kind: 'failed', label: 'Dein Lauf ist fehlgeschlagen', open: false });
+  expect(chatCardState(board([item]), item, 'nino', t, { voice: voice('failed') })).toEqual({ kind: 'failed', label: 'Dein Lauf ist fehlgeschlagen', open: false, act: 'again' });
   const running = card(run('running'));
   expect(chatCardState(board([running]), running, 'mara', t, { voice: voice('question', {}, byMara) }).label).toBe('Agent arbeitet bei Nino');
   expect(chatCardState(board([running]), running, 'nino', t).label).toBe('Dein Agent arbeitet');
@@ -88,6 +139,19 @@ it('starts without a look at the card only when nothing is left to choose', () =
   expect(chatStartAgent(board([fixed]), fixed, agents, 'claude')).toEqual({ agentId: 'codex', model: 'gpt-5' });
   const missing = card({ agent: { kind: 'gemini' } }), reads = card({ columnId: 'read' }), step = card({ workflowStep: {} });
   for (const item of [missing, reads, step]) expect(chatStartAgent(board([item]), item, agents, 'claude')).toBeUndefined();
+});
+
+it('says in the first line of the manager whether it reads along, within what older versions accept', () => {
+  const on = managerPost('Claude Code · Sonnet', 'Hallo.', true), off = managerPost('Claude Code', 'Bis dann.', false), sent = managerPost('Claude Code', 'Gesendet.');
+  expect(on).toBe('Manager (Claude Code · Sonnet, liest mit):\nHallo.');
+  expect(readManagerPost(on)).toEqual({ agent: 'Claude Code · Sonnet', text: 'Hallo.', reading: true });
+  expect(readManagerPost(off)).toEqual({ agent: 'Claude Code', text: 'Bis dann.', reading: false });
+  expect(readManagerPost(sent)).toEqual({ agent: 'Claude Code', text: 'Gesendet.' });
+  for (const reading of [true, false, undefined]) {
+    const long = managerPost('Ein sehr langer Name '.repeat(6), 'Hallo.', reading);
+    expect(/^Manager \(([^()\r\n]{1,60})\):\n/.test(long)).toBe(true);
+    expect(readManagerPost(long)!.reading).toBe(reading);
+  }
 });
 
 it('keeps the cards of a message as plain lines that older versions can show', () => {

@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { CircleHelp, Clock, FlaskConical, Globe2, X } from 'lucide-react';
 import type { AgentFeedItem } from '../agent-feed-types';
 import type { LanguagePreference } from '../language';
-import { dayEntries, inPeriod, resultPeriods, type DayEntry, type DayGroup, type ResultPeriod } from '../result-day';
+import { asksTeam, dayEntries, inPeriod, resultPeriods, type DayEntry, type DayGroup, type ResultPeriod } from '../result-day';
 import { canAdopt, type ResultStage } from '../result-review';
 import { formatUsageDuration } from '../usage-data';
 import type { ResultCard, useResultCards } from '../use-result-cards';
@@ -102,6 +102,7 @@ function Waiting({ entry: { id, group, at, outcome }, card, stage, projectId, la
   // Without a sentence for others, the first line of the report is still the agent's own word.
   const teaser = !outcome.sentence && !outcome.points.length && report ? reportTeaser(report) : '';
   const broken = stage === 'failed' || stage === 'stopped' || stage === 'unchanged';
+  const asks = asksTeam(card);
   return <article>
     <div>
       <h5><bdi>{outcome.sentence ?? item.cardTitle}</bdi></h5>
@@ -109,7 +110,8 @@ function Waiting({ entry: { id, group, at, outcome }, card, stage, projectId, la
       {teaser && <p className="result-day-teaser"><bdi>{teaser}</bdi></p>}
       {outcome.points.length > 0 && <OutcomeList lines={outcome.points} limit={3} />}
       {outcome.open.length > 0 && <div className="result-day-open"><b>{t('open')}</b><OutcomeList lines={outcome.open} limit={3} /></div>}
-      <p className="result-day-state"><span><ResultStageIcon stage={stage} />{stageReason(card, language)}</span><Proofs card={card} test={test} language={language} /></p>
+      {asks && <p className="result-day-asked"><bdi>{outcome.question}</bdi></p>}
+      <p className="result-day-state"><span>{asks ? <CircleHelp size={16} aria-hidden /> : <ResultStageIcon stage={stage} />}{asks ? t('asksTeam') : stageReason(card, language)}</span><Proofs card={card} test={test} language={language} /></p>
       <div className="result-day-actions">
         {(adopt || received) && <button type="button" className="primary-button" aria-description={item.cardTitle}
           onClick={() => received ? actions.onOpenCard(id, received.transferId) : actions.onOpen(id, true)}>{t('adopt')}</button>}

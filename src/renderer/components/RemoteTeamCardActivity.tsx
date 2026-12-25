@@ -1,5 +1,5 @@
 import { languageLocale, type LanguagePreference } from '../language';
-import type { EndedRun } from '../team-ended-runs';
+import { shownResult, type EndedRun } from '../team-ended-runs';
 import { boardLabels, boardCount } from '../board-language';
 import { useId, useRef, useState } from 'react';
 import { ArrowUpRight, Bot, ChevronDown } from 'lucide-react';
@@ -136,14 +136,6 @@ export function CardPresenceLines({ cardId, people, members, english = false, la
 /** How the last run ended, as long as nothing more recent is known about the card. */
 export const shownEnd = (card: Card, ended?: EndedRun): EndedRun | undefined =>
   card.memberRun || card.runningSince || card.completedAt ? undefined : ended;
-
-/** The last result that somebody handed over, unless the card went on after it. One that waits stays until the owner decided. */
-export const shownResult = (card: Card, ended?: EndedRun): Card['lastResult'] => {
-  const { lastResult } = card;
-  if (!lastResult || card.memberRun || card.runningSince) return undefined;
-  if (lastResult.decision === null) return lastResult;
-  return card.completedAt || ended && ended.runId !== lastResult.runId && Date.parse(ended.at) > Date.parse(lastResult.receivedAt) ? undefined : lastResult;
-};
 
 export function CardRunReport({ card, ended, observedAt, offline, members, memberId, language = 'de' }: {
   language?: LanguagePreference; ended?: EndedRun; /** Who reads this. */ memberId?: string | null;

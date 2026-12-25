@@ -39,6 +39,7 @@ const labels = {
   answer: line('Antworten', 'Answer', 'Répondre', '回答', 'Ответить'),
   openCard: line('Karte öffnen', 'Open card', 'Ouvrir la carte', '打开卡片', 'Открыть карточку'),
   asks: line('{0} fragt dich', '{0} is asking you', '{0} vous pose une question', '{0} 在问你', '{0} спрашивает вас'),
+  asksTeam: line('Wartet auf eine Antwort im Team-Chat', 'Waiting for an answer in the team chat', 'Attend une réponse dans le chat d’équipe', '等待在团队聊天中回答', 'Ждёт ответа в чате команды'),
   works: line('{0} arbeitet daran seit {1}', '{0} has been working on it for {1}', '{0} y travaille depuis {1}', '{0} 已处理 {1}', '{0} работает над этим уже {1}'),
   back: line('Zurück', 'Back', 'Retour', '返回', 'Назад'),
   list: line('Alle Karten als Liste', 'All cards as a list', 'Toutes les cartes en liste', '以列表显示全部卡片', 'Все карточки списком'),

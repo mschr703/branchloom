@@ -3,12 +3,18 @@ export const MANAGER_NAME = 'Manager';
 /** A program or profile name that cannot end the first line of a message early. */
 export const nameForPost = (name: string, otherwise: string) => name.replace(/[()\s]+/g, ' ').trim().slice(0, 60).trim() || otherwise;
 const post = /^Manager \(([^()\r\n]{1,60})\):\n/;
-export const managerPost = (agent: string, text: string) =>
-  `${MANAGER_NAME} (${nameForPost(agent, MANAGER_NAME)}):\n${text.trim()}`;
+const READS = ', liest mit', STOPPED = ', liest nicht mehr mit', NAME_LENGTH = 60;
+/** `reading` says for everybody in the chat whether the manager reads along from this message on. Only the device of the owner knows it otherwise. */
+export function managerPost(agent: string, text: string, reading?: boolean) {
+  const state = reading === undefined ? '' : reading ? READS : STOPPED;
+  return `${MANAGER_NAME} (${nameForPost(agent, MANAGER_NAME).slice(0, NAME_LENGTH - state.length).trim()}${state}):\n${text.trim()}`;
+}
 /** The author is the person on whose device the manager runs. The first line only says that it was the manager. */
-export function readManagerPost(body: string): { agent: string; text: string } | null {
+export function readManagerPost(body: string): { agent: string; text: string; reading?: boolean } | null {
   const match = post.exec(body);
-  return match && body.slice(match[0].length).trim() ? { agent: match[1]!, text: body.slice(match[0].length) } : null;
+  if (!match || !body.slice(match[0].length).trim()) return null;
+  const name = match[1]!, text = body.slice(match[0].length), state = [READS, STOPPED].find(state => name.endsWith(state) && name.length > state.length);
+  return state ? { agent: name.slice(0, -state.length), text, reading: state === READS } : { agent: name, text };
 }
 
 export interface NamedCard { id: string; title: string }

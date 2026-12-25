@@ -6,7 +6,7 @@
 .chat-cards li > svg { flex: none; color: var(--muted); }
 .chat-cards li[data-state="running"] > svg { color: var(--focus); }
 .chat-cards li[data-state="ended"] > svg { color: var(--text); }
-.chat-cards li[data-state="needs"] > svg { color: var(--focus); }
+.chat-cards li:is([data-state="needs"], [data-state="result"]) > svg { color: var(--focus); }
 .chat-cards li[data-state="failed"] > svg { color: var(--danger); }
 .chat-cards li > div:not(.chat-card-choice) { display: grid; flex: 1; gap: 1px; min-width: 0; }
 .chat-card-title {
@@ -32,6 +32,9 @@ button.chat-card-title:hover { text-decoration: underline; text-underline-offset
 @container team-chat (max-width: 520px) {
   .chat-cards li { padding-left: 10px; }
   .chat-card-action, .chat-card-choice button { min-height: 44px; }
+  /* A long button goes under the words, so it does not squeeze them. */
+  .chat-cards li:is([data-act="adopt"], [data-act="send"], [data-act="continue"], [data-act="again"]) > div:not(.chat-card-choice) { flex-basis: calc(100% - 26px); }
+  .chat-cards li:is([data-act="adopt"], [data-act="send"], [data-act="continue"], [data-act="again"]) > div + .chat-card-action { margin-left: 26px; }
   .chat-card-choice { padding-left: 4px; }
   .team-compose-answer button { width: 44px; height: 44px; }
 }

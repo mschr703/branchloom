@@ -33,6 +33,16 @@ describe('what a handoff says to somebody who does not program', () => {
     expect(runOutcome(notes('Hats are here', text)).open).toEqual([]);
   });
 
+  it('tells a question to the team apart from what is still missing', () => {
+    expect(runOutcome(notes('The sign is up', 'The hours are missing.\nQuestion: Which hours?\nThe game names none.'))).toEqual(
+      { sentence: 'The sign is up', points: [], open: ['The hours are missing.'], question: 'Which hours? The game names none.' });
+    expect(runOutcome(notes('Nothing yet', '**Question:** Coins or stars?'))).toMatchObject({ open: [], question: 'Coins or stars?' });
+    // Without the line "Open" it stands below whatever came last.
+    expect(runOutcome({ ...notes('The sign is up', ''), new: 'The sign is up\nQuestion: Which hours?' })).toEqual({ sentence: 'The sign is up', points: [], open: [], question: 'Which hours?' });
+    expect(runOutcome({ ...notes('The sign is up', ''), checked: 'Read the file.\nQuestion: Which hours?' }).question).toBe('Which hours?');
+    expect(runOutcome(notes('The sign is up', 'Question:'))).toEqual({ sentence: 'The sign is up', points: [], open: [] });
+  });
+
   it('claims nothing without a handoff', () => {
     for (const missing of [null, undefined]) expect(runOutcome(missing)).toEqual({ sentence: null, points: [], open: [] });
     expect(runOutcome(notes(''))).toEqual({ sentence: null, points: [], open: [] });

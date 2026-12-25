@@ -262,7 +262,9 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
   const [supplementEditing, setSupplementEditing] = useState(false);
   const [draftPending, setDraftPending] = useState(false);
   const [chosenPart, setChosenPart] = useState<{ card: string; part: CardPart }>();
-  const [runJump, setRunJump] = useState(0);
+  /** The card whose run somebody came for, a new object for every time. */
+  const [runJump, setRunJump] = useState<{ card: string } | null>(null);
+  const jumped = useRef<typeof runJump>(null);
   /** Another number reads again what this device has sent. */
   const [, setSentRuns] = useState(0);
   const ownText = useOwnResultText(), resultText = useTeamResultText();
@@ -305,7 +307,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
     if (!target) return;
     selectCard(target);
     if (teamReviewFocus) setReviewFocus(teamReviewFocus);
-    else if (focusStart) setRunJump(value => value + 1);
+    else setRunJump(focusStart ? { card: target } : null);
   }, [focusToken, focusCardId, teamReviewFocus?.cardId, teamReviewFocus?.requestId, teamReviewFocus?.token, selectCard]);
 
   const news = useTeamNews();
@@ -505,16 +507,18 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
   // A linked request opens the review part. Any other card, and the same card later on, starts with its details.
   const asked = !!selectedId && (reviewFocus?.cardId === selectedId || proposalFocusCardId === selectedId);
   const partKey = JSON.stringify([selectedId, asked && (reviewFocus?.requestId ?? 'proposal'), asked && reviewFocus?.token]);
-  const comesForResult = asked && !!reviewFocus && reviewFocus.requestId === selected?.lastResult?.transferId;
+  const comesForResult = asked && !!reviewFocus && !!selected && [selected.lastResult?.transferId, lastRuns.get(selected.id)?.runId].includes(reviewFocus.requestId);
   const wantedPart = chosenPart?.card === partKey ? chosenPart.part : comesForResult ? 'changes' : asked ? 'review' : 'details';
   const choosePart = (next: CardPart) => { setNotice(''); setChosenPart({ card: partKey, part: next }); };
   const executionTitle = useRef<HTMLHeadingElement>(null);
-  const showExecution = () => { choosePart('details'); setRunJump(value => value + 1); };
+  const showExecution = () => { choosePart('details'); setRunJump(selectedId ? { card: selectedId } : null); };
   useLayoutEffect(() => {
-    if (!runJump) return;
-    executionTitle.current?.focus({ preventScroll: true });
-    return executionTitle.current ? bringIntoView(executionTitle.current) : undefined;
-  }, [runJump]);
+    // Somebody who comes from a full window waits here until the board was read.
+    if (!runJump || jumped.current === runJump || selected?.id !== runJump.card || !executionTitle.current) return;
+    jumped.current = runJump;
+    executionTitle.current.focus({ preventScroll: true });
+    return bringIntoView(executionTitle.current);
+  }, [runJump, selected?.id]);
   const agents = Array.isArray(agentList) ? agentList : [];
   const sharedAgent = board && selected ? teamAgentOf(board, selected) : null;
   const agentKey = JSON.stringify([ownMemberId, selectedId, selected?.agent?.at]);
@@ -1183,7 +1187,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
               onRequested={(nextRun) => { setMemberRun((current) => current?.id === nextRun.id && current.cardId === selected.id ? nextRun : current);
                 void reload().catch((reason: unknown) => setError(errorText(reason))); }} /> : null}
             {rights.canStartAgent && ownMemberId && !offline && agentList && !isActive(visibleMemberRun) && <TeamRunHandoff key={`handoff:${ownMemberId}:${selected.id}`}
-              scope={{ workspaceId, projectId, expectedMemberId: ownMemberId }} cardId={selected.id} cardRevision={selected.revision} revision={`${visibleMemberRun?.id}:${visibleMemberRun?.state}:${selected.runningSince}`}
+              open={runJump?.card === selected.id} scope={{ workspaceId, projectId, expectedMemberId: ownMemberId }} cardId={selected.id} cardRevision={selected.revision} revision={`${visibleMemberRun?.id}:${visibleMemberRun?.state}:${selected.runningSince}`}
               canDelete={(runId) => canRequestStop || (runId === visibleMemberRun?.id && visibleMemberRun.actorId === ownMemberId)} />}
             {cutOff ? cutOff !== 'freed' && <p className="inline-note" role="status">{t(cutOff === 'waiting' ? 'cutWaiting' : visibleMemberRun?.stopRequestedAt ? 'cutStopping' : 'cutWorking')}</p>
               : pendingReport?.state ? <p className="inline-note" role="status">{pendingReport.state === 'succeeded' ? t('localEnd') : t('localFailed')} {t('pendingReport', pendingReport.runId.slice(0, 8))}</p> : null}

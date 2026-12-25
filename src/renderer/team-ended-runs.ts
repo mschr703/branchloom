@@ -24,3 +24,11 @@ export function endedRuns(board: Board, events: readonly TeamMemberRunEvent[]): 
   for (const run of reports) add(run.cardId, { ...run, at: run.updatedAt }, run.state, run.stopRequestedAt);
   return found;
 }
+
+/** The last result that somebody handed over, unless the card went on after it. One that waits stays until the owner decided. */
+export const shownResult = (card: Pick<CollaborativeTeamBoard['cards'][number], 'lastResult' | 'memberRun' | 'runningSince' | 'completedAt'>, ended?: Pick<EndedRun, 'runId' | 'at'>) => {
+  const { lastResult } = card;
+  if (!lastResult || card.memberRun || card.runningSince) return undefined;
+  if (lastResult.decision === null) return lastResult;
+  return card.completedAt || ended && ended.runId !== lastResult.runId && Date.parse(ended.at) > Date.parse(lastResult.receivedAt) ? undefined : lastResult;
+};

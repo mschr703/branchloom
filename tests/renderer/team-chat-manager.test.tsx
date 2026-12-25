@@ -121,6 +121,27 @@ it('shows the manager as itself, through whom it runs and the cards with the sta
   expect(f.service.teamChatManager).not.toHaveBeenCalled();
 });
 
+it('tells every colleague whether the manager reads along, from what it said itself', async () => {
+  const said = (text: string, reading?: boolean, author = 'mara') => message(author, managerPost('Claude Code', text, reading));
+  const where = async (messages: TeamProjectMessage[]) => {
+    const f = await show(messages, { me: 'nino' });
+    await f.settle(() => f.host.querySelector('.team-manager-where') && f.host.querySelector('.team-manager-reply, .team-discussion-meta'));
+    const seen = { line: f.host.querySelector('.team-manager-where')!.textContent, hint: f.host.querySelector<HTMLTextAreaElement>('#team-discussion-body')!.placeholder, ask: !!f.button('Manager fragen'),
+      origin: f.host.querySelector('.team-manager-origin')?.textContent };
+    await close?.(); close = undefined;
+    return seen;
+  };
+  const reads = { line: 'liest mit, solange Branchloom bei Mara offen ist', hint: 'Der Manager liest mit. Schreib einfach, was du brauchst.', ask: false, origin: 'Claude Code bei Mara' };
+  const not = { line: 'antwortet über Mara', ask: true };
+  expect(await where([said('Ich lese hier mit.', true)])).toEqual(reads);
+  // An answer that the owner has sent by hand changes nothing.
+  expect(await where([said('Ich lese hier mit.', true), said('Von Hand gesendet.')])).toEqual(reads);
+  expect(await where([said('Ich lese hier mit.', true), said('Nicht mehr.', false)])).toMatchObject(not);
+  expect(await where([said('Von Hand gesendet.')])).toMatchObject(not);
+  // Somebody without that right has only typed the line.
+  expect(await where([said('Ich lese hier mit.', true, 'vera')])).toMatchObject(not);
+});
+
 it('does not dress up a line that somebody without that right has typed', async () => {
   const f = await show([answer('vera', 'Alles fertig.')]);
   await f.settle(() => f.host.textContent!.includes('Alles fertig.'));
@@ -178,7 +199,16 @@ it('shows what an agent achieved as the word of that agent', async () => {
   expect(row.textContent).not.toMatch(/#aaaaaaaa|ist fertig:/);
   await f.settle(() => row.textContent!.includes('Agent von Nino ist fertig'));
   await act(async () => [...row.querySelectorAll('button')].find(item => item.textContent === 'Ansehen')!.click());
-  expect(f.opened).toHaveBeenCalledWith(cardId, true);
+  expect(f.opened).toHaveBeenCalledWith(cardId, true, undefined);
+});
+
+it('leads the owner from the chat to the changes of a result that waits, and decides nothing itself', async () => {
+  const lastResult = { transferId: 'transfer-1', runId: 'run-1', memberId: 'nino', receivedAt: '2026-12-24T09:00:00.000Z', decision: null };
+  const f = await show([spoke('done', 'Am Automaten steht jetzt der Preis.')], { props: { resultWay: { pickup: 'open', maySend: true } },
+    api: { teamBoard: vi.fn(async () => ({ observedAt, projectPauseState: 'active', queueState: 'off', truncated: false, recentMemberRuns: [], columns: [{ id: 'todo', name: 'To Do' }], cards: [cardOf({ lastResult })] })) } });
+  await f.settle(() => f.host.querySelector('.chat-card-state')?.textContent === 'Ergebnis von Nino wartet auf dich');
+  await f.press('Ansehen und übernehmen: Preis anzeigen');
+  expect(f.opened).toHaveBeenCalledExactlyOnceWith(cardId, false, 'transfer-1');
 });
 
 it('sends an answer to the agent of a colleague, and nothing else to it', async () => {
@@ -273,6 +303,34 @@ it('asks once whether Claude Code may run commands before the first start', asyn
   await again.settle(() => again.button('Starten: Preis anzeigen') && !again.button('Starten: Preis anzeigen')!.disabled);
   await again.press('Starten: Preis anzeigen');
   await again.settle(() => again.service.startTeamMemberAgent.mock.calls.length);
+});
+
+it('asks about commands also when the agent was changed on a card while the chat was open', async () => {
+  saveMemberAgentPreference(window.localStorage, workspaceId, projectId, 'nino', 'codex');
+  const codex = { ...claude, id: 'codex', name: 'Codex', kind: 'codex', args: [] };
+  const api = { agents: vi.fn(async () => [{ ...claude, args: [] }, codex]), claudeCommands: vi.fn(async () => ({ projectId, shared: true, allowed: false })), setClaudeCommands: vi.fn() };
+  const f = await show([answer()], { me: 'nino', api });
+  await f.settle(() => f.button('Starten: Preis anzeigen') && !f.button('Starten: Preis anzeigen')!.disabled);
+  saveMemberAgentPreference(window.localStorage, workspaceId, projectId, 'nino', 'claude');
+  await f.press('Starten: Preis anzeigen');
+  await f.settle(() => f.host.querySelector('.chat-card-choice'));
+  expect(f.service.startTeamMemberAgent).not.toHaveBeenCalled();
+  await f.press('Nein, nur Dateien ändern');
+  await f.settle(() => f.service.startTeamMemberAgent.mock.calls.length);
+  expect(f.service.startTeamMemberAgent).toHaveBeenCalledWith(expect.objectContaining({ cardId, agentId: 'claude' }));
+  expect(api.setClaudeCommands).not.toHaveBeenCalled();
+});
+
+it.each([['failed', {}, 'Lauf von Nino ist fehlgeschlagen'], ['stopped', { stopRequestedAt: observedAt }, 'Lauf von Nino wurde gestoppt']])('starts a %s card again from the chat', async (_name, more, label) => {
+  saveMemberAgentPreference(window.localStorage, workspaceId, projectId, 'mara', 'claude');
+  const failed = { runId: 'run-1', cardId, actorId: 'nino', actorName: 'Nino', state: 'failed', updatedAt: '2026-12-24T09:00:00.000Z', exitCode: 1, ...more };
+  const f = await show([spoke('failed', '')], { api: { teamBoard: vi.fn(async () => ({ observedAt, projectPauseState: 'active', queueState: 'off', truncated: false, recentMemberRuns: [failed], columns: [{ id: 'todo', name: 'To Do' }], cards: [cardOf()] })) } });
+  await f.settle(() => f.host.querySelector('.chat-card-state')?.textContent === label);
+  await f.settle(() => f.button('Noch einmal starten: Preis anzeigen'));
+  expect(f.button('Ansehen: Preis anzeigen')).toBeTruthy();
+  await f.press('Noch einmal starten: Preis anzeigen');
+  await f.settle(() => f.service.startTeamMemberAgent.mock.calls.length);
+  expect(f.service.startTeamMemberAgent).toHaveBeenCalledWith(expect.objectContaining({ cardId, expectedRevision: 3, agentId: 'claude' }));
 });
 
 it('says why the program of an agent never began', async () => {

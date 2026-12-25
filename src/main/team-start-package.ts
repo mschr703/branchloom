@@ -53,8 +53,8 @@ const chatRequest = (mayAsk: boolean, commands: boolean) => [
   'The first line under New also goes to the team chat. Make it one plain sentence in the language of the card, for people who do not read code.',
   !commands && 'If you are not allowed to run a command here, that does not make the work unfinished. Finish the change and name the command under Open.',
   mayAsk && `If you cannot go on without a decision from the people, do not guess. Stop there, keep what you have, and end the handoff with one more line:
-Question: one short question in the language of the card, with the choices if there are any
-Ask only what the card, the rules and the code do not answer, and never for permissions. The people answer in the team chat, and you go on from the state you left.`,
+Question: one short sentence in the language of the card and in everyday words, with two or three short choices, for example “Coins or stars?”
+Ask one thing only, the one that matters most now. Leave out file names, code and reasons. You can ask the next thing after the answer. Ask only what the card, the rules and the code do not answer, and never for permissions. The people answer in the team chat, and you go on from the state you left.`,
 ].filter(Boolean).join('\n');
 
 const earlierRun = ({ runId, onHost, moved, edited, ...run }: TeamEarlierRun, folder: NonNullable<MemberStart['folder']>, rework: MemberStart['rework']) => earlierRunText({ ...run, sessionId: runId, projectId: '', cardId: '',
