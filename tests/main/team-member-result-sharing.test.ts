@@ -42,6 +42,7 @@ function fixture() {
   const bundlePath = join(tmpdir(), `synthetic-${randomUUID()}`, 'result.bundle');
   let saved: PendingTeamMemberBundle | null = null;
   let canShareResult = true;
+  let noResultPickup = false;
   let savedMemberId = memberId;
   let currentRun = run;
   let remoteReceipt: MemberTransferReceipt | null = null;
@@ -76,7 +77,7 @@ function fixture() {
       workspace: async () => ({ member: { id: memberId, workspaceId,
         displayName: 'Synthetic member', role: 'developer' as const, revokedAt: null },
       projects: [{ id: projectId, name: 'Synthetic project', canEditDraft: true,
-        canManageTask: false, canStartAgent: true, canShareResult }] }),
+        canManageTask: false, canStartAgent: true, canShareResult }], ...(noResultPickup && { noResultPickup }) }),
       memberRunForCard: async () => currentRun,
       memberResultReceipt,
       uploadMemberResult,
@@ -93,6 +94,7 @@ function fixture() {
     uploadMemberResult, memberResultReceipt, discardBundle,
     pending: () => saved, setReceipt: (value: MemberTransferReceipt | null) => { remoteReceipt = value; },
     setShareRight: (value: boolean) => { canShareResult = value; },
+    setNoPickup: (value: boolean) => { noResultPickup = value; },
     setSavedMember: (value: string) => { savedMemberId = value; },
     setRun: (value: typeof run) => { currentRun = value; },
     setCorrupt: (value: boolean) => { corrupt = value; },
@@ -151,6 +153,21 @@ it('blocks revoked sharing rights and stale or edited worktrees, while allowing 
   expect(f.uploadMemberResult).not.toHaveBeenCalled();
   await f.sharing.cancel({ ...f.target, transferId: f.manifest.transferId });
   expect(await f.sharing.pending(f.target)).toBeNull();
+});
+
+it('neither packs nor sends a result that nobody could pick up, but still finds one that arrived earlier', async () => {
+  const f = fixture(), transfer = { ...f.target, transferId: f.manifest.transferId };
+  f.setNoPickup(true);
+  await expect(f.sharing.prepare({ ...f.target, confirmedHeadCommit: f.manifest.headCommit })).rejects.toThrow('Nobody can pick up results in this cloud project yet.');
+  expect(f.buildBundle).not.toHaveBeenCalled();
+  f.setNoPickup(false);
+  await f.sharing.prepare({ ...f.target, confirmedHeadCommit: f.manifest.headCommit });
+  f.setNoPickup(true);
+  await expect(f.sharing.send(transfer)).rejects.toThrow('Nobody can pick up results in this cloud project yet.');
+  expect(f.uploadMemberResult).not.toHaveBeenCalled();
+  expect(await f.sharing.pending(f.target)).toEqual(f.manifest);
+  f.setReceipt(f.receipt);
+  expect(await f.sharing.send(transfer)).toEqual(f.receipt);
 });
 
 it('rejects a different saved member, wrong run and corrupt package without uploading', async () => {

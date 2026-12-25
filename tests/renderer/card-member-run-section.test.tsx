@@ -30,7 +30,7 @@ it('shows an uncertain member run and requires an explicit checked owner reason 
     const details = host.querySelector('details')!;
     expect(details.textContent).toContain('Agent auf Mitgliedergerät');
     expect(hostedTeamMemberRunCollisions).toHaveBeenCalledWith({ projectId, runId });
-    expect(details.textContent).toContain('Pfadvergleich ist noch unvollständig');
+    expect(details.textContent).not.toContain('Dieselben Dateien');
     await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')); });
     const button = [...host.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent === 'Karte nach Prüfung freigeben')!;
     expect(button.disabled).toBe(true);
@@ -45,7 +45,7 @@ it('shows an uncertain member run and requires an explicit checked owner reason 
     await act(async () => { button.click(); });
     expect(resolveHostedTeamMemberRun).toHaveBeenCalledWith({ projectId, runId,
       reason: 'Member confirmed the local process ended safely.' });
-    expect(host.textContent).toContain('Lauf fehlgeschlagen');
+    expect(host.textContent).toContain('Fehlgeschlagen');
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
 
@@ -73,8 +73,8 @@ it('asks before requesting a cooperative stop and keeps the run pending until th
     expect(requestHostedTeamMemberRunStop).not.toHaveBeenCalled();
     await act(async () => { stop().click(); });
     expect(requestHostedTeamMemberRunStop).toHaveBeenCalledWith({ projectId, runId, mutationId: expect.any(String) });
-    expect(host.textContent).toContain('Stopp angefordert · wartet auf Mitglied');
-    expect(host.textContent).toContain('Karte bleibt belegt');
+    expect(host.textContent).toContain('Stopp angefragt');
+    expect(host.textContent).toContain('bleibt die Karte belegt');
     expect(stop()).toBeUndefined();
   } finally { confirm.mockRestore(); await act(async () => { root.unmount(); }); host.remove(); }
 });

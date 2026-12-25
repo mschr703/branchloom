@@ -697,6 +697,7 @@ const labels = {
     ru: 'Нет сообщений об активном запуске',
   },
   memberAgent: { de: 'Agent von {0}', en: 'Agent for {0}', fr: 'Agent de {0}', 'zh-CN': '{0} 的智能体', ru: 'Агент участника {0}' },
+  runDone: { de: 'Fertig', en: 'Finished', fr: 'Terminé', 'zh-CN': '已完成', ru: 'Готово' },
   hostReport: { de: 'Hostlauf gemeldet', en: 'Host run reported', fr: 'Exécution signalée sur l’hôte', 'zh-CN': '已上报主机运行', ru: 'Получен отчёт о запуске на хосте' },
   last: { de: 'Letzter Stand', en: 'Last known status', fr: 'Dernier état connu', 'zh-CN': '上次状态', ru: 'Последний статус' },
   activity: { de: 'Aktivität auf dieser Karte', en: 'Activity on this card', fr: 'Activité sur cette carte', 'zh-CN': '此卡片上的活动', ru: 'Действия в этой карточке' },

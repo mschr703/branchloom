@@ -199,6 +199,24 @@ it('applies the member source filter to coordinator events as well as run rows',
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
 
+it('does not call a run that somebody stopped a failure', async () => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  const run = { runId: uuid('000000000077'), cardId: cards[0]!.id, actorId: colleague, actorName: 'Nino' };
+  const event = { ...run, projectId: uuid('000000000008'), cardTitle: 'Own task' };
+  try {
+    await act(async () => { root.render(<TeamMemberActivityDock cards={[{ ...cards[0]!, memberRun: null }]} recentMemberRuns={[{ ...run, state: 'failed', updatedAt: '2026-11-29T10:31:00.000Z', exitCode: 1 }]}
+      events={[{ ...event, sequence: 1, actorName: 'Mara', kind: 'stop_requested', occurredAt: '2026-11-29T10:30:00.000Z' },
+        { ...event, sequence: 2, kind: 'failed', occurredAt: '2026-11-29T10:31:00.000Z' }]}
+      observedAt="2026-11-29T10:31:00.000Z" ownMemberId={own} onOpenCard={() => undefined} />); });
+    await openDock(host);
+    expect(host.querySelector('.team-member-activity-report')?.textContent).toContain('Gestoppt');
+    expect(host.querySelector('.team-member-event')?.textContent).toContain('Gestoppt · Nino');
+    expect(host.textContent).not.toMatch(/Fehl/);
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});
+
 it('shows the event date so identical clock times on different days remain distinguishable', async () => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const host = document.createElement('div'); document.body.append(host);

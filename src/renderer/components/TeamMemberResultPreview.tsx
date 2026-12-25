@@ -1,119 +1,154 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Check, Send } from 'lucide-react';
+import type { OwnResultDiff } from '../../main/own-result-diff';
 import type { TeamMemberResultPreview as Preview } from '../../main/team-member-result-preview';
-import type { MemberTransferManifest, MemberTransferReceipt } from '../../main/team-member-transfer-store';
+import type { MemberTransferManifest } from '../../main/team-member-transfer-store';
+import type { CardDiffView, ExpandCardDiff } from '../../shared/diff-review';
 import { failureText } from '../failure-text';
-import { useTeamWorkText, type TeamWorkPhrase } from './team-work-phrases-language';
+import { rememberSentResult, sentResult } from '../sent-results';
+import { useOwnResultText } from './own-result-language';
+import { DiffComparison } from './ReviewDiffPanel';
+import './adoption-bar.css';
 import './team-member-result-preview.css';
-const shortHash = (hash: string) => hash.slice(0, 8);
 
-/** An explicitly requested inspection of the member's local Git shape, never a transfer. */
-export function TeamMemberResultPreview({ workspaceId, projectId, cardId, runId, canShareResult }: {
-  workspaceId: string; projectId: string; cardId: string; runId: string; canShareResult: boolean;
+/** Work in the folder that no commit holds yet. Sending saves exactly what `seen` names. */
+type Open = { paths: string[]; more: boolean; seen: string };
+type Read = Preview & { open?: Open };
+type Step = 'loading' | 'ready' | 'sending' | 'interrupted' | 'moved' | 'sent';
+
+/** What stands between a result and its owner, apart from the result itself. */
+export interface HandoverRights {
+  /** Name of the owner, or `null` when the member of the run owns the team. */
+  owner: string | null;
+  mayShare: boolean;
+  /** The cloud cannot hand results over yet. */
+  noPickup: boolean;
+  offline: boolean;
+}
+
+/** The one line on top of the card that says what comes next after an own run. */
+export function OwnResultNotice({ runId, rights, open, onOpen }: { runId: string; rights: HandoverRights; open: boolean; onOpen: () => void }) {
+  const t = useOwnResultText(), { owner } = rights;
+  const sent = sentResult(runId), sendable = owner !== null && rights.mayShare && !rights.noPickup;
+  // The bar of the open result says the rest.
+  if (open) return <div className="own-result-notice" role="status"><p>{t('Dein Agent ist fertig.')}</p></div>;
+  return <div className="own-result-notice" role="status">
+    <p>{sent ? <span className="adoption-done"><Check size={16} aria-hidden />{owner === null ? t('Liegt zum Übernehmen bereit') : t('Ergebnis an {0} gesendet', owner)}</span>
+      : sendable ? t('Dein Agent ist fertig. Sieh dir das Ergebnis an und schick es an {0}.', owner) : t('Dein Agent ist fertig. Sieh dir an, was er geändert hat.')}</p>
+    <button type="button" className={sent ? 'text-button' : 'primary-button'} onClick={onOpen}>{t('Ergebnis ansehen')}</button>
+  </div>;
+}
+
+/** An own run on this device: what it changed, and the one click that sends exactly this to the owner. */
+export function TeamMemberResultPreview({ workspaceId, projectId, cardId, runId, rights, active, onSent }: {
+  workspaceId: string; projectId: string; cardId: string; runId: string; rights: HandoverRights;
+  /** Nothing is read before somebody looks. */
+  active: boolean; onSent?: () => void;
 }) {
-  const t = useTeamWorkText();
-  const [preview, setPreview] = useState<Preview | null>(null);
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
+  const t = useOwnResultText(), { owner } = rights;
+  const target = useMemo(() => ({ workspaceId, projectId, cardId, runId }), [workspaceId, projectId, cardId, runId]);
+  const [seen, setSeen] = useState(active);
+  const [round, setRound] = useState(0);
+  const [step, setStep] = useState<Step>(sentResult(runId) ? 'sent' : 'loading');
+  const [preview, setPreview] = useState<Read | null>(null);
+  /** `undefined` while it is read, `null` once it could not be read. */
+  const [diff, setDiff] = useState<OwnResultDiff | null>();
   const [pending, setPending] = useState<MemberTransferManifest | null>(null);
-  const [receipt, setReceipt] = useState<MemberTransferReceipt | null>(null);
-  const [shareError, setShareError] = useState('');
-  const [shareBusy, setShareBusy] = useState(false);
-  const [diffReviewed, setDiffReviewed] = useState(false);
-  const [cancelPrompt, setCancelPrompt] = useState(false);
-  const [shareNotice, setShareNotice] = useState<TeamWorkPhrase | ''>('');
+  const [error, setError] = useState('');
+  const working = useRef(false);
+  useEffect(() => { if (active) setSeen(true); }, [active]);
 
   useEffect(() => {
-    let active = true;
-    void window.studio.pendingTeamMemberResultShare({ workspaceId, projectId, cardId, runId })
-      .then((result) => { if (active) setPending(result); })
-      .catch((reason: unknown) => { if (active) setShareError(failureText(reason)); });
-    return () => { active = false; };
-  }, [workspaceId, projectId, cardId, runId]);
+    if (!seen) return;
+    let current = true;
+    void Promise.all([window.studio.previewTeamMemberResult(target), window.studio.pendingTeamMemberResultShare(target)]).then(([read, saved]) => {
+      if (!current) return;
+      if (read.runId !== runId || read.cardId !== cardId) throw new Error('This member result is unavailable on this device.');
+      setPreview(read); setPending(saved); setError('');
+      setStep(sentResult(runId) ? 'sent' : saved ? 'interrupted' : 'ready');
+    }).catch((reason: unknown) => { if (current) setError(failureText(reason)); });
+    return () => { current = false; };
+  }, [seen, target, runId, cardId, round]);
 
-  const target = (transferId: string) => ({ workspaceId, projectId, cardId, runId, transferId });
-  const shareAction = async (action: () => Promise<void>) => {
-    setShareBusy(true); setShareError(''); setShareNotice('');
-    try { await action(); } catch (reason) { setShareError(failureText(reason)); }
-    finally { setShareBusy(false); }
-  };
+  const source = useMemo(() => ({
+    read: (view: CardDiffView) => window.studio.previewOwnResultDiff({ ...target, view }),
+    expand: (input: Omit<ExpandCardDiff, 'cardId'>) => window.studio.expandOwnResultDiff({ ...target, ...input }),
+  // Another round is another source, so the comparison reads again as well.
+  }), [target, round]);
+  const again = () => { setStep('loading'); setError(''); setPreview(null); setDiff(undefined); setRound(value => value + 1); };
 
-  const inspect = async () => {
-    setLoading(true); setError(''); setPreview(null);
-    try {
-      const result = await window.studio.previewTeamMemberResult({ workspaceId, projectId, cardId, runId });
-      if (result.runId !== runId || result.cardId !== cardId) throw new Error('Die Vorschau passt nicht zu dieser Karte und diesem Lauf.');
-      setPreview(result);
-    } catch (reason) { setError(failureText(reason)); }
-    finally { setLoading(false); }
-  };
+  async function act(work: () => Promise<void>, otherwise: Step) {
+    if (working.current) return;
+    working.current = true; setError('');
+    try { await work(); } catch (reason) {
+      const text = failureText(reason);
+      if (/changed after inspection/.test(text)) setStep('moved');
+      else { setStep(otherwise); setError(text); }
+    } finally { working.current = false; }
+  }
+  async function deliver(manifest: MemberTransferManifest) {
+    // Asks for a receipt first, so a package that already arrived is not sent again.
+    const receipt = await window.studio.sendTeamMemberResultShare({ ...target, transferId: manifest.transferId });
+    rememberSentResult(runId, receipt.receivedAt);
+    setPending(null); setStep('sent'); onSent?.();
+  }
+  const send = (shown: OwnResultDiff) => { setStep('sending'); void act(async () => {
+    const wanted = { ...target, confirmedHeadCommit: shown.headCommit, ...(shown.open && { confirmedOpen: shown.open }) };
+    const manifest = await window.studio.prepareTeamMemberResultShare(wanted);
+    setPending(manifest);
+    // From here on there is a package, so another try has to send this one.
+    await deliver(manifest).catch((reason: unknown) => { setStep('interrupted'); setError(failureText(reason)); });
+  }, 'ready'); };
+  const retry = (manifest: MemberTransferManifest) => { setStep('sending'); void act(() => deliver(manifest), 'interrupted'); };
+  const discard = (manifest: MemberTransferManifest) => void act(async () => {
+    await window.studio.cancelTeamMemberResultShare({ ...target, transferId: manifest.transferId });
+    setPending(null); again();
+  }, 'interrupted');
 
-  const openWorktree = async () => {
-    setError('');
-    try {
-      const path = await window.studio.openTeamMemberWorktree({ workspaceId, projectId, cardId, runId });
-      if (!path) throw new Error('Der lokale Worktree dieses Laufs ist nicht verfügbar.');
-    } catch (reason) { setError(failureText(reason)); }
-  };
+  if (!seen) return null;
+  const nothing = !!diff && !diff.files.length;
+  const blockers = preview && !preview.eligibleForContentReview ? preview.blockers : [];
+  let text: ReactNode, note: ReactNode, buttons: ReactNode;
+  const primary = (label: string, onClick?: () => void) => <button type="button" className="primary-button" disabled={!onClick} onClick={onClick}><Send size={15} aria-hidden />{label}</button>;
+  const sendLabel = owner === null ? t('Zum Übernehmen bereitlegen') : t('An {0} senden', owner);
+  if (step === 'sent') {
+    text = <span className="adoption-done"><Check size={16} aria-hidden />{owner === null ? t('Liegt zum Übernehmen bereit') : t('Ergebnis an {0} gesendet', owner)}</span>;
+    note = owner === null ? t('Du findest es im Team unter „Entscheidungen“.') : t('{0} kann es jetzt ansehen und übernehmen.', owner);
+  } else if (rights.noPickup) {
+    text = t('In diesem Cloud-Projekt kann noch niemand Ergebnisse abholen.');
+    note = t('Das kommt mit dem nächsten Update des Teamservers. Dein Ergebnis bleibt auf diesem Gerät.');
+  } else if (step === 'sending') {
+    text = t('Ergebnis wird gesendet …'); buttons = primary(sendLabel);
+  } else if (rights.offline) {
+    text = t('Senden geht wieder, sobald der Teamserver erreichbar ist.');
+  } else if (!rights.mayShare) {
+    text = t('Du darfst hier noch keine Ergebnisse senden.');
+    if (owner !== null) note = t('{0} kann es dir unter „Team → Mitglieder“ erlauben.', owner);
+  } else if (step === 'interrupted' && pending) {
+    text = t('Das Senden wurde unterbrochen.');
+    note = t('Ein neuer Versuch sendet genau dieses Ergebnis, auch wenn es schon angekommen ist, nur einmal.');
+    buttons = <>{primary(t('Nochmal versuchen'), () => retry(pending))}<button type="button" className="text-button" onClick={() => discard(pending)}>{t('Abbrechen')}</button></>;
+  } else if (step === 'moved') {
+    text = t('Seit du das Ergebnis geöffnet hast, hat sich etwas geändert. Sieh es dir noch einmal an.');
+    buttons = <button type="button" className="primary-button" onClick={again}>{t('Neu laden')}</button>;
+  } else if (nothing) text = t('Dein Agent hat nichts geändert.');
+  else if (blockers.length) text = t('So lässt sich das Ergebnis noch nicht senden.');
+  else if (preview && diff) {
+    text = owner === null ? t('Passt alles? Dann leg es zum Übernehmen bereit.') : t('Passt alles? Dann geht das Ergebnis jetzt an {0}.', owner);
+    if (preview.open) note = preview.open.more ? t('Mehr als {0} Dateien sind noch nicht in Git gesichert. Das macht Branchloom vor dem Senden.', preview.open.paths.length) : t('{0} {0|Datei ist|Dateien sind} noch nicht in Git gesichert. Das macht Branchloom vor dem Senden.', preview.open.paths.length);
+    buttons = primary(sendLabel, () => send(diff));
+  } else text = error || diff === null ? null : t('Das Ergebnis wird gelesen …');
 
-  return <section className="team-member-result-preview" aria-label={t('Lokale Ergebnisvorschau')}>
-    <div className="team-member-result-preview-entry"><div><strong>{t('Lokales Ergebnis')}</strong>
-      <p>{t('Git-Stand dieses Laufs auf deinem Gerät ansehen. Es wird kein Code hochgeladen.')}</p></div>
-      <button type="button" className="text-button" disabled={loading} onClick={() => void inspect()}>
-        {loading ? t('Prüfe…') : preview ? t('Erneut prüfen') : t('Ergebnis ansehen')}
-      </button></div>
-    {error ? <p className="inline-error" role="alert">{t('Lokale Vorschau nicht verfügbar: {0}', t.message(error))}</p> : null}
-    {preview ? <div className="team-member-result-preview-details" role="region" aria-label={t('Git-Ergebnis')}>
-      <button type="button" className="text-button" onClick={() => void openWorktree()}>{t('Worktree zum Diff prüfen öffnen')}</button>
-      <dl className="team-member-result-preview-meta">
-        <div><dt>{t('Branch')}</dt><dd><code>{preview.branch ?? t('Kein Branch')}</code></dd></div>
-        <div><dt>{t('Basis → Stand')}</dt><dd><code title={preview.baseCommit}>{shortHash(preview.baseCommit)}</code><span aria-hidden="true"> → </span><code title={preview.headCommit}>{shortHash(preview.headCommit)}</code></dd></div>
-      </dl>
-      <div className="team-member-result-preview-list"><h4>{t('Commits')} <span>{preview.commitCount}</span></h4>
-        {preview.commits.length ? <ol>{preview.commits.map((commit) => <li key={commit.hash}><code>{shortHash(commit.hash)}</code><span>{commit.subject}</span></li>)}</ol> : <p>{t('Keine Commits seit der reservierten Basis.')}</p>}
-        {preview.commitsTruncated ? <small>{t('Nur die ersten {0} Commits werden gezeigt.', preview.commits.length)}</small> : null}</div>
-      <div className="team-member-result-preview-list"><h4>{t('Geänderte Dateien')} <span>{preview.changedPaths.length}{preview.pathsTruncated ? '+' : ''}</span></h4>
-        {preview.changedPaths.length ? <ul>{preview.changedPaths.map((path) => <li key={path}><code>{path}</code></li>)}</ul> : <p>{t('Keine geänderten Dateien gefunden.')}</p>}
-        {preview.pathsTruncated ? <small>{t('Die Dateiliste ist begrenzt.')}</small> : null}</div>
-      {preview.blockers.length ? <div className="team-member-result-preview-blockers" role="note"><strong>{t('Vor einer Weitergabe klären')}</strong>
-        <ul>{preview.blockers.map((blocker) => <li key={blocker}>{t.message(blocker)}</li>)}</ul></div> :
-        <p className="team-member-result-preview-check">{t('Die lokale Git-Struktur erfüllt die Vorprüfungen. Inhalte und Diff sind nicht geprüft.')}</p>}
-      <p className="team-member-result-preview-boundary">{t('Diese Vorschau allein lädt nichts hoch und startet weder Review noch Merge.')}</p>
-    </div> : null}
-    {receipt ? <p className="team-member-result-share-receipt" role="status">{t('Dieses Paket ist beim Team-Host eingegangen. Es wartet dort auf eine gesonderte Prüfung; kein Merge wurde gestartet.')}</p> : null}
-    {pending ? <div className="team-member-result-share" aria-label={t('Vorbereitete Ergebnisübergabe')}>
-      <strong>{t('Vorbereitet für die Weitergabe')}</strong>
-      <p>{t.rich('Stand {0}', <code>{shortHash(pending.headCommit)}</code>)} · {t('{0} Dateien', pending.changedPaths.length)} · {t('{0} KiB. Das Paket liegt bis zur Bestätigung nur auf deinem Gerät.', (pending.bundleBytes / 1024).toFixed(0))}</p>
-      <label className="team-member-result-share-check"><input type="checkbox" checked={diffReviewed} disabled={shareBusy || !canShareResult}
-        onChange={(event) => setDiffReviewed(event.currentTarget.checked)} />{t('Ich habe den vollständigen Diff im lokalen Worktree geprüft und will diesen Code an den Team-Host senden.')}</label>
-      <div className="team-member-result-share-actions">
-        {canShareResult ? <button type="button" className="primary-button" disabled={shareBusy || !diffReviewed} onClick={() => void shareAction(async () => {
-          const result = await window.studio.sendTeamMemberResultShare(target(pending.transferId));
-          setReceipt(result); setPending(null); setDiffReviewed(false);
-        })}>{shareBusy ? t('Prüfe…') : t('Dieses Paket senden')}</button> : <span>{t('Für die Übertragung fehlt das Projektrecht.')}</span>}
-        <button type="button" className="text-button" disabled={shareBusy} onClick={() => void shareAction(async () => {
-          const result = await window.studio.checkTeamMemberResultShareReceipt(target(pending.transferId));
-          if (result) { setReceipt(result); setPending(null); setDiffReviewed(false); }
-          else setShareNotice('Für diese Transfer-ID liegt noch keine Host-Quittung vor. Dasselbe Paket kann erneut gesendet werden.');
-        })}>{t('Empfang prüfen')}</button>
-        {!cancelPrompt ? <button type="button" className="text-button" disabled={shareBusy} onClick={() => setCancelPrompt(true)}>{t('Paket verwerfen')}</button> : <>
-          <button type="button" className="text-button" disabled={shareBusy} onClick={() => void shareAction(async () => {
-            await window.studio.cancelTeamMemberResultShare(target(pending.transferId));
-            setPending(null); setDiffReviewed(false); setCancelPrompt(false);
-          })}>{t('Verwerfen bestätigen')}</button>
-          <button type="button" className="text-button" disabled={shareBusy} onClick={() => setCancelPrompt(false)}>{t('Zurück')}</button>
-        </>}
-      </div>
-    </div> : null}
-    {!pending && !receipt && preview?.eligibleForContentReview ? <div className="team-member-result-share">
-      <strong>{t('Ergebnis weitergeben')}</strong>
-      <p>{t('Branchloom prüft zuerst den committed Inhalt und bereitet ein begrenztes Git-Paket vor. Bekannte Geheimnisse sperren die Weitergabe; die Prüfung kann unbekannte Geheimnisse nicht ausschließen.')}</p>
-      {canShareResult ? <button type="button" className="text-button" disabled={shareBusy} onClick={() => void shareAction(async () => {
-        const manifest = await window.studio.prepareTeamMemberResultShare({ workspaceId, projectId, cardId, runId,
-          confirmedHeadCommit: preview.headCommit, confirmedOpen: preview.open?.seen });
-        setPending(manifest);
-      })}>{shareBusy ? t('Prüfe…') : t('Weitergabe vorbereiten')}</button> : <p>{t('Der Owner kann dir unter „Team → Mitglieder“ das Teilen von Ergebnissen erlauben.')}</p>}
-    </div> : null}
-    {shareNotice ? <p className="inline-note" role="status">{t(shareNotice)}</p> : null}
-    {shareError ? <p className="inline-error" role="alert">{t('Ergebnisübergabe: {0}', t.message(shareError))}</p> : null}
+  const folder = step !== 'interrupted' && preview && <button type="button" className="text-button" onClick={() => void window.studio.openTeamMemberWorktree(target)
+    .then(path => { if (!path) throw new Error('The member run worktree is unavailable on this device.'); }).catch((reason: unknown) => setError(failureText(reason)))}>{t('Ordner öffnen')}</button>;
+  return <section className="card-changes own-result" aria-label={t('Dein Ergebnis')}>
+    <div className="adoption-bar" data-step={step}>
+      <p role="status">{text}{note && <small>{note}</small>}</p>
+      <span className="adoption-buttons">{folder}{buttons}</span>
+    </div>
+    {error && <p className="inline-error" role="alert">{t.message(error)}</p>}
+    {!nothing && blockers.length > 0 && step === 'ready' && <ul className="own-result-blockers">{blockers.map(blocker => <li key={blocker}>{t.message(blocker)}</li>)}</ul>}
+    {preview && <DiffComparison title={t('Was dein Agent geändert hat')} hint="" source={source} scopes={[]} onShown={setDiff}
+      describe={() => ({ summary: '', warning: null, empty: t('Dein Agent hat nichts geändert.') })} explain={reason => t.message(reason)} />}
   </section>;
 }

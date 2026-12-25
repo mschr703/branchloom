@@ -23,6 +23,8 @@ export interface PendingTeamMemberReport {
   changedPaths: string[];
   managerProof?: import('../shared/team-manager-coordination').TeamManagerProof;
   handoff?: TeamRunNotes;
+  /** The member stopped the own agent. Without this the team would read the end as a failure. */
+  stopped?: true;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -53,7 +55,7 @@ function checked(value: unknown): PendingTeamMemberReport {
     runId: item.runId!, actorId: item.actorId!, deviceId: item.deviceId!, state: item.state!,
     exitCode: item.exitCode!, changedPaths: [...item.changedPaths],
     ...(item.managerProof ? { managerProof: { ...item.managerProof, keys: [...item.managerProof.keys] } } : {}),
-    ...(item.handoff && { handoff: checkedRunNotes(item.handoff) }) };
+    ...(item.handoff && { handoff: checkedRunNotes(item.handoff) }), ...(item.stopped === true && item.state === 'failed' && { stopped: true as const }) };
 }
 
 /** Local, encrypted terminal-report intent. It has no reserve, claim, or CLI launch operation. */

@@ -1,4 +1,5 @@
-import type { LanguagePreference } from '../language';
+import { languageLocale, type LanguagePreference } from '../language';
+import type { EndedRun } from '../team-ended-runs';
 import { boardLabels, boardCount } from '../board-language';
 import { useId, useRef, useState } from 'react';
 import { ArrowUpRight, Bot, ChevronDown } from 'lucide-react';
@@ -131,12 +132,23 @@ export function CardPresenceLines({ cardId, people, members, english = false, la
   </span>;
 }
 
-export function CardRunReport({ card, observedAt, offline, members, language = 'de' }: {
-  language?: LanguagePreference;
+/** How the last run ended, as long as nothing more recent is known about the card. */
+export const shownEnd = (card: Card, ended?: EndedRun): EndedRun | undefined =>
+  card.memberRun || card.runningSince || card.completedAt ? undefined : ended;
+
+export function CardRunReport({ card, ended, observedAt, offline, members, language = 'de' }: {
+  language?: LanguagePreference; ended?: EndedRun;
   card: Card; observedAt: string; offline: boolean; members: Roster;
 }) {
   const t = boardLabels(language);
-  const run = card.memberRun;
+  const run = card.memberRun, end = shownEnd(card, ended);
+  if (end) {
+    const report = t('memberAgent', end.actorName) + ' · ' + t(end.state === 'succeeded' ? 'runDone' : end.state);
+    return <>
+      <span className="team-member-avatar remote-card-bot" aria-hidden="true" data-color={projectMemberColor(end.actorId, members)}><Bot size={14} /></span>
+      <span title={report + ' · ' + new Date(end.at).toLocaleString(languageLocale(language), { dateStyle: 'medium', timeStyle: 'short' })}>{offline ? t('last') + ' · ' : ''}{report}</span>
+    </>;
+  }
   if (!run && !card.runningSince) return <>{card.completedAt ? t('done') : t('noRun')}</>;
   const report = run ? t('memberAgent', run.actorName) + ' · ' + memberRunReportLabel(run.state, run.updatedAt, observedAt, run.stopRequestedAt, language)
     : t('hostReport');
@@ -156,15 +168,15 @@ export function OpenCardPeople({ people = [], members, language }: { people?: Te
   </span>;
 }
 
-/** A run that a device reports for the open card. */
-export function OpenCardActivity({ card, observedAt, members, onOpenRun, language = 'de' }: {
-  language?: LanguagePreference;
+/** A run that a device reports for the open card, or how the last one ended. */
+export function OpenCardActivity({ card, ended, observedAt, members, onOpenRun, language = 'de' }: {
+  language?: LanguagePreference; ended?: EndedRun;
   card: Card; observedAt: string; members: Roster; onOpenRun?: () => void;
 }) {
-  if (!card.memberRun && !card.runningSince) return null;
+  if (!card.memberRun && !card.runningSince && !shownEnd(card, ended)) return null;
   return <div className="remote-open-card-activity" role="group" aria-label={boardLabels(language)('activity')}>
     <div className="remote-open-card-run" data-report={reportedCardState(card, observedAt, false)}>
-      <CardRunReport language={language} card={card} observedAt={observedAt} offline={false} members={members} />
+      <CardRunReport language={language} card={card} ended={ended} observedAt={observedAt} offline={false} members={members} />
       {onOpenRun && <button type="button" className="text-button" onClick={onOpenRun}>{cardDetailLabels(language)('toExecution')}</button>}
     </div>
   </div>;

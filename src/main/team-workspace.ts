@@ -40,6 +40,7 @@ import { runEvidence, saveRunEvidence } from './team-run-evidence';
 import { teamRunGate, TEAM_RUN_BLOCKED } from './team-run-gate';
 import { isCardReference, REFERENCE_LOCKED } from './card-reference-lock';
 import { teamRepositories } from './project-repository-store';
+import type { EndedMemberRun } from './team-remote-client';
 import { checkedRunRepository, readRunRepository, repositoryChanged, repositoryRequired,
   requireRunRepository, saveRunRepository, type RunRepository } from './project-repository-run';
 import { checkTeamFollowStart } from './team-follow-start';
@@ -891,7 +892,7 @@ export function claimTeamMemberRun(store: StudioStore, input: { credential: stri
 /** Only the owning member/device reports a bounded outcome; raw CLI output never reaches the coordinator. */
 export function reportTeamMemberRun(store: StudioStore, input: { credential: string; projectId: string;
   runId: string; deviceId: string; state: 'running' | 'succeeded' | 'failed';
-  exitCode?: number | null; changedPaths?: string[]; managerProof?: TeamManagerProof; handoff?: unknown }, now = new Date()): TeamMemberRun {
+  exitCode?: number | null; changedPaths?: string[]; managerProof?: TeamManagerProof; handoff?: unknown; stopped?: boolean }, now = new Date()): TeamMemberRun {
   if (!['running', 'succeeded', 'failed'].includes(input.state) ||
     (input.managerProof !== undefined && (input.state !== 'succeeded' || !validManagerProof(input.managerProof))) ||
     (input.state === 'succeeded' && input.exitCode !== 0) ||
@@ -960,6 +961,11 @@ export function reportTeamMemberRun(store: StudioStore, input: { credential: str
     const notes = input.state === 'running' || row.base_revision < 0 || coordinationForCard(store, row.card_id) ? null : keptRunNotes(input.handoff);
     store.db.prepare(`UPDATE team_member_runs SET state = ?, updated_at = ?, exit_code = ?, changed_paths_json = ?, handoff_json = ? WHERE id = ?`)
       .run(input.state, timestamp, input.exitCode ?? null, JSON.stringify(paths), notes, row.id);
+    if (input.state === 'failed' && input.stopped === true && !row.stop_requested_at) {
+      // The member stopped the own agent. That needs no right to manage the card, and it is no failure.
+      store.db.prepare('UPDATE team_member_runs SET stop_requested_at = ?, stop_requested_by = ? WHERE id = ?').run(timestamp, row.actor_id, row.id);
+      recordMemberRunEvent(store.db, row, 'stop_requested', timestamp);
+    }
     recordMemberRunEvent(store.db, row, input.state, timestamp);
     const result = memberRun(store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(row.id) as TeamMemberRunRow);
     if (row.base_revision >= 0 && row.state === 'running' && result.state === 'succeeded')
@@ -979,6 +985,17 @@ export function settleReviewedSupplement(store: StudioStore, projectId: string, 
     WHERE r.project_id=? AND r.id=? AND r.state='succeeded' AND r.updated_at<=s.reviewed_at`)
     .get(reviewedAt, projectId, runId) as TeamMemberRunRow | undefined;
   if (row) settleMemberReview(store, memberRun(row), moveTeamCardPosition, reviewedAt);
+}
+
+/** How the last run of each card ended. */
+export function lastEndedRuns(db: Database.Database, projectId: string, cardIds: readonly string[]): Map<string, EndedMemberRun> {
+  if (!cardIds.length) return new Map();
+  const rows = db.prepare(`SELECT run.card_id AS cardId, run.id AS runId, run.actor_id AS actorId, member.display_name AS actorName, run.state,
+      MAX(run.updated_at) AS updatedAt, run.exit_code AS exitCode, run.stop_requested_at AS stopRequestedAt
+    FROM team_member_runs run JOIN team_members member ON member.id = run.actor_id
+    WHERE run.project_id = ? AND run.state IN ('succeeded','failed') AND run.card_id IN (${cardIds.map(() => '?').join(',')})
+    GROUP BY run.card_id`).all(projectId, ...cardIds) as Array<Omit<EndedMemberRun, 'stopRequestedAt'> & { cardId: string; stopRequestedAt: string | null }>;
+  return new Map(rows.map(({ cardId, stopRequestedAt, ...run }) => [cardId, { ...run, ...(stopRequestedAt && { stopRequestedAt }) }]));
 }
 
 /** A durable request, not proof that another device has stopped its process. */

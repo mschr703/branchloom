@@ -5,7 +5,8 @@ import type { CollaborativeTeamBoard } from '../../src/main/team-remote-client';
 import { CardDisclosurePanel } from '../../src/renderer/components/CardDisclosurePanel';
 import { TeamCoordinationPanel } from '../../src/renderer/components/TeamCoordinationPanel';
 import { TeamHandoffPreview } from '../../src/renderer/components/TeamHandoffPreview';
-import { TeamMemberResultPreview } from '../../src/renderer/components/TeamMemberResultPreview';
+import { ownResultText } from '../../src/renderer/components/own-result-language';
+import { OwnResultNotice, TeamMemberResultPreview, type HandoverRights } from '../../src/renderer/components/TeamMemberResultPreview';
 import { TeamMemberReviewInbox } from '../../src/renderer/components/TeamMemberReviewInbox';
 import { TeamMemberReviewRoutePanel } from '../../src/renderer/components/TeamMemberReviewRoutePanel';
 import { TeamPlanBundleComposer } from '../../src/renderer/components/TeamPlanBundleComposer';
@@ -129,34 +130,46 @@ it('says in German why a received result cannot be opened', async () => {
   expect(host.querySelector('[role=alert]')?.textContent).toContain('Im Review-Checkout gibt es lokale Änderungen.');
 });
 
-const local = { runId, cardId, baseCommit: base, headCommit: head, branch: null, commitCount: 1, commits: [{ hash: head, subject: 'Beete für März' }], commitsTruncated: true, changedPaths: ['src/beds.ts'], pathsTruncated: true, blockers: [], eligibleForContentReview: true };
-const Result = ({ share = true }: { share?: boolean }) => <TeamMemberResultPreview {...scope} cardId={cardId} runId={runId} canShareResult={share} />;
+const local = { runId, cardId, baseCommit: base, headCommit: head, branch: null, commitCount: 1, commits: [], commitsTruncated: true, changedPaths: ['src/beds.ts'], pathsTruncated: true, blockers: [], eligibleForContentReview: true };
+const changed = { scope: 'base', ignoreWhitespace: false, runId, cardId, baseCommit: base, headCommit: head, open: null, from: base, head: { commit: head, subject: 'Beete für März', at: stamp }, fingerprint: print,
+  files: [{ path: 'src/beds.ts', lines: [], status: 'added', added: 1, removed: 0, binary: false, hidden: 0 }] };
 
-it.each(languages)('shows the own result and its handoff in %s', async language => {
+it.each(languages)('shows the own result and its way to the owner in %s', async language => {
   const blockers = ['The result has no commits after the reserved Git base.', 'Symbolic links are not supported for member result transfer.'];
-  const studio = (more: object = {}) => ({ pendingTeamMemberResultShare: async () => null, previewTeamMemberResult: async () => local, prepareTeamMemberResultShare: async () => manifest, checkTeamMemberResultShareReceipt: async () => null, sendTeamMemberResultShare: async () => received, ...more });
-  const blocked = await show(language, studio({ previewTeamMemberResult: async () => ({ ...local, commits: [], commitCount: 0, changedPaths: [], blockers, eligibleForContentReview: false }) }), <Result />);
-  await press(blocked, 'button');
-  expect(rest(blocked, language)).toEqual([]);
+  const rights: HandoverRights = { owner: members[3]!, mayShare: true, noPickup: false, offline: false };
+  const studio = (more: object = {}) => ({ pendingTeamMemberResultShare: async () => null, previewTeamMemberResult: async () => local, previewOwnResultDiff: async () => changed, prepareTeamMemberResultShare: async () => manifest, sendTeamMemberResultShare: async () => received,
+    cancelTeamMemberResultShare: async () => undefined, openTeamMemberWorktree: async () => null, ...more });
+  const left = (host: HTMLElement) => [...leftInGerman(host, language, ownResultText, members), ...(language === 'en' ? [] : failuresInEnglish(host))];
+  const open = (more: object = {}, less: Partial<HandoverRights> = {}) => { localStorage.clear(); return show(language, studio(more), <><OwnResultNotice runId={runId} rights={{ ...rights, ...less }} open={false} onOpen={() => undefined} />
+    <TeamMemberResultPreview {...scope} cardId={cardId} runId={runId} rights={{ ...rights, ...less }} active /></>); };
+  const wait = async () => { await act(async () => undefined); };
+  const pressOwn = async (host: HTMLElement, wording: Parameters<typeof ownResultText.text>[1], ...values: string[]) => {
+    const label = ownResultText.text(language, wording, ...values);
+    await act(async () => [...host.querySelectorAll('button')].find(item => item.textContent?.trim() === label)!.click());
+  };
+  for (const [more, less] of [[{}, { noPickup: true }], [{}, { mayShare: false }], [{}, { offline: true }], [{ previewOwnResultDiff: async () => ({ ...changed, files: [] }) }], [{ previewTeamMemberResult: async () => ({ ...local, blockers, eligibleForContentReview: false }) }],
+    [{ previewTeamMemberResult: async () => { throw new Error(offline); } }], ...[true, false].map(more => [{ previewTeamMemberResult: async () => ({ ...local, open: { paths: ['a', 'b'], more, seen: head } }) }] as [object])] as [object, Partial<HandoverRights>?][]) {
+    const host = await open(more, less); await wait();
+    expect(left(host)).toEqual([]);
+    await clearShown();
+  }
+  for (const owner of [members[3]!, null]) {
+    const host = await open({}, { owner }); await wait();
+    const found = left(host);
+    await pressOwn(host, 'Ordner öffnen'); found.push(...left(host));
+    await (owner ? pressOwn(host, 'An {0} senden', owner) : pressOwn(host, 'Zum Übernehmen bereitlegen')); found.push(...left(host));
+    expect(host.querySelector('.adoption-done')).not.toBeNull();
+    expect(found).toEqual([]);
+    await clearShown();
+  }
+  const stuck = await open({ sendTeamMemberResultShare: async () => { throw new Error(offline); } }); await wait();
+  await pressOwn(stuck, 'An {0} senden', members[3]!);
+  expect(left(stuck)).toEqual([]);
+  expect(stuck.textContent).not.toContain(offline);
   await clearShown();
-  const refused = await show(language, studio(), <Result share={false} />);
-  await press(refused, 'button');
-  expect(rest(refused, language)).toEqual([]);
-  await clearShown();
-  const host = await show(language, studio(), <Result />);
-  await press(host, 'button');
-  const left = rest(host, language);
-  await pressText(host, language, 'Weitergabe vorbereiten'); left.push(...rest(host, language));
-  await pressText(host, language, 'Paket verwerfen'); left.push(...rest(host, language));
-  await pressText(host, language, 'Empfang prüfen'); left.push(...rest(host, language));
-  await act(async () => host.querySelector<HTMLInputElement>('input[type=checkbox]')!.click());
-  await pressText(host, language, 'Dieses Paket senden'); left.push(...rest(host, language));
-  expect(left).toEqual([]);
-  await clearShown();
-  const failed = await show(language, studio({ previewTeamMemberResult: async () => ({ ...local, runId: id(20) }), pendingTeamMemberResultShare: async () => { throw new Error(offline); } }), <Result />);
-  await press(failed, 'button');
-  expect(rest(failed, language)).toEqual([]);
-  expect(failed.textContent).not.toContain(offline);
+  const moved = await open({ prepareTeamMemberResultShare: async () => { throw new Error('The local result changed after inspection. Inspect it again before sharing.'); } }); await wait();
+  await pressOwn(moved, 'An {0} senden', members[3]!);
+  expect(left(moved)).toEqual([]);
 });
 
 it.each(languages)('shows the review rule in %s', async language => {

@@ -23,7 +23,7 @@ import { authenticateTeamMember, claimTeamMemberInvite, createTeamMemberInvite, 
   teamMemberHasProjectCapability,
   createTeamCard, setTeamCardPlanning, setTeamCardPriority, setTeamCardTitle, assignTeamCard, moveTeamCard, teamAgentLaunch, listTeamProjectMembers, changeTeamMemberRole,
   changeTeamMemberColor, type TeamMemberColor, readTeamAgentBase, changeTeamAgentBase, changeTeamAgentStart,
-  reserveTeamMemberRun, claimTeamMemberRun, reportTeamMemberRun, cancelTeamMemberRun, requestTeamMemberRunStop, teamMemberRunForCard,
+  lastEndedRuns, reserveTeamMemberRun, claimTeamMemberRun, reportTeamMemberRun, cancelTeamMemberRun, requestTeamMemberRunStop, teamMemberRunForCard,
   listTeamMemberRunEvents, listTeamCardRunEvents, listTeamActiveMemberRunReports,
   type AssignableTeamRole, runAgent, type TeamAgentLaunch } from './team-workspace';
 import { codeAccess } from './team-code-access';
@@ -1276,14 +1276,15 @@ export class TeamCoordinatorHttp {
           const phases = sharedCardPhases(this.store, board[1]!), rules = sharedColumnRules(this.store, board[1]!);
           const recentMemberRuns = visibleCardIds.length ? this.store.db.prepare(`SELECT run.id AS runId,
               run.card_id AS cardId, run.actor_id AS actorId, member.display_name AS actorName,
-              run.state, run.updated_at AS updatedAt, run.exit_code AS exitCode
+              run.state, run.updated_at AS updatedAt, run.exit_code AS exitCode, run.stop_requested_at AS stopRequestedAt
             FROM team_member_runs run JOIN team_members member ON member.id = run.actor_id
             WHERE run.project_id = ? AND run.state IN ('succeeded','failed')
               AND run.card_id IN (${visibleCardIds.map(() => '?').join(',')})
             ORDER BY run.updated_at DESC, run.id DESC LIMIT 5`)
             .all(board[1]!, ...visibleCardIds) as Array<{ runId: string; cardId: string;
               actorId: string; actorName: string; state: 'succeeded' | 'failed';
-              updatedAt: string; exitCode: number | null }> : [];
+              updatedAt: string; exitCode: number | null; stopRequestedAt: string | null }> : [];
+          const lastMemberRuns = lastEndedRuns(this.store.db, board[1]!, visibleCardIds);
           const reviewSources = reviewTaskSources(this.store.db, board[1]!, visibleCardIds);
           return { ...snapshot, totalCards, dataState: this.dataState, ...(this.hostedAccountsRequired && !this.managerExecutor && { supportsReviewTasks: true }),
             supportsColumnSettings: true, supportsColumnPlan: true, supportsCardDetails: true, supportsCardAgents: true, supportsCardBases: true, supportsPhaseRules: true, supportsCardReleases: true,
@@ -1317,7 +1318,8 @@ export class TeamCoordinatorHttp {
             assigneeMemberId: assignees.get(card.id) ?? null,
             plannedDueDate: plannedDueDates.get(card.id) ?? null,
             completedAt: completedAt.get(card.id) ?? null,
-            memberRun: memberRuns.get(card.id) ?? null })), recentMemberRuns };
+            memberRun: memberRuns.get(card.id) ?? null,
+            ...(!memberRuns.has(card.id) && lastMemberRuns.has(card.id) && { lastMemberRun: lastMemberRuns.get(card.id) }) })), recentMemberRuns };
         })();
         return reply(response, 200, view);
       }
@@ -1504,7 +1506,7 @@ export class TeamCoordinatorHttp {
         return reply(response, 200, { run: reportTeamMemberRun(this.store, { ...input,
           managerProof: value.managerProof as TeamManagerProof | undefined,
           state: value.state as 'running' | 'succeeded' | 'failed',
-          exitCode: value.exitCode as number | null | undefined, handoff: value.handoff,
+          exitCode: value.exitCode as number | null | undefined, handoff: value.handoff, stopped: value.stopped === true,
           changedPaths: value.changedPaths as string[] | undefined }) });
       }
       const runNotes = /^\/v1\/projects\/([0-9a-f-]{36})\/member-runs\/([0-9a-f-]{36})\/handoff\/delete$/.exec(path);

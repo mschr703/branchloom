@@ -60,7 +60,7 @@ function completedWorker(code: number, available = vi.fn(async () => true)) {
   const session = { memberId: run.actorId, assertCurrent: vi.fn(async () => {}) };
   const reserve = vi.fn(async () => ({ run, repeated: false }));
   const claim = vi.fn(async () => ({ run: { ...run, state: 'dispatching' as const }, claimed: true }));
-  const execute = () => runTeamMemberWorker({ ...scope, checkoutPath, worktreeBase: join(root, 'trees'),
+  const execute = (signal?: AbortSignal) => runTeamMemberWorker({ ...scope, signal, checkoutPath, worktreeBase: join(root, 'trees'),
     agent: { id: randomUUID(), name: 'Synthetic', kind: 'custom', command: process.execPath,
       args: ['{prompt}'], model: null, enabled: true },
     expectedRevision: 0, checkoutSession: session, reportOutbox: outbox,
@@ -81,6 +81,22 @@ it.each([[-1, null], [256, null], [0xc000013a, null], [255, 255]])(
     ]);
     expect(await f.outbox.list()).toEqual([]);
   });
+
+it('tells the team that the member stopped the own agent, also when the report has to wait', async () => {
+  const f = completedWorker(1), controller = new AbortController();
+  launch.mockReset().mockImplementationOnce(() => {
+    const agent = syntheticChild(1234);
+    queueMicrotask(() => { agent.emit('spawn'); agent.emit('exit', 1); agent.emit('close', 1); controller.abort(); });
+    return agent;
+  });
+  await expect(f.execute(controller.signal)).resolves.toMatchObject({ state: 'failed', reportConfirmed: true });
+  expect(f.beforeSend).toMatchObject([{ state: 'failed', stopped: true }]);
+  expect(f.send.mock.calls.at(-1)![0]).toMatchObject({ state: 'failed', stopped: true });
+  const failed = completedWorker(1);
+  await failed.execute();
+  expect(failed.beforeSend[0]).not.toHaveProperty('stopped');
+  expect(failed.send.mock.calls.at(-1)![0]).not.toHaveProperty('stopped');
+});
 
 it('retries first key acquisition once and sends only the persisted receipt for the original run', async () => {
   const f = completedWorker(0, vi.fn(async () => true).mockResolvedValueOnce(false));

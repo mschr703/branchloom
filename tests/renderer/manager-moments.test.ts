@@ -52,6 +52,8 @@ it('suppresses old, superseded or unobserved failures and removes data from expi
   const failure = { cardId: 'HUD', actorId: 'worker', actorName: 'Kim', runId: 'fail', state: 'failed' as const, updatedAt: ago(30) };
   board.recentMemberRuns = [failure, { ...failure, runId: 'ok', state: 'succeeded', updatedAt: ago(10) }];
   expect(read()).toEqual([]);
+  board.recentMemberRuns = [{ ...failure, stopRequestedAt: ago(40) }];
+  expect(read()).toEqual([]);
   board.recentMemberRuns = [failure];
   for (const bad of [ago(24 * 3600 + 1), ago(-1), 'invalid']) {
     failure.updatedAt = bad;

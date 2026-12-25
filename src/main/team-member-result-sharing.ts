@@ -91,7 +91,7 @@ export class TeamMemberResultSharing {
     return { memberId: connection.memberId, deviceId };
   }
 
-  private async currentGrant(input: MemberResultTarget): Promise<{ memberId: string; deviceId: string }> {
+  private async currentGrant(input: MemberResultTarget): Promise<{ memberId: string; deviceId: string; noPickup: boolean }> {
     const local = await this.localIdentity(input);
     const workspace = await this.deps.remote.workspace(input.workspaceId);
     const project = workspace.projects.find((item) => item.id === input.projectId);
@@ -99,11 +99,13 @@ export class TeamMemberResultSharing {
       workspace.member.revokedAt || !project?.canShareResult) {
       throw new Error('Sharing this member result is not permitted for this project.');
     }
-    return local;
+    return { ...local, noPickup: workspace.noResultPickup === true };
   }
 
   private async currentRun(input: MemberResultTarget): Promise<TeamMemberRunSummary> {
     const local = await this.currentGrant(input);
+    // A package that nobody can collect would only look delivered.
+    if (local.noPickup) throw new Error('Nobody can pick up results in this cloud project yet. Your result stays on this device.');
     const run = await this.deps.remote.memberRunForCard(input);
     if (!run || run.id !== input.runId || run.workspaceId !== input.workspaceId ||
       run.projectId !== input.projectId || run.cardId !== input.cardId ||

@@ -6,7 +6,7 @@ import { teamRunGates } from './team-run-gate';
 
 /** The last run of every card on the device of a member. A withdrawn or lapsed reservation never ran. */
 export function memberReports(store: StudioStore, projectId: string): Map<string, MemberReport & { createdAt: string }> {
-  const rows = store.db.prepare(`SELECT card_id AS cardId, state, created_at AS createdAt, updated_at AS updatedAt FROM team_member_runs
+  const rows = store.db.prepare(`SELECT card_id AS cardId, state, created_at AS createdAt, updated_at AS updatedAt, stop_requested_at AS stopRequestedAt FROM team_member_runs
     WHERE project_id = ? AND state NOT IN ('cancelled','expired') ORDER BY created_at, rowid`).all(projectId) as (MemberReport & { cardId: string; createdAt: string })[];
   return new Map(rows.map(({ cardId, ...report }) => [cardId, report]));
 }

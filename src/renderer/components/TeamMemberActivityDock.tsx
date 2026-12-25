@@ -32,10 +32,11 @@ const eventLabels = {
 const moved = (event: TeamMemberRunEvent) => event.kind === 'succeeded' ? event.reviewMove : undefined;
 const eventTime = (event: TeamMemberRunEvent) => moved(event)?.movedAt ?? event.occurredAt;
 const runTime = (run: MemberRun) => ('stopRequestedAt' in run && run.stopRequestedAt) || run.updatedAt;
-function status(t: TeamRunText, run: MemberRun | null, observedAt: string) {
+/** Stopped holds the runs that somebody asked to stop. */
+function status(t: TeamRunText, run: MemberRun | null, observedAt: string, stopped: ReadonlySet<string>) {
   if (!run) return t('Nur lokale Ausgabe · Ergebnis in der Karte prüfen');
   if (run.state === 'succeeded') return t('Erfolgreich gemeldet');
-  if (run.state === 'failed') return t('Fehlgeschlagen gemeldet');
+  if (run.state === 'failed') return t('stopRequestedAt' in run && run.stopRequestedAt || stopped.has(run.runId) ? 'Gestoppt' : 'Fehlgeschlagen gemeldet');
   return memberRunReportLabel(run.state, run.updatedAt, observedAt, 'stopRequestedAt' in run ? run.stopRequestedAt : null, t.language);
 }
 
@@ -102,6 +103,8 @@ export function TeamMemberActivityDock({ cards, recentMemberRuns = [], events = 
   const runs = [...active, ...recent];
   const matches = (actorId: string) => scope === 'all' || (scope === 'mine' ? actorId === ownMemberId : actorId !== ownMemberId);
   const filtered = runs.filter(({ run, card }) => run ? matches(run.actorId) : card.runningSince ? scope !== 'mine' : scope !== 'team');
+  const stopped = new Set(events.flatMap(event => event.kind === 'stop_requested' ? [event.runId] : []));
+  const eventLabel = (event: TeamMemberRunEvent) => work(event.kind === 'failed' && stopped.has(event.runId) ? 'Gestoppt' : eventLabels[event.kind]);
   const history = events.filter(event => matches(event.actorId))
     .sort((a, b) => Date.parse(eventTime(b)) - Date.parse(eventTime(a)) || b.sequence - a.sequence);
   const amount = `${work('{0} {0|Lauf|Läufe}', filtered.length)} · ${work('{0} {0|Ereignis|Ereignisse}', history.length)}`;
@@ -114,10 +117,10 @@ export function TeamMemberActivityDock({ cards, recentMemberRuns = [], events = 
   const useRun = latestRun?.run && (!latest || Date.parse(runTime(latestRun.run)) > Date.parse(eventTime(latest)) ||
     (latest.kind === 'running' && latestRun.run.runId === latest.runId && latestRun.run.state === 'running'));
   const summary = useRun && latestRun?.run ? {
-    label: status(work, latestRun.run, observedAt), actor: latestRun.run.actorName, title: latestRun.card.title,
+    label: status(work, latestRun.run, observedAt, stopped), actor: latestRun.run.actorName, title: latestRun.card.title,
     at: runTime(latestRun.run), stale: offline,
   } : latest ? {
-    label: moved(latest) ? work('In „Review“ verschoben') : work(eventLabels[latest.kind]),
+    label: moved(latest) ? work('In „Review“ verschoben') : eventLabel(latest),
     actor: latest.actorName, title: latest.cardTitle, at: eventTime(latest), stale: offline || eventsError,
   } : null;
   const headline = summary ? `${summary.stale ? work('Letzter Stand: {0}', summary.label) : summary.label} · ${summary.actor} · ${summary.title}`
@@ -132,7 +135,7 @@ export function TeamMemberActivityDock({ cards, recentMemberRuns = [], events = 
       disabled={!visible} onClick={() => onOpenCard(event.cardId)}
       title={visible ? event.cardTitle : work('Karte außerhalb des geladenen Board-Ausschnitts')}>
       <span className="team-member-event-mark" aria-hidden="true" />
-      <span><strong>{work(eventLabels[event.kind])} · {event.actorName}</strong><small>{event.cardTitle}</small>
+      <span><strong>{eventLabel(event)} · {event.actorName}</strong><small>{event.cardTitle}</small>
         {review && <small className="team-member-review-receipt">{work('Automatisch nach „Review“ verschoben')}{review.afterGroupCheck && ` · ${work('nach Gruppenprüfung')}`} · <span>{work('Kartenversion {0}', review.committedRevision)}</span>
           {movedAt !== reportedAt && <> · <time dateTime={review.movedAt}>{movedAt}</time></>}</small>}
       </span>
@@ -180,7 +183,7 @@ export function TeamMemberActivityDock({ cards, recentMemberRuns = [], events = 
           {filtered.map(({ card, run }) => {
             const reportedAt = run ? formatTime(runTime(run)) : '';
             const host = !run && !!card.runningSince;
-            const report = host ? t('hostReport') : status(work, run, observedAt);
+            const report = host ? t('hostReport') : status(work, run, observedAt, stopped);
             const label = offline && (run || host) ? t('last') + ': ' + report : report;
             const freshness = offline ? 'stale' : !run ? host ? 'fresh' : 'local' : run.state === 'succeeded' || run.state === 'failed'
               ? 'fresh' : memberRunFreshness(run.state, run.updatedAt, observedAt);

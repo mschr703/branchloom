@@ -866,7 +866,7 @@ it('does not offer a member-run stop request to a developer even with task-manag
   try {
     await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
-    expect(view.host.textContent).toContain('Laufend gemeldet');
+    expect(view.host.querySelector('.team-member-run-summary-line')!.textContent).toBe('LäuftTeammitglied');
     expect(view.host.textContent).not.toContain('Stopp anfordern');
     expect(view.requestTeamMemberRunStop).not.toHaveBeenCalled();
   } finally { await view.cleanup(); }
@@ -887,9 +887,9 @@ it('lets a project admin request a stop but shows it as pending rather than fini
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
     await act(async () => { [...view.host.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent === 'Stopp anfordern')!.click(); });
     expect(view.requestTeamMemberRunStop).toHaveBeenCalledWith({ workspaceId, projectId, runId: run.id, mutationId: expect.any(String) });
-    expect(view.host.textContent).toContain('Stopp angefordert · wartet auf Mitglied');
-    expect(view.host.textContent).toContain('Karte bleibt belegt');
-    expect(view.host.textContent).not.toContain('Lauf beendet');
+    expect(view.host.textContent).toContain('Stopp angefragt');
+    expect(view.host.textContent).toContain('bleibt die Karte belegt');
+    expect(view.host.textContent).not.toContain('Der Agent ist ohne Fehler fertig geworden.');
   } finally { confirm.mockRestore(); await view.cleanup(); }
 });
 
@@ -1993,14 +1993,14 @@ it('shows reported member-run state and changed files to a read-only teammate wi
   try {
     await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
-    expect(view.host.textContent).toContain('Lauf beendet');
-    expect(view.host.textContent).toContain('Ada · Gerät');
-    expect(view.host.textContent).toContain('2 gemeldete Dateien ansehen');
-    expect(view.host.textContent).toContain('nicht übernommen oder geprüft');
-    expect(view.host.textContent).toContain('Mögliche Dateikollision');
+    expect(view.host.textContent).toContain('Der Agent ist ohne Fehler fertig geworden.');
+    expect(view.host.querySelector('.team-member-run-summary-line')!.textContent).toBe('FertigAda');
+    expect(view.host.textContent).toContain('2 geänderte Dateien');
+    expect(view.host.textContent).toContain('Dieselben Dateien wie bei einer anderen Karte');
     expect(view.teamMemberRunCollisions).toHaveBeenCalledWith({ workspaceId, projectId, runId: run.id });
     expect(view.host.querySelector('[aria-label="Eigener Agent"]')).toBeNull();
-    expect(view.host.querySelector('[aria-label="Lokale Ergebnisvorschau"]')).toBeNull();
+    expect(view.host.querySelector('.own-result, .own-result-notice')).toBeNull();
+    expect([...view.host.querySelectorAll('.remote-team-card-detail [role="tab"]')].map(item => item.textContent)).not.toContain('Änderungen');
     expect(view.previewTeamMemberResult).not.toHaveBeenCalled();
     expect(view.host.querySelector('[aria-label="Lokale Agentenausgabe"]')).toBeNull();
     expect(view.host.querySelector('button.primary-button')).toBeNull();
@@ -2011,71 +2011,66 @@ it('shows reported member-run state and changed files to a read-only teammate wi
   } finally { await view.cleanup(); }
 });
 
-it('inspects a completed own run only after an explicit click and labels the local-only boundary', async () => {
-  const view = setup(false, true);
-  const runId = uuid('000000000099');
+it('leads from the head of the card to an own result and sends it to the owner by name', async () => {
+  const view = setup(false, false, true);
+  const runId = uuid('000000000099'), at = new Date().toISOString(), base = 'a'.repeat(40), head = 'b'.repeat(40);
+  view.teamProjectMembers.mockResolvedValue([['000000000097', 'Ada', 'developer'], ['000000000090', 'Mara', 'owner']].map(([end, displayName, role]) => ({ id: uuid(end!), displayName, role,
+    roleRevision: 0, projectAccess: 'edit', canEditDraft: true, canManageTask: false, canStartAgent: true })));
   view.teamMemberRunForCard.mockResolvedValue({ id: runId, workspaceId, projectId, cardId,
     actorId: uuid('000000000097'), deviceId: uuid('000000000096'), mutationId: uuid('000000000095'),
-    cardRevision: 0, baseCommit: 'a'.repeat(40), cardTitle: 'Build sign-in', state: 'succeeded',
-    createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), expiresAt: new Date().toISOString(),
-    exitCode: 0, changedPaths: ['src/sign-in.tsx'] });
-  view.previewTeamMemberResult.mockResolvedValue({ runId, cardId, baseCommit: 'a'.repeat(40),
-    headCommit: 'b'.repeat(40), branch: `branchloom/member-${runId}`, commitCount: 1,
-    commits: [{ hash: 'b'.repeat(40), subject: 'Add sign-in view' }], commitsTruncated: false,
+    cardRevision: 0, baseCommit: base, cardTitle: 'Build sign-in', state: 'succeeded',
+    createdAt: at, updatedAt: at, expiresAt: at, exitCode: 0, changedPaths: ['src/sign-in.tsx'] });
+  view.previewTeamMemberResult.mockResolvedValue({ runId, cardId, baseCommit: base, headCommit: head, branch: `branchloom/member-${runId}`, commitCount: 1,
+    commits: [{ hash: head, subject: 'Add sign-in view' }], commitsTruncated: false,
     changedPaths: ['src/sign-in.tsx'], pathsTruncated: false, blockers: [], eligibleForContentReview: true });
+  const read = vi.fn().mockResolvedValue({ scope: 'base', ignoreWhitespace: false, runId, cardId, baseCommit: base, headCommit: head, open: null, from: base, head: { commit: head, subject: 'Add sign-in view', at }, fingerprint: 'one',
+    files: [{ path: 'src/sign-in.tsx', lines: [], status: 'added', added: 1, removed: 0, binary: false, hidden: 0 }] });
+  Object.assign(window.studio, { previewOwnResultDiff: read });
+  const manifest = { protocolVersion: 1, transferId: uuid('000000000091'), workspaceId, projectId, cardId,
+    runId, memberId: uuid('000000000097'), deviceId: uuid('000000000096'), baseCommit: base,
+    headCommit: head, bundleBytes: 2048, bundleSha256: 'c'.repeat(64), changedPaths: ['src/sign-in.tsx'], createdAt: at };
+  view.prepareTeamMemberResultShare.mockResolvedValue(manifest);
+  view.sendTeamMemberResultShare.mockResolvedValue({ manifest, state: 'quarantined', receivedAt: at });
+  const button = (text: string) => [...view.host.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.includes(text));
+  const notice = () => view.host.querySelector('.own-result-notice')?.textContent;
   try {
     await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
+    expect(notice()).toContain('schick es an Mara');
+    // Nobody has asked to see it so far.
     expect(view.previewTeamMemberResult).not.toHaveBeenCalled();
-    await act(async () => { view.host.querySelector<HTMLButtonElement>('[aria-label="Lokale Ergebnisvorschau"] button')!.click(); });
+    expect(read).not.toHaveBeenCalled();
+    const tab = (name: string) => [...view.host.querySelectorAll<HTMLButtonElement>('.remote-team-card-detail [role="tab"]')].find(item => item.textContent === name);
+    expect(tab('Änderungen')?.getAttribute('aria-selected')).toBe('false');
+    await act(async () => { button('Ergebnis ansehen')!.click(); });
+    expect(tab('Änderungen')?.getAttribute('aria-selected')).toBe('true');
+    // The bar below already says what to do.
+    expect(notice()).toBe('Dein Agent ist fertig.');
     expect(view.previewTeamMemberResult).toHaveBeenCalledWith({ workspaceId, projectId, cardId, runId });
-    expect(view.host.textContent).toContain('aaaaaaaa → bbbbbbbb');
-    expect(view.host.textContent).toContain('Add sign-in view');
     expect(view.host.textContent).toContain('src/sign-in.tsx');
-    expect(view.host.textContent).toContain('weder Review noch Merge');
-    expect(view.host.textContent).toContain('Inhalte und Diff sind nicht geprüft');
-  } finally { await view.cleanup(); }
+    expect(view.prepareTeamMemberResultShare).not.toHaveBeenCalled();
+    await act(async () => { button('An Mara senden')!.click(); });
+    expect(view.prepareTeamMemberResultShare).toHaveBeenCalledWith({ workspaceId, projectId, cardId, runId, confirmedHeadCommit: head });
+    expect(view.sendTeamMemberResultShare).toHaveBeenCalledWith({ workspaceId, projectId, cardId, runId, transferId: manifest.transferId });
+    expect(view.host.querySelector('.own-result .adoption-bar')?.textContent).toContain('Ergebnis an Mara gesendet');
+    await act(async () => { tab('Details')!.click(); });
+    expect(notice()).toContain('Ergebnis an Mara gesendet');
+  } finally { localStorage.removeItem('branchloom.team.sent-results'); await view.cleanup(); }
 });
 
-it('prepares and sends a member result only after separate clicks and a diff confirmation', async () => {
-  const view = setup(false, false, true);
-  const runId = uuid('000000000099');
-  view.teamMemberRunForCard.mockResolvedValue({ id: runId, workspaceId, projectId, cardId,
-    actorId: uuid('000000000097'), deviceId: uuid('000000000096'), mutationId: uuid('000000000095'),
-    cardRevision: 0, baseCommit: 'a'.repeat(40), cardTitle: 'Build sign-in', state: 'succeeded',
-    createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), expiresAt: new Date().toISOString(),
-    exitCode: 0, changedPaths: ['src/sign-in.tsx'] });
-  view.previewTeamMemberResult.mockResolvedValue({ runId, cardId, baseCommit: 'a'.repeat(40),
-    headCommit: 'b'.repeat(40), branch: `branchloom/member-${runId}`, commitCount: 1,
-    commits: [{ hash: 'b'.repeat(40), subject: 'Add sign-in view' }], commitsTruncated: false,
-    changedPaths: ['src/sign-in.tsx'], pathsTruncated: false, blockers: [], eligibleForContentReview: true });
-  const manifest = { protocolVersion: 1, transferId: uuid('000000000091'), workspaceId, projectId, cardId,
-    runId, memberId: uuid('000000000097'), deviceId: uuid('000000000096'), baseCommit: 'a'.repeat(40),
-    headCommit: 'b'.repeat(40), bundleBytes: 2048, bundleSha256: 'c'.repeat(64),
-    changedPaths: ['src/sign-in.tsx'], createdAt: new Date().toISOString() };
-  view.prepareTeamMemberResultShare.mockResolvedValue(manifest);
-  view.sendTeamMemberResultShare.mockResolvedValue({ manifest, state: 'quarantined', receivedAt: new Date().toISOString() });
-  const button = (text: string) => [...view.host.querySelectorAll<HTMLButtonElement>('button')]
-    .find((item) => item.textContent?.includes(text));
+it('does not offer to send a result in a cloud that cannot hand it over', async () => {
+  const view = setup(false, false, true), at = new Date().toISOString();
+  const { member, projects } = await view.teamWorkspace();
+  view.teamWorkspace.mockResolvedValue({ member, projects, noResultPickup: true });
+  view.teamMemberRunForCard.mockResolvedValue({ id: uuid('000000000099'), workspaceId, projectId, cardId, actorId: uuid('000000000097'), deviceId: uuid('000000000096'), mutationId: uuid('000000000095'),
+    cardRevision: 0, baseCommit: 'a'.repeat(40), cardTitle: 'Build sign-in', state: 'succeeded', createdAt: at, updatedAt: at, expiresAt: at, exitCode: 0, changedPaths: [] });
   try {
     await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
-    expect(view.pendingTeamMemberResultShare).toHaveBeenCalledWith({ workspaceId, projectId, cardId, runId });
-    expect(view.prepareTeamMemberResultShare).not.toHaveBeenCalled();
-    await act(async () => { button('Ergebnis ansehen')!.click(); });
-    expect(button('Weitergabe vorbereiten')).toBeTruthy();
-    expect(view.sendTeamMemberResultShare).not.toHaveBeenCalled();
-    await act(async () => { button('Weitergabe vorbereiten')!.click(); });
-    expect(view.prepareTeamMemberResultShare).toHaveBeenCalledWith({ workspaceId, projectId, cardId,
-      runId, confirmedHeadCommit: manifest.headCommit });
-    expect(button('Dieses Paket senden')?.disabled).toBe(true);
-    await act(async () => { view.host.querySelector<HTMLInputElement>('.team-member-result-share-check input')!.click(); });
-    expect(button('Dieses Paket senden')?.disabled).toBe(false);
-    await act(async () => { button('Dieses Paket senden')!.click(); });
-    expect(view.sendTeamMemberResultShare).toHaveBeenCalledWith({ workspaceId, projectId, cardId,
-      runId, transferId: manifest.transferId });
-    expect(view.host.textContent).toContain('beim Team-Host eingegangen');
-    expect(view.host.textContent).toContain('kein Merge wurde gestartet');
+    expect(view.host.querySelector('.own-result-notice')?.textContent).toBe('Dein Agent ist fertig. Sieh dir an, was er geändert hat.Ergebnis ansehen');
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.own-result-notice button')!.click(); });
+    expect(view.host.querySelector('.own-result .adoption-bar')?.textContent).toContain('kann noch niemand Ergebnisse abholen');
+    expect(view.host.querySelector('.own-result .primary-button')).toBeNull();
   } finally { await view.cleanup(); }
 });
 
@@ -2090,7 +2085,8 @@ it('does not offer a local result preview for another member', async () => {
   try {
     await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
-    expect(view.host.querySelector('[aria-label="Lokale Ergebnisvorschau"]')).toBeNull();
+    expect(view.host.querySelector('.own-result, .own-result-notice')).toBeNull();
+    expect([...view.host.querySelectorAll('.remote-team-card-detail [role="tab"]')].map(item => item.textContent)).not.toContain('Änderungen');
     expect(view.previewTeamMemberResult).not.toHaveBeenCalled();
   } finally { await view.cleanup(); }
 });
@@ -2107,10 +2103,10 @@ it('keeps a device-level preview rejection visible without showing result detail
   try {
     await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
-    await act(async () => { view.host.querySelector<HTMLButtonElement>('[aria-label="Lokale Ergebnisvorschau"] button')!.click(); });
-    expect(view.host.querySelector('[aria-label="Lokale Ergebnisvorschau"] [role="alert"]')?.textContent)
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.own-result-notice button')!.click(); });
+    expect(view.host.querySelector('.own-result [role="alert"]')?.textContent)
       .toContain('another device');
-    expect(view.host.querySelector('[aria-label="Git-Ergebnis"]')).toBeNull();
+    expect(view.host.querySelector('.own-result .review-diff')).toBeNull();
   } finally { await view.cleanup(); }
 });
 
@@ -3583,7 +3579,7 @@ it.each([['planning', 'Code-Belege sind bei „Nur Planung“ gesperrt'], ['paus
       onTeam={() => undefined} onOpenDesignProofs={() => undefined} />); });
     expect(view.host.querySelector('.joint-trigger')).toBeNull();
     await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
-    expect(view.host.textContent).toContain('Lauf beendet');
+    expect(view.host.textContent).toContain('Der Agent ist ohne Fehler fertig geworden.');
     expect(view.host.textContent).not.toContain('Keine geänderten Dateien gemeldet');
     expect(view.host.textContent!.split(reason).length).toBe(2);
     expect(view.host.querySelector('.joint-trigger, .remote-card-proofs')).toBeNull();
@@ -3675,5 +3671,31 @@ it('offers the branches of the own project folder as the base of a team card, if
     view.teamBoard.mockResolvedValue({ ...board });
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
     expect(view.host.querySelector('.card-workspace')).toBeNull();
+  } finally { await view.cleanup(); }
+});
+
+it('says on the board and in the card how the last run of a member ended', async () => {
+  const view = setup(false);
+  const noor = uuid('000000000091'), events: object[] = [];
+  const tell = (kind: string, runId: string, at: string, actorName = 'Noor') => events.push({ sequence: events.length + 1, projectId, cardId, cardTitle: 'Build sign-in',
+    runId: uuid(runId), actorId: noor, actorName, kind, occurredAt: at });
+  const before = new Date(Date.parse(board.observedAt) - 60_000).toISOString(), later = new Date(Date.parse(board.observedAt) - 30_000).toISOString();
+  tell('succeeded', '000000000099', before);
+  view.teamMemberRunEvents.mockImplementation(async ({ afterSequence }) => ({ events: events.slice(afterSequence), hasMore: false }));
+  const render = () => act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+  const tile = () => view.host.querySelector<HTMLButtonElement>('.task-card')!;
+  try {
+    await render();
+    expect(tile().querySelector('.task-card-agent-state')?.textContent).toBe('Agent von Noor · Fertig');
+    await act(async () => { tile().click(); });
+    expect(view.host.querySelector('.remote-open-card-activity')?.textContent).toContain('Agent von Noor · Fertig');
+    tell('stop_requested', '000000000098', before, 'Mara'); tell('failed', '000000000098', later);
+    await vi.waitFor(() => expect(tile().querySelector('.task-card-agent-state')?.textContent).toBe('Agent von Noor · Lauf gestoppt'));
+    // A run that goes on is more important than the one before it, and a finished card needs no run at all.
+    const memberRun = { runId: uuid('000000000097'), actorId: noor, actorName: 'Noor', state: 'running', updatedAt: board.observedAt, stopRequestedAt: null };
+    view.teamBoard.mockResolvedValue({ ...board, cards: [{ ...board.cards[0], memberRun }] });
+    await vi.waitFor(() => expect(tile().querySelector('.task-card-agent-state')?.textContent).toBe('Agent von Noor · Laufend gemeldet'));
+    view.teamBoard.mockResolvedValue({ ...board, cards: [{ ...board.cards[0], completedAt: board.observedAt }] });
+    await vi.waitFor(() => expect(tile().querySelector('.task-card-agent-state')?.textContent).toBe('Abgeschlossen'));
   } finally { await view.cleanup(); }
 });

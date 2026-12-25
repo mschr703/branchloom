@@ -105,6 +105,7 @@ import { ownCodexUsage } from './codex-usage-level';
 import { RunSupplementChannels } from './team-run-supplement-channel';
 import { checkSupplementAction, supplementDenied } from '../shared/team-run-supplement';
 import { TeamJointService } from './team-joint-service';
+import { expandOwnResultDiff, previewOwnResultDiff } from './own-result-diff';
 import { previewConnectedTeamResult } from './team-member-result-preview';
 import { runTeamMemberWorker, type MemberCorrection, type MemberFollow, type TeamMemberWorkerResult } from './team-member-worker';
 import { memberRunAgent } from './team-member-agent';
@@ -1049,6 +1050,10 @@ function installIpc(): void {
     teamRemoteClient.requestMemberRunStop(input));
   bind('previewTeamMemberResult', (input: Parameters<StudioAPI['previewTeamMemberResult']>[0]) =>
     previewConnectedTeamResult(teamRemoteClient, teamMemberDevice.deviceId(), db.worktreeBase, input));
+  bind('previewOwnResultDiff', (input: Parameters<StudioAPI['previewOwnResultDiff']>[0]) =>
+    previewOwnResultDiff(teamRemoteClient, teamMemberDevice.deviceId(), db.worktreeBase, input));
+  bind('expandOwnResultDiff', (input: Parameters<StudioAPI['expandOwnResultDiff']>[0]) =>
+    expandOwnResultDiff(teamRemoteClient, teamMemberDevice.deviceId(), db.worktreeBase, input));
   bind('prepareTeamMemberResultShare', (input: Parameters<StudioAPI['prepareTeamMemberResultShare']>[0]) =>
     memberResultSharing.prepare(input));
   bind('pendingTeamMemberResultShare', (input: Parameters<StudioAPI['pendingTeamMemberResultShare']>[0]) =>

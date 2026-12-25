@@ -188,6 +188,13 @@ describe('the manager of a team that this device hosts', () => {
     expect(JSON.stringify(list(prompt))).not.toContain('Oskar');
   });
 
+  it('does not take a run that somebody stopped for a failure', async () => {
+    const f = localProject(true), layout = f.card('Rechnungsvorlage');
+    f.report(layout, 'failed');
+    f.store.db.prepare('UPDATE team_member_runs SET stop_requested_at=? WHERE card_id=?').run(now().toISOString(), layout);
+    expect(about((await f.askTeam('Was hängt gerade?')).prompt, 'Rechnungsvorlage')).toEqual({ run: 'stopped' });
+  });
+
   it('keeps a failed run of the owner out, because the shared board does not show it either', async () => {
     const f = localProject(true), print = f.card('Rechnung drucken');
     f.store.finishSession(f.start(print), 'failed', 1);
@@ -267,10 +274,12 @@ describe('the manager of a hosted team', () => {
     f.board.cards = [failed, repaired, finished, f.card('Scanner', { memberRun: member('running', 5) }), f.card('Tresor', { memberRun: member('running', 600) }), f.card('Waage', { memberRun: member('reserved', 5) }),
       f.card('Theke', { phase: { wait: 'start', runId: null } }), f.card('Regal', { phase: { wait: 'leave', runId: null } }), f.card('Lampe', { coordination: { id: randomUUID(), openQuestions: 2 }, assigneeMemberId: randomUUID() })];
     f.board.recentMemberRuns = [{ ...member('succeeded', 60), cardId: repaired.id }, { ...member('failed', 90), cardId: repaired.id }, { ...member('failed', 200_000), cardId: failed.id }, { ...member('failed', 90), cardId: finished.id }];
+    Object.assign(f.board.cards[3]!, { lastMemberRun: member('failed', 900) });
+    f.board.cards.push(f.card('Kabel', { lastMemberRun: member('failed', 900_000) }), f.card('Schild', { lastMemberRun: { ...member('failed', 900), stopRequestedAt: now().toISOString() } }));
     f.reply();
     await f.ask('Wo hängt es gerade?');
     expect(f.board.cards.map(({ title }) => [title, about(f.prompt(), title)])).toEqual([['Kasse', { run: 'failed' }], ['Bon', {}], ['Quittung', {}], ['Scanner', { run: 'running' }],
-      ['Tresor', { run: 'running, but its device has not reported lately' }], ['Waage', {}], ['Theke', { needs: ['approval of its start'] }], ['Regal', { needs: ['approval to go on'] }], ['Lampe', { needs: ['answer to a question'] }]]);
+      ['Tresor', { run: 'running, but its device has not reported lately' }], ['Waage', {}], ['Theke', { needs: ['approval of its start'] }], ['Regal', { needs: ['approval to go on'] }], ['Lampe', { needs: ['answer to a question'] }], ['Kabel', { run: 'failed' }], ['Schild', { run: 'stopped' }]]);
     expect(f.prompt()).not.toContain('Jonas');
     expect(f.prompt()).toContain('say so instead of naming a person');
   });

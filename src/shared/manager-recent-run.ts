@@ -14,5 +14,6 @@ export function recentReport(board: CollaborativeTeamBoard, card: CollaborativeT
 
 export function recentFailure(board: CollaborativeTeamBoard, card: CollaborativeTeamBoard['cards'][number]) {
   const report = recentReport(board, card);
-  return report?.state === 'failed' ? report : undefined;
+  // Nobody has to look into a run that somebody stopped.
+  return report?.state === 'failed' && !report.stopRequestedAt ? report : undefined;
 }

@@ -46,6 +46,15 @@ it('accepts a bounded completed report for a visible card and rejects malformed 
     .toThrow('invalid team board');
 });
 
+it('reads how the last run of a card ended and tolerates a team server that does not say it', () => {
+  const last = { runId: uuid('000000000005'), actorId: run.actorId, actorName: 'Ada', state: 'failed', updatedAt: '2026-11-29T10:31:00.000Z', exitCode: 1, stopRequestedAt: '2026-11-29T10:30:30.000Z' };
+  const read = (lastMemberRun: unknown) => checkedBoard({ ...board, cards: [{ ...board.cards[0], memberRun: null, lastMemberRun }] }).cards[0]!;
+  expect(read(last).lastMemberRun).toEqual(last);
+  expect(read(undefined)).not.toHaveProperty('lastMemberRun');
+  expect(checkedBoard({ ...board, recentMemberRuns: [{ ...last, cardId }] }).recentMemberRuns).toEqual([{ ...last, cardId }]);
+  for (const invalid of [{ ...last, actorId: 'Ada' }, { ...last, state: 'running' }, { ...last, stopRequestedAt: 'yesterday' }]) expect(() => read(invalid)).toThrow('invalid team board');
+});
+
 it('validates ordered, source-linked member transitions at the client boundary', () => {
   const event = { sequence: 3, projectId: uuid('000000000010'), cardId, cardTitle: 'Build sign-in',
     runId: run.runId, actorId: run.actorId, actorName: 'Ada',

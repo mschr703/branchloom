@@ -43,7 +43,7 @@ import { ProjectLabelManager } from './ProjectLabelManager';
 import { TeamCardLabels } from './TeamCardLabels';
 import { projectLabelText } from './project-label-language';
 import type { TeamLabel, TeamLabelAction } from '../../shared/team-labels';
-import { AlignLeft, ClipboardCheck, Columns3, Files, History, LockKeyhole, MessageCircle, Pencil, Pin, Plus, RefreshCw, Search, Tag, X } from 'lucide-react';
+import { AlignLeft, ClipboardCheck, Columns3, Files, GitBranch, History, LockKeyhole, MessageCircle, Pencil, Pin, Plus, RefreshCw, Search, Tag, X } from 'lucide-react';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
 import type { TeamMemberRun, TeamMemberRunEvent } from '../../main/team-workspace';
 import type { TeamMemberCollisionAssessment } from '../../main/team-member-collisions';
@@ -75,6 +75,7 @@ import { BoardAgentExchange } from './BoardAgentExchange';
 import { CardTabs } from './CardTabs';
 import { cardDetailLabels } from './card-detail-language';
 import { detailCopy } from './TeamCardBrief';
+import { cardSectionCopy } from './card-sections-language';
 import { TeamCardDescription } from './TeamCardDescription';
 import { useTeamCardPreview } from './TeamCardPreview';
 import { TeamDescriptionHistory } from './TeamDescriptionHistory';
@@ -100,13 +101,15 @@ import { columnManagerText } from './column-manager-language';
 import { ColumnIndicator } from './ColumnSymbol';
 import { TeamCardAssigneeControl } from './TeamCardAssigneeControl';
 import { TeamCardAssigneeIdentity } from './TeamCardAssigneeIdentity';
+import { endedRuns, type EndedRun } from '../team-ended-runs';
 import { TeamMemberRunSummary } from './TeamMemberRunSummary';
 import { TeamRunSupplement } from './TeamRunSupplement';
 import { DirectRunSupplement } from './DirectRunSupplement';
 import { ReviewTaskSource } from './ReviewTaskSource';
 import { supplementLabels } from './team-run-supplement-language';
 import { TeamMemberStopControl } from './TeamMemberStopControl';
-import { TeamMemberResultPreview } from './TeamMemberResultPreview';
+import { OwnResultNotice, TeamMemberResultPreview, type HandoverRights } from './TeamMemberResultPreview';
+import { useOwnResultText } from './own-result-language';
 import { TeamStepStart } from './TeamStepStart';
 import { canOnlyRead } from '../../shared/phase-rules';
 import { readsOnly } from '../team-phase-view';
@@ -142,7 +145,7 @@ import { projectChatText } from './project-chat-language';
 
 const errorText = failureText;
 const isActive = (run: Pick<TeamMemberRun, 'state'> | null) => run !== null && ['reserved', 'dispatching', 'running'].includes(run.state);
-type CardPart = 'details' | 'talk' | 'review' | 'history';
+type CardPart = 'details' | 'changes' | 'talk' | 'review' | 'history';
 
 const noLabels: TeamLabel[] = [];
 
@@ -168,14 +171,14 @@ interface RemoteTeamBoardProps {
   prompts?: ReactNode;
 }
 
-export function SharedCardSummary({ card, members, observedAt, people, offline = false, language = 'de' }: {
-  language?: LanguagePreference;
+export function SharedCardSummary({ card, ended, members, observedAt, people, offline = false, language = 'de' }: {
+  language?: LanguagePreference; ended?: EndedRun;
   card: CollaborativeTeamBoard['cards'][number]; members: TeamProjectMember[] | null; observedAt: string;
   people?: TeamPresenceMember[]; offline?: boolean;
 }) {
   const t = boardLabels(language);
   const report = reportedCardState(card, observedAt, offline);
-  const showReport = Boolean(card.completedAt || card.memberRun || card.runningSince || card.coordination?.openQuestions);
+  const showReport = Boolean(card.completedAt || ended || card.memberRun || card.runningSince || card.coordination?.openQuestions);
   return <>
     <span className="task-card-kicker"><span>#{card.id.slice(0, 6)}</span><CardTalkNews cardId={card.id} language={language} /><CardPriorityMark priority={card.priority} label={t(card.priority)} /></span>
     <strong>{shownText(language, card.title)}</strong>
@@ -191,7 +194,7 @@ export function SharedCardSummary({ card, members, observedAt, people, offline =
     {card.agent && <span className="remote-card-fixed-agent"><Pin size={12} aria-hidden="true" /><span>{agentKindName(card.agent.kind, language)} · {cardAgentCopy(language)('fixedShort')}</span></span>}
     {(showReport || card.assigneeMemberId) && <span className="task-card-footer" data-report={report}>
       {showReport && <span className="task-card-agent-state" data-freshness={report === 'running' ? 'fresh' : report === 'uncertain' ? 'stale' : undefined}>
-        <CardRunReport language={language} card={card} observedAt={observedAt} offline={offline} members={members} />
+        <CardRunReport language={language} card={card} ended={ended} observedAt={observedAt} offline={offline} members={members} />
       </span>}
       {card.assigneeMemberId && <span id={`team-card-assignee-${card.id}`}><TeamCardAssigneeIdentity language={language} memberId={card.assigneeMemberId} members={members} /></span>}
     </span>}
@@ -220,7 +223,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
   const [managedColumn, setManagedColumn] = useState<string | null>();
   const [areaRefresh, setAreaRefresh] = useState(0);
   const [rights, setRights] = useState<{ archived?: boolean; canEditDraft: boolean; canManageTask: boolean; canStartAgent: boolean;
-    canShareResult: boolean; canProposePlan: boolean; canAcceptPlan: boolean; canCreateCard: boolean; codeLimit?: CodeLimit } | null>(null);
+    canShareResult: boolean; canProposePlan: boolean; canAcceptPlan: boolean; canCreateCard: boolean; codeLimit?: CodeLimit; noResultPickup?: true } | null>(null);
   const [canRequestStop, setCanRequestStop] = useState(false);
   const [canApplyPlanning, setCanApplyPlanning] = useState(false);
   const [checkoutPath, setCheckoutPath] = useState<string | null>(null);
@@ -246,6 +249,8 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
   const [ownRunError, setOwnRunError] = useState('');
   const [runEvents, setRunEvents] = useState<TeamMemberRunEvent[]>([]);
   const [runEventsError, setRunEventsError] = useState(false);
+  const latestEvents = useMemo(() => runEvents.slice(-30), [runEvents]);
+  const lastRuns = useMemo(() => board ? endedRuns(board, runEvents) : new Map<string, EndedRun>(), [board, runEvents]);
   const [teamEditing, setTeamEditing] = useState(false);
   const [titleEditing, setTitleEditing] = useState(false);
   const [planningEditing, setPlanningEditing] = useState(false);
@@ -255,6 +260,9 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
   const [draftPending, setDraftPending] = useState(false);
   const [chosenPart, setChosenPart] = useState<{ card: string; part: CardPart }>();
   const [runJump, setRunJump] = useState(0);
+  /** Another number reads again what this device has sent. */
+  const [, setSentRuns] = useState(0);
+  const ownText = useOwnResultText();
   const hasDraft = teamEditing || titleEditing || planningEditing || supplementEditing;
   const [selectedId, setSelectedId] = useState<string | null>(initialCardId ?? null);
   const [proposalFocusCardId, setProposalFocusCardId] = useState<string | null>(null);
@@ -382,8 +390,8 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
         const added = page.events.filter(event => event.sequence > afterSequence);
         const refreshReceipts = afterSequence > 0 && added.some(event => event.kind === 'succeeded');
         cursor = refreshReceipts ? 0 : (added.at(-1)?.sequence ?? afterSequence);
-        if (!afterSequence) setRunEvents(added.slice(-30));
-        else if (added.length) setRunEvents(current => [...current, ...added].slice(-30));
+        if (!afterSequence) setRunEvents(added);
+        else if (added.length) setRunEvents(current => [...current, ...added].slice(-100));
         setRunEventsError(false);
       } catch (reason) {
         if (!active) return;
@@ -494,7 +502,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
   // A linked request opens the review part. Any other card, and the same card later on, starts with its details.
   const asked = !!selectedId && (reviewFocus?.cardId === selectedId || proposalFocusCardId === selectedId);
   const partKey = JSON.stringify([selectedId, asked && (reviewFocus?.requestId ?? 'proposal'), asked && reviewFocus?.token]);
-  const part = chosenPart?.card === partKey ? chosenPart.part : asked ? 'review' : 'details';
+  const wantedPart = chosenPart?.card === partKey ? chosenPart.part : asked ? 'review' : 'details';
   const choosePart = (next: CardPart) => { setNotice(''); setChosenPart({ card: partKey, part: next }); };
   const executionTitle = useRef<HTMLHeadingElement>(null);
   const showExecution = () => { choosePart('details'); setRunJump(value => value + 1); };
@@ -629,6 +637,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
               canAcceptPlan: current.canAcceptPlan && project.canAcceptPlan,
               canCreateCard: current.canCreateCard && canCreateCard,
               codeLimit: codeLimitFor(workspace.member, project) ?? current.codeLimit,
+              noResultPickup: current.noResultPickup ?? workspace.noResultPickup,
             });
             if (!canManageAsAdmin) { setCanRequestStop(false); setCanApplyPlanning(false); }
           }
@@ -642,7 +651,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
       sessionMember.current = workspace.member.id;
       const wasThere = cardsRead.current.some((card) => card.id === target);
       cardsRead.current = next.cards;
-      setBoard(next); setRights({ ...project, canCreateCard, codeLimit: codeLimitFor(workspace.member, project) });
+      setBoard(next); setRights({ ...project, canCreateCard, codeLimit: codeLimitFor(workspace.member, project), noResultPickup: workspace.noResultPickup });
       setCanRequestStop(canManageAsAdmin);
       setCanApplyPlanning(canManageAsAdmin);
       setOwnMemberId(workspace.member.id); setError('');
@@ -715,9 +724,14 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
       workerActivity[selected.id]?.runId === selected.memberRun.runId))
     ? workerActivity[selected.id] : null;
   const visibleMemberRun = memberRun?.projectId === projectId && memberRun.cardId === selected?.id ? memberRun : null;
+  const ownResult = visibleMemberRun?.state === 'succeeded' && visibleMemberRun.exitCode === 0 && visibleMemberRun.actorId === ownMemberId ? visibleMemberRun : null;
   const effectiveAssigneeFilter = effectiveTeamBoardAssigneeFilter(assigneeFilter, ownMemberId,
     members?.map((member) => member.id) ?? null);
   const offline = Boolean(error && isTransportOutage(error));
+  const owner = members?.find(member => member.role === 'owner');
+  const handover: HandoverRights = { owner: owner?.id === ownMemberId ? null : owner?.displayName ?? ownText('Owner'), mayShare: !!rights?.canShareResult, noPickup: !!rights?.noResultPickup, offline };
+  // The changes go away together with the result, for example when another run begins.
+  const part = wantedPart === 'changes' && !ownResult ? 'details' : wantedPart;
   // Without a board there is nothing to search, filter or switch. Only a new attempt remains.
   const refused = Boolean(error && !offline && !board);
   const explained = teamFailure(error, language);
@@ -880,7 +894,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
         })}</BoardStatusLine> : null}</div>
       {board && ownMemberId && !error && !rights?.archived && <BoardAgentExchange language={language}
         workspaceId={workspaceId} projectId={projectId} expectedMemberId={ownMemberId} cards={board.cards}
-        events={runEventsError ? [] : runEvents} observedAt={board.observedAt}
+        events={runEventsError ? [] : latestEvents} observedAt={board.observedAt}
         animate={boardLayout === 'kanban' && !selected && !drag.draggingCardId} onOpenCard={selectCard} />}
       {board && ownMemberId && !offline && !rights?.archived && !rights?.codeLimit && <TeamJointResults workspaceId={workspaceId} projectId={projectId} memberId={ownMemberId}
           board={board} members={members} key={ownMemberId} onCard={selectCard} />}
@@ -1052,7 +1066,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
               {review.check}
               <TeamReferenceMark cardId={card.id} />
               {shown && <CardWaitsLine language={language} snapshot={waits!.snapshot} card={shown} />}
-              <SharedCardSummary language={language} card={card} members={members} observedAt={board.observedAt} people={people} offline={offline} />
+              <SharedCardSummary language={language} card={card} ended={lastRuns.get(card.id)} members={members} observedAt={board.observedAt} people={people} offline={offline} />
             </button>
             <ReviewMarks id={card.id} />
             {editable && !selection.selecting && !moving && !positions.busy &&
@@ -1071,7 +1085,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
       </ColumnFrame>;
     })}</BoardScroll><BoardGlide cards={board.cards} {...drag.glide} /></ColumnOrder>}
       <BoardViewGlide layout={boardLayout} view={JSON.stringify([search, metadata.activeFilters.map(item => item.name), groupBy, tableSort])} />
-      <TeamMemberActivityDock cards={board.cards} recentMemberRuns={board.recentMemberRuns} events={runEvents}
+      <TeamMemberActivityDock cards={board.cards} recentMemberRuns={board.recentMemberRuns} events={latestEvents}
       eventsError={runEventsError} observedAt={board.observedAt} ownMemberId={ownMemberId} offline={offline}
       localActivity={workerActivity} onOpenCard={selectCard} />
       {board.truncated ? <p className="remote-team-board-limit">{board.totalCards === undefined
@@ -1104,8 +1118,10 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
           move={movable(selected) ? () => openMove(selected) : undefined} {...cardChanges(selected)} />}
         <button className="icon-button" type="button" onClick={closeDetails} aria-label={t('closeCard')}><X size={18} aria-hidden /></button></span></header>
       <TeamReferenceNotice cardId={selected.id} revision={selected.revision} />
-      {!offline && <OpenCardActivity language={language} key={`activity:${selected.id}`} card={selected} observedAt={board.observedAt}
-        members={members} onOpenRun={showExecution} />}
+      {ownResult && !selected.memberRun && !selected.runningSince && !selected.completedAt
+        ? <OwnResultNotice key={ownResult.id} runId={ownResult.id} rights={handover} open={part === 'changes'} onOpen={() => choosePart('changes')} />
+        : !offline && <OpenCardActivity language={language} key={`activity:${selected.id}`} card={selected} ended={lastRuns.get(selected.id)} observedAt={board.observedAt}
+          members={members} onOpenRun={showExecution} />}
       <ViewBoundary place="card" about={selected.id}><CardTabs key={selected.id} label={detailText('tabs')} more={detailText('more')} selected={part} onSelect={choosePart} tabs={[
         { id: 'details', label: detailText('details'), icon: AlignLeft, content: <>
           {!selected.completedAt && <TeamPhaseNotice key={'phase:' + selected.id} language={language} columns={board.columns} card={selected} reference={references.ids.has(selected.id)}
@@ -1137,7 +1153,8 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
           {waits && <CardWaitsField key={'waits:' + selected.id} language={language} {...waits} card={waitCard(selected.id)!} onOpenCard={offline ? undefined : switchDetail} />}
           <section className="remote-card-execution" aria-labelledby={'execution-' + selected.id}>
             <h4 id={'execution-' + selected.id} ref={executionTitle} tabIndex={-1}>{detailText('execution')}</h4>
-            {visibleMemberRun ? <TeamMemberRunSummary run={visibleMemberRun} actorName={memberNames[visibleMemberRun.actorId] ?? selected.memberRun?.actorName} collisionAssessment={collisionAssessment} /> : null}
+            {visibleMemberRun ? <TeamMemberRunSummary run={visibleMemberRun} actorName={memberNames[visibleMemberRun.actorId] ?? selected.memberRun?.actorName} collisionAssessment={collisionAssessment}
+              cardTitle={(id) => { const card = board.cards.find((item) => item.id === id); return card && shownText(language, card.title); }} /> : null}
             {visibleMemberRun ? <TeamMemberStopControl key={`${selected.id}:${visibleMemberRun.id}`} run={visibleMemberRun} canRequest={canRequestStop && !offline}
               requestStop={(runId, mutationId) => window.studio.requestTeamMemberRunStop({ workspaceId, projectId, runId, mutationId })}
               onRequested={(nextRun) => { setMemberRun((current) => current?.id === nextRun.id && current.cardId === selected.id ? nextRun : current);
@@ -1301,6 +1318,9 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
               }} />}
           </details>
         </> },
+        ...ownResult ? [{ id: 'changes' as const, label: cardSectionCopy(language)('changes'), icon: GitBranch, content:
+          <TeamMemberResultPreview key={ownResult.id} workspaceId={workspaceId} projectId={projectId} cardId={selected.id} runId={ownResult.id}
+            rights={handover} active={part === 'changes'} onSent={() => setSentRuns(value => value + 1)} /> }] : [],
         { id: 'talk', label: detailText('talk'), icon: MessageCircle, count: selected.coordination?.openQuestions, news: news[selected.id], newsLabel: projectChatText[language].newTeamMessages + ' · ' + news[selected.id],
           countLabel: detailText('open', selected.coordination?.openQuestions), empty: detailText('talkEmpty'), content: <>
           {talk ? talk(selected.id, part === 'talk', openChat) : openChat && !rights.archived && <button className="secondary-button remote-card-part-action" type="button" disabled={offline}
@@ -1325,9 +1345,6 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
           {rights.codeLimit && (selected.coordination || visibleMemberRun) && <p className="remote-card-code-limit">{codeLimitText(language, rights.codeLimit)}</p>}
           {selected.coordination && ownMemberId && !offline && !rights.archived && !rights.codeLimit && <TeamJointResults workspaceId={workspaceId} projectId={projectId} memberId={ownMemberId}
               board={board} members={members} key={`results:${ownMemberId}:${selected.id}`} groupId={selected.coordination.id} onCard={switchDetail} />}
-          {visibleMemberRun?.state === 'succeeded' && visibleMemberRun.exitCode === 0 &&
-            visibleMemberRun.actorId === ownMemberId ? <TeamMemberResultPreview key={visibleMemberRun.id} workspaceId={workspaceId}
-              projectId={projectId} cardId={selected.id} runId={visibleMemberRun.id} canShareResult={rights.canShareResult && !offline} /> : null}
         </> },
         { id: 'history', label: viewName('changelog', language), icon: History, content: <>
           {ownMemberId && !offline && board.supportsDescriptionReview && typeof window.studio.teamCardDescription === 'function' &&

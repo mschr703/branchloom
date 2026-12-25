@@ -25,12 +25,12 @@ it('shows only a confirmed historical review move without implying approval', as
     await act(async () => { root.render(<TeamMemberRunSummary run={run} />); });
     expect(host.textContent).not.toContain('automatisch nach');
     await act(async () => { root.render(<TeamMemberRunSummary run={{ ...run, reviewMove }} />); });
-    expect(host.textContent).toContain('Nach gemeinsamer Feldprüfung automatisch nach „Review“ verschoben');
-    expect(host.textContent).toContain('Kartenrevision 1');
-    expect(host.textContent).toContain('keine Freigabe');
+    expect(host.textContent).toContain('Nach der gemeinsamen Prüfung automatisch nach „Review“ verschoben');
+    expect(host.textContent).toContain('Ob das Ergebnis passt, ist damit noch nicht geprüft.');
+    expect(host.textContent).not.toMatch(/freigegeben|übernommen/i);
     expect(host.querySelector('time')?.dateTime).toBe(run.updatedAt);
     await act(async () => { root.render(<TeamMemberRunSummary run={{ ...run, phaseMove: { column: 'Umsetzung', movedAt: run.updatedAt, committedRevision: 1 } }} />); });
-    expect(host.textContent).toContain('Nach der Laufmeldung automatisch nach „Umsetzung“ verschoben');
+    expect(host.textContent).toContain('Nach dem Lauf automatisch nach „Umsetzung“ verschoben');
     expect(host.textContent).not.toContain('Review');
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
@@ -44,15 +44,15 @@ it('names only exact reported path overlaps and labels the comparison as incompl
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   try {
     await act(async () => { root.render(<TeamMemberRunSummary run={run} actorName="Ada" collisionAssessment={assessment} />); });
-    const note = host.querySelector('[aria-label="Mögliche Dateikollision"]')!;
+    const note = host.querySelector('[aria-label="Dieselben Dateien wie bei einer anderen Karte"]')!;
     expect(note.textContent).toContain('src/view.ts');
     expect(note.textContent).toContain('Karte #000000');
-    expect(note.textContent).toContain('Diff-Review');
+    expect(note.textContent).toContain('Das muss kein Konflikt sein');
     expect(note.textContent).toContain('Weitere Läufe konnten nicht verglichen werden');
     expect(note.textContent).not.toContain('konfliktfrei');
     await act(async () => { root.render(<TeamMemberRunSummary run={run} collisionAssessment={{ ...assessment,
       runId: uuid('000000000010') }} />); });
-    expect(host.querySelector('[aria-label="Mögliche Dateikollision"]')).toBeNull();
+    expect(host.querySelector('[aria-label="Dieselben Dateien wie bei einer anderen Karte"]')).toBeNull();
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
 
@@ -63,8 +63,8 @@ it('does not treat an incomplete empty comparison as proof of no collision', asy
   try {
     await act(async () => { root.render(<TeamMemberRunSummary run={run} collisionAssessment={{ runId: run.id,
       source: 'member-reported-paths', state: 'pending', comparedRuns: 0, incomplete: true, matches: [] }} />); });
-    expect(host.textContent).toContain('Pfadvergleich ist noch unvollständig');
-    expect(host.querySelector('[aria-label="Mögliche Dateikollision"]')).toBeNull();
+    expect(host.textContent).toContain('Ob andere Karten dieselben Dateien ändern, ist noch nicht bekannt.');
+    expect(host.querySelector('[aria-label="Dieselben Dateien wie bei einer anderen Karte"]')).toBeNull();
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
 
@@ -76,9 +76,8 @@ it('labels an open result from another Git base without claiming an exact file c
     await act(async () => { root.render(<TeamMemberRunSummary run={run} collisionAssessment={{ runId: run.id,
       source: 'member-reported-paths', state: 'reported', comparedRuns: 0, incomplete: true,
       differentBasePending: true, matches: [] }} />); });
-    expect(host.textContent).toContain('andere Git-Basis');
-    expect(host.textContent).toContain('weder bestätigt noch ausgeschlossen');
-    expect(host.querySelector('[aria-label="Mögliche Dateikollision"]')).toBeNull();
+    expect(host.textContent).toContain('Eine andere Karte baut auf einem anderen Stand auf. Ob sie dieselben Dateien ändert, ist noch offen.');
+    expect(host.querySelector('[aria-label="Dieselben Dateien wie bei einer anderen Karte"]')).toBeNull();
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
 
@@ -111,4 +110,60 @@ it('names the project knowledge a run received, with its release, and nothing fo
     await act(async () => { root.render(<TeamMemberRunSummary run={{ ...run, changedPaths: [], codeHidden: true, knowledge }} />); });
     expect(host.textContent).toContain('Mitgegebenes Projektwissen: Münze');
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});
+
+/** Shows the summary once and hands back what a person reads. */
+async function read(node: React.ReactElement): Promise<string> {
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  try { await act(async () => { root.render(node); }); return host.textContent!; }
+  finally { await act(async () => { root.unmount(); }); host.remove(); }
+}
+
+it('says in plain words how a run ended and leaves codes and identifiers out', async () => {
+  const technical = /Koordinator|Exit-Code|Kartenrevision|Gerät 0|Konfliktfreiheit|Git-Diff|Pfad|Laufstatus|gemeldet|Reserv/;
+  const finished = await read(<TeamMemberRunSummary run={run} actorName="Nino" collisionAssessment={{ runId: run.id,
+    source: 'member-reported-paths', state: 'pending', comparedRuns: 0, incomplete: true, matches: [] }} />);
+  expect(finished).toContain('Fertig');
+  expect(finished).toContain('Nino');
+  expect(finished).toContain('1 geänderte Datei');
+  expect(finished).not.toMatch(technical);
+  for (const [state, label] of [['reserved', 'Start wird vorbereitet'], ['dispatching', 'Startet gerade'], ['running', 'Läuft'],
+    ['cancelled', 'Start abgebrochen'], ['expired', 'Nicht gestartet']] as const) {
+    const text = await read(<TeamMemberRunSummary run={{ ...run, state, exitCode: null, changedPaths: [] }} actorName="Nino" />);
+    expect(text).toContain(label);
+    expect(text).not.toMatch(technical);
+  }
+  expect(await read(<TeamMemberRunSummary run={{ ...run, state: 'running', exitCode: null, stopRequestedAt: run.updatedAt }} actorName="Nino" />))
+    .toContain('Bis der Agent wirklich anhält, bleibt die Karte belegt.');
+});
+
+it('keeps the code of a failed run, because it helps to find the reason', async () => {
+  const text = await read(<TeamMemberRunSummary run={{ ...run, state: 'failed', exitCode: 3 }} actorName="Nino" />);
+  expect(text).toContain('Fehlgeschlagen');
+  expect(text).toContain('Fehlercode 3');
+});
+
+it('does not wonder about other cards while the agent is still working', async () => {
+  const text = await read(<TeamMemberRunSummary run={{ ...run, state: 'running', exitCode: null, changedPaths: [] }} collisionAssessment={{ runId: run.id,
+    source: 'member-reported-paths', state: 'pending', comparedRuns: 0, incomplete: true, matches: [] }} />);
+  expect(text).not.toContain('noch nicht bekannt');
+});
+
+it('names the other card by its title where the board knows it', async () => {
+  const other = uuid('000000000009');
+  const text = await read(<TeamMemberRunSummary run={run} cardTitle={id => id === other ? 'Farben der Karte' : undefined} collisionAssessment={{ runId: run.id,
+    source: 'member-reported-paths', state: 'reported', comparedRuns: 1, incomplete: false, matches: [{ runId: uuid('000000000008'), cardId: other, paths: ['src/view.ts'] }] }} />);
+  expect(text).toContain('Farben der Karte: src/view.ts');
+  expect(text).not.toContain('#');
+});
+
+it('calls a run stopped when somebody asked for it, not failed', async () => {
+  const text = await read(<TeamMemberRunSummary run={{ ...run, state: 'failed', exitCode: 1, stopRequestedAt: run.updatedAt }} actorName="Nino" />);
+  expect(text).toContain('Gestoppt');
+  expect(text).toContain('Der Agent wurde auf Wunsch angehalten.');
+  expect(text).not.toMatch(/Fehl|fehl/);
+  // It had already finished when the request arrived.
+  expect(await read(<TeamMemberRunSummary run={{ ...run, stopRequestedAt: run.updatedAt }} actorName="Nino" />)).toContain('Fertig');
 });

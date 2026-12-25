@@ -277,6 +277,10 @@ export class TeamRemoteAccessDeniedError extends Error {
   }
 }
 
+/** How a run of a member ended. A request to stop belongs to it: such a run was stopped and did not fail. */
+export interface EndedMemberRun {
+  runId: string; actorId: string; actorName: string; state: 'succeeded' | 'failed'; updatedAt: string; exitCode: number | null; stopRequestedAt?: string | null;
+}
 export interface CollaborativeTeamBoard extends Omit<TeamBoardSnapshot, 'cards' | 'columns'> {
   columns: TeamBoardColumn[];
   supportsColumnSettings?: boolean;
@@ -321,9 +325,10 @@ export interface CollaborativeTeamBoard extends Omit<TeamBoardSnapshot, 'cards' 
     phase?: TeamCardPhase;
     plannedDueDate: string | null; completedAt: string | null;
     memberRun: { runId: string; actorId: string; actorName: string; agent?: TeamAgentSetting; baseBranch?: string; readOnly?: true;
-      state: 'reserved' | 'dispatching' | 'running'; updatedAt: string; stopRequestedAt: string | null } | null }>;
-  recentMemberRuns: Array<{ runId: string; cardId: string; actorId: string; actorName: string;
-    state: 'succeeded' | 'failed'; updatedAt: string; exitCode: number | null }>;
+      state: 'reserved' | 'dispatching' | 'running'; updatedAt: string; stopRequestedAt: string | null } | null;
+    /** How the last run of this card ended. Older team servers only name the latest runs of the whole project. */
+    lastMemberRun?: EndedMemberRun }>;
+  recentMemberRuns: Array<EndedMemberRun & { cardId: string }>;
 }
 
 export interface TeamProjectMember {
@@ -794,6 +799,17 @@ function checkedDraft(value: unknown, projectId: string, cardId: string): TeamCa
   return { projectId, cardId, revision: item.revision, update: item.update, updatedAt: item.updatedAt as string | null };
 }
 
+function endedMemberRun(run: Record<string, unknown> | null): EndedMemberRun {
+  const time = (value: unknown): value is string => typeof value === 'string' && Number.isFinite(Date.parse(value));
+  if (!run || typeof run.runId !== 'string' || !UUID.test(run.runId) || typeof run.actorId !== 'string' || !UUID.test(run.actorId) ||
+    typeof run.actorName !== 'string' || !run.actorName.trim() || run.actorName.length > 80 ||
+    (run.state !== 'succeeded' && run.state !== 'failed') || !time(run.updatedAt) || (run.stopRequestedAt != null && !time(run.stopRequestedAt)) ||
+    (run.exitCode !== null && (typeof run.exitCode !== 'number' || !Number.isSafeInteger(run.exitCode) || run.exitCode < 0)))
+    throw new Error('Coordinator returned an invalid team board.');
+  return { runId: run.runId, actorId: run.actorId, actorName: run.actorName, state: run.state, updatedAt: run.updatedAt, exitCode: run.exitCode,
+    ...(time(run.stopRequestedAt) && { stopRequestedAt: run.stopRequestedAt }) };
+}
+
 export function checkedBoard(value: unknown, limit = MAX_TEAM_BOARD_CARDS): CollaborativeTeamBoard {
   const item = record(value);
   if (item && item.projectPauseState === undefined) {
@@ -896,24 +912,15 @@ export function checkedBoard(value: unknown, limit = MAX_TEAM_BOARD_CARDS): Coll
         actorName: run.actorName as string, state: run.state as 'reserved' | 'dispatching' | 'running',
         updatedAt: run.updatedAt as string, stopRequestedAt: run.stopRequestedAt as string | null ?? null,
         ...(run.agent !== undefined ? { agent: checkedTeamAgent(run.agent) } : {}),
-        ...(validTeamBranch(run.baseBranch) ? { baseBranch: run.baseBranch } : {}), ...(run.readOnly === true ? { readOnly: true as const } : {}) } : null };
+        ...(validTeamBranch(run.baseBranch) ? { baseBranch: run.baseBranch } : {}), ...(run.readOnly === true ? { readOnly: true as const } : {}) } : null,
+      ...(card.lastMemberRun != null ? { lastMemberRun: endedMemberRun(record(card.lastMemberRun)) } : {}) };
   });
   const recentMemberRuns = item.recentMemberRuns.map((raw) => {
     const run = record(raw);
-    if (!run || typeof run.runId !== 'string' || !UUID.test(run.runId) ||
-      typeof run.cardId !== 'string' || !cards.some((card) => card.id === run.cardId) ||
-      typeof run.actorId !== 'string' || !UUID.test(run.actorId) ||
-      typeof run.actorName !== 'string' || !run.actorName.trim() || run.actorName.length > 80 ||
-      !['succeeded', 'failed'].includes(String(run.state)) ||
-      typeof run.updatedAt !== 'string' || !Number.isFinite(Date.parse(run.updatedAt)) ||
-      (run.exitCode !== null && (typeof run.exitCode !== 'number' ||
-        !Number.isSafeInteger(run.exitCode) || run.exitCode < 0))) {
+    if (!run || typeof run.cardId !== 'string' || !cards.some((card) => card.id === run.cardId)) {
       throw new Error('Coordinator returned an invalid team board.');
     }
-    return { runId: run.runId as string, cardId: run.cardId as string,
-      actorId: run.actorId as string, actorName: run.actorName as string,
-      state: run.state as 'succeeded' | 'failed', updatedAt: run.updatedAt as string,
-      exitCode: run.exitCode as number | null };
+    return { ...endedMemberRun(run), cardId: run.cardId };
   });
   return { projectName: item.projectName, observedAt: item.observedAt, columns, cards,
     ...(item.supportsWorkflowPlans === true ? { supportsWorkflowPlans: true } : {}),
@@ -1479,7 +1486,9 @@ export class TeamRemoteClient {
     return { member, projects, ...(workspaceName === undefined ? {} : { workspaceName: workspaceName.trim() }),
       ...(offers?.planningRole === 1 && { planningRole: true as const }),
       ...(offers?.githubInvites === 1 && { githubInvites: true as const }),
-      ...(offers?.githubDeadlines === 1 && { githubDeadlines: true as const }), ...dueMark(value.member as Record<string, unknown>) };
+      ...(offers?.githubDeadlines === 1 && { githubDeadlines: true as const }),
+      // A team on somebody's own device shows received results there. A cloud has to hand them over.
+      ...(connection.coordinatorUrl.endsWith('/cloud') && offers?.memberResults !== 1 && { noResultPickup: true as const }), ...dueMark(value.member as Record<string, unknown>) };
   }
 
   /** Owner only. The service names every member who may handle code, with or without a change. */
@@ -2472,7 +2481,7 @@ export class TeamRemoteClient {
 
   async reportMemberRun(input: { workspaceId: string; projectId: string; runId: string; deviceId: string;
     expectedMemberId?: string;
-    state: 'running' | 'succeeded' | 'failed'; exitCode?: number | null; changedPaths?: string[]; managerProof?: TeamManagerProof; handoff?: TeamRunNotes }): Promise<TeamMemberRun> {
+    state: 'running' | 'succeeded' | 'failed'; exitCode?: number | null; changedPaths?: string[]; managerProof?: TeamManagerProof; handoff?: TeamRunNotes; stopped?: true }): Promise<TeamMemberRun> {
     if (input.expectedMemberId !== undefined && (typeof input.expectedMemberId !== 'string' || !UUID.test(input.expectedMemberId)))
       throw new TeamRemoteAccessDeniedError(403);
     if (input.managerProof !== undefined && (input.state !== 'succeeded' || !validManagerProof(input.managerProof)))
@@ -2482,7 +2491,7 @@ export class TeamRemoteClient {
       `/v1/projects/${input.projectId}/member-runs/${input.runId}/report`, {
         deviceId: input.deviceId, state: input.state, exitCode: input.exitCode ?? null,
         managerProof: input.managerProof,
-        changedPaths: input.changedPaths ?? [], handoff: input.handoff,
+        changedPaths: input.changedPaths ?? [], handoff: input.handoff, stopped: input.stopped,
       }, MAX_RESPONSE, input.expectedMemberId));
     return checkedMemberRun(value?.run, input.projectId, true);
   }

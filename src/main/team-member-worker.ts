@@ -63,7 +63,7 @@ export interface TeamMemberRunRemote {
   readTeamRunCoordination?(input: TeamRunCoordinationTarget): Promise<TeamCoordinationSnapshot>;
   postTeamCoordination?(input: TeamCoordinationPost): Promise<TeamCoordinationSnapshot>;
   reportMemberRun(input: WorkerTarget & { expectedMemberId?: string; state: 'running' | 'succeeded' | 'failed';
-    exitCode?: number | null; changedPaths?: string[]; managerProof?: TeamManagerProof; handoff?: TeamRunNotes }): Promise<TeamMemberRun>;
+    exitCode?: number | null; changedPaths?: string[]; managerProof?: TeamManagerProof; handoff?: TeamRunNotes; stopped?: true }): Promise<TeamMemberRun>;
   cancelMemberRun(input: WorkerTarget): Promise<TeamMemberRun>;
 }
 
@@ -737,7 +737,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     }
     // Where nobody asks for a handoff, the team server learns nothing about commits either.
     const handoff = left !== undefined && run.task?.previous !== undefined && !repo ? { handoff: { notes: left, git: runGit(path, run.baseCommit) } } : {};
-    const receipt = { ...(proof && { managerProof: proof }), ...handoff };
+    const receipt = { ...(proof && { managerProof: proof }), ...handoff, ...(state === 'failed' && input.signal?.aborted && { stopped: true as const }) };
     const terminalReport: PendingTeamMemberReport = { workspaceId: run.workspaceId,
       projectId: run.projectId, cardId: run.cardId, runId: run.id, actorId: run.actorId,
       deviceId: run.deviceId, state, exitCode: processResult, changedPaths: sharedPaths, ...receipt };

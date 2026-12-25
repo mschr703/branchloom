@@ -50,10 +50,10 @@ export const runsPausedPrompt = ({ runPause }: Pick<ProjectSnapshot, 'runPause'>
 
 type SharedCard = Pick<CollaborativeTeamBoard['cards'][number], 'id' | 'runGate' | 'runningSince' | 'phase' | 'coordination'>;
 /** The last report of a member about a card. A reservation is no run yet. */
-export interface MemberReport { state: string; updatedAt: string }
+export interface MemberReport { state: string; updatedAt: string; stopRequestedAt?: string | null }
 export function memberRunState(report: MemberReport | null | undefined, observedAt: string): CardState['run'] {
   if (report?.state === 'dispatching' || report?.state === 'running') return memberRunFreshness(report.state, report.updatedAt, observedAt) === 'fresh' ? 'running' : 'silent';
-  return report?.state === 'failed' ? 'failed' : undefined;
+  return report?.state !== 'failed' ? undefined : report.stopRequestedAt ? 'stopped' : 'failed';
 }
 
 /** Exactly what the shared board shows to every member, without the people. */
@@ -64,9 +64,9 @@ export function sharedCardStates<Shown extends SharedCard>(cards: readonly Shown
   }));
 }
 
-/** The board of a hosted team. The service hands over only the latest ended runs. */
+/** The board of a hosted team. An older service hands over only the latest ended runs of the project. */
 export function boardCardStates(board: CollaborativeTeamBoard): CardStates {
   const last = new Map<string, MemberReport>();
   for (const report of board.recentMemberRuns ?? []) if (!last.has(report.cardId) || Date.parse(last.get(report.cardId)!.updatedAt) < Date.parse(report.updatedAt)) last.set(report.cardId, report);
-  return sharedCardStates(board.cards, card => card.memberRun ?? last.get(card.id), board.observedAt);
+  return sharedCardStates(board.cards, card => card.memberRun ?? card.lastMemberRun ?? last.get(card.id), board.observedAt);
 }
