@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { MAX_CHAT_SOURCES, ORGANIZE_GOAL_LIMIT, ORGANIZE_IDEAS_LIMIT, chatOverviews, projectChatBases } from '../shared/project-chat';
 import type { ChatOverview, ChatSource, ProjectChatBasis, ProjectChatThread, ProjectChatThreadInput, ProjectChatThreadSummary, ProjectChatTurn, SaveProjectChatThreadInput } from '../shared/project-chat';
+import { DECISIONS_FOUND } from '../shared/decisions';
 import { RULES_FOUND } from '../shared/rule-suggestions';
 import { scanModelContext } from './sensitive-content';
 import type { StudioStore } from './store';
@@ -31,7 +32,7 @@ function optionalString(value: unknown, max: number, label: string): string | nu
 function source(value: unknown): ChatSource {
   if (!value || typeof value !== 'object') throw new Error('Invalid project chat source');
   const hit = value as Record<string, unknown>;
-  if (hit.kind !== 'task' && hit.kind !== 'conversation' && hit.kind !== 'commit' && hit.kind !== 'code' && hit.kind !== 'idea') throw new Error('Invalid project chat source kind');
+  if (hit.kind !== 'task' && hit.kind !== 'conversation' && hit.kind !== 'commit' && hit.kind !== 'code' && hit.kind !== 'idea' && hit.kind !== 'decision') throw new Error('Invalid project chat source kind');
   return { kind: hit.kind, sourceId: string(hit.sourceId, 500, 'source ID'), title: string(hit.title, 500, 'source title'),
     snippet: '', ...(hit.archived === true && { archived: true as const }), updatedAt: string(hit.updatedAt, 60, 'source date'),
     gitRef: optionalString(hit.gitRef, 160, 'source Git reference'), path: null,
@@ -59,12 +60,14 @@ function validatedTurns(value: unknown): ProjectChatTurn[] {
     const organizeIds = (turn.organizeIds as unknown[] | undefined)?.map(id => string(id, 160, 'project chat goal')) ?? [];
     if (turn.rules !== undefined && (!Array.isArray(turn.rules) || turn.rules.length > RULES_FOUND)) throw new Error('Invalid project chat rules');
     const rules = (turn.rules as unknown[] | undefined)?.map(id => string(id, 160, 'project chat rules')) ?? [];
+    if (turn.decisions !== undefined && (!Array.isArray(turn.decisions) || turn.decisions.length > DECISIONS_FOUND)) throw new Error('Invalid project chat decisions');
+    const decisions = (turn.decisions as unknown[] | undefined)?.map(id => string(id, 160, 'project chat decisions')) ?? [];
     return { role, text, sources: (turn.sources as unknown[] | undefined)?.map(source) ?? [],
       ...(typeof turn.recipientKey === 'string' && { recipientKey: turn.recipientKey }),
       ...(turn.basis !== undefined && { basis: turn.basis as ProjectChatBasis }), ...(turn.unproven === true && { unproven: true as const }),
       ...((turn.overview as ChatOverview[] | undefined)?.length && { overview: turn.overview as ChatOverview[] }),
       ...(organize && { organize, ...(turn.organizeFrom && { organizeFrom: 'ideas' as const, ...(organizeIds.length && { organizeIds }) }) }),
-      ...(rules.length && { rules }),
+      ...(rules.length && { rules }), ...(decisions.length && { decisions }),
       indexedAt: optionalString(turn.indexedAt ?? null, 60, 'project chat index date') };
   });
 }

@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { cardMemoryCandidates } from '../../src/main/card-memory-candidates';
 import { previewCardMemory, resolveCardMemory } from '../../src/main/card-memory';
 import { answerAgentQuestions, recordAgentQuestion } from '../../src/main/agent-questions';
+import { keepDecision, projectDecisions } from '../../src/main/decisions';
 import { setCardRunDependencies } from '../../src/main/parallel-runs';
 import { StudioStore } from '../../src/main/store';
 
@@ -256,4 +257,14 @@ it('does not resolve an explicit link as unique if the title catalogue is only p
   for (let i = 0; i < 512; i++) insert.run(randomUUID(), projectId, i ? 'Other ' + i : 'Reference',
     'Details', '[]', '[]', stamp, '2099-01-01T00:00:00.000Z');
   expect(find('[[Reference]]')).toEqual({ items: [], limited: true, blocked: 0 });
+});
+
+it('does not offer a decision that a newer one replaced, unless the person looks for it', () => {
+  const { card, find, projectId } = fixture();
+  store.updateCard({ id: card.id, description: 'Currency of the shop' });
+  const old = keepDecision(store, { projectId, what: 'Currency in the shop is dollars', why: '', replaces: [], language: 'en' });
+  answer([card.id], 'Dollars', 'Which currency?');
+  keepDecision(store, { projectId, what: 'Currency in the shop is coins', why: '', replaces: [old.id, projectDecisions(store, projectId).current.find(item => item.kind === 'answer')!.id], language: 'en' });
+  expect(find().items.map(item => item.title)).toEqual(['Currency in the shop is coins']);
+  expect(find('', 'dollars').items).toMatchObject([{ title: 'Currency in the shop is dollars', warning: 'Durch eine neuere Entscheidung ersetzt.' }]);
 });

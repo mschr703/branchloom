@@ -8,6 +8,7 @@ import { cardCriteria, createCardCriterion, deleteCardCriterion } from '../../sr
 import { cardConversation, sendCardMessage, sendWaitingMessage, takeBackCardMessage } from '../../src/main/card-conversation';
 import { setClaudeCommands } from '../../src/main/claude-commands';
 import { SessionRunner } from '../../src/main/cli';
+import { keepDecision } from '../../src/main/decisions';
 import { reviewTask } from '../../src/main/design-review-material';
 import * as worktrees from '../../src/main/git-worktree';
 import { setDeviceRunLimit } from '../../src/main/device-runs';
@@ -165,6 +166,24 @@ describe('writing on a card after Claude Code has worked on it', () => {
     for (const { id } of cardCriteria(f.store, f.card.id)) deleteCardCriterion(f.store, { cardId: f.card.id, criterionId: id });
     await f.write('And without the criteria');
     expect(f.starts()[3]!.prompt).toContain('No longer part of the task: criteria.');
+  });
+
+  it('hears of a decision about the card that was made or replaced in between, once', async () => {
+    const f = board(), decide = (what: string, replaces: string[] = []) => keepDecision(f.store, { projectId: f.card.projectId, what, why: '', replaces, language: 'en' });
+    await f.start();
+    const old = decide('The harvest day is a number of days.');
+    decide('The music is quiet.');
+    await f.write('Go on');
+    expect(f.starts()[1]!.prompt).toContain('- The harvest day is a number of days.');
+    expect(f.starts()[1]!.prompt).not.toContain('music');
+    // What the person writes now does not take a decision away again.
+    await f.write('Turn the music off');
+    expect(f.starts()[2]!.prompt).toBe('New message from the user on this card:\nTurn the music off');
+    decide('The harvest day is a date.', [old.id]);
+    await f.write('Once more');
+    expect(f.starts()[3]!.prompt).toContain('Where they differ from before, only this counts.');
+    expect(f.starts()[3]!.prompt).toContain('- The harvest day is a date.');
+    expect(f.starts()[3]!.prompt).not.toContain('number of days');
   });
 
   it('hears of a style for the project that was chosen, or switched off for this card, in between', async () => {

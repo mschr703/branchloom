@@ -4,7 +4,7 @@ Die Ansicht **Entscheidungen** startet mit offenen Prüfungen aus dem aktiven Pr
 
 Im aktiven Projekt stehen außerdem [Fragen laufender Kartenagenten](AGENT_QUESTIONS.md) mit Sitzung und Auftragsrevision. Zwei Fragen verschiedener Karten können nach bewusster Auswahl dieselbe Antwort erhalten. Terminalzustellung und inhaltliche Übernahme werden getrennt ausgewiesen. Die projektübergreifende Sammelansicht enthält diese Fragen noch nicht.
 
-Hat ein Agent oder der Manager aus deiner Korrektur eine [Projektregel vorgeschlagen](REVIEW_RULES.md#vorschläge-aus-korrekturen), steht sie hier zum Übernehmen, Ändern oder Verwerfen. Solche Vorschläge halten nichts auf und zählen deshalb nicht in der Zahl an **Entscheidungen**.
+Hat ein Agent oder der Manager aus deiner Korrektur eine [Projektregel vorgeschlagen](REVIEW_RULES.md#vorschläge-aus-korrekturen), steht sie hier zum Übernehmen, Ändern oder Verwerfen. Hat der Manager in deiner Nachricht eine Entscheidung erkannt, steht sie hier zum [Merken](#eigene-entscheidungen). Solche Vorschläge halten nichts auf und zählen deshalb nicht in der Zahl an **Entscheidungen**.
 
 Ist nirgends etwas offen, steht dort nur ein Block **Nichts zu entscheiden**. Agentenfragen, Prüfungen, Teamfreigaben und Widersprüche melden sich also nicht einzeln als leer. Lädt ein Teil noch oder scheitert er, behauptet die Seite nicht, dass nichts offen ist. Ein erledigter Eintrag verlässt die Liste, und die übrigen rücken nach.
 
@@ -59,7 +59,19 @@ Fertige Karten öffnet die Liste nur. Ob ihr Ergebnis ins Projekt kommt, entsche
 
 ## Eigene Entscheidungen
 
-**Entscheidung festhalten** speichert einen Satz und auf Wunsch den Grund als gewöhnliche Notiz mit dem Schlagwort `entscheidung` in Memory. Die Seite zeigt die neuesten, ein Klick öffnet die Notiz. Beim Start einer Karte lässt sie sich unter **Agent → Memory** mitgeben. Ein angefangener Text bleibt stehen, wenn du die Seite wechselst.
+Branchloom merkt sich, was du entschieden hast, wann und warum. Eine Entscheidung kommt auf drei Wegen dazu:
+
+- **Entscheidung festhalten** speichert einen Satz und auf Wunsch den Grund. Ein angefangener Text bleibt stehen, wenn du die Seite wechselst.
+- Entscheidest du etwas im [privaten Gespräch mit dem Manager](PROJECT_CHAT.md#remembering-a-decision), steht unter seiner Antwort **Als Entscheidung merken?** mit deinen eigenen Worten. **Merken** speichert sie, **Ändern** lässt dich den Satz vorher umschreiben, **Nicht merken** legt den Vorschlag weg. Bis dahin gilt er für keinen Agenten. Derselbe Vorschlag steht auch hier.
+- Deine Antwort auf die [Frage eines Agenten](AGENT_QUESTIONS.md) zählt von selbst als Entscheidung zu ihrer Karte. Sie steht im Verlauf der Agentenfragen und nicht noch einmal in dieser Liste.
+
+Eine gemerkte Entscheidung ist eine gewöhnliche Notiz mit dem Schlagwort `entscheidung` in Memory. Ein Klick öffnet sie. Sie übersteht deshalb auch den Export und Import der Notizen.
+
+**Ersetzen:** Passt eine frühere Entscheidung zum Thema, fragt das Formular **Ersetzt sie eine frühere?**. Nichts ist vorausgewählt. Die ersetzte Entscheidung bleibt unter **ersetzt** aufklappbar, mit Datum und der neueren, die an ihre Stelle trat. Ihre Notiz bekommt das Schlagwort `ersetzte entscheidung`, und die neue verweist auf sie. **Gilt wieder** holt sie zurück. Die neuere bleibt dann auch bestehen.
+
+**Wer davon weiß:** Der Manager bekommt im privaten Gespräch deine geltenden Entscheidungen, auch beim Ausarbeiten einer Aufgabe, und fragt dasselbe nicht noch einmal. Ein Agent bekommt beim Start höchstens fünf, und nur solche, die [zu seiner Karte passen](CARD_CONTEXT.md#was-der-agent-beim-start-bekommt). Ersetzte bekommt keiner mehr.
+
+Alles bleibt auf diesem Gerät. In einem Projekt, das mit einem Team geteilt ist, kannst du Entscheidungen für dich festhalten. Der Manager und die Agenten bekommen sie dort nicht, weil andere sehen können, was daraus wird.
 
 Bei einer unterbrochenen Sitzung führen **Verlauf prüfen** und **Karte öffnen** zu den vorhandenen Quellen. **Prüfung abgeschlossen** erfordert eine ausdrückliche Bestätigung und quittiert nur diesen Hinweis. Die Sitzung bleibt fehlgeschlagen, ihr Verlauf bleibt erhalten und ein pausierter Workflow oder eine Queue bleibt pausiert. Die Datenbank liefert bis zu 100 offene Unterbrechungen je Projekt; weitere werden nach Quittierung der jüngeren sichtbar. Andere Fehler ohne App-Neustart erzeugen keinen Unterbrechungseintrag. [Genauer Ablauf](SESSION_RESUME.md).
 

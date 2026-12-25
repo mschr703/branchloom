@@ -42,6 +42,7 @@ import { MilestonesView } from './components/MilestonesView';
 import { SearchPalette, TeamSearchPalette } from './components/SearchPalette';
 import { ActivityView } from './components/ActivityView';
 import { ProjectHistoryNavigation } from './components/ProjectHistoryNavigation';
+import { DECISIONS_CHANGED } from './components/DecisionDrafts';
 import { DecisionInbox } from './components/DecisionInbox';
 import { ChangelogView } from './components/ChangelogView';
 import { ProjectPackageDialog } from './components/ProjectPackageDialog';
@@ -636,6 +637,13 @@ export function App() {
     projectProfileUpdates.addEventListener('saved', reload);
     return () => projectProfileUpdates.removeEventListener('saved', reload);
   }, [teamProjects.refresh, loadProjects, refresh]);
+
+  useEffect(() => {
+    // A kept decision is a note, which Memory shows from the snapshot.
+    const reload = () => void refresh().catch(() => undefined);
+    window.addEventListener(DECISIONS_CHANGED, reload);
+    return () => window.removeEventListener(DECISIONS_CHANGED, reload);
+  }, [refresh]);
 
   useEffect(() => {
     if (!activeTeamProject) return;
@@ -1551,6 +1559,7 @@ export function App() {
           if (navigateToEntity('card', id) && !chatWindow.onSideChange) setChatDockOpen(false);
         }}
         onOpenSession={async id => { if (await openSessionFromMemory(id)) setChatDockOpen(false); }}
+        onOpenNote={id => { if (navigateToEntity('note', id)) setChatDockOpen(false); }}
         onOpenIdea={(id, placement) => {
           if (!setView('ideas')) return;
           setChatDockOpen(false); setIdeaOpenId(id);

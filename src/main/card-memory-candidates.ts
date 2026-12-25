@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { CARD_MEMORY_DECISION_LIMIT, type CardMemoryItem } from '../shared/card-memory';
+import { isReplaced } from '../shared/decisions';
 import { noteTitleKey, wikiLinkTitles } from '../shared/memory-links';
 import { RUN_KNOWLEDGE_HINT } from '../shared/run-knowledge';
 import type { Card } from '../shared/types';
@@ -49,7 +50,7 @@ function decisions(store: StudioStore, card: Card, relations: ReturnType<typeof 
     JOIN cards c ON c.id = q.card_id AND c.project_id = q.project_id AND c.content_revision = q.card_revision
     JOIN session_card_revisions r ON r.session_id = q.session_id AND r.card_id = q.card_id AND r.content_revision = q.card_revision
     WHERE q.project_id = ? AND q.card_id IN (${ids.map(() => '?').join(', ')}) AND c.archived_at IS NULL
-      AND q.delivery = 'delivered' AND q.delivered_at IS NOT NULL
+      AND q.delivery = 'delivered' AND q.delivered_at IS NOT NULL AND a.id NOT IN (SELECT old_id FROM decision_replacements)
     ORDER BY q.card_id = ? DESC, a.created_at DESC, q.id LIMIT ?`)
     .all(card.projectId, ...ids, card.id, CARD_MEMORY_DECISION_LIMIT + 1) as DecisionRow[];
 }
@@ -171,7 +172,8 @@ export function cardMemoryCandidates(store: StudioStore, card: Card, prompt: str
     const tags = note.tags.map(noteTitleKey);
     const run = tags.includes('agentenlauf') || /^(?:Branchloom|Jarvis Studio) · Agentenlauf\b/i.test(note.body)
       || /^Agentenlauf:/i.test(note.title);
-    if (run && !search && !explicit) continue;
+    const replaced = isReplaced(note.tags);
+    if ((run || replaced) && !search && !explicit) continue;
     const title = compact(note.title);
     const text = compact(note.body) || title;
     let score = 0;
@@ -213,7 +215,7 @@ export function cardMemoryCandidates(store: StudioStore, card: Card, prompt: str
     if (!uuid.test(note.id) || !title || unsafe([note.title, note.body, ...note.tags, ...note.links, note.updatedAt,
       ...(git ? [git.subject, git.committed_at, git.attached_at] : [])])
       || (git && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(git.commit_hash))) { blocked++; continue; }
-    const warning = run ? 'Historische Notiz aus einem Agentenlauf, nachträglich bearbeitbar.' : '';
+    const warning = run ? 'Historische Notiz aus einem Agentenlauf, nachträglich bearbeitbar.' : replaced ? 'Durch eine neuere Entscheidung ersetzt.' : '';
     const version = revision([note, git, referringRevision]);
     if (!search && explicit && !run) {
       for (const link of wikiLinkTitles(note.body)) {

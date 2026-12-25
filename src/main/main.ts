@@ -228,6 +228,7 @@ import { agentQuestionDecisionCount, agentQuestions, answerAgentQuestions } from
 import { globalInboxItems } from './global-inbox';
 import { acceptReviewedPlan, createPlanComment, listPlanComments, listReviewedPlans, reviseReviewedPlan, saveReviewedPlan } from './plan-review';
 import { addStarterRules, createReviewRuleFromComment, deleteReviewRule, listReviewRules, updateReviewRule } from './review-rules';
+import { decideDecisionDraft, keepDecision, projectDecisions, restoreDecision } from './decisions';
 import { decideRuleSuggestion, openRuleSuggestions } from './rule-suggestions';
 import { reviewCardWorktreeConflicts, reviewProjectConflicts } from './conflict-radar';
 import { basisResumeRestrictions } from './worktree-basis-receipts';
@@ -2431,6 +2432,10 @@ function installIpc(): void {
   bind('addStarterRules', (input: Parameters<StudioAPI['addStarterRules']>[0]) => addStarterRules(db, input));
   bind('updateReviewRule', (input: Parameters<StudioAPI['updateReviewRule']>[0]) => updateReviewRule(db, input));
   bind('deleteReviewRule', (input: Parameters<StudioAPI['deleteReviewRule']>[0]) => deleteReviewRule(db, input));
+  bind('projectDecisions', (projectId: string) => projectDecisions(db, projectId));
+  bind('keepDecision', (input: Parameters<StudioAPI['keepDecision']>[0]) => keepDecision(db, input));
+  bind('decideDecisionDraft', (input: Parameters<StudioAPI['decideDecisionDraft']>[0]) => decideDecisionDraft(db, input));
+  bind('restoreDecision', (input: Parameters<StudioAPI['restoreDecision']>[0]) => restoreDecision(db, input));
   bind('ruleSuggestions', (projectId: string) => openRuleSuggestions(db, projectId));
   bind('decideRuleSuggestion', (input: Parameters<StudioAPI['decideRuleSuggestion']>[0]) => decideRuleSuggestion(db, input));
   bind('reviewCardConflicts', (cardId: string) => reviewCardWorktreeConflicts(db, cardId));

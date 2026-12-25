@@ -1,13 +1,14 @@
 import type { AdviceProgram } from './advice';
 import type { CardChange } from './card-change';
 import type { ChatSketch } from './chat-sketch';
+import type { DecisionDraft } from './decisions';
 import type { GoalProposal } from './project-goal';
 import type { DraftTurn } from './task-draft';
 import type { ProjectMemoryHit, ProjectMemoryIndexStatus } from './project-memory-index';
 import type { RuleSuggestion } from './rule-suggestions';
 
-/** What an answer can point to. An idea belongs to the person's own collection and is no part of the project index. */
-export type ChatSource = Omit<ProjectMemoryHit, 'kind'> & { kind: ProjectMemoryHit['kind'] | 'idea' };
+/** What an answer can point to. An idea belongs to the person's own collection, a decision to their notes. Both are no part of the project index. */
+export type ChatSource = Omit<ProjectMemoryHit, 'kind'> & { kind: ProjectMemoryHit['kind'] | 'idea' | 'decision' };
 export interface ProjectChatRun { cardId: string; sessionId: string }
 export interface ProjectChatRecipient {
   key: string; name: string; kind: AdviceProgram; model: string | null; effort: string | null;
@@ -72,6 +73,8 @@ export interface ProjectChatReply extends ProjectChatFinding {
   suggestion: ProjectChatSuggestion | null;
   /** Rules read out of a correction in the last message. Drafts until the person decides. */
   rules?: RuleSuggestion[];
+  /** What the last message settled. Drafts as well. */
+  decisions?: DecisionDraft[];
 }
 
 /** Local-only conversation history. Source excerpts are snapshots, never live citations. */
@@ -81,6 +84,8 @@ export interface ProjectChatTurn extends DraftTurn, ProjectChatFinding {
   indexedAt?: string | null;
   /** Which rules this answer suggested. What became of them is kept with the rules. */
   rules?: string[];
+  /** The same for decisions. */
+  decisions?: string[];
 }
 export interface ProjectChatThreadSummary {
   id: string;

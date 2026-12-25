@@ -3,6 +3,7 @@ import { act, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DecisionInbox } from '../../src/renderer/components/DecisionInbox';
 import { decisionRowText } from '../../src/renderer/components/decision-row-language';
+import { isDecision, type KeepDecision, type ProjectDecision } from '../../src/shared/decisions';
 import type { LanguagePreference } from '../../src/renderer/language';
 import type { MemoryNote, ProjectSnapshot, Workflow } from '../../src/shared/types';
 import { clearShown, leftInGerman, press, show } from './shown-language';
@@ -39,7 +40,10 @@ async function page(more: Partial<ProjectSnapshot>, { language = 'de' as Languag
     setWorkflowState: vi.fn(async () => flow), approvePhaseStart: vi.fn(async () => ({})), moveCard: vi.fn(async () => ({})), setCardArchived: vi.fn(async () => ({})),
     planLimitContinue: vi.fn(async () => ({})), resumeCodexSession: vi.fn(async () => ({})), endLimitWait: vi.fn(async () => ({})),
     queueOutlook: vi.fn(async () => null), codexModels: vi.fn(async () => []), criteriaOverview: vi.fn(async () => ({ open: [], proposals: [], asking: false })),
-    saveNote: vi.fn(async (input: { title: string }) => note('new', input.title, ['entscheidung'])), ...api,
+    // As the main process reads them out of the notes.
+    projectDecisions: vi.fn(async () => ({ replaced: [], drafts: [], current: (more.notes ?? []).filter(item => isDecision(item.tags)).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map(({ id, title, createdAt }): ProjectDecision => ({ id, kind: 'note', what: title, why: '', at: createdAt, cards: [] })) })),
+    keepDecision: vi.fn(async (input: KeepDecision): Promise<ProjectDecision> => ({ id: 'new', kind: 'note', what: input.what, why: input.why, at, cards: [] })), ...api,
   };
   const opened = vi.fn(), noteOpened = vi.fn();
   const Page = () => {
@@ -158,14 +162,14 @@ describe('decisions of a person', () => {
     await write('.own-decision input', '  Wir bezahlen nur mit Karte. ');
     await write('.own-decision textarea', 'Bargeld kostet zu viel Zeit.');
     await press(host, '.own-decision button[type="submit"]');
-    expect(studio.saveNote).toHaveBeenCalledExactlyOnceWith({ projectId: 'project', title: 'Wir bezahlen nur mit Karte.', body: 'Bargeld kostet zu viel Zeit.', tags: ['entscheidung'], links: [] });
+    expect(studio.keepDecision).toHaveBeenCalledExactlyOnceWith({ projectId: 'project', what: 'Wir bezahlen nur mit Karte.', why: 'Bargeld kostet zu viel Zeit.', replaces: [], language: 'de' });
     expect(host.querySelector('.own-decision')).toBeNull();
     expect(host.querySelector('[role="status"].own-decision-saved')!.textContent).toContain('Wir bezahlen nur mit Karte.');
   });
 
   it('keeps the text when saving fails and when the page is left', async () => {
-    const saveNote = vi.fn(async () => { throw new Error('Die Datenbank ist gesperrt.'); });
-    const first = await page({}, { api: { saveNote } });
+    const keepDecision = vi.fn(async () => { throw new Error('Die Datenbank ist gesperrt.'); });
+    const first = await page({}, { api: { keepDecision } });
     await first.click('Entscheidung festhalten');
     await first.write('.own-decision input', 'Wir bleiben bei React.');
     await press(first.host, '.own-decision button[type="submit"]');
@@ -208,6 +212,6 @@ describe('decisions of a person', () => {
     expect(leftInGerman(host, language, decisionRowText, ['Kasse umbauen', 'Knopf blau', 'Neu', 'Arbeit'])).toEqual([]);
     await write('.own-decision input', 'X');
     await press(host, '.own-decision button[type="submit"]');
-    expect(studio.saveNote.mock.calls[0]![0]).toMatchObject({ tags: [{ en: 'decision', fr: 'décision', 'zh-CN': '决定', ru: 'решение' }[language]] });
+    expect(studio.keepDecision.mock.calls[0]![0]).toMatchObject({ language });
   });
 });

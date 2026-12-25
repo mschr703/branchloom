@@ -5,12 +5,12 @@ import type { ColumnEffort } from './types';
 
 /** Everything a card can hand to an agent at the start, in the order of the text. */
 export const startPartIds = ['title', 'area', 'description', 'pictures', 'creations', 'conversation', 'own-task', 'criteria', 'stage', 'rework', 'team-answer', 'next-step', 'goal', 'split',
-  'predecessors', 'missing-code', 'previous', 'change', 'handoff', 'findings', 'answers', 'references', 'blocks', 'rules', 'repository', 'role', 'skills', 'design', 'style', 'wireframe', 'api-contract', 'components',
+  'predecessors', 'missing-code', 'previous', 'change', 'handoff', 'findings', 'answers', 'decisions', 'references', 'blocks', 'rules', 'repository', 'role', 'skills', 'design', 'style', 'wireframe', 'api-contract', 'components',
   'whiteboard', 'memory', 'team', 'review', 'corrections', 'tools', 'report'] as const;
 export type StartPartId = typeof startPartIds[number];
 
 /** Parts a person may leave out for one start. Everything else belongs to the task itself. */
-export const optionalStartParts = ['area', 'pictures', 'creations', 'goal', 'split', 'predecessors', 'previous', 'findings', 'answers', 'references', 'blocks', 'rules', 'skills', 'style', 'whiteboard', 'report'] as const satisfies readonly StartPartId[];
+export const optionalStartParts = ['area', 'pictures', 'creations', 'goal', 'split', 'predecessors', 'previous', 'findings', 'answers', 'decisions', 'references', 'blocks', 'rules', 'skills', 'style', 'whiteboard', 'report'] as const satisfies readonly StartPartId[];
 export type OptionalStartPart = typeof optionalStartParts[number];
 /** The saved description only steps back when the person wrote a task of their own. */
 export type StartPartChoice = OptionalStartPart | 'description';

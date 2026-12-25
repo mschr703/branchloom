@@ -15,6 +15,7 @@ import type { TeamPlanRequest } from '../../shared/team-whiteboard';
 import { decisionItems, filterDecisionItems, type DecisionFilter } from '../decision-inbox';
 import { CrossProjectInbox } from './CrossProjectInbox';
 import { RequirementConflictsPanel } from './RequirementConflictsPanel';
+import { DecisionDrafts } from './DecisionDrafts';
 import { RuleSuggestions } from './RuleSuggestions';
 import { AgentQuestions } from './AgentQuestions';
 import { DecisionParts } from './DecisionParts';
@@ -243,7 +244,7 @@ export function DecisionInbox({ snapshot, focusQuestion, onFocusConsumed, teamRe
     {scope === 'all' && onOpenGlobalItem && <CrossProjectInbox onOpen={onOpenGlobalItem}
       onOpenTeamPlanRequest={onOpenTeamPlanRequest ? target => { setScope('project'); onOpenTeamPlanRequest(target); } : undefined} />}
     <div hidden={scope === 'all' && Boolean(onOpenGlobalItem)}>
-    {mutate && own.open && <OwnDecisionForm key={`own-${snapshot.project.id}`} projectId={snapshot.project.id} mutate={mutate} onClose={own.close} />}
+    {mutate && own.open && <OwnDecisionForm key={`own-${snapshot.project.id}`} projectId={snapshot.project.id} team={Boolean(snapshot.team)} mutate={mutate} onClose={own.close} />}
     {own.saved && <p className="inline-note own-decision-saved" role="status">{d('Festgehalten: {0}', own.saved)}</p>}
     <DecisionParts key={snapshot.project.id} own={shown || filtering || reviewError || teamRequestError || reviewUpdateAvailable ? 'open' : reviews ? 'quiet' : 'loading'}>
     <AgentQuestions key={snapshot.project.id} projectId={snapshot.project.id} focusQuestion={focusQuestion} onFocusConsumed={onFocusConsumed} onOpenCard={onOpenCard} onOpenSession={onOpenSession} />
@@ -289,8 +290,9 @@ export function DecisionInbox({ snapshot, focusQuestion, onFocusConsumed, teamRe
     <FinishedCards cards={finished.map(item => ({ id: item.cardId!, title: item.title, place: item.context ?? '', at: item.updatedAt }))} onOpen={onOpenCard} />
         {visibleReviews.length ? <ReviewInboxList items={visibleReviews} hasMore={Boolean(reviews?.hasMore)} busy={reviewBusy} loadingMore={reviewLoadingMore}
           onOpenPlan={onOpenPlan} onOpenDiffComment={onOpenDiffComment} onOpenQaReport={onOpenQaReport} onOpenCard={onOpenCard} onAcknowledge={(item) => void acknowledge(item)} onLoadMore={() => void loadMore()} /> : null}
+    {!filtering && <DecisionDrafts projectId={snapshot.project.id} onOpenCard={onOpenCard} />}
     {!filtering && <RuleSuggestions projectId={snapshot.project.id} onOpenCard={onOpenCard} />}
-    {onOpenNote && !filtering && <OwnDecisionList snapshot={snapshot} onOpen={onOpenNote} />}
+    {onOpenNote && !filtering && <OwnDecisionList projectId={snapshot.project.id} notes={snapshot.notes} mutate={mutate} onOpen={onOpenNote} />}
     <RequirementConflictsPanel projectId={snapshot.project.id} cards={snapshot.cards} onOpenCard={onOpenCard} />
     <ListGlide within=".decision-page" on={[...visibleTeamRequests, ...visible, ...visibleReviews].map(item => item.id).join()} />
     </DecisionParts>

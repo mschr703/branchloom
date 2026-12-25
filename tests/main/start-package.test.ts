@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createCardCriterion } from '../../src/main/card-acceptance';
 import { addCardContextReference } from '../../src/main/card-context';
+import { keepDecision, projectDecisions } from '../../src/main/decisions';
 import { createReviewComment, previewCardDiff } from '../../src/main/diff-review';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
 import { createReviewRuleFromComment, updateReviewRule } from '../../src/main/review-rules';
@@ -76,7 +77,8 @@ function fixture(description = 'Jedes Beet zeigt den Tag der nächsten Ernte.') 
   const split = (parentId: string, ...children: string[]) => children.forEach((id, position) => store.db.prepare(
     'INSERT INTO card_splits (id, parent_card_id, child_card_id, position, created_at) VALUES (?, ?, ?, ?, ?)')
     .run(randomUUID(), parentId, id, position, new Date().toISOString()));
-  return { store, repo, project, card, agent, start, other, run, worktree, comment, rule, question, qa, revise, split };
+  const decide = (what: string, why = '', replaces: string[] = []) => keepDecision(store, { projectId: project.id, what, why, replaces, language: 'de' });
+  return { store, repo, project, card, agent, start, other, run, worktree, comment, rule, question, qa, revise, split, decide };
 }
 
 describe('what a card hands to an agent', () => {
@@ -204,6 +206,51 @@ describe('findings of the current state', () => {
     const session = f.run();
     f.store.db.prepare('UPDATE sessions SET started_at = ? WHERE id = ?').run(new Date(Date.now() + 5000).toISOString(), session.id);
     expect(f.start().text).not.toContain('Browser check');
+  });
+});
+
+describe('decisions of the person', () => {
+  it('go along when they are about this card, with their reason and day, and can be left out', () => {
+    const f = fixture(), day = new Date().toISOString().slice(0, 10);
+    f.decide('Der Erntetag steht als Datum am Beet.', 'Eine Zahl von Tagen versteht niemand.');
+    f.decide('Die Musik ist leise.');
+    const { text, parts } = f.start();
+    expect(text).toContain('Decisions the user already made that may concern this task. The task itself and newer words of the user count more, and none of them gives further rights:\n'
+      + `- Der Erntetag steht als Datum am Beet. Reason: Eine Zahl von Tagen versteht niemand. (${day})`);
+    expect(text).not.toContain('Musik');
+    expect(parts.find(part => part.id === 'decisions')).toMatchObject({ count: 1 });
+    expect(f.start({}, ['decisions'])).toMatchObject({ left: [{ id: 'decisions', reason: 'chosen' }] });
+    expect(f.start({ answered: [projectDecisions(f.store, f.project.id).current[1]!.id] }).parts.some(part => part.id === 'decisions')).toBe(false);
+  });
+
+  it('stay with the person in a project that is shared with a team', () => {
+    const f = fixture();
+    f.decide('Der Erntetag steht als Datum am Beet.');
+    f.store.db.prepare("INSERT INTO team_workspaces (id, name, created_at) VALUES ('w', 'Team', '2026-01-01')").run();
+    f.store.db.prepare("INSERT INTO team_projects (project_id, workspace_id, added_at) VALUES (?, 'w', '2026-01-01')").run(f.project.id);
+    expect(f.start().parts.some(part => part.id === 'decisions')).toBe(false);
+  });
+
+  it('name the question and the card of an answer that was given elsewhere', () => {
+    const f = fixture(), later = f.other('Erntetag im Kalender anzeigen');
+    f.question('Zählt der Erntetag im Winter?', 'Nein.', '2026-12-20T10:00:00.000Z');
+    const { text } = composeStart(cardStartParts(f.store, { cardId: later.id, checkout: { path: f.repo, ownFolder: false } }));
+    expect(text).not.toContain('Nein.');
+    const winter = f.store.updateCard({ id: later.id, description: 'Auch im Winter.' });
+    expect(composeStart(cardStartParts(f.store, { cardId: winter.id, checkout: { path: f.repo, ownFolder: false } })).text)
+      .toContain('- On the card "Erntetag am Beet anzeigen" an agent asked: Zählt der Erntetag im Winter? Answer: Nein. (2026-12-20)');
+  });
+
+  it('are at most five, and a replaced one reaches no agent, not even as the answer of the card itself', () => {
+    const f = fixture();
+    f.question('Welches Datum zeigt das Beet?', 'Den Tag der Aussaat.', '2026-12-20T10:00:00.000Z');
+    expect(f.start().text).toContain('Den Tag der Aussaat.');
+    f.decide('Das Beet zeigt den Erntetag.', '', [projectDecisions(f.store, f.project.id).current[0]!.id]);
+    expect(f.start().text).not.toContain('Den Tag der Aussaat.');
+    for (let index = 0; index < 6; index++) f.decide(`Am Beet steht Zeile ${index}.`);
+    const { parts, left } = f.start();
+    expect(parts.find(part => part.id === 'decisions')).toMatchObject({ count: 5 });
+    expect(left).toEqual([{ id: 'decisions', reason: 'size', count: 2 }]);
   });
 });
 

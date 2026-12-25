@@ -14,14 +14,15 @@ type Props = {
   onOpenCard?: (id: string) => void;
   onOpenSession?: (id: string) => void;
   onOpenIdea?: (id: string) => void;
+  onOpenNote?: (id: string) => void;
 };
 
 /** The supplied context belongs only to a live reply. Restored citations keep their saved snapshot. */
-export function ProjectChatInfo({ reply, previous, active, onOpenCard, onOpenSession, onOpenIdea }: Props) {
+export function ProjectChatInfo({ reply, previous, active, onOpenCard, onOpenSession, onOpenIdea, onOpenNote }: Props) {
   const language = useUiLanguage();
   const t = projectChatText[language];
   const locale = languageLocale(language);
-  const kinds = { task: t.task, conversation: t.agentRun, commit: t.commit, code: t.code, idea: t.idea };
+  const kinds = { task: t.task, conversation: t.agentRun, commit: t.commit, code: t.code, idea: t.idea, decision: t.decision };
   const overviews = { board: t.boardOverview, ideas: t.ideasOverview, agents: t.agentsOverview, history: t.historyOverview };
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLElement>(null);
@@ -87,7 +88,8 @@ export function ProjectChatInfo({ reply, previous, active, onOpenCard, onOpenSes
         {count > 0 && <ol>{overview.map(id => <li key={id}><strong>{overviews[id]}</strong></li>)}{sources.map(hit => {
           const jump = hit.kind === 'task' && hit.cardId && onOpenCard ? () => onOpenCard(hit.cardId!)
             : hit.kind === 'conversation' && hit.sessionId && onOpenSession ? () => onOpenSession(hit.sessionId!)
-            : hit.kind === 'idea' && onOpenIdea ? () => onOpenIdea(hit.sourceId) : null;
+            : hit.kind === 'idea' && onOpenIdea ? () => onOpenIdea(hit.sourceId)
+            : hit.kind === 'decision' && onOpenNote ? () => onOpenNote(hit.sourceId) : null;
           return <li key={hit.kind + ':' + hit.sourceId}>
             <span>{kinds[hit.kind]} · {new Date(hit.updatedAt).toLocaleDateString(locale)}{hit.gitRef ? ' · ' + hit.gitRef.slice(0, 8) : ''}</span>
             <strong>{hit.title}</strong><p>{hit.snippet}</p>

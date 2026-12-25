@@ -67,7 +67,8 @@ export function toldRules(value: unknown): FoundRule[] {
 
 /** Two texts that differ only in case, spaces, kinds of quotes or dashes are the same words. */
 const alike = (text: string) => compact(text.normalize('NFKC').replace(/["“”„‟«»‹›]/gu, '"').replace(/['‘’‚`´]/gu, "'").replace(/[‐-―]/gu, '-').replace(/…/gu, '...')).toLocaleLowerCase();
-const bare = (text: string) => alike(text).replace(/^[\s\p{P}]+|[\s\p{P}]+$/gu, '');
+/** The words alone, without signs around them. */
+export const bare = (text: string) => alike(text).replace(/^[\s\p{P}]+|[\s\p{P}]+$/gu, '');
 /** A single "no" stands in many texts and shows nothing. */
 const tells = (words: string) => words.length >= (/\p{Script=Han}/u.test(words) ? 3 : 6);
 
@@ -77,7 +78,8 @@ export function provenCorrection<T extends { text: string }>(words: string, corr
   return tells(looked) ? corrections.find(({ text }) => alike(text).includes(looked)) : undefined;
 }
 
-const safe = (text: string) => safeReportText(text) === text && !containsKnownCredential(text);
+/** Nothing in it looks like credentials or a private path. */
+export const safe = (text: string) => safeReportText(text) === text && !containsKnownCredential(text);
 
 /** Which of these rules rest on words of a person and are not known yet. Whoever dismissed one does not see it again. `earlier` with other words may say the same thing, so it counts on the same card or in the same chat. */
 export function newRules<T extends { text: string }>(rules: readonly FoundRule[], corrections: readonly T[], known: readonly { body: string }[], earlier: readonly { body: string; words: string; elsewhere?: boolean }[]): (FoundRule & { proof: T })[] {
@@ -93,7 +95,7 @@ export function newRules<T extends { text: string }>(rules: readonly FoundRule[]
 }
 
 /** The newest open ones stay, and enough decided ones to know them again. */
-export function trimSuggestions(db: Database.Database, table: 'rule_suggestions' | 'team_rule_suggestions', column: 'project_id' | 'scope', value: string): void {
+export function trimSuggestions(db: Database.Database, table: 'rule_suggestions' | 'team_rule_suggestions' | 'decision_drafts', column: 'project_id' | 'scope', value: string): void {
   const trim = db.prepare(`DELETE FROM ${table} WHERE id IN (SELECT id FROM ${table} WHERE ${column} = ? AND (state = 'open') = ? ORDER BY rowid DESC LIMIT -1 OFFSET ?)`);
   trim.run(value, 1, MOST_OPEN);
   trim.run(value, 0, MOST_DECIDED);

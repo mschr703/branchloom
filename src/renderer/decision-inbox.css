@@ -129,6 +129,10 @@ label.agent-question-choice { cursor: pointer; }
 .own-decision label { font-size: 13px; font-weight: 600; }
 .own-decision label > span { color: var(--muted); font-weight: 400; }
 .own-decision :is(input, textarea) { box-sizing: border-box; width: 100%; margin: 0 0 8px; padding: 9px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font: inherit; font-size: 14px; }
+.own-decision fieldset { display: grid; gap: 6px; margin: 0 0 8px; padding: 0; border: 0; }
+.own-decision legend { margin-bottom: 6px; padding: 0; color: var(--muted); font-size: 13px; }
+.own-decision fieldset label { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 8px; font-size: 14px; font-weight: 400; line-height: 1.45; overflow-wrap: anywhere; }
+.own-decision input[type=checkbox] { width: 16px; height: 16px; margin: 2px 0 0; padding: 0; accent-color: var(--accent); }
 .own-decision textarea { resize: vertical; min-height: 62px; }
 .own-decision > div { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
 .own-decision p { flex: 1 1 320px; margin: 0; color: var(--muted); font-size: 13px; line-height: 1.45; }
@@ -185,6 +189,13 @@ label.agent-question-choice { cursor: pointer; }
 .decision-finished li :is(span:not(:empty)) + time { margin-left: 12px; }
 .decision-finished li button > svg:last-child { color: var(--muted); }
 .decision-finished > .text-button { margin-top: 8px; }
+.own-decisions li > button > small { grid-column: 2 / -1; grid-row: 2; overflow: hidden; color: var(--muted); font-size: 13px; line-height: 1.45; text-overflow: ellipsis; white-space: nowrap; }
+.own-decisions > details { margin-top: 8px; }
+.own-decisions summary { width: max-content; padding: 6px 0; color: var(--muted); font-size: 13px; cursor: pointer; }
+.own-decisions summary:hover { color: var(--text); }
+.own-decisions details > ul { margin: 0; padding: 0; list-style: none; }
+.own-decisions details li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; padding: 8px 0; color: var(--muted); font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+.own-decisions details small { display: block; font-size: 13px; }
 @container decisions (max-width: 560px) {
   .decision-finished li > button { grid-template-columns: 17px minmax(0, 1fr) 15px; padding-inline: 12px; }
   .decision-finished li :is(span, time, span:not(:empty) + time) { grid-column: 2; margin: 0; }

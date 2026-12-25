@@ -27,6 +27,7 @@ const labels = {
   agentRun: { de: 'Agentenlauf', en: 'Agent run', fr: 'Exécution d’agent', 'zh-CN': '智能体运行', ru: 'Запуск агента' },
   commit: { de: 'Commit', en: 'Commit', fr: 'Commit', 'zh-CN': '提交', ru: 'Коммит' },
   code: { de: 'Code', en: 'Code', fr: 'Code', 'zh-CN': '代码', ru: 'Код' },
+  decision: { de: 'Entscheidung', en: 'Decision', fr: 'Décision', 'zh-CN': '决定', ru: 'Решение' },
   idea: { de: 'Idee', en: 'Idea', fr: 'Idée', 'zh-CN': '创意', ru: 'Идея' },
   backlog: { de: 'Backlog', en: 'Backlog', fr: 'Backlog', 'zh-CN': '待办列表', ru: 'Бэклог' },
   roadmap: { de: 'Roadmap', en: 'Roadmap', fr: 'Feuille de route', 'zh-CN': '路线图', ru: 'Дорожная карта' },

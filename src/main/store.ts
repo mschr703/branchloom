@@ -132,6 +132,7 @@ import { installPlanReview } from './plan-review';
 import { installMilestones } from './milestones';
 import { installReviewRules } from './review-rules';
 import { installRuleSuggestions } from './rule-suggestions';
+import { installDecisions } from './decisions';
 import { installReviewInbox } from './review-inbox';
 import { installVisualChecks } from './visual-check-storage';
 import { installDesignInvitations } from './design-invitations';
@@ -505,6 +506,7 @@ export class StudioStore {
     installCardNeeds(this.db);
     installRuleSuggestions(this.db);
     installCreationChecks(this.db);
+    installDecisions(this.db);
     installOwnFiles(this.db);
     installCreationDesk(this.db);
     installDesignProofs(this.db);

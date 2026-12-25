@@ -31,6 +31,7 @@ import { mentionsBoard } from './chat-board-context';
 import { ProjectChatInfo } from './ProjectChatInfo';
 import { CardCaptureCompare } from './ProjectResultCaptures';
 import { ProjectPlanningButton } from './ProjectPlanning';
+import { DecisionDrafts } from './DecisionDrafts';
 import { RuleSuggestions } from './RuleSuggestions';
 import { ManagerPrompts, useManagerPromptChoice } from './ManagerPrompts';
 import { ManagerNews, ManagerWatchButton, ManagerWatchPanel, useManagerWatch, type WatchDraft } from './ManagerWatch';
@@ -51,6 +52,7 @@ interface Props {
   onPlanApplied?: () => unknown;
   onOpenCard?: (cardId: string) => void;
   onOpenSession?: (sessionId: string) => void;
+  onOpenNote?: (noteId: string) => void;
   onOpenIdea?: (ideaId: string, placement?: NonNullable<IdeaReply['suggestedPlacement']>) => void;
   onSaveTask?: (title: string, description: string) => Promise<void>;
   workspaceId?: string;
@@ -68,7 +70,7 @@ interface Props {
   focusCard?: { cardId: string; token: number } | null;
 }
 
-interface ConversationTurn extends DraftTurn, ProjectChatFinding { sources?: ChatSource[]; indexedAt?: string | null; restored?: boolean; recipientKey?: string; rules?: string[] }
+interface ConversationTurn extends DraftTurn, ProjectChatFinding { sources?: ChatSource[]; indexedAt?: string | null; restored?: boolean; recipientKey?: string; rules?: string[]; decisions?: string[] }
 interface ChatIdeaDraft { answer: IdeaReply; title: string; body: string;
   category: IdeaCategory; turns: DraftTurn[]; createToken: string; saveAttempted: boolean }
 /** The draft of a goal as the person sees it. `goalId` is missing until it was saved for the first time. */
@@ -103,13 +105,13 @@ function basisNote(turn: ConversationTurn, t: typeof projectChatText[keyof typeo
   return turn.basis === 'general' ? t.generalBasis : turn.unproven && turn.basis !== 'missing' ? t.unprovenBasis : '';
 }
 
-export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraft, focusCard, onOpenCard, onOpenSession, onOpenIdea, onSaveTask, onSaveCanvas, onShowSketch, onQueueCommand, onOpenAgents, onBoardDiscussion, followUp, followRun, onFollowUpUsed, active = true }: Props) {
+export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraft, focusCard, onOpenCard, onOpenSession, onOpenIdea, onOpenNote, onSaveTask, onSaveCanvas, onShowSketch, onQueueCommand, onOpenAgents, onBoardDiscussion, followUp, followRun, onFollowUpUsed, active = true }: Props) {
   const language = useUiLanguage();
   const t = projectChatText[language];
   const onTeam = teamSketchText.useText();
   const phrase = privateChatText.useText();
   const locale = languageLocale(language);
-  const kindName = { task: t.task, conversation: t.agentRun, commit: t.commit, code: t.code, idea: t.idea } as const;
+  const kindName = { task: t.task, conversation: t.agentRun, commit: t.commit, code: t.code, idea: t.idea, decision: t.decision } as const;
   const overviewName = { board: t.boardOverview, ideas: t.ideasOverview, agents: t.agentsOverview, history: t.historyOverview } as const;
   const ideaCategories: Record<IdeaCategory, string> = { idea: t.idea, backlog: t.backlog, roadmap: t.roadmap };
   const projectId = snapshot.project.id;
@@ -383,7 +385,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
         { role: 'assistant', text: answer.answer, sources: answer.sources, indexedAt: answer.index.indexedAt,
           ...(answer.basis && { basis: answer.basis }), ...(answer.unproven && { unproven: true }), ...(answer.overview && { overview: answer.overview }), ...(answer.organize && { organize: answer.organize }),
           ...(answer.organizeFrom && { organizeFrom: answer.organizeFrom }), ...(answer.organizeIds && { organizeIds: answer.organizeIds }),
-          ...(answer.rules?.length && { rules: answer.rules.map(({ id }) => id) }),
+          ...(answer.rules?.length && { rules: answer.rules.map(({ id }) => id) }), ...(answer.decisions?.length && { decisions: answer.decisions.map(({ id }) => id) }),
           ...(receiver && { recipientKey: receiver.key }) }];
       setTurns(completed);
       setReply(answer);
@@ -507,6 +509,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
 
   function openSource(hit: ChatSource) {
     if (hit.kind === 'idea') onOpenIdea?.(hit.sourceId);
+    if (hit.kind === 'decision') onOpenNote?.(hit.sourceId);
     if (hit.kind === 'task' && hit.cardId) onOpenCard?.(hit.cardId);
     if (hit.kind === 'conversation' && hit.sessionId) onOpenSession?.(hit.sessionId);
   }
@@ -559,7 +562,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
         <ProjectGoalsButton goals={goals} snapshot={snapshot} open={goalsOpen} controls={goalsId} onToggle={() => { setGoalsOpen(!goalsOpen); setGoalNote(''); }} />
         <ProjectChatInfo key={projectId + ':' + (threadId ?? '') + ':' + turns.length}
           active={active} reply={reply?.index.projectId === projectId ? reply : null}
-          previous={latest?.role === 'assistant' ? latest : undefined} onOpenCard={onOpenCard} onOpenSession={onOpenSession} onOpenIdea={onOpenIdea} />
+          previous={latest?.role === 'assistant' ? latest : undefined} onOpenCard={onOpenCard} onOpenSession={onOpenSession} onOpenIdea={onOpenIdea} onOpenNote={onOpenNote} />
       </div>
       <div className="project-chat-notices">
         {pendingNavigation ? <div className="project-chat-navigation-warning" role="alert"><span>{ideaDraft && !savedIdeaId ? t.unsaved : draft && draftEdited && !saved ? t.notApplied : t.unsent}</span><button type="button" onClick={() => {
@@ -593,7 +596,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
             <p>{turn.role === 'assistant' ? <ModelAnswerText text={turn.text} /> : turn.text}</p>
             {turn.role === 'assistant' && basisNote(turn, t) && <small className="project-chat-basis">{basisNote(turn, t)}</small>}
             {turn.role === 'assistant' && sourceCount(turn) ? <details className="project-chat-turn-sources"><summary>{sourceCount(turn)} {sourceCount(turn) === 1 ? t.source : t.sources} <span className="chat-sr-only">{t.forAnswer}</span></summary><ul>{turn.overview?.map(id => <li key={id}>{overviewName[id]}</li>)}{turn.sources?.map((hit) => <li key={`${hit.kind}:${hit.sourceId}`}>
-              {(hit.kind === 'task' && hit.cardId && onOpenCard) || (hit.kind === 'conversation' && hit.sessionId && onOpenSession) || (hit.kind === 'idea' && onOpenIdea)
+              {(hit.kind === 'task' && hit.cardId && onOpenCard) || (hit.kind === 'conversation' && hit.sessionId && onOpenSession) || (hit.kind === 'idea' && onOpenIdea) || (hit.kind === 'decision' && onOpenNote)
                 ? <button type="button" onClick={() => openSource(hit)}>{kindName[hit.kind]} · {hit.title}<ArrowUpRight size={13} aria-hidden="true" /></button>
                 : <span>{kindName[hit.kind]} · {hit.title}</span>}
               <code title={t.sourceId}>{hit.sourceId}</code>
@@ -603,6 +606,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
                 className="secondary-button small" disabled={busy} onApplied={onPlanApplied} />
                 : <small role="status">{t.organizeOffline}</small>}
             </div>}
+            {turn.role === 'assistant' && turn.decisions?.length ? <DecisionDrafts projectId={projectId} ids={turn.decisions} onOpenCard={onOpenCard} /> : null}
             {turn.role === 'assistant' && turn.rules?.length ? <RuleSuggestions projectId={projectId} ids={turn.rules} /> : null}
           </article></Fragment>) : !ideaDraft && !draft && !goalDraft && !watch.count ? <div className="project-chat-empty">
             <h3>{phrase('Frag deinen Manager')}</h3>

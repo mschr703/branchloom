@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { adviceCall, adviceLauncher, canAdvise } from './advice-call';
+import { decidedPrompt } from './chat-decisions';
 import { executePlanner, type PlannerExecutor } from './workflow-planner';
 import { readProjectReadmeContext } from './project-context';
 import { removeFolder } from './remove-folder';
@@ -68,10 +69,12 @@ export async function discussTaskDraft(
   try {
     const columns = snapshot.columns.map(({ name }) => name).slice(0, 20);
     const cards = snapshot.cards.filter((card) => !card.archivedAt).slice(0, 30).map(({ title }) => title);
+    const decided = decidedPrompt(store, input.projectId, turns.flatMap(turn => turn.role === 'user' ? [turn.text] : []));
     const readme = taskDraftProjectContext(snapshot.project.path);
     assertSafeModelContext([
       { field: 'Projektname', text: snapshot.project.name },
       { field: 'Projekt-README', text: readme },
+      ...decided.map(text => ({ field: 'Entscheidungen', text })),
       ...columns.map((text, index) => ({ field: `Boardspalte ${index + 1}`, text })),
       ...cards.map((text, index) => ({ field: `Kartentitel ${index + 1}`, text })),
       ...turns.map((turn, index) => ({ field: `Gesprächsbeitrag ${index + 1} (${turn.role})`, text: turn.text })),
@@ -87,6 +90,7 @@ export async function discussTaskDraft(
       `Project: ${snapshot.project.name}`,
       `Board columns: ${JSON.stringify(columns)}`,
       `Existing active card titles: ${JSON.stringify(cards)}`,
+      ...decided,
       `Project README context: ${JSON.stringify(readme)}`,
       `Conversation: ${JSON.stringify(turns)}`,
     ].join('\n\n');

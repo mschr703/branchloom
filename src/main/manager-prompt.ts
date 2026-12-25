@@ -56,7 +56,7 @@ export const correctionFor = (problem: string, raw: string) =>
 export const sourceKey = (hit: ChatSource): string => `${hit.kind}:${hit.sourceId}`;
 
 /** The real IDs belong to the source links. Some agents also echo them in prose. */
-export function withTitles(text: string, cited: ReadonlyMap<string, ChatSource>, board?: BoardContext, ideas?: { hits: ReadonlyMap<string, ChatSource> }) {
+export function withTitles(text: string, cited: ReadonlyMap<string, ChatSource>, board?: BoardContext, ...more: ({ hits: ReadonlyMap<string, ChatSource> } | undefined)[]) {
   const titleOf = (hit: ChatSource) => hit.title.replace(/\s+/gu, ' ').trim();
   const long = text.replace(/\b(?:task|conversation):[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\b/giu, key => {
     const hit = cited.get(key);
@@ -64,8 +64,8 @@ export function withTitles(text: string, cited: ReadonlyMap<string, ChatSource>,
     const title = titleOf(hit);
     return title && title.length <= key.length ? title : '#' + hit.sourceId.slice(0, 6);
   });
-  return long.replace(/( ?)([([]?)\b([CI]\d{1,3})\b([)\]]?)/gu, (whole, space: string, open: string, id: string, close: string) => {
-    const hit = board?.hits.get(id) ?? ideas?.hits.get(id);
+  return long.replace(/( ?)([([]?)\b([CID]\d{1,3})\b([)\]]?)/gu, (whole, space: string, open: string, id: string, close: string) => {
+    const hit = [board, ...more].flatMap(list => list?.hits.get(id) ?? [])[0];
     if (!hit || !cited.has(sourceKey(hit))) return whole;
     const title = titleOf(hit);
     // Titles repeat. Only then the column belongs to the name.

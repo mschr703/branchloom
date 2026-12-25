@@ -26,6 +26,8 @@ Ein Vorschlag kann entstehen aus
 - dem Grund, den du beim Ändern des Auftrags nennst,
 - einer Nachricht an den Manager im privaten Projektgespräch.
 
+Eine Regel sagt, wie gearbeitet wird. Was du über das Projekt selbst entscheidest, merkt sich Branchloom als [Entscheidung](DECISION_INBOX.md#eigene-entscheidungen).
+
 Antworten auf Fragen von Agenten zählen nicht dazu, und ein erster Lauf auch nicht, denn dort gibt es noch nichts zu korrigieren.
 
 Ein Vorschlag ist nur ein Entwurf. **Übernehmen** macht ihn zur Projektregel, **Ändern** lässt dich den Satz vorher umschreiben, **Verwerfen** legt ihn weg, und er kommt nicht wieder. Er steht dort, wo du gerade bist: an der Karte im Reiter **Agent**, unter der Antwort des Managers, unter **Entscheidungen** und bei den Projektregeln. Dort zählt er nicht als offene Entscheidung, weil er nichts aufhält. Übernommene Regeln tragen **Aus deiner Korrektur** und deine Worte als Herkunft. Ab dann bekommen sie neue Agenten beim Start und der Manager im privaten Gespräch. In diesem Gespräch gelten dieselben Grenzen wie beim Kartenstart.

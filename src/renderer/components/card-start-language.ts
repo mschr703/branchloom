@@ -58,6 +58,8 @@ export const startPhrases = phraseBook({
   'Bitte um eine Übergabe': ['Request for a handoff', 'Demande de transmission', '请求交接说明', 'Просьба о передаче'],
   'Am Ende schreibt der Agent eine kurze Übergabe für den Teamserver. Lesen können sie Mitglieder, die hier Agenten starten dürfen.': ['At the end the agent writes a short handoff for the team server. Members who may start agents here can read it.', 'À la fin, l’agent rédige une courte transmission pour le serveur d’équipe. Les membres autorisés à lancer des agents ici peuvent la lire.', '智能体结束时会为团队服务器写一份简短交接。可在此启动智能体的成员都能阅读。', 'В конце агент пишет короткую передачу для сервера команды. Читать её могут участники с правом запускать здесь агентов.'],
   'Bitte um Regelvorschläge': ['Request for rule suggestions', 'Demande de suggestions de règles', '请求提出规则建议', 'Просьба предложить правила'],
+  'Deine Entscheidungen': ['Your decisions', 'Vos décisions', '你的决定', 'Ваши решения'],
+  '{0} {0|Entscheidung|Entscheidungen} von dir': ['{0} {0|decision|decisions} of yours', '{0} de vos décisions', '你的 {0} 个决定', 'ваши решения: {0}'],
   'Hinweise zu Werkzeugen': ['Notes on tools', 'Indications sur les outils', '工具说明', 'Указания по инструментам'],
 
   '{0} ({1})': ['{0} ({1})', '{0} ({1})', '{0}（{1}）', '{0} ({1})'],
@@ -109,13 +111,13 @@ type Key = keyof typeof startPhrases.book;
 const names = { title: 'Titel', area: 'Bereich und Labels', description: 'Beschreibung', pictures: 'Bilder vom Testen', creations: 'Material', conversation: 'Frühere Nachrichten', 'own-task': 'Dein Text für diesen Start',
   criteria: 'Abnahmekriterien', stage: 'Schritt im Workflow', rework: 'Punkte der Prüfung', 'team-answer': 'Antwort aus dem Team-Chat', 'next-step': 'Geplanter Schritt', goal: 'Ziel dahinter', split: 'Teil einer größeren Karte',
   predecessors: 'Ergebnisse der Vorgängerkarten', 'missing-code': 'Fehlender Code', previous: 'Früherer Lauf dieser Karte', change: 'Grund der Änderung',
-  handoff: 'Übergabe vom letzten Agenten', findings: 'Offene Befunde', answers: 'Deine Antworten', references: 'Dateien, Ordner und Links', blocks: 'Bausteine', rules: 'Projektregeln',
+  handoff: 'Übergabe vom letzten Agenten', findings: 'Offene Befunde', answers: 'Deine Antworten', decisions: 'Deine Entscheidungen', references: 'Dateien, Ordner und Links', blocks: 'Bausteine', rules: 'Projektregeln',
   repository: 'Regeln des Repositorys', role: 'Rolle des Agenten', skills: 'Skills', design: 'Designregeln', style: 'Stil fürs Projekt', wireframe: 'Freigegebener Entwurf', 'api-contract': 'API-Vertrag', components: 'Komponenten',
   whiteboard: 'Notizen vom Whiteboard', memory: 'Auszüge aus Memory', team: 'Absprachen im Team', review: 'Änderungen zum Prüfen', corrections: 'Bitte um Regelvorschläge', tools: 'Hinweise zu Werkzeugen', report: 'Bitte um eine Übergabe',
 } as const satisfies Record<StartPartId, Key>;
 /** These say how much there is. Title, description and text of the person count as the task. */
 const counted = { pictures: '{0} {0|Bild|Bilder}', creations: '{0} Stück', criteria: '{0} {0|Kriterium|Kriterien}', predecessors: '{0} {0|Vorgängerkarte|Vorgängerkarten}', references: '{0} {0|Datei oder Link|Dateien oder Links}', findings: '{0} {0|offener Befund|offene Befunde}',
-  answers: '{0} {0|Antwort|Antworten} von dir', rules: '{0} {0|Projektregel|Projektregeln}', memory: '{0} {0|Auszug|Auszüge} aus Memory',
+  answers: '{0} {0|Antwort|Antworten} von dir', decisions: '{0} {0|Entscheidung|Entscheidungen} von dir', rules: '{0} {0|Projektregel|Projektregeln}', memory: '{0} {0|Auszug|Auszüge} aus Memory',
   skills: '{0} {0|Skill|Skills}', blocks: '{0} {0|Baustein|Bausteine}',
 } as const satisfies Partial<Record<StartPartId, Key>>;
 const task: readonly StartPartId[] = ['title', 'description', 'conversation', 'own-task'];
