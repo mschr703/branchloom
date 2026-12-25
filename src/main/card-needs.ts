@@ -28,10 +28,10 @@ export const projectNeeds = ({ db }: Store, projectId: string): StoredNeed[] =>
   (db.prepare(`SELECT n.* FROM card_needs n JOIN cards c ON c.id = n.card_id AND c.archived_at IS NULL WHERE n.project_id = ? ORDER BY n.rowid`).all(projectId) as Row[]).map(read);
 export const cardNeeds = ({ db }: Store, cardId: string): StoredNeed[] => (db.prepare('SELECT * FROM card_needs WHERE card_id = ? ORDER BY rowid').all(cardId) as Row[]).map(read);
 
-/** The names of what is missing on these cards while their agents have to wait for it. */
+/** The names of what is missing on these cards while their agents have to wait for it. What nobody has looked at yet is missing as well. */
 export function waitedNeeds(db: Database.Database, cardIds: readonly string[]): Map<string, string[]> {
   const found = new Map<string, string[]>();
-  for (const { card_id: cardId, name } of db.prepare('SELECT card_id, name FROM card_needs WHERE wait = 1 AND creation_id IS NULL AND card_id IN (SELECT value FROM json_each(?)) ORDER BY rowid').all(JSON.stringify(cardIds)) as Row[])
+  for (const { card_id: cardId, name } of db.prepare('SELECT card_id, name FROM card_needs WHERE wait = 1 AND (creation_id IS NULL OR creation_id IN (SELECT creation_id FROM creation_checks)) AND card_id IN (SELECT value FROM json_each(?)) ORDER BY rowid').all(JSON.stringify(cardIds)) as Row[])
     found.set(cardId, [...found.get(cardId) ?? [], name]);
   return found;
 }

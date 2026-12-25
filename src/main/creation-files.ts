@@ -6,6 +6,7 @@ import type { AgentPreset } from '../shared/types';
 import { rulePath } from './agent-skills';
 import type { StartPictures } from './card-feedback';
 import { cardNeeds } from './card-needs';
+import { checkedKinds } from './creation-checks';
 import { CreationDesk } from './creation-desk';
 import { OwnFiles } from './creation-own-files';
 import { cardCreations, type CardCreation } from './creations';
@@ -19,11 +20,12 @@ type Written = { file: string } & ({ content: string | Buffer } | { from: string
 /** `png` is missing while no picture could be made, `path` while the file lies on another device. */
 export type StartPiece = CardCreation & { png?: Buffer | null; path?: string | null };
 export interface StartMaterial extends StartPictures { /** What this run gets for something that was missing. */ built: BuiltNeed[] }
-export interface CardMaterial { items: readonly StartPiece[]; needs?: readonly CardNeed[]; /** The project makes use of all this, so an agent may add to it. */ used?: boolean }
+export interface CardMaterial { items: readonly StartPiece[]; needs?: readonly CardNeed[]; /** The project makes use of all this, so an agent may add to it. */ used?: boolean; /** People make these kinds, or look at them first. */ checks?: readonly CreationKind[] }
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i, MONTH = 30 * 24 * 60 * 60 * 1000;
 /** Windows keeps these names for devices, with every ending. */
 const devices = /^(?:con|prn|aux|nul|com\d|lpt\d)$/;
 export const kindWords: Record<CreationKind, string> = { icon: 'icon', picture: 'picture', sound: 'sound', model: '3D model' };
+const listed = (words: readonly string[]) => words.length < 2 ? words.join() : `${words.slice(0, -1).join(', ')} and ${words.at(-1)}`;
 
 /** A plain name that every system takes. */
 export function fileName(name: string, kind: CreationKind = 'icon'): string {
@@ -34,10 +36,10 @@ export function fileName(name: string, kind: CreationKind = 'icon'): string {
 const cardsFolder = ({ worktreeBase }: Store) => join(dirname(resolve(worktreeBase)), 'creations', 'cards');
 
 /** What the agent of this card gets: the files in a folder of their own, what is still missing, and what to do with both. A look at the start writes nothing. */
-export function startCreations(store: Store, cardId: string, { items, needs = [], used = false }: CardMaterial, kind: AgentPreset['kind'], { look = false, report = null }: { look?: boolean; report?: ReportWay } = {}): StartMaterial {
-  if (!items.length && !needs.length && !used) return { part: null, args: [], built: [] };
+export function startCreations(store: Store, cardId: string, { items, needs = [], used = false, checks = [] }: CardMaterial, kind: AgentPreset['kind'], { look = false, report = null }: { look?: boolean; report?: ReportWay } = {}): StartMaterial {
+  if (!items.length && !needs.length && !used && !checks.length) return { part: null, args: [], built: [] };
   if (!UUID.test(cardId)) throw new Error('Diese Karte gibt es nicht.');
-  const here = items.filter(({ svg, path, roblox }) => svg !== undefined || Boolean(path) || roblox !== undefined), absent = items.length - here.length;
+  const passed = items.filter(({ waits }) => !waits), here = passed.filter(({ svg, path, roblox }) => svg !== undefined || Boolean(path) || roblox !== undefined), absent = passed.length - here.length;
   const folder = join(cardsFolder(store), cardId), names = new Set<string>(), pieces = here.map(({ id, kind: sort, name, svg, png, file, path, roblox }) => {
     const place = needs.find(({ creationId }) => creationId === id)?.place;
     if (roblox) return { name, sort, place, roblox, written: [] };
@@ -58,7 +60,7 @@ export function startCreations(store: Store, cardId: string, { items, needs = []
   const arrived = new Set(here.map(({ id }) => id)), open = needs.filter(({ creationId }) => !creationId || !arrived.has(creationId)), named = new Set(open.map(({ creationId }) => creationId));
   const missing = [...open, ...items.filter(({ id }) => !arrived.has(id) && !named.has(id))].map(item => `- ${kindWords[item.kind]} “${item.name}”${'place' in item && item.place ? `, placeholder so far: ${item.place}` : ''}`);
   const drawn = files.some(({ sort }) => sort === 'icon'), pictures = files.some(({ written }) => written.length > 1);
-  const shown = (count: number): StartPart => ({ id: 'creations', ...(items.length && { count }), ...(files.length && { folder }), ...(pieces.length > count && { missing: pieces.length - count }), ...(absent && { absent }), shorter: fewer => shown(Math.min(fewer, count)),
+  const shown = (count: number): StartPart => ({ id: 'creations', ...(passed.length && { count }), ...(files.length && { folder }), ...(pieces.length > count && { missing: pieces.length - count }), ...(absent && { absent }), shorter: fewer => shown(Math.min(fewer, count)),
     text: [count > 0 && ['The user chose these for this task:',
       ...pieces.slice(0, count).map(({ name, sort, place, roblox, written }) => `- ${kindWords[sort]} “${name}”: ${roblox ? `rbxassetid://${roblox}` : written.map(({ file }) => join(folder, file)).join(' and ')}${place ? `. It takes the place of the placeholder in: ${place}` : ''}`),
       pieces.length > count && (sounds ? `(${pieces.length - count} more did not fit here. Say so at the end.)` : `(${pieces.length - count} more are in the same folder.)`),
@@ -66,7 +68,8 @@ export function startCreations(store: Store, cardId: string, { items, needs = []
       + ' If one cannot be put to use from here, for example because the engine wants an upload first, leave a placeholder and say so at the end.',
       sounds && 'A sound with rbxassetid:// stays at Roblox. Use that ID in the game, for example as the SoundId of a Sound. Do not download it or replace it with another one. If this is not a Roblox game, leave a placeholder and say so at the end.'],
     missing.length > 0 && ['Not there yet, a person takes care of it:', ...missing],
-    (missing.length > 0 || report) && [`${missing.length ? '' : 'If this task needs an icon, picture, sound or 3D model that nobody has made yet: '}${missing.length ? 'U' : 'u'}se one simple placeholder of your own for each, in one place only and with “placeholder” in its name, so that the real one can take its place later. `
+    checks.length > 0 && [`In this project people make all ${listed(checks.map(kind => `${kindWords[kind]}s`))} themselves and look at each one first. Do not make, generate, download or change any, not even when this task asks for it.`],
+    (missing.length > 0 || report || checks.length > 0) && [`${missing.length ? '' : 'If this task needs an icon, picture, sound or 3D model that nobody has made yet: '}${missing.length ? 'U' : 'u'}se one simple placeholder of your own for each, in one place only and with “placeholder” in its name, so that the real one can take its place later. `
       + `A 3D model gets a plain block in its final size with the front marked. Do not wait for the real one and do not try hard to make it yourself.${missing.length && report ? ' Do the same for anything else of this kind that this task needs.' : ''}`, report && NEED_REPORT[report]]]
       .flatMap(part => part ? [part.filter(Boolean).join('\n')] : []).join('\n\n') });
   return { part: shown(pieces.length), args: kind === 'claude' && files.length ? [`--add-dir=${folder}`, `--disallowedTools=Edit(${rulePath(folder)}/**)`] : [],
@@ -77,7 +80,7 @@ export function startCreations(store: Store, cardId: string, { items, needs = []
 export function startCardCreations(store: Pick<StudioStore, 'db' | 'worktreeBase'>, card: { id: string; projectId: string }, kind: AgentPreset['kind'], options: { look?: boolean; report?: ReportWay } = {}): StartMaterial {
   const desk = new CreationDesk(store), files = new OwnFiles(store), scope = { projectId: card.projectId };
   const used = Boolean(store.db.prepare('SELECT 1 FROM project_creations WHERE project_id = @id UNION ALL SELECT 1 FROM card_needs WHERE project_id = @id LIMIT 1').get({ id: card.projectId }));
-  return startCreations(store, card.id, { used: used && Boolean(options.report), needs: cardNeeds(store, card.id),
+  return startCreations(store, card.id, { used: used && Boolean(options.report), checks: checkedKinds(store, card.projectId), needs: cardNeeds(store, card.id),
     items: cardCreations(store, card.id).map(item => ({ ...item, ...(item.file ? { path: files.path(scope, item.id, item.file) } : { png: desk.picture(scope, item.id) }) })) }, kind, options);
 }
 

@@ -44,7 +44,7 @@ function CardMaterial({ projectId, team, host, cardId, title, runs, onCreate, on
   const news = team?.workspaceId ?? host;
   useTeamProjectNews(news ?? '', projectId, look, Boolean(news));
   if (!material) return null;
-  const { items, needs, may, unsupported } = material, open = needs.filter(({ creationId }) => !creationId), there = needs.flatMap(need => { const item = items.find(({ id }) => id === need.creationId); return item ? [{ need, item }] : []; }),
+  const { items, needs, may, passes, unsupported } = material, unseen = items.filter(({ waits }) => waits), open = needs.filter(({ creationId }) => !creationId), there = needs.flatMap(need => { const item = items.find(({ id }) => id === need.creationId); return item && !item.waits ? [{ need, item }] : []; }),
     away = there.filter(({ item }) => elsewhere(item)), ready = there.filter(({ item }) => !elsewhere(item)), adds = may && !unsupported;
   if (!adds && !items.length && !needs.length) return null;
 
@@ -69,7 +69,7 @@ function CardMaterial({ projectId, team, host, cardId, title, runs, onCreate, on
     {adding && adds && <NeedForm busy={busy} onClose={close} onAdd={async (kind, name, wait) => { if (await change({ action: 'addNeed', kind, name, wait })) close(); }}
       onFile={async (kind, name) => { if (await choose({ kind, ...(name && { name }) })) close(); }}
       onCreate={onCreate && (async (kind, name, wait) => { const added = await change({ action: 'addNeed', kind, name, wait }); if (added?.needId) { close(); create({ id: added.needId, kind, name }); } })} />}
-    {needs.length > 0 && <ul className="card-needs">
+    {(needs.length > 0 || unseen.length > 0) && <ul className="card-needs">
       {open.map(need => { const Sign = kindIcons[need.kind], waits = t(need.wait ? 'Agent mit Platzhalter anfangen lassen' : 'Agent warten lassen, bis es da ist'); return <li key={need.id}>
         <Sign size={16} aria-label={t(kindNames[need.kind])} />
         <span><b>{need.name}</b><small title={need.place}>{need.wait ? t('Der Agent wartet darauf') : need.place ? t('Platzhalter in {0}', need.place) : t('Fehlt noch')}</small></span>
@@ -78,6 +78,11 @@ function CardMaterial({ projectId, team, host, cardId, title, runs, onCreate, on
           {isOffered(need.kind) && onCreate && <button type="button" className="icon-button" disabled={busy} aria-label={t('Datei für „{0}“ wählen', need.name)} title={t('Datei wählen')} onClick={() => void choose({ kind: need.kind, needId: need.id })}><Upload size={14} aria-hidden /></button>}
           <button type="button" className="icon-button" aria-pressed={need.wait} disabled={busy} aria-label={`${need.name}: ${waits}`} title={waits} onClick={() => void change({ action: 'changeNeed', needId: need.id, wait: !need.wait })}><Hourglass size={14} aria-hidden /></button>
           <button type="button" className="icon-button" disabled={busy} aria-label={t('„{0}“ wird nicht mehr gebraucht', need.name)} title={t('Wird nicht mehr gebraucht')} onClick={() => void change({ action: 'removeNeed', needId: need.id })}><X size={14} aria-hidden /></button></span>}
+      </li>; })}
+      {unseen.map(item => { const Sign = kindIcons[item.kind]; return <li key={item.id}>
+        <Sign size={16} aria-label={t(kindNames[item.kind])} />
+        <span><b>{item.name}</b><small>{t('Wartet auf „Passt“')}</small></span>
+        {passes && <button type="button" className="text-button" disabled={busy} aria-label={t('„{0}“ passt', item.name)} onClick={() => void change({ action: 'passCreation', creationId: item.id })}>{t('Passt')}</button>}
       </li>; })}
       {away.map(({ need, item }) => { const Sign = kindIcons[item.kind], label = `${need.name}: ${t('Dieselbe Datei hier wählen')}`; return <li key={need.id}>
         <Sign size={16} aria-label={t(kindNames[item.kind])} />

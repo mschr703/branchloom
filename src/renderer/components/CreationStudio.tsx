@@ -8,6 +8,7 @@ import { reducedMotion } from '../motion';
 import { sendsMessage } from '../shortcuts';
 import { useCreations } from '../use-creations';
 import { ConversationAgentSetup } from './ConversationAgentSetup';
+import { CheckRules, Unchecked } from './CreationChecks';
 import { CreationDetail, useCardChoices, type CardChoice } from './CreationDetail';
 import { CreationThing, kindIcons, kindNames, ListenButton } from './CreationThing';
 import type { AgentOffer } from './IdeaAgentSetup';
@@ -54,9 +55,9 @@ function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
     wrote.current = false;
   }
   const index = Math.min(at ?? rounds.length - 1, rounds.length - 1), round = rounds[index], collection = view?.collection ?? [];
-  const inCollection = picked && collection.find(({ id }) => id === picked.id), detail = collection.find(({ id }) => id === open);
+  const inCollection = picked && collection.find(({ id }) => id === picked.id), detail = collection.find(({ id }) => id === open), unchecked = collection.filter(({ waits }) => waits), kept = collection.filter(({ waits }) => !waits);
 
-  const missing = (view?.needs ?? []).filter(need => !need.creationId), cards = useCardChoices(scope, here, missing.length > 0 || open !== undefined), titles = new Map(cards?.map(card => [card.id, card.title]));
+  const missing = (view?.needs ?? []).filter(need => !need.creationId), cards = useCardChoices(scope, here, missing.length > 0 || unchecked.length > 0 || open !== undefined), titles = new Map(cards?.map(card => [card.id, card.title]));
   /** Somebody comes from a card. What is missing there is already in the field. */
   useEffect(() => {
     if (!aim) return;
@@ -118,6 +119,7 @@ function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
     if (aim) { setPlaced({ cardId: aim.cardId, title: aim.title, name: name || aim.name }); aimCreation(undefined); }
     setWords(''); setLink('');
   };
+  const pass = (creationId: string) => run({ action: 'passCreation', creationId });
   const listen = (creationId: string) => void run({ action: 'openSound', creationId });
   const aimAt = ({ cardId, id: needId, kind, name }: CardNeed) => aimCreation({ projectId: scope.projectId, cardId, needId, kind, name, title: titles.get(cardId) ?? '' });
   const look = (icon: Suggestion) => <CreationThing scope={scope} item={{ id: icon.id, kind: kindOf(icon), name: icon.name, svg: icon.svg, here: true }} name={icon.name} />;
@@ -176,6 +178,7 @@ function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
     </div>}
     </div>
     <div className="creation-side">
+    <Unchecked scope={scope} items={unchecked} titles={titles} may={view.checks?.may ?? false} busy={busy} onOpen={setOpen} onPass={id => void pass(id)} onListen={listen} onError={setPlayError} />
     {missing.length > 0 && <section className="creation-missing" aria-label={t('Fehlt noch')}><h3>{t('Fehlt noch')}</h3>
       <ul>{(allNeeds ? missing : missing.slice(0, NEEDS_SHOWN)).map(need => { const Sign = kindIcons[need.kind], title = titles.get(need.cardId) ?? ''; return <li key={need.id} data-aimed={need.id === aim?.needId || undefined}>
         <button type="button" title={need.place && t('Platzhalter in {0}', need.place)} disabled={!onOpenCard} onClick={() => onOpenCard?.(need.cardId)}><Sign size={16} aria-hidden /><span><b>{need.name}</b><small>{title}</small></span></button>
@@ -183,14 +186,15 @@ function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
         {view.may && <button type="button" className="icon-button" disabled={busy} aria-label={t('Datei für „{0}“ wählen', need.name)} title={t('Datei wählen')} onClick={() => void creations.add({ kind: need.kind, cardId: need.cardId, needId: need.id })}><Upload size={14} aria-hidden /></button>}</li>; })}</ul>
       {missing.length > NEEDS_SHOWN && !allNeeds && <button type="button" className="text-button" onClick={() => setAllNeeds(true)}>{t('Alle {0} zeigen', missing.length)}</button>}
     </section>}
+    {view.checks && <CheckRules checks={view.checks} busy={busy} onChange={(kinds, people) => void run({ action: 'setChecks', kinds, people })} />}
     <section className="creation-collection" aria-label={t('Sammlung')}>
         <header><h3>{t('Sammlung')}</h3>{view.may && !view.unsupported && <button type="button" className="icon-button" disabled={busy} aria-label={t('Datei hinzufügen')} title={t('Datei hinzufügen')} onClick={() => void creations.add()}><Plus size={16} aria-hidden /></button>}</header>
-        {view.unsupported ? <p className="creation-note">{t('Der Teamserver kennt diese Sammlung noch nicht. Speichere es so lange als Datei.')}</p> : collection.length ? <ul>{[...collection].reverse().map(item => <li key={item.id} data-creation={item.id}><Kept scope={scope} item={item} t={t} onOpen={() => setOpen(item.id)} />
+        {view.unsupported ? <p className="creation-note">{t('Der Teamserver kennt diese Sammlung noch nicht. Speichere es so lange als Datei.')}</p> : kept.length ? <ul>{[...kept].reverse().map(item => <li key={item.id} data-creation={item.id}><Kept scope={scope} item={item} t={t} onOpen={() => setOpen(item.id)} />
           <ListenButton scope={scope} item={item} onOpen={() => listen(item.id)} onError={setPlayError} /></li>)}</ul>
           : view.may && <p className="creation-note">{t('Was du aufnimmst, liegt hier für alle Karten bereit.')}</p>}
         {!view.may && !view.unsupported && <p className="creation-note">{t('Aufnehmen kann, wer hier Agenten starten oder Karten verwalten darf.')}</p>}
     </section></div></div>
-    {detail && <CreationDetail key={detail.id} {...{ scope, cards, needs: missing, creations, returnTo, onOpenCard }} item={detail} may={view.may} onClose={() => setOpen(undefined)} onImprove={improvable(detail) && (() => improve(improvable(detail)!))} />}
+    {detail && <CreationDetail key={detail.id} {...{ scope, cards, needs: missing, creations, returnTo, onOpenCard }} item={detail} may={view.may} onPass={view.checks?.may ? () => void pass(detail.id) : undefined} onClose={() => setOpen(undefined)} onImprove={improvable(detail) && (() => improve(improvable(detail)!))} />}
   </section>;
 }
 

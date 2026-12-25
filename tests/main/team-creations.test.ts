@@ -19,8 +19,8 @@ it('shows everybody in the project what one of them put into the collection', as
   const f = await fixture(), id = await f.keep(f.editor), { by } = (await f.ask(f.boss)).items[0]!;
   expect((await f.client(f.viewer).teamStyle(f.scopeOf(f.viewer))).creations).toBe(true);
   expect(by).toBe(f.editor.member.displayName);
-  expect(await f.ask(f.editor)).toEqual({ may: true, items: [{ id, kind: 'icon', name: 'Goldmünze', cards: [], by, mine: true }], pictures: [], needs: [] });
-  expect(await f.ask(f.viewer, { action: 'creations', pictures: [id, randomUUID()] })).toEqual({ may: false, items: [{ id, kind: 'icon', name: 'Goldmünze', cards: [], by, mine: false }], pictures: [{ id, svg: coin }], needs: [] });
+  expect(await f.ask(f.editor)).toEqual({ may: true, items: [{ id, kind: 'icon', name: 'Goldmünze', cards: [], by, mine: true }], pictures: [], needs: [], checks: { kinds: [], may: false } });
+  expect(await f.ask(f.viewer, { action: 'creations', pictures: [id, randomUUID()] })).toEqual({ may: false, items: [{ id, kind: 'icon', name: 'Goldmünze', cards: [], by, mine: false }], pictures: [{ id, svg: coin }], needs: [], checks: { kinds: [], may: false } });
   // The owner may tidy up everywhere, the others only their own.
   expect((await f.ask(f.boss)).items[0]!.mine).toBe(true);
   expect((await f.ask(f.admin)).items[0]!.mine).toBe(false);

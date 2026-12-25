@@ -1,5 +1,7 @@
-import { creationActions, creationAnswers, CREATIONS_AT_ONCE, isCreationId, needActions, type NeedChange, type SharedCreations, type TeamCreationsRequest } from '../shared/creations';
+import type Database from 'better-sqlite3';
+import { checkActions, creationActions, creationAnswers, CREATIONS_AT_ONCE, isCreationId, needActions, type CheckChange, type NeedChange, type SharedCreations, type TeamCreationsRequest } from '../shared/creations';
 import { changeNeeds, projectNeeds } from './card-needs';
+import { changeChecks, mayPass, projectChecks } from './creation-checks';
 import { changeCreations, creationPictures, projectCreations } from './creations';
 import { sharedTeamTitle } from './sensitive-content';
 import type { StudioStore } from './store';
@@ -9,6 +11,13 @@ const NOT_PERMITTED = 'Team member is not permitted for this project action.';
 /** The collection uses the way of the design rules, because every member of the project can already read there. */
 export const asksForCreations = (value: Record<string, unknown> | undefined): value is Record<string, unknown> => (creationActions as readonly unknown[]).includes(value?.action);
 
+const isCheck = (request: TeamCreationsRequest): request is TeamCreationsRequest & CheckChange => (checkActions as readonly string[]).includes(request.action);
+const brings = (db: Database.Database, memberId: string, projectId: string) => teamMemberHasProjectCapability(db, memberId, projectId, 'start_agent') || teamMemberHasProjectCapability(db, memberId, projectId, 'manage_task');
+/** Who can bring something in next to the owner. */
+export const creationPeople = (db: Database.Database, workspaceId: string, projectId: string): { id: string; name: string }[] =>
+  (db.prepare("SELECT id, display_name AS name FROM team_members WHERE workspace_id = ? AND role <> 'owner' AND revoked_at IS NULL ORDER BY display_name COLLATE NOCASE, id").all(workspaceId) as { id: string; name: string }[])
+    .flatMap(({ id, name }) => brings(db, id, projectId) ? [{ id, name: sharedTeamTitle(name) }] : []);
+
 const isNeed = (request: TeamCreationsRequest): request is TeamCreationsRequest & NeedChange => (needActions as readonly string[]).includes(request.action);
 /** Whoever starts agents or manages cards puts things in and hangs them on cards. Taking something away is up to the owner and to whoever put it there. */
 export function teamCreations(store: StudioStore, credential: string, projectId: string, value: Record<string, unknown>): SharedCreations {
@@ -16,8 +25,8 @@ export function teamCreations(store: StudioStore, credential: string, projectId:
   return db.transaction((): SharedCreations => {
     const actor = requireTeamProjectCapability(db, credential, projectId, 'read');
     if (request.expectedMemberId !== actor.id || request.workspaceId !== actor.workspaceId || request.projectId !== projectId) throw new Error(NOT_PERMITTED);
-    const may = teamMemberHasProjectCapability(db, actor.id, projectId, 'start_agent') || teamMemberHasProjectCapability(db, actor.id, projectId, 'manage_task');
-    const isMine = (memberId: string | null) => may && (actor.role === 'owner' || memberId === actor.id);
+    const may = brings(db, actor.id, projectId), owner = actor.role === 'owner';
+    const isMine = (memberId: string | null) => may && (owner || memberId === actor.id);
     let pictures: string[] = [];
     if (request.action === 'creations') {
       if (!Array.isArray(request.pictures) || request.pictures.length > CREATIONS_AT_ONCE || !request.pictures.every(isCreationId)) throw new Error('Invalid request body');
@@ -28,11 +37,13 @@ export function teamCreations(store: StudioStore, credential: string, projectId:
         const item = projectCreations(store, projectId).find(({ id }) => id === request.creationId);
         if (item && !isMine(item.memberId)) throw new Error(NOT_PERMITTED);
       }
-      try { if (isNeed(request)) changeNeeds(store, projectId, request, actor.id); else changeCreations(store, projectId, request, actor.id); }
+      if (request.action === 'setChecks' && !owner || request.action === 'passCreation' && !mayPass(store, projectId, actor.id)) throw new Error(NOT_PERMITTED);
+      try { if (isNeed(request)) changeNeeds(store, projectId, request, actor.id); else if (isCheck(request)) changeChecks(store, projectId, request); else changeCreations(store, projectId, request, actor.id); }
       catch (reason) { throw creationAnswers.includes((reason as Error).message) ? reason : new Error('Invalid request body'); }
     }
     const names = db.prepare('SELECT display_name FROM team_members WHERE id = ?').pluck(), who = (memberId: string | null) => { const by = memberId && names.get(memberId) as string | undefined; return by ? { by: sharedTeamTitle(by) } : {}; };
-    return { may, items: projectCreations(store, projectId).map(({ memberId, ...item }) => ({ ...item, ...who(memberId), mine: isMine(memberId) })),
+    const checks = projectChecks(store, projectId, actor.id, owner ? creationPeople(db, actor.workspaceId, projectId) : undefined);
+    return { may, checks: { ...checks, may: may && checks.may }, items: projectCreations(store, projectId).map(({ memberId, ...item }) => ({ ...item, ...who(memberId), mine: isMine(memberId) })),
       needs: projectNeeds(store, projectId).map(({ memberId, ...need }) => ({ ...need, ...who(memberId) })), pictures: creationPictures(store, projectId, pictures) };
   }).immediate();
 }

@@ -22,6 +22,7 @@ const hang = (creationId: string, cardId: string, on: boolean, needId?: string) 
   view.collection = view.collection.map(item => item.id === creationId ? { ...item, cards: on ? [...item.cards, cardId] : item.cards.filter(id => id !== cardId) } : item);
   view.needs = view.needs.map(item => item.id === needId ? { ...item, creationId } : item);
 };
+const passes = (creationId: string) => { view.collection = view.collection.map(({ waits, ...item }) => item.id === creationId ? item : { ...item, ...(waits && { waits }) }); };
 const fails = () => { if (!refuse) return; const reason = refuse; refuse = undefined; throw new Error(reason); };
 /** Stand in for the main process, with the same steps for one card and for the project. */
 const cardCreations = vi.fn(async ({ cardId, change }: CardCreationsCall) => {
@@ -31,13 +32,16 @@ const cardCreations = vi.fn(async ({ cardId, change }: CardCreationsCall) => {
   if (change?.action === 'changeNeed') view.needs = view.needs.map(item => item.id === change.needId ? { ...item, ...(change.wait !== undefined && { wait: change.wait }) } : item);
   if (change?.action === 'removeNeed') view.needs = view.needs.filter(({ id }) => id !== change.needId);
   if (change?.action === 'hangCreation') hang(change.creationId, cardId, change.on, change.needId);
-  return structuredClone({ may: view.may, ...(unsupported && { unsupported }), items: view.collection.filter(({ cards }) => cards.includes(cardId)), needs: view.needs.filter(item => item.cardId === cardId), ...(needId && { needId }) });
+  if (change?.action === 'passCreation') passes(change.creationId);
+  return structuredClone({ may: view.may, ...(view.checks?.may && { passes: true }), ...(unsupported && { unsupported }), items: view.collection.filter(({ cards }) => cards.includes(cardId)), needs: view.needs.filter(item => item.cardId === cardId), ...(needId && { needId }) });
 });
 const creations = vi.fn(async (call: CreationCall) => {
   if (call.action !== 'read') fails();
   if (call.action === 'keep') view.collection.push(all().find(({ id }) => id === call.creationId)!);
   if (call.action === 'hangCreation') hang(call.creationId, call.cardId, call.on, call.needId);
   if (call.action === 'addSound') { view.collection.push(roblox('r1', call.name || 'Big Explosion')); if (call.cardId) hang('r1', call.cardId, true, call.needId); }
+  if (call.action === 'passCreation') passes(call.creationId);
+  if (call.action === 'setChecks') view.checks = { ...view.checks!, kinds: call.kinds, people: view.checks!.people!.map(person => ({ ...person, on: call.people.includes(person.id) })) };
   return structuredClone(view);
 });
 const addCreationFile = vi.fn(async ({ cardId, needId, creationId }: AddCreationFileCall) => {
@@ -369,6 +373,104 @@ it('takes a sound without a card, or a file instead', async () => {
   await studio({ key: 'x' });
   await choose('Sound');
   expect([node.querySelector('.creation-link'), button('Bei Roblox suchen')]).toEqual([null, expect.anything()]);
+});
+
+const steps = () => creations.mock.calls.map(([{ projectId: _, ...call }]) => call).filter(({ action }) => action !== 'read');
+const people = [{ id: 'm1', name: 'Mira', on: false }, { id: 'm2', name: 'Tom', on: true }];
+
+it('lets the owner choose what people look at first', async () => {
+  view.checks = { kinds: [], may: true, people: [] };
+  await studio();
+  const line = () => node.querySelector('.creation-checks > button')!, switches = () => [...node.querySelectorAll('.creation-checks [role="switch"]')].map(item => [item.textContent, item.getAttribute('aria-checked')]);
+  expect(line().textContent).toBe('Immer erst prüfenAus');
+  expect(switches()).toEqual([]);
+  await act(async () => { (line() as HTMLButtonElement).click(); });
+  expect(line().getAttribute('aria-expanded')).toBe('true');
+  expect(switches()).toEqual([['Icons', 'false'], ['Bilder', 'false'], ['Sounds', 'false'], ['3D-Modelle', 'false']]);
+  // Alone there is nobody else to ask.
+  expect([node.querySelector('.creation-checks [type="checkbox"]'), node.textContent!.includes('Was andere aufnehmen')]).toEqual([null, false]);
+  await press('3D-Modelle');
+  await press('Icons');
+  expect(steps()).toEqual([{ action: 'setChecks', kinds: ['model'], people: [] }, { action: 'setChecks', kinds: ['icon', 'model'], people: [] }]);
+  expect(line().textContent).toBe('Immer erst prüfenIcons, 3D-Modelle');
+  await press('3D-Modelle');
+  expect(steps().at(-1)).toEqual({ action: 'setChecks', kinds: ['icon'], people: [] });
+});
+
+it('lets the owner allow others to say that something fits', async () => {
+  view.checks = { kinds: ['sound'], may: true, people };
+  await studio({ host: 'w' });
+  await act(async () => { node.querySelector<HTMLButtonElement>('.creation-checks > button')!.click(); });
+  expect([...node.querySelectorAll<HTMLInputElement>('.creation-checks [type="checkbox"]')].map(({ checked }) => checked)).toEqual([false, true]);
+  await choose('Mira');
+  expect(steps()).toEqual([{ action: 'setChecks', kinds: ['sound'], people: ['m1', 'm2'] }]);
+  await choose('Tom');
+  expect(steps().at(-1)).toEqual({ action: 'setChecks', kinds: ['sound'], people: ['m1'] });
+  await press('Icons');
+  expect(steps().at(-1)).toEqual({ action: 'setChecks', kinds: ['icon', 'sound'], people: ['m1'] });
+});
+
+it('shows what still has to be looked at, apart from the collection', async () => {
+  view.checks = { kinds: ['icon', 'sound'], may: true, people };
+  view.collection = [kept('a', { name: 'Tor' }), kept('b', { name: 'Münze', waits: true, by: 'Mira', cards: ['c1'] }), roblox('r', 'Bumm', { waits: true, cards: ['c1', 'c2'] })];
+  await studio();
+  const open = () => [...node.querySelectorAll('.creation-unchecked li')].map(item => item.querySelector('button')!.textContent);
+  expect(node.querySelector('.creation-unchecked .creation-note')).toBeNull();
+  expect(open()).toEqual(['MünzeVon Mira · Laden bauen', 'BummLaden bauen, Hafen beleuchten']);
+  expect([...node.querySelectorAll('.creation-collection [data-creation]')].map(item => item.textContent)).toEqual(['Tor']);
+  await press('„Bumm“ bei Roblox anhören');
+  expect(steps()).toEqual([{ action: 'openSound', creationId: 'r' }]);
+  await press('„Bumm“ passt');
+  expect(steps().at(-1)).toEqual({ action: 'passCreation', creationId: 'r' });
+  expect([open().length, node.querySelectorAll('.creation-collection [data-creation]').length]).toEqual([1, 2]);
+  // A closer look has the same button.
+  await act(async () => { node.querySelector<HTMLButtonElement>('.creation-unchecked li button')!.click(); });
+  expect(node.querySelector('dialog')!.textContent).not.toContain('Wartet auf');
+  await act(async () => { [...node.querySelectorAll<HTMLButtonElement>('dialog footer button')].find(({ textContent }) => textContent === 'Passt')!.click(); });
+  expect(steps().at(-1)).toEqual({ action: 'passCreation', creationId: 'b' });
+  expect([node.querySelector('.creation-unchecked'), node.querySelector('dialog')!.textContent!.includes('Passt')]).toEqual([null, false]);
+});
+
+it('tells the others what has to wait and for whom', async () => {
+  view.checks = { kinds: ['model', 'sound'], may: false };
+  view.collection = [roblox('r', 'Bumm', { waits: true, cards: ['c1'] })];
+  await studio();
+  expect([node.querySelector('.creation-checks button'), button('„Bumm“ passt')]).toEqual([null, undefined]);
+  expect(node.querySelector('.creation-checks')!.textContent).toBe('Immer erst prüfen: Sounds, 3D-Modelle');
+  expect(node.querySelector('.creation-unchecked')!.textContent).toContain('Ein Agent bekommt es erst, wenn der Owner oder jemand für ihn „Passt“ sagt.');
+  await act(async () => { node.querySelector<HTMLButtonElement>('.creation-unchecked li button')!.click(); });
+  expect(node.querySelector('dialog')!.textContent).toContain('Wartet auf „Passt“');
+  view.checks = { kinds: [], may: false }; view.collection = [];
+  await studio({ key: 'x' });
+  expect([node.querySelector('.creation-checks'), node.querySelector('.creation-unchecked')]).toEqual([null, null]);
+  // On the device of a member the names of the cards come from the team.
+  const teamBoard = vi.fn(async () => ({ cards }));
+  vi.stubGlobal('studio', { ...window.studio, teamBoard });
+  view.collection = [roblox('r', 'Bumm', { waits: true, cards: ['c2'] })];
+  await studio({ key: 'z', scope: { projectId: 'p', team: { workspaceId: 'w', expectedMemberId: 'm' } }, cards: undefined });
+  expect([node.querySelector('.creation-unchecked li button')!.textContent, teamBoard.mock.calls.length]).toEqual(['BummHafen beleuchten', 1]);
+  // An older team server knows nothing of it.
+  delete view.checks;
+  await studio({ key: 'y' });
+  expect(node.querySelector('.creation-checks')).toBeNull();
+});
+
+it('says at the card that something still has to be looked at', async () => {
+  view.checks = { kinds: ['sound'], may: false };
+  view.collection = [roblox('r', 'Bumm', { waits: true, cards: ['c1'] }), roblox('s', 'Regen', { cards: ['c1'] })]; view.needs = [need('n1', { kind: 'sound', name: 'Explosion', creationId: 'r' }), need('n2', { kind: 'sound', name: 'Wetter', creationId: 's' })];
+  await card();
+  expect(rows()).toEqual(['BummWartet auf „Passt“', 'WetterIst da und kommt beim nächsten Lauf ins Projekt']);
+  expect(button('„Bumm“ passt')).toBeUndefined();
+  view.checks.may = true;
+  await card({ runs: 1 });
+  await press('„Bumm“ passt');
+  expect(changes()).toEqual([{ action: 'passCreation', creationId: 'r' }]);
+  expect(rows()).toEqual(['Explosion, WetterSind da und kommen beim nächsten Lauf ins Projekt']);
+  // It also waits where nothing was missing.
+  view.collection = [roblox('r', 'Bumm', { waits: true, cards: ['c1'] })]; view.needs = [];
+  await card({ runs: 2 });
+  expect(rows()).toEqual(['BummWartet auf „Passt“']);
+  expect(button('„Bumm“ passt')).toBeDefined();
 });
 
 it('lists what the project still misses, and serves it from there', async () => {

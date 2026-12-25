@@ -138,6 +138,7 @@ import { installDesignGuide } from './design-guide';
 import { installProjectStyle } from './project-style';
 import { installStyleDesk } from './style-desk';
 import { installCreations } from './creations';
+import { installCreationChecks } from './creation-checks';
 import { installCardNeeds, waitedNeeds } from './card-needs';
 import { installCreationDesk } from './creation-desk';
 import { installOwnFiles } from './creation-own-files';
@@ -501,6 +502,7 @@ export class StudioStore {
     installCreations(this.db);
     installCardNeeds(this.db);
     installRuleSuggestions(this.db);
+    installCreationChecks(this.db);
     installOwnFiles(this.db);
     installCreationDesk(this.db);
     installDesignProofs(this.db);

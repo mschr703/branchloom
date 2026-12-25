@@ -75,6 +75,16 @@ Eine Datei darf bis zu 25 MB groß sein. Branchloom legt eine eigene Kopie an, d
 
 Ein Klick öffnet einen Eintrag. Dort änderst du den Namen, hängst ihn an Karten, speicherst ihn oder entfernst ihn. Gezeichnete Icons und Bilder kannst du nachbessern, Icons als PNG oder SVG speichern. Bis zu 200 Stück passen hinein. Entfernst du etwas, verschwindet es auch von den Karten. Dateien, die ein Agent schon ins Projekt kopiert hat, bleiben dort.
 
+## Immer erst prüfen
+
+Manches sollen Agenten auf Karten gar nicht erst selbst machen. Unter **Erstellen** stellst du bei **Immer erst prüfen** für Icons, Bilder, Sounds und 3D-Modelle einzeln ein, dass sie von Menschen kommen. Am Anfang ist alles aus.
+
+Ist eine Art eingeschaltet, sagt der Startauftrag jeder Karte dem Agenten, dass er davon nichts selbst macht, holt oder ändert. Er baut einen Platzhalter ein und nennt, was fehlt. Das ist eine Anweisung an den Agenten, keine Sperre.
+
+Im Team stellt das nur der Owner ein. Er bestimmt auch, wer außer ihm **Passt** sagen darf. Nimmt jemand anderes etwas von dieser Art auf, steht es unter **Zu prüfen**, und an der Karte steht **Wartet auf „Passt“**. Ein Agent bekommt es erst nach dem **Passt**. Bis dahin gilt es als fehlend, und eine Karte, deren Agent darauf warten soll, startet nicht. Passt es nicht, entfernt es der Owner oder wer es aufgenommen hat. Dann steht es wieder unter **Fehlt noch**.
+
+Was schon in der Sammlung liegt, wenn du eine Art einschaltest, muss niemand mehr prüfen. Schaltest du sie aus, wartet nichts mehr davon. Eigene Dateien und gemalte Bilder der anderen siehst du beim Prüfen nur mit Name, Art und Größe, denn die Datei bleibt auf ihrem Computer.
+
 ## Was der Agent an der Karte bekommt
 
 Beim Start legt Branchloom alles, was an der Karte hängt, in einen eigenen Ordner außerhalb des Projekts. Gezeichnete Icons liegen dort als SVG und als PNG mit 512 × 512 Pixeln. Der Startauftrag nennt Namen und Pfade und bittet den Agenten, die Dateien ins Projekt zu kopieren und unverändert zu verwenden. Er nennt auch, welchen Platzhalter eine Datei ersetzt und was noch fehlt. Kann der Agent etwas nicht einbauen, zum Beispiel weil die Spiel-Engine zuerst einen Upload braucht, soll er am Ende sagen, was noch zu tun ist.
@@ -87,4 +97,4 @@ Die Sammlung und die Liste **Fehlt noch** gehören dem Projekt, alle Mitglieder 
 
 Gezeichnete Icons bekommt jeder. Gemalte Bilder und eigene Dateien bleiben auf dem Computer, auf dem sie entstanden sind oder ausgewählt wurden, das Team sieht nur Name, Art und Größe. Startet jemand anderes die Karte, arbeitet der Agent dort weiter mit dem Platzhalter. Hat diese Person dieselbe Datei auch, wählt sie sie an der Karte oder in der Sammlung aus. Branchloom vergleicht den Inhalt und nimmt keine andere.
 
-Ein älterer Teamserver kennt die Sammlung noch nicht. Dann kannst du trotzdem zeichnen und malen lassen und das Ergebnis als Datei speichern. Mitglieder mit einer älteren App sehen nicht, dass eine Karte warten soll, und können sie trotzdem starten. Ziehst du ein Projekt in ein Cloud-Projekt um, kommt die Sammlung nicht mit. Speichere vorher, was du brauchst.
+Ein älterer Teamserver kennt die Sammlung noch nicht. Dann kannst du trotzdem zeichnen und malen lassen und das Ergebnis als Datei speichern. Mitglieder mit einer älteren App sehen nicht, dass eine Karte warten soll oder etwas noch zu prüfen ist, und können sie trotzdem starten. Ziehst du ein Projekt in ein Cloud-Projekt um, kommt die Sammlung nicht mit. Speichere vorher, was du brauchst.

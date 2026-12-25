@@ -67,6 +67,8 @@ export interface Creation {
   roblox?: string;
   /** The file lies on this device. */
   here?: true;
+  /** Somebody still has to say that it fits. Until then no agent gets it. */
+  waits?: true;
   /** Cards whose agents get it. */
   cards: string[];
   /** Who put it there, in a team. */
@@ -91,6 +93,14 @@ export interface CardNeed {
   /** Who said so, in a team. */
   by?: string;
 }
+/** What people look at first. Agents on cards leave these kinds to them. */
+export interface CreationChecks {
+  kinds: CreationKind[];
+  /** This person can say that something fits. */
+  may: boolean;
+  /** Who else in the team brings things in, and who of them may say it as well. Only the owner sees and changes all this. */
+  people?: { id: string; name: string; on: boolean }[];
+}
 export interface FoundNeed { kind: CreationKind; name: string; place?: string }
 /** What the agent of a run got, as it was at the start. */
 export interface BuiltNeed { needId: string; creationId: string }
@@ -103,6 +113,8 @@ export interface CreationsView {
   unsupported?: true;
   collection: Creation[];
   needs: CardNeed[];
+  /** Missing while the team server does not know it. */
+  checks?: CreationChecks;
   /** The latest round comes last. */
   rounds: CreationRound[];
   asking?: { kind: MadeKind; wish: string; change?: string };
@@ -122,6 +134,10 @@ export type NeedChange =
   | { action: 'removeNeed'; needId: string }
   /** After a run: the placeholders it left, and what it has put in. */
   | { action: 'reportNeeds'; cardId: string; found: FoundNeed[]; built: BuiltNeed[] };
+export type CheckChange =
+  /** Only the owner. `people` are the members who may say that something fits. */
+  | { action: 'setChecks'; kinds: CreationKind[]; people: string[] }
+  | { action: 'passCreation'; creationId: string };
 export type CreationCall = CreationScope & (
   | { action: 'read' }
   /** With a basis, a suggestion or something from the collection, the words say what should be different about it. */
@@ -134,13 +150,16 @@ export type CreationCall = CreationScope & (
   | { action: 'openSound'; creationId: string }
   /** With a card it hangs there right away, with a need it is what was missing. */
   | { action: 'addSound'; link: string; name?: string; cardId?: string; needId?: string }
-  | Exclude<CreationChange, { action: 'keepCreation' }>);
+  | Exclude<CreationChange, { action: 'keepCreation' }>
+  | CheckChange);
 export type CardMaterialChange = { action: 'hangCreation'; creationId: string; on: boolean; needId?: string } | { action: 'addNeed'; kind: CreationKind; name: string; wait: boolean }
-  | Extract<NeedChange, { action: 'changeNeed' | 'removeNeed' }>;
+  | Extract<NeedChange, { action: 'changeNeed' | 'removeNeed' }> | Extract<CheckChange, { action: 'passCreation' }>;
 export type CardCreationsCall = CreationScope & { cardId: string; change?: CardMaterialChange };
 export interface CardCreations {
   /** Whether this person may change what the agent of this card gets. */
   may: boolean;
+  /** Whether this person can say that something fits. */
+  passes?: true;
   /** The team server cannot do this yet. */
   unsupported?: true;
   items: Omit<Creation, 'cards' | 'mine'>[];
@@ -159,12 +178,14 @@ export interface SharedCreations {
   items: Creation[];
   /** The pictures that were asked for by name. */
   pictures: { id: string; svg: string }[];
-  /** Unknown to an older server. */
+  /** Both unknown to an older server. */
   needs?: CardNeed[];
+  checks?: CreationChecks;
 }
-export type TeamCreationsRequest = { projectId: string; workspaceId: string; expectedMemberId: string } & (CreationChange | NeedChange | { action: 'creations'; pictures: string[] });
+export type TeamCreationsRequest = { projectId: string; workspaceId: string; expectedMemberId: string } & (CreationChange | NeedChange | CheckChange | { action: 'creations'; pictures: string[] });
 export const needActions = ['addNeed', 'changeNeed', 'removeNeed', 'reportNeeds'] as const;
-export const creationActions = ['creations', 'keepCreation', 'renameCreation', 'removeCreation', 'hangCreation', ...needActions] as const;
+export const checkActions = ['setChecks', 'passCreation'] as const;
+export const creationActions = ['creations', 'keepCreation', 'renameCreation', 'removeCreation', 'hangCreation', ...needActions, ...checkActions] as const;
 
 export const CREATION_GONE = 'Das gibt es in der Sammlung nicht mehr.';
 export const CREATION_CARD_GONE = 'Diese Karte gibt es nicht mehr.';
@@ -219,16 +240,25 @@ function checkedNeed(value: unknown): CardNeed {
     ...(need.place !== undefined && { place: creationLine(need.place, NEED_PLACE) }), ...(need.creationId && { creationId: need.creationId }), ...(need.by && { by: need.by }) };
 }
 
+function checkedChecks(value: unknown): CreationChecks {
+  const { kinds, may, people } = (value ?? {}) as Partial<CreationChecks>;
+  if (!Array.isArray(kinds) || kinds.length > creationKinds.length || !kinds.every(isCreationKind) || typeof may !== 'boolean' || people !== undefined && (!Array.isArray(people) || people.length > 500)) throw wrong();
+  return { kinds, may, ...(people && { people: people.map(person => {
+    if (typeof person?.id !== 'string' || person.id.length > 100 || typeof person.name !== 'string' || person.name.length > 200 || typeof person.on !== 'boolean') throw wrong();
+    return { id: person.id, name: person.name, on: person.on };
+  }) }) };
+}
+
 /** The answer of a team server is read as strictly as a drawing by an agent. */
 export function checkedCreations(value: unknown): SharedCreations {
-  const { may, items, pictures, needs } = (value ?? {}) as Partial<SharedCreations>;
+  const { may, items, pictures, needs, checks } = (value ?? {}) as Partial<SharedCreations>;
   if (needs !== undefined && (!Array.isArray(needs) || needs.length > NEEDS_MOST) || typeof may !== 'boolean' || !Array.isArray(items) || items.length > CREATIONS_MOST || !Array.isArray(pictures) || pictures.length > CREATIONS_AT_ONCE) throw wrong();
   return { may, items: items.map(item => {
     if (!item || !isCreationId(item.id) || !isCreationKind(item.kind) || typeof item.mine !== 'boolean' || !Array.isArray(item.cards) || item.cards.length > CREATION_LINKS || !item.cards.every(isCreationId)
       || item.by !== undefined && (typeof item.by !== 'string' || item.by.length > 200)) throw wrong();
-    return { id: item.id, kind: item.kind, name: creationLine(item.name, CREATION_NAME), cards: item.cards, ...(item.kind !== 'icon' && checkedSource(item as Creation & { kind: FileKind })), ...(item.by && { by: item.by }), mine: item.mine };
+    return { id: item.id, kind: item.kind, name: creationLine(item.name, CREATION_NAME), cards: item.cards, ...(item.kind !== 'icon' && checkedSource(item as Creation & { kind: FileKind })), ...(item.by && { by: item.by }), ...(item.waits === true && { waits: true as const }), mine: item.mine };
   }), pictures: pictures.map(picture => {
     if (!isCreationId(picture?.id)) throw wrong();
     try { return { id: picture.id, svg: readIcon(picture.svg) }; } catch { throw wrong(); }
-  }), ...(needs && { needs: needs.map(checkedNeed) }) };
+  }), ...(needs && { needs: needs.map(checkedNeed) }), ...(checks !== undefined && { checks: checkedChecks(checks) }) };
 }

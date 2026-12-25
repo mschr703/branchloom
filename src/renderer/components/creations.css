@@ -54,6 +54,28 @@
 .creation-choose { display: inline-flex; flex: none; align-items: center; gap: 8px; }
 
 .creation-side { display: grid; grid-template-columns: minmax(0, 1fr); align-self: stretch; align-content: start; gap: 24px; padding: 4px 0 4px 28px; border-left: 1px solid var(--border); }
+.creation-unchecked :is(i, i img) { display: block; box-sizing: border-box; width: 36px; height: 36px; object-fit: contain; }
+.creation-unchecked i { display: grid; flex: none; place-items: center; overflow: hidden; border-radius: 8px; background: var(--surface-2); }
+.creation-unchecked i .creation-sign { width: 18px; height: 18px; }
+.creation-unchecked li > .secondary-button { flex: none; min-height: 32px; margin-left: 6px; padding: 5px 12px; }
+.creation-checks > button { display: flex; align-items: center; gap: 10px; width: calc(100% + 12px); min-height: 44px; margin-left: -6px; padding: 4px 6px; border: 0; border-radius: 9px; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.creation-checks > button:hover { background: var(--surface-2); }
+.creation-checks > button > svg { flex: none; color: var(--muted); }
+.creation-checks > button > span { display: grid; flex: 1; min-width: 0; }
+.creation-checks > button small { overflow: hidden; color: var(--muted); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.creation-checks b { font-weight: 510; }
+.creation-checks > button[aria-expanded='true'] > svg:last-child { transform: rotate(180deg); }
+.creation-check-rules { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding-top: 6px; }
+.creation-check-rules ul { margin: 0; padding: 0; list-style: none; }
+.creation-check-rules .team-agent-start { flex-wrap: nowrap; gap: 10px; width: 100%; min-height: 38px; }
+.creation-check-rules .team-agent-start > svg { flex: none; color: var(--muted); }
+.creation-check-rules .team-agent-start > b { flex: 1; text-align: left; }
+.creation-check-rules .team-agent-start:hover:enabled { text-decoration: none; }
+.creation-check-rules fieldset { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; min-width: 0; margin: 0; padding: 10px 0 0; border: 0; border-top: 1px solid var(--border); }
+.creation-check-rules legend { float: left; padding: 0 0 4px; font-weight: 510; }
+.creation-check-rules label { display: flex; align-items: center; gap: 10px; min-height: 34px; margin: 0; cursor: pointer; }
+.creation-check-rules label input { flex: none; width: 16px; height: 16px; margin: 0; }
+.creation-check-rules bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .creation-collection { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 12px; }
 .creation-collection > header { display: flex; align-items: center; justify-content: space-between; min-height: 28px; }
 .creation-missing { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
@@ -163,7 +185,7 @@ dialog.creation-detail { width: min(720px, calc(100vw - 32px)); max-height: calc
 
 @media (prefers-reduced-motion: no-preference) {
   .creation-stage[data-fresh] li { animation: creation-arrive 220ms cubic-bezier(.2, 0, 0, 1) backwards; animation-delay: calc(var(--at, 0) * 45ms); }
-  .creation-basis, .creation-aim, .card-need-form { animation: creation-arrive 160ms ease-out; }
+  .creation-basis, .creation-aim, .card-need-form, .creation-check-rules { animation: creation-arrive 160ms ease-out; }
   /* Only while the agent really draws. */
   .creation-tile[data-waiting] img { animation: creation-wait 1.8s ease-in-out infinite; animation-delay: calc(var(--at, 0) * 160ms); }
   .creation-tile[data-waiting]::before { animation: creation-sketch 3.2s ease-in-out infinite; animation-delay: calc(var(--at, 0) * -700ms); }
