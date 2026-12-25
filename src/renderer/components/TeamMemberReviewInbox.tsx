@@ -11,12 +11,16 @@ import type { StudioAPI } from '../../shared/types';
 import type { HostedTeamWorkspace } from '../../main/team-local-service';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import { failureText } from '../failure-text';
+import { adoptionText } from './adoption-language';
 import { useDecisionPart } from './DecisionParts';
 import { reviewDiffText } from './review-diff-language';
 import { TeamMemberReviewChanges } from './TeamMemberReviewChanges';
+import { useTeamResultText } from './team-result-language';
 import { useTeamWorkText } from './team-work-phrases-language';
 import './team-member-review-inbox.css';
 type TestScriptPreview = Awaited<ReturnType<StudioAPI['previewIntegrationTestScript']>>;
+/** Not the same as a test that is there and has not run. Only the main process can tell. */
+const testMissing = (proof: IntegrationEvidence | null) => !!proof?.untested && proof.untested.script === null;
 
 /** Host-only discovery. Quarantined bytes are not opened or integrated until the owner clicks. */
 export function TeamMemberReviewInbox({ hosted, board }: {
@@ -25,7 +29,7 @@ export function TeamMemberReviewInbox({ hosted, board }: {
 }) {
   const language = useUiLanguage();
   const t = decisionCopy[language];
-  const work = useTeamWorkText(), view = reviewDiffText(language);
+  const work = useTeamWorkText(), view = reviewDiffText(language), result = useTeamResultText(), adoption = adoptionText(language);
   const locale = languageLocale(language);
   const [receipts, setReceipts] = useState<MemberTransferReceipt[]>([]);
   const [loading, setLoading] = useState(true);
@@ -43,6 +47,8 @@ export function TeamMemberReviewInbox({ hosted, board }: {
   const [scriptPreview, setScriptPreview] = useState<TestScriptPreview | null>(null);
   const [scriptError, setScriptError] = useState('');
   const [scriptDraft, setScriptDraft] = useState('');
+  /** The project has no test, and the owner wants to name one of its other scripts. */
+  const [namingTest, setNamingTest] = useState(false);
   const request = useRef(0);
   const receiptGeneration = useRef(0);
   const receiptSequence = useRef(0);
@@ -67,7 +73,7 @@ export function TeamMemberReviewInbox({ hosted, board }: {
     if (!row) { setIntegrationEvidence(null); setScriptPreview(null); setScriptError(''); return; }
     const proof = await window.studio.integrationEvidence(receipt.manifest.cardId);
     if (request.current !== currentRequest) return;
-    setIntegrationEvidence(proof); setScriptDraft(proof.configuredScript ?? '');
+    setIntegrationEvidence(proof); setScriptDraft(proof.configuredScript ?? proof.untested?.script ?? '');
     setScriptPreview(null); setScriptError('');
     if (row.state !== 'ready' || !proof.configuredScript) return;
     try {
@@ -91,7 +97,7 @@ export function TeamMemberReviewInbox({ hosted, board }: {
     focusTestStep.current = false;
     setReceipts([]); setLoading(true); setError(''); setOpened(null); setDiff(null);
     setIntegrationItems([]); setIntegrationLoaded(false); setIntegrationError(''); setIntegrationBusy(false);
-    setIntegrationEvidence(null); setScriptPreview(null); setScriptError(''); setScriptDraft('');
+    setIntegrationEvidence(null); setScriptPreview(null); setScriptError(''); setScriptDraft(''); setNamingTest(false);
     const load = async () => {
       if (!active || pending || document.hidden) return;
       pending = true;
@@ -116,7 +122,7 @@ export function TeamMemberReviewInbox({ hosted, board }: {
     focusTestStep.current = false;
     setBusyId(receipt.manifest.transferId); setOpened(null); setDiff(null); setError('');
     setIntegrationItems([]); setIntegrationLoaded(false); setIntegrationError('');
-    setIntegrationEvidence(null); setScriptPreview(null); setScriptError(''); setScriptDraft('');
+    setIntegrationEvidence(null); setScriptPreview(null); setScriptError(''); setScriptDraft(''); setNamingTest(false);
     try {
       const result = await window.studio.openHostedTeamMemberReview({ projectId,
         transferId: receipt.manifest.transferId });
@@ -186,7 +192,7 @@ export function TeamMemberReviewInbox({ hosted, board }: {
       if (request.current !== currentRequest) return;
       // Attestation already returns evidence for the exact prepared source. Do not
       // repeat its expensive Git validation before asking for the script preview.
-      setIntegrationEvidence(proof); setScriptDraft(proof.configuredScript ?? '');
+      setIntegrationEvidence(proof); setScriptDraft(proof.configuredScript ?? proof.untested?.script ?? '');
       setScriptPreview(null); setScriptError('');
       if (proof.review?.current) focusTestStep.current = true;
       if (proof.review?.current && proof.configuredScript) {
@@ -226,18 +232,22 @@ export function TeamMemberReviewInbox({ hosted, board }: {
     } finally { if (request.current === currentRequest) setIntegrationBusy(false); }
   }
 
-  async function approveMemberIntegration(receipt: MemberTransferReceipt, row: IntegrationItem) {
+  /** With the name of the `author` it adopts a result that no test can check. */
+  async function approveMemberIntegration(receipt: MemberTransferReceipt, row: IntegrationItem, author?: string) {
     const proof = integrationEvidence;
     if (integrationBusy || busyId || row.state !== 'ready' || row.transferId !== receipt.manifest.transferId
-      || !proof?.review?.current || proof.test?.state !== 'passed' || !proof.test.current
+      || !proof?.review?.current || !row.previewToken) return;
+    if (author === undefined ? proof.test?.state !== 'passed' || !proof.test.current
       || proof.test.exitCode !== 0 || proof.test.sourceHead !== row.sourceHead
-      || proof.test.targetHead !== row.targetHead || !scriptPreview || !row.previewToken
-      || proof.test.scriptHash !== scriptPreview.scriptHash) return;
-    if (!window.confirm(work('Die geprüften Commits {0} jetzt ausdrücklich in {1} übernehmen? Branchloom prüft Karte, Quittung, Diff, Test und Ziel-HEAD unmittelbar vor dem Fast-Forward erneut.', row.sourceHead.slice(0, 12), row.targetBranch))) return;
+      || proof.test.targetHead !== row.targetHead || !scriptPreview
+      || proof.test.scriptHash !== scriptPreview.scriptHash : !testMissing(proof)) return;
+    if (!window.confirm(author === undefined
+      ? work('Die geprüften Commits {0} jetzt ausdrücklich in {1} übernehmen? Branchloom prüft Karte, Quittung, Diff, Test und Ziel-HEAD unmittelbar vor dem Fast-Forward erneut.', row.sourceHead.slice(0, 12), row.targetBranch)
+      : work('Das Ergebnis von {0} ohne Test in {1} übernehmen? Einen Fehler darin merkst du erst beim Ausprobieren.', author, row.targetBranch))) return;
     const currentRequest = request.current;
     setIntegrationBusy(true); setIntegrationError('');
     try {
-      await window.studio.approveIntegration({ cardId: receipt.manifest.cardId, confirm: true,
+      await window.studio.approveIntegration({ cardId: receipt.manifest.cardId, confirm: true, ...(author !== undefined && { withoutTest: true }),
         expectedMember: { transferId: receipt.manifest.transferId, previewToken: row.previewToken,
           sourceHead: row.sourceHead } });
       await loadIntegrationState(receipt, currentRequest);
@@ -279,6 +289,7 @@ export function TeamMemberReviewInbox({ hosted, board }: {
         && integrationEvidence.test.sourceHead === integration.sourceHead
         && integrationEvidence.test.targetHead === integration.targetHead
         && scriptPreview?.scriptHash === integrationEvidence.test.scriptHash;
+      const noTest = reviewCurrent && testMissing(integrationEvidence);
       const memberName = hosted.members.find((member) => member.id === item.memberId)?.displayName ?? t.former;
       const cardTitle = board?.cards.find((card) => card.id === item.cardId)?.title ?? `${t.card} ${item.cardId.slice(0, 8)}`;
       return <li key={item.transferId}>
@@ -314,17 +325,26 @@ export function TeamMemberReviewInbox({ hosted, board }: {
                  disabled={integrationBusy} onClick={() => void refreshIntegration(receipt)}>{integrationBusy ? work('Prüfe…') : integration.state === 'ready' ? work('Git-Stand erneut prüfen') : work('Git-Stand prüfen')}</button> : null}
               {integration.state === 'ready' ? <div className="team-member-review-checks">
                 <p>{integrationEvidence?.review ? integrationEvidence.review.current ? work('Diff-Prüfung: aktuell') : work('Diff-Prüfung: veraltet') : work('Diff-Prüfung: offen')} · {integrationEvidence?.test ? integrationEvidence.test.state === 'passed' && integrationEvidence.test.current ? work('Integrationstest: bestanden')
-                    : integrationEvidence.test.state === 'running' ? work('Integrationstest: läuft') : integrationEvidence.test.state === 'failed' ? work('Integrationstest: fehlgeschlagen') : work('Integrationstest: veraltet') : work('Integrationstest: offen')}</p>
+                    : integrationEvidence.test.state === 'running' ? work('Integrationstest: läuft') : integrationEvidence.test.state === 'failed' ? work('Integrationstest: fehlgeschlagen') : work('Integrationstest: veraltet') : testMissing(integrationEvidence) ? work('Integrationstest: nicht vorhanden') : work('Integrationstest: offen')}</p>
                  {!reviewCurrent ? <div className="team-member-review-step">
                    <strong>1 · {work('Diff prüfen')}</strong><p>{comparison.complete
                      ? work('Sieh dir die Änderungen oben an. Erst deine Bestätigung öffnet den Testschritt.') : view('incomplete')}</p>
                    {comparison.complete ? null : <button type="button" className="secondary-button" onClick={() => changes.current?.showAll()}>{view('showAll')}</button>}
                    <button type="button" className="secondary-button" disabled={integrationBusy || !readyForEvidence || !comparison.complete}
                      onClick={() => void reviewIntegrationDiff(receipt, integration)}>{work('Diff geprüft bestätigen')}</button>
+                 </div> : noTest && !namingTest ? <div className="team-member-review-step">
+                   <strong ref={testStepHeading} tabIndex={-1}>2 · {work('Übernahme')}</strong>
+                   <p className="team-member-review-warning">{result('Dieses Projekt hat keinen Test. Niemand hat geprüft, ob danach noch alles läuft.')}</p>
+                   <div className="team-member-review-choice">
+                     <button type="button" className="primary-button" disabled={integrationBusy}
+                       onClick={() => void approveMemberIntegration(receipt, integration, memberName)}>{adoption('withoutTest')}</button>
+                     {integrationEvidence?.untested?.others ? <button type="button" className="text-button" disabled={integrationBusy}
+                       onClick={() => setNamingTest(true)}>{adoption('nameTest')}</button> : null}
+                   </div>
                  </div> : <div className="team-member-review-step"><strong ref={testStepHeading} tabIndex={-1}>2 · {work('Test prüfen')}</strong>
                 <div className="team-member-review-script-config">
                   <label htmlFor={`member-test-script-${item.transferId}`}>{work('Integrationstest')} <span>npm run</span></label>
-                  <input id={`member-test-script-${item.transferId}`} value={scriptDraft} maxLength={64}
+                  <input id={`member-test-script-${item.transferId}`} value={scriptDraft} maxLength={64} autoFocus={namingTest}
                     disabled={integrationBusy} onChange={(event) => setScriptDraft(event.target.value)} placeholder="test" />
                   <button type="button" className="text-button" disabled={integrationBusy || !scriptDraft.trim()
                     || scriptDraft.trim() === (integrationEvidence?.configuredScript ?? '')}

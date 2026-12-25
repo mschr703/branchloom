@@ -171,8 +171,9 @@ describe('a member result in a project without a test', () => {
     enqueueMemberIntegration(f.store, { projectId: f.project.id, transferId: f.transferId });
     const ready = prepareIntegration(f.store, f.card.id);
     const input = { cardId: f.card.id, confirm: true as const, expectedMember: { transferId: f.transferId, previewToken: ready.previewToken!, sourceHead: f.headCommit } };
-    attestIntegrationReview(f.store, input);
-    return { ...f, input };
+    // The window goes on with this answer and does not ask again.
+    const seen = attestIntegrationReview(f.store, input).untested;
+    return { ...f, input, seen };
   }
 
   it.each([['no script', {}, false], ['the note of npm init', { test: placeholder }, false], ['only other scripts', { build: test }, true]])(
@@ -180,6 +181,7 @@ describe('a member result in a project without a test', () => {
       const f = reviewed(scripts as Record<string, string>);
       try {
         expect(integrationEvidence(f.store, f.card.id).untested).toEqual({ script: null, others });
+        expect(f.seen).toEqual({ script: null, others });
         expect(() => approveIntegration(f.store, f.input)).toThrow('Configure and pass');
         expect(() => approveIntegration(f.store, { ...f.input, withoutTest: true, expectedMember: { ...f.input.expectedMember, previewToken: 'stale' } })).toThrow('member result changed');
         expect(git(f.host, 'rev-parse', 'HEAD')).toBe(f.baseCommit);

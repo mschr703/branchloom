@@ -220,6 +220,76 @@ describe('host member result inbox', () => {
     } finally { await act(async () => root.unmount()); }
   });
 
+  describe('in a project without a test', () => {
+    const review = { current: true, sourceHead: readyItem.sourceHead, targetHead: readyItem.targetHead };
+    const expectedMember = { transferId, previewToken: readyItem.previewToken, sourceHead: readyItem.sourceHead };
+    /** The owner opened the result and confirmed the comparison. */
+    async function reviewed(untested: { script: string | null; others: boolean } | undefined, confirmed = true, extra: Record<string, unknown> = {}) {
+      const confirmation = vi.fn().mockReturnValue(confirmed), approve = vi.fn().mockResolvedValue({ ...readyItem, state: 'integrated' });
+      vi.stubGlobal('confirm', confirmation);
+      const evidence = { configuredScript: null, review, test: null, untested };
+      const shown = await render(undefined, undefined, undefined, vi.fn().mockResolvedValue([readyItem]), undefined,
+        { integrationEvidence: vi.fn().mockResolvedValue(evidence), approveIntegration: approve, ...extra });
+      await act(async () => { press(shown.host, 'Isoliert prüfen'); });
+      return { ...shown, confirmation, approve };
+    }
+
+    it('warns and adopts after a confirmation of its own', async () => {
+      const { host, root, confirmation, approve } = await reviewed({ script: null, others: false });
+      try {
+        expect(host.textContent).toContain('Dieses Projekt hat keinen Test. Niemand hat geprüft, ob danach noch alles läuft.');
+        expect(host.textContent).toContain('Integrationstest: nicht vorhanden');
+        // There is no script to name, so nobody is asked for one.
+        expect(host.querySelector('.team-member-review-script-config')).toBeNull();
+        expect(host.textContent).not.toContain('Übernahme erst nach bestandenem Test');
+        expect(button(host, 'Geprüft übernehmen')).toBeUndefined();
+        await act(async () => { press(host, 'Ohne Test übernehmen'); });
+        expect(confirmation).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Dana Dev'));
+        expect(approve).toHaveBeenCalledExactlyOnceWith({ cardId, confirm: true, withoutTest: true, expectedMember });
+      } finally { await act(async () => root.unmount()); }
+    });
+
+    it('adopts nothing when the confirmation is refused', async () => {
+      const { host, root, approve } = await reviewed({ script: null, others: false }, false);
+      try {
+        await act(async () => { press(host, 'Ohne Test übernehmen'); });
+        expect(approve).not.toHaveBeenCalled();
+      } finally { await act(async () => root.unmount()); }
+    });
+
+    it('lets the owner name one of the other scripts instead', async () => {
+      const save = vi.fn().mockResolvedValue('check');
+      const { host, root } = await reviewed({ script: null, others: true }, true, { setIntegrationTestScript: save });
+      try {
+        expect(host.querySelector('.team-member-review-script-config')).toBeNull();
+        await act(async () => { press(host, 'Test eintragen'); });
+        const field = host.querySelector<HTMLInputElement>('.team-member-review-script-config input')!;
+        expect(document.activeElement).toBe(field);
+        await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'check'); field.dispatchEvent(new Event('input', { bubbles: true })); });
+        await act(async () => { press(host, 'Skript speichern'); });
+        expect(save).toHaveBeenCalledExactlyOnceWith({ projectId, scriptName: 'check' });
+      } finally { await act(async () => root.unmount()); }
+    });
+
+    it.each([['a test that nobody set up', { script: 'test', others: false }], ['no answer about it', undefined]])('offers no way around with %s', async (_name, untested) => {
+      const { host, root } = await reviewed(untested);
+      try {
+        expect(button(host, 'Ohne Test übernehmen')).toBeUndefined();
+        expect(host.textContent).toContain('Übernahme erst nach bestandenem Test');
+        // The test that is there only needs to be saved.
+        expect(host.querySelector<HTMLInputElement>('.team-member-review-script-config input')!.value).toBe(untested?.script ?? '');
+      } finally { await act(async () => root.unmount()); }
+    });
+
+    it('asks to look at the changes first', async () => {
+      const { host, root } = await reviewed({ script: null, others: false }, true, { integrationEvidence: vi.fn().mockResolvedValue({ configuredScript: null, review: null, test: null, untested: { script: null, others: false } }) });
+      try {
+        expect(host.textContent).toContain('1 · Diff prüfen');
+        expect(button(host, 'Ohne Test übernehmen')).toBeUndefined();
+      } finally { await act(async () => root.unmount()); }
+    });
+  });
+
   it('sends the displayed transfer token and disables approval after a concurrent transfer swap', async () => {
     vi.stubGlobal('confirm', vi.fn().mockReturnValue(true));
     const swapped = { ...readyItem, transferId: '99999999-9999-4999-8999-999999999999',
