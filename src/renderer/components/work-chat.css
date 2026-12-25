@@ -26,7 +26,7 @@
 .work-out p { text-align: start; background: var(--surface-3); padding: 10px 14px; border-radius: 15px 15px 4px 15px; }
 .work-out small { display: block; margin-top: 5px; }
 .work-in { max-width: 100%; }
-.work-in strong { display: block; font-size: 13px; margin-bottom: 4px; }
+.work-in > strong { display: block; font-size: 13px; margin-bottom: 4px; }
 .work-in p { line-height: 1.58; }
 .work-links { gap: 4px; flex-wrap: wrap; margin-block: 8px; }
 .work-links button, .work-write button:not(.primary-button) { font-size: 13px; font-weight: 500; }
