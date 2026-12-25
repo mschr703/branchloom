@@ -1,4 +1,6 @@
 import type { IntegrationItem } from '../shared/integration-queue';
+import type { HandoffNotes } from '../shared/run-handoff';
+import { runOutcome, type RunOutcome } from '../shared/run-outcome';
 import type { RunResult } from '../shared/run-results';
 import type { Card, Session } from '../shared/types';
 import type { ActivityRow } from './components/result-activity';
@@ -15,6 +17,9 @@ const groups: Partial<Record<ResultStage, ResultGroup>> = {
 };
 export const groupOf = (stage: ResultStage): ResultGroup | null => groups[stage] ?? null;
 
+/** `bare` is the whole last message of an agent. It did not write it for others. */
+export interface AgentNotes { notes: HandoffNotes; bare?: true }
+
 export interface ResultFacts {
   row: ActivityRow;
   /** Only for a run on this device. */
@@ -22,6 +27,8 @@ export interface ResultFacts {
   card?: Card;
   result?: RunResult;
   integration?: IntegrationItem;
+  /** What the agent itself left at the end of the run. */
+  notes?: AgentNotes;
   /** A shared team record names this run as adopted. */
   teamAdopted?: boolean;
   teamCheckFailed?: boolean;
@@ -37,7 +44,8 @@ export function resultStage(facts: ResultFacts): ResultStage {
     : item.state === 'attention' ? 'failed' : item.state === 'stopped' ? 'stopped'
       : item.checkFailed || teamCheckFailed ? 'checkFailed' : 'ended';
   if (item.state === 'attention') return 'failed';
-  if (item.state === 'stopped') return 'stopped';
+  // At the usage limit the program ends in the middle of its work, sometimes without an error.
+  if (item.state === 'stopped' || session?.limitWait) return 'stopped';
   // An older adoption says nothing about work that came after it.
   const current = integration && (!session || integration.updatedAt >= session.startedAt) ? integration : undefined;
   if (current?.state === 'integrated' || item.state === 'integrated' || result?.inProject === true) return 'adopted';
@@ -56,4 +64,10 @@ export function canAdopt({ row, session, card, result }: ResultFacts, stage: Res
   return row.item.source === 'local' && ['review', 'queued', 'ready', 'blocked'].includes(stage) && !!session?.worktreePath
     && session.state === 'exited' && session.exitCode === 0 && !!card && !card.archivedAt
     && !!result?.run.changes && (result.run.changes.open || result.run.changes.base !== result.run.changes.head);
+}
+
+/** The agent's own words, sorted for reading. A run that broke off may have reported success before, then only what is missing counts. */
+export function cardOutcome({ notes }: Pick<ResultFacts, 'notes'>, stage: ResultStage): RunOutcome {
+  const outcome = runOutcome(notes?.bare ? null : notes?.notes);
+  return stage === 'failed' || stage === 'stopped' ? { sentence: null, points: [], open: outcome.open } : outcome;
 }

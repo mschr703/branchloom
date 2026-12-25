@@ -112,10 +112,14 @@ import { chosenRunKnowledge } from './team-run-knowledge';
 import { TeamFollowPilot } from './team-follow-pilot';
 import { TeamRepairPilot } from './team-repair-pilot';
 import { TeamMemberActivityBuffer } from './team-member-activity-buffer';
+import { TeamChatAgent } from './team-chat-agent';
+import type { ChatReport } from './team-member-worker';
 import { activeTailnetIPv4, probeTeamTailnet, testTailnetListener } from './team-review-tailnet';
 import { bugScenarios, bugScenarioRuns, runBugScenario, saveBugScenario } from './bug-replay';
 import { qaCoverageRoutes, saveQaCoverageRoute, removeQaCoverageRoute, runQaCoverageCell } from './qa-coverage';
 import { cardCriteria, createCardCriterion, updateCardCriterion, deleteCardCriterion, linkCardCriterionEvidence, unlinkCardCriterionEvidence } from './card-acceptance';
+import { ManagerWatch } from './manager-watch';
+import { cardWatchCheck } from './manager-watch-store';
 import { acceptCriteria, criteriaOverview, dismissCriteria, proposeCriteria } from './criteria-proposals';
 import { cardSplitLinks, createCardSplit, previewCardSplit } from './card-split';
 import { createQaFixCard, previewQaFixCard } from './qa-fix-card';
@@ -239,6 +243,7 @@ import { deviceRunOverview, markWaitingWorkflows } from './device-run-overview';
 import { linkInterruptedConversations } from './interrupted-conversations';
 import { LeftoverMonitor } from './leftover-processes';
 import { agentForEntry } from './card-agent-choice';
+import { recoverCardMerges, startCardMerge, stopCardMerge } from './card-merge-steps';
 import { saveCardWork } from './card-work-commit';
 import { cardWorkspaceView } from './card-workspace-view';
 import { setPhaseRules } from './phase-rules';
@@ -618,7 +623,9 @@ function installIpc(): void {
   app.once('before-quit', () => designReviews.dispose());
   const teamRunReviews = new TeamRunReviews(db, { remote: teamRemoteClient, device: teamMemberDevice, onFree: placeFree });
   const teamReviewAutomation = new TeamReviewAutomation(db, teamRunReviews, (start, rework) => startMemberWorker(start, undefined, undefined, undefined, rework));
-  app.once('before-quit', () => { teamReviewAutomation.dispose(); teamRunReviews.dispose(); });
+  const teamChatAgent = new TeamChatAgent(db, teamRemoteClient, (scope, runId) => teamRunReviews.handover(scope, runId), (start, rework) => startMemberWorker(start, undefined, undefined, undefined, rework));
+  teamChatAgent.start();
+  app.once('before-quit', () => { teamChatAgent.stop(); teamReviewAutomation.dispose(); teamRunReviews.dispose(); });
   const cardTests = new CardTests(db, { onFree: projectId => { placeFree(); queueEngine.onBoardChanged(projectId); } });
   app.once('before-quit', () => cardTests.dispose());
   const designAutomation = new DesignAutomation(db, designReviews, cardTests, input => runner!.start(input));
@@ -633,6 +640,9 @@ function installIpc(): void {
   usageLimitMonitor = new UsageLimitMonitor(db, runner, { beforeResume: async sessionId => { await leftoverMonitor?.assertGone(sessionId); },
     routes: { workflows: workflowEngine, queue: queueEngine, online: () => net.isOnline() }, onChange: showLimitChange });
   usageLimitMonitor.start();
+  const managerWatch = new ManagerWatch(db, { online: () => net.isOnline(), onReport: () => eventNotices.changed() });
+  app.once('before-quit', () => managerWatch.dispose());
+  managerWatch.start();
   leftoverMonitor = new LeftoverMonitor(db, sessionId => runner?.hasLiveProcess(sessionId) ?? false);
   leftoverMonitor.look();
   void linkInterruptedConversations(db).catch(() => { /* Without a proven conversation the person chooses it. */ });
@@ -668,6 +678,9 @@ function installIpc(): void {
   bind('changeTeamManagerDeputy', (input: Parameters<StudioAPI['changeTeamManagerDeputy']>[0]) => deviceManager.deputy(input, input));
   bind('deviceManagerSettings', (input: Parameters<StudioAPI['deviceManagerSettings']>[0]) => deviceManager.settings(input));
   bind('cloudPrivateChat', (input: Parameters<StudioAPI['cloudPrivateChat']>[0]) => deviceManager.cloudPrivateChat(input));
+  bind('teamChatManager', (input: Parameters<StudioAPI['teamChatManager']>[0]) => deviceManager.teamChat.handle(input));
+  deviceManager.teamChat.start();
+  bind('teamChatAgent', (input: Parameters<StudioAPI['teamChatAgent']>[0]) => teamChatAgent.handle(input));
   bind('saveDeviceManager', (input: Parameters<StudioAPI['saveDeviceManager']>[0]) => deviceManager.save(input));
   bind('teamRunSupplement', async (input: Parameters<StudioAPI['teamRunSupplement']>[0]) => {
     checkSupplementAction(input);
@@ -1060,7 +1073,9 @@ function installIpc(): void {
     if (cloudAccounts.changingSession) throw new Error('Das Konto wird gerade aktualisiert. Bitte versuche es erneut.');
     const release = holdMemberRun(db.db, { workspaceId: input.workspaceId, projectId: input.projectId, cardId: input.cardId }, agent !== null);
     memberWorkerControllers.set(key, controller);
-    if (!rework) teamReviewAutomation.begins(input.cardId);
+    // Whoever corrects points of a review goes on with a result the chat already knows.
+    const own = !correction && !follow && (!rework || rework.answer !== undefined);
+    if (!rework || rework.answer) teamReviewAutomation.begins(input.cardId);
     let ended: TeamMemberWorkerResult | null = null;
     try {
       const { checkoutPath: legacyPath, actor } = await agentSetup.localCheckout(input);
@@ -1076,7 +1091,9 @@ function installIpc(): void {
         !input.workflowStep) : '';
       const knowledge = input.knowledge && !correction && !follow
         ? await chosenRunKnowledge(teamRemoteClient, selectionScope, input.cardId, input.knowledge) : '';
-      const result = await runTeamMemberWorker({ remote: teamRemoteClient, correction, follow, rework, roleContext, knowledge, knowledgeSources: input.knowledge, leaveOut: input.leaveOut,
+      const chatTitle = own && agent && !input.workflowStep ? await teamChatAgent.concerns({ ...input, memberId: actor.memberId }, input.cardId) : null;
+      let report: ChatReport | null = null;
+      const result = await runTeamMemberWorker({ remote: teamRemoteClient, correction, follow, rework, roleContext, ...(chatTitle && { chat: true as const, onReport: said => { report = said; } }), knowledge, knowledgeSources: input.knowledge, leaveOut: input.leaveOut,
         onStartPackage: (run, receipt) => recordLocalTeamStart(db, run, receipt),
         ...(selected && { repository:selected.repo }),
         ...(!selected && input.allowSupplements === true && { allowSupplements: true, supplements }),
@@ -1097,7 +1114,10 @@ function installIpc(): void {
         },
       });
       await assertCurrent();
-      if (!correction && !follow && !rework && !input.readOnly) ended = result;
+      // A run that somebody stopped on purpose is no news. Work with an open question is not finished yet, so nobody reviews it.
+      const said = chatTitle && agent && !result.stopped ? teamChatAgent.ended({ workspaceId: input.workspaceId, projectId: input.projectId, memberId: actor.memberId, cardId: input.cardId, title: chatTitle,
+        agent, profile: { agentId: input.agentId, model: input.model, effort: input.effort }, result, report, repository: selected !== null }) : null;
+      if (own && !input.readOnly && said !== 'question') ended = result;
       return result;
     } finally {
       memberWorkerControllers.delete(key); release();
@@ -1106,7 +1126,8 @@ function installIpc(): void {
     }
   }
   bind('previewTeamMemberStart', (input: Parameters<StudioAPI['previewTeamMemberStart']>[0]) => previewMemberStart(db, teamRemoteClient, input,
-    async (scope) => (await (await repositories(scope)).selected(scope, false))?.repo, async (scope) => (await agentSetup.localCheckout(scope)).checkoutPath));
+    async (scope) => (await (await repositories(scope)).selected(scope, false))?.repo, async (scope) => (await agentSetup.localCheckout(scope)).checkoutPath,
+    async scope => await teamChatAgent.concerns({ ...scope, memberId: scope.expectedMemberId }, input.cardId) !== null));
   bind('teamRunHandoff', async (input: Parameters<StudioAPI['teamRunHandoff']>[0]) => (await teamRemoteClient.cardBrief({ ...input, withTask: true }))?.task?.previous ?? null);
   bind('deleteTeamRunHandoff', (input: Parameters<StudioAPI['deleteTeamRunHandoff']>[0]) => teamRemoteClient.deleteMemberRunNotes(input));
   bind('startTeamMemberAgent', (input: Parameters<StudioAPI['startTeamMemberAgent']>[0]) => startMemberWorker(input));
@@ -1683,6 +1704,12 @@ function installIpc(): void {
   });
   bind('acceptCriteria', (input: Parameters<StudioAPI['acceptCriteria']>[0]) => acceptCriteria(db, input));
   bind('dismissCriteria', (input: Parameters<StudioAPI['dismissCriteria']>[0]) => dismissCriteria(db, input));
+  bind('managerWatch', (projectId: string) => managerWatch.overview(projectId));
+  bind('saveManagerWatch', (input: Parameters<StudioAPI['saveManagerWatch']>[0]) => managerWatch.save(input));
+  bind('stopManagerWatch', (projectId: string) => managerWatch.stop(projectId));
+  bind('lookManagerWatch', (input: Parameters<StudioAPI['lookManagerWatch']>[0]) => { void managerWatch.look(input); return managerWatch.overview(input.projectId); });
+  bind('readManagerWatch', (input: Parameters<StudioAPI['readManagerWatch']>[0]) => managerWatch.read(input));
+  bind('cardWatchCheck', (cardId: string) => cardWatchCheck(db, cardId));
   bind('createCardCriterion', (input: Parameters<StudioAPI['createCardCriterion']>[0]) => createCardCriterion(db, input));
   bind('updateCardCriterion', (input: Parameters<StudioAPI['updateCardCriterion']>[0]) => updateCardCriterion(db, input));
   bind('deleteCardCriterion', (input: Parameters<StudioAPI['deleteCardCriterion']>[0]) => deleteCardCriterion(db, input));
@@ -2277,6 +2304,8 @@ function installIpc(): void {
   };
   bind('enqueueIntegration', (cardId: string) => enqueueIntegration(db, cardId));
   bind('saveCardWork', (input: Parameters<StudioAPI['saveCardWork']>[0]) => saveCardWork(db, input));
+  bind('startCardMerge', (input: Parameters<StudioAPI['startCardMerge']>[0]) => startCardMerge(db, input));
+  bind('stopCardMerge', (input: Parameters<StudioAPI['stopCardMerge']>[0]) => stopCardMerge(db, input));
   bind('withdrawIntegration', (cardId: string) => { withdrawIntegration(db, cardId); void sweepAttempts(db).catch(() => undefined); });
   bind('releaseIntegration', (cardId: string) => releaseIntegration(db, cardId));
   bind('enqueueHostedTeamMemberIntegration', async (input: Parameters<StudioAPI['enqueueHostedTeamMemberIntegration']>[0]) => {
@@ -7285,6 +7314,7 @@ else if (ownsSharedProfile) app.whenReady().then(async () => {
   const directory = app.getPath('userData');
   mkdirSync(directory, { recursive: true });
   store = new StudioStore(join(directory, 'studio.sqlite'));
+  recoverCardMerges(store);
   projectStaticPreviewManager = new ProjectStaticPreviewManager(store);
   agentCardMetadataBridge = new AgentCardMetadataBridge(store, (sessionId, cardId, kind) => {
     if (window && !window.isDestroyed()) window.webContents.send('studio:session-event', {

@@ -33,6 +33,7 @@ describe('stage of a result', () => {
   it.each<[string, Parameters<typeof facts>[0], ResultStage]>([
     ['own folder with changes', {}, 'review'],
     ['a failed program, whatever it changed', { item: { state: 'attention' } }, 'failed'],
+    ['ended at the usage limit, whatever it changed', { session: { limitWait: { ask: null } } }, 'stopped'],
     ['stopped by a person', { item: { state: 'stopped' } }, 'stopped'],
     ['no difference at the end', { changes: { files: 0 } }, 'unchanged'],
     ['no Git record', { changes: null }, 'ended'],
@@ -62,6 +63,7 @@ it('has every text in five languages and counts in each of them', () => {
   expect([1, 3, 5, 21].map(n => countText('commits', n, 'ru'))).toEqual(['1\u00a0коммит', '3\u00a0коммита', '5\u00a0коммитов', '21\u00a0коммит']);
 });
 
+const asList = 'All cards as a list';
 const titles = ['Beds', 'Pump', 'Fence'];
 function garden() {
   const cards = titles.map(title => ({ id: title, projectId, title, archivedAt: null }));
@@ -103,7 +105,7 @@ async function mount(api: Partial<StudioApi> = {}, options: Partial<Props> = {})
   await act(async () => root.render(<ResultOverview projectId={projectId} snapshot={snapshot} language="en"
     items={agentRunReports(snapshot, 'en', evidence)} feed={{ evidence } as Props['feed']} {...handlers} {...options} />));
   const click = (label: string | RegExp) => act(async () => {
-    const button = [...host.querySelectorAll('button')].find(entry => typeof label === 'string' ? entry.textContent === label : label.test(entry.textContent ?? ''));
+    const button = [...host.querySelectorAll('button')].filter(entry => !entry.closest('[hidden]')).find(entry => typeof label === 'string' ? entry.textContent === label : label.test(entry.textContent ?? ''));
     if (!button) throw Error('No button ' + label);
     button.click();
   });
@@ -118,6 +120,7 @@ const bar = (host: HTMLElement) => host.querySelector<HTMLElement>('.adoption-ba
 
 it('sorts cards by what is left to do and shows the recorded numbers of the picked one', async () => {
   const { host, click } = await mount();
+  await click(asList);
   const list = () => [...host.querySelectorAll('.result-item')].map(entry => entry.querySelector('.result-item-title')!.textContent);
   expect(list()).toEqual(titles);
   expect([...host.querySelectorAll('.result-filters button')].map(entry => entry.textContent)).toEqual(['All3', 'To review1', 'Not finished1', 'Done1']);
@@ -125,13 +128,13 @@ it('sorts cards by what is left to do and shows the recorded numbers of the pick
   expect(detail.querySelector('h3')!.textContent).toBe('Beds');
   expect(detail.querySelector('.result-report h5')!.textContent).toBe('Done');
   expect(detail.querySelector('.result-report strong')!.textContent).toBe('ready');
-  for (const text of ['To review', 'Claude Code', '4 min', '$0.42 reported by the program', 'Add Beds', 'src/Beds.ts', '+40 −6', '12\u00a0commands · 5\u00a0file edits']) {
+  for (const text of ['Built, not in the project yet', 'Claude Code', '4 min', '$0.42 reported by the program', 'Add Beds', 'src/Beds.ts', '+40 −6', '12\u00a0commands', '5\u00a0file edits']) {
     expect(detail.textContent).toContain(text);
   }
   await click(/^Done1$/);
   expect(list()).toEqual(['Fence']);
-  expect(host.querySelector('.result-stage')!.textContent).toBe('In the project');
-  expect([...host.querySelectorAll('button')].some(entry => entry.textContent === 'Adopt')).toBe(false);
+  expect(host.querySelector('.result-stage')!.textContent).toBe('Adopted');
+  expect([...host.querySelectorAll('.result-overview button')].some(entry => entry.textContent === 'Adopt')).toBe(false);
 });
 
 it('checks at once, shows the whole comparison and adopts only after a second answer', async () => {
@@ -161,7 +164,7 @@ it('asks to look again when the work moved, and leaves no card in line after a c
   await click('Adopt');
   expect(bar(host).textContent).toContain('Something was added');
   // One main button at a time, and the keyboard stays with it.
-  expect([...host.querySelectorAll('.primary-button')].map(entry => entry.textContent)).toEqual(['Reviewed, continue']);
+  expect([...host.querySelectorAll('.result-overview .primary-button')].map(entry => entry.textContent)).toEqual(['Reviewed, continue']);
   expect(bar(host).contains(document.activeElement)).toBe(true);
   await click('Cancel');
   expect(document.activeElement?.textContent).toBe('Adopt');
@@ -242,14 +245,15 @@ it('names a conflict and leads to the card with a draft for its agent', async ()
     integrationQueue: vi.fn(async () => calls.includes('enqueue') ? [item({ state: 'blocked' })] : []),
     divergentIntegration: vi.fn(async () => attempt), joinDivergentIntegration: vi.fn(async () => attempt = conflict),
     prepareIntegration: vi.fn(async () => item({ state: 'blocked', reason: attempt?.reason ?? diverged })),
+    startCardMerge: vi.fn(async () => { calls.push('begin'); return { branch: 'main', open: ['src/Beds.ts'], whole: [], worked: false }; }),
   });
   await click('Adopt');
   expect(bar(host).textContent).toContain('This card and main change the same places.');
   expect(host.querySelector('.adoption-more')!.textContent).toContain('src/Beds.ts');
   expect(onWorktree).not.toHaveBeenCalled();
   await answer('Let the agent resolve it');
-  expect(calls).toEqual(['enqueue', 'withdraw']);
-  expect(onWorktree).toHaveBeenCalledExactlyOnceWith('Beds', expect.stringContaining('git merge main'));
+  expect(calls).toEqual(['enqueue', 'begin']);
+  expect(onWorktree).toHaveBeenCalledExactlyOnceWith('Beds', expect.stringContaining('the same places in these files: src/Beds.ts.'));
 });
 
 it('runs the required test by itself and stops at a failed one', async () => {
@@ -270,6 +274,7 @@ it('runs the required test by itself and stops at a failed one', async () => {
 it('compares adopted work from the history of Git and says when it is gone', async () => {
   const previewRunDiff = vi.fn(async () => ({ ...diff(), sessionId: 'run-Fence', open: true, mixed: false }));
   const { host, click, studio } = await mount({ previewRunDiff });
+  await click(asList);
   await click(/^Fence/);
   await click('View changes');
   expect(previewRunDiff).toHaveBeenCalledWith({ projectId, sessionId: 'run-Fence', ignoreWhitespace: false });
@@ -288,6 +293,7 @@ it('adopts work without a commit with the same two clicks', async () => {
   const view = await mount({ runResults: vi.fn(async () => results), previewCardDiff: vi.fn(async () => diff({ sourceHead: target, open: true })), saveCardWork,
     enqueueIntegration: vi.fn(async () => { calls.push('enqueue'); return item({ state: 'queued' }); }) });
   const detail = () => view.host.querySelector('.result-detail')!.textContent;
+  await view.click('Take a look');
   expect(detail()).not.toContain('Not committed yet');
   await view.click('Adopt');
   expect(saveCardWork).toHaveBeenCalledExactlyOnceWith({ cardId: 'Beds', fingerprint: 'f1' });
@@ -300,13 +306,15 @@ it('says that work has no commit yet where it cannot be adopted', async () => {
   const { results } = garden();
   results[1]!.run.changes = changes({ head: base, open: true });
   const { host, click } = await mount({ runResults: vi.fn(async () => results) });
+  await click(asList);
   await click(/^Pump/);
   expect(host.querySelector('.result-detail')!.textContent).toContain('Not committed yet');
-  expect([...host.querySelectorAll('button')].map(entry => entry.textContent)).not.toContain('Adopt');
+  expect([...host.querySelectorAll('.result-overview button')].map(entry => entry.textContent)).not.toContain('Adopt');
 });
 
 it('moves between results with the arrow keys and says when there are none', async () => {
-  const { host } = await mount();
+  const { host, click } = await mount();
+  await click(asList);
   const buttons = [...host.querySelectorAll<HTMLButtonElement>('.result-item')];
   buttons[0]!.focus();
   await act(async () => { buttons[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })); });

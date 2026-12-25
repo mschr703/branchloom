@@ -13,6 +13,7 @@ const execFileAsync = promisify(execFile);
 const MAX_NAMES = 60;
 /** Written by tools. Nobody finds a mistake by reading them. */
 const lockFile = /(?:^|\/)(?:package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|cargo\.lock|poetry\.lock|uv\.lock|composer\.lock|gemfile\.lock|go\.sum)$/i;
+export const isLockFile = (path: string) => lockFile.test(path);
 
 /** A test that ran to its end, whoever started it. */
 export interface EndedTest extends Pick<CardTest, 'script' | 'exitCode' | 'timeout' | 'output'> { state: 'passed' | 'failed' }

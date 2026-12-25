@@ -1,8 +1,10 @@
 import { spawnSync } from 'node:child_process';
-import { realpathSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import type { TeamMemberRunSummary } from './team-workspace';
 import type { TeamRemoteClient } from './team-remote-client';
 import type { StudioAPI } from '../shared/types';
+import { MAX_NEW_FILES } from './diff-review';
+import { withFolderTree } from './folder-tree';
 import { localMemberWorktreePath } from './team-member-device';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -19,8 +21,11 @@ export interface TeamMemberResultPreview {
   commitCount: number;
   commits: Array<{ hash: string; subject: string }>;
   commitsTruncated: boolean;
+  /** With the open files. */
   changedPaths: string[];
   pathsTruncated: boolean;
+  /** Files without a commit, because many agents may not make one. Branchloom saves them before sharing. `seen` names exactly this state. */
+  open?: { paths: string[]; more: boolean; seen: string };
   blockers: string[];
   /** Git shape only. Content scanning and explicit authorization are still required before transfer. */
   eligibleForContentReview: boolean;
@@ -44,6 +49,27 @@ function safeDisplay(value: string, maxLength: number): string {
 function sensitivePath(path: string): boolean {
   return path.split('/').some((part) =>
     /^(?:\.env(?:\..*)?|.*\.(?:pem|key|p12|pfx)|credentials(?:\..*)?)$/i.test(part));
+}
+
+const TOO_MANY_FILES = 'The result changes too many files for this preview.';
+const CHANGED_PATHS = ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only', '-z'];
+const GIT_OPERATIONS = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply', 'index.lock'];
+
+/** Everything in the folder as one tree. Saving the open files makes a commit with exactly this one. */
+interface FolderState { tree: string; entries: string; changed: string[]; open: string[] }
+/** Otherwise the reason why a person has to look at the folder first. */
+function folderState(path: string, base: string | null): FolderState | string {
+  if (GIT_OPERATIONS.some((name) => existsSync(git(path, ['rev-parse', '--path-format=absolute', '--git-path', name]).output.trim()))) {
+    return 'A merge or another Git operation is still open in this folder. Finish or cancel it before sharing.';
+  }
+  const added = git(path, ['ls-files', '--others', '--exclude-standard', '-z'], true);
+  if (added.status !== 0 || added.output.split('\0').length > MAX_NEW_FILES) return TOO_MANY_FILES;
+  try {
+    return withFolderTree(path, (tree, read) => {
+      const names = (from: string) => read([...CHANGED_PATHS, from, tree, '--'], 1024 * 1024).split('\0').filter(Boolean);
+      return { tree, entries: read(['ls-tree', '-r', tree], 8 * 1024 * 1024), changed: base ? names(base) : [], open: names('HEAD') };
+    });
+  } catch { return 'Commit or remove local staged, unstaged and untracked changes before sharing.'; }
 }
 
 /**
@@ -77,10 +103,15 @@ export function previewTeamMemberResult(input: {
   const branchResult = git(path, ['symbolic-ref', '--quiet', '--short', 'HEAD'], true);
   const branch = branchResult.status === 0 ? branchResult.output.trim() : null;
   if (branch !== `branchloom/member-${run.id}`) blockers.push('The worktree is no longer on its run branch.');
+  let folder: FolderState | null = null;
   if (git(path, ['status', '--porcelain=v1', '-z', '--untracked-files=all']).output.length > 0) {
-    blockers.push('Commit or remove local staged, unstaged and untracked changes before sharing.');
+    const state = folderState(path, baseAvailable ? run.baseCommit : null);
+    if (typeof state === 'string') blockers.push(state);
+    // Only the notes of Git are behind. The last commit already holds the same files.
+    else if (state.open.length) folder = state;
   }
-  const treeEntries = git(path, ['ls-tree', '-r', 'HEAD']).output.split('\n');
+  // The last commit travels along, even if the open files already replace what it holds.
+  const treeEntries = `${git(path, ['ls-tree', '-r', 'HEAD']).output}\n${folder?.entries ?? ''}`.split('\n');
   if (treeEntries.some((line) => line.startsWith('160000 '))) {
     blockers.push('Submodules are not supported for member result transfer.');
   }
@@ -107,11 +138,10 @@ export function previewTeamMemberResult(input: {
       if (split < 0 || !HASH.test(hash)) throw new Error('Member commit list is invalid.');
       return { hash, subject: safeDisplay(line.slice(split + 1), 180) };
     });
-    const rawPaths = git(path, ['diff', '--no-ext-diff', '--no-textconv', '--no-renames',
-      '--name-only', '-z', run.baseCommit, headCommit, '--']).output.split('\0').filter(Boolean);
+    const rawPaths = folder?.changed ?? git(path, [...CHANGED_PATHS, run.baseCommit, headCommit, '--']).output.split('\0').filter(Boolean);
     pathsTruncated = rawPaths.length > MAX_PATHS;
     changedPaths = rawPaths.slice(0, MAX_PATHS).map((value) => value.replaceAll('\\', '/'));
-    if (pathsTruncated) blockers.push('The result changes too many files for this preview.');
+    if (pathsTruncated && !blockers.includes(TOO_MANY_FILES)) blockers.push(TOO_MANY_FILES);
     if (changedPaths.some((value) => !value || value.length > 300 || value.startsWith('/') ||
       /^[a-z]:/i.test(value) || /[\x00-\x1f\x7f]/.test(value) ||
       value.split('/').some((part) => !part || part === '.' || part === '..'))) {
@@ -119,11 +149,11 @@ export function previewTeamMemberResult(input: {
     }
     if (changedPaths.some(sensitivePath)) blockers.push('The result includes a file name that may contain credentials.');
   }
-  if (commitCount === 0) blockers.push('The result has no commits after the reserved Git base.');
+  if (commitCount === 0 && !folder) blockers.push('The result has no commits after the reserved Git base.');
   else if (changedPaths.length === 0) blockers.push('The committed result does not change any files.');
   return { runId: run.id, cardId: run.cardId, baseCommit: run.baseCommit, headCommit, branch,
     commitCount, commits, commitsTruncated: commitCount > MAX_COMMITS,
-    changedPaths, pathsTruncated, blockers, eligibleForContentReview: blockers.length === 0 };
+    changedPaths, pathsTruncated, ...(folder && { open: { paths: folder.open.slice(0, MAX_PATHS), more: folder.open.length > MAX_PATHS, seen: folder.tree } }), blockers, eligibleForContentReview: blockers.length === 0 };
 }
 
 /** Pin the connected profile across the coordinator read. The renderer never supplies a device or a path. */

@@ -4,14 +4,13 @@ import { MAX_PROPOSAL_CARDS, MAX_PROPOSED_CRITERIA, NEXT_PROPOSAL_CARDS, type Cr
 import { isTodoColumn } from '../shared/queue-route';
 import type { Card } from '../shared/types';
 import { cardCriteria, createCardCriterion } from './card-acceptance';
-import { askManager } from './manager-call';
-import { correctionFor, NO_ACTION } from './manager-prompt';
+import { askChecked, askManager } from './manager-call';
+import { NO_ACTION } from './manager-prompt';
 import { assertSafeModelContext, scanModelContext } from './sensitive-content';
 import type { StudioStore } from './store';
 import type { PlannerExecutor } from './workflow-planner';
 
 const MAX_POINT = 300, MAX_QUESTION = 200, MAX_CARD_TEXT = 3_000;
-const invalid = 'The project agent returned an invalid answer';
 const schema = {
   type: 'object', additionalProperties: false, required: ['cards'],
   properties: { cards: { type: 'array', items: {
@@ -99,20 +98,12 @@ async function ask(store: StudioStore, input: CriteriaQuestion, execute?: Planne
       `Project: ${JSON.stringify(project.name)}`,
       `Cards: ${JSON.stringify([...ids].map(([id, { title, description }]) => ({ id, title, text: description.slice(0, MAX_CARD_TEXT), ...(description.length > MAX_CARD_TEXT && { shortened: true }) })))}`,
     ].join('\n\n');
-    let found: Found[] | undefined;
-    for (let correction = ''; !found;) {
-      const raw = await askManager(store, input.recipientKey, schema, prompt + correction, execute);
-      try { found = read(raw, ids); }
-      catch (reason) {
-        if (correction) throw new Error(invalid);
-        correction = correctionFor(reason instanceof SyntaxError ? 'was no valid JSON' : (reason as Error).message, raw);
-      }
-    }
+    const found = await askChecked(text => askManager(store, input.recipientKey, schema, text, execute), prompt, raw => read(raw, ids));
     const save = store.db.prepare(`INSERT INTO card_criteria_proposals SELECT id, ?, ?, ?, ? FROM cards WHERE id = ?
       ON CONFLICT(card_id) DO UPDATE SET card_text = excluded.card_text, points_json = excluded.points_json, missing = excluded.missing, created_at = excluded.created_at`);
     const now = new Date().toISOString(), given = new Map(cards.map(card => [card.id, card]));
     // The card may have been changed or deleted during the call. The text that the agent read counts.
-    store.db.transaction(() => { for (const { cardId, points, missing } of found!) save.run(textKey(given.get(cardId)!), JSON.stringify(points), missing, now, cardId); })();
+    store.db.transaction(() => { for (const { cardId, points, missing } of found) save.run(textKey(given.get(cardId)!), JSON.stringify(points), missing, now, cardId); })();
   }
   return withheld;
 }

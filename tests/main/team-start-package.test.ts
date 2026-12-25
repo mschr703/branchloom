@@ -104,6 +104,29 @@ it('asks for a handoff only where the next run may read it and the agent has a l
   expect(asks({ repository: { fullName: 'example/source', defaultBranch: 'main', visibility: 'private', rules: '', privatePaths: [] } })).toBe(false);
 });
 
+it('lets an agent speak and ask in the team chat only when its card comes from there', () => {
+  const report = (more: Partial<MemberStart>) => memberStartParts({ ...start, agentKind: 'claude', chat: true, ...more }).find(({ id }) => id === 'report')?.text ?? '';
+  // Also on a team server that keeps no handoffs, because the sentence goes to the chat.
+  expect(report({})).toContain('The first line under New also goes to the team chat.');
+  expect(report({})).toContain('Question: one short question');
+  expect(report({})).toContain('that does not make the work unfinished');
+  expect(report({ commands: true })).not.toContain('that does not make the work unfinished');
+  expect(report({ agentKind: 'codex' })).not.toContain('that does not make the work unfinished');
+  // Without changes of its own there is nothing to go on from.
+  expect(report({ readOnly: true })).not.toContain('Question:');
+  expect(report({ chat: false })).toBe('');
+  for (const more of [{ agentKind: 'custom' as const }, { receive: true }]) expect(report(more)).toBe('');
+});
+
+it('hands the answer of the team to the run that goes on, together with the rest of the task', () => {
+  const whole = text({ chat: true, agentKind: 'claude', rework: { points: [], runId: randomUUID(), answer: { question: 'Münzen oder Robux?', text: 'In Münzen.' } } });
+  expect(whole).toContain('You stopped with this question to the team:\nMünzen oder Robux?\nThe team answered:\nIn Münzen.');
+  expect(whole).toContain('Next planned step for this card: Farbe prüfen');
+  expect(whole).not.toContain('review');
+  const secret = 'ghp_' + 'a1B2'.repeat(9);
+  expect(() => text({ rework: { points: [], runId: randomUUID(), answer: { question: 'Welcher Schlüssel?', text: secret } } })).toThrow('Antwort aus dem Team-Chat');
+});
+
 const finished: TeamFinishedCard = { cardId: randomUUID(), title: 'Münzen prüfen', done: 'run', at: '2026-12-01T10:00:00.000Z', changed: false, corrected: false,
   notes: { new: 'Münzen werden gezählt.', use: 'count(coins)', checked: '', open: '' }, git: { head: 'a'.repeat(40), committed: false, dirty: true, files: ['coins.ts'], fileCount: 1 },
   code: { commit: null, reason: 'apart' } };

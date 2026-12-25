@@ -1,4 +1,4 @@
-import { lazy, Suspense, useRef, useState, type ReactNode, type Ref } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import type { CardDiffPreview } from '../../shared/diff-review';
 import type { Card, ProjectSnapshot } from '../../shared/types';
 import { useUiLanguage } from '../ui-language';
@@ -26,14 +26,20 @@ export function CardChanges({ card, snapshot, round, running, focusComment, area
   const reread = () => setAgain(value => value + 1);
   const adoption = useAdoption({ projectId: card.projectId, cardId: card.id, shown, startAtOnce: goOn, onStarted: onGoingOn, refresh: rules, reread,
     onAdopted: () => { reread(); onAdopted(); }, onChange: () => setLine(value => value + 1) });
+  // What the agent just did is what the person wants to see next.
+  const [finished, setFinished] = useState(0), atWork = useRef(running);
+  useEffect(() => {
+    if (atWork.current && !running) setFinished(value => value + 1);
+    atWork.current = running;
+  }, [running]);
   const nothing = !shown || (shown.scope === 'base' && !shown.files.length && !shown.untracked.count);
-  const idle = nothing && !adoption.inLine && ['loading', 'open'].includes(adoption.step.kind);
+  const idle = nothing && !shown?.merge && !adoption.inLine && ['loading', 'open'].includes(adoption.step.kind);
   return <div className="card-changes" ref={areaRef} tabIndex={-1} role="group" aria-label={cardSectionCopy(language)('changes')}>
     {!idle && <AdoptionBar adoption={adoption} language={language} branch={shown?.targetBranch ?? null} running={running} onShowAll={() => diff.current?.showAll()}
       onDraft={onDraft} onOpenPart={onOpenPart} />}
     {notice}
     <Suspense fallback={<p role="status">{loading}</p>}>
-      <ReviewDiffPanel ref={diff} key={`${round}-${again}`} cardId={card.id} projectId={card.projectId} focusComment={focusComment} onShown={setShown} />
+      <ReviewDiffPanel ref={diff} key={`${round}-${again}`} cardId={card.id} projectId={card.projectId} round={finished} focusComment={focusComment} onShown={setShown} />
     </Suspense>
     <div className="card-detail-groups">
       <IntegrationQueuePanel card={card} cards={snapshot.cards} queueState={snapshot.queue.state} revision={line}

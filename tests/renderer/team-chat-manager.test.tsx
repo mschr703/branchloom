@@ -1,0 +1,273 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { TeamProjectDiscussion } from '../../src/renderer/components/TeamProjectDiscussion';
+import { saveMemberAgentPreference } from '../../src/renderer/member-agent-preference';
+import { UiLanguageContext } from '../../src/renderer/ui-language';
+import { agentAnswer, agentPost, type AgentPostKind } from '../../src/shared/agent-post';
+import { managerPost, withCards } from '../../src/shared/manager-post';
+import type { OwnChatRun, TeamChatAgentRequest } from '../../src/shared/team-chat-agent';
+import type { TeamChatManagerRequest, TeamChatManagerView } from '../../src/shared/team-chat-manager';
+import type { TeamProjectMessage } from '../../src/shared/team-project-discussion';
+
+const workspaceId = 'workspace', projectId = 'project';
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+const previousStudio = window.studio;
+const people = [{ id: 'mara', displayName: 'Mara', role: 'owner' }, { id: 'nino', displayName: 'Nino', role: 'admin' }, { id: 'vera', displayName: 'Vera', role: 'member' }];
+const settings = { workspaceId, agentId: null, agentName: null, agentKind: null, agentEnabled: true, memberQuestionsEnabled: false, repliesSupported: false, model: null, effort: null, initiative: 'attentive', revision: 1, updatedAt: null };
+const claude = { id: 'claude', name: 'Claude Code', kind: 'claude', model: null, enabled: true };
+const cardId = 'aaaaaaaa-1111', observedAt = '2026-12-24T10:00:00.000Z';
+const cardOf = (more: object = {}) => ({ id: cardId, columnId: 'todo', title: 'Preis anzeigen', revision: 3, assigneeMemberId: null, completedAt: null, memberRun: null, runningSince: null, ...more });
+
+let count = 0, close: (() => Promise<void>) | undefined;
+beforeEach(() => { count = 0; window.localStorage?.clear(); });
+afterEach(async () => { await close?.(); close = undefined; Object.defineProperty(window, 'studio', { configurable: true, value: previousStudio }); });
+const message = (authorId: string, body: string, extra: Partial<TeamProjectMessage> = {}): TeamProjectMessage => {
+  count++;
+  return { id: `message-${count}`, projectId, mutationId: `mutation-${count}`, authorId, authorName: people.find(person => person.id === authorId)!.displayName,
+    body, topicCardId: null, createdAt: new Date(Date.UTC(2026, 11, 24, 8, count)).toISOString(), ...extra };
+};
+const answer = (author = 'mara', text = 'Liegt auf dem Board.') => message(author, managerPost('Claude Code', withCards(text, [{ id: cardId, title: 'Preis anzeigen' }])));
+
+async function show(messages: TeamProjectMessage[], { me = 'mara', view = { state: 'off', agentId: 'claude' } as TeamChatManagerView, api = {}, props = {} }:
+  { me?: string; view?: TeamChatManagerView; api?: Record<string, unknown>; props?: Record<string, unknown> } = {}) {
+  const state = { view, cards: [cardOf()] };
+  const service = {
+    pendingTeamProjectMessages: vi.fn().mockResolvedValue([]), discardTeamProjectMessage: vi.fn(), listTeamTopicMutes: vi.fn().mockResolvedValue([]), listTeamManagerReplies: vi.fn().mockResolvedValue([]),
+    teamManagerSettings: vi.fn().mockResolvedValue(settings), teamMemberRunEvents: vi.fn().mockResolvedValue({ events: [] }), teamProjectMembers: vi.fn().mockResolvedValue(people),
+    supportsDeviceManager: () => true, cloudPrivateChat: vi.fn(), listTeamManagerQuestions: vi.fn(async () => ({ items: [], hasMore: false, full: false })), answerTeamManagerQuestion: vi.fn(),
+    deviceManagerSettings: vi.fn(async () => ({ workspaceId, projectId, memberId: me, agentId: null, revision: 0, profiles: [claude], attempts: 0, limit: 60 })),
+    teamDiscussionPage: vi.fn(async () => ({ messages: [...messages], supportsManagerQuestions: true })),
+    postTeamProjectMessage: vi.fn(async (input: { body: string; mutationId: string }) => { const sent = message(me, input.body, { mutationId: input.mutationId }); messages.push(sent); return { message: sent }; }),
+    teamChatManager: vi.fn(async (input: TeamChatManagerRequest) => {
+      if (input.action === 'on') state.view = { state: 'reading', agentId: input.agentId, since: '2026-12-24T08:00:00.000Z' };
+      if (input.action === 'off') state.view = { state: 'off', agentId: null };
+      if (input.action === 'retry') state.view = { ...state.view, state: 'reading', failure: undefined };
+      return state.view;
+    }),
+    teamBoard: vi.fn(async () => ({ observedAt, projectPauseState: 'active', queueState: 'off', truncated: false, recentMemberRuns: [], columns: [{ id: 'todo', name: 'To Do' }], cards: state.cards })),
+    teamAgentSetup: vi.fn(async () => ({ ready: true, checkoutPath: 'C:/projekt' })), agents: vi.fn(async () => [claude]), previewTeamMemberStart: vi.fn(async () => null),
+    teamManagerCoordination: vi.fn(async () => ({})), teamCardReferences: vi.fn(async () => ({ items: [] as { id: string }[] })), startTeamMemberAgent: vi.fn(() => new Promise(() => undefined)),
+    ...api,
+  };
+  Object.defineProperty(window, 'studio', { configurable: true, value: service });
+  const host = document.body.appendChild(document.createElement('div')), root = createRoot(host), opened = vi.fn();
+  close = async () => { await act(async () => root.unmount()); host.remove(); };
+  await act(async () => { root.render(<UiLanguageContext.Provider value="de"><TeamProjectDiscussion workspaceId={workspaceId} projectId={projectId} memberId={me} canPost canAskManager={me === 'mara'}
+    canUseDescriptions localOwner={false} active onOpenCard={opened} {...props} /></UiLanguageContext.Provider>); });
+  const button = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('button')].find(item => (item.getAttribute('aria-label') ?? item.textContent) === name);
+  return { host, service, state, opened, button, settle: (check: () => unknown) => vi.waitFor(async () => { await act(async () => undefined); expect(check()).toBeTruthy(); }),
+    press: async (name: string) => { const found = button(name); expect(found, name).toBeTruthy(); await act(async () => found!.click()); },
+    write: async (text: string) => {
+      const field = host.querySelector<HTMLTextAreaElement>('#team-discussion-body')!;
+      await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, text); field.dispatchEvent(new Event('input', { bubbles: true })); });
+      await act(async () => { field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+    } };
+}
+
+it('reads along only after the owner has seen what that means and agreed', async () => {
+  const f = await show([message('nino', 'Hallo')]);
+  await f.settle(() => f.button('Mitlesen lassen'));
+  await f.press('Mitlesen lassen');
+  await f.settle(() => f.host.querySelector('.team-chat-manager-agents input:checked'));
+  const setup = f.host.querySelector('.team-chat-manager-setup')!;
+  expect(setup.textContent).toContain('Ein Agent startet erst, wenn jemand auf „Starten“ klickt.');
+  expect(f.service.teamChatManager.mock.calls.every(([input]) => input.action === 'status')).toBe(true);
+  await act(async () => setup.querySelector<HTMLButtonElement>('.primary-button')!.click());
+  expect(f.service.teamChatManager).toHaveBeenCalledWith(expect.objectContaining({ action: 'on', agentId: 'claude', greeting: expect.stringContaining('Ich lese hier ab jetzt mit.') }));
+  await f.settle(() => f.button('Ausschalten'));
+  expect(f.host.querySelector('.team-chat-manager-setup')).toBeNull();
+  await f.press('Ausschalten');
+  // Nobody waits for an answer that will not come.
+  await f.settle(() => f.service.postTeamProjectMessage.mock.calls[0]?.[0].body.includes('Ich lese hier ab jetzt nicht mehr mit.'));
+  expect(f.button('Mitlesen lassen')).toBeTruthy();
+});
+
+it('does not prepare a second answer for a question that the manager answers by itself', async () => {
+  const f = await show([message('nino', '@Manager Was ist dran?', { managerAnswerId: null })], { view: { state: 'answering', agentId: 'claude', since: '2026-12-24T07:00:00.000Z' } });
+  await f.settle(() => f.host.textContent!.includes('Manager schreibt …'));
+  expect(f.button('Manager antworten lassen')).toBeUndefined();
+  await f.write('@Manager Und danach?');
+  await f.settle(() => f.service.postTeamProjectMessage.mock.calls.length);
+  expect(f.service.cloudPrivateChat).not.toHaveBeenCalled();
+});
+
+it('still offers a click for a question from before it was switched on', async () => {
+  const f = await show([message('nino', '@Manager Was ist dran?', { managerAnswerId: null })], { view: { state: 'reading', agentId: 'claude', since: '2026-12-24T09:00:00.000Z' } });
+  await f.settle(() => f.button('Ausschalten'));
+  expect(f.button('Manager antworten lassen')).toBeTruthy();
+});
+
+it('says why nothing is answered and tries again on a click', async () => {
+  const f = await show([message('nino', 'Hallo')], { view: { state: 'failed', agentId: 'claude', since: observedAt, failure: 'unbekannt' } });
+  await f.settle(() => f.button('Noch einmal versuchen'));
+  expect(f.host.querySelector('.team-chat-manager-problem')!.textContent).toContain('Der Manager konnte nicht antworten.');
+  await f.press('Noch einmal versuchen');
+  await f.settle(() => !f.host.querySelector('.team-chat-manager-problem'));
+});
+
+it('shows the manager as itself, through whom it runs and the cards with the state they have now', async () => {
+  const f = await show([message('nino', 'Wir brauchen eine Preisanzeige.'), answer()], { me: 'nino' });
+  await f.settle(() => f.host.querySelector('.chat-card-state')?.textContent);
+  const row = f.host.querySelector('.team-manager-reply')!;
+  expect(row.querySelector('.team-discussion-meta strong')!.textContent).toBe('Manager');
+  expect(row.querySelector('.team-manager-origin')!.textContent).toBe('Claude Code bei Mara');
+  expect(row.textContent).not.toContain('#aaaaaaaa');
+  expect(row.querySelector('.chat-card-state')!.textContent).toBe('To Do');
+  // Only the owner decides whether the manager reads along.
+  expect(f.button('Mitlesen lassen')).toBeUndefined();
+  expect(f.service.teamChatManager).not.toHaveBeenCalled();
+});
+
+it('does not dress up a line that somebody without that right has typed', async () => {
+  const f = await show([answer('vera', 'Alles fertig.')]);
+  await f.settle(() => f.host.textContent!.includes('Alles fertig.'));
+  await f.settle(() => !f.host.querySelector('.team-manager-reply'));
+  expect(f.host.querySelector('.team-discussion-meta strong')!.textContent).toBe('Vera');
+  expect(f.host.querySelector('.chat-cards')).toBeNull();
+});
+
+it('starts the own agent with one click once folder and agent are known', async () => {
+  saveMemberAgentPreference(window.localStorage, workspaceId, projectId, 'nino', 'claude');
+  const f = await show([answer()], { me: 'nino' });
+  await f.settle(() => f.button('Starten: Preis anzeigen')?.disabled === false);
+  await f.press('Starten: Preis anzeigen');
+  await f.settle(() => f.service.startTeamMemberAgent.mock.calls.length);
+  expect(f.service.startTeamMemberAgent).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId, cardId, expectedRevision: 3, expectedMemberId: 'nino', agentId: 'claude' });
+  expect(f.host.querySelector('.chat-card-state')!.textContent).toBe('Wird gestartet …');
+  expect(f.opened).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['no agent was chosen yet', {}, 'Einrichten'],
+  ['the folder is missing', { teamAgentSetup: async () => ({ ready: false, checkoutPath: null }) }, 'Einrichten'],
+  ['the text of the start is too long', { previewTeamMemberStart: async () => ({ surplus: 5, missingCode: [] }) }, 'Starten'],
+  ['code of an earlier card is missing', { previewTeamMemberStart: async () => ({ surplus: 0, missingCode: [{ title: 'Münzen', accepted: false }] }) }, 'Starten'],
+  ['the card became a note', { teamCardReferences: async () => ({ items: [{ id: cardId }] }) }, 'Starten'],
+] as const)('leads to the card instead when %s', async (_name, api, label) => {
+  if (_name !== 'no agent was chosen yet') saveMemberAgentPreference(window.localStorage, workspaceId, projectId, 'nino', 'claude');
+  const f = await show([answer()], { me: 'nino', api });
+  await f.settle(() => f.button(`${label}: Preis anzeigen`)?.disabled === false);
+  await f.press(`${label}: Preis anzeigen`);
+  await f.settle(() => f.opened.mock.calls.length);
+  expect(f.opened).toHaveBeenCalledExactlyOnceWith(cardId, true);
+  expect(f.service.startTeamMemberAgent).not.toHaveBeenCalled();
+});
+
+it('shows a refused start on the card and offers it again', async () => {
+  saveMemberAgentPreference(window.localStorage, workspaceId, projectId, 'nino', 'claude');
+  const f = await show([answer()], { me: 'nino', api: { startTeamMemberAgent: vi.fn().mockRejectedValue(new Error('Der Ordner ist nicht mehr da.')) } });
+  await f.settle(() => f.button('Starten: Preis anzeigen')?.disabled === false);
+  await f.press('Starten: Preis anzeigen');
+  await f.settle(() => f.host.querySelector('.chat-card-failure')?.textContent);
+  expect(f.button('Starten: Preis anzeigen')).toBeTruthy();
+});
+
+const spoke = (kind: AgentPostKind, text: string, author = 'nino') => message(author, withCards(agentPost('Claude Code', kind, text), [{ id: cardId, title: 'Preis anzeigen' }]));
+const answered = (text: string, author = 'mara') => message(author, withCards(agentAnswer(text), [{ id: cardId, title: 'Preis anzeigen' }]));
+const ownRun = (more: Partial<OwnChatRun> = {}): OwnChatRun => ({ cardId, kind: 'question', text: 'Münzen oder Robux?', shared: true, waits: true, ...more });
+const agentApi = (...runs: OwnChatRun[]) => ({ teamChatAgent: vi.fn(async (input: TeamChatAgentRequest) => ({ runs: input.action === 'continue' ? runs.map(run => ({ ...run, waits: false })) : runs })) });
+
+it('shows what an agent achieved as the word of that agent', async () => {
+  const f = await show([answer(), spoke('done', 'Am Automaten steht jetzt der Preis.')]);
+  await f.settle(() => f.host.textContent!.includes('Am Automaten steht jetzt der Preis.'));
+  const rows = [...f.host.querySelectorAll('.team-discussion-messages > li')], row = rows.at(-1)!;
+  expect(row.querySelector('.team-discussion-meta')!.textContent).toMatch(/^Agent von NinoClaude Code/);
+  expect(row.textContent).not.toMatch(/#aaaaaaaa|ist fertig:/);
+  await f.settle(() => row.textContent!.includes('Agent von Nino ist fertig'));
+  await act(async () => [...row.querySelectorAll('button')].find(item => item.textContent === 'Ansehen')!.click());
+  expect(f.opened).toHaveBeenCalledWith(cardId, true);
+});
+
+it('sends an answer to the agent of a colleague, and nothing else to it', async () => {
+  const f = await show([spoke('question', 'Münzen oder Robux?')]);
+  await f.settle(() => f.button('Antworten: Preis anzeigen'));
+  await f.press('Antworten: Preis anzeigen');
+  expect(f.host.querySelector('.team-compose-answer')!.textContent).toBe('Antwort an den Agenten: Preis anzeigen');
+  // The person can change their mind and write to the team instead.
+  await f.press('Doch nicht an den Agenten');
+  await f.write('Weiß das jemand?');
+  await f.settle(() => f.service.postTeamProjectMessage.mock.calls.length === 1);
+  expect(f.service.postTeamProjectMessage.mock.calls[0]![0].body).toBe('Weiß das jemand?');
+  await f.settle(() => f.button('Antworten: Preis anzeigen'));
+  await f.press('Antworten: Preis anzeigen');
+  await f.write('In Münzen.');
+  await f.settle(() => f.service.postTeamProjectMessage.mock.calls.length === 2);
+  expect(f.service.postTeamProjectMessage.mock.calls[1]![0].body).toBe('Antwort an den Agenten:\nIn Münzen.\n\n#aaaaaaaa Preis anzeigen');
+  await f.settle(() => f.host.textContent!.includes('Weiter geht es bei Nino'));
+  expect(f.host.querySelector('.team-compose-answer')).toBeNull();
+  expect(f.button('Antworten: Preis anzeigen')).toBeUndefined();
+});
+
+it('lets the own agent go on with the answer of a colleague after one click', async () => {
+  const api = agentApi(ownRun()), reply = answered('In Münzen.');
+  const f = await show([{ ...spoke('question', 'Münzen oder Robux?'), createdAt: '2026-12-24T08:00:30.000Z' }, reply], { me: 'nino', api });
+  await f.settle(() => f.host.textContent!.includes('Mara hat geantwortet'));
+  await f.press('Weiterarbeiten lassen: Preis anzeigen');
+  expect(api.teamChatAgent).toHaveBeenCalledWith({ workspaceId, projectId, memberId: 'nino', action: 'continue', cardId, messageId: reply.id });
+});
+
+it('goes on at once when the person answers the own agent', async () => {
+  const api = agentApi(ownRun());
+  const f = await show([spoke('question', 'Münzen oder Robux?')], { me: 'nino', api });
+  await f.settle(() => f.host.textContent!.includes('Dein Agent wartet auf eine Antwort'));
+  await f.press('Antworten: Preis anzeigen');
+  await f.write('In Münzen.');
+  await f.settle(() => api.teamChatAgent.mock.calls.some(([input]) => input.action === 'continue'));
+  expect(api.teamChatAgent.mock.calls.filter(([input]) => input.action === 'continue')).toEqual([[expect.objectContaining({ cardId, messageId: 'message-2' })]]);
+});
+
+it('says why an agent cannot go on, and offers it again', async () => {
+  const api = { teamChatAgent: vi.fn(async (input: TeamChatAgentRequest) => { if (input.action === 'continue') throw Error('Den Agenten von damals gibt es auf diesem Gerät nicht mehr. Starte einen anderen direkt auf der Karte.'); return { runs: [ownRun()] }; }) };
+  const f = await show([spoke('question', 'Münzen oder Robux?'), answered('In Münzen.')], { me: 'nino', api });
+  await f.settle(() => f.button('Weiterarbeiten lassen: Preis anzeigen'));
+  await f.press('Weiterarbeiten lassen: Preis anzeigen');
+  await f.settle(() => f.host.querySelector('.chat-card-failure')?.textContent!.includes('gibt es auf diesem Gerät nicht mehr'));
+  expect(f.button('Weiterarbeiten lassen: Preis anzeigen')).toBeTruthy();
+});
+
+it('shows words that the chat may not have only at the device they come from', async () => {
+  const kept = agentApi(ownRun({ shared: false }));
+  const mine = await show([spoke('question', '')], { me: 'nino', api: kept });
+  await mine.settle(() => mine.host.textContent!.includes('Münzen oder Robux?'));
+  expect(mine.host.textContent).toContain('Das siehst nur du.');
+  expect(mine.button('Antworten: Preis anzeigen')).toBeTruthy();
+  await close!(); close = undefined;
+  const other = await show([spoke('question', '')]);
+  await other.settle(() => other.host.textContent!.includes('Hat eine Frage. Lesen kann sie nur Nino.'));
+  await other.settle(() => other.host.textContent!.includes('Agent von Nino wartet auf eine Antwort'));
+  expect(other.button('Antworten: Preis anzeigen')).toBeUndefined();
+});
+
+it('asks once whether Claude Code may run commands before the first start', async () => {
+  saveMemberAgentPreference(window.localStorage, workspaceId, projectId, 'nino', 'claude');
+  const agents = vi.fn(async () => [{ ...claude, args: [] }]), rights = { projectId, shared: true, allowed: false };
+  const api = { agents, claudeCommands: vi.fn(async () => ({ ...rights })), setClaudeCommands: vi.fn(async (input: typeof rights) => Object.assign(rights, input)) };
+  const f = await show([answer()], { me: 'nino', api });
+  await f.settle(() => f.button('Starten: Preis anzeigen') && !f.button('Starten: Preis anzeigen')!.disabled);
+  await f.press('Starten: Preis anzeigen');
+  expect(f.host.querySelector('.chat-card-choice')!.textContent).toContain('Gilt für alle Karten dieses Projekts, auch wenn andere sie schreiben.');
+  await f.press('Abbrechen');
+  expect(f.host.querySelector('.chat-card-choice')).toBeNull();
+  expect(f.service.startTeamMemberAgent).not.toHaveBeenCalled();
+  await f.press('Starten: Preis anzeigen');
+  await f.press('Ja, auch Befehle');
+  await f.settle(() => f.service.startTeamMemberAgent.mock.calls.length);
+  expect(api.setClaudeCommands).toHaveBeenCalledWith({ projectId, shared: true, allowed: true });
+  await close!(); close = undefined;
+  Object.assign(rights, { allowed: false });
+  // The decision is made, also when it was later taken back.
+  const again = await show([answer()], { me: 'nino', api });
+  await again.settle(() => again.button('Starten: Preis anzeigen') && !again.button('Starten: Preis anzeigen')!.disabled);
+  await again.press('Starten: Preis anzeigen');
+  await again.settle(() => again.service.startTeamMemberAgent.mock.calls.length);
+});
+
+it('says why the program of an agent never began', async () => {
+  saveMemberAgentPreference(window.localStorage, workspaceId, projectId, 'nino', 'claude');
+  const f = await show([answer()], { me: 'nino', api: { startTeamMemberAgent: vi.fn(async () => ({ state: 'failed', startError: 'Claude Code wurde nicht gefunden.' })) } });
+  await f.settle(() => f.button('Starten: Preis anzeigen') && !f.button('Starten: Preis anzeigen')!.disabled);
+  await f.press('Starten: Preis anzeigen');
+  await f.settle(() => f.host.querySelector('.chat-card-failure')?.textContent!.includes('Claude Code wurde nicht gefunden.'));
+});

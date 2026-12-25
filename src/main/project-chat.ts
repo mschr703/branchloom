@@ -18,6 +18,7 @@ import { BOARD_SOURCE, boardContext, type BoardContext } from './project-board-c
 import { IDEAS_SOURCE, ideaContext, ideasPrompt, mentionsIdeas, NO_IDEAS, orderedIdeas, organizeFields, type IdeaContext } from './project-idea-context';
 import { listIdeas } from './ideas';
 import { AGENTS_SOURCE, agentContext, agentsPrompt, mentionsAgents, type AgentContext } from './project-agent-context';
+import { watchPrompt } from './manager-watch-store';
 import { HISTORY_SOURCE, mentionsHistory, recentContext, recentPrompt, type RecentContext } from './project-recent-context';
 import { askManager } from './manager-call';
 import { boardPrompt, correctionFor, GENERAL_KNOWLEDGE, HOW_TO_TALK, INFO_OR_TASK, languageReminder, NO_ACTION, organizeGoal, organizeRule, replyLanguage, sourceKey, today, withTitles } from './manager-prompt';
@@ -303,6 +304,8 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
       updatedAt: hit.updatedAt, gitRef: hit.gitRef, path: hit.path, ...(hit.archived && { archived: true }),
       boardColumn: card ? snapshot?.columns.find(column => column.id === card.columnId)?.name ?? null : null };
   });
+  // The plan texts of a team project follow other rules, and there nobody looks yet.
+  const watched = own ? watchPrompt(store, input.projectId) : [];
   assertSafeModelContext([
     { field: 'Project name', text: project.name },
     ...turns.map((turn, index) => ({ field: `Conversation turn ${index + 1}`, text: turn.text })),
@@ -311,6 +314,7 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
     ...(ideas ? [{ field: 'Ideas', text: JSON.stringify(ideas.rows) }] : []),
     ...(agents ? [{ field: 'Agents', text: JSON.stringify(agents) }] : []),
     ...(happened ? [{ field: 'Recent', text: JSON.stringify(happened) }] : []),
+    ...watched.map(text => ({ field: 'Last look', text })),
     ...(sketch ? [{ field: 'Sketch', text: JSON.stringify(sketch) }] : []),
     ...(change ? [{ field: 'Change', text: JSON.stringify(change) }] : []),
   ]);
@@ -329,6 +333,7 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
       organizeRule('that a proposal can be started below'), INFO_OR_TASK,
       ...(ideas ? ideasPrompt(ideas) : [NO_IDEAS]),
       ...(agents ? agentsPrompt(agents) : []),
+      ...watched,
       ...(happened ? recentPrompt(happened) : []),
       'When the person asks for a new card, note or plan, fill suggestionKind task or canvas with a finished draft they can edit. Do not claim that it was saved or started, and do not suggest a new card when an existing one already covers it. Use suggestionKind none when no useful suggestion follows.',
       ...(change ? [openChangeRule] : []),

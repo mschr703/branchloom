@@ -47,6 +47,20 @@ export interface DiffPreview extends CardDiffView {
   files: CardDiffFile[];
 }
 
+/** The project is being merged into the card, and both changed the same places. */
+export interface CardMerge {
+  /** Branch of the project that comes into the card. */
+  branch: string;
+  /** Files that still contain the marks of a conflict. */
+  open: string[];
+  /** Files that cannot be joined line by line, such as pictures or deleted ones. One side was taken as a whole. */
+  whole: { path: string; from: 'card' | 'project' }[];
+  /** Somebody already worked on it, so stopping would cost something. */
+  worked: boolean;
+  /** Somebody committed it with open places in it, so there is nothing left to stop. */
+  committed?: true;
+}
+
 export interface CardDiffPreview extends DiffPreview {
   cardId: string;
   sourceHead: string;
@@ -58,6 +72,7 @@ export interface CardDiffPreview extends DiffPreview {
   open: boolean;
   /** New files that cannot be compared, such as a repository of its own or far too many. The others are part of `files`. */
   untracked: { count: number; paths: string[] };
+  merge?: CardMerge;
 }
 
 export interface ExpandCardDiff extends CardDiffView {

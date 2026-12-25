@@ -72,6 +72,15 @@ export function noticeSources(store: StudioStore, kind: EventKind, since: string
           "x.state = 'failed' AND x.ended_at >= ?", since).map((row) => card(row, `check:test:${row.id}`)),
       ];
     }
+    case 'report': {
+      const found = (row: Row, key: string): NoticeSource => ({ ...card(row, key), title: row.projectName, cards: [], open: { kind: 'manager', id: `manager:${row.projectId}`, projectId: row.projectId, sourceId: row.projectId } });
+      return [
+        ...read("r.id, '' AS title, r.ended_at AS at, NULL AS agentId, '' AS cardId", 'manager_watch_reports r JOIN projects p ON p.id = r.project_id',
+          "r.state = 'done' AND r.attention > 0 AND r.seen = 0 AND r.ended_at >= ?", since).map(row => found(row, `report:${row.id}`)),
+        ...read("w.question AS id, '' AS title, w.next_at AS at, NULL AS agentId, '' AS cardId", 'manager_watch w JOIN projects p ON p.id = w.project_id', "w.state = 'asks'")
+          .map(row => found(row, `report:${row.id}:${row.projectId}`)),
+      ];
+    }
     case 'plan':
       return [...proposals.map(({ id, projectId, projectName = '', source, team, agentId, at }): NoticeSource => ({
         key: `proposal:${id}`, projectId, projectName, title: '', at, agentId, cards: [],

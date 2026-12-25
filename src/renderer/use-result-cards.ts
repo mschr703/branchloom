@@ -1,0 +1,104 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { IntegrationItem } from '../shared/integration-queue';
+import type { TeamAgentScope } from '../shared/team-agent-setup';
+import type { TeamEarlierRun } from '../shared/team-earlier-run';
+import type { ActivityRow, ActivitySource } from './components/result-activity';
+import { resultActivity } from './components/result-activity';
+import { resultStage, type ResultFacts, type ResultStage } from './result-review';
+import { historyAccessDenied, type TeamHistory } from './team-changelog';
+import { useRunResults } from './use-run-results';
+
+export interface ResultCardSource extends ActivitySource {
+  /** Changes with every refresh of the page. */
+  version?: number;
+  queue?: IntegrationItem[] | null;
+  teamHistory?: TeamHistory;
+}
+/** What the team server has about a run, or why there is nothing to read. */
+export type TeamRunRecord = TeamEarlierRun | 'noTeamReport' | 'reportRights';
+export interface ResultCard {
+  row: ActivityRow; facts: ResultFacts; stage: ResultStage;
+  /** When a person marked the card as done, whatever its runs did. */
+  completedAt?: string | null;
+  /** Only for a run of a member, once the server has answered. */
+  teamRecord?: TeamRunRecord;
+}
+
+/** A card that a person marked as done without any run. */
+export interface CompletedCard { id: string; title: string; completedAt: string }
+
+/** The server answers for one card at a time, so only the newest ones are asked for. */
+const TEAM_RECORDS = 12;
+type TeamRecordTarget = { scope: Required<TeamAgentScope>; cardId: string; revision: number; runId: string };
+
+/** The reports that runs of members left on the team server. A report belongs to its run and is read once. */
+function useTeamRecords(targets: TeamRecordTarget[]): ReadonlyMap<string, TeamRunRecord> {
+  const [found, setFound] = useState<ReadonlyMap<string, TeamRunRecord>>(new Map());
+  const answered = useRef(new Set<string>());
+  const latest = useRef(targets);
+  latest.current = targets;
+  const key = targets.map(({ runId, revision }) => `${runId} ${revision}`).join('\n');
+  useEffect(() => {
+    let current = true;
+    const keep = (runId: string, record: TeamRunRecord) => setFound(before => new Map(before).set(runId, record));
+    void (async () => {
+      for (const { scope: { workspaceId, projectId, expectedMemberId }, cardId, revision, runId } of latest.current) {
+        if (!current || typeof window.studio.teamRunHandoff !== 'function') return;
+        if (answered.current.has(runId)) continue;
+        try {
+          const run = await window.studio.teamRunHandoff({ workspaceId, projectId, expectedMemberId, cardId, expectedRevision: revision });
+          answered.current.add(runId);
+          // The server only hands out the last run. An earlier one must never get its words.
+          keep(runId, run?.runId === runId ? run : 'noTeamReport');
+        } catch (reason) {
+          // A card that has just changed is read again with its new state. Whoever may not read reports is not asked again.
+          if (!historyAccessDenied(reason)) { keep(runId, 'noTeamReport'); continue; }
+          for (const target of latest.current) if (!answered.current.has(target.runId)) { answered.current.add(target.runId); keep(target.runId, 'reportRights'); }
+        }
+      }
+    })();
+    return () => { current = false; };
+  }, [key]);
+  return found;
+}
+
+/** The latest run of every card with what the records say about it. `live` are the runs that have not ended. */
+export function useResultCards(props: ResultCardSource, picked: string | null) {
+  const { projectId, snapshot, remote, teamHistory, queue } = props;
+  const [adoptions, setAdoptions] = useState(0);
+  const foreign = !!remote && (!teamHistory || teamHistory.scope.projectId !== projectId ||
+    teamHistory.scope.workspaceId !== remote.workspaceId || teamHistory.scope.expectedMemberId !== remote.expectedMemberId);
+  const visible = new Map(teamHistory?.resultCards.map(card => [card.id, card]));
+  const { history } = resultActivity(props);
+  const seen = new Set<string>();
+  const latest = foreign ? [] : history.filter(({ item }) => {
+    if (item.superseded || item.canOpenCard === false || (remote && !visible.has(item.cardId)) || seen.has(item.cardId)) return false;
+    seen.add(item.cardId);
+    return true;
+  });
+  const live = latest.filter(({ item }) => item.state === 'running' || item.starting);
+  const rows = latest.filter(({ item }) => item.state !== 'running');
+  const results = useRunResults(projectId, rows.flatMap(({ item }) => item.source === 'local' && item.sessionId ? [item.sessionId] : []),
+    (props.version ?? 0) + adoptions);
+  const ended = remote ? rows.filter(({ item }) => item.state !== 'update' && item.runId) : [];
+  const records = useTeamRecords([...ended.filter(({ item }) => item.cardId === picked), ...ended.filter(({ item }) => item.cardId !== picked).slice(0, TEAM_RECORDS)]
+    .map(({ item }) => ({ scope: teamHistory!.scope, cardId: item.cardId, revision: visible.get(item.cardId)!.revision, runId: item.runId! })));
+  const sessions = useMemo(() => new Map(snapshot?.sessions?.map(session => [session.id, session])), [snapshot?.sessions]);
+  const cards = useMemo(() => new Map(snapshot?.cards.map(card => [card.id, card])), [snapshot?.cards]);
+  const all = rows.map((row): ResultCard => {
+    const { item } = row;
+    const shared = item.source === 'team' ? teamHistory?.entries.filter(entry => entry.links.some(link =>
+      link.cardId === item.cardId && link.runId === item.runId)) : undefined;
+    const result = item.sessionId ? results.get(item.sessionId) : undefined;
+    const teamRecord = item.source !== 'team' ? undefined
+      : remote && item.runId && typeof window.studio.teamRunHandoff === 'function' ? records.get(item.runId) : 'noTeamReport';
+    const facts: ResultFacts = { row, session: item.sessionId ? sessions.get(item.sessionId) : undefined, card: cards.get(item.cardId), result,
+      notes: typeof teamRecord === 'object' ? teamRecord.notes ? { notes: teamRecord.notes } : undefined : result?.handoff,
+      integration: item.source === 'local' ? queue?.find(entry => entry.cardId === item.cardId) : undefined,
+      teamAdopted: shared?.some(entry => entry.revision), teamCheckFailed: shared?.find(entry => !entry.revision)?.tone === 'failed' };
+    return { row, facts, stage: resultStage(facts), teamRecord, completedAt: (remote ? visible : cards).get(item.cardId)?.completedAt };
+  });
+  const onBoard = remote ? [...visible.values()] : [...cards.values()].filter(card => card.projectId === projectId && !card.archivedAt);
+  const byHand = foreign ? [] : onBoard.flatMap(({ id, title, completedAt }): CompletedCard[] => completedAt && !seen.has(id) ? [{ id, title, completedAt }] : []);
+  return { foreign, history, all, live, byHand, cards, adopted: () => setAdoptions(value => value + 1) };
+}

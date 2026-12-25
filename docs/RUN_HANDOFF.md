@@ -12,6 +12,8 @@ Wenn ein Agent an einer Karte arbeitet, schreibt er am Ende eine kurze Übergabe
 
 Alle vier Texte haben zusammen höchstens 1.600 Zeichen. Über das Werkzeug lehnt Branchloom längere Texte, erkannte Zugangsdaten und private Pfade ab und sagt dem Agenten den Grund, damit er es noch einmal versuchen kann. Eine letzte Nachricht lässt sich nicht wiederholen, dort wird gekürzt und Sensibles ausgeblendet. Pro Lauf gibt es eine Übergabe, eine spätere ersetzt die frühere.
 
+Der erste Text beginnt mit einem Satz für Menschen, die nicht programmieren, in der Sprache des Auftrags. Darunter folgen bis zu drei kurze Neuerungen. Diese Zeilen und das, was noch offen ist, zeigt die Seite [Ergebnisse](RESULTS.md#woher-die-sätze-kommen). Genaue Namen und Grenzen stehen im zweiten Text für den nächsten Agenten.
+
 ## An der Karte
 
 Unter **Terminal** steht **Übergabe** mit Agent, Zeit, den vier Texten und den Angaben aus Git. Bei mehreren Läufen lassen sich die letzten fünf wählen, die etwas hinterlassen haben. **Ändern** korrigiert die Texte, danach steht dort **Von dir geändert**. **Löschen** entfernt nur die Texte, die Angaben aus Git bleiben. Beides geht erst, wenn der Lauf beendet ist, und nicht an archivierten Karten.

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -59,15 +59,13 @@ it('previews a clean committed member result at its reserved base without changi
   expect(JSON.stringify(preview)).not.toContain(f.root);
 });
 
-it('blocks dirty, sensitive, wrong-branch and unconfirmed results without editing the worktree', () => {
+it('blocks sensitive, wrong-branch and unconfirmed results without editing the worktree', () => {
   const f = fixture();
   writeFileSync(join(f.path, '.env.local'), 'SYNTHETIC=1');
   f.git(f.path, ['add', '.env.local']);
   f.commit('Add local fixture');
-  writeFileSync(join(f.path, 'untracked.txt'), 'draft');
   const blocked = previewTeamMemberResult({ run: f.run, worktreeBase: f.worktreeBase });
   expect(blocked.eligibleForContentReview).toBe(false);
-  expect(blocked.blockers.join(' ')).toMatch(/Commit or remove/);
   expect(blocked.blockers.join(' ')).toMatch(/credentials/);
   f.git(f.path, ['checkout', '-q', '-b', 'other-branch']);
   const changed = previewTeamMemberResult({ run: { ...f.run, state: 'running' }, worktreeBase: f.worktreeBase });
@@ -75,6 +73,78 @@ it('blocks dirty, sensitive, wrong-branch and unconfirmed results without editin
   expect(changed.blockers.join(' ')).toMatch(/not confirmed/);
   expect(() => previewTeamMemberResult({ run: { ...f.run, id: randomUUID() },
     worktreeBase: f.worktreeBase })).toThrow('unavailable');
+});
+
+/** Everything Git knows about the folder and its repository, to show that looking changes nothing. */
+const state = ({ git, path }: ReturnType<typeof fixture>) => [['status', '--porcelain'], ['rev-parse', 'HEAD'], ['for-each-ref'], ['count-objects', '-v'], ['ls-files', '-s']].map(args => git(path, args));
+
+it('offers a result without any commit and writes nothing into the repository for it', () => {
+  const f = fixture();
+  mkdirSync(join(f.path, 'src'));
+  writeFileSync(join(f.path, 'src', 'page.ts'), 'export const page = true;');
+  writeFileSync(join(f.path, 'base.txt'), 'changed');
+  const before = state(f), preview = previewTeamMemberResult({ run: f.run, worktreeBase: f.worktreeBase });
+  expect(preview).toMatchObject({ headCommit: f.run.baseCommit, commitCount: 0, commits: [], changedPaths: ['base.txt', 'src/page.ts'],
+    open: { paths: ['base.txt', 'src/page.ts'], more: false }, blockers: [], eligibleForContentReview: true });
+  expect(state(f)).toEqual(before);
+
+  // The same files give the same state, and any change to them gives another one.
+  const again = () => previewTeamMemberResult({ run: f.run, worktreeBase: f.worktreeBase }).open!.seen;
+  expect(again()).toBe(preview.open!.seen);
+  writeFileSync(join(f.path, 'base.txt'), 'changed again');
+  expect(again()).not.toBe(preview.open!.seen);
+});
+
+it('names what is open next to the commits, and nothing once the last commit holds it', () => {
+  const f = fixture();
+  writeFileSync(join(f.path, 'first.txt'), 'first');
+  f.git(f.path, ['add', 'first.txt']);
+  f.commit('First part');
+  writeFileSync(join(f.path, 'second.txt'), 'second');
+  rmSync(join(f.path, 'base.txt'));
+  const look = () => previewTeamMemberResult({ run: f.run, worktreeBase: f.worktreeBase });
+  expect(look()).toMatchObject({ commitCount: 1, changedPaths: ['base.txt', 'first.txt', 'second.txt'], open: { paths: ['base.txt', 'second.txt'] }, eligibleForContentReview: true });
+  f.git(f.path, ['add', '-A']);
+  f.commit('Second part');
+  expect(look().open).toBeUndefined();
+
+  // Only the notes of Git are behind here, as after a crash.
+  f.git(f.path, ['read-tree', f.run.baseCommit]);
+  expect(f.git(f.path, ['status', '--porcelain'])).not.toBe('');
+  expect(look()).toMatchObject({ commitCount: 2, blockers: [], eligibleForContentReview: true });
+  expect(look().open).toBeUndefined();
+});
+
+it('holds open files to the same rules as committed ones', () => {
+  const f = fixture(), look = () => previewTeamMemberResult({ run: f.run, worktreeBase: f.worktreeBase });
+  expect(look().blockers).toEqual(['The result has no commits after the reserved Git base.']);
+  writeFileSync(join(f.path, '.env.local'), 'SYNTHETIC=1');
+  expect(look()).toMatchObject({ open: { paths: ['.env.local'] }, blockers: [expect.stringContaining('credentials')], eligibleForContentReview: false });
+  rmSync(join(f.path, '.env.local'));
+  // Windows only lets some accounts make links.
+  if (process.platform !== 'win32') {
+    symlinkSync('../outside', join(f.path, 'link'));
+    expect(look().blockers).toEqual([expect.stringContaining('Symbolic links')]);
+    rmSync(join(f.path, 'link'));
+  }
+  for (let i = 0; i < 101; i++) writeFileSync(join(f.path, `file-${i}.txt`), String(i));
+  const many = look();
+  expect(many.blockers).toEqual([expect.stringContaining('too many files')]);
+  expect(many.open).toMatchObject({ more: true });
+  expect(many.open!.paths).toHaveLength(100);
+});
+
+it('leaves an open merge to a person', () => {
+  const f = fixture();
+  f.git(f.path, ['checkout', '-q', '-b', 'other']);
+  writeFileSync(join(f.path, 'other.txt'), 'other');
+  f.git(f.path, ['add', 'other.txt']);
+  f.commit('Other work');
+  f.git(f.path, ['checkout', '-q', `branchloom/member-${f.run.id}`]);
+  f.git(f.path, ['merge', '-q', '--no-ff', '--no-commit', 'other']);
+  const preview = previewTeamMemberResult({ run: f.run, worktreeBase: f.worktreeBase });
+  expect(preview.blockers).toContainEqual(expect.stringContaining('still open in this folder'));
+  expect(preview.open).toBeUndefined();
 });
 
 it('rejects a missing reserved base and a committed gitlink before any transfer', () => {

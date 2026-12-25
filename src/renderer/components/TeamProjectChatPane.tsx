@@ -33,7 +33,8 @@ interface Props {
   onBoardDiscussion?: () => void;
   onManagerNavigate?: ManagerNavigate;
   /** Opens the private conversation with the manager. */ onAskPrivately?: (question: string, cardId: string | null) => void;
-  onOpenCard?: (id: string) => void;
+  /** `start` leads to the place on the card where an agent is started. */
+  onOpenCard?: (id: string, start?: boolean) => void;
   /** Shows only the conversation of this card, inside the card itself. */
   onlyCard?: string;
   /** Leads from the card to the whole team chat. Unsent text goes along. */

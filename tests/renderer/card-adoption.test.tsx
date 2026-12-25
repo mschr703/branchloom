@@ -6,7 +6,7 @@ import { CardChanges } from '../../src/renderer/components/CardChanges';
 import { mergeLines } from '../../src/renderer/components/AdoptionBar';
 import { adoptionText } from '../../src/renderer/components/adoption-language';
 import { obstacleOf } from '../../src/renderer/use-adoption';
-import type { CardDiffPreview } from '../../src/shared/diff-review';
+import type { CardDiffPreview, CardMerge } from '../../src/shared/diff-review';
 import type { DivergentIntegration, JoinedChange } from '../../src/shared/divergent-integration';
 import type { IntegrationItem, SaveCardWork, SavedCardWork } from '../../src/shared/integration-queue';
 import type { Card, ProjectSnapshot } from '../../src/shared/types';
@@ -27,7 +27,7 @@ const diverged = 'Branches sind auseinander gelaufen; nur Fast-Forward ist erlau
 
 /** Stands in for the main process: the same order of steps, with a record of every one that writes. */
 async function mount(world: { queue?: IntegrationItem[]; shown?: CardDiffPreview | null; script?: string | null; tests?: ('passed' | 'failed')[]; blocked?: string | null;
-  automatic?: boolean; merge?: DivergentIntegration | null; joined?: Partial<DivergentIntegration>; api?: object; running?: boolean; goOn?: boolean } = {}) {
+  automatic?: boolean; merge?: DivergentIntegration | null; joined?: Partial<DivergentIntegration>; begun?: Partial<CardMerge>; api?: object; running?: boolean; goOn?: boolean } = {}) {
   let queue = world.queue ?? [], script = world.script ?? null, passed: string | null = null, merge = world.merge ?? null, id = 5, mode = world.automatic ? 'automatic' : 'manual';
   const state = { shown: world.shown === undefined ? diff() : world.shown, blocked: world.blocked ?? null, automatic: false, reviewed: false, head: undefined as string | undefined };
   const calls: string[] = [];
@@ -54,7 +54,14 @@ async function mount(world: { queue?: IntegrationItem[]; shown?: CardDiffPreview
     setIntegrationPolicy: act1('policy', (input: { mode: string }) => { mode = input.mode; }),
     attestIntegrationReview: act1('review', () => { state.reviewed = true; }), approveIntegration: act1('adopt', () => set({ state: 'integrated' })),
     joinDivergentIntegration: act1('join', () => merge = attempt({ state: 'ready', resultHead: merged, ...world.joined })),
-    openDivergentIntegration: act1('folder', () => undefined), ...world.api,
+    openDivergentIntegration: act1('folder', () => undefined),
+    startCardMerge: act1('begin', (_input: { cardId: string }): CardMerge | null => {
+      queue = queue.filter(item => item.cardId !== 'card'); merge = null;
+      const begun = { branch: 'main', open: ['src/menu.ts'], whole: [], worked: false, ...world.begun };
+      state.shown = diff({ ...state.shown, open: true, fingerprint: 'f2', merge: begun });
+      return begun;
+    }),
+    stopCardMerge: act1('end', (_input: { cardId: string }) => { state.shown = diff(); }), ...world.api,
   };
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('studio', studio);
@@ -143,6 +150,20 @@ describe('the way of a card into the project', () => {
     await view.press('Aktualisieren');
     expect(view.buttons()).toEqual(['Alles zeigen']);
     expect(view.calls).toEqual([]);
+  });
+
+  it('shows what the agent did as soon as it is done', async () => {
+    const view = await mount({ running: true, shown: diff({ files: [] }) });
+    expect(view.bar()).toBeNull();
+    view.state.shown = diff({ open: true, fingerprint: 'f2' });
+    await view.render(false);
+    await vi.waitFor(async () => { await act(async () => undefined); expect(view.buttons()).toEqual(['Übernehmen']); });
+    expect(view.host.querySelector('.review-diff')!.textContent).toContain('src/beds.ts');
+    // Every other change of the card leaves the comparison alone.
+    const reads = view.studio.previewCardDiff.mock.calls.length;
+    await view.render(false);
+    await view.render(true);
+    expect(view.studio.previewCardDiff).toHaveBeenCalledTimes(reads);
   });
 
   it('shows no bar while there is nothing to adopt', async () => {
@@ -372,26 +393,103 @@ describe('two states that moved apart', () => {
     expect(view.calls).toEqual(['enqueue', 'prepare']);
   });
 
-  it('names the files of a conflict and gives them to the agent as a draft, or to the person in the folder', async () => {
-    const reason = 'Resolve the listed conflicts, then stage and commit in this integration worktree.';
-    const view = await mount({ blocked: diverged, joined: { state: 'merging', resultHead: null, conflicts: ['src/menu.ts'], reason } });
+  const reason = 'Resolve the listed conflicts, then stage and commit in this integration worktree.';
+  const conflict = { blocked: diverged, joined: { state: 'merging' as const, resultHead: null, conflicts: ['src/menu.ts', 'logo.png'], reason } };
+  const list = (view: { host: HTMLElement }) => [...view.host.querySelectorAll('.adoption-more li')].map(entry => entry.textContent);
+
+  it('begins the merge for the agent, which gets the files as a draft and no Git commands to run', async () => {
+    const view = await mount({ ...conflict, begun: { whole: [{ path: 'logo.png', from: 'card' }] } });
     await view.press('Übernehmen');
     expect(view.bar()!.querySelector('[role=alert]')!.textContent).toContain('Diese Karte und main ändern dieselben Stellen.');
     expect(view.bar()!.textContent).toContain('Du schickst ihn selbst ab.');
-    expect(view.host.querySelector('.adoption-more')!.textContent).toContain('src/menu.ts');
-    expect(view.onDraft).not.toHaveBeenCalled();
-    await view.press('Ordner öffnen');
-    expect(view.studio.openDivergentIntegration).toHaveBeenCalledWith('card');
+    expect(list(view)).toEqual(['src/menu.ts', 'logo.png']);
+    expect(view.calls).not.toContain('begin');
     await view.press('Vom Agenten lösen lassen');
+    expect(view.studio.startCardMerge).toHaveBeenCalledExactlyOnceWith({ cardId: 'card' });
+    expect(view.onDraft).toHaveBeenCalledOnce();
+    const draft = view.onDraft.mock.calls[0]![0] as string;
+    expect(draft).toContain('dieselben Stellen geändert: src/menu.ts.');
+    expect(draft).toContain('nur eine Fassung: logo.png (aus der Karte).');
+    expect(draft).toContain('„git add“, „git merge“ und „git commit“ sind nicht nötig');
+    // The bar says the same as long as the marks are there, and nothing else is offered.
+    expect(view.buttons()).toEqual(['Vom Agenten lösen lassen', 'Zusammenführen abbrechen']);
+    expect(list(view)).toEqual(['src/menu.ts', 'logo.png (aus der Karte)']);
     expect(view.queue()).toEqual([]);
-    expect(view.onDraft.mock.calls[0]![0]).toContain('git merge main');
-    expect(view.onDraft.mock.calls[0]![0]).toContain('src/menu.ts');
+  });
+
+  it('goes on after the agent, saves with the first click and adopts with the second', async () => {
+    const view = await mount({ ...conflict });
+    await view.press('Übernehmen'); await view.press('Vom Agenten lösen lassen');
+    await view.render(true);
+    expect(view.bar()!.textContent).toBe('Der Agent arbeitet noch an dieser Karte.');
+    // It stopped with one place left.
+    view.state.shown = diff({ open: true, fingerprint: 'f3', merge: { branch: 'main', open: ['src/menu.ts'], whole: [], worked: true } });
+    await view.render(false); await view.press('Aktualisieren');
+    expect(view.bar()!.querySelector('[data-wrong]')!.textContent).toContain('Hier stehen noch offene Konfliktstellen. So kommt es nicht in main.');
+    expect(view.buttons()).not.toContain('Übernehmen');
+    view.state.shown = diff({ open: true, fingerprint: 'f4', merge: { branch: 'main', open: [], whole: [], worked: true } });
+    await view.press('Gelöst, weiter');
+    expect(view.bar()!.textContent).toContain('Noch nicht in mainDer Stand von main ist schon eingearbeitet.');
+    expect(view.buttons()).toEqual(['Übernehmen', 'Zusammenführen abbrechen']);
+    view.studio.prepareIntegration.mockImplementation(async () => { view.calls.push('prepare'); return row({ state: 'ready', sourceHead: 'd'.repeat(40) }); });
+    view.calls.length = 0;
+    await view.press('Übernehmen');
+    expect(view.studio.saveCardWork).toHaveBeenCalledExactlyOnceWith({ cardId: 'card', fingerprint: 'f4' });
+    expect(step(view)).toBe('confirm');
+    expect(view.calls).toEqual(['save', 'enqueue', 'prepare']);
+  });
+
+  it('lets a person solve it in the folder of the card without Git', async () => {
+    const openCardWorktree = vi.fn(async () => undefined);
+    const view = await mount({ ...conflict, api: { openCardWorktree } });
+    await view.press('Übernehmen'); await view.press('Selbst lösen');
+    expect(view.onDraft).not.toHaveBeenCalled();
+    expect(view.host.querySelector('.adoption-more')!.textContent).toContain('Oder selbst: im Ordner die markierten Stellen bearbeiten und speichern.');
+    await view.press('Ordner öffnen');
+    expect(openCardWorktree).toHaveBeenCalledWith({ projectId: 'project', cardId: 'card' });
+  });
+
+  it('stops the merge at once, or asks first when somebody already worked on it', async () => {
+    const merge = { branch: 'main', open: ['src/menu.ts'], whole: [], worked: false };
+    const view = await mount({ shown: diff({ open: true, merge }) });
+    await view.press('Zusammenführen abbrechen');
+    expect(view.studio.stopCardMerge).toHaveBeenCalledExactlyOnceWith({ cardId: 'card' });
+    expect(view.buttons()).toEqual(['Übernehmen']);
+    view.state.shown = diff({ open: true, fingerprint: 'f5', merge: { ...merge, worked: true } });
+    await view.press('Aktualisieren'); await view.press('Zusammenführen abbrechen');
+    expect(view.bar()!.textContent).toContain('Was schon gelöst ist, verschwindet dann aus dem Ordner der Karte.');
+    expect(view.studio.stopCardMerge).toHaveBeenCalledOnce();
+    await view.press('Zurück');
+    expect(view.buttons()).toEqual(['Vom Agenten lösen lassen', 'Zusammenführen abbrechen']);
+    await view.press('Zusammenführen abbrechen'); await view.press('Zusammenführen abbrechen');
+    expect(view.studio.stopCardMerge).toHaveBeenCalledTimes(2);
+  });
+
+  it('offers no way back for a merge that an agent committed with open places', async () => {
+    const view = await mount({ shown: diff({ open: true, merge: { branch: 'main', open: ['src/menu.ts'], whole: [], worked: true, committed: true } }) });
+    expect(view.bar()!.textContent).toContain('Hier stehen noch offene Konfliktstellen. So kommt es nicht in main.');
+    expect(view.buttons()).toEqual(['Vom Agenten lösen lassen']);
+  });
+
+  it('says why the merge could not begin or stop, and offers another try', async () => {
+    const view = await mount({ ...conflict, api: { startCardMerge: vi.fn().mockRejectedValue(Error('Auf dieser Karte oder im Ziel-Checkout läuft noch ein Agent.')) } });
+    await view.press('Übernehmen'); await view.press('Vom Agenten lösen lassen');
+    expect(step(view)).toBe('stuck');
+    expect(view.onDraft).not.toHaveBeenCalled();
+    expect(view.buttons()).toContain('Erneut prüfen');
+  });
+
+  it.each([['marks', { open: ['src/menu.ts'], whole: [] }], ['a file of one side', { open: [], whole: [{ path: 'logo.png', from: 'project' as const }] }]])('does not go on by itself with %s, also when the adoption was begun on another page', async (_, left) => {
+    const view = await mount({ goOn: true, shown: diff({ open: true, files: [], merge: { branch: 'main', worked: false, ...left } }) });
+    await vi.waitFor(async () => { await act(async () => undefined); expect(view.onGoingOn).toHaveBeenCalledOnce(); });
+    expect([step(view), view.calls]).toEqual(['open', []]);
+    if (left.whole.length) expect([view.buttons(), list(view)]).toEqual([['Übernehmen', 'Zusammenführen abbrechen'], ['logo.png (aus main)']]);
   });
 
   it('still shows a conflict when the card is opened again', async () => {
     const view = await mount({ queue: [row({ state: 'blocked', reason: diverged })], merge: attempt({ conflicts: ['src/menu.ts'] }) });
     expect(step(view)).toBe('merge');
-    expect(view.buttons()).toEqual(['Vom Agenten lösen lassen', 'Abbrechen']);
+    expect(view.buttons()).toEqual(['Vom Agenten lösen lassen', 'Selbst lösen', 'Abbrechen']);
     expect(view.calls).toEqual([]);
   });
 
@@ -477,6 +575,8 @@ it('sends the result of a member to the team review and reads nothing local for 
 
 it.each(['de', 'en', 'fr', 'zh-CN', 'ru'] as const)('fills in names and scripts in %s', language => {
   const t = adoptionText(language);
-  for (const key of ['open', 'confirm', 'joined', 'passed', 'adopted', 'testing', 'fixDraft', 'order', 'conflicts', 'mergeDiff'] as const) expect(t(key, 'verify')).toContain('verify');
-  expect(t('conflictDraft', 'main', 'src/menu.ts')).toMatch(/git merge main.*src\/menu\.ts/);
+  for (const key of ['open', 'confirm', 'joined', 'passed', 'adopted', 'testing', 'fixDraft', 'order', 'conflicts', 'mergeDiff', 'joinDraftWhole', 'fromCard'] as const) expect(t(key, 'verify')).toContain('verify');
+  for (const key of ['joinDraft', 'joinedHere', 'marksLeft'] as const) expect(t(key, 'main')).toContain('main');
+  expect(t('joinDraftMarks', 'main', 'src/menu.ts')).toMatch(/src\/menu\.ts.*<<<<<<<.*\|\|\|\|\|\|\|.*=======.*main/);
+  expect(t('joinDraftEnd')).toMatch(/git add.*git merge.*git commit/);
 });

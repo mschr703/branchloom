@@ -71,6 +71,8 @@ export function containsKnownCredential(text: string): boolean {
  */
 export function scanTeamMemberCommittedContent(input: {
   worktreePath: string; baseCommit: string; headCommit: string;
+  /** The commit is ready, but its branch does not point to it yet. It only will once nothing is found here. */
+  notYetHead?: true;
 }): MemberContentScan {
   if (!input || !input.worktreePath || !HASH.test(input.baseCommit) || !HASH.test(input.headCommit)) {
     throw new Error('Invalid Git content scan input.');
@@ -117,7 +119,7 @@ export function scanTeamMemberCommittedContent(input: {
     git(['cat-file', '-e', `${input.baseCommit}^{commit}`]);
     git(['cat-file', '-e', `${input.headCommit}^{commit}`]);
     const currentHead = git(['rev-parse', '--verify', 'HEAD^{commit}']).toString('ascii').trim();
-    if (currentHead.toLowerCase() !== input.headCommit.toLowerCase()) {
+    if (!input.notYetHead && currentHead.toLowerCase() !== input.headCommit.toLowerCase()) {
       add('[history]', 'invalid-history'); return finish();
     }
     const ancestor = spawnSync('git', ['merge-base', '--is-ancestor', input.baseCommit, input.headCommit], {

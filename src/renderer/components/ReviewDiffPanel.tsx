@@ -303,13 +303,13 @@ export function DiffComparison<P extends DiffPreview>({ title, hint, source, sco
   </section>;
 }
 
-export function ReviewDiffPanel({ cardId, projectId, focusComment, ref, onShown }: { cardId: string; projectId?: string; focusComment?: { id: string; token: number } | null;
+export function ReviewDiffPanel({ cardId, projectId, round, focusComment, ref, onShown }: { cardId: string; projectId?: string; /** Another number reads the comparison again in place. */ round?: number; focusComment?: { id: string; token: number } | null;
   ref?: Ref<{ showAll: () => void }>; onShown?: (preview: CardDiffPreview | null) => void }) {
   const language = useUiLanguage(), t = reviewDiffText(language);
   const source = useMemo(() => ({
     read: (view: CardDiffView) => window.studio.previewCardDiff(cardId, view),
     expand: (input: Omit<ExpandCardDiff, 'cardId'>) => window.studio.expandCardDiff({ cardId, ...input }),
-  }), [cardId]);
+  }), [cardId, round]);
   const describe = ({ scope, sourceHead, baseHead, targetBranch, head, untracked }: CardDiffPreview) => ({
     summary: scope === 'base' ? t('fromBase', targetBranch ?? t('baseBranch'), baseHead.slice(0, 8))
       : scope === 'working' ? t('fromWorking', sourceHead.slice(0, 8), head.subject)

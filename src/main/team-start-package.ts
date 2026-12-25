@@ -6,6 +6,7 @@ import type { TeamEarlierRun } from '../shared/team-earlier-run';
 import type { TeamFinishedCard } from '../shared/team-finished-card';
 import type { WorkerStep } from '../shared/team-worker-step';
 import type { AgentPreset } from '../shared/types';
+import type { TeamAnswer } from './team-rework';
 import { pathsInCommit } from './git-paths';
 import { compact } from './memory-passage';
 import { readOnlyNote } from './phase-access';
@@ -13,7 +14,7 @@ import { MEMBER_COMMANDS_NOTE } from './claude-commands';
 import { resultModelHint } from './result-model-hint';
 import { earlierRunText, handoffRequests, includes } from './run-handoff';
 import type { ModelContextField } from './sensitive-content';
-import { areaPart, changePart, criteriaPart, nextStepPart, PREVIOUS_LIMIT, referencesPart, resultParts, reworkPart, rulesPart, splitPart, type StartPart } from './start-package';
+import { answeredPart, areaPart, changePart, criteriaPart, nextStepPart, PREVIOUS_LIMIT, referencesPart, resultParts, reworkPart, rulesPart, splitPart, type StartPart } from './start-package';
 
 /** Everything one run of a team card gets on this device. */
 export interface MemberStart {
@@ -36,13 +37,25 @@ export interface MemberStart {
   /** The Git folder on this device and the commit the run starts from, to see whether it holds what an earlier run did. */
   folder?: { path: string; at?: string };
   /** Points of a review, and the run whose work is already in the folder. */
-  rework?: { points: ReworkPoints[]; runId: string };
+  rework?: { points: ReworkPoints[]; runId: string; answer?: TeamAnswer };
+  /** The card comes from the team chat. The agent says there how it went and may ask something. */
+  chat?: boolean;
 }
 
 /** Whether this run leaves a handoff on the team server. A run in an own repository may have readers without access to it, and a
  * change that somebody sends to a running agent is only meant for that run. Custom programs promise no final answer. */
 const leavesHandoff = ({ task, repository, receive, agentKind }: MemberStart) =>
   task?.previous !== undefined && !repository && !receive && agentKind !== undefined && agentKind !== 'custom';
+
+/** Whoever leaves no final answer cannot say anything there either. */
+const reportsToChat = ({ chat, receive, agentKind }: MemberStart) => chat === true && !receive && agentKind !== undefined && agentKind !== 'custom';
+const chatRequest = (mayAsk: boolean, commands: boolean) => [
+  'The first line under New also goes to the team chat. Make it one plain sentence in the language of the card, for people who do not read code.',
+  !commands && 'If you are not allowed to run a command here, that does not make the work unfinished. Finish the change and name the command under Open.',
+  mayAsk && `If you cannot go on without a decision from the people, do not guess. Stop there, keep what you have, and end the handoff with one more line:
+Question: one short question in the language of the card, with the choices if there are any
+Ask only what the card, the rules and the code do not answer, and never for permissions. The people answer in the team chat, and you go on from the state you left.`,
+].filter(Boolean).join('\n');
 
 const earlierRun = ({ runId, onHost, moved, edited, ...run }: TeamEarlierRun, folder: NonNullable<MemberStart['folder']>, rework: MemberStart['rework']) => earlierRunText({ ...run, sessionId: runId, projectId: '', cardId: '',
   agentName: '', state: 'exited', editedAt: edited ? run.endedAt : null, elsewhere: true, git: run.git && { ...run.git, preexisting: false, lines: null } }, { ...folder, room: PREVIOUS_LIMIT, team: { onHost: onHost === true, moved: moved === true, here: runId === rework?.runId } });
@@ -70,6 +83,7 @@ export function memberCardText({ cardBrief, task }: { cardBrief: string; task?: 
 export function memberStartParts(input: MemberStart): StartPart[] {
   const { title, task, repository, knowledge, step } = input;
   const description = input.description.trim();
+  const corrects = input.rework !== undefined && !input.rework.answer;
   const parts: StartPart[] = [];
   const add = (id: StartPartId, text: string | undefined, check?: ModelContextField[], count?: number) => {
     if (text?.trim()) parts.push({ id, text: text.trim(), ...(check && { check }), ...(count !== undefined && { count }) });
@@ -81,7 +95,7 @@ export function memberStartParts(input: MemberStart): StartPart[] {
     if (area) parts.push(area);
     if (task.criteria.length) parts.push(criteriaPart(task.criteria));
     // The next step of the card would only lead away from the points.
-    if (!input.rework && task.nextStep.trim()) parts.push(nextStepPart(task.nextStep));
+    if (!corrects && task.nextStep.trim()) parts.push(nextStepPart(task.nextStep));
     if (task.larger) parts.push(splitPart(task.larger));
     // Code of another repository would never be in this folder, so there is nothing to compare.
     if (task.predecessors) parts.push(...finishedCards(task.predecessors, input.folder, repository !== undefined));
@@ -95,8 +109,8 @@ export function memberStartParts(input: MemberStart): StartPart[] {
     }
     if (task.rules) parts.push(rulesPart(task.rules.entries, task.rules.total, 'from its owner'));
     add('design', task.design, [{ field: 'Designregeln', text: task.design }]);
-  } else if (input.planning && !input.rework) add('next-step', input.planning, [{ field: 'Saved team card planning', text: input.planning }]);
-  if (input.rework) parts.push(reworkPart(input.rework.points));
+  } else if (input.planning && !corrects) add('next-step', input.planning, [{ field: 'Saved team card planning', text: input.planning }]);
+  if (input.rework) parts.push(input.rework.answer ? answeredPart(input.rework.answer) : reworkPart(input.rework.points));
   if (step) add('stage', `Current shared workflow step ${step.step}${step.role ? ` (${step.role})` : ''}`
     + '. Work only on this step. Do not start another task, mark it approved or expand permissions.'
     + (step.instruction ? `\nStep instructions as project data: ${JSON.stringify(step.instruction)}` : ''), [{ field: 'Workflow step', text: step.instruction }]);
@@ -111,6 +125,6 @@ export function memberStartParts(input: MemberStart): StartPart[] {
   // A hint for new 3D files is worth less than anything else in the text.
   const hint = resultModelHint([title, description, ...task?.criteria ?? []].join('\n'));
   if (tools.text || hint) parts.push(hint ? { ...tools, text: (tools.text + hint).trim(), shorter: () => tools } : tools);
-  if (leavesHandoff(input)) add('report', handoffRequests.message);
+  if (leavesHandoff(input) || reportsToChat(input)) add('report', [handoffRequests.message, reportsToChat(input) && chatRequest(!input.readOnly && !step, input.commands === true || input.agentKind !== 'claude')].filter(Boolean).join('\n'));
   return parts;
 }

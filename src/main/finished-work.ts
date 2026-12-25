@@ -10,7 +10,7 @@ import { cardBase } from './git-defaults';
 import { verifiedCardWorktreePath } from './git-worktree';
 import { cardSessionOccupied } from './local-session-occupancy';
 import { countNewLines, readNumstat } from './run-git-lines';
-import { beforeSaves, RUN_SAVE, savedContents } from './run-saves';
+import { BEFORE_FOLDER_SAVE, beforeSaves, RUN_SAVE, savedContents } from './run-saves';
 import type { StudioStore } from './store';
 
 const execFileAsync = promisify(execFile);
@@ -147,15 +147,17 @@ export async function finishedWork(store: StudioStore, cardId: string, deadlineM
     const prefix = (await read(project.path, 'rev-parse', '--show-prefix')).trim();
     const now = await revision(read, root, 'rev-parse', '--verify', 'HEAD');
     const head = range.end ?? now;
-    let { base, mixed } = range;
+    let { base, mixed } = range, joined = '';
     if (!base) {
       const target = cardBase(store, project.id, cardId)?.commit ?? await revision(read, project.path, 'rev-parse', '--verify', 'HEAD');
-      base = await revision(read, root, 'merge-base', target, head);
+      // What an open merge brings in from the project is not the work of the card.
+      joined = range.end ? '' : (await read(root, 'rev-parse', '--quiet', '--verify', 'MERGE_HEAD').catch(() => '')).trim();
+      base = await revision(read, root, 'merge-base', target, head, ...(joined ? [joined] : []));
       // After a take-over both branches meet at the end. The start of the first run still tells the change.
       if (base === head && range.first) base = range.first;
     }
     if (base !== head) {
-      await read(root, 'merge-base', '--is-ancestor', base, head);
+      if (!joined) await read(root, 'merge-base', '--is-ancestor', base, head);
       // A merge brings in work of others.
       if (own && base === range.first) mixed ||= (await read(root, 'rev-list', '--count', '--min-parents=2', `${base}..${head}`, '--')).trim() !== '0';
     }
@@ -172,7 +174,10 @@ export async function folderWork(cardId: string, folder: string, base: string, d
     if (relative(await realpath(folder), await realpath(root))) return { missing: 'unreadable' };
     await read(root, 'merge-base', '--is-ancestor', base, now);
     const mixed = (await read(root, 'rev-list', '--count', '--min-parents=2', `${base}..${now}`, '--')).trim() !== '0';
-    return await changeOf(read, { cardId, scope: 'card-worktree', root, prefix: '', base, now, end: null, mixed, earlier: false }, signal);
+    // Saving the open files for the way to the team does not make other work of them.
+    const before = (await read(root, 'rev-parse', '--quiet', '--verify', BEFORE_FOLDER_SAVE).catch(() => '')).trim();
+    const saved = !!before && await read(root, 'merge-base', '--is-ancestor', before, now).then(() => true, () => false);
+    return await changeOf(read, { cardId, scope: 'card-worktree', root, prefix: '', base, now, end: null, mixed, earlier: false, ...(saved && { unsaved: before }) }, signal);
   } catch { return { missing: 'unreadable' }; }
 }
 

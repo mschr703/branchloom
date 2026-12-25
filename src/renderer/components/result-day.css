@@ -1,0 +1,100 @@
+.result-pages, .result-day { min-width: 0; }
+.result-day { max-width: 1240px; margin-inline: auto; container: result-day / inline-size; }
+.result-day > header ~ *, .project-result-content .result-day > p { margin-top: 24px; }
+.result-day > header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; }
+.project-result-content .result-day h3 { flex: 1 1 320px; font-size: 24px; font-weight: 600; line-height: 1.25; letter-spacing: -.02em; font-variant-numeric: tabular-nums; text-wrap: balance; }
+/* Only this part is announced, so the heading stays a heading. */
+.project-result-content .result-day h3 > span { margin: 0; color: inherit; font: inherit; }
+.result-day-tools, .result-day-periods { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.result-day-periods { gap: 2px; }
+.result-day-periods button {
+  min-height: 34px; padding: 4px 10px; color: var(--muted); background: transparent; border: 1px solid transparent; border-radius: 6px; font: inherit; font-size: 13px; cursor: pointer;
+}
+.result-day-periods button:hover { color: var(--text); background: var(--surface-2); }
+.result-day-periods button[aria-pressed=true] { color: var(--text); background: var(--surface-2); border-color: var(--border); font-weight: 550; }
+
+/* The three numbers are the page in short. Everything below explains one of them. */
+.result-day-numbers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-block: 1px solid var(--border); }
+.result-day-numbers button {
+  position: relative; display: flex; align-items: baseline; gap: 12px; min-width: 0; padding: 14px 20px 16px; color: var(--text); background: transparent; border: 0; border-radius: 0;
+  font: inherit; text-align: start; cursor: pointer; transition: background-color 120ms ease;
+}
+.result-day-numbers button + button { border-inline-start: 1px solid var(--border); }
+.result-day-numbers button b { font-size: 40px; font-weight: 600; line-height: 1; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.result-day-numbers button span { min-width: 0; font-size: 15px; font-weight: 500; }
+.result-day-numbers button:enabled:hover { background: var(--surface-2); }
+.result-day-numbers button:disabled { color: var(--muted); cursor: default; opacity: 1; }
+.result-day-numbers button:enabled[data-group=needs] b { color: var(--focus); }
+.result-day-numbers button::after { content: ''; position: absolute; inset: auto 0 -1px; height: 3px; background: var(--focus); transform: scaleX(0); transition: transform 180ms ease-out; }
+.result-day-numbers button[aria-pressed=true]::after { transform: none; }
+.result-day-numbers button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+
+.result-day-sections, .result-day-sections > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px; align-items: start; }
+.project-result-content .result-day h4 { margin: 0 0 10px; color: var(--text); font-size: 15px; font-weight: 600; }
+.result-day-sections section > ul { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.result-day-sections section > .text-button { margin: 8px 0 0 -8px; }
+.result-day-sections article { display: grid; gap: 14px 24px; padding: 18px 20px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
+.result-day-sections section[data-group=others] article { background: transparent; }
+.result-day-sections h5 { margin: 0; font-size: 17px; font-weight: 600; line-height: 1.35; letter-spacing: -.01em; overflow-wrap: anywhere; }
+.result-day-question { display: flex; gap: 9px; }
+.result-day-question svg { flex: none; margin-top: 3px; color: var(--focus); }
+.project-result-content .result-day-meta { display: flex; flex-wrap: wrap; gap: 0 12px; margin-top: 4px; min-width: 0; color: var(--muted); font-size: 13px; line-height: 1.5; font-variant-numeric: tabular-nums; }
+.result-day-meta > * { min-width: 0; overflow-wrap: anywhere; }
+
+.result-points { display: grid; gap: 4px; max-width: 72ch; margin: 0; padding-inline-start: 18px; list-style: disc; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.result-points li::marker { color: var(--muted); }
+.result-day-sections article .result-points { margin-top: 12px; }
+.project-result-content .result-day-teaser { margin-top: 10px; color: var(--soft); font-size: 14px; overflow-wrap: anywhere; }
+.result-day-open { margin-top: 14px; }
+.result-day-open > b { font-size: 13px; font-weight: 600; color: var(--muted); }
+.result-day-sections article .result-day-open .result-points { margin-top: 2px; }
+.project-result-content .result-day-state { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 14px; color: var(--soft); font-size: 13px; }
+.result-day-state > span, .result-proof { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.result-day-state svg, .result-proof svg { flex: none; }
+.result-proof { color: var(--positive); }
+.result-proof[data-passed=false] { color: var(--danger); }
+.result-day-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; }
+
+.result-day-pictures { display: flex; gap: 10px; align-self: start; padding: 0; color: var(--muted); background: transparent; border: 0; font: inherit; font-size: 13px; text-align: start; cursor: zoom-in; }
+.result-day-pictures > span { display: grid; gap: 4px; flex: 1; min-width: 0; max-width: 240px; }
+.result-picture { display: block; aspect-ratio: 16 / 10; overflow: hidden; background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; }
+.result-picture img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.result-day-pictures:hover .result-picture { border-color: var(--muted); }
+
+.result-day-row {
+  display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 0 12px; width: 100%; padding: 11px 12px; color: var(--text); background: transparent;
+  border: 1px solid transparent; border-radius: 8px; font: inherit; font-size: 14px; line-height: 1.45; text-align: start; cursor: pointer;
+}
+.result-day-row:hover { background: var(--surface-2); }
+.result-day-row > :is(svg, .result-agent-working) { margin-top: 3px; }
+.result-day-row > span:last-child { display: grid; min-width: 0; }
+.result-day-row b { font-weight: 570; overflow-wrap: anywhere; }
+.result-day-row .result-day-meta { margin-top: 1px; }
+.result-day-task { display: -webkit-box; overflow: hidden; color: var(--soft); font-size: 13px; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; }
+.result-day-sections section:is([data-group=running], [data-group=done]) > ul { gap: 2px; margin-inline: -12px; }
+.result-day-earlier .text-button, .result-day-list { margin-inline-start: -8px; }
+.result-day svg[data-stage] { color: var(--muted); }
+.result-day svg:is([data-stage=review], [data-stage=ready], [data-stage=queued], [data-stage=integrating]) { color: var(--focus); }
+.result-day svg:is([data-stage=blocked], [data-stage=checkFailed]) { color: var(--warning); }
+.result-day svg[data-stage=failed] { color: var(--danger); }
+.result-day svg:is([data-stage=adopted], [data-stage=closed], [data-stage=local], [data-stage=ended]) { color: var(--positive); }
+
+@container result-day (min-width: 900px) {
+  .result-day-sections:has(> div + div) { grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); gap: 40px; }
+}
+@container result-day (min-width: 620px) {
+  .result-day-sections article:has(> .result-day-pictures) { grid-template-columns: minmax(0, 1fr) minmax(0, 300px); }
+}
+@container result-day (max-width: 560px) {
+  .project-result-content .result-day h3 { font-size: 21px; }
+  .result-day-numbers button { display: grid; gap: 6px; padding: 12px 10px 14px; }
+  .result-day-numbers button b { font-size: 32px; }
+  .result-day-numbers button span { font-size: 13px; line-height: 1.3; }
+  .result-day-sections article { padding: 16px; }
+  .result-day button[type], .result-day .board-filter-options > summary { min-height: 44px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* A number that changes under the eyes of the person says so once. */
+  :root:not([data-motion='reduced']) .result-day-numbers b { animation: result-in 200ms ease-out; }
+}
+@media (prefers-reduced-motion: reduce) { .result-day .result-agent-working { animation: none; } }

@@ -87,6 +87,13 @@ it('does not infer progress, worker identity or duplicate current runs from a st
   expect(result.find(item => item.id === 'event-3')?.at).toBe(origin - 1_000);
 });
 
+it('calls the end of a run stopped once somebody had asked for it', () => {
+  const end = (events: Parameters<typeof page>[0]) => projectHistory({ ...page(events), active }, board, memberId, 0).find(item => item.id === 'event-3');
+  const start = event(1, 'running', -80), stop = event(2, 'stop_requested', -4, { actorId: 'manager', actorName: 'Alex' });
+  expect(end([start, stop, event(3, 'failed', -1)])).toMatchObject({ title: 'Auf Wunsch gestoppt', tone: 'attention' });
+  expect(end([start, event(3, 'failed', -1)])).toMatchObject({ title: 'Fehler gemeldet', tone: 'failed' });
+});
+
 it('advances freshness from the coordinator clock even if a local clock is far ahead', () => {
   const current = (elapsed: number) => projectHistory({ ...page([event(1, 'running', -3)]),
     active: { ...active, runs: [running] } }, board, memberId, elapsed);
@@ -538,6 +545,17 @@ it('previews the latest own success for a card outside the last five project res
   expect(onOpenCard).toHaveBeenCalledExactlyOnceWith('shop');
   for (const call of [api.openTeamMemberWorktree, api.prepareTeamMemberResultShare, api.sendTeamMemberResultShare])
     expect(call).not.toHaveBeenCalled();
+});
+
+it('shows the files of a run that made no commit, and says who saves them', async () => {
+  const api = resultStudio();
+  api.previewTeamMemberResult.mockResolvedValue({ ...previewData, headCommit: previewData.baseCommit, commitCount: 0, commits: [],
+    open: { paths: ['src/local.ts'], more: false, seen: '5'.repeat(40) } });
+  await mount(api);
+  await click(find('.tpa-inspect'));
+  expect(find('dialog')?.textContent).toContain('src/local.ts');
+  expect(find('dialog')?.textContent).toContain('Branchloom sichert diese Dateien');
+  expect(find('dialog')?.textContent).not.toContain('Keine Commits');
 });
 
 it('withdraws the preview on an active run, newer event, ambiguous actor, mismatched result or permission loss', async () => {

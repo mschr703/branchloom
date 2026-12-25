@@ -34,16 +34,18 @@ export const FINAL_ANSWER = 16_000;
 /** These programs end a run nobody watches with a message of their own, apart from everything else they write. */
 export const leavesFinalMessage = (kind: AgentPreset['kind'], mode: 'interactive' | 'one-shot' | undefined) => mode === 'one-shot' && (kind === 'codex' || kind === 'claude');
 
+/** The results page shows this to people who do not read code. Exact names belong under "Use". */
+const plainNews = `one short sentence for non-programmers in the task's language: what works now. Then up to 3 lines with "- ": what exactly is new. No names from code`;
 /** What to ask for at the start. Whoever leaves no final message has the local question tool. */
 export const handoffRequests = {
   message: `Before you finish, end your final message with a short handoff for whoever continues (above a completion marker, if one is asked for):
 Handoff
-New: what is different now
+New: ${plainNews}
 Use: what to know when building on it, with exact names and limits
 Checked: what you checked, with the result
-Open: what is missing
+Open: what is still missing, one plain line each
 Only facts, no list of files, at most ${HANDOFF_LIMIT} characters. Leave out lines without content.`,
-  tool: `Before you finish, leave a short handoff for whoever continues: POST {"handoff":{"new":"what is different now","use":"what to know when building on it, with exact names and limits","checked":"what you checked, with the result","open":"what is missing"}} to the question tool above, without requestId and question. Only facts, no list of files, at most ${HANDOFF_LIMIT} characters together. Leave out empty fields. A later one replaces it.`,
+  tool: `Before you finish, leave a short handoff for whoever continues: POST {"handoff":{"new":"…","use":"what to know when building on it, with exact names and limits","checked":"what you checked, with the result","open":"what is still missing, one plain line each"}} to the question tool above, without requestId and question. Write "new" as ${plainNews}. Only facts, no list of files, at most ${HANDOFF_LIMIT} characters together. Leave out empty fields. A later one replaces it.`,
 } as const;
 
 const heading = /^[\s#*_-]*handoff[\s*_:]*$/i;
@@ -72,6 +74,16 @@ export function readHandoff(message: string | null | undefined): { notes: Handof
     notes[field] = `${notes[field]}\n${(found ? found[2]! : line).trim()}`.trim();
   }
   return hasText(notes) ? { notes, rest: lines.slice(0, at).join('\n').trim() } : null;
+}
+
+const question = /^[\s*_-]*question[\s*_]*:[\s*_]*(.*)$/i;
+/** What an agent asks the team at the very end of its handoff. The line also stays part of the notes, so whoever continues sees it. */
+export function handoffQuestion(message: string | null | undefined, most: number): string | null {
+  const lines = (message ?? '').replace(/\r\n?/g, '\n').replace(markers, '').split('\n'), at = lines.map(line => question.test(line)).lastIndexOf(true);
+  if (at < 0 || !lines.slice(0, at).some(line => heading.test(line))) return null;
+  const rest = lines.slice(at + 1), next = rest.findIndex(line => label.test(line));
+  const text = safeReportText([question.exec(lines[at]!)![1]!, ...(next < 0 ? rest : rest.slice(0, next))].join('\n').trim());
+  return text ? clip(text, most) : null;
 }
 
 function save(store: StudioStore, sessionId: string, notes: HandoffNotes, bare = false): void {
@@ -151,6 +163,16 @@ function rows(store: StudioStore, where: string, value: string, limit: number): 
       preexisting: row.preexisting_changes === 1, files: JSON.parse(row.files_json) as string[], fileCount: row.file_count,
       lines: row.added === null ? null : { added: row.added, removed: row.removed! } } };
   });
+}
+
+/** What these runs left, for the page that shows many cards at once. */
+export function handoffNotes(db: Database.Database, sessionIds: readonly string[]): Map<string, { notes: HandoffNotes; bare?: true }> {
+  const found = db.prepare('SELECT session_id, notes_json FROM run_handoffs WHERE session_id IN (SELECT value FROM json_each(?))')
+    .all(JSON.stringify(sessionIds)) as Array<{ session_id: string; notes_json: string }>;
+  return new Map(found.map(({ session_id, notes_json }) => {
+    const { bare, ...notes } = JSON.parse(notes_json) as HandoffNotes & { bare?: true };
+    return [session_id, { notes, ...(bare && { bare }) }];
+  }));
 }
 
 /** The last runs of a card that left something, newest first. */

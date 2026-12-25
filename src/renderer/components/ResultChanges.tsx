@@ -5,7 +5,7 @@ import type { LanguagePreference } from '../language';
 import { useAdoption } from '../use-adoption';
 import { AdoptionBar } from './AdoptionBar';
 import { DiffComparison, ReviewDiffPanel } from './ReviewDiffPanel';
-import { resultReviewText } from './result-review-language';
+import { countText, resultReviewText } from './result-review-language';
 
 /** What was committed during one run, also after its card was adopted or its folder is gone. */
 export function RunChanges({ projectId, sessionId, language }: { projectId: string; sessionId: string; language: LanguagePreference }) {
@@ -30,18 +30,25 @@ export function RunChanges({ projectId, sessionId, language }: { projectId: stri
 }
 
 /** The same steps as on the card, without leaving the result. The person asked for it already, so Git is checked once everything is on screen. */
-export function ResultAdoption({ projectId, cardId, language, onAdopted, onCancel, onCard, onDraft }: {
+export function ResultAdoption({ projectId, cardId, language, showCode, onAdopted, onCancel, onCard, onDraft }: {
   projectId: string; cardId: string; language: LanguagePreference; onAdopted: () => void; onCancel: () => void;
+  /** Whoever does not read code gets it folded, right under the question. */
+  showCode: boolean;
   /** The agent of the card is only there. The text waits in its prompt and nothing is sent. */
   onCard?: () => void; onDraft?: (text: string) => void;
 }) {
   const [shown, setShown] = useState<CardDiffPreview | null>();
   const [round, setRound] = useState(0);
+  const [code, setCode] = useState(showCode);
   const diff = useRef<{ showAll: () => void }>(null);
   const adoption = useAdoption({ projectId, cardId, shown, startAtOnce: true, reread: () => setRound(value => value + 1), onAdopted });
   return <div className="result-adoption">
-    <AdoptionBar adoption={adoption} language={language} branch={shown?.targetBranch ?? null} onShowAll={() => diff.current?.showAll()}
+    <AdoptionBar adoption={adoption} language={language} branch={shown?.targetBranch ?? null} onShowAll={() => { setCode(true); diff.current?.showAll(); }}
       onCard={onCard} onDraft={onDraft} onCancel={onCancel} />
-    {adoption.step.kind !== 'done' && !adoption.mergeDiff && <ReviewDiffPanel ref={diff} key={round} cardId={cardId} projectId={projectId} onShown={setShown} />}
+    {adoption.step.kind !== 'done' && !adoption.mergeDiff && <details className="result-code" open={code || shown === null}
+      onToggle={event => setCode(event.currentTarget.open)}>
+      <summary>{resultReviewText(language)('code')}{shown && <span>{countText('files', shown.files.length, language)}</span>}</summary>
+      <ReviewDiffPanel ref={diff} key={round} cardId={cardId} projectId={projectId} onShown={setShown} />
+    </details>}
   </div>;
 }

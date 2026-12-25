@@ -5,7 +5,7 @@ import type { TeamProjectMessage } from '../../shared/team-project-discussion';
 import { teamMentionText } from './team-mentions-language';
 import './team-mentions.css';
 
-export interface TeamPerson extends Mentionable { owner: boolean }
+export interface TeamPerson extends Mentionable { owner: boolean; /** Owner or admin. Only these can speak for the manager. */ leads?: boolean }
 
 /** Everybody in this project, for the list after an @ and for the names in messages. Without an answer only the authors are known. */
 export function useTeamPeople(active: boolean, workspaceId: string, projectId: string, memberId: string, messages: TeamProjectMessage[]): TeamPerson[] {
@@ -17,7 +17,7 @@ export function useTeamPeople(active: boolean, workspaceId: string, projectId: s
     const read = () => {
       if (document.hidden) return;
       void window.studio.teamProjectMembers({ workspaceId, projectId, expectedMemberId: memberId }).then(rows => {
-        if (live) setRoster({ key, people: rows.map(row => ({ id: row.id, name: row.displayName, owner: row.role === 'owner' })) });
+        if (live) setRoster({ key, people: rows.map(row => ({ id: row.id, name: row.displayName, owner: row.role === 'owner', leads: row.role === 'owner' || row.role === 'admin' })) });
       }).catch(() => { /* The last list stays. The chat itself reports a lost connection or access. */ });
     };
     read();

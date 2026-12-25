@@ -382,7 +382,7 @@ it('tells the person who asked where the manager runs and offers the private way
   expect(onAskPrivately).toHaveBeenCalledExactlyOnceWith('Wer baut den Hafen?', null);
   await view.type('@Manager Und wann?');
   expect(view.host.querySelector('.team-discussion-compose')!.textContent)
-    .toContain('Der Manager läuft bei Mara Lindner. Von dort kommt die Antwort, sobald jemand sie freigibt.');
+    .toContain('Der Manager läuft bei Mara Lindner. Die Antwort kommt von dort.');
   await view.key('Enter');
   expect(view.service.postTeamProjectMessage).toHaveBeenCalledTimes(1);
   expect(view.service.cloudPrivateChat).not.toHaveBeenCalled();

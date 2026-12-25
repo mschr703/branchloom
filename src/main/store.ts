@@ -109,6 +109,7 @@ import { installHiddenWhiteboardCards } from './whiteboard-hidden-cards';
 import { installReviewComments } from './diff-review';
 import { installCardAcceptance } from './card-acceptance';
 import { installCriteriaProposals } from './criteria-proposals';
+import { installManagerWatch } from './manager-watch-store';
 import { installCardSplits } from './card-split';
 import { installIdeas } from './ideas';
 import { installIdeaMatches } from './idea-matches';
@@ -390,6 +391,7 @@ export class StudioStore {
     installQaCoverage(this.db);
     installCardAcceptance(this.db);
     installCriteriaProposals(this.db);
+    installManagerWatch(this.db);
     installBoardReviews(this.db);
     installDesignChecks(this.db);
     installTeamCardReviews(this.db);

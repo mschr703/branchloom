@@ -20,6 +20,8 @@ export interface TeamFeedFact {
   cardTitle: string;
   runId: string;
   worker?: string;
+  personId?: string;
+  starting?: boolean;
   at: string;
   state: FeedState;
   label: keyof ActivityLabels;
@@ -74,7 +76,8 @@ export function teamAgentEvents(scope: Required<TeamReadScope>, events: TeamMemb
     const ended = event && closed.has(event.kind);
     const stop = run?.stopRequestedAt ?? stops.get(runId);
     let at = event?.occurredAt ?? run!.updatedAt;
-    let [state, label] = transitions[event?.kind ?? run!.state];
+    // A failure after a request to stop is what was asked for.
+    let [state, label]: Status = event?.kind === 'failed' && stop ? ['stopped', 'stopped'] : transitions[event?.kind ?? run!.state];
     if (!ended && stop) {
       if (!valid(stop)) throw Error();
       state = 'attention'; label = 'pending'; at = stop;
@@ -92,7 +95,8 @@ export function teamAgentEvents(scope: Required<TeamReadScope>, events: TeamMemb
     const reviewed = move && valid(move.movedAt) && Date.parse(move.movedAt) >= Date.parse(at);
     facts.push({
       id: ['team', workspaceId, projectId, expectedMemberId, runId, label].join(':'),
-      projectId, runId, cardId, cardTitle, worker: workers.get(runId)?.actorName, at, state, label,
+      projectId, runId, cardId, cardTitle, worker: workers.get(runId)?.actorName, personId: workers.get(runId)?.actorId, at, state, label,
+      ...((label === 'reserved' || label === 'dispatching') && { starting: true }),
       ...(reviewed && { detail: move.afterGroupCheck ? 'movedAfter' : 'moved',
         reviewMovedAt: new Date(move.movedAt).toISOString() }),
       // Active reports are read from a scoped endpoint. A deep link also needs an explicit project receipt.

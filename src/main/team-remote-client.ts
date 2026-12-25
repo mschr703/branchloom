@@ -1800,7 +1800,7 @@ export class TeamRemoteClient {
   }
 
   async postProjectMessage(input: { workspaceId: string; projectId: string; expectedMemberId: string; mutationId: string;
-    topicCardId?: string | null } & MessageText): Promise<TeamProjectMessageResult> {
+    topicCardId?: string | null } & MessageText, /** False: the caller keeps the text itself and repeats it. */ keep = true): Promise<TeamProjectMessageResult> {
     const text = input.protectedBody ?? input.body;
     if (!UUID.test(input.projectId) || !UUID.test(input.mutationId) ||
       (input.topicCardId != null && !UUID.test(input.topicCardId)) ||
@@ -1809,7 +1809,7 @@ export class TeamRemoteClient {
       throw new Error('Invalid team project message.');
     const session = await this.discussionSession(input);
     // A protected text never waits on this device. An older version would find it there and send it openly.
-    const outbox = input.protectedBody === undefined ? this.messageOutbox : null;
+    const outbox = keep && input.protectedBody === undefined ? this.messageOutbox : null;
     if (outbox === undefined) throw new Error('Protected team project message storage is unavailable.');
     if (this.messageSending.has(input.mutationId)) throw new Error('Team project message is already being sent.');
     if (this.messageDiscarding.has(input.mutationId)) throw new Error('Team project message is being discarded.');
@@ -1820,7 +1820,7 @@ export class TeamRemoteClient {
         body: text.trim(), memberId: session.memberId });
       const value = record(await this.discussionRequest(input,
         `/v1/projects/${input.projectId}/discussion/messages`, {
-          mutationId: input.mutationId, ...(outbox ? { body: text } : { protectedBody: text }), topicCardId: input.topicCardId ?? null }, 15_000, session));
+          mutationId: input.mutationId, ...(input.protectedBody === undefined ? { body: text } : { protectedBody: text }), topicCardId: input.topicCardId ?? null }, 15_000, session));
       if (!value || typeof value.repeated !== 'boolean')
         throw new Error('Coordinator returned an invalid team project message result.');
       const message = checkedTeamProjectMessage(value.message, input.projectId);
@@ -2037,7 +2037,8 @@ export class TeamRemoteClient {
   }
 
   async createCard(input: { workspaceId: string; projectId: string; expectedMemberId?: string; columnId: string; title: string;
-    mutationId: string; details?: TeamCardDetails }): Promise<{ cardId: string; repeated: boolean }> {
+    mutationId: string; details?: TeamCardDetails }, /** False: the caller keeps the command itself and repeats it. */ keep = true): Promise<{ cardId: string; repeated: boolean }> {
+    const outbox = keep ? this.cardCreateOutbox : undefined;
     if (![input.projectId, input.columnId, input.mutationId].every((id) => UUID.test(id)) ||
       typeof input.title !== 'string' || !input.title.trim() || input.title.length > 160 ||
       /[\x00-\x1f\x7f]/.test(input.title)) throw new Error('Invalid team card creation.');
@@ -2047,7 +2048,7 @@ export class TeamRemoteClient {
     const session = await this.cardCreationSession(input);
     const scope = { workspaceId: input.workspaceId, projectId: input.projectId,
       memberId: session.memberId, mutationId: input.mutationId };
-    if (this.cardCreateOutbox) await this.cardCreateOutbox.enqueue({ ...scope,
+    if (outbox) await outbox.enqueue({ ...scope,
       columnId: input.columnId, title: input.title.trim(), cardId: null, ...details });
     let response: unknown;
     try { response = await this.authenticated(input.workspaceId,
@@ -2055,9 +2056,9 @@ export class TeamRemoteClient {
         title: input.title.trim(), mutationId: input.mutationId, ...details }, MAX_RESPONSE, session.memberId, 15_000, session); }
     catch (error) {
       // HTTP 400, 413 and a missing label are definitive rejections: the server transaction never created a card.
-      if (this.cardCreateOutbox && error instanceof Error &&
+      if (outbox && error instanceof Error &&
         ['Coordinator request failed (HTTP 400).', CARD_DETAILS_TOO_LARGE, PROJECT_LABEL_REFUSED.changed].includes(error.message))
-        await this.cardCreateOutbox.reject(scope);
+        await outbox.reject(scope);
       throw error;
     }
     await this.checkoutSession(input.workspaceId, session);
@@ -2065,8 +2066,8 @@ export class TeamRemoteClient {
     if (!value || typeof value.cardId !== 'string' || !UUID.test(value.cardId) ||
       typeof value.repeated !== 'boolean')
       throw new Error('Coordinator returned an invalid team card creation result.');
-    if (this.cardCreateOutbox) {
-      await this.cardCreateOutbox.confirm(scope, value.cardId);
+    if (outbox) {
+      await outbox.confirm(scope, value.cardId);
       await this.checkoutSession(input.workspaceId, session);
     }
     return { cardId: value.cardId, repeated: value.repeated };

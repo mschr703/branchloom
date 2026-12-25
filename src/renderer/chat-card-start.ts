@@ -1,0 +1,60 @@
+import type { CollaborativeTeamBoard } from '../main/team-remote-client';
+import { runRights } from '../shared/agent-run-rights';
+import type { TeamMemberWorkerResult } from '../main/team-member-worker';
+import type { AgentPreset } from '../shared/types';
+import { boardPreferenceStorage } from './board-view-preference';
+import { readMemberAgentPreference } from './member-agent-preference';
+import { memberStart, teamAgentOf } from './team-card-agent-view';
+import { readsOnly } from './team-phase-view';
+import { areaConflict } from './team-work-areas';
+import type { LanguagePreference } from './language';
+
+export interface ChatStartScope { workspaceId: string; projectId: string; memberId: string }
+type Card = CollaborativeTeamBoard['cards'][number];
+
+/** The agent that a click in the chat starts, or nothing where the person has to look at the card first. */
+export function chatStartAgent(board: CollaborativeTeamBoard, card: Card, agents: readonly AgentPreset[], preferred: string | null) {
+  if (card.workflowStep || readsOnly(board.columns, card.columnId)) return;
+  const start = memberStart(agents.filter(agent => agent.enabled), preferred, null, teamAgentOf(board, card));
+  return start.profile && !start.missing && !start.several && !start.differs
+    ? { agentId: start.profile.id, ...(start.profile.kind !== 'custom' && start.model && { model: start.model }), ...(start.effort && { effort: start.effort }) } : undefined;
+}
+
+/** What this device already knows about starting an agent in this project. Folder and agent are chosen once, on a card. */
+export async function readChatStart({ workspaceId, projectId, memberId }: ChatStartScope) {
+  const [setup, agents, commands] = await Promise.all([window.studio.teamAgentSetup({ workspaceId, projectId, expectedMemberId: memberId }), window.studio.agents(),
+    typeof window.studio.claudeCommands === 'function' ? window.studio.claudeCommands(projectId) : null]);
+  return { folder: setup.ready && !!setup.checkoutPath, agents, preferred: readMemberAgentPreference(boardPreferenceStorage(), workspaceId, projectId, memberId), commands };
+}
+
+const askedKey = ({ workspaceId, projectId, memberId }: ChatStartScope) => `branchloom:chat-commands:${[workspaceId, projectId, memberId].map(encodeURIComponent).join(':')}`;
+/** In a team Claude Code only changes files until this person decides otherwise. Without a word about it they would wonder why it never tests anything. */
+export function asksForCommands(scope: ChatStartScope, { agents, commands }: Pick<Awaited<ReturnType<typeof readChatStart>>, 'agents' | 'commands'>, agentId: string): boolean {
+  const agent = agents.find(item => item.id === agentId);
+  if (!agent || !commands?.shared || commands.allowed || runRights(agent, true).type !== 'commands') return false;
+  try { return !boardPreferenceStorage()?.getItem(askedKey(scope)); } catch { return false; }
+}
+/** Saves the decision for this project on this computer. It can be changed in the project options. */
+export async function decideCommands(scope: ChatStartScope, allowed: boolean): Promise<void> {
+  if (allowed) await window.studio.setClaudeCommands({ projectId: scope.projectId, shared: true, allowed });
+  try { boardPreferenceStorage()?.setItem(askedKey(scope), 'asked'); } catch { /* Then the question comes once more. */ }
+}
+
+/** Starts the agent of this device on a card. `look` means that the card shows something the person should see before. */
+export async function startFromChat({ workspaceId, projectId, memberId }: ChatStartScope, board: CollaborativeTeamBoard, card: Card, language: LanguagePreference,
+  onStarted: (ended: Promise<Pick<TeamMemberWorkerResult, 'startError'>>) => void): Promise<'started' | 'look'> {
+  const known = await readChatStart({ workspaceId, projectId, memberId });
+  const choice = known.folder && chatStartAgent(board, card, known.agents, known.preferred);
+  if (!choice) return 'look';
+  const request = { workspaceId, projectId, cardId: card.id, expectedRevision: card.revision, expectedMemberId: memberId, agentId: choice.agentId };
+  const [preview, overview, notes] = await Promise.all([window.studio.previewTeamMemberStart(request),
+    window.studio.teamManagerCoordination({ workspaceId, projectId, expectedMemberId: memberId, includeWorkAreas: true }),
+    window.studio.teamCardReferences({ workspaceId, expectedMemberId: memberId, request: { action: 'list', projectId } })]);
+  // A note is no task. Otherwise code of an earlier card may be missing, the text may be too long or somebody else may work in the same place.
+  if (notes?.items.some(item => item.id === card.id)) return 'look';
+  if (preview && (preview.surplus > 0 || preview.missingCode.some(item => !item.accepted))) return 'look';
+  const areas = overview.workAreas;
+  if (areas?.lists.some(list => areaConflict(list, board, language, areas.canManage)?.cards.some(item => item.id === card.id))) return 'look';
+  onStarted(window.studio.startTeamMemberAgent({ ...request, ...choice }));
+  return 'started';
+}

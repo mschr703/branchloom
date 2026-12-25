@@ -21,10 +21,11 @@ export function watchTeamProject(workspaceId: string, projectId: string, onNews:
 }
 
 /** Reads again soon after a change in the project. The first read belongs to the caller. A hidden window waits until it is seen. */
-export function useTeamProjectNews(workspaceId: string, projectId: string, read: () => void) {
+export function useTeamProjectNews(workspaceId: string, projectId: string, read: () => void, active = true) {
   const latest = useRef(read);
   useLayoutEffect(() => { latest.current = read; });
   useEffect(() => {
+    if (!active) return;
     let last = performance.now(), connected = false, missed = false;
     let waiting: ReturnType<typeof setTimeout> | undefined;
     const look = () => {
@@ -48,5 +49,5 @@ export function useTeamProjectNews(workspaceId: string, projectId: string, read:
       document.removeEventListener('visibilitychange', back);
       window.removeEventListener('focus', back);
     };
-  }, [workspaceId, projectId]);
+  }, [workspaceId, projectId, active]);
 }

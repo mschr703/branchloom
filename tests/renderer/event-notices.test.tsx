@@ -52,7 +52,7 @@ describe('event notices in the notification centre', () => {
     await show();
     const panel = settings();
     expect([...panel.querySelectorAll('tbody th')].map((item) => item.firstChild!.textContent)).toEqual(['Rückfrage von einem Agenten', 'Agentenlauf fehlgeschlagen',
-      'Prüfung fehlgeschlagen', 'Ablauf wartet auf dich', 'Agent ohne neue Ausgabe', 'Plan ist fertig', 'Karte ist frei', 'Agentenlauf beendet']);
+      'Prüfung fehlgeschlagen', 'Ablauf wartet auf dich', 'Der Manager hat etwas gefunden', 'Agent ohne neue Ausgabe', 'Plan ist fertig', 'Karte ist frei', 'Agentenlauf beendet']);
     expect([...panel.querySelectorAll<HTMLInputElement>('tbody input')].every((item) => !item.checked)).toBe(true);
     expect([...panel.querySelectorAll<HTMLSelectElement>('tbody select')].every((item) => item.value === 'off')).toBe(true);
     expect(save).not.toHaveBeenCalled();

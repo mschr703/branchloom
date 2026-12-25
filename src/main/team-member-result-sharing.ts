@@ -5,6 +5,7 @@ import type { TeamMemberDevice } from './team-member-device';
 import { discardPreparedMemberBundle, prepareTeamMemberBundle } from './team-member-bundle';
 import type { MemberBundleIdentity, PendingTeamMemberBundle, TeamMemberBundleOutboxStore } from './team-member-bundle-outbox';
 import { previewTeamMemberResult } from './team-member-result-preview';
+import { RESULT_CHANGED, saveOpenMemberResult } from './team-member-result-saving';
 import type { TeamRemoteClient } from './team-remote-client';
 import type { MemberTransferManifest, MemberTransferReceipt } from './team-member-transfer-store';
 import type { TeamMemberRunSummary } from './team-workspace';
@@ -24,6 +25,12 @@ export interface MemberResultTarget {
   runId: string;
 }
 
+/** What the member looked at: the last commit, and `open.seen` of the preview as long as there are files without one. */
+export interface PrepareMemberResult extends MemberResultTarget {
+  confirmedHeadCommit: string;
+  confirmedOpen?: string;
+}
+
 export interface MemberResultTransferTarget extends MemberResultTarget {
   transferId: string;
 }
@@ -38,6 +45,7 @@ export interface TeamMemberResultSharingDependencies {
   /** Optional seams for deterministic tests; production uses the Git helpers above. */
   buildBundle?: typeof prepareTeamMemberBundle;
   inspect?: typeof previewTeamMemberResult;
+  save?: typeof saveOpenMemberResult;
   discardBundle?: typeof discardPreparedMemberBundle;
   readBundle?: typeof readFile;
 }
@@ -126,35 +134,43 @@ export class TeamMemberResultSharing {
     return (await this.saved(input))?.manifest ?? null;
   }
 
-  /** The first deliberate click packages the exact inspected HEAD and saves it before any upload. */
-  async prepare(input: MemberResultTarget & { confirmedHeadCommit: string }): Promise<MemberTransferManifest> {
+  /** The first deliberate click packages exactly what was inspected and saves it before any upload. Open files become a commit first. */
+  async prepare(input: PrepareMemberResult): Promise<MemberTransferManifest> {
     checkedTarget(input);
-    if (typeof input.confirmedHeadCommit !== 'string' || !HASH.test(input.confirmedHeadCommit)) {
+    if (typeof input.confirmedHeadCommit !== 'string' || !HASH.test(input.confirmedHeadCommit) ||
+      (input.confirmedOpen !== undefined && (typeof input.confirmedOpen !== 'string' || !HASH.test(input.confirmedOpen)))) {
       throw new Error('Invalid inspected member result HEAD.');
     }
-    const key = this.runKey(input);
+    const key = this.runKey(input), head = `${input.confirmedHeadCommit}:${input.confirmedOpen ?? ''}`;
     const active = this.preparations.get(key);
     if (active) {
-      if (active.head !== input.confirmedHeadCommit) {
+      if (active.head !== head) {
         throw new Error('Wait for the current member package preparation before inspecting a changed HEAD.');
       }
       return active.promise;
     }
     const task = this.prepareOnce(input).finally(() => { this.preparations.delete(key); });
-    this.preparations.set(key, { head: input.confirmedHeadCommit, promise: task });
+    this.preparations.set(key, { head, promise: task });
     return task;
   }
 
-  private async prepareOnce(input: MemberResultTarget & { confirmedHeadCommit: string }): Promise<MemberTransferManifest> {
+  private async prepareOnce(input: PrepareMemberResult): Promise<MemberTransferManifest> {
     const run = await this.currentRun(input);
+    let head = input.confirmedHeadCommit;
     const inspect = this.deps.inspect ?? previewTeamMemberResult;
-    const preview = inspect({ run, worktreeBase: this.deps.worktreeBase });
-    if (!preview.eligibleForContentReview || preview.headCommit !== input.confirmedHeadCommit) {
-      throw new Error('The local result changed after inspection. Inspect it again before sharing.');
+    let preview = inspect({ run, worktreeBase: this.deps.worktreeBase });
+    if (!preview.eligibleForContentReview || preview.headCommit !== head || preview.open?.seen !== input.confirmedOpen) {
+      throw new Error(RESULT_CHANGED);
     }
     const existing = await this.saved(input);
+    // A pending package holds an older state then, and only the member may give it up.
+    if (preview.open && !existing) {
+      head = (this.deps.save ?? saveOpenMemberResult)({ run, worktreeBase: this.deps.worktreeBase, headCommit: head, seen: preview.open.seen });
+      preview = inspect({ run, worktreeBase: this.deps.worktreeBase });
+      if (!preview.eligibleForContentReview || preview.headCommit !== head || preview.open) throw new Error(RESULT_CHANGED);
+    }
     if (existing) {
-      if (existing.manifest.headCommit !== input.confirmedHeadCommit ||
+      if (preview.open || existing.manifest.headCommit !== head ||
         existing.manifest.baseCommit !== run.baseCommit) {
         throw new Error('Another package for this run is pending. Cancel it before preparing a changed result.');
       }
@@ -166,7 +182,7 @@ export class TeamMemberResultSharing {
     }
     const build = this.deps.buildBundle ?? prepareTeamMemberBundle;
     const prepared = await build({ run, worktreeBase: this.deps.worktreeBase,
-      appDataDirectory: this.deps.appDataDirectory, confirmedHeadCommit: input.confirmedHeadCommit });
+      appDataDirectory: this.deps.appDataDirectory, confirmedHeadCommit: head });
     try {
       const current = await this.currentRun(input);
       const after = inspect({ run: current, worktreeBase: this.deps.worktreeBase });

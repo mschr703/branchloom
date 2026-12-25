@@ -143,7 +143,9 @@ export interface TrelloIdeaComparison {
 }
 export interface TrelloBoardSummary { id: string; name: string }
 export interface TrelloConnectionStatus { connected: boolean; memberName: string | null }
-export interface WorktreeReview { cardId: string; path: string; branch: string; targetPath: string; targetBranch: string | null; sourceHead: string; targetHead: string; sourceStatus: string[]; targetStatus: string[]; uncommittedStat: string; committedStat: string; ahead: number; behind: number; canFastForward: boolean; blockers: string[]; previewToken: string }
+export interface WorktreeReview { cardId: string; path: string; branch: string; targetPath: string; targetBranch: string | null; sourceHead: string; targetHead: string; sourceStatus: string[]; targetStatus: string[]; uncommittedStat: string; committedStat: string; ahead: number; behind: number; canFastForward: boolean; blockers: string[]; previewToken: string;
+  /** Commit that is being merged into the folder of the card right now. */
+  mergeHead?: string }
 export interface PrDraftPreview { cardId: string; sourceHead: string; targetHead: string; text: string; reportCount: number }
 
 export type TeamDraftWindowEvent = { watchId: string; event: import('../main/team-remote-client').TeamDraftStreamEvent }
@@ -346,6 +348,8 @@ export interface StudioAPI {
   /** The Windows build, such as 19045 for Windows 10. Null on other systems. */
   windowsBuild(): number | null;
   cloudPrivateChat(input: import('./cloud-private-chat').PrivateChatRequest): Promise<import('./cloud-private-chat').PrivateChatView | null>;
+  teamChatManager(input: import('./team-chat-manager').TeamChatManagerRequest): Promise<import('./team-chat-manager').TeamChatManagerView>;
+  teamChatAgent(input: import('./team-chat-agent').TeamChatAgentRequest): Promise<import('./team-chat-agent').TeamChatAgentView>;
   deviceManagerSettings(input: import('./device-manager').DeviceManagerScope): Promise<import('./device-manager').DeviceManagerSettings>;
   saveDeviceManager(input: import('./device-manager').SaveDeviceManager): Promise<import('./device-manager').DeviceManagerSettings>;
   previewDeviceManager(input: import('./device-manager').DeviceManagerRequest): Promise<import('./device-manager').DeviceManagerPreview>;
@@ -383,7 +387,7 @@ export interface StudioAPI {
   teamMemberRunForCard(input: { workspaceId: string; projectId: string; cardId: string }): Promise<import('../main/team-workspace').TeamMemberRunSummary | null>;
   requestTeamMemberRunStop(input: { workspaceId: string; projectId: string; runId: string; mutationId: string }): Promise<{ run: import('../main/team-workspace').TeamMemberRunSummary; repeated: boolean }>;
   previewTeamMemberResult(input: { workspaceId: string; projectId: string; cardId: string; runId: string; expectedMemberId?: string }): Promise<import('../main/team-member-result-preview').TeamMemberResultPreview>;
-  prepareTeamMemberResultShare(input: { workspaceId: string; projectId: string; cardId: string; runId: string; confirmedHeadCommit: string }): Promise<import('../main/team-member-transfer-store').MemberTransferManifest>;
+  prepareTeamMemberResultShare(input: { workspaceId: string; projectId: string; cardId: string; runId: string; confirmedHeadCommit: string; confirmedOpen?: string }): Promise<import('../main/team-member-transfer-store').MemberTransferManifest>;
   pendingTeamMemberResultShare(input: { workspaceId: string; projectId: string; cardId: string; runId: string }): Promise<import('../main/team-member-transfer-store').MemberTransferManifest | null>;
   sendTeamMemberResultShare(input: { workspaceId: string; projectId: string; cardId: string; runId: string; transferId: string }): Promise<import('../main/team-member-transfer-store').MemberTransferReceipt>;
   checkTeamMemberResultShareReceipt(input: { workspaceId: string; projectId: string; cardId: string; runId: string; transferId: string }): Promise<import('../main/team-member-transfer-store').MemberTransferReceipt | null>;
@@ -744,6 +748,12 @@ export interface StudioAPI {
   createCardSplit(input: import('./card-split').CardSplitInput & { token: string; confirm: boolean }): Promise<import('./card-split').CardSplitResult>;
   cardCriteria(cardId: string): Promise<CardCriterion[]>;
   criteriaOverview(input: import('./criteria-proposals').CriteriaRequest): Promise<import('./criteria-proposals').CriteriaOverview>;
+  managerWatch(projectId: string): Promise<import('./manager-watch').WatchOverview>;
+  saveManagerWatch(input: import('./manager-watch').WatchRequest): Promise<import('./manager-watch').WatchOverview>;
+  stopManagerWatch(projectId: string): Promise<import('./manager-watch').WatchOverview>;
+  lookManagerWatch(input: import('./manager-watch').WatchLook): Promise<import('./manager-watch').WatchOverview>;
+  readManagerWatch(input: { projectId: string; upTo: number }): Promise<void>;
+  cardWatchCheck(cardId: string): Promise<import('./manager-watch').CardWatchCheck | null>;
   proposeCriteria(input: import('./criteria-proposals').CriteriaQuestion): Promise<import('./criteria-proposals').CriteriaAnswer>;
   acceptCriteria(input: import('./criteria-proposals').CriteriaAcceptance): Promise<void>;
   dismissCriteria(input: { projectId: string; cardIds: string[] }): Promise<void>;
@@ -1030,6 +1040,8 @@ export interface StudioAPI {
   enqueueIntegration(cardId: string): Promise<IntegrationItem>;
   /** Commits the open work of a card on its own branch, so that it can be adopted. */
   saveCardWork(input: import('./integration-queue').SaveCardWork): Promise<import('./integration-queue').SavedCardWork>;
+  startCardMerge(input: { cardId: string }): Promise<import('./diff-review').CardMerge | null>;
+  stopCardMerge(input: { cardId: string }): Promise<void>;
   /** Takes a card out of the line that is not adopted yet. Nothing in Git changes. */
   withdrawIntegration(cardId: string): Promise<void>;
   /** Gives a place back that was only taken to look at the card. Answers whether there was one. */

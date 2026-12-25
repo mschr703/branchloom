@@ -42,13 +42,14 @@ function Worktree({ preview }: { preview: TeamMemberResultPreview }) {
         <bdi>{commit.subject || t.noSubject}</bdi><ChangelogRevision hash={commit.hash} />
       </div>)}
       {preview.commitsTruncated && <p>{t.loaded} · {preview.commits.length}</p>}
-      {preview.eligibleForContentReview === true && <>
-        <h4>{t.files} · {preview.changedPaths.length}</h4>
-        {preview.changedPaths.map(path => <div className="cl-file" key={path}>
-          <FileCode2 size={15} aria-hidden="true" /><code>{path}</code>
-        </div>)}
-      </>}
-    </> : <p>{t.noCommits}</p>}
+    </> : !preview.open && <p>{t.noCommits}</p>}
+    {preview.eligibleForContentReview === true && <>
+      <h4>{t.files} · {preview.changedPaths.length}</h4>
+      {preview.open && <p>{t.openFiles}</p>}
+      {preview.changedPaths.map(path => <div className="cl-file" key={path}>
+        <FileCode2 size={15} aria-hidden="true" /><code>{path}</code>
+      </div>)}
+    </>}
     <p>{t.private}</p>
   </>;
 }

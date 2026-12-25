@@ -71,7 +71,10 @@ function completedWorker(code: number, available = vi.fn(async () => true)) {
 it.each([[-1, null], [256, null], [0xc000013a, null], [255, 255]])(
   'reports platform exit %i as a confirmed failure with a portable code or null', async (actual, expected) => {
     const f = completedWorker(actual!);
-    await expect(f.execute()).resolves.toMatchObject({ state: 'failed', exitCode: expected, reportConfirmed: true });
+    const result = await f.execute();
+    expect(result).toMatchObject({ state: 'failed', exitCode: expected, reportConfirmed: true });
+    // Nobody stopped it.
+    expect(result.stopped).toBeUndefined();
     expect(f.beforeSend).toMatchObject([{ state: 'failed', exitCode: expected, runId: f.run.id, changedPaths: ['result.json'] }]);
     expect(f.send.mock.calls.map(([r]) => [r.state, r.expectedMemberId])).toEqual([
       ['running', f.run.actorId], ['failed', f.run.actorId],

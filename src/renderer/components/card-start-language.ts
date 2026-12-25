@@ -23,6 +23,7 @@ export const startPhrases = phraseBook({
   Abnahmekriterien: ['Acceptance criteria', 'Critères d’acceptation', '验收标准', 'Критерии приёмки'],
   'Schritt im Workflow': ['Workflow step', 'Étape du workflow', '工作流步骤', 'Шаг рабочего процесса'],
   'Punkte der Prüfung': ['Points of the review', 'Points de la vérification', '检查的要点', 'Замечания проверки'],
+  'Antwort aus dem Team-Chat': ['Answer from the team chat', 'Réponse du chat d’équipe', '团队聊天中的回答', 'Ответ из чата команды'],
   'Geplanter Schritt': ['Planned step', 'Étape prévue', '计划步骤', 'Запланированный шаг'],
   'Teil einer größeren Karte': ['Part of a larger card', 'Partie d’une carte plus grande', '属于一张更大的卡片', 'Часть большей карточки'],
   'Grund der Änderung': ['Reason for the change', 'Raison de la modification', '更改原因', 'Причина изменения'],
@@ -80,7 +81,7 @@ export const startPhrases = phraseBook({
 
 type Key = keyof typeof startPhrases.book;
 const names = { title: 'Titel', area: 'Bereich und Labels', description: 'Beschreibung', conversation: 'Frühere Nachrichten', 'own-task': 'Dein Text für diesen Start',
-  criteria: 'Abnahmekriterien', stage: 'Schritt im Workflow', rework: 'Punkte der Prüfung', 'next-step': 'Geplanter Schritt', split: 'Teil einer größeren Karte',
+  criteria: 'Abnahmekriterien', stage: 'Schritt im Workflow', rework: 'Punkte der Prüfung', 'team-answer': 'Antwort aus dem Team-Chat', 'next-step': 'Geplanter Schritt', split: 'Teil einer größeren Karte',
   predecessors: 'Ergebnisse der Vorgängerkarten', 'missing-code': 'Fehlender Code', previous: 'Früherer Lauf dieser Karte', change: 'Grund der Änderung',
   handoff: 'Übergabe vom letzten Agenten', findings: 'Offene Befunde', answers: 'Deine Antworten', references: 'Dateien, Ordner und Links', rules: 'Projektregeln',
   repository: 'Regeln des Repositorys', role: 'Rolle des Agenten', design: 'Designregeln', wireframe: 'Freigegebener Entwurf', 'api-contract': 'API-Vertrag', components: 'Komponenten',

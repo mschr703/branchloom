@@ -831,7 +831,7 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
             canPlanProject={!archived && !planningLimitation(admin, selectedProject)} onPlanApplied={refreshMembers}
             deviceMode={deviceManager && !managerOffline ? 'inline' : undefined} deviceDeputy={deputy.acting}
             deviceDeputyRevision={deputy.acting ? deputy.current?.revision : undefined}
-            onDeviceManager={() => { if (allowLeave()) setWorkArea('manager'); }} onOpenCard={onOpenCard} onRecheck={refreshMembers}
+            onDeviceManager={() => { if (allowLeave()) setWorkArea('manager'); }} onOpenCard={onOpenCard && (id => onOpenCard(id))} onRecheck={refreshMembers}
             onPrivateWork={setPrivateWork} onQuestionWork={setQuestionWork} onAskPrivately={archived ? undefined : onAskManager}
             onManagerNavigate={!archived && !managerOffline ? onManagerNavigate : undefined}
             topicCards={board?.cards.map(({ id, title }) => ({ id, title })) ?? []}

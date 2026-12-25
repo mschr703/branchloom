@@ -63,19 +63,19 @@ async function changeOf(work: FinishedWork, file: FinishedFile): Promise<string 
 }
 
 /** Small files stay whole. What they leave over goes to the larger ones. */
-function fairPart(sizes: number[]): number {
-  let room = MAX_CHANGE, left = sizes.length;
+function fairPart(sizes: number[], all: number): number {
+  let room = all, left = sizes.length;
   for (const size of [...sizes].sort((a, b) => a - b)) {
     if (size > room / left) return Math.floor(room / left);
     room -= size; left--;
   }
-  return MAX_CHANGE;
+  return all;
 }
 
 export const largestFirst = (a: FinishedFile, b: FinishedFile) => b.added + b.removed - a.added - a.removed;
 
 /** The files in the order in which they get room. `nameOnly` are those nobody has to read. */
-export async function shownFiles(work: FinishedWork, files: FinishedFile[], nameOnly: (path: string) => boolean = () => false): Promise<ShownFile[]> {
+export async function shownFiles(work: FinishedWork, files: FinishedFile[], nameOnly: (path: string) => boolean = () => false, room = MAX_CHANGE): Promise<ShownFile[]> {
   const read: (ShownFile & { cut: boolean })[] = [];
   for (const file of files) {
     const note = file.status === 'deleted' ? 'deleted' : `${file.status}, +${file.added} -${file.removed}`;
@@ -90,7 +90,7 @@ export async function shownFiles(work: FinishedWork, files: FinishedFile[], name
         text: lines.map(line => line.length > MAX_LINE ? line.slice(0, MAX_LINE) + '…' : line).join('\n') });
     }
   }
-  const most = fairPart(read.filter(file => file.text).map(file => file.text.length));
+  const most = fairPart(read.filter(file => file.text).map(file => file.text.length), room);
   return read.map(({ cut, ...file }) => {
     const whole = file.text.length <= most;
     return { ...file, seen: file.seen === 'whole' && (cut || !whole) ? 'part' : file.seen,

@@ -9,7 +9,7 @@ import { endedWithoutAnswer } from '../../shared/team-manager-failures';
 import { teamPeopleText } from './team-people-language';
 import { languageLocale } from '../language';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
-import { ArrowDown, ArrowUpRight, AtSign, Bell, BellOff, Bot, Hash, LockKeyhole, MessageSquare, MessageSquarePlus, RefreshCw, Send, Settings2, UsersRound } from 'lucide-react';
+import { ArrowDown, ArrowUpRight, AtSign, Bell, BellOff, Bot, Hash, LockKeyhole, MessageSquare, MessageSquarePlus, RefreshCw, Send, Settings2, UsersRound, X } from 'lucide-react';
 import type { TeamManagerSettings } from '../../main/team-manager-settings';
 import { Portrait } from './TeamProfile';
 import { useChatPortraits } from './use-chat-portraits';
@@ -22,12 +22,18 @@ import { isManagerQuestion, markedForOwner, type TeamDiscussionCatalog, type Tea
 import { ManagerQuestions, type QuestionFocus } from './ManagerQuestions';
 import { managerDescriptionsText } from './manager-descriptions-language';
 import { MessageText, ProtectedReply } from './ProtectedReply';
+import { ModelAnswerText } from './ModelAnswerText';
 import { useTeamChatDrafts } from '../team-chat-drafts';
 import { useTeamNews } from '../team-news';
-import { MentionList, useMentionList, useTeamPeople } from './TeamMentions';
+import { MentionList, useMentionList, useTeamPeople, type TeamPerson } from './TeamMentions';
+import { AgentWords, ChatCards, ownRunOf, useChatBoard } from './ChatCards';
+import { TeamChatManagerProblem, TeamChatManagerSetup, useTeamChatManager } from './TeamChatManagerControl';
+import { chatManagerText } from './team-chat-manager-language';
 import { TeamManagerAnswer, type PreparedAnswers } from './TeamManagerAnswer';
 import { teamMentionText } from './team-mentions-language';
-import { forManager, mentions, mentionsManager, readManagerPost } from '../team-mentions';
+import { forManager, MANAGER, managerPost, mentions, mentionsManager, readManagerPost } from '../team-mentions';
+import { agentAnswer, agentVoices, readAgentAnswer, readAgentPost } from '../../shared/agent-post';
+import { readCards, withCards, type NamedCard } from '../../shared/manager-post';
 import { MAX_TEAM_CHAT_LINES, MAX_TEAM_QUESTION } from '../../shared/cloud-private-chat';
 import { questionLabel } from './manager-question-language';
 import type { TeamManagerReply } from '../../main/team-manager-replies';
@@ -106,7 +112,7 @@ type DiscussionProps = {
   onManagerNavigate?: ManagerNavigate;
   /** Opens the private conversation with the manager. */ onAskPrivately?: (question: string, cardId: string | null) => void;
   /** The team manager of this device was chosen here. */ onManagerChosen?: () => void;
-  onOpenCard?: (id: string) => void;
+  onOpenCard?: (id: string, start?: boolean) => void;
   canPlanProject?: boolean;
   onPlanApplied?: () => unknown;
   deviceDeputy?: DeputyAssignment;
@@ -133,6 +139,12 @@ export function TeamProjectDiscussion(props: DiscussionProps) {
   return <MemberDiscussion key={JSON.stringify([props.workspaceId, props.projectId, props.memberId, props.onlyCard])} {...props} />;
 }
 
+/** The manager writes through the account of an owner or admin. The line of anybody else is only their own text. */
+function managerVoice(message: TeamProjectMessage, people: readonly TeamPerson[]) {
+  const post = message.usesDescriptions ? null : readManagerPost(message.body);
+  return post && people.find(person => person.id === message.authorId)?.leads !== false ? { agent: post.agent, ...readCards(post.text) } : null;
+}
+
 function withoutManager(snapshot?: TypingSnapshot) {
   return snapshot?.activity.manager ? { ...snapshot, activity: { ...snapshot.activity, manager: false } } : snapshot;
 }
@@ -148,6 +160,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
   const language = useUiLanguage();
   const t = teamPeopleText[language];
   const mention = teamMentionText.useText();
+  const along = chatManagerText.useText();
   const describe = managerDescriptionsText.useText();
   const answerText = managerReplyLabel(language);
   const entryText = managerEntry[language];
@@ -313,6 +326,24 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
   // A mention remains an ordinary, visible message. It never makes the manager post by itself on a hosted team.
   const hosted = manager?.repliesSupported === false;
   const answersHere = hosted && managerRole && canPost && typeof window.studio.cloudPrivateChat === 'function' && window.studio.supportsDeviceManager?.() === true;
+  const chatManager = useTeamChatManager({ workspaceId, projectId, memberId }, active && answersHere && !onlyCard && !readError);
+  /** The manager of this device answers in the general channel without a click. */
+  const readsAlong = chatManager.on && !topicCardId;
+  const [settingUp, setSettingUp] = useState(false);
+  useEffect(() => { if (!answersHere || topicCardId || chatManager.on) setSettingUp(false); }, [answersHere, topicCardId, chatManager.on]);
+  const answersByItself = (message: TeamProjectMessage) => readsAlong && message.createdAt > (chatManager.view?.since ?? '');
+  const voices = new Map(messages.flatMap(message => { const voice = managerVoice(message, people); return voice ? [[message.id, voice] as const] : []; }));
+  /** Agents only speak in the general channel, where their cards come from. */
+  const agentTalk = agentVoices(topicCardId ? [] : messages);
+  const chatBoard = useChatBoard({ workspaceId, projectId, memberId }, active && !loading && !readError && (agentTalk.size > 0 || [...voices.values()].some(voice => voice.cards.length)), canPost && canUseDescriptions, agentTalk, onOpenCard);
+  /** The card whose agent gets the next message as an answer. */
+  const [answerTo, setAnswerTo] = useState<NamedCard | null>(null);
+  const waiting = answerTo && agentTalk.get(answerTo.id);
+  useEffect(() => { if (answerTo && !loading && !readError && (waiting?.post.kind !== 'question' || waiting.answer)) setAnswerTo(null); }, [answerTo, waiting?.post.kind, !waiting?.answer, loading, readError]);
+  function answerAgent(card: NamedCard) {
+    setAnswerTo(card); setError(''); setNotice('');
+    requestAnimationFrame(() => composer.current?.focus());
+  }
   // What keeps the manager of a team that runs on its owner's device from answering this person.
   const reasonOf = useTeamManagerReason();
   const managerReason = manager && !managerHostDisabled ? reasonOf(manager, { owner: canAskManager, canPropose }) : '';
@@ -323,9 +354,10 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     return owner ? mention('{0} hat noch keinen Team-Manager festgelegt.', owner.name) : mention('Der Team-Owner hat noch keinen Team-Manager festgelegt.');
   }
   // The outbox is shared with other windows. A pending send only overlays this window's draft.
-  const composerBody = pending?.topicCardId === topicCardId ? pending.body : body;
+  const composerBody = pending?.topicCardId === topicCardId ? readAgentAnswer(pending.body)?.text ?? pending.body : body;
   const trimmed = composerBody.trim();
-  const marked = canPost && !!manager && mentionsManager(composerBody) && !readManagerPost(composerBody);
+  const outgoing = answerTo ? withCards(agentAnswer(composerBody), [answerTo]) : trimmed;
+  const marked = canPost && !!manager && !answerTo && mentionsManager(composerBody) && !readManagerPost(composerBody);
   const questionLimit = hosted ? MAX_TEAM_QUESTION : 600;
   const asked = marked ? questionOf(composerBody) : '';
   const incomplete = marked && (hosted || mayAskManager) && (!asked || asked.length > questionLimit);
@@ -375,8 +407,12 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     {!managerInHeader && <span className="team-manager-heading">{!manager?.agentId && <Bot size={16} aria-hidden="true" />}{t.manager}</span>}
     {manager?.agentName && manager.agentId && <AgentSetupLine {...teamManagerSetup(manager)} />}
     {managerHostDisabled && deviceDeputy && <DeputyIdentity assignment={deviceDeputy} />}
-    {hosted && managerRole && deviceManager && <><ManagerIdentity {...deviceManager} /><span className="team-manager-where">{mention('auf diesem Gerät')}</span></>}
+    {hosted && managerRole && deviceManager && <><ManagerIdentity {...deviceManager} />{(readsAlong || !chatManager.view || topicCardId) &&
+      <span className="team-manager-where">{readsAlong ? along('liest mit') : mention('auf diesem Gerät')}</span>}</>}
     {hosted && !managerRole && <span className="team-manager-where">{owner ? mention('antwortet über {0}', owner.name) : mention('antwortet über {0}', mention('den Team-Owner'))}</span>}
+    {!topicCardId && chatManager.view && (chatManager.on ? <button type="button" disabled={busy || !!pending} onClick={() => void stopReading()}>{along('Ausschalten')}</button>
+      : !settingUp && <button type="button" className="team-chat-manager-switch" disabled={answering} onClick={() => setSettingUp(true)}>
+        <Bot size={14} aria-hidden="true" />{along('Mitlesen lassen')}</button>)}
     {hosted && (onAskPrivately || onDeviceManager) ? <button type="button" disabled={answering}
       onClick={() => onAskPrivately ? onAskPrivately('', topicCardId) : topicCardId && onDiscussCard ? onDiscussCard(topicCardId) : onDeviceManager!()}>
       <LockKeyhole size={13} aria-hidden="true" />{mention('Privat fragen')}</button>
@@ -577,7 +613,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
 
   useLayoutEffect(() => {
     if (nearBottom.current && listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight;
-  }, [messages, managerReplies, body, notice, answers, answerWorking]);
+  }, [messages, managerReplies, body, notice, answers, answerWorking, chatBoard.board, chatBoard.failures, chatBoard.deciding, chatBoard.own]);
 
   function jumpToLatest() {
     const list = listRef.current;
@@ -592,7 +628,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     event?.preventDefault();
     if (!pendingRef.current && (incomplete || (askAfter && !mayAskManager))) return;
     // The server recognises a question for the manager only at the start of a message.
-    const text = marked && hosted ? forManager(body) : body.trim();
+    const text = !body.trim() ? '' : answerTo ? outgoing : marked && hosted ? forManager(body) : body.trim();
     await post(text, askAfter || (marked && mayAskManager));
   }
 
@@ -620,9 +656,13 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
         result.message.topicCardId !== attempt.topicCardId)
         throw new Error(t.otherMessage);
       finishSend(attempt, t.sent);
+      const answered = readAgentAnswer(result.message.body), run = answered && ownRunOf(chatBoard.own, answered.card);
+      if (answered) setAnswerTo(null);
+      // Whoever answers the own agent wants it to go on.
+      if (run?.waits) chatBoard.goOn(run.cardId, result.message.id);
       const refreshed = await load();
       if (scope !== generation.current) return;
-      if (answersHere && isManagerQuestion(result.message.body)) letManagerAnswer(result.message);
+      if (answersHere && !readsAlong && isManagerQuestion(result.message.body)) letManagerAnswer(result.message);
       if (askAfter && refreshed) {
         setManagerSelected(result.message);
         setManagerQuestion(question);
@@ -631,6 +671,12 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     } catch (reason) {
       if (scope === generation.current) showFailure(reason, t.retryHint);
     } finally { if (scope === generation.current) setBusy(false); }
+  }
+  async function stopReading() {
+    const agent = deviceManager && [deviceManager.name, deviceManager.model].filter(Boolean).join(' · ');
+    try { await chatManager.send({ action: 'off' }); } catch (reason) { showFailure(reason); return; }
+    // Nobody should wait for an answer that will not come.
+    await post(managerPost(agent || MANAGER.name, along('Ich lese hier ab jetzt nicht mehr mit.')), false, false);
   }
   /** The answer appears below the question, only for this person. */
   function letManagerAnswer(message: TeamProjectMessage) {
@@ -920,6 +966,9 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
           </div>
         </div>}
         {!onlyCard && !managerInHeader && managerControl}
+        {settingUp && <TeamChatManagerSetup scope={{ workspaceId, projectId, memberId }} manager={chatManager} onManage={onDeviceManager}
+          onClose={() => setSettingUp(false)} onReady={() => { setSettingUp(false); onManagerChosen?.(); composer.current?.focus(); }} />}
+        {readsAlong && <TeamChatManagerProblem manager={chatManager} />}
         {answering && protectedDraft ? <ProtectedReply scope={{ workspaceId, projectId, expectedMemberId: memberId }} {...protectedDraft}
           ready={mayAnswer && !readError && !loading} onWork={onQuestionWork} onError={checkQuestionAccess}
           onClose={() => setProtectedDraft(undefined)}
@@ -968,7 +1017,10 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
         const open = hosted && sent?.managerAnswerId === null && !selfAnswer(sent);
         const addressed = !!sent && sent.authorId !== memberId && ((open && managerRole) ||
           (!!me && mentions(sent.protectedBody ?? sent.body, me, people)));
-        const compact = entry.kind === 'human' && previous?.kind === 'human' && !newDay &&
+        const voice = entry.kind === 'human' ? voices.get(entry.id) : undefined;
+        const agent = !voice && sent && !topicCardId ? readAgentPost(sent.protectedBody ?? sent.body) : null;
+        const toAgent = !voice && !agent && sent && !topicCardId ? readAgentAnswer(sent.protectedBody ?? sent.body) : null;
+        const compact = entry.kind === 'human' && previous?.kind === 'human' && !newDay && !voice && !agent && !voices.has(previous.id) && !readAgentPost(previous.message.protectedBody ?? previous.message.body) &&
           previous.message.authorId === entry.message.authorId &&
           Date.parse(entry.time) - Date.parse(previous.time) < 5 * 60_000;
         return <Fragment key={`${entry.kind}:${entry.id}`}>
@@ -993,14 +1045,22 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
             managerReplyId: entry.reply.id, topicCardId: entry.reply.topicCardId,
             author: entry.reply.agentName, body: entry.reply.body }) : undefined} />
         : <li tabIndex={-1} id={messageId(entry.id)}
-          className={`${entry.message.authorId === memberId ? 'is-own' : ''} ${compact ? 'is-compact' : ''} ${open && managerRole && entry.message.authorId !== memberId ? 'team-owner-question' : ''} ${addressed ? 'is-mentioned' : ''}`}>
+          className={`${voice || agent ? 'team-manager-reply' : entry.message.authorId === memberId ? 'is-own' : ''} ${compact ? 'is-compact' : ''} ${open && managerRole && entry.message.authorId !== memberId ? 'team-owner-question' : ''} ${addressed ? 'is-mentioned' : ''}`}>
         <span className="team-discussion-avatar" aria-hidden="true">
-          {image && !compact ? <Portrait value={image} /> : initials(entry.message.authorName)}
+          {voice || agent ? <Bot size={18} /> : image && !compact ? <Portrait value={image} /> : initials(entry.message.authorName)}
         </span>
-        <div className="team-discussion-entry"><div className="team-discussion-meta"><strong>{entry.message.authorId === memberId ? t.you : entry.message.authorName}</strong>
+        <div className="team-discussion-entry"><div className="team-discussion-meta"><strong>{voice ? MANAGER.name : agent ? entry.message.authorId === memberId ? along('Dein Agent') : along('Agent von {0}', entry.message.authorName) : entry.message.authorId === memberId ? t.you : entry.message.authorName}</strong>
+          {voice && <span className="team-manager-origin">{along.rich('{0} bei {1}', <bdi>{voice.agent}</bdi>, <bdi>{entry.message.authorName}</bdi>)}</span>}
+          {agent && <span className="team-manager-origin"><bdi>{agent.agent}</bdi></span>}
           <time dateTime={entry.message.createdAt} title={new Date(entry.time).toLocaleString(languageLocale(language))}>
             {clock(entry.time, language, compact)}</time></div>
-          <MessageText message={entry.message} people={people} me={memberId} />
+          {voice ? <>{voice.text && <p dir="auto"><ModelAnswerText text={voice.text} /></p>}
+            {voice.cards.length > 0 && <ChatCards cards={voice.cards} from={chatBoard} canStart={canPost && canUseDescriptions} onOpenCard={onOpenCard} onAnswer={canPost && !answering ? answerAgent : undefined} />}</>
+            : agent ? <><AgentWords voice={{ post: { ...agent, id: entry.id, by: entry.message.authorName, byId: entry.message.authorId, at: entry.time } }}
+                own={entry.message.authorId === memberId && agentTalk.get(agent.card.id)?.post.id === entry.id ? ownRunOf(chatBoard.own, agent.card) : undefined} />
+              <ChatCards cards={[agent.card]} from={chatBoard} canStart={canPost && canUseDescriptions} onOpenCard={onOpenCard} onAnswer={canPost && !answering ? answerAgent : undefined} /></>
+            : toAgent ? <><small className="team-agent-answer">{along('Antwort an den Agenten: {0}', toAgent.card.title)}</small><MessageText message={{ ...entry.message, body: toAgent.text }} people={people} me={memberId} /></>
+            : <MessageText message={entry.message} people={people} me={memberId} />}
           {entry.message.managerQuestionId && <small className="manager-question-link">
             {questionLink(entry.message.managerQuestionId, mention('Zur Frage'), q('replyTo'))}</small>}
           {entry.message.managerAnswerId ? <small className="manager-question-link">{questionLink(entry.message.managerAnswerId, mention('Zur Antwort'), q('answered'))}</small>
@@ -1010,14 +1070,14 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
               {onAskPrivately && entry.message.authorId === memberId && <> · <button type="button" className="text-button"
                 onClick={() => onAskPrivately(questionOf(entry.message.body), entry.message.topicCardId)}>{mention('Sofort privat fragen')}</button></>}</small>}
           {!answering && !readError && !entry.message.usesDescriptions && !entry.message.body.startsWith(TEAM_WHITEBOARD_AI_MESSAGE_PREFIX) && <>
-          {((answersHere && open) || (mayAnswer && entry.message.managerAnswerId === null)) && !muted && <div className="team-message-answer">
+          {((answersHere && open) || (mayAnswer && entry.message.managerAnswerId === null)) && !muted && !answersByItself(entry.message) && <div className="team-message-answer">
             {answersHere && open && !answers.some(item => item.id === entry.id) && <button type="button" className="secondary-button small"
               disabled={busy || !!pending || questionOf(entry.message.body).length > MAX_TEAM_QUESTION} onClick={() => letManagerAnswer(entry.message)}>
               <Bot size={14} aria-hidden="true" />{mention('Manager antworten lassen')}</button>}
             {mayAnswer && entry.message.managerAnswerId === null && entry.message.authorId !== memberId &&
               <button type="button" className="team-manager-ask-link" disabled={busy || !!pending || !!planningSource || muteBusy}
                 onClick={() => setQuestionFocus({ source: entry.message })}>{q('answer')}</button>}</div>}
-          {!onlyCard && (mayAskManager || canPropose || projectGoal || onDiscussMessage) && <div className="team-message-actions">
+          {!onlyCard && !voice && !agent && !toAgent && (mayAskManager || canPropose || projectGoal || onDiscussMessage) && <div className="team-message-actions">
           {onDiscussMessage && manager?.repliesSupported === false && (canAskManager || deviceDeputy) && canPost &&
             entry.message.projectId === projectId && entry.message.topicCardId === topicCardId && entry.message.body.length <= 600 &&
             <button type="button" className="team-manager-ask-link" disabled={busy || Boolean(pending) || Boolean(body)}
@@ -1071,6 +1131,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     {messages.length >= 100 ? <p className="team-discussion-limit">{t.limit}</p> : null}
     {!answering && <form className="team-discussion-compose" onSubmit={(event) => void send(event)}>
       {showActivity && <TeamTyping snapshot={showActivity} language={language} memberId={memberId} />}
+      {readsAlong && chatManager.view?.state === 'answering' && <div role="status" className="team-typing"><i aria-hidden="true"><i /><i /><i /></i><span>{along('Manager schreibt …')}</span></div>}
       {canPost ? <>
       <label className="team-compose-label" htmlFor={bodyId}>
         <UsersRound size={15} aria-hidden="true" /><span>{t.everyone}{title}</span>
@@ -1082,10 +1143,12 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
           {plan('append')}</button>
         <button className="text-button" type="button" onClick={() => setIncoming(undefined)}>{t.cancel}</button>
       </div>}
+      {answerTo && !topicCardId && <div className="team-compose-answer"><Bot size={15} aria-hidden="true" /><span>{along('Antwort an den Agenten: {0}', answerTo.title)}</span>
+        <button type="button" className="icon-button" aria-label={along('Doch nicht an den Agenten')} title={along('Doch nicht an den Agenten')} disabled={busy} onClick={() => { setAnswerTo(null); composer.current?.focus(); }}><X size={15} aria-hidden="true" /></button></div>}
       <div className="team-compose-field">
         <MentionList list={list} />
         <textarea id={bodyId} ref={composer} value={composerBody} rows={2} maxLength={MAX_BODY} {...list.field}
-          placeholder={mention('Nachricht ans Team. Mit @ sprichst du jemanden an.')} disabled={writingLocked}
+          placeholder={answerTo ? along('Deine Antwort an den Agenten') : readsAlong ? along('Der Manager liest mit. Schreib einfach, was du brauchst.') : mention('Nachricht ans Team. Mit @ sprichst du jemanden an.')} disabled={writingLocked}
           onBlur={() => { typing.current(false); list.close(); }} onSelect={list.look}
           onChange={event => {
             typing.current(!!event.currentTarget.value.trim());
@@ -1102,19 +1165,19 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
       <div className="team-discussion-compose-actions">
         <button type="button" className="team-discussion-at" aria-label={mention('Jemanden erwähnen')} title={mention('Jemanden erwähnen')}
           disabled={writingLocked} onMouseDown={event => event.preventDefault()} onClick={list.start}><AtSign size={16} aria-hidden="true" /></button>
-        {hosted && <button type="button" className="team-discussion-ask-button" aria-pressed={marked} onClick={toggleMention}
+        {hosted && !readsAlong && <button type="button" className="team-discussion-ask-button" aria-pressed={marked} onClick={toggleMention}
           disabled={writingLocked}><Bot size={16} aria-hidden="true" />{mention('Manager fragen')}</button>}
         <span>{composerBody.length > 500 ? `${composerBody.length} / ${MAX_BODY}` : mention('Enter sendet, Umschalt + Enter macht eine neue Zeile')}</span>
         {mayAskManager ? <button type="button" className="team-discussion-ask-button" aria-describedby="team-manager-disclosure"
           disabled={busy || managerBusy || loading || Boolean(readError) || Boolean(pending) || !trimmed || (marked ? incomplete : trimmed.length > 600)}
           onClick={() => void send(undefined, true)}><Bot size={16} aria-hidden="true" />{t.askManager}</button> : null}
-        <button type="submit" data-dictation-send="team" data-dictation-field={bodyId} disabled={composeLocked || !trimmed || incomplete || trimmed.length > MAX_BODY}>
+        <button type="submit" data-dictation-send="team" data-dictation-field={bodyId} disabled={composeLocked || !trimmed || incomplete || outgoing.length > MAX_BODY}>
           <Send size={15} aria-hidden="true" />{busy ? t.sending : t.send}</button></div>
-      {marked && <small className="team-manager-privacy" role="status">{!incomplete ? (hosted ? answersHere
+      {marked && <small className="team-manager-privacy" role="status">{!incomplete ? (hosted ? readsAlong ? along('Der Manager liest mit und antwortet hier im Chat, für alle sichtbar.') : answersHere
         ? mention('Dein Manager schreibt danach eine Antwort. Nur du siehst sie, bis du sie ans Team sendest.')
         : managerRole ? mention('Der Manager antwortet nur in der Windows-App. Deine Nachricht geht trotzdem ans Team.')
-          : owner ? mention('Der Manager läuft bei {0}. Von dort kommt die Antwort, sobald jemand sie freigibt.', owner.name)
-            : mention('Der Manager läuft auf dem Gerät des Owners. Von dort kommt die Antwort, sobald jemand sie freigibt.')
+          : owner ? mention('Der Manager läuft bei {0}. Die Antwort kommt von dort.', owner.name)
+            : mention('Der Manager läuft auf dem Gerät des Owners. Die Antwort kommt von dort.')
         : mayAskManager ? mention(describes ? 'Der Manager antwortet hier im Chat.' : 'Der Manager antwortet hier im Chat, für alle sichtbar.')
           : <>{managerSilence()} {mention('Deine Nachricht geht trotzdem ans Team.')}{canConfigure && managerStop === 'unset' && <button type="button" className="text-button" aria-haspopup="dialog"
             disabled={managerBusy || busy} onClick={() => setSettingsOpen(true)}>{t.chooseManager}</button>}</>)

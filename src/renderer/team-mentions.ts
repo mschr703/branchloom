@@ -1,8 +1,11 @@
+import { MANAGER_NAME, readManagerPost } from '../shared/manager-post';
 import { markedForOwner } from '../shared/team-project-discussion';
+
+export { managerPost, readManagerPost } from '../shared/manager-post';
 
 /** A mention is ordinary text, so older versions show it as well. It names a person of this project or the manager. */
 export interface Mentionable { id: string; name: string }
-export const MANAGER = { id: 'manager', name: 'Manager' } as const satisfies Mentionable;
+export const MANAGER = { id: 'manager', name: MANAGER_NAME } as const satisfies Mentionable;
 export interface MentionPart { text: string; mention?: Mentionable }
 
 const continues = /^(?:[\p{L}\p{N}_]|[-'’][\p{L}\p{N}])/u;
@@ -65,16 +68,6 @@ export function mentionMatches<T extends Mentionable>(query: string, people: rea
 export function insertMention(text: string, query: MentionQuery, person: Mentionable): { text: string; caret: number } {
   const after = text.slice(query.end), name = `@${person.name}${/^\s/.test(after) ? '' : ' '}`;
   return { text: text.slice(0, query.start) + name + after, caret: query.start + name.length + (/^\s/.test(after) ? 1 : 0) };
-}
-
-/** An answer of the manager that a person sent to the team. The first line is plain text, so older versions show it too. */
-const post = /^Manager \(([^()\r\n]{1,60})\):\n/;
-export const managerPost = (agent: string, text: string) =>
-  `${MANAGER.name} (${agent.replace(/[()\s]+/g, ' ').trim().slice(0, 60).trim() || MANAGER.name}):\n${text.trim()}`;
-/** It names the person who sent it as the author. The line only says that they used the manager. */
-export function readManagerPost(body: string): { agent: string; text: string } | null {
-  const match = post.exec(body);
-  return match && body.slice(match[0].length).trim() ? { agent: match[1]!, text: body.slice(match[0].length) } : null;
 }
 
 /** Which agent answered for the team, newest first. */
