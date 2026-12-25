@@ -30,10 +30,11 @@ const compact = (text: string) => text.replace(/\s+/g, ' ').trim();
 const safe = (text: string) => { const clean = compact(text); return clean && compact(safeReportText(clean) ?? '') === clean ? clean : ''; };
 const example = ['1 | shown | file src/shop.ts | one line of your change, copied exactly', '2 | shown | command npm test | one line it printed, copied exactly', '3 | open | what is missing or could not be checked'];
 /** The points have to be settled before the work, so this stands in the task and not only at its end. */
-export function proofRequest(asked: readonly AskedPoint[], { tool = false, studio = false } = {}): string {
+export function proofRequest(asked: readonly AskedPoint[], { tool = false, studio = false, pictures = true } = {}): string {
   const own = !asked.length, listed = asked.length && asked[0]!.criterionId === null;
   const lines = own ? example.map(line => line.replace(/^\d/, 'the point in one short sentence')) : example;
-  const rows = [...lines, studio ? `${own ? 'another point' : '4'} | shown | playtest | what you saw in the play test` : `${own ? 'another point' : '4'} | shown | picture | what your screenshot shows`];
+  const seen = studio ? 'playtest | what you saw in the play test' : pictures && 'picture | what your screenshot shows';
+  const rows = [...lines, ...(seen ? [`${own ? 'another point' : '4'} | shown | ${seen}`] : [])];
   return [own ? `Nobody has written down when this card is done. Before you start, settle on one to ${MAX_OWN_POINTS} points that follow from the task alone and that a person can see or test, in everyday words and in the task's language.`
     : listed ? ['This card is done when:', ...asked.map(({ text }, index) => `${index + 1}. ${compact(text)}`)].join('\n') : '',
   `${own ? 'At the end show' : 'Show'} for ${own ? 'each of them' : `every point ${listed ? 'of this list' : 'under "Done when"'}`} that it is done, one line each${tool ? '. Send the lines as "proof" (a list of texts) beside "handoff" in the same request' : ', right above the handoff'}:`,
@@ -62,15 +63,18 @@ export function readClaims(value: unknown): ProofClaim[] {
   });
 }
 
+export const safeClaims = (claims: readonly ProofClaim[]): ProofClaim[] =>
+  claims.map(claim => ({ ...claim, point: typeof claim.point === 'string' ? safe(claim.point) : claim.point, where: safe(claim.where), words: safe(claim.words) }));
+
 /** Without a request nobody asked for a proof. A later list replaces an earlier one, an empty one does not. */
 export function recordClaims(store: StudioStore, sessionId: string, claims: readonly ProofClaim[]): void {
-  const clean = claims.map(claim => ({ ...claim, point: typeof claim.point === 'string' ? safe(claim.point) : claim.point, where: safe(claim.where), words: safe(claim.words) }));
+  const clean = safeClaims(claims);
   if (clean.length) store.db.prepare('UPDATE run_proofs SET claims_json = ? WHERE session_id = ?').run(JSON.stringify(clean), sessionId);
 }
 
 const MIN_WORDS = 4, MIN_COMMAND = 3, MAX_CHANGE = 400_000;
 
-interface Places { files: () => Promise<FinishedWork | null>; /** Null in a terminal, whose text is never read. */ commands: CommandRun[] | null; picture: () => boolean; playtest: boolean }
+export interface Places { files: () => Promise<FinishedWork | null>; /** Null in a terminal, whose text is never read. */ commands: CommandRun[] | null; picture: () => boolean; playtest: boolean }
 
 const pathOf = (where: string) => where.replaceAll('\\', '/').replace(/^\.\//, '').replace(/:\d+(?:[-:]\d+)?$/, '');
 function fileAt(work: FinishedWork, where: string): FinishedFile | undefined {
@@ -116,6 +120,14 @@ export async function settleProof(store: StudioStore, sessionId: string): Promis
     commands: row.tells ? commandRuns(row.output) : null, picture: () => resultPictures(store, { projectId: row.projectId, runs: [{ cardId: row.cardId, runId: sessionId }] }).length > 0,
     playtest: /\d-mal getestet/.test(studioLine(row.output) ?? ''),
   };
+  const points = await lookUpPoints(asked, claims, places);
+  if (!points.length) return false;
+  store.db.prepare('UPDATE run_proofs SET points_json = ? WHERE session_id = ?').run(JSON.stringify(points), sessionId);
+  return true;
+}
+
+/** Every point that was asked for, or else those that the agent settled on itself. */
+export async function lookUpPoints(asked: readonly AskedPoint[], claims: readonly ProofClaim[], places: Places): Promise<ProofPoint[]> {
   const points: ProofPoint[] = [];
   if (asked.length) for (const [index, point] of asked.entries()) {
     const claim = [...claims].reverse().find(item => typeof item.point === 'number' ? item.point === index + 1 : compact(item.point) === compact(point.text));
@@ -124,9 +136,7 @@ export async function settleProof(store: StudioStore, sessionId: string): Promis
     const text = typeof claim.point === 'string' ? claim.point : '';
     if (text && points.length < MAX_OWN_POINTS && !points.some(point => point.text === text)) points.push({ criterionId: null, text, ...await lookUp(claim, places) });
   }
-  if (!points.length) return false;
-  store.db.prepare('UPDATE run_proofs SET points_json = ? WHERE session_id = ?').run(JSON.stringify(points), sessionId);
-  return true;
+  return points;
 }
 
 const latest = `SELECT s.card_id, p.points_json, p.session_id, s.ended_at, a.name agent_name,

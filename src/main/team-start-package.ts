@@ -11,6 +11,8 @@ import type { TeamAnswer } from './team-rework';
 import { pathsInCommit } from './git-paths';
 import { compact } from './memory-passage';
 import { readOnlyNote } from './phase-access';
+import { memberPoints } from './ready-points';
+import { proofRequest } from './run-proof';
 import { MEMBER_COMMANDS_NOTE } from './claude-commands';
 import { studioNote } from './roblox-studio';
 import { resultModelHint } from './result-model-hint';
@@ -61,7 +63,9 @@ const leavesHandoff = ({ task, repository, receive, agentKind }: MemberStart) =>
   task?.previous !== undefined && !repository && !receive && agentKind !== undefined && agentKind !== 'custom';
 
 /** Whoever leaves no final answer cannot say anything there either. */
-const reportsToChat = ({ chat, receive, agentKind }: MemberStart) => chat === true && !receive && agentKind !== undefined && agentKind !== 'custom';
+const reportsToChat = ({ chat, receive, agentKind }: Pick<MemberStart, 'chat' | 'receive' | 'agentKind'>) => chat === true && !receive && agentKind !== undefined && agentKind !== 'custom';
+/** Whoever only reads leaves nothing to look up, and a step of a workflow is not the whole card. */
+export const showsPoints = (input: Pick<MemberStart, 'chat' | 'receive' | 'agentKind' | 'readOnly' | 'step'>) => reportsToChat(input) && !input.readOnly && !input.step;
 const chatRequest = (mayAsk: boolean, commands: boolean) => [
   'The first line under New also goes to the team chat. Make it one plain sentence in the language of the card, for people who do not read code.',
   !commands && 'If you are not allowed to run a command here, that does not make the work unfinished. Finish the change and name the command under Open.',
@@ -139,6 +143,7 @@ export function memberStartParts(input: MemberStart): StartPart[] {
   // A hint for new 3D files is worth less than anything else in the text.
   const hint = resultModelHint([title, description, ...task?.criteria ?? []].join('\n'));
   if (tools.text || hint) parts.push(hint ? { ...tools, text: (tools.text + hint).trim(), shorter: () => tools } : tools);
-  if (leavesHandoff(input) || reportsToChat(input)) add('report', [handoffRequests.message, reportsToChat(input) && chatRequest(!input.readOnly && !step, input.commands === true || input.agentKind !== 'claude')].filter(Boolean).join('\n'));
+  if (leavesHandoff(input) || reportsToChat(input)) add('report', [showsPoints(input) && proofRequest(memberPoints(input), { studio: input.studio !== undefined, pictures: false }) + '\n',
+    handoffRequests.message, reportsToChat(input) && chatRequest(!input.readOnly && !step, input.commands === true || input.agentKind !== 'claude')].filter(Boolean).join('\n'));
   return parts;
 }

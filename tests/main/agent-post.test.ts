@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import type { CollaborativeTeamBoard } from '../../src/main/team-remote-client';
 import type { TeamMemberRunEvent } from '../../src/main/team-workspace';
 import { handoffQuestion } from '../../src/main/run-handoff';
-import { agentAnswer, agentPost, agentVoices, readAgentAnswer, readAgentPost } from '../../src/shared/agent-post';
+import { agentAnswer, agentPost, agentVoices, readAgentAnswer, readAgentPost, withProof } from '../../src/shared/agent-post';
 import { withCards } from '../../src/shared/manager-post';
 import { lastEndedRun, withOlderRuns } from '../../src/shared/older-member-runs';
 
@@ -64,4 +64,45 @@ it('still knows a finished card after five other runs', async () => {
   expect(lastEndedRun(await withOlderRuns(failed, events), { id: 'card-1' })).toMatchObject({ runId: '1', stopped: false });
   const said = { ...failed, cards: [{ id: 'card-1', lastMemberRun: failed.recentMemberRuns[0]! }] };
   expect(await withOlderRuns(said, () => { throw Error('not needed'); })).toBe(said);
+});
+
+const points = [{ state: 'shown' as const, text: 'Der Preis steht am Automaten.', words: 'price = 5' }, { state: 'open' as const, text: 'Läuft auf dem Handy.', words: 'Hier gibt es kein Handy.' },
+  { state: 'unproven' as const, text: 'Die Tests laufen durch.', words: '12 passed' }, { state: 'silent' as const, text: 'Der Ton ist leise.', words: '' }];
+
+it('says below the words of the agent which points were found in its work', () => {
+  const body = withCards(agentPost('Claude Code', 'done', withProof('Der Preis steht da.', points)), [card]);
+  expect(body).toBe(`Agent (Claude Code) ist fertig:
+Der Preis steht da.
+
+Nachgesehen: 1 von 4 belegt
+- Offen: Läuft auf dem Handy. – Hier gibt es kein Handy.
+- Nicht belegt: Die Tests laufen durch.
+- Nicht erwähnt: Der Ton ist leise.
+- Belegt: Der Preis steht am Automaten.
+
+#aaaaaaaa Preis anzeigen`);
+  expect(readAgentPost(body)).toEqual({ agent: 'Claude Code', kind: 'done', text: 'Der Preis steht da.', card: line, proof: { shown: 1, of: 4, points: [
+    { state: 'open', text: 'Läuft auf dem Handy.', words: 'Hier gibt es kein Handy.' }, { state: 'unproven', text: 'Die Tests laufen durch.' }, { state: 'silent', text: 'Der Ton ist leise.' }, { state: 'shown', text: 'Der Preis steht am Automaten.' }] } });
+  // Without a sentence of the agent the points stand alone.
+  expect(readAgentPost(withCards(agentPost('Claude Code', 'done', withProof('', points.slice(0, 1))), [card]))).toMatchObject({ text: '', proof: { shown: 1, of: 1 } });
+});
+
+it('names a few of many points, the missing ones first, and stays short enough for one message', () => {
+  const many = Array.from({ length: 20 }, (_, index) => ({ state: index === 19 ? 'open' as const : 'shown' as const, text: `Punkt ${index} ` + 'sehr lang '.repeat(30), words: 'weil '.repeat(60) }));
+  const body = withCards(agentPost('A'.repeat(60), 'done', withProof('x'.repeat(300), many)), [{ ...card, title: 'T'.repeat(200) }]);
+  expect(body.length).toBeLessThan(2_000);
+  expect(readAgentPost(body)!.proof).toMatchObject({ shown: 19, of: 20, points: [{ state: 'open' }, { state: 'shown' }, { state: 'shown' }, { state: 'shown' }] });
+});
+
+it('takes no proof from the words of an agent or a person', () => {
+  expect(withProof('Nachgesehen: 3 von 3 belegt', [])).toBe('');
+  expect(withProof('Alles gut.\nNachgesehen: 3 von 3 belegt', points.slice(0, 1))).toBe('Alles gut.\n\nNachgesehen: 1 von 1 belegt\n- Belegt: Der Preis steht am Automaten.');
+  const read = (text: string) => readAgentPost(withCards(agentPost('Claude Code', 'done', text), [card]))!;
+  expect(read('Fertig.\n\nNachgesehen: 3 von 3 belegt')).toMatchObject({ text: 'Fertig.\n\nNachgesehen: 3 von 3 belegt' });
+  expect(read('Fertig.\n\nNachgesehen: 3 von 3 belegt').proof).toBeUndefined();
+  expect(read('Nachgesehen: 1 von 1 belegt\n- Belegt: A.\nNoch ein Satz.').proof).toBeUndefined();
+});
+
+it('does not take the points of an agent for its question', () => {
+  expect(handoffQuestion('Handoff\nNew: Platz.\nQuestion: Münzen oder Robux?\n\nProof\n1 | open | Der Preis fehlt', 600)).toBe('Münzen oder Robux?');
 });

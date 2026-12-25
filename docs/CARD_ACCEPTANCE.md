@@ -27,7 +27,15 @@ Ein Beleg sagt, dass die Stelle da ist, nicht, dass sie gut ist. Er trägt desha
 
 Hat die Karte keine Kriterien, nimmt sich der Agent vor der Arbeit ein bis vier Punkte vor und zeigt sie am Ende genauso. Sie bleiben ein Entwurf, bis du **Als Punkte der Karte übernehmen** drückst. Der nächste Lauf spricht über dieselben Punkte.
 
-Gefragt wird nur bei Läufen auf eigenen Karten, deren letzte Nachricht Branchloom lesen kann, und bei Agenten mit dem Kartenzugang. In einem Terminal (Claude Code mit Gespräch) liest Branchloom den Text nie, dort steht bei Befehlen **Nicht nachgesehen**, und die Belege erscheinen, sobald der Lauf beendet ist. Läufe, die nur lesen, der unabhängige Review und Karten aus einer Teamvereinbarung sind ausgenommen. Text, der nach Zugangsdaten aussieht, wird nicht gespeichert.
+Gefragt wird nur bei Läufen auf eigenen Karten, deren letzte Nachricht Branchloom lesen kann, und bei Agenten mit dem Kartenzugang. In einem Terminal (Claude Code mit Gespräch) liest Branchloom den Text nie, dort steht bei Befehlen **Nicht nachgesehen**, und die Belege erscheinen, sobald der Lauf beendet ist. Läufe, die nur lesen, der unabhängige Review und Teamkarten, deren Agent nicht in den Team-Chat berichtet, sind ausgenommen. Text, der nach Zugangsdaten aussieht, wird nicht gespeichert.
+
+### Bei Teamkarten im Team-Chat
+
+Hat der Manager eine Karte im Team-Chat genannt und startet ein Mitglied dort oder an der Karte einen Agenten, geht es genauso. Die Punkte kommen von der Karte: ihre Kriterien, sonst die Zeilen unter **Fertig, wenn:** in der Beschreibung. Steht dort nichts, nimmt sich der Agent ein bis vier Punkte vor. Nachgesehen wird auf dem Gerät, auf dem er lief, denn nur dort liegen seine Dateien und Befehle.
+
+Unter seinem Beitrag steht dann zum Beispiel **2 von 3 belegt**, darunter bis zu vier Punkte, die fehlenden zuerst. Welche Datei oder welcher Befehl es war, bleibt auf dem Gerät. Für den Beitrag gilt dieselbe Regel wie für die Worte des Agenten: Darf jemand im Chat sie nicht lesen oder sehen sie nach Zugangsdaten aus, steht beides nur auf dem eigenen Gerät. Hat der Agent eine Rückfrage, scheitert er oder wird er gestoppt, gibt es keinen Beleg. Ein Mitglied mit einer älteren Fassung der App sieht dieselben Zeilen als Text.
+
+Der Manager bekommt diese Zahl mit und nennt im Chat, was noch fehlt. Er hakt nichts ab.
 
 ## Was der Manager gefunden hat
 

@@ -8,6 +8,7 @@ import { ClaudeJsonlOutput, claudeStreamArgs, streamsClaude } from '../../src/ma
 import { SessionRunner } from '../../src/main/cli';
 import { runHandoffs } from '../../src/main/run-handoff';
 import { StudioStore } from '../../src/main/store';
+import { commandRuns } from '../../src/main/stuck-runs';
 import { runLocalMemberProcess } from '../../src/main/team-member-worker';
 
 /** Shaped like the documented stream of `claude -p`. Every value is made up. */
@@ -235,14 +236,16 @@ describe('a team card run with Claude Code', () => {
   it('reads on to the end when a run shows more than the local log keeps', async () => {
     const reads = Array.from({ length: 30 }, (_, index) => [says([tool(String(index), 'Bash', { command: `cat part-${index}` })]), gives(String(index), 'line '.repeat(3_000))]).flat();
     const { root, script } = standIn(stream(start, ...reads, says([tool('last', 'Bash', { command: 'npm test' })]), gives('last', '12 passed'), done()));
-    let shown = 0;
+    let shown = 0, printed = '';
     const measured = vi.fn(), answer = vi.fn();
-    expect(await runLocalMemberProcess({ executable: process.execPath, args: [script], cwd: root, claudeJson: true, onUsage: measured, onFinalMessage: answer,
+    expect(await runLocalMemberProcess({ executable: process.execPath, args: [script], cwd: root, claudeJson: true, onUsage: measured, onFinalMessage: answer, onPrinted: text => { printed += text; },
       onEvent: ({ type, data }) => { if (type === 'output') shown += data.length; } })).toBe(0);
     expect(shown).toBeGreaterThan(256 * 1024 - 1);
     expect(shown).toBeLessThan(256 * 1024 + 20_000);
     expect(measured).toHaveBeenCalledWith({ inputTokens: 970, cachedInputTokens: 800, outputTokens: 45 }, expect.objectContaining({ reportedCost: .021 }));
     expect(answer).toHaveBeenCalledOnce();
+    // What proves a point of the card often comes at the very end.
+    expect(commandRuns(printed).at(-1)).toMatchObject({ command: 'npm test', output: ['12 passed'], good: true });
   });
 });
 

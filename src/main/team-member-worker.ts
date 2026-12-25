@@ -32,8 +32,13 @@ import type { ProjectRepository } from '../shared/project-repositories';
 import type { StartPackageReceipt, StartPartChoice } from '../shared/start-package';
 import { assertSafeModelContext } from './sensitive-content';
 import { composeStart } from './start-package';
+import { takeProof, type ProofPoint } from '../shared/run-proof';
+import { folderWork } from './finished-work';
+import { memberPoints } from './ready-points';
+import { lookUpPoints, safeClaims } from './run-proof';
+import { commandRuns } from './stuck-runs';
 import { seenPredecessorCode } from './team-predecessor-code';
-import { memberCardText, memberStartParts } from './team-start-package';
+import { memberCardText, memberStartParts, showsPoints } from './team-start-package';
 import type { FoundNeed } from '../shared/creations';
 import { readNeeds } from './need-report';
 import { FINAL_ANSWER, handoffQuestion, requestedHandoff } from './run-handoff';
@@ -55,6 +60,7 @@ import { commandLineSurplus } from './windows-command-line';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const HASH = /^[0-9a-f]{40,64}$/i;
 const RUN_HEARTBEAT_MS = 10_000;
+const MAX_PRINTED = 4_000_000;
 const AGREEMENT_TOO_LONG = 'Agent nicht gestartet. Auftrag und Team-Absprache sind zusammen zu lang. Kürze die Beschreibung der Karte.';
 
 type WorkerTarget = { workspaceId: string; projectId: string; runId: string; deviceId: string };
@@ -97,7 +103,7 @@ export interface MemberFollow {
 }
 
 /** The last words of an agent for the team chat. */
-export interface ChatReport { result: string | null; question: string | null }
+export interface ChatReport { result: string | null; question: string | null; /** What this device found for every point of the card, after the agent has ended well. */ points?: ProofPoint[] }
 
 export interface TeamMemberWorkerInput {
   /** Device-selected guidance, never provided by the project coordinator. */
@@ -312,6 +318,8 @@ export function runLocalMemberProcess(input: { executable: string; args: string[
   /** The last words of the agent: from its event stream, otherwise what a one-shot program printed. */
   onFinalMessage?: (text: string) => void;
   onClaudeSignIn?: (signIn: 'missing' | 'works') => void;
+  /** Everything it shows, also what no longer fits into the local log. */
+  onPrinted?: (text: string) => void;
   codexJson?: boolean; claudeJson?: boolean; onEvent?: (event: { type: 'state' | 'output' | 'raw'; data: string }) => void; onSpawn?: () => void;
   /** Around the start itself. Nothing may come between the process and its ID. */
   trace?: Pick<MemberRunTrace, 'launching' | 'launched'>;
@@ -346,6 +354,7 @@ export function runLocalMemberProcess(input: { executable: string; args: string[
         const data = text.slice(offset, offset + Math.min(4_096, claude || !room ? 4_096 : room));
         offset += data.length;
         const display = decoder && source === 'stdout' ? decoder.feed(data).display : data;
+        if (display) input.onPrinted?.(display);
         if (!room) continue;
         // A line of Claude Code can carry whole files that nobody sees here.
         emitted += claude ? display.length : data.length;
@@ -402,6 +411,7 @@ export function runLocalMemberProcess(input: { executable: string; args: string[
       output(stdoutUtf8.end(), 'stdout');
       output(stderrUtf8.end(), 'stderr');
       const tail = decoder?.flush().display;
+      if (tail) input.onPrinted?.(tail);
       if (spawned && decoder?.incompleteFileChange()) input.onIncompleteFileChange?.();
       try { if (spawned) input.onUsage?.(decoder?.tokenUsage() ?? null,
         decoder ? { model: null, reportedCost: null, ...claude?.receipt(), cacheWriteTokens: decoder.workCounts()?.cacheWriteTokens ?? null } : undefined); }
@@ -471,6 +481,8 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
   const target = { workspaceId: input.workspaceId, projectId: input.projectId,
     runId: run.id, deviceId: input.deviceId };
   const reportTarget = { ...target, expectedMemberId: run.actorId };
+  /** Everything this run printed here. What a command showed is looked up in it. */
+  let printed = '';
   const emit = (type: 'state' | 'output' | 'raw', data: string) => {
     try { input.onEvent?.({ type, data, actorId: run.actorId, runId: run.id }); }
     catch { /* A local view cannot change the durable run. */ }
@@ -621,6 +633,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     const revoke = () => { bridge?.revoke(run.id); if (receive) input.supplements?.close(run.id); };
     let designProofPath: string | undefined;
     let left: TeamRunNotes['notes'] | undefined;
+    let said: { message: string; report: ChatReport } | undefined, playtest = false;
     try {
       let teamEnvironment: typeof NO_TEAM_AGENT_ACCESS | undefined;
       let args = unlinkedArgs;
@@ -714,9 +727,10 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
             const { found, rest: text } = input.onMissing ? readNeeds(message) : { found: [], rest: message };
             input.onMissing?.(found);
             left = requestedHandoff(text);
-            if (talks) input.onReport?.({ result: clip(left?.new.split('\n').find(line => line.trim())?.trim() ?? '', RESULT_LENGTH) || null,
-              question: input.readOnly || step ? null : handoffQuestion(text, QUESTION_LENGTH) });
+            if (talks) said = { message: text, report: { result: clip(left?.new.split('\n').find(line => line.trim())?.trim() ?? '', RESULT_LENGTH) || null,
+              question: input.readOnly || step ? null : handoffQuestion(text, QUESTION_LENGTH) } };
           } }),
+          ...(talks && { onPrinted: (text: string) => { printed = (printed + text).slice(-MAX_PRINTED); } }),
           onUsage: (usage, receipt) => input.onUsage?.(run, usage, context, launched && { ...launched, ...receipt, model: receipt?.model ?? launched.model }), onSpawn: () => {
             left = null;
             try { input.onUsage?.(run, null, context, launched); } catch { /* Telemetry is optional. */ }
@@ -742,7 +756,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
       revoke();
       // The team still counts the run as alive while its last changes in the game are saved.
       const inStudio = await studio?.finish().catch(() => null);
-      if (inStudio) emit('output', `\n[${studioReport(inStudio)}]\n`);
+      if (inStudio) { emit('output', `\n[${studioReport(inStudio)}]\n`); playtest = inStudio.plays > 0; }
       if (designProofPath) {
         try { input.designProofCollector?.finish(run.id, processResult === 0 && !patchIncomplete && !localSignal.aborted && !reportRejected); }
         catch { emit('state', 'Kein Screenshot gespeichert.'); }
@@ -789,6 +803,14 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     if (binding && state === 'succeeded' && input.onCoordinatedResult) {
       try { input.onCoordinatedResult(run, binding, [...paths]); }
       catch { emit('state', 'Für die gemeinsame Vorschau konnte kein lokaler Dateinachweis erstellt werden.'); }
+    }
+    if (said) {
+      const { message, report } = said, card = memberCardText(response.run);
+      // The folder is as the agent left it. A run with an open question is not finished, so it has nothing to show yet.
+      const points = state === 'succeeded' && !report.question && agent && showsPoints({ chat: talks, receive, agentKind: agent.kind, readOnly: input.readOnly, step })
+        ? await lookUpPoints(memberPoints(card), safeClaims(takeProof(message).claims), { files: () => folderWork(run.cardId, path, run.baseCommit).then(found => 'missing' in found ? null : found),
+          commands: commandRuns(printed), picture: () => false, playtest }).catch(() => []) : [];
+      input.onReport?.({ ...report, ...(points.length && { points }) });
     }
     // Where nobody asks for a handoff, the team server learns nothing about commits either.
     const handoff = left !== undefined && asksHandoff ? { handoff: { notes: left, git: runGit(path, run.baseCommit) } } : {};

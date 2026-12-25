@@ -41,3 +41,6 @@ button.chat-card-title:hover { text-decoration: underline; text-underline-offset
   .chat-card-choice { padding-left: 4px; }
   .team-compose-answer button { width: 44px; height: 44px; }
 }
+.chat-proof { display: grid; gap: 8px; margin: 10px 0 2px; }
+.chat-proof .point-proof-list { gap: 8px; }
+.chat-proof .point-proof-list p { margin: 1px 0 0; color: var(--muted); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }

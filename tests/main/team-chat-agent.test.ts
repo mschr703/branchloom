@@ -62,6 +62,20 @@ it('says in the chat what came out, with the card below', async () => {
   expect(f.remote.postProjectMessage).toHaveBeenCalledOnce();
 });
 
+it('says which points of the card were found, to the same people as the words of the agent', async () => {
+  const points = [{ criterionId: null, text: 'Der Preis steht da.', state: 'shown' as const, source: 'file' as const, where: 'src/preis.ts', words: 'price' }, { criterionId: null, text: 'Es geht auf dem Handy.', state: 'open' as const, source: null, where: '', words: 'Kein Handy hier.' }];
+  const f = fixture();
+  await f.end({ report: { result, question: null, points } });
+  expect(f.posts()).toMatchObject([{ kind: 'done', text: result, proof: { shown: 1, of: 2, points: [{ state: 'open', text: 'Es geht auf dem Handy.', words: 'Kein Handy hier.' }, { state: 'shown', text: 'Der Preis steht da.' }] } }]);
+  // Where something is stands only on the device.
+  expect(JSON.stringify(f.messages)).not.toContain('preis.ts');
+  const g = fixture();
+  g.members[1]!.canStartAgent = false;
+  await g.end({ report: { result, question: null, points } });
+  expect(JSON.stringify(g.messages)).not.toMatch(/Nachgesehen|Handy/);
+  expect((await g.list())[0]).toMatchObject({ shared: false, text: expect.stringContaining('Nachgesehen: 1 von 2 belegt') });
+});
+
 it('says that a run has failed without repeating what the program wrote', async () => {
   const f = fixture();
   expect(await f.end({ result: { runId: 'lauf-1', state: 'failed' }, report: { result: 'Halb fertig', question } })).toBe('failed');

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, Bot, Check, CircleAlert, CircleDashed, CircleStop, Clock3, GitMerge, HelpCircle, LockKeyhole, Play, Reply, RotateCcw, Settings2 } from 'lucide-react';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
-import { RUN_CUT_OFF, type CardVoice } from '../../shared/agent-post';
+import { readProof, RUN_CUT_OFF, type CardVoice, type PostProof } from '../../shared/agent-post';
 import { findCard, type NamedCard } from '../../shared/manager-post';
 import { withOlderRuns } from '../../shared/older-member-runs';
 import type { OwnChatRun } from '../../shared/team-chat-agent';
@@ -11,6 +11,8 @@ import { failureText } from '../failure-text';
 import { memberRunReport } from '../member-run-report';
 import { useTeamProjectNews } from '../team-project-news';
 import { ModelAnswerText } from './ModelAnswerText';
+import { proofMarks } from './PointProof';
+import { pointProofText } from './point-proof-language';
 import { claudeCommandPhrases } from './claude-commands-language';
 import { chatManagerText } from './team-chat-manager-language';
 import './chat-cards.css';
@@ -193,13 +195,28 @@ export function ChatCards({ cards, at, from, canStart, onOpenCard, onAnswer }: {
   })}</ul>;
 }
 
+/** What Branchloom found in the work of the agent, point by point. The device that ran it has looked, and it sent no file names. */
+function ChatProof({ proof: { shown, of, points } }: { proof: PostProof }) {
+  const t = chatManagerText.useText(), about = pointProofText.useText();
+  return <div className="chat-proof">
+    <p className="point-proof-head" title={about('Der Agent nennt zu jedem Punkt eine Stelle, Branchloom hat sie nachgesehen. Ob es gut ist, entscheidest du.')}><strong>{about('{0} von {1} belegt', shown, of)}</strong></p>
+    <ul className="point-proof-list">{points.map(({ state, text, words }, index) => {
+      const Mark = proofMarks[state];
+      return <li key={index} data-state={state}><Mark size={16} aria-hidden="true" /><div><bdi>{text}</bdi>
+        {state === 'shown' ? <span className="sr-only">{t('Belegt')}</span> : <p>{state === 'silent' ? about('Der Agent sagt dazu nichts') : state === 'unproven' ? t('Nicht belegt. In seiner Arbeit war es nicht zu finden.') : <>{about('Noch offen, sagt der Agent')}{words && <>: <bdi>{words}</bdi></>}</>}</p>}</div></li>;
+    })}</ul>
+    {of > points.length && <p className="point-proof-head">{t('Dazu {0} {0|weiterer Punkt|weitere Punkte}.', of - points.length)}</p>}
+  </div>;
+}
+
 /** What an agent said at the end of its run. Without the right to share it, the chat only knows the fact. */
 export function AgentWords({ voice: { post }, own }: { voice: Pick<CardVoice, 'post'>; own?: OwnChatRun }) {
   const t = chatManagerText.useText();
-  const kept = !post.text && own?.kind === post.kind && own.text;
-  if (post.text === RUN_CUT_OFF) return <p>{t(RUN_CUT_OFF)}</p>;
-  if (post.text || kept) return <>
-    <p dir="auto"><ModelAnswerText text={post.text || kept || ''} /></p>
+  const kept = !post.text && !post.proof && own?.kind === post.kind && own.text ? readProof(own.text) : undefined, { text, proof } = kept ?? post;
+  if (text === RUN_CUT_OFF) return <p>{t(RUN_CUT_OFF)}</p>;
+  if (text || proof) return <>
+    {text && <p dir="auto"><ModelAnswerText text={text} /></p>}
+    {proof && <ChatProof proof={proof} />}
     {kept && <small className="protected-message-audience"><LockKeyhole size={12} aria-hidden="true" />{t('Das siehst nur du. Nicht alle hier dürfen lesen, was in Karten steht.')}</small>}
   </>;
   return <p>{post.kind === 'question' ? t('Hat eine Frage. Lesen kann sie nur {0}.', post.by) : t(post.kind === 'done' ? 'Fertig. Mehr steht auf der Karte.' : 'Ohne Ergebnis beendet. Mehr steht auf der Karte.')}</p>;

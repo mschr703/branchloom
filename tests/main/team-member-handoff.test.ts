@@ -88,6 +88,35 @@ it('hands the last words of an agent to the team chat only for a card from there
   expect((await f.start(f.editor, { chat: true })).said).toEqual([{ result: null, question: null }]);
 }, 30_000);
 
+it('looks up on this device what the agent of a card from the chat shows for each point', async () => {
+  const f = await fixture();
+  f.store.updateCard({ id: f.card.id, description: 'Haltestellen auf der Karte.\n\nFertig, wenn:\n- Die Haltestellen stehen da.\n- Die Tests laufen durch.\n- Umlaute gehen.' });
+  f.answers(`Fertig.
+
+Proof
+1 | shown | file stops.ts | done
+2 | shown | command npm test | 12 passed
+3 | open | Dafür fehlen mir Beispiele.
+
+${report.slice(report.indexOf('Handoff'))}`);
+  const { text, preview, said, left } = await f.start(f.editor, { chat: true });
+  expect(text).toBe(preview.text);
+  expect(text).toContain('This card is done when:\n1. Die Haltestellen stehen da.\n2. Die Tests laufen durch.\n3. Umlaute gehen.');
+  expect(said).toEqual([{ result: 'Haltestellen stehen auf der Karte.', question: null, points: [
+    expect.objectContaining({ text: 'Die Haltestellen stehen da.', state: 'shown', source: 'file', where: 'stops.ts' }),
+    // It ran no command here.
+    expect.objectContaining({ text: 'Die Tests laufen durch.', state: 'unproven', source: 'command' }),
+    expect.objectContaining({ text: 'Umlaute gehen.', state: 'open', words: 'Dafür fehlen mir Beispiele.' })] }]);
+  // The next agent gets the handoff as before, without the list.
+  expect(left!.notes).toMatchObject({ new: 'Haltestellen stehen auf der Karte.', open: 'Umlaute.' });
+  expect(JSON.stringify(left)).not.toContain('| shown |');
+  // Nothing is finished as long as its question is open.
+  f.answers(`Proof\n1 | shown | file stops.ts | done\n\n${report.slice(report.indexOf('Handoff'))}\nQuestion: Auch die Nachtlinien?`);
+  expect((await f.start(f.editor, { chat: true })).said).toEqual([{ result: 'Haltestellen stehen auf der Karte.', question: 'Auch die Nachtlinien?' }]);
+  // Outside of the chat nobody is asked.
+  expect((await f.start(f.editor)).text).not.toContain('This card is done when');
+}, 30_000);
+
 it('tells the next agent whether the commit of the earlier run is in its folder', async () => {
   const f = await fixture();
   f.answers(report, `const run = (...args) => require('node:child_process').execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.invalid', ...args]);
@@ -206,4 +235,10 @@ it('names what is still missing apart from the handoff', async () => {
   expect(run.text).toContain('Synthetic material');
   expect(run.missing).toEqual([{ kind: 'sound', name: 'Explosion', place: 'stops.ts' }, { kind: 'model', name: 'Truhe' }]);
   expect(run.left).toMatchObject({ notes: { open: 'Umlaute.' } });
+  // A card from the chat shows its points as well, and neither list ends up in the other.
+  f.store.updateCard({ id: f.card.id, description: 'Fertig, wenn:\n- Die Haltestellen stehen da.' });
+  f.answers(report.replace('Handoff\n', 'Proof\n1 | shown | file stops.ts | done\nMissing: sound | Explosion | stops.ts\n\nHandoff\n'));
+  const both = await f.start(f.editor, { creations, chat: true });
+  expect(both.missing).toEqual([{ kind: 'sound', name: 'Explosion', place: 'stops.ts' }]);
+  expect(both.said).toEqual([{ result: 'Haltestellen stehen auf der Karte.', question: null, points: [expect.objectContaining({ text: 'Die Haltestellen stehen da.', state: 'shown', where: 'stops.ts' })] }]);
 }, 30_000);

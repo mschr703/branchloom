@@ -114,6 +114,13 @@ it('lets an agent speak and ask in the team chat only when its card comes from t
   expect(report({})).toContain('that does not make the work unfinished');
   expect(report({ commands: true })).not.toContain('that does not make the work unfinished');
   expect(report({ agentKind: 'codex' })).not.toContain('that does not make the work unfinished');
+  // Its points come from the card, and without any the agent settles on some itself.
+  expect(report({})).toContain('for every point under "Done when"');
+  expect(report({ task: undefined, description: 'Fertig, wenn:\n- Der Preis steht da.' })).toContain('This card is done when:\n1. Der Preis steht da.');
+  expect(report({ task: undefined, description: 'Preis anzeigen' })).toContain('Nobody has written down when this card is done.');
+  expect(report({})).not.toContain('screenshot');
+  expect(report({ studio: 'Automat' })).toContain('playtest | what you saw');
+  for (const more of [{ readOnly: true }, { step: { step: 1, role: '', instruction: '' } as never }]) expect(report(more)).not.toContain('Branchloom looks up every line itself');
   // Without changes of its own there is nothing to go on from.
   expect(report({ readOnly: true })).not.toContain('Question:');
   expect(report({ chat: false })).toBe('');

@@ -6,7 +6,7 @@ import { AgentWords } from '../../src/renderer/components/ChatCards';
 import { TeamProjectDiscussion } from '../../src/renderer/components/TeamProjectDiscussion';
 import { saveMemberAgentPreference } from '../../src/renderer/member-agent-preference';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
-import { agentAnswer, agentPost, readAgentPost, RUN_CUT_OFF, type AgentPostKind } from '../../src/shared/agent-post';
+import { agentAnswer, agentPost, readAgentPost, RUN_CUT_OFF, type AgentPostKind, withProof } from '../../src/shared/agent-post';
 import { managerPost, withCards } from '../../src/shared/manager-post';
 import type { OwnChatRun, TeamChatAgentRequest } from '../../src/shared/team-chat-agent';
 import type { TeamChatManagerRequest, TeamChatManagerView } from '../../src/shared/team-chat-manager';
@@ -323,6 +323,31 @@ it('says why an agent cannot go on, and offers it again', async () => {
   await f.press('Weiterarbeiten lassen: Preis anzeigen');
   await f.settle(() => f.host.querySelector('.chat-card-failure')?.textContent!.includes('gibt es auf diesem Gerät nicht mehr'));
   expect(f.button('Weiterarbeiten lassen: Preis anzeigen')).toBeTruthy();
+});
+
+it('shows which points of the card were found in the work of an agent', async () => {
+  const points = [{ state: 'shown' as const, text: 'Der Preis steht da.', words: '' }, { state: 'open' as const, text: 'Es geht auf dem Handy.', words: 'Kein Handy hier.' }, { state: 'unproven' as const, text: 'Die Tests laufen.', words: '' },
+    { state: 'silent' as const, text: 'Der Ton ist leise.', words: '' }, { state: 'shown' as const, text: 'Punkt fünf.', words: '' }];
+  const said = withProof('Am Automaten steht jetzt der Preis.', points), f = await show([spoke('done', said)]);
+  await f.settle(() => f.host.querySelector('.chat-proof'));
+  const proof = f.host.querySelector('.chat-proof')!;
+  expect(proof.querySelector('strong')!.textContent).toBe('2 von 5 belegt');
+  expect([...proof.querySelectorAll('li')].map(item => item.getAttribute('data-state'))).toEqual(['open', 'unproven', 'silent', 'shown']);
+  expect(proof.textContent).toContain('Noch offen, sagt der Agent: Kein Handy hier.');
+  expect(proof.textContent).toContain('Dazu 1 weiterer Punkt.');
+  expect(f.host.textContent).not.toContain('Nachgesehen:');
+  await close!(); close = undefined;
+  // The chat may not have it, but the person at this device can read it.
+  const mine = await show([spoke('done', '')], { me: 'nino', api: agentApi(ownRun({ kind: 'done', text: said, shared: false, waits: false })) });
+  await mine.settle(() => mine.host.querySelector('.chat-proof'));
+  expect(mine.host.textContent).toContain('Das siehst nur du.');
+  await close!(); close = undefined;
+  for (const language of ['en', 'fr', 'zh-CN', 'ru'] as const) {
+    const host = document.createElement('div'), root = createRoot(host), post = { ...readAgentPost(spoke('done', said).body)!, id: '1', by: 'Nino', byId: 'nino', at: '' };
+    await act(async () => root.render(<UiLanguageContext.Provider value={language}><AgentWords voice={{ post }} /></UiLanguageContext.Provider>));
+    expect(host.textContent).not.toMatch(/belegt|Dazu|Noch offen|sagt der Agent|sagt dazu/);
+    await act(async () => root.unmount());
+  }
 });
 
 it('shows words that the chat may not have only at the device they come from', async () => {

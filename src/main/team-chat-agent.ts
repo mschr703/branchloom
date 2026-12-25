@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { agentPost, readAgentAnswer, RUN_CUT_OFF, type AgentPostKind } from '../shared/agent-post';
+import { agentPost, readAgentAnswer, RUN_CUT_OFF, withProof, type AgentPostKind } from '../shared/agent-post';
 import { readCards, readManagerPost, withCards } from '../shared/manager-post';
 import { chatAgentErrors as errors, type TeamChatAgentRequest, type TeamChatAgentScope, type TeamChatAgentView } from '../shared/team-chat-agent';
 import type { TeamCheckScope } from '../shared/team-card-check';
@@ -69,7 +69,7 @@ export class TeamChatAgent {
   /** The run is over. What the chat hears is saved first, so neither a lost connection nor a restart swallows it. */
   ended({ result, report, agent, ...run }: ChatRunEnd): AgentPostKind {
     const kind: AgentPostKind = result.state === 'failed' ? 'failed' : report?.question ? 'question' : 'done';
-    this.save({ ...run, agent: agent.name, runId: result.runId }, kind, kind === 'question' ? report!.question! : kind === 'done' ? report?.result ?? '' : '');
+    this.save({ ...run, agent: agent.name, runId: result.runId }, kind, kind === 'question' ? report!.question! : kind === 'done' ? withProof(report?.result ?? '', report?.points ?? []) : '');
     return kind;
   }
 
