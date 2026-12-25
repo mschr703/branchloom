@@ -7,6 +7,7 @@ import type { IntegrationEvidence, IntegrationTestEvidence, IntegrationTestState
 import type { ExpectedMemberIntegration } from '../shared/integration-queue';
 import { assertExpectedMemberIntegration, cardFingerprint, currentPreparedIntegration, integrationPolicy } from './integration-queue';
 import type { StudioStore } from './store';
+import { latestRunEnd } from './latest-run';
 import { memberReviewPath } from './member-integration-source';
 import { untestedResult } from './untested-result';
 import { assertProjectCanStart } from './project-pause';
@@ -148,7 +149,9 @@ function readIntegrationEvidence(store: StudioStore, cardId: string, verified?: 
     startedAt: row.started_at, endedAt: row.ended_at, queueActivationId: row.queue_activation_id,
     current: evidenceCurrent(store, row, cardId, config ?? undefined, verified),
   };
-  return { configuredScript: config, test, ...(untested && { untested }),
+  const folder = item.state === 'ready' && item.source_kind === 'local-run' ? store.cardWorktree(cardId)?.path : undefined;
+  const lastRun = folder ? latestRunEnd(store, cardId, folder) : null;
+  return { configuredScript: config, test, ...(untested && { untested }), ...(lastRun && lastRun !== 'finished' && { lastRun }),
     review: review ? { cardId, sourceHead: review.source_head, targetHead: review.target_head,
       cardFingerprint: review.card_fingerprint, reviewedAt: review.reviewed_at,
       current: evidenceCurrent(store, review, cardId, undefined, verified) } : null };

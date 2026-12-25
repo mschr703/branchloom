@@ -148,12 +148,17 @@ export function cardBases(store: StudioStore, projectId: string): (cardId: strin
   return cardId => hasOwnBase(cardWorkspace(store.db, cardId)) ? cardBase(store, projectId, cardId) : shared === undefined ? shared = cardBase(store, projectId) : shared;
 }
 
-/** The choice of the card comes first. Without one, a card that already ran keeps the kind of folder it used last, and the default decides only for the first run. */
+/** Work that is not in the project yet: a run in the folder of the card since its last adoption. */
+const hasOpenWork = (store: StudioStore, cardId: string) => store.db.prepare(`SELECT 1 FROM sessions s JOIN card_worktrees w ON w.card_id = s.card_id AND w.path = s.worktree_path
+  WHERE s.card_id = ? AND NOT EXISTS (SELECT 1 FROM integration_items i WHERE i.card_id = s.card_id AND i.state = 'integrated' AND i.updated_at >= s.started_at) LIMIT 1`).get(cardId) !== undefined;
+
+/** The choice of the card comes first. Without one, it goes on where its open work is. Else it keeps the kind of folder it used last, and the default decides only for the first run. */
 export function startsInOwnFolder(store: StudioStore, cardId: string, chosen = cardWorkspace(store.db, cardId)?.folder ?? null): boolean {
   if (chosen) return chosen === 'own';
   const card = store.card(cardId);
   let repository: Repository;
   try { repository = repositoryOf(store.project(card.projectId).path); } catch { return false; }
+  if (hasOpenWork(store, cardId)) return true;
   if (!defaultsOf(store, repository.id).ownFolder) return false;
   const last = store.latestSession(cardId);
   return !last || last.worktreePath !== null;

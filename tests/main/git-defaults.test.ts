@@ -194,13 +194,13 @@ describe('Git defaults of a repository', () => {
     expect(cardBase(store, project.id)).toMatchObject({ name: 'origin/develop', commit: git(path, 'rev-parse', 'develop') });
   });
 
-  it('suggests an own folder only where nothing was chosen before', () => {
+  it('suggests an own folder only where nothing was chosen before, and goes on where the work of a card is', () => {
     const { store, card, save } = fixture();
     const fresh = card(), inProject = card(), inFolder = card();
     const agentId = store.snapshot(fresh.projectId).agents[0]!.id;
     const run = (cardId: string, worktreePath: string | null) => { const session = store.createSession({ cardId, agentId, worktreePath }); store.finishSession(session.id, 'exited', 0); };
     run(inProject.id, null); run(inFolder.id, ensureCardWorktree(store, inFolder.id).path);
-    expect([fresh, inProject, inFolder].map(item => startsInOwnFolder(store, item.id))).toEqual([false, false, false]);
+    expect([fresh, inProject, inFolder].map(item => startsInOwnFolder(store, item.id))).toEqual([false, false, true]);
     save({ ownFolder: true, autoCleanup: false });
     expect([fresh, inProject, inFolder].map(item => startsInOwnFolder(store, item.id))).toEqual([true, false, true]);
     expect(store.cardWorktree(fresh.id)).toBeNull();

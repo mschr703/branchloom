@@ -1,4 +1,5 @@
-import { basisFingerprint, basisSessionBlocker } from './worktree-basis-receipts';
+import { latestRunEnd } from './latest-run';
+import { basisFingerprint } from './worktree-basis-receipts';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmdirSync, statSync } from 'node:fs';
@@ -168,12 +169,9 @@ function divergedCard(store: StudioStore, queued: QueuedCard, cardId: string) {
     || review.targetBranch !== queued.target_branch || review.targetHead !== queued.target_head
     || review.sourceHead !== queued.source_head || worktreeRepositoryKey(review.targetPath) !== queued.repository_key)
     throw new Error('Only a clean, unchanged divergent source and target can start an integration worktree.');
-  const lastRun = store.db.prepare('SELECT id, state, exit_code, worktree_path FROM sessions WHERE card_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1')
-    .get(cardId) as { id: string; state: string; exit_code: number | null; worktree_path: string | null } | undefined;
   const lastQa = store.db.prepare('SELECT status FROM card_qa_reports WHERE card_id = ? ORDER BY rowid DESC LIMIT 1')
     .get(cardId) as { status: string } | undefined;
-  if (lastRun?.state !== 'exited' || lastRun.exit_code !== 0 || basisSessionBlocker(store, lastRun.id) || lastRun.worktree_path !== review.path
-    || (lastQa && lastQa.status !== 'passed'))
+  if (!latestRunEnd(store, cardId, review.path) || (lastQa && lastQa.status !== 'passed'))
     throw new Error('The latest card run or browser QA changed. Prepare again.');
   return review;
 }

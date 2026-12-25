@@ -10,6 +10,8 @@ Im Reiter **Änderungen** steht oben eine Leiste mit genau einem nächsten Schri
 | Der Vergleich zeigt nur einen Teil | **Alles zeigen** |
 | Das Projekt verlangt einen Test | Er startet nach **Übernehmen** von selbst. **Abbrechen** stoppt ihn |
 | Zusammengeführt, aber das Projekt hat keinen Test | [**Ohne Test übernehmen**](G02_DIVERGENT_INTEGRATION.md#ohne-automatischen-test) nach einer Warnung |
+| Der letzte Lauf wurde gestoppt | [**Trotzdem übernehmen**](#nach-einem-gestoppten-lauf) nach einer Warnung, oder **Neuen Lauf vorbereiten** |
+| Der letzte Lauf ist gescheitert | **Neuen Lauf vorbereiten** |
 | Test nicht bestanden | **Vom Agenten beheben lassen** oder **Test wiederholen** |
 | Alles belegt | **Geprüft, jetzt übernehmen** schreibt ins Projekt. Ist das Ziel nicht `main` oder `master`, steht der Branch dabei |
 | Eine Datei lässt sich nicht mitnehmen | Die Leiste nennt sie, **Ordner öffnen** |
@@ -24,6 +26,17 @@ Das sind meist zwei Klicks, mit und ohne Test. Der zweite ist die Erklärung, di
 **Abbrechen** stoppt einen laufenden Test und nimmt die Karte wieder aus der Reihe. Das Projekt und der Ordner der Karte bleiben, wie sie sind. Ein Ordner für die Zusammenführung verschwindet nur, wenn niemand darin gearbeitet hat. Bestätigung und Testergebnis dieses Versuchs gelten danach nicht mehr. Das geht auch, während die Automatik läuft: Eine Karte, mit der sie fertig ist, wartet auf dich. Gesperrt ist es nur, solange die Übernahme schon schreibt oder die Automatik selbst noch an der Karte arbeitet, zum Beispiel an ihrem Test. Für **Vom Agenten lösen lassen** und **Selbst lösen** gilt dasselbe.
 
 Jede Karte geht für sich. Eine, die nicht weiterkommt, hält die anderen nicht auf.
+
+## Nach einem gestoppten Lauf
+
+Wer an einer fertigen Karte noch einen Lauf startet und ihn stoppt, verliert ihren Stand nicht. **Übernehmen** geht weiter bis zur Bestätigung und sagt dort: „Der letzte Lauf wurde gestoppt.“ Ob die Arbeit fertig ist, kann dann nur ein Mensch sagen, deshalb heißt der Knopf **Trotzdem übernehmen**. Ein Projekt-Test läuft vorher wie immer. Fehlt für einen zusammengeführten Stand auch noch der Test, nennt die Leiste beides.
+
+- Hat der letzte Lauf im Projektordner gearbeitet, statt im Ordner der Karte, sagt die Leiste das genauso. Übernommen wird nur, was im Ordner der Karte liegt. Von selbst passiert das nicht mehr, weil ein weiterer Lauf [dort weitergeht, wo die Arbeit liegt](CARD_WORKSPACE.md).
+- Die Bestätigung gilt nur für das, was die Leiste gesagt hat. Kommt danach ein anderer Lauf dazu, fragt sie neu.
+- Von selbst geht so ein Stand nie ins Projekt, auch nicht mit bestandenem Test und eingeschalteter Automatik.
+- Offene Dateien eines gestoppten Laufs sichert Branchloom nur beim **Übernehmen**, also nach dem Blick auf den Vergleich, nicht beim Vormerken.
+- Mehrere Karten zusammen übernehmen geht weiter nur mit erfolgreich beendeten Läufen.
+- Ist der letzte Lauf im Ordner der Karte gescheitert, bleibt die Übernahme gesperrt, bis ein neuer Lauf erfolgreich endet.
 
 ## Nach dem Übernehmen
 
@@ -44,7 +57,7 @@ Claude Code committet in einem automatischen Lauf meist nicht: Mit [Nur Dateien]
 
 - Der Commit liegt nur auf dem Branch der Karte. Er heißt wie die Karte und trägt deinen Namen aus Git. Ist dort keiner eingerichtet, steht Branchloom darin. Git-Hooks des Projekts laufen dabei nicht. Der Agent bekommt keine zusätzlichen Rechte.
 - **Übernehmen** sichert genau das, was der Vergleich zeigt. Hat sich im Ordner etwas geändert, zeigt Branchloom erst den neuen Vergleich.
-- Gesichert wird nur nach einem erfolgreich beendeten Lauf, und nicht, solange dort ein Agent arbeitet, eine Konfliktstelle offen ist oder ein fremder Git-Vorgang läuft. Hat Branchloom dort [einen Konflikt zum Lösen geöffnet](G02_DIVERGENT_INTEGRATION.md#konflikt), schließt das Sichern ihn ab.
+- Gesichert wird nach einem erfolgreich beendeten Lauf, [nach einem gestoppten](#nach-einem-gestoppten-lauf) nur mit dem Blick auf den Vergleich, und nie, solange dort ein Agent arbeitet, eine Konfliktstelle offen ist oder ein fremder Git-Vorgang läuft. Hat Branchloom dort [einen Konflikt zum Lösen geöffnet](G02_DIVERGENT_INTEGRATION.md#konflikt), schließt das Sichern ihn ab.
 - Nicht mitgenommen werden ein eigenes Git-Projekt im Ordner, mehr als 500 neue Dateien auf einmal und Dateien, die nur auf dieses Gerät gehören. Die Leiste nennt den Grund.
 - Kann eine neue Datei Zugangsdaten enthalten, etwa `.env`, steht das neben der Bestätigung. Ohne diesen Blick auf den Vergleich, also beim Vormerken und in der Automatik, sichert Branchloom eine solche Karte nicht.
 - **Abbrechen** lässt den Commit auf dem Branch der Karte. Die Arbeit bleibt damit erhalten, das Projekt unverändert.
@@ -53,11 +66,11 @@ Claude Code committet in einem automatischen Lauf meist nicht: Mit [Nur Dateien]
 
 ## Was geprüft wird
 
-Eine Karte mit erfolgreich beendetem letztem Agentenlauf in ihrem gespeicherten Git-Worktree und Änderungen gegenüber dem Projekt lässt sich vormerken. Offene Dateien werden dabei zum Commit. Die Liste speichert die Reihenfolge, den Zielbranch, Karteninhaltsrevision, Quell- und Ziel-Commit und den aktuellen Zustand in der lokalen SQLite-Datei. Sie gilt projektübergreifend für dasselbe Git-Repository und denselben Zielbranch. Unabhängige Agenten in anderen Karten-Worktrees dürfen weiterarbeiten; ein Agent auf der betroffenen Karte oder im Ziel-Checkout sperrt die Übernahme.
+Eine Karte mit erfolgreich beendetem oder gestopptem letztem Agentenlauf in ihrem gespeicherten Git-Worktree und Änderungen gegenüber dem Projekt lässt sich vormerken. Offene Dateien werden dabei zum Commit. Die Liste speichert die Reihenfolge, den Zielbranch, Karteninhaltsrevision, Quell- und Ziel-Commit und den aktuellen Zustand in der lokalen SQLite-Datei. Sie gilt projektübergreifend für dasselbe Git-Repository und denselben Zielbranch. Unabhängige Agenten in anderen Karten-Worktrees dürfen weiterarbeiten; ein Agent auf der betroffenen Karte oder im Ziel-Checkout sperrt die Übernahme.
 
 Mit **Übernehmen** und **Erneut prüfen** liest Branchloom die Worktree- und Zielbasis erneut. Die vorhandene Git-Prüfung sperrt schmutzige Arbeitsbäume, laufende Git-Vorgänge und Kollisionen mit ignorierten lokalen Dateien. Ist das Projekt inzwischen weiter als die Karte, führt Branchloom beide Stände nach dem Klick in einem eigenen Ordner zusammen. Der neueste gespeicherte fehlgeschlagene Browser-QA-Bericht sperrt ebenfalls. Ein grüner QA-Bericht belegt nur den begrenzten Browser-Test und nicht die fachliche Freigabe oder die vom Dev-Server ausgelieferte Commit-Version. Der Nutzer kann Abnahmekriterien, QA und Diff-Review in derselben Karte sichten. Ein bewusst konfiguriertes npm-Skript kann in einem isolierten Checkout geprüft werden. Die optionale [Projekt-Queue](QUEUE.md) darf dieses Skript nach einem abgeschlossenen Kartenlauf selbst prüfen; Standard bleibt manuell.
 
-**Geprüft, jetzt übernehmen** speichert die Diff-Erklärung und gibt genau diesen Stand frei. Ist für das Projekt ein Test konfiguriert, muss er vorher für diesen Stand bestanden sein. Der Hauptprozess prüft Karteninhaltsrevision, den letzten erfolgreichen Worktree-Lauf, den neuesten QA-Status, Quell- und Ziel-Commit sowie den Zielbranch erneut. Erst dann reserviert er den einzigen Integrationsplatz für diesen Repository-Zielbranch und benutzt den bestehenden `git merge --ff-only`-Weg. Nur eine Übernahme, die gerade schreibt, sperrt dieses Ziel. Wartende Karten sperren sich nicht gegenseitig. Worktrees, Branches und nicht übernommene Änderungen bleiben erhalten. Für auseinandergelaufene Stände gilt [Mehrere Karten gleichzeitig übernehmen](G02_DIVERGENT_INTEGRATION.md). Das Zusammenführen ist noch keine Freigabe oder Übernahme. Einen Agenten zum Konfliktlösen startet die App nie von selbst.
+**Geprüft, jetzt übernehmen** speichert die Diff-Erklärung und gibt genau diesen Stand frei. Ist für das Projekt ein Test konfiguriert, muss er vorher für diesen Stand bestanden sein. Der Hauptprozess prüft Karteninhaltsrevision, den letzten Worktree-Lauf, den neuesten QA-Status, Quell- und Ziel-Commit sowie den Zielbranch erneut. Erst dann reserviert er den einzigen Integrationsplatz für diesen Repository-Zielbranch und benutzt den bestehenden `git merge --ff-only`-Weg. Nur eine Übernahme, die gerade schreibt, sperrt dieses Ziel. Wartende Karten sperren sich nicht gegenseitig. Worktrees, Branches und nicht übernommene Änderungen bleiben erhalten. Für auseinandergelaufene Stände gilt [Mehrere Karten gleichzeitig übernehmen](G02_DIVERGENT_INTEGRATION.md). Das Zusammenführen ist noch keine Freigabe oder Übernahme. Einen Agenten zum Konfliktlösen startet die App nie von selbst.
 
 Die Reservierung und der Git-Ausgang bleiben gespeichert. Wenn Branchloom zwischen dem Git-Erfolg und der Datenbankquittung beendet wird, vergleicht die Liste beim nächsten Öffnen den Quell-Commit mit dem echten Ziel-HEAD. Ein belegter Vorfahr wird als übernommen markiert, ohne Git erneut auszuführen. Ist der Ausgang nicht sicher überprüfbar, bleibt der Platz gesperrt; der Nutzer muss Git prüfen. Die Quittung vermerkt, ob die Übernahme manuell oder per Projekt-Automatik erfolgte. PR-Ausgang und die vollständige gemeinsame Änderungsmappe aus E01 sind noch offen. Ein ursprünglicher Kartenlauf und sein Code können nachträglich auseinanderfallen; die Git-Vorschau zeigt den aktuellen committeten Umfang, aber noch keinen signierten Ergebnisbeleg pro Commit.
 

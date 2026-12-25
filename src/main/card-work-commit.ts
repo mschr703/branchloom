@@ -6,7 +6,7 @@ import { cardContent, MAX_NEW_FILES } from './diff-review';
 import { withoutHooks } from './divergent-integration';
 import { filesInFolder } from './finished-work';
 import { reviewCardWorktree } from './git-worktree';
-import { latestSuccessfulRun } from './integration-queue';
+import { latestRunEnd } from './latest-run';
 import { cardSessionOccupied } from './local-session-occupancy';
 import { assertProjectCanStart } from './project-pause';
 import { beforeSaves, recordRunSave, savedContents } from './run-saves';
@@ -45,7 +45,9 @@ export function saveCardWork(store: StudioStore, { cardId, fingerprint }: SaveCa
   // A merge of the project into this card is exactly what is saved here.
   const busy = review.blockers.find(reason => reason === RUNNING || (!merge && reason.startsWith('Im Worktree läuft')));
   if (busy || cardSessionOccupied(store.db, cardId)) throw new Error(busy ?? RUNNING);
-  if (!latestSuccessfulRun(store, cardId, path)) throw new Error('The latest card run must finish successfully in its saved worktree.');
+  // After a stopped run only a person can say that the work is good as it is, so it takes a comparison somebody looked at.
+  const end = latestRunEnd(store, cardId, path);
+  if (!end || (end !== 'finished' && fingerprint === undefined)) throw new Error('The latest card run must finish successfully in its saved worktree.');
   if (merge?.open.length || files.some(file => file.status === 'conflict')) throw new Error('In dieser Karte ist noch ein Git-Konflikt offen.');
   if (untracked.count > MAX_NEW_FILES) throw new Error(`Hier liegen ${untracked.count} neue Dateien. Meist fehlt dann ein Ordner wie node_modules in .gitignore.`);
   if (untracked.count) throw new Error(`„${untracked.paths[0]}“ lässt sich nicht mit übernehmen. Verschiebe oder lösche es im Arbeitsordner der Karte.`);

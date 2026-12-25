@@ -34,9 +34,13 @@ export interface UntestedResult {
   others: boolean;
 }
 
+/** Why the last run of a card does not say that the work in its folder is finished: it was stopped there, or it worked in the project folder instead. */
+export type LastRunDoubt = 'stopped' | 'elsewhere';
+
 export interface IntegrationEvidence {
   configuredScript: string | null;
   test: IntegrationTestEvidence | null;
   review: IntegrationReviewEvidence | null;
   untested?: UntestedResult;
+  lastRun?: LastRunDoubt;
 }

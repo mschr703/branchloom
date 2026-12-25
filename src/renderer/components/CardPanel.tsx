@@ -811,7 +811,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
           { id: 'changes', label: s('changes'), icon: GitBranch, content: <div className="card-part">
         {diffCard === card.id ? <CardChanges key={card.id} card={card} snapshot={snapshot} round={diffRound} running={hasRunningSession} areaRef={integrationRef} goOn={adopting} onGoingOn={() => setAdopting(false)}
           focusComment={criterionReviewFocus ?? focusReviewComment} onAdopted={() => void reviewWorktree()} onOpenCard={onOpenWorktree}
-          loading={t.loadingDiff} onOpenPart={(id) => { openPart(id); if (id === 'agent') stayInFolder(); }} onDraft={(text) => { draftPrompt(text); stayInFolder(); }}
+          loading={t.loadingDiff} onOpenPart={(id) => { if (id === 'test') openPart(id); else { jumpTo('prompt'); stayInFolder(); } }} onDraft={(text) => { draftPrompt(text); stayInFolder(); }}
           notice={conflictRadar?.state === 'overlap' ? <ConflictRadarNotice result={conflictRadar} /> : null}>
         <PrDraftPanel key={`pr-${card.id}`} cardId={card.id} />
         <details className="card-detail-group"><summary>{t.gitTools}</summary><div className="card-detail-group-content">

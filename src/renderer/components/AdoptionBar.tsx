@@ -35,6 +35,9 @@ export function AdoptionBar({ adoption, language, branch, running, onShowAll, on
   /** The person wants to stop a merge that somebody already worked on. */
   const [stopping, setStopping] = useState(false);
   useEffect(() => setStopping(false), [step, joining]);
+  /** The person says that the marks are gone. As long as they are not, the answer has to be visible. */
+  const [saidSolved, setSaidSolved] = useState(false), marked = !!joining?.open.length;
+  useEffect(() => setSaidSolved(false), [marked]);
   const bar = useRef<HTMLDivElement>(null);
   const [answerable, setAnswerable] = useState(false);
   // Where stepping back leads out again, a click opened it.
@@ -100,10 +103,10 @@ export function AdoptionBar({ adoption, language, branch, running, onShowAll, on
         const whole = joining.whole.length > 0 && <><p>{t('whole')}</p><ul>{taken(joining).map(name => <li key={name}><code>{name}</code></li>)}</ul></>;
         if (joining.open.length) {
           alert = true;
-          text = joining.worked ? t('marksLeft', joining.branch) : t('conflicts', joining.branch); wrong = joining.worked;
+          wrong = joining.worked || saidSolved; text = t(wrong ? 'marksLeft' : 'conflicts', joining.branch);
           if (byAgent) { note = t('solveHint'); buttons = <>{main(t('solve'), byAgent)}{stop}</>; } else buttons = stop || null;
           more = <div className="adoption-more"><ul>{joining.open.map(path => <li key={path}><code>{path}</code></li>)}</ul>{whole}
-            <p>{t('solveAlone')} {other(t('folder'), cardFolder)}{other(t('solved'), adoption.reread)}</p></div>;
+            <p>{t('solveAlone')} {other(t('folder'), cardFolder)}{other(t('solved'), () => { setSaidSolved(true); adoption.reread(); })}</p></div>;
           break;
         }
         if (whole) more = <div className="adoption-more">{whole}<p>{byAgent && !joining.worked && other(t('solve'), byAgent)}{other(t('folder'), cardFolder)}</p></div>;
@@ -130,20 +133,29 @@ export function AdoptionBar({ adoption, language, branch, running, onShowAll, on
     case 'script':
       text = t('script'); more = <ScriptForm language={language} first={step.name ?? ''} onSave={name => { clicked.current = true; void adoption.saveScript(name); }} />;
       break;
-    case 'confirm':
+    case 'confirm': {
       warning = adoption.secret && t('secrets', adoption.secret);
       note = [adoption.mergeDiff && t('joined', step.branch), step.script && t('passed', step.script)].filter(Boolean).join(' ');
+      const doubt = step.lastRun && ({ stopped: ['stoppedRun', 'halfDone'], elsewhere: ['otherRun', 'onlyHere'] } as const)[step.lastRun];
       if (step.untested) {
         // Nothing but the person stands between a joined result and the project here.
         text = <strong>{t('noTest')}</strong>; alert = true;
-        warning = <>{t('untested')}{warning && <><br />{warning}</>}</>;
-        buttons = <>{main(t('withoutTest'), () => void adoption.adopt(step.branch, true), <GitMerge size={16} aria-hidden />)}
+        warning = <>{doubt && <>{t(doubt[0])} {t(doubt[1])}<br /></>}{t('untested')}{warning && <><br />{warning}</>}</>;
+        buttons = <>{main(t('withoutTest'), () => void adoption.adopt(step.branch, { withoutTest: true, lastRun: step.lastRun }), <GitMerge size={16} aria-hidden />)}
           {other(t('folder'), adoption.mergeDiff ? joinedFolder : cardFolder)}{step.untested.others && other(t('nameTest'), adoption.nameTest)}</>;
+        break;
+      }
+      if (doubt) {
+        text = <strong>{t(doubt[0])}</strong>; alert = true;
+        warning = <>{t(doubt[1])}{warning && <><br />{warning}</>}</>;
+        buttons = <>{main(t('anyway'), () => void adoption.adopt(step.branch, { lastRun: step.lastRun }), <GitMerge size={16} aria-hidden />)}
+          {onOpenPart && other(t('rerun'), () => onOpenPart('agent'))}</>;
         break;
       }
       text = <strong>{t('confirm', step.branch)}</strong>;
       buttons = main(t('now'), () => void adoption.adopt(step.branch), <GitMerge size={16} aria-hidden />);
       break;
+    }
     case 'released':
       text = t('released'); if (step.reason) note = checks.message(step.reason);
       break;

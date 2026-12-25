@@ -15,7 +15,7 @@ Gibt es den gewählten Branch nicht mehr, startet kein neuer Arbeitsordner. Bran
 
 ## Eigener Arbeitsordner für neue Karten
 
-Mit der Vorgabe arbeitet der erste Lauf einer Karte in einem eigenen Ordner. Das gilt für den Start an der Karte und für Spalten, die beim Verschieben starten. Eine Karte, die schon gelaufen ist, behält ihre bisherige Art. Ordner und Basisbranch lassen sich [je Karte](CARD_WORKSPACE.md) anders wählen.
+Mit der Vorgabe arbeitet der erste Lauf einer Karte in einem eigenen Ordner. Das gilt für den Start an der Karte und für Spalten, die beim Verschieben starten. Eine Karte, die schon gelaufen ist, behält ihre bisherige Art. Auch ohne die Vorgabe arbeitet sie in ihrem eigenen Ordner weiter, solange dort Arbeit liegt, die noch nicht im Projekt ist. Ordner und Basisbranch lassen sich [je Karte](CARD_WORKSPACE.md) anders wählen.
 
 ## Zusätzliche Dateien für neue Arbeitsordner
 

@@ -11,8 +11,9 @@ const inTeam = (store: StudioStore, projectId: string) => Boolean(store.db.prepa
 /** What the next run of this card would do. It reads Git and creates neither a folder nor a branch. */
 export function cardWorkspaceView(store: StudioStore, cardId: string): CardWorkspaceView {
   const card = store.card(cardId), choice = cardWorkspace(store.db, cardId) ?? nothing;
-  const view: CardWorkspaceView = { cardId, repository: false, choice, own: startsInOwnFolder(store, cardId), standardOwn: startsInOwnFolder(store, cardId, null),
-    ranBefore: store.latestSession(cardId) !== null, standardBase: null, base: null, baseMissing: null, checkedOut: null, existing: store.cardWorktree(cardId) !== null, branches: [],
+  const last = store.latestSession(cardId), standardOwn = startsInOwnFolder(store, cardId, null);
+  const view: CardWorkspaceView = { cardId, repository: false, choice, own: startsInOwnFolder(store, cardId), standardOwn,
+    ranBefore: last !== null && standardOwn === (last.worktreePath !== null), standardBase: null, base: null, baseMissing: null, checkedOut: null, existing: store.cardWorktree(cardId) !== null, branches: [],
     inTeam: inTeam(store, card.projectId), repositoryBases: repositoryRequired(store.db, card.projectId), earlierBase: null, moved: null };
   let repository: ReturnType<typeof gitDefaults>;
   try { repository = gitDefaults(store, card.projectId); } catch { return view; }

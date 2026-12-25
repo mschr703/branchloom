@@ -9,7 +9,7 @@ import { adoptionText } from '../../src/renderer/components/adoption-language';
 import { obstacleOf } from '../../src/renderer/use-adoption';
 import type { CardDiffPreview, CardMerge } from '../../src/shared/diff-review';
 import type { DivergentIntegration, JoinedChange, LeftIntegration } from '../../src/shared/divergent-integration';
-import type { UntestedResult } from '../../src/shared/integration-evidence';
+import type { LastRunDoubt, UntestedResult } from '../../src/shared/integration-evidence';
 import type { IntegrationItem, SaveCardWork, SavedCardWork } from '../../src/shared/integration-queue';
 import type { Card, ProjectSnapshot } from '../../src/shared/types';
 
@@ -28,7 +28,7 @@ const attempt = (more: Partial<DivergentIntegration> = {}): DivergentIntegration
 const diverged = 'Branches sind auseinander gelaufen; nur Fast-Forward ist erlaubt.';
 
 /** Stands in for the main process: the same order of steps, with a record of every one that writes. */
-async function mount(world: { queue?: IntegrationItem[]; shown?: CardDiffPreview | null; script?: string | null; untested?: UntestedResult; tests?: ('passed' | 'failed')[]; blocked?: string | null;
+async function mount(world: { queue?: IntegrationItem[]; shown?: CardDiffPreview | null; script?: string | null; untested?: UntestedResult; lastRun?: LastRunDoubt; tests?: ('passed' | 'failed')[]; blocked?: string | null;
   automatic?: boolean; merge?: DivergentIntegration | null; joined?: Partial<DivergentIntegration>; begun?: Partial<CardMerge>; api?: object; running?: boolean; goOn?: boolean } = {}) {
   let queue = world.queue ?? [], script = world.script ?? null, passed: string | null = null, merge = world.merge ?? null, id = 5, mode = world.automatic ? 'automatic' : 'manual';
   const state = { shown: world.shown === undefined ? diff() : world.shown, blocked: world.blocked ?? null, automatic: false, reviewed: false, head: undefined as string | undefined };
@@ -40,7 +40,7 @@ async function mount(world: { queue?: IntegrationItem[]; shown?: CardDiffPreview
     previewCardDiff: vi.fn(async () => state.shown), listReviewComments: vi.fn(async () => []),
     integrationQueue: vi.fn(async () => queue.map(item => ({ ...item }))),
     integrationPolicy: vi.fn(async () => ({ projectId: 'project', mode, updatedAt: null })),
-    integrationEvidence: vi.fn(async () => ({ configuredScript: script, ...(!script && world.untested && { untested: world.untested }), review: state.reviewed ? { current: true } : null,
+    integrationEvidence: vi.fn(async () => ({ configuredScript: script, ...(!script && world.untested && { untested: world.untested }), ...(world.lastRun && { lastRun: world.lastRun }), review: state.reviewed ? { current: true } : null,
       test: passed ? { current: true, state: passed, outputTail: 'line of output' } : null })),
     divergentIntegration: vi.fn(async () => queue.length ? merge : null),
     divergentIntegrationDiff: vi.fn(async (): Promise<JoinedChange> => ({ files: 1, hidden: [], diff: 'diff --git a/src/beds.ts b/src/beds.ts\nindex 1..2\n--- a/src/beds.ts\n+++ b/src/beds.ts\n@@ -1 +1 @@\n--- old\n+merged beds' })),
@@ -198,6 +198,69 @@ describe('the way of a card into the project', () => {
   });
 });
 
+describe('a last run that proves nothing', () => {
+  it('says so instead of the usual question, and takes the answer along', async () => {
+    const view = await mount({ lastRun: 'stopped' });
+    await view.press('Übernehmen');
+    expect(step(view)).toBe('confirm');
+    expect(view.bar()!.querySelector('[role=alert]')!.textContent).toContain('Der letzte Lauf wurde gestoppt.');
+    expect(view.bar()!.textContent).toContain('Vielleicht ist die Arbeit nur halb fertig. Sieh dir die Änderungen genau an.');
+    expect(view.bar()!.textContent).not.toContain('Alles geprüft?');
+    expect(view.buttons()).toEqual(['Trotzdem übernehmen', 'Neuen Lauf vorbereiten', 'Abbrechen']);
+    expect(view.calls).toEqual(['enqueue', 'prepare']);
+    await view.press('Trotzdem übernehmen');
+    expect(view.studio.approveIntegration).toHaveBeenCalledExactlyOnceWith({ cardId: 'card', confirm: true, lastRun: 'stopped' });
+    expect(view.bar()!.textContent).toBe('Ins Projekt übernommen');
+  });
+
+  it('tells a run in the project folder apart from a stopped one', async () => {
+    const view = await mount({ lastRun: 'elsewhere' });
+    await view.press('Übernehmen');
+    expect(view.bar()!.textContent).toContain('Der letzte Lauf hat im Projektordner gearbeitet.');
+    expect(view.bar()!.textContent).toContain('Übernommen wird nur, was hier unter den Änderungen steht.');
+    expect(view.bar()!.textContent).not.toMatch(/gestoppt|halb fertig/);
+    await view.press('Trotzdem übernehmen');
+    expect(view.studio.approveIntegration).toHaveBeenCalledExactlyOnceWith({ cardId: 'card', confirm: true, lastRun: 'elsewhere' });
+  });
+
+  it('asks also after a passed test, and can lead to a new run instead', async () => {
+    const view = await mount({ lastRun: 'stopped', script: 'verify' });
+    await view.press('Übernehmen');
+    expect(view.calls).toEqual(['enqueue', 'prepare', 'test']);
+    expect(view.bar()!.textContent).toContain('Der letzte Lauf wurde gestoppt.');
+    expect(view.bar()!.textContent).toContain('„npm run verify“ ist bestanden.');
+    await view.press('Neuen Lauf vorbereiten');
+    expect(view.onOpenPart).toHaveBeenCalledExactlyOnceWith('agent');
+    expect(view.calls).not.toContain('adopt');
+  });
+
+  it('names both doubts when no test exists for the joined result either', async () => {
+    const view = await mount({ lastRun: 'stopped', blocked: diverged, untested: { script: null, others: false } });
+    await view.press('Übernehmen');
+    expect(view.bar()!.textContent).toContain('Der letzte Lauf wurde gestoppt.');
+    expect(view.bar()!.querySelector('[role=alert]')!.textContent).toContain('kein');
+    await view.press('Ohne Test übernehmen');
+    expect(view.studio.approveIntegration).toHaveBeenCalledExactlyOnceWith({ cardId: 'card', confirm: true, withoutTest: true, lastRun: 'stopped' });
+  });
+
+  it('does not count as released when the project takes over by itself', async () => {
+    const view = await mount({ lastRun: 'stopped', automatic: true, script: 'verify', queue: [row({ state: 'ready' })],
+      api: { integrationEvidence: vi.fn(async () => ({ configuredScript: 'verify', lastRun: 'stopped', review: { current: true }, test: { current: true, state: 'passed', outputTail: '' } })) } });
+    expect(step(view)).toBe('open');
+    await view.press('Übernehmen');
+    expect(view.buttons()).toContain('Trotzdem übernehmen');
+  });
+
+  it.each([['The latest card run must finish successfully in its saved worktree.', 'enqueue'], ['The latest card run is no longer a successful worktree run.', 'prepare']] as const)(
+    'explains a failed run in plain words: %s', async (reason, at) => {
+      const view = await mount(at === 'prepare' ? { blocked: reason } : { api: { enqueueIntegration: vi.fn(async () => { throw Error(reason); }) } });
+      await view.press('Übernehmen');
+      expect(view.bar()!.textContent).toContain('Der letzte Lauf im Ordner dieser Karte ist nicht fertig geworden.');
+      expect(view.bar()!.textContent).not.toMatch(/Worktree|Agentenlauf/);
+      expect(view.buttons()).toContain('Neuen Lauf vorbereiten');
+    });
+});
+
 describe('the required test', () => {
   it('runs by itself while the person reads, and offers the agent when it fails', async () => {
     let finish = () => undefined as void;
@@ -307,6 +370,14 @@ describe('work without a commit', () => {
     await view.press('Geprüft, jetzt übernehmen');
     expect(view.calls).toEqual(['save', 'enqueue', 'prepare', 'review', 'adopt']);
     expect(view.bar()!.textContent).toBe('Ins Projekt übernommen');
+  });
+
+  it.each([['does not take its own commit for news', false, 'confirm'], ['notices what came on top of it', true, 'moved']] as const)('%s', async (_name, onTop, next) => {
+    const view = await mount({ shown: open() });
+    await view.press('Übernehmen');
+    view.state.shown = diff({ sourceHead: 'd'.repeat(40), fingerprint: 'f2', open: onTop });
+    await view.press('Aktualisieren');
+    expect(step(view)).toBe(next);
   });
 
   it('shows the changes again when the folder holds something else by now', async () => {
@@ -559,6 +630,20 @@ describe('two states that moved apart', () => {
     expect(view.studio.saveCardWork).toHaveBeenCalledExactlyOnceWith({ cardId: 'card', fingerprint: 'f4' });
     expect(step(view)).toBe('confirm');
     expect(view.calls).toEqual(['save', 'enqueue', 'prepare']);
+  });
+
+  it('answers „Gelöst, weiter“ at once, also when nobody touched the marks yet', async () => {
+    const view = await mount({ ...conflict });
+    await view.press('Übernehmen'); await view.press('Selbst lösen');
+    expect(view.bar()!.querySelector('[data-wrong]')).toBeNull();
+    await view.press('Gelöst, weiter');
+    expect(view.bar()!.querySelector('[data-wrong]')!.textContent).toContain('Hier stehen noch offene Konfliktstellen. So kommt es nicht ins Projekt.');
+    expect(view.studio.previewCardDiff.mock.calls.length).toBeGreaterThan(1);
+    // Solved and pressed once more, it goes on.
+    view.state.shown = diff({ open: true, fingerprint: 'f4', merge: { branch: 'main', open: [], whole: [], worked: true } });
+    await view.press('Gelöst, weiter');
+    expect(view.bar()!.querySelector('[data-wrong]')).toBeNull();
+    expect(view.buttons()).toContain('Übernehmen');
   });
 
   it('lets a person solve it in the folder of the card without Git', async () => {

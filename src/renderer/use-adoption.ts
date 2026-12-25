@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CardDiffPreview, CardMerge } from '../shared/diff-review';
 import type { DivergentIntegration, JoinedChange } from '../shared/divergent-integration';
-import type { UntestedResult } from '../shared/integration-evidence';
+import type { LastRunDoubt, UntestedResult } from '../shared/integration-evidence';
 import type { IntegrationItem } from '../shared/integration-queue';
 import { mayHoldSecrets } from '../shared/worktree-extras';
 
@@ -35,7 +35,7 @@ export type AdoptionStep =
   | { kind: 'testing'; script: string }
   | { kind: 'testFailed'; script: string; output: string }
   /** `script` is the test that passed for exactly this state. `untested` says that two states were joined and no test exists for them. */
-  | { kind: 'confirm'; branch: string; script: string | null; untested?: UntestedResult }
+  | { kind: 'confirm'; branch: string; script: string | null; untested?: UntestedResult; lastRun?: LastRunDoubt }
   | { kind: 'done'; branch: string }
   /** Released by a person. The project setting does the rest by itself. */
   | { kind: 'released'; reason: string | null }
@@ -118,8 +118,8 @@ export function useAdoption({ projectId, cardId, shown, startAtOnce, onStarted, 
       const attempt = await window.studio.divergentIntegration(cardId);
       if (attempt?.conflicts.length) return go({ kind: 'merge', attempt });
       if (row.state === 'ready' && policy?.mode === 'automatic' && (!row.reason || passes(row.reason))) {
-        const { review, test } = await window.studio.integrationEvidence(cardId);
-        if (review?.current && test?.current && test.state === 'passed') return go({ kind: 'released', reason: row.reason });
+        const { review, test, lastRun } = await window.studio.integrationEvidence(cardId);
+        if (!lastRun && review?.current && test?.current && test.state === 'passed') return go({ kind: 'released', reason: row.reason });
       }
       // What kept it from going on last time may be solved by now. The next click looks again.
       go({ kind: 'open' });
@@ -219,9 +219,9 @@ export function useAdoption({ projectId, cardId, shown, startAtOnce, onStarted, 
 
   /** The test of the project comes by itself, because a person entered it for exactly this. Only a failed one waits for a click. */
   async function evidence(row: IntegrationItem, go: (next: AdoptionStep) => void, repeat = false) {
-    const { configuredScript: script, test, untested } = await window.studio.integrationEvidence(cardId);
+    const { configuredScript: script, test, untested, lastRun } = await window.studio.integrationEvidence(cardId);
     if (untested?.script) return go({ kind: 'script', name: untested.script });
-    if (!script || (test?.current && test.state === 'passed')) return go({ kind: 'confirm', branch: row.targetBranch, script, untested });
+    if (!script || (test?.current && test.state === 'passed')) return go({ kind: 'confirm', branch: row.targetBranch, script, untested, lastRun });
     if (test?.current && test.state === 'failed' && !repeat) return go({ kind: 'testFailed', script, output: test.outputTail });
     go({ kind: 'testing', script });
     const result = await window.studio.runIntegrationTest(cardId);
@@ -229,7 +229,7 @@ export function useAdoption({ projectId, cardId, shown, startAtOnce, onStarted, 
     if (stopping.current) return;
     const next = own(await readQueue());
     if (!next || next.state !== 'ready') return go(stuck(next?.reason ?? null));
-    go(result.current && result.state === 'passed' ? { kind: 'confirm', branch: next.targetBranch, script } : { kind: 'testFailed', script, output: result.outputTail });
+    go(result.current && result.state === 'passed' ? { kind: 'confirm', branch: next.targetBranch, script, lastRun } : { kind: 'testFailed', script, output: result.outputTail });
   }
 
   const latest = useRef(prepare);
@@ -255,7 +255,9 @@ export function useAdoption({ projectId, cardId, shown, startAtOnce, onStarted, 
   const heads = shown ? shown.sourceHead + shown.targetHead : '';
   const answered = useRef(heads);
   useEffect(() => {
-    if (answered.current && heads && answered.current !== heads && mergeDiff === undefined)
+    // The commit that the first click made of the open work is not news.
+    const checked = item && !shown?.open && heads === `${item.sourceHead}${item.targetHead}`;
+    if (answered.current && heads && answered.current !== heads && mergeDiff === undefined && !checked)
       setStep(old => ['confirm', 'testFailed'].includes(old.kind) ? { kind: 'moved' } : old);
     answered.current = heads;
   }, [heads]);
@@ -280,10 +282,10 @@ export function useAdoption({ projectId, cardId, shown, startAtOnce, onStarted, 
     }),
     /** The person says that one of the other scripts is the test. */
     nameTest: () => setStep({ kind: 'script', name: null }),
-    adopt: (branch: string, withoutTest = false) => run('adopting', async go => {
+    adopt: (branch: string, { withoutTest, lastRun }: { withoutTest?: true; lastRun?: LastRunDoubt } = {}) => run('adopting', async go => {
       await window.studio.attestIntegrationReview({ cardId, confirm: true });
       let row: IntegrationItem;
-      try { row = await window.studio.approveIntegration({ cardId, confirm: true, ...(withoutTest && { withoutTest }) }); }
+      try { row = await window.studio.approveIntegration({ cardId, confirm: true, ...(withoutTest && { withoutTest }), ...(lastRun && { lastRun }) }); }
       catch (reason) {
         // The project setting may have been faster, or another card is going in right now.
         const now = automatic ? own(await readQueue()) : undefined;

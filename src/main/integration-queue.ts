@@ -1,13 +1,15 @@
 import { finishAdoptedCard, mayNotMove } from './adopted-card';
 import { pendingReview } from './pending-reviews';
-import { basisFingerprint, basisSessionBlocker } from './worktree-basis-receipts';
+import { basisFingerprint } from './worktree-basis-receipts';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import type { LastRunDoubt } from '../shared/integration-evidence';
 import type { ExpectedMemberIntegration, IntegrationItem, IntegrationPolicy, IntegrationState } from '../shared/integration-queue';
 import { queueWorkflowIds } from '../shared/queue-cards';
 import { assertProjectCanStart } from './project-pause';
 import { mergeCardWorktree, reviewCardWorktree, worktreeRepositoryKey } from './git-worktree';
 import { assertTargetFree, discardAttempt, divergentIntegration, divergentPreviewToken, installDivergentIntegration, mergeDivergentIntegration } from './divergent-integration';
+import { latestRunEnd } from './latest-run';
 import { memberIntegrationSource, memberReviewPath, mergeMemberIntegrationSource } from './member-integration-source';
 import { archiveIntegrationResult, installIntegrationResultHistory } from './integration-result-history';
 import type { StudioStore } from './store';
@@ -45,14 +47,15 @@ export function cardFingerprint(store: StudioStore, cardId: string): string {
 }
 
 function latestIntegrationRun(store: StudioStore, cardId: string) {
-  return store.db.prepare('SELECT id, state, exit_code, worktree_path FROM sessions WHERE card_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1')
-    .get(cardId) as { id: string; state: string; exit_code: number | null; worktree_path: string | null } | undefined;
+  return store.db.prepare('SELECT id FROM sessions WHERE card_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1')
+    .get(cardId) as { id: string } | undefined;
 }
 
-export function latestSuccessfulRun(store: StudioStore, cardId: string, worktreePath: string): boolean {
-  const last = latestIntegrationRun(store, cardId);
-  return Boolean(last?.state === 'exited' && last.exit_code === 0 && last.worktree_path === worktreePath
-    && !basisSessionBlocker(store, last.id));
+/** Only a person can say that the work is good although the last run was stopped or worked elsewhere. `known` is what the person was told. */
+function runAllows(store: StudioStore, cardId: string, worktreePath: string, known?: LastRunDoubt): boolean {
+  const end = latestRunEnd(store, cardId, worktreePath);
+  if (end && end !== 'finished' && end !== known) throw new Error('The latest run of this card was stopped or worked elsewhere. Look at the changes and adopt them yourself.');
+  return end !== null;
 }
 
 function qaFailure(store: StudioStore, cardId: string): string | null {
@@ -304,7 +307,7 @@ export function enqueueIntegration(store: StudioStore, cardId: string): Integrat
     && cardFingerprint(store, cardId) === existing.card_fingerprint
     && priorIntegrationIsPresent(review.targetPath, existing.integrated_head, review.targetHead)) return item(existing);
   if (!review || !review.targetBranch || review.ahead < 1) throw new Error('A saved worktree with new commits and an active target branch is required.');
-  if (!latestSuccessfulRun(store, cardId, review.path)) throw new Error('The latest card run must finish successfully in its saved worktree.');
+  if (!latestRunEnd(store, cardId, review.path)) throw new Error('The latest card run must finish successfully in its saved worktree.');
   if (existing && existing.state !== 'integrated') throw new Error('This card is already in the integration queue.');
   const key = worktreeRepositoryKey(review.targetPath);
   return store.db.transaction(() => insertLocalIntegration(store, cardId, key, review.targetBranch!, review.sourceHead, review.targetHead)).immediate();
@@ -432,7 +435,7 @@ export function prepareIntegration(store: StudioStore, cardId: string): Integrat
   // A started merge must not hide what a person has to solve first, such as open files in the project.
   const first = review.blockers.filter(blocker => !blocker.startsWith('Branches sind auseinander')).join(' ');
   const reason = card.archivedAt ? 'The card is archived.'
-    : !latestSuccessfulRun(store, cardId, review.path) ? 'The latest card run is no longer a successful worktree run.'
+    : !latestRunEnd(store, cardId, review.path) ? 'The latest card run is no longer a successful worktree run.'
       : qaFailure(store, cardId) ?? (attempt ? first || attempt.reason : review.blockers.join(' '));
   const ready = attempt ? attempt.state === 'ready' && !reason : review.canFastForward && !reason;
   const sourceHead = attempt?.state === 'ready' && attempt.resultHead ? attempt.resultHead : review.sourceHead;
@@ -471,7 +474,7 @@ export function currentPreparedIntegration(store: StudioStore, cardId: string): 
       && review.targetHead === row.target_head && review.targetBranch === row.target_branch;
   if (!review || !valid || worktreeRepositoryKey(review.targetPath) !== row.repository_key)
     throw new Error('Git base or source changed since preparation. Prepare and verify again.');
-  if (!latestSuccessfulRun(store, cardId, review.path) || qaFailure(store, cardId))
+  if (!latestRunEnd(store, cardId, review.path) || qaFailure(store, cardId))
     throw new Error('Card run or browser QA changed since preparation. Prepare again.');
   return { item: item(row), worktreePath: attempt?.path ?? review.path, repositoryKey: row.repository_key, previewToken: row.preview_token };
 }
@@ -648,7 +651,7 @@ function requireAutomaticEvidence(store: StudioStore, row: Row): void {
 }
 
 /** Shared durable target slot and ff-only checks for both deliberate policies. */
-function integratePrepared(store: StudioStore, input: { cardId: string; mode: 'manual' | 'automatic'; withoutTest?: boolean;
+function integratePrepared(store: StudioStore, input: { cardId: string; mode: 'manual' | 'automatic'; withoutTest?: boolean; lastRun?: LastRunDoubt;
   expectedMember?: ExpectedMemberIntegration }): IntegrationItem {
   const row = rowForCard(store, input.cardId);
   if (row) assertProjectCanStart(store, row.project_id);
@@ -670,7 +673,7 @@ function integratePrepared(store: StudioStore, input: { cardId: string; mode: 'm
   if (!review || prepared.previewToken !== row.preview_token || prepared.item.sourceHead !== row.source_head)
     throw new Error('Git base or source changed since preparation. Prepare and verify again.');
   const attempt = divergentIntegration(store, input.cardId);
-  if (!latestSuccessfulRun(store, input.cardId, review.path) || qaFailure(store, input.cardId))
+  if (!runAllows(store, input.cardId, review.path, input.lastRun) || qaFailure(store, input.cardId))
     throw new Error('Card run or browser QA changed since preparation. Prepare again.');
   requireBoundEvidence(store, row, input.mode !== 'automatic' || !unreviewedQueueIntegrationAuthorized(store, row), input.withoutTest);
   store.db.transaction(() => {
@@ -679,7 +682,7 @@ function integratePrepared(store: StudioStore, input: { cardId: string; mode: 'm
     if (!current || current.state !== 'ready') throw new Error('Integration state changed.');
     assertTargetFree(store, row);
     if (cardFingerprint(store, input.cardId) !== row.card_fingerprint) throw new Error('Card changed since preparation. Prepare again.');
-    if (!latestSuccessfulRun(store, input.cardId, review.path) || qaFailure(store, input.cardId))
+    if (!runAllows(store, input.cardId, review.path, input.lastRun) || qaFailure(store, input.cardId))
       throw new Error('Card run or browser QA changed since preparation. Prepare again.');
     requireBoundEvidence(store, current, input.mode !== 'automatic' || !unreviewedQueueIntegrationAuthorized(store, current), input.withoutTest);
     if (input.mode === 'automatic') requireAutomaticEvidence(store, current);
@@ -697,7 +700,7 @@ function integratePrepared(store: StudioStore, input: { cardId: string; mode: 'm
       if (!current || current.state !== 'integrating' || current.owner_pid !== process.pid)
         throw new Error('Integration reservation changed.');
       if (cardFingerprint(store, input.cardId) !== current.card_fingerprint
-        || !latestSuccessfulRun(store, input.cardId, review.path) || qaFailure(store, input.cardId))
+        || !runAllows(store, input.cardId, review.path, input.lastRun) || qaFailure(store, input.cardId))
         throw new Error('Card run or browser QA changed during integration.');
       requireBoundEvidence(store, current, input.mode !== 'automatic' || !unreviewedQueueIntegrationAuthorized(store, current), input.withoutTest);
       if (input.mode === 'automatic') requireAutomaticEvidence(store, current);
@@ -717,10 +720,10 @@ function integratePrepared(store: StudioStore, input: { cardId: string; mode: 'm
 }
 
 /** The UI's explicit one-card merge remains available regardless of project policy. */
-export function approveIntegration(store: StudioStore, input: { cardId: string; confirm: boolean; withoutTest?: true;
+export function approveIntegration(store: StudioStore, input: { cardId: string; confirm: boolean; withoutTest?: true; lastRun?: LastRunDoubt;
   expectedMember?: ExpectedMemberIntegration }): IntegrationItem {
   if (input.confirm !== true) throw new Error('Explicit integration approval is required.');
-  return integratePrepared(store, { cardId: input.cardId, mode: 'manual', withoutTest: input.withoutTest === true, expectedMember: input.expectedMember });
+  return integratePrepared(store, { cardId: input.cardId, mode: 'manual', withoutTest: input.withoutTest === true, lastRun: input.lastRun, expectedMember: input.expectedMember });
 }
 
 /** The oldest released card of every target branch goes first. One that cannot go on holds up nobody. Never prepare, run tests, or resolve conflicts here. */

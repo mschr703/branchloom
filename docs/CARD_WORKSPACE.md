@@ -4,7 +4,7 @@ Unter **Agent** in der Karte steht, wo der nächste Lauf arbeitet und was das be
 
 | Arbeitsordner | Was passiert |
 | --- | --- |
-| Vorgabe | Es gelten die [Git-Vorgaben](GIT_DEFAULTS.md) des Repositories. In Klammern steht, was das gerade heißt. Eine Karte, die schon gelaufen ist, bleibt bei ihrer letzten Art, wenn die Vorgabe eigene Ordner vorsieht. |
+| Vorgabe | Es gelten die [Git-Vorgaben](GIT_DEFAULTS.md) des Repositories. In Klammern steht, was das gerade heißt. Liegt im eigenen Ordner der Karte Arbeit, die noch nicht im Projekt ist, geht es immer dort weiter. Sonst bleibt eine Karte, die schon gelaufen ist, bei ihrer letzten Art, wenn die Vorgabe eigene Ordner vorsieht. |
 | Eigener Ordner | Der Agent bekommt einen [eigenen Git-Worktree](WORKTREES.md) mit eigenem Branch. Der Projektordner bleibt unberührt. |
 | Projektordner | Der Agent ändert die Dateien direkt im Projektordner. Gleichzeitig kann dort keine zweite Karte arbeiten. |
 

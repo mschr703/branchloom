@@ -1086,8 +1086,8 @@ export interface StudioAPI {
   openLeftIntegration(input: { cardId: string; name: string }): Promise<void>;
   /** Answers `false` if the folder no longer is what the person saw. */
   removeLeftIntegration(input: { cardId: string; name: string; seen: string }): Promise<boolean>;
-  /** `withoutTest` is the separate answer of a person to a joined result that nobody can test. */
-  approveIntegration(input: { cardId: string; confirm: boolean; withoutTest?: true;
+  /** `withoutTest` is the separate answer of a person to a joined result that nobody can test, `lastRun` the one to a last run that proves nothing. */
+  approveIntegration(input: { cardId: string; confirm: boolean; withoutTest?: true; lastRun?: import('./integration-evidence').LastRunDoubt;
     expectedMember?: import('./integration-queue').ExpectedMemberIntegration }): Promise<IntegrationItem>;
   integrationEvidence(cardId: string): Promise<import('./integration-evidence').IntegrationEvidence>;
   setIntegrationTestScript(input: { projectId: string; scriptName: string }): Promise<string | null>;

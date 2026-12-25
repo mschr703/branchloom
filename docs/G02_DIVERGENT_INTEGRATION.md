@@ -26,7 +26,7 @@ Viele Projekte haben keinen Test, der sich auf Knopfdruck starten lässt, etwa S
 Ändern Karte und Projekt dieselben Stellen, nennt die Leiste die Dateien. Gelöst wird im Ordner der Karte: Branchloom beginnt dort das Zusammenführen und sichert am Ende den Commit. Dazwischen müssen nur Dateien bearbeitet werden. Kein Agent braucht dafür Rechte für Git.
 
 - **Vom Agenten lösen lassen** legt einen Auftrag als Entwurf ins Feld der Karte. Du schickst ihn selbst ab.
-- **Selbst lösen** nennt die Dateien. **Ordner öffnen**, die markierten Stellen bearbeiten, speichern und **Gelöst, weiter** klicken. Git-Befehle braucht es nicht.
+- **Selbst lösen** nennt die Dateien. **Ordner öffnen**, die markierten Stellen bearbeiten, speichern und **Gelöst, weiter** klicken. Steht dort noch eine Konfliktstelle, sagt die Leiste das sofort. Git-Befehle braucht es nicht.
 
 Danach zeigt die Leiste, was aus beiden Ständen geworden ist, und **Übernehmen** geht den üblichen Weg mit Vergleich, Test und Bestätigung. Stehen noch Konfliktstellen in einer Datei, sagt die Leiste das und lässt nichts durch, auch wenn der Agent sich fertig gemeldet hat.
 

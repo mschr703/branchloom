@@ -23,7 +23,7 @@ export interface CardWorkspaceView {
   own: boolean;
   /** What applies without a choice of the card. */
   standardOwn: boolean;
-  /** The card already ran, so without a choice it keeps the kind of folder it used last. */
+  /** The last run worked in the kind of folder that applies without a choice. */
   ranBefore: boolean;
   standardBase: string | null;
   /** Start of a new own folder, or what an existing one is compared with. */
