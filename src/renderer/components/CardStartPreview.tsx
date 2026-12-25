@@ -87,7 +87,7 @@ export function useStartPreview<Request extends { cardId: string; leaveOut?: Sta
       <pre tabIndex={0} role="region" aria-labelledby="card-start-text">{preview.text}</pre>
     </details>
     {accepted.length > 0 && <p className="field-help">{t('Der Code von {0} fehlt weiterhin. Du hast den Start ohne ihn bestätigt.', new Intl.ListFormat(languageLocale(t.language)).format(accepted))}</p>}
-    {!source && !preview.parts.some((part) => part.id === 'criteria') && <p className="field-help">{t('Die Karte hat noch keine Abnahmekriterien. Damit weiß der Agent genauer, wann er fertig ist.')}</p>}
+    {!source && !preview.parts.some((part) => part.id === 'criteria') && <p className="field-help">{t(preview.settles ? 'Auf der Karte steht noch nicht, wann sie fertig ist. Der Agent nimmt sich selbst Punkte vor und zeigt sie dir am Ende.' : 'Die Karte hat noch keine Abnahmekriterien. Damit weiß der Agent genauer, wann er fertig ist.')}</p>}
     {preview.parts.some((part) => part.id === 'report') && <p className="field-help">{t('Am Ende schreibt der Agent eine kurze Übergabe für den Teamserver. Lesen können sie Mitglieder, die hier Agenten starten dürfen.')}</p>}
     {preview.attachments > 0 && <p className="field-help">{t('{0} {0|Anhang geht|Anhänge gehen} nicht mit. Lege Dateien, die der Agent lesen soll, im Projekt ab und verknüpfe sie hier.', preview.attachments)}</p>}
     {preview.surplus > 0 && <p className="inline-error" role="alert">

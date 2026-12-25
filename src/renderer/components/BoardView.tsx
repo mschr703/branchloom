@@ -99,6 +99,7 @@ import { BoardLayoutSwitch } from './BoardLayoutSwitch';
 import { ariaShortcut, isShortcut } from '../shortcuts';
 import { ShortcutKeys } from './ShortcutKeys';
 import { useCardText } from './card-phrases-language';
+import { pointProofText } from './point-proof-language';
 import { managerWatchText } from './manager-watch-language';
 
 interface Props {
@@ -865,7 +866,7 @@ function BoardCard({ reportedRun, coordination, language, card, column, columns,
   const cardAgent = agentOfCard(snapshot, card);
   const assignedAgent = snapshot.agents.find((item) => item.id === (runningSession?.agentId ?? (card.archivedAt ? null : cardAgent?.agentId)));
   // An empty card stays quiet. Its last line is there for an agent, a run or something in their way.
-  const manager = snapshot.managerCards?.[card.id], watchText = managerWatchText.useText(), points = snapshot.criteriaCounts?.[card.id], cardWords = useCardText();
+  const manager = snapshot.managerCards?.[card.id], watchText = managerWatchText.useText(), points = snapshot.criteriaCounts?.[card.id], proof = snapshot.proofCounts?.[card.id], cardWords = useCardText(), proofWords = pointProofText.useText();
   const hasRunLine = sessions.length > 0 || Boolean(assignedAgent || reference || reportedRun || snapshot.phaseWaits?.[card.id] || manager?.held)
     || cardAgent?.problem === 'unreleased';
   const destination = destinations.find((item) => item.id === destinationId);
@@ -924,7 +925,8 @@ function BoardCard({ reportedRun, coordination, language, card, column, columns,
       {review.check}
       <span className="task-card-grip" aria-hidden="true">{card.archivedAt ? <Archive size={15} /> : <GripVertical size={15} />}</span>
       {workflowSignal ? <BoardWorkflowMarkers language={language} cardId={card.id} signal={workflowSignal} /> : null}
-      <span className="task-card-kicker"><span title={t('cardId', card.id)}>#{card.id.slice(0, 6)}</span>{manager && <span className="task-card-manager">{watchText('Vom Manager')}</span>}{points ? <span className="task-card-points" title={cardWords('Fertig, wenn … ({0})', points)}><ListChecks size={13} aria-hidden="true" />{points}</span> : null}<CardPriorityMark priority={card.priority} label={t(card.priority)} /></span>
+      <span className="task-card-kicker"><span title={t('cardId', card.id)}>#{card.id.slice(0, 6)}</span>{manager && <span className="task-card-manager">{watchText('Vom Manager')}</span>}{proof ? <span className="task-card-points" data-shown={proof.shown === proof.of || undefined} title={proofWords('{0} von {1} {1|Punkt|Punkten} belegt', proof.shown, proof.of)}><ListChecks size={13} aria-hidden="true" />{proof.shown}/{proof.of}</span>
+        : points ? <span className="task-card-points" title={cardWords('Fertig, wenn … ({0})', points)}><ListChecks size={13} aria-hidden="true" />{points}</span> : null}<CardPriorityMark priority={card.priority} label={t(card.priority)} /></span>
       <strong>{card.title}</strong>
       <TeamQuestionHint cardId={card.id} link={coordination} language={language} />
       <CardWaitsLine language={language} snapshot={snapshot} card={card} />

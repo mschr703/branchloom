@@ -745,7 +745,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
         {!card.archivedAt && <CardStyle projectId={card.projectId} cardId={card.id} mayChange />}
         {!card.archivedAt && <CardCreations projectId={card.projectId} cardId={card.id} />}
         {!card.archivedAt && <CardBlocks projectId={card.projectId} cardId={card.id} title={card.title} description={card.description} />}
-        <CardAcceptancePanel key={`acceptance-${card.id}`} card={card} agents={snapshot.agents} count={snapshot.criteriaCounts?.[card.id]} onOpenEvidence={openAcceptanceEvidence} onChanged={contextChanged} onSaved={() => mutate(async () => null)}>
+        <CardAcceptancePanel key={`acceptance-${card.id}`} card={card} agents={snapshot.agents} count={snapshot.criteriaCounts?.[card.id]} proofCount={snapshot.proofCounts?.[card.id]} run={sessions[0] && `${sessions[0].id} ${sessions[0].state}`} onOpenEvidence={openAcceptanceEvidence} onChanged={contextChanged} onSaved={() => mutate(async () => null)}>
           <CardRequirementStatus projectId={card.projectId} cardId={card.id} onOpenCard={onOpenCard} />
         </CardAcceptancePanel>
         <div className="card-metadata-group" data-team-revision={workspaceId ? revision : undefined}><fieldset className="archive-fieldset" disabled={Boolean(card.archivedAt)}>

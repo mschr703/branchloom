@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { IntegrationItem } from '../shared/integration-queue';
+import type { ProofCount } from '../shared/run-proof';
 import type { TeamAgentScope } from '../shared/team-agent-setup';
 import type { TeamEarlierRun } from '../shared/team-earlier-run';
 import type { ActivityRow, ActivitySource } from './components/result-activity';
@@ -27,6 +28,8 @@ export interface ResultCard {
   teamRecord?: TeamRunRecord;
   /** Only on the computer where the run worked, and only what was really photographed. */
   pictures?: RunPictures;
+  /** How many of its points the run could show. */
+  proof?: ProofCount;
   /** What an agent can put into plain words. Missing where this person may not read the report of a member. */
   explains?: ExplanationTarget;
 }
@@ -118,7 +121,7 @@ export function useResultCards(props: ResultCardSource, picked: string | null) {
     const runId = remote ? item.runId : item.sessionId ?? item.runId, team = remote?.expectedMemberId ? { workspaceId: remote.workspaceId, memberId: remote.expectedMemberId } : undefined;
     const explains = !runId || item.state === 'update' || teamRecord === 'reportRights' || !!remote !== !!team || typeof window.studio.runExplanation !== 'function' ? undefined
       : { projectId, cardId: item.cardId, runId, ...(team && { team, revision: visible.get(item.cardId)?.revision }) };
-    return { row, facts, stage: resultStage(facts), teamRecord, explains, pictures: pictures.get(item.cardId), completedAt: (remote ? visible : cards).get(item.cardId)?.completedAt };
+    return { row, facts, stage: resultStage(facts), teamRecord, explains, pictures: pictures.get(item.cardId), proof: item.source === 'local' ? snapshot?.proofCounts?.[item.cardId] : undefined, completedAt: (remote ? visible : cards).get(item.cardId)?.completedAt };
   });
   const onBoard = remote ? [...visible.values()] : [...cards.values()].filter(card => card.projectId === projectId && !card.archivedAt);
   const byHand = foreign ? [] : onBoard.flatMap(({ id, title, completedAt }): CompletedCard[] => completedAt && !seen.has(id) ? [{ id, title, completedAt }] : []);

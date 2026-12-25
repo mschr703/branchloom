@@ -1,0 +1,13 @@
+.point-proof { margin-top: 3px; color: var(--muted); font-size: 13px; line-height: 1.45; }
+.point-proof > p, .point-proof-head { margin: 0; overflow-wrap: anywhere; }
+.point-proof b { color: var(--soft); font-weight: 600; }
+.point-proof > code { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; margin-top: 2px; color: var(--soft); font-size: 12px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.point-proof-head { font-size: 13px; line-height: 1.5; }
+.point-proof-head > strong { color: var(--text); font-weight: 600; }
+.point-proof-head > span { margin-left: 6px; color: var(--muted); }
+.point-proof-list { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.point-proof-list > li { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 9px; min-width: 0; font-size: 14px; line-height: 1.45; }
+.point-proof-list > li > div > bdi { overflow-wrap: anywhere; }
+.point-proof-list > li > svg { margin-top: 2px; color: var(--muted); }
+:is(.point-proof-list > li, .card-acceptance-item)[data-state='shown'] > svg { color: var(--positive); }
+.point-proof-list > li[data-state='open'] > svg { color: var(--warning); }

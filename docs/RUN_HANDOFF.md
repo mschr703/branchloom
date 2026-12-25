@@ -10,6 +10,8 @@ Wenn ein Agent an einer Karte arbeitet, schreibt er am Ende eine kurze Übergabe
 - Bei Karten auf diesem Gerät wird Terminaltext nie ausgewertet. Hinterlässt der Agent nichts, steht an der Karte **Kein Bericht vom Agenten**, und es bleiben die Angaben aus Git.
 - Bei einer unabhängigen Prüfung und bei Karten mit einer Team-Absprache fragt Branchloom nicht nach einer Übergabe.
 
+Über der Übergabe steht je Punkt der Karte eine Zeile, an der man sieht, dass er erfüllt ist. Diese Zeilen nimmt Branchloom heraus und [sieht sie nach](CARD_ACCEPTANCE.md#was-der-agent-am-ende-zeigt), sie gehören nicht zur Übergabe.
+
 Alle vier Texte haben zusammen höchstens 1.600 Zeichen. Über das Werkzeug lehnt Branchloom längere Texte, erkannte Zugangsdaten und private Pfade ab und sagt dem Agenten den Grund, damit er es noch einmal versuchen kann. Eine letzte Nachricht lässt sich nicht wiederholen, dort wird gekürzt und Sensibles ausgeblendet. Pro Lauf gibt es eine Übergabe, eine spätere ersetzt die frühere.
 
 Der erste Text beginnt mit einem Satz für Menschen, die nicht programmieren, in der Sprache des Auftrags. Darunter folgen bis zu drei kurze Neuerungen. Diese Zeilen und das, was noch offen ist, zeigt die Seite [Ergebnisse](RESULTS.md#woher-die-sätze-kommen). Genaue Namen und Grenzen stehen im zweiten Text für den nächsten Agenten.

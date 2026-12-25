@@ -604,6 +604,7 @@ const studio: StudioAPI = {
   startManagerCard: (cardId) => invoke('startManagerCard', cardId),
   readManagerWatch: (input) => invoke('readManagerWatch', input),
   cardWatchCheck: (cardId) => invoke('cardWatchCheck', cardId),
+  cardProof: (cardId) => invoke('cardProof', cardId),
   createCardCriterion: (input) => invoke('createCardCriterion', input),
   updateCardCriterion: (input) => invoke('updateCardCriterion', input),
   deleteCardCriterion: (input) => invoke('deleteCardCriterion', input),

@@ -38,6 +38,7 @@ In a hosted team the manager looks [from the team chat](TEAM_SYNC.md#the-manager
 One look covers up to 20 cards of the project whose last run ended well since the last look. For each card the agent receives:
 
 - title, description and [acceptance criteria](CARD_ACCEPTANCE.md),
+- where its agent says that each point can be seen, and whether Branchloom [found it there](CARD_ACCEPTANCE.md#was-der-agent-am-ende-zeigt). This only shows the manager where to look,
 - the changed lines of the card, shortened if they are long,
 - the last automatic test, opened pages and saved reviews of this work,
 - the report of the agent, marked as its own statement.

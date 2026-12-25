@@ -1,7 +1,8 @@
-import { useId, useRef, useState, type ReactNode, type Ref } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode, type Ref } from 'react';
 import { flushSync } from 'react-dom';
 import { ArrowLeft, ArrowUpRight, Blocks, FileText, GitCompare, GitMerge, MessageCircle, PanelsTopLeft } from 'lucide-react';
 import { blockPhrases } from '../building-block-language';
+import type { CardProof } from '../../shared/run-proof';
 import type { LanguagePreference } from '../language';
 import { canAdopt, cardOutcome, changedFiles, type ResultStage } from '../result-review';
 import { formatUsageDuration, runCost } from '../usage-data';
@@ -14,6 +15,8 @@ import { GitUpload } from './GitUpload';
 import { Stamp } from './ResultActivity';
 import { ResultAdoption, RunChanges } from './ResultChanges';
 import { OutcomeList, Proofs, stageReason } from './ResultDay';
+import { ProofList } from './PointProof';
+import { pointProofText } from './point-proof-language';
 import { ResultReport } from './ResultReport';
 import { RunPictures } from './ResultPictures';
 import { SaveBlock, type SaveBlockProps } from './SaveBlock';
@@ -73,6 +76,13 @@ export function ResultDetail({ card, projectId, language, actions, block, adopti
   children: (test: CardTestResult | null | undefined) => ReactNode; headingRef?: Ref<HTMLHeadingElement>;
 }) {
   const { facts, stage, teamRecord, pictures } = card;
+  const points = pointProofText.useText(), [proof, setProof] = useState<CardProof | null>(null);
+  useEffect(() => {
+    let active = true;
+    setProof(null);
+    if (card.proof) window.studio.cardProof?.(card.row.item.cardId).then(found => { if (active) setProof(found); }, () => undefined);
+    return () => { active = false; };
+  }, [card.row.item.cardId, card.proof?.shown, card.proof?.of]);
   const { row: { item, provider, report, files, fileCount }, result, session, notes } = facts;
   const adoptable = actions.canAdopt && canAdopt(facts, stage);
   const [adoption, setAdoption] = useState<'open' | 'done' | null>(() => adopting && adoptable ? 'open' : null);
@@ -146,7 +156,11 @@ export function ResultDetail({ card, projectId, language, actions, block, adopti
       <h4>{d('open')}<span>{d('according', item.agentName)}</span></h4>
       <OutcomeList lines={missing} />
     </section>}
-    <p className="result-proofs"><Proofs card={card} test={test} language={language} /></p>
+    <p className="result-proofs"><Proofs card={{ ...card, proof: undefined }} test={test} language={language} /></p>
+    {proof && card.proof && !proof.outdated && <section>
+      <h4>{points('Fertig, wenn')}<span>{points('{0} von {1} belegt', card.proof.shown, card.proof.of)}</span></h4>
+      <ProofList points={proof.points} />
+    </section>}
     {!told && reportPart}
     <details className="result-technical" open={details} onToggle={event => { const { open } = event.currentTarget; if (open !== details) { setDetails(open); keepDetails(open); } }}>
       <summary>{d('details')}</summary>

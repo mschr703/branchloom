@@ -15,6 +15,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { codexPackagedArgs, resolveAgentLauncher, type AgentLauncher } from './agent-launcher';
 import { localPrograms } from './agent-availability';
 import { spawn as spawnPty } from './pty-process';
+import { takeProof } from '../shared/run-proof';
 import type { AgentCapability, AgentDetection, AgentPreset, Card, Column, ColumnEffort, Session, SessionEvent } from '../shared/types';
 import type { CardStartRequest, StartPackagePreview, StartPartId } from '../shared/start-package';
 import { resolveCardMemory } from './card-memory';
@@ -41,6 +42,7 @@ import { ClaudeJsonlOutput, claudeStreamArgs, keepsClaudeConversation, streamsCl
 import { CODEX_PATCH_INCOMPLETE, CodexJsonlOutput } from './codex-jsonl';
 import { recordFinalReport } from './local-session-report';
 import { FINAL_ANSWER, handoffRequests, leavesFinalMessage, readHandoff, recordFinalHandoff } from './run-handoff';
+import { askedPoints, proofRequest, recordClaims, rememberAsked, rememberReader, settleProof } from './run-proof';
 import { batchIsEmpty, recordCodexObservedEvents } from './codex-observed-events';
 import { recordGitCaptureSettled, recordProcessExited, recordStopRequested, sessionFinalization } from './session-finalization';
 import { reserveDirectAutoReview, settleDirectAutoReview } from './direct-auto-review';
@@ -317,8 +319,8 @@ export class SessionRunner {
     const asked = JSON.stringify(input);
     if (asked === this.lastPreview) this.recent.clear();
     this.lastPreview = asked;
-    const { text, characters, parts, left, surplus, missingCode } = this.compose(input, card, this.store.agent(agentId), onlyReads, true);
-    return { text, characters, parts, left, surplus, missingCode, attachments: this.store.cardAttachments(card.id).length };
+    const { text, characters, parts, left, surplus, missingCode, points } = this.compose(input, card, this.store.agent(agentId), onlyReads, true);
+    return { text, characters, parts, left, surplus, missingCode, attachments: this.store.cardAttachments(card.id).length, ...(points && !points.length && { settles: true as const }) };
   }
 
   /** While someone writes, the same comparisons would run again and again. A start always reads them anew. */
@@ -375,7 +377,7 @@ export class SessionRunner {
     if (!hasText) {
       // An empty task opens the program without a word. Its card still must not name credentials.
       assertSafeModelContext([{ field: 'Kartentitel', text: card.title }, { field: 'Kartenbeschreibung', text: card.description }]);
-      return { ...context, skillArgs: [], text: '', characters: 0, surplus: 0, parts: [], left: [], missingCode: [], drafts: [] };
+      return { ...context, skillArgs: [], text: '', characters: 0, surplus: 0, parts: [], left: [], missingCode: [], drafts: [], points: null };
     }
     const proofInstructions = !input.previewApproval && browserInstructions && designContext.includes('BRANCHLOOM_DESIGN_SCREENSHOT')
       ? '\nFor a real screenshot of a visible change, use the approved browser GET with &proof=1 on the final route. The last capture is saved locally with this card.' : '';
@@ -407,8 +409,10 @@ export class SessionRunner {
     add('memory', memory?.text, undefined, memory?.receipt.length);
     add('team', sharedLaunch?.text);
     // Cards of a team agreement already pass their notes on through it.
-    const request = shared || input.readOnly ? '' : leavesFinalMessage(agent.kind, input.mode) ? handoffRequests.message
-      : metadataInstructions ? handoffRequests.tool : '';
+    const way = shared || input.readOnly ? null : leavesFinalMessage(agent.kind, input.mode) ? 'message' : metadataInstructions ? 'tool' : null;
+    // Points of its own make no sense for a mere message, a design preview or a run that only reads.
+    const asked = way && !input.previewApproval && !onlyReads ? askedPoints(this.store, card.id) : [], points = asked.length || way && !input.previewApproval && !onlyReads && !input.earlier ? asked : null;
+    const request = way ? [points && proofRequest(points, { tool: way === 'tool', studio: studio !== null }), handoffRequests[way]].filter(Boolean).join('\n\n') : '';
     const tools: StartPart = { id: 'tools', text: (metadataInstructions + browserInstructions + proofInstructions + (onlyReads ? `\n\n${readOnlyNote}` : commands ? `\n\n${commands.shared ? SHARED_COMMANDS_NOTE : COMMANDS_NOTE}${sharedFoldersNote(input.useWorktree === true ? sharedFolders(this.store, card.id, project.path) : [])}` : '') + (studio ? `\n\n${studioNote(studio.name)}` : '')
       + (request && `\n\n${request}`)).trim() };
     // A hint for new 3D files is worth less than anything else in the text.
@@ -416,7 +420,7 @@ export class SessionRunner {
     // The hint belongs to the words of this one start.
     const drafts = [...parts, tools];
     if (tools.text || hint) parts.push(hint ? { ...tools, text: (tools.text + hint).trim(), shorter: () => tools } : tools);
-    return { ...context, skillArgs: [...skills?.args ?? [], ...pictures?.args ?? [], ...creations?.args ?? [], ...blocks?.args ?? []], ...composeStart(parts, input.leaveOut), drafts };
+    return { ...context, skillArgs: [...skills?.args ?? [], ...pictures?.args ?? [], ...creations?.args ?? [], ...blocks?.args ?? []], ...composeStart(parts, input.leaveOut), drafts, points };
   }
 
   start(input: CardStart): Session {
@@ -598,6 +602,8 @@ export class SessionRunner {
         recordSessionStartPackage(this.store, row.id, { characters, parts, left });
         if (conversation) recordTold(this.store, row.id, card.id, start.drafts);
       }
+      if (withoutHelpers) rememberReader(this.store, row.id);
+      else if (prompt && start.points && !left.some(part => part.id === 'tools')) rememberAsked(this.store, row.id, start.points, goesOn || !written && !input.earlier);
       if (input.directCardStart === true && mode === 'one-shot' && agent.kind === 'codex' && !input.readOnly) {
         try { reserveDirectAutoReview(this.store, row.id); }
         catch { /* An optional route can fail closed without losing the real CLI launch. */ }
@@ -823,10 +829,11 @@ export class SessionRunner {
         finished = current.state === 'running'
           ? this.store.finishSession(row.id, exitCode === 0 && !patchIncomplete ? 'exited' : 'failed', exitCode) : null;
         if (finished && finalMessage) {
-          const report = claude ? claude.report() : finalMessage;
+          const report = claude ? claude.report() : finalMessage, { claims, rest } = takeProof(finalMessage);
           try {
-            recordFinalHandoff(this.store, finished, finalMessage);
-            recordFinalReport(this.store, finished, report && (readHandoff(report)?.rest || report));
+            recordClaims(this.store, finished.id, claims);
+            recordFinalHandoff(this.store, finished, rest);
+            recordFinalReport(this.store, finished, report && (readHandoff(report)?.rest || takeProof(report).rest));
           } catch { /* Missing report must not prevent exit notification or workflow finalization. */ }
         }
         const limit = kept && finished?.state === 'failed' ? claude?.usageLimit() : null;
@@ -860,6 +867,8 @@ export class SessionRunner {
           this.store.appendOutput(row.id, data);
           this.emit({ sessionId: row.id, cardId: row.cardId, type: 'output', data });
         }
+        // Nobody else gets this folder before the agent's own words about it are looked up.
+        if (!this.disposed && await settleProof(this.store, row.id).catch(() => false)) this.emit({ sessionId: row.id, cardId: row.cardId, type: 'evidence', data: 'Proof looked up' });
         if (!this.disposed) {
           const moved = settleDirectAutoReview(this.store, row.id);
           if (moved) this.emit({ sessionId: row.id, cardId: row.cardId, type: 'evidence', data: 'Card moved to configured Review column' });

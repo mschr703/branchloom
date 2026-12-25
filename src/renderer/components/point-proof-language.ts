@@ -1,0 +1,25 @@
+import { phraseBook } from '../phrase-book';
+
+export const pointProofText = phraseBook({
+  '{0} von {1} belegt': ['{0} of {1} shown', '{0} sur {1} prouvés', '{1} 项中 {0} 项有依据', 'Подтверждено: {0} из {1}'],
+  '{0} von {1} {1|Punkt|Punkten} belegt': ['{0} of {1} {1|point|points} shown', '{0} {1|point|points} sur {1} prouvés', '{1} 个要点中 {0} 个有依据', 'Подтверждено пунктов: {0} из {1}'],
+  '{0}, {1}': ['{0}, {1}', '{0}, {1}', '{0}，{1}', '{0}, {1}'],
+  'vor der letzten Arbeit': ['before the latest work', 'avant le dernier travail', '在最近一次工作之前', 'до последней работы'],
+  'Der Agent nennt zu jedem Punkt eine Stelle, Branchloom hat sie nachgesehen. Ob es gut ist, entscheidest du.': ['The agent names a place for each point and Branchloom has looked it up. Whether it is good is up to you.', 'L’agent indique un endroit pour chaque point et Branchloom l’a vérifié. C’est à vous de juger si c’est bon.', '智能体为每个要点指出位置，Branchloom 已查看。是否满意由你决定。', 'Агент указывает место для каждого пункта, Branchloom его проверил. Хорошо ли это, решаете вы.'],
+  'Zu sehen in {0}': ['Shown in {0}', 'Visible dans {0}', '见 {0}', 'Видно в {0}'],
+  '{0} lief ohne Fehler': ['{0} ran without errors', '{0} s’est terminé sans erreur', '{0} 运行无错误', '{0}: выполнено без ошибок'],
+  'Der Agent hat ein Bild gemacht': ['The agent took a picture', 'L’agent a pris une image', '智能体拍了图片', 'Агент сделал снимок'],
+  'Im Spiel getestet': ['Tested in the game', 'Testé dans le jeu', '已在游戏中测试', 'Проверено в игре'],
+  'Nicht belegt. In {0} ist die Stelle nicht zu finden': ['Not shown. The place cannot be found in {0}', 'Non prouvé. L’endroit est introuvable dans {0}', '无依据。在 {0} 中找不到该位置', 'Не подтверждено. В {0} этого места нет'],
+  'Nicht belegt. {0} endete mit einem Fehler': ['Not shown. {0} ended with an error', 'Non prouvé. {0} s’est terminé par une erreur', '无依据。{0} 以错误结束', 'Не подтверждено. {0}: завершено с ошибкой'],
+  'Nicht belegt. Der Lauf zeigt das bei {0} nicht': ['Not shown. The run does not show this for {0}', 'Non prouvé. L’exécution ne le montre pas pour {0}', '无依据。运行记录中 {0} 没有显示这一点', 'Не подтверждено. Запуск не показывает этого для {0}'],
+  'Nicht nachgesehen. In einem Terminal liest Branchloom {0} nicht mit': ['Not looked up. Branchloom does not read {0} in a terminal', 'Non vérifié. Branchloom ne lit pas {0} dans un terminal', '未查看。Branchloom 不读取终端中的 {0}', 'Не проверено. В терминале Branchloom не читает {0}'],
+  'Nicht belegt. Es gibt kein Bild von diesem Lauf': ['Not shown. There is no picture from this run', 'Non prouvé. Il n’y a pas d’image de cette exécution', '无依据。此次运行没有图片', 'Не подтверждено. Снимка этого запуска нет'],
+  'Nicht belegt. Im Spiel lief kein Test': ['Not shown. No test ran in the game', 'Non prouvé. Aucun test n’a tourné dans le jeu', '无依据。游戏中没有运行测试', 'Не подтверждено. Проверки в игре не было'],
+  'Nicht belegt. Der Agent nennt keine Stelle': ['Not shown. The agent names no place', 'Non prouvé. L’agent n’indique aucun endroit', '无依据。智能体没有指出位置', 'Не подтверждено. Агент не указал места'],
+  'Noch offen, sagt der Agent': ['Still open, says the agent', 'Encore ouvert, selon l’agent', '智能体说尚未完成', 'Ещё не готово, говорит агент'],
+  'Der Agent sagt dazu nichts': ['The agent says nothing about it', 'L’agent n’en dit rien', '智能体没有说明', 'Агент ничего об этом не говорит'],
+  'Das hat sich der Agent vorgenommen:': ['This is what the agent set out to do:', 'Voici ce que l’agent s’est fixé :', '智能体为自己定下的目标：', 'Вот что агент себе наметил:'],
+  'Als Punkte der Karte übernehmen': ['Keep as points of the card', 'Garder comme points de la carte', '作为卡片要点保留', 'Сохранить как пункты карточки'],
+  'Fertig, wenn': ['Done when', 'Terminé quand', '完成条件', 'Готово, когда'],
+});

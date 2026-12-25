@@ -141,6 +141,7 @@ import { qaCoverageRoutes, saveQaCoverageRoute, removeQaCoverageRoute, runQaCove
 import { cardCriteria, createCardCriterion, updateCardCriterion, deleteCardCriterion, linkCardCriterionEvidence, unlinkCardCriterionEvidence } from './card-acceptance';
 import { ManagerWatch } from './manager-watch';
 import { cardWatchCheck } from './manager-watch-store';
+import { cardProof } from './run-proof';
 import { acceptCriteria, criteriaOverview, dismissCriteria, proposeCriteria } from './criteria-proposals';
 import { cardSplitLinks, createCardSplit, previewCardSplit } from './card-split';
 import { createQaFixCard, previewQaFixCard } from './qa-fix-card';
@@ -1947,6 +1948,7 @@ function installIpc(): void {
   bind('startManagerCard', async (cardId: string) => { await askStudio(cardId); managerWatch.startCard(cardId); });
   bind('readManagerWatch', (input: Parameters<StudioAPI['readManagerWatch']>[0]) => managerWatch.read(input));
   bind('cardWatchCheck', (cardId: string) => cardWatchCheck(db, cardId));
+  bind('cardProof', (cardId: string) => cardProof(db, cardId));
   bind('createCardCriterion', (input: Parameters<StudioAPI['createCardCriterion']>[0]) => createCardCriterion(db, input));
   bind('updateCardCriterion', (input: Parameters<StudioAPI['updateCardCriterion']>[0]) => updateCardCriterion(db, input));
   bind('deleteCardCriterion', (input: Parameters<StudioAPI['deleteCardCriterion']>[0]) => deleteCardCriterion(db, input));

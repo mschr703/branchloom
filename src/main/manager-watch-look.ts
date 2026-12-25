@@ -17,6 +17,7 @@ import { checkedEvidence, lastKnown, secretKey, watchSince, type Judged, type Wa
 import { pendingReview } from './pending-reviews';
 import { scanModelContext } from './sensitive-content';
 import type { StudioStore } from './store';
+import { proofLines } from './run-proof';
 import { cleanTestOutput, isLockFile } from './test-review-material';
 import type { PlannerExecutor } from './workflow-planner';
 
@@ -40,7 +41,7 @@ const withNewCards = object({ ...judgement, newCards: { type: 'array', items: ob
 export interface LookInput { projectId: string; goal: string; level: WatchLevel; language: AnswerLanguage; recipientKey: string }
 /** A card that the manager wants to create. `because` is the card it noticed this on. */
 export interface CardDraft { because: string; title: string; description: string; points: string[] }
-interface Material extends ReviewTask { mixed: boolean; /** The result is part of the project, so nobody works on this card again. */ taken: boolean; cardId: string; title: string; criteria: { id: string; text: string }[]; evidence: string; tests: string; testFailed: boolean; reviews: string; change: ShownFile[] }
+interface Material extends ReviewTask { mixed: boolean; /** What the agent pointed at, looked up by Branchloom. */ shown: string; /** The result is part of the project, so nobody works on this card again. */ taken: boolean; cardId: string; title: string; criteria: { id: string; text: string }[]; evidence: string; tests: string; testFailed: boolean; reviews: string; change: ShownFile[] }
 
 /** Open questions, failures and standstill, as they are saved. A card is named once, with what is most urgent. */
 function hintsOf(store: StudioStore, projectId: string, since: string, now: number): WatchHint[] {
@@ -96,12 +97,13 @@ async function materialOf(store: StudioStore, projectId: string, cardId: string,
   try { task = reviewTask(store, cardId); } catch { return 'secret'; }
   const said = task.report || (session ? localRunEvidence(store, { projectId, sessionId: session.id }).finalMessage ?? '' : '');
   const report = said.slice(0, MAX_REPORT), output = test ? cleanTestOutput(test.output).trim().slice(-MAX_OUTPUT) : '';
+  const shown = proofLines(store, cardId).join('\n').slice(0, MAX_REPORT);
   const tests = [test && `"npm run ${test.script}" ${test.state === 'passed' ? 'passed' : test.timeout ? 'did not end in time' : 'failed'} on this work.${output && `\n${output}`}`,
     ...pages.map(page => `The page was opened at ${page.width}x${page.height}: ${page.status === 'clean' || page.status === 'passed' ? 'no errors' : 'errors were reported'}.`)].filter(Boolean).join('\n');
-  if (scanModelContext([{ field: 'Bericht', text: report }, { field: 'Prüfung', text: tests }, { field: 'Review', text: reviews }]).length) return 'secret';
+  if (scanModelContext([{ field: 'Bericht', text: report }, { field: 'Prüfung', text: tests }, { field: 'Review', text: reviews }, { field: 'Belege', text: shown }]).length) return 'secret';
   const change = read ? await shownFiles(read, [...read.files].sort(largestFirst), isLockFile, room) : [];
   const taken = store.db.prepare("SELECT 1 FROM integration_items WHERE card_id = ? AND state = 'integrated'").get(cardId) !== undefined;
-  return { taken, mixed: read?.mixed ?? false, cardId, title: card.title, criteria, evidence, tests, testFailed: test?.state === 'failed', reviews, change, task: { ...task.task, criteria: [] }, report };
+  return { taken, mixed: read?.mixed ?? false, cardId, title: card.title, criteria, evidence, tests, testFailed: test?.state === 'failed', reviews, shown, change, task: { ...task.task, criteria: [] }, report };
 }
 
 /** What stands on the board, and what the manager suggested before and a person put away. */
@@ -129,7 +131,8 @@ function prompt({ goal, language, level }: LookInput, cards: ReadonlyMap<string,
     ...[...cards].map(([id, card]) => {
       const { task, report } = taskPart(block, card);
       return [`# Card ${id}`, task, card.criteria.length ? `Points:\n${block('points', card.criteria.map((point, index) => `P${index + 1}: ${point.text}`).join('\n'))}` : 'No points are listed for this card.',
-        card.tests ? `Tests:\n${block('test', card.tests)}` : 'No test has run on this work.', card.reviews && `Reviews:\n${block('review', card.reviews)}`, report,
+        card.tests ? `Tests:\n${block('test', card.tests)}` : 'No test has run on this work.', card.reviews && `Reviews:\n${block('review', card.reviews)}`,
+        card.shown && `Where the agent says its own points can be seen, as Branchloom looked it up. A hint where to look, not a proof that it is right:\n${block('shown', card.shown)}`, report,
         card.taken && 'This result is already part of the project.', ...changeParts(block, 'Change', card.change), !card.change.length && 'The change itself could not be read.'].filter(Boolean).join('\n\n');
     }),
   ].join('\n\n');

@@ -4,13 +4,14 @@ import { agentCardMetadataEnabled, cardMetadataFingerprint, projectLabels, updat
 import { recordAgentQuestion } from './agent-questions';
 import { supportsDesignDelivery, type CardCheckDeliveryService } from './card-check-delivery';
 import { recordAgentHandoff } from './run-handoff';
+import { readClaims, recordClaims } from './run-proof';
 import { handoffLength } from '../shared/run-handoff';
 import type { AgentPreset } from '../shared/types';
 import type { StudioStore } from './store';
 
 const MAX_BODY_BYTES = 4_096;
-/** The largest handoff still fits when a client escapes every character. */
-const MAX_HANDOFF_BYTES = 12_288;
+/** The largest handoff with its proof still fits when a client escapes every character. */
+const MAX_HANDOFF_BYTES = 49_152;
 
 function respond(response: ServerResponse, status: number, payload: unknown): void {
   response.writeHead(status, {
@@ -178,8 +179,10 @@ GET the URL with Authorization: Bearer <token> to read the current priority, lab
         if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid question request.');
         const input = value as Record<string, unknown>;
         if (Object.hasOwn(input, 'handoff')) {
-          if (Object.keys(input).length > 1) throw new Error('Send a handoff and a question separately.');
-          const notes = recordAgentHandoff(this.store, sessionId, input.handoff);
+          const { handoff, proof, ...more } = input;
+          if (Object.keys(more).length) throw new Error('Send a handoff and a question separately.');
+          const claims = proof === undefined ? [] : readClaims(proof), notes = recordAgentHandoff(this.store, sessionId, handoff);
+          recordClaims(this.store, sessionId, claims);
           this.changed(sessionId, card.id, 'handoff');
           respond(response, 200, { cardId: card.id, sessionId, characters: handoffLength(notes) });
           return;

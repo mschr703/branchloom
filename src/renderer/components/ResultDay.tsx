@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { CircleHelp, Clock, FlaskConical, Globe2, X } from 'lucide-react';
+import { CircleHelp, Clock, FlaskConical, Globe2, ListChecks, X } from 'lucide-react';
 import type { AgentFeedItem } from '../agent-feed-types';
 import type { LanguagePreference } from '../language';
 import { asksTeam, dayEntries, inPeriod, resultPeriods, type DayEntry, type DayGroup, type ResultPeriod } from '../result-day';
@@ -11,6 +11,7 @@ import { reportTeaser } from './agent-feed-copy';
 import { FilterChoice, FilterMenu } from './FilterMenu';
 import { ListGlide } from './ListGlide';
 import { Stamp } from './ResultActivity';
+import { pointProofText } from './point-proof-language';
 import { SmallPictures } from './ResultPictures';
 import { ResultStageIcon } from './ResultStageIcon';
 import { heldRunLabel } from './UsageLimit';
@@ -50,12 +51,13 @@ function useMinute() {
 
 export const testWords = { running: 'testRuns', passed: 'testPassed', failed: 'testFailed' } as const;
 /** Only a check that has really run is named, and only while it still belongs to this work. */
-export function Proofs({ card: { row: { item } }, test, language }: { card: ResultCard; test?: CardTestResult | null; language: LanguagePreference }) {
-  const t = resultDayText(language);
+export function Proofs({ card: { row: { item }, proof }, test, language }: { card: ResultCard; test?: CardTestResult | null; language: LanguagePreference }) {
+  const t = resultDayText(language), points = pointProofText.useText();
   const looked = item.source === 'local' && !!item.qaReportId && !item.checkFailed;
   return <>
     {test && (test.current || test.state === 'running') && <span className="result-proof" data-state={test.state}><FlaskConical size={15} aria-hidden />{t(testWords[test.state])}</span>}
     {looked && <span className="result-proof" data-state="passed"><Globe2 size={15} aria-hidden />{t('looked')}</span>}
+    {proof && <span className="result-proof" data-state={proof.shown === proof.of ? 'passed' : 'partly'}><ListChecks size={15} aria-hidden />{points('{0} von {1} {1|Punkt|Punkten} belegt', proof.shown, proof.of)}</span>}
   </>;
 }
 

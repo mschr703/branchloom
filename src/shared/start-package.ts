@@ -59,6 +59,8 @@ export interface StartPackagePreview extends StartPackageReceipt {
   surplus: number;
   /** Files attached to the card. They lie outside the project and never go along. */
   attachments: number;
+  /** Nobody has said when the card is done, so the agent settles that itself and shows it at the end. */
+  settles?: true;
 }
 
 /** A start on this device for a team card. The preview asks for the same. */

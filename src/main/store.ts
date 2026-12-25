@@ -72,6 +72,7 @@ import { clearAgentCapabilityEvidence, installAgentCapabilities, listAgentCapabi
 import { installSessionEvidence } from './session-evidence';
 import { installPredecessorCode } from './predecessor-code';
 import { installRunHandoffs } from './run-handoff';
+import { installRunProofs, proofCounts } from './run-proof';
 import { installCodexObservedEvents } from './codex-observed-events';
 import { installQueueAgentReview } from './queue-agent-review';
 import { installBasisReceipts } from './worktree-basis-receipts';
@@ -442,6 +443,7 @@ export class StudioStore {
     installAgentCapabilities(this.db);
     installSessionEvidence(this.db);
     installRunHandoffs(this.db);
+    installRunProofs(this.db);
     installPredecessorCode(this.db);
     installBasisReceipts(this.db);
     installCodexObservedEvents(this.db);
@@ -695,7 +697,7 @@ export class StudioStore {
     const columns = (this.db.prepare('SELECT * FROM columns WHERE project_id = ? ORDER BY position, id').all(projectId) as ColumnRow[]).map(column);
     const rules = projectPhaseRules(this.db, projectId, columns), waits = phaseWaits(this, projectId);
     const shared = Object.entries(phaseRuns(this, projectId)).flatMap(([id, run]) => run?.shared ? [{ id, run }] : []), busy = shared.filter(item => item.run.running).map(item => item.id);
-    const confirmed = stateSources(this.db, projectId), fromManager = managerCards(this.db, projectId), gaps = managerGaps(this.db, projectId), counts = criteriaCounts(this.db, projectId);
+    const confirmed = stateSources(this.db, projectId), fromManager = managerCards(this.db, projectId), gaps = managerGaps(this.db, projectId), counts = criteriaCounts(this.db, projectId), proofs = proofCounts(this.db, projectId);
     return {
       project: this.project(projectId),
       ...(trash ? { trash } : {}),
@@ -711,6 +713,7 @@ export class StudioStore {
       ...(Object.keys(fromManager).length ? { managerCards: Object.fromEntries(Object.entries(fromManager).map(([id, item]) => [id, item.held ? { ...item, agentId: shownManagerCardAgent(this, id) } : item])) } : {}),
       ...(Object.keys(gaps).length ? { managerGaps: gaps } : {}),
       ...(Object.keys(counts).length ? { criteriaCounts: counts } : {}),
+      ...(Object.keys(proofs).length ? { proofCounts: proofs } : {}),
       columnOrderRevision: columnOrderRevision(this.db, projectId),
       columns,
       cards: rows.map(card),

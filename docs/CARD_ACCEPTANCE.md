@@ -10,6 +10,25 @@ Der Vorschlag ist ein Entwurf. Er liegt neben der Karte, bleibt nach einem Neust
 
 Eine Karte, deren Text nach Zugangsdaten aussieht, bekommt der Agent nicht, und das Fenster nennt sie. Infokarten, archivierte Karten und Karten mit Kriterien bleiben außen vor. Eine unbrauchbare Antwort darf der Agent einmal verbessern, danach zeigt Branchloom einen Fehler und speichert nichts. Schließt du die App während der Frage, geht nur diese Frage verloren.
 
+## Was der Agent am Ende zeigt
+
+Am Ende eines Laufs nennt der Agent zu jedem Kriterium eine Stelle, an der man sieht, dass es erfüllt ist. Branchloom sieht jede Stelle selbst nach, ohne ein Modell zu fragen:
+
+| Stelle | Belegt, wenn |
+| --- | --- |
+| Datei | die genannte Zeile in der Änderung dieser Karte steht, nicht schon vorher im Projekt |
+| Befehl | sein letzter Versuch in diesem Lauf ohne Fehler endete und die genannte Zeile ausgab |
+| Bild | es von diesem Lauf ein gespeichertes Bild gibt |
+| Test im Spiel | in Roblox Studio in diesem Lauf wirklich ein Test lief |
+
+Findet Branchloom die Stelle nicht, steht **Nicht belegt** mit dem Grund daneben. Nennt der Agent einen Punkt selbst als offen oder sagt er nichts dazu, steht das ebenfalls da. Auf der Karte im Board steht dann statt der Anzahl zum Beispiel **2/3**, auf der Seite **Ergebnisse** „2 von 3 Punkten belegt“. Das sind gezählte Punkte, kein Fortschritt in Prozent.
+
+Ein Beleg sagt, dass die Stelle da ist, nicht, dass sie gut ist. Er trägt deshalb ein anderes Zeichen als die Prüfung des Managers und erledigt keine Karte. Arbeitet danach wieder jemand an der Karte, bleibt der alte Beleg lesbar, zählt aber nicht mehr. Dasselbe gilt für ein Kriterium, das neu formuliert ist. Wird ein Lauf gestoppt oder bricht er ab, entsteht kein Beleg.
+
+Hat die Karte keine Kriterien, nimmt sich der Agent vor der Arbeit ein bis vier Punkte vor und zeigt sie am Ende genauso. Sie bleiben ein Entwurf, bis du **Als Punkte der Karte übernehmen** drückst. Der nächste Lauf spricht über dieselben Punkte.
+
+Gefragt wird nur bei Läufen auf eigenen Karten, deren letzte Nachricht Branchloom lesen kann, und bei Agenten mit dem Kartenzugang. In einem Terminal (Claude Code mit Gespräch) liest Branchloom den Text nie, dort steht bei Befehlen **Nicht nachgesehen**, und die Belege erscheinen, sobald der Lauf beendet ist. Läufe, die nur lesen, der unabhängige Review und Karten aus einer Teamvereinbarung sind ausgenommen. Text, der nach Zugangsdaten aussieht, wird nicht gespeichert.
+
 ## Was der Manager gefunden hat
 
 Schaut der Manager [regelmäßig nach](MANAGER_WATCH.md), steht an jedem Kriterium, was er zuletzt gefunden hat, mit Uhrzeit und wörtlicher Stelle. Ein Haken steht nur an einem Kriterium, das er belegen konnte. Hat seitdem ein Agent an der Karte gearbeitet, fällt der Haken weg und der Hinweis nennt es. Ist das Kriterium neu formuliert, verschwindet beides. Ein eigener Beleg entsteht dadurch nicht.
@@ -22,6 +41,6 @@ Die Zuordnung ist bewusst manuell. „Seite geprüft, keine Fehler erfasst“ pr
 
 Änderst du die Formulierung eines Kriteriums, bleiben frühere Belege lesbar und tragen den Hinweis „Gehört zur früheren Formulierung“. Du kannst sie entfernen und eine Quelle bewusst erneut zuordnen.
 
-Beim [Kartenstart](CARD_CONTEXT.md#was-der-agent-beim-start-bekommt) bekommt der Agent alle Kriterien ungekürzt als „Done when“ und soll jeden Punkt vor dem Ende selbst prüfen und offene nennen. Auch der unabhängige Review-Schritt erhält sie. Seine Antwort ändert kein Kriterium. Ohne Kriterien startet die Karte trotzdem, das Kartenfenster zeigt nur einen Hinweis. Bei [Teamkarten](CARD_CONTEXT.md#teamkarten-auf-dem-gerät-eines-mitglieds) bekommt sie auch der Agent eines Mitglieds, das im Projekt Agenten starten darf.
+Beim [Kartenstart](CARD_CONTEXT.md#was-der-agent-beim-start-bekommt) bekommt der Agent alle Kriterien ungekürzt als „Done when“ und soll jeden Punkt vor dem Ende selbst prüfen und offene nennen. Auch der unabhängige Review-Schritt erhält sie. Seine Antwort ändert kein Kriterium. Ohne Kriterien startet die Karte trotzdem, der Agent nimmt sich dann selbst Punkte vor. Bei [Teamkarten](CARD_CONTEXT.md#teamkarten-auf-dem-gerät-eines-mitglieds) bekommt sie auch der Agent eines Mitglieds, das im Projekt Agenten starten darf.
 
-Die Hauptprozessprüfung akzeptiert nur vorhandene QA-Berichte und Review-Kommentare derselben Karte. Textlängen, Anzahl, Archivstatus und doppelte Belege werden geprüft. Der [Projektpaket-Export](PROJECT_PACKAGE.md) übernimmt die Kriterientexte; beim Import erhalten sie neue IDs und stehen wieder ohne Belege da, weil QA-Berichte und Review-Kommentare nicht im Paket liegen. Es gibt noch keine automatische Kriterienerkennung aus Agententext, keine Zuordnung zu Testbefehlen und keine Abnahmeentscheidung.
+Die Hauptprozessprüfung akzeptiert nur vorhandene QA-Berichte und Review-Kommentare derselben Karte. Textlängen, Anzahl, Archivstatus und doppelte Belege werden geprüft. Der [Projektpaket-Export](PROJECT_PACKAGE.md) übernimmt die Kriterientexte; beim Import erhalten sie neue IDs und stehen wieder ohne Belege da, weil QA-Berichte und Review-Kommentare nicht im Paket liegen. Eine Abnahme trifft Branchloom nicht, weder aus den Belegen des Agenten noch aus der Prüfung des Managers.

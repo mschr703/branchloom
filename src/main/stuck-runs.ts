@@ -12,21 +12,33 @@ const ended = /^(?:Befehl beendet \(Exit (-?\d+)\).*|Befehl (fehlgeschlagen|been
 const steady = (text: string) => text.replace(/\b\d+(?:[.,]\d+)?\s?(?:ms|s|sec|seconds|min)\b/g, '#').replace(/\b\d{1,2}:\d{2}(?::\d{2})?(?:[.,]\d+)?\b/g, '#')
   .replace(/\b(?:0x)?[0-9a-f]{8,}\b/gi, '#').replace(/\s+/g, ' ').trim();
 
-/** The error that a run keeps running into, or null. The same command ending well once means that the agent got further. */
-export function repeatedError(output: string): string | null {
-  let command = '', message: string[] = [], last = '', failing = '', shown = '', times = 0;
-  for (const line of stripVTControlCharacters(output.slice(-TAIL)).split(/\r?\n/)) {
+/** One command of a run as Branchloom wrote it into the history, with everything it printed. */
+export interface CommandRun { command: string; output: string[]; good: boolean }
+/** Every command of a run that has ended, in its order. */
+export function commandRuns(output: string): CommandRun[] {
+  const found: CommandRun[] = [];
+  let command = '', message: string[] = [];
+  for (const line of stripVTControlCharacters(output).split(/\r?\n/)) {
     if (line.startsWith('> ')) { command = line.slice(2); message = []; continue; }
     const end = line.match(ended);
     if (!end) { message.push(line); continue; }
-    const text = steady(message.join('\n')).slice(-MAX_SIGNATURE), good = end[1] !== undefined ? end[1] === '0' : end[2] === 'beendet';
+    found.push({ command, output: message, good: end[1] !== undefined ? end[1] === '0' : end[2] === 'beendet' });
+    command = ''; message = [];
+  }
+  return found;
+}
+
+/** The error that a run keeps running into, or null. The same command ending well once means that the agent got further. */
+export function repeatedError(output: string): string | null {
+  let last = '', failing = '', shown = '', times = 0;
+  for (const { command, output: message, good } of commandRuns(output.slice(-TAIL))) {
+    const text = steady(message.join('\n')).slice(-MAX_SIGNATURE);
     if (good) { if (command === failing) { times = 0; last = ''; } }
     else if (text.length >= MIN_MESSAGE) {
       times = text === last ? times + 1 : 1;
       last = text; failing = command;
       shown = message.map(item => item.trim()).filter(Boolean).slice(0, 2).join(' ').slice(0, 240);
     }
-    command = ''; message = [];
   }
   return times >= REPEATS ? shown : null;
 }

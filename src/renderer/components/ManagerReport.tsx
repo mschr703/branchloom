@@ -8,7 +8,7 @@ import { managerWatchText } from './manager-watch-language';
 type Text = ReturnType<typeof managerWatchText.useText>;
 
 /** Today only the time counts. */
-export function watchTime(t: Text, at: string): string {
+export function watchTime(t: Pick<Text, 'date'>, at: string): string {
   const day = (value: Date) => value.toDateString();
   return t.date(at, { ...(day(new Date(at)) !== day(new Date()) && { weekday: 'short', day: 'numeric', month: 'numeric' }), hour: '2-digit', minute: '2-digit' });
 }

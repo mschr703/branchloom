@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import type Database from 'better-sqlite3';
 import { HANDOFF_LIMIT, handoffFields, handoffLength, type EditRunHandoff, type HandoffNotes, type RunHandoff } from '../shared/run-handoff';
+import { takeProof } from '../shared/run-proof';
 import type { AgentPreset, Session } from '../shared/types';
 import { safeReportText } from './local-session-report';
 import { clip, compact } from './memory-passage';
@@ -55,7 +56,7 @@ const label = /^[\s*_-]*(new|use|checked|open)[\s*_]*:[\s*_]*(.*)$/i;
 /** Reads the final message of a one-shot run, never terminal text. `rest` is what remains for the reader. */
 export function readHandoff(message: string | null | undefined): { notes: HandoffNotes; rest: string } | null {
   if (!message || message.length > 64_000) return null;
-  const text = message.replace(/\r\n?/g, '\n').replace(markers, '').trim();
+  const text = takeProof(message.replace(/\r\n?/g, '\n').replace(markers, '')).rest.trim();
   const notes = empty();
   const body = text.replace(/^`{3}(?:json)?\s*\n([\s\S]+)\n`{3}$/i, '$1').trim();
   if (body.startsWith('{')) {

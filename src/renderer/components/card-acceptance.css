@@ -22,11 +22,13 @@
 .card-acceptance-edit label { display: grid; gap: 5px; color: var(--soft); font-size: 12px; font-weight: 600; }
 .card-acceptance-edit :is(input, select) { min-width: 0; width: 100%; }
 .card-acceptance-edit button { justify-self: start; }
+.card-acceptance-take { align-self: flex-start; justify-self: start; }
 .card-acceptance-create { display: flex; gap: 8px; }
 .card-acceptance-create > input { flex: 1; min-width: 0; font-size: 13px; }
 .card-acceptance-create > button { flex: none; }
 :root[data-theme] .card-acceptance-delete { margin: 8px 0 0 -8px; color: var(--danger); }
 :root[data-theme] .task-card-kicker > .task-card-points { display: inline-flex; align-items: center; gap: 3px; margin-left: auto; white-space: nowrap; }
+:root[data-theme] .task-card-kicker > .task-card-points[data-shown] { color: var(--positive); }
 @media (pointer: coarse), (max-width: 480px) {
   .card-acceptance-edit > summary { top: -12px; width: 44px; height: 44px; }
   .card-acceptance-item > div > strong { padding-right: 48px; }

@@ -23,6 +23,7 @@ import { AGENTS_SOURCE, agentContext, agentsPrompt, mentionsAgents } from './pro
 import { watchPrompt } from './manager-watch-store';
 import { HISTORY_SOURCE, mentionsHistory, recentContext, recentPrompt, type RecentContext } from './project-recent-context';
 import { askManager } from './manager-call';
+import { proofLines } from './run-proof';
 import { boardPrompt, correctionFor, GENERAL_KNOWLEDGE, HOW_TO_TALK, INFO_OR_TASK, languageReminder, NO_ACTION, organizeGoal, organizeRule, replyLanguage, sourceKey, today, withTitles } from './manager-prompt';
 import { changeFields, changeFrom, changeRule, NO_CHANGE, openChange, openChangeRule, readCardChange } from './chat-card-change';
 import { HOW_TO_DRAW, sketchFields } from './chat-sketch';
@@ -202,7 +203,7 @@ export function projectRunSources(store: StudioStore, projectId: string, run: Pr
     {title: string; archived_at: string | null; state: string; exit_code: number | null; observed: string} | undefined;
   if (!row) throw Error('Choose a local card and agent run in this project.');
   const record = localRunEvidence(store, { projectId, sessionId: run.sessionId });
-  const result = record.gitResult;
+  const result = record.gitResult, points = proofLines(store, run.cardId, run.sessionId).join('\n').slice(0, 900);
   // A later correction can deliberately supersede the title. Do not recover it
   // from terminal text, nearby sessions or messages merely queued for later.
   const request = store.db.prepare(`SELECT t.body FROM card_conversation_turns t
@@ -218,6 +219,7 @@ export function projectRunSources(store: StudioStore, projectId: string, run: Pr
     ...(included && { changeIncludedAtLaunch: included }),
     state: row.state, exit: row.exit_code, mode: record.launch?.mode,
     ...(record.finalMessage && { agentReport: record.finalMessage.slice(0, 1300) }),
+    ...(points && { doneWhen: points }),
     observations: record.recentEvents?.map(e => ({ at: e.at, kind: e.kind, outcome: e.result })),
     ...(result && { checkout: result.git.scope, differences: result.fileCount, priorChanges: result.preexistingChanges }),
     linkedChecks: record.linkedQa.slice(0, 4).map(q => ({ at: q.endedAt, status: q.status })),

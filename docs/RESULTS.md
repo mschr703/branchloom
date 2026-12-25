@@ -21,6 +21,8 @@ Statt des Kartentitels steht vorn ein Satz für Menschen, die nicht programmiere
 - Nach einem Abbruch steht dort nur, was offen ist. Eine frühere Erfolgsmeldung wird nicht wiederholt.
 - Titel und Beschreibung der Karte ändern sich dadurch nie.
 
+**2 von 3 Punkten belegt** zählt, für wie viele Punkte der Karte der Agent am Ende eine Stelle genannt hat, die Branchloom [wirklich gefunden hat](CARD_ACCEPTANCE.md#was-der-agent-am-ende-zeigt). Im geöffneten Ergebnis stehen die Punkte einzeln unter **Fertig, wenn**.
+
 **Test bestanden** oder **Test nicht bestanden** steht nur da, wenn nach dem Lauf ein Test lief und er noch zum jetzigen Stand der Arbeit gehört. Es zählt auch ein Test, den du später von Hand startest, und der Test vor dem Übernehmen. Endet ein Test, während die Seite offen ist, ändert sie sich nach wenigen Sekunden von selbst. Hat sich die Karte seit dem Test geändert, steht das unter **Details** bei den Prüfungen. **Im Browser geprüft, keine Fehler** braucht einen verknüpften Prüfbericht. Schätzungen in Prozent gibt es nicht.
 
 ### Vorher und nachher
