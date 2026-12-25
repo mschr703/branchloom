@@ -11,7 +11,8 @@ import { choiceProblem, ConversationAgentOptions, standardProgramChecks } from '
 import { ConversationPrograms } from './ConversationPrograms';
 
 export type OpenConversation = (view: 'ideas' | 'design' | 'workflows') => void;
-type Role = ConversationScope['role'] | 'workflows';
+/** Who draws icons is chosen where they are drawn. */
+type Role = Exclude<ConversationScope['role'], 'create'> | 'workflows';
 type Props = {
   projectId: string;
   agents?: AgentPreset[];

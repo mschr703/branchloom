@@ -3,6 +3,7 @@ import { cardWorkspace } from './card-workspace';
 import { queueKeepsAlone } from './queue-width';
 import { startSkills } from './agent-skills';
 import { startPictures } from './card-feedback';
+import { startCardCreations } from './creation-files';
 import { cardRoleContext } from './custom-roles';
 import { resultModelHint } from './result-model-hint';
 import { spawn } from 'node:child_process';
@@ -392,6 +393,8 @@ export class SessionRunner {
     if (skills?.part) parts.push(skills.part);
     const pictures = input.readOnly || input.previewApproval ? null : startPictures(this.store, { cardId: card.id }, agent.kind);
     if (pictures?.part) parts.push(pictures.part);
+    const creations = input.readOnly || input.previewApproval ? null : startCardCreations(this.store, card, agent.kind, preview);
+    if (creations?.part) parts.push(creations.part);
     if (skills?.absent) this.loadSkills?.(card.projectId);
     add('design', designContext);
     add('style', styleContext(this.store, card.projectId, card.id));
@@ -410,7 +413,7 @@ export class SessionRunner {
     // The hint belongs to the words of this one start.
     const drafts = [...parts, tools];
     if (tools.text || hint) parts.push(hint ? { ...tools, text: (tools.text + hint).trim(), shorter: () => tools } : tools);
-    return { ...context, skillArgs: [...skills?.args ?? [], ...pictures?.args ?? []], ...composeStart(parts, input.leaveOut), drafts };
+    return { ...context, skillArgs: [...skills?.args ?? [], ...pictures?.args ?? [], ...creations?.args ?? []], ...composeStart(parts, input.leaveOut), drafts };
   }
 
   start(input: CardStart): Session {

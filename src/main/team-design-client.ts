@@ -23,6 +23,7 @@ export function checkedTeamDesign(value: unknown, scope: TeamDesignScope, member
     checkedRules(approved);
   }
   if (snapshot.style !== undefined) snapshot.style = checkedSharedStyle(snapshot.style);
+  if (snapshot.creations !== undefined && snapshot.creations !== true) throw new Error(invalid);
   const guide = snapshot.ownerGuide;
   if (guide !== undefined) {
     if (!guide || guide.projectId !== scope.projectId || guide.workspaceId !== scope.workspaceId ||

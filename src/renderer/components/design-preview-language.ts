@@ -20,6 +20,7 @@ const labels = {
   workspace: { de: 'Design-Arbeitsbereich', en: 'Design workspace', fr: 'Espace de conception', 'zh-CN': '设计工作区', ru: 'Рабочая область дизайна' },
   choose: { de: 'Design-Ansicht wählen', en: 'Choose design view', fr: 'Choisir la vue de conception', 'zh-CN': '选择设计视图', ru: 'Выбрать вид дизайна' },
   overview: { de: 'Entwürfe und Aufnahmen', en: 'Drafts and captures', fr: 'Maquettes et captures', 'zh-CN': '设计稿与截图', ru: 'Макеты и снимки' },
+  make: { de: 'Erstellen', en: 'Create', fr: 'Créer', 'zh-CN': '创建', ru: 'Создать' },
   chat: { de: 'Designchat', en: 'Design chat', fr: 'Chat de conception', 'zh-CN': '设计对话', ru: 'Чат о дизайне' },
   talk: { de: 'Mit dem Designagenten sprechen', en: 'Chat with the design agent', fr: 'Discuter avec l’agent de conception', 'zh-CN': '与设计智能体对话', ru: 'Поговорить с агентом дизайна' },
   agent: { de: 'Designagent', en: 'Design agent', fr: 'Agent de conception', 'zh-CN': '设计智能体', ru: 'Агент дизайна' },

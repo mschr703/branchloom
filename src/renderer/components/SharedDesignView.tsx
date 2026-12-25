@@ -2,7 +2,7 @@ import { useUiLanguage } from '../ui-language';
 import { previewLabels } from './design-preview-language';
 import { guideLabels } from './design-guide-language';
 import { useRef, useState, type ReactNode } from 'react';
-import { ArrowLeft, Images, ListChecks, MessageCircle, RefreshCw } from 'lucide-react';
+import { ArrowLeft, Images, ListChecks, MessageCircle, RefreshCw, Shapes } from 'lucide-react';
 import { teamCardNumbers } from '../team-card-numbers';
 import { useTeamProjectRead } from './useTeamProjectRead';
 import type { ProofScope } from '../../shared/team-design-proofs';
@@ -10,6 +10,7 @@ import type { DesignGuide } from '../../shared/design-guide';
 import { useTeamConversationAccess, type ConversationAccessProps } from './useTeamConversationAccess';
 import { DesignGuidePanel } from './DesignGuidePanel';
 import { ProjectStyle } from './ProjectStyle';
+import { CreationStudio } from './CreationStudio';
 import { TeamDesignProofs } from './TeamDesignProofs';
 import { codeLimitFor } from '../team-code-limit';
 import './design-inspection.css';
@@ -56,7 +57,7 @@ export function SharedDesignView(props: ConversationAccessProps & {
     return { ...value, codeLimit: codeLimitFor(member, project) };
   });
   const [decision, setDecision] = useState<{ identity: string; revision: number; approved: DesignGuide['approved'] }>();
-  const [selection, setSelection] = useState<{ identity: string; view: 'chat' | 'rules' | 'proofs' | 'style' }>(), beforeStyle = useRef<'chat' | 'rules' | 'proofs'>('chat');
+  const [selection, setSelection] = useState<{ identity: string; view: 'chat' | 'rules' | 'proofs' | 'style' | 'create' }>(), beforeStyle = useRef<'chat' | 'rules' | 'proofs' | 'create'>('chat'), [createOpened, setCreateOpened] = useState(false);
   const [proofRefresh, setProofRefresh] = useState(0);
   const [allCards, setAllCards] = useState(false);
   if (!snapshot || snapshot.workspaceId !== workspaceId || snapshot.projectId !== projectId) {
@@ -67,7 +68,7 @@ export function SharedDesignView(props: ConversationAccessProps & {
   }
   const scope = { workspaceId, projectId, expectedMemberId: snapshot.memberId };
   const identity = JSON.stringify([workspaceId, projectId, snapshot.memberId]);
-  const open = (view: 'chat' | 'rules' | 'proofs' | 'style') => setSelection({ identity, view });
+  const open = (view: 'chat' | 'rules' | 'proofs' | 'style' | 'create') => setSelection({ identity, view });
   const cardId = allCards ? undefined : props.initialProofCardId;
   const requested = selection?.identity === identity ? selection.view : cardId ? 'proofs' : 'chat';
   const view = requested === 'chat' && !snapshot.ownerGuide ? 'rules' : requested;
@@ -88,12 +89,15 @@ export function SharedDesignView(props: ConversationAccessProps & {
         <ListChecks size={16} aria-hidden />{t('rules')}</button>
       <button type="button" data-design-view="proofs" aria-pressed={showProofs} onClick={() => open('proofs')}>
         <Images size={16} aria-hidden />{t('cardCaptures')}</button>
+      <button type="button" data-design-view="create" aria-pressed={view === 'create'} onClick={() => { setCreateOpened(true); open('create'); }}>
+        <Shapes size={16} aria-hidden />{t('make')}</button>
       {showProofs && <button type="button" aria-label={t('refreshCaptures')} title={t('refreshCaptures')}
         onClick={() => { recheck(); setProofRefresh(value => value + 1); }}><RefreshCw size={16} aria-hidden /></button>}
     </nav>
     <ProjectStyle scope={{ projectId, team: { workspaceId, expectedMemberId: scope.expectedMemberId } }} open={view === 'style'} onOpenAgents={onOpenAgents}
       onOpen={() => { if (view !== 'style') beforeStyle.current = view; open('style'); }} onClose={() => open(beforeStyle.current)} />
-    <div hidden={showProofs || view === 'style'}>
+    {createOpened && <div hidden={view !== 'create'}><CreationStudio scope={{ projectId, team: { workspaceId, expectedMemberId: scope.expectedMemberId } }} onOpenCard={onOpenCard} onOpenAgents={onOpenAgents} /></div>}
+    <div hidden={showProofs || view === 'style' || view === 'create'}>
       {snapshot.ownerGuide ? <DesignGuidePanel key={identity}
           view={view === 'chat' ? 'chat' : 'rules'} onView={open} paused={snapshot.paused}
           projectId={projectId} initial={snapshot.ownerGuide} team={{ workspaceId, expectedMemberId: scope.expectedMemberId }}

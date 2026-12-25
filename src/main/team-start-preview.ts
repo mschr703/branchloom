@@ -1,12 +1,13 @@
 import type { ProjectRepository } from '../shared/project-repositories';
 import type { MemberStartRequest, StartPackagePreview } from '../shared/start-package';
+import type { AgentPreset } from '../shared/types';
 import { cardRoleContext } from './custom-roles';
 import { composeStart } from './start-package';
 import { runRights } from '../shared/agent-run-rights';
 import { claudeCommands } from './claude-commands';
 import { memberUsesStudio, studioPlace } from './roblox-studio';
 import { startSkills } from './agent-skills';
-import { startPictures } from './card-feedback';
+import { startPictures, type StartPictures } from './card-feedback';
 import type { StudioStore } from './store';
 import type { TeamRemoteClient } from './team-remote-client';
 import { chosenRunKnowledge } from './team-run-knowledge';
@@ -19,7 +20,8 @@ type Scope = Pick<MemberStartRequest, 'workspaceId' | 'projectId' | 'expectedMem
  * A team agreement is only read with the start, because it counts in the version of that moment. */
 export async function previewMemberStart(store: StudioStore, remote: Pick<TeamRemoteClient, 'cardBrief' | 'runKnowledge'> & Partial<Pick<TeamRemoteClient, 'memberRunForCard'>>, input: MemberStartRequest,
   selectedRepository: (scope: Scope) => Promise<ProjectRepository | undefined>, checkout: (scope: Scope) => Promise<string | null>,
-  fromChat: (scope: Scope) => Promise<boolean> = async () => false): Promise<StartPackagePreview | null> {
+  fromChat: (scope: Scope) => Promise<boolean> = async () => false,
+  creations: (scope: Scope, cardId: string, kind: AgentPreset['kind']) => Promise<StartPictures> = async () => ({ part: null, args: [] })): Promise<StartPackagePreview | null> {
   const { workspaceId, projectId, expectedMemberId, cardId, expectedRevision, knowledge = [], workflowStep: step } = input;
   const scope = { workspaceId, projectId, expectedMemberId };
   const brief = await remote.cardBrief({ ...scope, cardId, expectedRevision, withTask: true });
@@ -33,7 +35,7 @@ export async function previewMemberStart(store: StudioStore, remote: Pick<TeamRe
   const agent = store.agent(input.agentId), studio = memberUsesStudio(store.db, input, agent, input.readOnly) ? studioPlace(store.db, projectId)?.name : undefined;
   return { ...composeStart(memberStartParts({ title, description: brief.description, task, ...(repository ? { repository } : { receive: input.allowSupplements }),
     roleContext: cardRoleContext(store, { projectId, team: { workspaceId, expectedMemberId } }, input.agentId, cardId, !step),
-    skills: startSkills(store, { projectId, team: { workspaceId, expectedMemberId } }, agent, false).part, pictures: startPictures(store, { cardId, workspaceId }, agent.kind).part,
+    skills: startSkills(store, { projectId, team: { workspaceId, expectedMemberId } }, agent, false).part, pictures: startPictures(store, { cardId, workspaceId }, agent.kind).part, creations: (await creations(scope, cardId, agent.kind)).part,
     ...(text && { knowledge: { text, count: knowledge.length } }), step, readOnly: input.readOnly, chat: !step && await fromChat(scope),
     commands: runRights(agent, claudeCommands(store.db, projectId).allowed).type === 'commands', studio, agentKind: agent.kind, ...(folder && { folder, seen: await seenPredecessorCode(remote, scope, task.predecessors, folder) }) }), input.leaveOut), attachments: 0 };
 }

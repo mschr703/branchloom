@@ -90,6 +90,10 @@ import { savedSkillCatalog, startSkills } from './agent-skills';
 import { startPictures, sweepCardPictures } from './card-feedback';
 import { startFeedback } from './feedback-app';
 import { ProjectStyleService } from './project-style-service';
+import { CreationService } from './creation-service';
+import { sweepCreationFiles } from './creation-files';
+import { saveCreationFile } from './creation-save';
+import { rasterIcon } from './icon-raster';
 import type { FeedbackService } from './feedback-service';
 import { StarterPack } from './starter-pack';
 import { ProjectExtensions } from './project-extensions';
@@ -556,6 +560,7 @@ function installIpc(): void {
   const userDataDirectory = app.getPath('userData');
   const cardFiles = new CardFiles(db, join(userDataDirectory, 'card-images'));
   cardFiles.sweep();
+  sweepCreationFiles(db);
   const teamConnections = new TeamConnectionStore(userDataDirectory,
     new TeamSecretStorage(userDataDirectory, safeStorage, 'team-connections'));
   const memberWorkerControllers = new Map<string, AbortController>();
@@ -1279,11 +1284,12 @@ function installIpc(): void {
       if (agent) await projectExtensions.beforeStart({ ...team, projectId: input.projectId });
       const skills = agent && !correction && !follow ? startSkills(db, { projectId: input.projectId, team }, agent, true) : undefined;
       const pictures = agent ? startPictures(db, input, agent.kind) : undefined;
+      const made = agent && !correction && !follow ? await creations.forStart({ projectId: input.projectId, team, cardId: input.cardId }, agent.kind) : undefined;
       const knowledge = input.knowledge && !correction && !follow
         ? await chosenRunKnowledge(teamRemoteClient, selectionScope, input.cardId, input.knowledge) : '';
       const chatTitle = own && agent && !input.workflowStep ? await teamChatAgent.concerns({ ...input, memberId: actor.memberId }, input.cardId) : null;
       let report: ChatReport | null = null;
-      const result = await runTeamMemberWorker({ remote: teamRemoteClient, correction, follow, rework, roleContext, skills, pictures, ...(chatTitle && { chat: true as const, onReport: said => { report = said; } }), knowledge, knowledgeSources: input.knowledge, leaveOut: input.leaveOut,
+      const result = await runTeamMemberWorker({ remote: teamRemoteClient, correction, follow, rework, roleContext, skills, pictures, creations: made, ...(chatTitle && { chat: true as const, onReport: said => { report = said; } }), knowledge, knowledgeSources: input.knowledge, leaveOut: input.leaveOut,
         onStartPackage: (run, receipt) => recordLocalTeamStart(db, run, receipt),
         ...(selected && { repository:selected.repo }),
         ...(!selected && input.allowSupplements === true && { allowSupplements: true, supplements }),
@@ -1323,7 +1329,8 @@ function installIpc(): void {
   }
   bind('previewTeamMemberStart', (input: Parameters<StudioAPI['previewTeamMemberStart']>[0]) => previewMemberStart(db, teamRemoteClient, input,
     async (scope) => (await (await repositories(scope)).selected(scope, false))?.repo, async (scope) => (await agentSetup.localCheckout(scope)).checkoutPath,
-    async scope => await teamChatAgent.concerns({ ...scope, memberId: scope.expectedMemberId }, input.cardId) !== null));
+    async scope => await teamChatAgent.concerns({ ...scope, memberId: scope.expectedMemberId }, input.cardId) !== null,
+    ({ workspaceId, projectId, expectedMemberId }, cardId, kind) => creations.forStart({ projectId, team: { workspaceId, expectedMemberId }, cardId }, kind, true)));
   bind('teamRunHandoff', async (input: Parameters<StudioAPI['teamRunHandoff']>[0]) => (await teamRemoteClient.cardBrief({ ...input, withTask: true }))?.task?.previous ?? null);
   bind('deleteTeamRunHandoff', (input: Parameters<StudioAPI['deleteTeamRunHandoff']>[0]) => teamRemoteClient.deleteMemberRunNotes(input));
   bind('startTeamMemberAgent', (input: Parameters<StudioAPI['startTeamMemberAgent']>[0]) => startMemberWorker(input));
@@ -2785,6 +2792,10 @@ function installIpc(): void {
   bind('projectStyle', (input: Parameters<StudioAPI['projectStyle']>[0]) => projectStyles.handle(input));
   bind('stylePicture', (input: Parameters<StudioAPI['stylePicture']>[0]) => projectStyles.picture(input));
   bind('cardStyle', (input: Parameters<StudioAPI['cardStyle']>[0]) => projectStyles.card(input));
+  const creations = new CreationService({ store: db, remote: teamRemoteClient, owner: projectId => teamLocalService!.hostedProjectOwner(projectId), raster: rasterIcon });
+  bind('creations', (input: Parameters<StudioAPI['creations']>[0]) => creations.handle(input));
+  bind('cardCreations', (input: Parameters<StudioAPI['cardCreations']>[0]) => creations.card(input));
+  bind('saveCreation', (input: Parameters<StudioAPI['saveCreation']>[0]) => saveCreationFile(creations, input, window, smoke ? smokeDataDirectory : null));
   bind('setDesignInvitationsEnabled', (input: Parameters<StudioAPI['setDesignInvitationsEnabled']>[0]) => setDesignInvitationsEnabled(db, input));
   bind('dismissDesignInvitation', (input: Parameters<StudioAPI['dismissDesignInvitation']>[0]) => dismissDesignInvitation(db, input));
   bind('checkCardDisclosure', (cardId: string) => disclosures.check(cardId));

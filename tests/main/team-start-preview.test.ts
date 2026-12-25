@@ -7,6 +7,7 @@ import { expect, it, onTestFinished, vi } from 'vitest';
 import * as launchers from '../../src/main/agent-launcher';
 import { saveSharedSkills, saveSkillText, startSkills } from '../../src/main/agent-skills';
 import { givePictures, startPictures } from '../../src/main/card-feedback';
+import { startCreations } from '../../src/main/creation-files';
 import { createCardCriterion } from '../../src/main/card-acceptance';
 import { MEMBER_COMMANDS_NOTE, setClaudeCommands } from '../../src/main/claude-commands';
 import { setProjectStudio, studioNote } from '../../src/main/roblox-studio';
@@ -40,8 +41,8 @@ require('node:fs').writeFileSync('preise.txt', '1');`);
     expectedMemberId: f.editor.member.id, agentId: agent.id, ...more,
     expectedRevision: f.store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').pluck().get(f.card.id) as number });
   const remote = f.client(f.editor);
-  const preview = (more?: Partial<MemberStartRequest>, who = remote) => previewMemberStart(device, who, request(more), async () => undefined, async () => checkoutPath);
-  const run = async (more?: Partial<MemberStartRequest>, own: Partial<Pick<TeamMemberWorkerInput, 'agent' | 'skills' | 'pictures'>> = {}) => {
+  const preview = (more?: Partial<MemberStartRequest>, who = remote, creations?: Parameters<typeof previewMemberStart>[6]) => previewMemberStart(device, who, request(more), async () => undefined, async () => checkoutPath, undefined, creations);
+  const run = async (more?: Partial<MemberStartRequest>, own: Partial<Pick<TeamMemberWorkerInput, 'agent' | 'skills' | 'pictures' | 'creations'>> = {}) => {
     const { agentId: _agent, expectedMemberId: _member, knowledge: _knowledge, allowSupplements: _supplement, ...input } = request(more);
     const result = await runTeamMemberWorker({ ...input, remote, deviceId: randomUUID(), mutationId: randomUUID(), checkoutPath, worktreeBase: join(root, 'worktrees'), agent, ...own });
     return { result, text: readFileSync(received, 'utf8'), args: JSON.parse(readFileSync(`${received}.json`, 'utf8')) as string[] };
@@ -102,6 +103,18 @@ it('shows and hands over the pictures of a feedback round that lie on this devic
   expect(started.args).toEqual(expect.arrayContaining(pictures.args));
   // The same card on another team, or without pictures, says nothing about them.
   expect(startPictures(f.device, { cardId: f.card.id }, 'claude')).toEqual({ part: null, args: [] });
+}, 30_000);
+
+it('shows and hands over the icons that hang on the card', async () => {
+  const f = await fixture(), claude = f.device.saveAgent({ ...f.agent, id: undefined, kind: 'claude' });
+  const creations = startCreations(f.device, f.card.id, [{ id: 'a', name: 'Münze', svg: '<svg/>', png: Buffer.from('png') }], 'claude');
+  vi.spyOn(launchers, 'resolveAgentLauncher').mockReturnValue({ executable: process.execPath, prefixArgs: f.agent.args.slice(0, 1) });
+  onTestFinished(() => { vi.restoreAllMocks(); });
+  const look = vi.fn(async () => creations), shown = await f.preview({ agentId: claude.id }, undefined, look), started = await f.run({ agentId: claude.id }, { agent: claude, creations });
+  expect(look).toHaveBeenCalledWith({ workspaceId: f.scope.workspaceId, projectId: f.projectId, expectedMemberId: f.editor.member.id }, f.card.id, 'claude');
+  expect(shown!.parts.map(({ id }) => id)).toEqual(['title', 'description', 'creations', 'criteria', 'report']);
+  expect(started.args[started.args.indexOf('-p') + 1]).toBe(shown!.text);
+  expect(started.args).toEqual(expect.arrayContaining(creations.args));
 }, 30_000);
 
 it('refuses a preview for a member without the right to start agents and for an outdated card', async () => {

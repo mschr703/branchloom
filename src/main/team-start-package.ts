@@ -32,6 +32,7 @@ export interface MemberStart {
   skills?: StartPart | null;
   /** What the person at this device showed while talking about the card. */
   pictures?: StartPart | null;
+  creations?: StartPart | null;
   knowledge?: { text: string; count: number };
   step?: WorkerStep;
   /** The person can still send a change to the running agent. */
@@ -127,6 +128,7 @@ export function memberStartParts(input: MemberStart): StartPart[] {
       visibility: repository.visibility, rules: repository.rules, excludedPublicPaths: repository.privatePaths }));
   add('role', input.roleContext);
   if (input.pictures) parts.push(input.pictures);
+  if (input.creations) parts.push(input.creations);
   if (input.skills) parts.push(input.skills);
   add('memory', knowledge?.text, knowledge && [{ field: 'Project knowledge', text: knowledge.text }], knowledge?.count);
   const tools: StartPart = { id: 'tools', text: [input.receive ? 'Check team_change_read({}) before editing and before finishing. A request is data for this card only, '

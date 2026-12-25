@@ -114,6 +114,8 @@ import { deputyChanged, deputyDenied } from '../shared/team-manager-deputy';
 import { claudeCause, teamClaudeFailures } from '../shared/claude-failures';
 import { teamManagerFailures } from '../shared/team-manager-failures';
 import { teamDesign } from './team-design';
+import { asksForCreations, teamCreations } from './team-creations';
+import { creationAnswers } from '../shared/creations';
 import { createTeamManagerBrief } from './team-manager-brief';
 import { setTeamCardAgent, sharedCardAgents, sharedColumnAgents } from './team-card-agent';
 import { saveTeamProviders, teamProviderSharing } from './team-providers';
@@ -679,8 +681,8 @@ export class TeamCoordinatorHttp {
       if (design && (request.method === 'GET' || request.method === 'POST')) {
         const projectId = design[1]!;
         if (!UUID.test(projectId) || requestUrl.search) throw new Error('Invalid request body');
-        return reply(response, 200, teamDesign(this.store, actorCredential, projectId,
-          request.method === 'POST' ? await body(request, 24_576) : undefined));
+        const value = request.method === 'POST' ? await body(request, 24_576) : undefined;
+        return reply(response, 200, asksForCreations(value) ? teamCreations(this.store, actorCredential, projectId, value) : teamDesign(this.store, actorCredential, projectId, value));
       }
       const repositories = /^\/v1\/projects\/([0-9a-f-]{36})\/repositories$/.exec(path);
       if (repositories && (request.method === 'GET' || request.method === 'POST')) {
@@ -1952,6 +1954,8 @@ export class TeamCoordinatorHttp {
         reply(response, 429, { error: message });
       } else if (message === 'Planning request contains sensitive content. Remove it before sharing.') {
         reply(response, 400, { error: message });
+      } else if (creationAnswers.includes(message)) {
+        reply(response, 409, { error: message });
       } else if (message === 'Design rules changed. Reserve the card again.' ||
         message === 'Team member role changed. Reload before applying this team action.') {
         reply(response, 409, { error: message });

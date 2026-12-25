@@ -52,6 +52,6 @@ export function teamDesign(store: StudioStore, credential: string, projectId: st
     }
     const approved = guide.approved?.workspaceId === workspaceId ? guide.approved : null;
     return { projectId, workspaceId, memberId: actor.id, projectName: sharedProjectTitle(store.project(projectId).name),
-      approved, paused: projectPauseRequested(store, projectId), style: sharedStyle(store, projectId), ...(owner ? { ownerGuide: guide } : {}) };
+      approved, paused: projectPauseRequested(store, projectId), style: sharedStyle(store, projectId), creations: true as const, ...(owner ? { ownerGuide: guide } : {}) };
   }).immediate();
 }

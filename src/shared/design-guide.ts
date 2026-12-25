@@ -32,6 +32,8 @@ export type TeamDesignSnapshot = {
   paused: boolean;
   /** Missing if the team server does not know a style yet. */
   style?: import('./project-style').SharedStyle;
+  /** The team server keeps a collection for the project. */
+  creations?: true;
 };
 export type TeamDesignDecision = DesignDecision & TeamDesignScope & { expectedMemberId: string };
 export type TeamDesignDiscussion = DesignDiscussion & TeamDesignScope & { expectedMemberId: string };

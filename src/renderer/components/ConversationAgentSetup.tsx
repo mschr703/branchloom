@@ -120,7 +120,7 @@ function Choice({ scope, agents, disabled, onReadyChange, onOpenAgents, popup, o
       </select>
     </label><button className="secondary-button" type="button" disabled={disabled || saving || !changed || !selected}
       onClick={() => void save()}>{saving ? chat.savingSelection : !choice ? t('useDefault') :
-        design ? t('selectDesign') : chat.selectIdea}</button>
+        design ? t('selectDesign') : scope.role === 'create' ? t('selectCreate') : chat.selectIdea}</button>
       {current && changed && <button className="text-button" type="button" disabled={disabled || saving}
         onClick={() => { setChoice(profile?.overrideId ?? ''); setError(false); }}>{t('cancel')}</button>}
     </div>}

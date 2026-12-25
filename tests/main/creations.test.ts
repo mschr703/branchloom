@@ -1,0 +1,78 @@
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, it, onTestFinished } from 'vitest';
+import { cardCreations, changeCreations, creationPictures, projectCreations } from '../../src/main/creations';
+import { removeFolder } from '../../src/main/remove-folder';
+import { StudioStore } from '../../src/main/store';
+import { readIcon } from '../../src/shared/icon-svg';
+
+const coin = '<svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="28" fill="#e8b04a"/></svg>', star = '<svg viewBox="0 0 64 64"><path d="M8 8 L56 56 Z"/></svg>';
+function fixture() {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-creations-')), store = new StudioStore(join(root, 'studio.sqlite'));
+  onTestFinished(() => { store.close(); removeFolder(root); });
+  const project = (name: string) => { const path = join(root, name); mkdirSync(path); return store.createProject({ name, path }).id; };
+  const projectId = project('Beispielprojekt');
+  const card = (title: string, to = projectId) => store.createCard({ projectId: to, columnId: store.snapshot(to).columns[0]!.id, title }).id;
+  const keep = (svg = coin, name = 'Goldmünze', creationId: string = randomUUID()) => { changeCreations(store, projectId, { action: 'keepCreation', creationId, kind: 'icon', name, svg }); return creationId; };
+  return { store, projectId, project, card, keep, change: (input: object) => changeCreations(store, projectId, input as never) };
+}
+
+it('keeps what was chosen for the project and gives it a name', () => {
+  const f = fixture(), first = f.keep(), second = f.keep(star, '  Stern \n groß ');
+  expect(projectCreations(f.store, f.projectId)).toEqual([{ id: first, kind: 'icon', name: 'Goldmünze', cards: [], memberId: null }, { id: second, kind: 'icon', name: 'Stern groß', cards: [], memberId: null }]);
+  // The picture is stored in the one plain form, whatever came in.
+  expect(creationPictures(f.store, f.projectId, [second, first, randomUUID()])).toEqual([{ id: second, svg: readIcon(star) }, { id: first, svg: readIcon(coin) }]);
+  f.change({ action: 'renameCreation', creationId: first, name: 'Münze' });
+  expect(projectCreations(f.store, f.projectId)[0]!.name).toBe('Münze');
+  f.change({ action: 'removeCreation', creationId: first });
+  expect(projectCreations(f.store, f.projectId).map(({ id }) => id)).toEqual([second]);
+  expect(() => f.change({ action: 'renameCreation', creationId: first, name: 'Münze' })).toThrow('Dieses Icon gibt es nicht mehr.');
+});
+
+it('takes the same picture twice without a second entry, and refuses another one under its name', () => {
+  const f = fixture(), id = f.keep();
+  f.keep(coin, 'Goldmünze', id);
+  expect(projectCreations(f.store, f.projectId)).toHaveLength(1);
+  expect(() => f.keep(star, 'Stern', id)).toThrow('Ungültige Sammlung.');
+});
+
+it('refuses anything that is no clean drawing with a usable name', () => {
+  const f = fixture();
+  for (const [svg, name] of [['<svg viewBox="0 0 64 64"><script/></svg>', 'Münze'], [coin, ''], [coin, 'x'.repeat(41)], [coin, 'ghp_' + 'a1B2'.repeat(9)]]) expect(() => f.keep(svg, name)).toThrow();
+  expect(() => f.change({ action: 'keepCreation', creationId: 'x', kind: 'icon', name: 'Münze', svg: coin })).toThrow('Ungültige Sammlung.');
+  expect(() => f.change({ action: 'keepCreation', creationId: randomUUID(), kind: 'sound', name: 'Münze', svg: coin })).toThrow('Ungültige Sammlung.');
+  expect(() => f.change({ action: 'somethingElse' })).toThrow('Ungültige Sammlung.');
+  expect(projectCreations(f.store, f.projectId)).toEqual([]);
+});
+
+it('hangs it on cards of the same project and takes it off again', () => {
+  const f = fixture(), id = f.keep(), other = f.keep(star, 'Stern'), shop = f.card('Laden bauen'), map = f.card('Karte bauen');
+  for (const cardId of [map, shop, shop]) f.change({ action: 'hangCreation', creationId: id, cardId, on: true });
+  f.change({ action: 'hangCreation', creationId: other, cardId: shop, on: true });
+  expect(projectCreations(f.store, f.projectId)[0]!.cards).toEqual([map, shop]);
+  expect(cardCreations(f.store, shop)).toEqual([{ id, name: 'Goldmünze', svg: readIcon(coin) }, { id: other, name: 'Stern', svg: readIcon(star) }]);
+  f.change({ action: 'hangCreation', creationId: id, cardId: shop, on: false });
+  expect(cardCreations(f.store, shop).map(({ name }) => name)).toEqual(['Stern']);
+  const foreign = f.card('Fremd', f.project('Anderes Beispiel'));
+  for (const cardId of [foreign, randomUUID(), 'x']) expect(() => f.change({ action: 'hangCreation', creationId: id, cardId, on: true })).toThrow('Diese Karte gibt es nicht mehr.');
+  f.store.db.prepare("UPDATE cards SET archived_at = '2026-12-25' WHERE id = ?").run(map);
+  expect(() => f.change({ action: 'hangCreation', creationId: other, cardId: map, on: true })).toThrow('Diese Karte gibt es nicht mehr.');
+  // Taken away from the project it is gone from its cards as well.
+  f.change({ action: 'removeCreation', creationId: other });
+  expect(cardCreations(f.store, shop)).toEqual([]);
+});
+
+it('has an end, for the collection and for what hangs on cards', () => {
+  const f = fixture(), first = f.keep(), insert = f.store.db.prepare(`INSERT INTO project_creations (id, project_id, kind, name, content, created_at) VALUES (?, ?, 'icon', 'Icon', ?, '')`);
+  for (let index = 0; index < 199; index++) insert.run(randomUUID(), f.projectId, coin);
+  expect(() => f.keep(star, 'Stern')).toThrow('Mehr als 200 Icons passen nicht in die Sammlung. Entferne zuerst eines.');
+  const link = f.store.db.prepare('INSERT INTO creation_cards (creation_id, card_id) VALUES (?, ?)'), cards = Array.from({ length: 501 }, (_, index) => f.card(`Karte ${index}`));
+  cards.slice(0, 500).forEach(cardId => link.run(first, cardId));
+  expect(() => f.change({ action: 'hangCreation', creationId: first, cardId: cards[500], on: true })).toThrow('An den Karten hängen schon sehr viele Icons. Nimm zuerst welche ab.');
+  f.change({ action: 'hangCreation', creationId: first, cardId: cards[0], on: true });
+  // Everything goes with the project.
+  f.store.db.prepare('DELETE FROM projects WHERE id = ?').run(f.projectId);
+  for (const table of ['project_creations', 'creation_cards']) expect(f.store.db.prepare(`SELECT count(*) FROM ${table}`).pluck().get()).toBe(0);
+});

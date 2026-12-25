@@ -3,7 +3,7 @@ import { previewLabels } from './design-preview-language';
 import { languageLocale } from '../language';
 import { failureText } from '../failure-text';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Images, ListChecks, MessageCircle, MousePointer2, ScanSearch } from 'lucide-react';
+import { Images, ListChecks, MessageCircle, MousePointer2, ScanSearch, Shapes } from 'lucide-react';
 import type { DesignInspectionState, DesignSelection } from '../../shared/design-inspection';
 import type { DesignStateRoute } from '../../shared/design-state-routes';
 import type { DesignA11yCheck } from '../../shared/design-a11y';
@@ -17,6 +17,7 @@ import { TaskWireframeEditor } from './TaskWireframeEditor';
 import { DesignProjectOverview } from './DesignProjectOverview';
 import { DesignGuidePanel, hasLocalDesignInput } from './DesignGuidePanel';
 import { ProjectStyle } from './ProjectStyle';
+import { CreationStudio } from './CreationStudio';
 import { DesignProofs } from './DesignProofs';
 import { useDesignToolText } from './design-tool-phrases-language';
 import { TeamDesignProofs } from './TeamDesignProofs';
@@ -61,9 +62,9 @@ export function DesignInspectionView({ projectId, workspaceId, active, cards, st
   const [voiceSelectionId, setVoiceSelectionId] = useState<string | null>(null);
   const [styleRequest, setStyleRequest] = useState<{ selectionId: string; description: string } | null>(null);
   const [wireframeFocus, setWireframeFocus] = useState(false);
-  const [workspaceMode, setWorkspaceMode] = useState<'overview' | 'draft' | 'preview' | 'chat' | 'rules' | 'style'>(() =>
+  const [workspaceMode, setWorkspaceMode] = useState<'overview' | 'draft' | 'preview' | 'chat' | 'rules' | 'style' | 'create'>(() =>
     startCardId ? 'draft' : startChat || hasLocalDesignInput(projectId) ? 'chat' : 'overview');
-  const [guideOpened, setGuideOpened] = useState(workspaceMode === 'chat'), beforeStyle = useRef<'overview' | 'chat' | 'rules'>('overview');
+  const [guideOpened, setGuideOpened] = useState(workspaceMode === 'chat'), beforeStyle = useRef<'overview' | 'chat' | 'rules' | 'create'>('overview'), [createOpened, setCreateOpened] = useState(false);
   const [openedCardId, setOpenedCardId] = useState<string | null>(startCardId ?? null);
   const [referenceCapture, setReferenceCapture] = useState<{ capture: ProjectQaCapture; image: string } | null>(null);
   const [editorOpenRevision, setEditorOpenRevision] = useState(0);
@@ -273,10 +274,12 @@ export function DesignInspectionView({ projectId, workspaceId, active, cards, st
       <button type="button" data-design-view="chat" title={t('talk')} aria-pressed={workspaceMode === 'chat'} onClick={() => openGuide('chat')}><MessageCircle size={16} aria-hidden />{t('chat')}</button>
       <button type="button" data-design-view="rules" aria-pressed={workspaceMode === 'rules'} onClick={() => openGuide('rules')}><ListChecks size={16} aria-hidden />{t('rules')}</button>
       <button type="button" data-design-view="overview" aria-pressed={workspaceMode === 'overview' || workspaceMode === 'draft'} onClick={() => setWorkspaceMode('overview')}><Images size={16} aria-hidden />{t('overview')}</button>
+      <button type="button" data-design-view="create" aria-pressed={workspaceMode === 'create'} onClick={() => { setCreateOpened(true); setWorkspaceMode('create'); }}><Shapes size={16} aria-hidden />{t('make')}</button>
       <button type="button" data-design-view="preview" aria-pressed={workspaceMode === 'preview'} onClick={() => setWorkspaceMode('preview')}><ScanSearch size={16} aria-hidden />{t('inspect')}{state.ready ? <span aria-label={t('opened')} className="design-workspace-preview-indicator" /> : null}</button>
     </nav> : null}
     {!wireframeFocus && workspaceMode !== 'draft' && workspaceMode !== 'preview' && <ProjectStyle scope={{ projectId }} open={workspaceMode === 'style'} onOpenAgents={onOpenAgents}
       onOpen={() => { if (workspaceMode !== 'style') beforeStyle.current = workspaceMode; setWorkspaceMode('style'); }} onClose={() => setWorkspaceMode(beforeStyle.current)} />}
+    {createOpened && <div hidden={workspaceMode !== 'create'}><CreationStudio scope={{ projectId }} cards={cards} onOpenCard={id => void onOpenCard(id)} onOpenAgents={onOpenAgents} /></div>}
     {guideOpened && <div hidden={workspaceMode !== 'chat' && workspaceMode !== 'rules'}><DesignGuidePanel key={JSON.stringify([projectId, workspaceId])} projectId={projectId}
       view={workspaceMode === 'chat' ? 'chat' : 'rules'} onView={openGuide}
       registerLeaveGuard={registerLeaveGuard} onOpenAgents={onOpenAgents} /></div>}

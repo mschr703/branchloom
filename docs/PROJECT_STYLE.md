@@ -16,7 +16,7 @@ Du kannst die Karte auch ganz ohne Agenten ausfüllen. **Nicht mehr verwenden** 
 
 Der Startauftrag enthält die Karte als eigenen Teil **Stil fürs Projekt**, höchstens 2400 Zeichen. Dort steht auch, dass er nichts aus anderen Spielen kopieren oder einbauen soll, keine Modelle, Texturen, Karten, Logos, Namen oder Figuren. Das ist eine Anweisung an den Agenten, kein Filter. Prüfe das Ergebnis.
 
-Der Teil lässt sich in der [Vorschau vor dem Start](CARD_CONTEXT.md#was-der-agent-beim-start-bekommt) abwählen. Den Stil bekommen außerdem der Designchat, Vorschläge für [Entwürfe](CARD_WIREFRAME.md) und die Agenten, die Bilder prüfen.
+Der Teil lässt sich in der [Vorschau vor dem Start](CARD_CONTEXT.md#was-der-agent-beim-start-bekommt) abwählen. Den Stil bekommen außerdem der Designchat, der Agent unter [Erstellen](CREATIONS.md), Vorschläge für [Entwürfe](CARD_WIREFRAME.md) und die Agenten, die Bilder prüfen.
 
 An jeder offenen Karte steht klein, welcher Stil gilt. Der Schalter daneben schaltet ihn nur für diese Karte ab.
 

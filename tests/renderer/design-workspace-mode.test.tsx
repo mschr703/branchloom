@@ -235,8 +235,8 @@ it('keeps an unsaved draft mounted while inspecting the running app and hides na
     await act(async () => { root.render(<DesignInspectionView projectId="synthetic-project" active cards={[]} columns={[]} queueState="off" onOpenCard={() => undefined} onCreated={() => undefined} />); });
     const draft = mount.querySelector<HTMLInputElement>('input[aria-label="Synthetic draft"]')!;
     const modes = [...mount.querySelectorAll<HTMLButtonElement>('.design-workspace-modes button')];
-    expect(modes.map((button) => button.textContent)).toEqual(['Designchat', 'Designregeln', 'Entwürfe und Aufnahmen', 'Laufende App prüfen']);
-    const overview = modes[2]!, preview = modes[3]!;
+    expect(modes.map((button) => button.textContent)).toEqual(['Designchat', 'Designregeln', 'Entwürfe und Aufnahmen', 'Erstellen', 'Laufende App prüfen']);
+    const overview = modes[2]!, preview = modes[4]!;
     const editor = mount.querySelector<HTMLButtonElement>('[data-design-view="draft"]')!;
     expect(mount.textContent).toContain('Workspace layout');
     expect(mount.querySelector('.design-workspace-draft')?.hasAttribute('hidden')).toBe(true);

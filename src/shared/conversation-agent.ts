@@ -2,7 +2,8 @@ import type { WorkflowAgentSettings } from './types';
 
 export type ConversationScope = {
   projectId: string;
-  role: 'design' | 'ideas';
+  /** `create` draws icons and whatever else a project has made for it. */
+  role: 'design' | 'ideas' | 'create';
   team?: { workspaceId: string; expectedMemberId: string };
 };
 

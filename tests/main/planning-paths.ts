@@ -9,6 +9,7 @@ import { discussDesign } from '../../src/main/design-discussion';
 import { DevEnvironmentRunner } from '../../src/main/dev-environment';
 import { askForCards, ownBoard } from '../../src/main/feedback-cards';
 import { GuidedDevEnvironment } from '../../src/main/guided-dev-environment';
+import { askForIcons } from '../../src/main/icon-proposal';
 import { discussIdea, discussIdeaSelection, previewIdeaSelection, saveIdea } from '../../src/main/ideas';
 import { discussProject } from '../../src/main/project-chat';
 import { projectChatSettings } from '../../src/main/project-chat-recipient';
@@ -86,6 +87,8 @@ export const planningPaths: Record<string, (f: Fixture, execute: PlannerExecutor
     return askForCards({ round, project: ownBoard(store, projectId, round), agent: store.agent(agentId), settings: { model, effort }, pictures: [] }, execute);
   },
   'run-explanation.ts': async ({ store, agentId, model, effort }, execute) => explain([{ source: 'report', work: true, value: { new: 'Das Menü ist größer.' } }], store.agent(agentId), { model, effort }, 'de', execute),
+  'icon-proposal.ts': async ({ store, agentId, model, effort }, execute) =>
+    askForIcons({ project: { name: 'Beispielprojekt', rules: '', style: '' }, wish: 'Münze, golden', set: [], agent: store.agent(agentId), settings: { model, effort }, language: 'de' }, execute),
   'style-proposal.ts': async ({ store, agentId, model, effort }, execute) =>
     askForStyle({ project: { name: 'Beispielprojekt', rules: '' }, card: { ...emptyStyle(), examples: [{ name: 'Inselwelt', like: 'das weiche Licht' }] }, pictures: [], agent: store.agent(agentId), settings: { model, effort }, language: 'de' }, execute),
   'team-manager-brief.ts': shared(({ store, scope }, execute) => createTeamManagerBrief(store, scope, execute)),

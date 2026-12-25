@@ -82,6 +82,7 @@ import { TeamCardDescription } from './TeamCardDescription';
 import { CardFeedback } from './CardFeedback';
 import { CardPictures } from './ResultPictures';
 import { CardStyle } from './CardStyle';
+import { CardCreations } from './CardCreations';
 import { useTeamCardPreview } from './TeamCardPreview';
 import { TeamDescriptionHistory } from './TeamDescriptionHistory';
 import { TeamQuestionHint } from './TeamQuestionHint';
@@ -1180,6 +1181,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
           <CardFeedback cardId={selected.id} workspaceId={workspaceId} />
           {ownMemberId && !selected.completedAt && !rights.archived && <CardStyle projectId={projectId} team={{ workspaceId, expectedMemberId: ownMemberId }} cardId={selected.id}
             mayChange={(rights.canStartAgent || rights.canManageTask) && !offline} />}
+          {ownMemberId && !selected.completedAt && !rights.archived && <CardCreations projectId={projectId} team={{ workspaceId, expectedMemberId: ownMemberId }} cardId={selected.id} />}
           {!selected.reviewSource && selected.nextStep && <div className="remote-card-next">
             <h4>{detailCopy(language)('next')}</h4><bdi>{shownText(language, selected.nextStep)}</bdi>
           </div>}

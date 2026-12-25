@@ -470,6 +470,8 @@ const labels = {
     'zh-CN': '无法确认选择。请检查智能体和项目访问权限。',
     ru: 'Не удалось подтвердить выбор. Проверьте агента и доступ к проекту.',
   },
+  create: { de: 'Zeichnen', en: 'Drawing', fr: 'Dessin', 'zh-CN': '绘制', ru: 'Рисование' },
+  selectCreate: { de: 'Zum Zeichnen wählen', en: 'Use for drawing', fr: 'Utiliser pour dessiner', 'zh-CN': '用于绘制', ru: 'Выбрать для рисования' },
   selectDesign: { de: 'Für Designgespräche wählen', en: 'Use for design conversations', fr: 'Utiliser pour la conception', 'zh-CN': '用于设计对话', ru: 'Выбрать для обсуждения дизайна' },
   unsupportedAgent: { de: 'Codex oder Claude Code nötig', en: 'Requires Codex or Claude Code', fr: 'Codex ou Claude Code requis', 'zh-CN': '需要 Codex 或 Claude Code', ru: 'Нужен Codex или Claude Code' },
   designProfile: {

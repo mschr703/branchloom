@@ -23,7 +23,7 @@ export const standardPrograms = (): Pick<ConversationProfile, 'codexStatus' | 'c
 
 function key(scope: ConversationScope) {
   const { projectId, role, team } = scope;
-  if (!uuid.test(projectId) || role !== 'design' && role !== 'ideas' ||
+  if (!uuid.test(projectId) || !['design', 'ideas', 'create'].includes(role) ||
     team !== undefined && (!team || !uuid.test(team.workspaceId) || !uuid.test(team.expectedMemberId)))
     throw new Error(invalid);
   return 'conversation-agent/' + JSON.stringify([projectId, role, team?.workspaceId, team?.expectedMemberId]);

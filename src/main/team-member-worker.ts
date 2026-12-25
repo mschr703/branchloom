@@ -102,6 +102,8 @@ export interface TeamMemberWorkerInput {
   skills?: Pick<StartSkills, 'part' | 'args'>;
   /** Pictures of a feedback round on this device. */
   pictures?: StartPictures;
+  /** What the project made for this card. */
+  creations?: StartPictures;
   /** Released project knowledge the person chose for this run, read again from the team right before the start. */
   knowledge?: string;
   /** The releases behind this text. The team server confirms them with the claim and names them in the evidence. */
@@ -507,7 +509,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     const talks = input.chat === true && !binding;
     const folder = repo ? undefined : { path: root, at: earlier?.head ?? run.baseCommit };
     const seen = folder && await seenPredecessorCode(input.remote, input, run.task?.predecessors, folder);
-    const partsOf = (from: TeamMemberRun) => memberStartParts({ title: run.cardTitle, ...memberCardText(from), planning: planningContext, ...(repo && { repository: repo }), roleContext: input.roleContext, skills: input.skills?.part, pictures: input.pictures?.part,
+    const partsOf = (from: TeamMemberRun) => memberStartParts({ title: run.cardTitle, ...memberCardText(from), planning: planningContext, ...(repo && { repository: repo }), roleContext: input.roleContext, skills: input.skills?.part, pictures: input.pictures?.part, creations: input.creations?.part,
       ...(input.knowledge && { knowledge: { text: input.knowledge, count: input.knowledgeSources?.length ?? 0 } }), ...(step && { step }), receive, readOnly: input.readOnly, commands, studio: studio?.place, chat: talks,
       ...(agent && { agentKind: agent.kind }), folder, seen, ...(rework && { rework }) });
     let parts = partsOf(run), start = composeStart(parts, input.leaveOut);
@@ -529,7 +531,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     if (input.signal?.aborted) throw new Error('Member run was stopped before claim.');
     const launchArgs = (prompt: string) => {
       if (!agent || !launcher) throw new Error('Missing local CLI.');
-      return memberLaunchArgs(agent, launcher, prompt, input.effort ?? null, input.readOnly === true, path, [...input.skills?.args ?? [], ...input.pictures?.args ?? []]);
+      return memberLaunchArgs(agent, launcher, prompt, input.effort ?? null, input.readOnly === true, path, [...input.skills?.args ?? [], ...input.pictures?.args ?? [], ...input.creations?.args ?? []]);
     };
     const unlinkedArgs = binding ? null : launchArgs(start.text);
     if (unlinkedArgs && commandLineSurplus(launcher!.executable, unlinkedArgs)) throw new Error('Member task prompt is too long.');

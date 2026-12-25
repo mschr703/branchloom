@@ -1,0 +1,51 @@
+import type Database from 'better-sqlite3';
+import { CREATION_ROUNDS, type CreationRound, type CreationScope } from '../shared/creations';
+import type { StudioStore } from './store';
+import { HERE, place, PLACE_COLUMNS } from './style-desk';
+
+/** `rowid` keeps the order. The files are copies for this device: the picture for agents, and what a team server already sent. */
+export function installCreationDesk(db: Database.Database): void {
+  db.exec(`CREATE TABLE IF NOT EXISTS creation_rounds (id TEXT PRIMARY KEY, ${PLACE_COLUMNS}, wish TEXT NOT NULL, change_text TEXT, icons_json TEXT NOT NULL, usage_json TEXT);
+  CREATE INDEX IF NOT EXISTS creation_rounds_place ON creation_rounds(project_id, workspace_id, member_id);
+  CREATE TABLE IF NOT EXISTS creation_files (id TEXT NOT NULL, ${PLACE_COLUMNS}, svg TEXT NOT NULL, png BLOB, PRIMARY KEY (id, project_id, workspace_id, member_id));
+  CREATE TRIGGER IF NOT EXISTS creation_rounds_project_gone AFTER DELETE ON projects BEGIN
+    DELETE FROM creation_rounds WHERE project_id = OLD.id AND workspace_id = '';
+    DELETE FROM creation_files WHERE project_id = OLD.id AND workspace_id = '';
+  END`);
+}
+
+/** Suggestions and copies of one person on this device. Nothing here goes to a team server by itself. */
+export class CreationDesk {
+  constructor(private readonly store: Pick<StudioStore, 'db'>) {}
+  private get db() { return this.store.db; }
+
+  rounds(scope: CreationScope): CreationRound[] {
+    return (this.db.prepare(`SELECT id, wish, change_text, icons_json, usage_json FROM creation_rounds WHERE ${HERE} ORDER BY rowid`).all(...place(scope)) as
+      { id: string; wish: string; change_text: string | null; icons_json: string; usage_json: string | null }[]).map(({ id, wish, change_text, icons_json, usage_json }) =>
+      ({ id, wish, ...(change_text && { change: change_text }), icons: JSON.parse(icons_json), ...(usage_json && { usage: JSON.parse(usage_json) }) }));
+  }
+
+  add(scope: CreationScope, { id, wish, change, icons, usage }: CreationRound): void {
+    this.db.transaction(() => {
+      this.db.prepare('INSERT INTO creation_rounds (id, project_id, workspace_id, member_id, wish, change_text, icons_json, usage_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(id, ...place(scope), wish, change ?? null, JSON.stringify(icons), usage ? JSON.stringify(usage) : null);
+      this.db.prepare(`DELETE FROM creation_rounds WHERE ${HERE} AND id NOT IN (SELECT id FROM creation_rounds WHERE ${HERE} ORDER BY rowid DESC LIMIT ?)`).run(...place(scope), ...place(scope), CREATION_ROUNDS);
+    })();
+  }
+
+  forget(scope: CreationScope, roundId: string): void { this.db.prepare(`DELETE FROM creation_rounds WHERE ${HERE} AND id = ?`).run(...place(scope), roundId); }
+
+  copies(scope: CreationScope): Map<string, string> {
+    return new Map((this.db.prepare(`SELECT id, svg FROM creation_files WHERE ${HERE}`).all(...place(scope)) as { id: string; svg: string }[]).map(({ id, svg }) => [id, svg]));
+  }
+  copy(scope: CreationScope, id: string, svg: string): void {
+    this.db.prepare(`INSERT INTO creation_files (id, project_id, workspace_id, member_id, svg) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET svg = excluded.svg, png = CASE WHEN svg = excluded.svg THEN png END`).run(id, ...place(scope), svg);
+  }
+  /** What the project no longer keeps goes here as well. */
+  keepOnly(scope: CreationScope, ids: readonly string[]): void {
+    for (const id of this.copies(scope).keys()) if (!ids.includes(id)) this.db.prepare(`DELETE FROM creation_files WHERE ${HERE} AND id = ?`).run(...place(scope), id);
+  }
+
+  picture(scope: CreationScope, id: string): Buffer | null { return this.db.prepare(`SELECT png FROM creation_files WHERE ${HERE} AND id = ?`).pluck().get(...place(scope), id) as Buffer | null | undefined ?? null; }
+  savePicture(scope: CreationScope, id: string, png: Buffer): void { this.db.prepare(`UPDATE creation_files SET png = ? WHERE ${HERE} AND id = ?`).run(png, ...place(scope), id); }
+}

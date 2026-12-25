@@ -1155,6 +1155,10 @@ export interface StudioAPI {
   projectStyle(input: import('./project-style').StyleCall): Promise<import('./project-style').ProjectStyleView>;
   stylePicture(input: import('./project-style').StyleScope & { pictureId: string }): Promise<Uint8Array>;
   cardStyle(input: import('./project-style').CardStyleCall): Promise<import('./project-style').CardStyleView>;
+  creations(input: import('./creations').CreationCall): Promise<import('./creations').CreationsView>;
+  cardCreations(input: import('./creations').CardCreationsCall): Promise<import('./creations').CardCreations>;
+  /** Null when the person closed the file dialog. */
+  saveCreation(input: import('./creations').CreationFileCall): Promise<{ file: string } | null>;
   /** The speech models on this device. Only `loadSpeechModel` downloads anything. */
   feedbackRound(input: import('./feedback-round').FeedbackCall): Promise<import('./feedback-round').FeedbackView>;
   createFeedbackCards(input: import('./feedback-round').FeedbackCardsInput): Promise<import('./feedback-round').FeedbackCardsResult>;

@@ -132,6 +132,8 @@ import { installDesignInvitations } from './design-invitations';
 import { installDesignGuide } from './design-guide';
 import { installProjectStyle } from './project-style';
 import { installStyleDesk } from './style-desk';
+import { installCreations } from './creations';
+import { installCreationDesk } from './creation-desk';
 import { installDesignProofs } from './design-proofs';
 import { installTeamDesignProofs } from './team-design-proofs';
 import { installDisclosureMonitor } from './disclosure-monitor';
@@ -486,6 +488,8 @@ export class StudioStore {
     installDesignGuide(this.db);
     installProjectStyle(this.db);
     installStyleDesk(this.db);
+    installCreations(this.db);
+    installCreationDesk(this.db);
     installDesignProofs(this.db);
     installTeamDesignProofs(this.db);
     installApiContracts(this.db);

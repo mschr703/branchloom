@@ -53,6 +53,7 @@ import { PROOF_BODY_LIMIT, PROOF_DENIED, PROOF_UNAVAILABLE, PROOF_MAX, PROOF_TTL
   type ProofList, type ProofImage } from '../shared/team-design-proofs';
 import type { TeamDesignScope, TeamDesignSnapshot, TeamDesignUpdate } from '../shared/design-guide';
 import type { TeamStyleChange } from '../shared/project-style';
+import { checkedCreations, creationAnswers, type SharedCreations, type TeamCreationsRequest } from '../shared/creations';
 import { reviewBaseAction, reviewBaseMessages, type ReviewBaseHistory } from '../shared/team-review-base';
 import type { JointScope, JointShareGrant } from '../shared/team-joint-result';
 import { jointScope, JOINT_MAX_BODY } from './team-joint-files';
@@ -3068,6 +3069,17 @@ export class TeamRemoteClient {
     return result;
   }
 
+  /** The collection travels the same way. Its pictures only come when they are asked for. */
+  async teamCreations(scope: TeamDesignScope & { expectedMemberId: string }, request: TeamCreationsRequest): Promise<SharedCreations> {
+    checkSetupScope(scope);
+    const session = await this.checkoutSession(scope.workspaceId);
+    if ([scope, request].some(({ workspaceId, projectId, expectedMemberId }) => workspaceId !== scope.workspaceId || projectId !== scope.projectId || expectedMemberId !== session.memberId)) throw new TeamRemoteAccessDeniedError(403);
+    const response = await this.authenticated(scope.workspaceId, `/v1/projects/${scope.projectId}/design-guide`, request, 400_000, session.memberId, 15_000, session)
+      .catch(reason => { throw (reason as Error)?.message?.startsWith('Designregeln abgelehnt') ? new Error('Der Teamserver hat das Icon abgelehnt.') : reason; });
+    await this.checkoutSession(scope.workspaceId, session);
+    return checkedCreations(response);
+  }
+
   async livePreview(scope: LiveScope, command?: LiveCommand, expected?: { memberId: string; fingerprint: string },
     knownFrameId?: string): Promise<LiveState> {
     const body = liveRequest(scope, this.livePublisher, command, knownFrameId);
@@ -4118,7 +4130,10 @@ export class TeamRemoteClient {
     }
     if (!response.ok && path.endsWith('/design-guide')) {
       if ([404, 405, 501].includes(response.status)) throw new Error('Bitte den Teamserver für Designregeln aktualisieren.');
-      if (response.status === 409) throw new Error('Die Designregeln haben sich geändert. Bitte neu laden.');
+      if (response.status === 409) {
+        const reason = record(await limitedJson(response, 2_048).catch(() => null))?.error;
+        throw new Error(creationAnswers.includes(reason) ? reason as string : 'Die Designregeln haben sich geändert. Bitte neu laden.');
+      }
       if (response.status === 400) throw new Error('Designregeln abgelehnt. Bitte Länge und vertrauliche Angaben prüfen.');
     }
     if (!response.ok && (path.endsWith('/agent-base') || path.endsWith('/agent-start'))) {

@@ -4,13 +4,14 @@ import { checkedColours, checkedStyleCard, STYLE_PICTURE_BYTES, STYLE_PICTURE_SI
 import type { AdvisoryUsage } from '../shared/usage';
 import type { StudioStore } from './store';
 
+/** A cloud project has no row on this device, so nothing here can point to one. */
+export const PLACE_COLUMNS = `project_id TEXT NOT NULL, workspace_id TEXT NOT NULL DEFAULT '', member_id TEXT NOT NULL DEFAULT ''`;
+
 export function installStyleDesk(db: Database.Database): void {
-  // A cloud project has no row on this device, so nothing here can point to one.
-  const place = `project_id TEXT NOT NULL, workspace_id TEXT NOT NULL DEFAULT '', member_id TEXT NOT NULL DEFAULT ''`;
-  db.exec(`CREATE TABLE IF NOT EXISTS style_desks (${place}, card_json TEXT NOT NULL, before_json TEXT, unknown_json TEXT NOT NULL DEFAULT '[]', usage_json TEXT,
+  db.exec(`CREATE TABLE IF NOT EXISTS style_desks (${PLACE_COLUMNS}, card_json TEXT NOT NULL, before_json TEXT, unknown_json TEXT NOT NULL DEFAULT '[]', usage_json TEXT,
     PRIMARY KEY (project_id, workspace_id, member_id)
   );
-  CREATE TABLE IF NOT EXISTS style_pictures (id TEXT PRIMARY KEY, ${place}, jpeg BLOB NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL, colours_json TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS style_pictures (id TEXT PRIMARY KEY, ${PLACE_COLUMNS}, jpeg BLOB NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL, colours_json TEXT NOT NULL);
   CREATE INDEX IF NOT EXISTS style_pictures_place ON style_pictures(project_id, workspace_id, member_id);
   CREATE TRIGGER IF NOT EXISTS style_desks_project_gone AFTER DELETE ON projects BEGIN
     DELETE FROM style_desks WHERE project_id = OLD.id AND workspace_id = '';
@@ -18,8 +19,8 @@ export function installStyleDesk(db: Database.Database): void {
   END`);
 }
 
-const place = ({ projectId, team }: StyleScope) => [projectId, team?.workspaceId ?? '', team?.expectedMemberId ?? ''] as const;
-const HERE = 'project_id = ? AND workspace_id = ? AND member_id = ?';
+export const place = ({ projectId, team }: StyleScope) => [projectId, team?.workspaceId ?? '', team?.expectedMemberId ?? ''] as const;
+export const HERE = 'project_id = ? AND workspace_id = ? AND member_id = ?';
 export interface SavedDesk { card: StyleCard; undo: boolean; unknown: string[]; usage?: AdvisoryUsage }
 
 /** Width and height from the header. The picture itself is only decoded by the window that shows it and by the agent. */

@@ -94,6 +94,9 @@
   .design-workspace-modes h2 { grid-column: 1 / -1; width: 100%; margin: 4px 0; }
   .design-workspace-modes button { gap: 6px; font-size: 13px; }
   .design-workspace-modes [data-design-view="preview"] { margin-left: 0; }
+  /* Next to the heading it needs no row of its own. */
+  .design-inspection .design-workspace-modes h2 { grid-column: 1; }
+  .design-inspection .design-workspace-modes [data-design-view="preview"] { grid-area: 1 / 2; }
   .design-workspace-modes button[aria-pressed="true"]::after { bottom: 0; }
 }
 .design-workspace-preview-indicator { width: 6px; height: 6px; border-radius: 50%; background: var(--positive); }
