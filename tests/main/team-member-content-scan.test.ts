@@ -3,8 +3,14 @@ import { randomBytes } from 'node:crypto';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { scanTeamMemberCommittedContent } from '../../src/main/team-member-content-scan';
+
+const calls = vi.hoisted(() => ({ git: 0 }));
+vi.mock('node:child_process', async original => {
+  const real = await original<typeof import('node:child_process')>();
+  return { ...real, spawnSync: (...given: Parameters<typeof real.spawnSync>) => { calls.git++; return real.spawnSync(...given); } };
+});
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -170,4 +176,28 @@ it('is as strict as the strictest name when the same content lies in two places'
   writeFileSync(join(f.root, 'sky.png'), bytes); writeFileSync(join(f.root, 'sky.dat'), bytes);
   f.commit('twice');
   expect(f.scan().blockers).toEqual([{ path: 'sky.dat', category: 'oversize' }]);
+});
+
+it('starts Git as often for many files as for one', () => {
+  const count = (files: number) => {
+    const f = fixture();
+    for (let index = 0; index < files; index++) writeFileSync(join(f.root, `${index}.txt`), `text ${index}\n`);
+    const head = f.commit('files');
+    calls.git = 0;
+    expect(f.scan(head)).toMatchObject({ allowed: true, scannedBlobs: files });
+    return calls.git;
+  };
+  expect(count(40)).toBe(count(1));
+});
+
+it('reads every kind of content whole, one after another', () => {
+  const f = fixture(), key = `ghp_${'X'.repeat(25)}`;
+  // Content that looks like what Git writes between two files, without a line end, empty and with other letters.
+  const odd = ['', 'no line end', `${'a'.repeat(40)} blob 3\nabc\n`, 'Grüße 🚂\n', '\n\n'];
+  odd.forEach((text, index) => writeFileSync(join(f.root, `${index}.txt`), text));
+  writeFileSync(join(f.root, 'picture.png'), Buffer.from([0x89, 0x50, 0, 10, 0xff, 10]));
+  writeFileSync(join(f.root, 'zz.txt'), `token ${key}\n`);
+  const result = f.scan(f.commit('odd'));
+  expect(result.blockers).toEqual([{ path: 'zz.txt', category: 'credential' }]);
+  expect(result).toMatchObject({ scannedBlobs: 7, unreadable: 1, scannedBytes: [...odd, `token ${key}\n`].reduce((sum, text) => sum + Buffer.byteLength(text), 6) });
 });

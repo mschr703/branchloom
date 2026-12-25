@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import Database from 'better-sqlite3';
@@ -8,7 +8,7 @@ import { afterEach, expect, it } from 'vitest';
 import type { TeamMemberRun } from '../../src/main/team-workspace';
 import { prepareTeamMemberBundle } from '../../src/main/team-member-bundle';
 import { TeamMemberTransferStore, type MemberTransferManifest } from '../../src/main/team-member-transfer-store';
-import { importTeamMemberResultForReview } from '../../src/main/team-member-review-import';
+import { importTeamMemberResultForReview, importTeamMemberResultInTurns } from '../../src/main/team-member-review-import';
 
 const fixtures: Array<{ root: string; db: Database.Database }> = [];
 afterEach(() => { for (const item of fixtures.splice(0)) {
@@ -197,4 +197,47 @@ it('does not treat a locally edited review checkout as an exact repeated import'
   const result = f.importResult(receipt.manifest.transferId);
   writeFileSync(join(result.reviewPath, 'result.txt'), 'locally edited\n');
   expect(() => f.importResult(receipt.manifest.transferId)).toThrow('local changes');
+});
+
+it('does not take over a review checkout that stands on another commit', async () => {
+  const f = fixture();
+  writeFileSync(join(f.worktree, 'result.txt'), 'member result\n');
+  f.commit(f.worktree, 'Result');
+  const { receipt } = await f.prepare(), result = f.importResult(receipt.manifest.transferId);
+  f.git(result.reviewPath, 'checkout', '-q', '--detach', f.run.baseCommit);
+  expect(() => f.importResult(receipt.manifest.transferId)).toThrow('changed its Git HEAD');
+  f.git(result.reviewPath, 'checkout', '-q', '--detach', receipt.manifest.headCommit);
+  expect(f.importResult(receipt.manifest.transferId)).toEqual(result);
+});
+
+it('says why the project folder does not fit', async () => {
+  const f = fixture();
+  writeFileSync(join(f.worktree, 'result.txt'), 'member result\n');
+  f.commit(f.worktree, 'Result');
+  const { receipt: { manifest } } = await f.prepare(), other = join(f.root, 'other'), into = (hostCheckoutPath: string) => () =>
+    importTeamMemberResultForReview({ transferStore: f.transferStore, transferId: manifest.transferId, hostCheckoutPath, appDataDirectory: f.hostData });
+  f.git(f.root, 'init', '-q', other); writeFileSync(join(other, 'else.txt'), 'something else\n'); f.commit(other, 'Something else');
+  expect(into(other)).toThrow('reserved base is unavailable');
+  mkdirSync(join(f.host, 'inside'));
+  expect(into(join(f.host, 'inside'))).toThrow('not the Git checkout root');
+  expect(existsSync(join(f.hostData, 'team-member-reviews', manifest.transferId))).toBe(false);
+});
+
+it('lets the app go on during an import, also when two ask for the same result', async () => {
+  const f = fixture();
+  writeFileSync(join(f.worktree, 'result.txt'), 'member result\n');
+  f.commit(f.worktree, 'Result');
+  const { receipt: { manifest } } = await f.prepare(), { transferId } = manifest;
+  const inTurns = (hostCheckoutPath = f.host) => importTeamMemberResultInTurns({ transferStore: f.transferStore, transferId, hostCheckoutPath, appDataDirectory: f.hostData });
+  let turns = 0, on = true;
+  const next = () => { turns++; if (on) setImmediate(next); };
+  setImmediate(next);
+  const [refused, first, second] = await Promise.allSettled([inTurns(f.root), inTurns(), inTurns()]);
+  on = false;
+  expect(refused.status).toBe('rejected');
+  expect(first).toMatchObject({ status: 'fulfilled', value: { transferId, headCommit: manifest.headCommit } });
+  expect(second).toEqual(first);
+  expect(turns).toBeGreaterThan(5);
+  // Nothing half done stays behind.
+  expect(readdirSync(join(f.hostData, 'team-member-reviews')).sort()).toEqual(['.disabled-hooks', transferId].sort());
 });

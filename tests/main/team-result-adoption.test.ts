@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
@@ -16,8 +16,28 @@ import type { TeamFinishedCard } from '../../src/shared/team-finished-card';
 import { removeFolder } from '../../src/main/remove-folder';
 import { openWork } from './open-work';
 
+/** What Git was asked. Every question starts a program and holds up the app for a moment, on Windows for much longer than here. */
+const calls = vi.hoisted(() => ({ turns: [] as number[], turn: 0, before: undefined as ((args: readonly string[], cwd: unknown) => void) | undefined }));
+vi.mock('node:child_process', async original => {
+  const real = await original<typeof import('node:child_process')>();
+  return { ...real, spawnSync: (command: string, args: string[], options: { cwd?: string }) => {
+    if (command === 'git') { calls.turns.push(calls.turn); calls.before?.(args, options?.cwd); }
+    return real.spawnSync(command, args, options);
+  } };
+});
+/** How often Git was asked, and how often at most without the app getting a turn in between. */
+async function counted(work: () => Promise<unknown>): Promise<{ all: number; atOnce: number }> {
+  let on = true;
+  const next = () => { calls.turn++; if (on) setImmediate(next); };
+  setImmediate(next); calls.turns.length = 0;
+  try { await work(); } finally { on = false; }
+  const turns = [...calls.turns], each = new Map<number, number>();
+  for (const turn of turns) each.set(turn, (each.get(turn) ?? 0) + 1);
+  return { all: turns.length, atOnce: Math.max(...each.values()) };
+}
+
 const open: Array<{ root: string; db: Database.Database }> = [];
-afterEach(() => { for (const { root, db } of open.splice(0)) { db.close(); removeFolder(root); } });
+afterEach(() => { calls.before = undefined; vi.unstubAllEnvs(); for (const { root, db } of open.splice(0)) { db.close(); removeFolder(root); } });
 
 const name = ['-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid'];
 function git(cwd: string, ...args: string[]) {
@@ -168,6 +188,72 @@ it('adopts only what was on screen', async () => {
   expect(f.head()).toBe(mine);
 });
 
+it('asks Git once for what cannot change any more and lets the app go on in between', async () => {
+  const f = await team({ 'package.json': script('node -e 0'), ...Object.fromEntries(Array.from({ length: 12 }, (_, index) => [`src/${index}.txt`, 'old\n'])) });
+  const { target } = await f.handOver(Object.fromEntries(Array.from({ length: 12 }, (_, index) => [`src/${index}.txt`, `new ${index}\n`])));
+  commit(f.project, { 'game.txt': lines({ 25: 'mine' }) });
+  // Without a name in Git the commit for the test run fails once and takes another question. So this does not depend on the computer.
+  const settings = join(f.project, '..', 'gitconfig');
+  writeFileSync(settings, '[user]\n\tname = Mara\n\temail = mara@example.invalid\n'); vi.stubEnv('GIT_CONFIG_GLOBAL', settings);
+  let token = '';
+  const first = await counted(async () => { ({ token } = await f.adoption.look(target)); }), again = await counted(() => f.adoption.look(target));
+  const tested = await counted(() => f.adoption.test({ ...target, token })), adopted = await counted(() => f.adoption.adopt({ ...target, token, confirm: true })), after = await counted(() => f.adoption.look(target));
+  // It used to be 77, 31, 51, 45 and 12 times. On Windows each of them takes about 50 ms.
+  for (const [{ all }, most] of [[first, 40], [again, 16], [tested, 20], [adopted, 22], [after, 6]] as const) expect(all).toBeLessThanOrEqual(most);
+  expect(Math.max(...[first, again, tested, adopted, after].map(({ atOnce }) => atOnce))).toBeLessThanOrEqual(15);
+  expect(f.text('src/3.txt')).toBe('new 3\n'); expect(f.text('game.txt')).toBe(lines({ 25: 'mine' }));
+});
+
+it('sees what happens in the project folder until right before the branch moves', async () => {
+  const f = await team({ 'package.json': script('node -e 0') }), { target } = await f.handOver({ 'new.txt': 'new\n' });
+  const start = commit(f.project, { 'game.txt': lines({ 25: 'mine' }) }), { token } = await f.adoption.look(target);
+  await f.adoption.test({ ...target, token });
+  /** Everything was looked at, and the commit for the project is just being made. */
+  const meanwhile = async (happens: () => void) => {
+    calls.before = (args, cwd) => { if (args.includes('commit-tree') && cwd === realpathSync.native(f.project)) { calls.before = undefined; happens(); } };
+    const answer = await f.adoption.adopt({ ...target, token, confirm: true }).then(() => 'adopted', (error: Error) => error.message);
+    expect(calls.before).toBeUndefined();
+    return answer;
+  };
+  expect(await meanwhile(() => { git(f.project, 'checkout', '-q', '-b', 'other'); })).toMatch('changed since');
+  expect(git(f.project, 'rev-parse', 'main', 'other')).toBe(`${start}\n${start}`);
+  git(f.project, 'checkout', '-q', 'main');
+  expect(await meanwhile(() => { writeFileSync(join(f.project, 'new.txt'), 'open work\n'); })).toMatch('new.txt');
+  expect(f.text('new.txt')).toBe('open work\n'); expect(f.head()).toBe(start);
+  rmSync(join(f.project, 'new.txt'));
+  let mine = '';
+  expect(await meanwhile(() => { mine = commit(f.project, { 'later.txt': 'later\n' }); })).toMatch('changed since');
+  expect(f.head()).toBe(mine); expect(f.results[0]!.decision).toBeNull();
+});
+
+it('writes nothing but the state on screen, also when Git joins both states differently by now', async () => {
+  const f = await team(), { target } = await f.handOver({ 'game.txt': lines({ 3: 'jump' }) });
+  const mine = commit(f.project, { 'game.txt': lines({ 25: 'mine' }) }), { token, conflicts } = await f.adoption.look(target);
+  expect(conflicts).toEqual([]);
+  let joined = 0;
+  // The first time belongs to the last look, the second one to the project itself.
+  calls.before = args => { if (!args.includes('merge-tree') || ++joined < 2) return; mkdirSync(join(f.project, '.git', 'info'), { recursive: true }); writeFileSync(join(f.project, '.git', 'info', 'attributes'), '*.txt -merge\n'); };
+  await expect(f.adoption.adopt({ ...target, token, confirm: true, untested: true })).rejects.toThrow('changed since');
+  expect(joined).toBe(2); expect(f.head()).toBe(mine);
+});
+
+it('makes no commit for a run that changed nothing', async () => {
+  const f = await team(), { target, folder } = f.ownRun({ 'new.txt': 'new\n' });
+  git(folder, 'reset', '-q', '--hard', f.base);
+  const look = await f.adoption.look(target);
+  expect(look).toMatchObject({ adopted: false, joined: false, files: [] });
+  expect(await f.adoption.adopt({ ...target, token: look.token, confirm: true, untested: true })).toMatchObject({ commit: f.base });
+  expect(f.head()).toBe(f.base);
+});
+
+it('looks at the rules for files anew each time', async () => {
+  const f = await team(), { target } = await f.handOver({ 'new.txt': 'new\n' }), { token, blocker } = await f.adoption.look(target);
+  expect(blocker).toBeNull();
+  mkdirSync(join(f.project, '.git', 'info'), { recursive: true }); writeFileSync(join(f.project, '.git', 'info', 'attributes'), '*.txt filter=local\n');
+  await expect(f.adoption.adopt({ ...target, token, confirm: true, untested: true })).rejects.toThrow('filter or merge driver');
+  expect(f.head()).toBe(f.base);
+});
+
 it('says what is in the way in the project folder and overwrites nothing', async () => {
   const f = await team({ '.gitignore': 'local/\n' }), { target } = await f.handOver({ 'new.txt': 'new\n' });
   writeFileSync(join(f.project, 'New.txt'), 'open work\n');
@@ -227,9 +313,10 @@ it('runs the test of the project for the joined state, and a failed one holds th
   expect(f.text('new.txt')).toBe('good\n');
 });
 
-it.each([['false', 'good\n'], ['true', 'good\r\n']])('tests the files with the line ends of the project folder (autocrlf %s)', async (autocrlf, there) => {
+it.each([['false', 'good\n'], ['true', 'good\r\n'], ['alone, which means true', 'good\r\n']])('tests the files with the line ends of the project folder (autocrlf %s)', async (autocrlf, there) => {
   const f = await team({ 'package.json': script('node check.cjs'), 'check.cjs': `process.exit(require('node:fs').readFileSync('new.txt', 'utf8') === ${JSON.stringify(there)} ? 0 : 1)` });
-  git(f.project, 'config', 'core.autocrlf', autocrlf);
+  if (/^\w+$/.test(autocrlf)) git(f.project, 'config', 'core.autocrlf', autocrlf);
+  else { git(f.project, 'config', '--unset', 'core.autocrlf'); appendFileSync(join(f.project, '.git', 'config'), '[core]\n\tautocrlf\n'); }
   const { target } = await f.handOver({ 'new.txt': 'good\n' }), { token } = await f.adoption.look(target);
   expect(await f.adoption.test({ ...target, token })).toMatchObject({ state: 'passed' });
 });

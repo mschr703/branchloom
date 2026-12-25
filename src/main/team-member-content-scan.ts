@@ -104,12 +104,12 @@ export function scanTeamMemberCommittedContent(input: {
   const finish = (): MemberContentScan => ({ allowed: blockers.length === 0, blockers,
     scannedBlobs, scannedBytes, unreadable,
     caveat: 'Known-pattern screening cannot prove that a result contains no secrets.' });
-  const git = (args: string[], maxBuffer = MAX_GIT_OUTPUT): Buffer => {
+  const git = (args: string[], maxBuffer = MAX_GIT_OUTPUT, stdin?: string): Buffer => {
     const remaining = MAX_DURATION_MS - (Date.now() - started);
     if (remaining <= 0) throw new Error('inspection-limit');
     const result = spawnSync('git', ['-c', 'core.fsmonitor=false', ...args], {
       cwd: input.worktreePath, encoding: 'buffer', timeout: Math.max(1, remaining),
-      maxBuffer, windowsHide: true,
+      maxBuffer, windowsHide: true, input: stdin === undefined ? undefined : Buffer.from(stdin),
       env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_NO_REPLACE_OBJECTS: '1' },
     });
     if (result.error || result.status !== 0 || !Buffer.isBuffer(result.stdout)) {
@@ -126,6 +126,31 @@ export function scanTeamMemberCommittedContent(input: {
       if (!match) throw new Error('inspection-limit');
       return { mode: match[1]!, type: match[2]!, oid: match[3]!, path: match[4]! };
     });
+  };
+
+  // Every start of Git takes a moment, on Windows a long one, so it is asked for all objects together.
+  const sizesOf = (oids: string[]): Map<string, number> => {
+    const answers = git(['cat-file', '--batch-check'], MAX_GIT_OUTPUT, oids.join('\n') + '\n').toString('ascii').trimEnd().split('\n');
+    if (answers.length !== oids.length) throw new Error('inspection-limit');
+    return new Map(oids.map((oid, index) => {
+      const [id, type, size, ...more] = answers[index]!.split(' ');
+      if (id !== oid || type !== 'blob' || !size || !/^\d+$/.test(size) || more.length || !Number.isSafeInteger(Number(size))) throw new Error('inspection-limit');
+      return [oid, Number(size)];
+    }));
+  };
+  const contentsOf = (oids: string[], sizes: ReadonlyMap<string, number>): Map<string, Buffer> => {
+    if (!oids.length) return new Map();
+    const raw = git(['cat-file', '--batch'], MAX_TOTAL_BYTES + MAX_GIT_OUTPUT, oids.join('\n') + '\n');
+    let at = 0;
+    const contents = new Map(oids.map((oid) => {
+      // The size comes first, so nothing in a file can pass for the beginning of the next one.
+      const size = sizes.get(oid)!, start = at + Buffer.byteLength(`${oid} blob ${size}\n`);
+      if (raw.toString('ascii', at, start) !== `${oid} blob ${size}\n` || raw[start + size] !== 10) throw new Error('inspection-limit');
+      at = start + size + 1;
+      return [oid, raw.subarray(start, start + size)];
+    }));
+    if (at !== raw.length) throw new Error('inspection-limit');
+    return contents;
   };
 
   try {
@@ -173,22 +198,29 @@ export function scanTeamMemberCommittedContent(input: {
     if (blobPaths.size > MAX_BLOBS) { add('[content]', 'inspection-limit'); return finish(); }
 
     const decoder = new TextDecoder('utf-8', { fatal: true });
-    for (const [oid, everyPath] of blobPaths) {
-      const named = [...everyPath].filter((path) => !PROGRAM.test(path));
-      if (!named.length) continue;
-      const sizeText = git(['cat-file', '-s', oid], 128).toString('ascii').trim();
-      const size = Number(sizeText);
-      if (!Number.isSafeInteger(size) || size < 0) throw new Error('inspection-limit');
-      const paths = named.filter((path) => {
-        const asset = ASSET.test(path);
-        if (size <= (asset ? MAX_ASSET_BYTES : MAX_BLOB_BYTES)) return true;
-        add(path, asset ? 'large-asset' : 'oversize');
+    const named = new Map([...blobPaths].map(([oid, everyPath]) => [oid, [...everyPath].filter((path) => !PROGRAM.test(path))] as const).filter(([, paths]) => paths.length));
+    const sizes = named.size ? sizesOf([...named.keys()]) : new Map<string, number>();
+    const fits = (oid: string, path: string) => sizes.get(oid)! <= (ASSET.test(path) ? MAX_ASSET_BYTES : MAX_BLOB_BYTES);
+    // Only what is looked at below, and never more than a result may have.
+    const wanted: string[] = [];
+    let total = 0;
+    for (const [oid, paths] of named) {
+      if (!paths.some((path) => fits(oid, path))) continue;
+      if ((total += sizes.get(oid)!) > MAX_TOTAL_BYTES) break;
+      wanted.push(oid);
+    }
+    const contents = contentsOf(wanted, sizes);
+    for (const [oid, everyPath] of named) {
+      const size = sizes.get(oid)!;
+      const paths = everyPath.filter((path) => {
+        if (fits(oid, path)) return true;
+        add(path, ASSET.test(path) ? 'large-asset' : 'oversize');
         return false;
       });
       if (!paths.length) continue;
       if (scannedBytes + size > MAX_TOTAL_BYTES) { add('[content]', 'inspection-limit'); return finish(); }
-      const bytes = git(['cat-file', 'blob', oid], size + 4096);
-      if (bytes.length !== size) throw new Error('inspection-limit');
+      const bytes = contents.get(oid);
+      if (bytes?.length !== size) throw new Error('inspection-limit');
       scannedBlobs += 1;
       scannedBytes += size;
       let content: string;

@@ -9,6 +9,13 @@ import { StudioStore } from '../../src/main/store';
 
 vi.setConfig({ testTimeout: 120_000 });
 
+/** What Git was asked while the app had to wait for it. On Windows every question takes a moment. */
+const asked = vi.hoisted(() => [] as string[]);
+vi.mock('node:child_process', async original => {
+  const real = await original<typeof import('node:child_process')>();
+  return { ...real, spawnSync: (...given: Parameters<typeof real.spawnSync>) => { if (given[0] === 'git') asked.push((given[1] ?? []).join(' ')); return real.spawnSync(...given); } };
+});
+
 const roots: string[] = [], stores: StudioStore[] = [];
 afterEach(() => {
   for (const store of stores.splice(0)) if (store.db.open) store.close();
@@ -213,6 +220,60 @@ describe('uploading adopted work', () => {
     await uploads.settled(path);
     expect(git(remote, 'rev-parse', 'develop')).toBe(after);
     expect(git(remote, 'rev-parse', 'main')).not.toBe(after);
+  });
+
+  it('goes where Git itself would go, however that was written down', async () => {
+    const { root, path, uploads } = fixture(), target = async () => { const { target } = await uploads.view(path); return target && [target.address, target.branch]; };
+    const set = (...args: string[]) => git(path, 'config', ...args), other = 'https://example.invalid/Team/Other', at = (name: string) => `example.invalid/${name}`;
+    git(path, 'remote', 'add', 'Fork.One', `${other}.git`);
+    git(path, 'switch', '-q', '-c', 'Feature/v1.2');
+    // Without a word about this branch, it is the remote with the usual name.
+    expect(await target()).toEqual([expect.stringContaining('remote.git'), 'Feature/v1.2']);
+    set('remote.pushDefault', 'Fork.One');
+    expect(await target()).toEqual([at('Team/Other'), 'Feature/v1.2']);
+    // The branch goes first, and the last word counts.
+    set('--add', 'branch.Feature/v1.2.pushRemote', 'Fork.One'); set('--add', 'branch.Feature/v1.2.pushRemote', 'origin');
+    expect(await target()).toEqual([expect.stringContaining('remote.git'), 'Feature/v1.2']);
+    // Another branch whose name only differs in upper and lower case says nothing about this one.
+    set('--unset-all', 'branch.Feature/v1.2.pushRemote'); set('branch.feature/v1.2.pushRemote', 'origin');
+    expect(await target()).toEqual([at('Team/Other'), 'Feature/v1.2']);
+    // A file that the settings of the repository only point to.
+    writeFileSync(join(root, 'more'), '[BRANCH "Feature/v1.2"]\n\tpushremote = Fork.One\n\tREMOTE = Fork.One\n\tmerge = refs/heads/next\n[remote]\n\tpushdefault = nobody\n');
+    set('include.path', join(root, 'more'));
+    expect(await target()).toEqual([at('Team/Other'), 'next']);
+    set('remote.Fork.One.pushurl', 'https://example.invalid/Only/Push.git');
+    expect(await target()).toEqual([at('Only/Push'), 'next']);
+    set('url.https://example.invalid/Elsewhere/.pushInsteadOf', 'https://example.invalid/Team/'); set('--unset-all', 'remote.Fork.One.pushurl');
+    expect(await target()).toEqual([at('Elsewhere/Other'), 'next']);
+    set('--unset', 'url.https://example.invalid/Elsewhere/.pushInsteadOf'); set('--add', 'remote.Fork.One.url', 'https://example.invalid/Second.git');
+    expect(await target()).toBeNull();
+    // A name that no remote has.
+    set('--unset-all', 'include.path'); set('--unset-all', 'remote.pushDefault'); set('branch.Feature/v1.2.pushRemote', 'https://example.invalid/Direct.git');
+    expect(await target()).toBeNull();
+  });
+
+  it('asks Git three times for a look, and once to say that something was adopted', async () => {
+    const { path, uploads, commit, on } = fixture();
+    await on();
+    const count = async (work: () => unknown) => { asked.length = 0; await work(); return asked.length; };
+    expect(await count(() => uploads.view(path))).toBeLessThanOrEqual(3);
+    expect(await count(() => uploads.news(path))).toBeLessThanOrEqual(3);
+    const before = git(path, 'rev-parse', 'HEAD'), after = commit();
+    expect(await count(() => uploads.note(path, before, after))).toBeLessThanOrEqual(1);
+    // The target, what is missing there, the check of the project and the sign-in, all of it right before it leaves.
+    expect(await count(() => uploads.settled(path))).toBeLessThanOrEqual(8);
+    expect(await uploads.view(path)).toMatchObject({ problem: null, waiting: false });
+  });
+
+  it('looks again for the target right before something leaves the device', async () => {
+    const { path, uploads, commit, on, there } = fixture(), start = there();
+    await on();
+    const before = git(path, 'rev-parse', 'HEAD'), after = commit();
+    uploads.note(path, before, after);
+    git(path, 'config', 'remote.origin.pushurl', 'https://example.invalid/Elsewhere.git');
+    await uploads.settled(path);
+    expect(await uploads.view(path)).toMatchObject({ problem: 'moved' });
+    expect(there()).toBe(start);
   });
 
   it('tries again by itself when the remote was away, longer apart each time, also after a restart', async () => {

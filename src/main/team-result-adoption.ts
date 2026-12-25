@@ -1,25 +1,25 @@
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, isAbsolute, join, resolve } from 'node:path';
+import { delimiter, isAbsolute, join, resolve, sep } from 'node:path';
 import type Database from 'better-sqlite3';
-import { FULL_CARD_DIFF, type CardDiffView, type DiffPicture, type ExpandCardDiff, type ExpandedCardDiff } from '../shared/diff-review';
+import { FULL_CARD_DIFF, type CardDiffView, type DiffPicture, type DiffPreview, type ExpandCardDiff, type ExpandedCardDiff } from '../shared/diff-review';
 import type { TakeBackConsent, TakeBackLook, TakeBackTest, TakenBack } from '../shared/take-back';
 import type { AdoptedTeamResult, AdoptTeamResult, TeamResultLook, TeamResultTarget, TeamResultTest } from '../shared/team-result-adoption';
 import { checkedDiffPaths, checkedDiffView, DiffTooLarge, expandChanges, MAX_NEW_FILES, readCommit, readFittingChanges, withSizes, type DiffGit } from './diff-review';
 import { diffPictures, storedBytes } from './diff-pictures';
 import { withoutHooks } from './divergent-integration';
 import { copyGitIndex } from './git-index-copy';
-import { worktreeRepositoryKey } from './git-worktree';
+import { repositoryKey } from './git-worktree';
 import { integrationScriptDefinition, runNpm } from './integration-evidence';
 import { CHANGES, moveForward, OPEN_OVERLAP, openFiles, overlap, readChanges, undecided, type OpenFile } from './open-project-files';
-import { contains, gitBusy, gitIn, line, names, namedBy, NOT_GIT, objectsOf, treeOf, type Git } from './project-git';
+import { ancestryOf, commitTree, contains, gitBusy, gitIn, line, names, namedBy, NOT_GIT, standingOf, topFiles, treeOf, type Ancestry, type Git, type Standing } from './project-git';
 import { discardFolder, removeFolder } from './remove-folder';
 import { linkPackages, stateCopy } from './state-copy';
 import { subject } from './taken-back';
 import { TeamAdoptions, type TeamAdoption } from './team-adoptions';
 import { localMemberWorktreePath, type TeamMemberDevice } from './team-member-device';
-import { importTeamMemberResultForReview } from './team-member-review-import';
+import { importTeamMemberResultInTurns } from './team-member-review-import';
 import { RESULT_DENIED, RESULT_GONE, type MemberResult } from './team-member-results';
 import { BEFORE_FOLDER_SAVE } from './run-saves';
 import { finishAdoptedCard, releaseBehind, reopenCard, type AdoptionScope } from './team-adopted-card';
@@ -49,18 +49,21 @@ const sha = (value: string | Buffer) => createHash('sha256').update(value).diges
 const commitOf = (git: Git, name: string) => line(git, 'rev-parse', '--verify', `${name}^{commit}`);
 
 /** Git in the project folder that also knows the objects of the result. What it makes with these settings only lives as long as `work`. */
-function withBoth<T>(root: string, source: string, work: (git: Git, settings: NodeJS.ProcessEnv) => T): T {
+async function withBoth<T>({ root, at }: Place, source: Source, work: (git: Git, settings: NodeJS.ProcessEnv) => Promise<T>): Promise<T> {
   const folder = mkdtempSync(join(tmpdir(), 'branchloom-team-result-'));
   try {
     const objects = join(folder, 'objects');
     mkdirSync(objects);
-    const settings = { GIT_OBJECT_DIRECTORY: objects, GIT_ALTERNATE_OBJECT_DIRECTORIES: [...new Set([objectsOf(root), objectsOf(source)])].join(delimiter) };
-    return work(gitIn(root, settings), settings);
+    const settings = { GIT_OBJECT_DIRECTORY: objects, GIT_ALTERNATE_OBJECT_DIRECTORIES: [...new Set([at.objects, source.objects])].join(delimiter) };
+    return await work(gitIn(root, settings), settings);
   } finally { removeFolder(folder); }
 }
 
-interface Source { path: string; head: string; base: string; foreign: boolean; /** The run on this device that made it. */ run?: TeamMemberRunSummary }
-interface Joined { tree: string; conflicts: string[]; joined: boolean;
+/** The app does something else in between, because Git holds it up each time. What was asked before still has to be true afterwards. */
+const breathe = () => new Promise<void>(resolve => setImmediate(resolve));
+
+interface Source { path: string; objects: string; head: string; base: string; foreign: boolean; /** The run on this device that made it, and its folder. */ run?: TeamMemberRunSummary & { at: Standing } }
+interface Joined { tree: string; conflicts: string[]; joined: boolean; ancestry: Ancestry;
   /** The commit that belongs to it goes on top of these. Without them it is the result itself. */
   parents: string[];
   /** Earlier results of the same card that were taken out of the project and are part of this one. They come back with it. */
@@ -74,9 +77,9 @@ function stillHas(git: Git, head: string, { result_head, left_before, left_after
   return rest.conflicts.length > 0 || rest.tree !== tree;
 }
 /** Both states together, exactly as Git would join them. */
-function joinStates(git: Git, target: string, head: string, back: TeamAdoption[]): Joined {
-  if (!back.length && contains(git, target, head)) return { tree: treeOf(git, head), joined: false, conflicts: [], parents: [], back };
-  const known = contains(git, head, target), parts = { joined: !known, parents: known ? [target] : [target, head], back };
+function joinStates(git: Git, target: string, head: string, back: TeamAdoption[], ancestry: Ancestry): Joined {
+  if (!back.length && (ancestry === 'ahead' || head === target)) return { tree: treeOf(git, head), joined: false, ancestry, conflicts: [], parents: [], back };
+  const known = ancestry === 'inside', parts = { joined: !known, ancestry, parents: known ? [target] : [target, head], back };
   let from = target;
   for (const { left_before, left_after } of back) {
     const { tree, conflicts } = without(git, from, [left_before!, left_after!]);
@@ -90,23 +93,23 @@ function joinStates(git: Git, target: string, head: string, back: TeamAdoption[]
 }
 /** The commit that belongs to it. Whoever has no name in Git gets one from Branchloom. */
 const commitJoined = (git: Git, { tree, parents }: Joined, head: string): string => !parents.length ? head
-  : line(git, ...namedBy(git), 'commit-tree', tree, ...parents.flatMap(parent => ['-p', parent]), '-m', parents.length > 1 ? 'Merge card changes' : 'Bring card changes back');
+  : commitTree(git, tree, ...parents.flatMap(parent => ['-p', parent]), '-m', parents.length > 1 ? 'Merge card changes' : 'Bring card changes back');
 
 /**
  * Many agents may not commit and stop with open files. This makes one commit of them on top of the last one, without moving the branch
  * or touching the index. The same files always make the same commit, so the one somebody looked at is the one that is adopted.
  */
-function openCommit({ path, head, run }: Source, settings: NodeJS.ProcessEnv): { head: string; blocker?: undefined } | { head?: undefined; blocker: NonNullable<TeamResultLook['blocker']> } {
-  const own = gitIn(path), status = names(own(['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all']).output);
+function openCommit({ path, head, run }: Source, status: OpenFile[], settings: NodeJS.ProcessEnv): { head: string; blocker?: undefined } | { head?: undefined; blocker: NonNullable<TeamResultLook['blocker']> } {
+  const { at } = run!;
   const block = (reason: string, files: string[] = []) => ({ blocker: { reason, files: files.slice(0, MAX_NAMED) } });
-  if (gitBusy(own)) return block(UNSAVED, status.map(entry => entry.slice(3)));
-  const added = status.filter(entry => entry.startsWith('??')).length;
+  if (gitBusy(gitIn(path), at.gitDir)) return block(UNSAVED, status.map(file => file.path));
+  const added = status.filter(({ state }) => state === '??').length;
   if (added > MAX_NEW_FILES) return block(`Hier liegen ${added} neue Dateien. Meist fehlt dann ein Ordner wie node_modules in .gitignore.`);
   const folder = mkdtempSync(join(tmpdir(), 'branchloom-open-work-'));
   try {
-    const at = `${Math.floor(Date.parse(run!.updatedAt) / 1000)} +0000`, index = join(folder, 'index');
-    const git = gitIn(path, { ...settings, GIT_INDEX_FILE: index, GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at });
-    copyGitIndex(line(own, 'rev-parse', '--path-format=absolute', '--git-path', 'index'), index);
+    const time = `${Math.floor(Date.parse(run!.updatedAt) / 1000)} +0000`, index = join(folder, 'index');
+    const git = gitIn(path, { ...settings, GIT_INDEX_FILE: index, GIT_AUTHOR_DATE: time, GIT_COMMITTER_DATE: time });
+    copyGitIndex(at.index, index);
     git(['add', '--all', '--', ':/']);
     const tree = line(git, 'write-tree');
     if (tree === line(git, 'rev-parse', `${head}^{tree}`)) return { head };
@@ -115,7 +118,7 @@ function openCommit({ path, head, run }: Source, settings: NodeJS.ProcessEnv): {
       !found.length && /^:\d{6} 160000 /.test(field) ? [field, all[at + 1]!] : found, []);
     if (entry) return block(`„${inner}“ lässt sich nicht mit übernehmen. Verschiebe oder lösche es im Arbeitsordner der Karte.`);
     const title = run!.cardTitle.replace(/[\p{Cc}\s]+/gu, ' ').trim().slice(0, 200) || 'Card changes';
-    return { head: line(git, ...namedBy(git), 'commit-tree', tree, '-p', head, '-m', title) };
+    return { head: commitTree(git, tree, '-p', head, '-m', title) };
   } finally { removeFolder(folder); }
 }
 /** The folder of the run learns what its open files became. The project has them already, so nothing depends on it. */
@@ -131,17 +134,13 @@ function settleFolder({ path, head }: Source, before: string): void {
   } catch { /* The next look makes the same commit again and finds it in the project. */ }
 }
 
-const fileIn = (git: Git, tree: string, path: string): string | null => {
-  const entry = git(['ls-tree', tree, '--', path]).output;
-  return /^100(?:644|755) blob /.test(entry) ? git(['cat-file', 'blob', `${tree}:${path}`]).output : null;
-};
-function scriptIn(git: Git, tree: string, script: string): ReturnType<typeof integrationScriptDefinition> | null {
-  const json = fileIn(git, tree, 'package.json');
+const PACKAGE = 'package.json';
+function scriptIn(json: string | null, script: string): ReturnType<typeof integrationScriptDefinition> | null {
   try { return json ? integrationScriptDefinition(json, script) : null; } catch { return null; }
 }
 /** Whether the project has scripts at all besides the one that npm calls its test. */
-function otherScripts(git: Git, tree: string): boolean {
-  try { return Object.keys((JSON.parse(fileIn(git, tree, 'package.json') ?? '{}') as { scripts?: object }).scripts ?? {}).some(name => name !== 'test'); } catch { return false; }
+function otherScripts(json: string | null): boolean {
+  try { return Object.keys((JSON.parse(json ?? '{}') as { scripts?: object }).scripts ?? {}).some(name => name !== 'test'); } catch { return false; }
 }
 /** npm writes this into every new package.json. */
 const placeholder = (body: string) => /no test specified/.test(body);
@@ -158,10 +157,10 @@ function linked(root: string, path: string): boolean {
 }
 
 /** What keeps Git from moving the branch, or what nobody should let into the own folder. */
-function blockerOf(root: string, open: OpenFile[], branch: string | null, git: Git, source: Source, target: string, { tree, conflicts }: Joined): TeamResultLook['blocker'] {
+function blockerOf({ root, at: { gitDir, branch, head: target } }: Place, open: OpenFile[], git: Git, source: Source, { tree, conflicts }: Joined): TeamResultLook['blocker'] {
   const own = gitIn(root), block = (reason: string, files: string[] = []) => ({ reason, files: files.slice(0, MAX_NAMED) });
   if (!branch) return block('Ziel-Checkout hat keinen aktiven Branch.');
-  if (gitBusy(own) || undecided(open)) return block('Im Ziel-Checkout läuft bereits ein Git-Vorgang.');
+  if (gitBusy(own, gitDir) || undecided(open)) return block('Im Ziel-Checkout läuft bereits ein Git-Vorgang.');
   if (source.foreign) {
     const changed = names(git(['diff', '--no-ext-diff', '--no-renames', '--name-only', '-z', source.base, source.head, '--']).output);
     const settings = changed.filter(path => ['.gitattributes', '.gitmodules', '.lfsconfig'].includes(path.split('/').at(-1)!.toLowerCase()));
@@ -180,6 +179,11 @@ function blockerOf(root: string, open: OpenFile[], branch: string | null, git: G
   if (source.foreign) inTheWay.push(...changes.filter(({ path, added }) => added && !inTheWay.includes(path) && linked(root, path)).map(({ path }) => path));
   return inTheWay.length ? block(OPEN_OVERLAP, inTheWay) : null;
 }
+/** What is different in the files, as it is shown on screen. */
+function compared(git: DiffGit, range: string[], head: string, view: CardDiffView, token: string): DiffPreview {
+  const { raw, files } = readFittingChanges(git, range, view.ignoreWhitespace);
+  return { ...view, from: range[0]!, head: readCommit(git, head).head, fingerprint: sha(token + raw), files: withSizes(git, range, files) };
+}
 interface Evidence { state: 'running' | 'passed' | 'failed'; output: string; stopper?: AbortController }
 interface Dependencies {
   remote: Pick<TeamRemoteClient, 'checkoutSession' | 'workspace' | 'memberResults' | 'memberResultPackage' | 'decideMemberResult' | 'memberRunForCard' | 'board' | 'moveCard' | 'releaseTeamCards'>;
@@ -195,7 +199,10 @@ interface Dependencies {
   adopted?: (root: string, before: string, after: string) => void;
 }
 type Session = Awaited<ReturnType<TeamRemoteClient['checkoutSession']>>;
-interface Place { session: Session; root: string; branch: string | null; target: string }
+interface Place { session: Session; root: string; at: Standing }
+/** What is true right now, and what somebody sees of the result besides that. Only `shown` needs the comparison. */
+type State = Omit<TeamResultLook, keyof DiffPreview>;
+interface Found { state: State; shown: DiffPreview | null; git: DiffGit; range: string[]; place: Place; source: Source; joined: Joined; settings: NodeJS.ProcessEnv }
 
 /**
  * The way of a finished run into the folder of the owner in a cloud project. The team server has no code there, so everything is
@@ -227,10 +234,9 @@ export class TeamResultAdoption {
   private async place(input: TeamResultTarget): Promise<Place> {
     const session = await this.access(input), path = this.given.device.checkout(input.workspaceId, input.projectId, session.memberId);
     if (!path || !existsSync(path)) throw new Error(RESULT_NO_FOLDER);
-    const root = realpathSync.native(path), git = gitIn(root);
-    if (relativeTo(root, line(git, 'rev-parse', '--show-toplevel'))) throw new Error(RESULT_NO_FOLDER);
-    const branch = git(['symbolic-ref', '--quiet', '--short', 'HEAD'], { answers: [0, 1] }).output.trim();
-    return { session, root, branch: branch || null, target: commitOf(git, 'HEAD') };
+    const root = realpathSync.native(path), at = standingOf(root);
+    if (relativeTo(root, at.root)) throw new Error(RESULT_NO_FOLDER);
+    return { session, root, at };
   }
 
   private package(transferId: string) { return join(this.given.appDataDirectory, 'team-result-packages', `${transferId}.bundle`); }
@@ -251,85 +257,94 @@ export class TeamResultAdoption {
       writeFileSync(`${path}.part`, bytes, { mode: 0o600 });
       renameSync(`${path}.part`, path);
     }
-    const { reviewPath } = importTeamMemberResultForReview({ transferStore: { bundleForImport: () => ({ receipt, path }) },
+    const { reviewPath } = await importTeamMemberResultInTurns({ transferStore: { bundleForImport: () => ({ receipt, path }) },
       transferId: manifest.transferId, hostCheckoutPath: root, appDataDirectory: this.given.appDataDirectory });
-    return { path: reviewPath, head: manifest.headCommit, base: manifest.baseCommit, foreign: true };
+    // The copy was cloned here, so it keeps its objects itself. Git writes such a path with plain slashes, also on Windows.
+    return { path: reviewPath, objects: [...reviewPath.split(sep), '.git', 'objects'].join('/'), head: manifest.headCommit, base: manifest.baseCommit, foreign: true };
   }
 
-  private async own(input: TeamResultTarget, { session, root }: Place): Promise<Source> {
+  private async own(input: TeamResultTarget, { session, at: project }: Place): Promise<Source> {
     const { remote, device, worktreeBase } = this.given, run = await remote.memberRunForCard(input);
     if (!run || run.id !== input.runId || run.actorId !== session.memberId || run.deviceId !== device.deviceId()) throw new Error(RESULT_GONE);
     if (run.state !== 'succeeded' && run.state !== 'failed') throw new Error(RESULT_UNFINISHED);
     const path = localMemberWorktreePath(worktreeBase, input.projectId, run.id);
     if (!path) throw new Error(RESULT_GONE);
-    if (worktreeRepositoryKey(path) !== worktreeRepositoryKey(root)) throw new Error(RESULT_OTHER_REPOSITORY);
-    const git = gitIn(path);
-    return { path, head: commitOf(git, 'HEAD'), base: run.baseCommit, foreign: false, run };
+    const at = standingOf(path);
+    if (repositoryKey(at.commonDir) !== repositoryKey(project.commonDir)) throw new Error(RESULT_OTHER_REPOSITORY);
+    return { path, objects: at.objects, head: at.head, base: run.baseCommit, foreign: false, run: { ...run, at } };
   }
 
-  /** Everything about one result on the present state of the project. `work` gets it together with a Git that knows both.
-   * Only with `keep` the commit of open files outlives this call. */
-  private async read<T>(input: TeamResultTarget, view: CardDiffView, work: (look: TeamResultLook, git: DiffGit, range: string[], place: Place, source: Source, joined: Joined, settings: NodeJS.ProcessEnv) => T, keep = false): Promise<T> {
-    const place = await this.place(input), { root, target, branch } = place, own = gitIn(root);
-    let source: Source, receipt: MemberResult | undefined;
+  /**
+   * Everything about one result on the present state of the project. `work` gets it together with a Git that knows both, right after the last look
+   * at the project folder. Without a `view` nobody compares the files. Only with `keep` the commit of open files outlives this call.
+   */
+  private async read<T>(input: TeamResultTarget, view: CardDiffView | null, work: (found: Found) => T, keep = false): Promise<T> {
+    const place = await this.place(input), { root, at: { head: target, branch } } = place;
+    let source: Source, receipt: MemberResult | undefined, known = false;
     if (input.transferId !== undefined) {
       receipt = await this.receipt(input);
       const { baseCommit: base, headCommit: head } = receipt.manifest;
       // What is in the project already needs no package any more.
-      const known = own(['cat-file', '-e', `${head}^{commit}`], { answers: [0, 1, 128] }).status === 0 && contains(own, head, target);
-      source = known ? { path: root, head, base, foreign: true } : await this.fetched(input, receipt, root);
+      known = contains(gitIn(root), head, target);
+      source = known ? { path: root, objects: place.at.objects, head, base, foreign: true } : await this.fetched(input, receipt, root);
     } else source = await this.own(input, place);
     // The own state may have been left behind while the package was on its way.
     await this.given.remote.checkoutSession(input.workspaceId, place.session);
 
-    const result = withBoth(root, source.path, (git, settings) => {
-      const { base, run } = source, open = run && openFiles(source.path).length ? openCommit(source, keep ? {} : settings) : undefined;
-      const head = open?.head ?? source.head;
+    const result = await withBoth(place, source, async (git, settings) => {
+      const { base, run } = source, left = run ? openFiles(source.path) : [], open = left.length ? openCommit(source, left, keep ? {} : settings) : undefined;
+      const head = open?.head ?? source.head, ancestry = known ? 'inside' : ancestryOf(git, target, head);
       // What another card brought stays out, also when it was in the project while this one was at work.
       const out = this.adoptions.out(input, git, target).filter(row => row.card_id === input.cardId && stillHas(git, head, row));
-      const adopted = !open?.blocker && head !== base && contains(git, head, target) && !out.some(row => row.result_head === head);
-      const joined: Joined = adopted ? { tree: treeOf(git, target), joined: false, conflicts: [], parents: [], back: [] } : joinStates(git, target, head, out);
+      const adopted = !open?.blocker && head !== base && ancestry === 'inside' && !out.some(row => row.result_head === head);
+      const joined: Joined = adopted ? { tree: treeOf(git, target), joined: false, ancestry, conflicts: [], parents: [], back: [] } : joinStates(git, target, head, out, ancestry);
       const range = adopted || joined.conflicts.length ? [base, head] : [target, joined.tree];
-      const diff: DiffGit = (args, max) => git(args, { max }).output;
-      const { raw, files } = readFittingChanges(diff, range, view.ignoreWhitespace);
       // The state of files with a conflict can name a commit that was only made for this look.
       const token = sha(JSON.stringify([input.workspaceId, input.projectId, input.cardId, input.transferId ?? input.runId, root, branch, target, head, joined.conflicts.length ? joined.conflicts : joined.tree]));
-      const test = adopted || joined.conflicts.length ? null : this.testOf(input, git, target, joined.tree, token);
+      const diff: DiffGit = (args, max) => git(args, { max }).output, scripts = adopted ? null : topFiles(git, [target, joined.tree], [PACKAGE]);
+      const shown = view && compared(diff, range, head, view, token);
+      // Everything up to here only depends on commits, which nobody can change. What follows can be different every moment.
+      await breathe();
+      const test = !scripts || joined.conflicts.length ? null : this.testOf(input, scripts(target, PACKAGE), scripts(joined.tree, PACKAGE), token);
       const kept = adopted ? [] : openFiles(root);
       // First, because what an agent has open there would look like changes of the owner.
-      const blocker = adopted ? null : this.given.occupied(root) ? { reason: AGENT_THERE, files: [] } : open?.blocker ?? blockerOf(root, kept, branch, git, source, target, joined);
-      const look: TeamResultLook = { ...view, from: range[0]!, head: readCommit(diff, head).head, fingerprint: sha(token + raw), files: withSizes(diff, range, files), token, adopted, branch,
-        joined: joined.joined, conflicts: joined.conflicts, blocker, test, ...(!adopted && !test && otherScripts(git, joined.tree) && { others: true }), ...(kept.length > 0 && { openFiles: true }) };
-      return { look, out: out.some(row => row.result_head === head), answer: work(look, diff, range, place, { ...source, head }, joined, settings) };
+      const blocker = adopted ? null : this.given.occupied(root) ? { reason: AGENT_THERE, files: [] } : open?.blocker ?? blockerOf(place, kept, git, source, joined);
+      const state: State = { token, adopted, branch, joined: joined.joined, conflicts: joined.conflicts, blocker, test,
+        ...(scripts && !test && otherScripts(scripts(joined.tree, PACKAGE)) && { others: true }), ...(kept.length > 0 && { openFiles: true }) };
+      return { adopted, out: out.some(row => row.result_head === head), answer: work({ state, shown, git: diff, range, place, source: { ...source, head }, joined, settings }) };
     });
     // The server did not hear about it the last time.
-    if (result.look.adopted && receipt && receipt.decision !== 'adopted') await this.tell(input);
+    if (result.adopted && receipt && receipt.decision !== 'adopted') await this.tell(input);
     else if (receipt?.decision === 'adopted' && result.out) await this.untell(input);
     return result.answer;
+  }
+  /** The same together with the comparison, for whoever shows it. */
+  private seen<T>(input: TeamResultTarget, view: CardDiffView, work: (look: TeamResultLook, found: Found) => T): Promise<T> {
+    return this.read(input, view, found => work({ ...found.shown!, ...found.state }, found));
   }
 
   /** The script a person chose for this project, otherwise the one that npm calls its test. */
   private script({ workspaceId, projectId }: TeamResultTarget): string {
     return (this.given.db.prepare('SELECT script_name AS name FROM team_result_test_scripts WHERE workspace_id = ? AND project_id = ?').get(workspaceId, projectId) as { name: string } | undefined)?.name ?? 'test';
   }
-  private testOf(input: TeamResultTarget, git: Git, target: string, tree: string, token: string): TeamResultTest | null {
+  private testOf(input: TeamResultTarget, now: string | null, then: string | null, token: string): TeamResultTest | null {
     // A name that no state knows must not make the usual test disappear.
-    const named = this.script(input), script = scriptIn(git, target, named) || scriptIn(git, tree, named) ? named : 'test', before = scriptIn(git, target, script), after = scriptIn(git, tree, script), body = after?.body ?? '';
+    const named = this.script(input), script = scriptIn(now, named) || scriptIn(then, named) ? named : 'test', before = scriptIn(now, script), after = scriptIn(then, script), body = after?.body ?? '';
     if ((!before || placeholder(before.body)) && (!after || placeholder(body))) return null;
     const found = this.evidence.get(token), changed = before?.lifecycleHash === after?.lifecycleHash ? null : [after?.pre, body, after?.post].filter(Boolean).join('\n');
     return { script, changed, state: found?.state ?? 'open', output: found?.state === 'running' ? '' : found?.output ?? '' };
   }
 
   look(input: TeamResultTarget & { view?: CardDiffView }): Promise<TeamResultLook> {
-    return this.read(input, checkedDiffView(input?.view ?? FULL_CARD_DIFF, ['base']), look => look);
+    return this.seen(input, checkedDiffView(input?.view ?? FULL_CARD_DIFF, ['base']), look => look);
   }
   expand(input: TeamResultTarget & Omit<ExpandCardDiff, 'cardId'>): Promise<ExpandedCardDiff> {
     checkedDiffPaths(input?.paths);
-    return this.read(input, checkedDiffView(input, ['base']), (look, git, range) => expandChanges(git, range, look, input));
+    return this.seen(input, checkedDiffView(input, ['base']), (look, { git, range }) => expandChanges(git, range, look, input));
   }
   pictures(input: TeamResultTarget & Omit<ExpandCardDiff, 'cardId'>): Promise<DiffPicture[]> {
     checkedDiffPaths(input?.paths);
-    return this.read(input, checkedDiffView(input, ['base']), (look, git, range, place, _source, _joined, settings) => diffPictures(git, storedBytes(place.root, settings), range, look, input));
+    return this.seen(input, checkedDiffView(input, ['base']), (look, { git, range, place, settings }) => diffPictures(git, storedBytes(place.root, settings), range, look, input));
   }
 
   /** Another script than the one before, for example because the usual one never ends by itself. */
@@ -343,13 +358,13 @@ export class TeamResultAdoption {
   /** Runs the test in a copy that is thrown away. It executes the code of the result on this device, so a person starts it. */
   async test(input: TeamResultTarget & { token: string }): Promise<TeamResultTest> {
     const stopper = new AbortController();
-    const { test, folder, checkout, install } = await this.read(input, FULL_CARD_DIFF, (look, _git, _range, place, source, joined) => {
-      if (look.token !== input.token) throw new Error(RESULT_MOVED);
-      if (!look.test || look.blocker) throw new Error(look.blocker?.reason ?? RESULT_NO_TEST);
-      if (look.test.state === 'running') throw new Error('This test is already running.');
+    const { test, folder, checkout, install } = await this.read(input, null, ({ state, place, source, joined }) => {
+      if (state.token !== input.token) throw new Error(RESULT_MOVED);
+      if (!state.test || state.blocker) throw new Error(state.blocker?.reason ?? RESULT_NO_TEST);
+      if (state.test.state === 'running') throw new Error('This test is already running.');
       const copy = makeCopy(place, source, joined);
-      this.evidence.set(look.token, { state: 'running', output: '', stopper });
-      return { test: look.test, ...copy };
+      this.evidence.set(state.token, { state: 'running', output: '', stopper });
+      return { test: state.test, ...copy };
     }, true);
     const { token } = input;
     try {
@@ -370,33 +385,35 @@ export class TeamResultAdoption {
   async adopt(input: TeamResultTarget & AdoptTeamResult): Promise<AdoptedTeamResult> {
     if (input?.confirm !== true) throw new Error(RESULT_MOVED);
     let memberId = '', head = '';
-    const done = await this.read(input, FULL_CARD_DIFF, (look, _git, _range, place, source, joined) => {
-      const { root, target } = place;
+    const done = await this.read(input, null, ({ state, place, source, joined }) => {
+      const { root, at: { head: target, branch, commonDir } } = place;
       memberId = place.session.memberId;
-      if (look.token !== input.token) throw new Error(RESULT_MOVED);
-      if (look.adopted) return { branch: look.branch ?? '', commit: target };
+      if (state.token !== input.token) throw new Error(RESULT_MOVED);
+      if (state.adopted) return { branch: branch ?? '', commit: target };
       if (joined.conflicts.length) throw new Error(RESULT_CONFLICTS);
-      if (look.blocker) throw new Error(look.blocker.reason);
-      if (look.test ? look.test.state !== 'passed' : input.untested !== true) throw new Error(look.test ? RESULT_UNTESTED : RESULT_NO_TEST);
-      if (this.given.busy(worktreeRepositoryKey(root))) throw new Error('Another card is going into this target branch right now.');
+      if (state.blocker) throw new Error(state.blocker.reason);
+      if (state.test ? state.test.state !== 'passed' : input.untested !== true) throw new Error(state.test ? RESULT_UNTESTED : RESULT_NO_TEST);
+      if (this.given.busy(repositoryKey(commonDir))) throw new Error('Another card is going into this target branch right now.');
       const git = gitIn(root);
       if (source.path !== root && source.foreign) git(['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', '--no-auto-maintenance', source.path, source.head]);
-      const again = joinStates(git, target, source.head, joined.back);
+      const again = joinStates(git, target, source.head, joined.back, joined.ancestry);
       if (again.tree !== joined.tree || again.conflicts.length) throw new Error(RESULT_MOVED);
       const commit = commitJoined(git, again, source.head);
-      if (commitOf(git, 'HEAD') !== target) throw new Error(RESULT_MOVED);
+      // The project may have gone on, or stand on another branch now, although it is the same commit.
+      const now = standingOf(root);
+      if (now.head !== target || now.branch !== branch) throw new Error(RESULT_MOVED);
       const settled = joined.back.length ? this.adoptions.begin(joined.back, root, [target, commit]) : null;
       try { withoutHooks(options => moveForward(root, target, commit, args => git([...options, ...args]))); } catch (error) { settled?.(); throw error; }
       if (commitOf(git, 'HEAD') !== commit) throw new Error(RESULT_NOT_THERE);
       // It is in the project now, whatever comes of this.
       if (settled) settled();
       else try { this.given.adopted?.(root, target, commit); } catch { /* The next adoption takes it along. */ }
-      this.adoptions.entered(input, head = source.head, root, look.branch!, [target, commit]);
+      this.adoptions.entered(input, head = source.head, root, branch!, [target, commit]);
       if (source.run) {
         const before = commitOf(gitIn(source.path), 'HEAD');
         if (before !== source.head) settleFolder(source, before);
       }
-      return { branch: look.branch!, commit };
+      return { branch: branch!, commit };
     }, true);
     this.evidence.delete(input.token);
     const told = input.transferId === undefined || await this.tell(input);
@@ -420,7 +437,7 @@ export class TeamResultAdoption {
     const scope = { workspaceId, projectId, expectedMemberId: place.session.memberId }, cards = await remote.board({ ...scope, cards: 'all' }).then(board => board.cards, () => []);
     // The own state may have been left behind while the server answered.
     await remote.checkoutSession(workspaceId, place.session);
-    const rows = this.adoptions.of(input), row = rows.find(item => item.card_id === cardId && item.result_head === head), branch = row?.branch ?? place.branch;
+    const rows = this.adoptions.of(input), row = rows.find(item => item.card_id === cardId && item.result_head === head), branch = row?.branch ?? place.at.branch;
     if (!branch || head === base) return null;
     const target = commitOf(git, `refs/heads/${branch}`);
     if (!contains(git, head, target) || (row?.state === 'out' && contains(git, row.left_after!, target))) return null;
@@ -435,9 +452,9 @@ export class TeamResultAdoption {
       needed: cards.filter(card => inside.has(card.id) && card.runGate?.dependencies.some(link => link.prerequisiteCardId === cardId)).map(({ id, title }) => ({ id, title })),
       later: (_git, commits) => [...rows.flatMap(({ state, adopted_before, adopted_after, left_before, left_after }) => left_after && commits.has(left_after)
         ? [{ span: [left_before!, left_after] as const }, ...state === 'out' ? [{ span: [adopted_before, adopted_after] as const }] : []] : []), ...arrived.filter(item => commits.has(item.head))],
-      occupied: () => occupied(root), busy: () => busy(worktreeRepositoryKey(root)),
+      occupied: () => occupied(root), busy: () => busy(repositoryKey(place.at.commonDir)),
       script: (own, tree) => {
-        const named = this.script(input), script = scriptIn(own, tree, named) ? named : 'test', found = scriptIn(own, tree, script);
+        const json = topFiles(own, [tree], [PACKAGE])(tree, PACKAGE), named = this.script(input), script = scriptIn(json, named) ? named : 'test', found = scriptIn(json, script);
         return found && !placeholder(found.body) ? script : null;
       } };
   }
@@ -502,14 +519,14 @@ const relativeTo = (root: string, other: string) => {
 };
 
 /** The joined state in a copy, with the packages that belong to it. */
-function makeCopy({ root, target }: Place, source: Source, joined: Joined): { folder: string; checkout: string; install: boolean } {
-  const { folder, checkout, git } = stateCopy(root, [objectsOf(root), objectsOf(source.path)], own => {
-    const again = joinStates(own, target, source.head, joined.back);
+function makeCopy({ root, at: { objects, head: target } }: Place, source: Source, joined: Joined): { folder: string; checkout: string; install: boolean } {
+  const { folder, checkout, git } = stateCopy(root, [objects, source.objects], own => {
+    const again = joinStates(own, target, source.head, joined.back, joined.ancestry);
     if (again.tree !== joined.tree) throw new Error(RESULT_MOVED);
     return commitJoined(own, again, source.head);
   });
   try {
-    const locks = ['npm-shrinkwrap.json', 'package-lock.json'], same = locks.every(name => fileIn(git, target, name) === fileIn(git, joined.tree, name));
+    const locks = ['npm-shrinkwrap.json', 'package-lock.json'], lock = topFiles(git, [target, joined.tree], locks), same = locks.every(name => lock(target, name) === lock(joined.tree, name));
     // Other packages than the ones in the project folder come exactly as the lockfile names them.
     return { folder, checkout, install: !(same && linkPackages(root, checkout)) && locks.some(name => existsSync(join(checkout, name))) };
   } catch (error) { removeFolder(folder); throw error; }

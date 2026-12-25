@@ -44,8 +44,10 @@ function commonDir(path: string): string {
 }
 
 /** Stable identity across multiple project subfolders and checkouts of one repository. */
-export function worktreeRepositoryKey(path: string): string {
-  const directory = realpathSync.native(commonDir(path));
+export const worktreeRepositoryKey = (path: string): string => repositoryKey(commonDir(path));
+/** The same for whoever has asked Git for the common directory already. */
+export function repositoryKey(commonDirectory: string): string {
+  const directory = realpathSync.native(commonDirectory);
   return process.platform === 'win32' ? directory.toLowerCase() : directory;
 }
 

@@ -3,8 +3,9 @@ import { createHash } from 'node:crypto';
 import { accessSync, constants, readFileSync } from 'node:fs';
 import type { GitUploadProblem, GitUploadTarget, GitUploadView } from '../shared/git-upload';
 import { checkedOutRef, commitOf, git, readSetting, repositoryOf, writeSetting, type Repository } from './git-defaults';
-import { config, fetchCheckout, fetchProblem, remoteOf, talk } from './git-fetch';
-import { worktreeRepositoryKey } from './git-worktree';
+import { fetchCheckout, fetchProblem, remoteOf, talk } from './git-fetch';
+import { settingsOf } from './git-settings';
+import { repositoryKey } from './git-worktree';
 import type { StudioStore } from './store';
 import { gitEnvironment, gitOptions } from './worktree-inspection';
 
@@ -56,19 +57,21 @@ export function publicAddress(url: string): { address: string; web: string | nul
 }
 
 /** Exactly where `git push` of this folder would go. Never a guess between several places. */
-function targetOf({ root, ...repository }: Repository): Target | null {
-  const head = checkedOutRef(root);
+function targetOf(repository: Repository): Target | null {
+  const { root } = repository, head = checkedOutRef(root);
   if (!head?.startsWith('refs/heads/')) return null;
-  try {
-    const name = head.slice(11), remotes = lines(git(root, 'remote'));
-    const remote = config(root, `branch.${name}.pushRemote`) || config(root, 'remote.pushDefault') || remoteOf({ root, ...repository }, head);
-    if (!remote || !remotes.includes(remote)) return null;
-    const [url, another] = lines(git(root, 'remote', 'get-url', '--push', '--all', '--', remote));
-    if (!url || another) return null;
-    const followed = config(root, `branch.${name}.remote`) === remote ? config(root, `branch.${name}.merge`) : '';
-    const ref = followed.startsWith('refs/heads/') ? followed : head;
-    return { place: sha([url, ref, head]), address: publicAddress(url).address, branch: ref.slice(11), remote, ref, url };
-  } catch { return null; }
+  const name = head.slice(11), settings = settingsOf(root);
+  const remote = settings.get(`branch.${name}.pushRemote`) || settings.get('remote.pushDefault') || remoteOf(repository, head, settings);
+  if (!remote || !settings.remotes.includes(remote)) return null;
+  const valuesOf = (key: string) => settings.all.flatMap(([found, value]) => found === `remote.${remote}.${key}` ? [value] : []), own = valuesOf('pushurl');
+  let [url, another] = own.length ? own : valuesOf('url');
+  // Git may put another beginning before the address, and an empty one takes back those before it.
+  if (another !== undefined || !url || settings.all.some(([key, value]) => key.startsWith('url.') && url!.startsWith(value)))
+    try { [url, another] = lines(git(root, 'remote', 'get-url', '--push', '--all', '--', remote)); } catch { return null; }
+  if (!url || another) return null;
+  const followed = settings.get(`branch.${name}.remote`) === remote ? settings.get(`branch.${name}.merge`) : '';
+  const ref = followed.startsWith('refs/heads/') ? followed : head;
+  return { place: sha([url, ref, head]), address: publicAddress(url).address, branch: ref.slice(11), remote, ref, url };
 }
 
 /** Git's own message can contain addresses and credentials, so only its meaning is kept. */
@@ -156,11 +159,11 @@ export class GitUploads {
   }
 
   /** Adoptions in projects of this device, whichever way they happened. The queue writes them down, and nothing has to tell this class. */
-  private collect({ id, root }: Repository): Saved {
+  private collect({ id, commonDir }: Repository): Saved {
     const state = this.read(id), [at, last] = state.seen;
     const rows = this.store.db.prepare(`SELECT id, target_head AS before, source_head AS after, updated_at AS at FROM integration_items
       WHERE repository_key = ? AND state = 'integrated' AND (updated_at > ? OR updated_at = ? AND id > ?) ORDER BY updated_at, id`)
-      .all(worktreeRepositoryKey(root), at, at, last) as { id: number; before: string; after: string; at: string }[];
+      .all(repositoryKey(commonDir), at, at, last) as { id: number; before: string; after: string; at: string }[];
     if (!rows.length) return state;
     const newest = rows.at(-1)!;
     // Due at once, and still due if the app closes right now.
@@ -174,8 +177,9 @@ export class GitUploads {
     if (state.on) this.begin(repository, { automatic: true });
   }
 
-  async view(path: string, look = false): Promise<GitUploadView> {
-    const repository = repositoryOf(path), { id } = repository, target = targetOf(repository), busy = this.working.has(id);
+  async view(path: string, look = false): Promise<GitUploadView> { return this.viewOf(repositoryOf(path), look); }
+  private async viewOf(repository: Repository, look = false): Promise<GitUploadView> {
+    const { id } = repository, target = targetOf(repository), busy = this.working.has(id);
     let state = this.collect(repository);
     // Somebody may have uploaded it another way in the meantime.
     if (!busy && target && (state.spans.length || state.problem) && !planOf(repository.root, target.remote, state.spans).commit) state = this.save(id, settled);
@@ -186,7 +190,10 @@ export class GitUploads {
   }
 
   /** For a line that stands above every page. Most projects do not upload anything, and nobody waits for Git there. */
-  async news(path: string): Promise<GitUploadView | null> { return this.read(repositoryOf(path).id).on ? this.view(path) : null; }
+  async news(path: string): Promise<GitUploadView | null> {
+    const repository = repositoryOf(path);
+    return this.read(repository.id).on ? this.viewOf(repository) : null;
+  }
 
   /** Whether everybody can read it there without a name. Nothing about the person or the project goes along but its address. */
   private async open(url: string): Promise<boolean | null> {
@@ -206,7 +213,7 @@ export class GitUploads {
       await this.working.get(id)?.done;
       this.save(id, { on: false, problem: null, own: 0, nextAt: null, wait: 0 });
       this.changed(id);
-      return this.view(path);
+      return this.viewOf(repository);
     }
     const target = targetOf(repository);
     if (!target) throw new Error(NOTHING_CHOSEN);
@@ -220,7 +227,7 @@ export class GitUploads {
     const repository = repositoryOf(path);
     await this.working.get(repository.id)?.done;
     if (this.read(repository.id).on) await this.begin(repository, { automatic: false, own });
-    return this.view(path);
+    return this.viewOf(repository);
   }
 
   /** Until nothing is on its way any more. */

@@ -1,7 +1,5 @@
-import { git } from './git-defaults';
+import { settingsOf, type GitSettings } from './git-settings';
 import { gitEnvironment } from './worktree-inspection';
-
-const read = (root: string, ...args: string[]) => { try { return git(root, 'config', ...args); } catch { return ''; } };
 
 /** The program at the start of a shell command, with quotes and backslashes read like Git does. */
 function programOf(command: string): string | null {
@@ -17,9 +15,9 @@ function programOf(command: string): string | null {
 }
 
 /** The person's own SSH command, told not to ask. Null for a program nobody can tell that. */
-function quietSsh(root: string, own: NodeJS.ProcessEnv): string | null {
-  const command = own.GIT_SSH_COMMAND || read(root, '--get', 'core.sshCommand') || (own.GIT_SSH ? `'${own.GIT_SSH.replaceAll("'", "'\\''")}'` : 'ssh');
-  const variant = (own.GIT_SSH_VARIANT || read(root, '--get', 'ssh.variant')).toLowerCase();
+function quietSsh(settings: GitSettings, own: NodeJS.ProcessEnv): string | null {
+  const command = own.GIT_SSH_COMMAND || settings.get('core.sshCommand') || (own.GIT_SSH ? `'${own.GIT_SSH.replaceAll("'", "'\\''")}'` : 'ssh');
+  const variant = (own.GIT_SSH_VARIANT || settings.get('ssh.variant')).toLowerCase();
   const kind = variant && variant !== 'auto' ? variant : programOf(command);
   // Without this, ssh waits for a passphrase in a console that nobody can see.
   return kind === 'ssh' ? `${command} -oBatchMode=yes` : kind === 'plink' || kind === 'tortoiseplink' ? `${command} -batch` : null;
@@ -31,11 +29,8 @@ const selector = /(?:^|[\\/\s"'-])helper-selector(?:\.exe)?(?:["'\s]|$)/i;
 const silent = /^(?:manager|manager-core|wincred|store|cache|osxkeychain|libsecret)(?:\s|$)|[\\/]git-credential-(?:manager|manager-core|wincred|store|cache|osxkeychain|libsecret)(?:\.exe)?["']?(?:\s|$)|^!.*\bgh(?:\.exe)?["']?\s+auth\s+git-credential\s*$/i;
 
 /** The configured helpers in their order, without those that could open a window. Null if all may stay. */
-function quietHelpers(root: string, automatic: boolean): [key: string, value: string][] | null {
-  const found = read(root, '--null', '--get-regexp', '^credential\\.(.*\\.)?helper$').split('\0').filter(Boolean).map((entry): [string, string] => {
-    const end = entry.indexOf('\n');
-    return end < 0 ? [entry, ''] : [entry.slice(0, end), entry.slice(end + 1)];
-  });
+function quietHelpers(settings: GitSettings, automatic: boolean): (readonly [key: string, value: string])[] | null {
+  const found = settings.all.filter(([key]) => /^credential\.(?:.*\.)?helper$/s.test(key));
   // An empty entry takes back every helper before it, also those from the settings of the whole computer.
   const all = found.slice(Math.max(0, found.map(([key, value]) => key === 'credential.helper' && !value.trim()).lastIndexOf(true)));
   const kept = all.filter(([, value]) => !value.trim() || !selector.test(value) && (!automatic || silent.test(value.trim())));
@@ -48,9 +43,9 @@ function quietHelpers(root: string, automatic: boolean): [key: string, value: st
  */
 export function fetchEnvironment(root: string, automatic: boolean): { env: NodeJS.ProcessEnv; withheld: boolean } {
   const own = Object.fromEntries(Object.entries(process.env).filter(([key]) => /^GIT_(?:SSH|SSL_|PROXY)/i.test(key)));
-  const ssh = quietSsh(root, own), helpers = quietHelpers(root, automatic);
-  const settings: [string, string][] = [['core.askPass', ''], ['credential.interactive', 'false'], ...helpers ? [['credential.helper', ''] as [string, string], ...helpers] : []];
+  const settings = settingsOf(root), ssh = quietSsh(settings, own), helpers = quietHelpers(settings, automatic);
+  const quiet: (readonly [string, string])[] = [['core.askPass', ''], ['credential.interactive', 'false'], ...helpers ? [['credential.helper', ''] as const, ...helpers] : []];
   return { withheld: helpers !== null, env: { ...gitEnvironment(), ...own, ...(ssh ? { GIT_SSH_COMMAND: ssh } : {}),
     GIT_ALLOW_PROTOCOL: `file:git:http:https${ssh || !automatic ? ':ssh' : ''}`, GIT_ASKPASS: '', SSH_ASKPASS: '', SSH_ASKPASS_REQUIRE: 'never', GCM_INTERACTIVE: 'never', LC_ALL: 'C', LANGUAGE: '',
-    GIT_CONFIG_COUNT: String(settings.length), ...Object.fromEntries(settings.flatMap(([key, value], index) => [[`GIT_CONFIG_KEY_${index}`, key], [`GIT_CONFIG_VALUE_${index}`, value]])) } };
+    GIT_CONFIG_COUNT: String(quiet.length), ...Object.fromEntries(quiet.flatMap(([key, value], index) => [[`GIT_CONFIG_KEY_${index}`, key], [`GIT_CONFIG_VALUE_${index}`, value]])) } };
 }

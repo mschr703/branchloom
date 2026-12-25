@@ -90,7 +90,17 @@ function safeHooksRoot(reviewsRoot: string): string {
   return realpathSync.native(hooks);
 }
 
+/** The host is asked for its root, its HEAD and the base together. Only a refusal is looked at more closely, because it needs its reason. */
 function hostHead(hostRoot: string, baseCommit: string, hooksPath: string): string {
+  if (!HASH.test(baseCommit)) throw new Error('The reserved base is unavailable in the host project.');
+  const together = git(hostRoot, ['rev-parse', '--show-toplevel', 'HEAD^{commit}', `${baseCommit}^{commit}`], hooksPath, true);
+  const [root, now = '', known] = together.output.split(/\r?\n/);
+  if (together.status === 0 && HASH.test(now) && now.length === baseCommit.length && known?.toLowerCase() === baseCommit.toLowerCase()) {
+    if (canon(realpathSync.native(root!)) !== canon(hostRoot)) throw new Error('Host project path is not the Git checkout root.');
+    return now;
+  }
+  const gitRoot = realpathSync.native(git(hostRoot, ['rev-parse', '--show-toplevel'], hooksPath).output.trim());
+  if (canon(gitRoot) !== canon(hostRoot)) throw new Error('Host project path is not the Git checkout root.');
   const head = git(hostRoot, ['rev-parse', '--verify', 'HEAD^{commit}'], hooksPath).output.trim();
   if (!HASH.test(head) || head.length !== baseCommit.length) throw new Error('Host Git HEAD is invalid.');
   const base = git(hostRoot, ['rev-parse', '--verify', `${baseCommit}^{commit}`], hooksPath, true);
@@ -132,26 +142,27 @@ function existingImport(finalDirectory: string, manifest: MemberTransferManifest
     !HASH.test(saved.hostHeadAtImport) || !Number.isFinite(Date.parse(saved.importedAt))) {
     throw new Error('Existing review import belongs to another result.');
   }
-  const head = git(checkout, ['rev-parse', '--verify', 'HEAD^{commit}'], hooksPath).output.trim();
-  if (head !== manifest.headCommit) throw new Error('Existing review checkout changed its Git HEAD.');
-  if (git(checkout, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], hooksPath).output) {
-    throw new Error('Existing review checkout has local changes.');
-  }
+  // The lines with a number sign say where the checkout stands, everything else is a file that is not as it was imported.
+  const status = git(checkout, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all'], hooksPath).output.split('\0').filter(Boolean);
+  if (status[0] !== `# branch.oid ${manifest.headCommit}`) throw new Error('Existing review checkout changed its Git HEAD.');
+  if (status.some((entry) => !entry.startsWith('# '))) throw new Error('Existing review checkout has local changes.');
   return displayImport(saved, manifest, checkout, hostHeadNow);
 }
 
-function inspectReceivedBundle(verificationRepo: string, bundlePath: string,
-  manifest: MemberTransferManifest, hostRoot: string, hooksPath: string): void {
+function* inspectReceivedBundle(verificationRepo: string, bundlePath: string,
+  manifest: MemberTransferManifest, hostRoot: string, hooksPath: string): Generator<void, void> {
   const format = manifest.baseCommit.length === 64 ? 'sha256' : 'sha1';
   git(dirname(verificationRepo), ['init', '--bare', `--object-format=${format}`, '-q', verificationRepo], hooksPath);
   git(verificationRepo, ['fetch', '--no-tags', '--no-write-fetch-head', hostRoot,
     `${manifest.baseCommit}:refs/heads/host-base`], hooksPath);
+  yield;
   git(verificationRepo, ['bundle', 'verify', bundlePath], hooksPath);
   const expectedRef = `refs/heads/branchloom/member-${manifest.runId}`;
   const heads = git(verificationRepo, ['bundle', 'list-heads', bundlePath], hooksPath).output.trimEnd().split('\n').filter(Boolean);
   if (heads.length !== 1 || heads[0] !== `${manifest.headCommit} ${expectedRef}`) {
     throw new Error('Member result bundle has an unexpected Git ref or HEAD.');
   }
+  yield;
   git(verificationRepo, ['fetch', '--no-tags', '--no-write-fetch-head', bundlePath,
     `${expectedRef}:refs/heads/member-review`], hooksPath);
   const actualHead = git(verificationRepo, ['rev-parse', '--verify', 'refs/heads/member-review^{commit}'], hooksPath).output.trim();
@@ -166,9 +177,11 @@ function inspectReceivedBundle(verificationRepo: string, bundlePath: string,
     diff.some((path, index) => path !== manifest.changedPaths[index])) {
     throw new Error('Member result changed paths do not match its manifest.');
   }
+  yield;
   const scan = scanTeamMemberCommittedContent({ worktreePath: verificationRepo,
     baseCommit: manifest.baseCommit, headCommit: manifest.headCommit });
   if (!scan.allowed) throw new Error('Member result failed the host content screen.');
+  yield;
   const metadata = git(verificationRepo, ['log', '--format=%B%x00%an%x00%ae%x00%cn%x00%ce%x00',
     `${manifest.baseCommit}..${manifest.headCommit}`, '--'], hooksPath).output;
   if (containsKnownCredential(metadata)) {
@@ -178,16 +191,39 @@ function inspectReceivedBundle(verificationRepo: string, bundlePath: string,
   if (fsck.output.trim()) throw new Error('Member result bundle contains unexpected Git objects.');
 }
 
-/**
- * Explicit host-only import. Authorization and owner intent are checked by the
- * caller. This method never changes the canonical checkout or integrates code.
- */
-export function importTeamMemberResultForReview(input: {
+interface ReviewImportInput {
   transferStore: Pick<TeamMemberTransferStore, 'bundleForImport'>;
   transferId: string;
   hostCheckoutPath: string;
   appDataDirectory: string;
-}): TeamMemberReviewImport {
+}
+/**
+ * Explicit host-only import. Authorization and owner intent are checked by the
+ * caller. This method never changes the canonical checkout or integrates code.
+ */
+export function importTeamMemberResultForReview(input: ReviewImportInput): TeamMemberReviewImport {
+  const steps = importSteps(input);
+  for (;;) { const { done, value } = steps.next(); if (done) return value; }
+}
+/** The same checks in the same order, but the app gets a turn between them. A second import of one result waits for the first and then checks what that left. */
+export function importTeamMemberResultInTurns(input: ReviewImportInput): Promise<TeamMemberReviewImport> {
+  const key = String(input?.transferId), before = importing.get(key);
+  const work = (async () => {
+    await before?.catch(() => undefined);
+    const steps = importSteps(input);
+    for (;;) {
+      const { done, value } = steps.next();
+      if (done) return value;
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+  })().finally(() => { if (importing.get(key) === work) importing.delete(key); });
+  importing.set(key, work);
+  return work;
+}
+const importing = new Map<string, Promise<TeamMemberReviewImport>>();
+
+/** Between two steps nothing is finished yet: all of it happens in a folder of its own, which gets its name last. */
+function* importSteps(input: ReviewImportInput): Generator<void, TeamMemberReviewImport> {
   if (!input || !UUID.test(input.transferId) || !isAbsolute(input.hostCheckoutPath)) {
     throw new Error('Invalid member result review target.');
   }
@@ -203,8 +239,6 @@ export function importTeamMemberResultForReview(input: {
   const hostRoot = realpathSync.native(input.hostCheckoutPath);
   const reviewsRoot = safeReviewRoot(input.appDataDirectory, hostRoot);
   const hooksPath = safeHooksRoot(reviewsRoot);
-  const gitRoot = realpathSync.native(git(hostRoot, ['rev-parse', '--show-toplevel'], hooksPath).output.trim());
-  if (canon(gitRoot) !== canon(hostRoot)) throw new Error('Host project path is not the Git checkout root.');
   const hostHeadBefore = hostHead(hostRoot, manifest.baseCommit, hooksPath);
   const finalDirectory = join(reviewsRoot, manifest.transferId);
   if (existsSync(finalDirectory)) return existingImport(finalDirectory, manifest, hostHeadBefore, hooksPath);
@@ -213,8 +247,10 @@ export function importTeamMemberResultForReview(input: {
   const verificationRepo = join(temporary, 'verification.git');
   const checkout = join(temporary, 'checkout');
   try {
-    inspectReceivedBundle(verificationRepo, bundlePath, manifest, hostRoot, hooksPath);
+    yield* inspectReceivedBundle(verificationRepo, bundlePath, manifest, hostRoot, hooksPath);
+    yield;
     git(temporary, ['clone', '--no-local', '--no-checkout', '-q', verificationRepo, checkout], hooksPath);
+    yield;
     git(checkout, ['remote', 'remove', 'origin'], hooksPath);
     git(checkout, ['checkout', '-q', '--detach', manifest.headCommit], hooksPath);
     if (git(checkout, ['rev-parse', '--verify', 'HEAD^{commit}'], hooksPath).output.trim() !== manifest.headCommit) {

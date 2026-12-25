@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import type { GitFetchProblem, GitFetchState } from '../shared/git-defaults';
 import { checkedOutRef, defaultsOf, enabledFetches, fetchStateOf, git, repositoryOf, saveFetchState, type Repository } from './git-defaults';
 import { fetchEnvironment } from './git-fetch-environment';
+import { settingsOf } from './git-settings';
 import { letGoOnceStopped } from './stopped-output';
 import type { StudioStore } from './store';
 import { gitOptions } from './worktree-inspection';
@@ -11,14 +12,11 @@ const LONGEST_WAIT_MS = 6 * 60 * 60_000;
 const running = new Map<string, Promise<GitFetchState>>();
 const processes = new Set<{ end: () => void }>();
 
-export const config = (root: string, key: string) => { try { return git(root, 'config', '--get', key); } catch { return ''; } };
-
 /** The remote behind this branch. With several remotes and no hint, nobody is asked for data by guesswork. */
-export function remoteOf(repository: Repository, ref = checkedOutRef(repository.root) ?? ''): string | null {
-  const remotes = git(repository.root, 'remote').split('\n').filter(Boolean);
-  const tracked = remotes.filter(name => ref.startsWith(`refs/remotes/${name}/`)).sort((a, b) => b.length - a.length)[0];
+export function remoteOf({ root }: Repository, ref = checkedOutRef(root) ?? '', settings = settingsOf(root)): string | null {
+  const { remotes } = settings, tracked = remotes.filter(name => ref.startsWith(`refs/remotes/${name}/`)).sort((a, b) => b.length - a.length)[0];
   if (tracked) return tracked;
-  const upstream = ref.startsWith('refs/heads/') ? config(repository.root, `branch.${ref.slice(11)}.remote`) : '';
+  const upstream = ref.startsWith('refs/heads/') ? settings.get(`branch.${ref.slice(11)}.remote`) : '';
   return remotes.find(name => name === upstream) ?? remotes.find(name => name === 'origin') ?? (remotes.length === 1 ? remotes[0]! : null);
 }
 
