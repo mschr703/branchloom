@@ -86,7 +86,7 @@ export async function runMemoryLinkSmoke(window: BrowserWindow, store: StudioSto
     memoryNav.click();
     // Memory starts with the map of the project. The note leads back to the run that it was taken from.
     const point = await wait(() => document.querySelector('.knowledge-atlas [role="option"][data-kind="note"]'), 'note on the project map');
-    if (document.querySelectorAll('.knowledge-atlas .atlas-lines line[data-kind="source"]').length !== 1) throw new Error('The map lost the source of the note.');
+    if (document.querySelector('.knowledge-atlas .net-all .net-lines path[data-kind="source"]')?.dataset.count !== '1') throw new Error('The map lost the source of the note.');
     if (!point.getAttribute('aria-label').includes('Synthetic run note')) throw new Error('The map names another note.');
     document.querySelector('.memory-areas [data-area="notes"]').click();
     await wait(() => document.querySelector('.memory-preview h2')?.textContent === 'Synthetic run note', 'return to saved note');

@@ -21,7 +21,7 @@ import { TeamMemoryView } from './TeamMemoryView';
 import { UsersRound, Waypoints } from 'lucide-react';
 import { projectAtlas } from '../knowledge-atlas';
 import { KnowledgeAtlas, type AtlasSession } from './KnowledgeAtlas';
-import { atlasText } from './knowledge-atlas-language';
+import { netText } from './knowledge-net-language';
 import '../memory.css';
 import '../memory-workspace.css';
 
@@ -288,7 +288,7 @@ export function MemoryView({ snapshot, workspaceId, mutate, openNote, onOpenSess
     </div>
     <nav className="memory-areas" aria-label={t('Memory')}>
       <button type="button" data-area="map" aria-current={area === 'map' ? 'page' : undefined}
-        onClick={() => { if (mayLeaveTeam()) setArea('map'); }}><Waypoints size={16} aria-hidden="true" />{atlasText(language, 'map')}</button>
+        onClick={() => { if (mayLeaveTeam()) setArea('map'); }}><Waypoints size={16} aria-hidden="true" />{netText(language, 'map')}</button>
       {areas.map(([id, name, Icon]) => <button key={id} type="button" data-area={id}
         aria-current={area === id ? 'page' : undefined} onClick={() => { if (mayLeaveTeam()) setArea(id); }}>
         <Icon size={16} aria-hidden="true" />{tx(name)}{id === 'notes' && dirty && <small>{tx('Ungespeichert')}</small>}
@@ -303,7 +303,7 @@ export function MemoryView({ snapshot, workspaceId, mutate, openNote, onOpenSess
     {vaultPreview ? <MemoryVaultImportDialog preview={vaultPreview} selected={vaultSelection} busy={vaultPending} onToggle={(key) => setVaultSelection((current) => { const next = new Set(current); if (next.has(key)) next.delete(key); else next.add(key); return next; })} onAll={(all) => setVaultSelection(new Set(all ? vaultPreview.files.filter((file) => file.eligible).map((file) => file.key) : []))} onClose={() => setVaultPreview(null)} onImport={() => void acceptVaultImport()} /> : null}
     {area === 'team' ? (workspaceId ? <TeamMemoryView workspaceId={workspaceId} projectId={snapshot.project.id} onOpenCard={onOpenCard} onEditing={setTeamEditing} />
       : <p role="status">{tx('Das Teamprojekt ist nicht verfügbar.')}</p>)
-      : projectMap ? <KnowledgeAtlas key={snapshot.project.id} projectId={snapshot.project.id} data={projectMap} session={atlas} onAsk={onAsk}
+      : projectMap ? <KnowledgeAtlas net key={snapshot.project.id} projectId={snapshot.project.id} data={projectMap} session={atlas} onAsk={onAsk}
         onOpenTask={onOpenCard} onOpenRun={onOpenSession} onOpenNote={openNoteFromMap} />
       : area === 'sources' ? <ProjectKnowledgeIndex key={workspaceId} snapshot={snapshot} questionDraft={questionDraft}
           onOpenCard={onOpenCard} onOpenSession={onOpenSession} onOpenNote={openNoteFromMap} /> : <>

@@ -105,6 +105,9 @@ it('starts with the map of the project and opens a note from it', async () => {
   const press = (element: Element | null | undefined) => act(async () => (element as HTMLButtonElement).click());
   expect(host.querySelector('[data-area="map"]')?.getAttribute('aria-current')).toBe('page');
   expect(host.querySelectorAll('.knowledge-atlas [role="option"]')).toHaveLength(2);
+  // Notes that link to each other are joined by a line, and nothing is drawn around them.
+  expect([...host.querySelectorAll<SVGPathElement>('.net-all .net-lines path')].map(path => [path.dataset.kind, path.dataset.count])).toEqual([['note', '1']]);
+  expect(host.querySelector('.atlas-region')).toBeNull();
   const search = host.querySelector<HTMLInputElement>('.atlas-search input')!;
   await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'beta'); search.dispatchEvent(new Event('input', { bubbles: true })); });
   await press(host.querySelector('.atlas-hits li button'));

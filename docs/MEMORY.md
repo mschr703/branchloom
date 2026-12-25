@@ -1,31 +1,32 @@
 # Projektwissen und Memory-Notizen
 
-## Karte des Projekts
+## Netz des Projekts
 
-**Memory** beginnt mit einer Karte aller Aufgaben, Agentenläufe und Notizen. Läufe liegen um ihre Aufgabe herum, Notizen aus einem Lauf bei diesem Lauf. Große Punkte sind Aufgaben, kleine sind Läufe, Quadrate sind Notizen. Ein hohler Punkt ist ein fehlgeschlagener oder gestoppter Lauf.
+**Memory** beginnt mit einem Netz aus allen Aufgaben, Agentenläufen und Notizen. Kleine Punkte sind Aufgaben, noch kleinere sind Läufe, Quadrate sind Notizen. Größere Punkte sind das, was Karten verbindet: Labels, Bereiche und auf Wunsch Spalten. Ein hohler Punkt ist ein fehlgeschlagener oder gestoppter Lauf. Jede durchgezogene Linie steht für etwas Gespeichertes:
+
+- Die Karte trägt dieses Label oder gehört zu diesem Bereich. Ein Label, das nur eine Karte hat, verbindet nichts und steht deshalb nur in den Details.
+- Eine Karte wartet auf eine andere.
+- Ein Lauf gehört zu seiner Aufgabe, eine Notiz entstand aus einem Lauf, eine Notiz verweist auf eine andere.
+
+Zeigst du auf einen Punkt, bleiben er und seine direkten Nachbarn hell und der Rest tritt zurück. Ein Klick auf eine Aufgabe, einen Lauf oder eine Notiz zeigt rechts, was dazu gespeichert ist, und seine Verbindungen. Von dort öffnest du sie. **Von hier erkunden** beschränkt das Netz auf die Umgebung des Punkts. Ein Klick auf ein Label hebt alles hervor, was daran hängt. Punkte lassen sich ziehen, **Alles zeigen** legt sie zurück.
 
 - **Suchen oder fragen** hebt passende Punkte hervor. Bei einer ganzen Frage zählen die Wörter, die etwas über das Thema sagen. Andere Formen eines Worts und eine kurze eingebaute Liste verwandter Wörter zählen mit: „Geld“ findet auch Karten über Münzen, „Telefon“ auch Karten über das Handy. Ein seltenes Wort wiegt deutlich mehr als eines, das überall steht. Unter dem Titel siehst du die passende Stelle, und **weitere** zeigt mehr Treffer. Dafür läuft kein Modell. **Manager fragen** legt die Frage als Entwurf in den Chat mit dem Projektmanager. Du schickst sie selbst ab.
-- **Themen** gruppiert nach Bereich und Label, nach gemeinsamen Wörtern oder nach Spalte. Hat das Projekt genug Bereiche und Labels, beginnt die Karte damit. Bei gemeinsamen Wörtern legt **Unterteilung** fest, wie fein die Gruppen sind. Ein Klick auf ein Thema holt es heran, ein zweiter zeigt wieder alles.
-- **Anzeigen** filtert nach Art, Zeitraum und Ergebnis der Läufe. Eine Aufgabe bleibt sichtbar, solange einer ihrer Läufe passt. Archivierte Karten sind anfangs ausgeblendet.
-- **Darstellung** färbt nach Gruppe, Art, Agent oder Ergebnis und schaltet Beschriftungen und Verbindungen. Die Farbe eines Themas bleibt gleich, wenn du filterst. Diese Wahl gilt für das Projekt auf diesem Gerät.
-- Ein Klick auf einen Punkt zeigt rechts, was dazu gespeichert ist, und seine Verbindungen. Von dort öffnest du die Aufgabe, den Lauf oder die Notiz. **Von hier erkunden** beschränkt die Karte auf die Umgebung des Punkts.
+- **Anzeigen** legt fest, was die Karten verbindet, und filtert nach Art, Zeitraum und Ergebnis der Läufe. Haben weniger als die Hälfte der Karten ein gemeinsames Label oder einen gemeinsamen Bereich, kommen die Spalten von selbst dazu. Eine Aufgabe bleibt sichtbar, solange einer ihrer Läufe passt. Archivierte Karten sind anfangs ausgeblendet.
+- **Darstellung** färbt nach Gruppe, Art, Agent oder Ergebnis und schaltet Beschriftungen. Diese Wahl gilt für das Projekt auf diesem Gerät, die Farbe eines Labels bleibt beim Filtern gleich.
+- **Gemeinsame Wörter** und **Ähnliche Wörter** sind nur gestrichelte Hinweise und anfangs aus. Ein gemeinsames Wort ist nur mit Karten verbunden, in denen es wirklich steht. Branchloom berechnet das auf dem Gerät und fragt dafür kein Modell.
 
 Mausrad und Plus oder Minus zoomen, Ziehen verschiebt. Mit der Tastatur wechseln die Pfeiltasten den Punkt, Eingabe öffnet ihn, Escape schließt die Details und 0 zeigt wieder alles.
 
-Durchgezogene Linien sind gespeicherte Bezüge: Lauf und Aufgabe, Notiz und Lauf, Verweise zwischen Notizen und Abhängigkeiten zwischen Karten. Gestrichelte Linien bedeuten nur, dass zwei Texte ungewöhnliche Wörter teilen. Die Details nennen diese Wörter. Branchloom berechnet das auf dem Gerät und fragt dafür kein Modell. Der Platz auf der Karte sagt nichts über die Bedeutung aus.
+Verbundene Punkte liegen näher beieinander, sonst sagt der Platz nichts aus. Dasselbe Projekt ergibt beim Öffnen immer dasselbe Netz. Ändert sich etwas, während du es ansiehst, rücken die Punkte nur nach und dein Ausschnitt bleibt stehen. Aus der Ferne stehen nur die Namen der Labels und Mitglieder da, beim Heranzoomen kommen die der Karten dazu.
 
 ## Netz im Teamprojekt
 
-Auf einem beigetretenen Gerät beginnt **Memory** mit einem Netz aus dem geladenen Teamboard. Kleine Punkte sind Karten, noch kleinere sind Läufe, größere sind das, was Karten verbindet. Ringe mit Anfangsbuchstaben sind Mitglieder. Jede Linie steht für etwas, das im Team gespeichert ist:
+Auf einem beigetretenen Gerät zeigt **Memory** dasselbe Netz aus dem geladenen Teamboard. Ringe mit Anfangsbuchstaben sind Mitglieder. Dazu kommen diese Linien:
 
-- Die Karte trägt dieses Label oder gehört zu diesem Bereich. Ein Label, das nur eine Karte hat, verbindet nichts und steht deshalb nur in den Details.
 - Ein Mitglied ist für die Karte zuständig oder hat dort einen Agenten gestartet. Die Details sagen, was von beidem zutrifft.
-- Eine Karte wartet auf eine andere, teilt mit ihr eine Absprache oder entstand aus der Prüfung ihres Ergebnisses.
-- Ein Lauf gehört zu seiner Karte. Das Teamboard nennt den laufenden und den letzten Lauf jeder Karte und die neuesten des Projekts.
+- Eine Karte teilt mit einer anderen eine Absprache oder entstand aus der Prüfung ihres Ergebnisses.
 
-Zeigst du auf einen Punkt, bleiben er und seine direkten Nachbarn hell und der Rest tritt zurück. Ein Klick auf eine Karte öffnet ihre Details, ein Klick auf ein Label oder Mitglied hebt alles hervor, was daran hängt. Punkte lassen sich ziehen, **Alles zeigen** legt sie zurück. Unter **Anzeigen** legst du fest, was die Karten verbindet. Haben weniger als die Hälfte der Karten ein gemeinsames Label oder einen gemeinsamen Bereich, kommen die Spalten von selbst dazu. **Gemeinsame Wörter** und **Ähnliche Wörter** sind nur gestrichelte Hinweise und anfangs aus. Ein gemeinsames Wort ist nur mit Karten verbunden, in denen es wirklich steht.
-
-Verbundene Punkte liegen näher beieinander, sonst sagt der Platz nichts aus. Dasselbe Board ergibt beim Öffnen immer dasselbe Netz. Ändert jemand im Team etwas, während du es ansiehst, rücken die Punkte nur nach und dein Ausschnitt bleibt stehen. Aus der Ferne stehen nur die Namen der Labels und Mitglieder da, beim Heranzoomen kommen die der Karten dazu. Private Notizen, Beschreibungen und der Text von Läufen fehlen, denn sie bleiben auf ihren Geräten. Die Absprachen selbst stehen daneben unter **Absprachen**.
+Das Teamboard nennt den laufenden und den letzten Lauf jeder Karte und die neuesten des Projekts. Private Notizen, Beschreibungen und der Text von Läufen fehlen, denn sie bleiben auf ihren Geräten. Die Absprachen selbst stehen daneben unter **Absprachen**.
 
 ## Team-Memory für zusammengehörige Karten
 
