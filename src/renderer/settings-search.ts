@@ -3,6 +3,7 @@ import { languageText, type LanguagePreference } from './language';
 import { viewName, type View } from './project-views';
 import { accountText } from './components/account-language';
 import { agentLabels } from './components/agent-language';
+import { appInfoText } from './components/app-info-language';
 import { answerPauseCopy } from './components/answer-pause-language';
 import { usageLimitCopy } from './components/usage-limit-language';
 import { questionJumpCopy } from './components/QuestionJumpSetting';
@@ -95,7 +96,10 @@ function entries(source: SettingsSource): Entry[] {
     ] : [],
     add('notifications', own('notifications'), w.notifications, 'device', { section: 'notices', target: '.notification-kinds' }),
     add('sounds', language => eventNoticeCopy[language].heading, w.sounds, 'device', { section: 'notices', target: '.event-notice-settings' }),
-    add('version', own('version'), w.version, 'device', { section: 'updates' }),
+    add('version', own('version'), w.version, 'device', { section: 'updates', target: '.release-build-info' }),
+    add('help', language => appInfoText(language)('help'), w.help, 'device', { section: 'updates', target: '.app-info-help' }),
+    add('storage', language => appInfoText(language)('storage'), w.storage, 'device', { section: 'updates', target: '.app-info-storage' }),
+    add('license', language => appInfoText(language)('license'), w.license, 'device', { section: 'updates', target: '.app-info-license' }),
     add('account', own('account'), w.account, 'account', { account: true }),
   ];
 }

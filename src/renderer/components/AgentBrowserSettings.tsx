@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
+import { Globe2 } from 'lucide-react';
 import { BROWSER_STEP_RIGHTS, NO_BROWSER_RIGHTS, type AgentBrowserPolicy, type AgentBrowserRights } from '../../shared/agent-browser';
 import { failureText } from '../failure-text';
 import type { LanguagePreference } from '../language';
 import { shownFailure } from '../phrase-book';
 import { agentBrowserCopy } from './agent-browser-language';
+import { SettingIcon } from './SettingRows';
 import './agent-browser-settings.css';
 
 const off = (projectId: string, origin = ''): Required<AgentBrowserPolicy> => ({ projectId, enabled: false, origin, rights: { ...NO_BROWSER_RIGHTS, targets: [] } });
@@ -64,6 +66,7 @@ export function AgentBrowserSettings({ projectId, language = 'de' }: { projectId
   const granted = [t('read'), ...BROWSER_STEP_RIGHTS.filter(right => savedPolicy.rights[right]).map(right => t(right))].join(', ');
 
   return <section className="agent-browser-settings" aria-label={t('label')}>
+    <SettingIcon icon={Globe2} />
     <div className="agent-browser-settings-head"><div><h3>{t('title')}</h3><p>{t('hint')}</p></div><span>{t(changed ? 'unsaved' : savedPolicy.enabled ? 'allowed' : 'blocked')}</span></div>
     <form onSubmit={(event) => void save(event)}>
       <label>{t('address')}<input type="url" value={policy.origin} disabled={busy} onChange={(event) => move(event.target.value)} placeholder="http://127.0.0.1:5173" spellCheck={false} aria-describedby="agent-browser-origin-help" /></label>

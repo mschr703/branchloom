@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { FileTerminal } from 'lucide-react';
 import type { CardScriptsView, ScriptKind, ScriptReview, WaitingCard } from '../../shared/card-scripts';
 import { languageLocale, type LanguagePreference } from '../language';
 import { shownFailure } from '../phrase-book';
@@ -76,7 +77,7 @@ export function ProjectCardScripts({ projectId, language = 'de' }: { projectId: 
         <button type="button" className="secondary-button" disabled={busy} aria-label={`${t('check')}: ${item.title}`} onClick={() => void check({ kind, text: script!.text, card: item })}>{t('check')}</button></div>)}
     </div>;
   };
-  return <SettingGroup title={t('title')} hint={t('hint')} className="project-card-scripts">
+  return <SettingGroup icon={FileTerminal} title={t('title')} hint={t('hint')} className="project-card-scripts">
     {error ? <p role="alert">{shownFailure(language, error)}</p> : null}
     {part('prepare')}{part('stop')}
   </SettingGroup>;

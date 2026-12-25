@@ -1,11 +1,11 @@
-import { RotateCcw, Scaling } from 'lucide-react';
+import { Columns3, RotateCcw, Scaling } from 'lucide-react';
 import { useId, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { boardSizeDefaults, columnWidths, isDefaultBoardSize, setBoardSize, useBoardSize } from '../board-size';
 import { boardSizeText } from '../board-size-language';
 import type { LanguagePreference } from '../language';
 import { menuButton, useModalDialog } from '../use-modal-dialog';
-import { SettingSwitch } from './SettingRows';
+import { SettingIcon, SettingSwitch } from './SettingRows';
 import './board-size-settings.css';
 
 const switches = ['narrowEmpty', 'cardText', 'statusBar', 'runs'] as const;
@@ -24,6 +24,7 @@ export function BoardSizeSettings({ language }: { language: LanguagePreference }
     (widths.find(input => input.checked) ?? widths[0])?.focus();
   }
   return <div className="board-size-settings" role="group" aria-labelledby={id} ref={group}>
+    <SettingIcon icon={Columns3} />
     <div className="board-size-heading">
       <div><h4 id={id}>{t('title')}</h4><p>{t('hint')}</p></div>
       {!plain && <button type="button" className="secondary-button small" onClick={() => reset(boardSizeDefaults)}>

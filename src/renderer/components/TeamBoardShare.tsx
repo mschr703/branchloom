@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
+import { Share2 } from 'lucide-react';
 import type { TeamBoardComment, TeamBoardInvite } from '../../shared/team-board';
 import { languageLocale, type LanguagePreference } from '../language';
 import { shownFailure } from '../phrase-book';
 import { projectSettingsCopy } from './project-settings-language';
+import { SettingIcon } from './SettingRows';
 import './team-board-share.css';
 
 type Transport = 'local' | 'tailnet';
@@ -68,6 +70,7 @@ export function TeamBoardShare({ projectId, language = 'de' }: { projectId: stri
   }
 
   return <section className="team-board-share" aria-label={t.shareBoard}>
+    <SettingIcon icon={Share2} />
     <div className="team-board-share-heading"><div><h3>{t.shareBoard}</h3>
       <p>{t.guestHint}</p></div><span>{t.guestAccess}</span></div>
     <div className="team-board-share-create"><label htmlFor={`team-board-guest-${projectId}`}>{t.guestName}</label>

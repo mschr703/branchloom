@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight, Bot } from 'lucide-react';
 import { keptAgents } from '../../shared/agent-removal';
 import type { AgentPreset } from '../../shared/types';
 import type { LanguagePreference } from '../language';
@@ -32,7 +32,7 @@ export function AgentSettings({ language, onOpen, onChanged }: { language: Langu
     finally { setSaving(''); }
   }
 
-  return <SettingGroup title={t('agentsTitle')} hint={t('agentsHint')} className="agent-settings" action={
+  return <SettingGroup icon={Bot} title={t('agentsTitle')} hint={t('agentsHint')} className="agent-settings" action={
     <button type="button" className="secondary-button" onClick={onOpen} disabled={!onOpen}>{settingsCopy[language].openAgents} <ArrowRight size={15} aria-hidden="true" /></button>}>
     {agents === null ? <p role="alert">{t('agentsUnread')}{' '}<button type="button" className="text-button" onClick={() => setVersion(value => value + 1)}>{words('retry')}</button></p>
       : !agents ? <p role="status">{t('agentsLoading')}</p>

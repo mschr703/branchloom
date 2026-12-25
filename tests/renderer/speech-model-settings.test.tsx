@@ -43,6 +43,14 @@ it('tells size, memory, languages, license and source before anything is downloa
   expect(studio.openSpeechModelPage).toHaveBeenCalledWith('parakeet-v3', 'license');
 });
 
+it('keeps the download size in sight and folds everything only a few look for', async () => {
+  await show();
+  const more = row(0).querySelector('details')!;
+  expect(more.open).toBe(false);
+  expect(text(more.querySelector('summary')!)).toBe('Einzelheiten · 208 MB Download, 161 MB auf dem Gerät');
+  for (const fact of ['Whisper base', '450 MB', 'MIT', 'k2-fsa']) expect(text(more.querySelector('dl')!)).toContain(fact);
+});
+
 it('downloads only after a click, shows how far it is and lets the person stop', async () => {
   await show();
   button(1, 'Laden').focus();

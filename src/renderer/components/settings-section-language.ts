@@ -12,7 +12,8 @@ const sections: Record<SettingsSection, ReturnType<typeof line>> = {
   notices: line('Mitteilungen', 'Notifications', 'Notifications', '通知', 'Уведомления'),
   shortcuts: line('Tastenkürzel', 'Shortcuts', 'Raccourcis', '快捷键', 'Сочетания клавиш'),
   voice: line('Spracheingabe', 'Voice input', 'Saisie vocale', '语音输入', 'Голосовой ввод'),
-  updates: line('Updates', 'Updates', 'Mises à jour', '更新', 'Обновления'),
+  // Versions and updates stand here together with everything else about the app itself.
+  updates: line('Info', 'About', 'À propos', '关于', 'О программе'),
   rights: line('Rechte', 'Permissions', 'Droits', '权限', 'Права'),
   checks: line('Prüfungen', 'Checks', 'Contrôles', '检查', 'Проверки'),
   git: line('Git', 'Git', 'Git', 'Git', 'Git'),
@@ -27,6 +28,7 @@ export const sectionName = (section: SettingsSection, language: LanguagePreferen
 const texts = {
   groupProject: line('Projekt', 'Project', 'Projet', '项目', 'Проект'),
   groupDevice: line('Dieses Gerät', 'This device', 'Cet appareil', '此设备', 'Это устройство'),
+  groupApp: line('Branchloom', 'Branchloom', 'Branchloom', 'Branchloom', 'Branchloom'),
   promptPlaces: line('Du findest sie im Board und in der Kopfzeile unter „Prompts“.', 'You find them on the board and in the top bar under “Prompts”.',
     'Vous les trouvez dans le tableau et dans la barre du haut sous « Prompts ».', '可在看板和顶部栏的“快捷提问”中找到它们。', 'Они есть на доске и в верхней панели в разделе «Промпты».'),
   noPrompts: line('Noch keine eigenen Prompts. Lege den ersten unter „Prompts verwalten“ an.', 'No prompts of your own yet. Add the first one under “Manage prompts”.',
@@ -48,8 +50,8 @@ const texts = {
   wrapHint: line('Lange Zeilen brechen um, statt nach rechts zu laufen.', 'Long lines wrap instead of running off to the right.', 'Les longues lignes passent à la ligne au lieu de dépasser à droite.', '长行自动换行，而不是向右延伸。', 'Длинные строки переносятся, а не уходят вправо.'),
   fileList: line('Dateien anzeigen als', 'Show files as', 'Afficher les fichiers en', '文件显示方式', 'Показывать файлы как'),
 
-  runsHint: line('Wie viele Agenten zugleich arbeiten und was passiert, wenn einer wartet.', 'How many agents work at once and what happens when one is waiting.',
-    'Combien d’agents travaillent en même temps et ce qui se passe quand l’un d’eux attend.', '同时运行多少个智能体，以及智能体等待时如何处理。', 'Сколько агентов работают одновременно и что происходит, когда один из них ждёт.'),
+  runsTogether: line('Gleichzeitig arbeiten', 'Working at the same time', 'Travail en parallèle', '同时工作', 'Одновременная работа'),
+  runsWaiting: line('Wenn ein Agent wartet', 'When an agent is waiting', 'Quand un agent attend', '智能体等待时', 'Когда агент ждёт'),
   keepAwake: line('Computer wach halten, solange Agenten arbeiten', 'Keep the computer awake while agents work', 'Garder l’ordinateur éveillé pendant le travail des agents', '智能体工作时保持电脑唤醒', 'Не давать компьютеру уснуть, пока работают агенты'),
   keepAwakeHint: line('Der Bildschirm darf ausgehen. Klappst du den Laptop zu, schläft er trotzdem ein.', 'The display may switch off. Closing the lid of a laptop still puts it to sleep.',
     'L’écran peut s’éteindre. Fermer un ordinateur portable le met quand même en veille.', '屏幕仍可关闭。合上笔记本电脑盖子时仍会进入睡眠。', 'Экран может погаснуть. Если закрыть крышку ноутбука, он всё равно уснёт.'),

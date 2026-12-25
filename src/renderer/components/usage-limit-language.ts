@@ -16,7 +16,7 @@ interface UsageLimitCopy {
 const copy: Record<LanguagePreference, UsageLimitCopy> = {
   de: {
     title: 'Nach dem Nutzungslimit weiterarbeiten',
-    hint: 'Erreicht Codex oder Claude Code sein Nutzungslimit, geht es im selben Gespräch weiter, sobald das Limit wieder frei ist. Der Auftrag wird nicht neu gesendet. Das geht höchstens dreimal hintereinander, beim Wochenlimit fragt Branchloom vorher. Ein offenes Terminal mit Claude Code wartet selbst. Computer und Branchloom müssen dafür an sein.',
+    hint: 'Ist das Limit von Codex oder Claude Code wieder frei, geht dasselbe Gespräch von selbst weiter. Computer und Branchloom müssen dafür an sein.',
     saveFailed: 'Die Auswahl wurde nicht gespeichert.',
     reached: 'Nutzungslimit erreicht', needsYou: 'Nutzungslimit erreicht, wartet auf dich', slot: 'Wartet auf einen freien Platz',
     saved: '{program} hat sein Nutzungslimit erreicht. Das Gespräch ist gespeichert. Computer und Branchloom müssen zu dieser Zeit an sein.',
@@ -36,7 +36,7 @@ const copy: Record<LanguagePreference, UsageLimitCopy> = {
   },
   en: {
     title: 'Continue after the usage limit',
-    hint: 'When Codex or Claude Code reaches its usage limit, the work goes on in the same conversation as soon as the limit resets. The task is not sent again. This happens at most three times in a row, and Branchloom asks first at the weekly limit. An open terminal with Claude Code waits by itself. The computer and Branchloom have to be on for this.',
+    hint: 'Once the limit of Codex or Claude Code resets, the same conversation goes on by itself. The computer and Branchloom have to be on for this.',
     saveFailed: 'The choice was not saved.',
     reached: 'Usage limit reached', needsYou: 'Usage limit reached, waiting for you', slot: 'Waiting for a free slot',
     saved: '{program} reached its usage limit. The conversation is saved. The computer and Branchloom have to be on at that time.',
@@ -56,7 +56,7 @@ const copy: Record<LanguagePreference, UsageLimitCopy> = {
   },
   fr: {
     title: 'Continuer après la limite d’utilisation',
-    hint: 'Quand Codex ou Claude Code atteint sa limite d’utilisation, le travail reprend dans la même conversation dès que la limite est levée. La tâche n’est pas renvoyée. Cela se produit au plus trois fois de suite, et Branchloom demande d’abord pour la limite hebdomadaire. Un terminal ouvert avec Claude Code attend de lui-même. L’ordinateur et Branchloom doivent être allumés.',
+    hint: 'Dès que la limite de Codex ou de Claude Code est levée, la même conversation reprend d’elle-même. L’ordinateur et Branchloom doivent être allumés.',
     saveFailed: 'Le choix n’a pas été enregistré.',
     reached: 'Limite d’utilisation atteinte', needsYou: 'Limite d’utilisation atteinte, en attente de votre décision', slot: 'En attente d’une place libre',
     saved: '{program} a atteint sa limite d’utilisation. La conversation est enregistrée. L’ordinateur et Branchloom doivent être allumés à ce moment-là.',
@@ -76,7 +76,7 @@ const copy: Record<LanguagePreference, UsageLimitCopy> = {
   },
   'zh-CN': {
     title: '达到使用上限后继续工作',
-    hint: '当 Codex 或 Claude Code 达到使用上限时，会在上限重置后于同一对话中继续，不会重新发送任务。最多连续三次，遇到每周上限时 Branchloom 会先询问你。打开的 Claude Code 终端会自行等待。电脑和 Branchloom 需要保持开启。',
+    hint: 'Codex 或 Claude Code 的上限重置后，同一对话会自动继续。电脑和 Branchloom 需要保持开启。',
     saveFailed: '选择未保存。',
     reached: '已达到使用上限', needsYou: '已达到使用上限，等待你决定', slot: '正在等待空闲位置',
     saved: '{program} 已达到使用上限，对话已保存。届时电脑和 Branchloom 需要保持开启。',
@@ -92,7 +92,7 @@ const copy: Record<LanguagePreference, UsageLimitCopy> = {
   },
   ru: {
     title: 'Продолжать после лимита использования',
-    hint: 'Когда Codex или Claude Code достигает лимита использования, работа продолжается в том же разговоре, как только лимит сбросится. Задача не отправляется заново. Не более трёх раз подряд, а при недельном лимите Branchloom сначала спросит. Открытый терминал с Claude Code ждёт сам. Компьютер и Branchloom должны быть включены.',
+    hint: 'Как только лимит Codex или Claude Code сбросится, тот же разговор продолжится сам. Компьютер и Branchloom должны быть включены.',
     saveFailed: 'Выбор не сохранён.',
     reached: 'Лимит использования достигнут', needsYou: 'Лимит использования достигнут, ждёт вас', slot: 'Ждёт свободного места',
     saved: '{program} достиг лимита использования. Разговор сохранён. В это время компьютер и Branchloom должны быть включены.',

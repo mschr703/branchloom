@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from 'react';
+import { Gamepad2 } from 'lucide-react';
 import type { CardStudio, ProjectStudio } from '../../shared/roblox-studio';
 import { failureText } from '../failure-text';
 import type { LanguagePreference } from '../language';
@@ -73,7 +74,7 @@ export function RobloxStudioSettings({ projectId, language, allowed }: {
   }
 
   if (!current && !error || current && !current.place && (current.state === 'missing' || current.state === 'unsupported')) return null;
-  return <SettingGroup title="Roblox Studio" className="roblox-studio-settings" hint={t('Karten mit Claude Code bauen direkt in deinem offenen Spiel, eine nach der anderen.')}
+  return <SettingGroup icon={Gamepad2} title="Roblox Studio" className="roblox-studio-settings" hint={t('Karten mit Claude Code bauen direkt in deinem offenen Spiel, eine nach der anderen.')}
     action={<SettingSaved>{saved ? t('Gespeichert') : ''}</SettingSaved>}>
     {current && <SettingRow label={t('Spiel')} id={row} hint={allowed ? situation(t, current) : t('Dafür braucht Claude Code oben „Dateien und Befehle“.')}>
       <select aria-labelledby={row} value={place?.key ?? ''} disabled={busy || !allowed} onChange={event => void choose(event.target.value)}>

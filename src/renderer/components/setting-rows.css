@@ -3,6 +3,8 @@
 .setting-group-heading > button { flex: none; }
 .setting-group h4 { margin: 0; font-size: 15px; font-weight: 620; }
 .setting-group p { max-width: 62ch; margin: 3px 0 0; color: var(--muted); font-size: 13px; line-height: 1.45; }
+/* The symbol stands only in the settings (settings-layout.css), not where a group also appears in a dialog. */
+.setting-icon { display: none; }
 
 .setting-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 28px; min-height: 44px; padding: 9px 0; font-size: 14px; line-height: 1.4; }
 label.setting-row { cursor: pointer; }

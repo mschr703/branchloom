@@ -37,7 +37,7 @@ afterEach(async () => {
 
 it('shows the rules the board already uses, in board order and with the origin of the model', async () => {
   await render(); await open();
-  expect([...panel().querySelectorAll('dl:last-of-type dt')].map(item => item.textContent)).toEqual(['To Do', 'Building', 'Checking', 'Gone']);
+  expect([...panel().querySelectorAll('dl.local-workflow-columns dt')].map(item => item.textContent)).toEqual(['To Do', 'Building', 'Checking', 'Gone']);
   expect(row('Automatik')?.textContent).toBe('Pausiert');
   expect(row('Gespeicherte Workflows')?.textContent).toBe('2');
   expect(row('To Do')?.textContent).toBe('Noch kein Agent zugewiesen.');

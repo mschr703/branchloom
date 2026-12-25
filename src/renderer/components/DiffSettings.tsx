@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { FileDiff } from 'lucide-react';
 import { boardPreferenceStorage } from '../board-view-preference';
 import { DIFF_SORTS, readDiffPreferences, saveDiffPreferences, type DiffPreferences } from '../diff-view-model';
 import type { LanguagePreference } from '../language';
@@ -13,7 +14,7 @@ export function DiffSettings({ language }: { language: LanguagePreference }) {
     const all = { ...preferences, ...next };
     setPreferences(all); saveDiffPreferences(boardPreferenceStorage(), all);
   }
-  return <SettingGroup title={t('diffTitle')} hint={t('diffHint')} className="diff-settings">
+  return <SettingGroup icon={FileDiff} title={t('diffTitle')} hint={t('diffHint')} className="diff-settings">
     <SettingChoice label={diff('layout')} hint={t('splitHint')} value={preferences.layout} options={(['split', 'unified'] as const).map(item => [item, diff(item)])} onChange={layout => change({ layout })} />
     <SettingSwitch label={diff('fold')} hint={t('foldHint')} checked={preferences.fold} onChange={fold => change({ fold })} />
     <SettingSwitch label={diff('wrap')} hint={t('wrapHint')} checked={preferences.wrap} onChange={wrap => change({ wrap })} />

@@ -56,9 +56,11 @@ it('opens project permissions without mounting private panels, and keeps device 
   await render({ project: { id: 'local', name: 'Private project' } });
   expect([...host.querySelectorAll('[role="tab"]')].map(button => button.textContent))
     .toEqual(['Teilen & Team', 'Prompts', 'Agenten', 'Workflows', 'Darstellung & Sprache', 'Board', 'Agentenläufe', 'Änderungen', 'Terminal',
-      'Mitteilungen', 'Tastenkürzel', 'Spracheingabe', 'Updates']);
+      'Mitteilungen', 'Tastenkürzel', 'Spracheingabe', 'Info']);
   expect(host.textContent).not.toContain('Private project');
   expect(host.querySelector('.project-agent-rights, .agent-browser-settings, .team-board-share')).toBeNull();
+  expect(panel().querySelector('.shared-project-profile > .setting-icon svg')).not.toBeNull();
+  expect([...panel().querySelectorAll('.setting-group')].filter(group => !group.querySelector(':scope > .setting-icon'))).toEqual([]);
   expect(panel().textContent).toContain('2 Personen');
   expect(panel().textContent).toContain(member.displayName);
   expect(panel().textContent).not.toContain('Another account');

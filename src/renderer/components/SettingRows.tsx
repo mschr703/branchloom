@@ -1,12 +1,17 @@
 import { useId, type ReactNode, type Ref } from 'react';
+import type { LucideIcon } from 'lucide-react';
 import './setting-rows.css';
 
+/** Stands beside the title of a subject, so that the eye finds it before it reads. */
+export const SettingIcon = ({ icon: Icon }: { icon: LucideIcon }) => <span className="setting-icon" aria-hidden="true"><Icon size={18} strokeWidth={1.8} /></span>;
+
 /** One subject of the settings. What it changes stands on the left, its control on the right. */
-export function SettingGroup({ title, hint, id, className = '', action, children, ref }: {
-  title: string; hint?: string; id?: string; className?: string; action?: ReactNode; children?: ReactNode; ref?: Ref<HTMLDivElement>;
+export function SettingGroup({ title, icon, hint, id, className = '', action, children, ref }: {
+  title: string; icon?: LucideIcon; hint?: ReactNode; id?: string; className?: string; action?: ReactNode; children?: ReactNode; ref?: Ref<HTMLDivElement>;
 }) {
   const own = useId(), heading = id ?? own;
   return <div className={`setting-group ${className}`.trim()} role="group" aria-labelledby={heading} ref={ref}>
+    {icon && <SettingIcon icon={icon} />}
     <div className="setting-group-heading"><div><h4 id={heading}>{title}</h4>{hint && <p>{hint}</p>}</div>{action}</div>
     {children}
   </div>;

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { FilePlus2 } from 'lucide-react';
 import type { ExtraPreview, FolderExtras, FolderExtrasView } from '../../shared/worktree-extras';
 import { fileSize } from '../file-size';
 import type { LanguagePreference } from '../language';
@@ -64,7 +65,7 @@ export function ProjectFolderExtras({ projectId, language = 'de' }: { projectId:
   const free = view.candidates.filter(item => !view.chosen.some(({ path: taken }) => item.path === taken || item.path.startsWith(`${taken}/`)));
   const options = (folder: boolean) => free.filter(item => item.folder === folder).map(item => <option key={item.path} value={item.path}>{item.path}</option>);
 
-  return <SettingGroup title={t('title')} hint={t('hint')} className="project-folder-extras" action={<SettingSaved>{saved ? t('saved') : ''}</SettingSaved>}>
+  return <SettingGroup icon={FilePlus2} title={t('title')} hint={t('hint')} className="project-folder-extras" action={<SettingSaved>{saved ? t('saved') : ''}</SettingSaved>}>
     {error ? <p role="alert">{shownFailure(language, error)}</p> : null}
     {view.chosen.length ? <ul className="project-folder-extras-list">{view.chosen.map(item => <li key={item.path} data-extra={item.path}>
       <div><strong><bdi>{item.path}</bdi></strong><p>{t(item.kind === 'copy' ? 'copied' : 'linked')}{item.problem === 'missing' ? '' : ` · ${amount(item)}`}</p>

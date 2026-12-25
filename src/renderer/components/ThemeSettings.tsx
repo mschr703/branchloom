@@ -1,8 +1,9 @@
 import { useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { RotateCcw } from 'lucide-react';
+import { Palette, RotateCcw } from 'lucide-react';
 import type { LanguagePreference } from '../language';
 import { darkThemes, followSystem, lightThemes, setThemeChoice, themeColorScheme, useThemeChoice, type ThemePreference } from '../theme';
+import { SettingIcon } from './SettingRows';
 import { settingsCopy } from './settings-language';
 import { themeCopy } from './theme-language';
 import './theme-settings.css';
@@ -29,6 +30,7 @@ export function ThemeSettings({ theme, language, onChange }: {
   }
 
   return <div className="theme-settings" ref={list}>
+    <SettingIcon icon={Palette} />
     <div className="theme-settings-heading">
       <div><h4 id="app-theme-heading">{t.theme}</h4>
         <p>{t.themeHint}</p></div>

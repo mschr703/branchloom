@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { RotateCcw } from 'lucide-react';
+import { RotateCcw, ScrollText, Type } from 'lucide-react';
 import { languageLocale, type LanguagePreference } from '../language';
 import { defaultTerminalLook, installedTerminalFonts, isDefaultTerminalLook, setTerminalLook, TERMINAL_LINES, TERMINAL_SIZES,
   terminalColors, terminalFont, useTerminalLook } from '../terminal-look';
@@ -18,7 +18,7 @@ export function TerminalSettings({ language, theme }: { language: LanguagePrefer
     // A font can disappear from the device. The saved choice stays visible instead of changing silently.
     ...look.font && !fonts.includes(look.font) ? [[look.font, t('missing', look.font)] as const] : []];
   return <>
-    <SettingGroup title={t('title')} hint={t('hint')} className="terminal-look-settings" action={!isDefaultTerminalLook(look) &&
+    <SettingGroup icon={Type} title={t('title')} hint={t('hint')} className="terminal-look-settings" action={!isDefaultTerminalLook(look) &&
       <button type="button" className="secondary-button small" onClick={() => setTerminalLook(defaultTerminalLook)}><RotateCcw size={14} aria-hidden />{t('reset')}</button>}>
       <div className="terminal-look-preview" role="img" aria-label={t('preview')} data-cursor={look.cursor} data-blink={look.blink || undefined}
         style={{ background: colors.background, color: colors.foreground, fontFamily: terminalFont(look), fontSize: look.size, ['--cursor' as string]: colors.cursor }}>
@@ -31,7 +31,7 @@ export function TerminalSettings({ language, theme }: { language: LanguagePrefer
       <SettingChoice label={t('cursor')} value={look.cursor} options={(['block', 'bar', 'underline'] as const).map(item => [item, t(item)])} onChange={cursor => setTerminalLook({ cursor })} />
       <SettingSwitch label={t('blink')} checked={look.blink} onChange={blink => setTerminalLook({ blink })} />
     </SettingGroup>
-    <SettingGroup title={t('work')} className="terminal-work-settings">
+    <SettingGroup icon={ScrollText} title={t('work')} className="terminal-work-settings">
       <SettingSelect name="terminal-lines" label={t('scrollback')} hint={t('scrollbackHint')} value={look.scrollback}
         options={TERMINAL_LINES.map(lines => [lines, number.format(lines)])} onChange={scrollback => setTerminalLook({ scrollback })} />
       <SettingSelect name="terminal-shell" label={t('shell')} hint={t('shellHint')} value={look.shell}

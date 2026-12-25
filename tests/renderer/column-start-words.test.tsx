@@ -29,7 +29,7 @@ afterEach(async () => { await act(async () => root.unmount()); host.remove(); Re
 
 it('names in the project settings how the agent of a column starts, in the words of its rule', async () => {
   await act(async () => root.render(<LocalWorkflowSettings projectId="p" path="Projekt" language="de" />));
-  const words = Object.fromEntries([...host.querySelectorAll('.local-workflow-settings > dl:last-child > div')].map(item =>
+  const words = Object.fromEntries([...host.querySelectorAll('dl.local-workflow-columns > div')].map(item =>
     [item.querySelector('dt')!.textContent, item.querySelector('small')?.textContent ?? item.querySelector('dd')!.textContent]));
   expect(words).toEqual({ Plan: 'Nichts starten', Build: 'Start anbieten, ich gebe ihn frei', Check: 'Agent sofort starten', Done: 'Noch kein Agent zugewiesen.' });
 });

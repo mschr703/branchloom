@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
+import { AudioLines } from 'lucide-react';
 import { installedBytes, speechModels, type SpeechModelId, type SpeechModelState, type SpeechSetup } from '../../shared/speech-models';
 import { failureText } from '../failure-text';
 import { languageLocale, type LanguagePreference } from '../language';
 import { fill } from '../shortcut-language';
 import { saveVoiceSettings, voiceSettings } from '../voice-settings';
+import { SettingIcon } from './SettingRows';
 import { speechModelProblem, speechModelText, type SpeechModelText } from './speech-model-language';
 import './speech-model-settings.css';
 
@@ -39,6 +41,7 @@ export function SpeechModelSettings({ language }: { language: LanguagePreference
   const call = (run: () => Promise<void>) => { setRefused(''); void run().catch((reason: unknown) => setRefused(failureText(reason))); };
 
   return <div className="speech-models" role="group" aria-labelledby="speech-models-heading">
+    <SettingIcon icon={AudioLines} />
     <h4 id="speech-models-heading">{t.title}</h4>
     <p>{t.intro}</p>
     {setup.models.map(model => <SpeechModelRow key={model.id} t={t} language={language} model={model} used={model.id === used} blocked={loading}
@@ -91,13 +94,13 @@ function SpeechModelRow({ t, language, model: { id, status, done, total, problem
     {problem && <p role="alert">{speechModelProblem(problem, language)}</p>}
     {state && <p className="speech-model-state">{state}</p>}
     {['loading', 'checking', 'unpacking'].includes(status) && <progress aria-label={`${t[mode]}: ${status === 'loading' ? t.load : state}`} max={total} value={done} />}
-    <dl>
+    {/* The size decides whether to load it, the rest is for reference. */}
+    <details><summary>{t.details} · {fill(t.sizes, { download: size(total), disk })}</summary><dl>
       <div><dt>{t.model}</dt><dd>{fill(t.by, { name, author })}</dd></div>
       <div><dt>{t.languages}</dt><dd>{new Intl.ListFormat(languageLocale(language)).format(languages.map(code => names.of(code.slice(0, 2))!))}</dd></div>
-      <div><dt>{t.size}</dt><dd>{fill(t.sizes, { download: size(total), disk })}</dd></div>
       <div><dt>{t.memory}</dt><dd>{fill(t.about, { size: size(memory) })}</dd></div>
       <div><dt>{t.license}</dt><dd>{link(license.name, 'license')}</dd></div>
       <div><dt>{t.source}</dt><dd>{t.converted} {link(t.original, 'origin')}</dd></div>
-    </dl>
+    </dl></details>
   </section>;
 }

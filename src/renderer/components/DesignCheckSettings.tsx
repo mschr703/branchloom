@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { ListChecks, SwatchBook } from 'lucide-react';
 import { MAX_REVIEWS_PER_DAY, MAX_SURFACE_FILES, MAX_SURFACE_LINES, type DesignCheckSettings as Settings, type DesignCheckRequest, type DesignCheckSettingsView } from '../../shared/design-check';
 import type { PreviewApproval } from '../../shared/design-review';
 import type { DesignMode } from '../../shared/design-surface';
@@ -72,7 +73,7 @@ function ReviewLimits({ settings: { rework, perDay }, busy, status, error, onEdi
   const t = useDesignCheckText();
   const id = useId();
   const [draft, setDraft] = useState<string>();
-  return <SettingGroup title={t('Für beide Prüfungen')} className="review-both-settings" action={status}>
+  return <SettingGroup icon={ListChecks} title={t('Für beide Prüfungen')} className="review-both-settings" action={status}>
     {error}
     <SettingSelect name="rework" label={t('Wenn eine Prüfung etwas findet')} value={rework} disabled={busy} onChange={next => save({ rework: next })}
       options={[['once', t('Der Agent bessert einmal von selbst nach')], ['ask', t('Erst fragen')]]} />
@@ -136,7 +137,7 @@ export function DesignCheckSettings({ projectId }: { projectId: string }) {
   {view && <CardTestSettings view={view} busy={busy} status={status('test')} error={refused('test')} save={tests => save('test', { tests })}
     look={testReview => save('test', { testReview })} assign={testReviewer => save('test', {}, undefined, { testReviewer })}
     choose={scriptName => void change('test', async () => { await window.studio.setIntegrationTestScript({ projectId, scriptName }); return read(); })} />}
-  <SettingGroup title={t('Designprüfung')} hint={t('Ein anderer Agent sieht sich an, was eine Karte am Design geändert hat.')} className="project-design-check" action={status('design')}>
+  <SettingGroup icon={SwatchBook} title={t('Designprüfung')} hint={t('Ein anderer Agent sieht sich an, was eine Karte am Design geändert hat.')} className="project-design-check" action={status('design')}>
     {refused('design')}
     {!view && !error && <p>{t('Einstellung wird geladen …')}</p>}
     {view && shown && <>

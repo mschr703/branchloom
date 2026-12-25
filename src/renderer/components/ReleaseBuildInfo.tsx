@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Copy } from 'lucide-react';
+import { Copy, Info } from 'lucide-react';
 import type { ReleaseUpdateState } from '../../shared/release-update';
 import type { LanguagePreference } from '../language';
 import type { SharedProjectTarget } from '../use-team-projects';
+import { SettingGroup } from './SettingRows';
 import { TeamReleaseInfo } from './TeamReleaseInfo';
 import { releaseCopy } from './release-language';
 import './release-update.css';
@@ -29,7 +30,9 @@ export function ReleaseBuildInfo({ language, team }: { language: LanguagePrefere
     catch { setCopy('failed'); }
   }
 
-  return <>
+  // Whoever put the update off still finds it here.
+  const newer = release && release.phase !== 'unsupported' && release.availableVersion;
+  return <SettingGroup icon={Info} title="Branchloom" hint={newer ? t.available.replace('{version}', newer) : undefined} className="app-info-version">
     <dl className="release-build-info">
       {release?.currentVersion && <div>
         <dt>{t.appVersion}</dt>
@@ -52,5 +55,5 @@ export function ReleaseBuildInfo({ language, team }: { language: LanguagePrefere
     </dl>
     {release && release.phase !== 'unsupported' && <p className="app-settings-update-note">{t.installedHint}</p>}
     <p className="app-settings-update-note">{t.portableHint}</p>
-  </>;
+  </SettingGroup>;
 }

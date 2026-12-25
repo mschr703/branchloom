@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { CirclePlay, MessageCircleQuestion } from 'lucide-react';
 import { MAX_DEVICE_RUNS, type DeviceRunOverview } from '../../shared/device-runs';
 import type { LanguagePreference } from '../language';
 import { shownFailure } from '../phrase-book';
@@ -9,7 +10,7 @@ import { LimitContinueChoice } from './UsageLimit';
 import { QuestionJumpSetting } from './QuestionJumpSetting';
 import { SettingGroup, SettingRow, SettingSwitch } from './SettingRows';
 import { deviceRunCopy } from './device-runs-language';
-import { sectionName, settingsSectionText } from './settings-section-language';
+import { settingsSectionText } from './settings-section-language';
 import './device-runs.css';
 
 export function DeviceRunLimit({ language, overview, onSaved, labelledBy }: {
@@ -44,16 +45,17 @@ export function DeviceRunLimitSettings({ language }: { language: LanguagePrefere
     catch { setUnsaved(true); }
     finally { setSaving(false); }
   }
-  return <SettingGroup title={sectionName('runs', language)} hint={section('runsHint')}>
+  return <><SettingGroup icon={CirclePlay} title={section('runsTogether')}>
     {failed && !overview && <p role="alert">{t.loadFailed}</p>}
     <SettingRow className="device-run-settings" id="app-device-runs-limit" label={t.limit} hint={t.limitHint}>
       <DeviceRunLimit language={language} overview={overview} onSaved={accept} labelledBy="app-device-runs-limit" /></SettingRow>
     <SettingSwitch className="keep-awake-settings" label={section('keepAwake')} hint={section('keepAwakeHint')} checked={overview?.keepAwake ?? false}
       disabled={saving || !overview} onChange={enabled => void keepAwake(enabled)} />
     {unsaved && <p role="alert">{section('saveFailed')}</p>}
+  </SettingGroup><SettingGroup icon={MessageCircleQuestion} title={section('runsWaiting')}>
     <SettingRow className="answer-pause-settings" id="app-answer-pause" label={pause.title} hint={pause.hint}>
       <AnswerPauseChoice language={language} overview={overview} onSaved={accept} labelledBy="app-answer-pause" /></SettingRow>
     <LimitContinueChoice language={language} overview={overview} onSaved={accept} />
     <QuestionJumpSetting language={language} />
-  </SettingGroup>;
+  </SettingGroup></>;
 }

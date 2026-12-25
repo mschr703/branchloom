@@ -62,7 +62,7 @@ it('provides a manually selectable SHA when the clipboard is unavailable', async
 it.each([null, '1.2.3', 'unconfirmed text', sha + 'suffix'])('does not present an unverified revision as a commit', async revision => {
   const { panel, close } = await showPanel(revision);
   try {
-    expect(panel.querySelector('code, button')).toBeNull();
+    expect(panel.querySelector('.release-build-info :is(code, button)')).toBeNull();
     expect(panel.textContent).toContain('Öffentlicher Commit nicht bestätigt');
     expect(panel.textContent).not.toContain('unconfirmed text');
     expect(panel.textContent).not.toContain(sha);

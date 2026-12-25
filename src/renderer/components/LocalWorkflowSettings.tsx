@@ -1,6 +1,6 @@
 import { isQueueRoute } from '../../shared/queue-route';
 import { useEffect, useState } from 'react';
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight, Columns3, GitBranch } from 'lucide-react';
 import { columnRules } from '../../shared/phase-rules';
 import type { Column, ProjectQueue, ProjectSnapshot } from '../../shared/types';
 import { boardLabels } from '../board-language';
@@ -9,6 +9,8 @@ import { AgentIdentity } from './AgentIdentity';
 import { levelName } from './AgentSetup';
 import { phaseRulesCopy } from './phase-rules-language';
 import { settingsCopy } from './settings-language';
+import { SettingGroup } from './SettingRows';
+import { sectionName } from './settings-section-language';
 import { SettingsScope } from './SettingsSearch';
 import { workflowLabels } from './workflow-language';
 
@@ -52,7 +54,7 @@ export function LocalWorkflowSettings({ projectId, path, language, onOpenWorkflo
   const enabled = queueRules.filter(([key]) => queue?.[key]);
   return <div className="shared-project-settings local-workflow-settings">
     <div className="app-settings-panel-heading">
-      <h3>{t.workflowRules}</h3>
+      <h3>{sectionName('workflows', language)}</h3>
       {onOpenWorkflows && <button className="secondary-button" type="button" onClick={onOpenWorkflows}>
         {t.openWorkflows} <ArrowRight size={16} aria-hidden="true" />
       </button>}
@@ -61,21 +63,16 @@ export function LocalWorkflowSettings({ projectId, path, language, onOpenWorkflo
     {failed ? <div role="alert">{t.workflowRulesError}
       <button type="button" className="text-button" onClick={() => setAttempt(value => value + 1)}>{t.retry}</button>
     </div> : !snapshot ? <p role="status">{t.workflowRulesLoading}</p> : <>
-      <p>{t.workflowRulesHint}</p>
-      <dl>
+      <SettingGroup icon={GitBranch} title={t.workflowRules} hint={t.workflowRulesHint}><dl>
         <div><dt>{flow('saved')}</dt><dd>{snapshot.workflows.filter(item => !isQueueRoute(item)).length}</dd></div>
         <div><dt>{flow('queue')}</dt>
           <dd>{flow(!queue || queue.state === 'off' ? 'off' : queue.state === 'running' ? 'active' : 'paused')}</dd></div>
       </dl>
       {enabled.length > 0 && <ul aria-label={flow('queue')}>{enabled.map(([key, label]) => <li key={key}>{flow(label)}</li>)}</ul>}
-      <div className="local-workflow-columns">
-        <h4>{t.columnRules}</h4>
-        {onOpenBoard && <button className="secondary-button" type="button" onClick={onOpenBoard}>
-          {t.openBoard} <ArrowRight size={16} aria-hidden="true" />
-        </button>}
-      </div>
-      <dl>{[...snapshot.columns].sort((left, right) => left.position - right.position).map(column =>
-        <div key={column.id}><dt>{column.name}</dt><dd>{rule(column)}</dd></div>)}</dl>
+      </SettingGroup>
+      <SettingGroup icon={Columns3} title={t.columnRules} action={onOpenBoard && <button className="secondary-button" type="button" onClick={onOpenBoard}>
+        {t.openBoard} <ArrowRight size={16} aria-hidden="true" /></button>}><dl className="local-workflow-columns">{[...snapshot.columns].sort((left, right) => left.position - right.position).map(column =>
+        <div key={column.id}><dt>{column.name}</dt><dd>{rule(column)}</dd></div>)}</dl></SettingGroup>
     </>}
   </div>;
 }

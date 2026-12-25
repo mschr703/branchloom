@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Route } from 'lucide-react';
 import type { Column } from '../../shared/types';
 import type { DirectReviewRoute } from '../../shared/direct-auto-review';
 import { obviousTerminalColumnName } from '../../shared/review-destination';
@@ -47,7 +48,7 @@ export function ProjectDirectReviewRoute({ projectId, language }: { projectId: s
   const available = columns.filter(column => !column.autoStart && column.position < last && !obviousTerminalColumnName(column.name));
   const target = route?.enabled ? route.targetColumnId ?? GONE : '';
   const unusable = target && !available.some(column => column.id === target);
-  return <SettingGroup title={t.directRuns} hint={t.reviewHint} className="project-direct-review-route" action={<SettingSaved>{saved ? t.saved : ''}</SettingSaved>}>
+  return <SettingGroup icon={Route} title={t.directRuns} hint={t.reviewHint} className="project-direct-review-route" action={<SettingSaved>{saved ? t.saved : ''}</SettingSaved>}>
     <SettingSelect name="reviewTarget" label={t.reviewTarget} value={target} disabled={busy || !route} onChange={next => void save(next)} options={[['', t.stays],
       ...unusable ? [[target, columns.find(column => column.id === target)?.name ?? t.previousTarget, true] as const] : [],
       ...available.map(column => [column.id, column.name] as const)]} />

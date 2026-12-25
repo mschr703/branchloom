@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { CloudDownload, GitBranch, GitPullRequest } from 'lucide-react';
 import { FETCH_MINUTES, type GitDefaults, type GitDefaultsView, type GitFetchProblem } from '../../shared/git-defaults';
 import { languageLocale, type LanguagePreference } from '../language';
 import { shownFailure } from '../phrase-book';
@@ -63,7 +64,7 @@ export function ProjectGitDefaults({ projectId, language = 'de' }: { projectId: 
     {error ? <p className="inline-error" role="alert">{shownFailure(language, error)}</p> : null}
     {!view && !error ? <p>{t('loading')}</p> : null}
     {view && defaults && fetch ? <>
-      <SettingGroup title={t('cards')} action={status('cards')}>
+      <SettingGroup icon={GitBranch} title={t('cards')} action={status('cards')}>
         <SettingRow label={<label htmlFor={`git-base-${projectId}`}>{t('base')}</label>} hint={<span id={`git-base-hint-${projectId}`}>{t('baseHint')}</span>}>
           <select id={`git-base-${projectId}`} aria-describedby={`git-base-hint-${projectId}`} value={defaults.baseRef ?? ''} disabled={busy === 'save'} onChange={event => change('cards', { baseRef: event.target.value || null })}>
             <option value="">{view.checkedOut ? t('follow', view.checkedOut) : t('followNone')}</option>
@@ -74,7 +75,7 @@ export function ProjectGitDefaults({ projectId, language = 'de' }: { projectId: 
         {missing ? <p role="alert">{t('missing', missing)}</p> : null}
         {toggle('cards', 'ownFolder', 'own')}
       </SettingGroup>
-      <SettingGroup title={t('commits')} action={status('commits')}>
+      <SettingGroup icon={CloudDownload} title={t('commits')} action={status('commits')}>
         {toggle('commits', 'autoFetch', 'auto')}
         {autoFetch ? <SettingSelect name="fetchMinutes" label={t('every')} value={defaults.fetchMinutes} disabled={busy === 'save'} onChange={fetchMinutes => change('commits', { fetchMinutes })}
           options={FETCH_MINUTES.map(value => [value, value === 60 ? t('hour') : t('minutes', String(value))] as const)} /> : null}
@@ -83,7 +84,7 @@ export function ProjectGitDefaults({ projectId, language = 'de' }: { projectId: 
           <button type="button" className="secondary-button" disabled={busy !== null} onClick={() => void run('fetch', 'commits', () => window.studio.fetchGitRemote(projectId))}>{t(busy === 'fetch' ? 'fetching' : 'now')}</button></SettingRow>
         <GitUploadSwitch key={`upload-${view.repositoryId}`} scope={{ projectId }} />
       </SettingGroup>
-      <SettingGroup title={t('pullRequests')} action={status('pullRequests')}>
+      <SettingGroup icon={GitPullRequest} title={t('pullRequests')} action={status('pullRequests')}>
         {toggle('pullRequests', 'prRefresh', 'pulls')}
         {toggle('pullRequests', 'prException', 'exception')}
       </SettingGroup>

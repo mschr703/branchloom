@@ -63,7 +63,7 @@ export function SettingsSearch({ source, language, canOpen, onOpen }: {
     <div className="settings-search-field">
       <Search size={16} aria-hidden="true" />
       <input ref={field} type="text" role="combobox" autoComplete="off" spellCheck={false} maxLength={200}
-        aria-label={t('label')} placeholder={`${t('label')} (${t('example')})`}
+        aria-label={t('label')} placeholder={t('label')}
         aria-autocomplete="list" aria-expanded={shown} aria-controls={`${id}-list`}
         aria-activedescendant={shown ? `${id}-${active}` : undefined}
         value={query} onFocus={() => setOpen(true)} onKeyDown={onKeyDown}

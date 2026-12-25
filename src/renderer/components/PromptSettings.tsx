@@ -71,7 +71,7 @@ function PromptOverview({ scope, name, language }: PromptProps) {
   const row = ({ key, name, message }: { key: string; name: string; message: string }) => <li key={key}><strong><bdi>{name}</bdi></strong><span dir="auto">{message}</span></li>;
   const failure = (text: string) => <Problem text={text} language={language} retry={() => setVersion(value => value + 1)} />;
   return <div className="prompt-settings">
-    <SettingGroup title={personal('library')} hint={`${personal('scope')}. ${t('promptPlaces')}`} action={
+    <SettingGroup icon={Zap} title={personal('library')} hint={`${personal('scope')}. ${t('promptPlaces')}`} action={
       <button ref={trigger} type="button" className="secondary-button" aria-haspopup="dialog" onClick={() => setManaging(true)}>
         <SlidersHorizontal size={15} aria-hidden /> {words('manage')}</button>}>
       {saved?.failedOwn ? failure(words('failedOwn'))
@@ -79,7 +79,7 @@ function PromptOverview({ scope, name, language }: PromptProps) {
           : saved.own?.length ? <ul>{[...saved.own].sort((a, b) => Number(b.favorite) - Number(a.favorite) || a.name.localeCompare(b.name, language)).map(row)}</ul>
             : <p className="prompt-settings-empty"><Zap size={16} aria-hidden /> {t('noPrompts')}</p>}
     </SettingGroup>
-    {scope.team && saved && <SettingGroup title={words('team')} hint={t('teamPrompts')}>
+    {scope.team && saved && <SettingGroup icon={UsersRound} title={words('team')} hint={t('teamPrompts')}>
       {saved.failedTeam ? failure(words('failedTeam')) : saved.team?.length ? <ul>{saved.team.map(row)}</ul>
         : <p className="prompt-settings-empty"><UsersRound size={16} aria-hidden /> {t('noTeamPrompts')}</p>}
     </SettingGroup>}

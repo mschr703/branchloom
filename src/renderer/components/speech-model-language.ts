@@ -20,7 +20,7 @@ const strings = {
   model: line('Modell', 'Model', 'Modèle', '模型', 'Модель'),
   by: line('{name} von {author}', '{name} by {author}', '{name} de {author}', '{author} 的 {name}', '{name}, {author}'),
   languages: line('Sprachen', 'Languages', 'Langues', '语言', 'Языки'),
-  size: line('Größe', 'Size', 'Taille', '大小', 'Размер'),
+  details: line('Einzelheiten', 'Details', 'Détails', '详细信息', 'Подробности'),
   sizes: line('{download} Download, {disk} auf dem Gerät', '{download} download, {disk} on the device', '{download} à télécharger, {disk} sur l’appareil', '下载 {download}，占用磁盘 {disk}', 'загрузка {download}, на устройстве {disk}'),
   memory: line('Arbeitsspeicher', 'Memory', 'Mémoire vive', '内存', 'Оперативная память'),
   about: line('etwa {size} beim Erkennen', 'about {size} while recognizing', 'environ {size} pendant la reconnaissance', '识别时约 {size}', 'около {size} при распознавании'),

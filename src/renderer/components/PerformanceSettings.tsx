@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Gauge } from 'lucide-react';
 import type { GraphicsState } from '../../shared/graphics';
 import type { LanguagePreference } from '../language';
 import { setReduceMotion, useReducedMotion, useSystemReducesMotion } from '../motion';
@@ -24,7 +25,7 @@ export function PerformanceSettings({ language }: { language: LanguagePreference
     catch { setFailed(true); }
   }
 
-  return <SettingGroup title={t.title} id="app-performance-heading" className="performance-settings">
+  return <SettingGroup icon={Gauge} title={t.title} id="app-performance-heading" className="performance-settings">
     <SettingSwitch name="reduce-motion" label={t.motion} hint={bySystem ? t.motionSystem : t.motionHint} checked={reduced} disabled={bySystem} onChange={setReduceMotion} />
     {graphics && <>
       <SettingSwitch name="graphics" label={t.graphics} hint={t.graphicsHint} checked={graphics.enabled} onChange={enabled => void changeGraphics(enabled)} />

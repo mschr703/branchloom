@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
+import { BellRing, Bot, CalendarClock } from 'lucide-react';
 import type { AgentPreset } from '../../shared/types';
 import type { EventNoticeChange, EventNoticeStatus } from '../../shared/event-notices';
 import { keptAgents } from '../../shared/agent-removal';
@@ -53,15 +54,15 @@ export function NotificationSettings({ language, preferences, onPreference, onAg
   const quiet = (key: 'quietStart' | 'quietEnd') => <label><span>{t[key === 'quietStart' ? 'from' : 'until']}</span><input type="time" value={reminders[key]}
     disabled={!reminders.enabled && !preferences.teamCardDue} onChange={event => onReminders({ [key]: event.currentTarget.value })} /></label>;
   return <>
-    <SettingGroup title={t.showFor} hint={t.deviceHint} className="notification-kinds">
+    <SettingGroup icon={BellRing} title={t.showFor} hint={t.deviceHint} className="notification-kinds">
       {shown.map(key => <SettingSwitch key={key} label={t[key]} checked={preferences[key]} onChange={value => onPreference(key, value)} />)}
     </SettingGroup>
     {events && <EventNoticeSettings status={events} failed={eventsFailed} language={language} onSave={onEvents} />}
-    {(agents.length > 0 || agentsError) && <SettingGroup title={t.agentNotices} hint={t.agentHint} className="notification-agent-settings">
+    {(agents.length > 0 || agentsError) && <SettingGroup icon={Bot} title={t.agentNotices} hint={t.agentHint} className="notification-agent-settings">
       {agentsError ? <p role="status">{t.agentError}</p> : agents.map(agent =>
         <SettingSwitch key={agent.id} label={<AgentIdentity agent={agent} />} checked={!preferences.mutedAgentIds.includes(agent.id)} onChange={value => onAgent(agent.id, value)} />)}
     </SettingGroup>}
-    <SettingGroup title={t.calendarReminders} hint={t.scopeHint} className="notification-calendar-settings">
+    <SettingGroup icon={CalendarClock} title={t.calendarReminders} hint={t.scopeHint} className="notification-calendar-settings">
       <SettingSwitch label={t.remindMe} checked={reminders.enabled} onChange={enabled => onReminders({ enabled })} />
       <SettingSelect label={t.lead} value={reminders.leadMinutes} disabled={!reminders.enabled} options={leads.map(minutes => [minutes, lead(minutes)])}
         onChange={leadMinutes => onReminders({ leadMinutes })} />

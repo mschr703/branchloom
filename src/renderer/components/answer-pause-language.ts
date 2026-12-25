@@ -11,7 +11,7 @@ interface AnswerPauseCopy {
 const copy: Record<LanguagePreference, AnswerPauseCopy> = {
   de: {
     title: 'Bei offener Frage pausieren',
-    hint: 'Fragt dich ein Agent etwas und gibt danach nichts mehr aus, wird sein Prozess beendet und der Platz frei. Das Gespräch bleibt gespeichert und geht erst weiter, wenn du es fortsetzt. Hintergrundbefehle des Agenten enden dabei.',
+    hint: 'Antwortest du so lange nicht, endet der Agent und macht seinen Platz frei. Das Gespräch bleibt gespeichert, seine Hintergrundbefehle enden.',
     never: 'Nie', after: minutes => minutes === 1 ? 'nach 1 Minute' : `nach ${minutes} Minuten`, saveFailed: 'Die Wartezeit wurde nicht gespeichert.',
     planned: 'Pause ab',
     kept: {
@@ -26,7 +26,7 @@ const copy: Record<LanguagePreference, AnswerPauseCopy> = {
   },
   en: {
     title: 'Pause on an open question',
-    hint: 'When an agent asks you something and then prints nothing more, its process ends and the slot is freed. The conversation stays saved and only continues when you resume it. Background commands of the agent end with it.',
+    hint: 'If you do not answer for this long, the agent ends and frees its slot. The conversation stays saved, its background commands end.',
     never: 'Never', after: minutes => minutes === 1 ? 'after 1 minute' : `after ${minutes} minutes`, saveFailed: 'The waiting time was not saved.',
     planned: 'Pause from',
     kept: {
@@ -41,7 +41,7 @@ const copy: Record<LanguagePreference, AnswerPauseCopy> = {
   },
   fr: {
     title: 'Mettre en pause sur question ouverte',
-    hint: 'Si un agent vous pose une question et n’affiche plus rien ensuite, son processus se termine et la place se libère. La conversation reste enregistrée et ne reprend que si vous la relancez. Les commandes en arrière-plan de l’agent s’arrêtent aussi.',
+    hint: 'Sans réponse pendant ce temps, l’agent s’arrête et libère sa place. La conversation reste enregistrée, ses commandes en arrière-plan s’arrêtent.',
     never: 'Jamais', after: minutes => minutes === 1 ? 'après 1 minute' : `après ${minutes} minutes`, saveFailed: 'Le délai n’a pas été enregistré.',
     planned: 'Pause à partir de',
     kept: {
@@ -56,7 +56,7 @@ const copy: Record<LanguagePreference, AnswerPauseCopy> = {
   },
   'zh-CN': {
     title: '有未回答的问题时暂停',
-    hint: '如果智能体向你提问后不再有任何输出，其进程会结束并释放位置。对话会保留，只有在你选择继续后才会恢复。智能体的后台命令也会随之结束。',
+    hint: '如果你这么久没有回答，智能体会结束并释放位置。对话会保留，其后台命令会结束。',
     never: '从不', after: minutes => `${minutes} 分钟后`, saveFailed: '等待时间未保存。',
     planned: '暂停时间',
     kept: {
@@ -70,7 +70,7 @@ const copy: Record<LanguagePreference, AnswerPauseCopy> = {
   },
   ru: {
     title: 'Пауза при открытом вопросе',
-    hint: 'Если агент задал вам вопрос и больше ничего не выводит, его процесс завершается, а место освобождается. Разговор сохраняется и продолжится, только когда вы его возобновите. Фоновые команды агента при этом завершаются.',
+    hint: 'Если вы не отвечаете столько времени, агент завершается и освобождает место. Разговор сохраняется, его фоновые команды завершаются.',
     never: 'Никогда', after: minutes => `через ${minutes} ${russianCountForm(minutes, 'минуту', 'минуты', 'минут')}`, saveFailed: 'Время ожидания не сохранено.',
     planned: 'Пауза с',
     kept: {

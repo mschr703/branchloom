@@ -1,0 +1,104 @@
+/* The page of the settings. Every subject lies on its own surface with its symbol in the margin,
+   so that a glance finds the subject and the lines inside it belong together. */
+.app-settings-page { max-width: 1180px; padding-block: 22px; }
+.app-settings-page > .view-header h2 { font-size: 24px; line-height: 1.2; }
+.app-settings-page > .view-header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px 40px; margin-bottom: 26px; }
+.app-settings-page > .view-header .settings-search { flex: 0 1 420px; margin: 0; }
+.app-settings-layout { grid-template-columns: 212px minmax(0, 1fr); gap: 44px; }
+.app-settings-content { max-width: 820px; }
+
+.app-settings-side { top: 12px; max-height: calc(100vh - 76px); }
+.app-settings-navigation { position: relative; gap: 2px; }
+.app-settings-group { padding: 0 12px 6px; color: var(--muted); font-size: 12px; font-weight: 600; }
+button + .app-settings-group { margin-top: 16px; }
+/* What belongs to the app itself needs no name of its own, a line is enough. */
+button + .app-settings-group:last-of-type { height: 0; margin: 12px; padding: 0; overflow: hidden; border-top: 1px solid var(--border); }
+.app-settings-side button { min-height: 36px; padding: 6px 12px; }
+.app-settings-navigation button, .app-settings-side .app-settings-account { display: flex; align-items: center; gap: 11px; line-height: 1.25; }
+.app-settings-side svg { flex: none; color: var(--muted); }
+.app-settings-navigation button[aria-selected='true'] svg { color: var(--text); }
+.app-settings-side .app-settings-account { margin-top: 2px; }
+
+/* One marker for the whole list. It slides to the section that was opened. */
+.app-settings-navigation button[aria-selected='true'] { anchor-name: --settings-here; background: transparent; }
+.app-settings-navigation::before {
+  position: absolute; z-index: -1; position-anchor: --settings-here; inset: anchor(top) anchor(right) anchor(bottom) anchor(left);
+  border-radius: 7px; background: color-mix(in srgb, var(--text) 9%, transparent); content: '';
+}
+.app-settings-navigation { isolation: isolate; }
+
+.app-settings-panel-heading { padding: 0 0 18px; border-bottom: 0; }
+.app-settings-panel-heading h3 { font-size: 20px; line-height: 1.25; }
+
+.app-settings-content :is(.setting-group, .theme-settings, .board-size-settings, .agent-browser-settings, .team-board-share, .speech-models, .voice-key,
+  .voice-send, .voice-try, .shortcut-settings > section, .app-settings-panel > .app-language-settings, .voice-language) {
+  position: relative; margin: 0; padding: 22px 24px 14px 60px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface);
+}
+.app-settings-content :is(.theme-settings, .board-size-settings, .agent-browser-settings, .team-board-share, .speech-models, .voice-key, .voice-send, .voice-try,
+  .app-settings-panel > .app-language-settings, .voice-language) { padding-bottom: 24px; }
+.app-settings-content .shared-project-profile .team-project-profile { margin: 0 0 8px; }
+.app-settings-content .setting-group:empty { display: none; }
+.app-settings-content :is(.app-settings-panel, .notification-settings, .project-git-defaults, .prompt-settings, .shared-project-settings, .shortcut-settings:not(.voice-key)) {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px;
+}
+.app-settings-content :is(.app-settings-panel, .shared-project-settings) > .app-settings-panel-heading { margin-bottom: -12px; }
+.app-settings-content .setting-icon { position: absolute; top: 23px; left: 24px; display: grid; color: var(--muted); }
+
+.app-settings-content .setting-row { gap: 8px 32px; min-height: 56px; padding: 13px 0; }
+.app-settings-content .setting-row small { margin-top: 3px; }
+.app-settings-content .setting-group-heading { padding-bottom: 8px; }
+.app-settings-content .setting-group-heading:last-child { padding-bottom: 10px; }
+.app-settings-content .agent-browser-settings-head h3, .app-settings-content .team-board-share h3 { font-size: 15px; font-weight: 620; }
+.app-settings-content :is(.voice-send legend, .voice-try label) { font-size: 15px; }
+.app-settings-content .theme-settings-options { grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); gap: 12px; }
+.app-settings-content .theme-settings-group { margin-top: 20px; }
+
+/* What used to end with a line of its own now ends with its surface. */
+.app-settings-content .shortcut-row { min-height: 46px; }
+.app-settings-content .shortcut-settings > section { margin-top: 0; }
+.app-settings-content .shortcut-settings:not(.voice-key) { gap: 18px; padding: 0; }
+.app-settings-content .shortcut-notice { min-height: 0; margin: 0; }
+.app-settings-content .shortcut-notice:not(:has(:is(p:not(:empty), button))) { display: none; }
+.app-settings-content :is(.shortcut-settings li, .speech-model):last-child { border-bottom: 0; }
+.app-settings-content .shared-project-settings dl > div:last-child { border-bottom: 0; }
+.app-settings-content .release-build-info > div:last-child { border-bottom: 0; }
+.app-settings-content .voice-key .voice-settings { padding: 18px 0 0; border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); border-bottom: 0; }
+.app-settings-content .voice-language > .app-language-settings { padding: 0; border: 0; }
+.app-settings-content .voice-language .setting-icon { left: -36px; top: 1px; }
+.app-settings-content .voice-language > .app-language-settings { position: relative; }
+.app-settings-content .voice-detect { padding: 18px 0 0; border: 0; }
+.app-settings-content .speech-model > details { grid-column: 1 / -1; margin: 4px 0 0 25px; color: var(--muted); font-size: 13px; }
+.app-settings-content .speech-model summary { width: fit-content; cursor: pointer; line-height: 1.5; }
+.app-settings-content .speech-model dl { margin: 8px 0 0; }
+.app-info-place { color: var(--muted); font-size: 14px; text-align: right; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .app-settings-navigation::before { transition: inset 200ms cubic-bezier(.2, 0, 0, 1); }
+  .app-settings-content > .app-settings-panel:not([hidden]) { animation: settings-section-enter 180ms cubic-bezier(.2, 0, 0, 1); }
+}
+@keyframes settings-section-enter { from { opacity: 0; transform: translateY(5px); } }
+
+/* A low window shows the whole list too, only closer together. */
+@media (max-height: 880px) {
+  .app-settings-side button { min-height: 32px; padding-block: 4px; }
+  button + .app-settings-group { margin-top: 10px; }
+}
+@media (max-height: 820px) {
+  .app-settings-page { padding-top: 16px; }
+  .app-settings-page > .view-header { margin-bottom: 18px; }
+  .app-settings-navigation { gap: 1px; }
+  .app-settings-side button { min-height: 30px; padding-block: 3px; }
+}
+@media (max-width: 700px) {
+  .app-settings-page > .view-header { margin-bottom: 18px; }
+  .app-settings-page > .view-header .settings-search { flex: 1 1 100%; }
+  .app-settings-layout { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .app-settings-side { padding-bottom: 0; }
+  /* The margin of the symbol would take the room the text needs. */
+  .app-settings-content :is(.setting-group, .theme-settings, .board-size-settings, .agent-browser-settings, .team-board-share, .speech-models, .voice-key,
+    .voice-send, .voice-try, .shortcut-settings > section, .app-settings-panel > .app-language-settings, .voice-language) { padding-inline: 16px; }
+  .app-settings-content .setting-icon { display: none; }
+}
+@media (forced-colors: active) {
+  .app-settings-navigation button[aria-selected='true'] { outline: 2px solid Highlight; outline-offset: -2px; }
+}

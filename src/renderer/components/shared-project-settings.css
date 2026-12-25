@@ -17,9 +17,8 @@
 }
 .shared-project-settings .secondary-button { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; transition: none; }
 .shared-project-settings button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.shared-project-settings p, .shared-project-settings [role="alert"] { margin: 16px 0; max-width: 68ch; color: var(--muted); }
+.shared-project-settings > p, .shared-project-settings [role="alert"] { margin: 16px 0; max-width: 68ch; color: var(--muted); }
 .shared-project-settings [role="alert"] button { display: block; margin-top: 8px; }
-.shared-project-settings h4 { margin: 24px 0 4px; font-size: 15px; font-weight: 600; }
 .shared-project-settings dl { margin: 0; }
 .shared-project-settings dl > div {
   display: grid;
@@ -41,5 +40,3 @@
 .shared-project-settings .app-settings-panel-heading .settings-scope { flex-basis: 100%; margin-top: 0; }
 .local-workflow-settings ul { display: grid; gap: 6px; margin: 14px 0 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
 .local-workflow-settings dd small { display: block; color: var(--muted); font-size: 13px; font-weight: 400; }
-.local-workflow-columns { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 24px; }
-.shared-project-settings .local-workflow-columns h4 { margin: 0; }

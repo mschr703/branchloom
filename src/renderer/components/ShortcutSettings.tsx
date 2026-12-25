@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { Search, X } from 'lucide-react';
+import { AppWindow, Columns3, Navigation, Network, PenLine, Search, SquareTerminal, X } from 'lucide-react';
 import { comboOf, mouseCombo, type Combo } from '../../shared/shortcuts';
 import type { LanguagePreference } from '../language';
 import { comboLabel, comboParts, fill, groupText, problemText, shortcutGroup, shortcutGroups, shortcutText, shortcutTitle } from '../shortcut-language';
 import { changedShortcuts, composing, freeShortcuts, holdShortcuts, isFixed, isHold, isRequired, MAX_SHORTCUTS, resetAllShortcuts, resetShortcut, restoreShortcuts,
   saveShortcut, shortcutDefaults, shortcutIds, useShortcuts, type ShortcutId, type ShortcutProblem } from '../shortcuts';
+import { SettingIcon } from './SettingRows';
 import './shortcut-settings.css';
+
+const groupIcons = { app: AppWindow, board: Columns3, text: PenLine, terminal: SquareTerminal, views: Navigation, whiteboard: Network };
 
 const wordsOf = (value: string) => value.toLowerCase().split(/[\s+]+/u).filter(Boolean);
 const held = (event: KeyboardEvent, language: LanguagePreference) => [event.ctrlKey || event.metaKey ? 'Mod' : '', event.altKey ? 'Alt' : '', event.shiftKey ? 'Shift' : '']
@@ -49,6 +52,7 @@ export function ShortcutSettings({ language }: { language: LanguagePreference })
       }}>{t.undo}</button>}
     </div>
     {groups.map(({ group, ids }) => <section key={group} aria-labelledby={'shortcuts-' + group}>
+      <SettingIcon icon={groupIcons[group]} />
       <h4 id={'shortcuts-' + group}>{groupText(group, language).name}</h4>
       <p>{groupText(group, language).hint}</p>
       <ul>{ids.map(id => <li key={id} className="shortcut-row" data-open={open === id || undefined}>

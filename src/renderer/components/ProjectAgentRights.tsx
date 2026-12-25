@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight, Bot, ShieldCheck } from 'lucide-react';
 import type { CodexWorkflowAccessMode } from '../../shared/project-agent-rights';
 import type { LanguagePreference } from '../language';
 import { shownFailure } from '../phrase-book';
@@ -48,7 +48,7 @@ export function ProjectAgentRights({ projectId, language = 'de', onOpenAgents }:
 
   const shown = asking ? 'full' : mode;
   return <>
-    <SettingGroup title={t.codexRights} hint={t.codexHint} className="project-agent-rights" action={<SettingSaved>{saved ? t.saved : ''}</SettingSaved>}>
+    <SettingGroup icon={ShieldCheck} title={t.codexRights} hint={t.codexHint} className="project-agent-rights" action={<SettingSaved>{saved ? t.saved : ''}</SettingSaved>}>
       <SettingChoice label={t.access} hint={shown === 'full' ? t.fullCliHint : t.projectModeHint} value={shown} disabled={busy}
         options={[['workspace', t.projectMode], ['full', t.fullAccess]]} onChange={choose} />
       {asking && <form className="setting-more" onSubmit={event => { event.preventDefault(); if (agreed) void save('full'); }}>
@@ -60,7 +60,7 @@ export function ProjectAgentRights({ projectId, language = 'de', onOpenAgents }:
       {error && <p role="alert">{shownFailure(language, error)}</p>}
     </SettingGroup>
     <ClaudeCommandSettings projectId={projectId} language={language} />
-    <SettingGroup title={t.otherAgents} hint={t.otherAgentsHint} action={<button type="button" className="secondary-button" onClick={onOpenAgents} disabled={!onOpenAgents}>
+    <SettingGroup icon={Bot} title={t.otherAgents} hint={t.otherAgentsHint} action={<button type="button" className="secondary-button" onClick={onOpenAgents} disabled={!onOpenAgents}>
       {settingsCopy[language].openAgents} <ArrowRight size={15} aria-hidden="true" /></button>} />
   </>;
 }

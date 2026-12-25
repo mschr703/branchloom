@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { FolderTree } from 'lucide-react';
 import type { CardFolder, CardFoldersView } from '../../shared/worktree-removal';
 import { languageLocale, type LanguagePreference } from '../language';
 import { shownFailure } from '../phrase-book';
@@ -42,7 +43,7 @@ export function ProjectCardFolders({ projectId, language = 'de', status, childre
   });
   const day = (value: string) => new Date(value).toLocaleDateString(languageLocale(language), { dateStyle: 'long' });
 
-  return <SettingGroup title={t('title')} hint={t('hint')} className="project-card-folders" action={<span className="setting-actions">{status}
+  return <SettingGroup icon={FolderTree} title={t('title')} hint={t('hint')} className="project-card-folders" action={<span className="setting-actions">{status}
     <button type="button" className="secondary-button" disabled={busy !== null} onClick={() => void run('check', async () => { await look(); return ''; })}>{t(busy === 'check' ? 'checking' : view ? 'again' : 'check')}</button></span>}>
     {children}
     {error ? <p role="alert">{shownFailure(language, error)}</p> : null}

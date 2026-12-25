@@ -61,7 +61,7 @@ it('does not advertise a service on self-hosted workspaces or when a different m
     await view.render();
     await view.render('other');
     await act(async () => finish(info));
-    expect(view.panel().textContent).not.toContain('Teamserver');
+    expect(view.panel().querySelector('.release-build-info')!.textContent).not.toContain('Teamserver');
     expect(view.button('ZIP speichern')).toBeUndefined();
   } finally { await view.close(); }
 });

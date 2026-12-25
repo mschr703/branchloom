@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { SquareTerminal } from 'lucide-react';
 import type { LanguagePreference } from '../language';
 import { shownFailure } from '../phrase-book';
 import { claudeCommandPhrases } from './claude-commands-language';
@@ -11,7 +12,7 @@ export function ClaudeCommandSettings({ projectId, language }: { projectId: stri
   const t = claudeCommandPhrases.speak(language);
   const { current, busy, saved, error, choose } = useClaudeCommands(projectId);
   if (!current && !error) return null;
-  return <><SettingGroup title={t('Claude Code in automatischen Läufen')} className="claude-command-settings" action={<SettingSaved>{saved ? t('Gespeichert') : ''}</SettingSaved>}
+  return <><SettingGroup icon={SquareTerminal} title={t('Claude Code in automatischen Läufen')} className="claude-command-settings" action={<SettingSaved>{saved ? t('Gespeichert') : ''}</SettingSaved>}
     hint={current?.shared ? t('Gilt nur auf diesem Computer. Im Team schreiben auch andere die Aufträge.') : t('Gilt für Workflows, die Warteschlange und automatische Läufe auf Karten.')}>
     {current && <SettingChoice label={t('Zugriff')} value={current.allowed ? 'commands' : 'files'} disabled={busy}
       hint={current.allowed ? t('Testet seine Arbeit selbst. Push und Veröffentlichen bleiben gesperrt.') : t('Ändert nur Dateien und kann seine Arbeit nicht selbst testen.')}

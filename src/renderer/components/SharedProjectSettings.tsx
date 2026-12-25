@@ -1,9 +1,11 @@
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight, Bot, Folder, Network, ShieldCheck } from 'lucide-react';
 import type { LanguagePreference } from '../language';
 import type { SharedProjectTarget } from '../use-team-projects';
 import { useTeamProjectRead, type TeamProjectAccess, type TeamReadScope } from './useTeamProjectRead';
 import { ClaudeCommandSettings } from './ClaudeCommands';
+import { SettingGroup, SettingIcon } from './SettingRows';
 import { settingsCopy } from './settings-language';
+import { sectionName } from './settings-section-language';
 import { SettingsScope } from './SettingsSearch';
 import { namedProjectOwner, TeamProjectProfile } from './TeamProjectProfile';
 import './shared-project-settings.css';
@@ -48,11 +50,6 @@ export function SharedProjectSettings({ project, section, language, onOpen }: {
 }) {
   const { data, error, refresh } = useTeamProjectRead(project, (scope, access) => readSection(section, scope, access));
   const t = settingsCopy[language];
-  const title = {
-    team: t.teamTitle,
-    agents: t.agentsTitle,
-    workflows: t.workflowsTitle,
-  };
   const action = {
     team: data?.section === 'team' && data.role === 'owner'
       ? t.manageTeam : t.viewTeam,
@@ -61,7 +58,7 @@ export function SharedProjectSettings({ project, section, language, onOpen }: {
   };
   return <div className="shared-project-settings">
     <div className="app-settings-panel-heading">
-      <h3>{title[section]}</h3>
+      <h3>{sectionName(section, language)}</h3>
       {onOpen && data && <button className="secondary-button" type="button" onClick={onOpen}>
         {action[section]} <ArrowRight size={16} aria-hidden="true" />
       </button>}
@@ -72,17 +69,15 @@ export function SharedProjectSettings({ project, section, language, onOpen }: {
       <button type="button" className="text-button" onClick={refresh}>{t.retry}</button>
     </div> : !data ? <p role="status">{t.checkingAccess}</p>
       : data.section === 'team' ? <>
-        {!data.archived && <TeamProjectProfile scope={data.scope} name={data.projectName} onSaved={refresh}
-          editable={data.role === 'owner' && data.edit} showContact ownerName={data.ownerName} />}
-        <p>{data.count === 1 ? t.oneMember : t.memberCount.replace('{count}', String(data.count))}</p>
-        <h4>{t.yourPermissions} · <bdi>{data.name}</bdi> · {t[data.role]}</h4>
-        <dl>{rights.map(right => {
+        {!data.archived && <div className="setting-group shared-project-profile"><SettingIcon icon={Folder} /><TeamProjectProfile scope={data.scope} name={data.projectName} onSaved={refresh}
+          editable={data.role === 'owner' && data.edit} showContact ownerName={data.ownerName} /></div>}
+        <SettingGroup icon={ShieldCheck} title={t.yourPermissions} hint={<><bdi>{data.name}</bdi> · {t[data.role]}</>}
+          action={<span className="setting-saved">{data.count === 1 ? t.oneMember : t.memberCount.replace('{count}', String(data.count))}</span>}><dl>{rights.map(right => {
           const granted = data.edit && data.grants[right];
           return <div key={right}><dt>{t[right]}</dt><dd data-granted={granted}>{granted ? t.yes : t.no}</dd></div>;
-        })}</dl>
+        })}</dl></SettingGroup>
       </> : data.section === 'agents' ? <>
-        <p>{t.profilesHint}</p>
-        <dl>
+        <SettingGroup icon={Bot} title={t.agentsTitle} hint={t.profilesHint}><dl>
           <div><dt>{t.manager}</dt>
             <dd>{data.manager.agentId ? <>
               <bdi>{data.manager.agentName ?? t.selected}</bdi>
@@ -94,11 +89,10 @@ export function SharedProjectSettings({ project, section, language, onOpen }: {
               : data.manager.agentId && data.manager.memberQuestionsEnabled && data.manager.agentEnabled !== false
                 ? t.planningPermission : t.no}</dd>
           </div>
-        </dl>
+        </dl></SettingGroup>
         <ClaudeCommandSettings projectId={project.projectId} language={language} />
       </> : <>
-        <p>{t.workflowHint}</p>
-        <dl>
+        <SettingGroup icon={Network} title={t.workflowsTitle} hint={t.workflowHint}><dl>
           <div><dt>{t.pause}</dt>
             <dd>{data.pause === 'requested' ? t.requested : data.pause === 'paused' ? t.yes : t.no}</dd>
           </div>
@@ -106,7 +100,7 @@ export function SharedProjectSettings({ project, section, language, onOpen }: {
             <dd>{data.automatic}</dd></div>}
           <div><dt>{t.waiting}</dt>
             <dd>{data.waiting}</dd></div>
-        </dl>
+        </dl></SettingGroup>
         {data.truncated && <p role="status">{t.truncated}</p>}
       </>}
   </div>;

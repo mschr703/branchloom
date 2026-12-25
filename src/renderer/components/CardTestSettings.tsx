@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { FlaskConical } from 'lucide-react';
 import type { DesignCheckSettings, DesignCheckSettingsView } from '../../shared/design-check';
 import { TestSteps, useTestSteps } from './CardTestResult';
 import { reviewerName } from './DesignReviewResult';
@@ -22,7 +23,7 @@ export function CardTestSettings({ view, busy, status, error, choose, save, look
   const steps = useTestSteps();
   const { tests: { state, script, command, scripts }, settings: { testReview }, reviewers, reviewer, testReviewer, ownTestReviewer } = view;
   const names = script && !scripts.includes(script) ? [...scripts, script] : scripts;
-  return <SettingGroup title={t('Test nach der Arbeit')} hint={t('Läuft ohne KI-Modell in einer Kopie der Karte.')} className="card-test-settings" action={status}>
+  return <SettingGroup icon={FlaskConical} title={t('Test nach der Arbeit')} hint={t('Läuft ohne KI-Modell in einer Kopie der Karte.')} className="card-test-settings" action={status}>
     {error}
     {names.length ? <SettingSelect name="script" label={t('Testbefehl')} hint={t('Gilt auch für die Warteschlange und das Übernehmen.')} value={script ?? ''} disabled={busy} onChange={choose}
       options={[['', t('Kein Test')], ...names.map(name => [name, name] as const)]} />

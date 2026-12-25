@@ -1,5 +1,6 @@
 import { Fragment, useContext, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { CircleUserRound } from 'lucide-react';
+import { Bell, Bot, CirclePlay, CircleUserRound, Columns3, FileDiff, FolderGit2, GitBranch, Globe2, Info, Keyboard, Languages, ListChecks, Mic, Palette, ShieldCheck, SquareTerminal,
+  UsersRound, Zap, type LucideIcon } from 'lucide-react';
 import type { Project } from '../../shared/types';
 import { LANGUAGE_OPTIONS, languageText, type LanguagePreference } from '../language';
 import { settingsCopy } from './settings-language';
@@ -9,6 +10,7 @@ import { settingsSearchText } from '../settings-search-language';
 import type { ThemePreference } from '../theme';
 import type { SharedProjectTarget } from '../use-team-projects';
 import { AccountActions } from './AccountEntry';
+import { AppInfo } from './AppInfo';
 import { AgentSettings } from './AgentSettings';
 import { AgentBrowserSettings } from './AgentBrowserSettings';
 import { DiffSettings } from './DiffSettings';
@@ -23,20 +25,28 @@ import { ProjectAgentRights } from './ProjectAgentRights';
 import { ProjectDirectReviewRoute } from './ProjectDirectReviewRoute';
 import { ProjectGitDefaults } from './ProjectGitDefaults';
 import { SharedProjectSettings, sharedSettingsSections } from './SharedProjectSettings';
-import { ReleaseBuildInfo } from './ReleaseBuildInfo';
 import { revealSetting, SettingsScope, SettingsSearch } from './SettingsSearch';
 import { TeamBoardShare } from './TeamBoardShare';
+import { SettingIcon } from './SettingRows';
 import { ThemeSettings } from './ThemeSettings';
 import { PerformanceSettings } from './PerformanceSettings';
 import { ShortcutSettings } from './ShortcutSettings';
 import { BoardSizeSettings } from './BoardSizeSettings';
 import { VoiceInputSettings } from './VoiceInputSettings';
 import './app-language-settings.css';
+import './settings-layout.css';
 
-const deviceSections = ['app', 'board', 'runs', 'changes', 'terminal', 'notices', 'shortcuts', 'voice', 'updates'] as const;
+const deviceSections = ['app', 'board', 'runs', 'changes', 'terminal', 'notices', 'shortcuts', 'voice'] as const;
+const appSections = ['updates'] as const;
 const localSections = ['rights', 'browser', 'checks', 'git', 'prompts', 'agents', 'workflows', 'team'] as const;
 const sharedSections = ['team', 'prompts', 'agents', 'workflows'] as const;
-export type SettingsSection = typeof deviceSections[number] | typeof localSections[number];
+export type SettingsSection = typeof deviceSections[number] | typeof appSections[number] | typeof localSections[number];
+
+/** A section that is also a page of the project carries the symbol of that page. */
+const icons: Record<SettingsSection, LucideIcon> = {
+  rights: ShieldCheck, browser: Globe2, checks: ListChecks, git: FolderGit2, prompts: Zap, agents: Bot, workflows: GitBranch, team: UsersRound,
+  app: Palette, board: Columns3, runs: CirclePlay, changes: FileDiff, terminal: SquareTerminal, notices: Bell, shortcuts: Keyboard, voice: Mic, updates: Info,
+};
 
 export function ProjectSettingsView({ project, teamLinked, sharedProject, language = 'de', onLanguageChange, onOpenAgents, onAgentsChanged, onOpenTeam,
   onOpenWorkflows, onNavigate, initialSection, theme = 'light', onThemeChange }: {
@@ -60,7 +70,8 @@ export function ProjectSettingsView({ project, teamLinked, sharedProject, langua
   const [selected, setSelected] = useState<SettingsSection>(initialSection ?? first);
   const s = settingsSectionText(language);
   const own: readonly SettingsSection[] = sharedProject ? sharedSections : project ? localSections : [];
-  const groups = [{ name: s('groupProject'), sections: own }, { name: s('groupDevice'), sections: deviceSections as readonly SettingsSection[] }].filter(group => group.sections.length);
+  const groups = [{ name: s('groupProject'), sections: own }, { name: s('groupDevice'), sections: deviceSections as readonly SettingsSection[] },
+    { name: s('groupApp'), sections: appSections as readonly SettingsSection[] }].filter(group => group.sections.length);
   const sections = groups.flatMap(group => group.sections);
   const active = sections.includes(selected) ? selected : first;
   const destinations = { team: onOpenTeam, agents: onOpenAgents, workflows: onOpenWorkflows };
@@ -101,17 +112,21 @@ export function ProjectSettingsView({ project, teamLinked, sharedProject, langua
     <div className="view-header"><div>
       <h2>{viewName('settings', language)}</h2>
       <p>{name ? t.projectSettings.replace('{name}', () => name) : t.device}</p>
-    </div></div>
+    </div>
     <SettingsSearch key={sharedProject ? JSON.stringify([sharedProject.workspaceId, sharedProject.projectId]) : project?.id ?? ''}
       source={sharedProject ? 'shared' : !project ? 'none' : teamLinked ? 'linked' : 'local'} language={language} onOpen={openSetting}
-      canOpen={place => 'view' in place ? Boolean(onNavigate) : !('account' in place) || Boolean(account)} />
+      canOpen={place => 'view' in place ? Boolean(onNavigate) : !('account' in place) || Boolean(account)} /></div>
     <div className="app-settings-layout">
       <div className="app-settings-side">
         <div className="app-settings-navigation" role="tablist" aria-orientation="vertical" aria-label={t.sections} onKeyDown={moveSection}>
           {groups.map(group => <Fragment key={group.name}>
             <span className="app-settings-group" role="presentation">{group.name}</span>
-            {group.sections.map(section => <button key={section} id={`settings-tab-${section}`} role="tab" type="button" aria-selected={active === section}
-              aria-controls={`settings-panel-${section}`} tabIndex={active === section ? 0 : -1} onClick={() => setSelected(section)}>{sectionName(section, language)}</button>)}
+            {group.sections.map(section => {
+              const Icon = icons[section];
+              return <button key={section} id={`settings-tab-${section}`} role="tab" type="button" aria-selected={active === section}
+                aria-controls={`settings-panel-${section}`} tabIndex={active === section ? 0 : -1} onClick={() => setSelected(section)}>
+                <Icon size={17} strokeWidth={1.8} aria-hidden="true" />{sectionName(section, language)}</button>;
+            })}
           </Fragment>)}
         </div>
         {/* A narrow window has no room for the list. */}
@@ -119,12 +134,12 @@ export function ProjectSettingsView({ project, teamLinked, sharedProject, langua
           {groups.map(group => <optgroup key={group.name} label={group.name}>{group.sections.map(section => <option key={section} value={section}>{sectionName(section, language)}</option>)}</optgroup>)}
         </select>
         {account && <button type="button" className="app-settings-account" onClick={() => account.open({ page: 'teams' })}>
-          <CircleUserRound size={15} aria-hidden="true" />{settingsSearchText(language)('account')}</button>}
+          <CircleUserRound size={17} strokeWidth={1.8} aria-hidden="true" />{settingsSearchText(language)('account')}</button>}
       </div>
       <div className="app-settings-content">
         {panel('app', <>
           {onThemeChange ? <ThemeSettings theme={theme} language={language} onChange={onThemeChange} /> : null}
-          <div className="app-language-settings"><div><h4 id="app-language-heading">{languageText(language, 'language')}</h4><p>{languageText(language, 'languageHint')}</p></div>
+          <div className="app-language-settings"><SettingIcon icon={Languages} /><div><h4 id="app-language-heading">{languageText(language, 'language')}</h4><p>{languageText(language, 'languageHint')}</p></div>
             <fieldset aria-labelledby="app-language-heading"><legend className="sr-only">{languageText(language, 'language')}</legend>
               {LANGUAGE_OPTIONS.map(({ value, label }) => <label key={value} lang={value}>
                 <input type="radio" name="app-language" value={value} checked={language === value}
@@ -144,7 +159,7 @@ export function ProjectSettingsView({ project, teamLinked, sharedProject, langua
         {panel('notices', <NotificationSettingsPlace />)}
         {panel('shortcuts', active === 'shortcuts' && <ShortcutSettings language={language} />)}
         {panel('voice', active === 'voice' && <VoiceInputSettings language={language} />)}
-        {panel('updates', active === 'updates' && <ReleaseBuildInfo language={language} team={sharedProject} />)}
+        {panel('updates', active === 'updates' && <AppInfo language={language} team={sharedProject} />)}
         {sharedProject ? panel('prompts', active === 'prompts' && <SharedPromptSettings project={sharedProject} language={language} />)
           : project && panel('prompts', active === 'prompts' && (teamLinked
             ? <HostedPromptSettings key={project.id} projectId={project.id} name={project.name} language={language} />

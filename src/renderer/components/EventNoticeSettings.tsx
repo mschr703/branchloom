@@ -16,7 +16,7 @@ export function EventNoticeSettings({ status, failed, language, onSave }: {
   const change = (kind: EventKind, patch: Partial<EventChoice>) => onSave({ events: { [kind]: { ...events[kind], ...patch } } });
   const rest = (patch: Partial<QuietHours>) => onSave({ quiet: { ...quiet, ...patch } });
   const chosen = EVENT_KINDS.map((kind) => events[kind].sound).find((sound) => sound !== 'off');
-  return <SettingGroup title={t.heading} hint={t.hint} className="event-notice-settings">
+  return <SettingGroup icon={Volume2} title={t.heading} hint={t.hint} className="event-notice-settings">
     <table>
       <thead><tr><th scope="col">{t.event}</th><th scope="col">{t.notice}</th><th scope="col">{t.sound}</th></tr></thead>
       <tbody>{EVENT_KINDS.map((kind) => <tr key={kind}>

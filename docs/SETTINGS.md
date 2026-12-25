@@ -8,12 +8,13 @@
 
 ## Rubriken
 
-Links stehen zwei Gruppen, in schmalen Fenstern eine Auswahlliste.
+Links stehen die Rubriken mit ihrem Symbol, in schmalen Fenstern als Auswahlliste. Jedes Thema einer Rubrik hat eine eigene Fläche mit einem Symbol davor.
 
 | Gruppe | Rubriken |
 | --- | --- |
 | Projekt | Rechte · Browserzugriff · Prüfungen · Git · Prompts · Agenten · Workflows · Teilen & Team. In einem gemeinsamen Projekt nur Team, Prompts, Agenten und Workflows. |
-| Dieses Gerät | Darstellung & Sprache · Board · Agentenläufe · Änderungen · Terminal · Mitteilungen · Tastenkürzel · Spracheingabe · Updates |
+| Dieses Gerät | Darstellung & Sprache · Board · Agentenläufe · Änderungen · Terminal · Mitteilungen · Tastenkürzel · Spracheingabe |
+| Branchloom | Info |
 
 **Mein Konto** darunter öffnet Profil und Teams.
 
@@ -51,7 +52,7 @@ Ein Schalter je Profil legt fest, ob es bei neuen Läufen und in Workflows zur W
 
 ## Agentenläufe
 
-Enthält die eigene Obergrenze, **Computer wach halten, solange Agenten arbeiten**, die Pause bei offener Frage und das Weiterarbeiten nach dem Nutzungslimit. Einzelheiten beschreibt [Läufe auf diesem Gerät](DEVICE_RUNS.md).
+**Gleichzeitig arbeiten** enthält die eigene Obergrenze und **Computer wach halten, solange Agenten arbeiten**. **Wenn ein Agent wartet** enthält die Pause bei offener Frage, das Weiterarbeiten nach dem Nutzungslimit und den Sprung zu offenen Fragen. Einzelheiten beschreibt [Läufe auf diesem Gerät](DEVICE_RUNS.md).
 
 ## Änderungen
 
@@ -76,6 +77,13 @@ Die Rubrik **Tastenkürzel** zeigt alle Kürzel auf diesem Gerät und lässt dic
 ## Spracheingabe
 
 Die Rubrik **Spracheingabe** enthält die [Sprachmodelle](VOICE.md#einmal-ein-sprachmodell-laden), die Taste zum Diktieren, das Mikrofon, den Nachlauf und die [Diktatsprache](VOICE.md#diktatsprache). Diese ist von der Sprache der Oberfläche getrennt. Wie das Diktat abläuft, beschreibt [Lokale Spracheingabe](VOICE.md#mit-gehaltener-taste-diktieren).
+
+## Info
+
+- **Branchloom** nennt die installierte Version und sagt, wenn es eine neuere gibt.
+- **Hilfe** öffnet die Anleitung, die Seite zum Melden von Fehlern und Discord im Standardbrowser. Geöffnet werden nur diese festen Adressen, ohne Angaben über dich oder dein Projekt.
+- **Wo deine Arbeit liegt** sagt, was auf diesem Computer bleibt und was beim Team liegt.
+- **Lizenz** führt zum Lizenztext und zur Liste der verwendeten Software.
 
 ## Workflow-Regeln
 

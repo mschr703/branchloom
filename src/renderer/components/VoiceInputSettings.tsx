@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { MessageSquareText, Mic, SendHorizontal } from 'lucide-react';
 import { languageLocale, type LanguagePreference } from '../language';
 import { dictationChats } from '../dictation-chat';
 import { comboParts, fill, shortcutText, shortcutTitle } from '../shortcut-language';
@@ -6,6 +7,7 @@ import { useShortcuts } from '../shortcuts';
 import { voiceText } from '../voice-language';
 import { saveVoiceSettings, VOICE_TAILS, voiceSettings } from '../voice-settings';
 import { DictationLanguageSettings } from './DictationLanguageSettings';
+import { SettingIcon } from './SettingRows';
 import { ShortcutEditor } from './ShortcutSettings';
 import { SpeechModelSettings } from './SpeechModelSettings';
 import './shortcut-settings.css';
@@ -46,6 +48,7 @@ export function VoiceInputSettings({ language }: { language: LanguagePreference 
   return <>
     <SpeechModelSettings language={language} />
     <div className="shortcut-settings voice-key" role="group" aria-labelledby="voice-key-heading">
+      <SettingIcon icon={Mic} />
       <h4 id="voice-key-heading">{t.key}</h4>
       <p>{t.keyHint}</p>
       <div className="shortcut-row" data-open={editing || undefined}>
@@ -56,29 +59,33 @@ export function VoiceInputSettings({ language }: { language: LanguagePreference 
         {editing && <ShortcutEditor id="dictate" keys={keys} language={language} onSaved={setNotice} />}
       </div>
       <p role="status">{notice}</p>
+      <div className="voice-settings">
+        <label>{t.microphone}<select name="microphone" value={microphone} onChange={event => save({ microphone: event.target.value })}>
+          <option value="">{t.microphoneSystem}</option>
+          {microphones.map(({ id, name }, index) => <option key={id} value={id}>{name || fill(t.microphoneNumber, { number: String(index + 1) })}</option>)}
+          {microphone && !microphones.some(({ id }) => id === microphone) && <option value={microphone}>{t.microphoneGone}</option>}
+        </select></label>
+        <label>{t.tail}<select name="tail" value={tail} onChange={event => save({ tail: Number(event.target.value) })}>
+          {VOICE_TAILS.map(ms => <option key={ms} value={ms}>{seconds(ms)}</option>)}
+        </select><small>{t.tailHint}</small></label>
+      </div>
     </div>
-    <div className="voice-settings">
-      <label>{t.microphone}<select name="microphone" value={microphone} onChange={event => save({ microphone: event.target.value })}>
-        <option value="">{t.microphoneSystem}</option>
-        {microphones.map(({ id, name }, index) => <option key={id} value={id}>{name || fill(t.microphoneNumber, { number: String(index + 1) })}</option>)}
-        {microphone && !microphones.some(({ id }) => id === microphone) && <option value={microphone}>{t.microphoneGone}</option>}
-      </select></label>
-      <label>{t.tail}<select name="tail" value={tail} onChange={event => save({ tail: Number(event.target.value) })}>
-        {VOICE_TAILS.map(ms => <option key={ms} value={ms}>{seconds(ms)}</option>)}
-      </select><small>{t.tailHint}</small></label>
-    </div>
-    <DictationLanguageSettings language={language} />
-    <div className="voice-detect">
-      <label><input type="checkbox" name="detect-language" checked={detect} aria-describedby="voice-detect-hint" onChange={event => save({ detect: event.target.checked })} />{t.detect}</label>
-      <p id="voice-detect-hint">{t.detectHint}</p>
+    <div className="voice-language">
+      <DictationLanguageSettings language={language} />
+      <div className="voice-detect">
+        <label><input type="checkbox" name="detect-language" checked={detect} aria-describedby="voice-detect-hint" onChange={event => save({ detect: event.target.checked })} />{t.detect}</label>
+        <p id="voice-detect-hint">{t.detectHint}</p>
+      </div>
     </div>
     <fieldset className="voice-send" aria-describedby="voice-send-hint">
+      <SettingIcon icon={SendHorizontal} />
       <legend>{t.send}</legend>
       <p id="voice-send-hint">{t.sendHint}</p>
       {dictationChats.map(chat => <label key={chat}><input type="checkbox" name="dictation-send" value={chat} checked={send.includes(chat)}
         onChange={event => save({ send: event.target.checked ? [...send, chat] : send.filter(item => item !== chat) })} />{chat === 'team' ? t.sendTeam : t.sendPrivate}</label>)}
     </fieldset>
     <div className="voice-settings voice-try">
+      <SettingIcon icon={MessageSquareText} />
       <label htmlFor="voice-try">{t.tryOut}<small>{t.tryHint}</small></label>
       <textarea id="voice-try" rows={3} placeholder={keys.length ? undefined : t.tryNoKey} />
     </div>
