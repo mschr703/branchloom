@@ -211,4 +211,17 @@ describe('a team card run with Claude Code', () => {
     expect(events.some(event => event.type === 'raw')).toBe(false);
     expect(measured).toHaveBeenCalledWith({ inputTokens: 970, cachedInputTokens: 800, outputTokens: 45 }, { model: 'claude-opus-5-6', reportedCost: .021, cacheWriteTokens: 60 });
   });
+
+  it('reads on to the end when a run shows more than the local log keeps', async () => {
+    const reads = Array.from({ length: 30 }, (_, index) => [says([tool(String(index), 'Bash', { command: `cat part-${index}` })]), gives(String(index), 'line '.repeat(3_000))]).flat();
+    const { root, script } = standIn(stream(start, ...reads, says([tool('last', 'Bash', { command: 'npm test' })]), gives('last', '12 passed'), done()));
+    let shown = 0;
+    const measured = vi.fn(), answer = vi.fn();
+    expect(await runLocalMemberProcess({ executable: process.execPath, args: [script], cwd: root, claudeJson: true, onUsage: measured, onFinalMessage: answer,
+      onEvent: ({ type, data }) => { if (type === 'output') shown += data.length; } })).toBe(0);
+    expect(shown).toBeGreaterThan(256 * 1024 - 1);
+    expect(shown).toBeLessThan(256 * 1024 + 20_000);
+    expect(measured).toHaveBeenCalledWith({ inputTokens: 970, cachedInputTokens: 800, outputTokens: 45 }, expect.objectContaining({ reportedCost: .021 }));
+    expect(answer).toHaveBeenCalledOnce();
+  });
 });

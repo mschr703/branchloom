@@ -331,9 +331,10 @@ export function runLocalMemberProcess(input: { executable: string; args: string[
       const cap = 256 * 1024;
       for (let offset = 0; offset < text.length;) {
         // Read terminal provider receipts even if the bounded local log is full.
-        const room = cap - emitted;
+        // One line of Claude Code can show more than there was room for.
+        const room = Math.max(0, cap - emitted);
         if (!room && (!decoder || source !== 'stdout')) break;
-        const data = text.slice(offset, offset + Math.min(4_096, room || 4_096));
+        const data = text.slice(offset, offset + Math.min(4_096, claude || !room ? 4_096 : room));
         offset += data.length;
         const display = decoder && source === 'stdout' ? decoder.feed(data).display : data;
         if (!room) continue;
