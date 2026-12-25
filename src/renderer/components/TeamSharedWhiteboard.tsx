@@ -11,7 +11,7 @@ import { useWhiteboardInboxText } from './whiteboard-inbox-language';
 import { useTeamBoardAutoFill } from '../use-team-board-auto-fill';
 import { useTeamWaitingCards } from '../use-team-waiting-cards';
 import { MAX_WHITEBOARD_NODES, teamWhiteboardCardPreview } from '../../shared/whiteboard-board-map';
-import { CARD_BOX_WIDTH, cardBoxHeight, cardSpot } from '../../shared/whiteboard-places';
+import { BOARD_TILE, CARD_BOX_WIDTH, cardBoxHeight, cardSpot, newBoxSpot } from '../../shared/whiteboard-places';
 import { WhiteboardFreeLineLayer } from './WhiteboardFreeLineLayer';
 import { LocalAttachmentLabel, sharedBoxGeometry, sharedGeometry, sharedGeometryTypes, TeamWhiteboardChecklist } from './TeamWhiteboardProjection';
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -24,7 +24,7 @@ import { savedWhiteboardPosition, whiteboardColumnNodeSize } from '../../shared/
 import { useWorkspaceText } from '../workspace-language';
 import { whiteboardStatus } from '../whiteboard-surface';
 import { useSectionNames } from '../whiteboard-names';
-import { keepMeasured, useBesideDetails, useCanvasGlide, useSoftSwap, motionTime } from '../whiteboard-motion';
+import { keepMeasured, measuredSizes, useBesideDetails, useCanvasGlide, useSoftSwap, motionTime } from '../whiteboard-motion';
 import { useWhiteboardFull } from '../whiteboard-full';
 import { columnMembers, previewColumns, type ColumnDrop, type ColumnMove } from '../whiteboard-column';
 import { columnAppend, columnPosition, dragPoint, protectedMember, shiftsProtectedMember,
@@ -943,6 +943,11 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
       void api.setCenter(center.x - (left - canvas.left) / 2 / api.getZoom(), center.y, { zoom: api.getZoom(), duration: motionTime(180) });
   }
 
+  /** A new box gets its text where it lies, so all of it has to be in sight. */
+  function followBox({ x, y, width, height }: { x: number; y: number; width: number; height: number }) {
+    for (const corner of [{ x, y }, { x: x + width, y: y + height }]) follow(corner, { x: x + width / 2, y: y + height / 2 });
+  }
+
   function createColumn(point?: Node['position']) {
     if (!snapshot || !canChangeColumns || pendingRef.current) return;
     const position = columnPosition(snapshot, canvasPoint(point), !!point);
@@ -961,21 +966,24 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
       .finally(() => setMovingColumn(null));
   }
 
-  function placeFor(half: number, point?: Node['position'], into?: WhiteboardSection) {
+  /** Where a new box goes. It covers another one only if the person dropped it there. `moved`: that is not the middle of the view. */
+  function placeFor({ width, height }: { width: number; height: number }, point?: Node['position'], into?: WhiteboardSection) {
     const position = canvasPoint(point);
     const column = into ?? (!point ? selectedColumn : undefined);
     const target = snapshot?.columnsEnabled ? column ? columnAppend(snapshot, column) : teamColumnDrop(snapshot, position) : null;
-    return { ...(target ? { x: target.x, y: target.y, sectionId: target.id } : { x: Math.round(position.x - half), y: Math.round(position.y - 45) }), ...onLevel };
+    if (target) return { place: { x: target.x, y: target.y, sectionId: target.id, ...onLevel }, moved: false };
+    const wanted = { x: Math.round(position.x - width / 2), y: Math.round(position.y - 45) };
+    const free = point || !whole ? null : newBoxSpot(whole, { ...wanted, width, height }, { boardId, near: position, columnsOnly: true, sizes: measuredSizes(nodes) });
+    return { place: { x: free?.x ?? wanted.x, y: free?.y ?? wanted.y, ...onLevel }, moved: !!free };
   }
 
   /** A sub-board exists at once, like a column. Its name is ready to be typed over. */
   function createSubBoard(point?: Node['position']) {
     if (!snapshot || !canNest || !writable || busy || pendingRef.current || !mayLeave()) return;
-    const place = placeFor(132, point);
-    const taken = () => snapshot.nodes.some(node => Math.abs(node.x - place.x) < 24 && Math.abs(node.y - place.y) < 24);
-    if (!point && !('sectionId' in place)) while (taken()) { place.x += 32; place.y += 32; }
+    const { place, moved } = placeFor(BOARD_TILE, point);
     const count = snapshot.nodes.filter(node => node.subBoard && node.title.startsWith(levelText.moveNew)).length;
     setToolPaletteOpen(false); setNewShape(null); clearColumnSelection();
+    if (moved) followBox({ ...place, ...BOARD_TILE });
     void submit({ kind: 'create-node', title: levelText.moveNew + (count ? ' ' + (count + 1) : ''), ...place, subBoard: true });
   }
 
@@ -1007,7 +1015,9 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
 
   function placeShape(shape: WhiteboardNodeShape, point?: Node['position'], into?: WhiteboardSection) {
     if (!writable || busy || pendingRef.current || !mayLeave()) return;
-    setNewPosition(placeFor(100, point, into));
+    const size = { width: 200, height: 110 }, { place, moved } = placeFor(size, point, into);
+    if (moved) followBox({ ...place, ...size });
+    setNewPosition(place);
     clearColumnSelection();
     setEditing(''); setNewShape(shape); setNewTitle(''); setNewDescription(''); setToolPaletteOpen(false);
     setSelectedId(''); setSelectedIds([]); setSelectedEdgeId(''); setEdgeDraft(null); setPending(null); setNotice('');

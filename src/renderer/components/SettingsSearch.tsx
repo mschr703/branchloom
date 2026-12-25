@@ -1,10 +1,11 @@
-import { useId, useRef, useState, type KeyboardEvent } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { ArrowUpRight, CircleUserRound, Folder, Laptop, Search, UsersRound, X } from 'lucide-react';
 import type { LanguagePreference } from '../language';
 import { findSettings, type SettingPlace, type SettingScope, type SettingsSource } from '../settings-search';
 import { settingsSearchText } from '../settings-search-language';
 import './settings-search.css';
 
+export type SectionPlace = Extract<SettingPlace, { section: unknown }>;
 const scopeIcons = { device: Laptop, project: Folder, team: UsersRound, account: CircleUserRound };
 
 /** Who a change affects. Local project settings also name the folder they belong to. */
@@ -86,8 +87,27 @@ export function SettingsSearch({ source, language, canOpen, onOpen }: {
   </div>;
 }
 
+const inputs = ['pointerdown', 'click', 'keydown', 'wheel', 'touchmove'] as const;
+
+/** Brings the setting into view that a search hit or a hint means. Some settings only appear once another program has answered,
+ * and others above them are still growing then. So this goes on until the person does anything on the page. */
+export function useSettingJump(page: RefObject<HTMLElement | null>, jump: SectionPlace | undefined) {
+  // Wait for the chosen section to become visible before moving focus into it.
+  useLayoutEffect(() => {
+    const root = page.current;
+    if (!jump || !root) return;
+    revealSetting(root, jump);
+    if (!jump.target) return;
+    const later = new MutationObserver(() => revealSetting(root, jump));
+    const stop = () => { later.disconnect(); for (const input of inputs) root.removeEventListener(input, stop, true); };
+    later.observe(root, { childList: true, subtree: true });
+    for (const input of inputs) root.addEventListener(input, stop, { capture: true, passive: true });
+    return stop;
+  }, [jump]);
+}
+
 /** Bring a setting into view. Without a usable control, for example while it loads, its heading takes the focus. */
-export function revealSetting(page: HTMLElement, { section, target }: Extract<SettingPlace, { section: unknown }>) {
+export function revealSetting(page: HTMLElement, { section, target }: SectionPlace) {
   const panel = page.querySelector<HTMLElement>(`#settings-panel-${section}`);
   const block = target ? panel?.querySelector<HTMLElement>(target) ?? panel : panel;
   if (!block) return;

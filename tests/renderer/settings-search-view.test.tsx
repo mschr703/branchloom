@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 import { act, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AccountActions } from '../../src/renderer/components/AccountEntry';
 import { ProjectSettingsView } from '../../src/renderer/components/ProjectSettingsView';
+import type { ProjectStudio } from '../../src/shared/roblox-studio';
+import { settingTargets } from '../../src/renderer/settings-search';
 
 const project = { id: 'p', name: 'Sample project', path: 'C:\\Samples\\project', createdAt: '' };
 const sharedProject = { workspaceId: 'w', projectId: 's', expectedMemberId: 'm', projectName: 'Shared sample' };
@@ -167,4 +169,63 @@ it('finds shared rules in a team project and drops the search when the project c
   expect(options().length).toBeGreaterThan(0);
   await render({ project });
   expect(input().value).toBe('');
+});
+
+describe('a setting that is only there after a moment', () => {
+  const studio: ProjectStudio = { projectId: 'p', shared: false, state: 'closed', place: null, open: [{ key: 'one', name: 'Beispielspiel', saved: true }] };
+  /** The page asks twice: first what the project allows, then what Studio says. */
+  async function slowly(props: ComponentProps<typeof ProjectSettingsView> = {}) {
+    let allow: (value: object) => void = () => undefined, answer: (value: object) => void = () => undefined;
+    // What a shared project reads for this section.
+    const member = { id: 'm', role: 'editor', displayName: 'Ada', workspaceId: 'w', revokedAt: null };
+    Object.assign(window.studio, { teamWorkspace: async () => ({ member, projects: [{ id: 's', name: 'Shared sample' }] }), teamProjectMembers: async () => [{ ...member, projectAccess: 'edit' }],
+      teamManagerSettings: async () => ({ workspaceId: 'w', agentId: null }) });
+    Object.assign(window.studio, { claudeCommands: () => new Promise(resolve => { allow = resolve; }), projectStudio: () => new Promise(resolve => { answer = resolve; }) });
+    await render({ project, initialSection: 'rights', initialTarget: settingTargets.studio, ...props });
+    return { allow: () => act(async () => allow({ projectId: 'p', allowed: true, shared: false, revision: 0 })), answer: () => act(async () => answer(studio)) };
+  }
+  const block = () => host.querySelector('.roblox-studio-settings');
+  const scrolled = () => vi.mocked(Element.prototype.scrollIntoView).mock.contexts.at(-1) as unknown as Element;
+
+  it('is brought into view as soon as it appears, and stays there while more loads around it', async () => {
+    const { allow, answer } = await slowly();
+    expect(panel().id).toBe('settings-panel-rights');
+    await allow();
+    expect(block()).toBeNull();
+    await answer();
+    expect(block()!.contains(document.activeElement)).toBe(true);
+    expect(block()!.contains(scrolled())).toBe(true);
+    // Something above it grows. Nobody has touched the page, so the setting keeps its place.
+    vi.mocked(Element.prototype.scrollIntoView).mockClear();
+    await act(async () => { panel().prepend(document.createElement('p')); });
+    expect(block()!.contains(scrolled())).toBe(true);
+  });
+
+  it.each([['scrolls', 'wheel'], ['clicks', 'pointerdown'], ['uses the keyboard', 'keydown']])('leaves the page alone once the person %s', async (_, event) => {
+    const { allow, answer } = await slowly();
+    await allow();
+    const focus = document.activeElement;
+    vi.mocked(Element.prototype.scrollIntoView).mockClear();
+    await act(async () => { panel().dispatchEvent(new Event(event, { bubbles: true })); });
+    await answer();
+    expect(block()).not.toBeNull();
+    expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(focus);
+  });
+
+  it('is found by the search in a shared project too, where the section opens only then', async () => {
+    const { allow, answer } = await slowly({ project: undefined, sharedProject, initialSection: 'team', initialTarget: undefined });
+    await search('Roblox');
+    await act(async () => options()[0]!.click());
+    expect(panel().id).toBe('settings-panel-agents');
+    await allow(); await answer();
+    expect(block()!.contains(document.activeElement)).toBe(true);
+  });
+
+  it('opens at its section alone when nothing in it is meant', async () => {
+    const { allow, answer } = await slowly({ initialTarget: undefined });
+    await allow(); await answer();
+    expect(panel().id).toBe('settings-panel-rights');
+    expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
+  });
 });

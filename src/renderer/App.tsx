@@ -79,6 +79,7 @@ import { hasCompletedWork } from './components/CommunityNotice';
 import { limitedProgramAtWork, LimitContinueNotice } from './components/UsageLimit';
 import { ManagerPulse } from './components/ManagerPulse';
 import { SetupHintNotice } from './components/SetupHintNotice';
+import { settingTargets } from './settings-search';
 import { useSetupHint } from './use-setup-hint';
 import type { SetupHintKind } from '../shared/setup-hints';
 import type { ProjectChatRun } from '../shared/project-chat';
@@ -207,7 +208,7 @@ export function App() {
     return true;
   }, [canLeaveCurrentView]);
   // The number changes with every request, so an open settings page moves to the wanted section too.
-  const [settingsTarget, setSettingsTarget] = useState<{ section?: SettingsSection; key: number }>({ key: 0 });
+  const [settingsTarget, setSettingsTarget] = useState<{ section?: SettingsSection; target?: string; key: number }>({ key: 0 });
   const [privateManager, setPrivateManager] = useState(false);
   const [privateChatWork, setPrivateChatWork] = useState(false);
   // This conversation waits behind other tabs, pages and a closed chat. Only leaving the project ends it.
@@ -356,9 +357,9 @@ export function App() {
   const viewAreaRef = useRef<HTMLDivElement>(null);
   const focusBeforeSearch = useRef<HTMLElement | null>(null);
 
-  function openSettings(section?: SettingsSection) {
+  function openSettings(section?: SettingsSection, target?: string) {
     const moved = setView('settings');
-    if (moved) setSettingsTarget(({ key }) => ({ section, key: key + 1 }));
+    if (moved) setSettingsTarget(({ key }) => ({ section, target, key: key + 1 }));
     return moved;
   }
 
@@ -1132,7 +1133,7 @@ export function App() {
   /** Something else fills the page or already speaks for the manager. */
   const covered = chatDockOpen || view === 'chat' || resultPage || creatingProject || searchOpen || !!identity.target || view === 'browser';
   function openSetup(kind: SetupHintKind) {
-    if (!(kind === 'signin' ? setView('agents') : kind === 'repository' ? setView('team') : openSettings(remoteBoard ? 'agents' : 'rights'))) return;
+    if (!(kind === 'signin' ? setView('agents') : kind === 'repository' ? setView('team') : openSettings(remoteBoard ? 'agents' : 'rights', settingTargets[kind]))) return;
     setResultsFor(null);
     if (!chatWindow.onSideChange) setChatDockOpen(false);
   }
@@ -1196,7 +1197,7 @@ export function App() {
   const feedbackScope = remoteBoard ? accessLost ? undefined : extensionProject : localSnapshot ? { projectId: localSnapshot.project.id } : undefined;
   const feedbackColumns = localSnapshot && [...localSnapshot.columns].sort((a, b) => a.position - b.position)
     .map(column => ({ id: column.id, name: column.name, starts: column.autoStart || queueTakesFrom(localSnapshot.queue.state, column) }));
-  const settings = { language, onLanguageChange: setLanguage, theme, onThemeChange: setTheme, onNavigate: setView, initialSection: settingsTarget.section };
+  const settings = { language, onLanguageChange: setLanguage, theme, onThemeChange: setTheme, onNavigate: setView, initialSection: settingsTarget.section, initialTarget: settingsTarget.target };
   const common = {
     // The persistent chat host below also holds unsent messages while docked.
     chat: () => null,
@@ -1295,7 +1296,7 @@ export function App() {
       agents: () => <>{taskDraftReturn?.projectId === snapshot.project.id ? <div className="first-run-settings-back"><button className="secondary-button" type="button" onClick={() => setView('board')}>{text.backToDraft}</button></div> : null}<AgentView libraryTarget={libraryTarget} snapshot={snapshot} mutate={mutate} onOpenConversation={target => {
         if (setView(target) && target === 'design') setStartDesignChat(true);
       }} onOpenBrowserSettings={() => openSettings('browser')} /></>,
-      settings: () => <ProjectSettingsView project={snapshot.project} teamLinked={Boolean(localLink?.workspaceId)} language={language} onLanguageChange={setLanguage} key={settingsTarget.key} initialSection={settingsTarget.section} onOpenAgents={() => setView('agents')} onAgentsChanged={() => void refresh().catch(() => undefined)} onNavigate={setView} theme={theme} onThemeChange={setTheme} />,
+      settings: () => <ProjectSettingsView project={snapshot.project} teamLinked={Boolean(localLink?.workspaceId)} language={language} onLanguageChange={setLanguage} key={settingsTarget.key} initialSection={settingsTarget.section} initialTarget={settingsTarget.target} onOpenAgents={() => setView('agents')} onAgentsChanged={() => void refresh().catch(() => undefined)} onNavigate={setView} theme={theme} onThemeChange={setTheme} />,
       terminal: () => <CommandTerminalView key={snapshot.project.id} projectId={snapshot.project.id} projectPath={snapshot.project.path} columns={snapshot.columns} onOpenCard={async (card) => { await refresh(); navigateToEntity('card', card.id); }} />,
       design: () => <DesignInspectionView key={snapshot.project.id} projectId={snapshot.project.id} workspaceId={localLink?.workspaceId}
         registerLeaveGuard={register.design} onOpenAgents={() => setView('agents')} active={!resultPage && !creatingProject && !searchOpen} cards={snapshot.cards} startCardId={designCardId} startChat={startDesignChat} onOpenQaSetup={navigateToQaSetup} onOpenQaReport={navigateToQaReport} columns={snapshot.columns} queueState={snapshot.queue.state} onOpenCard={async (id) => { await refresh(); navigateToEntity('card', id); }} onCreated={refresh} />,

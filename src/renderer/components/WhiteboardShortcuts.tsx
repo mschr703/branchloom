@@ -19,6 +19,9 @@ export function openWhiteboardKeys(from: Element) {
   from.closest('.wb-view,.team-shared-whiteboard')?.querySelector<HTMLButtonElement>('.wb-key-trigger')?.click();
 }
 
+/** Taking a change back or bringing it again. */
+export const isWhiteboardStep = (event: Parameters<typeof isShortcut>[1]) => isShortcut('wb:undo', event) || isShortcut('wb:redo', event);
+
 type KeyPress = Pick<KeyboardEvent, 'target' | 'key' | 'code' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey' | 'repeat'
   | 'defaultPrevented' | 'preventDefault' | 'stopPropagation'>;
 
@@ -44,11 +47,15 @@ export function useWhiteboardKeys(actions: Actions, enabled = true) {
   useLayoutEffect(() => { latest.current = { actions, enabled }; });
   useEffect(() => {
     // Removing or dragging a box drops the focus to the page. The whiteboard is then still the place in use.
-    let inUse = false;
-    const visit = (event: Event) => { inUse = Boolean(view.current?.contains(event.target as Node)); };
+    // Its conversation stands elsewhere on the page. What was applied there can be taken back from there.
+    let inUse: 'canvas' | 'talk' | undefined;
+    const talk = (target: EventTarget | null) => target instanceof Element
+      && Boolean(target.closest('.wb-chat-private') ?? (target.matches('.project-chat-layer') && target.querySelector('.wb-chat-private')));
+    const visit = ({ target }: Event) => { inUse = view.current?.contains(target as Node) ? 'canvas' : talk(target) ? 'talk' : undefined; };
     function key(event: KeyboardEvent) {
-      if (inUse && latest.current.enabled && view.current && event.target === document.body && !event.isComposing
-        && !document.querySelector('dialog[open],[aria-modal=true]')) runKey(event, view.current, latest.current.actions);
+      const from = event.target === document.body ? inUse : talk(event.target) ? 'talk' : undefined;
+      if (from && (from === 'canvas' || isWhiteboardStep(event)) && latest.current.enabled && view.current && !event.isComposing
+        && !document.querySelector('dialog[open]:not(.project-chat-layer),[aria-modal=true]')) runKey(event, view.current, latest.current.actions);
     }
     document.addEventListener('pointerdown', visit, true);
     document.addEventListener('focusin', visit, true);

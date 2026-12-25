@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { WhiteboardEdge, WhiteboardNode } from '../../src/shared/types';
 import type { WhiteboardChange } from '../../src/shared/whiteboard-changes';
-import { chosenChanges, fitsBoard, previewProposal, proposalParts, proposedWhole } from '../../src/renderer/whiteboard-proposal-parts';
+import { chosenChanges, fitsBoard, previewProposal, proposalParts, proposedWhole, stillThere } from '../../src/renderer/whiteboard-proposal-parts';
 
 const at = '2026-01-01';
 const node = (id: string, x: number, y = 0): WhiteboardNode => ({ id, projectId: 'p', title: 'Box ' + id, description: '', x, y, width: null, height: null,
@@ -191,5 +191,28 @@ describe('edits that reach into inner whiteboards', () => {
     expect(after.edges.map(item => item.id)).toEqual(['ab', 'bc', 'line']);
     expect(proposedWhole(inner, board)).toBeNull();
     expect(nodes).toHaveLength(6);
+  });
+
+  it('knows whether anything of a saved set is still there', () => {
+    const one = (index: number) => [changes[index]!];
+    const now = (nodes = board.nodes, edges = board.edges) => ({ nodes, edges });
+    const [a, ...others] = board.nodes, [ab, bc, cd] = board.edges;
+    // Nothing of it is on this board: not saved yet, or taken back.
+    expect(stillThere(changes, board)).toBe(false);
+    expect(stillThere(one(0), now([{ ...a!, y: 200 }, ...others]))).toBe(true);
+    // The box went somewhere else afterwards. That is not the plan.
+    expect(stillThere(one(0), now([{ ...a!, y: 77 }, ...others]))).toBe(false);
+    expect(stillThere(one(0), now(others))).toBe(false);
+    expect(stillThere(one(1), now([...board.nodes, node('n', 300)]))).toBe(true);
+    expect(stillThere(one(2), now(undefined, [{ ...ab!, label: 'dann' }, bc!, cd!]))).toBe(true);
+    expect(stillThere(one(3), now(undefined, [ab!, cd!]))).toBe(true);
+    expect(stillThere(one(5), now(board.nodes.filter(item => item.id !== 'c')))).toBe(true);
+    expect(stillThere(one(7), now(undefined, [...board.edges, edge('an', 'a', 'n')]))).toBe(true);
+    // Part of it is enough, and other levels count too.
+    expect(stillThere(changes, now([...board.nodes, node('n', 300)]))).toBe(true);
+    expect(stillThere(one(1), { ...now([]), whole: { nodes: [node('n', 300)], edges: [] } })).toBe(true);
+    const column: WhiteboardChange[] = [{ kind: 'create-section', id: 's', title: 'Spalte', x: 0, y: 0, layout: 'column' }];
+    expect(stillThere(column, { ...board, whole: board })).toBe(false);
+    expect(stillThere(column, { ...board, whole: { ...board, sections: [{ id: 's', projectId: 'p', title: 'Spalte', x: 0, y: 0, width: 300, height: 200, createdAt: at, updatedAt: at }] } })).toBe(true);
   });
 });

@@ -1,4 +1,4 @@
-import { Fragment, useContext, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { Fragment, useContext, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Bell, Bot, CirclePlay, CircleUserRound, Columns3, FileDiff, FolderGit2, GitBranch, Globe2, Info, Keyboard, Languages, ListChecks, Mic, Palette, ShieldCheck, SquareTerminal,
   UsersRound, Zap, type LucideIcon } from 'lucide-react';
 import type { Project } from '../../shared/types';
@@ -25,7 +25,7 @@ import { ProjectAgentRights } from './ProjectAgentRights';
 import { ProjectDirectReviewRoute } from './ProjectDirectReviewRoute';
 import { ProjectGitDefaults } from './ProjectGitDefaults';
 import { SharedProjectSettings, sharedSettingsSections } from './SharedProjectSettings';
-import { revealSetting, SettingsScope, SettingsSearch } from './SettingsSearch';
+import { SettingsScope, SettingsSearch, useSettingJump, type SectionPlace } from './SettingsSearch';
 import { TeamBoardShare } from './TeamBoardShare';
 import { SettingIcon } from './SettingRows';
 import { ThemeSettings } from './ThemeSettings';
@@ -49,7 +49,7 @@ const icons: Record<SettingsSection, LucideIcon> = {
 };
 
 export function ProjectSettingsView({ project, teamLinked, sharedProject, language = 'de', onLanguageChange, onOpenAgents, onAgentsChanged, onOpenTeam,
-  onOpenWorkflows, onNavigate, initialSection, theme = 'light', onThemeChange }: {
+  onOpenWorkflows, onNavigate, initialSection, initialTarget, theme = 'light', onThemeChange }: {
   project?: Project | null;
   /** This local project is also the source of a team board. */
   teamLinked?: boolean;
@@ -62,6 +62,8 @@ export function ProjectSettingsView({ project, teamLinked, sharedProject, langua
   onOpenWorkflows?: () => void;
   onNavigate?: (view: View) => void;
   initialSection?: SettingsSection;
+  /** One setting in that section, as in `settingTargets`. */
+  initialTarget?: string;
   theme?: ThemePreference;
   onThemeChange?: (theme: ThemePreference) => void;
 }) {
@@ -79,10 +81,8 @@ export function ProjectSettingsView({ project, teamLinked, sharedProject, langua
 
   const account = useContext(AccountActions);
   const page = useRef<HTMLDivElement>(null);
-  const [jump, setJump] = useState<Extract<SettingPlace, { section: unknown }>>();
-
-  // Wait for the chosen section to become visible before moving focus into it.
-  useLayoutEffect(() => { if (jump && page.current) revealSetting(page.current, jump); }, [jump]);
+  const [jump, setJump] = useState<SectionPlace | undefined>(initialSection && initialTarget ? { section: initialSection, target: initialTarget } : undefined);
+  useSettingJump(page, jump);
 
   function openSetting(place: SettingPlace) {
     if ('section' in place) { setSelected(place.section); setJump({ ...place }); }

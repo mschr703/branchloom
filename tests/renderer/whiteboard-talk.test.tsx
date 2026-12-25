@@ -69,7 +69,7 @@ async function open({ beside = true }: { beside?: boolean } = {}) {
     const host = useWhiteboardChatHost(projectId, visible, () => { setVisible(true); return true; }, () => setVisible(false));
     return <WhiteboardChat.Provider value={host.bridge}><CardChatLayout.Provider value={layout}>
       {page === 'whiteboard' && <WhiteboardView snapshot={snapshot} mutate={async action => action()} onOpenCard={() => undefined} />}</CardChatLayout.Provider>
-      <aside ref={host.setSlot} /></WhiteboardChat.Provider>;
+      <dialog open className="project-chat-layer side"><div ref={host.setSlot} /></dialog></WhiteboardChat.Provider>;
   }
   const host = document.createElement('div'); document.body.append(host);
   const view = createRoot(host);
@@ -80,6 +80,8 @@ async function open({ beside = true }: { beside?: boolean } = {}) {
   await vi.waitFor(() => expect(find('.react-flow__node')).not.toBeNull());
   const button = (name: string, within: Element = host) => [...within.querySelectorAll<HTMLButtonElement>('button')].find(item => [item.textContent?.trim(), item.getAttribute('aria-label')].includes(name));
   const press = (target: HTMLElement | null | undefined) => act(async () => { target!.click(); });
+  /** A click as a pointer makes it. */
+  const tap = (target: HTMLElement | null | undefined) => act(async () => { target!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })); target!.click(); });
   const chat = () => find('.wb-chat-private');
   const field = () => chat()!.querySelector('textarea')!;
   const type = (value: string) => act(async () => {
@@ -87,7 +89,7 @@ async function open({ beside = true }: { beside?: boolean } = {}) {
     field().dispatchEvent(new Event('input', { bubbles: true }));
   });
   const enter = () => act(async () => { field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
-  return { store, projectId, ids, asked, show, find, button, press, chat, field, type, enter, answers: (next: typeof answer) => { answer = next; },
+  return { store, projectId, ids, asked, show, find, button, press, tap, chat, field, type, enter, answers: (next: typeof answer) => { answer = next; },
     drawn: () => (flow.nodes as Node[]).map(node => node.id), saved: () => whiteboardSnapshot(store, projectId).nodes,
     path: () => find('.wb-path')?.textContent ?? null };
 }
@@ -125,6 +127,54 @@ describe('talking with an agent about the whiteboard', () => {
     expect(saved().filter(node => node.boardId === tillId).map(node => node.title)).toEqual(['Zahlung', 'Beleg']);
     expect(chat()!.querySelector('.wb-proposal')).toBeNull();
     expect(chat()!.querySelector('.wb-talk-thread')!.textContent).toContain('Übernommen.');
+  });
+
+  it('takes a plan back and brings it again with the keys, without a click on the canvas first', async () => {
+    const { button, press, tap, chat, field, type, answers, saved, find } = await open();
+    answers(async () => said('Es fehlt die Kasse.', { proposal: till }));
+    const note = () => chat()!.querySelector('.wb-talk-thread')!.textContent!.includes('Übernommen. Rückgängig mit Strg+Z.');
+    const key = (target: Element, name: string, more: KeyboardEventInit = {}) => act(async () => { target.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...more })); });
+    const undo = { ctrlKey: true };
+    await press(button('Durchplanen'));
+    await press(button('Durchplanen', chat()!));
+    await tap(button('Übernehmen · 3', chat()!));
+    await vi.waitFor(() => expect(saved()).toHaveLength(6));
+    expect(note()).toBe(true);
+    // The button is gone, so the keys go to the page. The conversation was used last.
+    await key(document.body, 'z', undo);
+    await vi.waitFor(() => expect(saved()).toHaveLength(3));
+    await vi.waitFor(() => expect(note()).toBe(false));
+    await key(document.body, 'y', undo);
+    await vi.waitFor(() => expect(saved()).toHaveLength(6));
+    await vi.waitFor(() => expect(note()).toBe(true));
+    // A button in the conversation has the focus.
+    await key(button('Neues Gespräch', chat()!)!, 'z', undo);
+    await vi.waitFor(() => expect(saved()).toHaveLength(3));
+    // A click on the text of the answer gives the focus to the whole chat.
+    const layer = find('.project-chat-layer')!; layer.tabIndex = -1;
+    await tap(chat()!.querySelector<HTMLElement>('.wb-talk-answer p'));
+    await act(async () => { layer.focus(); });
+    await key(layer, 'y', undo);
+    await vi.waitFor(() => expect(saved()).toHaveLength(6));
+    // A window in front of everything has its own keys.
+    const front = document.body.appendChild(document.createElement('dialog')); front.open = true;
+    await key(document.body, 'z', undo);
+    front.remove();
+    expect(saved()).toHaveLength(6);
+    // While writing, the same keys belong to the text. All other keys of the canvas stay there.
+    await type('Und dann?');
+    const canvas = find('.wb-view')!.innerHTML;
+    await key(field(), 'z', undo);
+    for (const name of ['n', 't', '?']) await key(document.body, name);
+    await key(document.body, 'a', undo);
+    for (const name of ['n', '?']) await key(button('Neues Gespräch', chat()!)!, name);
+    expect(find('.wb-view')!.innerHTML).toBe(canvas);
+    expect(saved()).toHaveLength(6);
+    // Somewhere else in the app they mean something else.
+    const elsewhere = document.createElement('p'); document.body.append(elsewhere); onTestFinished(() => elsewhere.remove());
+    await tap(elsewhere);
+    await key(document.body, 'z', undo);
+    expect(saved()).toHaveLength(6);
   });
 
   it('goes on with the conversation and what is still being compared', async () => {

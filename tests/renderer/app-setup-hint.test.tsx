@@ -11,7 +11,7 @@ vi.mock('../../src/renderer/components/BoardView', () => ({ BoardView: () => <di
 vi.mock('../../src/renderer/components/AgentView', () => ({ AgentView: () => <div data-testid="agents">Agents</div> }));
 vi.mock('../../src/renderer/components/TeamPresenceReporter', () => ({ TeamPresenceReporter: () => null }));
 vi.mock('../../src/renderer/components/NotificationCenter', () => ({ NotificationCenter: () => null }));
-vi.mock('../../src/renderer/components/ProjectSettingsView', () => ({ ProjectSettingsView: ({ initialSection }: { initialSection?: string }) => { opened.push(initialSection ?? ''); return <div data-testid="settings">{initialSection}</div>; } }));
+vi.mock('../../src/renderer/components/ProjectSettingsView', () => ({ ProjectSettingsView: ({ initialSection, initialTarget }: { initialSection?: string; initialTarget?: string }) => { opened.push(initialSection ?? ''); return <div data-testid="settings">{initialSection} {initialTarget}</div>; } }));
 
 async function app(kind: SetupHintKind) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -33,7 +33,7 @@ async function app(kind: SetupHintKind) {
   return { mount, settle, setupHints };
 }
 
-it.each<[SetupHintKind, string, string]>([['studio', '[data-testid=settings]', 'rights'], ['commands', '[data-testid=settings]', 'rights'], ['signin', '[data-testid=agents]', 'Agents']])(
+it.each<[SetupHintKind, string, string]>([['studio', '[data-testid=settings]', 'rights .roblox-studio-settings'], ['commands', '[data-testid=settings]', 'rights .claude-command-settings'], ['signin', '[data-testid=agents]', 'Agents']])(
   'leads from the hint about %s to the place where the person changes it', async (kind, place, text) => {
     const f = await app(kind), hint = await f.settle('.setup-hint');
     expect(f.setupHints).toHaveBeenCalledWith({ projectId: 'garden' });

@@ -5,6 +5,7 @@ import { failureText } from '../failure-text';
 import { shownFailure } from '../phrase-book';
 import { sendsMessage } from '../shortcuts';
 import { useUiLanguage } from '../ui-language';
+import { stillThere } from '../whiteboard-proposal-parts';
 import { boardTalks, KEPT_EXCHANGES, openProposal, talkHistory, type BoardExchange } from '../whiteboard-talks';
 import { useWorkspaceText } from '../workspace-language';
 import { agentLabels } from './agent-language';
@@ -71,6 +72,8 @@ export function useWhiteboardTalk({ scope, boardId, where, board, titleOf, look,
   };
   return {
     talk, change, chat, proposal, planning, ready: !!send, ask,
+    /** Saved, and not taken back since. */
+    applies: ({ settled, reply }: BoardExchange) => settled === 'applied' && !!reply && stillThere(reply.proposal, board),
     review: { ...review, discard: () => settle('discarded') }, applied: () => settle('applied'),
     open(plan: boolean) { setPlanning(plan); chat.open(); },
     /** A proposal belongs to the whiteboard it was made for. */
@@ -146,7 +149,7 @@ export function WhiteboardTalk({ talk: state, where, team, free, saving, blocked
           {item.where !== where && <small>{item.where}</small>}</p>
         {item.reply ? <Answer reply={item.reply} withheld={told.withheld} onOpenBox={onOpenBox} />
           : <div role="status" className="team-typing"><i aria-hidden="true"><i /><i /><i /></i><span>{t.answering}</span></div>}
-        {item.settled === 'applied' && <p className="wb-talk-note" role="status">{team ? proposalText.teamApplied + (proposalText.teamUndo && ' ' + proposalText.teamUndo) : proposalText.applied}</p>}
+        {state.applies(item) && <p className="wb-talk-note" role="status">{team ? proposalText.teamApplied + (proposalText.teamUndo && ' ' + proposalText.teamUndo) : proposalText.applied}</p>}
         {item === proposal && !review.open && <p className="wb-talk-note"><button type="button" className="secondary-button" disabled={!free} onClick={() => state.show()}>{t.view}</button>
           {!free && <small>{t.blocked}</small>}</p>}
       </li>)}</ol> : <p className="wb-talk-intro">{t.intro}</p>}

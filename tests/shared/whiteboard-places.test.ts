@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { WhiteboardNode, WhiteboardSection, WhiteboardSnapshot } from '../../src/shared/types';
-import { cardBoxHeight, cardSpot, type Rect } from '../../src/shared/whiteboard-places';
+import { BOARD_TILE, cardBoxHeight, cardSpot, newBoxSpot, type Rect } from '../../src/shared/whiteboard-places';
 import { WHITEBOARD_COLUMN_GAP, WHITEBOARD_COLUMN_PADDING, WHITEBOARD_MAX_POSITION } from '../../src/shared/whiteboard-geometry';
 
 let next = 0;
@@ -96,5 +96,56 @@ describe('a place for a card on the whiteboard', () => {
     const spot = cardSpot(board(), card, { boardId: null, near: { x: WHITEBOARD_MAX_POSITION + 50, y: -WHITEBOARD_MAX_POSITION - 50 } });
     expect(Math.abs(spot.x)).toBeLessThanOrEqual(WHITEBOARD_MAX_POSITION);
     expect(Math.abs(spot.y)).toBeLessThanOrEqual(WHITEBOARD_MAX_POSITION);
+  });
+});
+
+describe('a place for a new box on the whiteboard', () => {
+  const tile = (x = 400 - BOARD_TILE.width / 2, y = 300 - BOARD_TILE.height / 2) => ({ x, y, ...BOARD_TILE });
+  const near = { x: 400, y: 300 };
+  const at = (spot: { x: number; y: number }) => ({ ...tile(), ...spot });
+
+  it('leaves the box where it is wanted while nothing lies there', () => {
+    expect(newBoxSpot(board([box(600, 300)]), tile(), { boardId: null, near })).toBe(null);
+    // Boxes of another level are not in the way.
+    expect(newBoxSpot(board([box(300, 250, { boardId: 'sub' })]), tile(), { boardId: null, near })).toBe(null);
+  });
+
+  it('goes to the closest free place instead of on top of a box, again and again', () => {
+    const state = board([box(280, 250), box(-60, 250)], [area({ x: 0, y: 700 })]), lines = [{ x1: 620, y1: 200, x2: 900, y2: 420 }];
+    for (let i = 0; i < 20; i++) {
+      const spot = newBoxSpot({ ...state, lines: lines as never }, tile(), { boardId: null, near })!;
+      const taken: Rect[] = [...state.nodes.map(node => ({ x: node.x, y: node.y, width: node.width!, height: node.height! })), area({ x: 0, y: 700 }), { x: 620, y: 200, width: 280, height: 220 }];
+      expect(taken.filter(item => meet(item, at(spot)))).toEqual([]);
+      if (!i) expect(Math.hypot(spot.x - tile().x, spot.y - tile().y)).toBeLessThan(260);
+      state.nodes.push(box(spot.x, spot.y, BOARD_TILE));
+    }
+  });
+
+  it('counts the size a box has on the canvas, not only the saved one', () => {
+    const long = box(300, -340, { width: null, height: null }), state = board([long]);
+    expect(newBoxSpot(state, tile(), { boardId: null, near })).toBe(null);
+    const sizes = new Map([[long.id, { width: 260, height: 620 }]]);
+    const spot = newBoxSpot(state, tile(), { boardId: null, near, sizes })!;
+    expect(meet(at(spot), { x: 300, y: -340, width: 260, height: 620 })).toBe(false);
+  });
+
+  it('knows how large an inner whiteboard is before the canvas has measured it', () => {
+    const inner = box(tile().x - 250, tile().y, { width: null, height: null, subBoard: true });
+    // It is wider than a plain box and does not grow with a text.
+    expect(newBoxSpot(board([inner]), tile(), { boardId: null, near })).not.toBe(null);
+    expect(newBoxSpot(board([{ ...inner, x: tile().x, y: tile().y - 140 }]), tile(), { boardId: null, near })).toBe(null);
+  });
+
+  it('stays in the area it is meant for, and goes beside it once that is full', () => {
+    const wanted = tile(1_018, 64), into = { boardId: null, sectionId: 'area' };
+    const state = board([box(1_018, 64, { sectionId: 'area', width: 264, height: 116 })], [area()]);
+    const spot = newBoxSpot(state, wanted, into)!;
+    expect(spot.sectionId).toBe('area');
+    expect(meet(at(spot), { x: 1_018, y: 64, width: 264, height: 116 })).toBe(false);
+    expect(spot.x + BOARD_TILE.width).toBeLessThanOrEqual(1_700);
+    const full = area({ width: 340, height: 220 });
+    const beside = newBoxSpot(board(state.nodes, [full]), wanted, into)!;
+    expect(beside.sectionId).toBeUndefined();
+    expect(meet(at(beside), full)).toBe(false);
   });
 });

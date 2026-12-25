@@ -41,7 +41,7 @@ Oben über der Fläche stehen zwei Knöpfe. **Durchplanen** lässt deinen Agente
 1. Das Gespräch öffnet sich im Chat neben der Fläche. Unter dem Feld steht, wer antwortet. Gesendet wird erst mit dem Klick im Gespräch.
 2. Beim Durchplanen darf das Feld leer bleiben. Ein Wunsch wie „Denk an Gäste ohne Konto“ hilft dem Agenten. Auf einem leeren Whiteboard beschreibst du damit das Ziel.
 3. Hat der Agent Änderungen, siehst du sie sofort auf der Fläche, wie unter **Vorschläge auf der Fläche vergleichen** beschrieben. Gehört viel Neues zu einem Thema, schlägt er dafür ein eigenes Whiteboard mit den Boxen darin vor. Seine Kachel zeigt schon, was hineinkommt.
-4. **Übernehmen** speichert alles zusammen, eine Nachfrage im Gespräch korrigiert den Vorschlag.
+4. **Übernehmen** speichert alles zusammen, Strg Z nimmt es gleich danach wieder zurück. Eine Nachfrage im Gespräch korrigiert den Vorschlag.
 
 Mit gehen der Name des Projekts, die letzten Fragen und Antworten sowie Titel und Texte der Boxen auf der offenen Ebene und in allen Whiteboards darin mit ihren Verbindungen. Zu einer Frage oder einem Wunsch kommen bis zu vier passende Stellen aus dem Projektindex dazu. Beim Durchplanen sind es auch die Titel und Spalten offener Karten, damit nichts doppelt entsteht. Bilder, Dateien, Pfade, Kennungen und Boxen, deren Text nach Zugangsdaten aussieht, bleiben hier. Ist ein Whiteboard zu groß für eine Frage, werden lange Texte gekürzt, und Branchloom nennt die Zahl der Boxen, die nicht mehr hineinpassten.
 
@@ -61,7 +61,7 @@ Ist das Fenster breit genug, rückt ein offener Chat während des Vergleichs neb
 
 ## Whiteboard im Whiteboard
 
-Eine Box kann selbst ein **Whiteboard** sein. Das Werkzeug **Whiteboard** in der Leiste links legt es per Klick oder Ziehen an, danach gibst du ihm gleich einen Namen. Auf der Box siehst du eine kleine Zeichnung davon, was darin liegt. **Öffnen** oder ein Doppelklick führt hinein. Oben steht dann der Weg, zum Beispiel „Whiteboard / Automat / Münzprüfer“. Jeder Name darin und der Pfeil davor führen zurück an genau die Stelle, an der du warst, mit demselben Ausschnitt und der markierten Box. Whiteboards lassen sich bis zu acht Ebenen tief verschachteln.
+Eine Box kann selbst ein **Whiteboard** sein. Das Werkzeug **Whiteboard** in der Leiste links legt es per Klick oder Ziehen an, danach gibst du ihm gleich einen Namen. Beim Klick kommt es auf einen freien Platz nahe der Mitte. Auf der Box siehst du eine kleine Zeichnung davon, was darin liegt. **Öffnen** oder ein Doppelklick führt hinein. Oben steht dann der Weg, zum Beispiel „Whiteboard / Automat / Münzprüfer“. Jeder Name darin und der Pfeil davor führen zurück an genau die Stelle, an der du warst, mit demselben Ausschnitt und der markierten Box. Whiteboards lassen sich bis zu acht Ebenen tief verschachteln.
 
 Boxen, Bereiche, Linien und Verbindungen gehören zu der Ebene, auf der du sie anlegst. Verbindungen über zwei Ebenen gibt es nicht. **Box finden** sucht auf allen Ebenen und zeigt den Weg dazu. **Board-Karten** und **Git-Struktur ansehen** gibt es auf der obersten Ebene.
 

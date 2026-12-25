@@ -3,10 +3,13 @@ import { WHITEBOARD_COLUMN_GAP, WHITEBOARD_COLUMN_PADDING, WHITEBOARD_COLUMN_TOP
 import { whiteboardLevel } from './whiteboard-levels';
 
 export interface Rect { x: number; y: number; width: number; height: number }
+export interface Size { width: number; height: number }
 export interface CardSpot { x: number; y: number; width: number; sectionId?: string; boardId?: string }
 
 export const CARD_BOX_WIDTH = 288;
 export const CARD_BOX_GAP = 32;
+/** How large the tile of an inner whiteboard is drawn. */
+export const BOARD_TILE: Size = { width: 264, height: 116 };
 /** From the edge of an area to its boxes. The title of the area is above them. */
 const AREA_SIDE = 18, AREA_TOP = 64;
 /** An empty level starts here. */
@@ -29,6 +32,7 @@ export function columnEnd(board: Pick<WhiteboardSnapshot, 'nodes'>, section: Whi
 
 /** What a box covers. One without a saved height grows with its text, so it gets some more room. */
 export function boxRect(node: WhiteboardNode): Rect {
+  if (node.subBoard) return { x: node.x, y: node.y, width: node.width ?? BOARD_TILE.width, height: node.height ?? BOARD_TILE.height };
   const size = whiteboardColumnNodeSize(node);
   return { x: node.x, y: node.y, width: size.width,
     height: node.height ?? (node.reference?.kind === 'card' ? cardBoxHeight(node.title) : Math.max(240, size.height)) };
@@ -55,7 +59,7 @@ function freePlace(wanted: Rect, taken: readonly Rect[]) {
 }
 
 /** Row by row from the top left. Nothing if the area has no room left. */
-function placeInside(area: Rect, size: { width: number; height: number }, taken: readonly Rect[]) {
+function placeInside(area: Rect, size: Size, taken: readonly Rect[]) {
   const right = area.x + area.width - AREA_SIDE, bottom = area.y + area.height - AREA_SIDE;
   for (let y = area.y + AREA_TOP; y + size.height <= bottom; y += CARD_BOX_GAP / 2)
     for (let x = area.x + AREA_SIDE; x + size.width <= right; x += CARD_BOX_GAP / 2)
@@ -63,26 +67,42 @@ function placeInside(area: Rect, size: { width: number; height: number }, taken:
   return null;
 }
 
-/** Where a card finds room without covering anything. An area or a column under the wanted point takes it in. */
-export function cardSpot(whole: Pick<WhiteboardSnapshot, 'nodes' | 'edges' | 'sections'> & { lines?: readonly WhiteboardFreeLine[] }, card: { title: string },
-  target: { boardId: string | null; sectionId?: string | null; near?: { x: number; y: number }; /** Nobody can put anything into an area of a team. */ columnsOnly?: boolean }): CardSpot {
+type Board = Pick<WhiteboardSnapshot, 'nodes' | 'edges' | 'sections'> & { lines?: readonly WhiteboardFreeLine[] };
+interface Target {
+  boardId: string | null; sectionId?: string | null; near?: { x: number; y: number };
+  /** Nobody can put anything into an area of a team. */ columnsOnly?: boolean;
+  /** What the canvas has measured. Text makes a box taller than the board knows. */ sizes?: ReadonlyMap<string, Size>;
+}
+const covered = (nodes: readonly WhiteboardNode[], { sizes }: Target) => nodes.map(node => ({ ...boxRect(node), ...sizes?.get(node.id) }));
+
+/** Where a box finds room without covering anything. An area or a column under the wanted point takes it in. */
+function boxSpot(whole: Board, size: Size, target: Target): CardSpot {
   const level = whiteboardLevel(whole, target.boardId);
   const sections = level.sections ?? [];
   const onLevel = target.boardId ? { boardId: target.boardId } : {};
   const section = target.sectionId ? sections.find(item => item.id === target.sectionId)
     : target.near && [...sections].reverse().find(item => within(target.near!, item) && (!target.columnsOnly || item.layout === 'column'));
   if (section?.layout === 'column') return { ...columnEnd(level, section), width: section.width - 2 * WHITEBOARD_COLUMN_PADDING, sectionId: section.id, ...onLevel };
-  const height = cardBoxHeight(card.title);
-  const boxes = level.nodes.map(boxRect);
+  const boxes = covered(level.nodes, target);
   if (section) {
-    const width = Math.min(CARD_BOX_WIDTH, section.width - 2 * AREA_SIDE);
-    const place = placeInside(section, { width, height }, boxes);
+    const width = Math.min(size.width, section.width - 2 * AREA_SIDE);
+    const place = placeInside(section, { width, height: size.height }, boxes);
     if (place) return { x: saved(place.x), y: saved(place.y), width, sectionId: section.id, ...onLevel };
   }
   const taken = [...boxes, ...sections, ...(level.lines ?? []).map(lineRect)];
   const first = section ? { x: section.x + section.width + CARD_BOX_GAP, y: section.y }
-    : target.near ? { x: target.near.x - CARD_BOX_WIDTH / 2, y: target.near.y - height / 2 }
+    : target.near ? { x: target.near.x - size.width / 2, y: target.near.y - size.height / 2 }
       : taken.length ? { x: Math.min(...taken.map(item => item.x)), y: Math.min(...taken.map(item => item.y)) } : { x: START, y: START };
-  const place = freePlace({ ...first, width: CARD_BOX_WIDTH, height }, taken);
-  return { x: saved(place.x), y: saved(place.y), width: CARD_BOX_WIDTH, ...onLevel };
+  const place = freePlace({ ...first, ...size }, taken);
+  return { x: saved(place.x), y: saved(place.y), width: size.width, ...onLevel };
+}
+
+export const cardSpot = (whole: Board, card: { title: string }, target: Target): CardSpot =>
+  boxSpot(whole, { width: CARD_BOX_WIDTH, height: cardBoxHeight(card.title) }, target);
+
+/** Another place for a new box that would come to lie on one that is there. Nothing if the wanted place is free. */
+export function newBoxSpot(whole: Board, wanted: Rect, target: Target): CardSpot | null {
+  const { width, height } = wanted;
+  const here = covered(whiteboardLevel(whole, target.boardId).nodes, target);
+  return here.some(item => near(wanted, item, CARD_BOX_GAP / 2)) ? boxSpot(whole, { width, height }, target) : null;
 }

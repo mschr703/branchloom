@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useId, useLayoutEffect, useRef,
 import { createPortal } from 'react-dom';
 import { MessageCircle, PanelsTopLeft, X } from 'lucide-react';
 import { useUiLanguage } from '../ui-language';
+import { isWhiteboardStep } from './WhiteboardShortcuts';
 import './whiteboard-chat.css';
 
 const strings = {
@@ -72,7 +73,7 @@ export function WhiteboardChatFrame({ chat, label, context, close, onClose, chil
     if (chat.target) focusChat(first.current);
   }, [chat.target]);
   return chat.target && createPortal(<section className="wb-chat-private" aria-label={label} ref={first}
-    onKeyDown={event => { if (event.key !== 'Escape') event.stopPropagation(); }}>
+    onKeyDown={event => { if (event.key !== 'Escape' && !isWhiteboardStep(event)) event.stopPropagation(); }}>
     <div className="wb-chat-context">
       <PanelsTopLeft size={15} aria-hidden />
       {context}

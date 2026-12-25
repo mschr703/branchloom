@@ -18,6 +18,10 @@ export function keepMeasured(before: readonly Node[], next: Node[]): Node[] {
   return next.map(node => { const measured = node.measured ?? sizes.get(node.id); return measured ? { ...node, measured } : node; });
 }
 
+/** How large the canvas really draws its boxes. */
+export const measuredSizes = (nodes: readonly Node[]) => new Map(nodes.flatMap(({ id, measured: { width, height } = {} }) =>
+  width && height ? [[id, { width, height }] as const] : []));
+
 /** Boxes glide to a new saved place, for example after undo or a drop into a column.
  * The next input ends the glide, and nothing glides under a pressed pointer. */
 export function useCanvasGlide(canvas: RefObject<HTMLElement | null>, spots: readonly Spot[]) {

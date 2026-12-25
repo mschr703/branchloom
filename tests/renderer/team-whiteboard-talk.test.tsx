@@ -83,7 +83,7 @@ async function open({ managed = true, extra = {}, shown = (board: TeamWhiteboard
     const chat = useWhiteboardChatHost(projectId, visible, () => { setVisible(true); return true; }, () => setVisible(false));
     return <WhiteboardChat.Provider value={chat.bridge}><CardChatLayout.Provider value={beside}>
       {page === 'whiteboard' && <TeamSharedWhiteboard workspaceId="w" projectId={projectId} memberId={memberId} board={null} canEdit projectMembers={null} {...extra} />}</CardChatLayout.Provider>
-      <aside ref={chat.setSlot} /></WhiteboardChat.Provider>;
+      <dialog open className="project-chat-layer side"><div ref={chat.setSlot} /></dialog></WhiteboardChat.Provider>;
   }
   const beside = { shareFocus: true }, host = document.createElement('div'); document.body.append(host);
   const view = createRoot(host);
@@ -136,6 +136,7 @@ describe('talking with an agent about the shared whiteboard', () => {
     expect(find('.team-wb-inspector')).toBeNull();
     expect(chat()!.querySelector('.wb-proposal')!.textContent).toContain('Bleibt ein Entwurf');
     expect(sent).toEqual([]);
+    await act(async () => { button('Übernehmen · 3', chat()!)!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })); });
     await press(button('Übernehmen · 3', chat()!));
     await vi.waitFor(() => expect(chat()!.querySelector('.wb-proposal')).toBeNull());
     expect(sent).toEqual([{ kind: 'change-set', changes: till.changes }]);
@@ -143,8 +144,14 @@ describe('talking with an agent about the shared whiteboard', () => {
     expect(chat()!.querySelector('.wb-talk-thread')!.textContent).toContain('Alle im Projekt sehen die Änderung.');
     // Once is enough.
     expect(find('.team-shared-whiteboard')!.textContent).not.toContain('Alle im Projekt sehen die Änderung.');
-    await act(async () => { find('.team-shared-whiteboard')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', code: 'KeyZ', ctrlKey: true, bubbles: true, cancelable: true })); });
+    // The keys work right away, without a click on the canvas first.
+    const key = (name: string) => act(async () => { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: name, ctrlKey: true, bubbles: true, cancelable: true })); });
+    await key('z');
     await vi.waitFor(() => expect(titles()).toEqual(['Stadt', 'Automat', 'Einwurf']));
+    await vi.waitFor(() => expect(chat()!.querySelector('.wb-talk-thread')!.textContent).not.toContain('Alle im Projekt sehen die Änderung.'));
+    await key('y');
+    await vi.waitFor(() => expect(titles()).toHaveLength(6));
+    await vi.waitFor(() => expect(chat()!.querySelector('.wb-talk-thread')!.textContent).toContain('Alle im Projekt sehen die Änderung.'));
   });
 
   it('asks the own agent without a manager, and takes a conversation to another one only on request', async () => {

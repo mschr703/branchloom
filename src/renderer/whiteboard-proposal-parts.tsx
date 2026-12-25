@@ -166,6 +166,20 @@ export function fitsBoard(changes: readonly WhiteboardChange[], board: ProposalB
   });
 }
 
+/** Whether anything of a set that was saved is still on the board. Taking it back leaves nothing of it. */
+export function stillThere(changes: readonly WhiteboardChange[], { nodes, edges, whole }: ProposalBoard): boolean {
+  const items = new Map([...whole?.nodes ?? [], ...whole?.edges ?? [], ...whole?.sections ?? [], ...nodes, ...edges].map(item => [item.id, item]));
+  return changes.some(change => {
+    const item = items.get(change.id);
+    if (change.kind === 'delete-node' || change.kind === 'delete-edge') return !item;
+    if (!item || !('base' in change)) return !!item;
+    return Object.entries(change.base).some(([key, before]) => {
+      const after = change[key as keyof typeof change] ?? null;
+      return !Object.is(after, before) && Object.is(item[key as keyof typeof item] ?? null, after);
+    });
+  });
+}
+
 /** Everything as it would be afterwards, for the small drawings on the tiles. Only where the edits reach into other levels. */
 export function proposedWhole(changes: readonly WhiteboardChange[], board: ProposalBoard): WhiteboardSnapshot | null {
   const { whole } = board;

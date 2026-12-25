@@ -9,9 +9,9 @@ import type { StudioAPI } from '../../src/shared/types';
 import { MAX_WHITEBOARD_DEPTH } from '../../src/shared/whiteboard-levels';
 
 type Camera = { x: number; y: number; zoom: number };
-type FlowNode = { id: string; className?: string; selected?: boolean; data: { label?: React.ReactNode } };
+type FlowNode = { id: string; className?: string; selected?: boolean; position: { x: number; y: number }; data: { label?: React.ReactNode } };
 type Drag = (event: { clientX: number; clientY: number }, node: object) => void;
-const flow = vi.hoisted(() => ({ camera: { x: 0, y: 0, zoom: 1 } as Camera, fits: [] as unknown[], drag: null as unknown as { over: Drag; drop: Drag; nodes: FlowNode[] } }));
+const flow = vi.hoisted(() => ({ camera: { x: 0, y: 0, zoom: 1 } as Camera, fits: [] as unknown[], centers: [] as Array<{ x: number; y: number }>, drag: null as unknown as { over: Drag; drop: Drag; nodes: FlowNode[] } }));
 
 vi.mock('@xyflow/react', async importOriginal => {
   const React = await import('react');
@@ -27,6 +27,7 @@ vi.mock('@xyflow/react', async importOriginal => {
         fitView: async (options: unknown) => { flow.fits.push(options); flow.camera = { x: -1, y: -1, zoom: .5 }; return true; },
         getViewport: () => flow.camera, setViewport: async (next: Camera) => { flow.camera = { x: next.x, y: next.y, zoom: next.zoom }; return true; },
         getInternalNode: () => ({ measured: { width: 220, height: 90 } }), getNode: (id: string) => ({ id }),
+        flowToScreenPosition: (point: object) => point, getZoom: () => 1, setCenter: async (x: number, y: number) => { flow.centers.push({ x, y }); return true; },
         screenToFlowPosition: ({ x, y }: { x: number; y: number }) => ({ x, y }) }); }, [onInit]);
       return <div className="react-flow"><div className="react-flow__renderer">
         <button type="button" data-testid="pane" onClick={onPaneClick} />
@@ -111,7 +112,7 @@ async function open(fill: (add: (title: string, extra?: object) => string, proje
 
 describe('sub-boards on the local Whiteboard', () => {
   it('offers a whiteboard inside the whiteboard right in the rail, by click and by drag', async () => {
-    const { host, box, press, nodes, path, button } = await open(add => { add('Stadt'); });
+    const { host, box, press, nodes, path, button } = await open(add => { add('Stadt'); add('Kino', { x: 800, y: 420 }); });
     const tool = host.querySelector<HTMLButtonElement>('.sketch-shortcuts [data-tool="board"]')!;
     expect(tool.getAttribute('aria-label')).toBe('Whiteboard hinzufügen');
     expect(tool.querySelector('.sketch-name')!.textContent).toBe('Whiteboard');
@@ -123,8 +124,72 @@ describe('sub-boards on the local Whiteboard', () => {
       dataTransfer: { files: [], types: ['application/x-branchloom-whiteboard-shape'], getData: (type: string) => type.includes('shape') ? 'board' : '' } });
     await act(async () => { host.querySelector('.wb-canvas')!.dispatchEvent(event); }); await wait();
     expect(nodes().filter(node => node.subBoard).map(node => node.title)).toEqual(['Neues Whiteboard', 'Neues Whiteboard 2']);
+    // Where it was dropped, even on another box.
+    expect(nodes().find(node => node.title === 'Neues Whiteboard 2')).toMatchObject({ x: 768, y: 450 });
     expect(path()).toBeNull();
     expect(button('Rückgängig')).toBeTruthy();
+  });
+
+  it('puts a new whiteboard and every other new box beside what is there, and follows it', async () => {
+    // The middle of the view is taken.
+    const { host, press, nodes } = await open(add => { add('Stadt', { x: 350, y: 190, width: 220, height: 120 }); });
+    type Box = { x: number; y: number; width?: number | null; height?: number | null };
+    const meet = (a: Box, b: Box) => a.x < b.x + (b.width ?? 264) && b.x < a.x + (a.width ?? 264) && a.y < b.y + (b.height ?? 116) && b.y < a.y + (a.height ?? 116);
+    const free = (box: Box, others: Box[]) => others.filter(other => meet(box, other)).length === 0;
+    // The canvas has a size here. Otherwise everything would be out of sight.
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, right: 900, bottom: 500, width: 900, height: 500, x: 0, y: 0, toJSON: () => null });
+    onTestFinished(() => { vi.restoreAllMocks(); });
+    const followed = (box: Box) => {
+      const { width, height } = { width: box.width ?? 264, height: box.height ?? 116 };
+      // Its text is typed on the box. So the view moves as soon as a part of it would be out of sight.
+      const hidden = box.x < 100 || box.x + width > 860 || box.y < 0 || box.y + height > 500;
+      expect([...new Set(flow.centers.map(({ x, y }) => x + ' ' + y))]).toEqual(hidden ? [(box.x + width / 2) + ' ' + (box.y + height / 2)] : []);
+      return hidden;
+    };
+    const moved: boolean[] = [];
+    for (let i = 0; i < 4; i++) {
+      const before = nodes(); flow.centers.length = 0;
+      await press(host.querySelector<HTMLElement>('.sketch-shortcuts [data-tool="board"]')!);
+      const made = nodes().find(node => !before.some(({ id }) => id === node.id))!;
+      expect(free(made, before)).toBe(true);
+      moved.push(followed(made));
+      await act(async () => { host.querySelector<HTMLTextAreaElement>('.wb-node-board textarea')!.blur(); });
+    }
+    expect(new Set(moved).size).toBe(2);
+    flow.centers.length = 0;
+    await press(host.querySelector<HTMLElement>('.sketch-shortcuts [data-tool="note"]')!);
+    const { position } = flow.drag.nodes.find(node => node.id === 'whiteboard-unsaved-draft')!;
+    expect(free({ ...position, width: 222, height: 110 }, nodes())).toBe(true);
+    followed({ ...position, width: 222, height: 110 });
+  });
+
+  it('puts an image beside what is there too, and a note into the free part of the chosen area', async () => {
+    const { host, store, projectId, studio, press } = await open((add, projectId, store) => {
+      add('Stadt', { x: -100, y: -40, width: 220, height: 120 });
+      const area = createWhiteboardSection(store, { projectId, title: 'Bereich', x: 1000, y: 0 });
+      add('Automat', { x: area.x + 18, y: area.y + 64, width: 260, height: 120, sectionId: area.id });
+    });
+    studio.chooseWhiteboardImage = vi.fn(async () => null);
+    await press(host.querySelector<HTMLElement>('.sketch-shortcuts [data-tool="image"]')!);
+    const [image] = vi.mocked(studio.chooseWhiteboardImage).mock.calls[0]!;
+    // Clear of the box in the middle, with the size of an image.
+    expect(image.x >= 120 || image.x + 240 <= -100 || image.y >= 80 || image.y + 300 <= -40).toBe(true);
+    // A dropped one stays where it was dropped.
+    const file = { type: 'image/png', size: 40, arrayBuffer: async () => new ArrayBuffer(40) };
+    await act(async () => { host.querySelector('.wb-canvas')!.dispatchEvent(Object.assign(new MouseEvent('drop', { bubbles: true, cancelable: true, clientX: 10, clientY: 20 }),
+      { dataTransfer: { files: [file], types: ['Files'], getData: () => '' } })); }); await wait();
+    expect(vi.mocked(studio.chooseWhiteboardImage).mock.calls[1]![0]).toMatchObject({ x: -140, y: -80 });
+    await press(host.querySelector<HTMLElement>('[data-id^="whiteboard-section:"]')!);
+    await press(host.querySelector<HTMLElement>('.sketch-shortcuts [data-tool="image"]')!);
+    // There is no room for an image in this area. It comes to lie next to it and does not belong to it.
+    const [beside] = vi.mocked(studio.chooseWhiteboardImage).mock.calls[2]!;
+    expect(beside.x >= 1340 || beside.x + 240 <= 1000 || beside.y >= 400 || beside.y + 300 <= 0).toBe(true);
+    expect(beside.sectionId ?? null).toBeNull();
+    await press(host.querySelector<HTMLElement>('.sketch-shortcuts [data-tool="note"]')!);
+    const { position: { x, y } } = flow.drag.nodes.find(node => node.id === 'whiteboard-unsaved-draft')!;
+    const area = whiteboardSnapshot(store, projectId).sections![0]!;
+    expect(x >= area.x && y >= area.y && x + 222 <= area.x + area.width && y + 110 <= area.y + area.height).toBe(true);
+    expect(x >= area.x + 278 || y >= area.y + 184).toBe(true);
   });
 
   it('shows on the tile what lies inside, and follows every change', async () => {

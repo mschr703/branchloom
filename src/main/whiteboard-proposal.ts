@@ -4,7 +4,7 @@ import { proposedNode } from '../shared/whiteboard-card-places';
 import { MAX_WHITEBOARD_CHANGES, WHITEBOARD_CHANGES_UNSUPPORTED, type WhiteboardChange } from '../shared/whiteboard-changes';
 import { WHITEBOARD_COLUMN_PADDING, WHITEBOARD_MAX_POSITION, WHITEBOARD_SECTION_MAX_HEIGHT, whiteboardColumnNodeSize } from '../shared/whiteboard-geometry';
 import { MAX_WHITEBOARD_DEPTH, whiteboardPath } from '../shared/whiteboard-levels';
-import { cardSpot, columnEnd, lineRect } from '../shared/whiteboard-places';
+import { BOARD_TILE, cardSpot, columnEnd, lineRect } from '../shared/whiteboard-places';
 import { outerFirst } from './whiteboard-changes';
 
 const SHAPES: readonly WhiteboardNodeShape[] = ['card', 'step', 'decision', 'terminator', 'document', 'data', 'note', 'text'];
@@ -106,7 +106,7 @@ function newPlaces(items: readonly Item[], added: ReadonlyMap<string, string>, s
 /** About what a box covers once its text is in it. The canvas shows three lines of a description. */
 function drawnSize(node: WhiteboardNode): { width: number; height: number } {
   const { width, height } = whiteboardColumnNodeSize(node);
-  if (node.subBoard) return { width: node.width ?? 264, height: node.height ?? 116 };
+  if (node.subBoard) return { width: node.width ?? BOARD_TILE.width, height: node.height ?? BOARD_TILE.height };
   if (node.height || (node.contentKind ?? 'plain') !== 'plain') return { width, height };
   const letters = Math.max(12, Math.floor((width - 36) / 7.5));
   return { width, height: Math.max(height, 56 + Math.ceil(node.title.length / letters) * 22 + Math.min(3, Math.ceil(node.description.length / letters)) * 19) };

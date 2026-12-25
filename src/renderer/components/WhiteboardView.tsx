@@ -14,7 +14,7 @@ import { WhiteboardProposal, useProposalView, useWhiteboardProposal } from './Wh
 import { sketchChanges, type SketchRequest } from '../chat-sketch-layout';
 import { useProposalText } from './whiteboard-proposal-language';
 import { WHITEBOARD_CHANGES_CONFLICT } from '../../shared/whiteboard-changes';
-import { CARD_BOX_WIDTH, cardBoxHeight, cardSpot } from '../../shared/whiteboard-places';
+import { BOARD_TILE, CARD_BOX_WIDTH, cardBoxHeight, cardSpot, newBoxSpot } from '../../shared/whiteboard-places';
 import { useWhiteboardHints } from './whiteboard-tool-language';
 import { WhiteboardBoardMap } from './WhiteboardBoardMap';
 import { besideInbox, cardDragType, useWhiteboardInbox, WhiteboardInbox, WhiteboardInboxButton } from './WhiteboardInbox';
@@ -48,7 +48,7 @@ import { RepoMapPreview } from './RepoMapPreview';
 import { repoMapOverview } from '../repo-map-overview';
 import { discussionNotePosition } from '../whiteboard-selection';
 import { useSectionNames } from '../whiteboard-names';
-import { keepMeasured, useBesideDetails, useCanvasGlide, useSoftSwap, motionTime } from '../whiteboard-motion';
+import { keepMeasured, measuredSizes, useBesideDetails, useCanvasGlide, useSoftSwap, motionTime } from '../whiteboard-motion';
 import { useWhiteboardFull } from '../whiteboard-full';
 import { discussionConnectionsCurrent, discussionIdeaSourceState, discussionSourceState, stageWhiteboardRevision, type StagedWhiteboardRevision, type WhiteboardRevisionParts } from '../whiteboard-proposal';
 import { WhiteboardImpactResult } from './WhiteboardImpactResult';
@@ -958,19 +958,28 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
     return flowApi.current?.screenToFlowPosition(dropPoint ?? { x: rect.left + (rect.width - inspectorWidth) / 2, y: rect.top + rect.height / 2 });
   }
 
-  function placeFor(dropPoint: { x: number; y: number } | undefined, width: number, into?: WhiteboardSection) {
+  /** A free place close to the wanted one, if a box already lies there. */
+  function freePlace(wanted: { x: number; y: number; width: number; height: number }, sectionId: string | undefined, near: { x: number; y: number } | undefined) {
+    return newBoxSpot(wholeWithLines, wanted, { boardId, sectionId, near, sizes: measuredSizes(flowNodes) });
+  }
+
+  /** Where a new box goes. It covers another one only if the person dropped it there. `moved`: that is not the middle of the view. */
+  function placeFor(dropPoint: { x: number; y: number } | undefined, width: number, into?: WhiteboardSection, height = 110) {
     const index = board.nodes.length;
     const center = canvasPoint(dropPoint);
     const section = into ?? (!dropPoint ? board.sections?.find((item) => item.id === selectedSectionId) : undefined);
-    const placement = section?.layout === 'column' ? { ...columnEnd(board, section), id: section.id }
+    const column = section?.layout === 'column' ? { ...columnEnd(board, section), id: section.id }
       : center && !section ? columnDrop(board, center) : null;
+    if (column) return { place: { x: column.x, y: column.y, sectionId: column.id }, inColumn: true, moved: false };
     const x = section ? section.x + 18 : center ? Math.round(center.x - width / 2) : (index % 3) * 260;
     const y = section ? section.y + 64 : center ? Math.round(center.y - 50) : Math.floor(index / 3) * 180;
-    return { x: placement?.x ?? x, y: placement?.y ?? y, sectionId: placement?.id ?? section?.id ?? sectionAt(x, y, width), inColumn: Boolean(placement) };
+    const free = dropPoint ? null : freePlace({ x, y, width, height }, section?.id, center);
+    return { place: free ? { x: free.x, y: free.y, sectionId: free.sectionId ?? null } : { x, y, sectionId: section?.id ?? sectionAt(x, y, width) }, inColumn: false, moved: !!free };
   }
 
-  function addNode(shape: WhiteboardNodeShape = 'card', dropPoint?: { x: number; y: number }, width = 222, into?: WhiteboardSection) {
-    const { inColumn, ...place } = placeFor(dropPoint, width, into);
+  function addNode(shape: WhiteboardNodeShape = 'card', dropPoint?: { x: number; y: number }, width = 222, into?: WhiteboardSection, height = 110) {
+    const { place, inColumn, moved } = placeFor(dropPoint, width, into, height);
+    if (moved) followBox({ ...place, width, height });
     setEditing('');
     setNewNodeDraft({ ...emptyDraft(), shape, projectId, clientId: crypto.randomUUID(), title: '', ...place,
       widthText: inColumn ? String(WHITEBOARD_COLUMN_WIDTH - 2 * WHITEBOARD_COLUMN_PADDING) : '', heightText: '' });
@@ -982,8 +991,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
   /** A sub-board exists at once, like a column. Its name is ready to be overwritten. */
   async function addSubBoard(dropPoint?: { x: number; y: number }) {
     if (snapshot.team || busy || loading || freeLineDraft || !leaveNewDraft() || !mayLeaveNode()) return;
-    const { inColumn, ...place } = placeFor(dropPoint, 264);
-    if (!dropPoint && !inColumn) while (board.nodes.some(node => Math.abs(node.x - place.x) < 24 && Math.abs(node.y - place.y) < 24)) { place.x += 32; place.y += 32; }
+    const { width, height } = BOARD_TILE, { place, moved } = placeFor(dropPoint, width, undefined, height);
     const count = board.nodes.filter(node => node.subBoard && node.title.startsWith(levelText.moveNew)).length;
     const title = levelText.moveNew + (count ? ' ' + (count + 1) : '');
     setToolPaletteOpen(false);
@@ -996,6 +1004,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
       setBoard(current => ({ ...current, nodes: [...current.nodes, created] }));
       setSelected(created.id); setSelectedSectionId(null); setSelectedEdge(null); setSelectedFreeLineId(null);
       editAll(created.id, title);
+      if (moved) followBox({ ...place, width, height });
     });
   }
 
@@ -1006,7 +1015,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
 
   function addChecklistNode(dropPoint?: { x: number; y: number }) {
     const width = 340;
-    addNode('note', dropPoint, width);
+    addNode('note', dropPoint, width, undefined, 220);
     setNewNodeDraft((current) => current ? { ...current, title: '', contentKind: 'checklist', checklistItems: [], widthText: String(width) } : null);
   }
 
@@ -1022,7 +1031,9 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
     try {
       const column = section?.layout === 'column' ? { ...columnEnd(board, section), id: section.id }
         : point && !section ? columnDrop(board, point) : null;
-      const placement = { projectId, x: column?.x ?? x, y: column?.y ?? y, sectionId: column?.id ?? section?.id ?? sectionAt(x, y), ...onLevel };
+      const size = whiteboardColumnNodeSize({ contentKind: 'image' });
+      const free = dropPoint || column ? null : freePlace({ x, y, ...size }, section?.id, point);
+      const placement = { projectId, x: (column ?? free)?.x ?? x, y: (column ?? free)?.y ?? y, sectionId: free ? free.sectionId : column?.id ?? section?.id ?? sectionAt(x, y), ...onLevel };
       const transferredPng = file ? new Uint8Array(await file.arrayBuffer()) : undefined;
       if (transferredPng && (transferredPng.byteLength !== file?.size || transferredPng.byteLength > MAX_WHITEBOARD_IMAGE_SOURCE_BYTES))
         throw new Error(tx('Wähle eine einzelne PNG-Datei bis 4 MiB.'));
@@ -1032,6 +1043,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
       await reload();
       if (latestProjectId.current !== projectId) return;
       setSelected(created.id); setSelectedSectionId(null); setSelectedEdge(null); setSelectedFreeLineId(null);
+      if (free) followBox({ ...free, ...size });
     } catch (reason) { if (latestProjectId.current === projectId) setError(message(reason)); }
     finally { if (latestProjectId.current === projectId) setBusy(false); }
   }
@@ -1077,7 +1089,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
     const point = canvasPoint(dropPoint);
     const into = dropPoint && point ? subBoardAt(point) : null;
     const exact = dropPoint && !into && placeFor(dropPoint, CARD_BOX_WIDTH);
-    const spot = exact ? { ...exact, width: exact.inColumn ? WHITEBOARD_COLUMN_WIDTH - 2 * WHITEBOARD_COLUMN_PADDING : CARD_BOX_WIDTH, ...onLevel }
+    const spot = exact ? { ...exact.place, width: exact.inColumn ? WHITEBOARD_COLUMN_WIDTH - 2 * WHITEBOARD_COLUMN_PADDING : CARD_BOX_WIDTH, ...onLevel }
       : cardSpot(wholeWithLines, card, { boardId: into ?? boardId, ...(!into && { sectionId: selectedSectionId, near: point }) });
     setBusy(true); setError(''); setPlacedCard(null);
     let failure = '', id = '';
@@ -1103,6 +1115,11 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
     const p = api?.flowToScreenPosition?.(point);
     if (api && canvas && p && (p.x < free.left + 100 || p.x > canvas.right - 40 || p.y < canvas.top || p.y > canvas.bottom))
       void api.setCenter(center.x - (free.left - canvas.left) / 2 / api.getZoom(), center.y, { zoom: api.getZoom(), duration: motionTime(180) });
+  }
+
+  /** A new box gets its text where it lies, so all of it has to be in sight. */
+  function followBox({ x, y, width, height }: { x: number; y: number; width: number; height: number }) {
+    for (const corner of [{ x, y }, { x: x + width, y: y + height }]) follow(corner, { x: x + width / 2, y: y + height / 2 });
   }
 
   function dropOnCanvas(event: React.DragEvent<HTMLDivElement>) {

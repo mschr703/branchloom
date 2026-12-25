@@ -5,14 +5,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { act, type ComponentType, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { TeamWhiteboardOperation, TeamWhiteboardSnapshot, TeamWhiteboardWindowEvent } from '../../src/shared/team-whiteboard';
 
 type Camera = { x: number; y: number; zoom: number };
-type FlowNode = { id: string; type?: string; className?: string; selected?: boolean; data: object };
+type FlowNode = { id: string; type?: string; className?: string; selected?: boolean; position: { x: number; y: number }; data: object };
 type Drag = (event: object, node: { id: string; position: { x: number; y: number } }, dragged: object[]) => void;
 type Fit = { nodes?: Array<{ id: string }> };
-const flow = vi.hoisted(() => ({ camera: { x: 0, y: 0, zoom: 1 } as Camera, fits: [] as Fit[],
+const flow = vi.hoisted(() => ({ camera: { x: 0, y: 0, zoom: 1 } as Camera, fits: [] as Fit[], centers: [] as Array<{ x: number; y: number }>, nodes: [] as FlowNode[],
   drop: (() => undefined) as Drag, over: (() => undefined) as Drag, choose: (() => undefined) as (ids: string[]) => void }));
 vi.mock('@xyflow/react', async importOriginal => {
   const React = await import('react');
@@ -23,7 +23,7 @@ vi.mock('@xyflow/react', async importOriginal => {
     useNodesStore: () => '', useViewportStore: () => '', NodeToolbar: ({ children }: { children: ReactNode }) => children,
     ReactFlow: ({ nodes, nodeTypes, edges, children, onInit, onNodeClick, onPaneClick, onNodeDrag, onNodeDragStop, onSelectionChange, onNodesChange }: { onNodeDrag: Drag; onNodeDragStop: Drag; onSelectionChange: (chosen: { nodes: FlowNode[] }) => void; onNodesChange: (changes: object) => void; nodes: FlowNode[]; edges: Array<{ id: string; className?: string }>; children: ReactNode; nodeTypes: Record<string, ComponentType<{ id: string; data: object }>>;
       onInit: (api: unknown) => void; onNodeClick: (event: unknown, node: FlowNode) => void; onPaneClick: (event: unknown) => void }) => {
-      flow.drop = onNodeDragStop; flow.over = onNodeDrag;
+      flow.drop = onNodeDragStop; flow.over = onNodeDrag; flow.nodes = nodes;
       flow.choose = ids => onNodesChange(new NodeChangeset(nodes.filter(node => !!node.selected !== ids.includes(node.id)).map(({ id }) => ({ type: 'select' as const, id, selected: ids.includes(id) }))));
       // Like the real canvas: it knows new boxes one turn later, and repeats its selection whenever the handler is a new one.
       const [chosen, setChosen] = React.useState<FlowNode[]>([]);
@@ -33,6 +33,7 @@ vi.mock('@xyflow/react', async importOriginal => {
         fitView: async (options: Fit) => { flow.fits.push(options); flow.camera = { x: -1, y: -1, zoom: .5 }; return true; },
         getViewport: () => flow.camera, setViewport: async (next: Camera) => { flow.camera = { x: next.x, y: next.y, zoom: next.zoom }; return true; },
         getInternalNode: () => ({ measured: { width: 220, height: 90 } }), getNode: (id: string) => ({ id }),
+        flowToScreenPosition: (point: object) => point, getZoom: () => 1, setCenter: async (x: number, y: number) => { flow.centers.push({ x, y }); return true; },
         screenToFlowPosition: (point: object) => point }); }, []);
       return <div className="react-flow"><div className="react-flow__renderer"><button type="button" data-testid="pane" onClick={onPaneClick} />
         {nodes.map(node => { const Type = nodeTypes[node.type!]!; return <div key={node.id} data-id={node.id} className={'react-flow__node ' + (node.className ?? '') + (node.selected ? ' selected' : '')}
@@ -100,7 +101,7 @@ async function open(extra: object = {}) {
 }
 
 beforeEach(() => {
-  flow.camera = { x: 0, y: 0, zoom: 1 }; flow.fits = [];
+  flow.camera = { x: 0, y: 0, zoom: 1 }; flow.fits = []; flow.centers = [];
   Object.defineProperty(Element.prototype, 'animate', { configurable: true, value() {} });
   folder = mkdtempSync(join(tmpdir(), 'branchloom-team-levels-view-'));
   store = new StudioStore(join(folder, 'test.sqlite'));
@@ -164,6 +165,44 @@ describe('sub-boards in the team view', () => {
     await press(box('Automat'), 2);
     expect(flow.camera).toEqual({ x: 33, y: 44, zoom: 1.5 });
     expect(sent).toEqual([]);
+  });
+
+  it('puts a new whiteboard and every other new box beside what is there, and follows it', async () => {
+    // The middle of the view is taken.
+    const town = send({ kind: 'create-node', title: 'Stadt', x: 200, y: 160, width: 220, height: 120 }).node!;
+    await open();
+    // The canvas has a size here. Otherwise nothing could be out of sight.
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, right: 600, bottom: 400, width: 600, height: 400, x: 0, y: 0, toJSON: () => null });
+    onTestFinished(() => { vi.restoreAllMocks(); });
+    type Box = { x: number; y: number; width?: number | null; height?: number | null };
+    const meet = (a: Box, b: Box) => a.x < b.x + (b.width ?? 264) && b.x < a.x + (a.width ?? 264) && a.y < b.y + (b.height ?? 116) && b.y < a.y + (a.height ?? 116);
+    const free = (box: Box) => board().nodes.filter(other => !('id' in box && box.id === other.id) && meet(box, other)).length === 0;
+    const moved: boolean[] = [];
+    for (const name of ['Neues Whiteboard', 'Neues Whiteboard 2', 'Neues Whiteboard 3', 'Neues Whiteboard 4']) {
+      flow.centers = [];
+      await tool('Whiteboard');
+      const made = saved(name)!;
+      expect(free(made)).toBe(true);
+      // Its name is typed on the tile. So the view moves as soon as a part of it would be out of sight.
+      const hidden = made.x < 40 || made.x + 264 > 560 || made.y < 0 || made.y + 116 > 400;
+      expect(new Set(flow.centers.map(center => JSON.stringify(center)))).toEqual(new Set(hidden ? [JSON.stringify({ x: made.x + 132, y: made.y + 58 })] : []));
+      moved.push(hidden);
+      await act(async () => { find<HTMLInputElement>('.team-wb-node input,.team-wb-node textarea')!.blur(); });
+    }
+    expect(moved).toContain(true);
+    await tool('Notiz');
+    const { position } = flow.nodes.find(node => node.id === 'team-whiteboard-new-draft')!;
+    expect(free({ ...position, width: 200, height: 90 })).toBe(true);
+    expect(saved('Stadt')).toMatchObject({ x: town.x, y: town.y });
+  });
+
+  it('leaves a new whiteboard where it was dropped, even on another box', async () => {
+    send({ kind: 'create-node', title: 'Stadt', x: 200, y: 160, width: 220, height: 120 });
+    await open();
+    const drop = Object.assign(new MouseEvent('drop', { bubbles: true, cancelable: true, clientX: 310, clientY: 220 }),
+      { dataTransfer: { types: ['application/x-branchloom-team-whiteboard-shape'], getData: (type: string) => type.includes('shape') ? 'board' : '' } });
+    await act(async () => { find('.team-wb-canvas')!.dispatchEvent(drop); }); await wait();
+    expect(saved('Neues Whiteboard')).toMatchObject({ x: 178, y: 175 });
   });
 
   it('makes a sub-board at once, with its name ready to be typed over, and works inside it', async () => {
