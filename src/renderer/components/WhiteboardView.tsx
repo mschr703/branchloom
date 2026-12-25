@@ -348,6 +348,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
   const areaRequest = useRef(0);
   const activeAreaRequest = useRef<number | null>(null);
   const areaSelectionKey = useRef('');
+  const canvasSelectionKey = useRef('');
   const impactTitleRef = useRef<HTMLInputElement | null>(null);
   const impactReturnFocus = useRef<HTMLButtonElement | null>(null);
   const { editing, setEditing, focusEditor, continueEditing, editAll, typed, onNodesChange, measured, moving } = useSketchEditor(flowApi, 'whiteboard-unsaved-draft', changeSaved);
@@ -2166,8 +2167,13 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
             const selected = new Set(nodes.map(item => item.id));
             const ids = board.nodes.filter(item => selected.has(item.id)).map(item => item.id);
             const key = [...ids].sort().join('|');
-            if (key === areaSelectionKey.current) return;
+            // It also repeats it with every render. Such a report can arrive after somebody changed the list and must not count as a new choice.
+            const repeated = key === canvasSelectionKey.current;
+            canvasSelectionKey.current = key;
+            if (repeated || key === areaSelectionKey.current) return;
             areaSelectionKey.current = key; areaRequest.current++; setAreaIds(ids);
+            // Both in the same step. One render apart, the list and the canvas would correct each other without an end.
+            setFlowNodes(current => current.map(node => ({ ...node, selected: ids.includes(node.id) })));
             setAreaReply(null); setAreaHistory([]); setAreaError('');
           }}
           nodesDraggable={!busy && !showRepository && !selectArea && !sketching && !newEdgeDraft && !connector.picking} minZoom={0.1} fitView fitViewOptions={firstView} zoomOnDoubleClick={false}
