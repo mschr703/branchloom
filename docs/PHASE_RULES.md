@@ -63,7 +63,7 @@ Ein älterer Teamserver kennt die Regeln nicht. Dann zeigt das Board keine an. E
 
 ## Entscheidungen
 
-Karten, die auf eine Freigabe zum Start oder zum Weitergehen warten, stehen auch unter **Entscheidungen**, im Projekt und über alle Projekte. Von dort öffnet sich die Karte. Freigegeben wird immer in der Karte.
+Karten, die auf eine Freigabe zum Start oder zum Weitergehen warten, stehen auch unter **Entscheidungen**, im Projekt und über alle Projekte. Im Projekt gibst du sie [direkt dort](DECISION_INBOX.md#direkt-entscheiden) oder in der Karte frei. Die Liste über alle Projekte öffnet die Karte.
 
 ## Grenzen
 

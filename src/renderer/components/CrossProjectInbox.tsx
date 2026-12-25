@@ -1,16 +1,16 @@
 import { useUiLanguage } from '../ui-language';
 import { decisionCopy } from './decision-language';
-import { languageLocale } from '../language';
 import { shownFailure } from '../phrase-book';
 import { inboxEntry } from './inbox-entry-language';
 import { notificationCopy } from './notification-language';
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight } from 'lucide-react';
 import type { GlobalInboxCategory, GlobalInboxItem, GlobalInboxPage } from '../../shared/global-inbox';
 import { inboxFirstPageChanged, useVisibleInboxRefresh } from '../inbox-refresh';
 import { notifyInboxChanged } from '../decision-navigation';
 import { AgentIdentity } from './AgentIdentity';
 import { DecisionParts } from './DecisionParts';
+import { DecisionRow, DecisionSource } from './DecisionRow';
+import { DecisionSearch } from './DecisionSearch';
 import { FinishedCards } from './FinishedCards';
 import { ListGlide } from './ListGlide';
 import { GlobalTeamPlanRequests } from './GlobalTeamPlanRequests';
@@ -24,7 +24,6 @@ export function CrossProjectInbox({ onOpen, onOpenTeamPlanRequest }: { onOpen: (
   onOpenTeamPlanRequest?: (target: { workspaceId: string; projectId: string; requestId: string }) => void }) {
   const language = useUiLanguage();
   const t = decisionCopy[language];
-  const locale = languageLocale(language);
   const labels = notificationCopy[language];
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<GlobalInboxCategory>('all');
@@ -121,34 +120,22 @@ export function CrossProjectInbox({ onOpen, onOpenTeamPlanRequest }: { onOpen: (
   const finished = visiblePage?.items.filter(item => item.kind === 'look') ?? [], others = visiblePage?.items.filter(item => item.kind !== 'look') ?? [];
   const filtering = category !== 'all' || Boolean(query.trim());
   return <DecisionParts scope="all" own={visiblePage?.items.length || filtering || error || updateAvailable ? 'open' : visiblePage ? 'quiet' : 'loading'}><section className="cross-project-inbox" aria-label={t.across}>
-    {(filtering || (visiblePage?.items.length ?? 0) > 4) && <div className="decision-controls">
-      <label>{t.searchAll}<input type="search" maxLength={200} value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t.searchProjects} /></label>
-      <label>{t.reason}<select value={category} onChange={(event) => setCategory(event.target.value as GlobalInboxCategory)}><option value="all">{t.all}</option><option value="approval">{t.approval}</option><option value="review">{t.review}</option><option value="manual">{t.manual}</option><option value="paused">{t.paused}</option></select></label>
-    </div>}
+    {(filtering || (visiblePage?.items.length ?? 0) > 4) && <DecisionSearch language={language} label={t.searchAll} hint={t.searchProjects} query={query} onQuery={setQuery} category={category} onCategory={setCategory} />}
     {error ? <p className="inline-error" role="alert">{shownFailure(language, error)}</p> : null}
     {notice ? <p className="inline-note" role="status">{notice}</p> : null}
     {updateAvailable ? <p className="inline-note" role="status">{t.changed} <button type="button" className="decision-subaction" onClick={() => void reload()}>{t.reload}</button></p> : null}
     {!visiblePage && !error && filtering ? <p className="section-copy" role="status">{t.loadingAll}</p> : null}
     {onOpenTeamPlanRequest && (category === 'all' || category === 'approval') ? <GlobalTeamPlanRequests query={query} onOpen={onOpenTeamPlanRequest} /> : null}
     {filtering && visiblePage?.items.length === 0 ? <p className="decision-empty" role="status">{t.noResults}</p> : null}
-    {others.length ? <div className="decision-list" aria-label={t.openAll}>{others.map((item) => ({ item, text: inboxEntry(language, item) })).map(({ item, text }) => <article data-glide className="decision-item" data-global-inbox-id={item.id} key={item.id}>
-      <div className="decision-item-body">
-        <div className="decision-meta">
-          <span className="decision-kind">{labels[item.kind]}{item.kind === 'workflow' && ` · ${t[item.category]}`}</span>
-          <span className="decision-project">{t.projectLabel}: {item.projectName}</span>
-          <time dateTime={item.recordedAt}>{new Date(item.recordedAt).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' })}</time>
-        </div>
-        <h3>{text.title}</h3>
-        {item.agentId && <p className="decision-context"><AgentIdentity agentId={item.agentId} /></p>}
-        <p>{text.detail}</p>
-      </div>
-      <div className="decision-actions">
-        <button className="secondary-button" type="button" onClick={() => onOpen(item)}>{item.kind === 'design' ? t.capture : item.kind === 'disclosure' ? t.check : t.openSource} <ArrowRight size={15} aria-hidden="true" /></button>
+    {others.length ? <div className="decision-list" aria-label={t.openAll}>{others.map((item) => ({ item, text: inboxEntry(language, item) })).map(({ item, text }) => <DecisionRow language={language} icon={item.kind}
+      data-global-inbox-id={item.id} key={item.id} title={item.kind === 'session' ? item.title.replace(/^Unterbrochener Agentenlauf: /, '') : text.title} at={item.recordedAt}
+      kind={<>{item.projectName} · {item.kind === 'session' ? t.interruptedRun : labels[item.kind]}{item.kind === 'workflow' && ` · ${t[item.category]}`}</>}
+      context={item.agentId && <AgentIdentity agentId={item.agentId} />} actions={<>
         {reviewKind(item.kind) ? <button className="decision-subaction" type="button" disabled={Boolean(busy)} onClick={() => void acknowledge(item)}>
           {busy === item.id ? t.saving : item.kind === 'design' || item.kind === 'disclosure' ? t.dismiss : item.kind === 'guest' ? t.read : t.reviewed}
         </button> : null}
-      </div>
-    </article>)}</div> : null}
+        <DecisionSource onClick={() => onOpen(item)}>{item.kind === 'design' ? t.capture : item.kind === 'disclosure' ? t.check : t.openSource}</DecisionSource>
+      </>}><p>{text.detail}</p></DecisionRow>)}</div> : null}
     <FinishedCards cards={finished.map(item => ({ id: item.id, title: item.title, place: item.projectName, at: item.recordedAt }))}
       onOpen={id => onOpen(finished.find(item => item.id === id)!)} />
     {visiblePage?.hasMore ? <div className="decision-review-more"><p>{t.more}</p><button className="secondary-button" type="button" disabled={loadingMore} onClick={() => void loadMore()}>{loadingMore ? t.loading : t.older}</button></div> : null}

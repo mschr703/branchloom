@@ -39,11 +39,27 @@ Fehlgeschlagene oder abgebrochene **lokale Karten-Browser-QA-Berichte** erschein
 
 Bewusst übersprungene Queue-Workflows erscheinen nicht mehr als offene Freigabe. Laufende, fertige und ungestartete Workflows erzeugen ebenfalls keinen Inbox-Eintrag. Eine Ausnahme ist eine fertige Queue-Karte, deren Prüfung nicht bestanden ist. Ihr Eintrag entfällt, wenn du die Karte verschiebst, archivierst oder ihr Ergebnis übernimmst. Die Anzeige aktualisiert sich mit dem Projekt-Snapshot, auch nach einem Neustart.
 
-**Zum Workflow** öffnet die betroffene Workflow-Karte; **Zur Warteschlange** führt zur Queue auf der Workflow-Seite. Die Inbox selbst startet keinen Agenten und erteilt keine Freigabe. Vor einem Neustart nach Review zeigt die Workflow-Seite den Verlauf; ein erneuter Start kann externe Aktionen wiederholen. Die vorhandenen Bestätigungs- und Queue-Grenzen bleiben maßgeblich.
+**Zum Workflow** öffnet die betroffene Workflow-Karte; **Zum Board** führt zur Automatik am Board.
 
-Bei einer unterbrochenen Sitzung führen **Verlauf prüfen** und **Karte und Dateien öffnen** zu den vorhandenen Quellen. **Prüfung abgeschlossen** erfordert eine ausdrückliche Bestätigung und quittiert nur diesen Hinweis. Die Sitzung bleibt fehlgeschlagen, ihr Verlauf bleibt erhalten und ein pausierter Workflow oder eine Queue bleibt pausiert. Die Datenbank liefert bis zu 100 offene Unterbrechungen je Projekt; weitere werden nach Quittierung der jüngeren sichtbar. Andere Fehler ohne App-Neustart erzeugen keinen Unterbrechungseintrag. [Genauer Ablauf](SESSION_RESUME.md).
+## Direkt entscheiden
 
-Jeder Eintrag nennt jetzt den gespeicherten Pausgrund, den betroffenen Schritt, die Spalte, den zugewiesenen Agenten und bis zu drei betroffene Karten, soweit diese Daten noch vorhanden sind. Ein Hinweis beschreibt den nächsten Prüfschritt; der Zeitstempel zeigt **die letzte gespeicherte Aktualisierung**, nicht den sicheren Beginn der Pause. Bei einer pausierten Queue mit aktivem Workflow gibt es neben dem Queue-Ziel einen Link zu diesem Workflow. Ab fünf Einträgen erscheinen eine Suche und ein Filter nach Pausart. Suche und Filter verändern keine gespeicherten Entscheidungen; bei weniger Einträgen bleiben sie sichtbar, solange eine Auswahl aktiv ist.
+Was an der Quelle ein einziger Klick ist, geht auch an der Zeile. Es sind dieselben Aufrufe mit denselben Prüfungen im Hauptprozess, und jeder Klick gilt für genau den Stand, der gerade zu sehen ist. Hat sich der Schritt oder die Karte inzwischen geändert, wird die Entscheidung abgelehnt und die Zeile bleibt stehen.
+
+- **Schritt freigeben**, **Schritt abschließen**, **Fortsetzen** und **Schritt erneut starten** an einem pausierten Workflow. Vor einem Neustart steht in der Zeile, dass sich Arbeit oder externe Aktionen wiederholen können. Schritte aus einem Workflow-Plan gehören nicht dazu, weil dort zuerst Auftrag und Agentenprofil geprüft werden. Ist das Projekt pausiert, fehlt der Knopf ebenfalls.
+- **Freigeben und starten** und **Freigeben und nach … verschieben** an einer Karte, deren [Spaltenregel](PHASE_RULES.md) eine Freigabe verlangt. Startet in der nächsten Spalte ein Agent, steht das dabei.
+- **Jetzt fortsetzen** und **Nicht fortsetzen** nach dem Nutzungslimit.
+- **Automatik fortsetzen** öffnet dasselbe Fenster wie am Board. Eingeschaltet wird sie erst nach der Prüfung darin.
+- **Karte archivieren** an einer Karte, die der Manager angelegt hat, nach einer Rückfrage. In Teamprojekten geht das nur am Board.
+
+Fertige Karten öffnet die Liste nur. Ob ihr Ergebnis ins Projekt kommt, entscheidest du an der Karte.
+
+## Eigene Entscheidungen
+
+**Entscheidung festhalten** speichert einen Satz und auf Wunsch den Grund als gewöhnliche Notiz mit dem Schlagwort `entscheidung` in Memory. Die Seite zeigt die neuesten, ein Klick öffnet die Notiz. Beim Start einer Karte lässt sie sich unter **Agent → Memory** mitgeben. Ein angefangener Text bleibt stehen, wenn du die Seite wechselst.
+
+Bei einer unterbrochenen Sitzung führen **Verlauf prüfen** und **Karte öffnen** zu den vorhandenen Quellen. **Prüfung abgeschlossen** erfordert eine ausdrückliche Bestätigung und quittiert nur diesen Hinweis. Die Sitzung bleibt fehlgeschlagen, ihr Verlauf bleibt erhalten und ein pausierter Workflow oder eine Queue bleibt pausiert. Die Datenbank liefert bis zu 100 offene Unterbrechungen je Projekt; weitere werden nach Quittierung der jüngeren sichtbar. Andere Fehler ohne App-Neustart erzeugen keinen Unterbrechungseintrag. [Genauer Ablauf](SESSION_RESUME.md).
+
+Jeder Eintrag nennt den gespeicherten Pausgrund, den betroffenen Schritt, die Spalte, den zugewiesenen Agenten und bis zu drei betroffene Karten, soweit diese Daten noch vorhanden sind. Der Zeitstempel zeigt **die letzte gespeicherte Aktualisierung**, nicht den sicheren Beginn der Pause. Bei einer pausierten Queue mit aktivem Workflow gibt es neben dem Queue-Ziel einen Link zu diesem Workflow. Ab fünf Einträgen erscheinen eine Suche und ein Filter nach Pausart. Suche und Filter verändern keine gespeicherten Entscheidungen; bei weniger Einträgen bleiben sie sichtbar, solange eine Auswahl aktiv ist.
 
 Agentenfragen ohne eine Meldung des Sitzungstools werden nicht aus freiem Terminaltext abgeleitet.
 

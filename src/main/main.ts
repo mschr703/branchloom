@@ -5290,7 +5290,7 @@ function createWindow(): void {
                 if (globalPlan) break;
                 await new Promise((resolve) => setTimeout(resolve, 50));
               }
-              if (!globalPlan?.textContent?.includes('Projekt: ' + boardProject.name)) throw new Error('Projektzuordnung fehlt in der globalen Inbox.');
+              if (!globalPlan?.querySelector('.decision-kind')?.textContent?.startsWith(boardProject.name + ' · ')) throw new Error('Projektzuordnung fehlt in der globalen Inbox.');
               if (document.querySelector('.cross-project-inbox [data-global-inbox-id="qa:' + qaReport.id + '"]')) throw new Error('Quittierte QA steht noch in der globalen Inbox.');
               const liveGlobalComment = await window.studio.createPlanComment({ planId: ${JSON.stringify(smokePlan.id)}, fingerprint: ${JSON.stringify(smokePlan.fingerprint)}, line: 1, body: 'BRANCHLOOM_LIVE_GLOBAL_INBOX' });
               if (document.querySelector('.cross-project-inbox')?.textContent?.includes('BRANCHLOOM_LIVE_GLOBAL_INBOX')) throw new Error('Globale Inbox wurde ohne Aktualisierung verändert.');
@@ -5347,7 +5347,7 @@ function createWindow(): void {
                 if (otherItem) break;
                 await new Promise((resolve) => setTimeout(resolve, 50));
               }
-              if (!otherItem?.textContent?.includes('Projekt: Smoke-Zweitprojekt') || otherItem.getAttribute('data-global-inbox-id') !== 'workflow:' + secondWorkflow.id) throw new Error('Projektübergreifende Quelle ist falsch zugeordnet.');
+              if (!otherItem?.querySelector('.decision-kind')?.textContent?.startsWith('Smoke-Zweitprojekt · ') || otherItem.getAttribute('data-global-inbox-id') !== 'workflow:' + secondWorkflow.id) throw new Error('Projektübergreifende Quelle ist falsch zugeordnet.');
               otherItem.querySelector('button.secondary-button')?.click();
               for (let attempt = 0; attempt < 100 && (document.querySelector('#project-select')?.value !== secondProject.id || !document.querySelector('.workflow-list')?.textContent?.includes('BRANCHLOOM_GLOBAL_OTHER_PROJECT')); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               if (document.querySelector('#project-select')?.value !== secondProject.id || !document.querySelector('.workflow-list')?.textContent?.includes('BRANCHLOOM_GLOBAL_OTHER_PROJECT')) throw new Error('Projektwechsel öffnete nicht die exakte Workflow-Quelle.');

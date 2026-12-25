@@ -1,12 +1,12 @@
 /* Keep the two marks legible when a long profile name has to yield space. */
 .agent-identity {
   display: inline-flex;
-  align-items: center;
-  vertical-align: middle;
+  /* The name stands on the line of the words beside it. The marks are centred on it and add no height. */
+  align-items: baseline;
   gap: 4px;
   max-width: 100%;
   min-width: 0;
-  overflow: hidden;
+  overflow: clip visible;
   font: inherit;
   color: inherit;
 }
@@ -20,7 +20,8 @@ svg.agent-identity__provider,
 svg.agent-identity__role {
   display: block;
   flex: none;
-  margin: 0;
+  align-self: center;
+  margin: -3px 0;
   width: 16px;
   height: 16px;
   color: inherit;

@@ -1,7 +1,7 @@
 .project-switcher-trigger { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 38px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); text-align: left; font: inherit; font-size: 13px; cursor: pointer; }
 .project-switcher-trigger:hover, .project-switcher-trigger[aria-expanded='true'] { border-color: var(--accent); background: var(--surface-2); }
 .project-switcher-trigger .project-switcher-name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 600; }
-.project-monogram { display: inline-grid; place-items: center; flex: none !important; width: 25px; height: 25px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface-3); color: var(--text); font-size: 12px; font-weight: 700; line-height: 1; }
+.project-monogram { display: inline-grid; place-items: center; flex: none !important; width: 24px; height: 24px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface-3); color: var(--text); font-size: 12px; font-weight: 700; line-height: 1; }
 .project-monogram:has(canvas) { position: relative; overflow: hidden; }
 .project-monogram .team-profile-photo { border-radius: 4px; }
 .project-switcher-trigger svg { flex: none; color: var(--muted); }

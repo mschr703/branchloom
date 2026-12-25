@@ -55,6 +55,14 @@ export function laterColumns<T extends Pick<Column, 'position' | 'name' | 'autoS
   return byItself ? later.filter((column, index) => index < later.length - 1 && !column.autoStart && !obviousTerminalColumnName(column.name)) : later;
 }
 
+/** Where a card goes once the person lets it go on: the phase of its rule, or simply the next one. */
+export function approvalTarget<T extends Pick<Column, 'id' | 'position' | 'name' | 'autoStart'>>(rules: Record<string, PhaseRules> | undefined, columns: readonly T[], fromId: string): T | undefined {
+  const from = columns.find(column => column.id === fromId), rule = rules?.[fromId];
+  if (!from || rule?.next !== 'approval') return undefined;
+  const later = laterColumns(columns, from);
+  return later.find(column => column.id === rule.nextColumnId) ?? later[0];
+}
+
 /** The approval for one move, bound to the card and the run on screen. Undefined when the move needs none. */
 export function moveApproval(snapshot: Pick<ProjectSnapshot, 'phaseRules' | 'phaseRuns' | 'columns' | 'sessions'>, card: Pick<Card, 'id' | 'columnId' | 'updatedAt'>, toId: string): PhaseApproval | undefined {
   if (!wantsApproval(snapshot.phaseRules, snapshot.columns, card.columnId, toId)) return undefined;

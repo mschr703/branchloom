@@ -1,3 +1,17 @@
+/* The whole month stands in the window at once. Its weeks share the height that the page has left,
+   and useDayLines says how many entries a day of that height names. */
+.view-area:has(> :is(.team-project-calendar, .project-calendar)) { display: flex; flex-direction: column; }
+.view-area > :is(.team-project-calendar, .project-calendar).standard-page {
+  display: flex; flex: 1 0 auto; flex-direction: column; box-sizing: border-box; width: 100%; min-height: 0; padding-block: 14px 16px;
+}
+.view-area > .calendar-mode { flex: none; padding-top: 8px; }
+.view-area > .calendar-mode + .standard-page { padding-top: 10px; }
+.calendar-weeks {
+  display: grid; grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-rows: auto repeat(var(--weeks, 5), clamp(62px, calc((100vh - 270px) / var(--weeks, 5)), 152px));
+  border: 1px solid var(--border); border-width: 1px 0 0 1px;
+}
+.calendar-weeks > span { padding: 6px 4px; color: var(--muted); font-size: 12px; text-align: center; border: 1px solid var(--border); border-width: 0 1px 1px 0; }
 .calendar-day {
   --line: 21px;
   position: relative;
@@ -5,8 +19,8 @@
   flex-direction: column;
   gap: 2px;
   min-width: 0;
-  min-height: clamp(104px, calc((100vh - 330px) / var(--weeks, 5)), 152px);
-  padding: 32px 4px 4px;
+  contain: size;
+  padding: 27px 4px 2px;
   border: 1px solid var(--border);
   border-width: 0 1px 1px 0;
   background: var(--surface);
@@ -18,7 +32,7 @@
   inset: 0;
   display: flex;
   align-items: start;
-  padding: 5px;
+  padding: 2px 5px;
   border: 0;
   background: transparent;
   color: var(--text);
@@ -31,8 +45,8 @@
 .calendar-day-pick.outside { color: var(--muted); }
 .calendar-day-pick > span { display: grid; place-items: center; min-width: 24px; height: 24px; padding: 0 4px; border-radius: 12px; }
 .calendar-day-pick[aria-current] > span { background: var(--accent); color: var(--surface); font-weight: 650; }
-.calendar-day :is(.calendar-day-pick, .calendar-day-entry):focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-.calendar-day ul { position: relative; display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; pointer-events: none; }
+.calendar-day :is(.calendar-day-pick, .calendar-day-entry, .calendar-day-more):focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.calendar-day ul { position: relative; display: grid; flex: none; gap: 2px; margin: 0; padding: 0; list-style: none; pointer-events: none; }
 .calendar-day li { min-width: 0; }
 .calendar-day-entry {
   --mark: #68789e;
@@ -59,10 +73,12 @@
 .calendar-day-entry:hover { background: color-mix(in srgb, var(--mark) 24%, var(--surface)); }
 .calendar-day-entry > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .calendar-day-entry > small { flex: none; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
-.calendar-day-more, .calendar-day-note { position: relative; padding: 0 6px; color: var(--muted); font-size: 11px; pointer-events: none; }
-.calendar-day-note { margin-top: auto; overflow: hidden; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
+.calendar-day-more { position: relative; flex: none; align-self: start; height: var(--line); padding: 0 6px; border: 0; border-radius: 3px; background: transparent; color: var(--soft); font: inherit; font-size: 11px; cursor: pointer; }
+.calendar-day-more:hover { background: var(--surface-2); color: var(--text); }
+.calendar-day-note { position: absolute; top: 6px; right: 7px; max-width: calc(100% - 44px); overflow: hidden; color: var(--muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
 @container (max-width: 650px) {
-  .calendar-day { min-height: 62px; padding: 30px 4px 4px; }
+  .calendar-weeks { grid-template-rows: auto repeat(var(--weeks, 5), 58px); }
+  .calendar-day { padding: 30px 4px 4px; }
   .calendar-day ul { display: flex; flex-wrap: wrap; gap: 3px; padding-left: 4px; }
   /* A finger picks the day. The list below then names its entries. */
   .calendar-day-entry { width: 14px; height: 5px; padding: 0; border: 0; border-radius: 3px; background: var(--mark); pointer-events: none; }

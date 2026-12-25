@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight, CircleCheck } from 'lucide-react';
 import { useUiLanguage } from '../ui-language';
 import { finishedCardsText } from './finished-cards-language';
 
@@ -14,7 +14,7 @@ export function FinishedCards({ cards, onOpen }: { cards: readonly { id: string;
     <h3 data-glide>{t('Fertig, wartet auf dich')} <span>{cards.length}</span></h3>
     <p data-glide>{t('Sieh dir das Ergebnis an und schieb die Karte weiter. Dann ist sie hier weg.')}</p>
     <ul>{shown.map((card) => <li data-glide key={card.id}><button type="button" onClick={() => onOpen(card.id)}>
-      <strong>{card.title}</strong><span>{card.place}</span>
+      <CircleCheck className="decision-icon" size={17} aria-hidden="true" /><strong>{card.title}</strong><span>{card.place}</span>
       {card.at && <time dateTime={card.at}>{t.date(card.at, { dateStyle: 'medium', timeStyle: 'short' })}</time>}
       <ArrowRight size={15} aria-hidden="true" /></button></li>)}</ul>
     {cards.length > shown.length && <button type="button" className="text-button" onClick={() => setAll(true)}>{t('{0} weitere zeigen', cards.length - shown.length)}</button>}

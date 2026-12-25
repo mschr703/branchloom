@@ -1,7 +1,7 @@
 import { ArrowRight, Eye, LockKeyhole } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { agentOfCard } from '../../shared/card-agent-choice';
-import { canOnlyRead, columnRules, laterColumns, moveApproval, wantsApproval, type PhasePreview, type PhaseRules } from '../../shared/phase-rules';
+import { approvalTarget, canOnlyRead, columnRules, laterColumns, moveApproval, wantsApproval, type PhasePreview, type PhaseRules } from '../../shared/phase-rules';
 import type { TeamPhaseRules } from '../../shared/team-phase-rules';
 import type { Card, Column, ProjectSnapshot } from '../../shared/types';
 import type { LanguagePreference } from '../language';
@@ -137,7 +137,7 @@ export function PhaseStepList({ language, t, preview, rules, startsThere }: { la
 }
 
 /** An approval that would also start the agent of the next column says so. */
-function startsThere(t: Text, snapshot: ProjectSnapshot, card: Card | null, columnId: string): string | null {
+export function startsThere(t: Text, snapshot: ProjectSnapshot, card: Card | null, columnId: string): string | null {
   const column = snapshot.columns.find(item => item.id === columnId);
   if (!column?.autoStart || !column.agentId || card && snapshot.references?.includes(card.id)) return null;
   const own = card && agentOfCard(snapshot, card, columnId);
@@ -150,8 +150,7 @@ function startsThere(t: Text, snapshot: ProjectSnapshot, card: Card | null, colu
 export function PhaseNotice({ language, snapshot, card, blocked, mutate }: { language: LanguagePreference; snapshot: ProjectSnapshot; card: Card; blocked: boolean; mutate: Mutate }) {
   const t = phaseRulesCopy(language, Boolean(snapshot.team)), wait = snapshot.phaseWaits?.[card.id];
   const rules = snapshot.phaseRules?.[card.columnId], reads = rules?.access === 'read-only';
-  const column = snapshot.columns.find(item => item.id === card.columnId), later = column && rules?.next === 'approval' ? laterColumns(snapshot.columns, column) : [];
-  const next = later.find(item => item.id === rules?.nextColumnId) ?? later[0];
+  const next = approvalTarget(snapshot.phaseRules, snapshot.columns, card.columnId);
   const taken = snapshot.sessions.some(session => session.cardId === card.id && session.state === 'running')
     || snapshot.phaseBusy?.includes(card.id) || snapshot.workflows.some(flow => (flow.state === 'running' || flow.state === 'paused') && flow.cardIds.includes(card.id));
   const [busy, setBusy] = useState<'start' | 'leave' | null>(null), [used, setUsed] = useState(false), sent = useRef(false), place = useRef<HTMLDivElement>(null);

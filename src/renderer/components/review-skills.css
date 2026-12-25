@@ -79,7 +79,7 @@
 }
 .advisory-receipt { color: var(--muted); line-height: 1.5; font-size: 13px; overflow-wrap: anywhere; min-width: 0; }
 .advisory-receipt summary { cursor: pointer; }
-.advisory-receipt .agent-identity { vertical-align: middle; max-width: 100%; color: var(--text); }
+.advisory-receipt .agent-identity { color: var(--text); }
 .advisory-receipt p { margin: 4px 0; }
 
 .review-skill-profile { padding-bottom: 14px; margin-bottom: 10px; border-bottom: 1px solid var(--border); }

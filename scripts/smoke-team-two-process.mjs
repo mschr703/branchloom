@@ -378,6 +378,8 @@ try {
   })()`);
   if (agendaNotes.kind !== agendaNotes.time || agendaNotes.summary !== agendaNotes.time)
     throw new Error(`The notes in the agenda of the team calendar do not look like its times: ${JSON.stringify(agendaNotes)}`);
+  const month = await owner.page.evaluate(`({ end: Math.round(document.querySelector('.team-calendar-grid').getBoundingClientRect().bottom), window: innerHeight })`);
+  if (month.end > month.window) throw new Error(`The last days of the month are below the window: ${JSON.stringify(month)}`);
   const calendarOwnerId = hosted.members.find((entry) => entry.role === 'owner')?.id;
   if (!calendarOwnerId) throw new Error('The calendar owner is unavailable.');
   const sharedMeeting = await owner.page.evaluate(`window.studio.teamCalendarEvents({

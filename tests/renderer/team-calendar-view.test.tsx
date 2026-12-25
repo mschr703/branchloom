@@ -691,3 +691,31 @@ it('names appointments, planned and finished cards on their days and closes the 
   expect(mount!.querySelector('.team-calendar-detail')).toBeNull();
   expect(document.activeElement).toBe(opener);
 });
+
+it('lists a full day beside the month without opening a new appointment', async () => {
+  const now = new Date();
+  const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-09`;
+  setup(true);
+  await act(async () => { root!.render(<TeamCalendarView {...calendarProps} canManage members={[]} onOpenCard={vi.fn()}
+    cards={['One', 'Two', 'Three', 'Four'].map(title => ({ id: title, title, plannedDueDate: day }))} />); });
+  const agenda = () => mount!.querySelector('.team-calendar-agenda')!.textContent!;
+  expect(agenda()).toContain(event.title);
+  await act(async () => { mount!.querySelector<HTMLButtonElement>('.calendar-day-more')!.click(); });
+  expect(mount!.querySelector('.team-calendar-detail')).toBeNull();
+  for (const title of ['One', 'Two', 'Three', 'Four']) expect(agenda()).toContain(title);
+  expect(agenda()).not.toContain(event.title);
+});
+
+it('returns the focus only once the agenda stands in its place again', async () => {
+  setup(true);
+  await act(async () => { root!.render(<TeamCalendarView {...calendarProps} canManage members={[]} onOpenCard={vi.fn()} cards={[]} />); });
+  const opener = mount!.querySelector<HTMLButtonElement>('.team-calendar-agenda li button')!;
+  opener.focus();
+  await act(async () => { opener.click(); });
+  mount!.querySelector<HTMLInputElement>('input[maxlength="160"]')!.focus();
+  let covered: boolean | null = null;
+  opener.addEventListener('focus', () => { covered = Boolean(mount!.querySelector('.team-calendar-detail')); });
+  await act(async () => { mount!.querySelector<HTMLButtonElement>('.team-calendar-detail-head button')!.click(); });
+  expect(document.activeElement).toBe(opener);
+  expect(covered).toBe(false);
+});

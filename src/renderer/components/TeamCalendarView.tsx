@@ -8,7 +8,7 @@ import type { TeamProjectMember } from '../../main/team-remote-client';
 import { memberColor } from '../../shared/team-member-color';
 import { shownFailure } from '../phrase-book';
 import { useUiLanguage } from '../ui-language';
-import { CalendarDay, type CalendarDayEntry } from './CalendarDay';
+import { CalendarDay, useDayLines, type CalendarDayEntry } from './CalendarDay';
 import { calendarCopy, calendarFormat } from './calendar-language';
 import { GoogleCalendarDialog } from './GoogleCalendarDialog';
 import { teamRoleName } from './team-access-language';
@@ -169,7 +169,8 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
   const [busy, setBusy] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const detail = useRef<HTMLElement>(null);
-  const opener = useRef<HTMLElement | null>(null);
+  const opener = useRef<HTMLElement | null>(null), focusBack = useRef(false);
+  const [grid, lines] = useDayLines();
   const [arrival, setArrival] = useState<{ title: boolean } | null>(null);
   const mutationId = useRef<string | null>(null);
   const snapshotRequestEpoch = useRef(0);
@@ -335,8 +336,13 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
   function close() {
     if (!mayLeave()) return;
     beginForm(null); setOpen(false); setNotice(''); setError('');
-    opener.current?.focus({ preventScroll: true });
+    focusBack.current = true;
   }
+  // The panel covers the agenda. What opened it can only take the focus again once the panel has left.
+  useLayoutEffect(() => {
+    if (open || !focusBack.current) return;
+    focusBack.current = false; opener.current?.focus({ preventScroll: true });
+  }, [open]);
   function hasEdits() {
     const initial = initialForm.current;
     return form.kind !== initial.kind || form.title !== initial.title || form.agenda !== initial.agenda || form.cardId !== initial.cardId ||
@@ -353,6 +359,12 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
   function showDay(day: string) {
     setSelectedDay(day);
     if (!day.startsWith(monthPrefix)) setMonth(new Date(day + 'T12:00:00'));
+  }
+  /** The rest of a full day stands in the agenda, which an open appointment would cover. */
+  function listDay(day: string) {
+    if (busy || open && !mayLeave()) return;
+    if (open) { beginForm(null); setOpen(false); setNotice(''); setError(''); }
+    showDay(day);
   }
   function pickDay(day: string) {
     showDay(day);
@@ -467,13 +479,14 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
     {snapshot?.truncated ? <p className="inline-note">{t.truncated}</p> : null}
     <div className={`team-calendar-layout${shown ? ' has-detail' : ''}`}>
       {!proposal && <div className="team-calendar-main">
-        <div className="team-calendar-grid" role="group" aria-label={t.days} style={{ '--weeks': days.length / 7 } as CSSProperties}>
+        <div ref={grid} className="team-calendar-grid calendar-weeks" role="group" aria-label={t.days} style={{ '--weeks': days.length / 7 } as CSSProperties}>
           {format.weekdays.map((day) => <span key={day}>{day}</span>)}
           {days.map((day) => <CalendarDay key={day.date} day={day} today={day.date === todayKey} selected={selectedDay === day.date}
             label={language === 'de'
               ? `${day.date}, ${countOf(day.date, 'event')} Termine, ${countOf(day.date, 'planned')} geplante Karten, ${countOf(day.date, 'completed')} Kartenabschlüsse`
               : `${format.day(day.date)}, ${format.count('events', countOf(day.date, 'event'))}, ${countOf(day.date, 'planned')} ${t.planned}, ${format.count('completions', countOf(day.date, 'completed'))}`}
-            entries={byDay.get(day.date) ?? []} more={count => t.more.replace('{count}', String(count))} onPick={() => pickDay(day.date)} />)}
+            lines={lines} entries={byDay.get(day.date) ?? []} more={count => t.more.replace('{count}', String(count))}
+            onPick={() => pickDay(day.date)} onMore={() => listDay(day.date)} />)}
         </div>
         <div className="team-calendar-agenda"><div className="team-calendar-agenda-head"><h4>{t.agenda}</h4><small>{selectedDay ? new Date(selectedDay + 'T12:00:00').toLocaleDateString(format.locale, { dateStyle: 'medium' }) : format.month(month)} · {format.count('events', visible.length)} · {format.count('completions', visibleCompletions.length)}{boardTruncated ? t.boardLimit : ''}</small></div>
           {!snapshot ? <p>{error ? t.unavailable : t.loadingCalendar}</p> : !agendaRows.length ? <p>{t.noTeamEvents}</p> : <ol>{agendaRows.map((row) => 'event' in row

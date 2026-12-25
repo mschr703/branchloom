@@ -32,7 +32,7 @@ dialog.device-runs {
 .device-runs [data-device-limits] li { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.1fr); padding: 7px 0; }
 .device-runs-idle { padding: 14px 0; }
 
-.device-runs-link { display: flex; flex: none; align-items: center; gap: 3px; min-height: 26px; padding: 2px 5px; border: 0; background: transparent; color: var(--muted); font-size: 12px; line-height: 1.3; text-align: left; font-variant-numeric: tabular-nums; }
+.device-runs-link { display: flex; flex: none; align-items: center; gap: 3px; min-height: 26px; padding: 2px 9px; border: 0; background: transparent; color: var(--muted); font-size: 12px; line-height: 1.3; text-align: left; font-variant-numeric: tabular-nums; }
 .device-runs-link svg { flex: none; }
 .device-runs-link:hover { color: var(--text); text-decoration: underline; text-underline-offset: 2px; }
 .device-runs-link:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 2px; }

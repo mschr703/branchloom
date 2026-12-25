@@ -40,17 +40,16 @@
 }
 .team-calendar-month .team-calendar-month-all { padding: 0 12px; }
 .team-calendar-month .team-calendar-today { padding-inline: 12px; }
-.team-calendar-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border-top: 1px solid var(--border); border-left: 1px solid var(--border); }
-.team-calendar-grid > span { padding: 8px 4px; color: var(--muted); font-size: 12px; text-align: center; border: 1px solid var(--border); border-width: 0 1px 1px 0; }
 .team-calendar-month button:hover { background: var(--surface-2); }
 .team-calendar-agenda { margin-top: 20px; }
 .team-calendar-agenda-head { padding-bottom: 8px; border-bottom: 1px solid var(--border); }
 .team-calendar-agenda-head small, .team-calendar-agenda li small { color: var(--muted); font-size: 12px; }
 .team-calendar-agenda ol { list-style: none; padding: 0; margin: 0; }
-.team-calendar-agenda li { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--border); }
+.team-calendar-agenda li { --mark: #68789e; position: relative; display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 12px; padding: 12px 0 12px 12px; border-bottom: 1px solid var(--border); }
+.team-calendar-agenda li::before { position: absolute; inset: 12px auto 12px 0; width: 3px; border-radius: 2px; background: var(--mark); content: ''; }
 .team-calendar-agenda li.cancelled { opacity: .7; }
-.team-calendar-agenda li:is(.planned, .completed) { padding-left: 10px; border-left: 3px solid #9b7746; }
-.team-calendar-agenda li.completed { border-left-color: #4b7d6c; }
+.team-calendar-agenda li.planned { --mark: #9b7746; }
+.team-calendar-agenda li.completed { --mark: #4b7d6c; }
 .team-calendar-agenda time { color: var(--muted); font-size: 12px; line-height: 1.55; font-variant-numeric: tabular-nums; }
 .team-calendar-agenda li > div { display: grid; justify-items: start; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
 .team-calendar-agenda li button { border: 0; padding: 0; background: transparent; color: var(--text); font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
@@ -133,6 +132,23 @@
 .calendar-member-name small { color: var(--muted); font-size: 12px; }
 .team-calendar-participants input[type=checkbox] { margin: 0 2px 0 auto; width: 18px; height: 18px; flex: none; min-height: 0; accent-color: var(--accent); }
 .team-calendar-actions { margin-top: 16px; gap: 12px; }
+/* On its own page the month, and beside it the agenda or an appointment, share the height of the window. */
+.team-project-calendar > .team-calendar { flex: 1 0 auto; display: flex; flex-direction: column; padding: 0; }
+.team-project-calendar .team-calendar-header { margin-bottom: 12px; }
+@container calendar (min-width: 900px) {
+  .team-project-calendar .team-calendar-layout, .team-project-calendar .team-calendar-layout.has-detail {
+    flex: 1 0 auto; grid-template: minmax(0, 1fr) / minmax(0, 1fr) clamp(330px, 28%, 400px); gap: 0 20px; align-items: stretch;
+  }
+  .team-project-calendar .team-calendar-main { display: contents; }
+  .team-project-calendar .calendar-weeks { grid-template-rows: auto repeat(var(--weeks, 5), minmax(62px, 1fr)); }
+  .team-project-calendar :is(.team-calendar-agenda, .team-calendar-detail) {
+    box-sizing: border-box; height: 0; min-height: 100%; margin: 0; padding: 0 4px 0 20px; overflow-y: auto; scrollbar-width: thin; border-left: 1px solid var(--border);
+  }
+  .team-project-calendar .has-detail .team-calendar-agenda { display: none; }
+  .team-project-calendar :is(.team-calendar-agenda-head, .team-calendar-detail-head) { position: sticky; z-index: 1; top: 0; background: var(--bg); }
+  .team-project-calendar .team-calendar-detail-head { margin-bottom: 8px; }
+  .team-project-calendar .team-calendar-actions { position: sticky; bottom: 0; margin-top: 8px; padding: 10px 0; background: var(--bg); }
+}
 @container calendar (max-width: 820px) {
   .team-calendar-layout.has-detail { grid-template-columns: minmax(0, 1fr); }
   .team-calendar-detail { border-left: 0; border-top: 1px solid var(--border); padding: 16px 0 0; }
@@ -144,7 +160,7 @@
   .team-calendar-month { gap: 4px; }
   .team-calendar-month .team-calendar-month-all { font-size: 12px; padding: 0 6px; }
 }
-@container appointment (max-width: 310px) {
+@container appointment (max-width: 280px) {
   .calendar-time-row, .calendar-title-row { grid-template-columns: minmax(0, 1fr); }
 }
 @media (prefers-reduced-motion: no-preference) {

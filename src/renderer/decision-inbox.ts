@@ -19,6 +19,9 @@ export interface DecisionItem {
   kind: 'workflow' | 'queue' | 'session' | 'card' | 'look' | 'managerCard';
   category: 'approval' | 'manual' | 'review' | 'paused';
   title: string;
+  /** The title in two parts for the page: what kind of thing it is, and which one. Search and sorting use the whole title. */
+  label?: string;
+  subject?: string;
   reason: string;
   context: string | null;
   agentCaption?: AgentCaption;
@@ -93,7 +96,7 @@ export function decisionItems(snapshot: ProjectSnapshot, language: LanguagePrefe
       };
       return {
         id: `workflow:${workflow.id}`, kind: 'workflow', category: refused(workflow) ? 'review' : workflow.pauseReason === 'approval' || workflow.pauseReason === 'manual' || workflow.pauseReason === 'review' ? workflow.pauseReason : 'paused',
-        title: `${pause.title}: ${workflow.name}`,
+        title: `${pause.title}: ${workflow.name}`, label: pause.title, subject: workflow.name,
         reason: refused(workflow) ? shownFailure(language, workflow.queueHold!.reason) : [workflow.startError && shownFailure(language, workflow.startError.message), workflow.pauseReason === 'review' ? t.restartWarning : null].filter(Boolean).join(' '),
         agentCaption: caption,
         context: caption?.text ?? ([stepLabel, withoutAgent, cardsLabel].filter(Boolean).join(' · ') || null),
@@ -106,7 +109,7 @@ export function decisionItems(snapshot: ProjectSnapshot, language: LanguagePrefe
     const caption = agentCaption({ name: item.agentName, sessionId: item.sessionId }, '', item.worktreePath ? ' · ' + t.withWorktree : '');
     return {
       id: `session:${item.sessionId}`, kind: 'session', category: 'review',
-      title: `${t.interruptedRun}: ${item.cardTitle}`,
+      title: `${t.interruptedRun}: ${item.cardTitle}`, label: t.interruptedRun, subject: item.cardTitle,
       reason: t.interruptedHint,
       context: caption.text, agentCaption: caption,
       nextAction: t.interruptedAction,
@@ -146,7 +149,7 @@ export function decisionItems(snapshot: ProjectSnapshot, language: LanguagePrefe
   const takenCards = taken.map((workflow) => cards.get(workflow.cardIds[0]!)?.title ?? workflow.name);
   return [
     {
-      id: 'queue', kind: 'queue', title: t.pausedQueue,
+      id: 'queue', kind: 'queue', title: t.pausedQueue, label: '',
       category: 'paused',
       reason: snapshot.queue.pauseReason ? shownFailure(language, snapshot.queue.pauseReason.trim()) : '',
       context: taken.length > 1 ? `${w('cards')}: ${takenCards.join(', ')}` : active ? `${w('activeRoute')} ${active.name}` : null,

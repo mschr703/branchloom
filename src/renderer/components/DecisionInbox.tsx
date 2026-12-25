@@ -1,13 +1,12 @@
 import { useUiLanguage } from '../ui-language';
 import { decisionCopy } from './decision-language';
-import { languageLocale } from '../language';
 import { shownFailure } from '../phrase-book';
 import { reviewEntry } from './inbox-entry-language';
 import { notificationCopy } from './notification-language';
 import { queueCardsText } from './queue-cards-language';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AgentCaption } from './AgentCaption';
-import { ArrowRight } from 'lucide-react';
+import { NotebookPen } from 'lucide-react';
 import type { ProjectSnapshot } from '../../shared/types';
 import type { ReviewInboxItem, ReviewInboxPage } from '../../shared/review-inbox';
 import type { GlobalInboxItem } from '../../shared/global-inbox';
@@ -18,8 +17,14 @@ import { CrossProjectInbox } from './CrossProjectInbox';
 import { RequirementConflictsPanel } from './RequirementConflictsPanel';
 import { AgentQuestions } from './AgentQuestions';
 import { DecisionParts } from './DecisionParts';
+import { DecideButton, DecisionRow, DecisionSource, LimitDecision, directDecision } from './DecisionRow';
+import { DecisionSearch } from './DecisionSearch';
+import { decisionRowText } from './decision-row-language';
 import { FinishedCards } from './FinishedCards';
 import { ListGlide } from './ListGlide';
+import { OwnDecisionForm, OwnDecisionList, useOwnDecision } from './OwnDecisions';
+import { QueueSwitchDialog } from './QueueSwitch';
+import type { Mutate } from './shared';
 import { inboxFirstPageChanged, useVisibleInboxRefresh } from '../inbox-refresh';
 import { notifyInboxChanged } from '../decision-navigation';
 import '../decision-inbox.css';
@@ -40,12 +45,12 @@ interface Props {
   onOpenPlan: (id: string) => void;
   onOpenGlobalItem?: (item: GlobalInboxItem) => void;
   onOpenTeamPlanRequest?: (target: { workspaceId: string; projectId: string; requestId: string }) => void;
+  /** With it a person can decide here. Without it every entry only leads to its source. */
+  mutate?: Mutate;
+  onOpenNote?: (id: string) => void;
+  onOpenRules?: () => void;
 }
 
-function pauseTime(value: string | null, locale: string): string | null {
-  if (!value || !Number.isFinite(Date.parse(value))) return null;
-  return new Date(value).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' });
-}
 const messageOfTeamRequest = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
 
 export function ReviewInboxList({ items, hasMore, busy, loadingMore, onOpenPlan, onOpenDiffComment, onOpenQaReport, onOpenCard, onAcknowledge, onLoadMore }: {
@@ -55,7 +60,6 @@ export function ReviewInboxList({ items, hasMore, busy, loadingMore, onOpenPlan,
 }) {
   const language = useUiLanguage();
   const t = decisionCopy[language];
-  const locale = languageLocale(language);
   const labels = notificationCopy[language];
   const actions = {
     plan: { label: labels.plan, action: t.openPlan, open: (item: ReviewInboxItem) => onOpenPlan(item.sourceId) },
@@ -66,35 +70,32 @@ export function ReviewInboxList({ items, hasMore, busy, loadingMore, onOpenPlan,
     disclosure: { label: labels.disclosure, action: t.check, open: (item: ReviewInboxItem) => onOpenQaReport(item.sourceId, item.id, 'disclosure') },
   };
   return <section className="decision-review-section" aria-label={t.reviews}><h3 data-glide>{t.reviews}</h3><p>{t.noApproval}</p>
-    <div className="decision-list">{items.map((item) => ({ item, text: reviewEntry(language, item) })).map(({ item, text }) => <article data-glide className="decision-item decision-review-item"
+    <div className="decision-list">{items.map((item) => ({ item, text: reviewEntry(language, item) })).map(({ item, text }) => <DecisionRow language={language} icon={item.kind} heading="h4" className="decision-review-item"
       data-disclosure-id={item.kind === 'disclosure' ? item.id : undefined}
-      data-qa-report-id={item.kind === 'qa' ? item.id : undefined} data-design-report-id={item.kind === 'design' ? item.id : undefined} key={`${item.kind}:${item.id}`}>
-      <div className="decision-item-body"><div className="decision-meta"><span className="decision-kind">
-        {actions[item.kind].label}{item.kind === 'qa' && (item.qaStatus === 'failed' ? t.failure : t.aborted)}
-      </span><time dateTime={item.createdAt}>{pauseTime(item.createdAt, locale)}</time></div>
-        <h4>{item.sourceTitle}</h4><p className="decision-context">{text.location}</p><p>{text.body}</p></div>
-      <div className="decision-actions">
-        <button className="secondary-button" type="button" onClick={() => actions[item.kind].open(item)}>{actions[item.kind].action} <ArrowRight size={15} aria-hidden="true" /></button>
+      data-qa-report-id={item.kind === 'qa' ? item.id : undefined} data-design-report-id={item.kind === 'design' ? item.id : undefined} key={`${item.kind}:${item.id}`}
+      title={item.sourceTitle} kind={<>{actions[item.kind].label}{item.kind === 'qa' && (item.qaStatus === 'failed' ? t.failure : t.aborted)}</>} context={text.location} at={item.createdAt}
+      actions={<>
         <button className="decision-subaction" type="button"
           aria-label={item.kind === 'design' || item.kind === 'disclosure' ? t.hideFor.replace('{title}', () => item.sourceTitle)
             : (item.kind === 'guest' ? t.ackRead : t.ackReview).replace('{item}', () => `${actions[item.kind].label} · ${text.location}`)}
           disabled={Boolean(busy)} onClick={() => onAcknowledge(item)}>
           {busy === `${item.kind}:${item.id}` ? t.saving : item.kind === 'design' || item.kind === 'disclosure' ? t.dismiss : item.kind === 'guest' ? t.read : t.reviewed}
         </button>
-      </div>
-    </article>)}</div>{hasMore ? <div className="decision-review-more"><p>{t.more}</p><button className="secondary-button" type="button" disabled={loadingMore} onClick={onLoadMore}>{loadingMore ? t.loading : t.older}</button></div> : null}
+        <DecisionSource onClick={() => actions[item.kind].open(item)}>{actions[item.kind].action}</DecisionSource>
+      </>}><p>{text.body}</p></DecisionRow>)}</div>{hasMore ? <div className="decision-review-more"><p>{t.more}</p><button className="secondary-button" type="button" disabled={loadingMore} onClick={onLoadMore}>{loadingMore ? t.loading : t.older}</button></div> : null}
   </section>;
 }
 
-export function DecisionInbox({ snapshot, focusQuestion, onFocusConsumed, teamReviews, onOpenWorkflow, onOpenQueue, onOpenSession, onOpenCard, onOpenDiffComment, onOpenQaReport, onAcknowledgeSession, onRetryQueueCard, onOpenPlan, onOpenGlobalItem, onOpenTeamPlanRequest }: Props) {
+export function DecisionInbox({ snapshot, focusQuestion, onFocusConsumed, teamReviews, onOpenWorkflow, onOpenQueue, onOpenSession, onOpenCard, onOpenDiffComment, onOpenQaReport, onAcknowledgeSession, onRetryQueueCard, onOpenPlan, onOpenGlobalItem, onOpenTeamPlanRequest, mutate, onOpenNote, onOpenRules }: Props) {
   const language = useUiLanguage();
   const t = decisionCopy[language];
-  const locale = languageLocale(language);
   const labels = notificationCopy[language];
   const [scope, setScope] = useState<'project' | 'all'>('project');
   const [category, setCategory] = useState<DecisionFilter>('all');
   const [query, setQuery] = useState('');
   const [retrying, setRetrying] = useState(false);
+  const [switchOpen, setSwitchOpen] = useState(false);
+  const own = useOwnDecision(snapshot.project.id), d = decisionRowText.speak(language);
   const [reviewResult, setReviewResult] = useState<{ key: string; page: ReviewInboxPage } | null>(null);
   const [reviewError, setReviewError] = useState('');
   const [reviewBusy, setReviewBusy] = useState<string | null>(null);
@@ -232,7 +233,8 @@ export function DecisionInbox({ snapshot, focusQuestion, onFocusConsumed, teamRe
   const shown = visible.length + visibleReviews.length + visibleTeamRequests.length;
   const nothingFound = filtering && Boolean(reviews) && !shown;
   return <div className="standard-page decision-page">
-    <div className="view-header"><h2>{t.decisions}</h2></div>
+    <div className="view-header"><h2>{t.decisions}</h2>
+      {mutate && scope === 'project' && !own.open && <button type="button" className="secondary-button decision-record" onClick={own.start}><NotebookPen size={16} aria-hidden="true" />{d('Entscheidung festhalten')}</button>}</div>
     {onOpenGlobalItem ? <div className="decision-scope" role="group" aria-label={t.scope}>
       <button type="button" aria-pressed={scope === 'project'} onClick={() => setScope('project')}>{t.project}</button>
       <button type="button" aria-pressed={scope === 'all'} onClick={() => setScope('all')}>{t.projects}</button>
@@ -240,49 +242,53 @@ export function DecisionInbox({ snapshot, focusQuestion, onFocusConsumed, teamRe
     {scope === 'all' && onOpenGlobalItem && <CrossProjectInbox onOpen={onOpenGlobalItem}
       onOpenTeamPlanRequest={onOpenTeamPlanRequest ? target => { setScope('project'); onOpenTeamPlanRequest(target); } : undefined} />}
     <div hidden={scope === 'all' && Boolean(onOpenGlobalItem)}>
+    {mutate && own.open && <OwnDecisionForm key={`own-${snapshot.project.id}`} projectId={snapshot.project.id} mutate={mutate} onClose={own.close} />}
+    {own.saved && <p className="inline-note own-decision-saved" role="status">{d('Festgehalten: {0}', own.saved)}</p>}
     <DecisionParts key={snapshot.project.id} own={shown || filtering || reviewError || teamRequestError || reviewUpdateAvailable ? 'open' : reviews ? 'quiet' : 'loading'}>
     <AgentQuestions key={snapshot.project.id} projectId={snapshot.project.id} focusQuestion={focusQuestion} onFocusConsumed={onFocusConsumed} onOpenCard={onOpenCard} onOpenSession={onOpenSession} />
     {teamReviews}
-    {itemCount > 4 || filtering || query ? <div className="decision-controls">
-      <label>{t.search}<input type="search" maxLength={200} value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t.searchHint} /></label>
-      <label>{t.reason}<select value={category} onChange={(event) => setCategory(event.target.value as DecisionFilter)}>
-        <option value="all">{t.all}</option><option value="approval">{t.approval}</option><option value="review">{t.review}</option><option value="manual">{t.manual}</option><option value="paused">{t.paused}</option>
-      </select></label>
-    </div> : null}
+    {itemCount > 4 || filtering || query ? <DecisionSearch language={language} label={t.search} hint={t.searchHint} query={query} onQuery={setQuery} category={category} onCategory={setCategory} /> : null}
     {teamRequestError ? <p className="inline-error" role="alert">{t.teamFailed}: {shownFailure(language, teamRequestError)}</p> : null}
     {visibleTeamRequests.length ? <section className="decision-review-section" aria-label={t.teamPlans}>
       <h3 data-glide>{t.teamPlans}</h3><p>{t.teamHint}</p>
-      <div className="decision-list">{visibleTeamRequests.map((request) => <article data-glide className="decision-item" key={request.id}>
-        <div className="decision-item-body"><div className="decision-meta"><span className="decision-kind">{t.approval} · {request.requesterName}</span><time dateTime={request.createdAt}>{pauseTime(request.createdAt, locale)}</time></div>
-          <h4>{request.title}</h4>{request.description && <p>{request.description}</p>}<p className="decision-context">{t.boxVersion} {request.sourceRevision}</p></div>
-        <div className="decision-actions"><button type="button" className="secondary-button" onClick={() => onOpenTeamPlanRequest?.({ workspaceId: teamWorkspaceId, projectId: snapshot.project.id, requestId: request.id })}>{t.reviewRequest} <ArrowRight size={15} aria-hidden="true" /></button></div>
-      </article>)}</div></section> : null}
+      <div className="decision-list">{visibleTeamRequests.map((request) => <DecisionRow language={language} icon="team" heading="h4" key={request.id} title={request.title}
+        kind={t.approval} context={<>{request.requesterName} · {t.boxVersion} {request.sourceRevision}</>} at={request.createdAt}
+        actions={<DecisionSource onClick={() => onOpenTeamPlanRequest?.({ workspaceId: teamWorkspaceId, projectId: snapshot.project.id, requestId: request.id })}>{t.reviewRequest}</DecisionSource>}>
+        {request.description && <p>{request.description}</p>}</DecisionRow>)}</div></section> : null}
 
     {reviewError ? <p className="inline-error" role="alert">{t.reviewFailed}: {shownFailure(language, reviewError)}</p> : null}
     {reviewNotice ? <p className="inline-note" role="status">{reviewNotice}</p> : null}
     {reviewUpdateAvailable && scope === 'project' ? <p className="inline-note" role="status">{t.changed} <button type="button" className="decision-subaction" onClick={() => void reloadReviews()}>{t.reload}</button></p> : null}
     {nothingFound && !reviewError && !teamRequestError && <p className="decision-empty" role="status">{t.noResults}</p>}
-    {others.length ? <section className="decision-list" aria-label={t.open}>{others.map((item) => <article data-glide className="decision-item" key={item.id}>
-            <div className="decision-item-body">
-              <div className="decision-meta"><span className="decision-kind">{labels[item.kind]}</span>{pauseTime(item.updatedAt, locale) ? <time dateTime={item.updatedAt ?? undefined}>{t.updated} {pauseTime(item.updatedAt, locale)}</time> : null}</div>
-              <h3>{item.title}</h3>{item.context ? <p className="decision-context">{item.agentCaption ? <AgentCaption caption={item.agentCaption} /> : item.context}</p> : null}
-              {item.reason && <p>{item.reason}</p>}
-              {item.nextAction && <p className="decision-next">{item.reason && <strong>{t.next}: </strong>}{item.nextAction}</p>}
-            </div>
-            <div className="decision-actions">
-              {item.retry && onRetryQueueCard ? <button className="secondary-button" type="button" disabled={retrying} onClick={() => {
-                setRetrying(true);
-                void onRetryQueueCard(item.retry!).finally(() => setRetrying(false));
-              }}>{queueCardsText.text(language, 'Noch einmal versuchen')}</button> : null}
-              <button className={item.retry && onRetryQueueCard ? 'decision-subaction' : 'secondary-button'} type="button" onClick={() => { if (item.kind === 'queue') onOpenQueue(); else if ((item.kind === 'card' || item.kind === 'managerCard') && item.cardId) onOpenCard(item.cardId); else if (item.kind === 'session' && item.sessionId) onOpenSession(item.sessionId); else if (item.workflowId) onOpenWorkflow(item.workflowId); }}>{item.kind === 'queue' ? t.goQueue : item.kind === 'card' || item.kind === 'managerCard' ? t.openCard : item.kind === 'session' ? t.history : t.goFlow} <ArrowRight size={15} aria-hidden="true" /></button>
-              {item.kind === 'queue' && item.workflowId ? <button className="decision-subaction" type="button" onClick={() => onOpenWorkflow(item.workflowId!)}>{t.activeFlow}</button> : null}
-              {item.kind === 'session' && item.cardId ? <button className="decision-subaction" type="button" onClick={() => onOpenCard(item.cardId!)}>{t.cardFiles}</button> : null}
-              {item.kind === 'session' && item.sessionId ? <button className="decision-subaction" type="button" onClick={() => onAcknowledgeSession(item.sessionId!)}>{t.complete}</button> : null}
-            </div>
-          </article>)}</section> : null}
+    {others.length ? <section className="decision-list" aria-label={t.open}>{others.map((item) => {
+      const direct = mutate && directDecision(snapshot, item, language), title = item.subject ?? item.title;
+      const limit = mutate && item.kind === 'card' && item.sessionId, onSwitch = mutate && item.kind === 'queue';
+      const decides = direct || limit || onSwitch || item.retry && onRetryQueueCard;
+      // What a button of the row says already is not told a second time.
+      const text = [item.reason, direct?.text ?? (onSwitch && !item.workflowId || item.kind === 'session' ? '' : item.nextAction)].filter(Boolean).join(' ');
+      return <DecisionRow language={language} icon={item.kind} key={item.id} title={title} kind={item.label ?? labels[item.kind]} at={item.updatedAt}
+        context={item.agentCaption ? <AgentCaption caption={item.agentCaption} /> : item.context} actions={<>
+          {item.kind === 'session' && item.cardId ? <DecisionSource quiet onClick={() => onOpenCard(item.cardId!)}>{t.openCard}</DecisionSource> : null}
+          {item.kind === 'queue' && item.workflowId ? <DecisionSource quiet onClick={() => onOpenWorkflow(item.workflowId!)}>{t.activeFlow}</DecisionSource> : null}
+          <DecisionSource quiet={Boolean(decides) || item.kind === 'session'} onClick={() => {
+            if (item.kind === 'queue') onOpenQueue(); else if ((item.kind === 'card' || item.kind === 'managerCard') && item.cardId) onOpenCard(item.cardId);
+            else if (item.kind === 'session' && item.sessionId) onOpenSession(item.sessionId); else if (item.workflowId) onOpenWorkflow(item.workflowId);
+          }}>{item.kind === 'queue' ? t.goQueue : item.kind === 'card' || item.kind === 'managerCard' ? t.openCard : item.kind === 'session' ? t.history : t.goFlow}</DecisionSource>
+          {item.kind === 'session' && item.sessionId ? <button className="secondary-button" type="button" onClick={() => onAcknowledgeSession(item.sessionId!)}>{t.complete}</button> : null}
+          {item.retry && onRetryQueueCard ? <button className="secondary-button" type="button" disabled={retrying} onClick={() => {
+            setRetrying(true);
+            void onRetryQueueCard(item.retry!).finally(() => setRetrying(false));
+          }}>{queueCardsText.text(language, 'Noch einmal versuchen')}</button> : null}
+          {direct && mutate ? <DecideButton decision={direct} title={title} mutate={mutate} /> : null}
+          {limit ? <LimitDecision snapshot={snapshot} item={item} language={language} mutate={mutate} /> : null}
+          {onSwitch ? <button className="primary-button" type="button" aria-haspopup="dialog" onClick={() => setSwitchOpen(true)}>{d('Automatik fortsetzen')}</button> : null}
+        </>}>{text && <p>{text}</p>}</DecisionRow>;
+    })}</section> : null}
+    {switchOpen && mutate ? <QueueSwitchDialog key={snapshot.project.id} snapshot={snapshot} mutate={mutate} language={language} onOpenCard={onOpenCard} onOpenRules={onOpenRules} onClose={() => setSwitchOpen(false)} /> : null}
     <FinishedCards cards={finished.map(item => ({ id: item.cardId!, title: item.title, place: item.context ?? '', at: item.updatedAt }))} onOpen={onOpenCard} />
         {visibleReviews.length ? <ReviewInboxList items={visibleReviews} hasMore={Boolean(reviews?.hasMore)} busy={reviewBusy} loadingMore={reviewLoadingMore}
           onOpenPlan={onOpenPlan} onOpenDiffComment={onOpenDiffComment} onOpenQaReport={onOpenQaReport} onOpenCard={onOpenCard} onAcknowledge={(item) => void acknowledge(item)} onLoadMore={() => void loadMore()} /> : null}
+    {onOpenNote && !filtering && <OwnDecisionList snapshot={snapshot} onOpen={onOpenNote} />}
     <RequirementConflictsPanel projectId={snapshot.project.id} cards={snapshot.cards} onOpenCard={onOpenCard} />
     <ListGlide within=".decision-page" on={[...visibleTeamRequests, ...visible, ...visibleReviews].map(item => item.id).join()} />
     </DecisionParts>

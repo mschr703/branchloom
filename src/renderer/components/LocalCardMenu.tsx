@@ -29,7 +29,7 @@ export interface LocalCardCommands {
   onTeamChange: () => void;
 }
 
-function archiveTarget(card: Card, snapshot: ProjectSnapshot) {
+export function archiveTarget(card: Card, snapshot: ProjectSnapshot) {
   const { projectId, columnId, title, updatedAt, archivedAt } = card;
   const team = snapshot.team;
   return { projectId, columnId, title, updatedAt, archivedAt,

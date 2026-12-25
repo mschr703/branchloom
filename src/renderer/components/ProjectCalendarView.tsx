@@ -5,7 +5,7 @@ import type { ProjectSnapshot } from '../../shared/types';
 import { calendarMonthDays, localDateKey, projectAgendaEvents, teamAgendaEvents, type CalendarAgendaEvent } from '../calendar-model';
 import { useTeamProjectRead, type TeamReadScope } from './useTeamProjectRead';
 import { useUiLanguage } from '../ui-language';
-import { CalendarDay } from './CalendarDay';
+import { CalendarDay, useDayLines } from './CalendarDay';
 import { agendaDetail, calendarCopy, calendarFormat } from './calendar-language';
 import { meetingCopy } from './meeting-language';
 import './project-calendar.css';
@@ -68,6 +68,7 @@ function CalendarAgenda({ agendaEvents: allEvents, onOpenCard, team, limits, tea
   const [agendaScope, setAgendaScope] = useState<'month' | 'day'>('month');
   const [agendaPage, setAgendaPage] = useState(1);
   const [results, setResults] = useState(true);
+  const [grid, lines] = useDayLines();
   const agendaEvents = results ? allEvents : allEvents.filter(item => item.kind !== 'run-ended');
   const events = agendaEvents.filter((item) => item.kind === 'completed' || item.kind === 'planned');
   const days = calendarMonthDays(month.getFullYear(), month.getMonth());
@@ -92,6 +93,11 @@ function CalendarAgenda({ agendaEvents: allEvents, onOpenCard, team, limits, tea
     setAgendaPage(1);
   }
 
+  function showDay(day: (typeof days)[number]) {
+    setSelected(day.date); setAgendaScope('day'); setAgendaPage(1);
+    if (!day.inMonth) setMonth(new Date(`${day.date}T12:00:00`));
+  }
+
   return <section className="project-calendar standard-page" aria-label={t.projectCalendar}>
     <header className="project-calendar-header"><h2>{t.calendar}</h2>
       <div className="project-calendar-month-controls">{teamWorkspaceId && onOpenTeamCalendar ? <button type="button" className="text-button" onClick={() => onOpenTeamCalendar(teamWorkspaceId)}>{t.openTeam}</button> : null}<button type="button" className="icon-button" aria-label={t.previous} onClick={() => shiftMonth(-1)}><ChevronLeft size={17} /></button><strong>{format.month(month)}</strong><button type="button" className="icon-button" aria-label={t.nextMonth} onClick={() => shiftMonth(1)}><ChevronRight size={17} /></button><button type="button" className="secondary-button small" onClick={() => { const now = new Date(); setMonth(new Date(now.getFullYear(), now.getMonth(), 1)); setSelected(localDateKey(now)); setAgendaScope('day'); setAgendaPage(1); }}>{t.today}</button></div>
@@ -108,8 +114,8 @@ function CalendarAgenda({ agendaEvents: allEvents, onOpenCard, team, limits, tea
         }} />{meetingCopy(language)('results')}
       </label>}
     </div>
-    <div className="project-calendar-grid" role="group" aria-label={format.month(month)} style={{ '--weeks': days.length / 7 } as CSSProperties}>
-      {format.weekdays.map((day) => <span className="project-calendar-weekday" key={day}>{day}</span>)}
+    <div ref={grid} className="project-calendar-grid calendar-weeks" role="group" aria-label={format.month(month)} style={{ '--weeks': days.length / 7 } as CSSProperties}>
+      {format.weekdays.map((day) => <span key={day}>{day}</span>)}
       {days.map((day) => {
         const items = byDate.get(day.date) ?? [];
         const planned = items.filter((item) => item.kind === 'planned').length;
@@ -120,11 +126,8 @@ function CalendarAgenda({ agendaEvents: allEvents, onOpenCard, team, limits, tea
         return <CalendarDay key={day.date} day={day} today={today === day.date} selected={selected === day.date && agendaScope === 'day'}
           label={`${format.day(day.date)}: ${planned} ${t.planned}, ${completed} ${t.completed}, ${team ? t.teamStarts : t.localStarts} ${runs}, ${team ? t.teamResults : t.localResults} ${ends}`}
           entries={items.map(item => ({ id: item.id, title: item.title, kind: item.kind === 'planned' ? 'planned' : 'completed', onOpen: () => onOpenCard(item.cardId!) }))}
-          more={count => t.more.replace('{count}', String(count))} note={runs ? format.count('starts', runs) : ends ? endLabel : undefined}
-          onPick={() => {
-            setSelected(day.date); setAgendaScope('day'); setAgendaPage(1);
-            if (!day.inMonth) setMonth(new Date(`${day.date}T12:00:00`));
-          }} />;
+          lines={lines} more={count => t.more.replace('{count}', String(count))} note={runs ? format.count('starts', runs) : ends ? endLabel : undefined}
+          onPick={() => showDay(day)} onMore={() => showDay(day)} />;
       })}
     </div>
     </div><section className="project-calendar-agenda" aria-label={t.agendaLabel}><div className="project-calendar-agenda-head"><div><h3>{t.agenda}</h3><p>{agendaScope === 'month' ? format.month(month) : format.day(selected)} · {format.count('entries', agenda.length)}</p></div><div className="project-calendar-agenda-scope" role="group" aria-label={t.range}><button type="button" aria-pressed={agendaScope === 'month'} onClick={() => { setAgendaScope('month'); setAgendaPage(1); }}>{t.month}</button><button type="button" aria-pressed={agendaScope === 'day'} onClick={() => { setAgendaScope('day'); setAgendaPage(1); }}>{t.day}</button></div></div>

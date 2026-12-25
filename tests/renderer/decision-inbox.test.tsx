@@ -134,7 +134,7 @@ describe('decision inbox', () => {
     const workflows = Array.from({ length: 5 }, (_, index) => ({ ...approval, id: `pause-${index}`, name: `Prüfung ${index}` }));
     const html = renderToStaticMarkup(createElement(DecisionInbox, { snapshot: { ...snapshot, workflows, queue: { ...snapshot.queue, state: 'off' } }, onOpenWorkflow: () => undefined, onOpenQueue: () => undefined }));
     expect(html.match(/Entscheidung suchen/g)).toHaveLength(1);
-    expect(html).toContain('<option value="review">Prüfung</option>');
+    expect(html).toContain('aria-pressed="false"><bdi>Prüfung</bdi>');
     expect(html).toContain('Prüfung 4');
   });
 
@@ -155,7 +155,7 @@ describe('decision inbox', () => {
     expect(html).toContain('Zum Board');
     expect(html).toContain('Zum Workflow');
     expect(html).toContain('Aktiven Workflow öffnen');
-    expect(html).toContain('Nächster Schritt:');
+    expect(html).toContain('Sieh dir zuerst den angehaltenen Ablauf an.');
     expect(html).toContain('Aktualisiert');
     expect(html).not.toContain('Schritt freigeben');
     expect(html).not.toContain('Queue fortsetzen');
@@ -227,7 +227,7 @@ describe('decision inbox', () => {
       onOpenSession: () => undefined, onOpenCard: () => undefined, onAcknowledgeSession: () => undefined,
     }));
     expect(html).toContain('Verlauf prüfen');
-    expect(html).toContain('Karte und Dateien öffnen');
+    expect(html).toContain('Karte öffnen');
     expect(html).toContain('Prüfung abgeschlossen');
     expect(html).not.toContain('Queue fortsetzen');
   });
