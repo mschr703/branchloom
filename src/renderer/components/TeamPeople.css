@@ -41,12 +41,15 @@
   border: 0;
 }
 .team-people .team-agent-request > p { margin: 0; max-width: 62ch; }
+.team-people .team-agent-meaning { margin: 12px 0 0; max-width: 72ch; }
 .team-workspace-content > .team-members-overview ~ :is(.project-repositories, .github-deadlines, .managed-team-projects) {
   margin-block: 0;
   padding-block: 8px;
   border-block: 0;
   border-top: 1px solid var(--border);
 }
+/* The last member already ends with a line. */
+.team-workspace-content > .team-members-overview:not(:has(.team-people-setup, .team-agent-request, .team-agent-meaning)) + :is(.project-repositories, .github-deadlines, .managed-team-projects) { border-top: 0; }
 .team-workspace-content > .team-members-overview ~ .managed-team-projects { padding-inline: 4px; }
 .team-workspace-content > .team-members-overview ~ .managed-team-projects > summary { font-size: 15px; }
 
@@ -69,7 +72,7 @@
 .team-people .team-people-connection { margin: -4px 0 12px; }
 .team-people .team-members-list > li {
   grid-template-areas: "avatar name activity agents access actions";
-  padding-block: 16px;
+  padding-block: 12px;
   row-gap: 8px;
 }
 .team-people .team-members-list .team-member-avatar { grid-area: avatar; width: 36px; height: 36px; }
@@ -88,6 +91,8 @@
 }
 .team-people .profile-edit-link > span, .team-people .team-member-agents .text-button > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .team-people .team-member-agents { grid-area: agents; min-width: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+/* An open list grows downwards. The name keeps its place. */
+.team-people .team-members-list > li:has(.team-providers-all[open]) { align-items: start; }
 .team-people .team-member-role { color: var(--muted); line-height: 1.35; }
 .team-people :is(.team-member-github, .team-member-access > small) {
   color: var(--muted);

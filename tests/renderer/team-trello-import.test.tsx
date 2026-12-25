@@ -181,6 +181,11 @@ it('closes an outstanding browser login with the dialog and offers JSON without 
   // Without a sign-in the file is the way in, so it is the main button.
   expect(get(primary)).toBe(get('.tt-dialog .tt-file'));
   expect(get<HTMLButtonElement>('.tt-dialog .tt-file').disabled).toBe(false);
+  // The missing sign-in belongs to this copy of the app. Nobody should look for a fault in the team or in Trello.
+  const reason = get('.tt-intro').textContent!;
+  expect(reason).toContain('ohne die Anmeldung bei Trello gebaut');
+  expect(reason).toContain('Am Team liegt das nicht');
+  expect(reason).toContain('Drucken, Exportieren und Teilen');
   await choose();
   expect(inspect).toHaveBeenCalledExactlyOnceWith({ ...scope, json });
 });

@@ -3,6 +3,19 @@
 .team-providers li { display: inline-flex; flex-wrap: wrap; align-items: center; min-width: 0; gap: 0 5px; }
 .team-providers li strong { color: var(--text); font-weight: 530; }
 .team-providers .agent-identity__provider { width: 14px; height: 14px; flex: none; }
+/* Several agents share one line: their marks and a count. The marks alone would not say what they are. */
+.team-providers:has(> .team-providers-all) { display: grid; grid-template-columns: minmax(0, max-content) auto; justify-content: start; align-items: start; gap: 0 6px; }
+.team-providers-all > summary { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; max-width: 100%; border-radius: 4px; list-style: none; cursor: pointer; }
+.team-providers-all > summary > span { display: inline-flex; gap: 3px; }
+.team-providers-all > summary strong { color: var(--text); font-weight: 530; }
+.team-providers-all > summary > svg { flex: none; color: var(--muted); }
+.team-providers-all[open] > summary > svg { transform: rotate(90deg); }
+.team-providers-all > summary:hover strong { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--border); }
+.team-providers-all > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.team-providers .team-providers-all > ul { flex-direction: column; gap: 6px; margin-top: 8px; }
+.team-providers-last { grid-column: 1 / -1; grid-row: 2; font-size: 12px; }
+/* The open list says the same with every name. */
+.team-providers-all[open] ~ .team-providers-last { display: none; }
 .team-providers > .text-button { display: inline-flex; align-items: center; gap: 4px; margin-inline: -4px; padding: 2px 4px; font-size: 13px; font-weight: 480; }
 .team-providers-dialog .team-agent-start { margin: 0 0 12px; justify-content: flex-start; font-size: 14px; font-weight: 510; }
 .team-providers-dialog p { margin: 0 0 8px; color: var(--muted); font-size: 13px; line-height: 1.5; }
@@ -10,5 +23,8 @@
 .team-providers-dialog .team-provider-usage { color: var(--text); }
 .team-providers-dialog .inline-error { margin-top: 12px; }
 @media (pointer: coarse), (max-width: 600px) {
-  .team-providers > .text-button { min-height: 44px; }
+  .team-providers > .text-button, .team-providers-all > summary { min-height: 44px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .team-providers-all > summary > svg { transition: transform 140ms ease-out; }
 }

@@ -10,6 +10,9 @@ const at = '2026-12-23T13:20:00.000Z';
 const codex: MemberProvider = { kind: 'codex', setUpAt: at, usedAt: at };
 const gemini: MemberProvider = { kind: 'gemini', setUpAt: at, usedAt: null };
 
+const usage: ProviderUsage = { measuredAt: at, windows: [{ leftPercent: 62, minutes: 300, resetsAt: '2026-12-23T16:40:00.000Z' },
+  { leftPercent: 81, minutes: 10_080, resetsAt: '2026-12-28T16:40:00.000Z' }] };
+
 let cleanup = async () => {};
 afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); });
 
@@ -42,6 +45,35 @@ it('names each provider with its proven last use and says when it was never used
   expect(rows[2]!.title).toContain('kein Gerät');
   // Somebody else has nothing to decide here.
   expect(host.querySelector('button')).toBeNull();
+});
+
+it('keeps a row short however many agents a member has set up', async () => {
+  const claude: MemberProvider = { kind: 'claude', setUpAt: at, usedAt: '2026-12-22T08:00:00.000Z' };
+  const f = await show({ providers: [codex, claude, gemini, { kind: 'antigravity', setUpAt: at, usedAt: null }] });
+  const all = f.host.querySelector('details')!;
+  expect(all.open).toBe(false);
+  const summary = all.querySelector('summary')!;
+  expect(summary.textContent).toBe('4 Agenten');
+  expect(summary.title).toBe('Codex, Claude Code, Gemini CLI, Antigravity CLI');
+  expect(summary.querySelectorAll('.agent-identity__provider')).toHaveLength(4);
+  expect(all.querySelectorAll('li')).toHaveLength(4);
+  // Beside the count stands only what a run proves: the newest use on a card of this project.
+  const last = f.host.querySelector('.team-providers-last')!;
+  expect(last.textContent).toBe('zuletzt Codex, 23.12.26');
+  expect(last.querySelector('time')!.dateTime).toBe(at);
+  expect(all.contains(last)).toBe(false);
+  await f.render({ providers: [{ ...codex, usedAt: null }, gemini] });
+  expect(f.host.querySelector('summary')!.textContent).toBe('2 Agenten');
+  expect(f.host.querySelector('.team-providers-last')).toBeNull();
+});
+
+it('names a single agent right away and folds only its shared rest', async () => {
+  const f = await show({ providers: [gemini] });
+  expect(f.host.querySelector('details')).toBeNull();
+  expect(f.host.querySelector('li')!.textContent).toBe('Gemini CLIeingerichtet');
+  await f.render({ providers: [{ ...codex, usage }] });
+  expect(f.host.querySelector('summary')!.textContent).toBe('Codex');
+  expect(f.host.querySelector('details .team-provider-usage')).not.toBeNull();
 });
 
 it('says that nothing is known instead of guessing, and stays away with an older team server', async () => {
@@ -79,8 +111,6 @@ it('keeps the shown state when the choice could not be saved', async () => {
   expect(f.toggle()!.getAttribute('aria-checked')).toBe('false');
 });
 
-const usage: ProviderUsage = { measuredAt: at, windows: [{ leftPercent: 62, minutes: 300, resetsAt: '2026-12-23T16:40:00.000Z' },
-  { leftPercent: 81, minutes: 10_080, resetsAt: '2026-12-28T16:40:00.000Z' }] };
 const plain = (element: Element | null | undefined) => element?.textContent?.replace(/\s/g, ' ');
 
 it('shows a shared rest with its window and the time it was measured', async () => {

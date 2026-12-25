@@ -61,7 +61,7 @@ function setup(initial = unset, me = owner) {
     expect(target, text).toBeDefined();
     await act(async () => target!.click());
   };
-  const toggle = () => host.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Agenten starten für Kim"]');
+  const toggle = () => host.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Darf Agenten starten: Kim"]');
   return { api, host, render, click, button, toggle };
 }
 
@@ -83,7 +83,6 @@ it('requires confirmation for an empty project and keeps subsequent changes behi
   const { api, host, render, click, button } = setup();
   await render();
   expect(host.querySelector('[aria-label="Gemeinsamer Projektstand"]')).not.toBeNull();
-  expect(host.textContent).toContain('Wer eigene Agenten starten darf, legst du oben je Mitglied fest.');
   await click('Ohne Code beginnen');
   expect(api.publishTeamAgentBase).not.toHaveBeenCalled();
   await click('Abbrechen');
@@ -128,7 +127,10 @@ it('only lets the owner toggle start for editors and developers with edit access
   api.teamProjectMembers.mockImplementation(async () => members);
   await render();
   expect([...host.querySelectorAll('[role="switch"]')].map((item) => item.getAttribute('aria-label')).sort())
-    .toEqual(['Agenten starten für Ari', 'Agenten starten für Kim']);
+    .toEqual(['Darf Agenten starten: Ari', 'Darf Agenten starten: Kim']);
+  // What the switch does stands once below the list, not in every row and not further down.
+  expect(host.querySelector('.team-people-directory')!.textContent!.split('auf dem eigenen Gerät und mit dem eigenen Konto')).toHaveLength(2);
+  expect(host.querySelector('.team-people-setup')!.textContent).not.toContain('je Mitglied');
   for (const grant of [true, false]) {
     expect(toggle()?.getAttribute('aria-checked')).toBe(String(!grant));
     members = members.map((member) => member.id === developer.id ? { ...member, canStartAgent: grant } : member);
@@ -140,6 +142,14 @@ it('only lets the owner toggle start for editors and developers with edit access
   }
   expect(api.teamProjectMembers).toHaveBeenCalledTimes(3);
   expect(api.teamAgentSetup).toHaveBeenCalledTimes(1);
+});
+
+it('explains no switch where there is none', async () => {
+  const { api, host, render } = setup();
+  api.teamProjectMembers.mockResolvedValue([owner]);
+  await render();
+  expect(host.querySelector('.team-members-list')!.textContent).toContain('Darf alles');
+  expect(host.textContent).not.toContain('mit dem eigenen Konto');
 });
 
 it('does not silently clear a refused grant on a background roster refresh', async () => {
@@ -231,7 +241,7 @@ it('leaves host repositories immutable and reports only a matching checkout to t
   const onCheckoutChange = vi.fn();
   await render();
   expect(button('Ändern')).toBeUndefined();
-  expect(button('Agenten starten')).toBeDefined();
+  expect(button('Darf Agenten starten')).toBeDefined();
   expect(button('Ordner wählen')).toBeDefined();
   await render(<TeamAgentSetupPanel {...scope} compact onCheckoutChange={onCheckoutChange} />);
   api.chooseTeamAgentFolder.mockResolvedValueOnce({ ...base, checkoutPath, localCommit: 'c'.repeat(40) })

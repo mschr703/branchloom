@@ -1,5 +1,6 @@
 import { useUiLanguage } from '../ui-language';
 import { teamProjectText } from './team-project-language';
+import { teamPeopleText } from './team-people-language';
 import { languageLocale, russianCountForm, type LanguagePreference } from '../language';
 import { requireProjectMember } from '../project-member';
 import { AccountActions } from './AccountEntry';
@@ -81,19 +82,24 @@ type MemberSort = 'role' | 'name' | 'access';
 const roleOrder: Record<HostedMember['role'], number> = { owner: 0, admin: 1, editor: 2, developer: 3, viewer: 4 };
 const memberCollator = (language: LanguagePreference) => new Intl.Collator(languageLocale(language), { sensitivity: 'base', numeric: true });
 
-type MemberAccessKey = 'read' | 'noProject' | 'additional' | 'draftPermissions' | 'editDrafts' | 'manageTasks';
+type Rights = Pick<TeamProjectMember, 'role' | 'canEditDraft' | 'canManageTask' | 'canStartAgent'>;
 
-function memberAccessKey(member: HostedMember, projectDefault: HostedTeamWorkspace['defaultMemberAccess']): MemberAccessKey {
-  const access = member.role === 'owner' ? 'edit' : member.projectAccess ?? projectDefault;
-  if (access !== 'edit') return access === 'read' ? 'read' : 'noProject';
-  if (member.role === 'viewer') return member.extraCapabilities.some(capability => capability !== 'read') ? 'additional' : 'read';
-  if (member.role === 'developer') return member.extraCapabilities.some(capability => capability !== 'read' && capability !== 'edit_draft') ? 'draftPermissions' : 'editDrafts';
-  return 'manageTasks';
+const localAccessOf = (member: HostedMember, projectDefault: HostedTeamWorkspace['defaultMemberAccess']) =>
+  member.role === 'owner' ? 'edit' : member.projectAccess ?? projectDefault;
+
+/** The rights of a person whom only the list on the host device knows. The same rules as in `permits` of the team server. */
+function localRights(member: HostedMember, projectDefault: HostedTeamWorkspace['defaultMemberAccess']): Rights {
+  const edit = localAccessOf(member, projectDefault) === 'edit';
+  const can = (capability: HostedMember['extraCapabilities'][number], roles: HostedMember['role'][]) =>
+    edit && (roles.includes(member.role) || member.extraCapabilities.includes(capability));
+  return { role: member.role, canEditDraft: can('edit_draft', ['owner', 'admin', 'editor', 'developer']),
+    canManageTask: can('manage_task', ['owner', 'admin']), canStartAgent: can('start_agent', ['owner', 'admin']) };
 }
 
 function accessOrder(member: HostedMember, projectDefault: HostedTeamWorkspace['defaultMemberAccess']): number {
-  const access = memberAccessKey(member, projectDefault);
-  return access === 'noProject' ? 2 : access === 'read' ? 1 : 0;
+  if (localAccessOf(member, projectDefault) === 'none') return 2;
+  const { canEditDraft, canManageTask, canStartAgent } = localRights(member, projectDefault);
+  return canEditDraft || canManageTask || canStartAgent ? 0 : 1;
 }
 
 export function sortTeamMembers(members: HostedMember[], sort: MemberSort, projectDefault: HostedTeamWorkspace['defaultMemberAccess'], language: LanguagePreference = 'de'): HostedMember[] {
@@ -107,10 +113,14 @@ export function sortTeamMembers(members: HostedMember[], sort: MemberSort, proje
 
 export { memberMonogram };
 
-/** What this person may do with cards. The right to start agents always stands on its own line. */
-function projectMemberAccess(member: TeamProjectMember, language: LanguagePreference): string {
+/** What this person may do here, as one statement. With `own` a switch beside it says who may start agents. */
+function rightsText(member: Rights, language: LanguagePreference, own = false): string {
   const t = teamProjectText[language];
-  return member.canManageTask ? t.manageTasks : member.canEditDraft ? t.editDrafts : t.read;
+  const agents = member.canStartAgent && !own;
+  if (member.role === 'owner' && member.canManageTask && agents) return t.mayAll;
+  if (member.canManageTask) return agents ? t.mayCardsAgents : t.mayCards;
+  if (member.canEditDraft) return agents ? t.mayDraftsAgents : t.mayDrafts;
+  return agents ? t.mayAgents : t.mayRead;
 }
 
 const assignableRoles: AssignableTeamRole[] = ['admin', 'editor', 'developer', 'planner', 'viewer'];
@@ -281,11 +291,11 @@ export function TeamMemberOverview({ hosted, projectMembers, rosterError, curren
   const people = directory?.map((member) => {
     const local = 'extraCapabilities' in member ? member : null;
     const project = byId.get(member.id);
-    const localAccess = hosted && local ? memberAccessKey(local, hosted.defaultMemberAccess) : null;
+    const rights = project ?? (hosted && local ? localRights(local, hosted.defaultMemberAccess) : undefined);
     // Local owners can see other workspace members. Project activity still needs current project access.
-    const hasAccess = projectMembers ? Boolean(project) : localAccess !== 'noProject';
+    const hasAccess = projectMembers ? Boolean(project) : !hosted || !local || localAccessOf(local, hosted.defaultMemberAccess) !== 'none';
     const live = hasAccess && activity.locations.has(member.id);
-    return { member, local, project, localAccess, hasAccess, live };
+    return { member, local, project, rights, hasAccess, live };
   });
   const gone = removed && !directory?.some(member => member.id === removed.id) ? removed : null;
   // The row with the menu is gone now. Keep the keyboard next to the list.
@@ -303,10 +313,10 @@ export function TeamMemberOverview({ hosted, projectMembers, rosterError, curren
 
   function projectAccess(member: TeamProjectMember) {
     if (remoteOwner && member.projectAccess === 'read' && member.role !== 'viewer' && member.role !== 'owner') return t.separate;
-    return <><span>{projectMemberAccess(member, language)}</span>
-      {grants(member) ? <TeamAgentStartControl key={`${workspaceId}:${projectId}:${member.id}:${member.roleRevision}`}
-        workspaceId={workspaceId!} projectId={projectId!} member={member} onSaved={onRoleChanged!} />
-        : member.canStartAgent && <small>{t.runAgents}</small>}</>;
+    const own = grants(member);
+    return <><span>{rightsText(member, language, own)}</span>
+      {own && <TeamAgentStartControl key={`${workspaceId}:${projectId}:${member.id}:${member.roleRevision}`}
+        workspaceId={workspaceId!} projectId={projectId!} member={member} onSaved={onRoleChanged!} />}</>;
   }
 
   return <section className="team-members-overview team-people" aria-label={t.members}>
@@ -321,7 +331,7 @@ export function TeamMemberOverview({ hosted, projectMembers, rosterError, curren
           </label>}
           {people && (people.length > 5 || sort !== 'role') && <label><ArrowUpDown size={14} aria-hidden="true" /><select title={t.sortMembers} aria-label={t.sortMembers} value={sort}
             onChange={(event) => setSort(event.currentTarget.value as typeof sort)}>
-            <option value="role">{t.role}</option><option value="name">{t.name}</option><option value="access">{t.projectAccess}</option>
+            <option value="role">{t.role}</option><option value="name">{t.name}</option><option value="access">{t.projectRights}</option>
             {(activity.status === 'live' || sort === 'online') &&
               <option value="online" disabled={activity.status !== 'live'}>{t.onlineFirst}</option>}
           </select></label>}
@@ -335,12 +345,12 @@ export function TeamMemberOverview({ hosted, projectMembers, rosterError, curren
         {activity.status === 'loading' ? t.liveLoading : t.liveUnavailable}
       </p>}
       {matches?.length ? <div className="team-member-columns" aria-hidden="true">
-        <span>{t.nameRole}</span><span>{t.activity}</span><span>{t.agents}</span><span>{t.projectAccess}</span><span />
+        <span>{t.nameRole}</span><span>{t.activity}</span><span>{t.agents}</span><span>{t.projectRights}</span><span />
       </div> : null}
       {matches && !matches.length && <p className="team-workspace-muted" role="status">
         {needle ? t.noMatch : t.noneVisible}
       </p>}
-      {matches ? <ul className="team-members-list">{matches.map(({ member, local, project, localAccess, hasAccess, live }) => {
+      {matches ? <ul className="team-members-list">{matches.map(({ member, local, project, rights, hasAccess, live }) => {
         const profile = project ?? member;
         const self = member.id === currentMemberId;
         const scope = workspaceId && projectId && currentMemberId && hasAccess
@@ -370,7 +380,7 @@ export function TeamMemberOverview({ hosted, projectMembers, rosterError, curren
           <div className="team-member-agents">{hasAccess && project && <TeamMemberProviders member={project} onSaved={onRoleChanged}
             scope={self && workspaceId && projectId && onRoleChanged ? { workspaceId, projectId, expectedMemberId: member.id } : undefined} />}</div>
           <div className="team-member-access">
-            {!hasAccess ? t.noProject : localAccess ? t[localAccess] : project && projectAccess(project)}
+            {!hasAccess ? t.noProject : project ? projectAccess(project) : rights && rightsText(rights, language)}
             {hasAccess && project?.codePaused && !self && <small>{g('paused')}</small>}
           </div>
           <div className="team-member-actions">
@@ -400,6 +410,8 @@ export function TeamMemberOverview({ hosted, projectMembers, rosterError, curren
         </li>;
       })}</ul> : rosterError ? <p className="inline-error" role="alert">{t.membersError} {shownFailure(language, rosterError)}</p>
         : <p className="team-workspace-muted" role="status">{fallbackMember ? t.membersLoading : t.rosterLoading}</p>}
+      {matches?.some(({ project, hasAccess }) => hasAccess && project && !hosted && grants(project)) &&
+        <p className="team-workspace-muted team-agent-meaning">{teamPeopleText[language].grantHint}</p>}
       {!hosted && (agentAccess === 'ask' || agentAccess === 'planning') &&
         <div className="team-agent-request"><p>{agentAccess === 'ask' ? t.approval : teamAccessText[language].plannerHint}</p>
           {agentAccess === 'ask' && onAskGrant && <button type="button" className="secondary-button small" onClick={onAskGrant}>{t.askGrant}</button>}

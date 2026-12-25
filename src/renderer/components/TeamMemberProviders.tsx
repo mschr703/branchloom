@@ -1,8 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Eye, EyeOff, X } from 'lucide-react';
+import { ChevronRight, Eye, EyeOff, X } from 'lucide-react';
 import type { TeamProjectMember } from '../../main/team-remote-client';
-import type { ProviderScope, ProviderUsage, UsageSharing } from '../../shared/team-providers';
+import type { MemberProvider, ProviderScope, ProviderUsage, UsageSharing } from '../../shared/team-providers';
 import { languageLocale } from '../language';
 import { useUiLanguage } from '../ui-language';
 import { agentKindName, AgentProviderMark } from './AgentIdentity';
@@ -13,6 +13,35 @@ import './team-providers.css';
 
 type Member = Pick<TeamProjectMember, 'displayName' | 'providers' | 'providersHidden'>;
 
+function ProviderList({ providers }: { providers: MemberProvider[] }) {
+  const language = useUiLanguage();
+  const t = providersText(language);
+  return <ul>{providers.map(({ kind, setUpAt, usedAt, usage }) => <li key={kind}
+    title={[usedAt ? t('usedHint') : t('unusedHint'), !setUpAt && t('goneHint')].filter(Boolean).join(' ')}>
+    <AgentProviderMark kind={kind} /><strong>{agentKindName(kind, language)}</strong>
+    <span>{usedAt ? <>{t('used')} {reportedTime(usedAt, language)}</> : t('setUp')}{usage && ','}</span>
+    {usage && <UsageRest usage={usage} />}
+  </li>)}</ul>;
+}
+
+/** One line, however many agents there are. The rest opens on demand, so ten members still fit on one page. */
+function ProviderFold({ providers }: { providers: MemberProvider[] }) {
+  const language = useUiLanguage();
+  const t = providersText(language);
+  const names = providers.map(({ kind }) => agentKindName(kind, language));
+  const last = providers.filter(({ usedAt }) => usedAt).sort((a, b) => b.usedAt!.localeCompare(a.usedAt!))[0];
+  return <>
+    <details className="team-providers-all">
+      <summary title={names.join(', ')}><span aria-hidden="true">{providers.map(({ kind }) => <AgentProviderMark key={kind} kind={kind} />)}</span>
+        <strong>{names.length === 1 ? names[0] : t('agents').replace('{n}', String(names.length))}</strong>
+        <ChevronRight size={14} aria-hidden="true" /></summary>
+      <ProviderList providers={providers} />
+    </details>
+    {last && <small className="team-providers-last" title={t('usedHint')}>{t('latest').replace('{name}', agentKindName(last.kind, language))}, <time dateTime={last.usedAt!}>
+      {new Date(last.usedAt!).toLocaleDateString(languageLocale(language), { dateStyle: 'short' })}</time></small>}
+  </>;
+}
+
 /** The providers of one member, only as far as a device or a run proves them. `scope` belongs to the own row. */
 export function TeamMemberProviders({ member, scope, onSaved }: { member: Member; scope?: ProviderScope; onSaved?: () => void }) {
   const language = useUiLanguage();
@@ -22,12 +51,8 @@ export function TeamMemberProviders({ member, scope, onSaved }: { member: Member
   // An older team server says nothing about providers. "Not known" would sound like a missing answer of the person.
   if (!providers) return null;
   return <div className="team-providers">
-    {providers.length ? <ul>{providers.map(({ kind, setUpAt, usedAt, usage }) => <li key={kind}
-      title={[usedAt ? t('usedHint') : t('unusedHint'), !setUpAt && t('goneHint')].filter(Boolean).join(' ')}>
-      <AgentProviderMark kind={kind} /><strong>{agentKindName(kind, language)}</strong>
-      <span>{usedAt ? <>{t('used')} {reportedTime(usedAt, language)}</> : t('setUp')}{usage && ','}</span>
-      {usage && <UsageRest usage={usage} />}
-    </li>)}</ul> : <span>{t(providersHidden ? 'hidden' : 'unknown')}</span>}
+    {!providers.length ? <span>{t(providersHidden ? 'hidden' : 'unknown')}</span>
+      : providers.length > 1 || providers[0]!.usage ? <ProviderFold providers={providers} /> : <ProviderList providers={providers} />}
     {scope && <button type="button" className="text-button" aria-haspopup="dialog" title={t('changeVisibility')} aria-label={t('changeVisibility')}
       onClick={() => setOpen(true)}>{providersHidden ? <EyeOff size={13} aria-hidden="true" /> : <Eye size={13} aria-hidden="true" />}<span>{t('visibility')}</span></button>}
     {scope && open && createPortal(<VisibilityDialog key={Object.values(scope).join('/')} scope={scope} shown={!providersHidden}

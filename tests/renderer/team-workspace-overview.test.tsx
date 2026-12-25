@@ -151,7 +151,7 @@ describe('team member overview', () => {
     expect(html).toContain('Alex Morgan');
     expect(html).toContain('Jo');
     expect(html).not.toContain('Former member');
-    expect(html).toContain('Aufgaben verwalten');
+    expect(html).toContain('Darf alles');
     expect(html).toContain('Owner');
     expect(html).toContain('>Du<');
     expect(html).not.toContain('online');
@@ -164,12 +164,68 @@ describe('team member overview', () => {
     ]} />);
     expect(html).toContain('Guest User');
     expect(html).toContain('Owner User');
-    expect(html).toContain('Entwürfe bearbeiten');
+    expect(html).toContain('Darf Entwürfe bearbeiten');
+    expect(html).toContain('Darf alles');
     expect(html).toContain('>Du<');
     expect(html).not.toContain('online');
     expect(html).not.toContain('0 Mitglieder');
     expect(memberMonogram('Alex Morgan')).toBe('AM');
     expect(memberMonogram('Jo')).toBe('JO');
+  });
+
+  it('states rights as rights, so nobody takes them for buttons', () => {
+    const person = { roleRevision: 0, projectAccess: 'edit' as const, canEditDraft: true, canManageTask: true, canStartAgent: true };
+    const roster = [
+      { ...person, id: 'owner', displayName: 'Owner User', role: 'owner' as const },
+      { ...person, id: 'admin', displayName: 'Admin User', role: 'admin' as const },
+      { ...person, id: 'cards', displayName: 'Card User', role: 'editor' as const, canStartAgent: false },
+      { ...person, id: 'runs', displayName: 'Run User', role: 'developer' as const, canManageTask: false },
+      { ...person, id: 'drafts', displayName: 'Draft User', role: 'developer' as const, canManageTask: false, canStartAgent: false },
+      { ...person, id: 'guest', displayName: 'Guest User', role: 'viewer' as const, projectAccess: 'read' as const,
+        canEditDraft: false, canManageTask: false, canStartAgent: false },
+    ];
+    const host = document.createElement('div');
+    host.innerHTML = renderToStaticMarkup(<TeamMemberOverview hosted={null} currentMemberId="guest" projectMembers={roster} />);
+    expect(host.querySelector('.team-member-columns')!.textContent).toContain('Rechte im Projekt');
+    const rights = Object.fromEntries([...host.querySelectorAll('.team-members-list > li')].map(row =>
+      [row.querySelector('strong')!.textContent, row.querySelector('.team-member-access')!.textContent]));
+    expect(rights).toEqual({
+      'Owner User': 'Darf alles',
+      'Admin User': 'Darf Karten ändern und Agenten starten',
+      'Card User': 'Darf Karten ändern',
+      'Run User': 'Darf Entwürfe bearbeiten und Agenten starten',
+      'Draft User': 'Darf Entwürfe bearbeiten',
+      'Guest User': 'Darf nur lesen',
+    });
+    expect(host.querySelector('.team-member-access button')).toBeNull();
+  });
+
+  it('shows the owner of a team on this device the rights that the team server really checks', () => {
+    const person = { workspaceId: 'workspace', roleRevision: 0, revokedAt: null, projectAccess: 'edit' as const, extraCapabilities: [] };
+    const members: HostedTeamWorkspace['members'] = [
+      { ...person, id: 'admin', displayName: 'Admin User', role: 'admin' },
+      // A plain member may not change cards. The owner grants that separately.
+      { ...person, id: 'plain', displayName: 'Plain User', role: 'editor' },
+      { ...person, id: 'cards', displayName: 'Card User', role: 'editor', extraCapabilities: ['manage_task'] },
+      { ...person, id: 'runs', displayName: 'Run User', role: 'developer', extraCapabilities: ['start_agent'] },
+      { ...person, id: 'guest', displayName: 'Guest User', role: 'viewer' },
+      { ...person, id: 'helper', displayName: 'Helper User', role: 'viewer', extraCapabilities: ['manage_task'] },
+      { ...person, id: 'reader', displayName: 'Reader User', role: 'editor', projectAccess: 'read', extraCapabilities: ['manage_task'] },
+      { ...person, id: 'none', displayName: 'Other User', role: 'editor', projectAccess: 'none' },
+    ];
+    const host = document.createElement('div');
+    host.innerHTML = renderToStaticMarkup(<TeamMemberOverview hosted={{ ...hosted, members }} />);
+    expect(Object.fromEntries([...host.querySelectorAll('.team-members-list > li')].map(row =>
+      [row.querySelector('strong')!.textContent, row.querySelector('.team-member-access')!.textContent]))).toEqual({
+      'Admin User': 'Darf Karten ändern und Agenten starten',
+      'Plain User': 'Darf Entwürfe bearbeiten',
+      'Card User': 'Darf Karten ändern',
+      'Run User': 'Darf Entwürfe bearbeiten und Agenten starten',
+      'Guest User': 'Darf nur lesen',
+      'Helper User': 'Darf Karten ändern',
+      'Reader User': 'Darf nur lesen',
+      'Other User': 'Kein Projektzugang',
+    });
   });
 
   it('does not silently show a stale roster when the coordinator becomes unavailable', () => {
@@ -183,8 +239,8 @@ describe('team member overview', () => {
       revokedAt: null, projectAccess: null, extraCapabilities: [] };
     const html = renderToStaticMarkup(<TeamMemberOverview hosted={{ ...hosted, defaultMemberAccess: 'edit', members: [viewer] }} />);
     expect(html).toContain('Read Only');
-    expect(html).toContain('Nur lesen');
-    expect(html).not.toMatch(/Aufgaben verwalten|Entwürfe bearbeiten/);
+    expect(html).toContain('Darf nur lesen');
+    expect(html).not.toMatch(/Karten ändern|Entwürfe bearbeiten/);
   });
 
   it('sorts real host members by role, name, or effective project access without changing the source list', async () => {
@@ -356,6 +412,6 @@ describe('team member overview', () => {
     const overview = renderToStaticMarkup(<TeamMemberOverview hosted={null} projectMembers={people}
       currentMemberId="owner" agentAccess="owner" workspaceId="workspace" projectId="project" onRoleChanged={onSaved} />);
     expect(overview).toContain('Nur lesen · Bearbeitungszugang separat freigeben');
-    expect(overview).not.toContain('Agenten starten für Jo');
+    expect(overview).not.toContain('Darf Agenten starten');
   });
 });

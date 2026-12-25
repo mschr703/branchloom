@@ -45,6 +45,7 @@ it('starts with the file where nobody can sign in, and with Trello everywhere el
   // Only the way that works is offered.
   expect(button('Mit Trello anmelden')).toBeUndefined();
   expect(host.querySelector('.trello-advanced')).not.toBeNull();
+  expect(host.querySelector('.trello-live-source')!.textContent).toContain('ohne die Anmeldung bei Trello gebaut');
   await act(async () => root.render(null));
   api.trelloSignInAvailable!.mockResolvedValue(true);
   await open();

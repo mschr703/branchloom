@@ -1,8 +1,10 @@
 import type { LanguagePreference } from '../language';
 
 const labels = {
+  agents: { de: '{n} Agenten', en: '{n} agents', fr: '{n} agents', 'zh-CN': '{n} 个智能体', ru: 'Агентов: {n}' },
   unknown: { de: 'Anbieter nicht bekannt', en: 'Providers not known', fr: 'Fournisseurs inconnus', 'zh-CN': '服务商未知', ru: 'Поставщики неизвестны' },
   setUp: { de: 'eingerichtet', en: 'set up', fr: 'configuré', 'zh-CN': '已设置', ru: 'настроен' },
+  latest: { de: 'zuletzt {name}', en: 'last used {name}', fr: 'dernier : {name}', 'zh-CN': '最近使用 {name}', ru: 'последний: {name}' },
   used: { de: 'zuletzt benutzt', en: 'last used', fr: 'utilisé le', 'zh-CN': '上次使用', ru: 'использован' },
   usedHint: {
     de: 'Start des letzten Laufs an einer Karte dieses Projekts.', en: 'Start of the latest run on a card of this project.',

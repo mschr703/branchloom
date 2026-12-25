@@ -256,7 +256,6 @@ function ProjectSetup({ workspaceId, projectId, memberId, compact = false, owner
         {!setup.checkoutPath && <p>{t.cloneHint}</p>}
       </>}
       {confirming && setup?.kind !== 'unset' && <p>{t.replace}</p>}
-      {canGrant && !confirming && step !== 'local' && <p>{t.grantHint}</p>}
     </div>
     <div className="team-agent-options">{actions()}</div>
     {follow && <TeamStateSwitch follow={follow} disabled={locked} onChange={on => void run(on ? t.fetchingState : t.checkingFolder, () => window.studio.setTeamStateFollow({ ...localScope, on }))} />}
@@ -286,7 +285,7 @@ export function TeamAgentStartControl({ workspaceId, projectId, member, onSaved 
   }
   return <>
     <button type="button" className="team-agent-start" role="switch" aria-checked={granted}
-      aria-label={`${t.startFor} ${member.displayName}`} aria-busy={busy} disabled={busy}
+      aria-label={`${t.agentStart}: ${member.displayName}`} aria-busy={busy} disabled={busy}
       title={`${t.startAction} ${member.displayName} ${granted ? t.deny : t.allow}`}
       onClick={() => void toggle()}><span aria-hidden="true" />{busy ? t.saving : t.agentStart}</button>
     {error && <span className="inline-error" role="alert">{shownFailure(language, error)}</span>}
