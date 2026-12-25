@@ -60,7 +60,7 @@ function changeOf(store: StudioStore, { projectId, cardId }: OwnTakeBackTarget):
   if (!found || worktreeRepositoryKey(root) !== found.item.repository_key) return null;
   const { way, span, item, row } = found, back = way === 'back', key = item.repository_key;
   return { root, way, span, item, row, branch: item.target_branch, name: [cardId, item.id], studio: back && changedGame(db, cardId), needed: back ? neededBy(store, item) : [],
-    earlier: back && !!db.prepare(`SELECT 1 FROM integration_result_history h WHERE h.card_id = ? AND NOT EXISTS (SELECT 1 FROM take_backs t WHERE t.item_id = h.item_id AND t.state = 'back')`).get(cardId),
+    earlier: back && !!db.prepare(`SELECT 1 FROM integration_result_history h WHERE h.card_id = ? AND NOT EXISTS (SELECT 1 FROM take_backs t WHERE t.item_id = h.item_id AND t.state IN ('back', 'again'))`).get(cardId),
     later: (git, commits) => [
       ...(db.prepare("SELECT * FROM take_backs WHERE repository_key = ? AND state IN ('back', 'again')").all(key) as TakeBackRow[]).filter(row => commits.has(row.left_after))
         .flatMap(row => [{ span: [row.left_before, row.left_after] as const }, ...row.state === 'back' ? [{ span: [row.undone_before, row.undone_after] as const }] : []]),

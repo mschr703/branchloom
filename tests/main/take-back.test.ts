@@ -365,6 +365,8 @@ describe('changing your mind', () => {
     expect(git(f.repo, 'merge-base', '--is-ancestor', commit, 'HEAD')).toBe('');
     expect([f.tree(), f.stage(id)]).toEqual([with_, 'Done']);
     expect(integrationQueue(f.store, f.projectId)).toMatchObject([{ cardId: id, state: 'integrated', targetHead: commit, sourceHead: f.head() }]);
+    // It is the same adoption as before, and nothing of this card was there earlier.
+    expect(f.look(id)).toMatchObject({ way: 'back', earlier: false });
     f.undo(id);
     expect([f.read('shed.txt'), f.stage(id)]).toEqual([null, 'Executing']);
   });
