@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 import { ProjectMonogram } from '../../src/renderer/components/ProjectMonogram';
 import { namedProjectOwner, ProjectDialog, TeamProjectProfile } from '../../src/renderer/components/TeamProjectProfile';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
@@ -489,6 +489,107 @@ it('shows members the saved details without any field and names the only owner',
   expect(context.close).toHaveBeenCalledOnce();
   expect(namedProjectOwner([owner, { ...owner, id: 'p' }] as never, 'm')).toBeUndefined();
   expect(namedProjectOwner([owner] as never, 'o')).toBeUndefined();
+});
+
+function dialogClock() {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] });
+  onTestFinished(() => { vi.useRealTimers(); });
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  const tick = (ms = 30_000) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  return { hidden, tick };
+}
+
+it('refreshes details and the owner contact in the open reader every 30 seconds without overlapping reads', async () => {
+  const { hidden, tick } = dialogClock();
+  let displayName = 'Mira';
+  const members = vi.fn(async () => [{ id: 'o', role: 'owner', displayName, projectAccess: 'edit' }]);
+  const { info, teamProjectProfile, refresh } = await openDialog(false, async () => ({ ...initial, details }), members);
+  expect(info()!.textContent).toContain('Ask the team owner (Mira)');
+  hidden.mockReturnValue(true);
+  await tick();
+  expect(members).toHaveBeenCalledOnce();
+  hidden.mockReturnValue(false);
+  const next = Promise.withResolvers<ProjectProfile>();
+  teamProjectProfile.mockReturnValueOnce(next.promise);
+  displayName = 'Jo';
+  await tick(29_999);
+  expect(teamProjectProfile).toHaveBeenCalledOnce();
+  await tick(1);
+  expect(teamProjectProfile).toHaveBeenCalledTimes(2);
+  await tick();
+  expect(teamProjectProfile).toHaveBeenCalledTimes(2);
+  await act(async () => next.resolve({ ...initial, revision: 4, name: 'Orchard',
+    details: { color: 'blue', goal: 'Second release', standards: 'Review in pairs' } }));
+  for (const text of ['Orchard', 'Blue', 'Second release', 'Review in pairs', 'Ask the team owner (Jo)'])
+    expect(info()!.textContent).toContain(text);
+  expect(info()!.textContent).not.toContain(details.goal);
+  expect(refresh).not.toHaveBeenCalled();
+});
+
+it('hides unconfirmed details after a failed dialog refresh and lets the reader retry', async () => {
+  const { tick } = dialogClock();
+  const { info, teamProjectProfile } = await openDialog(false, async () => ({ ...initial, details }));
+  teamProjectProfile.mockRejectedValueOnce(Error('Offline'));
+  await tick();
+  expect(info()!.querySelector('[role=alert]')?.textContent).toContain('could not confirm');
+  expect(info()!.querySelector('dl, .team-project-info-owner')).toBeNull();
+  expect(info()!.textContent).not.toContain(details.goal);
+  await act(async () => info()!.querySelector<HTMLButtonElement>('[role=alert] button')!.click());
+  expect(teamProjectProfile.mock.calls).toEqual([[scope], [scope], [scope]]);
+  expect(info()!.textContent).toContain(details.goal);
+  expect(info()!.querySelector('[role=alert], form')).toBeNull();
+});
+
+it('refreshes the profile past a pending contact read and ignores its late answer', async () => {
+  const { tick } = dialogClock();
+  const owner = { id: 'o', role: 'owner', displayName: 'Mira', projectAccess: 'edit' };
+  const late = Promise.withResolvers<(typeof owner)[]>();
+  const members = vi.fn(async () => [owner]);
+  const { info, teamProjectProfile, renderNode, close } = await openDialog(false, async () => initial, members);
+  expect(info()!.textContent).toContain('Mira');
+  members.mockReturnValueOnce(late.promise).mockResolvedValueOnce([{ ...owner, displayName: 'Jo' }]);
+  teamProjectProfile.mockResolvedValueOnce({ ...initial, revision: 4, name: 'Orchard' })
+    .mockResolvedValueOnce({ ...initial, revision: 5, name: 'Garden' });
+  await tick();
+  expect(info()!.textContent).toContain('Orchard');
+  expect(info()!.textContent).not.toContain('Mira');
+  await tick();
+  expect(info()!.textContent).toContain('Garden');
+  expect(info()!.textContent).toContain('Ask the team owner (Jo)');
+  await act(async () => late.resolve([owner]));
+  expect(info()!.textContent).toContain('Ask the team owner (Jo)');
+  await act(async () => info()!.querySelector<HTMLButtonElement>('header button')!.click());
+  expect(close).toHaveBeenCalledOnce();
+  await renderNode(null);
+  await tick();
+  expect(teamProjectProfile).toHaveBeenCalledTimes(3);
+  expect(members).toHaveBeenCalledTimes(3);
+});
+
+it('does not start a second read if the reader retries during automatic recovery', async () => {
+  const { tick } = dialogClock();
+  const { info, teamProjectProfile } = await openDialog(false, async () => initial);
+  const recovery = Promise.withResolvers<ProjectProfile>();
+  teamProjectProfile.mockRejectedValueOnce(Error('Offline')).mockReturnValueOnce(recovery.promise);
+  await tick();
+  const retry = () => info()!.querySelector<HTMLButtonElement>('[role=alert] button');
+  expect(retry()?.disabled).toBe(false);
+  await tick();
+  expect(teamProjectProfile).toHaveBeenCalledTimes(3);
+  await act(async () => retry()?.click());
+  expect(teamProjectProfile).toHaveBeenCalledTimes(3);
+  await act(async () => recovery.resolve({ ...initial, revision: 4, details }));
+  expect(info()!.textContent).toContain(details.goal);
+  expect(info()!.querySelector('[role=alert]')).toBeNull();
+});
+
+it('leaves the owner draft and its original revision alone while the editor is open', async () => {
+  const { tick } = dialogClock();
+  const { change, input, teamProjectProfile } = await openDialog(true, async () => initial);
+  await change('Unsaved project name');
+  await tick(60_000);
+  expect(teamProjectProfile).toHaveBeenCalledExactlyOnceWith(scope);
+  expect(input().value).toBe('Unsaved project name');
 });
 
 it('explains a failed read and tries again', async () => {

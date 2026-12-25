@@ -46,14 +46,51 @@ it('sends only the confirmed text to a checked local completion model and return
   const { service, input, transport } = fixture();
   expect(transport).not.toHaveBeenCalled();
   expect(await service.ask(input)).toEqual({ answer: 'See the marker.', citations: [2, 1] });
-  expect(transport).toHaveBeenCalledTimes(3);
+  const endpoint = 'http://127.0.0.1:11434/api/';
+  const tags = [endpoint + 'tags', 'GET', undefined];
+  const show = [endpoint + 'show', 'POST', { model: model.name, verbose: false }];
+  expect(transport.mock.calls.map(([url, init]) => [url, init?.method, init?.body && JSON.parse(String(init.body))]))
+    .toStrictEqual([tags, show, [endpoint + 'chat', 'POST', expect.objectContaining({ model: model.name })], tags, show]);
   for (const [, init] of transport.mock.calls) expect(init).toMatchObject({ redirect: 'error', credentials: 'omit' });
   const data = String(transport.mock.calls[2]![1]!.body);
+  expect(data).toContain(input.question);
   expect(data).toContain('Marker in task');
   expect(data).toContain('Marker in run');
   for (const privateText of ['Excluded data', input.projectId, 'Never share name', ...input.sources.map(s => s.sourceId)])
     expect(data).not.toContain(privateText);
   expect(JSON.parse(data)).not.toHaveProperty('tools');
+});
+
+it('rejects a chat reply that explicitly names a different model', async () => {
+  const { service, input, transport } = fixture();
+  transport.mockResolvedValueOnce(Response.json({ models: [installed] })).mockResolvedValueOnce(Response.json(local))
+    .mockResolvedValueOnce(Response.json({ ...reply(), model: 'synthetic:2' }));
+  await expect(service.ask(input)).rejects.toThrow('KNOWLEDGE_ANSWER');
+});
+
+it.each(['digest', 'blob', 'size'])('discards a chat reply if the selected model changed during generation (%s)', async change => {
+  const { service, input, transport } = fixture();
+  const tag = change === 'digest' ? { ...installed, digest: 'c'.repeat(64) }
+    : change === 'size' ? { ...installed, size: installed.size + 1 } : installed;
+  const info = change === 'blob' ? { ...local, modelfile: 'FROM /test/blobs/sha256-' + 'd'.repeat(64) } : local;
+  transport.mockResolvedValueOnce(Response.json({ models: [installed] })).mockResolvedValueOnce(Response.json(local))
+    .mockResolvedValueOnce(Response.json({ ...reply(), model: model.name }))
+    .mockResolvedValueOnce(Response.json({ models: [tag] })).mockResolvedValueOnce(Response.json(info));
+  await expect(service.ask(input)).rejects.toThrow('KNOWLEDGE_MODEL');
+  expect(transport.mock.calls.filter(([url]) => String(url).endsWith('/chat'))).toHaveLength(1);
+});
+
+it('discards a completed answer when stopped during its final model check', async () => {
+  const { service, input, transport } = fixture();
+  const respond = transport.getMockImplementation()!;
+  let checks = 0;
+  transport.mockImplementation(async (url, init) => {
+    if (String(url).endsWith('/show') && ++checks === 2) service.stop(input);
+    return respond(url, init);
+  });
+  await expect(service.ask(input)).rejects.toThrow('KNOWLEDGE_STOPPED');
+  expect(transport.mock.calls.at(-1)?.[1]?.signal?.aborted).toBe(true);
+  expect(transport.mock.calls.filter(([url]) => String(url).endsWith('/chat'))).toHaveLength(1);
 });
 
 it('omits remote and unverified models and refuses a changed digest, a remote alias and a non-chat model', async () => {

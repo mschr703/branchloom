@@ -65,6 +65,38 @@ it('lists team, own and ready prompts and puts the chosen one into the private d
   expect(f.panel()).toBeNull();
 });
 
+it('keeps the panel inside both window edges and aligns it with the button when space permits', async () => {
+  const f = await setup();
+  const width = vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(420);
+  let buttonRight = 247;
+  // A native popover has no layout box until it is shown.
+  const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'showPopover');
+  let shown = false;
+  Object.defineProperty(HTMLElement.prototype, 'showPopover', { configurable: true, value() { shown = true; } });
+  onTestFinished(() => {
+    if (original) Object.defineProperty(HTMLElement.prototype, 'showPopover', original);
+    else Reflect.deleteProperty(HTMLElement.prototype, 'showPopover');
+  });
+  const bounds = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    if (this === f.trigger) return new DOMRect(buttonRight - 100, 10, 100, 32);
+    if (shown && this === f.panel()) return new DOMRect(0, 48, 400, 300);
+    return new DOMRect();
+  });
+  onTestFinished(() => { bounds.mockRestore(); width.mockRestore(); });
+  const resize = (viewport: number, right: number) => act(async () => {
+    width.mockReturnValue(viewport);
+    buttonRight = right;
+    window.dispatchEvent(new Event('resize'));
+  });
+
+  await f.open();
+  expect(f.panel()!.style.right).toBe('12px');
+  await resize(1200, 950);
+  expect(f.panel()!.style.right).toBe('250px');
+  await resize(1000, 997);
+  expect(f.panel()!.style.right).toBe('8px');
+});
+
 it('searches and picks with the keyboard and hands the focus back on Escape', async () => {
   const f = await setup();
   await f.open();
@@ -87,6 +119,21 @@ it('searches and picks with the keyboard and hands the focus back on Escape', as
   expect(document.activeElement).toBe(f.trigger);
   await f.open(); await f.press('Enter');
   expect(f.onManager).toHaveBeenCalledOnce();
+});
+
+it('uses only the newly selected prompt when an earlier keyboard choice is still being checked', async () => {
+  const f = await setup({ prompts: [own('A', 'Review the invoice'), own('B', 'Check the receipt')] });
+  await f.open();
+  const first = Promise.withResolvers<PersonalPromptResult>();
+  f.personalPrompts.mockReturnValueOnce(first.promise);
+  await f.press('Enter');
+  expect(f.personalPrompts.mock.calls.at(-1)![0]).toMatchObject({ action: 'prepare', id: 'A' });
+  await f.press('ArrowDown');
+  expect(f.options()[1]!.getAttribute('aria-selected')).toBe('true');
+  await f.press('Enter');
+  expect(f.onManager).toHaveBeenCalledExactlyOnceWith('Check the receipt');
+  await act(async () => { first.resolve({ text: 'Review the invoice' }); });
+  expect(f.onManager).toHaveBeenCalledExactlyOnceWith('Check the receipt');
 });
 
 it('closes when the person works elsewhere and forgets the search', async () => {
@@ -147,6 +194,28 @@ async function fillReviewPrompt(forRun: boolean) {
   });
   return { ...f, target, field, submit };
 }
+
+it.each([600, 601])('never truncates a page selection of %i characters to fit a personal prompt', async length => {
+  const f = await setup({ prompts: [own('Auswahl', '{selection}')] });
+  const note = f.host.appendChild(document.createElement('span'));
+  note.textContent = 'a'.repeat(length - 1) + 'z';
+  const selection = window.getSelection()!;
+  selection.selectAllChildren(note);
+  await f.open();
+  selection.removeAllRanges();
+  await f.press('Enter');
+  if (length === 601) {
+    expect(f.onManager).not.toHaveBeenCalled();
+    const field = f.panel()!.querySelector<HTMLInputElement>('form input')!;
+    const apply = f.panel()!.querySelector<HTMLButtonElement>('[type=submit]')!;
+    expect(field.value).toBe('');
+    expect(f.panel()!.querySelector('[role=alert]')?.textContent).toContain('600');
+    expect(apply.disabled).toBe(true);
+    await f.type(field, 'Kurze Auswahl');
+    await act(async () => apply.click());
+  }
+  expect(f.onManager).toHaveBeenCalledExactlyOnceWith(length === 600 ? note.textContent : 'Kurze Auswahl');
+});
 
 it('prepares the saved prompt by revision and id with only the requested card, omitting the page selection', async () => {
   const prompt = { ...own('Review', 'Review {card}'), id: 'review-card' };

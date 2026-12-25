@@ -41,6 +41,7 @@ function CalendarWindow({ snapshot, stale, tab, dismiss }: Props & {
   const dialog = useRef<HTMLDialogElement>(null);
   const [connection, setConnection] = useState<GoogleCalendarState | null>(null);
   const [selection, setSelection] = useState<{ id: string; revision: number } | null>(null);
+  const [rejected, setRejected] = useState<{ observedAt: string; revisions: Map<string, number> }>();
   const [confirm, setConfirm] = useState<Confirmation | null>(null);
   const [pending, setPending] = useState<GoogleCalendarRequest['action'] | null>('status');
   const [issue, setIssue] = useState<GoogleCalendarIssue | null>(null);
@@ -53,6 +54,8 @@ function CalendarWindow({ snapshot, stale, tab, dismiss }: Props & {
   const links = new Map(connection?.links.map(link => [link.eventId, link]));
   const invited = (event: TeamCalendarEvent) => !event.cancelledAt && event.participantIds.includes(tab.expectedMemberId);
   const choices = snapshot.events.filter(event => event.projectId === tab.projectId && (invited(event) || links.has(event.id)));
+  const needsRefresh = (event: TeamCalendarEvent) => rejected?.observedAt === snapshot.observedAt &&
+    rejected.revisions.get(event.id) === event.revision;
   const selected = choices.find(event => event.id === selection?.id && event.revision === selection.revision);
   const link = selected && links.get(selected.id);
   const staleSelection = selection !== null && !selected;
@@ -83,22 +86,39 @@ function CalendarWindow({ snapshot, stale, tab, dismiss }: Props & {
     const current = ++generation.current;
     setIssue(null); setNotice(null); setConfirm(null); setPending(action);
     try {
-      const result = await window.studio.googleCalendar(request);
+      const result = await window.studio.googleCalendar(request)
+        .catch(() => ({ ok: false, issue: 'unavailable' } as const));
       if (current !== generation.current) return;
       if (!result.ok) {
         setIssue(result.issue);
+        if (result.issue === 'stale') {
+          setSelection(null);
+          if (action === 'publish' && selected) {
+            const { observedAt } = snapshot;
+            setRejected(previous => ({
+              observedAt,
+              revisions: new Map(previous?.observedAt === observedAt ? previous.revisions : undefined)
+                .set(selected.id, selected.revision),
+            }));
+          }
+        }
+        const checksLink = action === 'remove' || action === 'forget';
+        const lostReset = (action === 'resetCreation' || action === 'resetCalendar') && result.issue === 'unavailable';
+        const uncertain = ['uncertain', 'offline', 'storage', 'unavailable'].includes(result.issue);
         if (result.issue === 'missingCalendar') setMissingCalendar(true);
         if (action === 'resetCalendar' && result.issue === 'conflict') setMissingCalendar(false);
         if (result.issue === 'expired' || result.issue === 'access') {
           setConnection(null); setSelection(null);
-        } else if ((action === 'publish' || action === 'remove') &&
-            ['uncertain', 'offline', 'storage', 'unavailable'].includes(result.issue)) {
-          // A lost response can leave a pending local receipt. Never retry a write on its own.
+        } else if (lostReset || (checksLink && result.issue === 'stale') || ((checksLink || action === 'publish') && uncertain)) {
+          // A stale link or a lost response can invalidate the local receipt. Never retry a write on its own.
           const check = await window.studio.googleCalendar({ ...tab, action: 'status' }).catch(() => null);
           if (current !== generation.current) return;
           if (check?.ok) {
             setConnection(check.connection);
             if (!check.connection || check.connection.calendar === 'creating') setSelection(null);
+            if (lostReset && check.connection?.calendar === 'new') {
+              setMissingCalendar(false); setSelection(null); setIssue(null);
+            }
           } else {
             // An unconfirmed deletion must never look like an ordinary read-only check.
             setConnection(null); setSelection(null);
@@ -157,8 +177,10 @@ function CalendarWindow({ snapshot, stale, tab, dismiss }: Props & {
   const status = selected && (selected.cancelledAt ? t.cancelledEvent : !invited(selected) ? t.noParticipation :
     link?.pending ? t.pending : link && (link.revision === selected.revision ? t.current : t.changed));
   const select = (id: string) => {
-    const next = choices.find(event => event.id === id);
+    const next = choices.find(event => event.id === id && !needsRefresh(event));
     setSelection(next ? { id, revision: next.revision } : null);
+    // A different event must not inherit the previous event's confirmation focus.
+    previous.current = null;
     setNotice(null); setIssue(null); setConfirm(null);
   };
   const notices = { saved: t.saved, forgotten: t.forgetDone, removed: t.removed, revoked: t.revoked };
@@ -180,7 +202,7 @@ function CalendarWindow({ snapshot, stale, tab, dismiss }: Props & {
         <label>{t.choose}
           <select value={selected?.id ?? ''} disabled={!!pending || blocked} onChange={event => select(event.target.value)}>
             <option value="">{t.choose}</option>
-            {choices.map(event => <option key={event.id} value={event.id}>
+            {choices.map(event => <option key={event.id} value={event.id} disabled={needsRefresh(event)}>
               {date(event.startsAt, event.timeZone)} · {event.title}
             </option>)}
           </select>

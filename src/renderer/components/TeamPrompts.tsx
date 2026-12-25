@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowLeft, ChevronDown, RefreshCw, type LucideIcon } from 'lucide-react';
 import type { PersonalPrompt } from '../../shared/personal-prompts';
 import type { TeamPromptBody, TeamPromptEntry, TeamPromptInput, TeamPromptLibrary, TeamPromptResult,
@@ -42,6 +42,15 @@ export function TeamPrompts({target, icons, proposal, full, writing, back, copy}
   const locked = useRef(false);
   const reloadPersonal = useRef(false);
   const notice = useId();
+  const backButton = useRef<HTMLButtonElement>(null);
+  const searchField = useRef<HTMLInputElement>(null);
+  // A review in another window can replace the focused row, including its confirmation.
+  const trackFocus = useCallback((row:HTMLLIElement | null)=>{
+    if (!row) return;
+    return ()=>{
+      if (row.contains(document.activeElement)) (searchField.current ?? backButton.current)?.focus();
+    };
+  },[]);
 
   function fail(reason:Problem) {
     setQuery(''); expand(undefined); setView({stage:'error',reason});
@@ -140,7 +149,7 @@ export function TeamPrompts({target, icons, proposal, full, writing, back, copy}
       a.prompt.name.localeCompare(b.prompt.name,language));
   return <div className="personal-prompts-content team-prompts">
     <div className="personal-prompt-actions">
-      <button type="button" className="text-button" disabled={view.stage==='busy' && view.writing}
+      <button ref={backButton} type="button" className="text-button" disabled={view.stage==='busy' && view.writing}
         onClick={()=>back(reloadPersonal.current ? 'reload' : 'list')}>
         <ArrowLeft size={15} aria-hidden />{local('library')}</button>
       {view.stage!=='busy' && <button type="button" className="text-button" autoFocus={!library?.entries.length}
@@ -151,7 +160,7 @@ export function TeamPrompts({target, icons, proposal, full, writing, back, copy}
     {view.stage==='list' && view.done && <p role="status">{t(`${view.done}Done`)}</p>}
     {library && (!library.entries.length ? <p>{t('empty')}</p> : <>
       <div className="personal-prompt-filters">
-        <input type="search" autoFocus autoComplete="off" aria-label={local('search')} placeholder={local('search')}
+        <input ref={searchField} type="search" autoFocus autoComplete="off" aria-label={local('search')} placeholder={local('search')}
           value={query} onChange={event=>{setQuery(event.target.value);expand(undefined);}} />
         <select aria-label={local('sort')} value={pendingFirst ? 'pending' : 'name'}
           onChange={event=>setPendingFirst(event.target.value==='pending')}>
@@ -166,7 +175,7 @@ export function TeamPrompts({target, icons, proposal, full, writing, back, copy}
           const mine = authorId===library.memberId;
           const Icon = icons[prompt.icon];
           const open = expanded===id;
-          return <li key={id+':'+revision+':'+library.canPublish}>
+          return <li key={id+':'+revision+':'+library.canPublish} ref={trackFocus}>
             <button type="button" className="text-button team-prompt-row" aria-expanded={open}
               onClick={()=>expand(open ? undefined : id)}>
               <Icon size={16} aria-label={local(prompt.icon)} />

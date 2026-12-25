@@ -85,7 +85,8 @@ export function AccountHub({ target, personal, ended, replace, reload, projects,
   const [busy, setBusy] = useState(false);
   const [acceptingAs, setAcceptingAs] = useState<string>();
   const inFlight = useRef(false);
-  const [error, setError] = useState('');
+  // A directory refresh can replace a personal error with a device error on the same page.
+  const [error, setError] = useState<string | { personal: string }>('');
   const pendingTrial = useRef<{ accountId: string; workspaceId: string } | null>(null);
   const clearError = useCallback(() => { pendingTrial.current = null; setError(''); }, []);
   const [notice, setNotice] = useState<string | TrialNotice>('');
@@ -151,6 +152,9 @@ export function AccountHub({ target, personal, ended, replace, reload, projects,
     previousPerson.current = person?.id;
     if (!previous || previous === person?.id) return;
     setEntering(undefined);
+    reopen.current = null;
+    if (page === 'teams') setNotice('');
+    setError(current => typeof current === 'string' ? current : '');
     if (changedDuringJoin || entering !== undefined || selected?.source === 'personal' || page === 'security' || page === 'github' ||
         page === 'logout' || page === 'redeemBeta') go('teams');
   }, [person?.id, selected, page, go, changedDuringJoin, entering]);
@@ -239,13 +243,16 @@ export function AccountHub({ target, personal, ended, replace, reload, projects,
     return () => { live = false; };
   }, [page, loginMode, a, loading, attempt]);
 
-  async function run(work: () => Promise<void>, done = ''): Promise<boolean> {
+  async function run(work: () => Promise<void>, done = '', generation?: number): Promise<boolean> {
     if (inFlight.current || busy) return false;
     inFlight.current = true;
     setBusy(true); setError(''); setNotice(done);
     try { await work(); return true; }
-    catch (e) { setError(errorMessage(e)); return false; }
-    finally { inFlight.current = false; setBusy(false); }
+    catch (e) {
+      if (generation === undefined) setError(errorMessage(e));
+      else if (generation === accountGeneration.current) setError({ personal: errorMessage(e) });
+      return false;
+    } finally { inFlight.current = false; setBusy(false); }
   }
 
   // Only a deliberate confirmation may redeem a code. Refresh reads the current account and keeps the preview.
@@ -388,7 +395,7 @@ export function AccountHub({ target, personal, ended, replace, reload, projects,
       if (!active) throw new Error('CLOUD_CONFLICT');
       onOpen({ workspaceId: team.workspaceId, projectId: active.id, expectedMemberId: team.memberId,
         workspaceName: state.workspaceName, projectName: active.name }, !!area, area === 'manager');
-    }, done);
+    }, done, team.source === 'personal' ? generation : undefined);
   }
 
   // Signing in leads back to where the person was, joining to the project of the invitation.
@@ -402,7 +409,10 @@ export function AccountHub({ target, personal, ended, replace, reload, projects,
     if (team?.projects.some(item => item.id === to.projectId))
       void open(team, to.projectId, undefined, to.done).then(() => setEntering(undefined));
     // A new team is connected in any case, or its projects would stay out of the start page.
-    else { setEntering(undefined); if (team && to.done) void run(() => connect(team), to.done); }
+    else {
+      setEntering(undefined);
+      if (team && to.done) void run(() => connect(team), to.done, accountGeneration.current);
+    }
   }, [busy, person?.id]);
 
   function choose(team: AccountTeam) {
@@ -561,7 +571,7 @@ export function AccountHub({ target, personal, ended, replace, reload, projects,
         onClick={() => { refresh(); requestDirectory(); }}><RefreshCw size={16} /></button>}
       <button className="icon-button" disabled={busy} type="button" onClick={close} aria-label={a.close}><X size={19} /></button>
     </header>
-    {error && <div className="account-line"><p className="inline-error" role="alert">{error}</p>
+    {error && <div className="account-line"><p className="inline-error" role="alert">{typeof error === 'string' ? error : error.personal}</p>
       <button type="button" className="text-button" disabled={busy} onClick={retry}>{a.refresh}</button></div>}
     {notice && !staleTrial && <p className="inline-note" role="status">{typeof notice === 'string' ? notice : t('betaActive')}</p>}
     <fieldset disabled={busy} aria-busy={busy}>{content()}</fieldset>

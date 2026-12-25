@@ -256,13 +256,12 @@ export class LocalKnowledge {
       recheck();
       const data = await this.request(embedding ? 'embed' : 'chat', payload(sources), signal);
       recheck();
-      if (cloud(data)) throw Error('KNOWLEDGE_ANSWER');
+      if (cloud(data) || (data.model !== undefined && data.model !== model.name)) throw Error('KNOWLEDGE_ANSWER');
       const result = read(data);
-      if (embedding) {
-        const after = await verifyModel();
-        recheck();
-        if (before.blob !== after.blob || before.size !== after.size) throw Error('KNOWLEDGE_MODEL');
-      }
+      // A local tag can point to a different model by the time the reply arrives.
+      const after = await verifyModel();
+      recheck();
+      if (before.blob !== after.blob || before.size !== after.size) throw Error('KNOWLEDGE_MODEL');
       return result;
     } catch (reason) {
       if (signal.aborted) throw Error('KNOWLEDGE_STOPPED');

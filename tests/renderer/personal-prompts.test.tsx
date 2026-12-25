@@ -5,7 +5,7 @@ import { expect, it, onTestFinished, vi } from 'vitest';
 import { ManagerPrompts } from '../../src/renderer/components/ManagerPrompts';
 import { PersonalPrompts } from '../../src/renderer/components/PersonalPrompts';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
-import { personalPromptLimit, promptPreview, type PersonalPrompt, type PersonalPromptRequest, type PersonalPromptResult } from '../../src/shared/personal-prompts';
+import { personalPromptLimit, promptNameLimit, promptPreview, type PersonalPrompt, type PersonalPromptRequest, type PersonalPromptResult } from '../../src/shared/personal-prompts';
 
 const existing:PersonalPrompt = {id:'one',name:'Ziel prüfen',icon:'check',message:'Prüfe {card} in {project}.',favorite:true};
 const review = {...existing,name:'Review goal',message:'Review {card} in {project}.'};
@@ -135,6 +135,47 @@ it('previews, resets and manages templates without a chat destination or a prepa
   expect(document.querySelector('.personal-prompt-list')?.textContent).toBe('Prüfliste');
 });
 
+const previewSource={...existing,message:'Prüfe {card} und {selection}.'};
+async function filledPreview() {
+  const f=await setup([previewSource],'manage');
+  await f.choose(previewSource.name);
+  await f.input('input[required]','Katalog');
+  await f.input('label:last-of-type input','Anhang');
+  const values=()=>[...document.querySelectorAll<HTMLInputElement>('dialog input[required]')].map(field=>field.value);
+  return {...f,values};
+}
+
+it.each(['Bearbeiten','Kopie erstellen'])('restores both preview fields after cancelling %s until explicitly reset',async action=>{
+  const f=await filledPreview();
+  await f.choose(action);
+  await f.input('textarea','Andere Vorlage');
+  await f.choose('Abbrechen');
+  expect(f.values()).toEqual(['Katalog','Anhang']);
+  expect(document.querySelector('.personal-prompt-preview p')?.textContent).toBe('Prüfe Katalog und Anhang.');
+  await f.choose('Entwurf zurücksetzen');
+  expect(f.values()).toEqual(['','']);
+  expect(f.personalPrompts).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  {change:'unchanged',original:[{...previewSource}]},
+  {change:'edited',original:[{...previewSource,message:'Vergleiche {card} und {selection}.'}]},
+  {change:'removed',original:[]},
+])('keeps preview values only for the same source after a copy conflict (source $change)',async({change,original})=>{
+  const f=await filledPreview();
+  await f.choose('Kopie erstellen');
+  const other={...previewSource,id:'two',name:'Andere'};
+  f.personalPrompts.mockResolvedValueOnce({error:'changed'})
+    .mockResolvedValueOnce({library:{revision:'next',prompts:[other,...original]}});
+  await f.choose('Speichern');
+  await f.click('dialog [role=alert] button');
+  await f.choose('Abbrechen');
+  if (change!=='unchanged' && document.querySelector('.personal-prompt-list')) await f.choose(original[0]?.name ?? other.name);
+  expect(document.querySelector('dialog h3 bdi')?.textContent).toBe(original[0]?.name ?? other.name);
+  expect(f.values()).toEqual(change==='unchanged' ? ['Katalog','Anhang'] : ['','']);
+  expect(f.personalPrompts.mock.calls.map(([request])=>request.action)).toEqual(['read','save','read']);
+});
+
 it('saves only the authored template and requires an explicit placeholder value and a second action to insert',async()=>{
   const {choose,input,button,click,draft,submit,personalPrompts} = await setup([]);
   await choose('Neuer Prompt');
@@ -192,6 +233,30 @@ it('sorts favorites first and copies, edits and deletes only after confirmation'
   expect(draft).not.toHaveBeenCalled();
 });
 
+it.each([
+  {emoji:'🚲',tail:'XYZ',kept:''},
+  {emoji:'👩‍💻',tail:'XY',kept:''},
+  {emoji:'👩‍💻',tail:'XYZW',kept:'👩‍💻'},
+])('keeps only whole emoji at the copy name limit ($emoji with $tail)',async({emoji,tail,kept})=>{
+  const prefix='A'.repeat(promptNameLimit-emoji.length-tail.length);
+  const name=prefix+emoji+tail;
+  const {choose}=await setup([{...existing,name}],'manage');
+  await choose(name);
+  await choose('Kopie erstellen');
+  expect(document.querySelector<HTMLInputElement>('dialog input')?.value).toBe(prefix+kept+' (2)');
+});
+
+it('returns focus to a preview action after cancelling deletion without placeholder fields',async()=>{
+  const {choose,button,personalPrompts}=await setup([{...existing,message:'Prüfe {project}.'}],'manage');
+  await choose(existing.name);
+  await choose('Löschen');
+  expect(document.activeElement).toBe(button('Abbrechen'));
+  await choose('Abbrechen');
+  expect(document.querySelector('.personal-prompt-preview p')?.textContent).toBe('Prüfe Pilot.');
+  expect(document.activeElement?.matches('dialog .personal-prompts-content button:enabled')).toBe(true);
+  expect(personalPrompts).toHaveBeenCalledTimes(1);
+});
+
 it('rechecks the active draft after an asynchronous preview and rejects a different resolved value',async()=>{
   const {choose,input,button,render,personalPrompts,submit,draft}=await setup();
   await choose('Ziel prüfen');
@@ -207,6 +272,25 @@ it('rechecks the active draft after an asynchronous preview and rejects a differ
   personalPrompts.mockResolvedValueOnce({text:'Other content'});
   await choose('In den Entwurf einsetzen');
   expect(document.querySelector('dialog [role=alert]')!.textContent).toContain('geändert');
+  expect(draft).not.toHaveBeenCalled();
+  expect(submit).not.toHaveBeenCalled();
+});
+
+it('keeps an unsaved copy in chat when the same project is renamed',async()=>{
+  const {choose,input,render,personalPrompts,draft,submit}=await setup();
+  await choose(existing.name);
+  await choose('Kopie erstellen');
+  await input('input','Eigene Kopie');
+  await input('textarea','Vergleiche {project}.');
+  await render('','Nachfolger');
+  expect(document.querySelector('dialog header bdi')?.textContent).toBe('Nachfolger');
+  expect(document.querySelector<HTMLInputElement>('dialog input')?.value).toBe('Eigene Kopie');
+  expect(document.querySelector<HTMLTextAreaElement>('dialog textarea')?.value).toBe('Vergleiche {project}.');
+  expect(personalPrompts).toHaveBeenCalledTimes(1);
+  await choose('Speichern');
+  expect(document.querySelector('.personal-prompt-preview p')?.textContent).toBe('Vergleiche Nachfolger.');
+  await choose('Zur Liste');
+  expect([...document.querySelectorAll('.personal-prompt-list bdi')].map(node=>node.textContent)).toEqual([existing.name,'Eigene Kopie']);
   expect(draft).not.toHaveBeenCalled();
   expect(submit).not.toHaveBeenCalled();
 });

@@ -3,7 +3,7 @@ import { languageLocale } from '../language';
 import { useUiLanguage } from '../ui-language';
 import { noteCounts, useWorkspaceText } from '../workspace-language';
 import { graphWheel } from '../graph-wheel';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createRef, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, ArrowUpRight, BookOpen, Files, Network, Download, Eye, Link2, Pencil, Plus, RotateCcw, Search, Trash2, Upload, ZoomIn, ZoomOut } from 'lucide-react';
 import type { MemoryNote, MemoryVaultImportPreview, ProjectSnapshot } from '../../shared/types';
 import { DEFAULT_GRAPH_VIEWPORT, graphScope, layoutFocusedNotes, layoutNetworkNotes, linkedIdsForBody, noteEdges, panGraphViewport, zoomGraphViewport, type GraphScope, type GraphViewport } from '../memory-graph';
@@ -56,6 +56,7 @@ export function MemoryView({ snapshot, workspaceId, mutate, openNote, onOpenSess
   const titleRef = useRef<HTMLInputElement>(null);
   const previousProject = useRef(snapshot.project.id);
   const atlas = useRef<AtlasSession | null>(null);
+  const questionDraft = useMemo(() => createRef<string>(), [snapshot.project.id, snapshot.team?.workspaceId, workspaceId]);
   const projectMap = useMemo(() => area === 'map' ? projectAtlas(snapshot) : null, [area, snapshot]);
   const beforeNew = useRef<{ navigation: typeof navigation; area: MemoryArea } | null>(null);
   const [importError, setImportError] = useState('');
@@ -304,7 +305,8 @@ export function MemoryView({ snapshot, workspaceId, mutate, openNote, onOpenSess
       : <p role="status">{tx('Das Teamprojekt ist nicht verfügbar.')}</p>)
       : projectMap ? <KnowledgeAtlas key={snapshot.project.id} projectId={snapshot.project.id} data={projectMap} session={atlas} onAsk={onAsk}
         onOpenTask={onOpenCard} onOpenRun={onOpenSession} onOpenNote={openNoteFromMap} />
-      : area === 'sources' ? <ProjectKnowledgeIndex snapshot={snapshot} onOpenCard={onOpenCard} onOpenSession={onOpenSession} onOpenNote={openNoteFromMap} /> : <>
+      : area === 'sources' ? <ProjectKnowledgeIndex key={workspaceId} snapshot={snapshot} questionDraft={questionDraft}
+          onOpenCard={onOpenCard} onOpenSession={onOpenSession} onOpenNote={openNoteFromMap} /> : <>
     {tags.length ? <div className="memory-tag-filter" aria-label={tx('Notizen nach Tag filtern')}><button className={activeTag ? '' : 'active'} type="button" aria-pressed={!activeTag} onClick={() => setActiveTag('')}>{tx('Alle')}</button>{tags.map((tag) => <button className={activeTag === tag ? 'active' : ''} key={tag} type="button" aria-pressed={activeTag === tag} onClick={() => setActiveTag(tag)}>#{tag}</button>)}</div> : null}
     <div className={showNoteGraph ? 'memory-layout' : 'memory-layout without-note-graph'}>
       <aside className="memory-list">

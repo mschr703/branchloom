@@ -1792,6 +1792,17 @@ export function addTeamProject(db: Database.Database, actorCredential: string, p
   }).immediate();
 }
 
+type AccessListener = (projectId: string, memberId: string) => void;
+const projectAccessListeners = new WeakMap<Database.Database, Set<AccessListener>>();
+
+/** Project access can change through the workspace API while a coordinator is already running. */
+export function onTeamProjectAccessChange(db: Database.Database, listener: AccessListener): () => void {
+  const listeners = projectAccessListeners.get(db) ?? new Set<AccessListener>();
+  projectAccessListeners.set(db, listeners);
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
 /** A project override can change the project default but cannot exceed the member's team role. */
 export function setTeamProjectAccess(db: Database.Database, actorCredential: string, projectId: string,
   memberId: string, access: 'none' | 'read' | 'edit' | null): void {
@@ -1813,6 +1824,8 @@ export function setTeamProjectAccess(db: Database.Database, actorCredential: str
     if (!teamMemberHasProjectCapability(db, memberId, projectId, 'start_agent'))
       withdrawMemberReview(db, projectId, memberId);
   }).immediate();
+  // A second change can restore access before the next request.
+  for (const listener of projectAccessListeners.get(db) ?? []) listener(projectId, memberId);
 }
 
 export function createTeamMemberInvite(db: Database.Database, actorCredential: string, workspaceId: string,

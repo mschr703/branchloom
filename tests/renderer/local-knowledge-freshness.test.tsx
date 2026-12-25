@@ -137,6 +137,71 @@ it('sends an unchanged selection once after explicit submission and a successful
   expect(api.askLocalKnowledge).toHaveBeenCalledTimes(1);
 });
 
+it.each(['unchanged', 'changed'])('handles %s sources when focus returns during the last check before sending', async state => {
+  const { host, api, index, button, prepareQuestion, delayTaskPage } = await fixture();
+  await prepareQuestion();
+  const finish = delayTaskPage();
+  await click(button('An Ollama senden'));
+  expect(api.askLocalKnowledge).not.toHaveBeenCalled();
+  if (state === 'changed') index.task = [{ ...task, snippet: 'Updated excerpt' }, other];
+  await focus();
+  await finish();
+  if (state === 'changed') {
+    expect(api.askLocalKnowledge).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('nicht mehr verfügbar');
+    expect(host.querySelector('textarea')?.value).toBe('Which marker?');
+  } else {
+    expect(api.askLocalKnowledge).toHaveBeenCalledTimes(1);
+    expect(host.textContent).toContain(answer.answer);
+  }
+});
+
+it('cancels the extra source check requested when the window regains focus', async () => {
+  const { host, api, button, prepareQuestion, delayTaskPage } = await fixture();
+  await prepareQuestion();
+  const first = delayTaskPage();
+  await click(button('An Ollama senden'));
+  await focus();
+  await focus();
+  const latest = delayTaskPage();
+  await first();
+  expect(api.askLocalKnowledge).not.toHaveBeenCalled();
+  await click(button('Stoppen'));
+  await latest();
+  expect(api.askLocalKnowledge).not.toHaveBeenCalled();
+  expect(api.stopLocalKnowledge).not.toHaveBeenCalled();
+  expect(host.querySelector('textarea')?.value).toBe('Which marker?');
+  expect(host.textContent).toContain('Anfrage abgebrochen');
+});
+
+it.each(['source check', 'model response'])('keeps Stop focused so Escape cancels the pending %s', async phase => {
+  const { host, api, button, prepareQuestion, delayTaskPage } = await fixture();
+  await prepareQuestion();
+  const finish = delayTaskPage();
+  const reply = Promise.withResolvers<KnowledgeAnswer>();
+  api.askLocalKnowledge.mockReturnValueOnce(reply.promise);
+  const send = button('An Ollama senden');
+  send.focus();
+  await click(send);
+  expect(document.activeElement).toBe(button('Stoppen'));
+  if (phase === 'model response') {
+    await finish();
+    expect(api.askLocalKnowledge).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(button('Stoppen'));
+  }
+  await act(async () => {
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  if (phase === 'source check') await finish();
+  await act(async () => reply.resolve(answer));
+  expect(api.askLocalKnowledge).toHaveBeenCalledTimes(phase === 'source check' ? 0 : 1);
+  expect(api.stopLocalKnowledge).toHaveBeenCalledTimes(phase === 'source check' ? 0 : 1);
+  expect(host.querySelector('textarea')?.value).toBe('Which marker?');
+  expect(host.querySelector('textarea')?.disabled).toBe(false);
+  expect(host.textContent).toContain('Anfrage abgebrochen');
+  expect(host.textContent).not.toContain(answer.answer);
+});
+
 it('preserves the submitted numbering after reordering and opens the cited card or graph node', async () => {
   const { host, index, card, reveal, button, ask } = await fixture();
   await ask();
@@ -269,6 +334,67 @@ it.each(['project', 'revision', 'permission'])('ignores a delayed jump across a 
   await finish();
   expect(card).not.toHaveBeenCalled();
   expect(host.textContent).not.toMatch(/Source A|Marker A/);
+});
+
+it('keeps the semantic order across a focus refresh but waits for the latest confirmation', async () => {
+  const { host, api, index, button, select, delayTaskPage } = await fixture();
+  index.active.push({ ...other, snippet: 'Semantic excerpt B' });
+  api.searchLocalKnowledge.mockResolvedValueOnce({ ids: ['b', 'a'] });
+  await click(button('Ähnliche Karten'));
+  await edit(select('Suchmodell wählen'), model.name);
+  await click(button('Alle auswählen'));
+  const first = delayTaskPage();
+  await click(button('Mit Ollama vergleichen'));
+  expect(host.textContent).not.toContain('Semantic excerpt');
+  const latest = delayTaskPage();
+  await focus();
+  await first();
+  expect(host.textContent).not.toContain('Semantic excerpt');
+  expect(button('Lokal fragen').disabled).toBe(true);
+  await latest();
+  await click(button('Lokal fragen'));
+  expect(Array.from(host.querySelectorAll('li bdi'), title => title.textContent)).toEqual([other.title, task.title, run.title]);
+  expect(host.querySelector('li')?.textContent).toContain('Semantic excerpt B');
+  expect(host.querySelector('input:checked')).toBeNull();
+  expect(api.searchLocalKnowledge).toHaveBeenCalledTimes(1);
+  expect(api.askLocalKnowledge).not.toHaveBeenCalled();
+});
+
+it.each(['source', 'question', 'changed', 'revoked', 'Escape'])('keeps keyboard control while refreshing answer sources (%s)', async action => {
+  const { host, index, status, button, select, prepareQuestion, delayTaskPage, search } = await fixture();
+  await click(button('Ähnliche Karten'));
+  await edit(select('Suchmodell wählen'), model.name);
+  await click(button('Alle auswählen'));
+  await click(button('Mit Ollama vergleichen'));
+  await prepareQuestion(2);
+  // The run and the first semantic card share a source ID.
+  const runBox = () => host.querySelectorAll<HTMLInputElement>('input[type=checkbox]')[2]!;
+  runBox().focus();
+  if (action === 'changed') index.conversation = [{ ...run, snippet: 'Revised run' }];
+  const finish = delayTaskPage();
+  await focus();
+  expect(host.querySelector('input[type=checkbox]')).toBeNull();
+  expect(host.contains(document.activeElement)).toBe(true);
+  if (action === 'revoked') status.localTaskComparison = false;
+  if (action === 'question') host.querySelector('textarea')!.focus();
+  if (action === 'Escape') await act(async () => {
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  await finish();
+  if (action === 'Escape') {
+    expect(host.querySelector('.local-knowledge-panel')).toBeNull();
+    expect(document.activeElement).toBe(search);
+  } else if (action === 'revoked') {
+    expect(host.querySelector('input[type=checkbox]')).toBeNull();
+    expect(host.textContent).not.toContain('Semantic excerpt');
+    expect(document.activeElement).toBe(search);
+  } else if (action === 'changed') {
+    expect(runBox().checked).toBe(false);
+    expect(document.activeElement).toBe(search);
+  } else {
+    expect(runBox().checked).toBe(true);
+    expect(document.activeElement).toBe(action === 'question' ? host.querySelector('textarea') : runBox());
+  }
 });
 
 it('cannot use a keyword hit to confirm a newly blocked comparison excerpt', async () => {

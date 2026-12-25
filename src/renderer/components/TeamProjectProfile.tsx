@@ -143,33 +143,57 @@ export function ProjectDialog({ scope, name, editable, close }: {
   const language = useUiLanguage();
   const text = projectProfileText(language);
   const [profile, setProfile] = useState<ProjectProfile | null>(null);
-  const [ownerName, setOwnerName] = useState<string>();
+  const [contact, setContact] = useState<{ revision: number; name?: string }>();
+  const [checking, setChecking] = useState(false);
   const [failed, setFailed] = useState<'unsupported' | 'failed' | null>(null);
   const [slow, setSlow] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const target = useRef(scope).current;
   useEffect(() => {
     let live = true;
+    let pending = false;
+    const read = async () => {
+      if (pending) return;
+      pending = true;
+      setChecking(true);
+      try {
+        const value = await readProjectProfile(target);
+        if (!live) return;
+        rememberProjectMark(target, value);
+        setProfile(value); setFailed(null);
+      } catch (reason) {
+        if (!live) return;
+        setProfile(null); setContact(undefined);
+        setFailed(String(reason).includes(profileUnavailable) ? 'unsupported' : 'failed');
+      } finally {
+        pending = false;
+        if (live) setChecking(false);
+      }
+    };
     // Most answers arrive at once. Showing an empty dialog first would only flicker.
     const timer = setTimeout(() => setSlow(true), 250);
-    void readProjectProfile(target).then(value => {
-      if (!live) return;
-      rememberProjectMark(target, value);
-      setProfile(value);
-    }).catch(reason => {
-      if (live) setFailed(String(reason).includes(profileUnavailable) ? 'unsupported' : 'failed');
-    });
-    if (!editable && 'workspaceId' in target) void window.studio.teamProjectMembers(target).then(members => {
-      if (live) setOwnerName(namedProjectOwner(members, target.expectedMemberId));
-    }).catch(() => undefined);
-    return () => { live = false; clearTimeout(timer); };
+    void read();
+    // Never change the revision underneath an owner's open draft.
+    const refresh = !editable && 'workspaceId' in target
+      ? setInterval(() => { if (!document.hidden) void read(); }, 30_000) : undefined;
+    return () => { live = false; clearTimeout(timer); clearInterval(refresh); };
   }, [target, editable, attempt]);
+  // The roster can arrive later than the next project revision.
+  useEffect(() => {
+    if (!profile || editable || !('workspaceId' in target)) return;
+    let live = true;
+    void window.studio.teamProjectMembers(target).then(members => {
+      if (live) setContact({ revision: profile.revision, name: namedProjectOwner(members, target.expectedMemberId) });
+    }).catch(() => { if (live) setContact(undefined); });
+    return () => { live = false; };
+  }, [target, editable, profile]);
   if (profile && editable) return createPortal(<ProjectEditor scope={target} baseline={profile} onReload={setProfile} close={close}
     saved={updated => { announce(target, updated); close(); }} />, document.body);
   if (!profile && !failed && !slow) return null;
+  const ownerName = contact && contact.revision === profile?.revision ? contact.name : undefined;
   return createPortal(<ProjectInfo name={name} profile={profile} ownerName={ownerName} close={close}
     failure={failed && <p role="alert">{text(failed === 'failed' && !('workspaceId' in target) ? 'localFailed' : failed)}{failed === 'failed' && <> <button type="button" className="text-button"
-      onClick={() => { setFailed(null); setAttempt(value => value + 1); }}>{teamPeopleText[language].retry}</button></>}</p>} />, document.body);
+      disabled={checking} onClick={() => { setFailed(null); setAttempt(value => value + 1); }}>{teamPeopleText[language].retry}</button></>}</p>} />, document.body);
 }
 
 function ProjectInfo({ name, profile, ownerName, failure, close }: {

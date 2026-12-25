@@ -25,11 +25,11 @@ async function setValue(element: HTMLInputElement | HTMLSelectElement | HTMLText
 async function fixture() {
   vi.useFakeTimers();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  const status = { projectId: 'p', indexedAt: '2026-01-02T01:00:00Z', counts: {} };
+  const status = { indexedAt: '2026-01-02T01:00:00Z', counts: { task: 1, conversation: 1, code: 0, commit: 0 } };
   const api = {
-    refreshProjectMemoryIndex: vi.fn().mockResolvedValue(status),
-    searchProjectMemoryIndex: vi.fn(async ({ kind }: { kind: string }) => ({
-      status, hits: kind === 'task' ? [{ ...task, cardId: 't' }] : [{ ...run, cardId: 't', sessionId: 's' }],
+    refreshProjectMemoryIndex: vi.fn(async (projectId: string) => ({ ...status, projectId })),
+    searchProjectMemoryIndex: vi.fn(async ({ projectId, kind }: { projectId: string; kind: string }) => ({
+      status: { ...status, projectId }, hits: kind === 'task' ? [{ ...task, cardId: 't' }] : [{ ...run, cardId: 't', sessionId: 's' }],
     })),
     localKnowledgeModels: vi.fn().mockResolvedValue([model]), openOllamaPage: vi.fn(async () => undefined),
     askLocalKnowledge: vi.fn<(input: KnowledgeRequest) => Promise<KnowledgeAnswer>>()
@@ -45,8 +45,8 @@ async function fixture() {
     host.remove(); vi.useRealTimers(); vi.unstubAllGlobals();
   });
   const card = vi.fn(), session = vi.fn();
-  const render = async (id: string) => {
-    const snapshot = { project: { id }, sessions: [], cards: [] } as unknown as ProjectSnapshot;
+  const render = async (id: string, workspaceId?: string) => {
+    const snapshot = { project: { id }, team: workspaceId && { workspaceId }, sessions: [], cards: [] } as unknown as ProjectSnapshot;
     await act(async () => { root.render(<ProjectKnowledgeIndex snapshot={snapshot} onOpenCard={card} onOpenSession={session} />); });
   };
   await render('p');
@@ -121,6 +121,48 @@ it('requires explicit model and evidence choices and opens the cited run from th
   await setValue(search, 'Other');
   expect(host.textContent).not.toContain('Sample reply');
   expect(button('An Ollama senden').disabled).toBe(true);
+});
+
+it.each(['same project', 'different project', 'different workspace'])(
+  'restores only the unsent question when returning from sources in the same scope (%s)', async destination => {
+    const { host, api, button, render } = await fixture();
+    if (destination === 'different workspace') await render('p', 'north');
+    const picker = () => host.querySelector<HTMLSelectElement>('[aria-label="Lokales Modell wählen"]')!;
+    await click(button('Lokal fragen'));
+    await setValue(host.querySelector('textarea')!, 'Which marker?');
+    await setValue(picker(), model.name);
+    await click(host.querySelector<HTMLInputElement>('input[type=checkbox]')!);
+    expect(button('An Ollama senden').disabled).toBe(false);
+    await click(button('Quellen durchsuchen'));
+    expect(host.querySelector('textarea')).toBeNull();
+    if (destination === 'different project') await render('q');
+    if (destination === 'different workspace') await render('p', 'west');
+    await click(button('Beziehungen'));
+    expect(host.querySelector('textarea')).toBeNull();
+    expect(api.localKnowledgeModels).toHaveBeenCalledOnce();
+
+    await click(button('Lokal fragen'));
+    await act(async () => { await vi.advanceTimersByTimeAsync(160); });
+    expect(host.querySelector('textarea')?.value).toBe(destination === 'same project' ? 'Which marker?' : '');
+    expect(picker().value).toBe('');
+    expect(host.querySelectorAll('input[type=checkbox]')).toHaveLength(2);
+    expect(host.querySelector('input:checked')).toBeNull();
+    expect(button('An Ollama senden').disabled).toBe(true);
+    expect(host.textContent).not.toContain('Sample reply');
+    expect(api.askLocalKnowledge).not.toHaveBeenCalled();
+  });
+
+it('does not restore an answered question as a draft when returning from sources', async () => {
+  const { host, api, button, prepare } = await fixture();
+  await prepare();
+  expect(host.textContent).toContain('Sample reply');
+  await click(button('Quellen durchsuchen'));
+  await click(button('Beziehungen'));
+  await click(button('Lokal fragen'));
+  await act(async () => { await vi.advanceTimersByTimeAsync(160); });
+  expect(host.querySelector('textarea')?.value).toBe('');
+  expect(host.textContent).not.toContain('Sample reply');
+  expect(api.askLocalKnowledge).toHaveBeenCalledOnce();
 });
 
 it.each(['unchanged', 'replaced'])('keeps the draft and checks the chosen model on reopening (digest %s)', async state => {

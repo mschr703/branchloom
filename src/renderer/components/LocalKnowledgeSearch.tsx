@@ -19,6 +19,7 @@ type Filter = 'all' | Source['kind'];
 interface Props {
   projectId: string;
   revision: string;
+  questionDraft?: React.RefObject<string | null>;
   localTaskComparison?: boolean;
   onComparisonRevoked?: () => void;
   onOpenCard?: (id: string) => void;
@@ -26,11 +27,13 @@ interface Props {
   onReveal: (hit: ProjectMemoryHit) => void;
 }
 
-interface PendingQuestion { target?: KnowledgeTarget }
+interface PendingQuestion { target?: KnowledgeTarget; recheck?: boolean }
 
 function stop(question: PendingQuestion | null) {
   if (question?.target) void window.studio.stopLocalKnowledge(question.target).catch(() => undefined);
 }
+
+function sourceKey(hit: Source) { return hit.kind + ':' + hit.sourceId; }
 
 function sameSource(before: Source, after: Source) {
   return before.kind === after.kind && before.sourceId === after.sourceId && before.semantic === after.semantic &&
@@ -47,7 +50,7 @@ export function LocalKnowledgeSearch(props: Props) {
   return <SearchPanel key={props.projectId} {...props} />;
 }
 
-function SearchPanel({ projectId, revision, localTaskComparison, onComparisonRevoked,
+function SearchPanel({ projectId, revision, questionDraft, localTaskComparison, onComparisonRevoked,
   onOpenCard, onOpenSession, onReveal }: Props) {
   const language = useUiLanguage();
   const t = knowledgeText(language);
@@ -58,7 +61,9 @@ function SearchPanel({ projectId, revision, localTaskComparison, onComparisonRev
   const [expanded, setExpanded] = useState(false);
   const [result, setResult] = useState<{ hits: Source[]; failed?: boolean }>();
   const [changed, setChanged] = useState(false);
-  const [checking, setChecking] = useState(false);
+  // A focus refresh must recheck the proposed order even before it has been confirmed.
+  const [pendingRanking, setPendingRanking] = useState<Source[] | null>(null);
+  const checking = pendingRanking !== null;
   const [preview, setPreview] = useState(0);
   const generation = useRef(0);
   const [mode, setMode] = useState<'words' | 'similar' | 'ask'>('words');
@@ -72,16 +77,19 @@ function SearchPanel({ projectId, revision, localTaskComparison, onComparisonRev
   const [checked, setChecked] = useState<string[]>([]);
   const { models, model, chooseModel, loading: loadingModels, problem, check, lose } =
     useOllamaModels(asking, (): Promise<KnowledgeModel[]> => window.studio.localKnowledgeModels());
-  const [question, setQuestion] = useState('');
+  // Only unsent text follows the user between views. Sources and models need a fresh choice.
+  const [question, setQuestion] = useState(() => questionDraft?.current ?? '');
   const [running, setRunning] = useState(false);
   const [issue, setIssue] = useState('');
   const [reply, setReply] = useState<KnowledgeAnswer & { sources: Source[] }>();
   const request = useRef<PendingQuestion | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  const results = useRef<HTMLDivElement>(null);
+  const focusedSource = useRef<Source | undefined>(undefined);
   const short = !!query.trim() && !/[\p{L}\p{N}]{2}/u.test(query.normalize('NFKD').replace(/\p{M}/gu, ''));
   const words = result?.hits ?? [];
   const hits = [...ranked, ...words.filter(hit => !ranked.some(card => hit.kind === 'task' && hit.sourceId === card.sourceId))];
-  const selected = hits.filter(hit => checked.includes(hit.kind + ':' + hit.sourceId));
+  const selected = hits.filter(hit => checked.includes(sourceKey(hit)));
   const canSend = !!model && !!question.trim() && !!selected.length && !running && !loadingModels && !checking;
 
   function clearReply() { setIssue(''); setReply(undefined); }
@@ -93,7 +101,7 @@ function SearchPanel({ projectId, revision, localTaskComparison, onComparisonRev
   }
   function discardHits() {
     generation.current++;
-    setChecking(false); setResult({ hits: [] }); setRanked([]); setChecked([]);
+    setPendingRanking(null); setResult({ hits: [] }); setRanked([]); setChecked([]);
   }
   function cancel() {
     if (checking) discardHits();
@@ -115,14 +123,21 @@ function SearchPanel({ projectId, revision, localTaskComparison, onComparisonRev
   // Re-read the same index pages. A keyword excerpt cannot confirm a comparison result.
   async function load(check?: { ranking?: Source[]; open?: Source; graph?: boolean }) {
     const id = ++generation.current;
-    const ranking = check ? check.ranking ?? ranked : [];
+    const ranking = check ? check.ranking ?? pendingRanking ?? ranked : [];
     let destination: Source | undefined;
     // Keep Escape within the search when the triggering button leaves the DOM.
     if (check?.open) {
       input.current?.focus();
       if (comparing) setPreview(value => value + 1);
     }
-    if (check) setChecking(true);
+    if (check) {
+      const field = document.activeElement;
+      if (field instanceof HTMLInputElement && field.type === 'checkbox' && results.current?.contains(field)) {
+        focusedSource.current = hits.find(hit => sourceKey(hit) === field.value);
+        results.current.focus({ preventScroll: true });
+      }
+      setPendingRanking(ranking);
+    }
     try {
       const kinds: Source['kind'][] = filter === 'all' ? ['task', 'conversation'] : [filter];
       const pages = await Promise.all([
@@ -154,7 +169,7 @@ function SearchPanel({ projectId, revision, localTaskComparison, onComparisonRev
         if (check) discardSelection();
       }
     } finally {
-      if (id === generation.current) setChecking(false);
+      if (id === generation.current) setPendingRanking(null);
     }
     if (!destination) return;
     if (!check?.graph && destination.kind === 'task' && onOpenCard && destination.cardId) onOpenCard(destination.cardId);
@@ -167,10 +182,14 @@ function SearchPanel({ projectId, revision, localTaskComparison, onComparisonRev
   useLayoutEffect(() => {
     const changedScope = previous.current.revision !== revision || previous.current.mayCompare !== mayCompare;
     previous.current = { revision, mayCompare };
+    if (changedScope && results.current?.contains(document.activeElement)) {
+      focusedSource.current = undefined;
+      input.current?.focus();
+    }
     if (request.current) clearRequest();
     if (!mayCompare && (ranked.length || mode === 'similar')) setMode('words');
     setChanged(expanded && changedScope && (changed || !!checked.length || mode === 'similar'));
-    setResult(undefined); setRanked([]); setChecked([]); setChecking(false); clearReply();
+    setResult(undefined); setRanked([]); setChecked([]); setPendingRanking(null); clearReply();
     const id = generation.current;
     let timer: ReturnType<typeof setTimeout> | undefined;
     if (expanded && !short) {
@@ -180,8 +199,24 @@ function SearchPanel({ projectId, revision, localTaskComparison, onComparisonRev
     return () => { generation.current++; clearTimeout(timer); };
   }, [expanded, query, filter, revision, mayCompare]);
 
+  useLayoutEffect(() => {
+    const source = focusedSource.current;
+    if (checking || !source) return;
+    focusedSource.current = undefined;
+    if (!results.current || document.activeElement !== results.current) return;
+    const index = hits.findIndex(hit => sameSource(source, hit));
+    const box = results.current.querySelectorAll<HTMLInputElement>('input[type=checkbox]')[index];
+    (box && !box.disabled ? box : input.current)?.focus();
+  }, [checking, result]);
+
   const refocus = useEffectEvent(() => {
     if (!expanded || document.hidden) return;
+    const pending = request.current;
+    if (pending && !pending.target) {
+      // Refresh before sending without superseding the check that owns the question.
+      pending.recheck = true;
+      return;
+    }
     if (comparing) setPreview(value => value + 1);
     if (!short) void load({});
   });
@@ -201,8 +236,12 @@ function SearchPanel({ projectId, revision, localTaskComparison, onComparisonRev
     setRunning(true); clearReply();
     try {
       // The visible selection can change between picking a source and pressing Send.
-      if (!await load({}) || request.current !== pending) return;
+      do {
+        pending.recheck = false;
+        if (!await load({}) || request.current !== pending) return;
+      } while (pending.recheck);
       pending.target = { projectId, requestId: crypto.randomUUID() };
+      if (questionDraft) questionDraft.current = null;
       const answer = await window.studio.askLocalKnowledge({ ...pending.target, confirmed: true, model, query,
         question: question.trim(), sources: selected.map(({ kind, sourceId, title, snippet, updatedAt, archived, semantic }) =>
           ({ kind, sourceId, title, snippet, updatedAt, archived, ...(semantic && { semantic }) })) });
@@ -266,7 +305,7 @@ function SearchPanel({ projectId, revision, localTaskComparison, onComparisonRev
         projectId={projectId} query={query} short={short} onRevoked={revoke} onResults={hits => {
           show('words'); void load({ ranking: hits }); input.current?.focus();
         }} />}
-      <div>
+      <div ref={results} tabIndex={-1}>
         {changed && <p role="status">{t('changed')}</p>}
         {!checking && !!ranked.length && <div className="local-knowledge-ranking">
           <p role="status">{s('ranked')}</p>
@@ -276,11 +315,11 @@ function SearchPanel({ projectId, revision, localTaskComparison, onComparisonRev
         {asking && <p>{t('select')} {selected.length} / {MAX_KNOWLEDGE_SOURCES}</p>}
         {checking || !hits.length ? <p role="status">{short ? t('short') : checking || !result ? t('loading') : result.failed ? t('failed') : t('nothing')}</p> :
           <ul aria-label={t('hits')}>{hits.map(hit => {
-            const id = hit.kind + ':' + hit.sourceId;
+            const id = sourceKey(hit);
             const picked = checked.includes(id);
             return <li key={id}>
               <label>
-                {asking && <input type="checkbox" checked={picked} disabled={running || (!picked && selected.length >= MAX_KNOWLEDGE_SOURCES)}
+                {asking && <input type="checkbox" value={id} checked={picked} disabled={running || (!picked && selected.length >= MAX_KNOWLEDGE_SOURCES)}
                   onChange={() => { setChecked(picked ? checked.filter(value => value !== id) : [...checked, id]); clearReply(); setChanged(false); }} />}
                 <span><small>{typeName(hit)} · {new Date(hit.updatedAt).toLocaleString(languageLocale(language))}
                   {hit.archived && ' · ' + labels('archived')}</small><bdi>{hit.title}</bdi>{hit.snippet && <span>{shownExcerpt(language, hit)}</span>}</span>
@@ -300,10 +339,13 @@ function SearchPanel({ projectId, revision, localTaskComparison, onComparisonRev
             <option value="">{t('model')}</option>{models.map(item => <option key={item.name} value={item.name}>{item.name}</option>)}
           </select></div>
           <label>{t('question')}<textarea value={question} maxLength={MAX_KNOWLEDGE_QUESTION} rows={2} disabled={running}
-            onChange={event => { setQuestion(event.target.value); clearReply(); }} /></label>
+            onChange={event => {
+              if (questionDraft) questionDraft.current = event.target.value;
+              setQuestion(event.target.value); clearReply();
+            }} /></label>
           <p>{t('consent')}</p>
           {running ? <div>{!checking && <span role="status">{t('running')}</span>}
-            <button className="secondary-button small" type="button" onClick={cancel}>{t('stop')}</button></div> :
+            <button className="secondary-button small" type="button" autoFocus onClick={cancel}>{t('stop')}</button></div> :
             <button type="button" className="primary-button small" disabled={!canSend} onClick={() => void send()}>{t('send')}</button>}
         </>}
         {issue && <p role="status">{issue}</p>}
