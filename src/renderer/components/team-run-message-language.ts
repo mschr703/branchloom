@@ -9,8 +9,6 @@ export const teamRunMessages = {
   'Ein Projekt-Admin hat den Stopp angefordert. Das Prozessende ist nicht bestätigt.': ['A project admin requested the stop. The end of the process is not confirmed.', 'Un administrateur du projet a demandé l’arrêt. La fin du processus n’est pas confirmée.', '项目管理员已请求停止。进程是否结束尚未确认。', 'Администратор проекта запросил остановку. Завершение процесса не подтверждено.'],
   'Der Team-Owner hat den ungewissen Lauf nach eigener Prüfung aufgelöst.': ['The team owner resolved the uncertain run after their own check.', 'Le propriétaire de l’équipe a clos l’exécution incertaine après sa propre vérification.', '团队所有者经自行检查后处理了状态不明的运行。', 'Владелец команды закрыл запуск с неясным состоянием после собственной проверки.'],
   'Vom Owner geklärt': ['Resolved by the owner', 'Clos par le propriétaire', '所有者已处理', 'Закрыто владельцем'],
-  'Abbruch gemeldet': ['Cancellation reported', 'Annulation signalée', '已上报取消', 'Сообщено об отмене'],
-  'Lauf als aktiv gemeldet': ['Run reported as active', 'Exécution signalée comme active', '已上报运行处于活动状态', 'Получен отчёт об активном запуске'],
   'Start übergeben': ['Start handed over', 'Démarrage transmis', '启动已移交', 'Запуск передан'],
   'Lauf reserviert': ['Run reserved', 'Exécution réservée', '运行已预留', 'Запуск зарезервирован'],
   'Der Git-Pfad ist für Windows zu lang. Wähle einen kürzeren Projektpfad.': ['The Git path is too long for Windows. Choose a shorter project path.', 'Le chemin Git est trop long pour Windows. Choisissez un chemin de projet plus court.', 'Git 路径对 Windows 来说过长。请选择更短的项目路径。', 'Путь Git слишком длинный для Windows. Выберите более короткий путь к проекту.'],

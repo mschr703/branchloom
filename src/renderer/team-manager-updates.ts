@@ -11,8 +11,8 @@ const QUIET = new Set<TeamMemberRunEvent['kind']>([
 ]);
 
 /** German wording, which is also the key in team-activity-language.ts. */
-export type TeamManagerUpdateText = 'Lauf reserviert' | 'Start übergeben' | 'Lauf als aktiv gemeldet' | 'Erfolg gemeldet' | 'Fehler gemeldet'
-  | 'Abbruch gemeldet' | 'Reservierung abgelaufen' | 'Stopp angefordert' | 'Vom Owner geklärt';
+export type TeamManagerUpdateText = 'Lauf reserviert' | 'Start übergeben' | 'Läuft' | 'Fertig' | 'Fehlgeschlagen'
+  | 'Start abgebrochen' | 'Reservierung abgelaufen' | 'Stopp angefordert' | 'Vom Owner geklärt';
 
 export interface TeamManagerUpdate {
   id: string;
@@ -43,11 +43,11 @@ export function teamManagerUpdates(events: TeamMemberRunEvent[], initiative: Tea
     for (const event of runEvents) {
       if (ATTENTION.has(event.kind)) {
         if (initiative === 'quiet' && !QUIET.has(event.kind)) continue;
-        const action = event.kind === 'succeeded' ? 'Erfolg gemeldet' :
-          event.kind === 'failed' ? 'Fehler gemeldet' :
+        const action = event.kind === 'succeeded' ? 'Fertig' :
+          event.kind === 'failed' ? 'Fehlgeschlagen' :
           event.kind === 'stop_requested' ? 'Stopp angefordert' :
           event.kind === 'owner_resolved' ? 'Vom Owner geklärt' :
-          event.kind === 'expired' ? 'Reservierung abgelaufen' : 'Abbruch gemeldet';
+          event.kind === 'expired' ? 'Reservierung abgelaufen' : 'Start abgebrochen';
         updates.push({ id: `${event.projectId}:${event.sequence}`, kind: 'attention',
           cardId: event.cardId, cardTitle: event.cardTitle, actorName: event.actorName,
           occurredAt: event.occurredAt, sources: [event], text: action });
@@ -64,7 +64,7 @@ export function teamManagerUpdates(events: TeamMemberRunEvent[], initiative: Tea
       updates.push({ id: `${last.projectId}:${runId}:${bucket}`, kind: 'routine',
         cardId: last.cardId, cardTitle: last.cardTitle, actorName: last.actorName,
         occurredAt: new Date(visibleAt).toISOString(), sources: source,
-        text: last.kind === 'running' ? 'Lauf als aktiv gemeldet' :
+        text: last.kind === 'running' ? 'Läuft' :
           last.kind === 'dispatching' ? 'Start übergeben' : 'Lauf reserviert' });
     }
   }

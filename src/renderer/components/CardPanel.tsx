@@ -27,6 +27,7 @@ import { SessionTerminal } from './LazySessionTerminal';
 import { Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useChatBesideCard } from './useChatPlacement';
+import { useEscapeWithoutFocus } from '../use-escape';
 import { useKeptFocus } from '../use-kept-focus';
 import { AlignLeft, Archive, Bot, CircleStop, FlaskConical, GitBranch, LockKeyhole, Mic, MicOff, Play, RotateCcw, Send, Terminal, Trash2, UsersRound, X } from 'lucide-react';
 import type { Card, CardPriority, ProjectSnapshot, Session, WorktreeReview } from '../../shared/types';
@@ -99,6 +100,7 @@ import { startFolderConflict } from '../parallel-run-gate';
 import { CardLabelField } from './CardLabelField';
 import { observedSessionActivity } from '../activity-transcript';
 import { useSessionInputMode, type SessionInputMode } from '../session-input-mode';
+import { CardStartBlockers, letsGoInOptions, startsHere } from './CardStartBlockers';
 import { CardWorkspaceSettings, StartFolderNote, useCardWorkspace } from './CardWorkspace';
 import { cardWorkspaceCopy } from './card-workspace-language';
 import { CardTabs } from './CardTabs';
@@ -184,6 +186,8 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
     setPart({ cardId: card.id, link, id: shownPart });
   }
   const openPart = (id: CardPart) => setPart({ cardId: card.id, link, id, chosen: true });
+  /** The button that leads on goes away with its part of the card, so the keyboard moves on to the tab. */
+  const followStep = (id: CardPart) => { flushSync(() => openPart(id)); drawerRef.current?.querySelector<HTMLElement>('.card-tabs-bar [aria-selected="true"]')?.focus(); };
   const [host, setHost] = useState<{ cardId: string; workspaceId: string | null } | null>(null);
   const [teamRevision, setTeamRevision] = useState<{ cardId: string; revision: number | null } | null>(null);
   const recordWorkspace = useCallback((workspaceId: string | null) => setHost({ cardId: card.id, workspaceId }), [card.id]);
@@ -206,6 +210,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
     onClose();
     return true;
   }
+  useEscapeWithoutFocus(closePanel);
   const [teamNotice, setTeamNotice] = useState<{ cardId: string; text: 'prioritySaved' | 'columnStarted' | 'columnFailed' | 'columnPending' | 'columnSaved' } | null>(null);
   const refreshTeamCard = async () => { await onTeamCardChanged?.(); };
   const [description, setDescription] = useState(card.description);
@@ -474,9 +479,10 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
   const folderConflict = card.archivedAt || hasRunningSession ? null : startFolderConflict(place, useWorktree);
   const startBlocked = tooLong || startPreview.blocked || !place || !(place.canStart || place.waitsForSlot) || Boolean(folderConflict) || lookup.blocked(chosenAgent);
   const cannotStart = asked || Boolean(card.archivedAt) || !chosenAgent || !workspace.ready || hasRunningSession || startBlocked || previewChoice.blocked || run.blocked;
-  // What keeps the agent from starting has to be visible.
-  const optionsOpen = optionsChoice ?? (!card.archivedAt && !hasRunningSession && (Boolean(workspace.failed)
-    || Boolean(place && !place.canStart && !place.waitsForSlot)));
+  // What a person can settle to let the agent start has to be visible. The reasons themselves stand beside the button.
+  const optionsOpen = optionsChoice ?? (!card.archivedAt && !hasRunningSession && (Boolean(workspace.failed) || letsGoInOptions(place)));
+  // After a run its result comes first, and the next start waits folded below it.
+  const resultFirst = !hasRunningSession && !waiting && sessions[0]?.state === 'exited';
   // Nobody has to decide about a start that has to wait for more than a place.
   const missingCode = place && (place.canStart || place.waitsForSlot) ? startPreview.missing : [];
   const speakButtons = <><button type="button" className={voice.state === 'recording' ? 'voice-button recording' : 'voice-button'} disabled={Boolean(card.archivedAt) || voice.state === 'opening' || voice.state === 'working'} onClick={voice.toggle} title={voice.state === 'recording' ? t.stopRecording : t.voice}>{voice.state === 'recording' ? <MicOff size={17} /> : <Mic size={17} />}{voice.state === 'working' ? t.transcribing : voice.state === 'recording' ? t.stopRecording : t.speak}</button>
@@ -607,8 +613,8 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
             <button className="text-button" type="button" onClick={closeText}>{s('cancel')}</button></div>
         </fieldset></form>
   </div>;
-  const startArea = <details key="start" className="card-start" open={!hasRunningSession && (!talking || Boolean(waiting)) || nextRunOpen}>
-        <summary hidden={!hasRunningSession && !talking} onClick={(event) => { event.preventDefault(); setNextRunOpen(!nextRunOpen); }}>{s(hasRunningSession ? 'nextRun' : 'freshRun')}</summary>
+  const startArea = <details key="start" className="card-start" open={!hasRunningSession && (!(talking || resultFirst) || Boolean(waiting)) || nextRunOpen}>
+        <summary hidden={!hasRunningSession && !talking && !resultFirst} onClick={(event) => { event.preventDefault(); setNextRunOpen(!nextRunOpen); }}>{s(hasRunningSession ? 'nextRun' : 'freshRun')}</summary>
         <div className="card-start-content">
         {waiting && <CardStartWait start={waiting} agent={snapshot.agents.find(({ id }) => id === waiting.agentId)} base={cardAgent} text={t} onEnd={() => void endWait()} />}
         <div className="card-start-form" hidden={Boolean(waiting)}>
@@ -647,6 +653,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
           onUpdate={() => { flushSync(() => openPart('changes')); showGitArea(basisRef.current); }}
           onStart={() => void startAgent(missingCode.map(({ cardId }) => cardId))}>{speakButtons}</MissingPredecessorCode>
           : <div className="agent-actions"><button className="primary-button" type="button" disabled={cannotStart} onClick={() => void startAgent()}><Play size={16} /> {starting ? t.starting : place?.waitsForSlot ? t.startWhenFree : t.start}</button>{speakButtons}</div>}
+        {!asked && !hasRunningSession && !card.archivedAt && <CardStartBlockers snapshot={snapshot} card={card} gate={place} onOpenCard={onOpenCard} />}
         {asked || !folderConflict || !workspace.view ? null : <StartFolderNote language={language} workspace={workspace} heldBy={folderConflict.heldBy} onOwnFolder={workInOwnFolder} />}
         {!asked && place?.waitsForSlot && !folderConflict ? <p className="field-help">{t.noPlace}{snapshot.queue?.state === 'running' && ` ${t.beforeQueue}`}</p> : null}
         </div>
@@ -658,8 +665,9 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
   </details>;
   const runArea = <div key="run" className="card-run">
         <CardMemberRunSection key={card.id} projectId={card.projectId} cardId={card.id} onState={setMemberRun} />
+        {resultFirst && runHandoff}
         {session ? <div ref={sessionHeadingRef} className="section-heading" tabIndex={-1}><Terminal size={19} /><h3>{t.terminal}</h3><span className={session?.state === 'running' && !setup ? `session-state ${session.standstill ? 'stuck' : 'running'}` : 'session-state'}>{session ? runLabel(session) : t.noRun}</span></div> : null}
-        <TaskRevisionPanel card={card} session={session} inputMode={sessionInputMode} mutate={mutate} />
+        {session && <TaskRevisionPanel card={card} session={session} inputMode={sessionInputMode} mutate={mutate} />}
         {session && !setup && observedSessionActivity(session.output) ? <p className="card-observed-activity">{t.lastOutput}: {observedSessionActivity(session.output)}</p> : null}
         {sessions.length > 1 ? <label className="field-label">{t.selectSession}<select aria-label={t.selectSession} value={session?.id ?? ''} onChange={(event) => setSessionChoice(event.target.value)}>{sessions.map((item) => {
           const agent = snapshot.agents.find((preset) => preset.id === item.agentId);
@@ -691,9 +699,9 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
             </>}
           </div> : null}
           {session.worktreePath ? <p className="run-meta">{t.gitWorktree}: <code>{session.worktreePath}</code>. {t.kept}</p> : null}<p className="run-meta">{t.started} {new Date(session.startedAt).toLocaleString(locale)} · {boardCount(language, 'runs', sessions.length)}</p>
-          {runHandoff}
+          {!resultFirst && runHandoff}
           <SessionEvidencePanel key={`run-evidence-${card.id}`} sessions={sessions} archived={Boolean(card.archivedAt)} onOpenQa={showQaReport} />
-          {session.state !== 'running' ? <OutputErrorPanel key={session.id} projectId={card.projectId} sourceKind="session" sourceId={session.id} columns={snapshot.columns} onCreated={async (created) => { await mutate(async () => created); onOpenCard(created.id); }} /> : null}
+          {session.state !== 'running' ? <OutputErrorPanel key={session.id} quiet projectId={card.projectId} sourceKind="session" sourceId={session.id} columns={snapshot.columns} onCreated={async (created) => { await mutate(async () => created); onOpenCard(created.id); }} /> : null}
         </> : <>{!memberRun && <div className="terminal-empty">{t.noRuns}</div>}{runHandoff}</>}
         {session && workspaceId === null && !card.archivedAt && session.worktreePath &&
           <AgentPreviewPanel key={session.id} cardId={card.id} cardTitle={card.title} sessionId={session.id}
@@ -723,7 +731,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
           ownerMemberId={ownerMemberId} onTeamChange={() => { void onTeamCardChanged?.().catch(() => undefined); }} />
         <CardStateSource cardId={card.id} sources={snapshot.stateSources} language={language} />
         <ManagerCardNotice key={'manager-' + card.id} snapshot={snapshot} card={card} blocked={asked || hasRunningSession} onStarted={() => mutate(async () => null)} />
-        <CardOverview card={card} pictures={overviewSession && overviewSession.state !== 'running' && <CardPictures key={overviewSession.id} scope={{ projectId: card.projectId }} cardId={card.id} runId={overviewSession.id} language={language} />} onEdit={card.archivedAt || textOpen ? undefined : editText} editor={textEditor} editing={textOpen} column={cardColumn} columnAgent={defaultAgent ?? undefined} agentFixed={cardAgent?.source === 'card'} latestSession={overviewSession} onResumed={async () => { await mutate(async () => null); }}
+        <CardOverview card={card} pictures={overviewSession && overviewSession.state !== 'running' && <CardPictures key={overviewSession.id} scope={{ projectId: card.projectId }} cardId={card.id} runId={overviewSession.id} language={language} />} onEdit={card.archivedAt || textOpen ? undefined : editText} editor={textEditor} editing={textOpen} column={cardColumn} columnAgent={defaultAgent ?? undefined} agentFixed={cardAgent?.source === 'card'} latestSession={overviewSession} onStep={overviewSession || !memberRun && !asked && startsHere(snapshot, card) ? followStep : undefined} onResumed={async () => { await mutate(async () => null); }}
           assigneeContent={<HostedCardAssigneeControl key={card.id} projectId={card.projectId} cardId={card.id} assigneeMemberId={card.assigneeMemberId}
             updatedAt={card.updatedAt} onRevision={recordRevision} />}
           reviewerContent={!card.archivedAt && <ReviewCardLink id={card.id} asFact>
@@ -822,8 +830,8 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
           { id: 'agent', label: board('agent'), icon: Bot, live: hasRunningSession ? heldRunLabel(language, overviewSession!) ?? board('agentRunning') : undefined, content: <div className="card-part">
             {talkArea}
             {!card.archivedAt && <RuleSuggestions key={`rules-${card.id}`} projectId={card.projectId} cardId={card.id} stamp={sessions[0] && `${sessions[0].id} ${sessions[0].state}`} />}
-            {/* The run in progress comes first. Without one the start does. */}
-            {hasRunningSession ? [runArea, startArea] : [startArea, runArea]}
+            {/* A run in progress and a result come first. Without them the start does. */}
+            {hasRunningSession || resultFirst ? [runArea, startArea] : [startArea, runArea]}
           </div> },
           { id: 'test', label: s('test'), icon: FlaskConical, content: <div className="card-part">
         {shownPart === 'test' && typeof window.studio?.designCheck === 'function' && <CardProjectTest key={`test-${card.id}`} projectId={card.projectId} cardId={card.id}

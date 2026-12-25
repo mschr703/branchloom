@@ -119,7 +119,7 @@ describe('team run notices', () => {
       expect(host.querySelector('.notification-count')?.textContent).toBe('1');
       await act(async () => { host.querySelector<HTMLButtonElement>('.notification-trigger')!.click(); });
       const source = [...host.querySelectorAll<HTMLButtonElement>('.notification-item')]
-        .find((button) => button.textContent?.includes('Fehler gemeldet'));
+        .find((button) => button.textContent?.includes('Agent fehlgeschlagen'));
       expect(source).toBeTruthy();
       await act(async () => { source!.click(); });
       expect(open).toHaveBeenCalledWith({ workspaceId, projectId, topicCardId: cardId, runId });

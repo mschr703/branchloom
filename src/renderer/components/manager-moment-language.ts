@@ -13,7 +13,7 @@ const labels = {
   assigned: line('Zuständig', 'Assigned to', 'Responsable', '负责人', 'Ответственный'),
   none: line('Nicht zugewiesen', 'Unassigned', 'Sans responsable', '未分配', 'Не назначено'),
   question: line('Rückfrage offen', 'Open question', 'Question ouverte', '待答问题', 'Есть вопрос'),
-  failed: line('Fehler gemeldet', 'Failure reported', 'Échec signalé', '已报告失败', 'Сообщение об ошибке'),
+  failed: line('Fehlgeschlagen', 'Failed', 'Échec', '失败', 'Ошибка'),
   changed: line('Absprache veraltet', 'Agreement outdated', 'Accord obsolète', '约定已过期', 'Договорённость устарела'),
   blocked: line('Zusammenarbeit blockiert', 'Collaboration blocked', 'Collaboration bloquée', '协作受阻', 'Работа заблокирована'),
   prerequisite: line('Vorgänger offen', 'Prerequisite pending', 'Prérequis en attente', '前置任务未完成', 'Ожидание предшественника'),

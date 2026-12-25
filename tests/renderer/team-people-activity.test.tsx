@@ -52,7 +52,7 @@ it('distinguishes viewing, a recent verified edit, the last saved change and the
   expect(member!.textContent).toContain('Karte geöffnet');
   expect(member!.textContent).not.toContain('Entwurf gerade bearbeitet');
   expect(member!.querySelector('.team-people-change time')?.getAttribute('datetime')).toBe(before(4000));
-  expect(member!.querySelector('.team-people-report')?.textContent).toContain('Laufend gemeldet');
+  expect(member!.querySelector('.team-people-report')?.textContent).toContain('Läuft');
   const targets = [...member!.querySelectorAll<HTMLButtonElement>('.team-member-card-link')];
   expect(targets.map((target) => target.textContent)).toEqual(['Review design', 'Release notes', 'Update navigation']);
   await act(async () => { targets.forEach((target) => target.click()); });
@@ -89,7 +89,7 @@ it('expires individual locations, transient edit signals and running claims duri
   expect(host.textContent).toContain('Release notes');
   await advance(24_000);
   expect(host.textContent).toContain('Zustand ungewiss');
-  expect(host.textContent).not.toContain('Laufend gemeldet');
+  expect(host.textContent).not.toContain('Läuft');
 });
 
 it('can show multiple reported runs and differentiates a requested stop from a confirmed outcome', async () => {
@@ -102,7 +102,7 @@ it('can show multiple reported runs and differentiates a requested stop from a c
   expect(host.querySelector('.team-people-more-runs summary')?.textContent).toBe('2 weitere Läufe');
   expect(host.textContent).toContain('Start reserviert');
   expect(host.textContent).toContain('Start wird gemeldet');
-  expect(host.textContent).not.toContain('Erfolg gemeldet');
+  expect(host.textContent).not.toContain('Fertig');
   expect(rows()[0]!.querySelector('.team-people-report')).toBeNull();
 });
 
@@ -114,9 +114,9 @@ it('makes no active claim based on stale, future, offline or unowned reports', a
     card('four', 'Other project', { ...running, actorId: 'unknown', actorName: 'Bea' }),
   ] });
   expect(host.querySelectorAll('.team-people-report[data-uncertain="true"]')).toHaveLength(2);
-  expect(host.textContent).not.toMatch(/Laufend gemeldet|Unowned|Other project/);
+  expect(host.textContent).not.toMatch(/Läuft|Unowned|Other project/);
   await render({ boardUnavailable: true, presenceState: 'unavailable' });
-  expect(host.textContent).not.toMatch(/Laufend gemeldet|Online · Board/);
+  expect(host.textContent).not.toMatch(/Läuft|Online · Board/);
   expect(host.textContent).toContain('Zustand ungewiss');
 });
 
@@ -128,12 +128,12 @@ it('keeps bounded completion evidence distinct from the current card and ignores
     { ...finish, runId: 'unknown', actorId: 'a', cardId: 'hidden' },
   ] });
   expect(host.querySelectorAll('.team-people-report')).toHaveLength(1);
-  expect(rows()[1]!.textContent).toContain('Fehler gemeldet');
-  expect(host.textContent).not.toContain('Erfolg gemeldet');
+  expect(rows()[1]!.textContent).toContain('Fehlgeschlagen');
+  expect(host.textContent).not.toContain('Fertig');
   expect(host.querySelector('.team-people-report time')?.getAttribute('datetime')).toBe(finish.updatedAt);
   await render({ recentMemberRuns: [finish] });
-  expect(host.textContent).toContain('Laufend gemeldet');
-  expect(host.textContent).not.toContain('Fehler gemeldet');
+  expect(host.textContent).toContain('Läuft');
+  expect(host.textContent).not.toContain('Fehlgeschlagen');
 });
 
 it('keeps people without project access out of the online count and hides their project evidence', async () => {

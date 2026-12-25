@@ -26,7 +26,7 @@ it('keeps a team card assignee distinct from the observed agent runner and handl
   const observedAt = '2026-11-29T10:30:30.000Z';
   const assigned = renderToStaticMarkup(<SharedCardSummary card={card} observedAt={observedAt} members={[member]} />);
   expect(assigned).toContain('Zuständig: Bert Novak');
-  expect(assigned).toContain('Ada · Laufend gemeldet');
+  expect(assigned).toContain('Agent von Ada · Läuft');
   expect(assigned).toContain('Review navigation');
   const stale = renderToStaticMarkup(<SharedCardSummary card={card} observedAt="2026-11-29T10:31:00.000Z"
     members={[member]} />);

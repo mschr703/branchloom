@@ -47,7 +47,7 @@ import { projectLabelText } from './project-label-language';
 import type { TeamLabel, TeamLabelAction } from '../../shared/team-labels';
 import { AlignLeft, ClipboardCheck, Columns3, Files, GitBranch, History, LockKeyhole, MessageCircle, Pencil, Pin, Plus, RefreshCw, Search, Tag, X } from 'lucide-react';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
-import type { TeamMemberRun, TeamMemberRunEvent } from '../../main/team-workspace';
+import type { TeamMemberRun, TeamMemberRunEvent, TeamMemberRunSummary as MemberRunState } from '../../main/team-workspace';
 import type { TeamMemberCollisionAssessment } from '../../main/team-member-collisions';
 import type { TeamCardPlanningDecision } from '../../main/team-card-planning-requests';
 import type { AgentPreset } from '../../shared/types';
@@ -121,6 +121,7 @@ import { TeamResultAdoption, TeamResultNotice } from './TeamResultAdoption';
 import { useTeamResultText } from './team-result-language';
 import { adoptedRun, forgetAdoptedRun, rememberAdoptedRun } from '../sent-results';
 import { useOwnResultText } from './own-result-language';
+import { TeamStartArea } from './TeamStartArea';
 import { TeamStepStart } from './TeamStepStart';
 import { canOnlyRead } from '../../shared/phase-rules';
 import { readsOnly } from '../team-phase-view';
@@ -248,7 +249,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
   const [knowledgeChoice, setKnowledgeChoice] = useState<ReferenceChoice[]>([]);
   const [agentList, setAgentList] = useState<AgentPreset[] | 'error' | null>(null);
   const [preferredAgentId, setPreferredAgentId] = useState<string | null>(null);
-  const [memberRun, setMemberRun] = useState<Omit<TeamMemberRun, 'cardBrief'> | null>(null);
+  const [memberRun, setMemberRun] = useState<MemberRunState | null>(null);
   const [pendingReports, setPendingReports] = useState<Record<string, PendingMemberReport | null>>({});
   const [collisionAssessment, setCollisionAssessment] = useState<TeamMemberCollisionAssessment | null>(null);
   const [members, setMembers] = useState<TeamProjectMember[] | null>(null);
@@ -272,7 +273,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
   const [draftPending, setDraftPending] = useState(false);
   const [chosenPart, setChosenPart] = useState<{ card: string; part: CardPart }>();
   /** The card whose run somebody came for, a new object for every time. */
-  const [runJump, setRunJump] = useState<{ card: string } | null>(null);
+  const [runJump, setRunJump] = useState<{ card: string; start?: true } | null>(null);
   const jumped = useRef<typeof runJump>(null);
   /** Another number reads again what this device has sent. */
   const [, setSentRuns] = useState(0);
@@ -527,6 +528,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
   const choosePart = (next: CardPart) => { setNotice(''); setChosenPart({ card: partKey, part: next }); };
   const executionTitle = useRef<HTMLHeadingElement>(null);
   const showExecution = () => { choosePart('details'); setRunJump(selectedId ? { card: selectedId } : null); };
+  const showStart = () => { choosePart('details'); setRunJump(selectedId ? { card: selectedId, start: true } : null); };
   useLayoutEffect(() => {
     // Somebody who comes from a full window waits here until the board was read.
     if (!runJump || jumped.current === runJump || selected?.id !== runJump.card || !executionTitle.current) return;
@@ -749,6 +751,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
     ? workerActivity[selected.id] : null;
   const visibleMemberRun = memberRun?.projectId === projectId && memberRun.cardId === selected?.id ? memberRun : null;
   const ownResult = visibleMemberRun?.state === 'succeeded' && visibleMemberRun.exitCode === 0 && visibleMemberRun.actorId === ownMemberId ? visibleMemberRun : null;
+  const opensOwnRun = visibleMemberRun?.actorId === ownMemberId && (visibleMemberRun?.state === 'succeeded' || visibleMemberRun?.state === 'failed');
   const cutOff = pendingReport && pendingReport.runId === visibleMemberRun?.id ? pendingReport.interrupted : undefined;
   // The sentence about the closed app says more than the line about the ended run, so only one of them shows.
   const cutFreed = cutOff === 'freed' && !!selected && !selected.memberRun && !selected.runningSince && !selected.completedAt;
@@ -765,6 +768,8 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
     ...(received ? { transferId: adoptable } : { runId: adoptable }) } : null, [workspaceId, projectId, selectedId, ownMemberId, adoptable, !received]);
   const maker = received ? memberNames[received.memberId] ?? resultText('Ein Mitglied') : null;
   const adopted = received ? received.decision : ownResult && adoptedRun(ownResult.id) ? 'adopted' : null;
+  // The next phase and the next step of a workflow follow the run at once, and a result that was turned down needs another one.
+  const startsAfresh = visibleMemberRun?.state === 'succeeded' && !visibleMemberRun.phaseMove && !selected?.workflowStep && adopted !== 'declined';
   /** The team server knows better than this device what became of an own result. */
   const delivered = ownResult && handedOver?.runId === ownResult.id ? handedOver : undefined;
   // The changes go away together with the result, for example when another run begins.
@@ -1171,7 +1176,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
         { id: 'details', label: detailText('details'), icon: AlignLeft, content: <>
           {!selected.completedAt && <TeamPhaseNotice key={'phase:' + selected.id} language={language} columns={board.columns} card={selected} reference={references.ids.has(selected.id)}
             approve={movable(selected) ? to => moveNow(selected, to) : undefined} reachable={allowed}
-            start={rights.canStartAgent && !offline ? showExecution : undefined} />}
+            start={rights.canStartAgent && !offline ? showStart : undefined} />}
           {ownResult && <CardPictures key={'pictures:' + ownResult.id} scope={{ projectId, team: { workspaceId, memberId: ownResult.actorId } }} cardId={selected.id} runId={ownResult.id} language={language} />}
           {ownMemberId && <TeamCardDescription key={ownMemberId} scope={{ workspaceId, projectId, expectedMemberId: ownMemberId, cardId: selected.id }}
             revision={selected.revision} language={language} readable={!rights.archived} offline={offline} mayStart={rights.canStartAgent}
@@ -1184,7 +1189,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
           {ownMemberId && !selected.completedAt && !rights.archived && <CardStyle projectId={projectId} team={{ workspaceId, expectedMemberId: ownMemberId }} cardId={selected.id}
             mayChange={(rights.canStartAgent || rights.canManageTask) && !offline} />}
           {ownMemberId && !selected.completedAt && !rights.archived && <CardCreations projectId={projectId} team={{ workspaceId, expectedMemberId: ownMemberId }} cardId={selected.id} title={selected.title}
-            onCreate={aimCreation} onBuild={rights.canStartAgent && !offline ? showExecution : undefined} />}
+            onCreate={aimCreation} onBuild={rights.canStartAgent && !offline ? showStart : undefined} />}
           {ownMemberId && !selected.completedAt && !rights.archived && rights.canStartAgent && <CardBlocks projectId={projectId} team={{ workspaceId, expectedMemberId: ownMemberId }} cardId={selected.id}
             title={selected.title} revision={selected.revision} offline={offline} />}
           {!selected.reviewSource && selected.nextStep && <div className="remote-card-next">
@@ -1205,7 +1210,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
             nextStep={selected.nextStep} openCard={offline ? undefined : switchDetail} />}
           {waits && <CardWaitsField key={'waits:' + selected.id} language={language} {...waits} card={waitCard(selected.id)!} onOpenCard={offline ? undefined : switchDetail} />}
           <section className="remote-card-execution" aria-labelledby={'execution-' + selected.id}>
-            <h4 id={'execution-' + selected.id} ref={executionTitle} tabIndex={-1}>{detailText('execution')}</h4>
+            <h4 id={'execution-' + selected.id} ref={executionTitle} tabIndex={-1}>{rights.canStartAgent && !visibleMemberRun ? t('runHere') : detailText('execution')}</h4>
             {visibleMemberRun ? <TeamMemberRunSummary run={visibleMemberRun} actorName={memberNames[visibleMemberRun.actorId] ?? selected.memberRun?.actorName} collisionAssessment={collisionAssessment}
               cardTitle={(id) => { const card = board.cards.find((item) => item.id === id); return card && shownText(language, card.title); }} /> : null}
             {visibleMemberRun ? <TeamMemberStopControl key={`${selected.id}:${visibleMemberRun.id}`} run={visibleMemberRun} canRequest={canRequestStop && !offline}
@@ -1213,7 +1218,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
               onRequested={(nextRun) => { setMemberRun((current) => current?.id === nextRun.id && current.cardId === selected.id ? nextRun : current);
                 void reload().catch((reason: unknown) => setError(errorText(reason))); }} /> : null}
             {rights.canStartAgent && ownMemberId && !offline && agentList && !isActive(visibleMemberRun) && <TeamRunHandoff key={`handoff:${ownMemberId}:${selected.id}`}
-              open={runJump?.card === selected.id} scope={{ workspaceId, projectId, expectedMemberId: ownMemberId }} cardId={selected.id} cardRevision={selected.revision} revision={`${visibleMemberRun?.id}:${visibleMemberRun?.state}:${selected.runningSince}`}
+              open={startsAfresh || runJump?.card === selected.id} scope={{ workspaceId, projectId, expectedMemberId: ownMemberId }} cardId={selected.id} cardRevision={selected.revision} revision={`${visibleMemberRun?.id}:${visibleMemberRun?.state}:${selected.runningSince}`}
               canDelete={(runId) => canRequestStop || (runId === visibleMemberRun?.id && visibleMemberRun.actorId === ownMemberId)} />}
             {cutOff ? cutOff !== 'freed' && <p className="inline-note" role="status">{t(cutOff === 'waiting' ? 'cutWaiting' : visibleMemberRun?.stopRequestedAt ? 'cutStopping' : 'cutWorking')}</p>
               : pendingReport?.state ? <p className="inline-note" role="status">{pendingReport.state === 'succeeded' ? t('localEnd') : t('localFailed')} {t('pendingReport', pendingReport.runId.slice(0, 8))}</p> : null}
@@ -1240,9 +1245,23 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
                 card={selected} cards={board.cards} offline={offline} canStartAgent={false} hasCheckout={false}
                 paused={board.projectPauseState !== 'active'} modelOverride="" />}
             {rights.canStartAgent ? <section className="remote-member-worker" aria-label={t('ownAgent')}>
+              <TeamStartArea key={'start:' + selected.id} working={workerBusy || isActive(visibleMemberRun)} folded={startsAfresh} asked={runJump?.card === selected.id && runJump.start ? runJump : null} run={<>
+                {(workerBusy || opensOwnRun) && <div className="remote-member-worker-actions">
+                  {workerBusy && <button type="button" className="secondary-button" onClick={() => void window.studio.stopTeamMemberAgent({ workspaceId, projectId, cardId: selected.id })}>{t('stop')}</button>}
+                  {opensOwnRun && <button type="button" className="text-button" onClick={async () => {
+                    try {
+                      const path = await window.studio.openTeamMemberWorktree({ workspaceId, projectId, cardId: selected.id, runId: visibleMemberRun!.id });
+                      if (!path) setWorkerErrors((current) => ({ ...current, [selected.id]: t('missingTree') }));
+                    } catch (reason) { setWorkerErrors((current) => ({ ...current, [selected.id]: memberRunReport(language, failureText(reason)) })); }
+                  }}>{t('openWorktree')}</button>}</div>}
+                {ownMemberId && visibleMemberRun && visibleMemberRun.actorId === ownMemberId && !offline &&
+                  typeof window.studio.localTeamUsage === 'function' && <LocalTeamUsage key={visibleMemberRun.id}
+                    workspaceId={workspaceId} projectId={projectId} expectedMemberId={ownMemberId}
+                    cardId={selected.id} runId={visibleMemberRun.id} refreshKey={visibleMemberRun.state} />}
+                {selectedWorkerActivity?.state ? <p className="inline-note" role="status">{memberRunReport(language, selectedWorkerActivity.state)}</p> : null}
+                {selectedWorkerActivity?.output ? <pre className="remote-member-worker-output" aria-label={t('localOutput')}>{selectedWorkerActivity.output}</pre> : null}</>}>
               {visibleAreas && <AreaStartNotice data={visibleAreas} board={board} card={selected} language={language} />}
-              <div className="remote-member-worker-heading"><strong>{t('runHere')}</strong>
-                {visibleMemberRun && <span>{t('hasRun')}</span>}</div>
+              {visibleMemberRun && !startsAfresh && <div className="remote-member-worker-heading"><strong>{t('runHere')}</strong></div>}
               <TeamAgentSetupPanel key={`${workspaceId}:${projectId}:${ownMemberId}`} workspaceId={workspaceId} memberId={ownMemberId ?? undefined}
                 projectId={projectId} compact disabled={offline || workerBusy} onCheckoutChange={setCheckoutPath} />
               {agentList === null ? <p className="inline-note" role="status">{t('checkingAgents')}</p>
@@ -1331,21 +1350,10 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
                   setPendingReports((current) => ({ ...current, [selected.id]: pending }));
                 } catch (reason) { setWorkerErrors((current) => ({ ...current, [selected.id]: memberRunReport(language, failureText(reason)) })); }
                 finally { setBusyWorkerCards((current) => current.filter((id) => id !== selected.id)); }
-              }}>{t(visibleMemberRun?.state === 'failed' ? 'launchAgain' : 'launch')}</button>{workerBusy ? <button type="button" className="text-button" onClick={() => void window.studio.stopTeamMemberAgent({ workspaceId, projectId, cardId: selected.id })}>{t('stop')}</button> : null}
-                {visibleMemberRun && visibleMemberRun.actorId === ownMemberId && ['succeeded', 'failed'].includes(visibleMemberRun.state) ? <button type="button" className="text-button" onClick={async () => {
-                  try {
-                    const path = await window.studio.openTeamMemberWorktree({ workspaceId, projectId, cardId: selected.id, runId: visibleMemberRun.id });
-                    if (!path) setWorkerErrors((current) => ({ ...current, [selected.id]: t('missingTree') }));
-                  } catch (reason) { setWorkerErrors((current) => ({ ...current, [selected.id]: memberRunReport(language, failureText(reason)) })); }
-                }}>{t('openWorktree')}</button> : null}</div>}</TeamCardStart>}
+              }}>{t(visibleMemberRun?.state === 'failed' ? 'launchAgain' : 'launch')}</button></div>}</TeamCardStart>}
               </TeamStepStart>
-              {ownMemberId && visibleMemberRun && visibleMemberRun.actorId === ownMemberId && !offline &&
-                typeof window.studio.localTeamUsage === 'function' && <LocalTeamUsage key={visibleMemberRun.id}
-                  workspaceId={workspaceId} projectId={projectId} expectedMemberId={ownMemberId}
-                  cardId={selected.id} runId={visibleMemberRun.id} refreshKey={visibleMemberRun.state} />}
+              </TeamStartArea>
               {workerError || ownRunError ? <p className="inline-error" role="alert">{workerError || ownRunError}</p> : null}
-              {selectedWorkerActivity?.state ? <p className="inline-note" role="status">{memberRunReport(language, selectedWorkerActivity.state)}</p> : null}
-              {selectedWorkerActivity?.output ? <pre className="remote-member-worker-output" aria-label={t('localOutput')}>{selectedWorkerActivity.output}</pre> : null}
             </section> : null}
           </section>
           <details className="team-card-more">

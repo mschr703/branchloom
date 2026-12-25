@@ -115,6 +115,14 @@ it('asks above the board for all waiting cards together', async () => {
   expect(releaseTeamCards.mock.lastCall![0]).toMatchObject({ cardId: 'menu', expectedRevision: 7, cardIds: ['order', 'pay'], released: true });
 });
 
+it('shows somebody who cannot change it only what there is to read', async () => {
+  const cards = [card('order', 'Bestellung', [link('pay')]), menu, pay];
+  await show(cards, { canDecide: false, card: 'menu' });
+  expect(field()).toBeNull();
+  await show(cards, { canDecide: false, card: 'pay' });
+  expect(field().textContent).toContain('Bestellung');
+});
+
 it('lets everybody see what a card waits for, but only those who accept plans decide', async () => {
   const cards = [card('order', 'Bestellung', [byHand('menu'), link('pay')]), menu, pay];
   await show(cards, { canDecide: false });

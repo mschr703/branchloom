@@ -1,7 +1,7 @@
 # Fehler aus gespeicherter Ausgabe übernehmen
 
 1. Eine Board-Karte mit beendetem Agentenlauf öffnen oder im Bereich **Terminal** ein beendetes Befehlsterminal auswählen.
-2. Unter **Fehler aus Ausgabe übernehmen** eine angezeigte Fehlerzeile wählen. Branchloom liest dafür die lokal gespeicherte Ausgabe des konkreten Laufs im aktiven Projekt. Die Auswahl wird vor dem Speichern noch einmal gegen die gespeicherte Ausgabe geprüft.
+2. Unter **Fehler aus Ausgabe übernehmen** eine angezeigte Fehlerzeile wählen. An einer Karte erscheint der Bereich nur, wenn die Ausgabe eine Fehlerzeile enthält. Branchloom liest dafür die lokal gespeicherte Ausgabe des konkreten Laufs im aktiven Projekt. Die Auswahl wird vor dem Speichern noch einmal gegen die gespeicherte Ausgabe geprüft.
 3. Reproduktionsschritte ergänzen, eine Zielspalte wählen und **Als Karte anlegen** klicken. Die neue Karte enthält die ausgewählte Zeile, den Quelllauf, Abschlusszeit und die Notiz. Sie wird im Board geöffnet. Wiederholtes Übernehmen derselben Zeile desselben Laufs öffnet dieselbe Karte.
 
 Diese Aktion startet keinen Agenten und gibt ihm keine neuen Rechte. Eine laufende To-do-Warteschlange sperrt neue Karten in **To Do**, weil sie dort sofort einen Lauf beginnen könnte. Eine andere Spalte bleibt auswählbar. Spätere Agentenstarts an der neuen Karte sind getrennte, bewusste Aktionen.

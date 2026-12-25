@@ -155,7 +155,7 @@ it('filters two same-named members by authenticated actor ID and opens the right
     await openDock(host);
     expect(host.textContent).toContain('Own task');
     expect(host.textContent).toContain('Team task');
-    expect(host.textContent).toContain('Laufend gemeldet');
+    expect(host.textContent).toContain('Läuft');
     expect(host.textContent).not.toContain('70%');
     expect(host.querySelectorAll('.team-member-activity-marker')).toHaveLength(2);
     expect(host.querySelector('.board-session-running')).toBeNull();
@@ -357,7 +357,7 @@ it('keeps a finished local transcript reachable after the coordinator removes it
     await openDock(host);
     expect(host.textContent).toContain('Own task');
     expect(host.textContent).toContain('Nur lokale Ausgabe');
-    expect(host.textContent).not.toContain('Laufend gemeldet');
+    expect(host.textContent).not.toContain('Läuft');
     await act(async () => { host.querySelector<HTMLButtonElement>('.team-member-activity-open-log')!.click(); });
     expect(host.querySelector('[aria-label="Lokale Agentenausgabe"]')?.textContent).toContain('edit src/result.txt');
     await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Laufquelle"] button:nth-child(3)')!.click(); });
@@ -403,7 +403,7 @@ it('keeps a colleague completion visible after the active run is removed from th
       onOpenCard={open} />); });
     await openDock(host);
     expect(host.textContent).toContain('Team task');
-    expect(host.textContent).toContain('Fehlgeschlagen gemeldet');
+    expect(host.textContent).toContain('Fehlgeschlagen');
     expect(host.textContent).not.toContain('secret output');
     expect(host.querySelector('.team-member-activity-open-log')).toBeNull();
     await act(async () => { host.querySelector<HTMLButtonElement>('.team-member-activity-row')!.click(); });
@@ -425,7 +425,7 @@ it('shows the confirmed finish together with the executing member’s local tran
         runId: cards[0]!.memberRun!.runId, state: 'Local agent finished.', output: 'local result' } }}
       onOpenCard={() => undefined} />); });
     await openDock(host);
-    expect(host.textContent).toContain('Erfolgreich gemeldet');
+    expect(host.textContent).toContain('Fertig');
     expect(host.textContent).toContain('local result');
     expect(host.textContent).not.toContain('Nur lokale Ausgabe');
   } finally { await act(async () => { root.unmount(); }); host.remove(); }

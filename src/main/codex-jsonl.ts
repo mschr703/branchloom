@@ -10,6 +10,9 @@ export const CODEX_PATCH_INCOMPLETE = 'Codex konnte eine Dateiänderung nicht ab
 const OVERSIZE_MESSAGE = '[Codex-Ausgabezeile wurde wegen ihrer Länge verworfen.]\r\n';
 const MALFORMED_EVENT_MESSAGE = '[Codex meldete ein unlesbares JSONL-Ereignis.]\r\n';
 
+/** A terminal goes on under the last sign unless a line also returns to the left edge. */
+const lines = (text: string) => text.replace(/\r?\n/g, '\r\n');
+
 function shortLabel(value: unknown, fallback: string): string {
   if (typeof value !== 'string') return fallback;
   return value.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
@@ -252,9 +255,9 @@ export class CodexJsonlOutput {
     }
     if (record.type === 'item.completed' && record.item && typeof record.item === 'object') {
       const item = record.item as Record<string, unknown>;
-      if (item.type === 'agent_message' && typeof item.text === 'string') return { display: `${item.text}\r\n`, threadId: null };
+      if (item.type === 'agent_message' && typeof item.text === 'string') return { display: `${lines(item.text)}\r\n`, threadId: null };
       if (item.type === 'command_execution') {
-        const output = typeof item.aggregated_output === 'string' ? item.aggregated_output.slice(0, 20_000) : '';
+        const output = typeof item.aggregated_output === 'string' ? lines(item.aggregated_output.slice(0, 20_000)) : '';
         const command = typeof item.command === 'string' ? `: ${shortLabel(item.command, 'Befehl')}` : '';
         const result = typeof item.exit_code === 'number' ? `Exit ${item.exit_code}` : 'Exit-Code unbekannt';
         const excerpt = output ? `${output}${output.endsWith('\n') ? '' : '\r\n'}` : '';

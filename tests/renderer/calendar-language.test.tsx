@@ -84,7 +84,7 @@ it.each([
 
 it('preserves actor names and distinguishes the Russian plural forms', () => {
   expect(agendaDetail({ id: 'team-run:1', kind: 'run-ended', cardId: 'c', title: 'Sample', date, time: '14:25',
-    detail: 'Agent · Fehler gemeldet · Erfolg gemeldet' }, 'en', true)).toBe('Agent · Fehler gemeldet · Success reported');
+    detail: 'Agent · Agent fehlgeschlagen · Agent fertig' }, 'en', true)).toBe('Agent · Agent fehlgeschlagen · Agent finished');
   const ru = calendarFormat('ru');
   expect([1, 2, 5, 21].map(n => ru.count('events', n))).toEqual(['1 событие', '2 события', '5 событий', '21 событие']);
 });

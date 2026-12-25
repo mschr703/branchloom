@@ -1654,14 +1654,14 @@ it('distinguishes card viewers, draft editors, the assignee and the reported age
     expect(row.querySelector('[data-editing="false"] .remote-card-face')?.getAttribute('data-color')).toBe('amber');
     expect(card.getAttribute('aria-describedby')).toBe('team-card-assignee-' + cardId + ' team-card-presence-' + cardId);
     expect(card.querySelector('.team-card-assignee-identity')?.textContent).toContain('Jan Lorenz');
-    expect(card.querySelector('.task-card-agent-state')?.textContent).toBe('Agent von Noor · Laufend gemeldet');
+    expect(card.querySelector('.task-card-agent-state')?.textContent).toBe('Agent von Noor · Läuft');
     expect(card.querySelector('.remote-card-bot')?.getAttribute('data-color')).toBe('rose');
     await act(async () => { card.click(); });
     const drawer = view.host.querySelector('.remote-team-card-detail')!;
     const visitors = () => drawer.querySelector('header .remote-card-visitors');
     expect(visitors()!.textContent).toContain('Jan Lorenz hat die Karte offen');
     expect(drawer.textContent).toContain('Mira bearbeitet den Entwurf');
-    expect(drawer.textContent).toContain('Agent von Noor · Laufend gemeldet');
+    expect(drawer.textContent).toContain('Agent von Noor · Läuft');
     expect(drawer.querySelector('.remote-card-bot')?.getAttribute('data-color')).toBe('rose');
     await render([editor]);
     expect(visitors()!.textContent).toContain('Mira hat die Karte offen');
@@ -1833,7 +1833,7 @@ it('finds current agent owners by name and keeps host runs separate from member 
   try {
     await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
       projectName="Synthetic app" onTeam={() => undefined} />); });
-    expect(view.host.querySelector('.board-live-summary')?.textContent).toBe('2 Agentenläufe gemeldet');
+    expect(view.host.querySelector('.board-live-summary')?.textContent).toBe('2 Agenten laufen');
     expect([...view.host.querySelectorAll('.board-live-strip button')].map((item) => item.textContent))
       .toEqual(['Noor · Build sign-in', 'Host · Review menu']);
     const search = view.host.querySelector<HTMLInputElement>('input[aria-label="Karten suchen"]')!;
@@ -1877,10 +1877,10 @@ it('labels an active member-owned run on the shared board without inventing prog
       state: 'running', updatedAt: '2026-11-29T10:30:00.000Z' } }] });
   try {
     await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
-    expect(view.host.textContent).toContain('Ada · Laufend gemeldet');
-    expect(view.host.textContent).toContain('1 Agentenlauf gemeldet');
+    expect(view.host.textContent).toContain('Agent von Ada · Läuft');
+    expect(view.host.textContent).toContain('1 Agent läuft');
     expect(view.host.textContent).toContain('Agentenläufe im Team');
-    expect(view.host.textContent).toContain('Laufend gemeldet');
+    expect(view.host.textContent).toContain('Läuft');
   } finally { await view.cleanup(); }
 });
 
@@ -1920,7 +1920,7 @@ it('shows the saved human assignee on a collapsed card separately from the repor
     expect(card.getAttribute('aria-describedby')).toBe(`team-card-assignee-${cardId}`);
     expect(view.host.querySelector(`#team-card-assignee-${cardId}`)?.textContent).toContain('Bert Novak');
     expect(card.querySelector('.team-card-assignee-monogram')?.getAttribute('data-color')).toBe('green');
-    expect(card.textContent).toContain('Ada · Laufend gemeldet');
+    expect(card.textContent).toContain('Agent von Ada · Läuft');
     expect(card.textContent).toContain('Bert Novak');
     expect(view.teamProjectMembers).toHaveBeenCalledWith({ workspaceId, projectId, expectedMemberId: uuid('000000000097') });
   } finally { await view.cleanup(); }
@@ -2014,8 +2014,8 @@ it('leads whoever comes for a run to it, also when the board is still being read
     expect(seen).toEqual([]);
     await act(async () => answers[0]!.resolve(board));
     await vi.waitFor(() => expect(handoff()?.open).toBe(true));
-    expect(seen.some(item => item.textContent === 'Ausführung')).toBe(true);
-    expect(document.activeElement?.textContent).toBe('Ausführung');
+    expect(seen.some(item => item.textContent === 'Auf meinem Gerät ausführen')).toBe(true);
+    expect(document.activeElement?.textContent).toBe('Auf meinem Gerät ausführen');
     // A card that somebody opens for itself starts at its top.
     seen.length = 0;
     await show(false, 2);
@@ -3894,7 +3894,7 @@ it('says on the board and in the card how the last run of a member ended', async
     // A run that goes on is more important than the one before it, and a finished card needs no run at all.
     const memberRun = { runId: uuid('000000000097'), actorId: noor, actorName: 'Noor', state: 'running', updatedAt: board.observedAt, stopRequestedAt: null };
     view.teamBoard.mockResolvedValue({ ...board, cards: [{ ...board.cards[0], memberRun }] });
-    await vi.waitFor(() => expect(tile().querySelector('.task-card-agent-state')?.textContent).toBe('Agent von Noor · Laufend gemeldet'));
+    await vi.waitFor(() => expect(tile().querySelector('.task-card-agent-state')?.textContent).toBe('Agent von Noor · Läuft'));
     view.teamBoard.mockResolvedValue({ ...board, cards: [{ ...board.cards[0], completedAt: board.observedAt }] });
     await vi.waitFor(() => expect(tile().querySelector('.task-card-agent-state')?.textContent).toBe('Abgeschlossen'));
   } finally { await view.cleanup(); }

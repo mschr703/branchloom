@@ -542,6 +542,9 @@
   background: linear-gradient(90deg, transparent, var(--column-edge, var(--accent)), transparent);
   animation: board-card-working 2.2s ease-in-out infinite alternate;
 }
+/* Green for the sign only, as on the results page. The words keep their full contrast. */
+:root[data-theme] .task-card-finished { color: var(--text); font-weight: 600; }
+.task-card-finished > svg { margin-right: 4px; color: var(--positive); vertical-align: -2px; }
 /* Nothing shows that this one gets anywhere, so nothing moves. */
 :root[data-theme] .board-card-wrap > .task-card[data-standstill]::after { width: 100%; background: var(--warning); animation: none; }
 @keyframes board-card-working { to { left: 58%; } }

@@ -5,8 +5,9 @@ import { failureText } from '../failure-text';
 import { useTaskToolText, type TaskToolPhrase } from './task-tool-phrases-language';
 import './output-errors.css';
 
-export function OutputErrorPanel({ projectId, sourceKind, sourceId, columns, onCreated }: {
+export function OutputErrorPanel({ projectId, sourceKind, sourceId, columns, onCreated, quiet }: {
   projectId: string; sourceKind: OutputErrorSourceKind; sourceId: string; columns: Column[]; onCreated?: (card: Card) => void | Promise<void>;
+  /** Shows up only once there is something to take over. */ quiet?: boolean;
 }) {
   const t = useTaskToolText();
   const [preview, setPreview] = useState<OutputErrorPreview | null>(null);
@@ -42,6 +43,7 @@ export function OutputErrorPanel({ projectId, sourceKind, sourceId, columns, onC
     finally { setBusy(false); }
   }
 
+  if (quiet && !error && !preview?.candidates.length) return null;
   return <section className="output-errors" aria-label={t('Fehler aus gespeicherter Ausgabe')}>
     <h3>{t('Fehler aus Ausgabe übernehmen')}</h3>
     <p>{t('Wähle eine konkrete Zeile der beendeten Sitzung. Die Ausgabe bleibt lokal; nur diese Zeile und deine Reproduktionsnotiz kommen in die neue Karte.')}</p>

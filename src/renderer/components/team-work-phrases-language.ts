@@ -19,7 +19,7 @@ export const teamWorkText = phraseBook({
   'Weitere Karten suchen': ['Search other cards', 'Chercher d’autres cartes', '搜索其他卡片', 'Искать другие карточки'],
   'Weitere beteiligte Karten': ['Other cards involved', 'Autres cartes concernées', '其他相关卡片', 'Другие связанные карточки'],
   'Andere Absprache': ['Different agreement', 'Autre accord', '其他约定', 'Другая договорённость'],
-  'Lauf gemeldet': ['Run reported', 'Exécution signalée', '已报告运行', 'Запуск зарегистрирован'],
+  'Agent läuft': ['Agent is running', 'Agent en cours', '智能体正在运行', 'Агент работает'],
   'Keine passende weitere Karte im geladenen Board.': ['No other matching card on the loaded board.', 'Aucune autre carte correspondante sur le tableau chargé.', '已加载的看板上没有其他匹配的卡片。', 'На загруженной доске нет других подходящих карточек.'],
   'Wähle mindestens eine weitere Karte.': ['Choose at least one other card.', 'Choisissez au moins une autre carte.', '请至少再选择一张卡片。', 'Выберите ещё хотя бы одну карточку.'],
   Offline: ['Offline', 'Hors ligne', '离线', 'Нет связи'],

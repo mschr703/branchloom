@@ -878,7 +878,7 @@ export function NotificationCenter({ onOpenSettings, onOpenItem, onOpenInbox, on
       </> : null}
       {error || shownPage && (shownPage.items.length || !checks) ? <div className="notification-list-heading"><strong>{t.openWork}</strong>{unseen > 0 && shownPage ? <button type="button" onClick={() => markSeen(shownPage.items)}>{t.markRead}</button> : null}</div> : null}
       {error ? <p className="notification-error" role="alert">{t.inboxError}</p> : null}
-      {shownPage && !shownPage.items.length && !checks ? <p className="notification-empty">{t.empty}</p> : null}
+      {shownPage && !shownPage.items.length && !checks ? <p className="notification-empty">{page?.items.length ? t.hiddenWork : t.empty}</p> : null}
       {shownPage?.items.slice(0, 5).map((item) => {
         const fresh = !seen.includes(notificationFingerprint(item));
         const text = inboxEntry(language, item);

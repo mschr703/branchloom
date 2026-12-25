@@ -13,7 +13,7 @@ Ist nirgends etwas offen, steht dort nur ein Block **Nichts zu entscheiden**. Ag
 - Karten, die die laufende Warteschlange [zur Seite gelegt hat](QUEUE.md#mehrere-karten-gleichzeitig), mit dem Grund. Dazu gehören fertige Karten, deren automatischer Test oder deren Browser-QA nicht bestanden ist. Ist der Lauf gescheitert oder unterbrochen, steht [**Noch einmal versuchen**](QUEUE.md#eine-karte-noch-einmal-versuchen) direkt am Eintrag.
 - beim App-Neustart unterbrochene Karten-Agentensitzungen mit gespeicherter Ausgabe und noch offener Prüfung.
 
-Im Team kommt dazu, was unter **Erstellen** aufgenommen wurde und noch auf ein **Passt** wartet, mit Bild, Karten und dem Namen dessen, der es gemacht hat. **Passt** und **Noch nicht** gibt es direkt am Eintrag, und nur, wer das sagen darf, sieht ihn. **Alle Projekte** zeigt diese Einträge noch nicht. Mehr dazu unter [Immer erst prüfen](CREATIONS.md#immer-erst-prüfen).
+Im Team kommt dazu, was unter **Erstellen** aufgenommen wurde und noch auf ein **Passt** wartet, mit Bild, Karten und dem Namen dessen, der es gemacht hat. **Passt** und **Noch nicht** gibt es direkt am Eintrag, und nur, wer das sagen darf, sieht ihn. Auf dem Gerät, auf dem das Projekt liegt, nennen auch **Alle Projekte** und die Glocke diese Einträge und führen hierher. Mehr dazu unter [Immer erst prüfen](CREATIONS.md#immer-erst-prüfen).
 
 ## Alle lokalen Projekte
 

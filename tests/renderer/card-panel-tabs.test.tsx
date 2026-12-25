@@ -129,11 +129,11 @@ it('opens title and description for editing, discards them on request and saves 
   expect(editor.hidden).toBe(true);
 });
 
-it('keeps the start options closed until something there keeps the agent from starting', async () => {
+it('keeps the start options closed until a person can settle something there', async () => {
   await show();
   const options = () => host.querySelector<HTMLDetailsElement>('details.card-start-options')!;
   expect(options().open).toBe(false);
-  studio.cardRunGate = async () => ({ ...gate, cardId: 'other', canStart: false, blockers: [] });
+  studio.cardRunGate = async () => ({ ...gate, cardId: 'other', canStart: false, dependencies: [{ prerequisiteCardId: 'card', prerequisiteTitle: 'Brücke bauen', status: 'blocked', reports: [{ id: 'report', endedAt: stamp }] }] });
   await show({ card: snapshot.cards[1]! });
   expect(options().open).toBe(true);
 });
@@ -197,10 +197,11 @@ it('puts the conversation with Claude Code before the form for a new start', asy
   await act(async () => start().querySelector('summary')!.click());
   expect(start().open).toBe(true);
 
-  // Once Claude Code has nothing to go on with, the form is all there is.
+  // Once Claude Code has nothing to go on with, its result stays in front.
   talk.remembers = false;
   await show({ card: { ...card, updatedAt: '2026-01-03T10:00:00Z' }, snapshot: { ...snapshot, agents, sessions: [session('exited')] } });
-  expect(start().querySelector('summary')!.hidden).toBe(true);
+  expect(host.querySelector('.on-card')!.closest('[hidden]')).not.toBeNull();
+  expect(start().querySelector('summary')!.hidden).toBe(false);
 
   // A shared card has its own way to answer, and other programs keep theirs.
   cardConversation.mockClear();

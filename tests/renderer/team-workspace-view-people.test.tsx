@@ -139,7 +139,7 @@ it('keeps the existing project navigation and links a member report to the canon
   expect(member.textContent).toContain('Entwurf gerade bearbeitet');
   expect(member.textContent).toContain('Letzte Kartenänderung:');
   expect(member.querySelector('.team-member-last-change-link')).toBeNull();
-  expect(member.querySelector('.team-people-report')?.textContent).toContain('Laufend gemeldet');
+  expect(member.querySelector('.team-people-report')?.textContent).toContain('Läuft');
   await click('.team-people-report .team-member-card-link');
   expect(open).toHaveBeenCalledExactlyOnceWith('design');
   // The people come first. What is set up once stands below them.
@@ -264,14 +264,14 @@ it('distinguishes a presence outage from a board outage and restores reports aft
   api.teamProjectPresence.mockRejectedValueOnce(new Error('Coordinator is unavailable.'));
   await refresh();
   expect(host.textContent).toContain('Live-Status nicht erreichbar');
-  expect(host.textContent).toContain('Laufend gemeldet');
+  expect(host.textContent).toContain('Agent · Läuft');
   expect(host.textContent).not.toContain('Entwurf gerade bearbeitet');
   api.teamBoard.mockRejectedValueOnce(new Error('Coordinator is unavailable.'));
   await refresh();
   expect(host.textContent).toContain('Zustand ungewiss');
-  expect(host.textContent).not.toContain('Laufend gemeldet');
+  expect(host.textContent).not.toContain('Agent · Läuft');
   await refresh();
-  expect(host.textContent).toContain('Laufend gemeldet');
+  expect(host.textContent).toContain('Agent · Läuft');
   expect(host.textContent).toContain('Entwurf gerade bearbeitet');
 });
 

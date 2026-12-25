@@ -18,8 +18,7 @@ const labels = {
   says: line('schreibt „{excerpt}“', 'wrote “{excerpt}”', 'écrit « {excerpt} »', '报告“{excerpt}”', 'сообщает «{excerpt}»'),
   hasQuestion: line('hat eine Rückfrage.', 'has a question.', 'a une question.', '有一个问题。', 'задаёт вопрос.'),
   runEnded: line('Der Lauf von {agent} ist beendet.', 'The run by {agent} ended.', 'L’exécution de {agent} est terminée.', '{agent} 的运行已结束。', 'Запуск {agent} завершён.'),
-  teamEnded: line('hat den Lauf als erfolgreich gemeldet.', 'reported a successful run.', 'a signalé la réussite de l’exécution.',
-    '已报告运行成功。', 'сообщает об успешном запуске.'),
+  teamEnded: line('Der Agent von {agent} ist fertig.', 'The agent of {agent} has finished.', 'L’agent de {agent} a terminé.', '{agent} 的智能体已完成。', 'Агент участника {agent} завершил работу.'),
   working: line('arbeitet an der Karte.', 'is working on the card.', 'travaille sur la carte.', '正在处理卡片。', 'работает над карточкой.'),
   changesReported: line('hat Dateiänderungen gemeldet.', 'reported file changes.', 'a signalé des modifications de fichiers.',
     '已报告文件更改。', 'сообщает об изменении файлов.'),
@@ -117,8 +116,8 @@ export function managerStatus(item: AgentFeedItem, language: LanguagePreference,
     item.state === 'finished' && item.source === 'team' ? 'teamEnded' : item.report ? 'hasReport' : undefined);
   if (item.stuck && !progress) return item.agentName + ' · ' + item.label;
   if (item.checkFailed) return item.agentName + ' · ' + t('checkFailed');
-  if (verb) return item.agentName + (language === 'zh-CN' ? '' : ' ') + t(verb);
-  if (item.state === 'finished') return t('runEnded').replace('{agent}', () => item.agentName);
+  if (verb && verb !== 'teamEnded') return item.agentName + (language === 'zh-CN' ? '' : ' ') + t(verb);
+  if (item.state === 'finished') return t(verb ?? 'runEnded').replace('{agent}', () => item.agentName);
   return item.agentName + ' · ' + item.label;
 }
 

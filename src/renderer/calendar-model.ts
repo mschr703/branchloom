@@ -61,8 +61,8 @@ export function teamAgendaEvents(projectId: string, cards: Array<CalendarCard & 
   }
   for (const report of reports) {
     if (report.projectId !== projectId) throw new Error();
-    const detail = report.kind === 'running' ? 'Laufstart gemeldet'
-      : report.kind === 'succeeded' ? 'Erfolg gemeldet' : report.kind === 'failed' ? 'Fehler gemeldet' : null;
+    const detail = report.kind === 'running' ? 'Agent gestartet'
+      : report.kind === 'succeeded' ? 'Agent fertig' : report.kind === 'failed' ? 'Agent fehlgeschlagen' : null;
     const at = new Date(report.occurredAt);
     if (!detail || !Number.isFinite(at.getTime())) continue;
     entries.push({ id: `team-run:${report.sequence}`, cardId: report.cardId, title: report.cardTitle,

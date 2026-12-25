@@ -24,8 +24,8 @@ const dockLabels = {
 } as const;
 type LocalActivity = Record<string, { actorId: string; runId: string; output: string; raw?: string; state: string }>;
 const eventLabels = {
-  reserved: 'Start reserviert', dispatching: 'Agentenstart beansprucht', running: 'Laufend gemeldet',
-  succeeded: 'Erfolg gemeldet', failed: 'Fehler gemeldet', cancelled: 'Start abgebrochen',
+  reserved: 'Start reserviert', dispatching: 'Agentenstart beansprucht', running: 'Läuft',
+  succeeded: 'Fertig', failed: 'Fehlgeschlagen', cancelled: 'Start abgebrochen',
   expired: 'Reservierung abgelaufen', stop_requested: 'Stopp angefragt',
   owner_resolved: 'Unsicheren Lauf vom Owner geklärt',
 } as const satisfies Record<TeamMemberRunEvent['kind'], TeamRunPhrase>;
@@ -35,8 +35,8 @@ const runTime = (run: MemberRun) => ('stopRequestedAt' in run && run.stopRequest
 /** Stopped holds the runs that somebody asked to stop. */
 function status(t: TeamRunText, run: MemberRun | null, observedAt: string, stopped: ReadonlySet<string>) {
   if (!run) return t('Nur lokale Ausgabe · Ergebnis in der Karte prüfen');
-  if (run.state === 'succeeded') return t('Erfolgreich gemeldet');
-  if (run.state === 'failed') return t('stopRequestedAt' in run && run.stopRequestedAt || stopped.has(run.runId) ? 'Gestoppt' : 'Fehlgeschlagen gemeldet');
+  if (run.state === 'succeeded') return t('Fertig');
+  if (run.state === 'failed') return t('stopRequestedAt' in run && run.stopRequestedAt || stopped.has(run.runId) ? 'Gestoppt' : 'Fehlgeschlagen');
   return memberRunReportLabel(run.state, run.updatedAt, observedAt, 'stopRequestedAt' in run ? run.stopRequestedAt : null, t.language);
 }
 

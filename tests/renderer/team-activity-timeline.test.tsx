@@ -233,7 +233,7 @@ it('ages a previously fresh report during a stalled refresh and lets a confirmed
   view.teamMemberRunEvents.mockResolvedValue({ events: [...events, event(3, 'cart', 'failed', 6)], hasMore: false });
   await poll();
   expect(host.querySelector('.team-active-run-identity')).toBeNull();
-  expect(host.querySelector('.team-manager-update-list')?.textContent).toContain('Fehler gemeldet');
+  expect(host.querySelector('.team-manager-update-list')?.textContent).toContain('Fehlgeschlagen');
 });
 
 it('updates an existing success only on evidence of a Review move, with a separate source time', async () => {
@@ -243,13 +243,13 @@ it('updates an existing success only on evidence of a Review move, with a separa
   view.teamMemberRunEvents.mockResolvedValue({ events: [success, other], hasMore: false });
   await view.render(cards.map(card => ({ id: card.id })));
   expect(host.querySelector('.team-activity-review-move')).toBeNull();
-  expect(host.querySelector('.team-manager-update-list li')?.textContent).toContain('Fehler gemeldet');
+  expect(host.querySelector('.team-manager-update-list li')?.textContent).toContain('Fehlgeschlagen');
   const reviewMove = { movedAt: at(1), committedRevision: 7, afterGroupCheck: true };
   view.teamMemberRunEvents.mockResolvedValue({ events: [{ ...success, reviewMove }, other], hasMore: false });
   await poll();
   const rows = host.querySelectorAll('.team-manager-update-list li');
   expect(rows).toHaveLength(2);
-  expect(rows[0]?.textContent).toContain('Erfolg gemeldet');
+  expect(rows[0]?.textContent).toContain('Fertig');
   expect(rows[0]?.querySelector(':scope > time')?.dateTime).toBe(success.occurredAt);
   expect(rows[0]?.querySelector('.team-activity-review-move')?.textContent).toContain('Nach Gruppenprüfung');
   expect(rows[0]?.querySelector('.team-activity-review-move time')?.dateTime).toBe(reviewMove.movedAt);

@@ -61,8 +61,8 @@ it('orders the latest person, card and event by source time even across a 15 min
     expect(rows.map((row) => row.querySelector('time')?.dateTime)).toEqual([last.occurredAt, first.occurredAt]);
     expect(rows[0]?.querySelector('strong')?.textContent).toBe(event.actorName);
     expect(rows[0]?.querySelector('button')?.textContent).toBe(event.cardTitle);
-    expect(rows[0]?.textContent).toContain('Fehler gemeldet');
-    expect(rows[1]?.textContent).toContain('Lauf als aktiv gemeldet');
+    expect(rows[0]?.textContent).toContain('Fehlgeschlagen');
+    expect(rows[1]?.textContent).toContain('Läuft');
     expect(rows[1]?.textContent).toContain('Quelle #7');
     expect(host.querySelector('.team-manager-event-details:not([open])')?.textContent).toContain('#8');
     expect(host.querySelector('.team-member-run-counts:not([open])')).toBeTruthy();
@@ -80,13 +80,13 @@ it('keeps current read errors visible alongside quiet history and exposes the re
     expect(host.textContent).not.toContain('Keine aktiven Mitgliederläufe');
     expect(host.querySelector('.team-active-member-runs > button')?.textContent).toContain('Erneut abrufen');
     expect(host.querySelectorAll('.team-activity-recent > .team-manager-update-list li')).toHaveLength(3);
-    expect(host.querySelector('.team-activity-recent')?.textContent).not.toContain('Erfolg gemeldet');
+    expect(host.querySelector('.team-activity-recent')?.textContent).not.toContain('Fertig');
     const more = host.querySelector<HTMLDetailsElement>('.team-activity-recent details')!;
     expect(more.open).toBe(false);
     more.querySelector('summary')!.click();
     expect(more.open).toBe(true);
     expect(more.querySelectorAll('li')).toHaveLength(2);
-    expect(host.querySelector('.team-member-run-counts')?.textContent).toContain('1 erfolgreich gemeldet');
+    expect(host.querySelector('.team-member-run-counts')?.textContent).toContain('1 fertig');
   } finally { await view.unmount(); }
 });
 
@@ -109,7 +109,7 @@ it('lets the owner explicitly request a brief, inspect source events, and open t
     const request = [...host.querySelectorAll('button')].find((button) =>
       button.textContent?.includes('Aktivität zusammenfassen'));
     expect(request).toBeTruthy();
-    expect(host.querySelector('.team-manager-update-list')?.textContent).toContain('Fehler gemeldet');
+    expect(host.querySelector('.team-manager-update-list')?.textContent).toContain('Fehlgeschlagen');
     const updateRun = [...host.querySelectorAll<HTMLButtonElement>('.team-manager-update-list button')]
       .find((button) => button.textContent === 'Lauf öffnen');
     await act(async () => { updateRun!.click(); });
@@ -265,8 +265,8 @@ it('shows bounded per-member run outcomes to a reader and clears them after acce
     await act(async () => { root.render(<TeamManagerActivity workspaceId="workspace" expectedMemberId="reader"
       projectId="project" visibleCards={['card']} isOwner={false} onOpenCard={() => undefined} />); });
     const summary = host.querySelector('.team-member-run-counts')!;
-    expect(summary.textContent).toContain('1 laufend gemeldet');
-    expect(summary.textContent).toContain('1 erfolgreich');
+    expect(summary.textContent).toContain('1 laufend');
+    expect(summary.textContent).toContain('1 fertig');
     expect(summary.textContent).toContain('1 fehlgeschlagen');
     expect(summary.textContent).toContain('Ausschnitt unvollständig');
     expect(summary.textContent).toContain('ohne belegbaren Ausführenden nicht gezählt');
@@ -365,7 +365,7 @@ it('drops an owner brief on return and ignores an older read after access is rev
       projectId="project" visibleCards={['card']} isOwner onOpenCard={() => undefined} />); });
     await act(async () => { host.querySelector<HTMLButtonElement>('.team-manager-brief-action')!.click(); });
     expect(host.querySelector('.team-manager-brief')?.textContent).toContain('Cited owner brief.');
-    expect(host.querySelector('.team-manager-update-list')?.textContent).toContain('Fehler gemeldet');
+    expect(host.querySelector('.team-manager-update-list')?.textContent).toContain('Fehlgeschlagen');
 
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
     expect(teamMemberRunEvents).toHaveBeenCalledTimes(2);

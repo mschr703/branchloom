@@ -32,7 +32,7 @@ import { CardPriorityMark } from './CardPriorityMark';
 import { agentOfCard } from '../../shared/card-agent-choice';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Archive, ArrowDown, ArrowRight, ArrowUp, Columns3, FileJson2, GripVertical, ListChecks, MessageCircle, Pause, Pencil, Play, Plus, Search, Tag, X } from 'lucide-react';
+import { Archive, ArrowDown, ArrowRight, ArrowUp, CircleCheck, Columns3, FileJson2, GripVertical, ListChecks, MessageCircle, Pause, Pencil, Play, Plus, Search, Tag, X } from 'lucide-react';
 import { columnNameKey, type ColumnPlanEntry } from '../../shared/column-plan';
 import { LocalCardMenu, type LocalCardCommands } from './LocalCardMenu';
 import type { Card, CardPriority, Column, ColumnEffort, ProjectSnapshot } from '../../shared/types';
@@ -191,8 +191,14 @@ export function BoardView({ snapshot, prompts, onStarterPack, mutate, language =
   for (const run of memberActivity?.runs ?? []) {
     if (memberActivity && !reportedRuns.has(run.cardId)) {
       const status = memberRunReportLabel(run.state, run.updatedAt, memberActivity.observedAt, run.stopRequestedAt, language);
-      reportedRuns.set(run.cardId, `${status} · ${run.actorName}`);
+      reportedRuns.set(run.cardId, `${boardLabels(language)('memberAgent', run.actorName)} · ${status}`);
     }
+  }
+  // How the agent of a member ended stays on the card until something newer happens to it.
+  for (const run of memberActivity?.recent ?? []) {
+    const card = snapshot.cards.find(item => item.id === run.cardId);
+    if (reportedRuns.has(run.cardId) || !card || card.completedAt || snapshot.sessions.some(item => item.cardId === run.cardId && item.startedAt > run.updatedAt)) continue;
+    reportedRuns.set(run.cardId, `${boardLabels(language)('memberAgent', run.actorName)} · ${boardLabels(language)(run.state === 'succeeded' ? 'runDone' : 'failed')}`);
   }
   const [memberActivityError, setMemberActivityError] = useState(false);
   const [memberRoster, setMemberRoster] = useState<{ projectId: string; members: TeamProjectMember[] | null } | null>(null);
@@ -870,6 +876,8 @@ function BoardCard({ reportedRun, coordination, language, card, column, columns,
   const manager = snapshot.managerCards?.[card.id], watchText = managerWatchText.useText(), points = snapshot.criteriaCounts?.[card.id], proof = snapshot.proofCounts?.[card.id], cardWords = useCardText(), proofWords = pointProofText.useText();
   const hasRunLine = sessions.length > 0 || Boolean(assignedAgent || reference || reportedRun || snapshot.phaseWaits?.[card.id] || manager?.held)
     || cardAgent?.problem === 'unreleased';
+  // Nobody else has its turn on this card, so the finished work waits for a person.
+  const finished = latestSession?.state === 'exited' && (!assignedAgent || assignedAgent.id === latestSession.agentId);
   const destination = destinations.find((item) => item.id === destinationId);
   const onEntry = destination ? agentOfCard(snapshot, card, destination.id) : null;
   const starts = Boolean(destination?.autoStart && destination.agentId) && !reference;
@@ -946,9 +954,10 @@ function BoardCard({ reportedRun, coordination, language, card, column, columns,
           : manager?.held ? watchText('wartet auf deinen Start')
           : latestSession?.state === 'failed' || latestSession?.state === 'stopped'
             ? <>{latestAgent ? <AgentIdentity agent={latestAgent} /> : t('agent')} · {latestSession.state === 'failed' ? t('failed') : t('stopped')}</>
+            : finished && !card.completedAt ? <span className="task-card-finished"><CircleCheck size={13} aria-hidden="true" />{t('finishedWaits')}</span>
             : cardAgent?.problem === 'unreleased' ? `${agentKindName(cardAgent.kind!, language)} · ${cardAgentCopy(language)('unreleasedShort')}`
             : assignedAgent ? <><AgentIdentity agent={assignedAgent} /> {cardAgent?.source === 'card' ? '· ' + cardAgentCopy(language)(cardAgent.problem ? 'unavailable' : 'fixedShort') : column.autoStart ? '· ' + t('onMove') : '· ' + t('ready')}</>
-              : t('ended')}</span></span>
+              : t('runDone')}</span></span>
         {!active && sessions.length > 0 ? <span className="task-card-run-count">{boardCount(language, 'runs', sessions.length)}</span> : null}
       </span> : null}
     </button>

@@ -56,6 +56,7 @@
 .planner-table-next.is-running { color: #35598b; }
 .planner-table-next.is-failed { color: #a64739; }
 .planner-table-next.is-complete { color: #38745d; }
+:root[data-theme] .planner-table-next.is-finished { color: var(--text); font-weight: 600; }
 :root[data-theme='dark'] .planner-table-next.is-running { color: #a8c9f4; }
 :root[data-theme='dark'] .planner-table-next.is-failed { color: #f0a99b; }
 :root[data-theme='dark'] .planner-table-next.is-complete { color: #9dcdb5; }

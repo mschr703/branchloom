@@ -142,6 +142,12 @@ export function globalInboxItems(store: StudioStore, input: GlobalInboxQuery = {
     SELECT 'manager:' || q.card_id || ':' || q.since, 'managerCard', 'review', p.id, p.name, q.card_id, substr(q.title, 1, 160),
       'Der Manager vermisst noch etwas: ' || q.reason, q.since, NULL
     FROM (${leftManagerCards}) q JOIN projects p ON p.id = q.project_id
+    UNION ALL
+    SELECT 'creation:' || made.id, 'creation', 'approval', p.id, p.name, made.id, substr(made.name, 1, 160),
+      CASE made.kind WHEN 'icon' THEN 'Passt dieses Icon?' WHEN 'picture' THEN 'Passt dieses Bild?' WHEN 'sound' THEN 'Passt dieser Sound?' ELSE 'Passt dieses 3D-Modell?' END,
+      made.created_at, NULL
+    FROM creation_checks waits JOIN project_creations made ON made.id = waits.creation_id JOIN projects p ON p.id = made.project_id
+    WHERE waits.not_yet IS NULL
   )
   SELECT * FROM all_items
   WHERE (? = '' OR instr(review_search_fold(project_name), ?) > 0 OR instr(review_search_fold(title), ?) > 0 OR instr(review_search_fold(detail), ?) > 0)

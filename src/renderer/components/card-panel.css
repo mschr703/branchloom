@@ -34,6 +34,8 @@
 .card-drawer .card-session-inactivity.before-work { padding: 0; border: 0; }
 .card-drawer .card-overview { padding: 1px 0 17px; border-bottom: 1px solid var(--border); }
 .card-drawer .card-overview-purpose { margin: 0 0 15px; color: var(--text); font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
+.card-drawer .card-overview-step { margin: 0 0 17px; }
+.card-drawer .card-overview-step > button { display: inline-flex; align-items: center; gap: 8px; }
 .card-drawer .card-overview-facts { display: grid; gap: 9px; margin: 0; }
 .card-drawer .card-overview-facts > div { display: grid; grid-template-columns: 105px minmax(0, 1fr); gap: 12px; }
 .card-drawer .card-overview-facts dt { color: var(--muted); font-size: 12px; line-height: 1.5; }
@@ -64,6 +66,11 @@
 .card-drawer .card-part > *, .card-drawer .card-tab-panel > * { min-width: 0; }
 .card-drawer .card-run, .card-drawer .card-start-content, .card-drawer .card-start-form { display: grid; gap: 12px; min-width: 0; }
 .card-drawer .card-start-form[hidden] { display: none; }
+.card-drawer .card-start-blockers { display: grid; gap: 6px; margin: 0; padding: 0; color: var(--muted); font-size: 13px; line-height: 1.5; list-style: none; }
+.card-drawer .card-start-blockers li { display: flex; align-items: baseline; gap: 7px; min-width: 0; overflow-wrap: anywhere; }
+.card-drawer .card-start-blockers svg { flex: none; align-self: center; }
+.card-drawer .card-start-blockers .text-button { display: inline; min-height: 0; padding: 0; color: var(--text); font: inherit; font-weight: 600; text-align: left; }
+.card-drawer .card-start-blockers small { display: block; font-size: 12px; }
 .card-drawer .card-start > summary { padding: 10px 0; color: var(--text); font-size: 13px; font-weight: 600; cursor: pointer; }
 .card-drawer .card-start-options > summary > small { margin-left: 8px; color: var(--muted); font-size: 12px; font-weight: 400; }
 .card-drawer .card-text-editor { display: grid; gap: 12px; margin-bottom: 16px; }

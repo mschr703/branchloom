@@ -171,7 +171,7 @@ it('stays blocked while more than a place is missing', async () => {
   gate = { canStart: false, waitsForSlot: false, blockers: ['Eigener Grund', full] };
   await show();
   expect(button('Agent starten')!.disabled).toBe(true);
-  expect(host.querySelector<HTMLDetailsElement>('.card-start-options')!.open).toBe(true);
+  expect(host.querySelector('.card-start-blockers')!.textContent).toBe('Eigener Grund' + full);
 });
 
 describe('a card that works in the project folder', () => {

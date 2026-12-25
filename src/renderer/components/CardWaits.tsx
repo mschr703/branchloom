@@ -73,6 +73,8 @@ export function CardWaitsField({ language, snapshot, card, mutate, actions = own
   const title = (cardId: string, text: string) => onOpenCard && snapshot.cards.some(item => item.id === cardId)
     ? <button className="text-button" type="button" onClick={() => onOpenCard(cardId)}><bdi>{text}</bdi></button> : <strong><bdi>{text}</bdi></strong>;
 
+  // Nothing to read and nothing to change, so there is nothing to show.
+  if (locked && !waits.length && !next.length && !error) return null;
   return <section className="card-waits" aria-labelledby={id + 'title'}>
     <h3 id={id + 'title'}>{t('Wartet auf')}</h3>
     {waits.length ? <ul className="card-waits-list">{waits.map(wait => <li key={wait.cardId} data-state={wait.state}>

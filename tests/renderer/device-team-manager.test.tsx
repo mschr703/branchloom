@@ -111,7 +111,7 @@ it('opens a scoped preview from an observed failure, rechecks muted topics, and 
     teamManagerSettings: vi.fn(async () => ({ workspaceId: 'team', repliesSupported: false, initiative: 'attentive' })),
   });
   await render(snapshot);
-  expect(host.querySelector('.manager-moments')?.textContent).toContain('Fehler gemeldet');
+  expect(host.querySelector('.manager-moments')?.textContent).toContain('Fehlgeschlagen');
   expect(api.previewDeviceManager).not.toHaveBeenCalled();
   expect(api.startDeviceManager).not.toHaveBeenCalled();
   const text = 'Welcher Beleg fehlt vor einem neuen Versuch?';

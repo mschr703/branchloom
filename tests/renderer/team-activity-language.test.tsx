@@ -173,12 +173,12 @@ it('builds the timeline in the language it is asked for and in German without on
       if (row.receipt) expect(row.receipt).toBe(activityText.message(language, german[index]!.receipt));
     });
   }
-  expect(new Set(german.map(row => row.action))).toEqual(new Set(['Lauf reserviert', 'Start übergeben', 'Lauf als aktiv gemeldet', 'Abbruch gemeldet', 'Reservierung abgelaufen', 'Stopp angefordert',
-    'Vom Owner geklärt', 'Fehler gemeldet', 'Erfolg gemeldet', 'Offene Frage', 'Antwort']));
+  expect(new Set(german.map(row => row.action))).toEqual(new Set(['Lauf reserviert', 'Start übergeben', 'Läuft', 'Start abgebrochen', 'Reservierung abgelaufen', 'Stopp angefordert',
+    'Vom Owner geklärt', 'Fehlgeschlagen', 'Fertig', 'Offene Frage', 'Antwort']));
 });
 
 it('names the state of a run in the words the card uses for it', () => {
   const shared = Object.keys(activityText.book).filter(key => Object.hasOwn(teamRunMessages, key));
-  expect(shared).toEqual(expect.arrayContaining(['Lauf reserviert', 'Start übergeben', 'Lauf als aktiv gemeldet', 'Abbruch gemeldet', 'Vom Owner geklärt']));
+  expect(shared).toEqual(expect.arrayContaining(['Lauf reserviert', 'Start übergeben', 'Vom Owner geklärt']));
   for (const key of shared) expect(activityText.book).toHaveProperty([key], teamRunMessages[key as keyof typeof teamRunMessages]);
 });

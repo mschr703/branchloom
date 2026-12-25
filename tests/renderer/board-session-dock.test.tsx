@@ -481,7 +481,7 @@ it('keeps local output separate from owner-visible coordinator member reports', 
     expect(host.querySelector('.board-session-member-reports .board-session-running')).toBeNull();
     await act(async () => { host.querySelectorAll<HTMLButtonElement>('.board-session-scope button')[2]!.click(); });
     expect(host.querySelector('.board-session-layout')).toBeNull();
-    expect(host.textContent).toContain('Laufend gemeldet');
+    expect(host.textContent).toContain('Läuft');
     expect(host.textContent).toContain('letzte Meldung');
     await act(async () => { host.querySelector<HTMLButtonElement>('.board-session-member-row')!.click(); });
     expect(onOpenMemberCard).toHaveBeenCalledWith('card');
@@ -515,7 +515,7 @@ it('shows an old owner-visible running report as uncertain while retaining its c
   expect(html).toContain('Zustand ungewiss · keine aktuelle Meldung');
   expect(html).toContain('data-freshness="stale"');
   expect(html).toContain('Review invitation flow');
-  expect(html).toContain('Fehlgeschlagen gemeldet');
+  expect(html).toContain('Fehlgeschlagen');
   expect(html).toContain('Abschluss gemeldet');
 });
 

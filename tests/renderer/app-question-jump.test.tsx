@@ -9,8 +9,9 @@ let unsaved = false;
 vi.mock('../../src/renderer/components/BoardView', () => ({ BoardView: () => <div data-testid="board-content">Board</div> }));
 vi.mock('../../src/renderer/components/TeamPresenceReporter', () => ({ TeamPresenceReporter: () => null }));
 let openCard: (target: { workspaceId: string; projectId: string; cardId: string }) => Promise<void>;
+let openItem: (item: object) => void;
 vi.mock('../../src/renderer/components/NotificationCenter', () => ({
-  NotificationCenter: (props: { onOpenTeamCard: typeof openCard }) => { openCard = props.onOpenTeamCard; return null; },
+  NotificationCenter: (props: { onOpenTeamCard: typeof openCard; onOpenItem: typeof openItem }) => { openCard = props.onOpenTeamCard; openItem = props.onOpenItem; return null; },
 }));
 vi.mock('../../src/renderer/components/MemoryView', () => ({ MemoryView: ({ registerLeaveGuard }: { registerLeaveGuard: (guard: () => boolean) => () => void }) => {
   useLayoutEffect(() => registerLeaveGuard(() => !unsaved || window.confirm('Discard?')));
@@ -67,6 +68,11 @@ it('opens the question in its own project and says why the view changed', async 
   expect(mount.querySelector('.package-notice')!.textContent).toContain('„Speisekarte“ wartet auf deine Antwort');
   expect(mount.querySelector('.package-notice')!.hasAttribute('data-tone')).toBe(false);
   expect(confirm).not.toHaveBeenCalled();
+});
+
+it('leads from the bell to the decisions of the project somebody brought something into', async () => {
+  await act(async () => openItem({ id: 'creation:made', kind: 'creation', projectId: 'project-b', sourceId: 'made' }));
+  expect((await settle('decision-content'))!.textContent).toBe('project-b:');
 });
 
 it('keeps unsaved work and does not interrupt with a question about it', async () => {

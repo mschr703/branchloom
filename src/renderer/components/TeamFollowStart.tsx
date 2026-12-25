@@ -17,7 +17,7 @@ const activityChanged = 'branchloom:team-follow-activity';
 const localLabel = {
   waiting: 'Wartet auf Übergabe', dispatching: 'Start wird vorbereitet', running: 'Läuft auf diesem Gerät',
   reporting: 'Abschluss wird gemeldet', stopping: 'Stopp angefordert', stopped: 'Lokal gestoppt',
-  failed: 'Folgestart fehlgeschlagen', succeeded: 'Erfolg gemeldet', unconfirmed: 'Rückmeldung unbestätigt',
+  failed: 'Folgestart fehlgeschlagen', succeeded: 'Fertig', unconfirmed: 'Rückmeldung unbestätigt',
 } as const satisfies Record<string, JointPhrase>;
 const serverLabel = {
   available: 'Aus', waiting: 'Wartet auf Übergabe', ready: 'Übergabe bestätigt', reserved: 'Start reserviert',

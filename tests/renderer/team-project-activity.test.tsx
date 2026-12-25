@@ -91,7 +91,7 @@ it('calls the end of a run stopped once somebody had asked for it', () => {
   const end = (events: Parameters<typeof page>[0]) => projectHistory({ ...page(events), active }, board, memberId, 0).find(item => item.id === 'event-3');
   const start = event(1, 'running', -80), stop = event(2, 'stop_requested', -4, { actorId: 'manager', actorName: 'Alex' });
   expect(end([start, stop, event(3, 'failed', -1)])).toMatchObject({ title: 'Auf Wunsch gestoppt', tone: 'attention' });
-  expect(end([start, event(3, 'failed', -1)])).toMatchObject({ title: 'Fehler gemeldet', tone: 'failed' });
+  expect(end([start, event(3, 'failed', -1)])).toMatchObject({ title: 'Agent fehlgeschlagen', tone: 'failed' });
 });
 
 it('advances freshness from the coordinator clock even if a local clock is far ahead', () => {
@@ -264,7 +264,7 @@ it('distinguishes empty, disconnected and revoked access without showing raw fai
   await render({ boardReadAt: Date.now() - 46_000 });
   expect(text()).toContain('veraltet');
   await render();
-  expect(text()).toContain('Erfolg gemeldet');
+  expect(text()).toContain('Agent fertig');
   api.teamActiveMemberRuns.mockRejectedValueOnce(new Error('Team action is not permitted for this project. secret detail'));
   await tick();
   expect(text()).toContain('Projektzugriff nicht bestätigt');
@@ -274,7 +274,7 @@ it('distinguishes empty, disconnected and revoked access without showing raw fai
   expect(api.teamMemberRunEvents).toHaveBeenCalledTimes(calls);
   await click(find('.tpa-refresh'));
   expect(onReload).toHaveBeenCalledOnce();
-  expect(text()).toContain('Erfolg gemeldet');
+  expect(text()).toContain('Agent fertig');
 });
 
 it('scopes delayed reads to the active project and ignores late replies from before a reload', async () => {
@@ -290,7 +290,7 @@ it('scopes delayed reads to the active project and ignores late replies from bef
   await click(find('.tpa-refresh'));
   expect(text()).toContain('Bo');
   await act(async () => { a.resolve(page(series)); b.reject(new Error('Team account changed')); });
-  expect(text()).toContain('Fehler gemeldet');
+  expect(text()).toContain('Agent fehlgeschlagen');
   expect(text()).not.toMatch(/Ada|Projektzugriff nicht bestätigt/);
   expect(api.teamMemberRunEvents).toHaveBeenLastCalledWith({ ...scope, projectId: 'next', expectedMemberId: memberId });
 });
@@ -320,7 +320,7 @@ it('keeps current status separate from terminal evidence and expires a stalled p
   api.teamActiveMemberRuns.mockResolvedValueOnce({ ...active, runs: [{ ...running, updatedAt: at(-43) }] })
     .mockReturnValueOnce(delayed.promise);
   await mount(api);
-  expect(text()).toContain('Laufend gemeldet');
+  expect(text()).toContain('Läuft');
   await tick();
   expect(text()).toContain('Zustand ungewiss');
   await tick(45_001);
@@ -329,8 +329,8 @@ it('keeps current status separate from terminal evidence and expires a stalled p
   await act(async () => { delayed.resolve(active); });
   expect(text()).toContain('veraltet');
   await tick();
-  expect(text()).toContain('Erfolg gemeldet');
-  expect(text()).not.toContain('Laufend gemeldet');
+  expect(text()).toContain('Agent fertig');
+  expect(text()).not.toContain('Läuft');
 });
 
 it('confirms authorized Git metadata at a slow cadence and drops it immediately when the board hint disappears', async () => {
@@ -439,7 +439,7 @@ it('filters the timeline and rows together by visible title, person, full run ID
   counts(1);
   expect(find('.tpa-person')?.textContent).toBe('Bea');
   await click(find('.tpa-point'));
-  expect(find('.tpa-selection')?.textContent).toContain('Bea · Fehler gemeldet');
+  expect(find('.tpa-selection')?.textContent).toContain('Bea · Agent fehlgeschlagen');
   expect(find('.tpa-details')?.textContent).toContain(id);
   await chooseStatus('success');
   counts(0);
@@ -660,11 +660,11 @@ it('forgets pending and displayed local results across close, account changes, c
 });
 
 it.each([
-  ['de', 'Erfolg gemeldet', 'Lokales Ergebnis ansehen', 'Filter zurücksetzen', 'Auf diesem Gerät'],
-  ['en', 'Success reported', 'View local result', 'Reset filters', 'On this device'],
-  ['fr', 'Réussite signalée', 'Voir le résultat local', 'Réinitialiser les filtres', 'Sur cet appareil'],
-  ['zh-CN', '已报告成功', '查看本地结果', '重置筛选', '在此设备上'],
-  ['ru', 'Сообщено об успехе', 'Посмотреть локальный результат', 'Сбросить фильтры', 'На этом устройстве'],
+  ['de', 'Agent fertig', 'Lokales Ergebnis ansehen', 'Filter zurücksetzen', 'Auf diesem Gerät'],
+  ['en', 'Agent finished', 'View local result', 'Reset filters', 'On this device'],
+  ['fr', 'Agent terminé', 'Voir le résultat local', 'Réinitialiser les filtres', 'Sur cet appareil'],
+  ['zh-CN', '智能体已完成', '查看本地结果', '重置筛选', '在此设备上'],
+  ['ru', 'Агент закончил', 'Посмотреть локальный результат', 'Сбросить фильтры', 'На этом устройстве'],
 ] as const)('uses %s for the search, timeline, row and local inspection', async (language, success, result, reset, local) => {
   await mount(resultStudio(), {}, language);
   await chooseStatus('success');
@@ -715,7 +715,7 @@ it('keeps ordinary history on old clients and 404s, drops previous commits, and 
   expect(text()).toContain('Basisrevision 6');
   api.reviewBaseHistory.mockRejectedValueOnce(Error('HTTP 404 · unknown resource'));
   await tick(20_000);
-  expect(text()).toContain('Erfolg gemeldet');
+  expect(text()).toContain('Agent fertig');
   expect(text()).not.toMatch(/Basisrevision 6|eeeeeeeeee|HTTP 404|unknown resource/);
   await tick(20_000);
   expect(text()).toContain('Basisrevision 6');
@@ -725,7 +725,7 @@ it('keeps ordinary history on old clients and 404s, drops previous commits, and 
   expect(text()).not.toMatch(/Basisrevision 6|Ada|eeeeeeeeee/);
   vi.stubGlobal('studio', studio());
   await render({ memberId: 'legacy' });
-  expect(text()).toContain('Erfolg gemeldet');
+  expect(text()).toContain('Agent fertig');
   expect(find('.tpa-git-filter')).toBeNull();
 });
 
@@ -783,7 +783,7 @@ it('keeps the activity open without code rights, asks for no protected history a
   const api = { ...studio(), reviewBaseHistory: vi.fn().mockRejectedValue(Error('Team action is not permitted for this project.')) };
   const { render } = await mount(api, { board: historyLinked, canStartAgent: false, codeLimit: 'planning' });
   await tick(20_000);
-  expect(text()).toContain('Erfolg gemeldet');
+  expect(text()).toContain('Agent fertig');
   expect(text()).not.toContain('Projektzugriff nicht bestätigt');
   expect(api.reviewBaseHistory).not.toHaveBeenCalled();
   expect(api.teamJointOverview).not.toHaveBeenCalled();

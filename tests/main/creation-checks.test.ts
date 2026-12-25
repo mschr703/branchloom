@@ -10,6 +10,7 @@ import { startCardCreations } from '../../src/main/creation-files';
 import { CreationService } from '../../src/main/creation-service';
 import { cardCreations, changeCreations, projectCreations } from '../../src/main/creations';
 import { removeFolder } from '../../src/main/remove-folder';
+import { globalInboxItems } from '../../src/main/global-inbox';
 import { reviewInboxItems } from '../../src/main/review-inbox';
 import { StudioStore } from '../../src/main/store';
 import { setTeamCapabilityGrant } from '../../src/main/team-workspace';
@@ -253,6 +254,20 @@ it('counts for the page of decisions what nobody has looked at', async () => {
   // Whoever said "not yet" has decided. The maker is next.
   await f.ask(f.boss, { action: 'returnCreation', creationId: first });
   expect(page().creations).toBe(1);
+});
+
+it('lists across all projects what nobody has looked at', async () => {
+  const f = await team(), listed = (input = {}) => globalInboxItems(f.store, input).items.filter(({ kind }) => kind === 'creation');
+  await f.rules(['icon', 'sound']);
+  const icon = await f.keep(f.admin), sound = await f.keep(f.admin, 'sound'), own = await f.keep(f.boss);
+  expect(listed().map(({ sourceId }) => sourceId).sort()).toEqual([icon, sound].sort());
+  expect(listed().map(({ sourceId }) => sourceId)).not.toContain(own);
+  expect(listed().find(({ sourceId }) => sourceId === icon)).toMatchObject({ id: 'creation:' + icon, category: 'approval', projectId: f.projectId, title: 'Tor', detail: 'Passt dieses Icon?' });
+  expect(listed().find(({ sourceId }) => sourceId === sound)!.detail).toBe('Passt dieser Sound?');
+  expect([listed({ query: 'tor' }).length, listed({ category: 'approval' }).length, listed({ category: 'review' }).length]).toEqual([2, 2, 0]);
+  await f.ask(f.boss, { action: 'passCreation', creationId: icon });
+  await f.ask(f.boss, { action: 'returnCreation', creationId: sound });
+  expect(listed()).toEqual([]);
 });
 
 it('puts a new version in the place of the one that was given back', async () => {

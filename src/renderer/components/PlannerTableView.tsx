@@ -63,6 +63,7 @@ function nextStep(card: Card, session: Session | null, language: LanguagePrefere
   if (card.nextStep?.trim()) return { label: card.nextStep.trim(), tone: 'planned' };
   if (session?.state === 'running') return { label: heldRunLabel(language, session) ?? t('agentRunning'), tone: 'running' };
   if (session?.state === 'failed') return { label: t('failed'), tone: 'failed' };
+  if (session?.state === 'exited') return { label: t('finishedWaits'), tone: 'finished' };
   return { label: t('notSet'), tone: 'muted' };
 }
 

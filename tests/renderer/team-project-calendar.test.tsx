@@ -23,7 +23,7 @@ it('shows actual board and run times without inferring completion, start or outc
   expect(events.filter(item => item.kind === 'completed')).toHaveLength(1);
   expect(events.filter(item => item.kind === 'run-started')).toHaveLength(2);
   expect(events.filter(item => item.kind === 'run-ended').map(item => item.detail))
-    .toEqual(['Member · Erfolg gemeldet', 'Member · Fehler gemeldet']);
+    .toEqual(['Member · Agent fertig', 'Member · Agent fehlgeschlagen']);
   expect(events.find(item => item.kind === 'planned')).toMatchObject({ date: card.plannedDueDate, time: null });
   expect(events.find(item => item.id === 'active:running')).toMatchObject({ cardId: 'active', time: '11:00' });
   expect(teamAgendaEvents(scope.projectId, [], [{ ...report, occurredAt: 'invalid' }])).toEqual([]);

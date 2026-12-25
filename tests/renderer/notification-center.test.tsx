@@ -140,7 +140,7 @@ describe('notification center', () => {
       expect(readNotificationPreferences(window.localStorage)).toEqual(allOff);
       expect(host.querySelector('.notification-count')).toBeNull();
       await act(async () => { host.querySelector<HTMLButtonElement>('.notification-trigger')!.click(); });
-      expect(host.textContent).toContain('Keine angezeigten offenen Vorgänge');
+      expect(host.textContent).toContain('Was noch offen ist, hast du hier ausgeblendet.');
       expect(host.querySelector('.notification-item')).toBeNull();
       expect(host.querySelector('.release-update-notice')).toBeNull();
       expect(host.querySelector('.notification-all')).not.toBeNull();
@@ -317,14 +317,14 @@ describe('notification center', () => {
     try {
       await show('quiet'); await press();
       expect(said()).toEqual(['Lade Hinweise…']);
-      expect(host.textContent).not.toContain('Offene Arbeit');
+      expect(host.textContent).not.toContain('Entscheidungen');
       await act(async () => answer([first, second]));
       expect(host.textContent).toContain('Peer');
-      expect(said()).toEqual(['Keine angezeigten offenen Vorgänge.']);
+      expect(said()).toEqual(['Keine offenen Entscheidungen.']);
       await press(); await press();
       expect(said()).toEqual(['Lade Hinweise…']);
       await act(async () => answer([]));
-      expect(said()).toEqual(['Keine angezeigten offenen Vorgänge.']);
+      expect(said()).toEqual(['Keine offenen Entscheidungen.']);
       // What is known on this device does not wait for the team.
       items = [item];
       await show('busy'); await press();
@@ -354,12 +354,12 @@ describe('notification center', () => {
       await press();
       expect(said()).toEqual(['Lade Hinweise…']);
       await act(async () => answer({ events: [], hasMore: false }));
-      expect(said()).toEqual(['Keine angezeigten offenen Vorgänge.']);
+      expect(said()).toEqual(['Keine offenen Entscheidungen.']);
       await press();
       connected = async () => { throw new Error('offline'); };
       await press();
       expect(host.querySelector('.notification-error')).not.toBeNull();
-      expect(said()).toEqual(['Keine angezeigten offenen Vorgänge.']);
+      expect(said()).toEqual(['Keine offenen Entscheidungen.']);
     } finally { await act(async () => root.unmount()); vi.unstubAllGlobals(); }
   });
 

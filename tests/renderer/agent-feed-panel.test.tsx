@@ -206,7 +206,7 @@ it('groups the same card once, summarizes the actual report once and keeps detai
   expect(ui.host.querySelectorAll('.agent-entry-card')).toHaveLength(1);
   expect(ui.host.textContent?.match(/Exported/g)).toHaveLength(1);
   expect(ui.host.textContent).toContain('Ada submitted a report.');
-  expect(ui.host.textContent).toContain('Kim reported a successful run.');
+  expect(ui.host.textContent).toContain('The agent of Kim has finished.');
   expect(ui.entries()).not.toContain('Additional context');
   ui.click('Show more');
   expect(ui.entries()).toContain('Additional context');

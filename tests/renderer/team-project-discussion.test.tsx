@@ -1138,7 +1138,7 @@ it('shows only source-backed run notices for the selected card topic', async () 
     await act(async () => { view.root.render(view.view()); });
     expect(view.host.textContent).not.toContain('Agentenlauf');
     await chooseFirstCard(view.host);
-    expect(view.host.textContent).toContain('Fehler gemeldet');
+    expect(view.host.textContent).toContain('Fehlgeschlagen');
     expect(view.host.textContent).toContain('Quelle #17');
     expect(view.host.textContent).toContain('Zuletzt abgerufen');
     expect(view.host.textContent).toContain('kein Live-Prozessbeleg');
@@ -1179,7 +1179,7 @@ it('shows a saved coordinator system post once after reconnect and clears it on 
     await chooseFirstCard(view.host);
     expect(view.host.querySelectorAll('[aria-label="Gespeicherte Systemmeldungen"] li')).toHaveLength(1);
     expect(view.host.textContent).toContain(post.body);
-    expect(view.host.textContent).not.toContain('Fehler gemeldet');
+    expect(view.host.textContent).not.toContain('Fehlgeschlagen');
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
     expect(view.host.textContent).not.toContain(post.body);
     await act(async () => { resolveReconnect(page); });

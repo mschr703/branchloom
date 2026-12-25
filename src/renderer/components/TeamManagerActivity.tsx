@@ -16,8 +16,8 @@ import { activityText, useActivityText } from './team-activity-language';
 import './team-manager-activity.css';
 
 const labels = {
-  reserved: 'Lauf reserviert', dispatching: 'Start übergeben', running: 'Lauf gemeldet',
-  succeeded: 'Erfolg gemeldet', failed: 'Fehler gemeldet', cancelled: 'Abbruch gemeldet',
+  reserved: 'Lauf reserviert', dispatching: 'Start übergeben', running: 'Läuft',
+  succeeded: 'Fertig', failed: 'Fehlgeschlagen', cancelled: 'Start abgebrochen',
   expired: 'Reservierung abgelaufen', stop_requested: 'Stopp angefordert',
   owner_resolved: 'Vom Owner geklärt',
 } as const satisfies Record<TeamMemberRunEvent['kind'], keyof typeof activityText.book>;
@@ -367,8 +367,8 @@ function ActivitySession({ workspaceId, projectId, expectedMemberId, visibleCard
       <summary>{hasMoreEvents || recentRuns.unattributed ? t('Läufe je Mitglied · letzte 24 Stunden (unvollständig)') : t('Läufe je Mitglied · letzte 24 Stunden')}</summary>
       {recentRuns.members.length ? <ul>{recentRuns.members.map((member) => <li key={member.actorId}>
         <strong>{member.actorName}</strong>
-        <span>{t('{0} laufend gemeldet', member.runningReported)}</span>
-        <span>{t('{0} erfolgreich gemeldet', member.succeeded)}</span>
+        <span>{t('{0} laufend', member.runningReported)}</span>
+        <span>{t('{0} fertig', member.succeeded)}</span>
         <span>{t('{0} fehlgeschlagen', member.failed)}</span>
         {member.other ? <span>{t('{0} {0|sonstiger Zustand|sonstige Zustände}', member.other)}</span> : null}
       </li>)}</ul> : null}

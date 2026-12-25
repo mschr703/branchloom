@@ -70,12 +70,20 @@ describe('Codex JSONL output', () => {
     expect(output.feed('{"type":"item.updated","item":{"type":"reasoning","text":"private scratch"}}\n').display).toBe('');
     expect(output.feed(JSON.stringify({ type: 'item.completed', item: { type: 'command_execution',
       command: 'npm test', aggregated_output: '2 tests passed\n', exit_code: 0 } }) + '\n').display)
-      .toBe('2 tests passed\nBefehl beendet (Exit 0): npm test\r\n');
+      .toBe('2 tests passed\r\nBefehl beendet (Exit 0): npm test\r\n');
     expect(output.feed(JSON.stringify({ type: 'item.completed', item: { type: 'command_execution',
       command: 'npm run build', aggregated_output: 'compile error', exit_code: 1 } }) + '\n').display)
       .toBe('compile error\r\nBefehl beendet (Exit 1): npm run build\r\n');
     expect(output.feed(JSON.stringify({ type: 'item.completed', item: { type: 'command_execution' } }) + '\n').display)
       .toBe('Befehl beendet (Exit-Code unbekannt)\r\n');
+  });
+
+  it('begins every line of an answer and of a command output at the left edge of the terminal', () => {
+    const output = new CodexJsonlOutput();
+    expect(output.feed(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: 'New\nThe bridge stands.\r\n- made of wood' } }) + '\n').display)
+      .toBe('New\r\nThe bridge stands.\r\n- made of wood\r\n');
+    expect(output.feed(JSON.stringify({ type: 'item.completed', item: { type: 'command_execution', command: 'ls', aggregated_output: 'one\ntwo\n', exit_code: 0 } }) + '\n').display)
+      .toBe('one\r\ntwo\r\nBefehl beendet (Exit 0): ls\r\n');
   });
 
   it('reports tool activity and its actual result without displaying arguments or result payloads', () => {

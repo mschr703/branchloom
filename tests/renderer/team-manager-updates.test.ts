@@ -12,7 +12,7 @@ it('waits for the quarter-hour boundary and groups routine facts with one stable
   const events = [event(1, 'reserved', 1), event(2, 'dispatching', 2), event(3, 'running', 3)];
   expect(teamManagerUpdates(events, 'attentive', Date.parse(at(14)))).toEqual([]);
   const after = teamManagerUpdates(events, 'attentive', Date.parse(at(15)));
-  expect(after).toMatchObject([{ kind: 'routine', text: 'Lauf als aktiv gemeldet',
+  expect(after).toMatchObject([{ kind: 'routine', text: 'Läuft',
     sources: [expect.objectContaining({ sequence: 1 }), expect.objectContaining({ sequence: 2 }),
       expect.objectContaining({ sequence: 3 })] }]);
   expect(teamManagerUpdates([...events], 'attentive', Date.parse(at(16)))[0]?.id).toBe(after[0]?.id);
@@ -22,7 +22,7 @@ it('waits for the quarter-hour boundary and groups routine facts with one stable
 it('shows completion or failure immediately and suppresses a redundant earlier routine update', () => {
   const events = [event(1, 'reserved', 1), event(2, 'running', 3), event(3, 'failed', 8)];
   expect(teamManagerUpdates(events, 'attentive', Date.parse(at(8)))).toMatchObject([
-    { kind: 'attention', text: 'Fehler gemeldet', sources: [expect.objectContaining({ sequence: 3 })] },
+    { kind: 'attention', text: 'Fehlgeschlagen', sources: [expect.objectContaining({ sequence: 3 })] },
   ]);
   expect(teamManagerUpdates(events, 'attentive', Date.parse(at(15)))).toHaveLength(1);
   expect(teamManagerUpdates(events, 'quiet', Date.parse(at(8)))).toHaveLength(1);

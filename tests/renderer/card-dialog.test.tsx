@@ -27,7 +27,7 @@ describe('card dialog accessibility', () => {
     // The heading and the column field name the column. A line for it comes back with a run or in the archive.
     expect(html).not.toContain('<dt>Stand</dt>');
     expect(html).toContain('<dt>Zuständigkeit</dt><dd><div class="hosted-card-assignee"><span>Keine Person zugewiesen</span>');
-    expect(html).toContain('Ziel und gewünschtes Ergebnis beschreiben.');
+    expect(html).toContain('Noch kein Ziel beschrieben.');
     expect(html.indexOf('aria-label="Kartenüberblick"')).toBeLessThan(html.indexOf('<label>Titel<input'));
     expect(html).toContain('aria-label="Karte schließen"');
     // Last, so that opening the card still puts the focus on its content.
@@ -179,7 +179,7 @@ describe('card dialog accessibility', () => {
     const html = renderToStaticMarkup(createElement(CardPanel, { card: { ...card, description: 'Review the navigation flow.' }, snapshot: withRun, mutate: async <T,>(action: () => Promise<T>) => action(), onClose: () => undefined, onOpenCard: () => undefined }));
     expect(html).toContain('Review the navigation flow.');
     expect(html).toContain('<dt>Stand</dt><dd>To Do · Agent läuft</dd>');
-    expect(html).toContain('Lauf und aktuelle Ausgabe prüfen.');
+    expect(html).toContain('>Agent ansehen<');
     expect(html).toContain('Keine Person zugewiesen');
     expect(html.indexOf('<summary>Auftrag ändern')).toBeGreaterThan(html.indexOf('<h3>Terminal</h3>'));
     expect(html.indexOf('<summary>Auftrag ändern')).toBeLessThan(html.indexOf('Terminal wird geladen'));
@@ -192,8 +192,8 @@ describe('card dialog accessibility', () => {
       startedAt: stamp, endedAt: stamp, exitCode: 0, output: '',
     }] };
     const html = renderToStaticMarkup(createElement(CardPanel, { card, snapshot: withRun, mutate: async <T,>(action: () => Promise<T>) => action(), onClose: () => undefined, onOpenCard: () => undefined }));
-    expect(html).toContain('<dt>Stand</dt><dd>To Do · Letzter Lauf beendet</dd>');
-    expect(html).toContain('Ergebnis, Änderungen und Nachweise prüfen.');
+    expect(html).toContain('<dt>Stand</dt><dd>To Do · Fertig, wartet auf dich</dd>');
+    expect(html).toContain('>Ergebnis ansehen<');
   });
 
   it('shows a reached workflow haltpoint beside the affected card session history', () => {

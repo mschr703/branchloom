@@ -100,7 +100,7 @@ it.each(['host', 'member'] as const)('shows which card can answer in both %s lay
     if (layout === 'table') await switchTo('Tabelle');
     expect(hint(layout, 'requester')).toBe('1 offene Frage · Antwort ausstehend');
     if (role === 'member' && layout === 'kanban') {
-      expect(host.querySelector('[data-card-id="requester"]')?.textContent).toContain('Kein aktiver Lauf gemeldet');
+      expect(host.querySelector('[data-card-id="requester"]')?.textContent).toContain('Kein Agent läuft');
     }
     expect(hint(layout, 'peer')).toBe('1 offene Frage · Antwort möglich');
     expect(hint(layout, 'independent')).toBeNull();
@@ -133,19 +133,19 @@ it('shows only the latest member report for the matching host card without inven
     { ...member, actorName: 'Earlier', runId: 'old', updatedAt: '2026-01-01T09:00:00.000Z' }] });
   await act(async () => { root.render(<BoardView snapshot={snapshot} mutate={(action) => action()} />); });
   const peer = () => host.querySelector('[data-card-id="peer"]')!;
-  expect(peer().textContent).toContain('Laufend gemeldet · Sam');
+  expect(peer().textContent).toContain('Agent von Sam · Läuft');
   expect(peer().textContent).not.toMatch(/Kein Agent zugewiesen|Earlier/);
   expect(peer().querySelector('button')?.getAttribute('aria-describedby')).toContain('board-card-agent-peer');
   expect(peer().querySelector('.task-card.is-running')).toBeNull();
   expect(host.querySelector('[data-card-id="independent"]')?.textContent).not.toContain('Sam');
   await switchTo('Tabelle');
-  expect(peer().querySelector('.planner-table-report')?.textContent).toContain('Laufend gemeldet · Sam');
+  expect(peer().querySelector('.planner-table-report')?.textContent).toContain('Agent von Sam · Läuft');
   expect(peer().querySelector('button')?.getAttribute('aria-describedby')).toContain('team-run-peer');
   expect(hint('table', 'peer')).toContain('Antwort möglich');
   api.hostedTeamMemberActivity.mockResolvedValueOnce({ ...base, observedAt: '2026-01-01T10:01:00.000Z', runs: [member] });
   await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
   expect(peer().textContent).toContain('Zustand ungewiss');
-  expect(peer().textContent).not.toContain('Laufend gemeldet');
+  expect(peer().textContent).not.toContain('Läuft');
   api.hostedTeamMemberActivity.mockResolvedValueOnce({ ...base, runs: [{ ...member, stopRequestedAt: stamp }] });
   await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
   expect(peer().textContent).toContain('Stopp angefordert');

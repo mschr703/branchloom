@@ -808,6 +808,7 @@ export function App() {
     setPendingGlobalItem(null);
     if (item.kind === 'queue') setView('board');
     else if (item.kind === 'question') openFeedQuestion(item.sourceId);
+    else if (item.kind === 'creation') setView('decisions');
     else if (item.kind === 'project') setView('board');
     else if (item.kind === 'workflow') navigateToEntity('workflow', item.sourceId);
     else if (item.kind === 'session') void openSessionFromMemory(item.sourceId);

@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
+import { TeamStartArea } from '../../src/renderer/components/TeamStartArea';
 import { RemoteTeamBoardView } from '../../src/renderer/components/RemoteTeamBoardView';
 import { memberAgentPreferenceKey } from '../../src/renderer/member-agent-preference';
 import { TeamNewsContext } from '../../src/renderer/team-news';
@@ -90,7 +91,7 @@ it('names column and person in the head and sorts everything else into one bar',
   expect(f.active()).toBe('Details');
   expect(f.panel().textContent).toContain('Approved text');
   const execution = f.panel().querySelector('.remote-card-execution')!;
-  expect(execution.querySelector('h4')!.textContent).toBe('Ausführung');
+  expect(execution.querySelector('h4')!.textContent).toBe('Auf meinem Gerät ausführen');
   expect(execution.textContent).toContain('Der Agent bekommt die bestätigte Beschreibung.');
   expect(execution.querySelector('.remote-member-worker')).not.toBeNull();
   await f.click(f.tabs()[1]);
@@ -305,4 +306,105 @@ it('filters shared references by status and resets them with the other filters',
   expect(f.host.querySelector('.board-active-filters')!.textContent).toContain('Referenzen');
   await f.click(f.host.querySelector('button[aria-label="Alle Filter zurücksetzen"]'));
   expect(shown()).toEqual([price, shop, mail]);
+});
+
+const memberRun = (change: object = {}) => ({ id: run, projectId, cardId: shop, actorId: memberId, state: 'succeeded', exitCode: 0, changedPaths: ['src/shop.ts'],
+  updatedAt: observedAt, expiresAt: observedAt, startedAt: observedAt, stopRequestedAt: null, ...change });
+const fold = (f: Awaited<ReturnType<typeof open>>) => f.panel().querySelector<HTMLDetailsElement>('.team-start')!;
+
+it('names the part for the first start only once', async () => {
+  const f = await open();
+  await f.openCard(shop);
+  expect(f.panel().querySelector('.remote-card-execution h4')!.textContent).toBe('Auf meinem Gerät ausführen');
+  expect(f.panel().textContent!.match(/Auf meinem Gerät ausführen/g)).toHaveLength(1);
+  expect(fold(f).open).toBe(true);
+  expect(fold(f).querySelector('summary')!.hidden).toBe(true);
+  const reader = await open({ role: 'viewer' });
+  await reader.openCard(shop);
+  expect(reader.panel().querySelector('.remote-card-execution h4')!.textContent).toBe('Ausführung');
+});
+
+it('puts the result first after a finished run and folds the next start below it', async () => {
+  const f = await open({ studio: { teamMemberRunForCard: async () => memberRun(),
+    localTeamMemberActivity: async () => ({ [shop]: { actorId: memberId, runId: run, output: 'The shop page is ready.', state: '' } }) } });
+  await f.openCard(shop);
+  expect(f.panel().querySelector('.remote-card-execution h4')!.textContent).toBe('Ausführung');
+  expect(fold(f).open).toBe(false);
+  expect(fold(f).querySelector('summary')!.textContent).toBe('Neu anfangen');
+  const output = f.panel().querySelector('.remote-member-worker-output')!;
+  expect(output.compareDocumentPosition(fold(f)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const choice = fold(f).querySelector('.remote-member-worker-agent select');
+  await f.click(fold(f).querySelector('summary'));
+  expect(fold(f).open).toBe(true);
+  expect(fold(f).querySelector('.remote-member-worker-agent select')).toBe(choice);
+  await f.click(fold(f).querySelector('summary'));
+  expect(fold(f).open).toBe(false);
+});
+
+it('keeps the start in view after a result that was not taken over', async () => {
+  const project = { id: projectId, name: 'Shop', canEditDraft: true, canManageTask: true, canStartAgent: true, canShareResult: false, canProposePlan: true, canAcceptPlan: true };
+  const at = async (decision: string) => {
+    const f = await open({ cards: [{ ...card(shop, 'Shop'), lastResult: { transferId: uuid(41), runId: run, memberId: mia, receivedAt: observedAt, decision } }], studio: {
+      teamMemberRunForCard: async () => memberRun({ actorId: mia }), teamWorkspace: async () => ({ member: { id: memberId, displayName: 'Sam', role: 'owner' }, resultPickup: true, projects: [project] }) } });
+    await f.openCard(shop);
+    return fold(f).open;
+  };
+  expect([await at('adopted'), await at('declined')]).toEqual([false, true]);
+});
+
+it('opens what the agent left and leaves the folder to whose agent it was', async () => {
+  const left = { runId: run, startedAt: observedAt, endedAt: observedAt, finished: true, edited: false, notes: { new: 'The shop opens.', use: '', checked: '', open: '' }, git: null };
+  const trees = (f: Awaited<ReturnType<typeof open>>) => [...f.panel().querySelectorAll('button')].filter(item => item.textContent === 'Worktree öffnen').length;
+  const own = await open({ studio: { teamMemberRunForCard: async () => memberRun(), teamRunHandoff: async () => left } });
+  await own.openCard(shop);
+  await vi.waitFor(() => expect(own.panel().querySelector('.run-handoff')?.textContent).toContain('The shop opens.'));
+  expect([own.panel().querySelector<HTMLDetailsElement>('.run-handoff')!.open, trees(own)]).toEqual([true, 1]);
+  const other = await open({ studio: { teamMemberRunForCard: async () => memberRun({ actorId: mia }), teamRunHandoff: async () => left } });
+  await other.openCard(shop);
+  expect(trees(other)).toBe(0);
+});
+
+it('unfolds the start for whoever comes to start, and only then', async () => {
+  const host = document.createElement('div'), root = createRoot(host);
+  onTestFinished(() => act(async () => root.unmount()));
+  const show = (asked: object | null) => act(async () => root.render(<TeamStartArea working={false} folded asked={asked} run="Result">Form</TeamStartArea>));
+  await show(null);
+  expect(host.querySelector('details')!.open).toBe(false);
+  await show({});
+  expect(host.querySelector('details')!.open).toBe(true);
+  await act(async () => host.querySelector<HTMLElement>('summary')!.click());
+  expect(host.querySelector('details')!.open).toBe(false);
+  await show({});
+  expect(host.querySelector('details')!.open).toBe(true);
+});
+
+it.each([
+  ['a failed run', { state: 'failed', exitCode: 1 }, {}],
+  ['a run after which the card went on to the next phase', { phaseMove: { column: 'Fertig', movedAt: observedAt } }, {}],
+  ['a step of a workflow that waits for its start', {}, { workflowStep: { workflowId: uuid(40), index: 1, name: 'Review' } }],
+])('keeps the start in view after %s', async (_, change, more) => {
+  const f = await open({ cards: [{ ...card(shop, 'Shop'), ...more }], studio: { teamMemberRunForCard: async () => memberRun(change) } });
+  await f.openCard(shop);
+  expect(fold(f).open).toBe(true);
+  expect(fold(f).querySelector('summary')!.hidden).toBe(true);
+});
+
+it('shows only what goes on while the agent works', async () => {
+  let agent!: (event: object) => void;
+  const f = await open({ cards: [{ ...card(shop, 'Shop'), memberRun: { runId: run, actorId: memberId, actorName: 'Sam', state: 'running', updatedAt: observedAt, stopRequestedAt: null } }], studio: {
+    teamMemberRunForCard: async () => memberRun({ state: 'running', exitCode: null, changedPaths: [] }),
+    localTeamMemberActivity: async () => ({ [shop]: { actorId: memberId, runId: run, output: 'Reading the shop page.', state: '' } }),
+    onTeamMemberWorkerEvent: (listener: typeof agent) => { agent = listener; return () => undefined; } } });
+  await f.openCard(shop);
+  expect(fold(f).hidden).toBe(true);
+  expect(f.panel().querySelector('.remote-member-worker-output')!.textContent).toBe('Reading the shop page.');
+  expect(f.panel().querySelector('.remote-member-worker-output')!.closest('[hidden]')).toBeNull();
+});
+
+it('says nothing about waiting to somebody who can neither see nor change anything there', async () => {
+  const waits = (f: Awaited<ReturnType<typeof open>>) => f.panel().querySelector('.card-waits');
+  const studio = { teamCardWaits: async () => ({ waits: [] }) };
+  const reader = await open({ role: 'viewer', studio });
+  await reader.openCard(shop);
+  expect(waits(reader)).toBeNull();
 });

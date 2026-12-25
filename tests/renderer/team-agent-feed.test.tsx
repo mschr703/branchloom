@@ -74,7 +74,7 @@ it('reads only a visible, authorized scope and relabels the same safe evidence w
   await f.render();
   const first = f.current().items[0]!;
   expect(f.current().items).toHaveLength(1);
-  expect(first).toMatchObject({ label: 'Success reported', detail: 'Moved to review after a joint check',
+  expect(first).toMatchObject({ label: 'Agent finished', detail: 'Moved to review after a joint check',
     source: 'team', state: 'finished', agentName: 'Ada', cardTitle: 'Shop', canOpenCard: true });
   expect(JSON.stringify(first)).not.toContain('private');
   for (const language of ['de', 'fr', 'zh-CN', 'ru'] as const) {

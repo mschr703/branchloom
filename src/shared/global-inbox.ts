@@ -1,5 +1,6 @@
-/** `look`: the agents of a card are done and a person should look at it. `managerCard`: the manager created it or still misses something. */
-export type GlobalInboxKind = 'workflow' | 'queue' | 'session' | 'plan' | 'diff' | 'qa' | 'design' | 'disclosure' | 'guest' | 'card' | 'look' | 'managerCard';
+/** `look`: the agents of a card are done and a person should look at it. `managerCard`: the manager created it or still misses something.
+ * `creation`: somebody brought it into the collection, and no agent gets it before a person has said that it fits. */
+export type GlobalInboxKind = 'workflow' | 'queue' | 'session' | 'plan' | 'diff' | 'qa' | 'design' | 'disclosure' | 'guest' | 'card' | 'look' | 'managerCard' | 'creation';
 export type GlobalInboxCategory = 'all' | 'approval' | 'manual' | 'review' | 'paused';
 
 export interface GlobalInboxItem {

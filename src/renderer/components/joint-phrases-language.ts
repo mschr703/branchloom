@@ -329,7 +329,7 @@ export const jointText = phraseBook({
   'Läuft auf diesem Gerät': ['Running on this device', 'En cours sur cet appareil', '正在此设备上运行', 'Работает на этом устройстве'],
   'Abschluss wird gemeldet': ['Reporting completion', 'Signalement de la fin', '正在报告完成', 'Сообщается о завершении'],
   'Folgestart fehlgeschlagen': ['Follow-up start failed', 'Échec du démarrage à la suite', '后续启动失败', 'Последующий запуск не удался'],
-  'Erfolg gemeldet': ['Success reported', 'Réussite signalée', '已报告成功', 'Сообщено об успехе'],
+  Fertig: ['Finished', 'Terminé', '已完成', 'Готово'],
   'Rückmeldung unbestätigt': ['Report unconfirmed', 'Retour non confirmé', '反馈未确认', 'Ответ не подтверждён'],
   'Übergabe bestätigt': ['Handoff confirmed', 'Remise confirmée', '交接已确认', 'Передача подтверждена'],
   'Start reserviert': ['Start reserved', 'Démarrage réservé', '已预留启动', 'Запуск зарезервирован'],

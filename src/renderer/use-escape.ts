@@ -13,3 +13,8 @@ export function useEscape(open: boolean, close: () => void): void {
     return () => window.removeEventListener('keydown', press);
   }, [open]);
 }
+
+/** For a window that handles its own keys. A control that vanishes under its own click leaves the focus on the page, and nobody hears Escape then. */
+export function useEscapeWithoutFocus(close: () => void): void {
+  useEscape(true, () => { if (document.activeElement === document.body) close(); });
+}

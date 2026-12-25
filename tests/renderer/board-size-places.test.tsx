@@ -183,7 +183,7 @@ describe('on the team board', () => {
     const quiet = around();
     await show();
     await click(host.querySelector<HTMLElement>('.board-filters .text-button')!);
-    expect(host.querySelector('.board-project-identity .board-live-strip')!.textContent).toBe('1 Agentenlauf gemeldetSam · Karte eins');
+    expect(host.querySelector('.board-project-identity .board-live-strip')!.textContent).toBe('1 Agent läuftSam · Karte eins');
     expect(around()).toEqual(quiet);
   });
 

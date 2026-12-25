@@ -211,7 +211,7 @@ function CardChoices({ board, cardId, draft, group, onChange }: {
         return <label key={card.id}><input type="checkbox" checked={checked}
           disabled={!checked && (selected.size >= TEAM_CARD_LIMIT || active || linked)}
           onChange={() => onChange(checked ? draft.cardIds.filter((id) => id !== card.id) : [...draft.cardIds, card.id])} />
-          <span>{card.title}<small>#{card.id.slice(0, 6)}{linked ? ` · ${t('Andere Absprache')}` : active ? ` · ${t('Lauf gemeldet')}` : reason ? ` · ${reason}` : ''}</small></span>
+          <span>{card.title}<small>#{card.id.slice(0, 6)}{linked ? ` · ${t('Andere Absprache')}` : active ? ` · ${t('Agent läuft')}` : reason ? ` · ${reason}` : ''}</small></span>
         </label>;
       })}
       {!choices.length && <p>{t('Keine passende weitere Karte im geladenen Board.')}</p>}
@@ -419,7 +419,7 @@ function CardCoordination({ discussion, previewGate, workspaceId, projectId, car
             </button>
             : shownTitle(t, card)} <small>#{card.id.slice(0, 6)}</small></span>
             <small>{card.changed && card.active && `${t('Geändert')} · `}{!card.active ? t('Nicht verfügbar') : ready && hasRun(known)
-              ? <>{known?.localAgentId ? <><AgentIdentity agentId={known.localAgentId} /> · </> : actor ? `${actor} · ` : ''}{t('Lauf gemeldet')}</>
+              ? <>{known?.localAgentId ? <><AgentIdentity agentId={known.localAgentId} /> · </> : actor ? `${actor} · ` : ''}{t('Agent läuft')}</>
               : card.id === cardId ? t('Diese Karte') : t('Verbunden')}</small>
           </li>;
         })}</ul>

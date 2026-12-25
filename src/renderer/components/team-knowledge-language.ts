@@ -56,7 +56,7 @@ const copy = {
   supplement: line('Mit Nachtrag', 'With follow-up', 'Avec complément', '有补充说明', 'С дополнением'),
   oneQuestion: line('offene Frage', 'open question', 'question ouverte', '个待解答问题', 'открытый вопрос'),
   manyQuestions: line('offene Fragen', 'open questions', 'questions ouvertes', '个待解答问题', 'открытых вопросов'),
-  run: line('Lauf gemeldet', 'Run reported', 'Exécution signalée', '已报告运行', 'Запуск зарегистрирован'),
+  run: line('Agent läuft', 'Agent is running', 'Agent en cours', '智能体正在运行', 'Агент работает'),
   connected: line('Verbundene Karten', 'Linked cards', 'Cartes liées', '关联卡片', 'Связанные карточки'),
   others: line('Weitere Karten', 'Other cards', 'Autres cartes', '其他卡片', 'Другие карточки'),
   noCard: line('Keine passende Karte.', 'No matching card.', 'Aucune carte correspondante.', '未找到匹配的卡片。', 'Нет подходящих карточек.'),
