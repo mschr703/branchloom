@@ -34,7 +34,7 @@ function fixture() {
   git(owner, 'init', '-q', '-b', 'main');
   writeFileSync(join(owner, 'app.txt'), 'one\n'); writeFileSync(join(owner, '.gitignore'), 'secret.txt\n');
   git(owner, 'add', '-A'); git(owner, 'commit', '-qm', 'One');
-  git(root, 'clone', '-q', '--bare', owner, hub); git(root, 'clone', '-q', hub, path);
+  git(root, 'clone', '-q', '--bare', owner, hub); git(root, 'clone', '-q', '-c', 'core.autocrlf=false', hub, path);
   git(owner, 'remote', 'add', 'origin', hub);
   const store = new StudioStore(join(root, 'app-data', 'studio.sqlite'));
   stores.push(store);
