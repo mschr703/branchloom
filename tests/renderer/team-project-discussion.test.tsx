@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { sendButton } from '../../src/renderer/dictation-chat';
-import { TeamProjectDiscussion } from '../../src/renderer/components/TeamProjectDiscussion';
+import { TeamProjectDiscussion, type TeamTopicFocus } from '../../src/renderer/components/TeamProjectDiscussion';
 import type { TeamProjectMessage } from '../../src/shared/team-project-discussion';
 import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../../src/shared/team-whiteboard-ai';
 
@@ -104,7 +104,7 @@ function mount(api: Record<string, unknown>, canPost = true,
   } });
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
-  const view = (active = true, actorId = memberId, focusTopic?: { cardId: string | null; token: number; runId?: string | null }) =>
+  const view = (active = true, actorId = memberId, focusTopic?: TeamTopicFocus) =>
     <TeamProjectDiscussion key={actorId} workspaceId={workspaceId} projectId={projectId}
       memberId={actorId} canPost={canPost} canAskManager={canAskManager} canPropose={canPropose} onDraftWork={onDraftWork}
       topicCards={topicCards} focusTopic={focusTopic} active={active} />;
@@ -1241,6 +1241,34 @@ it('keeps unsent text with its original topic when switching threads', async () 
     await act(async () => { cardChannel.click(); });
     expect(view.host.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('Card draft');
   } finally { await view.unmount(); }
+});
+
+it.each(['append', 'cancel'])('returns focus to the existing draft after choosing %s for prepared text', async action => {
+  const signal = vi.fn().mockResolvedValue(undefined);
+  const post = vi.fn();
+  const { host, root, view, unmount } = mount({
+    teamDiscussionPage: vi.fn().mockResolvedValue({ messages: [], supportsManagerQuestions: false,
+      activity: { lifetimeMs: 5_000, people: [], manager: false } }),
+    setTeamDiscussionTyping: signal, postTeamProjectMessage: post,
+  });
+  try {
+    await act(async () => { root.render(view()); });
+    const field = host.querySelector<HTMLTextAreaElement>('#team-discussion-body')!;
+    await act(async () => { field.focus(); });
+    await typeInto(field, 'My draft');
+    await act(async () => { root.render(view(true, memberId, { cardId: null, token: 1, draft: 'Prepared text' })); });
+    expect(field.value).toBe('My draft');
+    expect(host.querySelector('.team-discussion-pending bdi')?.textContent).toBe('Prepared text');
+    const button = host.querySelectorAll<HTMLButtonElement>('.team-discussion-pending button')[action === 'append' ? 0 : 1]!;
+    await act(async () => { button.focus(); });
+    expect(document.activeElement).toBe(button);
+    await act(async () => { button.click(); });
+    expect(host.querySelector('.team-discussion-pending')).toBeNull();
+    expect(field.value).toBe(action === 'append' ? 'My draft\nPrepared text' : 'My draft');
+    expect(document.activeElement).toBe(field);
+    expect(post).not.toHaveBeenCalled();
+    expect(signal.mock.calls.map(([pulse]) => pulse.typing)).toEqual([true, false]);
+  } finally { await unmount(); }
 });
 
 it('opens a notified card topic without carrying over the general composer draft', async () => {

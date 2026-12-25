@@ -1139,9 +1139,9 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
       {incoming?.cardId === topicCardId && !loading && !pending && !readError && <div className="team-discussion-pending">
         <p><bdi>{incoming.text}</bdi></p>
         <button type="button" className="text-button" disabled={busy || body.length + incoming.text.length + 1 > MAX_BODY}
-          onClick={() => { setBody([body, incoming.text].filter(Boolean).join('\n')); setIncoming(undefined); }}>
+          onClick={() => { setBody([body, incoming.text].filter(Boolean).join('\n')); setIncoming(undefined); composer.current?.focus(); }}>
           {plan('append')}</button>
-        <button className="text-button" type="button" onClick={() => setIncoming(undefined)}>{t.cancel}</button>
+        <button className="text-button" type="button" onClick={() => { setIncoming(undefined); composer.current?.focus(); }}>{t.cancel}</button>
       </div>}
       {answerTo && !topicCardId && <div className="team-compose-answer"><Bot size={15} aria-hidden="true" /><span>{along('Antwort an den Agenten: {0}', answerTo.title)}</span>
         <button type="button" className="icon-button" aria-label={along('Doch nicht an den Agenten')} title={along('Doch nicht an den Agenten')} disabled={busy} onClick={() => { setAnswerTo(null); composer.current?.focus(); }}><X size={15} aria-hidden="true" /></button></div>}
