@@ -89,6 +89,7 @@ import { desktopTeamPrompts } from './team-prompts-desktop';
 import { savedSkillCatalog, startSkills } from './agent-skills';
 import { startPictures, sweepCardPictures } from './card-feedback';
 import { startFeedback } from './feedback-app';
+import { ProjectStyleService } from './project-style-service';
 import type { FeedbackService } from './feedback-service';
 import { ProjectExtensions } from './project-extensions';
 import { SkillService } from './skill-service';
@@ -2772,6 +2773,10 @@ function installIpc(): void {
     await teamLocalService!.hostedProjectOwner(input.projectId);
     return decideDesignGuide(db, input);
   });
+  const projectStyles = new ProjectStyleService({ store: db, remote: teamRemoteClient, owner: projectId => teamLocalService!.hostedProjectOwner(projectId) });
+  bind('projectStyle', (input: Parameters<StudioAPI['projectStyle']>[0]) => projectStyles.handle(input));
+  bind('stylePicture', (input: Parameters<StudioAPI['stylePicture']>[0]) => projectStyles.picture(input));
+  bind('cardStyle', (input: Parameters<StudioAPI['cardStyle']>[0]) => projectStyles.card(input));
   bind('setDesignInvitationsEnabled', (input: Parameters<StudioAPI['setDesignInvitationsEnabled']>[0]) => setDesignInvitationsEnabled(db, input));
   bind('dismissDesignInvitation', (input: Parameters<StudioAPI['dismissDesignInvitation']>[0]) => dismissDesignInvitation(db, input));
   bind('checkCardDisclosure', (cardId: string) => disclosures.check(cardId));

@@ -195,15 +195,15 @@ export class TeamRunReviews {
       const [brief, board] = await Promise.all([remote.cardBrief({ ...target, cardId, expectedRevision: revision ?? (await this.shown(scope)).revision, withTask: true }), remote.boardReviews(target, { action: 'list' })]);
       if (!brief || brief.task === undefined) throw new Error(TEAM_REVIEW_MESSAGES.unsupported);
       if (brief.description === null || !brief.task) throw new Error('Die Beschreibung dieser Karte ist geschützt. Ohne sie lässt sich die Arbeit nicht prüfen.');
-      const { title, criteria, design, previous, labels } = brief.task, planned = board.reviews.find(item => item.cardId === cardId && item.role === reviewRoles[kind]), instruction = planned?.instruction ?? '';
+      const { title, criteria, design, style, previous, labels } = brief.task, look = [design, style].filter(Boolean).join('\n\n'), planned = board.reviews.find(item => item.cardId === cardId && item.role === reviewRoles[kind]), instruction = planned?.instruction ?? '';
       const surface = kind === 'design' ? await surfaceState(work, DEFAULT_SURFACE) : work.fingerprint, lines = kind === 'test' ? await codeWithoutTest(work) : null;
       if (auto && !auto.wanted({ work, surface, lines, assigned: planned !== undefined, labels })) { end(null); return true; }
-      assertSafeModelContext([{ field: 'Prüfauftrag', text: instruction }, { field: 'Gestaltungsregeln', text: design }]);
+      assertSafeModelContext([{ field: 'Prüfauftrag', text: instruction }, { field: 'Gestaltungsregeln', text: look }]);
       const about = aboutTask({ title, description: brief.description, criteria }, previous?.runId === runId ? previous.notes : null);
       const asked = { language, instruction };
       let files: ReviewedFile[], images: ReviewImage[] = [], test: ReviewedTest | null = null, prompt: string;
       if (kind === 'design') {
-        const material = await surfaceMaterial(work, DEFAULT_SURFACE, about, { images: this.pictures(runId, cardId), rules: design });
+        const material = await surfaceMaterial(work, DEFAULT_SURFACE, about, { images: this.pictures(runId, cardId), rules: look });
         ({ files, images } = material);
         if (!files.length && !images.length) throw new Error('Für eine Designprüfung fehlt etwas Sichtbares: keine Designdatei geändert, kein Bild vorhanden.');
         prompt = designReviewPrompt(material, { ...asked, earlier: parsed<ReviewAnswer>(auto?.follows?.answer ?? null)?.points });

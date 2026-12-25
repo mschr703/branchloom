@@ -16,6 +16,7 @@ import { DesignElementStyleEditor } from './DesignElementStyleEditor';
 import { TaskWireframeEditor } from './TaskWireframeEditor';
 import { DesignProjectOverview } from './DesignProjectOverview';
 import { DesignGuidePanel, hasLocalDesignInput } from './DesignGuidePanel';
+import { ProjectStyle } from './ProjectStyle';
 import { DesignProofs } from './DesignProofs';
 import { useDesignToolText } from './design-tool-phrases-language';
 import { TeamDesignProofs } from './TeamDesignProofs';
@@ -60,9 +61,9 @@ export function DesignInspectionView({ projectId, workspaceId, active, cards, st
   const [voiceSelectionId, setVoiceSelectionId] = useState<string | null>(null);
   const [styleRequest, setStyleRequest] = useState<{ selectionId: string; description: string } | null>(null);
   const [wireframeFocus, setWireframeFocus] = useState(false);
-  const [workspaceMode, setWorkspaceMode] = useState<'overview' | 'draft' | 'preview' | 'chat' | 'rules'>(() =>
+  const [workspaceMode, setWorkspaceMode] = useState<'overview' | 'draft' | 'preview' | 'chat' | 'rules' | 'style'>(() =>
     startCardId ? 'draft' : startChat || hasLocalDesignInput(projectId) ? 'chat' : 'overview');
-  const [guideOpened, setGuideOpened] = useState(workspaceMode === 'chat');
+  const [guideOpened, setGuideOpened] = useState(workspaceMode === 'chat'), beforeStyle = useRef<'overview' | 'chat' | 'rules'>('overview');
   const [openedCardId, setOpenedCardId] = useState<string | null>(startCardId ?? null);
   const [referenceCapture, setReferenceCapture] = useState<{ capture: ProjectQaCapture; image: string } | null>(null);
   const [editorOpenRevision, setEditorOpenRevision] = useState(0);
@@ -274,6 +275,8 @@ export function DesignInspectionView({ projectId, workspaceId, active, cards, st
       <button type="button" data-design-view="overview" aria-pressed={workspaceMode === 'overview' || workspaceMode === 'draft'} onClick={() => setWorkspaceMode('overview')}><Images size={16} aria-hidden />{t('overview')}</button>
       <button type="button" data-design-view="preview" aria-pressed={workspaceMode === 'preview'} onClick={() => setWorkspaceMode('preview')}><ScanSearch size={16} aria-hidden />{t('inspect')}{state.ready ? <span aria-label={t('opened')} className="design-workspace-preview-indicator" /> : null}</button>
     </nav> : null}
+    {!wireframeFocus && workspaceMode !== 'draft' && workspaceMode !== 'preview' && <ProjectStyle scope={{ projectId }} open={workspaceMode === 'style'} onOpenAgents={onOpenAgents}
+      onOpen={() => { if (workspaceMode !== 'style') beforeStyle.current = workspaceMode; setWorkspaceMode('style'); }} onClose={() => setWorkspaceMode(beforeStyle.current)} />}
     {guideOpened && <div hidden={workspaceMode !== 'chat' && workspaceMode !== 'rules'}><DesignGuidePanel key={JSON.stringify([projectId, workspaceId])} projectId={projectId}
       view={workspaceMode === 'chat' ? 'chat' : 'rules'} onView={openGuide}
       registerLeaveGuard={registerLeaveGuard} onOpenAgents={onOpenAgents} /></div>}

@@ -1147,6 +1147,10 @@ export interface StudioAPI {
   exportMemoryVault(projectId: string): Promise<MemoryVaultExportResult | null>;
   previewMemoryVaultImport(projectId: string): Promise<MemoryVaultImportPreview | null>;
   acceptMemoryVaultImport(input: { projectId: string; token: string; keys: string[] }): Promise<MemoryVaultImportResult>;
+  /** The look of a project. Pictures and drafts stay on this device, the chosen card goes to every agent that makes something visible. */
+  projectStyle(input: import('./project-style').StyleCall): Promise<import('./project-style').ProjectStyleView>;
+  stylePicture(input: import('./project-style').StyleScope & { pictureId: string }): Promise<Uint8Array>;
+  cardStyle(input: import('./project-style').CardStyleCall): Promise<import('./project-style').CardStyleView>;
   /** The speech models on this device. Only `loadSpeechModel` downloads anything. */
   feedbackRound(input: import('./feedback-round').FeedbackCall): Promise<import('./feedback-round').FeedbackView>;
   createFeedbackCards(input: import('./feedback-round').FeedbackCardsInput): Promise<import('./feedback-round').FeedbackCardsResult>;

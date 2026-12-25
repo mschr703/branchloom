@@ -30,6 +30,8 @@ export type TeamDesignSnapshot = {
   /** Absent for anyone except the authenticated owner. */
   ownerGuide?: DesignGuide;
   paused: boolean;
+  /** Missing if the team server does not know a style yet. */
+  style?: import('./project-style').SharedStyle;
 };
 export type TeamDesignDecision = DesignDecision & TeamDesignScope & { expectedMemberId: string };
 export type TeamDesignDiscussion = DesignDiscussion & TeamDesignScope & { expectedMemberId: string };

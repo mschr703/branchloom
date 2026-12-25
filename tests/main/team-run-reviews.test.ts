@@ -41,6 +41,7 @@ it('gives the reviewer what the agent said and pictured, what the team asked for
   const f = await fixture();
   const owner = f.scoped({ member: f.owner.owner } as TeamWho), board = await f.client().boardReviews(owner, { action: 'list' });
   await f.client().boardReviews(owner, { action: 'assign', revision: board.revision, role: 'design', cardIds: [f.card.id], required: false, instruction: 'Look at the empty timetable.' });
+  await f.client().teamStyle(owner, { ...owner, action: 'useStyle', expectedRevision: 0, card: { summary: 'Old railway posters', colours: [], shapes: '', detail: '', avoid: '', examples: [] } });
   const run = await f.begin();
   await f.client(f.editor).reportMemberRun({ ...f.act(run), state: 'succeeded', exitCode: 0, changedPaths: ['src/stops.css'], handoff: { notes: { new: 'The stops are blue now.', use: '', checked: '', open: '' }, git: null } });
   f.own().db.prepare(`INSERT INTO design_card_proofs (project_id, workspace_id, member_id, card_id, run_id, card_title, captured_at, revision, source, png) VALUES (?, ?, ?, ?, ?, 'Route', ?, 1, 'agent', ?)`)
@@ -49,6 +50,7 @@ it('gives the reviewer what the agent said and pictured, what the team asked for
   const { input } = f.calls[0]!;
   expect(input.prompt).toContain('Look at the empty timetable.');
   expect(input.prompt).toContain('The stops are blue now.');
+  expect(input.prompt).toContain('Old railway posters');
   expect(input.images.map(image => image.name)).toEqual(['agent-800x600.png']);
   f.calls[0]!.answer({ ...improve, points: [{ place: 'agent-800x600.png', text: 'Too dark.' }] });
   expect(await f.settled()).toMatchObject({ images: [{ name: 'agent-800x600.png', width: 800 }], seen: { files: 1, images: 1 }, answer: { points: [{ place: 'agent-800x600.png' }] } });

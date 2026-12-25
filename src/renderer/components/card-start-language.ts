@@ -19,6 +19,7 @@ export const startPhrases = phraseBook({
   Titel: ['Title', 'Titre', '标题', 'Название'],
   'Bereich und Labels': ['Area and labels', 'Domaine et étiquettes', '领域和标签', 'Область и метки'],
   Beschreibung: ['Description', 'Description de la carte', '描述', 'Описание'],
+  'Stil fürs Projekt': ['Project style', 'Style du projet', '项目风格', 'Стиль проекта'],
   'Bilder vom Testen': ['Pictures from testing', 'Images des essais', '测试时的图片', 'Снимки при проверке'],
   '{0} {0|Bild|Bilder}': ['{0} {0|picture|pictures}', '{0} {0|image|images}', '{0} 张图片', '{0} {0|снимок|снимка|снимков}'],
   'Frühere Nachrichten': ['Earlier messages', 'Messages précédents', '之前的消息', 'Прежние сообщения'],
@@ -101,7 +102,7 @@ const names = { title: 'Titel', area: 'Bereich und Labels', description: 'Beschr
   criteria: 'Abnahmekriterien', stage: 'Schritt im Workflow', rework: 'Punkte der Prüfung', 'team-answer': 'Antwort aus dem Team-Chat', 'next-step': 'Geplanter Schritt', split: 'Teil einer größeren Karte',
   predecessors: 'Ergebnisse der Vorgängerkarten', 'missing-code': 'Fehlender Code', previous: 'Früherer Lauf dieser Karte', change: 'Grund der Änderung',
   handoff: 'Übergabe vom letzten Agenten', findings: 'Offene Befunde', answers: 'Deine Antworten', references: 'Dateien, Ordner und Links', rules: 'Projektregeln',
-  repository: 'Regeln des Repositorys', role: 'Rolle des Agenten', skills: 'Skills', design: 'Designregeln', wireframe: 'Freigegebener Entwurf', 'api-contract': 'API-Vertrag', components: 'Komponenten',
+  repository: 'Regeln des Repositorys', role: 'Rolle des Agenten', skills: 'Skills', design: 'Designregeln', style: 'Stil fürs Projekt', wireframe: 'Freigegebener Entwurf', 'api-contract': 'API-Vertrag', components: 'Komponenten',
   whiteboard: 'Notizen vom Whiteboard', memory: 'Auszüge aus Memory', team: 'Absprachen im Team', review: 'Änderungen zum Prüfen', tools: 'Hinweise zu Werkzeugen', report: 'Bitte um eine Übergabe',
 } as const satisfies Record<StartPartId, Key>;
 /** These say how much there is. Title, description and text of the person count as the task. */

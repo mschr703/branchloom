@@ -87,11 +87,16 @@ it('keeps owner dialogue separate from published rules and checks access and rev
     expect(JSON.stringify(published)).not.toMatch(/Private/);
     await expect(remote.teamDesign(scope, approve)).rejects.toThrow('neu laden');
     await expect(remote.teamDesign({ ...scope, expectedMemberId: member.member.id })).rejects.toThrow();
+    // The design agent of the owner knows the style that everybody works with.
+    await remote.teamStyle(scope, { ...scope, action: 'useStyle', expectedRevision: 0, card: { summary: 'Toy harbour at dusk', colours: [], shapes: '', detail: '', avoid: '', examples: [] } });
     await remote.teamDesign(scope, { ...scope, action: 'revoke', expectedRevision: 2 });
     expect((await (await editor()).json()).approved).toBeNull();
     const suggestion = await discussTeamDesign(device, remote, { ...scope, expectedRevision: 3, previewChanges: true,
       question: 'Change the palette?', draft: { text: 'Private edit', requestScreenshot: true, allowOwnerReview: true } },
-      async call => writeFileSync(call.outputPath, JSON.stringify({ reply: 'Consider blue.', rules: 'Cool light.' })));
+      async call => {
+        expect(call.stdin).toContain('Toy harbour at dusk');
+        writeFileSync(call.outputPath, JSON.stringify({ reply: 'Consider blue.', rules: 'Cool light.' }));
+      });
     expect(suggestion.suggestedText).toBe('Cool light.');
     const remoteGuide = (await remote.teamDesign(scope)).ownerGuide;
     expect(remoteGuide?.draft).toEqual({ text: 'Warm light.', requestScreenshot: false });

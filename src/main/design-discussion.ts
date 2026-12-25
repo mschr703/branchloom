@@ -10,6 +10,7 @@ import { reviewSkillContext, reviewSkills } from './review-skills';
 import { conversationProfile } from './conversation-agent';
 import type { ConversationScope } from '../shared/conversation-agent';
 import { checkedRules, currentDesignGuide, saveDesignExchange } from './design-guide';
+import { styleContext } from './project-style';
 import { readProjectReadmeContext } from './project-context';
 import { assertProjectCanStart } from './project-pause';
 import { removeFolder } from './remove-folder';
@@ -31,7 +32,7 @@ export async function discussDesign(store: StudioStore, input: DesignDiscussion,
   const project = store.project(guide.projectId);
   assertProjectCanStart(store, project.id);
   const proposal = await proposeDesign(store, input, guide, { id: project.id, name: project.name,
-    readme: readProjectReadmeContext(project.path) }, execute);
+    readme: readProjectReadmeContext(project.path), style: styleContext(store, project.id) }, execute);
   assertProjectCanStart(store, project.id);
   const saved = saveDesignExchange(store, guide, proposal.question, proposal.reply,
     input.previewChanges ? guide.draft : proposal.draft);
@@ -40,7 +41,7 @@ export async function discussDesign(store: StudioStore, input: DesignDiscussion,
 }
 
 export async function proposeDesign(store: StudioStore, input: DesignDiscussion, guide: DesignGuide,
-  project: { id: string; name: string; readme?: string; team?: ConversationScope['team'] }, execute: PlannerExecutor = executePlanner) {
+  project: { id: string; name: string; readme?: string; /** What every agent already gets as the style. */ style?: string; team?: ConversationScope['team'] }, execute: PlannerExecutor = executePlanner) {
   if (active.has(project.id)) throw new Error('Der Designagent antwortet bereits.');
   if (typeof input.question !== 'string' || !input.question.trim() || input.question.length > DESIGN_QUESTION_LIMIT || input.question.includes('\0'))
     throw new Error('Ungültige Designfrage.');
@@ -53,7 +54,7 @@ export async function proposeDesign(store: StudioStore, input: DesignDiscussion,
   if (!canAdvise(agent)) throw new Error('Wähle ein aktives Profil mit Codex oder Claude Code für Designgespräche.');
   const launcher = adviceLauncher(agent, 'Codex CLI ist nicht verfügbar.');
   const context = {
-    project: project.name, readme: project.readme,
+    project: project.name, readme: project.readme, ...(project.style && { style: project.style }),
     approved: guide.approved?.text ?? '', draft: draft.text,
     conversation: guide.history.slice(-3), question,
   };

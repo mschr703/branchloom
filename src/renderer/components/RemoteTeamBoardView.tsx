@@ -80,6 +80,7 @@ import { cardSectionCopy } from './card-sections-language';
 import { TeamCardDescription } from './TeamCardDescription';
 import { CardFeedback } from './CardFeedback';
 import { CardPictures } from './ResultPictures';
+import { CardStyle } from './CardStyle';
 import { useTeamCardPreview } from './TeamCardPreview';
 import { TeamDescriptionHistory } from './TeamDescriptionHistory';
 import { TeamQuestionHint } from './TeamQuestionHint';
@@ -1173,6 +1174,8 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
             onAccepted={() => { setNotice(detailText('accepted')); void reload().catch(() => undefined); }}
             onCardChanged={() => void reload().catch((reason: unknown) => setError(errorText(reason)))} />}
           <CardFeedback cardId={selected.id} workspaceId={workspaceId} />
+          {ownMemberId && !selected.completedAt && !rights.archived && <CardStyle projectId={projectId} team={{ workspaceId, expectedMemberId: ownMemberId }} cardId={selected.id}
+            mayChange={(rights.canStartAgent || rights.canManageTask) && !offline} />}
           {!selected.reviewSource && selected.nextStep && <div className="remote-card-next">
             <h4>{detailCopy(language)('next')}</h4><bdi>{shownText(language, selected.nextStep)}</bdi>
           </div>}

@@ -6,6 +6,7 @@ import { StudioStore } from '../../src/main/store';
 import { discussDesign } from '../../src/main/design-discussion';
 import { conversationAgent } from '../../src/main/conversation-agent';
 import { approvedDesignContext, decideDesignGuide, designGuide } from '../../src/main/design-guide';
+import { decideProjectStyle } from '../../src/main/project-style';
 import { SessionRunner } from '../../src/main/cli';
 import { sessionRunEvidence } from '../../src/main/session-evidence';
 import { createTeamWorkspace } from '../../src/main/team-workspace';
@@ -87,6 +88,18 @@ it('keeps bounded design dialogue separate from approvals and preserves it on re
     decideDesignGuide(second, { ...key, expectedRevision: 4, action: 'revoke' });
     expect(approvedDesignContext(second, key.projectId)).toBe('');
   } finally { second.close(); }
+});
+
+it('talks about the design with the style of the project in mind', async () => {
+  const { store, key, draft } = fixture();
+  try {
+    decideProjectStyle(store, { projectId: key.projectId, action: 'useStyle', expectedRevision: 0,
+      card: { summary: 'Toy harbour at dusk', colours: [], shapes: '', detail: '', avoid: '', examples: [] } });
+    await discussDesign(store, { ...key, draft, question: 'Welche Schrift?' }, async call => {
+      expect(call.stdin).toContain('Toy harbour at dusk');
+      writeFileSync(call.outputPath, JSON.stringify({ reply: 'Eine runde.', rules: '' }));
+    });
+  } finally { store.close(); }
 });
 
 it('keeps design suggestions and unsaved capture settings out of persisted rules until a decision', async () => {

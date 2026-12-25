@@ -13,12 +13,14 @@ import * as worktrees from '../../src/main/git-worktree';
 import { setDeviceRunLimit } from '../../src/main/device-runs';
 import { reserveCardSession } from '../../src/main/parallel-runs';
 import { phaseRules, setPhaseRules } from '../../src/main/phase-rules';
+import { decideProjectStyle, setCardStyle } from '../../src/main/project-style';
 import { recordQueueReviewLaunch } from '../../src/main/queue-agent-review';
 import { removeFolder } from '../../src/main/remove-folder';
 import { recordSessionLaunch, sessionRunEvidence } from '../../src/main/session-evidence';
 import { skillDigest } from '../../src/main/skill-source';
 import { StudioStore } from '../../src/main/store';
 import type { CardConversation, SendCardMessageInput } from '../../src/shared/card-conversation';
+import { emptyStyle } from '../../src/shared/project-style';
 import type { AgentPreset, ColumnEffort } from '../../src/shared/types';
 import { hideInstalledPrograms } from './claude-stand-in';
 
@@ -162,6 +164,20 @@ describe('writing on a card after Claude Code has worked on it', () => {
     for (const { id } of cardCriteria(f.store, f.card.id)) deleteCardCriterion(f.store, { cardId: f.card.id, criterionId: id });
     await f.write('And without the criteria');
     expect(f.starts()[3]!.prompt).toContain('No longer part of the task: criteria.');
+  });
+
+  it('hears of a style for the project that was chosen, or switched off for this card, in between', async () => {
+    const f = board();
+    await f.start();
+    decideProjectStyle(f.store, { projectId: f.project.id, action: 'useStyle', expectedRevision: 0, card: { ...emptyStyle(), summary: 'A warm toy harbour' } });
+    await f.write('Build the boat');
+    await f.write('Go on');
+    setCardStyle(f.store, f.card.id, false);
+    await f.write('Finish it');
+    const [, second, third, last] = f.starts();
+    expect(second!.prompt).toContain('A warm toy harbour');
+    expect(third!.prompt).toBe('New message from the user on this card:\nGo on');
+    expect(last!.prompt).toContain('No longer part of the task: style.');
   });
 
   it('hears of a skill that was added or removed in between, once, and may read it in every turn', async () => {

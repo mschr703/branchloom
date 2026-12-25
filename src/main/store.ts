@@ -130,6 +130,8 @@ import { installReviewInbox } from './review-inbox';
 import { installVisualChecks } from './visual-check-storage';
 import { installDesignInvitations } from './design-invitations';
 import { installDesignGuide } from './design-guide';
+import { installProjectStyle } from './project-style';
+import { installStyleDesk } from './style-desk';
 import { installDesignProofs } from './design-proofs';
 import { installTeamDesignProofs } from './team-design-proofs';
 import { installDisclosureMonitor } from './disclosure-monitor';
@@ -482,6 +484,8 @@ export class StudioStore {
     installVisualChecks(this.db);
     installDesignInvitations(this.db);
     installDesignGuide(this.db);
+    installProjectStyle(this.db);
+    installStyleDesk(this.db);
     installDesignProofs(this.db);
     installTeamDesignProofs(this.db);
     installApiContracts(this.db);

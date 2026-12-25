@@ -14,6 +14,7 @@ import { discussProject } from '../../src/main/project-chat';
 import { projectChatSettings } from '../../src/main/project-chat-recipient';
 import { explain } from '../../src/main/run-explanation';
 import { StudioStore } from '../../src/main/store';
+import { askForStyle } from '../../src/main/style-proposal';
 import { discussTaskDraft } from '../../src/main/task-draft';
 import { createTeamManagerBrief } from '../../src/main/team-manager-brief';
 import { suggestManagerRelations } from '../../src/main/team-manager-relations';
@@ -27,6 +28,7 @@ import { discussWhiteboardSelection } from '../../src/main/whiteboard-discussion
 import { discussWhiteboardLevel } from '../../src/main/whiteboard-level-talk';
 import { proposeCardWireframe } from '../../src/main/wireframe-proposal';
 import { proposeWorkflow, type PlannerExecutor } from '../../src/main/workflow-planner';
+import { emptyStyle } from '../../src/shared/project-style';
 
 export type Profile = { kind?: 'codex' | 'claude' | 'gemini'; command?: string; own?: string; model: string | null; effort: 'low' | 'medium' | 'high' | 'xhigh' | null };
 
@@ -84,6 +86,8 @@ export const planningPaths: Record<string, (f: Fixture, execute: PlannerExecutor
     return askForCards({ round, project: ownBoard(store, projectId, round), agent: store.agent(agentId), settings: { model, effort }, pictures: [] }, execute);
   },
   'run-explanation.ts': async ({ store, agentId, model, effort }, execute) => explain([{ source: 'report', work: true, value: { new: 'Das Menü ist größer.' } }], store.agent(agentId), { model, effort }, 'de', execute),
+  'style-proposal.ts': async ({ store, agentId, model, effort }, execute) =>
+    askForStyle({ project: { name: 'Beispielprojekt', rules: '' }, card: { ...emptyStyle(), examples: [{ name: 'Inselwelt', like: 'das weiche Licht' }] }, pictures: [], agent: store.agent(agentId), settings: { model, effort }, language: 'de' }, execute),
   'team-manager-brief.ts': shared(({ store, scope }, execute) => createTeamManagerBrief(store, scope, execute)),
   'team-manager-relations.ts': shared(({ store, scope, workspaceId, agentId, revision }, execute) => suggestManagerRelations(store, { ...scope, workspaceId, expectedManagerId: agentId, expectedManagerRevision: revision }, execute)),
   'team-manager-replies.ts': shared(({ store, scope }, execute) => requestTeamManagerReply(store, { ...scope, mutationId: randomUUID(), question: 'Was fehlt noch?',

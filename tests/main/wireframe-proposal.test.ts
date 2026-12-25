@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { cardWireframe } from '../../src/main/card-wireframe';
+import { decideProjectStyle, setCardStyle } from '../../src/main/project-style';
 import { StudioStore } from '../../src/main/store';
 import { proposeCardWireframe } from '../../src/main/wireframe-proposal';
 import type { PlannerInvocation } from '../../src/main/workflow-planner';
@@ -50,6 +51,18 @@ describe('read-only wireframe proposal', () => {
     expect(invocation.stdin).not.toContain('PRIVATE_NOT_FOR_CONTEXT');
     expect(cardWireframe(store, key)).toBeNull();
     expect(store.snapshot(project.id).sessions).toHaveLength(0);
+    store.close();
+  });
+
+  it('draws in the style of the project, unless this card works without it', async () => {
+    const { store, project, card, key } = fixture(), prompts: string[] = [];
+    const draw = () => proposeCardWireframe(store, key, async call => { prompts.push(call.stdin!); writeFileSync(call.outputPath, JSON.stringify(output)); });
+    decideProjectStyle(store, { projectId: project.id, action: 'useStyle', expectedRevision: 0,
+      card: { summary: 'Toy harbour at dusk', colours: [], shapes: '', detail: '', avoid: '', examples: [] } });
+    await draw();
+    setCardStyle(store, card.id, false);
+    await draw();
+    expect(prompts.map(text => text.includes('Toy harbour at dusk'))).toEqual([true, false]);
     store.close();
   });
 

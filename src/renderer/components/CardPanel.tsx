@@ -38,6 +38,7 @@ import { CardChecks, hasCardChecks } from './CardChecks';
 import { CardAttachments } from './CardAttachments';
 import { CardFeedback } from './CardFeedback';
 import { CardPictures } from './ResultPictures';
+import { CardStyle } from './CardStyle';
 import { CardContextPanel } from './CardContextPanel';
 import { CardMemoryPicker } from './CardMemoryPicker';
 import { useStartPreview } from './CardStartPreview';
@@ -739,6 +740,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
           whiteboardContent={onOpenWhiteboard ? <CardWhiteboardLinks cardId={card.id} onOpenWhiteboard={onOpenWhiteboard} /> : null}
           sourceContent={onOpenIdea ? <CardIdeaSources projectId={card.projectId} cardId={card.id} onOpenIdea={onOpenIdea} /> : null} />
         <CardFeedback cardId={card.id} description={card.description} locked={Boolean(card.archivedAt)} />
+        {!card.archivedAt && <CardStyle projectId={card.projectId} cardId={card.id} mayChange />}
         <CardAcceptancePanel key={`acceptance-${card.id}`} card={card} agents={snapshot.agents} count={snapshot.criteriaCounts?.[card.id]} onOpenEvidence={openAcceptanceEvidence} onChanged={contextChanged} onSaved={() => mutate(async () => null)}>
           <CardRequirementStatus projectId={card.projectId} cardId={card.id} onOpenCard={onOpenCard} />
         </CardAcceptancePanel>

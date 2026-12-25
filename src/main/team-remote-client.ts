@@ -44,7 +44,7 @@ import { checkedRepairStatus } from './team-repair-client';
 import type { RepairRequest, RepairReservation } from '../shared/team-repair';
 import { jointMessage } from '../shared/team-joint-messages';
 import { checkedTeamHandoffPreview } from '../shared/team-handoff-preview';
-import { checkedTeamDesign } from './team-design-client';
+import { checkedTeamDesign, styleFailure } from './team-design-client';
 import { LIVE_CHANGED, LIVE_DENIED, LIVE_LIMIT, type LiveCommand, type LiveScope, type LiveState } from '../shared/team-live-preview';
 import { LIVE_BODY_LIMIT } from './team-live-pixels';
 import { checkedLiveState, liveRequest } from './team-live-preview';
@@ -52,6 +52,7 @@ import { PROOF_BODY_LIMIT, PROOF_DENIED, PROOF_UNAVAILABLE, PROOF_MAX, PROOF_TTL
   proofId, validProofPixels, type ProofKey, type ProofScope, type ProofCommand,
   type ProofList, type ProofImage } from '../shared/team-design-proofs';
 import type { TeamDesignScope, TeamDesignSnapshot, TeamDesignUpdate } from '../shared/design-guide';
+import type { TeamStyleChange } from '../shared/project-style';
 import { reviewBaseAction, reviewBaseMessages, type ReviewBaseHistory } from '../shared/team-review-base';
 import type { JointScope, JointShareGrant } from '../shared/team-joint-result';
 import { jointScope, JOINT_MAX_BODY } from './team-joint-files';
@@ -3049,6 +3050,21 @@ export class TeamRemoteClient {
     const result = checkedTeamDesign(response, scope, session.memberId);
     if (change && result.ownerGuide?.revision !== change.expectedRevision + 1)
       throw new Error('Der Teamserver hat die neue Version nicht bestätigt.');
+    return result;
+  }
+
+  /** The style travels with the design rules, so an older server answers as well and only leaves it out. */
+  async teamStyle(scope: TeamDesignScope, change?: TeamStyleChange): Promise<TeamDesignSnapshot> {
+    checkSetupScope(scope);
+    const session = await this.checkoutSession(scope.workspaceId);
+    if ([scope, ...(change ? [change] : [])].some(({ workspaceId, projectId, expectedMemberId }) => workspaceId !== scope.workspaceId || projectId !== scope.projectId ||
+      expectedMemberId !== undefined && expectedMemberId !== session.memberId)) throw new TeamRemoteAccessDeniedError(403);
+    const response = await this.authenticated(scope.workspaceId, `/v1/projects/${scope.projectId}/design-guide`, change, 160_000, session.memberId, 15_000, session)
+      .catch(reason => { throw change ? styleFailure(reason) : reason; });
+    await this.checkoutSession(scope.workspaceId, session);
+    const result = checkedTeamDesign(response, scope, session.memberId), { style } = result;
+    if (change && !(change.action === 'cardStyle' ? style && style.off.includes(change.cardId) !== change.on : style?.revision === change.expectedRevision + 1))
+      throw new Error('Der Teamserver hat den Stil nicht bestätigt.');
     return result;
   }
 

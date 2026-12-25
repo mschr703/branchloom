@@ -1,4 +1,5 @@
 import { DESIGN_RULE_LIMIT } from './design-guide';
+import { STYLE_BRIEF_LIMIT } from './project-style';
 import { checkedEarlierRun, type TeamEarlierRun } from './team-earlier-run';
 import { checkedFinishedCards, type TeamFinishedCard } from './team-finished-card';
 
@@ -18,6 +19,8 @@ export interface TeamCardTask {
   reasons: string[];
   /** The approved design rules, ready to use. Older apps find the same words at the end of `cardBrief`. */
   design: string;
+  /** The style of the project, ready to use. Missing without one, for a card that works without it, or if the team server is older. */
+  style?: string;
   /** What the last run of the card left, null if there is none. Missing where runs pass their notes on in another way:
    * within a team agreement, or if the team server is older. Then nobody asks for them either. */
   previous?: TeamEarlierRun | null;
@@ -49,11 +52,12 @@ export function checkedCardTask(value: unknown): TeamCardTask {
     return { entries: shown, total: total! };
   };
   if (!value || typeof value !== 'object') throw Error('Team card task is invalid.');
-  const { area, labels, nextStep, criteria, larger, reasons, design, previous, rules, references, predecessors } = value as Partial<TeamCardTask>;
+  const { area, labels, nextStep, criteria, larger, reasons, design, style, previous, rules, references, predecessors } = value as Partial<TeamCardTask>;
   if (larger === undefined) throw Error('Team card task is invalid.');
   return { area: text(area, 80), labels: list(labels, 12, 32), nextStep: text(nextStep, 240), criteria: list(criteria, 30, 500),
     larger: larger && { title: text(larger.title, 200, 1), parts: list(larger.parts, 30, 200) },
     reasons: list(reasons, TASK_REASONS, 1_000), design: text(design, DESIGN_RULE_LIMIT + 1_000),
+    ...(style !== undefined && { style: text(style, STYLE_BRIEF_LIMIT, 1) }),
     ...(previous !== undefined && { previous: previous && checkedEarlierRun(previous) }),
     ...(rules !== undefined && { rules: part(rules ?? {}, TASK_RULES, 2_000) }),
     ...(references !== undefined && { references: part(references ?? {}, TASK_REFERENCES, 1_000) }),

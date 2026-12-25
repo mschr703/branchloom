@@ -49,6 +49,7 @@ import { codexReadOnlyArgs, codexWithoutHelpers, readOnlyAgent, readOnlyNote } f
 import { phaseRules } from './phase-rules';
 import { approvedCardWireframeContext } from './card-wireframe';
 import { approvedDesignContext } from './design-guide';
+import { styleContext } from './project-style';
 import type { DesignProofCollector } from './design-proofs';
 import { predecessorCode } from './predecessor-code';
 import { cardStartParts, composeStart, openFindings, type StartPart, type StartRequest } from './start-package';
@@ -393,6 +394,7 @@ export class SessionRunner {
     if (pictures?.part) parts.push(pictures.part);
     if (skills?.absent) this.loadSkills?.(card.projectId);
     add('design', designContext);
+    add('style', styleContext(this.store, card.projectId, card.id));
     add('wireframe', wireframeContext, 'freigegebener Wireframe');
     add('api-contract', apiContractContext, 'API contract');
     add('components', componentContext, 'component references');

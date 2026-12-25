@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { fixedTask, TASK_REASONS, type TeamCardTask } from '../shared/team-card-task';
 import { cardCriteria } from './card-acceptance';
 import { approvedDesignContext } from './design-guide';
+import { styleContext } from './project-style';
 import { assertSafeModelContext, sharedTeamTitle } from './sensitive-content';
 import { largerCard } from './start-package';
 import type { StudioStore } from './store';
@@ -13,12 +14,12 @@ import { taskChangeReasons } from './task-revisions';
 
 export function teamCardTask(store: StudioStore, cardId: string, hosted: boolean): TeamCardTask {
   const card = store.card(cardId);
-  const larger = largerCard(store, cardId), rules = teamRules(store, card.projectId, hosted), references = teamReferences(store, cardId, hosted);
+  const larger = largerCard(store, cardId), rules = teamRules(store, card.projectId, hosted), references = teamReferences(store, cardId, hosted), style = styleContext(store, card.projectId, cardId);
   return { area: card.planningArea ?? '', labels: card.labels, nextStep: card.nextStep ?? '',
     criteria: cardCriteria(store, cardId).map((item) => item.text),
     // The board shows the same titles in the same way.
     larger: larger && { title: sharedTeamTitle(larger.title), parts: larger.parts.map(sharedTeamTitle) },
-    reasons: taskChangeReasons(store, cardId).slice(-TASK_REASONS), design: approvedDesignContext(store, card.projectId),
+    reasons: taskChangeReasons(store, cardId).slice(-TASK_REASONS), design: approvedDesignContext(store, card.projectId), ...(style && { style }),
     // Cards of a team agreement already pass their notes on through it.
     ...(!coordinationForCard(store, cardId) && { previous: earlierTeamRun(store, cardId) }), ...(rules && { rules }),
     ...(references && { references }), predecessors: finishedTeamCards(store, cardId, hosted) };

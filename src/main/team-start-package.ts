@@ -115,6 +115,7 @@ export function memberStartParts(input: MemberStart): StartPart[] {
     }
     if (task.rules) parts.push(rulesPart(task.rules.entries, task.rules.total, 'from its owner'));
     add('design', task.design, [{ field: 'Designregeln', text: task.design }]);
+    add('style', task.style);
   } else if (input.planning && !corrects) add('next-step', input.planning, [{ field: 'Saved team card planning', text: input.planning }]);
   if (input.rework) parts.push(input.rework.answer ? answeredPart(input.rework.answer) : reworkPart(input.rework.points));
   if (step) add('stage', `Current shared workflow step ${step.step}${step.role ? ` (${step.role})` : ''}`

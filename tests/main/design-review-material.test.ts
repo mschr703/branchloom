@@ -5,6 +5,7 @@ import { createCardCriterion } from '../../src/main/card-acceptance';
 import { decideDesignGuide, designGuide } from '../../src/main/design-guide';
 import { designReviewMaterial, designReviewPrompt } from '../../src/main/design-review-material';
 import { finishedWork } from '../../src/main/finished-work';
+import { decideProjectStyle, setCardStyle } from '../../src/main/project-style';
 import { recordAgentHandoff } from '../../src/main/run-handoff';
 import { DEFAULT_SURFACE } from '../../src/shared/design-surface';
 import { commit, finishedCard, git, lines, png, put } from './finished-card';
@@ -51,6 +52,19 @@ describe('what a design reviewer gets', () => {
       expect(text).toContain(part);
     // This line asks the building agent for a file. A reviewer writes none.
     expect(text).not.toContain('BRANCHLOOM_DESIGN_SCREENSHOT');
+  });
+
+  it('judges against the style of the project, unless this card works without it', async () => {
+    decideDesignGuide(card.store, { projectId: card.projectId, workspaceId: null, expectedRevision: 0, action: 'save', draft: { text: 'Corners are never round.', requestScreenshot: false } });
+    decideDesignGuide(card.store, { projectId: card.projectId, workspaceId: null, expectedRevision: 1, action: 'approve' });
+    decideProjectStyle(card.store, { projectId: card.projectId, action: 'useStyle', expectedRevision: 0,
+      card: { summary: 'Toy harbour at dusk', colours: [], shapes: '', detail: '', avoid: 'Rust', examples: [] } });
+    await card.run(cwd => put(cwd, 'page.css', lines(4)));
+    const text = await prompt();
+    for (const part of ['Corners are never round.', 'Toy harbour at dusk', 'Does not fit: Rust']) expect(text).toContain(part);
+    setCardStyle(card.store, card.cardId, false);
+    expect(await prompt()).toContain('Corners are never round.');
+    expect(await prompt()).not.toContain('Toy harbour');
   });
 
   it('keeps a file with a key back and says so', async () => {

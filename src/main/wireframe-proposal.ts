@@ -5,6 +5,7 @@ import type { CardWireframeKey, WireframeProposal } from '../shared/card-wirefra
 import { WIREFRAME_HEIGHT, WIREFRAME_WIDTH } from '../shared/card-wireframe';
 import { checkedWireframeElements } from './card-wireframe';
 import { approvedDesignContext } from './design-guide';
+import { styleContext } from './project-style';
 import { adviceCall, adviceLauncher, canAdvise } from './advice-call';
 import { readProjectReadmeContext } from './project-context';
 import { removeFolder } from './remove-folder';
@@ -67,6 +68,7 @@ export async function proposeCardWireframe(
       `Card title: ${JSON.stringify(card.title)}`,
       `Card description: ${JSON.stringify(card.description.slice(0, 8_000))}`,
       approvedDesignContext(store, key.projectId),
+      styleContext(store, key.projectId, key.cardId),
     ].join('\n\n');
     const call = adviceCall(agent, launcher, directory, schema, settings);
     await execute({ ...call, stdin: prompt });
