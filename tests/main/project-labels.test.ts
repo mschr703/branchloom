@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
+import { shareProjectLabels } from '../../src/main/project-labels';
 import { StudioStore } from '../../src/main/store';
 import { PROJECT_LABEL_LIMIT, PROJECT_LABEL_REFUSED, type ProjectLabel } from '../../src/shared/project-labels';
 
@@ -137,4 +138,15 @@ it('carries names and colors in the project package', () => {
   const labels = f.store.snapshot(copy.id).projectLabels!;
   expect(labels.map(item => [item.name, item.color, item.cards])).toEqual([['Bug', 'red', 1], ['Unused', 'blue', 0]]);
   expect(labels[0]!.id).not.toBe(f.label('Bug').id);
+});
+
+it('lists the labels of an imported project for everyone, except for names nobody may share', () => {
+  const f = setup(), kept = f.add('Ship', 'green');
+  shareProjectLabels(f.store.db, f.projectId, [{ name: 'Stage', color: 'red' }, { name: 'stage', color: 'blue' }, { name: 'password=geheim1234', color: 'pink' }, { name: 'ship', color: 'lilac' }]);
+  expect(f.labels().map(item => [item.name, item.color, item.shared])).toEqual([['Ship', 'green', true], ['Stage', 'red', true]]);
+  expect(f.label('Ship').id).toBe(kept.id);
+  const more = Array.from({ length: PROJECT_LABEL_LIMIT }, (_, index) => ({ name: `Zone ${index}`, color: 'default' as const }));
+  shareProjectLabels(f.store.db, f.projectId, more);
+  expect(f.labels()).toHaveLength(PROJECT_LABEL_LIMIT);
+  expect(f.labels().every(item => item.shared)).toBe(true);
 });

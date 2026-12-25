@@ -823,3 +823,70 @@ it.each(['server without references', 'first reference'])('can release an interr
   await manager.cancel(ready(again.previewId));
   expect(manager.pending()).toEqual([]);
 });
+
+/** Two labels hang on cards, only the first has a color. The last one hangs nowhere. */
+function labelled() {
+  const f = fixture(), { projectId } = f.scope;
+  f.store.updateCard({ id: f.primary.id, labels: ['Stage', 'Food'] });
+  for (const [name, color] of [['Stage', 'red'], ['Unused', 'blue']] as const) {
+    const known = f.store.snapshot(projectId).projectLabels!.find(label => label.name === name);
+    f.store.saveProjectLabel({ projectId, id: known?.id ?? null, name, color, revision: known?.revision ?? null });
+  }
+  const plans = () => f.cloud.importPlan.mock.calls.flatMap(([, data]) => 'plan' in data ? [data] : []);
+  const ready = (previewId: string) => ({ ...f.scope, previewId, confirmed: true as const });
+  return { ...f, plans, ready };
+}
+
+it('sends the colors of labels that hang on cards, and only to a server that takes them', async () => {
+  for (const version of [undefined, 1] as const) {
+    const f = labelled(), plain = snapshotTeamPlan(f.store, f.scope.projectId, { includeIds: [] }).plan;
+    expect(plain.cards[0]!.labels).toEqual(['Stage', 'Food']);
+    expect(plain).not.toHaveProperty('labels');
+    if (version) f.directory.labelImportVersion = version;
+    await f.manager.confirm(f.ready((await f.manager.preview(f.scope)).previewId));
+    const [{ plan }] = f.plans() as [ImportTeamPlan];
+    expect(JSON.stringify(plan)).toBe(JSON.stringify({ ...plain, ...(version && { labels: [{ name: 'Stage', color: 'red' }] }) }));
+  }
+});
+
+it('keeps the request the same while no label has a color', async () => {
+  const f = fixture();
+  f.store.updateCard({ id: f.primary.id, labels: ['Food'] });
+  const plain = JSON.stringify(snapshotTeamPlan(f.store, f.scope.projectId, { includeIds: [] }).plan);
+  f.directory.labelImportVersion = 1;
+  await f.manager.confirm({ ...f.scope, previewId: (await f.manager.preview(f.scope)).previewId, confirmed: true });
+  expect(JSON.stringify((f.cloud.importPlan.mock.calls[0]![1] as ImportTeamPlan).plan)).toBe(plain);
+});
+
+it('goes on with a request that an earlier version sent without colors', async () => {
+  const f = labelled();
+  f.cloud.importPlan.mockRejectedValueOnce(Error('CLOUD_UNAVAILABLE'));
+  await expect(f.manager.confirm(f.ready((await f.manager.preview(f.scope)).previewId))).rejects.toThrow('CLOUD_UNAVAILABLE');
+  f.directory.labelImportVersion = 1;
+  const manager = f.restart(), again = await manager.preview(f.scope);
+  expect(again).toMatchObject({ canCancel: true, pendingChanges: false });
+  await manager.confirm(f.ready(again.previewId));
+  expect(f.plans()[1]).toEqual(f.plans()[0]);
+});
+
+it('can release an interrupted transfer when the server no longer takes the colors', async () => {
+  const f = labelled();
+  f.directory.labelImportVersion = 1;
+  f.cloud.importPlan.mockRejectedValueOnce(Error('CLOUD_UNAVAILABLE'));
+  await expect(f.manager.confirm(f.ready((await f.manager.preview(f.scope)).previewId))).rejects.toThrow('CLOUD_UNAVAILABLE');
+  delete f.directory.labelImportVersion;
+  const manager = f.restart(), again = await manager.preview(f.scope);
+  expect(again).toMatchObject({ canCancel: true, pendingChanges: true });
+  await manager.cancel(f.ready(again.previewId));
+  expect(manager.pending()).toEqual([]);
+});
+
+it('asks for a new look when the server changes its mind about colors in between', async () => {
+  const f = labelled();
+  f.directory.labelImportVersion = 1;
+  const { previewId } = await f.manager.preview(f.scope);
+  delete f.directory.labelImportVersion;
+  await expect(f.manager.confirm(f.ready(previewId))).rejects.toThrow('PLAN_CHANGED');
+  expect(f.plans()).toEqual([]);
+  expect(f.manager.pending()).toEqual([]);
+});

@@ -4,13 +4,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { referenceIds } from '../../src/main/card-reference-lock';
+import { teamLabelCatalog } from '../../src/main/team-labels';
 
 vi.mock('electron', () => { throw new Error('Coordinator imported the desktop browser.'); });
 vi.mock('node-pty', () => { throw new Error('Coordinator imported the desktop terminal.'); });
 
 it('can load the coordinator and open its database without a desktop runtime', async () => {
   const { COORDINATOR_API_VERSION, StudioStore, DatabaseSync, checkedSharedPlan, teamTemplateLimit, whiteboardLevelsFit,
-    markCardReferences } = await import('../../src/main/coordinator-runtime');
+    markCardReferences, shareProjectLabels } = await import('../../src/main/coordinator-runtime');
   expect(teamTemplateLimit).toBe(100);
   expect(checkedSharedPlan).toBeTypeOf('function');
   expect(whiteboardLevelsFit({ nodes: [], sections: [{ id: 'area', boardId: 'missing' }], edges: [], lines: [] })).toBe(false);
@@ -26,6 +27,8 @@ it('can load the coordinator and open its database without a desktop runtime', a
     const [glossary] = ['Glossary', 'Task'].map(title => store.createCard({ projectId, columnId, title, description: '' }).id);
     markCardReferences({ db: store.db }, [glossary!]);
     expect(referenceIds(store.db, projectId)).toEqual([glossary]);
+    shareProjectLabels(store.db, projectId, [{ name: 'Stage', color: 'red' }]);
+    expect(teamLabelCatalog(store.db, projectId, true)).toMatchObject([{ name: 'Stage', color: 'red', cards: 0 }]);
   } finally { store.close(); }
 });
 

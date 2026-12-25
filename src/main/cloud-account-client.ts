@@ -82,7 +82,8 @@ function projectDirectory(value: unknown, owner: TeamConnectionSecret): TeamProj
     ...(value.importVersion === 1 ? { importVersion: 1 } : {}),
     ...(value.importVersion === 1 && value.workflowImportVersion === 1 ? { workflowImportVersion: 1 } : {}),
     ...(value.importVersion === 1 && value.levelImportVersion === 1 ? { levelImportVersion: 1 } : {}),
-    ...(value.importVersion === 1 && value.referenceImportVersion === 1 ? { referenceImportVersion: 1 } : {}) };
+    ...(value.importVersion === 1 && value.referenceImportVersion === 1 ? { referenceImportVersion: 1 } : {}),
+    ...(value.importVersion === 1 && value.labelImportVersion === 1 ? { labelImportVersion: 1 } : {}) };
 }
 
 export class CloudAccountClient {

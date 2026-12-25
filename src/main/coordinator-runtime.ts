@@ -13,5 +13,6 @@ export { addTeamProject, claimTeamMemberInvite, setTeamProjectAccess, teamMember
 export { setTeamMemberCodeAccess } from './team-code-access';
 export { assertHostedOwnerSecret } from './team-hosted-owner-secret';
 export { markCardReferences } from './card-reference';
+export { shareProjectLabels } from './project-labels';
 export { checkedSharedPlan, libraryLimit as teamTemplateLimit } from '../shared/team-workflow-plan';
 export { whiteboardLevelsFit } from '../shared/whiteboard-levels';

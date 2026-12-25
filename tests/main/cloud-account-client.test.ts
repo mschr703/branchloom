@@ -332,7 +332,7 @@ it('requires explicit v1 template support and the exact template receipt count o
   expect(JSON.parse(String(request.mock.lastCall?.[1].body))).toEqual(data);
 });
 
-it.each(['levelImportVersion', 'referenceImportVersion'] as const)('takes %s only from a server that declares exactly its first version', async key => {
+it.each(['levelImportVersion', 'referenceImportVersion', 'labelImportVersion'] as const)('takes %s only from a server that declares exactly its first version', async key => {
   const { client, request, scope, directory } = await projectOwner();
   for (const version of [undefined, true, '1', 2, 1]) {
     request.mockResolvedValueOnce(Response.json({ ...directory, importVersion: 1, [key]: version }));

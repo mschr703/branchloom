@@ -21,7 +21,7 @@ type Pending = { requestId: string; workspaceId: string; memberId: string; diges
 type Selection = DraftSelection & { templates: TransferTemplateRef[] };
 type Snapshot = TeamPlanSnapshot & { templatePreview?: TransferTemplates; changed?: boolean };
 type Proposal = { scope: TransferSource; digest: string; prior?: TransferReceipt; expires: number;
-  git: string; pendingId?: string; canConfirm: boolean; selection: Selection; levels: boolean; marked: boolean; context?: string };
+  git: string; pendingId?: string; canConfirm: boolean; selection: Selection; levels: boolean; marked: boolean; colored: boolean; context?: string };
 type Remote = Pick<CloudAccountClient, 'teamProjectDirectory' | 'importPlan' | 'cancelImport'>;
 type Device = Pick<TeamMemberDevice, 'checkout' | 'setCheckout'>;
 type ContextRemote = Pick<TeamRemoteClient, 'takesAgentContext' | 'giveAgentContext'>;
@@ -60,7 +60,9 @@ function checkReceipt(receipt: TransferReceipt, digest: string, count: number) {
 /** What this plan holds and the server cannot take over. */
 const missing = (plan: TeamPlan, directory: TeamProjectDirectory) =>
   plan.version === 2 && directory.levelImportVersion !== 1 ? 'PLAN_SUBBOARDS'
-    : plan.references && directory.referenceImportVersion !== 1 ? 'PLAN_REFERENCES' : undefined;
+    : plan.references && directory.referenceImportVersion !== 1 ? 'PLAN_REFERENCES'
+      // Without the colors it could still go there, but that is not the plan somebody confirmed.
+      : plan.labels && directory.labelImportVersion !== 1 ? 'PLAN_CHANGED' : undefined;
 
 function summarize(plan: TeamPlan) {
   const criteria = plan.cards.reduce((total, c) => total + c.criteria.length, 0);
@@ -179,9 +181,9 @@ export class TeamPlanTransfer {
     return result;
   }
 
-  private snapshot(projectId: string, selection: Selection, levels: boolean, marked: boolean, preview?: { inspect?: TransferTemplateRef }): Snapshot {
+  private snapshot(projectId: string, selection: Selection, levels: boolean, marked: boolean, colored: boolean, preview?: { inspect?: TransferTemplateRef }): Snapshot {
     return this.store.db.transaction(() => {
-      const base = snapshotTeamPlan(this.store, projectId, selection, levels, marked);
+      const base = snapshotTeamPlan(this.store, projectId, selection, levels, marked, colored);
       if (base.blocked || (!selection.templates.length && (!preview || !base.workflow?.templates))) return base;
       return { ...base, ...projectTemplates(this.store.db, projectId, base.plan, selection.templates, !!selection.recovering, preview) };
     }).deferred();
@@ -216,7 +218,13 @@ export class TeamPlanTransfer {
     if (this.sending.has(projectId) || this.existing(scope)?.requestId !== previous?.requestId) return stale();
     // An interrupted transfer is compared in full, so it can be released even if the server no longer takes all of it.
     const levels = directory.levelImportVersion === 1 || !!previous, marked = directory.referenceImportVersion === 1 || !!previous;
-    const snapshot = this.snapshot(projectId, selection, levels, marked, supported && !prior ? { inspect } : undefined);
+    const take = (colored: boolean) => this.snapshot(projectId, selection, levels, marked, colored, supported && !prior ? { inspect } : undefined);
+    let colored = directory.labelImportVersion === 1 || !!previous, snapshot = take(colored);
+    // The open request may have gone out without colors. Then it goes on just as it was.
+    if (previous && snapshot.plan.labels && fingerprint(snapshot.plan) !== previous.digest) {
+      const plain = take(false);
+      if (fingerprint(plain.plan) === previous.digest) { colored = false; snapshot = plain; }
+    }
     const context = snapshot.blocked ? undefined : await this.context(projectId, scope);
     if (this.sending.has(projectId)) return stale();
     const unsupported = missing(snapshot.plan, directory);
@@ -233,7 +241,7 @@ export class TeamPlanTransfer {
     const canConfirm = !snapshot.blocked && !pendingChanges && (!!prior || used < directory.limit);
     if (canConfirm || canCancel) {
       this.proposals.set(previewId, { scope, digest, prior, expires: Date.now() + 300000, git: JSON.stringify(git),
-        pendingId: previous?.requestId, canConfirm, selection, levels, marked, ...(context?.supported && { context: context.digest }) });
+        pendingId: previous?.requestId, canConfirm, selection, levels, marked, colored, ...(context?.supported && { context: context.digest }) });
     }
     return { ...scope, previewId, name: prior?.name ?? snapshot.plan.name, used, limit: directory.limit, git,
       ...(canCancel ? { canCancel, pendingChanges } : {}),
@@ -297,7 +305,7 @@ export class TeamPlanTransfer {
       if (!prior && directory.projects.filter(p => !p.archived).length >= directory.limit) throw Error('CLOUD_FULL');
       const body = this.store.db.transaction((): ImportTeamPlan => {
         if (this.existing(scope)?.requestId !== previous?.requestId || proposal.expires <= Date.now()) return stale();
-        const { plan, blocked, changed } = this.snapshot(projectId, proposal.selection, proposal.levels, proposal.marked);
+        const { plan, blocked, changed } = this.snapshot(projectId, proposal.selection, proposal.levels, proposal.marked, proposal.colored);
         if (blocked || fingerprint(plan) !== proposal.digest || (changed && (!prior || input.retainLocalChanges !== true))) return stale();
         const unsupported = !prior && missing(plan, directory);
         if (unsupported) throw Error(unsupported);
@@ -326,7 +334,7 @@ export class TeamPlanTransfer {
       const created = verified.projects.find(p => p.id === receipt.id && !p.archived && !p.primary);
       if (!created || created.name !== receipt.name) return stale();
       this.store.db.transaction(() => {
-        const { plan, blocked, changed: edited } = this.snapshot(projectId, proposal.selection, proposal.levels, proposal.marked);
+        const { plan, blocked, changed: edited } = this.snapshot(projectId, proposal.selection, proposal.levels, proposal.marked, proposal.colored);
         if (blocked || fingerprint(plan) !== proposal.digest || this.existing(scope)?.requestId !== body.requestId ||
           (edited && (!prior || input.retainLocalChanges !== true))) return stale();
         const changed = this.store.db.prepare(`UPDATE project_team_transfers SET remote_id=?, transferred_at=?

@@ -4,6 +4,7 @@ import { checkDependencyGraph, openWorkflowDependencies } from './workflow-plan-
 import { chooseTeamPlan, type DraftSelection } from './team-plan-selection';
 import { referenceIds } from './card-reference-lock';
 import { cardLabels, cardPriority } from '../shared/card-metadata';
+import { labelKey, validLabelColor } from '../shared/project-labels';
 import { validCalendarDate } from '../shared/card-schedule';
 import { IDEA_NOTES_LIMIT } from '../shared/ideas';
 import { WHITEBOARD_MAX_POSITION, WHITEBOARD_MIN_WIDTH, WHITEBOARD_MAX_WIDTH, WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MAX_HEIGHT } from '../shared/whiteboard-geometry';
@@ -168,7 +169,14 @@ const fixedBoardsSql = `WITH RECURSIVE held(id) AS (
     WHERE e.project_id = @projectId AND e.plan_state = 'accepted' AND n.is_board = 1
   UNION SELECT n.board_id FROM held JOIN whiteboard_nodes n ON n.id = held.id WHERE n.board_id IS NOT NULL)`;
 
-function readPlan(store: StudioStore, projectId: string, selection: DraftSelection | undefined, levels: boolean, marked: boolean): TeamPlanSnapshot {
+/** Their names go along with the cards anyway. */
+function labelColors({ db }: StudioStore, projectId: string, cards: readonly PlanCard[]): NonNullable<TeamPlan['labels']> {
+  const used = new Set(cards.flatMap(card => card.labels.map(labelKey)));
+  return (db.prepare("SELECT name, color FROM project_labels WHERE project_id = ? AND color <> 'default' ORDER BY name_key").all(projectId) as NonNullable<TeamPlan['labels']>)
+    .filter(({ name, color }) => used.has(labelKey(name)) && validLabelColor(color));
+}
+
+function readPlan(store: StudioStore, projectId: string, selection: DraftSelection | undefined, levels: boolean, marked: boolean, colored: boolean): TeamPlanSnapshot {
   const { db } = store;
   valid(typeof projectId === 'string' && uuid.test(projectId));
   if (hasPendingWork(store, projectId)) throw new Error('PLAN_ACTIVE');
@@ -394,8 +402,9 @@ function readPlan(store: StudioStore, projectId: string, selection: DraftSelecti
     for (const pair of order) if (!existing.has(key(pair))) dependencies.push(pair);
     dependencies.sort((a, b) => key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0);
   }
+  const labels = colored ? labelColors(store, projectId, cards) : [];
   const full: TeamPlan = { version: nested ? 2 : 1, name, columns, cards, dependencies, ideas, sections, nodes, edges, lines,
-    ...(references.length && { references }) };
+    ...(references.length && { references }), ...(labels.length && { labels }) };
   checkLinks(full, cardMap);
   const { plan, choices } = selection ? chooseTeamPlan(full, selection, unsafe, attachments, fixedSections, fixedBoards)
     : { plan: full, choices: undefined };
@@ -416,6 +425,7 @@ function readPlan(store: StudioStore, projectId: string, selection: DraftSelecti
 
   // A blocked preview supports counting only. Discard all free text, including secondary matches.
   plan.name = '';
+  delete plan.labels;
   for (const column of columns) column.name = '';
   for (const card of cards) {
     card.title = card.description = '';
@@ -437,9 +447,9 @@ function readPlan(store: StudioStore, projectId: string, selection: DraftSelecti
 
 /** One read transaction pins both the activity check and every projected relation to the same revision. */
 export function snapshotTeamPlan(store: StudioStore, projectId: string, selection?: DraftSelection, levels = false,
-  marked = false): TeamPlanSnapshot {
+  marked = false, colored = false): TeamPlanSnapshot {
   try {
-    return store.db.transaction(() => readPlan(store, projectId, selection, levels, marked)).deferred();
+    return store.db.transaction(() => readPlan(store, projectId, selection, levels, marked, colored)).deferred();
   } catch (reason) {
     // Parsing and storage errors can quote local data. Only stable, public error codes cross this boundary.
     throw new Error(reason instanceof Error && ['PLAN_ACTIVE', 'PLAN_REFERENCES', 'PLAN_TRASH', 'PLAN_SUBBOARDS'].includes(reason.message) ? reason.message : 'PLAN_INVALID');

@@ -52,6 +52,19 @@ export function rememberLabels(db: Database.Database, projectId: string, names: 
   }
 }
 
+/** Lists the labels an imported project brings along, for everyone in its team. A name nobody may share only stays on its cards, and so do those beyond the limit. */
+export function shareProjectLabels(db: Database.Database, projectId: string, labels: readonly Pick<ProjectLabel, 'name' | 'color'>[]): void {
+  const share = db.prepare('UPDATE project_labels SET shared = 1 WHERE project_id = ? AND name_key = ?');
+  db.transaction(() => {
+    for (const { name, color } of labels) {
+      if (!validLabelColor(color)) throw Error(invalid);
+      if (!checkedTeamLabels([name])) continue;
+      rememberLabels(db, projectId, [name], color);
+      share.run(projectId, labelKey(name));
+    }
+  })();
+}
+
 export function projectLabelList(db: Database.Database, projectId: string): ProjectLabel[] {
   const uses = new Map<string, { cards: number; stored: number }>();
   const cards = db.prepare("SELECT labels_json, archived_at FROM cards WHERE project_id = ? AND labels_json <> '[]'")

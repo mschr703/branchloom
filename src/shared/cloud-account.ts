@@ -78,6 +78,8 @@ export interface TeamProjectDirectory {
   levelImportVersion?: 1;
   /** The import marks the cards a plan names as references. */
   referenceImportVersion?: 1;
+  /** The import takes the colors of the labels on the cards. */
+  labelImportVersion?: 1;
   limit: number;
   projects: Array<{
     id: string;

@@ -1,5 +1,6 @@
 import type { CardPriority, ColumnTint, WhiteboardChecklistItem, WhiteboardNodeShape } from './types';
 
+import type { LabelColor } from './project-labels';
 import type { AgentContext, AgentContextReceipt } from './team-agent-context';
 import type { WorkflowPlan } from './workflow-plan';
 
@@ -32,6 +33,8 @@ export interface TeamPlan {
   lines: Array<OnLevel & Stroke & { x1: number; y1: number; x2: number; y2: number }>;
   /** Cards of this plan that explain something. No agent may start them. Omitted without any, so such a plan stays the same byte for byte. */
   references?: string[];
+  /** The colors of labels that hang on these cards. Omitted without any, and for a server that does not take them. */
+  labels?: Array<{ name: string; color: LabelColor }>;
   /** Omit completely unless supported and explicitly selected. Never supply local profile fields. */
   workflowTemplates?: WorkflowPlan[];
 }
