@@ -301,6 +301,23 @@ describe('the project folder', () => {
     expect(folderOccupied(f.store.db, f.root)).toBe(false);
   });
 
+  it('says that nothing was taken back when Git cannot write a file, and that nothing was adopted on the way back', async () => {
+    const f = setup({ 'garden.txt': 'gate\npath\npond\n', 'lamp.old': 'off\n', '.gitattributes': 'lamp.old filter=old\nlamp.new filter=new\n' });
+    const id = await f.adopted('Lamp', { 'garden.txt': 'gate\npath\npond\nlamp\n', 'lamp.old': null, 'lamp.new': 'on\n' });
+    const state = () => [f.head(), ...['garden.txt', 'lamp.old', 'lamp.new'].map(name => f.read(name))];
+    /** Git cannot write this file, as if a program was in the way. */
+    const hold = (name: string, on: boolean) => { for (const [key, value] of [['clean', 'cat'], ['smudge', on ? 'exit 1' : 'cat'], ['required', 'true']]) git(f.repo, 'config', `filter.${name}.${key}`, value!); };
+    for (const [name, said] of [['old', 'Zurückgenommen wurde nichts.'], ['new', 'Übernommen wurde nichts.']] as const) {
+      const before = state();
+      hold(name, true);
+      expect(() => f.undo(id)).toThrow(`Git konnte nicht alle Dateien in den Projektordner schreiben. Vielleicht benutzt gerade ein Programm eine davon. ${said}`);
+      expect(state()).toEqual(before);
+      hold(name, false);
+      f.undo(id);
+      expect(state().slice(1)).toEqual(name === 'old' ? ['gate\npath\npond\n', 'off\n', null] : ['gate\npath\npond\nlamp\n', null, 'on\n']);
+    }
+  });
+
   it('waits while another window brings a card into the project', async () => {
     const f = setup(), id = await f.adopted('Shed', { 'shed.txt': 'shed\n' }), other = f.card('Bench');
     f.work(other, { 'bench.txt': 'bench\n' }); enqueueIntegration(f.store, other);

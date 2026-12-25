@@ -6,7 +6,7 @@ import { CardChanges } from '../../src/renderer/components/CardChanges';
 import { ResultAdoption } from '../../src/renderer/components/ResultChanges';
 import { mergeLines } from '../../src/renderer/components/AdoptionBar';
 import { adoptionText } from '../../src/renderer/components/adoption-language';
-import { NOT_WRITTEN, OPEN_OVERLAP } from '../../src/main/open-project-files';
+import { NOT_TAKEN_BACK, NOT_WRITTEN, OPEN_OVERLAP } from '../../src/main/open-project-files';
 import { coreFailure } from '../../src/renderer/phrase-book';
 import { obstacleOf } from '../../src/renderer/use-adoption';
 import type { CardDiffPreview, CardMerge } from '../../src/shared/diff-review';
@@ -564,8 +564,10 @@ describe('what is in the way', () => {
     const several = inTheWay.replace('src/beds.ts', 'a.txt, Notizen/äö.txt, b.txt und 4 weitere');
     expect(coreFailure('de', inTheWay)).toBe(inTheWay);
     expect(coreFailure('en', several)).toBe('The result would overwrite your own changes in the project folder: a.txt, Notizen/äö.txt, b.txt and 4 more.');
-    for (const language of ['en', 'fr', 'zh-CN', 'ru'] as const) for (const text of [inTheWay, several, NOT_WRITTEN, OPEN_OVERLAP, 'Übernommen wurde nichts, aber diese Dateien im Projektordner sind jetzt anders als vorher: a.txt.'])
+    const left = (what: string, files: string) => `${what} wurde nichts, aber diese Dateien im Projektordner sind jetzt anders als vorher: ${files}.`;
+    for (const language of ['en', 'fr', 'zh-CN', 'ru'] as const) for (const text of [inTheWay, several, NOT_WRITTEN, NOT_TAKEN_BACK, OPEN_OVERLAP, ...['Übernommen', 'Zurückgenommen'].flatMap(what => [left(what, 'a.txt'), left(what, 'a.txt, b.txt, c.txt und 2 weitere')])])
       expect(coreFailure(language, text), `${language}: ${text}`).not.toMatch(/würde|konnte|weitere|wurde/);
+    expect(coreFailure('en', NOT_TAKEN_BACK)).toBe('Git could not write all files into the project folder. A program may be using one of them right now. Nothing was taken back.');
   });
 
   it('does not repeat an old reason when the card is opened again', async () => {

@@ -38,6 +38,7 @@ export const RESULT_NOT_THERE = 'Git did not leave the project at the adopted st
 const UNSAVED = 'Worktree hat nicht committete Änderungen.';
 const ATTRIBUTES = 'Member integration cannot apply changed Git attributes or module configuration in this preview.';
 const DRIVERS = 'Member result paths select a Git filter or merge driver.';
+const AGENT_THERE = 'Im Projektordner arbeitet gerade ein Agent. Danach geht es.';
 /** Enough for the suite of a normal project. Whoever does not want to wait stops it. */
 const TEST_TIMEOUT_MS = 10 * 60_000;
 const MAX_NAMED = 100;
@@ -295,7 +296,8 @@ export class TeamResultAdoption {
       const token = sha(JSON.stringify([input.workspaceId, input.projectId, input.cardId, input.transferId ?? input.runId, root, branch, target, head, joined.conflicts.length ? joined.conflicts : joined.tree]));
       const test = adopted || joined.conflicts.length ? null : this.testOf(input, git, target, joined.tree, token);
       const kept = adopted ? [] : openFiles(root);
-      const blocker = adopted ? null : open?.blocker ?? blockerOf(root, kept, branch, git, source, target, joined);
+      // First, because what an agent has open there would look like changes of the owner.
+      const blocker = adopted ? null : this.given.occupied(root) ? { reason: AGENT_THERE, files: [] } : open?.blocker ?? blockerOf(root, kept, branch, git, source, target, joined);
       const look: TeamResultLook = { ...view, from: range[0]!, head: readCommit(diff, head).head, fingerprint: sha(token + raw), files: withSizes(diff, range, files), token, adopted, branch,
         joined: joined.joined, conflicts: joined.conflicts, blocker, test, ...(!adopted && !test && otherScripts(git, joined.tree) && { others: true }), ...(kept.length > 0 && { openFiles: true }) };
       return { look, out: out.some(row => row.result_head === head), answer: work(look, diff, range, place, { ...source, head }, joined, settings) };

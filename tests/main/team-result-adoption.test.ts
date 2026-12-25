@@ -121,6 +121,24 @@ it('says which commits went into the project, once and only after they are there
   expect(f.adopted).toHaveBeenCalledOnce();
 });
 
+it('waits for an agent that works in the project folder', async () => {
+  const f = await team(), { target, head } = await f.handOver({ 'game.txt': lines({ 3: 'jump' }) }), { token } = await f.adoption.look(target), there = 'Im Projektordner arbeitet gerade ein Agent. Danach geht es.';
+  f.state.occupied = true;
+  // What it has open belongs to it, so the owner is not told about own changes.
+  writeFileSync(join(f.project, 'game.txt'), lines({ 9: 'half done' }));
+  const before = snapshot(f.project);
+  expect(await f.adoption.look(target)).toMatchObject({ token, blocker: { reason: there, files: [] } });
+  // It can also begin after somebody looked.
+  await expect(f.adoption.adopt({ ...target, token, confirm: true, untested: true })).rejects.toThrow(there);
+  expect(snapshot(f.project)).toBe(before); expect(f.text('game.txt')).toBe(lines({ 9: 'half done' })); expect(f.results[0]!.decision).toBeNull();
+
+  git(f.project, 'checkout', '-q', '--', 'game.txt'); f.state.occupied = false;
+  expect(await f.adoption.look(target)).toMatchObject({ token, blocker: null });
+  expect(await f.adoption.adopt({ ...target, token, confirm: true, untested: true })).toMatchObject({ commit: head });
+  f.state.occupied = true;
+  expect(await f.adoption.look(target)).toMatchObject({ adopted: true, blocker: null });
+});
+
 it('joins both states when the project went on, and shows only what is new in the project', async () => {
   const f = await team(), { target, head } = await f.handOver({ 'game.txt': lines({ 3: 'jump' }) });
   const mine = commit(f.project, { 'game.txt': lines({ 25: 'mine' }), 'own.txt': 'own\n' }), before = snapshot(f.project);

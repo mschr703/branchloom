@@ -168,7 +168,7 @@ export function moveWithout(change: Change, input: { token: string; confirm: tru
     if (without(git, head, span).tree !== tree) throw new Error(TAKE_BACK_MOVED);
     const message = way === 'back' ? `Revert "${title}"\n\nThis takes the changes up to ${span[1]} out again.` : `Reapply "${title}"\n\nThis brings the changes back that ${span[1]} took out.`;
     const commit = line(git, ...namedBy(git), 'commit-tree', tree, '-p', head, '-m', message), settled = note(head, commit);
-    try { withoutHooks(options => moveForward(root, head, commit, args => git([...options, ...args]))); }
+    try { withoutHooks(options => moveForward(root, head, commit, args => git([...options, ...args]), way)); }
     catch (error) { if (!settled()) throw error; }
     if (!settled()) throw new Error(NOT_GIT);
     evidence.delete(look.token);

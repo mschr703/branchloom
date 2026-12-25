@@ -281,6 +281,28 @@ it('names conflicts and what is in the way, and offers nothing that would fail',
   expect(button('Übernehmen')).toBeUndefined();
 });
 
+it('waits for an agent in the project folder and says so in every language', async () => {
+  const there = 'Im Projektordner arbeitet gerade ein Agent. Danach geht es.', busy = look({ blocker: { reason: there, files: [] } });
+  studio.openTeamResult!.mockResolvedValue(busy);
+  await show();
+  expect(said()).toBe(there); expect(button('Übernehmen')).toBeUndefined();
+  studio.openTeamResult!.mockResolvedValue(look({ test: null }));
+  await press('Erneut prüfen');
+  // It began while the question was open.
+  studio.adoptTeamResult!.mockRejectedValueOnce(failure(there));
+  await press('Übernehmen'); await press('Geprüft, jetzt übernehmen');
+  expect(host.querySelector('.inline-error')?.textContent).toBe(there);
+  await press('Geprüft, jetzt übernehmen');
+  expect(said()).toContain('Ins Projekt übernommen'); expect(host.querySelector('.inline-error')).toBeNull();
+
+  studio.openTeamResult!.mockResolvedValue(busy);
+  for (const [language, text] of [['en', 'An agent is working in the project folder right now.'], ['fr', 'Un agent travaille en ce moment dans le dossier du projet.'], ['zh-CN', '智能体正在项目文件夹中工作'], ['ru', 'В папке проекта сейчас работает агент.']] as const) {
+    act(() => root.unmount()); root = createRoot(host);
+    await act(async () => root.render(<UiLanguageContext value={language}><TeamResultAdoption target={target} name="Nino" declined={false} active offline={false} onDecided={decided} /></UiLanguageContext>));
+    expect(said()).toContain(text);
+  }
+});
+
 it('says that open files in the project stay, and that the test did not see them', async () => {
   studio.openTeamResult!.mockResolvedValue(look({ openFiles: true, test: tested('passed') }));
   await show(); await press('Übernehmen');

@@ -8,7 +8,9 @@ const OVERLAP = 'Das Ergebnis würde eigene Änderungen im Projektordner übersc
 /** For places that show the names themselves, or that must not pass them on. */
 export const OPEN_OVERLAP = `${OVERLAP}.`;
 export const NOT_WRITTEN = 'Git konnte nicht alle Dateien in den Projektordner schreiben. Vielleicht benutzt gerade ein Programm eine davon. Übernommen wurde nichts.';
+export const NOT_TAKEN_BACK = 'Git konnte nicht alle Dateien in den Projektordner schreiben. Vielleicht benutzt gerade ein Programm eine davon. Zurückgenommen wurde nichts.';
 const LEFT = 'Übernommen wurde nichts, aber diese Dateien im Projektordner sind jetzt anders als vorher';
+const LEFT_BACK = 'Zurückgenommen wurde nichts, aber diese Dateien im Projektordner sind jetzt anders als vorher';
 const MAX_NAMED = 100;
 
 const naming = (reason: string, files: string[]) => {
@@ -105,9 +107,9 @@ function unseen(root: string, changes: Change[]): string[] {
 /**
  * Moves the branch of the project forward, and nothing but that. Open files stay as they are, because nothing here writes one of them.
  * Git moves the branch only after all files are written. If it has to stop before, for example because a program holds one of them,
- * the project would be left between both states, so what Git had written goes back.
+ * the project would be left between both states, so what Git had written goes back. With `back` the step takes an adopted result out again.
  */
-export function moveForward(root: string, from: string, to: string, merge: (args: string[]) => void): void {
+export function moveForward(root: string, from: string, to: string, merge: (args: string[]) => void, way?: 'back' | 'again'): void {
   const changes = changesBetween(root, from, to), files = overlap(root, openFiles(root), changes);
   if (files.length) throw new Error(overlapReason(files));
   // A stash would bring open files back without what was staged.
@@ -116,7 +118,8 @@ export function moveForward(root: string, from: string, to: string, merge: (args
     if (git(root, ['rev-parse', 'HEAD']).trim() !== from) throw cause;
     putBack(root, changes);
     const left = overlap(root, openFiles(root), changes);
-    throw new Error(left.length ? naming(LEFT, left) : NOT_WRITTEN, { cause });
+    const [some, none] = way === 'back' ? [LEFT_BACK, NOT_TAKEN_BACK] : [LEFT, NOT_WRITTEN];
+    throw new Error(left.length ? naming(some, left) : none, { cause });
   }
 }
 

@@ -7,7 +7,7 @@ import { divergentIntegration, joinDivergentIntegration } from '../../src/main/d
 import { ensureCardWorktree, reviewCardWorktree } from '../../src/main/git-worktree';
 import { attestIntegrationReview, integrationEvidence, runIntegrationTest, setIntegrationTestScript } from '../../src/main/integration-evidence';
 import { advanceAutomaticIntegrations, approveIntegration, enqueueIntegration, prepareIntegration, setIntegrationPolicy } from '../../src/main/integration-queue';
-import { moveForward, NOT_WRITTEN } from '../../src/main/open-project-files';
+import { moveForward, NOT_TAKEN_BACK, NOT_WRITTEN } from '../../src/main/open-project-files';
 import { removeFolder } from '../../src/main/remove-folder';
 import { StudioStore } from '../../src/main/store';
 import { openWork } from './open-work';
@@ -209,6 +209,13 @@ describe('a step that Git cannot finish', () => {
     expect([existsSync(join(repo, 'fresh/deep')), readFileSync(join(repo, 'fresh/own.txt'), 'utf8')]).toEqual([false, 'mine\n']);
     write(repo, { 'fresh/own.txt': null, 'result.txt': null });
     expect(work()).toEqual(before);
+  }, 240_000);
+
+  it('names a step that takes something out as what it is', () => {
+    const { repo, start: from, head } = world(result, start), stop = (files: Record<string, string>) => () => { write(repo, files); throw new Error('synthetic stop'); };
+    expect(() => moveForward(repo, from, head, stop({}), 'back')).toThrow(NOT_TAKEN_BACK);
+    expect(() => moveForward(repo, from, head, stop({ 'result.txt': 'saved by an editor just now\n' }), 'back'))
+      .toThrow('Zurückgenommen wurde nichts, aber diese Dateien im Projektordner sind jetzt anders als vorher: result.txt.');
   }, 240_000);
 
   it('leaves nothing marked as changed where Git turns line ends around, as Git for Windows does', () => {
