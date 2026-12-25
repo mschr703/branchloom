@@ -7,6 +7,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { TeamChatChannel } from './TeamChatChannel';
 import type { TeamTopicFocus } from './TeamProjectDiscussion';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
+import type { TeamPresenceMember } from '../../shared/team-presence';
 import type { ManagerNavigate } from './ManagerNavigation';
 import { useTeamManagerDeputy } from './TeamManagerDeputy';
 import type { ResultWay } from '../chat-card-state';
@@ -38,6 +39,8 @@ interface Props {
   onManagerNavigate?: ManagerNavigate;
   /** Opens the private conversation with the manager. */ onAskPrivately?: (question: string, cardId: string | null) => void;
   onOpenCard?: OpenChatCard;
+  /** Who has this project in front of them. Undefined while nobody knows. */
+  viewers?: readonly TeamPresenceMember[];
   /** Shows only the conversation of this card, inside the card itself. */
   onlyCard?: string;
   /** Leads from the card to the whole team chat. Unsent text goes along. */
@@ -45,7 +48,7 @@ interface Props {
 }
 
 /** Never resolve a remote project through a potentially unrelated local project with the same ID. */
-export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedWorkspaceId, expectedMemberId, active, focusTopic, onDeviceManager, onPrivateChange, onOpenCard, onPrivateWork, onManagerNavigate, onAskPrivately, onQuestionWork, onDraftWork, onBoardDiscussion, onlyCard, onOpenChat }: Props) {
+export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedWorkspaceId, expectedMemberId, active, focusTopic, onDeviceManager, onPrivateChange, onOpenCard, onPrivateWork, onManagerNavigate, onAskPrivately, onQuestionWork, onDraftWork, onBoardDiscussion, viewers, onlyCard, onOpenChat }: Props) {
   const language = useUiLanguage();
   const t = projectChatText[language];
   const [access, setAccess] = useState<Access | null>(null);
@@ -184,7 +187,7 @@ export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedWork
         deviceDeputy={deputy.acting} deviceMode={remoteWorkspaceId && access.deviceEligible ? (onPrivateChange ? 'inline' : 'manage') : undefined}
         deviceDeputyRevision={deputy.acting ? deputy.current?.revision : undefined}
         onDeviceManager={onDeviceManager} onPrivateChange={onPrivateChange}
-        onRecheck={() => setRetry(value => value + 1)} onOpenCard={onOpenCard} onlyCard={onlyCard} onOpenChat={onOpenChat}
+        onRecheck={() => setRetry(value => value + 1)} onOpenCard={onOpenCard} viewers={viewers} onlyCard={onlyCard} onOpenChat={onOpenChat}
         topicCards={access.topicCards} active={active && !loading} />
     </div>}
   </section>;

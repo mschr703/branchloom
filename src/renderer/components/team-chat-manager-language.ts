@@ -4,6 +4,7 @@ import { phraseBook } from '../phrase-book';
 export const chatManagerText = phraseBook({
   'liest mit': ['reads along', 'suit la discussion', '正在关注聊天', 'читает чат'],
   'liest mit, solange Branchloom bei {0} offen ist': ['reads along while Branchloom is open with {0}', 'suit la discussion tant que Branchloom est ouvert chez {0}', '在 {0} 打开 Branchloom 期间关注聊天', 'читает чат, пока у {0} открыт Branchloom'],
+  '{0} ist gerade nicht hier. Die Antwort kann später kommen.': ['{0} is not here right now. The answer may come later.', '{0} n’est pas là pour le moment. La réponse peut arriver plus tard.', '{0} 目前不在。回答可能会晚一些。', '{0} сейчас не здесь. Ответ может прийти позже.'],
   'Mitlesen lassen': ['Let it read along', 'Le laisser suivre', '让其关注聊天', 'Пусть читает чат'],
   'Ausschalten': ['Switch off', 'Désactiver', '关闭', 'Выключить'],
   'Abbrechen': ['Cancel', 'Annuler', '取消', 'Отмена'],

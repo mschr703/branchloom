@@ -12,7 +12,7 @@ vi.mock('../../src/renderer/components/TeamPresenceReporter', () => ({ TeamPrese
 let openItem: (item: EventNoticeTarget) => void;
 vi.mock('../../src/renderer/components/NotificationCenter', () => ({ NotificationCenter: (props: { onOpenItem: typeof openItem }) => { openItem = props.onOpenItem; return null; } }));
 
-async function setup(projects = [{ id: 'project', name: 'Plan' }]) {
+async function setup(projects = [{ id: 'project', name: 'Plan' }], api = {}) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   Element.prototype.scrollIntoView = vi.fn();
   const confirm = vi.fn(() => false);
@@ -45,7 +45,7 @@ async function setup(projects = [{ id: 'project', name: 'Plan' }]) {
     pendingTeamProjectMessages: async () => [], postTeamProjectMessage, cloudPrivateChat,
     teamProjectPresence: async () => [], setTeamProjectPresence: async () => [],
     agentQuestionDecisionCount: async () => 0, reviewInboxItems: async () => ({ items: [], hasMore: false }),
-    onSessionEvent: () => () => undefined, onBrowserSearchShortcut: () => () => undefined,
+    onSessionEvent: () => () => undefined, onBrowserSearchShortcut: () => () => undefined, ...api,
   });
   const host = document.createElement('div');
   document.body.append(host);
@@ -90,6 +90,12 @@ it('opens with the conversation of the whole team', async () => {
   await f.click('.project-chat-launcher');
   await f.settle(() => f.visible(privateField));
   expect(f.host.querySelector('.project-chat-scope [aria-current=page]')!.textContent).toBe('Manager');
+});
+
+it('says above the team chat that the owner does not have the project open right now', async () => {
+  const f = await setup(undefined, { teamProjectMembers: async () => [{ id: 'me', displayName: 'Noa', role: 'editor' }, { id: 'boss', displayName: 'Mara', role: 'owner' }] });
+  await f.settle(() => f.host.querySelector('.team-manager-away'));
+  expect(f.host.querySelector('.team-manager-away')!.textContent).toContain('Mara');
 });
 
 it('leads from the notice about a look of the manager to the team chat, also from the private tab', async () => {

@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
-import { useVisibleTeamPresence } from '../../src/renderer/use-visible-team-presence';
+import { useMemberAway, useVisibleTeamPresence } from '../../src/renderer/use-visible-team-presence';
 import type { TeamPresenceMember } from '../../src/shared/team-presence';
 
 let clean: () => Promise<void>;
@@ -112,4 +112,29 @@ it('does not renew the editing claim when the next request stalls', async () => 
   expect(rows()).toEqual([member]);
   await tick(5_000);
   expect(rows()).toEqual([]);
+});
+
+it('calls somebody away only after a while, because another window may just be in front', async () => {
+  const { member, render, tick } = setup();
+  await render();
+  const host = document.body.appendChild(document.createElement('div')), root = createRoot(host);
+  function Away({ members, id = 'peer' }: { members?: TeamPresenceMember[]; id?: string }) { return <span>{String(useMemberAway(id, members))}</span>; }
+  const show = async (members?: TeamPresenceMember[], id?: string) => { await act(async () => root.render(<Away members={members} id={id} />)); return host.textContent; };
+  // Nobody has looked yet, and then the first look finds nobody.
+  expect(await show()).toBe('false');
+  expect(await show([])).toBe('true');
+  expect(await show([member])).toBe('false');
+  expect(await show([])).toBe('false');
+  await tick(20_000);
+  expect(await show([member])).toBe('false');
+  expect(await show([])).toBe('false');
+  await tick(30_000);
+  expect(host.textContent).toBe('true');
+  // A hidden window does not look. What it finds afterwards counts at once.
+  expect(await show()).toBe('true');
+  expect(await show([member])).toBe('false');
+  expect(await show()).toBe('false');
+  expect(await show([])).toBe('true');
+  await act(async () => root.unmount());
+  host.remove();
 });

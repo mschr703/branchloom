@@ -97,6 +97,8 @@
 }
 .team-discussion-main > .team-discussion-manager button { margin-left: auto; }
 .team-discussion-main > .team-discussion-manager button + button { margin-left: 0; }
+/* Its own line below, so that the buttons stay where they are when the owner comes and goes. */
+.team-manager-away { order: 1; flex: 1 0 100%; color: var(--text); }
 .team-discussion-empty {
   display: flex; flex: 1 0 128px; flex-direction: column; justify-content: center; align-items: center;
   gap: 4px; margin: 0; text-align: center; padding: 20px var(--chat-inset); color: var(--muted); font-size: 14px; line-height: 1.5;
@@ -310,6 +312,8 @@
   .team-discussion-compose-actions > span { display: none; }
   .team-discussion-main > .team-discussion-manager { font-size: 12px; gap: 4px 8px; }
   .team-discussion-main > .team-discussion-manager button { min-height: 40px; }
+  /* The buttons have their own line here. The sentence takes the free half of it. */
+  .team-manager-away { order: 0; flex: 1 1 180px; text-wrap: balance; }
 }
 /* Inside a card the conversation is one part among others: no frame of its own and only as tall as its messages. */
 .team-project-discussion.is-card { height: auto; max-width: none; margin: 0 0 20px; border: 0; border-radius: 0; background: transparent; overflow: visible; }

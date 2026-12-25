@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { TeamPresenceMember } from '../shared/team-presence';
 
 interface CurrentViewers {
@@ -8,6 +8,7 @@ interface CurrentViewers {
   members: TeamPresenceMember[];
 }
 const staleAfter = 15_000;
+const leftAfter = 30_000;
 
 /** One authenticated stream of observations for the board and its navigation. */
 export function useVisibleTeamPresence(workspaceId: string | null, projectId: string | null, epoch: number) {
@@ -90,4 +91,19 @@ export function useVisibleTeamPresence(workspaceId: string | null, projectId: st
   }, [workspaceId, projectId, epoch]);
   return snapshot?.workspaceId === workspaceId && snapshot.projectId === projectId && snapshot.epoch === epoch
     ? snapshot : null;
+}
+
+/** Whether somebody is not in the project right now. This does not prove a closed app: whoever was just here may only have another window in front. */
+export function useMemberAway(memberId: string | undefined, members: readonly TeamPresenceMember[] | undefined): boolean {
+  const [away, setAway] = useState(false);
+  const seen = useRef(false);
+  const here = members && memberId ? members.some(member => member.memberId === memberId) : undefined;
+  useEffect(() => {
+    // Without a reading the last word stays, and the next one counts at once.
+    if (here === undefined) { seen.current = false; return; }
+    if (here || !seen.current) { seen.current = here; setAway(!here); return; }
+    const timer = setTimeout(() => setAway(true), leftAfter);
+    return () => clearTimeout(timer);
+  }, [here]);
+  return away;
 }

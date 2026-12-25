@@ -48,8 +48,8 @@ const looks: Partial<Record<NonNullable<ChatCardState['act']>, 'Ansehen und übe
 export const ownRunOf = (own: readonly OwnChatRun[], line: NamedCard) => own.find(run => run.cardId.startsWith(line.id));
 const SETTLE_MS = 5_000;
 
-/** One reading of the board for all messages that name cards. Nothing is read while no message does. */
-export function useChatBoard({ workspaceId, projectId, memberId }: ChatStartScope, active: boolean, canStart: boolean, voices: ReadonlyMap<string, CardVoice>, way: ResultWay, onOpenCard?: OpenChatCard): ChatBoard {
+/** One reading of the board for all messages that name cards. Nothing is read while no message does. `namedAt` is the time of the newest one. */
+export function useChatBoard({ workspaceId, projectId, memberId }: ChatStartScope, active: boolean, canStart: boolean, voices: ReadonlyMap<string, CardVoice>, way: ResultWay, onOpenCard?: OpenChatCard, namedAt = ''): ChatBoard {
   const t = chatManagerText.useText();
   const [board, setBoard] = useState<CollaborativeTeamBoard>();
   const [device, setDevice] = useState<ChatBoard['device']>();
@@ -64,8 +64,7 @@ export function useChatBoard({ workspaceId, projectId, memberId }: ChatStartScop
     reading.current = true;
     // The chat itself reports a lost connection or access. The last known state stays until then.
     const target = { workspaceId, projectId, expectedMemberId: memberId };
-    void window.studio.teamBoard(target).then(next => withOlderRuns(next, () => window.studio.teamMemberRunEvents(target))).then(next => { if (live.current) setBoard(next); }, () => undefined)
-      .finally(() => { reading.current = false; });
+    void window.studio.teamBoard(target).then(next => withOlderRuns(next, () => window.studio.teamMemberRunEvents(target))).then(next => { reading.current = false; if (live.current) setBoard(next); }, () => { reading.current = false; });
   };
   const readDevice = () => {
     if (!active || !canStart || typeof window.studio?.teamAgentSetup !== 'function') return;
@@ -84,6 +83,13 @@ export function useChatBoard({ workspaceId, projectId, memberId }: ChatStartScop
     return () => clearInterval(timer);
   }, [workspaceId, projectId, memberId, active, canStart, settled]);
   useTeamProjectNews(workspaceId, projectId, read, active);
+  // A message may come before the board with its card. That is worth one look right away.
+  const looked = useRef('');
+  useEffect(() => {
+    if (!board || reading.current || board.observedAt > namedAt || looked.current === namedAt) return;
+    looked.current = namedAt;
+    read();
+  }, [board, namedAt]);
   const heard = [...voices.values()].map(({ post, answer }) => [post.id, answer?.id]).join();
   useEffect(() => {
     if (!active || !canStart || !heard || typeof window.studio?.teamChatAgent !== 'function') return;
@@ -144,14 +150,14 @@ export function useChatBoard({ workspaceId, projectId, memberId }: ChatStartScop
 }
 
 /** The cards of a message, with the state they have now. The title in the message is the one from back then. */
-export function ChatCards({ cards, from, canStart, onOpenCard, onAnswer }: { cards: readonly NamedCard[]; from: ChatBoard; canStart: boolean; onOpenCard?: OpenChatCard; onAnswer?: (line: NamedCard) => void }) {
+export function ChatCards({ cards, at, from, canStart, onOpenCard, onAnswer }: { cards: readonly NamedCard[]; /** When the message was written. */ at: string; from: ChatBoard; canStart: boolean; onOpenCard?: OpenChatCard; onAnswer?: (line: NamedCard) => void }) {
   const t = chatManagerText.useText(), rights = claudeCommandPhrases.useText();
   const { board } = from;
   return <ul className="chat-cards" aria-label={t('Karten in dieser Nachricht')}>{cards.map(line => {
     const card = board && findCard(line, board.cards), title = card?.title ?? line.title;
     const voice = from.voices.get(line.id);
-    // A shortened board cannot prove that a card is gone.
-    const state = board && (card || !board.truncated) ? chatCardState(board, card, from.scope.memberId, t, { voice, own: ownRunOf(from.own, line), way: from.way }) : undefined;
+    // Neither a shortened board nor one from before the message can prove that a card is gone.
+    const state = board && (card || (!board.truncated && board.observedAt > at)) ? chatCardState(board, card, from.scope.memberId, t, { voice, own: ownRunOf(from.own, line), way: from.way }) : undefined;
     const starting = !!card && from.starting.has(card.id), failure = card && from.failures[card.id];
     const Icon = icons[state?.kind ?? 'rests'];
     const ready = !!(board && card && from.device?.folder && chatStartAgent(board, card, from.device.agents, from.device.preferred));

@@ -1215,7 +1215,7 @@ export function App() {
         onOpenChat={(id, draft) => openCardChat(id, 'team', draft)} talk={(cardId, active, openChat) => <Suspense fallback={<p role="status">{text.loadingTeamChat}</p>}>
           <TeamProjectChatPane key={cardId} projectId={scope.projectId} remoteWorkspaceId={scope.workspaceId} expectedWorkspaceId={scope.workspaceId}
             expectedMemberId={scope.expectedMemberId} active={active && !accessLost} onlyCard={cardId} onOpenChat={openChat}
-            onAskPrivately={cloudChat ? askManager : undefined} onDeviceManager={openTeamManager} />
+            viewers={navigationPresence?.members} onAskPrivately={cloudChat ? askManager : undefined} onDeviceManager={openTeamManager} />
         </Suspense>} onOpenBrowser={() => setView('browser')} onOpenWhiteboard={() => showWhiteboard()}
         onTeam={(nodeId) => { if (nodeId) showWhiteboard(nodeId); else setView('team'); }} />,
       ideas: () => <SharedIdeasView {...scope} refreshed={teamEpoch} onOpenAgents={openAgents} registerLeaveGuard={register.ideas} onOpenWhiteboard={showWhiteboard} onOpenCard={openProjectCard} />,
@@ -1544,7 +1544,7 @@ export function App() {
           <Suspense fallback={<div className="content-message" role="status">{text.loadingTeamChat}</div>}>
             <TeamProjectChatPane projectId={selectedProject} onBoardDiscussion={chatWindow.onBoardDiscussion}
               remoteWorkspaceId={remoteBoard?.workspaceId} expectedWorkspaceId={chatCard?.workspaceId ?? selectedWorkspace}
-              expectedMemberId={remoteMemberId ?? chatCard?.memberId} focusTopic={chatCard}
+              expectedMemberId={remoteMemberId ?? chatCard?.memberId} focusTopic={chatCard} viewers={navigationPresence?.members}
               onPrivateChange={remoteBoard ? setPrivateManager : undefined}
               onPrivateWork={setPrivateChatWork} onQuestionWork={setPublicQuestionWork} onDraftWork={setTeamDraftWork}
               onManagerNavigate={remoteBoard && !accessLost ? managerNavigate : undefined} onAskPrivately={cloudChat ? askManager : undefined}

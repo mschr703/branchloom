@@ -55,10 +55,11 @@ async function show(messages: TeamProjectMessage[], { me = 'mara', view = { stat
   Object.defineProperty(window, 'studio', { configurable: true, value: service });
   const host = document.body.appendChild(document.createElement('div')), root = createRoot(host), opened = vi.fn();
   close = async () => { await act(async () => root.unmount()); host.remove(); };
-  await act(async () => { root.render(<UiLanguageContext.Provider value="de"><TeamProjectDiscussion workspaceId={workspaceId} projectId={projectId} memberId={me} canPost canAskManager={me === 'mara'}
-    canUseDescriptions localOwner={false} active onOpenCard={opened} {...props} /></UiLanguageContext.Provider>); });
+  const render = (more: Record<string, unknown> = {}) => act(async () => { root.render(<UiLanguageContext.Provider value="de"><TeamProjectDiscussion workspaceId={workspaceId} projectId={projectId} memberId={me} canPost canAskManager={me === 'mara'}
+    canUseDescriptions localOwner={false} active onOpenCard={opened} {...props} {...more} /></UiLanguageContext.Provider>); });
+  await render();
   const button = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('button')].find(item => (item.getAttribute('aria-label') ?? item.textContent) === name);
-  return { host, service, state, opened, button, settle: (check: () => unknown) => vi.waitFor(async () => { await act(async () => undefined); expect(check()).toBeTruthy(); }),
+  return { host, service, state, opened, button, render, settle: (check: () => unknown) => vi.waitFor(async () => { await act(async () => undefined); expect(check()).toBeTruthy(); }),
     press: async (name: string) => { const found = button(name); expect(found, name).toBeTruthy(); await act(async () => found!.click()); },
     write: async (text: string) => {
       const field = host.querySelector<HTMLTextAreaElement>('#team-discussion-body')!;
@@ -140,6 +141,72 @@ it('tells every colleague whether the manager reads along, from what it said its
   expect(await where([said('Von Hand gesendet.')])).toMatchObject(not);
   // Somebody without that right has only typed the line.
   expect(await where([said('Ich lese hier mit.', true, 'vera')])).toMatchObject(not);
+});
+
+it('tells a colleague that the owner is not here and the answer may come later', async () => {
+  const mara = { memberId: 'mara', displayName: 'Mara', view: 'board', observedAt }, later = 'Mara ist gerade nicht hier. Die Antwort kann später kommen.';
+  const f = await show([message('mara', managerPost('Claude Code', 'Ich lese hier mit.', true))], { me: 'nino' });
+  const away = () => f.host.querySelector('.team-manager-away')?.textContent;
+  await f.settle(() => f.host.querySelector('.team-manager-where')?.textContent?.startsWith('liest mit'));
+  // Nobody knows yet who is here.
+  expect(away()).toBeUndefined();
+  await f.render({ viewers: [mara] });
+  expect(away()).toBeUndefined();
+  await f.write('Danke euch.');
+  await f.settle(() => f.host.textContent!.includes('Nachricht gesendet.'));
+  expect(f.host.textContent).not.toContain('nicht hier');
+  // Another window that opens while she is gone finds out at once.
+  await f.render({ viewers: undefined });
+  await f.render({ viewers: [{ ...mara, memberId: 'vera' }] });
+  expect(away()).toBe(later);
+  expect(f.host.querySelector('.team-manager-where')!.textContent).toBe('liest mit, solange Branchloom bei Mara offen ist');
+  await f.write('Wir brauchen eine Bank.');
+  await f.settle(() => f.host.textContent!.includes(`Nachricht gesendet. ${later}`));
+  await f.render({ viewers: [mara] });
+  expect(away()).toBeUndefined();
+  expect(f.host.querySelector('.team-discussion-notice')!.textContent).toBe('Nachricht gesendet.');
+});
+
+it('says next to a question for the manager that its owner is not here', async () => {
+  const f = await show([message('nino', 'Hallo')], { me: 'nino', props: { viewers: [] } });
+  await f.settle(() => f.button('Manager fragen'));
+  expect(f.host.querySelector('.team-manager-where')!.textContent).toBe('antwortet über Mara');
+  await f.press('Manager fragen');
+  const field = f.host.querySelector<HTMLTextAreaElement>('#team-discussion-body')!;
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, '@Manager Was fehlt noch?'); field.dispatchEvent(new Event('input', { bubbles: true })); });
+  expect(f.host.querySelector('.team-manager-privacy')!.textContent).toBe('Mara ist gerade nicht hier. Die Antwort kann später kommen.');
+});
+
+it('does not tell the owner that the own manager is away', async () => {
+  const f = await show([message('nino', 'Hallo')], { props: { viewers: [] } });
+  await f.settle(() => f.button('Mitlesen lassen'));
+  expect(f.host.querySelector('.team-manager-away')).toBeNull();
+});
+
+it('never calls a new card gone because the board was read before it', async () => {
+  const fresh = { id: 'bbbbbbbb-2222', title: 'Bank vor dem Laden' }, posted = '2026-12-24T10:05:00.000Z';
+  const messages = [answer()], f = await show(messages, { me: 'nino' });
+  const state = () => [...f.host.querySelectorAll('.chat-card-state')].map(item => item.textContent);
+  await f.settle(() => state()[0] === 'To Do');
+  expect(f.service.teamBoard).toHaveBeenCalledTimes(1);
+  let finish!: (board: unknown) => void;
+  f.service.teamBoard.mockReturnValueOnce(new Promise(done => { finish = done; }) as never);
+  messages.push(message('mara', managerPost('Claude Code', withCards('Ist angelegt.', [fresh])), { createdAt: posted }));
+  await f.write('Danke');
+  await f.settle(() => f.host.querySelectorAll('.chat-cards li').length === 2);
+  // The message itself asks for the board, without waiting for the next look.
+  expect(f.service.teamBoard).toHaveBeenCalledTimes(2);
+  expect(state()).toEqual(['To Do', '']);
+  const read = (cards: object[], at: string) => ({ observedAt: at, projectPauseState: 'active', queueState: 'off', truncated: false, recentMemberRuns: [], columns: [{ id: 'todo', name: 'To Do' }], cards });
+  await act(async () => finish(read([cardOf(), cardOf(fresh)], '2026-12-24T10:05:01.000Z')));
+  expect(state()).toEqual(['To Do', 'To Do']);
+  expect(f.service.teamBoard).toHaveBeenCalledTimes(2);
+});
+
+it('says that a card is gone once a later board does not have it', async () => {
+  const board = { observedAt: '2026-12-24T10:00:00.000Z', projectPauseState: 'active', queueState: 'off', truncated: false, recentMemberRuns: [], columns: [{ id: 'todo', name: 'To Do' }], cards: [] };
+  const f = await show([answer()], { me: 'nino', api: { teamBoard: vi.fn(async () => board) } });
+  await f.settle(() => f.host.querySelector('.chat-card-state')?.textContent === 'Nicht mehr am Board');
 });
 
 it('does not dress up a line that somebody without that right has typed', async () => {
