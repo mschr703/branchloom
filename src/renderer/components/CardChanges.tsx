@@ -5,6 +5,7 @@ import { useUiLanguage } from '../ui-language';
 import { useAdoption } from '../use-adoption';
 import { AdoptionBar } from './AdoptionBar';
 import { cardSectionCopy } from './card-sections-language';
+import { GitUpload } from './GitUpload';
 import { IntegrationQueuePanel } from './IntegrationQueuePanel';
 
 const ReviewDiffPanel = lazy(() => import('./ReviewDiffPanel').then(module => ({ default: module.ReviewDiffPanel })));
@@ -24,8 +25,9 @@ export function CardChanges({ card, snapshot, round, running, focusComment, area
   const [again, setAgain] = useState(0), [line, setLine] = useState(0), [rules, setRules] = useState(0);
   const diff = useRef<{ showAll: () => void }>(null);
   const reread = () => setAgain(value => value + 1);
+  const [adopted, setAdopted] = useState(false);
   const adoption = useAdoption({ projectId: card.projectId, cardId: card.id, shown, startAtOnce: goOn, onStarted: onGoingOn, refresh: rules, reread,
-    onAdopted: () => { reread(); onAdopted(); }, onChange: () => setLine(value => value + 1) });
+    onAdopted: () => { setAdopted(true); reread(); onAdopted(); }, onChange: () => setLine(value => value + 1) });
   // What the agent just did is what the person wants to see next.
   const [finished, setFinished] = useState(0), atWork = useRef(running);
   useEffect(() => {
@@ -37,6 +39,7 @@ export function CardChanges({ card, snapshot, round, running, focusComment, area
   return <div className="card-changes" ref={areaRef} tabIndex={-1} role="group" aria-label={cardSectionCopy(language)('changes')}>
     {!idle && <AdoptionBar adoption={adoption} language={language} branch={shown?.targetBranch ?? null} running={running} onShowAll={() => diff.current?.showAll()}
       onDraft={onDraft} onOpenPart={onOpenPart} />}
+    {adoption.step.kind === 'done' && <GitUpload scope={{ projectId: card.projectId }} fresh={adopted} />}
     {notice}
     <Suspense fallback={<p role="status">{loading}</p>}>
       <ReviewDiffPanel ref={diff} key={`${round}-${again}`} cardId={card.id} projectId={card.projectId} round={finished} focusComment={focusComment} onShown={setShown} />

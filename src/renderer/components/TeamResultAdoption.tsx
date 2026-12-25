@@ -9,6 +9,7 @@ import { useUiLanguage } from '../ui-language';
 import { obstacleOf } from '../use-adoption';
 import { adoptionText } from './adoption-language';
 import { useCheckText } from './check-phrases-language';
+import { GitUpload } from './GitUpload';
 import { useOwnResultText } from './own-result-language';
 import { DiffComparison } from './ReviewDiffPanel';
 import { useTeamResultText } from './team-result-language';
@@ -59,7 +60,7 @@ export function TeamResultAdoption({ target, name, declined, active, offline, on
   const [shared, setShared] = useState<{ done: boolean; commit: string | null }>();
   /** Whether the others can fetch it. `undefined` without a remote behind the folder. */
   const [uploaded, setUploaded] = useState<boolean>();
-  const [told, setTold] = useState(true), [column, setColumn] = useState<string>();
+  const [told, setTold] = useState(true), [column, setColumn] = useState<string>(), [fresh, setFresh] = useState(false);
   const [answerable, setAnswerable] = useState(false);
   const working = useRef(false), moved = useRef(false), testNext = useRef(false), bar = useRef<HTMLDivElement>(null), clicked = useRef(false);
   useEffect(() => { if (active) setSeen(true); }, [active]);
@@ -140,7 +141,7 @@ export function TeamResultAdoption({ target, name, declined, active, offline, on
   const begin = (shownLook: TeamResultLook) => { if (test && test.state !== 'passed') void runTest(shownLook); else { clicked.current = true; setStep('confirm'); } };
   const adopt = (shownLook: TeamResultLook) => run('adopting', async () => {
     const done = await window.studio.adoptTeamResult({ ...target, token: shownLook.token, confirm: true, ...(!test && { untested: true }) });
-    setTold(done.told); setColumn(done.column); setStep('done'); onDecided?.();
+    setTold(done.told); setColumn(done.column); setFresh(true); setStep('done'); onDecided?.();
   });
   const decline = (transferId: string) => run('declining', async () => {
     await window.studio.declineTeamResult({ ...target, transferId, runId: undefined });
@@ -242,6 +243,8 @@ export function TeamResultAdoption({ target, name, declined, active, offline, on
     </div>
     {error && !noFolder && <p className="inline-error" role="alert">{t.message(error)}</p>}
     {more}
+    {adopted && target.expectedMemberId && <GitUpload scope={{ workspaceId: target.workspaceId, projectId: target.projectId, memberId: target.expectedMemberId }} fresh={fresh}
+      onUploaded={() => { if (step === 'share' && uploaded === false) { setError(''); setStep('done'); } }} />}
     {step !== 'declined' && !noFolder && <DiffComparison title={plain && name !== null ? t('Was {0} geändert hat', name) : t('Das ändert sich in deinem Projekt')} hint="" source={source} scopes={[]} onShown={shown}
       describe={() => ({ summary: '', warning: null, empty: t('Das Ergebnis ändert nichts an deinem Projekt.') })} explain={() => ''} />}
   </section>;

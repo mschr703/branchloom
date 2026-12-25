@@ -22,6 +22,17 @@ export interface TeamAgentSetup extends TeamAgentBase {
   canFetch?: true;
   /** Whether the remote has the commit of the folder. Only on request, and missing without a remote. */
   uploaded?: boolean;
+  /** Whether this device gets a new shared state by itself. Missing where there is nothing to get. */
+  follow?: TeamStateFollow;
+}
+
+/** The choice of one person for one project on this device. */
+export interface TeamStateFollow {
+  on: boolean;
+  /** Why the last attempt did not bring the state. */
+  problem?: string;
+  /** Agents can start from the new state, but the folder itself stays where it is, so that nothing in it gets lost. `own`: commits of the person or no branch. */
+  stays?: 'changes' | 'own' | 'agent' | 'filter';
 }
 
 export interface PublishTeamAgentBase extends TeamAgentScope {

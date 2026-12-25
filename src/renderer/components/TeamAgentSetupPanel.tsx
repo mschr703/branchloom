@@ -9,6 +9,7 @@ import { reviewBaseMessage } from '../review-base-message';
 import { failureText, isUnanswered } from '../failure-text';
 import { shownFailure } from '../phrase-book';
 import { ChangelogRevision } from './ChangelogInspector';
+import { GitUploadSwitch, TeamStateSwitch } from './GitUpload';
 import './team-agent-setup.css';
 
 const updateRequired = 'Bitte den Teamserver aktualisieren.';
@@ -180,6 +181,8 @@ function ProjectSetup({ workspaceId, projectId, memberId, compact = false, owner
     }));
   }
 
+  // Whoever sets the version has nothing to get, except on a second device. On a card it only matters while the version is missing.
+  const follow = step === 'overview' && !error && setup && setup.kind !== 'legacy' && setup.follow && (setup.canFetch || !compact && (setup.follow.on || !setup.canManage)) && setup.follow;
   const confirming = manage && (step === 'empty' || step === 'commit');
   function actions() {
     if (connected) return onOpenTeam
@@ -256,6 +259,8 @@ function ProjectSetup({ workspaceId, projectId, memberId, compact = false, owner
       {canGrant && !confirming && step !== 'local' && <p>{t.grantHint}</p>}
     </div>
     <div className="team-agent-options">{actions()}</div>
+    {follow && <TeamStateSwitch follow={follow} disabled={locked} onChange={on => void run(on ? t.fetchingState : t.checkingFolder, () => window.studio.setTeamStateFollow({ ...localScope, on }))} />}
+    {manage && step === 'overview' && memberId && setup?.kind === 'commit' && setup.checkoutPath && <GitUploadSwitch scope={{ ...scope, memberId }} />}
   </section>;
 }
 

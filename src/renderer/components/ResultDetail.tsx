@@ -7,6 +7,7 @@ import { formatUsageDuration, runCost } from '../usage-data';
 import type { ResultCard } from '../use-result-cards';
 import { displayDuration } from './activity-language';
 import { feedCopy } from './agent-feed-copy';
+import { GitUpload } from './GitUpload';
 import { Stamp } from './ResultActivity';
 import { ResultAdoption, RunChanges } from './ResultChanges';
 import { OutcomeList, Proofs, stageReason } from './ResultDay';
@@ -104,6 +105,7 @@ export function ResultDetail({ card, projectId, language, actions, adopting = fa
     </div>
     {adoption && <ResultAdoption projectId={projectId} cardId={item.cardId} language={language} showCode={details} onCard={actions.onWorktree && (() => actions.onWorktree!())} onDraft={actions.onWorktree}
       onCancel={() => { flushSync(() => setAdoption(null)); adoptButton.current?.focus(); }} onAdopted={() => { setAdoption('done'); actions.onAdopted(); }} />}
+    {adoption === 'done' && <GitUpload scope={{ projectId }} fresh />}
     {pictures && <RunPictures pictures={pictures} language={language} />}
     {outcome.points.length > 0 && <section>
       <h4>{d('news')}<span>{d('according', item.agentName)}</span></h4>

@@ -6,7 +6,7 @@ const order: LanguagePreference[] = ['de', 'en', 'fr', 'zh-CN', 'ru'];
 const copy = {
   title: ['Git-Vorgaben', 'Git defaults', 'Réglages Git', 'Git 默认设置', 'Настройки Git'],
   cards: ['Neue Karten', 'New cards', 'Nouvelles cartes', '新卡片', 'Новые карточки'],
-  commits: ['Neue Commits vom Server', 'New commits from the server', 'Nouveaux commits du serveur', '服务器上的新提交', 'Новые коммиты с сервера'],
+  commits: ['Abrufen und hochladen', 'Fetch and upload', 'Récupérer et envoyer', '获取与上传', 'Получение и отправка'],
   pullRequests: ['Pull Requests', 'Pull requests', 'Pull requests', '拉取请求', 'Пул-реквесты'],
   loading: ['Lese Git-Stand…', 'Reading Git state…', 'Lecture de l’état Git…', '正在读取 Git 状态…', 'Чтение состояния Git…'],
   base: ['Basisbranch', 'Base branch', 'Branche de base', '基础分支', 'Базовая ветка'],

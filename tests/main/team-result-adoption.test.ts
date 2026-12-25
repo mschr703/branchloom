@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
@@ -57,7 +57,7 @@ async function team(start: Files = {}) {
     }),
     memberRunForCard: vi.fn(async ({ cardId: id }: { cardId: string }) => [...runs.values()].find(run => run.cardId === id) ?? null),
   };
-  const adoption = new TeamResultAdoption({ remote: remote as never, device, appDataDirectory: data, worktreeBase: worktrees, db, busy: () => false });
+  const adopted = vi.fn(), adoption = new TeamResultAdoption({ remote: remote as never, device, appDataDirectory: data, worktreeBase: worktrees, db, busy: () => false, adopted });
 
   const run = (actorId: string, deviceId: string, at = base): TeamMemberRun => ({ id: randomUUID(), workspaceId, projectId, cardId, actorId, deviceId, mutationId: randomUUID(), cardRevision: 0, baseCommit: at,
     cardTitle: 'Card', cardBrief: '', state: 'succeeded', createdAt: new Date().toISOString(), expiresAt: new Date().toISOString(), updatedAt: new Date().toISOString(), exitCode: 0, changedPaths: [] });
@@ -82,7 +82,7 @@ async function team(start: Files = {}) {
     return { head, folder, target: { workspaceId, projectId, cardId, expectedMemberId: mara, runId: done.id } };
   }
   const head = () => git(project, 'rev-parse', 'HEAD'), text = (path: string) => readFileSync(join(project, path), 'utf8');
-  return { root, project, data, base, remote, results, bundles, state, session, adoption, handOver, ownRun, head, text, nino, mara, workspaceId, projectId, cardId, device, db };
+  return { root, project, data, base, remote, results, bundles, state, session, adoption, adopted, handOver, ownRun, head, text, nino, mara, workspaceId, projectId, cardId, device, db };
 }
 /** A state on disk that must not change by looking. */
 const snapshot = (project: string) => createHash('sha256').update(git(project, 'count-objects', '-v') + git(project, 'for-each-ref') + git(project, 'status', '--porcelain') + git(project, 'rev-parse', 'HEAD')).digest('hex');
@@ -99,6 +99,18 @@ it('shows the owner what a colleague changed and puts it into the project', asyn
   expect(f.head()).toBe(head); expect(f.text('new.txt')).toBe('new\n'); expect(git(f.project, 'status', '--porcelain')).toBe('');
   expect(f.results[0]!.decision).toBe('adopted');
   expect(await f.adoption.look(target)).toMatchObject({ adopted: true, blocker: null, files: [{ path: 'game.txt' }, { path: 'new.txt' }] });
+});
+
+it('says which commits went into the project, once and only after they are there, and nothing that follows can undo that', async () => {
+  const f = await team(), { target, head } = await f.handOver({ 'new.txt': 'new\n' }), look = await f.adoption.look(target);
+  f.adopted.mockImplementation(() => { expect(f.head()).toBe(head); throw new Error('The disk is full.'); });
+  await expect(f.adoption.adopt({ ...target, token: 'another', confirm: true, untested: true })).rejects.toThrow();
+  expect(f.adopted).not.toHaveBeenCalled();
+  expect(await f.adoption.adopt({ ...target, token: look.token, confirm: true, untested: true })).toMatchObject({ commit: head, told: true });
+  expect(f.adopted).toHaveBeenCalledExactlyOnceWith(realpathSync.native(f.project), f.base, head);
+  const again = await f.adoption.look(target);
+  await f.adoption.adopt({ ...target, token: again.token, confirm: true, untested: true });
+  expect(f.adopted).toHaveBeenCalledOnce();
 });
 
 it('joins both states when the project went on, and shows only what is new in the project', async () => {

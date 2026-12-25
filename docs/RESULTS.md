@@ -60,7 +60,9 @@ Solange die Karte ihren eigenen Ordner hat und noch nicht übernommen ist, zeigt
 1. Git prüft den Stand sofort. Die ganze Änderung steht darunter, hinter **Code ansehen** oder gleich offen, wenn **Details** offen ist. Ausgeblendete Dateien müssen vorher geladen sein.
 2. Kam im Projekt seitdem Neues dazu, führt Branchloom beide Stände [in einem eigenen Ordner](G02_DIVERGENT_INTEGRATION.md) zusammen und zeigt das gemeinsame Ergebnis.
 3. Verlangt das Projekt einen Test, läuft er jetzt. Ohne bestandenen Test geht es nicht weiter.
-4. **Geprüft, jetzt übernehmen** nennt den Zielbranch und führt die Übernahme aus.
+4. **Geprüft, jetzt übernehmen** führt die Übernahme aus. Die Frage davor nennt den Zielbranch, wenn er nicht `main` oder `master` heißt.
+
+Danach lädt Branchloom das Übernommene von selbst hoch, zum Beispiel zu GitHub, wenn du das [eingeschaltet](GIT_DEFAULTS.md#übernommenes-automatisch-hochladen) hast. Darunter steht, ob es angekommen ist oder was fehlt.
 
 Es ist dieselbe Leiste mit denselben Regeln wie [an der Karte](INTEGRATION_QUEUE.md). Bei einem Konflikt legt **Vom Agenten lösen lassen** den Auftrag als Entwurf auf die Karte und öffnet sie, auch im selbst gehosteten Teamprojekt. **Abbrechen** nimmt die Karte wieder aus der Reihe. Mehrere fertige Karten kannst du nacheinander übernehmen, ohne auf eine hängende zu warten.
 

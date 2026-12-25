@@ -3,6 +3,7 @@ import { FETCH_MINUTES, type GitDefaults, type GitDefaultsView, type GitFetchPro
 import { languageLocale, type LanguagePreference } from '../language';
 import { shownFailure } from '../phrase-book';
 import { gitDefaultsText, messageOf } from './git-defaults-language';
+import { GitUploadSwitch } from './GitUpload';
 import { ProjectCardFolders } from './ProjectCardFolders';
 import { ProjectCardScripts } from './ProjectCardScripts';
 import { ProjectFolderExtras } from './ProjectFolderExtras';
@@ -80,6 +81,7 @@ export function ProjectGitDefaults({ projectId, language = 'de' }: { projectId: 
         <SettingRow className="project-git-defaults-fetch" label={fetch.lastSuccessAt ? <>{t('last', time(fetch.lastSuccessAt))}{fetch.remote ? <> · <bdi>{fetch.remote}</bdi></> : null}</> : t('lastNever')}
           hint={fetch.problem && fetch.lastAttemptAt ? `${t('failed', time(fetch.lastAttemptAt), t(problems[fetch.problem]))}${autoFetch && fetch.nextAt ? ` ${t('next', time(fetch.nextAt))}` : ''}` : undefined}>
           <button type="button" className="secondary-button" disabled={busy !== null} onClick={() => void run('fetch', 'commits', () => window.studio.fetchGitRemote(projectId))}>{t(busy === 'fetch' ? 'fetching' : 'now')}</button></SettingRow>
+        <GitUploadSwitch key={`upload-${view.repositoryId}`} scope={{ projectId }} />
       </SettingGroup>
       <SettingGroup title={t('pullRequests')} action={status('pullRequests')}>
         {toggle('pullRequests', 'prRefresh', 'pulls')}

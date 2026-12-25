@@ -167,6 +167,9 @@ import { prepareCardFolder } from './card-folder-preparation';
 import { assertPredecessorCode } from './predecessor-code';
 import { approveCardScript, cardScripts, endCardScript, endCardScripts, removeCardScript, reviewCardScript, runningCardScript } from './card-scripts';
 import { fetchRemote, GitFetchSchedule } from './git-fetch';
+import { GitUploads } from './git-upload';
+import type { GitUploadScope } from '../shared/git-upload';
+import { TeamStateFetch } from './team-state-fetch';
 import { advanceAutomaticIntegrations, approveIntegration, enqueueIntegration, enqueueMemberIntegration, finishEarlierAdoptions, integrationPolicy, integrationQueue, memberIntegrationProject, prepareIntegration, releaseIntegration, setIntegrationPolicy, withdrawIntegration } from './integration-queue';
 import { divergentIntegration, divergentIntegrationDiff, finishAttempts, joinDivergentIntegration, sweepAttempts } from './divergent-integration';
 import { leftIntegrationPath, leftIntegrations, removeLeftIntegration } from './left-integration';
@@ -588,9 +591,14 @@ function installIpc(): void {
   const memberResultSharing = new TeamMemberResultSharing({ connections: teamConnections,
     device: teamMemberDevice, outbox: memberBundleOutbox, remote: teamRemoteClient,
     worktreeBase: db.worktreeBase, appDataDirectory: userDataDirectory });
+  const gitUploads = new GitUploads(db, repositoryId => { if (window && !window.isDestroyed()) window.webContents.send('studio:git-upload', repositoryId); },
+    { ask: async url => (await net.fetch(url, { credentials: 'omit', signal: AbortSignal.timeout(8_000) })).status });
+  gitUploads.start();
+  app.once('before-quit', () => gitUploads.stop());
   const teamResults = new TeamResultAdoption({ remote: teamRemoteClient, device: teamMemberDevice, db: db.db,
     appDataDirectory: userDataDirectory, worktreeBase: db.worktreeBase,
-    busy: key => !!db.db.prepare("SELECT 1 FROM integration_items WHERE repository_key = ? AND state = 'integrating'").get(key) });
+    busy: key => !!db.db.prepare("SELECT 1 FROM integration_items WHERE repository_key = ? AND state = 'integrating'").get(key),
+    adopted: (root, before, after) => gitUploads.note(root, before, after) });
   const memberTransferStore = new TeamMemberTransferStore(db.db, userDataDirectory);
   let memberReportRecoveryActive = false;
   const replayPendingMemberReports = async (): Promise<void> => {
@@ -1038,6 +1046,9 @@ function installIpc(): void {
     const choice = await dialog.showOpenDialog(window, { title: 'Projektordner mit Git auswählen', properties: ['openDirectory'] });
     return choice.canceled ? null : choice.filePaths[0] ?? null;
   }, db.db);
+  const stateFetch = new TeamStateFetch(db, agentSetup);
+  stateFetch.start();
+  app.once('before-quit', () => stateFetch.stop());
   const teamTerminal = new TeamTerminalService(agentSetup, teamRemoteClient, teamMemberDevice, event => {
     if (window && !window.isDestroyed() && !window.webContents.isDestroyed() && !window.webContents.isCrashed())
       window.webContents.send('studio:team-terminal-event', event);
@@ -1104,8 +1115,13 @@ function installIpc(): void {
   bind('teamMemberReviewRoute', (input: Parameters<StudioAPI['teamMemberReviewRoute']>[0]) => teamRemoteClient.teamMemberReviewRoute(input));
   bind('saveTeamMemberReviewRoute', (input: Parameters<StudioAPI['saveTeamMemberReviewRoute']>[0]) => teamRemoteClient.saveTeamMemberReviewRoute(input));
   bind('teamAgentSetup', async (input: Parameters<StudioAPI['teamAgentSetup']>[0]) => {
-    const base = await agentSetup.read(input);
-    if (!base.repositoryRequired) return base;
+    let base = await agentSetup.read(input);
+    if (input.upload && base.uploaded === false && base.checkoutPath) {
+      // Its own upload may be on the way right now.
+      await gitUploads.settled(base.checkoutPath);
+      base = await agentSetup.read(input);
+    }
+    if (!base.repositoryRequired) return stateFetch.after(input, base);
     const scope = { ...input, expectedMemberId:input.expectedMemberId ?? (await teamRemoteClient.checkoutSession(input.workspaceId)).memberId };
     const selected = await (await repositories(scope)).selected(scope,false).catch(() => null);
     if (!selected) return { repositoryRequired:true, kind:'unset' as const, canManage:false, commit:null, revision:0,
@@ -1113,8 +1129,9 @@ function installIpc(): void {
     return { kind:'commit' as const, canManage:false, revision:selected.repo.revision, repositoryName:selected.repo.fullName,
       commit:selected.checkout.commit, localCommit:selected.checkout.commit, checkoutPath:selected.checkout.path, ready:true };
   });
-  bind('fetchTeamProjectState', (input: Parameters<StudioAPI['fetchTeamProjectState']>[0]) => agentSetup.fetchShared(input));
-  bind('chooseTeamAgentFolder', (input: Parameters<StudioAPI['chooseTeamAgentFolder']>[0]) => agentSetup.choose(input));
+  bind('fetchTeamProjectState', async (input: Parameters<StudioAPI['fetchTeamProjectState']>[0]) => stateFetch.after(input, await agentSetup.fetchShared(input)));
+  bind('setTeamStateFollow', (input: Parameters<StudioAPI['setTeamStateFollow']>[0]) => stateFetch.set(input, input.on));
+  bind('chooseTeamAgentFolder', async (input: Parameters<StudioAPI['chooseTeamAgentFolder']>[0]) => { const setup = await agentSetup.choose(input); return setup && stateFetch.after(input, setup); });
   bind('prepareTeamAgentCheckout', (input: Parameters<StudioAPI['prepareTeamAgentCheckout']>[0]) => agentSetup.prepare(input));
   bind('publishTeamAgentBase', (input: Parameters<StudioAPI['publishTeamAgentBase']>[0]) => agentSetup.publish(input));
   bind('setTeamAgentStart', (input: Parameters<StudioAPI['setTeamAgentStart']>[0]) => teamRemoteClient.setTeamAgentStart(input));
@@ -2281,6 +2298,14 @@ function installIpc(): void {
   bind('folderExtras', (projectId: string) => folderExtras(db, projectId));
   bind('previewFolderExtra', (input: Parameters<StudioAPI['previewFolderExtra']>[0]) => previewFolderExtra(db, input));
   bind('saveFolderExtras', (input: Parameters<StudioAPI['saveFolderExtras']>[0]) => saveFolderExtras(db, input));
+  const uploadFolder = ({ projectId, workspaceId, memberId }: GitUploadScope): string => {
+    const path = workspaceId === undefined ? db.project(projectId).path : teamMemberDevice.checkout(workspaceId, projectId, memberId);
+    if (!path) throw new Error('Choose the project folder on this device first.');
+    return path;
+  };
+  bind('gitUpload', (input: Parameters<StudioAPI['gitUpload']>[0]) => input.notice ? gitUploads.news(uploadFolder(input)) : gitUploads.view(uploadFolder(input), input.look === true));
+  bind('setGitUpload', (input: Parameters<StudioAPI['setGitUpload']>[0]) => gitUploads.set(uploadFolder(input), input.on, input.place));
+  bind('uploadGitNow', (input: Parameters<StudioAPI['uploadGitNow']>[0]) => gitUploads.upload(uploadFolder(input), input.own === true));
   bind('fetchGitRemote', async (projectId: string) => { await fetchRemote(db, projectId); return gitDefaults(db, projectId); });
   bind('previewPrDraft', (cardId: string, language?: string) => previewPrDraft(db, cardId, language));
   bind('previewCardDiff', (cardId: string, view: Parameters<StudioAPI['previewCardDiff']>[1]) => previewCardDiff(db, cardId, view));

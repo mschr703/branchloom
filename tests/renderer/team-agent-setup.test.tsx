@@ -374,6 +374,40 @@ it('fetches the new shared state into the own folder with one click, and offers 
   expect(api.useLocalReviewBase).not.toHaveBeenCalled();
 });
 
+it('lets everybody get a new state by itself on the own device, and says why the folder stays behind', async () => {
+  const next = 'e'.repeat(40), box = () => host.querySelector<HTMLInputElement>('input[name=teamStateFollow]');
+  const old: TeamAgentSetup = { ...ready, kind: 'commit', revision: 3, commit: next, ready: false, canManage: false, canFetch: true, follow: { on: false } };
+  const { api, render, host } = setup(old, developer), setTeamStateFollow = vi.fn();
+  Object.assign(api, { setTeamStateFollow });
+  await render(<TeamAgentSetupPanel {...scope} memberId={developer.id} compact />);
+  expect(host.textContent).toContain('Neuen Stand automatisch holen'); expect(box()!.checked).toBe(false);
+  setTeamStateFollow.mockResolvedValue({ ...old, ready: true, canFetch: undefined, follow: { on: true, stays: 'changes' } });
+  await act(async () => box()!.click());
+  expect(setTeamStateFollow).toHaveBeenCalledExactlyOnceWith({ ...scope, expectedMemberId: developer.id, on: true });
+  // On a card there is no more to say once an agent can start.
+  expect(box()).toBeNull(); expect(host.textContent).toContain('Arbeitskopie bereit in');
+
+  api.teamAgentSetup.mockResolvedValue({ ...old, ready: true, canFetch: undefined, follow: { on: true, stays: 'changes' } });
+  await render(<TeamAgentSetupPanel key="team" {...scope} memberId={developer.id} />);
+  expect(box()!.checked).toBe(true);
+  expect(host.textContent).toContain('Dein Ordner bleibt beim alten, weil darin ungesicherte Änderungen liegen.');
+  api.teamAgentSetup.mockResolvedValue({ ...old, follow: { on: true, problem: 'Der neue Stand ist noch nicht hochgeladen. Bitte den Owner, ihn hochzuladen, zum Beispiel zu GitHub.' } });
+  await render(<TeamAgentSetupPanel key="problem" {...scope} memberId={developer.id} compact />);
+  expect(host.textContent).toContain('Der neue Stand ist noch nicht hochgeladen.');
+});
+
+it('gives the owner the switch for uploading, and the one for getting only when there is something to get', async () => {
+  const gitUpload = vi.fn(async () => ({ repositoryId: 'r1', on: false, target: { place: 'here', address: 'github.com/mara/shop', branch: 'main' }, open: false, busy: false, problem: null, own: 0, waiting: false, lastSuccessAt: null, nextAt: null }));
+  const { api, render, host } = setup({ ...ready, kind: 'commit', canManage: true, follow: { on: false } });
+  Object.assign(api, { gitUpload, onGitUpload: () => () => undefined });
+  await render(<TeamAgentSetupPanel {...scope} memberId={owner.id} owner />);
+  expect(gitUpload).toHaveBeenCalledExactlyOnceWith({ ...scope, memberId: owner.id, look: true });
+  expect(host.textContent).toContain('Übernommenes automatisch hochladen');
+  expect(host.textContent).not.toContain('Neuen Stand automatisch holen');
+  await render(<TeamAgentSetupPanel key="card" {...scope} memberId={owner.id} compact />);
+  expect(host.textContent).not.toContain('automatisch hochladen');
+});
+
 it('says before sharing that the others cannot fetch a commit that is not uploaded', async () => {
   const { api, click, render, host } = setup({ ...ready, kind: 'commit' });
   const warning = 'Dieser Stand ist noch nicht hochgeladen. Lade ihn zuerst hoch, zum Beispiel zu GitHub, sonst kann ihn dein Team nicht holen.';

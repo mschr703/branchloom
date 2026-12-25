@@ -105,6 +105,20 @@ describe('the way of a card into the project', () => {
     expect(view.onAdopted).toHaveBeenCalledOnce();
   });
 
+  it('offers the upload below the bar once the card is in the project, and not again when the card is opened later', async () => {
+    const upload = { repositoryId: 'r1', on: false, target: { place: 'here', address: 'github.com/mara/shop', branch: 'main' }, open: false, busy: false, problem: null, own: 0, waiting: true, lastSuccessAt: null, nextAt: null };
+    const api = { gitUpload: vi.fn(async () => upload), onGitUpload: () => () => undefined }, view = await mount({ api });
+    await view.press('Übernehmen');
+    expect(api.gitUpload).not.toHaveBeenCalled();
+    await view.press('Geprüft, jetzt übernehmen');
+    await vi.waitFor(async () => { await act(async () => undefined); expect(view.host.querySelector('.git-upload')?.textContent).toContain('github.com/mara/shop'); });
+    expect(api.gitUpload).toHaveBeenCalledWith({ projectId: 'project', look: true });
+    expect(view.bar()!.textContent).toBe('Ins Projekt übernommen');
+    const later = await mount({ api, shown: diff({ files: [] }), queue: [row({ state: 'integrated' })] });
+    await vi.waitFor(() => expect(later.bar()?.textContent).toContain('Ins Projekt übernommen'));
+    expect(later.host.querySelector('.git-upload')).toBeNull();
+  });
+
   it('does not take a double click for the confirmation', async () => {
     const view = await mount();
     await view.press('Übernehmen');

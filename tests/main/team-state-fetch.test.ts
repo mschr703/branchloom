@@ -1,0 +1,242 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { holdMemberRun, holdStart } from '../../src/main/device-runs';
+import { commitOf, repositoryOf } from '../../src/main/git-defaults';
+import { fetchCheckout } from '../../src/main/git-fetch';
+import { StudioStore } from '../../src/main/store';
+import { agentWorksIn, goForward, TeamStateFetch } from '../../src/main/team-state-fetch';
+import type { TeamAgentSetup } from '../../src/shared/team-agent-setup';
+
+vi.setConfig({ testTimeout: 120_000 });
+
+const roots: string[] = [], stores: StudioStore[] = [];
+afterEach(() => {
+  for (const store of stores.splice(0)) if (store.db.open) store.close();
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+});
+
+function git(cwd: string, ...args: string[]) {
+  const result = spawnSync('git', ['-c', 'user.name=Studio Test', '-c', 'user.email=studio-test@example.invalid', '-c', 'core.autocrlf=false', ...args], { cwd, encoding: 'utf8', windowsHide: true });
+  if (result.status !== 0) throw new Error(String(result.stderr || result.error));
+  return result.stdout.trim();
+}
+
+/** The folder of a colleague, a bare repository instead of GitHub, and the owner who goes on and uploads. The team server is a stand-in here. */
+function fixture() {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-state-fetch-'));
+  roots.push(root);
+  const owner = join(root, 'owner'), hub = join(root, 'hub.git'), path = join(root, 'shop');
+  mkdirSync(owner); mkdirSync(join(root, 'app-data'));
+  git(owner, 'init', '-q', '-b', 'main');
+  writeFileSync(join(owner, 'app.txt'), 'one\n'); writeFileSync(join(owner, '.gitignore'), 'secret.txt\n');
+  git(owner, 'add', '-A'); git(owner, 'commit', '-qm', 'One');
+  git(root, 'clone', '-q', '--bare', owner, hub); git(root, 'clone', '-q', hub, path);
+  git(owner, 'remote', 'add', 'origin', hub);
+  const store = new StudioStore(join(root, 'app-data', 'studio.sqlite'));
+  stores.push(store);
+  const shared = { commit: git(owner, 'rev-parse', 'HEAD') };
+  const next = (files: Record<string, string> = { 'app.txt': `${randomUUID()}\n` }, push = true) => {
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(owner, name), text);
+    git(owner, 'add', '-A', '-f'); git(owner, 'commit', '-qm', 'Next');
+    if (push) git(owner, 'push', '-q', 'origin', 'HEAD:main');
+    return shared.commit = git(owner, 'rev-parse', 'HEAD');
+  };
+  const head = () => git(path, 'rev-parse', 'HEAD');
+  const scope = { workspaceId: randomUUID(), projectId: randomUUID(), expectedMemberId: randomUUID() };
+  const read = async (): Promise<TeamAgentSetup> => {
+    const ready = commitOf(path, shared.commit) !== null;
+    return { kind: 'commit', commit: shared.commit, revision: 1, canManage: false, checkoutPath: path, localCommit: head(), ready, ...!ready && { canFetch: true as const } };
+  };
+  const service = { read: vi.fn(read), fetchShared: vi.fn(async (_scope: unknown, automatic?: boolean) => {
+    const problem = await fetchCheckout(path, automatic);
+    if (problem) throw new Error(`Problem: ${problem}`);
+    if (!commitOf(path, shared.commit)) throw new Error('Der neue Stand ist noch nicht hochgeladen.');
+    return read();
+  }) };
+  const busy = { now: false }, fetches = new TeamStateFetch(store, service, () => busy.now);
+  return { root, owner, hub, path, store, shared, next, head, scope, read, service, busy, fetches };
+}
+
+describe('getting the shared state by itself', () => {
+  it('does nothing before somebody switches it on', async () => {
+    const { fetches, scope, read, next, service, head } = fixture(), before = head();
+    next();
+    expect(await fetches.after(scope, await read())).toMatchObject({ ready: false, canFetch: true, follow: { on: false } });
+    await fetches.tick();
+    expect(service.fetchShared).not.toHaveBeenCalled();
+    expect(head()).toBe(before);
+  });
+
+  it('fetches and moves the clean folder forward, also without a window that asks', async () => {
+    const { fetches, scope, next, head, path } = fixture();
+    const two = next();
+    expect(await fetches.set(scope, true)).toMatchObject({ ready: true, localCommit: two, follow: { on: true } });
+    expect(head()).toBe(two);
+    const three = next({ 'app.txt': 'three\n' });
+    await fetches.tick();
+    expect(head()).toBe(three);
+    expect(readFileSync(join(path, 'app.txt'), 'utf8')).toBe('three\n');
+    expect(git(path, 'status', '--porcelain')).toBe('');
+    expect(git(path, 'symbolic-ref', 'HEAD')).toBe('refs/heads/main');
+  });
+
+  it('gives the state to whoever opens the project, without a click', async () => {
+    const { fetches, scope, read, next, head } = fixture();
+    await fetches.set(scope, true);
+    const two = next();
+    expect(await fetches.after(scope, await read())).toMatchObject({ ready: true, localCommit: two });
+    expect(head()).toBe(two);
+  });
+
+  it('stops when it is switched off, for this person only', async () => {
+    const { fetches, scope, read, next, head } = fixture(), before = head();
+    await fetches.set(scope, true); await fetches.set({ ...scope, expectedMemberId: randomUUID() }, true);
+    expect(await fetches.set(scope, false)).toMatchObject({ follow: { on: false } });
+    next();
+    expect(await fetches.after(scope, await read())).toMatchObject({ ready: false, follow: { on: false } });
+    expect(head()).toBe(before);
+  });
+
+  it('keeps every change of the person and still fetches', async () => {
+    const { fetches, scope, next, head, path } = fixture(), before = head();
+    writeFileSync(join(path, 'app.txt'), 'mine\n');
+    next();
+    expect(await fetches.set(scope, true)).toMatchObject({ ready: true, localCommit: before, follow: { on: true, stays: 'changes' } });
+    expect(readFileSync(join(path, 'app.txt'), 'utf8')).toBe('mine\n');
+    git(path, 'checkout', '-q', '--', 'app.txt'); writeFileSync(join(path, 'new.txt'), 'mine\n');
+    await fetches.tick();
+    expect(head()).toBe(before);
+    rmSync(join(path, 'new.txt'));
+    await fetches.tick();
+    expect(head()).not.toBe(before);
+  });
+
+  it('leaves the folder alone while an agent works in the project', async () => {
+    const { fetches, scope, next, head, busy } = fixture(), before = head();
+    busy.now = true;
+    const two = next();
+    expect(await fetches.set(scope, true)).toMatchObject({ ready: true, localCommit: before, follow: { stays: 'agent' } });
+    busy.now = false;
+    await fetches.tick();
+    expect(head()).toBe(two);
+  });
+
+  it('says why it did not work and tries again later, longer apart each time', async () => {
+    const { fetches, scope, read, next, service, hub, head } = fixture();
+    const two = next();
+    renameSync(hub, hub + '-away');
+    const failed = await fetches.set(scope, true);
+    expect(failed).toMatchObject({ ready: false, canFetch: true, follow: { on: true, problem: 'Problem: missing' } });
+    const calls = service.fetchShared.mock.calls.length;
+    // The window asks every few seconds. That must not become a call each time.
+    await fetches.after(scope, await read()); await fetches.after(scope, await read());
+    expect(service.fetchShared).toHaveBeenCalledTimes(calls);
+    await fetches.tick(new Date(Date.now() + 61_000));
+    expect(service.fetchShared).toHaveBeenCalledTimes(calls + 1);
+    await fetches.tick(new Date(Date.now() + 2 * 61_000));
+    expect(service.fetchShared).toHaveBeenCalledTimes(calls + 1);
+    renameSync(hub + '-away', hub);
+    await fetches.tick(new Date(Date.now() + 60 * 60_000));
+    expect(head()).toBe(two);
+    expect((await fetches.after(scope, await read())).follow).toEqual({ on: true });
+  });
+
+  it('does not let an old failure hold up a newer state', async () => {
+    const { fetches, scope, read, next, head } = fixture();
+    await fetches.set(scope, true);
+    next(undefined, false);
+    expect(await fetches.after(scope, await read())).toMatchObject({ follow: { problem: 'Der neue Stand ist noch nicht hochgeladen.' } });
+    const three = next();
+    expect(await fetches.after(scope, await read())).toMatchObject({ ready: true });
+    expect(head()).toBe(three);
+  });
+
+  it('asks Git once when several windows look at the same time, and never opens a window for it', async () => {
+    const { fetches, scope, read, next, service } = fixture();
+    await fetches.set(scope, true);
+    next();
+    const setup = await read();
+    await Promise.all([fetches.after(scope, setup), fetches.after(scope, setup), fetches.tick()]);
+    expect(service.fetchShared).toHaveBeenCalledTimes(1);
+    expect(service.fetchShared.mock.calls[0]![1]).toBe(true);
+  });
+
+  it('has nothing to say about a folder without a shared commit', async () => {
+    const { fetches, scope, read } = fixture();
+    expect(await fetches.after(scope, { ...await read(), kind: 'empty' })).not.toHaveProperty('follow');
+    expect(await fetches.after({ ...scope, expectedMemberId: undefined }, await read())).not.toHaveProperty('follow');
+  });
+});
+
+describe('moving a folder forward', () => {
+  const ready = () => { const t = fixture(), two = t.next(); git(t.path, 'fetch', '-q'); return { ...t, two, before: t.head() }; };
+
+  it('only goes forward and never joins anything', async () => {
+    const { path, two, head } = ready();
+    writeFileSync(join(path, 'own.txt'), 'own\n'); git(path, 'add', '-A'); git(path, 'commit', '-qm', 'own');
+    const own = head();
+    expect(await goForward(path, two)).toBe('own');
+    expect(head()).toBe(own);
+    // Whoever works on from the shared state has it already.
+    git(path, 'reset', '-q', '--hard', two);
+    writeFileSync(join(path, 'own.txt'), 'own\n'); git(path, 'add', '-A'); git(path, 'commit', '-qm', 'own');
+    const ahead = head();
+    expect(await goForward(path, two)).toBeNull();
+    expect(head()).toBe(ahead);
+  });
+
+  it('does not touch a folder without a branch or in the middle of something', async () => {
+    const { path, two, before, head } = ready();
+    git(path, 'switch', '-q', '--detach');
+    expect(await goForward(path, two)).toBe('own');
+    expect(head()).toBe(before);
+  });
+
+  it('does not overwrite a file that Git ignores', async () => {
+    const { path, next, head } = fixture(), before = head();
+    writeFileSync(join(path, 'secret.txt'), 'mine\n');
+    const two = next({ 'secret.txt': 'theirs\n' });
+    git(path, 'fetch', '-q');
+    expect(await goForward(path, two)).toBe('changes');
+    expect(head()).toBe(before);
+    expect(readFileSync(join(path, 'secret.txt'), 'utf8')).toBe('mine\n');
+    expect(git(path, 'status', '--porcelain')).toBe('');
+  });
+
+  it('runs no hook and leaves files with a filter to the person', async () => {
+    const { root, path, next, two, head } = ready(), mark = join(root, 'ran');
+    mkdirSync(join(path, '.git', 'hooks'), { recursive: true });
+    writeFileSync(join(path, '.git', 'hooks', 'post-merge'), `#!/bin/sh\necho ran > '${mark}'\n`, { mode: 0o755 });
+    expect(await goForward(path, two)).toBeNull();
+    expect(head()).toBe(two);
+    expect(existsSync(mark)).toBe(false);
+    const three = next({ '.gitattributes': '*.png filter=lfs diff=lfs merge=lfs -text\n' });
+    git(path, 'fetch', '-q');
+    expect(await goForward(path, three)).toBe('filter');
+    expect(head()).toBe(two);
+  });
+});
+
+describe('an agent in the project', () => {
+  it('counts shared runs of this project and own runs in the same folder', () => {
+    const { store, path, root, scope } = fixture(), id = repositoryOf(path).id, other = join(root, 'other');
+    mkdirSync(other); git(other, 'init', '-q');
+    const works = () => agentWorksIn(store, scope.projectId, id);
+    expect(works()).toBe(false);
+    const release = holdMemberRun(store.db, { workspaceId: scope.workspaceId, projectId: scope.projectId, cardId: randomUUID() });
+    expect(works()).toBe(true);
+    release();
+    const own = store.createProject({ name: 'Own', path }), foreign = store.createProject({ name: 'Other', path: other });
+    const away = holdStart(store.db, { projectId: foreign.id, cardId: randomUUID() });
+    expect(works()).toBe(false);
+    away();
+    const here = holdStart(store.db, { projectId: own.id, cardId: randomUUID() });
+    expect(works()).toBe(true);
+    here();
+    expect(works()).toBe(false);
+  });
+});

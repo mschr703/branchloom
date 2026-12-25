@@ -10,10 +10,10 @@ const LONGEST_WAIT_MS = 6 * 60 * 60_000;
 const running = new Map<string, Promise<GitFetchState>>();
 const processes = new Set<{ end: () => void }>();
 
-const config = (root: string, key: string) => { try { return git(root, 'config', '--get', key); } catch { return ''; } };
+export const config = (root: string, key: string) => { try { return git(root, 'config', '--get', key); } catch { return ''; } };
 
 /** The remote behind this branch. With several remotes and no hint, nobody is asked for data by guesswork. */
-function remoteOf(repository: Repository, ref = checkedOutRef(repository.root) ?? ''): string | null {
+export function remoteOf(repository: Repository, ref = checkedOutRef(repository.root) ?? ''): string | null {
   const remotes = git(repository.root, 'remote').split('\n').filter(Boolean);
   const tracked = remotes.filter(name => ref.startsWith(`refs/remotes/${name}/`)).sort((a, b) => b.length - a.length)[0];
   if (tracked) return tracked;
@@ -37,27 +37,38 @@ function endTree(child: ChildProcess): void {
   else try { process.kill(-child.pid, 'SIGKILL'); } catch { child.kill('SIGKILL'); }
 }
 
-type Outcome = GitFetchProblem | 'ended' | null;
-function run(repository: Repository, remote: string, automatic: boolean): Promise<Outcome> {
-  // The explicit target keeps every local branch and tag untouched, whatever the repository has configured.
-  const args = [...gitOptions, 'fetch', '--quiet', '--no-tags', '--no-prune', '--no-write-fetch-head', '--no-recurse-submodules',
-    '--refmap=', '--', remote, `+refs/heads/*:refs/remotes/${remote}/*`];
+/** `ended`: the app closed or somebody stopped it. `late`: no answer in time. Null is the end of Git itself. */
+export interface GitTalk { code: number | null; message: string; early: 'ended' | 'late' | null; withheld: boolean }
+
+/** Git with the network, in a process of its own that never asks anything. What Git said can contain addresses and credentials. */
+export function talk(repository: Repository, args: string[], { automatic, timeout, stopped }: { automatic: boolean; timeout: number; stopped?: AbortSignal }): Promise<GitTalk> {
   const { env, withheld } = fetchEnvironment(repository.root, automatic);
   return new Promise(resolve => {
     // A group of its own outside Windows, so that it can be ended as a whole.
     const child = spawn('git', args, { cwd: repository.root, env, stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true, detached: process.platform !== 'win32' });
-    let message = '', early: Outcome | undefined;
-    const stop = (outcome: Outcome) => { early ??= outcome; endTree(child); };
-    const entry = { end: () => stop('ended') }, limit = setTimeout(() => stop('offline'), TIMEOUT_MS);
+    let message = '', early: GitTalk['early'] = null;
+    const stop = (reason: 'ended' | 'late') => { early ??= reason; endTree(child); };
+    const entry = { end: () => stop('ended') }, limit = setTimeout(() => stop('late'), timeout);
     const finish = (code: number | null) => {
-      clearTimeout(limit); processes.delete(entry);
-      const problem = code === 0 ? null : early ?? fetchProblem(message);
-      resolve(problem === 'sign-in' && withheld ? 'program' : problem);
+      clearTimeout(limit); processes.delete(entry); stopped?.removeEventListener('abort', entry.end);
+      resolve({ code, message, early, withheld });
     };
     processes.add(entry);
+    stopped?.addEventListener('abort', entry.end);
+    if (stopped?.aborted) entry.end();
     child.stderr.setEncoding('utf8').on('data', (text: string) => { if (message.length < 64 * 1024) message += text; });
     child.on('error', () => finish(null)).on('close', finish);
   });
+}
+
+type Outcome = GitFetchProblem | 'ended' | null;
+async function run(repository: Repository, remote: string, automatic: boolean): Promise<Outcome> {
+  // The explicit target keeps every local branch and tag untouched, whatever the repository has configured.
+  const { code, message, early, withheld } = await talk(repository, [...gitOptions, 'fetch', '--quiet', '--no-tags', '--no-prune', '--no-write-fetch-head', '--no-recurse-submodules',
+    '--refmap=', '--', remote, `+refs/heads/*:refs/remotes/${remote}/*`], { automatic, timeout: TIMEOUT_MS });
+  if (code === 0) return null;
+  const problem = early === 'ended' ? early : early ? 'offline' : fetchProblem(message);
+  return problem === 'sign-in' && withheld ? 'program' : problem;
 }
 
 function nextAt(minutes: number, before: GitFetchState, failed: boolean, now: number): string {
@@ -85,11 +96,11 @@ export function fetchRemote(store: StudioStore, projectId: string, now = new Dat
   return attempt;
 }
 
-/** The same for a folder that is only the copy of a team project. Only when the person asks for it, so nothing is saved or repeated. */
-export async function fetchCheckout(path: string): Promise<GitFetchProblem | null> {
+/** The same for a folder that is only the copy of a team project. Nothing is saved or repeated here. */
+export async function fetchCheckout(path: string, automatic = false): Promise<GitFetchProblem | null> {
   const repository = repositoryOf(path), remote = remoteOf(repository);
   await running.get(repository.id)?.catch(() => undefined);
-  const problem = remote ? await run(repository, remote, false) : 'no-remote';
+  const problem = remote ? await run(repository, remote, automatic) : 'no-remote';
   return problem === 'ended' ? 'failed' : problem;
 }
 

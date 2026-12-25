@@ -221,6 +221,8 @@ export interface StudioAPI {
   teamAgentSetup(input: TeamAgentScope & { upload?: boolean }): Promise<TeamAgentSetup>;
   /** Gets the shared commit from the remote of the person's own folder. Changes no branch and no file there. */
   fetchTeamProjectState(input: TeamAgentScope): Promise<TeamAgentSetup>;
+  /** Whether this device gets a new shared state by itself, for the signed-in member and this project. */
+  setTeamStateFollow(input: TeamAgentScope & { on: boolean }): Promise<TeamAgentSetup>;
   chooseTeamAgentFolder(input: TeamAgentScope & { forPublication?: boolean }): Promise<TeamAgentSetup | null>;
   prepareTeamAgentCheckout(input: TeamAgentScope): Promise<TeamAgentSetup>;
   publishTeamAgentBase(input: PublishTeamAgentBase): Promise<TeamAgentSetup>;
@@ -1018,6 +1020,13 @@ export interface StudioAPI {
   previewFolderExtra(input: { projectId: string; path: string }): Promise<import('./worktree-extras').ExtraPreview>;
   saveFolderExtras(input: import('./worktree-extras').SaveFolderExtras): Promise<import('./worktree-extras').FolderExtrasView>;
   fetchGitRemote(projectId: string): Promise<import('./git-defaults').GitDefaultsView>;
+  /** `look` also asks the remote whether everybody can read it. `notice` says nothing at all as long as the upload is off. */
+  gitUpload(input: import('./git-upload').GitUploadScope & { look?: true; notice?: true }): Promise<import('./git-upload').GitUploadView | null>;
+  /** `place` names the address and the branch that the person saw. */
+  setGitUpload(input: import('./git-upload').GitUploadScope & { on: boolean; place?: string }): Promise<import('./git-upload').GitUploadView>;
+  /** `own` also uploads commits that nobody adopted. */
+  uploadGitNow(input: import('./git-upload').GitUploadScope & { own?: boolean }): Promise<import('./git-upload').GitUploadView>;
+  onGitUpload(callback: (repositoryId: string) => void): () => void;
   previewPrDraft(cardId: string, language?: import('./answer-language').AnswerLanguage): Promise<PrDraftPreview | null>;
   previewCardDiff(cardId: string, view?: CardDiffView): Promise<CardDiffPreview | null>;
   expandCardDiff(input: ExpandCardDiff): Promise<ExpandedCardDiff>;

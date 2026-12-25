@@ -194,6 +194,8 @@ interface Dependencies {
   db: Database.Database;
   /** Git moves a branch for one result at a time. */
   busy: (repositoryKey: string) => boolean;
+  /** The branch went from one commit to the other. */
+  adopted?: (root: string, before: string, after: string) => void;
 }
 type Session = Awaited<ReturnType<TeamRemoteClient['checkoutSession']>>;
 interface Place { session: Session; root: string; branch: string | null; target: string }
@@ -380,6 +382,8 @@ export class TeamResultAdoption {
       if (commitOf(git, 'HEAD') !== target || openFiles(git).length) throw new Error(RESULT_MOVED);
       withoutHooks(options => git([...options, 'merge', '--quiet', '--ff-only', commit]));
       if (commitOf(git, 'HEAD') !== commit) throw new Error(RESULT_NOT_THERE);
+      // It is in the project now, whatever comes of this.
+      try { this.given.adopted?.(root, target, commit); } catch { /* The next adoption takes it along. */ }
       if (source.run) {
         const before = commitOf(gitIn(source.path), 'HEAD');
         if (before !== source.head) settleFolder(source, before);

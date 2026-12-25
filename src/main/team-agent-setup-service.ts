@@ -78,12 +78,12 @@ export class TeamAgentSetupService {
   }
 
   /** Gets the shared commit from the remote of the person's own folder. The folder, its branch and its files stay as they are. */
-  async fetchShared(scope: TeamAgentScope): Promise<TeamAgentSetup> {
+  async fetchShared(scope: TeamAgentScope, automatic = false): Promise<TeamAgentSetup> {
     const actor = await this.access(scope), base = await this.remote.teamAgentBase(scope, actor.memberId);
     const path = this.device.checkout(scope.workspaceId, scope.projectId, actor.memberId);
     if (!path || !base.commit) throw new Error(changed);
     if (!await hasLocalReviewCommit(path, base.commit)) {
-      const problem = await fetchCheckout(path);
+      const problem = await fetchCheckout(path, automatic);
       if (problem) throw new Error(notFetched[problem]);
       if (!await hasLocalReviewCommit(path, base.commit)) throw new Error(notUploaded);
     }

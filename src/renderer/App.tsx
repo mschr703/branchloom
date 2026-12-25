@@ -57,6 +57,7 @@ import { failureMessage } from './failure-message';
 import { shownFailure } from './phrase-book';
 import { failureText } from './failure-text';
 import { FailureBanner } from './components/FailureBanner';
+import { GitUploadNotice } from './components/GitUpload';
 import { GithubDeadlineNotice } from './components/GithubDeadlineNotice';
 import { SignedOutNotice } from './components/SignedOutNotice';
 import { closeFloatingMenus } from './floating-menus';
@@ -1453,6 +1454,7 @@ export function App() {
         {snapshot.runPause.state === 'requested' ? <details><summary>{text.finishing(snapshot.runPause.running.length)}</summary><ul>{snapshot.runPause.running.map((item) => <li key={`${item.kind}:${item.id}`}><button type="button" onClick={() => navigateToEntity('card', item.cardId)}>{item.kind === 'agent' ? text.agent : item.kind === 'team-agent' ? text.memberAgent : item.kind === 'integration-test' ? text.integrationTest : text.integration} · {item.title}</button></li>)}</ul></details> : <span>{text.resumeHint}</span>}
       </div> : null}
 
+      <GitUploadNotice scope={shared ? remoteMemberId ? { workspaceId: shared.workspaceId, projectId: shared.projectId, memberId: remoteMemberId } : null : projectId ? { projectId } : null} />
       <LimitContinueNotice language={language} active={limitedProgramAtWork(localSnapshot)} />
       {localSnapshot && <ProjectConflictMonitor key={localSnapshot.project.id} projectId={localSnapshot.project.id}
         sessions={localSnapshot.sessions} running={localSnapshot.runPause.running}

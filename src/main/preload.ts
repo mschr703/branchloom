@@ -223,6 +223,7 @@ const studio: StudioAPI = {
   saveTeamMemberReviewRoute: (input) => invoke('saveTeamMemberReviewRoute', input),
   teamAgentSetup: (input) => invoke('teamAgentSetup', input),
   fetchTeamProjectState: (input) => invoke('fetchTeamProjectState', input),
+  setTeamStateFollow: (input) => invoke('setTeamStateFollow', input),
   chooseTeamAgentFolder: (input) => invoke('chooseTeamAgentFolder', input),
   prepareTeamAgentCheckout: (input) => invoke('prepareTeamAgentCheckout', input),
   publishTeamAgentBase: (input) => invoke('publishTeamAgentBase', input),
@@ -799,6 +800,14 @@ const studio: StudioAPI = {
   previewFolderExtra: (input) => invoke('previewFolderExtra', input),
   saveFolderExtras: (input) => invoke('saveFolderExtras', input),
   fetchGitRemote: (projectId) => invoke('fetchGitRemote', projectId),
+  gitUpload: (input) => invoke('gitUpload', input),
+  setGitUpload: (input) => invoke('setGitUpload', input),
+  uploadGitNow: (input) => invoke('uploadGitNow', input),
+  onGitUpload: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, repositoryId: string): void => callback(repositoryId);
+    ipcRenderer.on('studio:git-upload', listener);
+    return () => ipcRenderer.removeListener('studio:git-upload', listener);
+  },
   previewPrDraft: (cardId, language) => invoke('previewPrDraft', cardId, language),
   previewCardDiff: (cardId, view) => invoke('previewCardDiff', cardId, view),
   expandCardDiff: (input) => invoke('expandCardDiff', input),

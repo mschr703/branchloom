@@ -55,6 +55,43 @@ it('fetches nothing before somebody looks, then brings the result into the proje
   expect(decided).toHaveBeenCalled();
 });
 
+const uploadView = { repositoryId: 'r1', on: false, target: { place: 'here', address: 'github.com/mara/shop', branch: 'main' }, open: false, busy: false, problem: null, own: 0, waiting: true, lastSuccessAt: null, nextAt: null };
+it('offers to upload by itself once the result is in the project, for exactly this project and member', async () => {
+  studio.gitUpload = vi.fn(async () => uploadView); studio.onGitUpload = vi.fn(() => () => undefined);
+  await show();
+  expect(studio.gitUpload).not.toHaveBeenCalled();
+  await press('Übernehmen'); await press('Geprüft, jetzt übernehmen');
+  await vi.waitFor(() => expect(host.textContent).toContain('Nach jedem Übernehmen von selbst zu github.com/mara/shop hochladen?'));
+  expect(studio.gitUpload).toHaveBeenCalledExactlyOnceWith({ workspaceId: id(1), projectId: id(2), memberId: id(5), look: true });
+  // The question before sharing does not hide what happens to the upload.
+  await press('Für alle freigeben');
+  expect(host.textContent).toContain('github.com/mara/shop');
+});
+
+it('no longer says that the state is missing online once it has arrived there, and still shares only with a click', async () => {
+  let upload = { ...uploadView, on: true, problem: 'offline' as string | null }, tell: (repositoryId: string) => void = () => undefined;
+  studio.gitUpload = vi.fn(async () => upload); studio.onGitUpload = vi.fn((callback: typeof tell) => { tell = callback; return () => undefined; });
+  const setup = { kind: 'commit', canManage: true, commit: commit('a'), revision: 1, checkoutPath: '/project', localCommit: commit('c'), ready: true };
+  studio.teamAgentSetup = vi.fn(async (input: { upload?: boolean }) => ({ ...setup, ...input.upload && { uploaded: upload.problem === null } }));
+  await show(); await press('Übernehmen'); await press('Geprüft, jetzt übernehmen'); await press('Für alle freigeben');
+  await vi.waitFor(() => expect(said()).toContain('Dieser Stand ist noch nicht hochgeladen.'));
+  upload = { ...upload, problem: null, waiting: false, lastSuccessAt: '2026-12-25T10:00:00.000Z' as never };
+  await act(async () => tell('r1'));
+  expect(host.querySelector('.git-upload')!.textContent).toBe('Hochgeladen zu github.com/mara/shop.');
+  expect(said()).not.toContain('noch nicht hochgeladen');
+  expect(studio.shareTeamProjectState).not.toHaveBeenCalled();
+  await press('Für alle freigeben');
+  expect(studio.shareTeamProjectState).toHaveBeenCalledOnce();
+});
+
+it('offers no upload for a result that was adopted long ago', async () => {
+  studio.gitUpload = vi.fn(async () => uploadView); studio.onGitUpload = vi.fn(() => () => undefined);
+  studio.openTeamResult = vi.fn(async () => look({ adopted: true }));
+  await show();
+  await vi.waitFor(() => expect(said()).toContain('Ins Projekt übernommen'));
+  expect(host.textContent).not.toContain('hochladen');
+});
+
 it('says how long a declined result can still be adopted', async () => {
   handedOver({ daysLeft: 12 }); await show({ declined: true });
   expect(studio.teamResults).toHaveBeenCalledExactlyOnceWith(scope);

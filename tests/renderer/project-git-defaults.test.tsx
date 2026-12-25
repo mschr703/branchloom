@@ -117,6 +117,15 @@ describe('Git defaults of a project', () => {
     expect(read.mock.calls.filter(([id]) => id === 'p1')).toHaveLength(calls);
   });
 
+  it('has the switch for uploading adopted work next to fetching', async () => {
+    const gitUpload = vi.fn(async () => ({ repositoryId: 'r1', on: true, target: { place: 'here', address: 'github.com/mara/shop', branch: 'main' }, open: false, busy: false, problem: null, own: 0, waiting: false, lastSuccessAt: null, nextAt: null }));
+    Object.assign(window.studio, { gitUpload, onGitUpload: () => () => undefined });
+    await render();
+    expect(gitUpload).toHaveBeenCalledExactlyOnceWith({ projectId: 'p1', look: true });
+    expect(box('Übernommenes automatisch hochladen').checked).toBe(true);
+    expect(auto().closest('section, fieldset, div[class*=group]')!.textContent).toContain('Übernommenes automatisch hochladen');
+  });
+
   it('explains a project without Git', async () => {
     read.mockRejectedValue(new Error('Git-Vorgaben brauchen einen Projektordner in einem Git-Repository.'));
     await render();

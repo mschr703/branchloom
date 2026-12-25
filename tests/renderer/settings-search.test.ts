@@ -34,6 +34,10 @@ describe('settings search', () => {
     expect(findSettings(query, 'none', language).map(item => item.id)).toContain('answerPause');
   });
 
+  it.each([['de', 'hochladen'], ['de', 'GitHub push'], ['en', 'upload'], ['fr', 'envoyer'], ['zh-CN', '上传'], ['ru', 'отправлять']] as const)('finds the upload of adopted work for %s "%s"', (language, query) => {
+    expect(ids(query, 'local', language)).toContain('git');
+  });
+
   it('ignores case, accents and hyphens', () => {
     expect(ids('NACHT-MODUS')[0]).toBe('theme');
     expect(ids('invite', 'local', 'fr')[0]).toBe('guestLink');

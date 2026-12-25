@@ -83,3 +83,11 @@ it('stays in its usual place on the page when nothing covers it', async () => {
   await act(async () => { banner()!.querySelector('button')!.click(); });
   expect(banner()).toBeNull();
 });
+
+it('says above every page of the project that adopted work could not be uploaded', async () => {
+  const gitUpload = vi.fn(async () => ({ repositoryId: 'r1', on: true, target: { place: 'here', address: 'github.com/mara/shop', branch: 'main' }, busy: false, problem: 'offline', own: 0, waiting: true, lastSuccessAt: null, nextAt: null }));
+  Object.assign(window.studio, { gitUpload, onGitUpload: () => () => undefined });
+  await begin();
+  expect(gitUpload).toHaveBeenCalledExactlyOnceWith({ projectId: project.id, notice: true });
+  expect(mount.querySelector('.git-upload-notice')!.textContent).toContain('github.com/mara/shop ist gerade nicht erreichbar.');
+});

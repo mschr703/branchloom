@@ -13,6 +13,21 @@ Ohne Auswahl folgt Branchloom dem Branch, der im Projektordner offen ist. Mit ei
 
 Gibt es den gewählten Branch nicht mehr, startet kein neuer Arbeitsordner. Branchloom weicht nicht still auf einen anderen Branch aus.
 
+## Übernommenes automatisch hochladen
+
+Der Schalter steht unter **Einstellungen → Git**, im Teamprojekt beim Owner unter **Team → Gemeinsamer Projektstand**. Außerdem fragt Branchloom nach dem ersten **Übernehmen** einmal danach. Er ist aus, bis du ihn einschaltest, gilt für dieses Repository auf diesem Gerät und lässt sich jederzeit ausschalten.
+
+- Branchloom nennt vorher Adresse und Branch. Das Ziel ist dasselbe wie bei `git push` im Projektordner. Gibt es kein eindeutiges Ziel, lässt sich der Schalter nicht einschalten.
+- Kann jeder das Repository ohne Anmeldung lesen, warnt Branchloom davor. Das prüft es mit einem Abruf ohne Konto bei der Adresse des Repositories. Kommt keine klare Antwort, steht auch das da.
+- Hochgeladen werden nur Commits, die du übernommen hast. Liegen im Branch eigene Commits davor, hält Branchloom an, nennt ihre Zahl und wartet auf **Alles hochladen**. Eigene Commits, die nach dem Übernehmen kamen, bleiben auf dem Gerät. Tags und andere Branches gehen nie mit.
+- Branchloom überschreibt nichts. Liegt am Ziel etwas Neueres, bleibt alles, wie es ist, und du holst es zuerst selbst.
+- Ohne Verbindung versucht Branchloom es von selbst wieder, erst nach einer Minute, dann immer seltener, höchstens eine Stunde später. Es läuft nur, solange die App offen ist. **Nochmal versuchen** startet sofort.
+- Wechselt der Projektordner den Branch oder die Adresse, fragt Branchloom neu, bevor es dorthin hochlädt.
+- Hat das Repository einen eigenen Hook `pre-push`, startet er nur mit deinem Klick auf **Prüfen und hochladen**. Der Hook von Git LFS läuft mit.
+- Branchloom nutzt die Anmeldung, die Git auf dem Gerät schon hat, und fragt nie selbst nach einem Kennwort.
+
+Agenten auf Karten können weiterhin nichts hochladen.
+
 ## Eigener Arbeitsordner für neue Karten
 
 Mit der Vorgabe arbeitet der erste Lauf einer Karte in einem eigenen Ordner. Das gilt für den Start an der Karte und für Spalten, die beim Verschieben starten. Eine Karte, die schon gelaufen ist, behält ihre bisherige Art. Auch ohne die Vorgabe arbeitet sie in ihrem eigenen Ordner weiter, solange dort Arbeit liegt, die noch nicht im Projekt ist. Ordner und Basisbranch lassen sich [je Karte](CARD_WORKSPACE.md) anders wählen.

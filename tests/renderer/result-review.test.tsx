@@ -151,6 +151,16 @@ it('checks at once, shows the whole comparison and adopts only after a second an
   expect(onAdopted).toHaveBeenCalledOnce();
 });
 
+it('offers the upload right below the adoption', async () => {
+  const upload = { repositoryId: 'r1', on: false, target: { place: 'here', address: 'github.com/mara/shop', branch: 'main' }, open: false, busy: false, problem: null, own: 0, waiting: true, lastSuccessAt: null, nextAt: null };
+  const gitUpload = vi.fn(async () => upload), { host, click, answer } = await mount({ gitUpload, onGitUpload: () => () => undefined });
+  await click('Adopt');
+  expect(gitUpload).not.toHaveBeenCalled();
+  await answer('Reviewed, adopt now');
+  await vi.waitFor(async () => { await act(async () => undefined); expect(host.querySelector('.result-adoption + .git-upload')?.textContent).toContain('github.com/mara/shop'); });
+  expect(gitUpload).toHaveBeenCalledExactlyOnceWith({ projectId, look: true });
+});
+
 it.each([['part of the work', { scope: 'commit' as const }], ['hidden white space', { ignoreWhitespace: true, files: [{ ...diff().files[0]!, hidden: 2 }] }]])(
   'does not continue from %s', async (_, part) => {
     const { host, click, calls } = await mount({ previewCardDiff: vi.fn(async () => diff(part)) });
