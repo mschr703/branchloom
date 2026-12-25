@@ -513,7 +513,9 @@ it('retries a running heartbeat during a long local CLI after connection recover
     const result = await pending;
     expect(result).toMatchObject({ state: 'succeeded', reportConfirmed: true });
     expect(f.calls).toEqual(['reserve', 'claim', 'running-offline', 'running', 'succeeded']);
-    expect(events).toContain('Coordinator is unavailable; the local process continues.');
+    // Once per outage, and it does not stay on the card after the connection is back.
+    expect(events.filter(event => event.startsWith('Coordinator'))).toEqual([
+      'Coordinator is unavailable; the local process continues.', 'Coordinator is available again; the local process continues.']);
   } finally {
     writeFileSync(releaseFile, 'go');
     await pending.catch(() => undefined);

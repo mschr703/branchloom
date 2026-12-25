@@ -547,6 +547,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
             emit('state', 'Coordinator did not confirm this member run. Review its status.');
             return;
           }
+          if (coordinatorOffline) emit('state', 'Coordinator is available again; the local process continues.');
           coordinatorOffline = false;
           if (reported.stopRequestedAt && !accessStop.signal.aborted) {
             emit('state', 'Coordinator requested a stop; stopping this local agent.');
