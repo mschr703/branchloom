@@ -141,7 +141,7 @@ it('leaves an open merge to a person', () => {
   f.git(f.path, ['add', 'other.txt']);
   f.commit('Other work');
   f.git(f.path, ['checkout', '-q', `branchloom/member-${f.run.id}`]);
-  f.git(f.path, ['merge', '-q', '--no-ff', '--no-commit', 'other']);
+  f.git(f.path, ['-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid', 'merge', '-q', '--no-ff', '--no-commit', 'other']);
   const preview = previewTeamMemberResult({ run: f.run, worktreeBase: f.worktreeBase });
   expect(preview.blockers).toContainEqual(expect.stringContaining('still open in this folder'));
   expect(preview.open).toBeUndefined();

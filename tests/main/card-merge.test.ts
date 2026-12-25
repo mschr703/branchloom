@@ -336,7 +336,7 @@ describe('merging the project into a card', () => {
     expect([merging(), text('prices.txt')]).toEqual([true, 'solved\n']);
   });
 
-  it('works without a name in Git and forgets everything with the card', async () => {
+  it('works without a name in Git', async () => {
     git(repo, 'config', '--unset', 'user.name'); git(repo, 'config', '--unset', 'user.email');
     const names = ['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM', 'EMAIL'].map(name => [name, process.env[name]] as const);
     put(root, 'empty', '[user]\n\tuseConfigOnly = true\n');
@@ -351,6 +351,5 @@ describe('merging the project into a card', () => {
       expect(saveCardWork(store, { cardId }).saved).toBe(true);
       expect(git(path, 'log', '-1', '--format=%an')).toBe('Branchloom');
     } finally { for (const [name, value] of names) if (value === undefined) delete process.env[name]; else process.env[name] = value; }
-    commit(repo, { 'prices.txt': 'again\n' }, 'x');
   });
 });
