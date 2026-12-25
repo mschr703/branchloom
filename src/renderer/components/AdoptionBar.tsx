@@ -166,10 +166,6 @@ export function AdoptionBar({ adoption, language, branch, running, onShowAll, on
       break;
     case 'integrating': text = t('integrating'); break;
     case 'done': text = <span className="adoption-done"><Check size={16} aria-hidden />{t('adopted', step.branch)}</span>; buttons = onTakeBack && <TakeBackButton onClick={onTakeBack} />; break;
-    case 'member':
-      text = <>{checks('Diese Karte hat ein Ergebnis von einem Mitglied.')} {checks.rich('Prüfung, Test und bewusste Übernahme laufen über {0}.', <strong>{checks('Entscheidungen → Eingegangene Ergebnisse')}</strong>)}</>;
-      if (step.item.reason) note = checks.message(step.item.reason);
-      break;
     case 'merge': {
       const { attempt, problem } = step;
       const folder = attempt.state === 'missing' ? null : other(t('folder'), joinedFolder);

@@ -1,13 +1,11 @@
 // @vitest-environment jsdom
 import { act, type ComponentProps, type ReactNode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { CollaborativeTeamBoard } from '../../src/main/team-remote-client';
 import { CardDisclosurePanel } from '../../src/renderer/components/CardDisclosurePanel';
 import { TeamCoordinationPanel } from '../../src/renderer/components/TeamCoordinationPanel';
 import { TeamHandoffPreview } from '../../src/renderer/components/TeamHandoffPreview';
 import { ownResultText } from '../../src/renderer/components/own-result-language';
 import { OwnResultNotice, TeamMemberResultPreview, type HandoverRights } from '../../src/renderer/components/TeamMemberResultPreview';
-import { TeamMemberReviewInbox } from '../../src/renderer/components/TeamMemberReviewInbox';
 import { TeamMemberReviewRoutePanel } from '../../src/renderer/components/TeamMemberReviewRoutePanel';
 import { TeamPlanBundleComposer } from '../../src/renderer/components/TeamPlanBundleComposer';
 import { teamWorkText } from '../../src/renderer/components/team-work-phrases-language';
@@ -91,45 +89,8 @@ it.each(languages)('says in %s why an agreement was not saved', async language =
   }
 });
 
-const hosted = { ...scope, name: 'Garden', coordinatorUrl: 'http://127.0.0.1:5000', defaultMemberAccess: 'none', members: [{ id: id(3), workspaceId: scope.workspaceId, displayName: 'Jörg',
-  role: 'developer', roleRevision: 0, projectAccess: 'edit', extraCapabilities: [], revokedAt: null }] } as unknown as ComponentProps<typeof TeamMemberReviewInbox>['hosted'];
 const manifest = { protocolVersion: 1 as const, ...scope, cardId, runId, memberId: id(3), deviceId: id(4), transferId, baseCommit: base, headCommit: head, bundleBytes: 2048, bundleSha256: print, changedPaths: ['src/beds.ts'], createdAt: stamp };
 const received = { state: 'quarantined' as const, receivedAt: stamp, manifest };
-const diff = { transferId, cardId, baseCommit: base, headCommit: head, hostHeadNow: base, hostRelation: 'at-base', fingerprint: print, scope: 'base', ignoreWhitespace: false, from: base, commits: 2, complete: true,
-  head: { commit: head, subject: 'Water the beds', at: stamp }, files: [{ path: 'src/beds.ts', status: 'modified', added: 1, removed: 0, hidden: 0, lines: [{ kind: 'added', text: 'new', oldLine: null, newLine: 1 }] }] };
-const queued = { id: 8, projectId: scope.projectId, cardId, sourceKind: 'member-transfer', transferId, manifestSha256: print, targetBranch: 'main', sourceHead: head, targetHead: base, cardFingerprint: print, previewToken: print,
-  state: 'ready', reason: null, createdAt: stamp, updatedAt: stamp, integratedHead: null, approvalMode: null };
-const test = { state: 'passed', current: true, exitCode: 0, sourceHead: head, targetHead: base, scriptHash: print, outputTail: '1 passed' };
-const script = { scriptName: 'test', scriptBody: 'vitest run', preScript: 'node a.js', postScript: 'node b.js', scriptHash: print, sourceHead: head, targetHead: base, transferId };
-const inbox = (items: object[], evidence: object = { configuredScript: null, review: null, test: null }, more: object = {}) => ({ hostedTeamMemberReceipts: async () => [received], openHostedTeamMemberReview: async () => ({ transferId, hostAdvancedSinceBase: false, reviewPath: 'C:\\reviews\\beds' }),
-  previewHostedTeamMemberReviewDiff: async () => diff, integrationQueue: async () => items, integrationEvidence: async () => evidence, previewIntegrationTestScript: async () => script, ...more });
-const Inbox = () => <TeamMemberReviewInbox hosted={hosted} board={{ cards: [{ id: cardId, title: members[0] }] } as unknown as CollaborativeTeamBoard} />;
-
-it.each(languages)('shows a received result from the diff to the integration in %s', async language => {
-  const review = { current: true }, stale = { ...test, current: false };
-  for (const [items, evidence, more] of [
-    [[], undefined, {}], [[{ ...queued, transferId: id(30) }], undefined, {}], [[{ ...queued, state: 'queued' }], undefined, {}], [[{ ...queued, state: 'integrating' }], undefined, {}], [[{ ...queued, state: 'integrated' }], undefined, {}],
-    [[{ ...queued, state: 'blocked', reason: 'The host checkout has an active operation.' }], undefined, {}], [[queued], undefined, {}],
-    [[queued], { configuredScript: 'test', review, test }, {}], [[queued], { configuredScript: 'test', review, test: { ...test, state: 'failed' } }, {}], [[queued], { configuredScript: 'test', review: { current: false }, test: stale }, {}],
-    [[queued], { configuredScript: 'test', review, test: { ...stale, state: 'running' } }, { previewIntegrationTestScript: async () => { throw new Error('The npm lifecycle scripts must be strings.'); } }],
-    [[], undefined, { previewHostedTeamMemberReviewDiff: async () => ({ ...diff, hostRelation: 'diverged', files: [] }) }], [[], undefined, { previewHostedTeamMemberReviewDiff: async () => ({ ...diff, hostRelation: 'advanced' }) }],
-    [[], undefined, { previewHostedTeamMemberReviewDiff: async () => { throw new Error('The imported member result does not match its receipt.'); } }],
-    [[], undefined, { openHostedTeamMemberReview: async () => { throw new Error('Existing review checkout has local changes.'); } }],
-  ] as [object[], object | undefined, object][]) {
-    const host = await show(language, inbox(items, evidence, more), <Inbox />);
-    await press(host, '.team-member-review-main button');
-    expect(rest(host, language)).toEqual([]);
-    expect(host.textContent).toContain('Größen zuordnen');
-    await clearShown();
-  }
-});
-
-it('says in German why a received result cannot be opened', async () => {
-  const host = await show('de', inbox([], undefined, { openHostedTeamMemberReview: async () => { throw new Error("Error invoking remote method 'x': Error: Existing review checkout has local changes."); } }), <Inbox />);
-  await press(host, '.team-member-review-main button');
-  expect(host.querySelector('[role=alert]')?.textContent).toContain('Im Review-Checkout gibt es lokale Änderungen.');
-});
-
 const local = { runId, cardId, baseCommit: base, headCommit: head, branch: null, commitCount: 1, commits: [], commitsTruncated: true, changedPaths: ['src/beds.ts'], pathsTruncated: true, blockers: [], eligibleForContentReview: true };
 const changed = { scope: 'base', ignoreWhitespace: false, runId, cardId, baseCommit: base, headCommit: head, open: null, from: base, head: { commit: head, subject: 'Beete für März', at: stamp }, fingerprint: print,
   files: [{ path: 'src/beds.ts', lines: [], status: 'added', added: 1, removed: 0, binary: false, hidden: 0 }] };

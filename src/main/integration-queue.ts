@@ -22,7 +22,7 @@ import { queueAgentReviewMatches } from './queue-agent-review';
 import { coordinationForCard, teamCoordinationBlocker } from './team-coordination';
 import { untestedResult } from './untested-result';
 
-interface Row {
+export interface Row {
   id: number; project_id: string; card_id: string; repository_key: string; target_branch: string;
   source_kind: 'local-run' | 'member-transfer'; transfer_id: string | null; manifest_sha256: string | null;
   source_head: string; target_head: string; card_fingerprint: string; preview_token: string | null;
@@ -298,6 +298,9 @@ export function integrationQueue(store: StudioStore, projectId: string): Integra
   return rows.map((row) => reconcileIntegration(store, row.card_id)!).filter(Boolean);
 }
 
+/** What colleagues hand over waits at the card and not in the line. Only an earlier version left it here, and it gives way. */
+const standsInLine = ({ state, source_kind }: Row): boolean => state === 'integrating' || state !== 'integrated' && source_kind !== 'member-transfer';
+
 /** Explicitly queue a successfully finished card with a saved, clean Git worktree. */
 export function enqueueIntegration(store: StudioStore, cardId: string): IntegrationItem {
   const card = store.card(cardId);
@@ -313,7 +316,7 @@ export function enqueueIntegration(store: StudioStore, cardId: string): Integrat
     && priorIntegrationIsPresent(review.targetPath, existing.integrated_head, review.targetHead)) return item(existing);
   if (!review || !key || !review.targetBranch || review.ahead < 1) throw new Error('A saved worktree with new commits and an active target branch is required.');
   if (!latestRunEnd(store, cardId, review.path)) throw new Error('The latest card run must finish successfully in its saved worktree.');
-  if (existing && existing.state !== 'integrated') throw new Error('This card is already in the integration queue.');
+  if (existing && standsInLine(existing)) throw new Error('This card is already in the integration queue.');
   return store.db.transaction(() => insertLocalIntegration(store, cardId, key, review.targetBranch!, review.sourceHead, review.targetHead)).immediate();
 }
 
@@ -323,10 +326,10 @@ export function insertLocalIntegration(store: StudioStore, cardId: string, key: 
   if (!store.db.inTransaction) throw new Error('The local integration needs an active reservation.');
   const card = store.card(cardId);
   const existing = rowForCard(store, cardId);
-  if (existing && existing.state !== 'integrated') throw new Error('This card is already in the integration queue.');
+  if (existing && standsInLine(existing)) throw new Error('This card is already in the integration queue.');
   const createdAt = stamp();
   if (existing) {
-    archiveIntegrationResult(store, item(existing), existing.repository_key);
+    if (existing.state === 'integrated') archiveIntegrationResult(store, item(existing), existing.repository_key);
     store.db.prepare('DELETE FROM integration_items WHERE id = ?').run(existing.id);
   }
   store.db.prepare(`INSERT INTO integration_items
@@ -349,7 +352,6 @@ export function withdrawIntegration(store: StudioStore, cardId: string): void {
   store.db.transaction(() => {
     const row = rowForCard(store, cardId);
     if (!row || row.state === 'integrated') return;
-    if (row.source_kind === 'member-transfer') throw new Error('A member result is handled in the team review.');
     if (row.state === 'integrating') throw new Error('Integration is already completed or being reconciled.');
     if (store.db.prepare("SELECT 1 FROM integration_test_runs WHERE item_id = ? AND state = 'running'").get(row.id))
       throw new Error('An integration test is still running for this card.');
@@ -401,6 +403,19 @@ export function enqueueMemberIntegration(store: StudioStore, input: { projectId:
       cardFingerprint(store, source.cardId), createdAt, createdAt);
     return item(rowForCard(store, source.cardId)!);
   }).immediate();
+}
+
+/** Writes down that a result of a colleague is in the project. Call it in the transaction that also moves Git. An earlier adoption of the card goes to the history. */
+export function enterMemberResult(store: StudioStore, given: { projectId: string; cardId: string; transferId: string; manifestSha256: string; repositoryKey: string;
+  targetBranch: string; targetHead: string; sourceHead: string; previewToken: string }): Row {
+  const existing = rowForCard(store, given.cardId), at = stamp();
+  if (existing?.state === 'integrated') archiveIntegrationResult(store, item(existing), existing.repository_key);
+  if (existing) store.db.prepare('DELETE FROM integration_items WHERE id = ?').run(existing.id);
+  store.db.prepare(`INSERT INTO integration_items (project_id, card_id, source_kind, transfer_id, manifest_sha256, repository_key, target_branch, source_head, target_head,
+    card_fingerprint, preview_token, state, created_at, updated_at, integrated_head, approval_mode, review_mode)
+    VALUES (@projectId, @cardId, 'member-transfer', @transferId, @manifestSha256, @repositoryKey, @targetBranch, @sourceHead, @targetHead, @revision, @previewToken, 'integrated', @at, @at, @sourceHead, 'manual', 'human')`)
+    .run({ ...given, at, revision: cardFingerprint(store, given.cardId) });
+  return rowForCard(store, given.cardId)!;
 }
 
 /** Refresh the actual Git base and card revision. Divergence remains visible and untouched. */

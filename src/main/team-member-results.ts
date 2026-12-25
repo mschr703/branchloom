@@ -26,7 +26,7 @@ export const RESULT_ADOPTED = 'This result is already in the project.';
 export const RESULT_DENIED = 'Only the owner of the project decides about results.';
 const MAX_LISTED = 50;
 
-/** Only a hosted team server fills this. On the device of the owner the line of cards says the same. */
+/** A team server is told here what the device of the owner did. Where both are the same device only a refusal stands here, see `ownDecision`. */
 export function installMemberResults(db: Database.Database): void {
   db.exec(`CREATE TABLE IF NOT EXISTS team_member_result_decisions (
     transfer_id TEXT PRIMARY KEY REFERENCES team_member_result_transfers(transfer_id) ON DELETE CASCADE,
@@ -87,11 +87,58 @@ export function decideMemberResult(db: Database.Database, credential: string, pr
   }).immediate();
 }
 
-/** The newest result of every card. */
-export function lastCardResults(db: Database.Database, projectId: string, cardIds: ReadonlySet<string>): Map<string, CardResult> {
+type Decided = { decision: MemberResultDecision | null; decidedAt: string | null };
+/**
+ * What became of a result in a project that lies on this device. Nobody has to report it here: the line of cards says what came into the
+ * project and what left it again, whoever clicked and wherever that was.
+ */
+export function ownDecision(db: Database.Database, transferId: string, cardId: string): Decided {
+  const at = (sql: string) => db.prepare(sql).pluck().get({ transferId, cardId }) as string | undefined;
+  const adopted = at("SELECT updated_at FROM integration_items WHERE card_id = @cardId AND transfer_id = @transferId AND state = 'integrated'");
+  if (adopted) return { decision: 'adopted', decidedAt: adopted };
+  const left = at("SELECT at FROM take_backs WHERE card_id = @cardId AND state = 'back' AND json_extract(item_json, '$.transfer_id') = @transferId ORDER BY id DESC LIMIT 1");
+  if (left) return { decision: 'declined', decidedAt: left };
+  const earlier = at("SELECT archived_at FROM integration_result_history WHERE card_id = @cardId AND json_extract(snapshot_json, '$.item.transferId') = @transferId ORDER BY item_id DESC LIMIT 1");
+  if (earlier) return { decision: 'adopted', decidedAt: earlier };
+  return decided((db.prepare('SELECT decision, decided_at AS decidedAt FROM team_member_result_decisions WHERE transfer_id = ?').get(transferId) as Decided | undefined) ?? { decision: null, decidedAt: null });
+}
+/** Every result of a project on this device. Undecided ones come first. Whoever asks has to be its owner. */
+export function ownResults(db: Database.Database, transfers: TeamMemberTransferStore, projectId: string): MemberResult[] {
+  const ids = db.prepare("SELECT transfer_id FROM team_member_result_transfers WHERE json_extract(manifest_json, '$.projectId') = ? ORDER BY received_at DESC, transfer_id DESC").pluck().all(projectId) as string[];
+  const all = ids.map(id => { const receipt = transfers.listed(id); return { ...receipt, ...ownDecision(db, id, receipt.manifest.cardId) }; });
+  return [...all.filter(result => !result.decision), ...all.filter(result => result.decision)].slice(0, MAX_LISTED);
+}
+/** Only for what the line of cards does not know. */
+export function noteOwnDecision(db: Database.Database, { transferId, cardId }: { transferId: string; cardId: string }, decision: MemberResultDecision, by: string): void {
+  if (decision === 'declined' && ownDecision(db, transferId, cardId).decision === 'adopted') throw new Error(RESULT_ADOPTED);
+  db.prepare(`INSERT INTO team_member_result_decisions (transfer_id, decision, decided_at, decided_by) VALUES (?, ?, ?, ?)
+    ON CONFLICT(transfer_id) DO UPDATE SET decision = excluded.decision, decided_at = excluded.decided_at, decided_by = excluded.decided_by`).run(transferId, decision, new Date().toISOString(), by);
+}
+
+/** The newest result of every card. `own`: the project lies on this device. */
+export function lastCardResults(db: Database.Database, projectId: string, cardIds: ReadonlySet<string>, own = false): Map<string, CardResult> {
   const rows = db.prepare(`SELECT transfer.transfer_id AS transferId, json_extract(manifest_json, '$.cardId') AS cardId, json_extract(manifest_json, '$.runId') AS runId,
       json_extract(manifest_json, '$.memberId') AS memberId, received_at AS receivedAt, decision.decision
     FROM team_member_result_transfers transfer LEFT JOIN team_member_result_decisions decision ON decision.transfer_id = transfer.transfer_id
     WHERE json_extract(manifest_json, '$.projectId') = ? ORDER BY received_at, transfer.transfer_id`).all(projectId) as (CardResult & { cardId: string })[];
-  return new Map(rows.filter(row => cardIds.has(row.cardId)).map(({ cardId, ...result }) => [cardId, result]));
+  const last = new Map(rows.filter(row => cardIds.has(row.cardId)).map(({ cardId, ...result }) => [cardId, result]));
+  return own ? new Map([...last].map(([cardId, result]) => [cardId, { ...result, decision: ownDecision(db, result.transferId, cardId).decision }])) : last;
 }
+
+/** What the pages of the owner need to know about the results of colleagues, without asking the own team server. */
+export function snapshotResults(db: Database.Database, projectId: string, cardIds: readonly string[]): { teamResults?: Record<string, CardResult & { memberName: string }> } {
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'team_member_result_decisions'").get()) return {};
+  const results = lastCardResults(db, projectId, new Set(cardIds), true);
+  const name = db.prepare('SELECT display_name FROM team_members WHERE id = ?').pluck();
+  return results.size ? { teamResults: Object.fromEntries([...results].map(([id, result]) => [id, { ...result, memberName: (name.get(result.memberId) as string | undefined) ?? '' }])) } : {};
+}
+
+/** The newest result of every card on this device as long as nobody has decided about it. Says the same as `ownDecision`, for lists that ask the database once. */
+export const waitingResults = `SELECT transfer_id, card_id, project_id, member_id, received_at FROM (
+    SELECT transfer_id, received_at, json_extract(manifest_json, '$.cardId') AS card_id, json_extract(manifest_json, '$.projectId') AS project_id, json_extract(manifest_json, '$.memberId') AS member_id,
+      row_number() OVER (PARTITION BY json_extract(manifest_json, '$.projectId'), json_extract(manifest_json, '$.cardId') ORDER BY received_at DESC, transfer_id DESC) AS place
+    FROM team_member_result_transfers) newest
+  WHERE place = 1 AND NOT EXISTS (SELECT 1 FROM team_member_result_decisions told WHERE told.transfer_id = newest.transfer_id)
+    AND NOT EXISTS (SELECT 1 FROM integration_items item WHERE item.card_id = newest.card_id AND item.transfer_id = newest.transfer_id AND item.state = 'integrated')
+    AND NOT EXISTS (SELECT 1 FROM take_backs back WHERE back.card_id = newest.card_id AND back.state = 'back' AND json_extract(back.item_json, '$.transfer_id') = newest.transfer_id)
+    AND NOT EXISTS (SELECT 1 FROM integration_result_history earlier WHERE earlier.card_id = newest.card_id AND json_extract(earlier.snapshot_json, '$.item.transferId') = newest.transfer_id)`;

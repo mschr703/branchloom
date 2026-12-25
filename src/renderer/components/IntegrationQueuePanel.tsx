@@ -35,11 +35,8 @@ export function IntegrationQueuePanel({ card, cards, queueState, revision, onCha
 
   async function load() {
     const list = await window.studio.integrationQueue(card.projectId);
-    // The result of a member has its own review, so nothing local is read for it.
-    const member = list.find(entry => entry.cardId === card.id)?.sourceKind === 'member-transfer';
-    const [rules, evidence] = member ? [null, null]
-      : await Promise.all([window.studio.integrationPolicy(card.projectId), window.studio.integrationEvidence(card.id)]);
-    return { list, rules, script: evidence?.configuredScript ?? '' };
+    const [rules, evidence] = await Promise.all([window.studio.integrationPolicy(card.projectId), window.studio.integrationEvidence(card.id)]);
+    return { list, rules, script: evidence.configuredScript ?? '' };
   }
   function show(next: Awaited<ReturnType<typeof load>>) {
     setItems(next.list); setPolicy(next.rules);
@@ -95,7 +92,7 @@ export function IntegrationQueuePanel({ card, cards, queueState, revision, onCha
         {entry.integratedHead ? <small>{t('Git-Ziel:')} <code title={entry.integratedHead}>{entry.integratedHead.slice(0, 12)}</code></small> : null}
         {entry.state === 'integrated' || entry.state === 'integrating' ? null : <span className="integration-queue-actions">
           {entry.cardId !== card.id && cards.some(candidate => candidate.id === entry.cardId) ? <button type="button" className="text-button" onClick={() => onOpenCard(entry.cardId)}>{t('Karte öffnen')}</button> : null}
-          {entry.sourceKind === 'member-transfer' ? null : <button type="button" className="text-button" disabled={busy} onClick={() => void act(() => window.studio.withdrawIntegration(entry.cardId))}>{a('release')}</button>}
+          <button type="button" className="text-button" disabled={busy} onClick={() => void act(() => window.studio.withdrawIntegration(entry.cardId))}>{a('release')}</button>
         </span>}
       </li>)}</ol> : null}
       {!loading && (!current || current.state === 'integrated') ? <div className="agent-actions">

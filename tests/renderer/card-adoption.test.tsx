@@ -885,14 +885,11 @@ it('does not promise the last step after a reason that will not pass by itself',
   expect(step(view)).toBe('confirm');
 });
 
-it('sends the result of a member to the team review and reads nothing local for it', async () => {
-  const view = await mount({ queue: [row({ state: 'ready', sourceKind: 'member-transfer', transferId: 'c'.repeat(36) })] });
-  expect(view.bar()!.textContent).toContain('Entscheidungen → Eingegangene Ergebnisse');
-  expect(view.buttons()).toEqual([]);
-  expect(view.studio.integrationEvidence).not.toHaveBeenCalled();
-  expect(view.studio.divergentIntegration).not.toHaveBeenCalled();
-  expect(view.studio.integrationPolicy).not.toHaveBeenCalled();
-  expect(view.onAdopted).not.toHaveBeenCalled();
+it.each(['integrated', 'ready'] as const)('adopts the own work after a colleague has worked on the card as well: %s', async state => {
+  const view = await mount({ queue: [row({ state, sourceKind: 'member-transfer', transferId: 'c'.repeat(36) })] });
+  expect(step(view)).toBe('open');
+  await view.press('Übernehmen');
+  expect(view.calls).toEqual(expect.arrayContaining(['enqueue', 'prepare']));
 });
 
 it.each(['de', 'en', 'fr', 'zh-CN', 'ru'] as const)('fills in names and scripts in %s', language => {

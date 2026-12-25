@@ -285,6 +285,19 @@ it('puts the finished work of a colleague before the owner of a cloud project un
   expect(colleague.section('others')).toContain('Card open'); expect(colleague.section('needs')).toBeNull(); expect(colleague.card('open').textContent).not.toContain('Adopt');
 });
 
+it('puts the finished work of a colleague before the owner whose own device is the team server as well', async () => {
+  const items = ['open', 'taken', 'refused', 'older'].map(id => ({ id, source: 'team', runId: id, projectId, cardId: id, cardTitle: `Card ${id}`, agentName: 'Nino', personId: 'nino', at: ago(20), state: 'finished', label: 'Done' }) as AgentFeedItem);
+  const result = (runId: string, decision: string | null) => ({ transferId: `transfer ${runId}`, runId, memberId: 'nino', memberName: 'Nino', receivedAt: ago(15), decision });
+  const snapshot = { project: { id: projectId }, agents: [], sessions: [], cards: items.map(({ cardId, cardTitle }) => ({ id: cardId, projectId, title: cardTitle, description: '', archivedAt: null })), team: { workspaceId: 'space', revisions: {} },
+    teamResults: { open: result('open', null), taken: result('taken', 'adopted'), refused: result('refused', 'declined'), older: result('another run', null) } } as unknown as ProjectSnapshot;
+  const { section, click, onOpenCard, card } = await mount({ items, snapshot, feed: { evidence: [], pulse: { team: { workspaceId: 'space', projectId } } } as unknown as Props['feed'] });
+  expect(section('needs') ?? '').toContain('Card open'); expect(section('needs')).toContain('Built, not in the project yet'); expect(section('needs')).not.toMatch(/taken|refused|older/);
+  expect(section('done')).toContain('Card taken'); expect(card('taken').textContent).toContain('Adopted'); expect(card('refused').textContent).toContain('Not adopted');
+  expect(card('open').textContent).toContain('Nino');
+  await click('[data-card=open] button', 'Adopt');
+  expect(onOpenCard).toHaveBeenCalledExactlyOnceWith('open', 'transfer open');
+});
+
 const shot = (id: string, minutes: number, source = 'page') => ({ id, source, takenAt: ago(minutes) });
 const pictures = { hats: { cardId: 'hats', before: shot('old shop', 90, 'person'), after: shot('new shop', 13) }, start: { cardId: 'start', before: shot('grey', 70), after: shot('island', 61, 'studio') }, talk: { cardId: 'talk', after: shot('npc', 51) } };
 const pictureApi = () => ({ resultPictures: vi.fn(async () => Object.values(pictures)), resultPicture: vi.fn(async ({ id, small }: { id: string; small?: boolean }) => `data:image/jpeg;base64,${btoa(id + (small ? ' small' : ''))}`) });
@@ -484,4 +497,42 @@ it('shows an agent that does not get on under what needs the person, with what s
   expect(page.section('needs')).toContain('Day and night');
   await act(async () => { [...page.host.querySelectorAll<HTMLButtonElement>('[data-group=needs] button')].find(button => button.getAttribute('aria-description') === 'Day and night')!.click(); });
   expect(page.onOpenCard).toHaveBeenCalledWith('night');
+});
+
+it('tells the owner in the words of the agent what a colleague handed over, where the team runs on this device', async () => {
+  const team = { workspaceId: 'space', projectId, expectedMemberId: 'me' };
+  const items = ['open', 'refused', 'gone'].map(id => ({ id, source: 'team', runId: `run ${id}`, projectId, cardId: id, cardTitle: `Card ${id}`, agentName: 'Nino', personId: 'nino', at: ago(20), state: 'finished', label: 'Done' }) as AgentFeedItem);
+  const result = (id: string, decision: string | null) => ({ transferId: `transfer ${id}`, runId: `run ${id}`, memberId: 'nino', memberName: 'Nino', receivedAt: ago(15), decision });
+  const snapshot = { project: { id: projectId }, agents: [], sessions: [], cards: items.map(({ cardId, cardTitle }) => ({ id: cardId, projectId, title: cardTitle, description: '', archivedAt: null })),
+    team: { workspaceId: 'space', revisions: { open: 4, refused: 5 } }, teamResults: { open: result('open', null), refused: result('refused', 'declined') } } as unknown as ProjectSnapshot;
+  const teamRunHandoff = vi.fn(async ({ cardId }: { cardId: string }) => ({ runId: `run ${cardId}`, notes: { new: `Sentence of ${cardId}.`, use: '', checked: '', open: '' } }));
+  const runExplanation = vi.fn(async () => null);
+  const v = await mount({ items, snapshot, feed: { evidence: [], pulse: { team } } as unknown as Props['feed'] }, { teamRunHandoff, runExplanation });
+  expect(v.section('needs')).toContain('Sentence of open'); expect(v.section('done')).toContain('Sentence of refused');
+  // The team server knows nothing about a card without a revision.
+  expect(teamRunHandoff.mock.calls.map(([input]) => input)).toEqual([{ ...team, cardId: 'open', expectedRevision: 4 }, { ...team, cardId: 'refused', expectedRevision: 5 }]);
+  await v.click('[data-card=open] button', 'Take a look');
+  expect(v.one('.result-detail h3').textContent).toBe('Sentence of open');
+  await v.click('.result-detail button', 'Explain this to me');
+  expect(runExplanation).toHaveBeenLastCalledWith({ projectId, cardId: 'open', runId: 'run open', team: { workspaceId: 'space', memberId: 'me' }, revision: 4, language: 'en', action: 'ask' });
+  // The card holds the comparison and the test, so the decision is made there.
+  await v.click('.result-detail .primary-button', 'Adopt');
+  expect(v.onOpenCard).toHaveBeenCalledExactlyOnceWith('open', 'transfer open');
+});
+
+it('offers the adoption of what a colleague handed over also on the page of the result', async () => {
+  const remote = { workspaceId: 'space', projectId, expectedMemberId: 'me' };
+  const items = [{ id: 'open', source: 'team', runId: 'run', projectId, cardId: 'open', cardTitle: 'Card open', agentName: 'Nino', personId: 'nino', at: ago(20), state: 'finished', label: 'Done' } as AgentFeedItem];
+  const show = async (decidesResults: boolean, decision: string | null) => {
+    const v = await mount({ remote, snapshot: null, items, feed: { evidence: [], pulse: { team: remote } } as unknown as Props['feed'], teamHistory: { scope: remote, decidesResults, adoptedAt: new Map(),
+      resultCards: [{ id: 'open', title: 'Card open', revision: 1, lastResult: { transferId: 'transfer', runId: 'run', memberId: 'nino', receivedAt: ago(15), decision } }], entries: [] as unknown[] } as Props['teamHistory'] });
+    await v.click('[data-card=open] button', decision ? 'Card open' : 'Take a look');
+    return v;
+  };
+  const owner = await show(true, null);
+  await owner.click('.result-detail .primary-button', 'Adopt');
+  expect(owner.onOpenCard).toHaveBeenCalledExactlyOnceWith('open', 'transfer');
+  expect((await show(true, 'declined')).host.querySelector('.result-detail .primary-button')).toBeNull();
+  // Everybody else reads the page, and the decision is not theirs.
+  expect((await show(false, null)).host.querySelector('.result-detail .primary-button')).toBeNull();
 });

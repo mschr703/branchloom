@@ -34,7 +34,6 @@ import { TeamProjectProfile } from './TeamProjectProfile';
 import { memberMonogram, ProfileButton, TeamPortrait } from './TeamProfile';
 import { TeamMemberProviders } from './TeamMemberProviders';
 import { TeamAgentSetupPanel, TeamAgentStartControl } from './TeamAgentSetupPanel';
-import { TeamMemberReviewInbox } from './TeamMemberReviewInbox';
 import { TeamWaitingResults } from './TeamWaitingResults';
 import { RuleSuggestions } from './RuleSuggestions';
 import { TeamManagerAttention } from './TeamManagerAttention';
@@ -740,7 +739,7 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
       {inside ? !spokenFor && <h2>{t.approvals}</h2> : <div className="view-header"><h2>{decisionCopy[language].decisions}</h2></div>}
       {(error || workspace) && status}
     </>}>{selectedProject && <>
-      {owner && !localOwner && <TeamWaitingResults board={board} members={members} memberId={memberId} onOpen={(cardId, transferId) => onOpenCard?.(cardId, transferId)} />}
+      {owner && <TeamWaitingResults board={board} members={members} memberId={memberId} onOpen={(cardId, transferId) => onOpenCard?.(cardId, transferId)} />}
       {admin && selectedProject.canAcceptPlan && <TeamManagerDecisionOverview {...scoped} memberId={memberId} onOpenNode={openNode}
         onOpenCard={(id, request) => {
           if (!onOpenCard) return false;
@@ -749,7 +748,6 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
       <CreationDecisions scope={{ projectId, ...(!localOwner && { team: { workspaceId, expectedMemberId: memberId } }) }} host={workspaceId} cards={board?.cards} onOpenCard={onOpenCard} />
       <TeamPlanRequestInbox {...scoped} board={board} canDecide={selectedProject.canAcceptPlan} focusRequestId={requestId} onOpenNode={openNode} />
       <TeamPlanBundleInbox {...scoped} board={board} canDecide={selectedProject.canAcceptPlan} focusRequestId={requestId} onOpenNode={openNode} />
-      {hosted && <TeamMemberReviewInbox hosted={hosted} board={board} />}
       {owner && memberId && <TeamDecisionDrafts scope={{ workspaceId, projectId, memberId }} />}
       {owner && memberId && <RuleSuggestions projectId={projectId} team={{ workspaceId, projectId, memberId }} />}
       {memberId && <TeamDecisionList scope={{ workspaceId, projectId, memberId }} canDecide={admin && !archived} />}

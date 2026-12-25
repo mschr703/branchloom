@@ -175,6 +175,19 @@ it('says that a handed over result was adopted overnight, even when the run ende
   expect((await mount({ api, props: { ...props, items: [...items, teamItem('wall')] } })).group('done')).toEqual(['Finished1', 'Card wallNino']);
 });
 
+it('tells the owner whose device is the team server what a colleague handed over, and what was adopted since', async () => {
+  const items = [teamItem('gate', { at: evening }), teamItem('path', { at: evening }), teamItem('wall')];
+  const result = (id: string, decision: string | null) => ({ transferId: `sent ${id}`, runId: `run-${id}`, memberId: 'nino', memberName: 'Nino', receivedAt: evening, decision });
+  const snapshot = { team: { workspaceId: 'crew', revisions: {} }, teamResults: { gate: result('gate', 'adopted'), wall: result('wall', null), path: result('path', 'adopted') } };
+  const entered = (id: string, updatedAt: string, transferId = `sent ${id}`) => ({ projectId, cardId: id, sourceKind: 'member-transfer', transferId, state: 'integrated', updatedAt });
+  const cards = items.map(({ cardId, cardTitle }) => ({ id: cardId, projectId, title: cardTitle, description: '', archivedAt: null }));
+  const { group } = await mount({ runs: [], snapshot, cards, props: { items, feed: teamFeed() },
+    // Only the record of this very result says when it came into the project.
+    api: { integrationQueue: vi.fn(async () => [entered('gate', at(1)), entered('path', at(2), 'sent earlier')]) } });
+  expect(group('done')).toEqual(['Finished1', 'Card gateNino']);
+  expect(group('waits')).toEqual(['Waiting for you1', 'Card wallNino: Built, not in the project yet']);
+});
+
 it('shows nothing of a team it cannot ask, and tries again', async () => {
   const api = teamApi(), items = [teamItem('gate')];
   api.teamWorkspace.mockRejectedValueOnce(Error('offline'));

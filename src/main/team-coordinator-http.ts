@@ -322,7 +322,7 @@ export class TeamCoordinatorHttp {
     private readonly resultPickup: boolean | ResultRetention = false) {
     this.keptResults = typeof resultPickup === 'object' ? checkedRetention(resultPickup) : null;
     this.memberTransfers = new TeamMemberTransferStore(store.db, dirname(store.worktreeBase));
-    if (hostedAccountsRequired) installMemberResults(store.db);
+    installMemberResults(store.db);
   }
 
   /** A request over the network has no local sender. These calls run on this device, so they count for its project here. */
@@ -1339,7 +1339,8 @@ export class TeamCoordinatorHttp {
               actorId: string; actorName: string; state: 'succeeded' | 'failed';
               updatedAt: string; exitCode: number | null; stopRequestedAt: string | null }> : [];
           const lastMemberRuns = lastEndedRuns(this.store.db, board[1]!, visibleCardIds);
-          const cardResults = this.resultPickup ? lastCardResults(this.store.db, board[1]!, new Set(visibleCardIds)) : null;
+          // Without a service in front the project lies on this device, together with everything handed over.
+          const cardResults = this.resultPickup || !this.hostedAccountsRequired ? lastCardResults(this.store.db, board[1]!, new Set(visibleCardIds), !this.resultPickup) : null;
           const reviewSources = reviewTaskSources(this.store.db, board[1]!, visibleCardIds);
           return { ...snapshot, totalCards, dataState: this.dataState, ...(this.hostedAccountsRequired && !this.managerExecutor && { supportsReviewTasks: true }),
             supportsColumnSettings: true, supportsColumnPlan: true, supportsCardDetails: true, supportsCardAgents: true, supportsCardBases: true, supportsPhaseRules: true, supportsCardReleases: true,

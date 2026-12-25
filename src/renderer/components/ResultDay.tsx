@@ -151,13 +151,13 @@ function Running({ id, item, card, now, task, language, actions }: { id: string;
 }
 
 function Finished({ entry, language, actions }: { entry: DayEntry } & Shared) {
-  const { id, at, title, row, stage, outcome } = entry, pictures = entry.card?.pictures;
+  const { id, at, title, row, stage, outcome } = entry, pictures = entry.card?.pictures, refused = entry.card?.facts.handedOver?.decision === 'declined';
   // Without a run there is nothing more to show than the card itself.
   return <button type="button" className="result-day-row" onClick={() => row ? actions.onOpen(id) : actions.onOpenCard(id)}>
-    <ResultStageIcon stage={stage!} />
+    <ResultStageIcon stage={refused ? 'stopped' : stage!} />
     <span><b><bdi>{outcome.sentence ?? title}</bdi></b>
       {outcome.open.length > 0 && <span className="result-day-task">{resultDayText(language)('open')}: <bdi>{outcome.open.join(' ')}</bdi></span>}
-      <span className="result-day-meta"><span>{reasonText(stage!, language)} <Stamp at={at} language={language} /></span>{row && <bdi>{row.item.agentName}</bdi>}</span></span>
+      <span className="result-day-meta"><span>{refused ? resultDayText(language)('refused') : reasonText(stage!, language)} <Stamp at={at} language={language} /></span>{row && <bdi>{row.item.agentName}</bdi>}</span></span>
     {pictures && <span className="result-row-pictures"><SmallPictures pictures={pictures} language={language} /></span>}
   </button>;
 }

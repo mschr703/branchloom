@@ -43,8 +43,7 @@ export type AdoptionStep =
   /** `files` are open in the project folder, and the result would overwrite them. */
   | { kind: 'stuck'; reason: unknown; obstacle: Obstacle; files?: string[] }
   /** Both states could not be joined without a person. `problem` says why Git did not go on in the folder. */
-  | { kind: 'merge'; attempt: DivergentIntegration; problem?: unknown }
-  | { kind: 'member'; item: IntegrationItem };
+  | { kind: 'merge'; attempt: DivergentIntegration; problem?: unknown };
 export const adoptionBusy = (step: AdoptionStep) => ['loading', 'checking', 'saving', 'testing', 'merging', 'adopting'].includes(step.kind);
 
 /** Only a card that this device put in line itself can be taken out again here. */
@@ -81,7 +80,8 @@ export function useAdoption({ projectId, cardId, shown, startAtOnce, onStarted, 
   /** The project is being merged into the folder of the card. */
   const joining = shown?.merge;
 
-  const own = (queue: IntegrationItem[]) => queue.find(row => row.cardId === cardId);
+  /** What a colleague handed over has its own place at the card. */
+  const own = (queue: IntegrationItem[]) => queue.find(row => row.cardId === cardId && row.sourceKind !== 'member-transfer');
   const readQueue = () => window.studio.integrationQueue(projectId);
 
   useEffect(() => {
@@ -109,16 +109,15 @@ export function useAdoption({ projectId, cardId, shown, startAtOnce, onStarted, 
     const now = visit.current, go = shower();
     try {
       const row = own(await readQueue());
-      const policy = row?.sourceKind === 'member-transfer' ? null : await window.studio.integrationPolicy(projectId);
+      const policy = await window.studio.integrationPolicy(projectId);
       if (now !== visit.current) return;
-      setItem(row); setAutomatic(policy?.mode === 'automatic'); setMergeDiff(undefined);
+      setItem(row); setAutomatic(policy.mode === 'automatic'); setMergeDiff(undefined);
       if (!row) return go({ kind: 'open' });
-      if (row.sourceKind === 'member-transfer') return go({ kind: 'member', item: row });
       if (row.state === 'integrated') return go({ kind: 'done', branch: row.targetBranch });
       if (row.state === 'integrating') return go({ kind: 'integrating' });
       const attempt = await window.studio.divergentIntegration(cardId);
       if (attempt?.conflicts.length) return go({ kind: 'merge', attempt });
-      if (row.state === 'ready' && policy?.mode === 'automatic' && (!row.reason || passes(row.reason))) {
+      if (row.state === 'ready' && policy.mode === 'automatic' && (!row.reason || passes(row.reason))) {
         const { review, test, lastRun } = await window.studio.integrationEvidence(cardId);
         if (!lastRun && review?.current && test?.current && test.state === 'passed') return go({ kind: 'released', reason: row.reason });
       }
@@ -128,14 +127,13 @@ export function useAdoption({ projectId, cardId, shown, startAtOnce, onStarted, 
   }
 
   // Work that finishes without a click here: the project setting, or Git in another window.
-  const watching = automatic ? !adoptionBusy(step) && step.kind !== 'done' : ['integrating', 'member'].includes(step.kind);
+  const watching = automatic ? !adoptionBusy(step) && step.kind !== 'done' : step.kind === 'integrating';
   useEffect(() => {
     if (!watching) return;
     const now = visit.current;
     const timer = window.setInterval(() => void readQueue().then(queue => {
       const row = own(queue);
       if (now !== visit.current || working.current || !row) return;
-      if (row.sourceKind === 'member-transfer') return setStep({ kind: 'member', item: row });
       if (row.state === 'integrated' && step.kind !== 'done') {
         adoptedFrom.current = shown;
         setItem(row); setStep({ kind: 'done', branch: row.targetBranch }); onAdopted(); onChange?.();
@@ -180,7 +178,6 @@ export function useAdoption({ projectId, cardId, shown, startAtOnce, onStarted, 
 
   async function prepare(go: (next: AdoptionStep) => void) {
     const before = own(await readQueue());
-    if (before && unfinished(before) && before.sourceKind === 'member-transfer') return go({ kind: 'member', item: before });
     let head = shown?.sourceHead;
     // Agents often may not commit. The app does it for them, with exactly what is on screen.
     if (shown?.open) {

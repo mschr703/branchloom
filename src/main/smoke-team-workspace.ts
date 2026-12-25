@@ -356,8 +356,7 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
         + (current?.textContent ?? 'team settings unavailable').slice(-600));
     });
     ${selectTeamArea('reviews')}
-    await wait(() => document.querySelector('.decision-quiet')?.checkVisibility() &&
-      document.querySelector('.team-member-review-inbox')?.checkVisibility() === false, 'empty owner result inbox');
+    await wait(() => document.querySelector('.decision-quiet')?.checkVisibility() && !document.querySelector('.team-waiting-results'), 'no waiting results');
     ${selectTeamArea('members')}
     const hosted = await window.studio.hostedTeamProject(${JSON.stringify(project.id)});
     if (hosted.name !== 'Synthetic team' || hosted.members.length !== 1) throw new Error('Team creation was not persisted.');

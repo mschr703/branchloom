@@ -78,6 +78,7 @@ import { WorktreeBasis } from './WorktreeBasis';
 import { BASIS_PICKER_UNAVAILABLE, BASIS_RESUME_STALE, BASIS_RESUME_UNCERTAIN } from '../../shared/worktree-basis';
 import { START_TEXT_LIMIT, type WaitingStart } from '../../shared/start-package';
 import { basisCopy } from '../worktree-basis-language';
+import { CardColleagueResult, ColleagueResultNotice, colleagueResult } from './CardColleagueResult';
 import { CardChanges } from './CardChanges';
 import { CardDevEnvironmentPanel } from './CardDevEnvironmentPanel';
 import { useCardPreview } from './CardPreviewPane';
@@ -174,9 +175,10 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
   const locale = languageLocale(language);
   const diagnostic = (message: string) => cardDiagnostic(language, message);
   const [title, setTitle] = useState(card.title);
+  const colleague = colleagueResult(snapshot, card.id), reviewsText = teamReviewFocus?.cardId === card.id && teamReviewFocus.requestId !== colleague?.transferId;
   // A linked place opens the part it is in. Without one a card shows its running agent, otherwise its details.
   const linkedPart: CardPart | null = focusWorktree?.draft ? 'agent' : focusWorktree || focusReviewComment ? 'changes' : focusQaSetup !== undefined || focusQaReport ? 'test'
-    : focusSession ? 'agent' : focusDesignReview || focusDisclosureReview || teamReviewFocus?.cardId === card.id ? 'details' : null;
+    : focusSession ? 'agent' : focusDesignReview || focusDisclosureReview || reviewsText ? 'details' : teamReviewFocus?.cardId === card.id ? 'changes' : null;
   const link = JSON.stringify([card.id, linkedPart, focusSession, focusSessionId, focusQaSetup, focusWorktree?.token, focusReviewComment?.token,
     focusQaReport?.token, focusDesignReview?.token, focusDisclosureReview?.token, teamReviewFocus?.token]);
   const [part, setPart] = useState<{ cardId: string; link: string; id: CardPart; chosen?: boolean }>();
@@ -732,6 +734,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
           <CardConversationActions card={card} onOpenWorkChat={onOpenWorkChat} onOpenPrivateChat={onOpenPrivateChat} onOpenTeamChat={onOpenTeamChat} />
           </div></div><span className="card-header-actions">{preview.button}<button ref={closeButtonRef} className="icon-button" type="button" aria-label={t.close} onClick={closePanel}><X size={19} /></button></span></header>
       <div className="drawer-content">
+        <ColleagueResultNotice card={card} result={colleague} working={hasRunningSession || /:(reserved|dispatching|running)$/.test(memberRun)} open={shownPart === 'changes'} onOpen={() => followStep('changes')} />
         <CardTabs label={d('tabs')} more={d('more')} selected={shownPart} onSelect={openPart} tabs={[
           { id: 'details', label: d('details'), icon: AlignLeft, content: <>
         <CardReferenceNotice key={'reference-' + card.id} card={card} snapshot={snapshot} language={language} mutate={mutate}
@@ -792,8 +795,8 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
           onOpenCard={(id) => { if (description === card.description || window.confirm(t.discardDescription)) onOpenCard(id); }} />
         <CardGuestFeedback projectId={card.projectId} cardId={card.id} />
         {!card.archivedAt ? <CardTeamDraftSection projectId={card.projectId} cardId={card.id} cardTitle={card.title}
-          updatedAt={card.updatedAt} onWorkspace={recordWorkspace} teamReviewFocus={teamReviewFocus} onTeamCardChanged={onTeamCardChanged} />
-          : teamReviewFocus?.cardId === card.id ? <p role="status">{t.archivedReview}</p> : null}
+          updatedAt={card.updatedAt} onWorkspace={recordWorkspace} teamReviewFocus={reviewsText ? teamReviewFocus : null} onTeamCardChanged={onTeamCardChanged} />
+          : reviewsText ? <p role="status">{t.archivedReview}</p> : null}
         {workspaceId && !card.archivedAt && revision !== null ? <TeamCoordinationPanel
           workspaceId={workspaceId} projectId={card.projectId} cardId={card.id} cards={teamCards}
           initiallyOpen={Boolean(coordinationByCard?.[card.id]?.openQuestions)} onEditing={setTeamEditing}
@@ -855,7 +858,8 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
         </div>
           </div> },
           { id: 'changes', label: s('changes'), icon: GitBranch, content: <div className="card-part">
-        {diffCard === card.id ? <CardChanges key={card.id} card={card} snapshot={snapshot} round={diffRound} running={hasRunningSession} areaRef={integrationRef} goOn={adopting} onGoingOn={() => setAdopting(false)}
+        {colleague ? <CardColleagueResult key={colleague.transferId} snapshot={snapshot} card={card} result={colleague} ownerMemberId={ownerMemberId} active={shownPart === 'changes'}
+          onChanged={() => void mutate(async () => null)} onOpenCard={onOpenCard} /> : diffCard === card.id ? <CardChanges key={card.id} card={card} snapshot={snapshot} round={diffRound} running={hasRunningSession} areaRef={integrationRef} goOn={adopting} onGoingOn={() => setAdopting(false)}
           focusComment={criterionReviewFocus ?? focusReviewComment} onAdopted={() => void reviewWorktree()} onOpenCard={onOpenWorktree}
           loading={t.loadingDiff} onOpenPart={(id) => { if (id === 'test') openPart(id); else { jumpTo('prompt'); stayInFolder(); } }} onDraft={(text) => { draftPrompt(text); stayInFolder(); }}
           notice={conflictRadar?.state === 'overlap' ? <ConflictRadarNotice result={conflictRadar} /> : null}>

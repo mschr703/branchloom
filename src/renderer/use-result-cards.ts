@@ -101,9 +101,13 @@ export function useResultCards(props: ResultCardSource, picked: string | null, b
   const results = useRunResults(projectId, recorded, version);
   const pictures = useResultPictures({ projectId, ...(remote?.expectedMemberId && { team: { workspaceId: remote.workspaceId, memberId: remote.expectedMemberId } }) },
     brief ? [] : rows.flatMap(({ item: { cardId, sessionId, runId } }) => { const id = remote ? runId : sessionId; return id ? [{ cardId, runId: id }] : []; }), version);
-  const ended = remote ? rows.filter(({ item }) => item.state !== 'update' && item.runId) : [];
+  // A team on this device keeps the reports of its members as well.
+  const shared = props.feed?.pulse?.team, own = !remote && shared?.projectId === projectId && shared.workspaceId === snapshot?.team?.workspaceId ? shared : undefined;
+  const reader = remote ? teamHistory?.scope : own, revisionOf = (cardId: string) => remote ? visible.get(cardId)?.revision : snapshot?.team?.revisions[cardId];
+  const readable = ({ item }: ActivityRow) => !!reader && item.source === 'team' && item.state !== 'update' && !!item.runId && revisionOf(item.cardId) !== undefined && typeof window.studio.teamRunHandoff === 'function';
+  const ended = rows.filter(readable);
   const targets = [...ended.filter(({ item }) => item.cardId === picked), ...ended.filter(({ item }) => item.cardId !== picked).slice(0, TEAM_RECORDS)]
-    .map(({ item }) => ({ scope: teamHistory!.scope, cardId: item.cardId, revision: visible.get(item.cardId)!.revision, runId: item.runId! }));
+    .map(({ item }) => ({ scope: reader!, cardId: item.cardId, revision: revisionOf(item.cardId)!, runId: item.runId! }));
   const records = useTeamRecords(targets);
   /** Every record that decides about a stage has been read, or cannot be. */
   const ready = (!recorded.length || typeof window.studio.runResults !== 'function' || results !== unreadResults) &&
@@ -115,18 +119,20 @@ export function useResultCards(props: ResultCardSource, picked: string | null, b
     const shared = item.source === 'team' ? teamHistory?.entries.filter(entry => entry.links.some(link =>
       link.cardId === item.cardId && link.runId === item.runId)) : undefined;
     const result = item.sessionId ? results.get(item.sessionId) : undefined;
-    const teamRecord = item.source !== 'team' ? undefined
-      : remote && item.runId && typeof window.studio.teamRunHandoff === 'function' ? records.get(item.runId) : 'noTeamReport';
-    const last = item.source === 'team' && remote ? visible.get(item.cardId)?.lastResult : undefined, received = last?.runId === item.runId ? last : undefined;
+    const teamRecord = item.source !== 'team' ? undefined : readable(row) ? records.get(item.runId!) : 'noTeamReport';
+    // On the device of the team everything that was handed over waits for the person at it.
+    const last = item.source !== 'team' ? undefined : remote ? visible.get(item.cardId)?.lastResult : snapshot?.teamResults?.[item.cardId], received = last?.runId === item.runId ? last : undefined;
     const adopted = shared?.find(entry => entry.revision);
+    const entered = received && !remote ? queue?.find(entry => entry.transferId === received.transferId && entry.state === 'integrated') : undefined;
     const facts: ResultFacts = { row, session: item.sessionId ? sessions.get(item.sessionId) : undefined, card: cards.get(item.cardId), result,
       notes: typeof teamRecord === 'object' ? teamRecord.notes ? { notes: teamRecord.notes } : undefined : result?.handoff,
       integration: item.source === 'local' ? queue?.find(entry => entry.cardId === item.cardId) : undefined,
-      teamAdopted: shared && !!adopted, teamAdoptedAt: adopted?.at ?? (received && teamHistory?.adoptedAt.get(received.transferId)), teamCheckFailed: shared?.find(entry => !entry.revision)?.tone === 'failed',
-      ...(received && { handedOver: { ...received, mine: !!teamHistory?.decidesResults } }) };
-    const runId = remote ? item.runId : item.sessionId ?? item.runId, team = remote?.expectedMemberId ? { workspaceId: remote.workspaceId, memberId: remote.expectedMemberId } : undefined;
-    const explains = !runId || item.state === 'update' || teamRecord === 'reportRights' || !!remote !== !!team || typeof window.studio.runExplanation !== 'function' ? undefined
-      : { projectId, cardId: item.cardId, runId, ...(team && { team, revision: visible.get(item.cardId)?.revision }) };
+      teamAdopted: shared && !!adopted, teamAdoptedAt: adopted?.at ?? (received && (entered ? Date.parse(entered.updatedAt) : teamHistory?.adoptedAt.get(received.transferId))), teamCheckFailed: shared?.find(entry => !entry.revision)?.tone === 'failed',
+      ...(received && { handedOver: { ...received, mine: !remote || !!teamHistory?.decidesResults } }) };
+    const inTeam = !!remote || item.source === 'team', asking = remote ?? own, runId = inTeam ? item.runId : item.sessionId ?? item.runId;
+    const team = inTeam && asking?.expectedMemberId ? { workspaceId: asking.workspaceId, memberId: asking.expectedMemberId } : undefined;
+    const explains = !runId || item.state === 'update' || teamRecord === 'reportRights' || inTeam !== !!team || typeof window.studio.runExplanation !== 'function' ? undefined
+      : { projectId, cardId: item.cardId, runId, ...(team && { team, revision: revisionOf(item.cardId) }) };
     return { row, facts, stage: resultStage(facts), teamRecord, explains, pictures: pictures.get(item.cardId), proof: item.source === 'local' ? snapshot?.proofCounts?.[item.cardId] : undefined, completedAt: (remote ? visible : cards).get(item.cardId)?.completedAt };
   });
   const onBoard = remote ? [...visible.values()] : [...cards.values()].filter(card => card.projectId === projectId && !card.archivedAt);

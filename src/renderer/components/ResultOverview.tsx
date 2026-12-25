@@ -169,6 +169,7 @@ export function ResultOverview(props: Props) {
     if (next) { event.preventDefault(); next.focus(); }
   }
 
+  const received = current.facts.handedOver?.mine ? current.facts.handedOver : undefined;
   const single = place === 'card', team = remote?.expectedMemberId ? { workspaceId: remote.workspaceId, expectedMemberId: remote.expectedMemberId } : undefined;
   const block = remote && !team ? undefined : { place: { projectId, ...(team && { team }) }, project: props.projectName };
   return <div className="result-pages" data-panes ref={page}>{day}<section className="result-overview" data-opened={opened || undefined} data-single={single || undefined} aria-label={r('list')}>
@@ -203,7 +204,8 @@ export function ResultOverview(props: Props) {
       onWorktree: props.onWorktree ? draft => props.onWorktree!(item.cardId, draft) : undefined,
       onAdopted: () => { setPicked(item.cardId); source.adopted(); props.onAdopted?.(); },
       canAdopt: local && !remote && typeof window.studio.approveIntegration === 'function',
-      onTakeBack: current.facts.handedOver?.mine && current.facts.handedOver.decision === 'adopted' ? () => onOpenCard(item.cardId, current.facts.handedOver!.transferId) : undefined,
+      onReceive: received?.decision === null ? () => onOpenCard(item.cardId, received.transferId) : undefined,
+      onTakeBack: received?.decision === 'adopted' ? () => onOpenCard(item.cardId, received.transferId) : undefined,
       onOther: id => onOpenCard(id),
     }}>{test => (!local || item.qaReportId || earlier || test !== undefined) && <section>
         <h4>{t('checks')}</h4>

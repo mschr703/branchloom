@@ -28,8 +28,7 @@
 .team-manager-decision-source p { margin: 6px 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.5; max-width: 72ch; }
 .team-decision-question { color: var(--muted); }
 .team-project-reviews .team-plan-requests,
-.team-project-reviews .team-plan-bundle-inbox,
-.team-project-reviews .team-member-review-inbox {
+.team-project-reviews .team-plan-bundle-inbox {
   margin: 0; padding: 16px 0; border-top: 1px solid var(--border); border-bottom: 0; font-size: 14px;
 }
 .team-project-reviews .team-plan-requests > header { align-items: center; padding: 0; }
@@ -42,8 +41,7 @@
 .team-project-reviews :is(.team-plan-meta, .team-plan-bundle-inbox-heading, .team-plan-history) { font-variant-numeric: tabular-nums; }
 .team-project-reviews :is(.team-plan-bundle-inbox-decision label, .team-plan-bundle-inbox-decision input, .team-manager-decision-source) { min-width: 0; }
 .team-project-reviews .team-plan-bundle-inbox-decision input { width: 100%; }
-.team-project-reviews .team-plan-requests h3, .team-project-reviews .team-plan-bundle-inbox h3,
-.team-project-reviews .team-member-review-inbox .team-section-heading h3 { font-size: 15px; margin: 0; font-weight: 600; }
+.team-project-reviews .team-plan-requests h3, .team-project-reviews .team-plan-bundle-inbox h3 { font-size: 15px; margin: 0; font-weight: 600; }
 .team-project-reviews .team-plan-bundle-inbox-decision > p { flex-basis: 100%; max-width: 70ch; font-size: 13px; }
 .team-project-reviews .team-plan-bundle-inbox-decision button:first-of-type { background: var(--text); color: var(--surface); }
 .team-project-reviews .team-plan-bundle-inbox button:disabled { opacity: .55; cursor: not-allowed; }

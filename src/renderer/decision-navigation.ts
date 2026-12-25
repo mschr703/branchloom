@@ -22,7 +22,8 @@ export function decisionNavigationStatus(
   indicator: DecisionIndicator | null,
 ): DecisionNavigationStatus | null {
   if (!projectId || snapshot?.project.id !== projectId || indicator?.projectId !== projectId) return null;
-  return { count: decisionItems(snapshot).length + indicator.reviewCount + indicator.questionCount, hasMore: indicator.hasMore };
+  const handedOver = Object.values(snapshot.teamResults ?? {}).filter(result => result.decision === null).length;
+  return { count: decisionItems(snapshot).length + handedOver + indicator.reviewCount + indicator.questionCount, hasMore: indicator.hasMore };
 }
 
 /** Read persisted review sources and answerable agent questions even when the inbox is closed. */

@@ -6,7 +6,7 @@ import { ArrowUpRight, Bot, ChevronDown } from 'lucide-react';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
 import type { TeamPresenceMember } from '../../shared/team-presence';
 import { cardDetailLabels } from './card-detail-language';
-import { teamResultText } from './team-result-language';
+import { resultReport } from './team-result-language';
 import { projectMemberColor } from '../../shared/team-member-color';
 import { teamAgentName } from '../team-card-agent-view';
 import { memberRunFreshness, memberRunReportLabel } from '../member-run-freshness';
@@ -144,10 +144,8 @@ export function CardRunReport({ card, ended, observedAt, offline, members, membe
   const t = boardLabels(language), time = (at: string) => new Date(at).toLocaleString(languageLocale(language), { dateStyle: 'medium', timeStyle: 'short' });
   const run = card.memberRun, end = shownEnd(card, ended), result = shownResult(card, ended);
   if (result) {
-    const r = teamResultText.speak(language), owner = members?.find(member => member.role === 'owner'), name = members?.find(member => member.id === result.memberId)?.displayName ?? r('Ein Mitglied');
-    const mine = result.decision === null && !!owner && owner.id === memberId;
-    const report = result.decision === 'adopted' ? r('Ergebnis von {0} übernommen', name) : result.decision === 'declined' ? r('Ergebnis von {0} nicht übernommen', name)
-      : mine ? r('Ergebnis von {0} wartet auf dich', name) : r('Ergebnis von {0} wartet auf {1}', name, owner?.displayName ?? 'Owner');
+    const owner = members?.find(member => member.role === 'owner'), mine = result.decision === null && !!owner && owner.id === memberId;
+    const report = resultReport(language, result.decision, members?.find(member => member.id === result.memberId)?.displayName, { mine, name: owner?.displayName });
     return <>
       <span className="team-member-avatar remote-card-bot" aria-hidden="true" data-color={projectMemberColor(result.memberId, members)}><Bot size={14} /></span>
       <span data-waits-for-you={mine || undefined} title={report + ' · ' + time(result.receivedAt)}>{offline ? t('last') + ' · ' : ''}{report}</span>

@@ -162,6 +162,7 @@ import { installDesignChecks } from './design-check-tables';
 import { installTeamCardReviews } from './team-card-reviews';
 import { installBoardReviews, requireBoardReviews, requireReviewableLaunch, requireReviewedColumn } from './board-reviews';
 import { assertNoTeamMemberRun, installTeamWorkspaces } from './team-workspace';
+import { snapshotResults } from './team-member-results';
 import { installTeamAgentContext } from './team-agent-context';
 import { installTeamMovedRuns } from './team-moved-runs';
 import { installTeamProjectProfiles } from './team-project-profile';
@@ -739,7 +740,7 @@ export class StudioStore {
       cards: rows.map(card),
       projectLabels: projectLabelList(this.db, projectId),
       ...(team ? { team: { workspaceId: team.workspaceId,
-        revisions: Object.fromEntries(rows.map((row) => [row.id, row.content_revision])) } } : {}),
+        revisions: Object.fromEntries(rows.map((row) => [row.id, row.content_revision])) }, ...snapshotResults(this.db, projectId, rows.map(row => row.id)) } : {}),
       agents: this.agents(),
       sessions: visibleSessions.map(session),
       interruptedSessions: this.interruptedSessions(projectId),

@@ -75,6 +75,26 @@ it('tells the owner on the card that the agent of a member has failed', async ()
   expect(await hosted(board({ sessions: [] }), [ended({ state: 'failed', exitCode: 1 })]).then(text => text())).toBe('Agent von Sam · Lauf fehlgeschlagen');
 });
 
+const handedOver = (decision: string | null, change: object = {}) => ({ ...board({ sessions: [], card: change }), team: { workspaceId: 'team', projectId: 'p', capabilities: [], revisions: {} },
+  teamResults: { card: { transferId: 't', runId: 'theirs', memberId: 'sam', memberName: 'Sam', receivedAt: at(10), decision } } }) as unknown as ProjectSnapshot;
+
+it.each([
+  [null, {}, [ended()], 'Ergebnis von Sam wartet auf dich'],
+  // What waits for a decision stays, whatever happens to the card.
+  [null, { completedAt: at(12) }, [ended({ runId: 'later', updatedAt: at(12) })], 'Ergebnis von Sam wartet auf dich'],
+  ['adopted', {}, [ended()], 'Ergebnis von Sam übernommen'],
+  ['declined', {}, [ended()], 'Ergebnis von Sam nicht übernommen'],
+  ['declined', {}, [ended({ runId: 'later', updatedAt: at(12) })], 'Agent von Sam · Fertig'],
+  ['adopted', { completedAt: at(12) }, [ended()], undefined],
+])('tells the owner on the card what became of a result in a team on this device: %s %j', async (decision, change, recent, text) => {
+  expect((await hosted(handedOver(decision, change), recent))()).toBe(text);
+});
+
+it('shows a run that goes on before a result that waits', async () => {
+  const state = await hosted(handedOver(null), [ended()], [{ runId: 'now', cardId: 'card', actorId: 'kim', actorName: 'Kim', state: 'running', updatedAt: at(10), stopRequestedAt: null }]);
+  expect(state()).toBe('Agent von Kim · Läuft');
+});
+
 it('shows whatever ran last on the card', async () => {
   const later = await hosted(board({ sessions: [run({ startedAt: at(9), endedAt: at(10) })] }), [ended({ updatedAt: at(8) })]);
   expect(later()).toBe('Fertig, wartet auf dich');

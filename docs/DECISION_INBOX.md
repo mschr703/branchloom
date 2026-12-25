@@ -15,6 +15,8 @@ Ist nirgends etwas offen, steht dort nur ein Block **Nichts zu entscheiden**. Ag
 
 Im Team kommt dazu, was unter **Erstellen** aufgenommen wurde und noch auf ein **Passt** wartet, mit Bild, Karten und dem Namen dessen, der es gemacht hat. **Passt** und **Noch nicht** gibt es direkt am Eintrag, und nur, wer das sagen darf, sieht ihn. Auf dem Gerät, auf dem das Projekt liegt, nennen auch **Alle Projekte** und die Glocke diese Einträge und führen hierher. Mehr dazu unter [Immer erst prüfen](CREATIONS.md#immer-erst-prüfen).
 
+Was ein Mitglied geschickt hat, sieht der Owner als **Fertige Ergebnisse**. **Ansehen** öffnet die Karte beim Vergleich, dort wird auch übernommen. Auf dem Gerät, auf dem das Projekt liegt, nennen auch **Alle Projekte** und die Glocke diese Ergebnisse. Mehr dazu unter [Ergebnis übernehmen](TEAM_MEMBER_HANDOFF.md#adopt-a-result).
+
 ## Alle lokalen Projekte
 
 Der optionale Modus liest offene Quellen aller in dieser lokalen Branchloom-Datenbank registrierten Projekte: pausierte Workflows und Warteschlangen, noch nicht quittierte unterbrochene Agentensitzungen, Kommentare zu offenen Plänen oder aktiven Karten sowie fehlgeschlagene oder abgebrochene Karten-Browser-QA. Jeder Eintrag nennt den Projektnamen. **Quelle öffnen** wechselt zum zugehörigen Projekt und öffnet dort den konkreten Workflow, die Queue, Sitzung, den Plan, Diff-Kommentar oder QA-Bericht. Ein inzwischen gelöschtes Projekt oder eine entfernte Quelle kann nicht geöffnet werden.

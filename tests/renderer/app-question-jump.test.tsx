@@ -6,7 +6,7 @@ import { App } from '../../src/renderer/App';
 import type { ProjectSnapshot } from '../../src/shared/types';
 
 let unsaved = false;
-vi.mock('../../src/renderer/components/BoardView', () => ({ BoardView: () => <div data-testid="board-content">Board</div> }));
+vi.mock('../../src/renderer/components/BoardView', () => ({ BoardView: ({ teamReviewFocus: at }: { teamReviewFocus?: { cardId: string; requestId: string } | null }) => <div data-testid="board-content">Board{at && `:${at.cardId}:${at.requestId}`}</div> }));
 vi.mock('../../src/renderer/components/TeamPresenceReporter', () => ({ TeamPresenceReporter: () => null }));
 let openCard: (target: { workspaceId: string; projectId: string; cardId: string }) => Promise<void>;
 let openItem: (item: object) => void;
@@ -73,6 +73,11 @@ it('opens the question in its own project and says why the view changed', async 
 it('leads from the bell to the decisions of the project somebody brought something into', async () => {
   await act(async () => openItem({ id: 'creation:made', kind: 'creation', projectId: 'project-b', sourceId: 'made' }));
   expect((await settle('decision-content'))!.textContent).toBe('project-b:');
+});
+
+it('leads from the bell to the card of a colleague, at the result that waits', async () => {
+  await act(async () => openItem({ id: 'result:transfer', kind: 'teamResult', projectId: 'project-b', sourceId: 'card' }));
+  await settle('board-content'); await vi.waitFor(() => expect(find('board-content')!.textContent).toBe('Board:card:transfer'));
 });
 
 it('keeps unsaved work and does not interrupt with a question about it', async () => {

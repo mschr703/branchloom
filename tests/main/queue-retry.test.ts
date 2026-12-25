@@ -1,3 +1,5 @@
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { setCardAgentChoice } from '../../src/main/card-agent-choice';
 import { globalInboxItems } from '../../src/main/global-inbox';
@@ -261,6 +263,24 @@ describe('a card that a person puts back into To Do', () => {
     await vi.waitFor(() => expect(f.active()).toEqual([]));
     expect(f.flowOf('Karte 1')!.state).toBe('done');
     expect(f.flowOf('Karte 1')!.queueHold).toBeUndefined();
+  }, TIME);
+
+  it('gets its automatic test as well after a colleague has brought the card into the project', async () => {
+    const f = board({ cards: 1, capacity: 2 });
+    setIntegrationTestScript(f.store, { projectId: f.project.id, scriptName: 'verify' });
+    f.store.setQueueAutoTest({ projectId: f.project.id, enabled: true, confirm: true });
+    f.start();
+    f.commit(f.store.cardWorktree(f.id('Karte 1'))!.path, 'first.txt', 'Synthetic change');
+    await f.succeed('Karte 1');
+    await vi.waitFor(() => expect(f.active()).toEqual([]));
+    f.store.db.prepare("UPDATE integration_items SET source_kind = 'member-transfer', state = 'integrated' WHERE card_id = ?").run(f.id('Karte 1'));
+    move(f, 'Karte 1', 'To Do'); expect(f.running()).toEqual(['Karte 1']);
+    // This time the agent leaves its work without a commit.
+    writeFileSync(join(f.store.cardWorktree(f.id('Karte 1'))!.path, 'second.txt'), 'Synthetic change\n');
+    await f.succeed('Karte 1');
+    await vi.waitFor(() => expect(f.active()).toEqual([]));
+    expect(f.flowOf('Karte 1')).toMatchObject({ state: 'done' }); expect(f.flowOf('Karte 1')!.queueHold).toBeUndefined();
+    expect(f.store.db.prepare('SELECT source_kind, state FROM integration_items WHERE card_id = ?').get(f.id('Karte 1'))).toEqual({ source_kind: 'local-run', state: 'ready' });
   }, TIME);
 
   it('is taken over and over by nobody when it never left To Do', () => {

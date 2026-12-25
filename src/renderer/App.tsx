@@ -69,7 +69,7 @@ import { SignedOutNotice } from './components/SignedOutNotice';
 import { closeFloatingMenus } from './floating-menus';
 import { isLastProject, lastProject, rememberProject, startProject } from './last-project';
 import type { BrowserOwner } from '../shared/browser-space';
-import { decisionNavigationStatus, useDecisionInboxIndicator } from './decision-navigation';
+import { decisionNavigationStatus, notifyInboxChanged, useDecisionInboxIndicator } from './decision-navigation';
 import type { GlobalInboxItem } from '../shared/global-inbox';
 import type { EventNoticeTarget } from '../shared/event-notices';
 import { requestPlanning } from './requested-planning';
@@ -809,6 +809,7 @@ export function App() {
     if (item.kind === 'queue') setView('board');
     else if (item.kind === 'question') openFeedQuestion(item.sourceId);
     else if (item.kind === 'creation') setView('decisions');
+    else if (item.kind === 'teamResult') openProjectCard(item.sourceId, item.id?.replace(/^result:/, ''));
     else if (item.kind === 'project') setView('board');
     else if (item.kind === 'workflow') navigateToEntity('workflow', item.sourceId);
     else if (item.kind === 'session') void openSessionFromMemory(item.sourceId);
@@ -862,6 +863,7 @@ export function App() {
             ? { ...session, output: (session.output + event.data).slice(-100_000) } : session),
         } : old);
       } else {
+        if (event.type === 'evidence') notifyInboxChanged();
         void refresh().catch((reason: unknown) => setError(messageOf(reason)));
       }
     });

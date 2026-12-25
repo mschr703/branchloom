@@ -114,14 +114,9 @@ describe('the line of a project', () => {
   });
 });
 
-describe('member result queue guard', () => {
-  it('names it as a team result and never reads local evidence or offers local rules', async () => {
-    const view = await mount({ mode: 'automatic', rows: [row({ sourceKind: 'member-transfer', transferId: 'c'.repeat(36) })] });
-    expect(view.host.textContent).toContain('Team-Ergebnis');
-    expect(view.studio.integrationEvidence).not.toHaveBeenCalled();
-    expect(view.studio.integrationPolicy).not.toHaveBeenCalled();
-    expect(view.host.querySelector('.integration-policy')).toBeNull();
-    expect(view.button('Nicht mehr vormerken')).toBeUndefined();
-    expect(view.host.textContent).not.toContain('automatisch übernehmen');
-  });
+it('names an old entry as a team result and lets go of it like of any other', async () => {
+  const view = await mount({ mode: 'automatic', rows: [row({ state: 'ready', sourceKind: 'member-transfer', transferId: 'c'.repeat(36) })] });
+  expect(view.host.textContent).toContain('Team-Ergebnis');
+  await act(async () => view.button('Nicht mehr vormerken')!.click());
+  expect(view.studio.withdrawIntegration).toHaveBeenCalledExactlyOnceWith('card');
 });

@@ -21,8 +21,9 @@ type Access = { workspaceId: string; projectId: string; memberId: string; deputy
 function deviceEligible(project: { archived?: boolean; canAcceptPlan: boolean; canManageTask: boolean; canStartAgent: boolean }) {
   return !project.archived && project.canAcceptPlan && project.canManageTask && project.canStartAgent;
 }
-const resultWayOf = (workspace: { resultPickup?: true; noResultPickup?: true }, project: { canShareResult: boolean }): Access['resultWay'] =>
-  ({ pickup: workspace.resultPickup ? 'open' : workspace.noResultPickup ? 'closed' : undefined, maySend: project.canShareResult });
+/** `here`: the team runs on this device, so its owner has every result right here. */
+const resultWayOf = (workspace: { resultPickup?: true; noResultPickup?: true; member: { role: string } }, project: { canShareResult: boolean }, here: boolean): Access['resultWay'] =>
+  ({ pickup: workspace.resultPickup || here && workspace.member.role === 'owner' ? 'open' : workspace.noResultPickup ? 'closed' : undefined, maySend: project.canShareResult });
 interface Props {
   projectId: string;
   remoteWorkspaceId?: string;
@@ -111,7 +112,7 @@ export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedWork
           focusToken: focusTopic?.token, focusBoard: focusTopic?.intent && !project.archived ? board : undefined,
           archived: !!project.archived, canDecide: (owner || workspace.member.role === 'admin') && project.canAcceptPlan, canAddCards: (owner || workspace.member.role === 'admin') && project.canManageTask,
           deputyEligible: workspace.member.role === 'admin' && deviceEligible(project), deviceEligible: deviceEligible(project),
-          canAskManager: owner, canUseDescriptions: project.canStartAgent, resultWay: resultWayOf(workspace, project), topicCards: board?.cards.map(({ id, title }) => ({ id, title })) ?? [] });
+          canAskManager: owner, canUseDescriptions: project.canStartAgent, resultWay: resultWayOf(workspace, project, !remoteWorkspaceId), topicCards: board?.cards.map(({ id, title }) => ({ id, title })) ?? [] });
         setError(''); setLoading(false);
       } catch (reason) {
         if (!current) return;
@@ -148,7 +149,7 @@ export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedWork
         const owner = workspace.member.role === 'owner' && !project.archived;
         const eligible = deviceEligible(project);
         const deputyEligible = workspace.member.role === 'admin' && eligible;
-        const canDecide = (owner || workspace.member.role === 'admin') && project.canAcceptPlan, canAddCards = (owner || workspace.member.role === 'admin') && project.canManageTask, resultWay = resultWayOf(workspace, project);
+        const canDecide = (owner || workspace.member.role === 'admin') && project.canAcceptPlan, canAddCards = (owner || workspace.member.role === 'admin') && project.canManageTask, resultWay = resultWayOf(workspace, project, !remoteWorkspaceId);
         setAccess(previous => previous?.workspaceId === workspaceId && previous.memberId === memberId &&
           (previous.canPost !== project.canEditDraft || previous.canPropose !== project.canProposePlan ||
             previous.archived !== !!project.archived || previous.canDecide !== canDecide || previous.canAddCards !== canAddCards || previous.canUseDescriptions !== project.canStartAgent || previous.resultWay.pickup !== resultWay.pickup || previous.resultWay.maySend !== resultWay.maySend ||

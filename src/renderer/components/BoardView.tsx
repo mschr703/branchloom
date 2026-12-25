@@ -103,6 +103,9 @@ import { ShortcutKeys } from './ShortcutKeys';
 import { useCardText } from './card-phrases-language';
 import { pointProofText } from './point-proof-language';
 import { managerWatchText } from './manager-watch-language';
+import { shownResult } from '../team-ended-runs';
+import { colleagueResult } from './CardColleagueResult';
+import { resultReport } from './team-result-language';
 
 interface Props {
   onOpenHistory?: (cardId: string) => void;
@@ -194,6 +197,12 @@ export function BoardView({ snapshot, prompts, onStarterPack, mutate, language =
       const status = memberRunReportLabel(run.state, run.updatedAt, memberActivity.observedAt, run.stopRequestedAt, language);
       reportedRuns.set(run.cardId, `${boardLabels(language)('memberAgent', run.actorName)} · ${status}`);
     }
+  }
+  // What a member handed over says more than how the agent of that member ended.
+  for (const card of snapshot.cards) {
+    const lastResult = reportedRuns.has(card.id) ? undefined : colleagueResult(snapshot, card.id), ended = memberActivity?.recent?.find(run => run.cardId === card.id);
+    if (lastResult && shownResult({ lastResult, completedAt: card.completedAt ?? null, memberRun: null, runningSince: null }, ended && { runId: ended.runId, at: ended.updatedAt }))
+      reportedRuns.set(card.id, resultReport(language, lastResult.decision, lastResult.memberName, { mine: true }));
   }
   // How the agent of a member ended stays on the card until something newer happens to it.
   for (const run of memberActivity?.recent ?? []) {

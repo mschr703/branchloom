@@ -1,7 +1,9 @@
+import type { LanguagePreference } from '../language';
 import { phraseBook } from '../phrase-book';
 
 /** The way of a result into the project folder of the owner. {0} is the name of the colleague unless it says otherwise. */
 export const teamResultText = phraseBook({
+  'Ansehen': ['View', 'Voir', '查看', 'Открыть'],
   'Ergebnis von {0}': ['Result from {0}', 'Résultat de {0}', '{0} 的结果', 'Результат: {0}'],
   '{0} ist fertig. Sieh dir das Ergebnis an und übernimm es.': ['{0} is done. Look at the result and adopt it.', '{0} a terminé. Regardez le résultat et intégrez-le.', '{0} 已完成。请查看结果并集成。', '{0}: работа готова. Посмотрите результат и перенесите его.'],
   '{0} ist fertig.': ['{0} is done.', '{0} a terminé.', '{0} 已完成。', '{0}: работа готова.'],
@@ -52,3 +54,10 @@ export const teamResultText = phraseBook({
   'Ein Mitglied': ['A member', 'Un membre', '一位成员', 'Участник'],
 });
 export const useTeamResultText = teamResultText.useText;
+
+/** What the card says about the last result of a colleague, for whoever reads it. */
+export function resultReport(language: LanguagePreference, decision: string | null, name: string | undefined, owner: { mine: boolean; name?: string }): string {
+  const t = teamResultText.speak(language), from = name || t('Ein Mitglied');
+  return decision === 'adopted' ? t('Ergebnis von {0} übernommen', from) : decision === 'declined' ? t('Ergebnis von {0} nicht übernommen', from)
+    : owner.mine ? t('Ergebnis von {0} wartet auf dich', from) : t('Ergebnis von {0} wartet auf {1}', from, owner.name ?? 'Owner');
+}

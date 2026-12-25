@@ -128,7 +128,7 @@ import { RunSupplementChannels } from './team-run-supplement-channel';
 import { checkSupplementAction, supplementDenied } from '../shared/team-run-supplement';
 import { TeamJointService } from './team-joint-service';
 import { expandOwnResultDiff, previewOwnResultDiff } from './own-result-diff';
-import { TeamResultAdoption } from './team-result-adoption';
+import { TeamResults } from './team-results';
 import { previewConnectedTeamResult } from './team-member-result-preview';
 import { interruptedWork, runTeamMemberWorker, type MemberCorrection, type MemberFollow, type TeamMemberWorkerResult } from './team-member-worker';
 import { memberRunAgent } from './team-member-agent';
@@ -281,7 +281,7 @@ import { linkInterruptedConversations } from './interrupted-conversations';
 import { LeftoverMonitor } from './leftover-processes';
 import { agentForEntry } from './card-agent-choice';
 import { expandTakeBack, lookAtTakeBack, picturesOfTakeBack, recoverTakeBacks, takeBack, testTakeBack } from './take-back';
-import { folderOccupied, stopTakeBackTest } from './without-change';
+import { stopTakeBackTest } from './without-change';
 import { recoverCardMerges, startCardMerge, stopCardMerge } from './card-merge-steps';
 import { saveCardWork } from './card-work-commit';
 import { cardWorkspaceView } from './card-workspace-view';
@@ -523,8 +523,9 @@ function mustStore(): StudioStore {
   return store;
 }
 
-/** Results came into the project and finished their cards, or left it again. That decides about the cards behind them, and the window shows the board as it is now. */
-function boardChanged(db: StudioStore, projectId: string, cardIds: readonly string[]): void {
+/** Results came into the project and finished their cards, or left it again, or a member changed the board or handed something over. That decides about the cards
+ * behind them, and the window shows the board as it is now. Without a card it only looks again. */
+function boardChanged(db: StudioStore, projectId: string, cardIds: readonly string[] = ['']): void {
   queueEngine.onBoardChanged(projectId);
   if (!window || window.isDestroyed()) return;
   for (const cardId of cardIds) window.webContents.send('studio:session-event',
@@ -635,13 +636,11 @@ function installIpc(): void {
   recoverTakeBacks(db, { moved: (root, before, after) => gitUploads.note(root, before, after) });
   gitUploads.start();
   app.once('before-quit', () => gitUploads.stop());
-  const teamResults = new TeamResultAdoption({ remote: teamRemoteClient, device: teamMemberDevice, db: db.db,
-    appDataDirectory: userDataDirectory, worktreeBase: db.worktreeBase,
-    busy: key => !!db.db.prepare("SELECT 1 FROM integration_items WHERE repository_key = ? AND state = 'integrating'").get(key),
-    occupied: root => folderOccupied(db.db, root),
+  const memberTransferStore = new TeamMemberTransferStore(db.db, userDataDirectory);
+  const teamResults = new TeamResults({ store: db, remote: teamRemoteClient, device: teamMemberDevice, transfers: memberTransferStore,
+    hostedOwner: projectId => teamLocalService!.hostedProjectOwner(projectId), changed: (projectId, cardId) => boardChanged(db, projectId, [cardId]),
     adopted: (root, before, after) => gitUploads.note(root, before, after) });
   teamResults.recoverTakeBacks();
-  const memberTransferStore = new TeamMemberTransferStore(db.db, userDataDirectory);
   let memberReportRecoveryActive = false;
   const replayPendingMemberReports = async (): Promise<void> => {
     if (memberReportRecoveryActive) return;
@@ -765,7 +764,7 @@ function installIpc(): void {
   const designAutomation = new DesignAutomation(db, designReviews, cardTests, input => runner!.start(input));
   queueEngine = new ProjectQueueEngine(db, workflowEngine, () => net.isOnline(), undefined,
     (current, projectId, workflowId, cardId) => runAutomaticQueueQa(current, devRunner, projectId, workflowId, cardId), runner, designAutomation);
-  teamLocalService.onBoardChanged(projectId => queueEngine.onBoardChanged(projectId));
+  teamLocalService.onBoardChanged(projectId => boardChanged(db, projectId));
   recoveryMonitor = new SessionRecoveryMonitor(db, () => net.isOnline(), (sessionId) => runner?.hasLiveProcess(sessionId) ?? false,
     (projectId) => queueEngine.pauseForConnectionLoss(projectId), () => queueEngine.resumeIdleAfterReconnect());
   recoveryMonitor.start();
@@ -1226,7 +1225,7 @@ function installIpc(): void {
     previewOwnResultDiff(teamRemoteClient, teamMemberDevice.deviceId(), db.worktreeBase, input));
   bind('expandOwnResultDiff', (input: Parameters<StudioAPI['expandOwnResultDiff']>[0]) =>
     expandOwnResultDiff(teamRemoteClient, teamMemberDevice.deviceId(), db.worktreeBase, input));
-  bind('teamResults', (input: Parameters<StudioAPI['teamResults']>[0]) => teamRemoteClient.memberResults(input));
+  bind('teamResults', (input: Parameters<StudioAPI['teamResults']>[0]) => teamResults.list(input));
   bind('openTeamResult', (input: Parameters<StudioAPI['openTeamResult']>[0]) => teamResults.look(input));
   bind('expandTeamResult', (input: Parameters<StudioAPI['expandTeamResult']>[0]) => teamResults.expand(input));
   bind('picturesOfTeamResult', (input: Parameters<StudioAPI['picturesOfTeamResult']>[0]) => teamResults.pictures(input));

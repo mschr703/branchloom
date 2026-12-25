@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { expect, it, vi } from 'vitest';
+import { expect, it, onTestFinished, vi } from 'vitest';
 import { App } from '../../src/renderer/App';
-import type { ProjectSnapshot } from '../../src/shared/types';
+import type { ProjectSnapshot, SessionEvent } from '../../src/shared/types';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -55,4 +55,19 @@ it('keeps an old refresh result out of the newly selected project', async () => 
     if (priorAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', priorAct); else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
     mount.remove();
   }
+});
+
+it('looks again at once, also in the inbox, when somebody in the team hands something over', async () => {
+  const mount = document.body.appendChild(document.createElement('div')), root = createRoot(mount), listeners = new Set<(event: SessionEvent) => void>();
+  // The board itself does not matter here, so it never arrives.
+  const snapshot = vi.fn(() => new Promise<ProjectSnapshot>(() => undefined)), reviewInboxItems = vi.fn(async () => ({ items: [], hasMore: false }));
+  onTestFinished(async () => { await act(async () => root.unmount()); mount.remove(); vi.unstubAllGlobals(); });
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('studio', { projects: async () => [{ id: 'project-a', name: 'Project A', path: '/synthetic/a', createdAt: '' }], projectOrganization: async () => ({ groups: [], assignments: {}, sort: 'name' }),
+    snapshot, reviewInboxItems, agentQuestionDecisionCount: async () => 0, onBrowserSearchShortcut: () => () => undefined,
+    onSessionEvent: (listener: (event: SessionEvent) => void) => { listeners.add(listener); return () => listeners.delete(listener); } });
+  await act(async () => { root.render(<App />); });
+  const before = [snapshot.mock.calls.length, reviewInboxItems.mock.calls.length];
+  await act(async () => { for (const listener of [...listeners]) listener({ sessionId: '', cardId: '', type: 'evidence', data: 'Board changed' }); });
+  expect([snapshot.mock.calls.length, reviewInboxItems.mock.calls.length]).toEqual([before[0]! + 1, before[1]! + 1]);
 });

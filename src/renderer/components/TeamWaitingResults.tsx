@@ -18,9 +18,10 @@ export function TeamWaitingResults({ board, members, memberId, onOpen }: {
   return <section className="team-waiting-results" aria-label={t('Fertige Ergebnisse')}>
     <h3>{t('Fertige Ergebnisse')}</h3>
     <ul>{waiting.map(item => <li key={item.transferId}>
-      <div><strong><bdi>{shownText(language, item.title)}</bdi></strong><time dateTime={item.receivedAt}>{t.date(item.receivedAt, { dateStyle: 'short', timeStyle: 'short' })}</time></div>
-      <button type="button" className="secondary-button" aria-description={item.title} onClick={() => onOpen(item.id, item.transferId)}>
-        {t('Ergebnis von {0}', members?.find(member => member.id === item.memberId)?.displayName ?? t('Ein Mitglied'))}</button>
+      <div><strong><bdi>{shownText(language, item.title)}</bdi></strong>
+        <small><span className="team-waiting-from">{t('Ergebnis von {0}', members?.find(member => member.id === item.memberId)?.displayName ?? t('Ein Mitglied'))}</span>
+          <time dateTime={item.receivedAt}>{t.date(item.receivedAt, { dateStyle: 'short', timeStyle: 'short' })}</time></small></div>
+      <button type="button" className="secondary-button" aria-description={item.title} onClick={() => onOpen(item.id, item.transferId)}>{t('Ansehen')}</button>
     </li>)}</ul>
   </section>;
 }

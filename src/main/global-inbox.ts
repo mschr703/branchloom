@@ -5,6 +5,7 @@ import { heldManagerCards, leftManagerCards } from './manager-action-store';
 import { waitingCards, workflowLeaves } from './phase-rules';
 import { openQueueHolds, returnedQueueRuns } from './queue-holds';
 import { limitedQueues, limitedWorkflows } from './usage-limit-route';
+import { waitingResults } from './team-member-results';
 import { undecidedLimits } from './usage-limit-wait';
 
 const PAGE_SIZE = 100;
@@ -32,6 +33,13 @@ export function globalInboxItems(store: StudioStore, input: GlobalInboxQuery = {
   const active = transfers
     ? 'AND NOT EXISTS (SELECT 1 FROM project_team_transfers t WHERE t.project_id=all_items.project_id AND t.remote_id IS NOT NULL)'
     : '';
+  // Only a device that has ever been a team server keeps results of colleagues.
+  const results = store.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='team_member_result_decisions'").get() ? `
+    UNION ALL
+    SELECT 'result:' || r.transfer_id, 'teamResult', 'approval', p.id, p.name, c.id, substr(c.title, 1, 160),
+      substr(m.display_name, 1, 80) || ' ist fertig. Sieh dir das Ergebnis an und übernimm es.', r.received_at, NULL
+    FROM (${waitingResults}) r JOIN team_projects t ON t.project_id = r.project_id JOIN projects p ON p.id = r.project_id
+      JOIN cards c ON c.id = r.card_id AND c.project_id = r.project_id AND c.archived_at IS NULL JOIN team_members m ON m.id = r.member_id` : '';
   const rows = store.db.prepare(`WITH flows AS (
     SELECT 'workflow:' || w.id AS id, 'workflow' AS kind,
       CASE
@@ -147,7 +155,7 @@ export function globalInboxItems(store: StudioStore, input: GlobalInboxQuery = {
       CASE made.kind WHEN 'icon' THEN 'Passt dieses Icon?' WHEN 'picture' THEN 'Passt dieses Bild?' WHEN 'sound' THEN 'Passt dieser Sound?' ELSE 'Passt dieses 3D-Modell?' END,
       made.created_at, NULL
     FROM creation_checks waits JOIN project_creations made ON made.id = waits.creation_id JOIN projects p ON p.id = made.project_id
-    WHERE waits.not_yet IS NULL
+    WHERE waits.not_yet IS NULL${results}
   )
   SELECT * FROM all_items
   WHERE (? = '' OR instr(review_search_fold(project_name), ?) > 0 OR instr(review_search_fold(title), ?) > 0 OR instr(review_search_fold(detail), ?) > 0)

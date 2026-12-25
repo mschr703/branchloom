@@ -47,7 +47,8 @@ export interface ResultDetailActions {
   onWorktree?: (draft?: string) => void;
   onAdopted: () => void;
   canAdopt: boolean;
-  /** In a cloud project the card holds the result, and it is taken back there. */
+  /** The card holds what a member handed over. It is compared, tested, adopted and taken back there. */
+  onReceive?: () => void;
   onTakeBack?: () => void;
   onOther?: (cardId: string) => void;
 }
@@ -128,6 +129,7 @@ export function ResultDetail({ card, projectId, language, actions, block, adopti
     </header>
     <div className="result-overview-actions">
       {adoptable && !adoption && !taking && <button type="button" className="primary-button" ref={adoptButton} onClick={() => setAdoption('open')}><GitMerge size={16} aria-hidden />{t('adopt')}</button>}
+      {actions.onReceive && <button type="button" className="primary-button" onClick={actions.onReceive}><GitMerge size={16} aria-hidden />{t('adopt')}</button>}
       {actions.onPreview && <button type="button" className="secondary-button" onClick={actions.onPreview}>
         <PanelsTopLeft size={16} aria-hidden />{t('preview')}</button>}
       {card.explains && <ExplainButton state={explained} open={explained.there && !folded} onOpen={open => setFolded(!open)} language={language} cardTitle={item.cardTitle} buttonRef={explainButton} />}

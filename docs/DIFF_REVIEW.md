@@ -24,13 +24,11 @@ Dieselben Einstellungen stehen unter **Einstellungen → Änderungen**. Sie gelt
 
 ## Ergebnisse aus dem Team
 
-Unter **Entscheidungen → Eingegangene Ergebnisse** zeigt **Isoliert prüfen** die Änderungen eines Teammitglieds in derselben Ansicht mit denselben Einstellungen. Zur Auswahl stehen **Alles aus diesem Ergebnis** und, bei mehreren Commits, **Letzter Commit**. Der Vergleich ist nur zum Lesen, Kommentare gibt es dort nicht.
-
-**Diff geprüft bestätigen** geht nur, solange alle Änderungen des Ergebnisses zu sehen sind. Zeigt die Ansicht nur den letzten Commit oder fehlen Zeilen, weil Leerraum ausgeblendet ist, sagt Branchloom das und bietet **Alle Änderungen zeigen** an. Vor jedem Lesen prüft der Hauptprozess das Ergebnis und seinen Review-Checkout erneut. Wurde dort etwas geändert, gibt es keinen Vergleich und keine Bestätigung.
+Was ein Teammitglied geschickt hat, steht an der Karte unter **Änderungen** in derselben Ansicht mit denselben Einstellungen. Unter **Ergebnisse** und **Entscheidungen** führt **Ansehen** dorthin. Der Vergleich zeigt, was sich im Projekt des Owners ändert, nicht nur, was das Mitglied getan hat. Ansehen ändert nichts am Projekt. Mehr dazu unter [Ergebnis übernehmen](TEAM_MEMBER_HANDOFF.md#adopt-a-result).
 
 ## Grenzen
 
-Der Vergleich zeigt auf einmal höchstens 256 KiB Text und 1.200 Zeilen. Ist die Änderung größer, stehen die kurzen Dateien offen da, und bei den langen steht **Zeilen zeigen** mit ihrer Zahl. Übernehmen geht auch, ohne jede davon zu öffnen, etwa bei einer `package-lock.json`. Über 5.000 Zeilen je Datei zeigt nur Git oder der Ordner der Karte. Bei mehr als 1.000 Dateien gibt es keinen Vergleich, nur eine Meldung. Für Ergebnisse aus dem Team liegt diese Grenze bei 60 Dateien, 1.200 Zeilen und 256 KiB, weil dort immer alles zu sehen sein muss. Unveränderte Stellen lassen sich bis zu 5.000 Zeilen je Datei und 12.000 Zeilen insgesamt öffnen. Binärdateien erscheinen nur mit Hinweis. Ungewöhnliche Pfade, die sich nicht eindeutig zuordnen lassen, erfordern ein manuelles Git-Review.
+Der Vergleich zeigt auf einmal höchstens 256 KiB Text und 1.200 Zeilen. Ist die Änderung größer, stehen die kurzen Dateien offen da, und bei den langen steht **Zeilen zeigen** mit ihrer Zahl. Übernehmen geht auch, ohne jede davon zu öffnen, etwa bei einer `package-lock.json`. Über 5.000 Zeilen je Datei zeigt nur Git oder der Ordner der Karte. Bei mehr als 1.000 Dateien gibt es keinen Vergleich, nur eine Meldung. Unveränderte Stellen lassen sich bis zu 5.000 Zeilen je Datei und 12.000 Zeilen insgesamt öffnen. Binärdateien erscheinen nur mit Hinweis. Ungewöhnliche Pfade, die sich nicht eindeutig zuordnen lassen, erfordern ein manuelles Git-Review.
 
 ## Kommentare
 
@@ -40,4 +38,4 @@ Eine Zeile oder ihre Zeilennummer anklicken, einen Kommentar eingeben und **Komm
 
 ## Prüfung
 
-`npx vitest run tests/main/diff-review.test.ts tests/main/card-diff-views.test.ts tests/renderer/diff-view-model.test.ts tests/renderer/review-diff-panel.test.tsx tests/main/team-member-review-diff.test.ts tests/renderer/team-member-review-inbox.test.tsx` prüft Vergleich, Darstellung und Fehlerfälle mit künstlichen Git-Repositories. Zusätzlich wurde eine künstliche Karte in der Desktop-App mit eigenem Profil geöffnet: große und schmale Ansicht, hell und dunkel, Kommentar, Neustart, fremde Änderung am Arbeitsordner und fehlender Arbeitsordner. Echte Projektdaten wurden dabei nicht verwendet.
+`npx vitest run tests/main/diff-review.test.ts tests/main/card-diff-views.test.ts tests/renderer/diff-view-model.test.ts tests/renderer/review-diff-panel.test.tsx tests/main/team-member-review-diff.test.ts tests/renderer/colleague-result-in-card.test.tsx` prüft Vergleich, Darstellung und Fehlerfälle mit künstlichen Git-Repositories. Zusätzlich wurde eine künstliche Karte in der Desktop-App mit eigenem Profil geöffnet: große und schmale Ansicht, hell und dunkel, Kommentar, Neustart, fremde Änderung am Arbeitsordner und fehlender Arbeitsordner. Echte Projektdaten wurden dabei nicht verwendet.

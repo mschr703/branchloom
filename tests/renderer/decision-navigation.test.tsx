@@ -2,7 +2,8 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
-import { notifyInboxChanged, useDecisionInboxIndicator } from '../../src/renderer/decision-navigation';
+import { decisionNavigationStatus, notifyInboxChanged, useDecisionInboxIndicator } from '../../src/renderer/decision-navigation';
+import type { ProjectSnapshot } from '../../src/shared/types';
 import { WorkspaceNavigation } from '../../src/renderer/components/WorkspaceNavigation';
 
 const originalApi = Object.getOwnPropertyDescriptor(window, 'studio');
@@ -104,4 +105,11 @@ it('also counts what waits for somebody to say that it fits', async () => {
     await act(async () => { root.render(<Indicator projectId="first" />); });
     expect(host.textContent).toBe('first:4:false');
   } finally { await act(async () => { root.unmount(); }); vi.unstubAllGlobals(); }
+});
+
+it('counts what colleagues handed over and nobody has decided about', () => {
+  const result = (decision: string | null) => ({ transferId: 't', runId: 'r', memberId: 'sam', memberName: 'Sam', receivedAt: '2026-12-25T10:00:00.000Z', decision });
+  const count = (teamResults?: object) => decisionNavigationStatus({ project: { id: 'p' }, columns: [], cards: [], agents: [], sessions: [], workflows: [], comments: [], queue: { state: 'idle' }, teamResults } as unknown as ProjectSnapshot, 'p', { projectId: 'p', reviewCount: 1, questionCount: 0, hasMore: false })?.count;
+  expect(count()).toBe(1);
+  expect(count({ a: result(null), b: result('adopted'), c: result('declined'), d: result(null) })).toBe(3);
 });

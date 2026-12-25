@@ -15,14 +15,14 @@ function git(cwd: string, ...args: string[]): string {
   return result.stdout.trim();
 }
 
-/** Exercises the owner inbox with a real, quarantined Git bundle through renderer and IPC. */
+/** From the waiting result under „Entscheidungen“ to the adoption at the card, with a real, quarantined Git bundle through renderer and IPC. */
 export async function runTeamMemberIntegrationVisibleSmoke(window: BrowserWindow, store: StudioStore,
   appDataDirectory: string, host: TeamLocalService, workspaceId: string, memberId: string): Promise<void> {
   // The project must be separate from Electron userData; the importer rejects
   // any review checkout nested in the project or application data.
   const root = mkdtempSync(join(tmpdir(), 'branchloom-member-inbox-'));
   // Exercise the real IPC import without opening Explorer on the user's desktop.
-  // OS folder opening is outside the owner inbox behavior checked by this smoke.
+  // OS folder opening is outside the behavior checked by this smoke.
   const openPath = shell.openPath;
   shell.openPath = async () => '';
   try {
@@ -78,10 +78,10 @@ export async function runTeamMemberIntegrationVisibleSmoke(window: BrowserWindow
           const value = predicate(); if (value) return value;
           await new Promise((resolve) => setTimeout(resolve, 50));
         }
-        throw new Error('Member inbox smoke timed out: ' + label);
+        throw new Error('Member result smoke timed out: ' + label);
       };
       const selectValue = (element, value) => {
-        if (!(element instanceof HTMLSelectElement)) throw new Error('Member inbox selector is missing.');
+        if (!(element instanceof HTMLSelectElement)) throw new Error('Member result selector is missing.');
         Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(element, value);
         element.dispatchEvent(new Event('change', { bubbles: true }));
       };
@@ -90,53 +90,28 @@ export async function runTeamMemberIntegrationVisibleSmoke(window: BrowserWindow
         .find((button) => button.querySelector('.nav-label')?.textContent === 'Entscheidungen'), 'project decisions');
       if (!reviews.checkVisibility()) throw new Error('Decisions navigation is hidden.');
       reviews.click();
-      const inbox = await wait(() => {
-        const panel = document.querySelector('.team-member-review-inbox');
-        return reviews.getAttribute('aria-current') === 'page' && panel?.checkVisibility() &&
-          panel.textContent.includes('Review a teammate result') && panel;
-      }, 'received owner inbox');
-      const action = (name) => [...inbox.querySelectorAll('button')].find((button) => button.textContent?.trim() === name);
-      action('Isoliert prüfen')?.click();
-      const diffText = () => [...inbox.querySelectorAll('.review-diff-lines')].map((lines) => lines.textContent).join('\\n');
-      const option = (label) => [...inbox.querySelectorAll('.review-diff-check')].find((item) => item.textContent === label)?.querySelector('input');
-      await wait(() => inbox.querySelectorAll('.review-diff-file').length === 2 && diffText().includes('synthetic teammate result')
-        && diffText().includes('changed line 20') && action('Zur Übernahme vormerken'), 'imported diff', 1200)
-        .catch((error) => { throw new Error(error.message + ': ' + inbox.textContent.slice(-1000)); });
+      const waiting = await wait(() => {
+        const list = document.querySelector('.team-waiting-results');
+        return reviews.getAttribute('aria-current') === 'page' && list?.checkVisibility() && list.textContent.includes('Review a teammate result') && list;
+      }, 'waiting result');
+      waiting.querySelector('button').click();
+      const drawer = await wait(() => { const found = document.querySelector('.card-drawer'); return found?.checkVisibility() && found; }, 'card of the result');
+      const action = (name) => [...drawer.querySelectorAll('button')].find((button) => button.textContent?.trim() === name && button.checkVisibility() && !button.disabled);
+      const diffText = () => [...drawer.querySelectorAll('.review-diff-lines')].map((lines) => lines.textContent).join('\\n');
+      const option = (label) => [...drawer.querySelectorAll('.review-diff-check')].find((item) => item.textContent === label)?.querySelector('input');
+      const late = (error) => { throw new Error(error.message + ': ' + drawer.textContent.slice(-1600)); };
+      await wait(() => drawer.querySelectorAll('.review-diff-file').length === 2 && diffText().includes('synthetic teammate result')
+        && diffText().includes('changed line 20') && action('Übernehmen') && action('Nicht übernehmen'), 'comparison at the card', 1200).catch(late);
+      if (!drawer.textContent.includes('npm run test:review')) throw new Error('The card does not say which test runs before the adoption.');
       if (diffText().includes('line 12')) throw new Error('Unchanged lines were not folded.');
-      if (document.documentElement.scrollHeight > innerHeight) throw new Error('The imported diff makes the window itself scroll.');
-      inbox.querySelector('button.review-diff-fold').click();
-      await wait(() => diffText().includes('line 12'), 'unchanged lines of an imported file');
+      if (document.documentElement.scrollHeight > innerHeight) throw new Error('The comparison makes the window itself scroll.');
+      drawer.querySelector('button.review-diff-fold').click();
+      await wait(() => diffText().includes('line 12'), 'unchanged lines of a file');
       option('Leerraum ausblenden').click();
-      await wait(() => inbox.textContent.includes('Leerraum ausgeblendet. 2 geänderte Zeilen fehlen hier.')
-        && diffText().includes('changed line 20'), 'imported diff without white space');
+      await wait(() => drawer.textContent.includes('Leerraum ausgeblendet. 2 geänderte Zeilen fehlen hier.')
+        && diffText().includes('changed line 20'), 'comparison without white space');
       option('Leerraum ausblenden').click();
-      await wait(() => !inbox.textContent.includes('Leerraum ausgeblendet.'), 'imported diff with white space');
-      action('Zur Übernahme vormerken').click();
-      await wait(() => action('Git-Stand prüfen'), 'member integration queue');
-      action('Git-Stand prüfen').click();
-      await wait(() => action('Diff geprüft bestätigen') && !action('Diff geprüft bestätigen').disabled,
-        'ready Git diff', 1200)
-        .catch((error) => { throw new Error(error.message + ': ' + inbox.textContent.slice(-1600)); });
-      selectValue(inbox.querySelector('.review-diff-scope select'), 'commit');
-      await wait(() => inbox.querySelectorAll('.review-diff-file').length === 1 && !diffText().includes('changed line 20')
-        && action('Diff geprüft bestätigen')?.disabled, 'last commit without a confirmation');
-      action('Alle Änderungen zeigen').click();
-      await wait(() => inbox.querySelectorAll('.review-diff-file').length === 2 && action('Diff geprüft bestätigen')
-        && !action('Diff geprüft bestätigen').disabled, 'the whole result again');
-      if (inbox.querySelector('.team-member-review-script') || action('Geprüft übernehmen')) {
-        throw new Error('Later integration steps appeared before the diff review.');
-      }
-      window.confirm = () => true;
-      action('Diff geprüft bestätigen').click();
-      await wait(() => inbox.textContent.includes('Diff-Prüfung: aktuell')
-        && inbox.querySelector('.team-member-review-script') && action('npm run test:review starten')
-        && !action('Git-Stand erneut prüfen')?.disabled, 'exact diff attestation and script preview', 1200)
-        .catch((error) => { throw new Error(error.message + ': ' + inbox.textContent.slice(-1600)); });
-      const script = inbox.querySelector('.team-member-review-script');
-      if (!script.textContent.includes('node -e "process.exit(0)"')) throw new Error('Configured source script is not visible.');
-      if (action('Geprüft übernehmen') || !inbox.textContent.includes('Integrationstest: offen')) {
-        throw new Error('Owner could integrate before the explicit configured test.');
-      }
+      await wait(() => !drawer.textContent.includes('Leerraum ausgeblendet.'), 'comparison with white space');
       return { projectId: ${JSON.stringify(project.id)}, cardId: ${JSON.stringify(card.id)} };
     })().catch((error) => ({ smokeError: String(error?.stack ?? error) }))`);
     if ('smokeError' in outcome) throw new Error(outcome.smokeError);
@@ -145,18 +120,35 @@ export async function runTeamMemberIntegrationVisibleSmoke(window: BrowserWindow
       const originalSize = window.getSize();
       try {
         window.setSize(1440, 900);
-        await window.webContents.executeJavaScript(`(() => {
-          document.querySelector('.team-member-review-inbox')?.scrollIntoView({ block: 'start' });
-          return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-        })()`);
+        await window.webContents.executeJavaScript('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
         writeFileSync(screenshot, (await window.capturePage()).toPNG());
         process.stdout.write(`TEAM_MEMBER_INTEGRATION_SCREENSHOT=${screenshot}\n`);
       } finally { window.setSize(originalSize[0]!, originalSize[1]!); }
     }
     if (git(projectPath, 'rev-parse', 'HEAD') !== baseCommit ||
       (await window.webContents.executeJavaScript(`window.studio.integrationEvidence(${JSON.stringify(card.id)})`)).test !== null) {
-      throw new Error('Owner inbox changed the host Git checkout or ran a test without consent.');
+      throw new Error('Looking at the result changed the host Git checkout or ran a test without consent.');
     }
+    const adopted: { quiet: true } | { smokeError: string } = await window.webContents.executeJavaScript(`(async () => {
+      const wait = async (predicate, label) => {
+        for (let attempt = 0; attempt < 1200; attempt += 1) {
+          const value = predicate(); if (value) return value;
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+        throw new Error('Member result smoke timed out: ' + label + ': ' + document.querySelector('.card-drawer')?.textContent.slice(-1600));
+      };
+      const action = (name) => [...document.querySelectorAll('.card-drawer button')].find((button) => button.textContent?.trim() === name && button.checkVisibility() && !button.disabled);
+      action('Übernehmen').click();
+      (await wait(() => action('Geprüft, jetzt übernehmen') ?? (document.querySelector('.card-drawer')?.textContent.includes('Ins Projekt übernommen') && document.body), 'passed test')).click();
+      await wait(() => document.querySelector('.card-drawer')?.textContent.includes('Ins Projekt übernommen') && action('Zurücknehmen'), 'adoption');
+      document.querySelector('.card-drawer .card-drawer-close, .card-drawer [aria-label="Schließen"]')?.click();
+      [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')].find((button) => button.querySelector('.nav-label')?.textContent === 'Entscheidungen').click();
+      await wait(() => document.querySelector('.decision-quiet')?.checkVisibility() && !document.querySelector('.team-waiting-results'), 'nothing left to decide');
+      return { quiet: true };
+    })().catch((error) => ({ smokeError: String(error?.stack ?? error) }))`);
+    if ('smokeError' in adopted) throw new Error(adopted.smokeError);
+    if (readFileSync(join(projectPath, 'feature.txt'), 'utf8').trim() !== 'synthetic teammate result' || git(projectPath, 'status', '--porcelain')
+      || !readFileSync(join(projectPath, 'base.txt'), 'utf8').includes('changed line 20')) throw new Error('The adopted result is not in the host project.');
   } finally {
     shell.openPath = openPath;
     // Windows may retain a Git handle until Electron exits. A cleanup failure

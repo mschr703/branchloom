@@ -36,6 +36,7 @@ const labels = {
   open: line('Noch offen', 'Still open', 'Reste à faire', '尚未完成', 'Ещё не готово'),
   according: line('laut {0}', 'according to {0}', 'selon {0}', '据 {0}', 'по словам: {0}'),
   adopt: line('Übernehmen', 'Adopt', 'Intégrer', '集成', 'Перенести'),
+  refused: line('Nicht übernommen', 'Not adopted', 'Non intégré', '未集成', 'Не перенесено'),
   view: line('Ansehen', 'Take a look', 'Regarder', '查看', 'Посмотреть'),
   revise: line('Ändern lassen', 'Request a change', 'Demander une modification', '请求修改', 'Запросить изменение'),
   message: line('Dem Agenten schreiben', 'Message the agent', 'Écrire à l’agent', '给智能体发消息', 'Написать агенту'),

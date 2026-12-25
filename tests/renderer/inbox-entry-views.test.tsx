@@ -24,7 +24,7 @@ const entry = (kind: GlobalInboxItem['kind'], title: string, detail: string): Gl
   ({ id: `${kind}:1`, kind, category: 'review', projectId: 'project', projectName: 'Garden', sourceId: 'card', title, detail, recordedAt: now });
 const entries = [entry('queue', 'Automatik pausiert', pause), entry('guest', 'Tomatoes', 'Gastfeedback von Alex: Looks good.'),
   entry('plan', 'Tomatoes', 'Planzeile 3: Count first · Which rows?'), entry('disclosure', 'Tomatoes', 'Datenschutz · Git-Stand 1a2b3c4d · Ein Teil der Commits ließ sich nicht vollständig prüfen.'),
-  entry('creation', 'Gate', 'Passt dieses 3D-Modell?')];
+  entry('creation', 'Gate', 'Passt dieses 3D-Modell?'), entry('teamResult', 'Gate', 'Alex ist fertig. Sieh dir das Ergebnis an und übernimm es.')];
 const reviews: ReviewInboxItem[] = [
   { id: 'guest', kind: 'guest', projectId: 'project', sourceId: 'card', sourceTitle: 'Tomatoes', location: 'Gastfeedback von Alex', body: 'Looks good.', createdAt: now },
   { id: 'design', kind: 'design', projectId: 'project', sourceId: 'card', sourceTitle: 'Tomatoes', location: 'Aufnahme · 390 × 844',
@@ -87,8 +87,8 @@ it('opens what somebody brought in where it can be decided', async () => {
   expect(onOpen).toHaveBeenCalledExactlyOnceWith(gate);
 });
 
-it('belongs to the reviews in the settings of the bell', () => {
-  const gate = entry('creation', 'Gate', 'Passt dieses 3D-Modell?'), preferences = DEFAULT_NOTIFICATION_PREFERENCES;
+it.each(['creation', 'teamResult'] as const)('belongs to the reviews in the settings of the bell: %s', kind => {
+  const gate = entry(kind, 'Gate', 'Passt dieses 3D-Modell?'), preferences = DEFAULT_NOTIFICATION_PREFERENCES;
   expect([showInboxNotification(gate, { ...preferences, reviews: true }), showInboxNotification(gate, { ...preferences, reviews: false })]).toEqual([true, false]);
 });
 

@@ -198,6 +198,20 @@ describe('persistent integration queue', () => {
     } finally { store.close(); }
   });
 
+  it('lets go of a result of a colleague that an earlier version had put in the line', () => {
+    const { store, project, card, finish } = fixture();
+    try {
+      const task = card('Task'); finish(task.id, 'task.txt'); enqueueIntegration(store, task.id);
+      const before = (state: string) => store.db.prepare("UPDATE integration_items SET source_kind = 'member-transfer', state = ? WHERE card_id = ?").run(state, task.id);
+      // Where it waits now is the card. Nothing of the own work may stay behind it.
+      for (const state of ['queued', 'ready', 'blocked']) {
+        before(state); expect(enqueueIntegration(store, task.id)).toMatchObject({ sourceKind: 'local-run', state: 'queued' });
+        before(state); withdrawIntegration(store, task.id); expect(integrationQueue(store, project.id)).toEqual([]); enqueueIntegration(store, task.id);
+      }
+      expect(() => enqueueIntegration(store, task.id)).toThrow('already in the integration queue');
+    } finally { store.close(); }
+  });
+
   it('keeps a card in line while something still decides about it', () => {
     const { store, project, card, finish } = fixture();
     try {
@@ -209,7 +223,6 @@ describe('persistent integration queue', () => {
         expect(store.db.prepare('SELECT count(*) AS n FROM integration_items').get()).toEqual({ n: 1 });
       };
       row("state = 'integrating'"); refused('being reconciled'); row("state = 'queued'");
-      row("source_kind = 'member-transfer'"); refused('team review'); row("source_kind = 'local-run'");
       expect(() => withdrawIntegration(store, 'missing')).toThrow();
       withdrawIntegration(store, task.id);
       expect(integrationQueue(store, project.id)).toEqual([]);

@@ -35,6 +35,7 @@ export const RESULT_CONFLICTS = 'The result and the project changed the same pla
 export const RESULT_UNTESTED = 'The test of the project has to pass for exactly this state first.';
 export const RESULT_NO_TEST = 'This project has no test, so the adoption needs an explicit confirmation.';
 export const RESULT_NOT_THERE = 'Git did not leave the project at the adopted state.';
+const NOT_THE_ROOT = 'The host project must be its Git checkout root.';
 const UNSAVED = 'Worktree hat nicht committete Änderungen.';
 const ATTRIBUTES = 'Member integration cannot apply changed Git attributes or module configuration in this preview.';
 const DRIVERS = 'Member result paths select a Git filter or merge driver.';
@@ -63,13 +64,15 @@ async function withBoth<T>({ root, at }: Place, source: Source, work: (git: Git,
 const breathe = () => new Promise<void>(resolve => setImmediate(resolve));
 
 interface Source { path: string; objects: string; head: string; base: string; foreign: boolean; /** The run on this device that made it, and its folder. */ run?: TeamMemberRunSummary & { at: Standing } }
+/** A result that left the project again, on the way `left_*`. */
+export type LeftResult = Pick<TeamAdoption, 'id' | 'card_id' | 'result_head' | 'left_before' | 'left_after'>;
 interface Joined { tree: string; conflicts: string[]; joined: boolean; ancestry: Ancestry;
   /** The commit that belongs to it goes on top of these. Without them it is the result itself. */
   parents: string[];
   /** Earlier results of the same card that were taken out of the project and are part of this one. They come back with it. */
-  back: TeamAdoption[] }
+  back: LeftResult[] }
 /** Whether a result has an earlier one in it that was taken back, because it goes on from there. One that started after that knows the project without it. */
-function stillHas(git: Git, head: string, { result_head, left_before, left_after }: TeamAdoption): boolean {
+function stillHas(git: Git, head: string, { result_head, left_before, left_after }: LeftResult): boolean {
   if (result_head === head) return true;
   if (!contains(git, result_head, head) || contains(git, left_after!, head)) return false;
   // It may have come and gone more than once. Where it is not in the files, taking it out changes nothing.
@@ -77,7 +80,7 @@ function stillHas(git: Git, head: string, { result_head, left_before, left_after
   return rest.conflicts.length > 0 || rest.tree !== tree;
 }
 /** Both states together, exactly as Git would join them. */
-function joinStates(git: Git, target: string, head: string, back: TeamAdoption[], ancestry: Ancestry): Joined {
+function joinStates(git: Git, target: string, head: string, back: LeftResult[], ancestry: Ancestry): Joined {
   if (!back.length && (ancestry === 'ahead' || head === target)) return { tree: treeOf(git, head), joined: false, ancestry, conflicts: [], parents: [], back };
   const known = ancestry === 'inside', parts = { joined: !known, ancestry, parents: known ? [target] : [target, head], back };
   let from = target;
@@ -184,7 +187,32 @@ function compared(git: DiffGit, range: string[], head: string, view: CardDiffVie
   const { raw, files } = readFittingChanges(git, range, view.ignoreWhitespace);
   return { ...view, from: range[0]!, head: readCommit(git, head).head, fingerprint: sha(token + raw), files: withSizes(git, range, files) };
 }
-interface Evidence { state: 'running' | 'passed' | 'failed'; output: string; stopper?: AbortController }
+interface Evidence { state: 'running' | 'passed' | 'failed'; output: string; startedAt: string; stopper?: AbortController; endedAt?: string }
+
+/** One result that goes into the project now, or that is in there already. */
+export interface ResultStep { receipt: MemberResult; head: string; root: string; branch: string; repositoryKey: string; token: string; span: Span;
+  /** Earlier results that come back with it. */
+  back: LeftResult[];
+  /** The test that passed for exactly this state. */
+  test?: { script: string; output: string; startedAt: string; endedAt: string } }
+/**
+ * On the device that holds the whole team project other parts of the app decide as well and keep their own records, for example the line of
+ * cards. For a cloud project nobody else on this device knows anything, so `TeamResultAdoption` writes down itself what it did.
+ */
+export interface ResultBooks {
+  /** Changes with everything about the card that somebody looked at a result for. */
+  stamp: (input: TeamResultTarget) => string;
+  /** What keeps the result out apart from Git, or `null`. */
+  blocker: (input: TeamResultTarget, head: string) => string | null;
+  script: (projectId: string) => string | null;
+  setScript: (projectId: string, script: string) => void;
+  /** Results that are in the history of this state, but not in its files. */
+  out: (input: TeamResultTarget, git: Git, target: string) => LeftResult[];
+  /** Asks once more, moves the project and writes it down, or none of it. Returns the column of the finished card. */
+  adopt: (input: TeamResultTarget, step: ResultStep, move: () => void) => string | null;
+  /** It got there another way, for example by hand. */
+  arrived: (input: TeamResultTarget, step: ResultStep) => void;
+}
 interface Dependencies {
   remote: Pick<TeamRemoteClient, 'checkoutSession' | 'workspace' | 'memberResults' | 'memberResultPackage' | 'decideMemberResult' | 'memberRunForCard' | 'board' | 'moveCard' | 'releaseTeamCards'>;
   device: Pick<TeamMemberDevice, 'deviceId' | 'checkout'>;
@@ -197,12 +225,13 @@ interface Dependencies {
   occupied: (root: string) => boolean;
   /** The branch went from one commit to the other. */
   adopted?: (root: string, before: string, after: string) => void;
+  books?: ResultBooks;
 }
 type Session = Awaited<ReturnType<TeamRemoteClient['checkoutSession']>>;
 interface Place { session: Session; root: string; at: Standing }
 /** What is true right now, and what somebody sees of the result besides that. Only `shown` needs the comparison. */
 type State = Omit<TeamResultLook, keyof DiffPreview>;
-interface Found { state: State; shown: DiffPreview | null; git: DiffGit; range: string[]; place: Place; source: Source; joined: Joined; settings: NodeJS.ProcessEnv }
+interface Found { state: State; shown: DiffPreview | null; git: DiffGit; range: string[]; place: Place; source: Source; receipt?: MemberResult; joined: Joined; settings: NodeJS.ProcessEnv }
 
 /**
  * The way of a finished run into the folder of the owner in a cloud project. The team server has no code there, so everything is
@@ -235,7 +264,8 @@ export class TeamResultAdoption {
     const session = await this.access(input), path = this.given.device.checkout(input.workspaceId, input.projectId, session.memberId);
     if (!path || !existsSync(path)) throw new Error(RESULT_NO_FOLDER);
     const root = realpathSync.native(path), at = standingOf(root);
-    if (relativeTo(root, at.root)) throw new Error(RESULT_NO_FOLDER);
+    // Nobody chooses another folder for a project that lies on this device.
+    if (relativeTo(root, at.root)) throw new Error(this.given.books ? NOT_THE_ROOT : RESULT_NO_FOLDER);
     return { session, root, at };
   }
 
@@ -295,12 +325,12 @@ export class TeamResultAdoption {
       const { base, run } = source, left = run ? openFiles(source.path) : [], open = left.length ? openCommit(source, left, keep ? {} : settings) : undefined;
       const head = open?.head ?? source.head, ancestry = known ? 'inside' : ancestryOf(git, target, head);
       // What another card brought stays out, also when it was in the project while this one was at work.
-      const out = this.adoptions.out(input, git, target).filter(row => row.card_id === input.cardId && stillHas(git, head, row));
+      const { books } = this.given, out = (books ?? this.adoptions).out(input, git, target).filter(row => row.card_id === input.cardId && stillHas(git, head, row));
       const adopted = !open?.blocker && head !== base && ancestry === 'inside' && !out.some(row => row.result_head === head);
       const joined: Joined = adopted ? { tree: treeOf(git, target), joined: false, ancestry, conflicts: [], parents: [], back: [] } : joinStates(git, target, head, out, ancestry);
       const range = adopted || joined.conflicts.length ? [base, head] : [target, joined.tree];
       // The state of files with a conflict can name a commit that was only made for this look.
-      const token = sha(JSON.stringify([input.workspaceId, input.projectId, input.cardId, input.transferId ?? input.runId, root, branch, target, head, joined.conflicts.length ? joined.conflicts : joined.tree]));
+      const token = sha(JSON.stringify([input.workspaceId, input.projectId, input.cardId, input.transferId ?? input.runId, root, branch, target, head, joined.conflicts.length ? joined.conflicts : joined.tree, ...(books ? [books.stamp(input)] : [])]));
       const diff: DiffGit = (args, max) => git(args, { max }).output, scripts = adopted ? null : topFiles(git, [target, joined.tree], [PACKAGE]);
       const shown = view && compared(diff, range, head, view, token);
       // Everything up to here only depends on commits, which nobody can change. What follows can be different every moment.
@@ -308,10 +338,13 @@ export class TeamResultAdoption {
       const test = !scripts || joined.conflicts.length ? null : this.testOf(input, scripts(target, PACKAGE), scripts(joined.tree, PACKAGE), token);
       const kept = adopted ? [] : openFiles(root);
       // First, because what an agent has open there would look like changes of the owner.
-      const blocker = adopted ? null : this.given.occupied(root) ? { reason: AGENT_THERE, files: [] } : open?.blocker ?? blockerOf(place, kept, git, source, joined);
+      const reason = adopted ? null : this.given.occupied(root) ? AGENT_THERE : books?.blocker(input, head);
+      const blocker = adopted ? null : reason ? { reason, files: [] } : open?.blocker ?? blockerOf(place, kept, git, source, joined);
       const state: State = { token, adopted, branch, joined: joined.joined, conflicts: joined.conflicts, blocker, test,
         ...(scripts && !test && otherScripts(scripts(joined.tree, PACKAGE)) && { others: true }), ...(kept.length > 0 && { openFiles: true }) };
-      return { adopted, out: out.some(row => row.result_head === head), answer: work({ state, shown, git: diff, range, place, source: { ...source, head }, joined, settings }) };
+      if (adopted && books && receipt && receipt.decision !== 'adopted')
+        books.arrived(input, { receipt, head, root, branch: branch ?? '', repositoryKey: repositoryKey(place.at.commonDir), token, span: stepWith(git, head, base, target), back: [] });
+      return { adopted, out: out.some(row => row.result_head === head), answer: work({ state, shown, git: diff, range, place, source: { ...source, head }, receipt, joined, settings }) };
     });
     // The server did not hear about it the last time.
     if (result.adopted && receipt && receipt.decision !== 'adopted') await this.tell(input);
@@ -325,6 +358,7 @@ export class TeamResultAdoption {
 
   /** The script a person chose for this project, otherwise the one that npm calls its test. */
   private script({ workspaceId, projectId }: TeamResultTarget): string {
+    if (this.given.books) return this.given.books.script(projectId) ?? 'test';
     return (this.given.db.prepare('SELECT script_name AS name FROM team_result_test_scripts WHERE workspace_id = ? AND project_id = ?').get(workspaceId, projectId) as { name: string } | undefined)?.name ?? 'test';
   }
   private testOf(input: TeamResultTarget, now: string | null, then: string | null, token: string): TeamResultTest | null {
@@ -351,19 +385,20 @@ export class TeamResultAdoption {
   async setScript(input: TeamResultTarget, script: string): Promise<void> {
     await this.access(input);
     if (typeof script !== 'string' || !/^[a-zA-Z0-9:_-]{1,64}$/.test(script)) throw new Error('Only a simple npm script name is allowed.');
+    if (this.given.books) return this.given.books.setScript(input.projectId, script);
     this.given.db.prepare('INSERT INTO team_result_test_scripts (workspace_id, project_id, script_name) VALUES (?, ?, ?) ON CONFLICT(workspace_id, project_id) DO UPDATE SET script_name = excluded.script_name')
       .run(input.workspaceId, input.projectId, script);
   }
 
   /** Runs the test in a copy that is thrown away. It executes the code of the result on this device, so a person starts it. */
   async test(input: TeamResultTarget & { token: string }): Promise<TeamResultTest> {
-    const stopper = new AbortController();
+    const stopper = new AbortController(), startedAt = new Date().toISOString();
     const { test, folder, checkout, install } = await this.read(input, null, ({ state, place, source, joined }) => {
       if (state.token !== input.token) throw new Error(RESULT_MOVED);
       if (!state.test || state.blocker) throw new Error(state.blocker?.reason ?? RESULT_NO_TEST);
       if (state.test.state === 'running') throw new Error('This test is already running.');
       const copy = makeCopy(place, source, joined);
-      this.evidence.set(state.token, { state: 'running', output: '', stopper });
+      this.evidence.set(state.token, { state: 'running', output: '', startedAt, stopper });
       return { test: state.test, ...copy };
     }, true);
     const { token } = input;
@@ -371,7 +406,7 @@ export class TeamResultAdoption {
       const done = install && await runNpm(checkout, ['ci'], TEST_TIMEOUT_MS, stopper.signal);
       const result = done && done.exitCode !== 0 ? done : await runNpm(checkout, ['run', test.script], TEST_TIMEOUT_MS, stopper.signal);
       if (stopper.signal.aborted) this.evidence.delete(token);
-      else this.evidence.set(token, { state: result.exitCode === 0 && !result.timedOut ? 'passed' : 'failed', output: result.output });
+      else this.evidence.set(token, { state: result.exitCode === 0 && !result.timedOut ? 'passed' : 'failed', output: result.output, startedAt, endedAt: new Date().toISOString() });
     } catch (error) {
       this.evidence.delete(token);
       throw error;
@@ -384,8 +419,9 @@ export class TeamResultAdoption {
   /** The one place that moves the branch of the project, and only forwards. Everything is looked at again right before. */
   async adopt(input: TeamResultTarget & AdoptTeamResult): Promise<AdoptedTeamResult> {
     if (input?.confirm !== true) throw new Error(RESULT_MOVED);
-    let memberId = '', head = '';
-    const done = await this.read(input, null, ({ state, place, source, joined }) => {
+    const { books } = this.given;
+    let memberId = '', head = '', column: string | null = null;
+    const done = await this.read(input, null, ({ state, place, source, receipt, joined }) => {
       const { root, at: { head: target, branch, commonDir } } = place;
       memberId = place.session.memberId;
       if (state.token !== input.token) throw new Error(RESULT_MOVED);
@@ -402,13 +438,20 @@ export class TeamResultAdoption {
       // The project may have gone on, or stand on another branch now, although it is the same commit.
       const now = standingOf(root);
       if (now.head !== target || now.branch !== branch) throw new Error(RESULT_MOVED);
-      const settled = joined.back.length ? this.adoptions.begin(joined.back, root, [target, commit]) : null;
-      try { withoutHooks(options => moveForward(root, target, commit, args => git([...options, ...args]))); } catch (error) { settled?.(); throw error; }
-      if (commitOf(git, 'HEAD') !== commit) throw new Error(RESULT_NOT_THERE);
+      const move = () => {
+        withoutHooks(options => moveForward(root, target, commit, args => git([...options, ...args])));
+        if (commitOf(git, 'HEAD') !== commit) throw new Error(RESULT_NOT_THERE);
+      };
+      const settled = !books && joined.back.length ? this.adoptions.begin(joined.back as TeamAdoption[], root, [target, commit]) : null;
+      if (books) {
+        const { output, startedAt, endedAt } = this.evidence.get(state.token) ?? {};
+        column = books.adopt(input, { receipt: receipt!, head: source.head, root, branch: branch!, repositoryKey: repositoryKey(commonDir), token: state.token, span: [target, commit], back: joined.back,
+          ...(state.test && { test: { script: state.test.script, output: output!, startedAt: startedAt!, endedAt: endedAt! } }) }, move);
+      } else try { move(); } catch (error) { settled?.(); throw error; }
       // It is in the project now, whatever comes of this.
       if (settled) settled();
       else try { this.given.adopted?.(root, target, commit); } catch { /* The next adoption takes it along. */ }
-      this.adoptions.entered(input, head = source.head, root, branch!, [target, commit]);
+      if (!books) this.adoptions.entered(input, head = source.head, root, branch!, [target, commit]);
       if (source.run) {
         const before = commitOf(gitIn(source.path), 'HEAD');
         if (before !== source.head) settleFolder(source, before);
@@ -418,8 +461,8 @@ export class TeamResultAdoption {
     this.evidence.delete(input.token);
     const told = input.transferId === undefined || await this.tell(input);
     const { workspaceId, projectId, cardId } = input, scope = { workspaceId, projectId, expectedMemberId: memberId };
-    const column = told ? await finishAdoptedCard(this.given.remote, scope, cardId, (from, to) => this.adoptions.finished(input, head, from, to)) : null;
-    if (column) this.finished.push({ scope, cardId });
+    if (!books && told) column = await finishAdoptedCard(this.given.remote, scope, cardId, (from, to) => this.adoptions.finished(input, head, from, to));
+    if (!books && column) this.finished.push({ scope, cardId });
     return { ...done, told, ...(column && { column }) };
   }
   /** Everybody starts from the adopted state now. */
