@@ -1475,7 +1475,7 @@ export function App() {
         sessions={localSnapshot.sessions} running={localSnapshot.runPause.running}
         onOpenCard={id => navigateToEntity('card', id)} />}
       <GithubDeadlineNotice teams={teamProjects.checked} />
-      <PluginPause key={pageKey ?? ''} language={language} scope={teamProfile} team={remoteBoard?.workspaceName ?? activeTeamProject?.workspaceName} shared={sharedExtensions}
+      <PluginPause key={'plugins:' + pageKey} language={language} scope={teamProfile} team={remoteBoard?.workspaceName ?? activeTeamProject?.workspaceName} shared={sharedExtensions}
         onLeft={message => { if (chooseSharedProject(null)) setNotice(message); teamProjects.refresh(); void identity.reload(); }} />
       {identity.ended && !welcoming && !loading && !resuming &&
         <SignedOutNotice onSignIn={() => identity.open({ page: 'login' })} onHide={identity.hideEnded} />}
