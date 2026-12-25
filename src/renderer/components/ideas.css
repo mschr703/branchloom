@@ -156,8 +156,8 @@
 .ideas-disclosure summary { cursor: pointer; width: max-content; max-width: 100%; }
 .ideas-disclosure p { margin: 9px 0 0; }
 .ideas-selection-discussion { display: grid; justify-items: start; gap: 14px; padding-top: 6px; }
-.ideas-selection-discussion > .ideas-conversation-subject { margin: 0; }
-.ideas-selection-discussion > :is(.idea-turns, .ideas-ask) { width: 100%; }
+.ideas-selection-discussion > :is(.ideas-conversation-subject, .ideas-muted) { margin: 0; }
+.ideas-selection-discussion > :is(.idea-turns, .ideas-ask, .brainstorm-actions) { width: 100%; }
 .ideas-selection-preview { width: 100%; padding: 14px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
 .ideas-selection-preview h4 { margin: 0 0 10px; font-size: 13px; }
 .ideas-selection-preview ol { display: grid; gap: 8px; margin: 0; padding-left: 22px; }

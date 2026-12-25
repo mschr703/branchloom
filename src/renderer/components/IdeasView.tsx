@@ -3,6 +3,7 @@ import { knownFilters, matchesKnown, type KnownFilter } from '../idea-filters';
 import { groupIdeas, ideaGroupings, readIdeaSorting, saveIdeaSorting, type IdeaGrouping } from '../idea-groups';
 import { useUiLanguage } from '../ui-language';
 import { ActiveFilters, FilterChoice } from './FilterMenu';
+import { hasSelectionTalk } from '../idea-selection-talks';
 import { ideaFilters } from './IdeaFilters';
 import { ideasCopy } from './ideas-language';
 import { ideaPlacement, ideaRoomPhrases } from './idea-room-phrases-language';
@@ -23,7 +24,7 @@ import { IdeaSplitPanel } from './IdeaSplitPanel';
 import { IdeaTransferUndo } from './IdeaTransferUndo';
 import { IdeaSelectionDiscussion } from './IdeaSelectionDiscussion';
 import { IdeaComposer, IdeaTurns } from './IdeaComposer';
-import { BrainstormConversation, useBrainstorm } from './BrainstormConversation';
+import { BrainstormConversation, hasNoteTalk, useBrainstorm } from './BrainstormConversation';
 import { ConversationPlanButton } from './ConversationPlan';
 import { BRAINSTORM_QUESTION } from '../../shared/brainstorm';
 import type { PlanningView } from './ProjectViewTabs';
@@ -34,7 +35,8 @@ import './ideas.css';
 type Draft = Pick<Idea, 'id' | 'title' | 'body' | 'category' | 'turns' | 'cardId'>;
 const emptyDraft = (): Draft => ({ id: '', title: '', body: '', category: 'idea', turns: [], cardId: null });
 const categories: IdeaCategory[] = ['idea', 'backlog', 'roadmap'];
-const signature = (value: Draft): string => JSON.stringify(value);
+/** To compare only. A text field turns stored Windows line endings into plain ones, that alone is no change. */
+const signature = (value: Draft): string => JSON.stringify({ ...value, body: value.body.replace(/\r\n?/g, '\n') });
 const IDEA_DRAG_TYPE = 'application/x-branchloom-idea';
 const NOTES_PER_PAGE = 24;
 const lowerHalf = ({ currentTarget, clientY }: React.DragEvent): boolean => {
@@ -44,6 +46,14 @@ const lowerHalf = ({ currentTarget, clientY }: React.DragEvent): boolean => {
 /** Proposals nobody has taken yet, by note. They stay drafts of this window: closing the note keeps them and saves nothing. */
 const proposals = new Map<string, IdeaReply>();
 type IdeaStage = 'open' | 'processed' | 'merged' | 'all';
+/** The notes that were checked last, by project. */
+const lastChecked = new Map<string, string[]>();
+/** The talk about checked notes stays in this window, so its notes are checked again on return. Without a talk nothing is. */
+function notesInTalk(projectId: string, ideas: Idea[]): string[] {
+  const ids = lastChecked.get(projectId) ?? [];
+  const notes = ids.flatMap((id) => ideas.filter((item) => item.id === id && stageOf(item) === 'open'));
+  return notes.length === ids.length && (notes.length === 1 ? hasNoteTalk(projectId, notes[0]!) : hasSelectionTalk(projectId, ids)) ? ids : [];
+}
 const proposalFor = (item?: Idea): IdeaReply | null => item && stageOf(item) === 'open' ? proposals.get(item.id) ?? null : null;
 const stageOf = (item: Idea): Exclude<IdeaStage, 'all'> => item.cardId ? 'processed' : item.mergedIntoIdeaId ? 'merged' : item.acceptedPlanNodeId ? 'processed' : 'open';
 
@@ -127,7 +137,6 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
   const [draggingIdeaId, setDraggingIdeaId] = useState<string | null>(null);
   const [dropActive, setDropActive] = useState(false);
   const messageField = useRef<HTMLTextAreaElement>(null);
-  const turnsLog = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLElement>(null);
   const freeTalk = useMemo(() => ({ role: 'ideas' as const, projectId }), [projectId]);
   const openedId = useRef('');
@@ -226,11 +235,13 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
     const blank = emptyDraft();
     setDraft(blank); setBaseline(signature(blank)); setSelectedIdeaIds([]); setMessage(''); setSuggestion(null); setLoading(true); setIdeasLoadFailed(false); setConversionPreview(null); setPlacement('end');
     setStage('open'); setFilter('all'); setSource('all'); setKnown('all'); setSort(readIdeaSorting(projectId)); setPlaced(''); setQuery(''); setPage(1); setWriting(false);
-    window.studio.ideas(projectId).then((items) => { if (active) setIdeas(items); })
+    window.studio.ideas(projectId).then((items) => { if (active) { setIdeas(items); if (!openIdeaId) setSelectedIdeaIds(notesInTalk(projectId, items)); } })
       .catch((reason: unknown) => { if (active) { setIdeasLoadFailed(true); setError(failureText(reason)); } })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; activeProject.current = false; };
   }, [projectId]);
+
+  useEffect(() => { if (!loading && !ideasLoadFailed) lastChecked.set(projectId, selectedIdeaIds); }, [loading, ideasLoadFailed, projectId, selectedIdeaIds]);
 
   useEffect(() => { setConversionPreview(null); }, [draft.id, draft.title, draft.body, selectedColumnId, selectedPlacement, acceptedPlanNodeId]);
 
@@ -279,12 +290,6 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
     bringIntoView(item.id);
   }, [openIdeaId, openPlacement, loading, ideasLoadFailed, ideas, projectId, onIdeaOpened, snapshot.cards, snapshot.columns,
     dirty, message, selectionMessagePending]);
-
-  // The answer begins where the person is reading, and a long conversation keeps to its own area.
-  useLayoutEffect(() => {
-    const node = turnsLog.current, last = node?.lastElementChild;
-    if (node && last instanceof HTMLElement) node.scrollTop = last.offsetTop;
-  }, [draft.id, draft.turns.length]);
 
   function bringIntoView(id: string) {
     reveal.current = id;
@@ -565,7 +570,7 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
     </form>
     {error ? <p ref={report} role="alert" className="ideas-feedback error">{told(error)}</p> : null}
     {noteChat ? <section className="ideas-conversation" aria-label={t.discussion}>
-      {draft.turns.length ? <IdeaTurns turns={draft.turns} label={t.discussion} log={turnsLog} /> : null}
+      {draft.turns.length ? <IdeaTurns turns={draft.turns} label={t.discussion} /> : null}
       <IdeaComposer {...composer} limit={4_000} placeholder={t.ask} />
       <div className="brainstorm-foot">{draft.turns.length ? <ConversationPlanButton scope={{ projectId }} disabled={busy || dirty}
         goal={[draft.title, draft.body, ...draft.turns.slice(-2).map(turn => turn.text)].join('\n\n')} /> : null}
@@ -639,7 +644,7 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
       {openNote}
       {noteChat ? null : <section className="ideas-conversation" aria-label={t.discussion}>
         {selectedIdeaIds.length >= 2 ? <><h3>{t.explore}</h3><IdeaSelectionDiscussion key={`${projectId}:${selectedIdeaIds.join('|')}`} projectId={projectId} agents={snapshot.agents} onOpenAgents={onOpenAgents}
-          ideaIds={selectedIdeaIds} dirtySelected={dirty && selectedIdeaIds.includes(draft.id)} onMessagePendingChange={setSelectionMessagePending} onClear={clearIdeaSelection} onSynthesisSaved={openSynthesisDraft} /></>
+          ideaIds={selectedIdeaIds} ideas={ideas} dirtySelected={dirty && selectedIdeaIds.includes(draft.id)} onMessagePendingChange={setSelectionMessagePending} onClear={clearIdeaSelection} onSynthesisSaved={openSynthesisDraft} /></>
         : !draft.id || contextNote ? <><h3>{t.explore}</h3>
           <BrainstormConversation chat={brainstorm} noteTitle={contextNote?.title} busy={busy} onForgetNote={clearIdeaSelection}
             onOpen={id => { const item = ideas.find(entry => entry.id === id); if (item) switchTo(item); }}>

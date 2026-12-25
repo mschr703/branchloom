@@ -156,9 +156,12 @@ async function matchTour(language: LanguagePreference): Promise<Seen> {
   return seen;
 }
 
+let tours = 0;
 async function selectionTour(language: LanguagePreference): Promise<Seen> {
   const seen: Seen = new Set();
-  const panel = (dirty: boolean) => <IdeaSelectionDiscussion key={String(dirty)} projectId="p" ideaIds={['a', 'b']} dirtySelected={dirty} agents={agents}
+  // A talk stays in the window, so every tour needs notes nobody has talked about.
+  const projectId = 'p' + ++tours;
+  const panel = (dirty: boolean) => <IdeaSelectionDiscussion key={String(dirty)} projectId={projectId} ideaIds={['a', 'b']} dirtySelected={dirty} agents={agents}
     onClear={() => undefined} onSynthesisSaved={() => undefined} />;
   const agents = [{ id: 'a', name: 'Sample agent', kind: 'codex', enabled: true, role: 'planning', command: 'codex', args: [], model: null }] as unknown as AgentPreset[];
   const ideas = (['idea', 'backlog', 'roadmap'] as const).map((category) => ({ id: category, title: `Sample ${category}`, body: '', category, updatedAt: '2026-01-05T12:00:00.000Z' }));

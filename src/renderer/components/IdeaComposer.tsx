@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { ArrowUp } from 'lucide-react';
 import type { ConversationScope } from '../../shared/conversation-agent';
 import type { DraftTurn } from '../../shared/task-draft';
@@ -74,8 +74,14 @@ export function IdeaComposer({ agents, scope, value, limit, placeholder, label, 
 }
 
 /** What was said so far about saved notes. The names are only read aloud, the side of the text shows who spoke. */
-export function IdeaTurns({ turns, label, log }: { turns: DraftTurn[]; label: string; log?: RefObject<HTMLDivElement | null> }) {
+export function IdeaTurns({ turns, label }: { turns: DraftTurn[]; label: string }) {
   const language = useUiLanguage();
+  const log = useRef<HTMLDivElement>(null);
+  // The answer begins where the person is reading, and a long conversation keeps to its own area.
+  useLayoutEffect(() => {
+    const last = log.current?.lastElementChild;
+    if (last instanceof HTMLElement) log.current!.scrollTop = last.offsetTop;
+  }, [turns]);
   return <div className="idea-turns" ref={log} role="log" tabIndex={0} aria-label={label}>{turns.map((turn, index) =>
     <p key={`${index}-${turn.role}`} className={turn.role === 'user' ? 'idea-question' : undefined}>
       <strong className="sr-only">{turn.role === 'user' ? ideasCopy[language].you : agentLabels(language)('agent')}: </strong>{turn.text}</p>)}</div>;

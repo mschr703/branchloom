@@ -19,6 +19,8 @@ type State = { rounds: Exchange[]; includeProject: boolean };
 const blank = (): State => ({ rounds: [], includeProject: false });
 // Per-window drafts only. Changing members, sources or context cannot carry a previous chat into a prompt.
 const drafts = new Map<string, State>();
+const keyOf = (scope: Scope) => JSON.stringify([scope.projectId, scope.team?.workspaceId, scope.team?.expectedMemberId, scope.note?.id, scope.note?.updatedAt]);
+export const hasNoteTalk = (projectId: string, note: NonNullable<Scope['note']>) => Boolean(drafts.get(keyOf({ projectId, note }))?.rounds.length);
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method .*?Error: /, '');
 
 function transcript(rounds: Exchange[], question: string): DraftTurn[] {
@@ -33,7 +35,7 @@ function transcript(rounds: Exchange[], question: string): DraftTurn[] {
 
 export function useBrainstorm(scope: Scope, setBusy: (busy: boolean) => void, save: Save) {
   const t = ideasCopy[useUiLanguage()];
-  const key = JSON.stringify([scope.projectId, scope.team?.workspaceId, scope.team?.expectedMemberId, scope.note?.id, scope.note?.updatedAt]);
+  const key = keyOf(scope);
   const [, repaint] = useState(0);
   const [failure, setFailure] = useState<{ key: string; message: string }>();
   const current = drafts.get(key) ?? blank();

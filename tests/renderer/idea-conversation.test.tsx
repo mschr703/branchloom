@@ -134,3 +134,20 @@ it('does not offer an old proposal for a note that is already used', async () =>
   await open('a');
   expect([at('.ideas-open') !== null, at('.ideas-suggestion')]).toEqual([true, null]);
 });
+
+it('does not count stored Windows line endings as a change once the text is as before', async () => {
+  const body = 'First line\r\nSecond line';
+  ideas = ideas.map(item => ({ ...item, body }));
+  await act(async () => root.unmount()); root = createRoot(host); await show();
+  await open('a');
+  const field = '.ideas-open .ideas-note-field textarea', text = at<HTMLTextAreaElement>(field)!.value;
+  await type(field, text + '!');
+  expect([Boolean(saveButton()), leave()]).toEqual([true, false]);
+  await type(field, text);
+  expect([saveButton(), leave()]).toEqual([null, true]);
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(studio.saveIdea).not.toHaveBeenCalled();
+  // Another line break is a change.
+  await type(field, text + '\n');
+  expect(saveButton()).not.toBeNull();
+});

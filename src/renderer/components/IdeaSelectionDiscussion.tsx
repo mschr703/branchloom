@@ -1,8 +1,9 @@
-import { useLayoutEffect, useState } from 'react';
-import { ArrowRight } from 'lucide-react';
-import type { Idea, IdeaCategory, IdeaReply, IdeaSelectionPreview, IdeaSynthesisPreview } from '../../shared/ideas';
+import { useEffect, useLayoutEffect, useRef } from 'react';
+import { ArrowRight, Trash2 } from 'lucide-react';
+import type { Idea, IdeaCategory } from '../../shared/ideas';
 import type { DraftTurn } from '../../shared/task-draft';
 import type { AgentPreset } from '../../shared/types';
+import { useSelectionTalk } from '../idea-selection-talks';
 import { languageLocale } from '../language';
 import { useUiLanguage } from '../ui-language';
 import { ideaSelectionCount, ideaSelectionText } from './idea-selection-language';
@@ -13,6 +14,8 @@ import { ideasCopy } from './ideas-language';
 interface Props {
   projectId: string;
   ideaIds: string[];
+  /** The notes as they are now, to notice what changed since the review. */
+  ideas?: Idea[];
   dirtySelected: boolean;
   agents: AgentPreset[];
   onOpenAgents?: () => void;
@@ -21,83 +24,91 @@ interface Props {
   onSynthesisSaved: (idea: Idea) => void;
 }
 
-export function IdeaSelectionDiscussion({ projectId, ideaIds, dirtySelected, agents, onOpenAgents, onMessagePendingChange, onClear, onSynthesisSaved }: Props) {
+export function IdeaSelectionDiscussion({ projectId, ideaIds, ideas, dirtySelected, agents, onOpenAgents, onMessagePendingChange, onClear, onSynthesisSaved }: Props) {
   const language = useUiLanguage();
   const t = ideaSelectionText(language);
   const common = ideasCopy[language];
-  const [preview, setPreview] = useState<IdeaSelectionPreview | null>(null);
-  const [turns, setTurns] = useState<DraftTurn[]>([]);
-  const [reply, setReply] = useState<IdeaReply | null>(null);
-  const [synthesis, setSynthesis] = useState<{ title: string; body: string; category: IdeaCategory } | null>(null);
-  const [synthesisPreview, setSynthesisPreview] = useState<IdeaSynthesisPreview | null>(null);
-  const [message, setMessage] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  useLayoutEffect(() => { onMessagePendingChange?.(Boolean(message.trim()));
-    return () => onMessagePendingChange?.(false); }, [message, onMessagePendingChange]);
+  const [talk, change] = useSelectionTalk(projectId, ideaIds);
+  const { turns, synthesis, synthesisPreview, message, busy, error } = talk;
+  const outdated = Boolean(talk.preview?.ideas.some((item) => ideas?.some((now) => now.id === item.id && now.updatedAt > item.updatedAt)));
+  const preview = outdated ? null : talk.preview;
+  // The preview is valid for the order the notes were reviewed in, not for the order they are checked in now.
+  const reviewed = preview?.ideas.map((item) => item.id) ?? ideaIds;
+  const pending = Boolean(message.trim()) && !busy;
+  useLayoutEffect(() => { onMessagePendingChange?.(pending);
+    return () => onMessagePendingChange?.(false); }, [pending, onMessagePendingChange]);
+
+  // It may have failed while the person was elsewhere, and a long talk stands above it.
+  const problem = useRef<HTMLParagraphElement>(null);
+  useEffect(() => { if (error) problem.current?.scrollIntoView?.({ block: 'nearest' }); }, [error]);
 
   async function review() {
     if (busy || dirtySelected) return;
-    setBusy(true); setError(''); setPreview(null); setTurns([]); setReply(null); setSynthesis(null); setSynthesisPreview(null);
-    try { setPreview(await window.studio.previewIdeaSelection({ projectId, ideaIds })); }
-    catch (reason) { setError(ideaToolProblem(reason, language)); }
-    finally { setBusy(false); }
+    change({ busy: true, error: '', preview: null, turns: [], synthesis: null, synthesisPreview: null });
+    try { change({ preview: await window.studio.previewIdeaSelection({ projectId, ideaIds }) }); }
+    catch (reason) { change({ error: ideaToolProblem(reason, language) }); }
+    finally { change({ busy: false }); }
   }
 
   async function ask() {
     if (busy || dirtySelected || !preview || !message.trim()) return;
-    const next: DraftTurn[] = [...turns.slice(-10), { role: 'user', text: message.trim() }];
+    const question: DraftTurn = { role: 'user', text: message.trim() }, next = [...turns.slice(-10), question];
     while (next.length > 1 && next.reduce((size, turn) => size + turn.text.length, 0) > 16_000) next.shift();
-    setBusy(true); setError('');
+    change({ busy: true, error: '' });
     try {
-      const answer = await window.studio.discussIdeaSelection({ projectId, ideaIds,
+      const answer = await window.studio.discussIdeaSelection({ projectId, ideaIds: reviewed,
         previewToken: preview.previewToken, turns: next });
-      setTurns([...next, { role: 'assistant', text: answer.reply }]);
-      setReply(answer); setMessage(''); setSynthesisPreview(null);
-      if (answer.suggestedTitle || answer.suggestedBody)
-        setSynthesis({ title: answer.suggestedTitle, body: answer.suggestedBody,
-          category: answer.suggestedCategory ?? 'idea' });
-      else setSynthesis(null);
+      change({ turns: [...turns, question, { role: 'assistant', text: answer.reply }], message: '', synthesisPreview: null,
+        synthesis: answer.suggestedTitle || answer.suggestedBody ? { title: answer.suggestedTitle, body: answer.suggestedBody,
+          category: answer.suggestedCategory ?? 'idea' } : null });
     } catch (reason) {
       const detail = coreMessage(reason);
-      if (detail.includes('seit der Vorschau') || detail.includes('fehlende oder bereits übernommene')) setPreview(null);
-      setError(ideaToolProblem(reason, language));
-    } finally { setBusy(false); }
+      change({ error: ideaToolProblem(reason, language),
+        ...(detail.includes('seit der Vorschau') || detail.includes('fehlende oder bereits übernommene') ? { preview: null } : {}) });
+    } finally { change({ busy: false }); }
   }
+
+  const draftProblem = (reason: unknown) => {
+    const detail = coreMessage(reason);
+    change({ synthesisPreview: null, error: ideaToolProblem(reason, language),
+      ...(detail.includes('seit dem Gespräch') || detail.includes('fehlende oder bereits übernommene') ? { preview: null } : {}) });
+  };
 
   async function reviewSynthesis() {
     if (busy || dirtySelected || !preview || !synthesis?.title.trim()) return;
-    setBusy(true); setError(''); setSynthesisPreview(null);
-    try { setSynthesisPreview(await window.studio.previewIdeaSynthesis({ projectId, ideaIds,
-      selectionPreviewToken: preview.previewToken, ...synthesis })); }
-    catch (reason) {
-      const detail = coreMessage(reason);
-      if (detail.includes('seit dem Gespräch') || detail.includes('fehlende oder bereits übernommene')) setPreview(null);
-      setError(ideaToolProblem(reason, language));
-    }
-    finally { setBusy(false); }
+    change({ busy: true, error: '', synthesisPreview: null });
+    try { change({ synthesisPreview: await window.studio.previewIdeaSynthesis({ projectId, ideaIds: reviewed,
+      selectionPreviewToken: preview.previewToken, ...synthesis }) }); }
+    catch (reason) { draftProblem(reason); }
+    finally { change({ busy: false }); }
   }
 
   async function saveSynthesis() {
     if (busy || dirtySelected || !preview || !synthesis || !synthesisPreview) return;
     if (message.trim() && !window.confirm(t('discard'))) return;
-    setBusy(true); setError('');
+    change({ busy: true, error: '' });
     try {
-      const saved = await window.studio.saveIdeaSynthesis({ projectId, ideaIds,
+      const saved = await window.studio.saveIdeaSynthesis({ projectId, ideaIds: reviewed,
         selectionPreviewToken: preview.previewToken, ...synthesis, previewToken: synthesisPreview.previewToken });
+      change({ message: '', synthesis: null, synthesisPreview: null });
       onSynthesisSaved(saved);
-    } catch (reason) {
-      const detail = coreMessage(reason);
-      if (detail.includes('seit dem Gespräch') || detail.includes('fehlende oder bereits übernommene')) setPreview(null);
-      setSynthesisPreview(null); setError(ideaToolProblem(reason, language));
-    }
-    finally { setBusy(false); }
+    } catch (reason) { draftProblem(reason); }
+    finally { change({ busy: false }); }
+  }
+
+  function draft(patch: Partial<{ title: string; body: string; category: IdeaCategory }>) {
+    if (synthesis) change({ synthesis: { ...synthesis, ...patch }, synthesisPreview: null });
+  }
+
+  function startOver() {
+    if (window.confirm(common.discardChat)) change({ turns: [], synthesis: null, synthesisPreview: null, error: '' });
   }
 
   return <div className="ideas-selection-discussion">
     <p className="ideas-conversation-subject">{ideaSelectionCount(language, ideaIds.length)} {t('explicit')}</p>
     {!preview ? <button className="secondary-button" type="button" disabled={busy || dirtySelected}
       onClick={() => void review()}>{t('review')} <ArrowRight size={16} aria-hidden="true" /></button> : null}
+    {outdated ? <p className="ideas-muted">{ideaToolProblem(new Error('Eine ausgewählte Idee hat sich seit der Vorschau geändert. Bitte erneut prüfen.'), language)}</p> : null}
     {dirtySelected ? <p className="ideas-muted">{t('saveFirst')}</p> : null}
     {preview ? <section className="ideas-selection-preview" aria-label={t('preview')}>
       <h4>{t('goesOut')}</h4>
@@ -107,16 +118,19 @@ export function IdeaSelectionDiscussion({ projectId, ideaIds, dirtySelected, age
       <p>{t('alsoSent')}</p>
     </section> : null}
     {turns.length ? <IdeaTurns turns={turns} label={t('conversation')} /> : null}
-    {reply && synthesis ? <section className="ideas-selection-suggestion" aria-label={t('suggestion')}><strong>{t('notSaved')}</strong>
-      <label>{common.title}<input maxLength={160} value={synthesis.title} disabled={busy} onChange={(event) => { setSynthesis({ ...synthesis, title: event.target.value }); setSynthesisPreview(null); }} /></label>
-      <label>{t('notes')}<textarea rows={4} maxLength={8_000} value={synthesis.body} disabled={busy} onChange={(event) => { setSynthesis({ ...synthesis, body: event.target.value }); setSynthesisPreview(null); }} /></label>
-      <label>{common.area}<select value={synthesis.category} disabled={busy} onChange={(event) => { setSynthesis({ ...synthesis, category: event.target.value as IdeaCategory }); setSynthesisPreview(null); }}><option value="idea">{common.idea}</option><option value="backlog">{common.backlog}</option><option value="roadmap">{common.roadmap}</option></select></label>
+    {synthesis ? <section className="ideas-selection-suggestion" aria-label={t('suggestion')}><strong>{t('notSaved')}</strong>
+      <label>{common.title}<input maxLength={160} value={synthesis.title} disabled={busy} onChange={(event) => draft({ title: event.target.value })} /></label>
+      <label>{t('notes')}<textarea rows={4} maxLength={8_000} value={synthesis.body} disabled={busy} onChange={(event) => draft({ body: event.target.value })} /></label>
+      <label>{common.area}<select value={synthesis.category} disabled={busy} onChange={(event) => draft({ category: event.target.value as IdeaCategory })}><option value="idea">{common.idea}</option><option value="backlog">{common.backlog}</option><option value="roadmap">{common.roadmap}</option></select></label>
       <button className="secondary-button" type="button" disabled={busy || dirtySelected || !synthesis.title.trim()} onClick={() => void reviewSynthesis()}>{t('checkDraft')}</button>
       {synthesisPreview ? <div className="ideas-synthesis-preview" aria-label={t('draft')}><h4>{t('newNote')}</h4><p><strong>{synthesisPreview.title}</strong></p><p>{synthesisPreview.body || t('noNotes')}</p><small>{common[synthesisPreview.category]} · {t('sources', { n: synthesisPreview.sourceIdeas.length, titles: synthesisPreview.sourceIdeas.map((source) => source.title).join(', ') })}</small><small>{t('originals')}</small><button className="primary-button" type="button" disabled={busy} onClick={() => void saveSynthesis()}>{t('save')}</button></div> : null}
     </section> : null}
     {preview ? <IdeaComposer agents={agents} value={message} limit={4_000} label={t(turns.length ? 'followUp' : 'question')} placeholder={t('placeholder')}
-      send={common.discuss} busy={busy} blocked={dirtySelected} onChange={setMessage} onAsk={ask} onOpenAgents={onOpenAgents} /> : null}
-    {error ? <p role="alert" className="ideas-feedback error">{error}</p> : null}
-    <button className="text-button" type="button" disabled={busy} onClick={onClear}>{common.clear}</button>
+      send={common.discuss} busy={busy} blocked={dirtySelected} onChange={(value) => change({ message: value })} onAsk={ask} onOpenAgents={onOpenAgents} /> : null}
+    {error ? <p ref={problem} role="alert" className="ideas-feedback error">{error}</p> : null}
+    <div className="brainstorm-actions">
+      <button className="text-button" type="button" disabled={busy} onClick={onClear}>{common.clear}</button>
+      {turns.length ? <button type="button" className="icon-button" title={common.deleteChat} aria-label={common.deleteChat} disabled={busy} onClick={startOver}><Trash2 size={16} aria-hidden="true" /></button> : null}
+    </div>
   </div>;
 }
