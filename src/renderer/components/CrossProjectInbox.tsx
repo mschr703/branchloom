@@ -135,7 +135,7 @@ export function CrossProjectInbox({ onOpen, onOpenTeamPlanRequest }: { onOpen: (
         {reviewKind(item.kind) ? <button className="decision-subaction" type="button" disabled={Boolean(busy)} onClick={() => void acknowledge(item)}>
           {busy === item.id ? t.saving : item.kind === 'design' || item.kind === 'disclosure' ? t.dismiss : item.kind === 'guest' ? t.read : t.reviewed}
         </button> : null}
-        <DecisionSource onClick={() => onOpen(item)}>{item.kind === 'design' ? t.capture : item.kind === 'disclosure' ? t.check : item.kind === 'creation' || item.kind === 'teamResult' ? creationPhrases.text(language, 'Ansehen') : t.openSource}</DecisionSource>
+        <DecisionSource onClick={() => onOpen(item)}>{item.kind === 'design' ? t.capture : item.kind === 'disclosure' ? t.check : item.kind === 'creation' || item.kind === 'teamResult' || item.kind === 'agentRequest' ? creationPhrases.text(language, 'Ansehen') : t.openSource}</DecisionSource>
       </>}><p>{text.detail}</p></DecisionRow>)}</div> : null}
     <FinishedCards cards={finished.map(item => ({ id: item.id, title: item.title, place: item.projectName, at: item.recordedAt }))}
       onOpen={id => onOpen(finished.find(item => item.id === id)!)} />

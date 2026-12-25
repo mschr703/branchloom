@@ -241,7 +241,7 @@ export function DecisionInbox({ snapshot, focusQuestion, onFocusConsumed, teamRe
       <button type="button" aria-pressed={scope === 'project'} onClick={() => setScope('project')}>{t.project}</button>
       <button type="button" aria-pressed={scope === 'all'} onClick={() => setScope('all')}>{t.projects}</button>
     </div> : null}
-    {scope === 'all' && onOpenGlobalItem && <CrossProjectInbox onOpen={item => { if (item.kind === 'creation') setScope('project'); onOpenGlobalItem(item); }}
+    {scope === 'all' && onOpenGlobalItem && <CrossProjectInbox onOpen={item => { if (item.kind === 'creation' || item.kind === 'agentRequest') setScope('project'); onOpenGlobalItem(item); }}
       onOpenTeamPlanRequest={onOpenTeamPlanRequest ? target => { setScope('project'); onOpenTeamPlanRequest(target); } : undefined} />}
     <div hidden={scope === 'all' && Boolean(onOpenGlobalItem)}>
     {mutate && !snapshot.team && own.open && <OwnDecisionForm key={`own-${snapshot.project.id}`} projectId={snapshot.project.id} mutate={mutate} onClose={own.close} />}

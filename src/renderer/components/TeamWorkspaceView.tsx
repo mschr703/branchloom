@@ -34,6 +34,7 @@ import { TeamProjectProfile } from './TeamProjectProfile';
 import { memberMonogram, ProfileButton, TeamPortrait } from './TeamProfile';
 import { TeamMemberProviders } from './TeamMemberProviders';
 import { TeamAgentSetupPanel, TeamAgentStartControl } from './TeamAgentSetupPanel';
+import { AskForAgents, TeamAgentRequests } from './AgentRequest';
 import { TeamWaitingResults } from './TeamWaitingResults';
 import { RuleSuggestions } from './RuleSuggestions';
 import { TeamManagerAttention } from './TeamManagerAttention';
@@ -414,9 +415,10 @@ export function TeamMemberOverview({ hosted, projectMembers, rosterError, curren
         : <p className="team-workspace-muted" role="status">{fallbackMember ? t.membersLoading : t.rosterLoading}</p>}
       {matches?.some(({ project, hasAccess }) => hasAccess && project && !hosted && grants(project)) &&
         <p className="team-workspace-muted team-agent-meaning">{teamPeopleText[language].grantHint}</p>}
-      {!hosted && (agentAccess === 'ask' || agentAccess === 'planning') &&
-        <div className="team-agent-request"><p>{agentAccess === 'ask' ? t.approval : teamAccessText[language].plannerHint}</p>
-          {agentAccess === 'ask' && onAskGrant && <button type="button" className="secondary-button small" onClick={onAskGrant}>{t.askGrant}</button>}
+      {!hosted && agentAccess === 'ask' && workspaceId && projectId && currentMemberId && <AskForAgents scope={{ workspaceId, projectId }} memberId={currentMemberId}
+        ownerName={projectMembers?.find(row => row.role === 'owner')?.displayName} request={actor?.agentRequest} onChat={onAskGrant} onChanged={onRefresh} />}
+      {!hosted && agentAccess === 'planning' &&
+        <div className="team-agent-request"><p>{teamAccessText[language].plannerHint}</p>
         </div>}
       {!hosted && agentAccess === 'paused' && <div className="team-agent-request">
         <p>{g('youArePaused')}</p>
@@ -740,6 +742,7 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
       {(error || workspace) && status}
     </>}>{selectedProject && <>
       {owner && <TeamWaitingResults board={board} members={members} memberId={memberId} onOpen={(cardId, transferId) => onOpenCard?.(cardId, transferId)} />}
+      {owner && <TeamAgentRequests {...scoped} members={members} onChanged={refreshMembers} />}
       {admin && selectedProject.canAcceptPlan && <TeamManagerDecisionOverview {...scoped} memberId={memberId} onOpenNode={openNode}
         onOpenCard={(id, request) => {
           if (!onOpenCard) return false;

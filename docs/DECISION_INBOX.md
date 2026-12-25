@@ -17,6 +17,8 @@ Im Team kommt dazu, was unter **Erstellen** aufgenommen wurde und noch auf ein *
 
 Was ein Mitglied geschickt hat, sieht der Owner als **Fertige Ergebnisse**. **Ansehen** öffnet die Karte beim Vergleich, dort wird auch übernommen. Auf dem Gerät, auf dem das Projekt liegt, nennen auch **Alle Projekte** und die Glocke diese Ergebnisse. Mehr dazu unter [Ergebnis übernehmen](TEAM_MEMBER_HANDOFF.md#adopt-a-result).
 
+Möchte ein Mitglied eigene Agenten starten und darf es noch nicht, fragt es auf der Teamseite oder an einer Karte mit **Freigabe anfragen**. Beim Owner steht die Anfrage dann unter **Anfragen**, mit **Freigeben** und **Nicht jetzt**. Das Mitglied sieht die Antwort an derselben Stelle, kann die Anfrage vorher zurückziehen und nach einem **Nicht jetzt** noch einmal fragen. Andere Mitglieder sehen Anfragen nicht. Die Glocke nennt sie auch dann, wenn das Team woanders liegt, dort nur für das geöffnete Projekt. Kennt ein älterer Teamserver Anfragen noch nicht, bereitet der Knopf wie bisher eine Nachricht im Teamchat vor.
+
 ## Alle lokalen Projekte
 
 Der optionale Modus liest offene Quellen aller in dieser lokalen Branchloom-Datenbank registrierten Projekte: pausierte Workflows und Warteschlangen, noch nicht quittierte unterbrochene Agentensitzungen, Kommentare zu offenen Plänen oder aktiven Karten sowie fehlgeschlagene oder abgebrochene Karten-Browser-QA. Jeder Eintrag nennt den Projektnamen. **Quelle öffnen** wechselt zum zugehörigen Projekt und öffnet dort den konkreten Workflow, die Queue, Sitzung, den Plan, Diff-Kommentar oder QA-Bericht. Ein inzwischen gelöschtes Projekt oder eine entfernte Quelle kann nicht geöffnet werden.

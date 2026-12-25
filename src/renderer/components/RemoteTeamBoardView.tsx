@@ -1,4 +1,5 @@
 import type { LanguagePreference } from '../language';
+import { AskForAgents } from './AgentRequest';
 import { BoardTools } from './BoardTools';
 import { StarterPackButton } from './StarterPack';
 import { ActiveFilters, FilterBar } from './FilterMenu';
@@ -1241,9 +1242,8 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
             {rights.canStartAgent === false && rights.canEditDraft && !offline && !workerBusy && board.projectPauseState === 'active' &&
               members?.some(member => member.id === ownMemberId && member.projectAccess === 'edit' && member.canEditDraft &&
                 member.canStartAgent === false && (member.role === 'developer' || member.role === 'editor')) &&
-              <p className="remote-agent-permission" role="note">
-                {t('requestOwner')} <bdi>{members.find(member => member.role === 'owner')?.displayName}</bdi> {t('permission')}
-              </p>}
+              <AskForAgents scope={{ workspaceId, projectId }} memberId={ownMemberId!} ownerName={members.find(member => member.role === 'owner')?.displayName}
+                request={members.find(member => member.id === ownMemberId)?.agentRequest} />}
             {!rights.canStartAgent && canRequestStop && ownMemberId && selected.coordination &&
               selected.runGate?.dependencies.length === 1 && <TeamFollowStart
                 key={`follow:${ownMemberId}:${selected.id}`} workspaceId={workspaceId} projectId={projectId} memberId={ownMemberId}

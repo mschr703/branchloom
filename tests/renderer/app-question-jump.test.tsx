@@ -75,6 +75,11 @@ it('leads from the bell to the decisions of the project somebody brought somethi
   expect((await settle('decision-content'))!.textContent).toBe('project-b:');
 });
 
+it('leads from the bell to the decision about a permission', async () => {
+  await act(async () => openItem({ id: 'agent-request:project-b:nino', kind: 'agentRequest', projectId: 'project-b', sourceId: 'nino' }));
+  expect((await settle('decision-content'))!.textContent).toBe('project-b:');
+});
+
 it('leads from the bell to the card of a colleague, at the result that waits', async () => {
   await act(async () => openItem({ id: 'result:transfer', kind: 'teamResult', projectId: 'project-b', sourceId: 'card' }));
   await settle('board-content'); await vi.waitFor(() => expect(find('board-content')!.textContent).toBe('Board:card:transfer'));

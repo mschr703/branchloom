@@ -7,4 +7,9 @@
 .team-waiting-results strong { font-weight: 550; }
 .team-waiting-results small { display: flex; flex-wrap: wrap; gap: 2px 10px; color: var(--muted); font-size: 13px; }
 .team-waiting-results time { font-variant-numeric: tabular-nums; }
-@container reviews (max-width: 660px) { .team-waiting-results button { min-height: 44px; flex: 1 1 100%; } }
+.team-waiting-actions { display: flex; align-items: center; gap: 8px; }
+.team-waiting-done { margin: 8px 0 0; color: var(--muted); }
+@container reviews (max-width: 660px) {
+  .team-waiting-results button { min-height: 44px; flex: 1 1 100%; }
+  .team-waiting-actions button { flex: none; }
+}

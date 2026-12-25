@@ -198,6 +198,16 @@ it('shows waiting results to nobody but the owner', async () => {
   expect(other.host.querySelector('[data-testid="target"]')).not.toBeNull(); expect(other.host.querySelector('.team-waiting-results')).toBeNull();
 });
 
+it('puts the wish to start own agents before the owner alone, also where a member reads their own', async () => {
+  const asking = [{ ...teammate, agentRequest: { askedAt: board.observedAt } }];
+  for (const role of ['owner', 'viewer'] as const) {
+    const v = setup(role); v.hostedTeamProject.mockResolvedValue(null); v.teamProjectMembers.mockResolvedValue(asking);
+    await v.render(<TeamWorkspaceView {...scope} area="reviews" />);
+    expect(v.host.querySelector('[data-testid="target"]')).not.toBeNull();
+    expect(v.host.textContent!.includes('Noa möchte eigene Agenten starten')).toBe(role === 'owner');
+  }
+});
+
 it('puts rules that rest on a correction in the team chat before the owner alone', async () => {
   const suggested = [{ id: 's1', projectId: scope.projectId, cardId: null, cardTitle: null, source: 'manager', body: 'Prices are in euros.', words: 'prices in euros please', author: 'Noa', answer: 'a1', createdAt: board.observedAt }];
   for (const role of ['owner', 'admin'] as const) {

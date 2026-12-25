@@ -808,7 +808,7 @@ export function App() {
     setPendingGlobalItem(null);
     if (item.kind === 'queue') setView('board');
     else if (item.kind === 'question') openFeedQuestion(item.sourceId);
-    else if (item.kind === 'creation') setView('decisions');
+    else if (item.kind === 'creation' || item.kind === 'agentRequest') setView('decisions');
     else if (item.kind === 'teamResult') openProjectCard(item.sourceId, item.id?.replace(/^result:/, ''));
     else if (item.kind === 'project') setView('board');
     else if (item.kind === 'workflow') navigateToEntity('workflow', item.sourceId);

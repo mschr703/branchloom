@@ -232,6 +232,7 @@ export interface StudioAPI {
   prepareTeamAgentCheckout(input: TeamAgentScope): Promise<TeamAgentSetup>;
   publishTeamAgentBase(input: PublishTeamAgentBase): Promise<TeamAgentSetup>;
   setTeamAgentStart(input: TeamAgentStartGrant): Promise<TeamAgentStartResult>;
+  changeAgentRequest(input: import('./team-agent-setup').TeamAgentRequestChange): Promise<{ request: import('./team-agent-setup').TeamAgentRequest | null }>;
   hostedTeamProject(projectId: string): Promise<import('../main/team-local-service').HostedTeamWorkspace | null>;
   hostedTeamMemberActivity(projectId: string): Promise<import('../main/team-local-service').HostedTeamMemberActivity | null>;
   hostedProjectMembers(projectId: string): Promise<import('../main/team-remote-client').TeamProjectMember[] | null>;

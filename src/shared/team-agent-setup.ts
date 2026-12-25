@@ -52,3 +52,9 @@ export interface TeamAgentStartResult {
   memberId: string;
   canStartAgent: boolean;
 }
+
+/** A member would like to start their own agents in this project. Only the owner can allow it, with `TeamAgentStartGrant`. */
+export interface TeamAgentRequest { askedAt: string; /** The owner said not now. The member may ask again. */ declinedAt?: string }
+
+/** `decline` names the request the owner saw. */
+export type TeamAgentRequestChange = TeamAgentScope & { memberId: string } & ({ action: 'ask' | 'withdraw' } | { action: 'decline'; askedAt: string });

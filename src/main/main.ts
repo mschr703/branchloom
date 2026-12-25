@@ -1204,6 +1204,7 @@ function installIpc(): void {
   bind('prepareTeamAgentCheckout', (input: Parameters<StudioAPI['prepareTeamAgentCheckout']>[0]) => agentSetup.prepare(input));
   bind('publishTeamAgentBase', (input: Parameters<StudioAPI['publishTeamAgentBase']>[0]) => agentSetup.publish(input));
   bind('setTeamAgentStart', (input: Parameters<StudioAPI['setTeamAgentStart']>[0]) => teamRemoteClient.setTeamAgentStart(input));
+  bind('changeAgentRequest', (input: Parameters<StudioAPI['changeAgentRequest']>[0]) => teamRemoteClient.changeAgentRequest(input));
   bind('teamMemberCheckout', async (input: Parameters<StudioAPI['teamMemberCheckout']>[0]) =>
     (await agentSetup.localCheckout(input)).checkoutPath);
   bind('chooseTeamMemberCheckout', (input: Parameters<StudioAPI['chooseTeamMemberCheckout']>[0]) =>

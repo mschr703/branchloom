@@ -26,7 +26,7 @@ import { checkedPluginConsentRequest, checkedPluginConsents, checkedTeamExtensio
   type PluginConsentList, type PluginConsentRequest, type TeamExtensionRequest } from '../shared/team-extensions';
 import { assertShareableExtension, readableTeamExtensions } from './team-extensions';
 import { assertShareablePrompt } from './team-prompts-safety';
-import type { TeamAgentBase, TeamAgentScope, PublishTeamAgentBase, TeamAgentStartGrant, TeamAgentStartResult } from '../shared/team-agent-setup';
+import type { TeamAgentBase, TeamAgentScope, PublishTeamAgentBase, TeamAgentStartGrant, TeamAgentStartResult, TeamAgentRequest, TeamAgentRequestChange } from '../shared/team-agent-setup';
 import { checkedPlanRequest, checkedPlanLibrary, type TeamPlanLibrary, type TeamWorkflowPlanRequest } from '../shared/team-workflow-plan';
 import { checkedTeamCardRelease, checkedTeamCardReleaseResult, gateWithHands, TEAM_RELEASE_ANSWERS, TEAM_RELEASE_BYTES, TEAM_RELEASE_UNSUPPORTED,
   type TeamCardRelease, type TeamCardReleaseResult } from '../shared/team-card-releases';
@@ -258,6 +258,12 @@ function checkSetupScope(input: TeamAgentScope): void {
     || typeof input.projectId !== 'string' || !UUID.test(input.projectId)) throw new Error('Ungültiges Teamprojekt.');
 }
 
+function checkedAgentRequest(value: unknown): TeamAgentRequest | undefined {
+  const item = record(value);
+  return item && validInstant(item.askedAt) && (item.declinedAt === undefined || validInstant(item.declinedAt))
+    ? { askedAt: item.askedAt, ...(item.declinedAt !== undefined && { declinedAt: item.declinedAt }) } : undefined;
+}
+
 function validBaseId(value: unknown): value is string {
   return typeof value === 'string' && COMMIT.test(value) && value === value.toLowerCase() && !/^0+$/.test(value);
 }
@@ -357,6 +363,8 @@ export interface TeamProjectMember {
   canManageTask: boolean;
   canStartAgent: boolean;
   canShareResult?: boolean;
+  /** Only the owner and the member themselves. */
+  agentRequest?: TeamAgentRequest;
   /** Missing on a server that does not know providers. Empty: nothing is known, or the member hides it. */
   providers?: MemberProvider[];
   /** Only in the own row: the member hides the providers from the team. */
@@ -3211,6 +3219,20 @@ export class TeamRemoteClient {
     return { memberId, canStartAgent: grant };
   }
 
+  /** The wish to start own agents. An answer never comes back as a permission, only `setTeamAgentStart` changes that. */
+  async changeAgentRequest(input: TeamAgentRequestChange): Promise<{ request: TeamAgentRequest | null }> {
+    checkSetupScope(input);
+    const { workspaceId, projectId, action, memberId } = input;
+    if (typeof memberId !== 'string' || !UUID.test(memberId) || !['ask', 'withdraw', 'decline'].includes(action) ||
+      action === 'decline' && !validInstant(input.askedAt)) throw new Error('Ungültige Anfrage.');
+    const value = record(await this.authenticated(workspaceId, `/v1/projects/${projectId}/agent-request`,
+      { action, memberId, ...(action === 'decline' && { askedAt: input.askedAt }) }, 2048, action === 'decline' ? undefined : memberId));
+    const request = value?.request === null ? null : checkedAgentRequest(value?.request);
+    if (request === undefined || (request === null) !== (action === 'withdraw') || request && Boolean(request.declinedAt) !== (action === 'decline'))
+      throw new Error('Der Teamserver hat die Anfrage nicht bestätigt.');
+    return { request };
+  }
+
   async teamPrompts(input: TeamPromptRequest, expected?: { memberId: string; fingerprint: string }, current?: () => boolean) {
     const checked = checkedTeamPromptRequest(input);
     const { workspaceId, projectId, expectedMemberId, operation } = checked;
@@ -3315,6 +3337,8 @@ export class TeamRemoteClient {
         (member.lastCardChangeAt !== undefined && member.lastCardChangeAt !== null &&
           (typeof member.lastCardChangeAt !== 'string' || !Number.isFinite(Date.parse(member.lastCardChangeAt)))))
         throw new Error('Coordinator returned an invalid project roster.');
+      const agentRequest = member.agentRequest === undefined ? undefined : checkedAgentRequest(member.agentRequest);
+      if (member.agentRequest !== undefined && !agentRequest) throw new Error('Coordinator returned an invalid project roster.');
       const github = member.github === undefined ? undefined : record(member.github);
       if (github !== undefined && (!github || !validGithubId(github.id) || !validGithubLogin(github.login)))
         throw new Error('Coordinator returned an invalid project roster.');
@@ -3337,6 +3361,7 @@ export class TeamRemoteClient {
         projectAccess: member.projectAccess, canEditDraft: member.canEditDraft,
         canManageTask: member.canManageTask, canStartAgent: member.canStartAgent,
         ...(typeof member.canShareResult === 'boolean' ? { canShareResult: member.canShareResult } : {}),
+        ...(agentRequest && { agentRequest }),
         ...(github && { github: { id: github.id as string, login: github.login as string } }), ...dueMark(member),
         ...(providers && { providers }), ...(member.providersHidden === true && { providersHidden: true as const }),
         colorKey: memberColor(member.id, member.colorKey as string | undefined),
@@ -4150,7 +4175,7 @@ export class TeamRemoteClient {
       }
       if (response.status === 400) throw new Error('Designregeln abgelehnt. Bitte Länge und vertrauliche Angaben prüfen.');
     }
-    if (!response.ok && (path.endsWith('/agent-base') || path.endsWith('/agent-start'))) {
+    if (!response.ok && (path.endsWith('/agent-base') || path.endsWith('/agent-start') || path.endsWith('/agent-request'))) {
       if ([404, 405, 501].includes(response.status)) throw new Error('Bitte den Teamserver aktualisieren.');
       if (response.status === 403) throw new Error('Deine Berechtigung für dieses Projekt reicht nicht aus.');
       if (response.status === 409) throw new Error('Der Stand hat sich geändert. Bitte neu laden und erneut prüfen.');

@@ -52,7 +52,7 @@ export function showInboxNotification(item: GlobalInboxItem, preferences: Notifi
   if (item.kind === 'session') return preferences.agentRuns;
   if (item.kind === 'workflow' || item.kind === 'queue' || item.kind === 'card' || item.kind === 'look' || item.kind === 'managerCard') return preferences.workflows;
   if (item.kind === 'plan' || item.kind === 'diff' || item.kind === 'qa' || item.kind === 'guest'
-    || item.kind === 'design' || item.kind === 'disclosure' || item.kind === 'creation' || item.kind === 'teamResult') return preferences.reviews;
+    || item.kind === 'design' || item.kind === 'disclosure' || item.kind === 'creation' || item.kind === 'teamResult' || item.kind === 'agentRequest') return preferences.reviews;
   return false;
 }
 

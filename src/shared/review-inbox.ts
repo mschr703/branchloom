@@ -17,6 +17,8 @@ export interface ReviewInboxPage {
   hasMore: boolean;
   /** Things in the collection that wait for somebody to say that they fit. They have their own part on the page. */
   creations?: number;
+  /** How many members would like to start their own agents. */
+  agentRequests?: number;
 }
 
 export interface ReviewInboxQuery {

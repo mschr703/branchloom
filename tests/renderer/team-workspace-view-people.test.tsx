@@ -233,14 +233,18 @@ it('passes what the service can enforce to the role change and tells planners an
   }
 });
 
-it('prepares a request to the owner in the team chat and sends nothing by itself', async () => {
+it('asks the owner, and prepares a chat message where the team server cannot take the request', async () => {
   const { host, api, render, click } = await setup();
   const own = { ...teammate, canStartAgent: false };
   api.teamWorkspace.mockResolvedValue({ ...workspace, member: { ...own, workspaceId: scope.workspaceId }, projects: [{ ...project, canStartAgent: false, canManageTask: false }] });
   api.teamProjectMembers.mockResolvedValue([owner, own]);
-  const discuss = vi.fn();
+  const discuss = vi.fn(), changeAgentRequest = vi.fn().mockResolvedValueOnce({ request: null }).mockRejectedValue(new Error('Bitte den Teamserver aktualisieren.'));
+  Object.assign(window.studio, { changeAgentRequest });
   await render({ onOpenDiscussion: discuss });
   await poll();
+  await click('.team-agent-request button');
+  expect(changeAgentRequest).toHaveBeenCalledExactlyOnceWith({ ...scope, action: 'ask', memberId: own.id });
+  expect(discuss).not.toHaveBeenCalled();
   await click('.team-agent-request button');
   expect(discuss).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ...scope, topicCardId: null, draft: expect.stringMatching(/^@Ada Gibst du mir bitte frei/) }));
   expect(host.querySelector('.team-agent-request button')!.textContent).toBe('Freigabe anfragen');

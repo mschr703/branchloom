@@ -45,6 +45,7 @@ import { checkedKnowledgeRequest, isKnowledgeRequest } from '../shared/card-know
 import { checkedRunKnowledgeRequest, isRunKnowledgeRequest, RUN_KNOWLEDGE_STALE } from '../shared/run-knowledge';
 import { checkedReferenceRequest, REFERENCE_INVALID } from '../shared/card-reference';
 import { changeTeamCardArchive, readTeamCardArchive, reviewTeamCardArchive } from './team-card-archive';
+import { changeAgentRequest, withAgentRequests } from './team-agent-requests';
 import { hasArchiveRequests } from './team-archive-requests';
 import { changeTeamCardTrash, readTeamCardTrash, readTeamTrashEffects } from './team-card-trash';
 import { TRASH_PROTECTED, TRASH_VERSION } from '../shared/team-card-trash';
@@ -707,6 +708,14 @@ export class TeamCoordinatorHttp {
         return reply(response, 200, changeTeamAgentStart(this.store.db, actorCredential, projectId, memberId,
           this.hostedAccountsRequired, await body(request)));
       }
+      const agentRequest = /^\/v1\/projects\/([0-9a-f-]{36})\/agent-request$/.exec(path);
+      if (agentRequest && request.method === 'POST') {
+        const projectId = agentRequest[1]!;
+        if (!UUID.test(projectId) || request.url !== path) throw new Error('Invalid request body');
+        const answer = changeAgentRequest(this.store.db, actorCredential, projectId, await body(request), new Date(this.now()).toISOString());
+        this.liveState.boardChanged?.(projectId);
+        return reply(response, 200, answer);
+      }
       if (path === '/v1/workspace/manager' && request.method === 'GET') {
         return reply(response, 200, { ...readTeamManagerSettings(this.store, actorCredential),
           repliesSupported: this.managerExecutor !== null, descriptionsSupported: this.managerExecutor !== null });
@@ -928,7 +937,7 @@ export class TeamCoordinatorHttp {
       }
       const projectMembers = /^\/v1\/projects\/([0-9a-f-]{36})\/members$/.exec(path);
       if (request.method === 'GET' && projectMembers) {
-        return reply(response, 200, { members: listTeamProjectMembers(this.store.db, actorCredential, projectMembers[1]!) });
+        return reply(response, 200, { members: withAgentRequests(this.store.db, actorCredential, projectMembers[1]!, listTeamProjectMembers(this.store.db, actorCredential, projectMembers[1]!)) });
       }
       const projectPresence = /^\/v1\/projects\/([0-9a-f-]{36})\/presence$/.exec(path);
       if (projectPresence && (request.method === 'GET' || request.method === 'POST')) {

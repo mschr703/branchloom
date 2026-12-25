@@ -5,6 +5,7 @@ import { heldManagerCards, leftManagerCards } from './manager-action-store';
 import { waitingCards, workflowLeaves } from './phase-rules';
 import { openQueueHolds, returnedQueueRuns } from './queue-holds';
 import { limitedQueues, limitedWorkflows } from './usage-limit-route';
+import { waitingAgentRequests } from './team-agent-requests';
 import { waitingResults } from './team-member-results';
 import { undecidedLimits } from './usage-limit-wait';
 
@@ -155,7 +156,11 @@ export function globalInboxItems(store: StudioStore, input: GlobalInboxQuery = {
       CASE made.kind WHEN 'icon' THEN 'Passt dieses Icon?' WHEN 'picture' THEN 'Passt dieses Bild?' WHEN 'sound' THEN 'Passt dieser Sound?' ELSE 'Passt dieses 3D-Modell?' END,
       made.created_at, NULL
     FROM creation_checks waits JOIN project_creations made ON made.id = waits.creation_id JOIN projects p ON p.id = made.project_id
-    WHERE waits.not_yet IS NULL${results}
+    WHERE waits.not_yet IS NULL
+    UNION ALL
+    SELECT 'agent-request:' || r.project_id || ':' || r.member_id, 'agentRequest', 'approval', p.id, p.name, r.member_id, substr(m.display_name, 1, 80),
+      'Möchte eigene Agenten starten. Du entscheidest, ob das geht.', r.asked_at, NULL
+    FROM (${waitingAgentRequests}) r JOIN projects p ON p.id = r.project_id JOIN team_members m ON m.id = r.member_id${results}
   )
   SELECT * FROM all_items
   WHERE (? = '' OR instr(review_search_fold(project_name), ?) > 0 OR instr(review_search_fold(title), ?) > 0 OR instr(review_search_fold(detail), ?) > 0)

@@ -16,7 +16,7 @@ import { workflowPauseAction } from './workflow-pause';
 import { reviewedStep } from './WorkflowManualReview';
 
 const icons = { workflow: GitBranch, queue: ListVideo, session: RotateCcw, card: LockKeyhole, managerCard: Bot, proposal: FileText, manager: Bot,
-  plan: FileText, diff: MessageSquareText, guest: MessageSquareText, qa: Bug, design: PencilRuler, creation: PencilRuler, disclosure: ShieldAlert, team: Users, teamResult: Users };
+  plan: FileText, diff: MessageSquareText, guest: MessageSquareText, qa: Bug, design: PencilRuler, creation: PencilRuler, disclosure: ShieldAlert, team: Users, teamResult: Users, agentRequest: Users };
 export type DecisionRowKind = keyof typeof icons;
 
 /** One open thing: what it is, where it stands, one text, and at the end of the line what to do about it. */

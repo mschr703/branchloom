@@ -40,7 +40,7 @@ export function useDecisionInboxIndicator(projectId: string | null): DecisionInd
       inFlight = true;
       void Promise.all([window.studio.reviewInboxItems({ projectId }), window.studio.agentQuestionDecisionCount(projectId)])
         .then(([page, questionCount]) => {
-          if (active) setIndicator({ projectId, reviewCount: page.items.length + (page.creations ?? 0), questionCount, hasMore: page.hasMore });
+          if (active) setIndicator({ projectId, reviewCount: page.items.length + (page.creations ?? 0) + (page.agentRequests ?? 0), questionCount, hasMore: page.hasMore });
         })
         .catch(() => { if (active) setIndicator(null); })
         .finally(() => {

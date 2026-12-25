@@ -36,7 +36,8 @@
 .remote-card-execution > h4:focus { outline: none; }
 .remote-card-execution > .remote-member-worker { margin-top: 0; padding-top: 0; border-top: 0; }
 .remote-card-execution > .team-member-stop-control { margin-bottom: 18px; }
-.remote-team-card-detail .remote-card-execution > .remote-agent-permission { margin: 0; padding: 0; border: 0; }
+.remote-card-execution > .team-agent-request { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0; padding: 0; border: 0; }
+.remote-card-execution > .team-agent-request > p { margin: 0; }
 .remote-card-receives, .remote-card-code-limit { margin: 0 0 14px; color: var(--muted); font-size: 13px; line-height: 1.5; }
 .team-start > summary { padding: 10px 0; color: var(--text); font-size: 13px; font-weight: 600; cursor: pointer; }
 .team-start > summary[hidden] { display: none; }

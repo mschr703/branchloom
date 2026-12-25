@@ -228,6 +228,7 @@ const studio: StudioAPI = {
   prepareTeamAgentCheckout: (input) => invoke('prepareTeamAgentCheckout', input),
   publishTeamAgentBase: (input) => invoke('publishTeamAgentBase', input),
   setTeamAgentStart: (input) => invoke('setTeamAgentStart', input),
+  changeAgentRequest: (input) => invoke('changeAgentRequest', input),
   teamMemberCheckout: (input) => invoke('teamMemberCheckout', input),
   chooseTeamMemberCheckout: (input) => invoke('chooseTeamMemberCheckout', input),
   teamMemberRunForCard: (input) => invoke('teamMemberRunForCard', input),

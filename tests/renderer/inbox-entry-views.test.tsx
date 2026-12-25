@@ -87,7 +87,7 @@ it('opens what somebody brought in where it can be decided', async () => {
   expect(onOpen).toHaveBeenCalledExactlyOnceWith(gate);
 });
 
-it.each(['creation', 'teamResult'] as const)('belongs to the reviews in the settings of the bell: %s', kind => {
+it.each(['creation', 'teamResult', 'agentRequest'] as const)('belongs to the reviews in the settings of the bell: %s', kind => {
   const gate = entry(kind, 'Gate', 'Passt dieses 3D-Modell?'), preferences = DEFAULT_NOTIFICATION_PREFERENCES;
   expect([showInboxNotification(gate, { ...preferences, reviews: true }), showInboxNotification(gate, { ...preferences, reviews: false })]).toEqual([true, false]);
 });
@@ -95,7 +95,7 @@ it.each(['creation', 'teamResult'] as const)('belongs to the reviews in the sett
 it('turns to the open project when the entry belongs there', async () => {
   const onOpen = vi.fn(), snapshot = { project: { id: 'project' }, columns: [], cards: [], agents: [], workflows: [], sessions: [], notes: [],
     queue: { projectId: 'project', state: 'off', activeWorkflowId: null, pauseReason: null, updatedAt: null } } as unknown as ProjectSnapshot;
-  const host = await show('de', { globalInboxItems: async () => ({ items: [entry('creation', 'Gate', 'Passt dieses 3D-Modell?'), entry('queue', 'Page', 'Automatik pausiert')], hasMore: false, limitReached: false }),
+  const host = await show('de', { globalInboxItems: async () => ({ items: [entry('creation', 'Gate', 'Passt dieses 3D-Modell?'), entry('queue', 'Page', 'Automatik pausiert'), entry('agentRequest', 'Nino', 'Möchte eigene Agenten starten. Du entscheidest, ob das geht.')], hasMore: false, limitReached: false }),
     agentQuestions: async () => [], requirementConflictBoard: () => new Promise(() => {}), reviewInboxItems: async () => ({ items: [], hasMore: false, limitReached: false }),
     teamConnections: async () => [], teamProjectLink: async () => null },
     <DecisionInbox snapshot={snapshot} onOpenWorkflow={nothing} onOpenQueue={nothing} onOpenGlobalItem={onOpen} />);
@@ -106,4 +106,6 @@ it('turns to the open project when the entry belongs there', async () => {
   expect([scope(), onOpen.mock.calls.length]).toEqual(['Alle Projekte', 1]);
   await open('creation');
   expect([scope(), onOpen.mock.calls.length]).toEqual(['Dieses Projekt', 2]);
+  await open('agentRequest');
+  expect([scope(), onOpen.mock.calls.length]).toEqual(['Dieses Projekt', 3]);
 });

@@ -44,19 +44,19 @@ async function setup(role = 'developer', access = 'edit') {
   await act(async () => root.render(<RemoteTeamBoardView workspaceId="workspace" projectId={project.id}
     projectName={project.name} onTeam={onTeam} focusCardId="task" />));
   const refresh = () => act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
-  const notice = () => host.querySelector('.remote-team-card-detail .remote-agent-permission');
+  const notice = () => host.querySelector('.remote-team-card-detail .team-agent-request');
   expect(host.querySelector('.remote-team-card-detail')).not.toBeNull();
   return { api, board, member, project, onTeam, host, refresh, notice };
 }
 
 it.each(['editor', 'developer'])('explains the missing grant to an eligible %s without accessing local profiles', async role => {
   const { api, notice, onTeam, host, member, refresh } = await setup(role);
-  expect(notice()?.textContent).toContain('Team-Owner');
-  expect(notice()?.textContent).toContain('Freigabe „Agenten starten“');
+  expect(notice()?.textContent).toBe('Um hier eigene Agenten zu starten, brauchst du eine Freigabe.Freigabe anfragen');
   expect(host.querySelector('.remote-member-worker')).toBeNull();
-  api.teamProjectMembers.mockResolvedValueOnce([member, { ...member, id: 'manager', role: 'owner', displayName: 'Sam' }]);
+  const agentRequest = { askedAt: '2026-12-25T18:00:00.000Z' };
+  api.teamProjectMembers.mockResolvedValueOnce([{ ...member, agentRequest }, { ...member, id: 'manager', role: 'owner', displayName: 'Sam' }]);
   await refresh();
-  expect(notice()?.querySelector('bdi')?.textContent).toBe('Sam');
+  expect(notice()?.textContent).toContain('Freigabe angefragt. Sam entscheidet.');
   await refresh();
   expect(notice()?.textContent).not.toContain('Sam');
   expect(onTeam).not.toHaveBeenCalled();

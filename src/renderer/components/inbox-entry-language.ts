@@ -18,6 +18,7 @@ const entryText = phraseBook({
   'Der Manager vermisst noch etwas: {0}': ['The manager still misses something: {0}', 'Le manager trouve qu’il manque encore quelque chose : {0}', '项目经理认为仍有缺失：{0}', 'Менеджеру ещё чего-то не хватает: {0}'],
   '{0} ist fertig. Sieh dir das Ergebnis an und übernimm es.': ['{0} is done. Look at the result and adopt it.', '{0} a terminé. Regardez le résultat et intégrez-le.', '{0} 已完成。请查看结果并集成。', '{0}: работа готова. Посмотрите результат и перенесите его.'],
   // What somebody brought into the collection
+  'Möchte eigene Agenten starten. Du entscheidest, ob das geht.': ['Would like to start their own agents. You decide.', 'Souhaite lancer ses propres agents. À vous de décider.', '想启动自己的智能体，由你决定。', 'Хочет запускать своих агентов. Решать вам.'],
   'Passt dieses Icon?': ['Does this icon fit?', 'Cette icône convient-elle ?', '这个图标合适吗？', 'Подходит ли эта иконка?'],
   'Passt dieses Bild?': ['Does this picture fit?', 'Cette image convient-elle ?', '这张图片合适吗？', 'Подходит ли это изображение?'],
   'Passt dieser Sound?': ['Does this sound fit?', 'Ce son convient-il ?', '这个音效合适吗？', 'Подходит ли этот звук?'],
@@ -68,7 +69,7 @@ export function inboxEntry(language: LanguagePreference, { kind, title, detail }
   const report = reported(language);
   switch (kind) {
     case 'queue': return { title: report(title), detail: report(detail) };
-    case 'workflow': case 'look': case 'creation': case 'design': case 'disclosure': return { title, detail: report(detail) };
+    case 'workflow': case 'look': case 'creation': case 'agentRequest': case 'design': case 'disclosure': return { title, detail: report(detail) };
     case 'session': return { title: retold(language, title, ['Unterbrochener Agentenlauf: {0}']) ?? title, detail: report(detail) };
     case 'plan': return { title, detail: retold(language, detail, ['Planzeile {0}: {1}']) ?? detail };
     case 'guest': return { title, detail: retold(language, detail, ['Gastfeedback von {0}: {1}']) ?? detail };

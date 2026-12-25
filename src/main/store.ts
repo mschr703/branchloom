@@ -155,6 +155,7 @@ import { installTeamReview } from './team-review';
 import { installTeamBoard } from './team-board';
 import { guardSharedArchive } from './team-card-archive';
 import { clearApprovedTeamCardDrafts } from './team-card-draft';
+import { installTeamAgentRequests } from './team-agent-requests';
 import { installTeamArchiveRequests } from './team-archive-requests';
 import { installTeamWorkAreas } from './team-work-area-store';
 import { installCardTests } from './card-tests';
@@ -411,6 +412,7 @@ export class StudioStore {
     installTeamManagerSettings(this.db);
     installTeamManagerDeputies(this.db);
     installTeamArchiveRequests(this.db);
+    installTeamAgentRequests(this.db);
     installTeamWorkAreas(this.db);
     installTeamWhiteboard(this.db);
     installTeamTrelloIdeas(this.db);

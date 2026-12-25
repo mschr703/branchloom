@@ -957,14 +957,6 @@ const labels = {
     'zh-CN': '已保存列，未启动智能体。',
     ru: 'Столбец сохранён. Агент не запускался.',
   },
-  requestOwner: { de: 'Bitte den Team-Owner', en: 'Ask the team owner', fr: 'Demandez au propriétaire de l’équipe', 'zh-CN': '请联系团队所有者', ru: 'Попросите владельца команды' },
-  permission: {
-    de: 'um die Freigabe „Agenten starten“ für dieses Projekt. Danach kannst du hier einen Agenten auf deinem Gerät starten.',
-    en: 'for permission to start agents in this project. You can then run an agent on your device here.',
-    fr: 'de vous autoriser à démarrer des agents dans ce projet. Vous pourrez alors exécuter un agent sur votre appareil ici.',
-    'zh-CN': '授予此项目的智能体启动权限。之后即可在此设备上启动智能体。',
-    ru: 'разрешить запуск агентов в этом проекте. После этого вы сможете запустить агента на своём устройстве.',
-  },
   ownAgent: { de: 'Eigener Agent', en: 'My agent', fr: 'Mon agent', 'zh-CN': '我的智能体', ru: 'Мой агент' },
   runHere: { de: 'Auf meinem Gerät ausführen', en: 'Run on my device', fr: 'Exécuter sur mon appareil', 'zh-CN': '在我的设备上运行', ru: 'Запустить на моём устройстве' },
   checkingAgents: {

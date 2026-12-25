@@ -22,6 +22,7 @@ import { mentions } from '../team-mentions';
 import { teamPeopleText } from './team-people-language';
 import { useTeamMessageSignal } from '../team-message-signal';
 import { loadTeamCalendarNotices, type TeamCalendarNotice } from '../team-calendar-notices';
+import { useAgentRequestNotices } from '../agent-request-notices';
 import { loadTeamRunNotices, teamRunNoticeFingerprint, teamRunNoticeScopeKey,
   type TeamRunNotice } from '../team-run-notices';
 import { dismissTeamCardDueNotice, dueAssignedTeamCards, loadTeamCardDueNotices,
@@ -224,6 +225,7 @@ export function NotificationCenter({ onOpenSettings, onOpenItem, onOpenInbox, on
   const settingsPlace = useNotificationSettingsPlace();
   const [preferences, setPreferences] = useState(() => readNotificationPreferences(availableStorage()));
   const [page, setPage] = useState<GlobalInboxPage | null>(null);
+  const requests = useAgentRequestNotices(reminderAccount, activeProjectId);
   const [error, setError] = useState(false);
   const [seen, setSeen] = useState(() => readSeenNotifications(availableStorage()));
   const [update, setUpdate] = useState<ReleaseUpdateState | null>(null);
@@ -524,7 +526,7 @@ export function NotificationCenter({ onOpenSettings, onOpenItem, onOpenInbox, on
     setSeen((current) => recordSeenNotifications(availableStorage(), current, items));
   }
 
-  const shownPage = page ? { ...page, items: page.items.filter((item) => showInboxNotification(item, preferences)) } : null;
+  const shownPage = page ? { ...page, items: [...requests, ...page.items].filter((item) => showInboxNotification(item, preferences)) } : null;
   const unseen = unreadRecentCount(shownPage, seen);
   const updateCount = preferences.updates && hasActionableUpdate(update) ? 1 : 0;
   const isNewMessage = (item: TeamDiscussionNotice) => item.projectId === activeProjectId &&
@@ -882,7 +884,7 @@ export function NotificationCenter({ onOpenSettings, onOpenItem, onOpenInbox, on
       {shownPage?.items.slice(0, 5).map((item) => {
         const fresh = !seen.includes(notificationFingerprint(item));
         const text = inboxEntry(language, item);
-        return <button key={item.id} type="button" className="notification-item" onClick={() => { markSeen([item]); setOpen(false); onOpenItem(item); }}>
+        return <button key={item.id} type="button" className="notification-item" onClick={() => { markSeen([item]); setOpen(false); if (requests.includes(item)) onOpenInbox(); else onOpenItem(item); }}>
           <span className="notification-item-meta"><span>{t[item.kind]} · {item.projectName}</span>{fresh ? <span className="notification-new">{t.fresh}</span> : null}</span>
           <strong>{text.title}</strong><span className="notification-item-detail">{text.detail}</span>
           <ArrowRight size={14} aria-hidden="true" />

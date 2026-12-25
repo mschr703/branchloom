@@ -90,6 +90,8 @@ export interface TeamProjectMember {
   canManageTask: boolean;
   canStartAgent: boolean;
   canShareResult?: boolean;
+  /** Only the owner and the member themselves. */
+  agentRequest?: import('../shared/team-agent-setup').TeamAgentRequest;
   /** Empty: nothing is known, or the member hides it. */
   providers: MemberProvider[];
   /** Only the member learns that the empty list is a choice. */

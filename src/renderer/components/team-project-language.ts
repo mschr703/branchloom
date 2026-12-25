@@ -269,14 +269,6 @@ const labels = {
   membersError: { de: 'Mitgliederliste nicht erreichbar:', en: 'Member list unavailable:', fr: 'Liste des membres indisponible :', 'zh-CN': '成员列表不可用：', ru: 'Список участников недоступен:' },
   membersLoading: { de: 'Mitglieder werden geladen…', en: 'Loading members…', fr: 'Chargement des membres…', 'zh-CN': '正在加载成员…', ru: 'Загрузка участников…' },
   rosterLoading: { de: 'Mitgliederliste wird geladen…', en: 'Loading member list…', fr: 'Chargement de la liste des membres…', 'zh-CN': '正在加载成员列表…', ru: 'Загрузка списка участников…' },
-  approval: {
-    de: 'Um hier eigene Agenten zu starten, brauchst du eine Freigabe.',
-    en: 'You need permission to start your own agents here.',
-    fr: 'Une autorisation est nécessaire pour lancer vos agents ici.',
-    'zh-CN': '在此启动自己的智能体需要获得授权。',
-    ru: 'Чтобы запускать здесь своих агентов, нужно разрешение.',
-  },
-  askGrant: { de: 'Freigabe anfragen', en: 'Ask for permission', fr: 'Demander l’autorisation', 'zh-CN': '申请授权', ru: 'Запросить разрешение' },
   grantMessage: {
     de: 'Gibst du mir bitte frei, in diesem Projekt eigene Agenten zu starten?',
     en: 'Could you please allow me to start my own agents in this project?',
