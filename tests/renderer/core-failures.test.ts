@@ -94,6 +94,8 @@ it('only knows failures the main process still reports', () => {
     'Der Befehl „{0}“ ist fehlgeschlagen (Code {1}).\n{2}': '“ ist fehlgeschlagen${code === null ? \'\' : ` (Code ${code})`}.\\n',
     'In Roblox Studio arbeitet gerade „{0}“.': '`In Roblox Studio arbeitet gerade ${this.run?.title ? `„${this.run.title}“`',
     'In Roblox Studio arbeitet gerade eine andere Karte.': "“` : 'eine andere Karte'}.`",
+    ...Object.fromEntries([1000, 4000].map(limit => [`Enter 1–${limit} characters without control characters.`, '`Enter 1–${limit} characters without control characters.`'])),
+    'Together the waiting messages exceed 4000 characters. Take them back and shorten them.': '`Together the waiting messages exceed ${CARD_TALK_LIMIT} characters. Take them back and shorten them.`',
     'Obergrenze dieses Geräts erreicht: {0} von {1} Plätzen belegt.': "DEVICE_FULL = 'Obergrenze dieses Geräts erreicht'",
     ...Object.fromEntries(['Codex', 'Claude Code'].map(program => [`${program} hat sein Nutzungslimit erreicht.`, '`${program} hat sein Nutzungslimit erreicht. `'])),
   };

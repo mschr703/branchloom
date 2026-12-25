@@ -23,6 +23,10 @@ export function queueWidth(store: StudioStore, projectId: string): QueueWidth {
   return hasCommit(store.project(projectId).path) ? { cards: set, set, reason: null } : { cards: 1, set, reason: 'no-git' };
 }
 
+/** The queue works with one card at a time and has one, so nothing else may start in this project. */
+export const queueKeepsAlone = (store: StudioStore, projectId: string): boolean => store.projectQueue(projectId).state === 'running'
+  && Boolean(store.activeSessionForProject(projectId)) && queueWidth(store, projectId).cards === 1;
+
 /** The person chose the project folder for this card. The queue does not decide otherwise. */
 export function wantsProjectFolder(store: StudioStore, cardId: string, steps: readonly WorkflowStep[]): boolean {
   return cardWorkspace(store.db, cardId)?.folder === 'project' && steps.some(step => step.agentId && !step.useWorktree);

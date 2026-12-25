@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { DeviceRunOverview } from '../../shared/device-runs';
 import type { ProjectSnapshot, Session } from '../../shared/types';
-import { claudeSetup } from '../../shared/claude-setup';
+import { terminalSetup } from '../../shared/claude-setup';
 import { CONTINUE_GRACE, type LimitWait } from '../../shared/usage-limit';
 import { boardLabels } from '../board-language';
 import { notifyInboxChanged } from '../decision-navigation';
@@ -27,7 +27,7 @@ export function limitNext(language: LanguagePreference, wait: LimitWait): string
 
 /** The state word of a run that does not get on by itself: this app ended it without a result, or Claude Code asks something first. Null for every other run. */
 export function heldRunLabel(language: LanguagePreference, session: Session): string | null {
-  if (session.state === 'running') return claudeSetup(session.output) ? boardLabels(language)('waitingForYou') : null;
+  if (session.state === 'running') return terminalSetup(session) ? boardLabels(language)('waitingForYou') : null;
   return session.limitWait ? usageLimitCopy(language).reached : session.answerPausedAt ? answerPauseCopy(language).paused : null;
 }
 

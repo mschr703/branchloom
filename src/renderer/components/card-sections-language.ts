@@ -10,6 +10,7 @@ const copy = {
   wireframe: ['Wireframe', 'Wireframe', 'Wireframe', '线框图', 'Макет'],
   split: ['Karte aufteilen', 'Split card', 'Diviser la carte', '拆分卡片', 'Разделить карточку'],
   options: ['Startoptionen', 'Start options', 'Options de démarrage', '启动选项', 'Параметры запуска'],
+  freshRun: ['Neu anfangen', 'Start afresh', 'Repartir de zéro', '重新开始', 'Начать заново'],
   nextRun: ['Nächsten Lauf vorbereiten', 'Prepare the next run', 'Préparer la prochaine exécution', '准备下一次运行', 'Подготовить следующий запуск'],
 } satisfies Record<string, [string, string, string, string, string]>;
 

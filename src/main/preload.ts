@@ -517,6 +517,7 @@ const studio: StudioAPI = {
   cardConversation: (input) => invoke('cardConversation', input),
   createConversationCard: (input) => invoke('createConversationCard', input),
   sendCardMessage: (input) => invoke('sendCardMessage', input),
+  takeBackCardMessage: (input) => invoke('takeBackCardMessage', input),
   previewTaskRevisionCleanup: (input) => invoke('previewTaskRevisionCleanup', input),
   confirmTaskRevision: (input) => invoke('confirmTaskRevision', input),
   submitTaskRevision: (input) => invoke('submitTaskRevision', input),

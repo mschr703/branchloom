@@ -38,7 +38,7 @@ import type { UsageSessionPage } from './usage';
 import type { IntegrationItem } from './integration-queue';
 import type { AgentQuestion, AnswerAgentQuestions } from './agent-questions';
 import type { ConfirmTaskRevisionInput, TaskRevisionCleanupPreview, TaskRevisionHistory } from './task-revisions';
-import type { CardConversation, CardConversationKey, CreateConversationCardInput, SendCardMessageInput } from './card-conversation';
+import type { CardConversation, CardConversationKey, CreateConversationCardInput, SendCardMessageInput, TakenBackCardMessage } from './card-conversation';
 
 export type SessionState = 'running' | 'exited' | 'failed' | 'stopped';
 export type WorkflowState = 'draft' | 'running' | 'paused' | 'done' | 'cancelled';
@@ -85,7 +85,7 @@ export interface AgentPreset { id: string; name: string; kind: 'codex' | 'claude
 export interface AgentDetection { kind: AgentPreset['kind']; command: string; available: boolean; version: string | null; status: 'ready' | 'found' | 'missing' | 'timeout' | 'error'; profileId?: string }
 export type AgentCapability = 'start' | 'input' | 'stop' | 'resume';
 export interface AgentCapabilityEvidence { agentId: string; capability: AgentCapability; sessionId: string; observedAt: string }
-export interface Session { id: string; projectId: string; cardId: string; agentId: string; state: SessionState; startedAt: string; endedAt: string | null; exitCode: number | null; output: string; lastOutputAt?: string | null; worktreePath?: string | null; codexThreadId?: string | null; codexEphemeral?: boolean; /** Paused by this app while a question waited. */ answerPausedAt?: string; /** Ended at the usage limit of its provider. */ limitWait?: import('./usage-limit').LimitWait }
+export interface Session { id: string; projectId: string; cardId: string; agentId: string; state: SessionState; startedAt: string; endedAt: string | null; exitCode: number | null; output: string; lastOutputAt?: string | null; worktreePath?: string | null; codexThreadId?: string | null; codexEphemeral?: boolean; /** Claude Code in a terminal. It may ask the person something before it begins. */ claudeTerminal?: boolean; /** Paused by this app while a question waited. */ answerPausedAt?: string; /** Ended at the usage limit of its provider. */ limitWait?: import('./usage-limit').LimitWait }
 /** Decoded Codex JSONL terminal text, stored locally and fetched only on request. */
 export interface SessionRawLog { projectId: string; cardId: string; sessionId: string; format: 'codex-jsonl'; text: string; truncatedCharacters: number }
 export interface InterruptedSessionReview { sessionId: string; projectId: string; cardId: string; cardTitle: string; agentName: string; interruptedAt: string; worktreePath: string | null }
@@ -772,6 +772,7 @@ export interface StudioAPI {
   cardConversation(input: CardConversationKey): Promise<CardConversation>;
   createConversationCard(input: CreateConversationCardInput): Promise<Card>;
   sendCardMessage(input: SendCardMessageInput): Promise<CardConversation>;
+  takeBackCardMessage(input: CardConversationKey): Promise<TakenBackCardMessage>;
   previewTaskRevisionCleanup(input: { projectId: string; cardId: string; revisionId: string }): Promise<TaskRevisionCleanupPreview>;
   confirmTaskRevision(input: ConfirmTaskRevisionInput): Promise<TaskRevisionHistory>;
   submitTaskRevision(input: { projectId: string; cardId: string; revisionId: string; sessionId: string }): Promise<TaskRevisionHistory>;

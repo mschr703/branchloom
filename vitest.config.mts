@@ -12,6 +12,8 @@ export default defineConfig({
     testTimeout: 120_000,
     // The setup before a test starts the same subprocesses.
     hookTimeout: 120_000,
+    // expect.poll waits for the same subprocesses. One second is too short while the computer is busy.
+    expect: { poll: { timeout: 30_000 } },
     ...(process.env.CI_WEIGHTED_SHARD === '1' ? { sequence: { sequencer: CiWeightedSequencer } } : {}),
   },
 });

@@ -12,17 +12,17 @@ import type { ProjectSnapshot, Session } from '../../src/shared/types';
 vi.mock('../../src/renderer/session-input-mode', () => ({ useSessionInputMode: () => 'interactive' }));
 
 const at = '2026-01-01T10:00:00.000Z';
-const session: Session = { id: 'run', projectId: 'p', cardId: 'card', agentId: 'agent', state: 'running', startedAt: at, endedAt: null, exitCode: null, output: '' };
-const board = (output: string): ProjectSnapshot => ({
+const session: Session = { id: 'run', projectId: 'p', cardId: 'card', agentId: 'agent', state: 'running', startedAt: at, endedAt: null, exitCode: null, output: '', claudeTerminal: true };
+const board = (output: string, claudeTerminal = true): ProjectSnapshot => ({
   project: { id: 'p', name: 'Synthetic', path: 'fixture', createdAt: at },
   columns: [{ id: 'todo', projectId: 'p', name: 'To Do', position: 0, autoStart: false, agentId: null, model: null, effort: null }],
   cards: [{ id: 'card', projectId: 'p', columnId: 'todo', title: 'Fence', description: '', priority: 'none', labels: [], position: 0, createdAt: at, updatedAt: at, archivedAt: null }],
   agents: [{ id: 'agent', name: 'Synthetic Claude', kind: 'claude', command: 'claude', args: [], model: null, enabled: true }],
-  sessions: [{ ...session, output }], workflows: [], notes: [],
+  sessions: [{ ...session, output, claudeTerminal }], workflows: [], notes: [],
   queue: { projectId: 'p', state: 'off', templateWorkflowId: null, activeWorkflowId: null, pauseReason: null, completedCount: 0, updatedAt: null },
 });
-const card = (output: string, language: 'de' | 'en' = 'de') => {
-  const snapshot = board(output);
+const card = (output: string, language: 'de' | 'en' = 'de', claudeTerminal = true) => {
+  const snapshot = board(output, claudeTerminal);
   return renderToStaticMarkup(<UiLanguageContext.Provider value={language}>
     <CardPanel card={snapshot.cards[0]!} snapshot={snapshot} mutate={async () => null} onClose={() => undefined} onOpenCard={() => undefined} /></UiLanguageContext.Provider>);
 };
@@ -48,6 +48,14 @@ it('goes back to a running agent as soon as the work begins', () => {
   expect(working).toContain('<dt>Stand</dt><dd>To Do · Agent läuft</dd>');
   expect(working).toContain('Agent arbeitet');
   expect(working).toContain('Nachricht an Agent');
+});
+
+it('leaves an agent alone that only prints these words', () => {
+  const printing = card(setup + trust, 'de', false);
+  expect(printing).not.toContain('wartet im Terminal');
+  expect(printing).toContain('<dt>Stand</dt><dd>To Do · Agent läuft</dd>');
+  expect(printing).toContain('Nachricht an Agent');
+  expect(sessionStatus({ ...session, claudeTerminal: undefined, output: trust })).toEqual({ status: 'running', label: 'Läuft' });
 });
 
 it('does not call the run working on the board, in the table or in the history either', () => {

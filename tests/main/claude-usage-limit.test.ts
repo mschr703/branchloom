@@ -117,7 +117,9 @@ it('hands the limit over with the end of the run and goes on in the same convers
   expect(task.at(-1)).toContain('Synthetic task');
   expect(message.slice(-4)).toEqual(['--resume', conversation, '-p', 'The usage limit has reset. Continue where you left off, in the language of this conversation.']);
 
-  // Without the wish to go on later nothing is kept, as before.
+  // Every run on a card remembers its conversation, so that the person can go on writing there. A profile that keeps none stays as it is.
+  expect(await run()).toMatchObject({ state: 'failed', codexThreadId: conversation, codexEphemeral: true });
+  store.saveAgent({ ...agent, args: ['--no-session-persistence'] });
   expect(await run()).toMatchObject({ state: 'failed', codexThreadId: null, codexEphemeral: false });
-  expect(ends[2]!.limit).toBeUndefined();
+  expect(ends[3]!.limit).toBeUndefined();
 });

@@ -183,3 +183,27 @@ it('begins the testing part with the test of the project and leaves Git alone un
   expect([...host.querySelectorAll('h3')].filter((item) => !item.closest('[hidden]')).map((item) => item.textContent)[0]).toBe('Test');
   expect(host.querySelector('.card-project-test')!.textContent).toContain('sobald ein Agent an dieser Karte gearbeitet hat');
 });
+
+it('puts the conversation with Claude Code before the form for a new start', async () => {
+  const talk = { projectId: 'p', cardId: 'card', agentId: 'second', token: 'one', sessionId: 'run-card', checkout: 'worktree', access: 'workspace', route: 'continue', blockedCode: null,
+    blockedReason: null, pendingRevisionId: null, remembers: true, interrupted: false, waiting: null, opening: null, turns: [], latestReply: 'Die Brücke steht.', truncated: false };
+  const cardConversation = vi.fn(async () => talk);
+  Object.assign(studio, { cardConversation });
+  const agents = snapshot.agents.map(agent => ({ ...agent, kind: 'claude' as const })), start = () => host.querySelector<HTMLDetailsElement>('.card-start')!;
+  await show({ snapshot: { ...snapshot, agents, sessions: [session('exited')] } });
+  await act(async () => tabs()[1]!.click());
+  expect(host.querySelector('.on-card')?.textContent).toContain('Die Brücke steht.');
+  expect([start().open, start().querySelector('summary')!.textContent, start().querySelector('summary')!.hidden]).toEqual([false, 'Neu anfangen', false]);
+  await act(async () => start().querySelector('summary')!.click());
+  expect(start().open).toBe(true);
+
+  // Once Claude Code has nothing to go on with, the form is all there is.
+  talk.remembers = false;
+  await show({ card: { ...card, updatedAt: '2026-01-03T10:00:00Z' }, snapshot: { ...snapshot, agents, sessions: [session('exited')] } });
+  expect(start().querySelector('summary')!.hidden).toBe(true);
+
+  // A shared card has its own way to answer, and other programs keep theirs.
+  cardConversation.mockClear();
+  await show({ card: { ...card, id: 'other' }, snapshot: { ...snapshot, sessions: [session('exited', 'other')] } });
+  expect(cardConversation).not.toHaveBeenCalled();
+});

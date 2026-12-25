@@ -1,3 +1,5 @@
+import type { Session } from './types';
+
 /** What Claude Code asks in its terminal before it looks at a task. The answer always comes from the person, never from Branchloom. */
 export type ClaudeSetup = 'setup' | 'trust';
 
@@ -19,7 +21,6 @@ export function claudeSetup(output: string): ClaudeSetup | null {
   return setup < 0 && trust < 0 ? null : trust > setup ? 'trust' : 'setup';
 }
 
-/** Enter behind a message would answer for the person, and an answer to the folder question can end the run. */
-export function refuseDuringSetup(output: string): void {
-  if (claudeSetup(output)) throw new Error('Claude Code wartet im Terminal auf dich. Antworte zuerst dort.');
-}
+/** Only Claude Code in a terminal asks this. Any other run can print the same words while it works. */
+export const terminalSetup = (session: Pick<Session, 'state' | 'output' | 'claudeTerminal'>): ClaudeSetup | null =>
+  session.state === 'running' && session.claudeTerminal ? claudeSetup(session.output) : null;

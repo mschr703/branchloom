@@ -83,6 +83,7 @@ describe('confirmed task revisions', () => {
       expect(() => submitTaskRevision(f.store, runner, { projectId: 'other', cardId: f.card.id,
         revisionId: current.id, sessionId: source.id })).toThrow();
       f.store.appendOutput(source.id, 'Select login method:');
+      f.store.db.prepare("UPDATE session_run_evidence SET agent_kind = 'claude' WHERE session_id = ?").run(source.id);
       expect(() => submitTaskRevision(f.store, runner, { projectId: f.project.id, cardId: f.card.id,
         revisionId: current.id, sessionId: source.id })).toThrow('Claude Code wartet im Terminal auf dich.');
       f.store.appendOutput(source.id, '\x1b]0;Claude Code\x07');

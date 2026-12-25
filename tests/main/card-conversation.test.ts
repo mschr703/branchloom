@@ -276,11 +276,6 @@ describe('local card conversation', () => {
     expect(cardConversation(store, { ...fake, hasLiveProcess: () => false }, key))
       .toMatchObject({ route: 'blocked', blockedCode: 'process-unavailable' });
     const input = request(view, 'Use a smaller heading.');
-    // Nothing was sent, so nothing is uncertain and the same message can go out once the question is answered.
-    store.appendOutput(session.id, 'Trust this folder?');
-    expect(() => sendCardMessage(store, fake, input)).toThrow('Claude Code wartet im Terminal auf dich.');
-    expect(read().turns).toEqual([]);
-    store.appendOutput(session.id, '\x1b]0;Claude Code\x07');
     for (const text of ['\nStart', 'Confirm\r', 'x\x1by', '\x03', 'yes\t', '/permissions', '\u200b/permissions', ' !command', 'a\u0085b',
       'OPENAI_API_KEY=' + 'x'.repeat(20), 'password: example', '', 'x'.repeat(1001)]) {
       expect(() => sendCardMessage(store, fake, { ...input, text })).toThrow();
@@ -411,12 +406,15 @@ describe('new local card from a reviewed message', () => {
     const auto = store.createColumn({ name: 'Automatic', projectId, autoStart: true, agentId: agent.id });
     expect(() => createConversationCard(store, { ...input, columnId: auto.id })).toThrow('manual');
     store.saveProjectQueue({ projectId, state: 'running', templateWorkflowId: null, activeWorkflowId: null, pauseReason: null });
+    const other = store.createCard({ projectId, columnId: card.columnId, title: 'Card of the queue' });
+    expect(read()).toMatchObject({ route: 'start', blockedCode: null });
+    store.createSession({ cardId: other.id, agentId: agent.id });
     expect(read()).toMatchObject({ route: 'blocked', blockedCode: 'queue-or-workflow-active' });
     expect(() => createConversationCard(store, input)).toThrow('queue');
     store.db.prepare("INSERT INTO team_workspaces (id,name,created_at) VALUES ('w','test','now')").run();
     store.db.prepare("INSERT INTO team_projects (project_id,workspace_id,added_at) VALUES (?,'w','now')").run(projectId);
     expect(() => createConversationCard(store, input)).toThrow('local project');
     expect(read).toThrow('local card');
-    expect(store.snapshot(projectId).cards).toHaveLength(1);
+    expect(store.snapshot(projectId).cards).toHaveLength(2);
   });
 });

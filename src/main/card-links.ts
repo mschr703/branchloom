@@ -11,7 +11,7 @@ const counted: Record<Counted, readonly string[]> = {
 };
 /** On a private board everything belongs to the person who reads it, so the local work gets its own count as well. */
 const countedLocally: Record<Counted, readonly string[]> = {
-  discussions: [...counted.discussions, 'card_conversation_turns', 'agent_questions', 'review_comments', 'conversation_card_requests'],
+  discussions: [...counted.discussions, 'card_conversation_turns', 'card_waiting_messages', 'agent_questions', 'review_comments', 'conversation_card_requests'],
   drafts: [...counted.drafts, 'card_wireframes'],
   dependencies: [...counted.dependencies, 'workflow_plan_members'],
   proofs: [...counted.proofs, 'sessions', 'card_qa_reports', 'board_reviews', 'visual_check_results'],

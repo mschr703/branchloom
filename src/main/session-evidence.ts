@@ -58,6 +58,8 @@ export function installSessionEvidence(db: Database.Database): void {
   const columns = db.pragma('table_info(session_run_memory)') as Array<{ name: string }>;
   if (!columns.some(column => column.name === 'git_commit')) db.exec('ALTER TABLE session_run_memory ADD COLUMN git_commit TEXT');
   if (!columns.some(column => column.name === 'git_state')) db.exec('ALTER TABLE session_run_memory ADD COLUMN git_state TEXT');
+  if (!(db.pragma('table_info(session_start_packages)') as Array<{ name: string }>).some(column => column.name === 'told_json'))
+    db.exec('ALTER TABLE session_start_packages ADD COLUMN told_json TEXT');
   installRunGitLines(db);
   installRunSaves(db);
   installModelCalls(db);

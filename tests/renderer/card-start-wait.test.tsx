@@ -18,7 +18,7 @@ const harvest = { ...base, id: 'harvest', title: 'Erntetag anzeigen' }, beds = {
 const agent = { id: 'worker', kind: 'custom' as const, name: 'Beispielagent', command: 'sample', args: [], model: null, enabled: true };
 const full = 'Projektkapazität erreicht: 2 von 2 Plätzen belegt.';
 let host: HTMLElement, root: Root, gate: Partial<CardRunGate>, state: string, missing: MissingPredecessorCode[], errors: string[];
-let made: ProjectSnapshot['managerCards'];
+let made: ProjectSnapshot['managerCards'], talk: Record<string, unknown> | undefined;
 let free: { start: (value: unknown) => void; fail: (reason: Error) => void };
 const startSession = vi.fn(), endStartWait = vi.fn();
 const startWhenFree = vi.fn((_input: CardStartRequest) => new Promise((start, fail) => { free = { start, fail }; }));
@@ -27,7 +27,7 @@ const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(600); }
 const show = async (card = harvest, language: LanguagePreference = 'de') => {
   const snapshot = { project: { id: 'garden', name: 'Garten', path: '/synthetic', createdAt: at },
     columns: [{ id: 'todo', projectId: 'garden', name: 'To Do', position: 0, autoStart: false, agentId: 'worker', model: null, effort: null }],
-    cards: [harvest, beds], managerCards: made, agents: [agent], sessions: [], workflows: [], notes: [],
+    cards: [harvest, beds], managerCards: made, agents: [talk ? { ...agent, kind: 'claude' } : agent], sessions: talk ? [{ id: 'first', cardId: 'harvest', projectId: 'garden', agentId: 'worker', state: 'exited', exitCode: 0, inputMode: 'one-shot', output: '', startedAt: at, endedAt: at, worktreePath: null }] : [], workflows: [], notes: [],
     queue: { projectId: 'garden', state, templateWorkflowId: null, activeWorkflowId: null, pauseReason: null, completedCount: 0, updatedAt: null } } as unknown as ProjectSnapshot;
   const mutate = async <T,>(action: () => Promise<T>) => { try { return await action(); } catch (reason) { errors.push(failureMessage(reason, language)); return null; } };
   await act(async () => root.render(<UiLanguageContext.Provider value={language}>
@@ -46,10 +46,10 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
-  gate = { canStart: false, waitsForSlot: true, blockers: [full] }; state = 'running'; missing = []; errors = []; made = undefined;
+  gate = { canStart: false, waitsForSlot: true, blockers: [full] }; state = 'running'; missing = []; errors = []; made = undefined; talk = undefined;
   for (const call of [startSession, startWhenFree, endStartWait]) call.mockClear();
   endStartWait.mockImplementation(async () => { gate = { ...gate, startWaits: undefined }; free?.start(null); });
-  const known: Record<string, unknown> = { startSession, startWhenFree, endStartWait,
+  const known: Record<string, unknown> = { startSession, startWhenFree, endStartWait, cardConversation: async () => talk, teamProjectLink: async () => null,
     previewCardStart: async () => ({ text: 'Work on this card.', characters: 18, surplus: 0, attachments: 0, left: [], parts: [{ id: 'title', characters: 18 }], missingCode: missing }),
     locateAgents: async () => [{ profileId: 'worker', kind: agent.kind, command: agent.command, available: true, status: 'found', version: null }],
     cardWorkspace: async (cardId: string) => ({ cardId, repository: true, choice: { folder: null, baseRef: null }, own: true, standardOwn: true, ranBefore: false, standardBase: null, base: { name: 'main', commit: 'a'.repeat(40) }, baseMissing: null,
@@ -120,6 +120,24 @@ it('does not offer a second start on a card of the manager while the first one w
   expect(button('Mit Beispielagent starten')!.disabled).toBe(true);
   await click('Nicht mehr warten');
   expect(button('Mit Beispielagent starten')!.disabled).toBe(false);
+});
+
+it('shows what waits also where the conversation with Claude Code comes first, and keeps the task in sight afterwards', async () => {
+  talk = { projectId: 'garden', cardId: 'harvest', agentId: 'worker', token: 'one', sessionId: 'first', checkout: 'project', access: 'workspace', route: 'continue', blockedCode: null,
+    blockedReason: null, pendingRevisionId: null, remembers: true, interrupted: false, waiting: null, opening: null, turns: [], latestReply: 'Der Kalender steht.', truncated: false };
+  const area = () => host.querySelector<HTMLDetailsElement>('.card-start')!;
+  const look = async (card = harvest) => { await show(card); await act(async () => [...host.querySelectorAll<HTMLElement>('[role="tab"]')].find(tab => tab.textContent === 'Agent')!.click()); await settle(); };
+  await look();
+  expect(host.querySelector('.on-card')!.textContent).toContain('Der Kalender steht.');
+  expect(area().open).toBe(false);
+  await look(beds);
+  gate = { ...gate, startWaits: { agentId: 'worker', prompt: 'Nur den Kalender' } };
+  await look();
+  expect(area().open).toBe(true);
+  expect(area().querySelector('.card-start-wait')!.textContent).toContain('Wartet auf einen freien Platz');
+  await click('Nicht mehr warten');
+  expect(area().open).toBe(true);
+  expect(form().querySelector('textarea')!.value).toBe('Nur den Kalender');
 });
 
 it('leaves the other cards alone, and names the card when its start fails later', async () => {

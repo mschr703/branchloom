@@ -2,11 +2,12 @@ import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, onTestFinished } from 'vitest';
+import { markClaudeTerminals } from '../../src/main/claude-terminal';
 import { SessionRunner } from '../../src/main/cli';
 import { removeFolder } from '../../src/main/remove-folder';
 import { sessionRunEvidence } from '../../src/main/session-evidence';
 import { StudioStore } from '../../src/main/store';
-import { claudeSetup } from '../../src/shared/claude-setup';
+import { claudeSetup, terminalSetup } from '../../src/shared/claude-setup';
 
 /* Shortened copies of what Claude Code 2.1.358 wrote into a terminal, with a new home folder and a local test server instead of an account. */
 const look = '\x1b[?2004h\x1b[38;5;174mWelcome\x1b[9Gto\x1b[12GClaude\x1b[19GCode\x1b[24G\x1b[38;5;248mv2.1.358\x1b[39m\r\r\n\x1b]11;?\x07\x1b[2G\x1b[1mChoose\x1b[9Gthe\x1b[13Gtext\x1b[18Gstyle\x1b[24Gthat\x1b[29Glooks\x1b[35Gbest\r\r\n'
@@ -50,14 +51,15 @@ process.stdout.write(${JSON.stringify(trust)});
 process.stdin.on('data', data => {
   if (!asked) return say({ typed: String(data) });
   keys.push(String(data));
-  if (String(data) !== 'y') return;
+  // Two keys right after one another can arrive together.
+  if (!String(data).includes('y')) return;
   asked = false;
   process.stdout.write('\\x1b]0;Claude Code\\x07\\x1b[2J\\x1b[H? for shortcuts');
   say({ keys, args: process.argv.slice(2) });
 });
 `;
 
-it('hands the task over with the start, presses no key for the person and takes messages once the work has begun', async () => {
+function terminalRun(kind: 'claude' | 'codex') {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'branchloom-claude-setup-')));
   const store = new StudioStore(join(root, 'store.sqlite'));
   const runner = new SessionRunner(store, () => undefined, () => undefined);
@@ -73,12 +75,19 @@ it('hands the task over with the start, presses no key for the person and takes 
   writeFileSync(script, program);
   const project = store.createProject({ name: 'Synthetic project', path: root });
   const card = store.createCard({ projectId: project.id, columnId: store.snapshot(project.id).columns[0]!.id, title: 'Fence', description: '- Build a "fence"\n- Paint it' });
-  const agent = store.saveAgent({ name: 'Synthetic Claude', kind: 'claude', command: process.execPath, args: [script], model: null, enabled: true });
+  const agent = store.saveAgent({ name: `Synthetic ${kind}`, kind, command: process.execPath, args: [script], model: null, enabled: true });
   running = runner.start({ cardId: card.id, agentId: agent.id, mode: 'interactive' }).id;
   const output = () => store.session(running).output;
   const said = () => [...output().replace(/\x1b\[[0-?]*[ -/]*[@-~]|[\r\n]/g, '').matchAll(/<(\{.*?\})>/g)].map(([, text]) => JSON.parse(text!) as { typed?: string; keys?: string[]; args?: string[] });
+  const asks = () => markClaudeTerminals(store.db, store.snapshot(project.id).sessions).map(terminalSetup)[0];
+  return { store, runner, project, running, output, said, asks };
+}
+
+it('hands the task over with the start, presses no key for the person and takes messages once the work has begun', async () => {
+  const { store, runner, project, running, output, said, asks } = terminalRun('claude');
 
   await expect.poll(() => claudeSetup(output())).toBe('trust');
+  expect(asks()).toBe('trust');
   expect(sessionRunEvidence(store, { projectId: project.id, sessionId: running }).launch).toMatchObject({ mode: 'interactive', promptDelivery: 'argv' });
   expect(() => runner.send({ sessionId: running, text: 'One more thing' })).toThrow('Claude Code wartet im Terminal auf dich. Antworte zuerst dort.');
   // The task used to be typed one and a half seconds after the start, with Enter behind it.
@@ -91,4 +100,13 @@ it('hands the task over with the start, presses no key for the person and takes 
 
   runner.send({ sessionId: running, text: 'One more thing' });
   await expect.poll(() => said().slice(1).map(item => item.typed)).toEqual(['One more thing', '\r']);
+}, 60_000);
+
+it('takes the same words from another program for what they are, something it prints', async () => {
+  const { runner, running, output, said, asks } = terminalRun('codex');
+  await expect.poll(() => claudeSetup(output())).toBe('trust');
+  expect(asks()).toBeNull();
+  runner.writeRaw({ sessionId: running, data: 'x' });
+  runner.send({ sessionId: running, text: 'y' });
+  await expect.poll(() => said().length).toBeGreaterThan(0);
 }, 60_000);

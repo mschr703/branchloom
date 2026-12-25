@@ -149,7 +149,7 @@ import { detectAgents, SessionRunner } from './cli';
 import { agentProgramActions, checkedProgramPath } from './agent-program';
 import { passiveAgentLookup } from './agent-availability';
 import { confirmTaskRevision, submitTaskRevision, taskRevisionHistory } from './task-revisions';
-import { cardConversation, createConversationCard, sendCardMessage } from './card-conversation';
+import { cardConversation, createConversationCard, messageWaitsFor, sendCardMessage, sendWaitingMessage, takeBackCardMessage } from './card-conversation';
 import { previewTaskRevisionCleanup } from './task-revision-cleanup';
 import { CommandTerminalRunner } from './command-terminal';
 import { TeamTerminalService } from './team-terminal';
@@ -280,6 +280,7 @@ import { AgentBrowserLive } from './agent-browser-live';
 import { agentBrowserSteps } from './agent-browser-steps';
 import { projectCodexWorkflowAccess, setProjectCodexWorkflowAccess } from './project-agent-rights';
 import { claudeCommands, setClaudeCommands } from './claude-commands';
+import { markClaudeTerminals } from './claude-terminal';
 import { worksAlone } from '../shared/agent-run-rights';
 import { cardStudio, memberUsesStudio, RobloxStudio, setCardStudio, setProjectStudio } from './roblox-studio';
 import { type MemberStudio, RobloxStudioBridge } from './roblox-studio-bridge';
@@ -649,6 +650,11 @@ function installIpc(): void {
   const askStudio = async (cardId: string) => {
     if (cardStudio(db.db, { projectId: db.card(cardId).projectId, cardId }).uses) await robloxStudio.look(10_000);
   };
+  /** If it cannot start now, it stays on its card and says that it was not sent. */
+  const sendWaiting = async (session: Session) => {
+    if (!messageWaitsFor(db, session)) return;
+    try { await askStudio(session.cardId); sendWaitingMessage(db, runner!, session); } catch { /* The person decides there. */ }
+  };
   runner = new SessionRunner(db, (event: SessionEvent) => {
     if (window && !window.isDestroyed()) window.webContents.send('studio:session-event', event);
     if (event.type === 'state') eventNotices.changed();
@@ -659,6 +665,9 @@ function installIpc(): void {
     if (!db.db.open) return;
     designAutomation.ending(session);
     workflowEngine.onSessionFinished(session, finalMessage);
+    // What the person wrote meanwhile comes before a review or the next card.
+    await sendWaiting(session);
+    if (!db.db.open) return;
     designAutomation.ended(session);
     teamReviewAutomation.advance();
     queueEngine.onSessionFinished(session);
@@ -1538,7 +1547,7 @@ function installIpc(): void {
   });
   bind('snapshot', (projectId: string) => db.db.transaction(() => {
     const snapshot = db.snapshot(projectId);
-    return { ...snapshot, sessions: markLimitWaits(db.db, markPausedSessions(db.db, snapshot.sessions)), workflows: markLimitedWorkflows(db.db, markWaitingWorkflows(db.db, reviewedWorkflows(db, projectId, snapshot.workflows))),
+    return { ...snapshot, sessions: markClaudeTerminals(db.db, markLimitWaits(db.db, markPausedSessions(db.db, snapshot.sessions))), workflows: markLimitedWorkflows(db.db, markWaitingWorkflows(db.db, reviewedWorkflows(db, projectId, snapshot.workflows))),
       cardWaits: cardWaits(db, projectId), directLinks: directWorkflowLinks(db, projectId, true), manualIssues: workflowManualIssues(db, projectId),
       basisRestrictions: basisResumeRestrictions(db, snapshot.sessions) };
   })());
@@ -1728,6 +1737,7 @@ function installIpc(): void {
     if (!runner) throw new Error('Agent runner is unavailable');
     return sendCardMessage(db, runner, input);
   });
+  bind('takeBackCardMessage', (input: Parameters<StudioAPI['takeBackCardMessage']>[0]) => takeBackCardMessage(db, runner, input));
   bind('previewTaskRevisionCleanup', (input: Parameters<StudioAPI['previewTaskRevisionCleanup']>[0]) => previewTaskRevisionCleanup(db, input));
   bind('confirmTaskRevision', (input: Parameters<StudioAPI['confirmTaskRevision']>[0]) => confirmTaskRevision(db, input));
   bind('submitTaskRevision', (input: Parameters<StudioAPI['submitTaskRevision']>[0]) => {

@@ -1,6 +1,6 @@
 import { TEAM_BASE_OWN_FOLDER } from '../shared/team-card-base';
 import { cardWorkspace } from './card-workspace';
-import { queueWidth } from './queue-width';
+import { queueKeepsAlone } from './queue-width';
 import { cardRoleContext } from './custom-roles';
 import { resultModelHint } from './result-model-hint';
 import { spawn } from 'node:child_process';
@@ -26,12 +26,13 @@ import { buildAntigravityArgs } from './antigravity';
 import { codexWorkflowProfileArgs, projectCodexWorkflowAccess } from './project-agent-rights';
 import type { CodexWorkflowAccessMode } from '../shared/project-agent-rights';
 import { claudeRunArgs, runRights } from '../shared/agent-run-rights';
-import { refuseDuringSetup } from '../shared/claude-setup';
+import { refuseDuringSetup } from './claude-terminal';
 import { claudeCommands, commandAgent, COMMANDS_NOTE, SHARED_COMMANDS_NOTE, sharedFoldersNote, withoutPush } from './claude-commands';
 import { studioNote, studioPlace, studioReport, usesStudio } from './roblox-studio';
 import { NO_STUDIO_ACCESS, type RobloxStudioBridge } from './roblox-studio-bridge';
 import type { CodexUsageLimit } from './codex-usage-limit';
-import { ClaudeJsonlOutput, claudeStreamArgs, streamsClaude } from './claude-jsonl';
+import { conversationMessage, recordTold } from './claude-conversation';
+import { ClaudeJsonlOutput, claudeStreamArgs, keepsClaudeConversation, streamsClaude } from './claude-jsonl';
 import { CODEX_PATCH_INCOMPLETE, CodexJsonlOutput } from './codex-jsonl';
 import { recordFinalReport } from './local-session-report';
 import { FINAL_ANSWER, handoffRequests, leavesFinalMessage, readHandoff, recordFinalHandoff } from './run-handoff';
@@ -72,9 +73,10 @@ export interface CardStart extends CardStartRequest, Pick<StartRequest, 'stage' 
   beforeRoundSpawn?: () => void; beforePlanSpawn?: (sessionId: string) => void;
   /**
    * Only for one run of Codex or Claude Code. It keeps its conversation, so that it can go on after a usage limit. With an `id` it goes
-   * on there with a short message, or with the whole task again if the card has `changed` since then.
+   * on there with a short message, or with the whole task again if the card has `changed` since then. With `message` the person wrote
+   * `prompt` into it. `moved`: the folder holds a newer version of the project than the conversation knows. `cutOff`: the app was closed during its last run.
    */
-  conversation?: { id: string | null; changed?: boolean };
+  conversation?: { id: string | null; changed?: boolean; message?: true; moved?: boolean; cutOff?: boolean };
 }
 
 export { savedCardPlanningContext } from '../shared/card-planning-context';
@@ -362,7 +364,7 @@ export class SessionRunner {
     if (!hasText) {
       // An empty task opens the program without a word. Its card still must not name credentials.
       assertSafeModelContext([{ field: 'Kartentitel', text: card.title }, { field: 'Kartenbeschreibung', text: card.description }]);
-      return { ...context, text: '', characters: 0, surplus: 0, parts: [], left: [], missingCode: [] };
+      return { ...context, text: '', characters: 0, surplus: 0, parts: [], left: [], missingCode: [], drafts: [] };
     }
     const proofInstructions = !input.previewApproval && browserInstructions && designContext.includes('BRANCHLOOM_DESIGN_SCREENSHOT')
       ? '\nFor a real screenshot of a visible change, use the approved browser GET with &proof=1 on the final route. The last capture is saved locally with this card.' : '';
@@ -390,8 +392,10 @@ export class SessionRunner {
       + (request && `\n\n${request}`)).trim() };
     // A hint for new 3D files is worth less than anything else in the text.
     const hint = input.readOnly || input.previewApproval ? '' : resultModelHint([card.title, card.description, ownTask, input.stage?.instruction].join('\n'));
+    // The hint belongs to the words of this one start.
+    const drafts = [...parts, tools];
     if (tools.text || hint) parts.push(hint ? { ...tools, text: (tools.text + hint).trim(), shorter: () => tools } : tools);
-    return { ...context, ...composeStart(parts, input.leaveOut) };
+    return { ...context, ...composeStart(parts, input.leaveOut), drafts };
   }
 
   start(input: CardStart): Session {
@@ -416,7 +420,7 @@ export class SessionRunner {
     const launchOverrides = input.overrides ? stepLaunchOverrides(column, agent, input.overrides)
       : runLaunchSettings(agent, launchSettings(this.store, card.id, agent), input);
     if (this.store.latestSession(card.id)?.state === 'running') throw new Error('An agent is already running for this card');
-    if (this.store.projectQueue(project.id).state === 'running' && this.store.activeSessionForProject(project.id) && queueWidth(this.store, project.id).cards === 1) {
+    if (queueKeepsAlone(this.store, project.id)) {
       throw new Error('Es arbeitet schon ein Agent, und die Automatik lässt immer nur einen laufen. Warte, bis er fertig ist, oder pausiere die Automatik.');
     }
     if (input.useWorktree === true && this.store.activeCommandTerminalForCard(card.id)) throw new Error('Im Karten-Worktree läuft noch ein Befehlsterminal. Zuerst stoppen.');
@@ -426,11 +430,15 @@ export class SessionRunner {
     if (input.conversation && (!['codex', 'claude'].includes(agent.kind) || input.mode !== 'one-shot' || input.readOnly)) throw new Error('Only a one-shot run of Codex or Claude Code keeps its conversation.');
     const start = this.compose(input, card, agent, onlyReads);
     const { memory, shared, sharedLaunch, directTask, designContext, componentContext, commands, studio } = start;
-    const goesOn = Boolean(input.conversation?.id) && !input.conversation!.changed;
-    const { characters, parts, left, surplus } = goesOn ? { characters: 0, parts: [], left: [], surplus: 0 } : start;
+    // Claude Code saves every conversation. Remembered here, the person can go on writing on the card.
+    const conversation = input.conversation ?? (agent.kind === 'claude' && input.mode === 'one-shot' && !shared && keepsClaudeConversation(agent.args) ? { id: null } : undefined);
+    const known = input.conversation?.id, written = known && input.conversation!.message
+      ? conversationMessage(this.store, { cardId: card.id, conversation: known, message: input.prompt?.trim() ?? '', moved: input.conversation!.moved, cutOff: input.conversation!.cutOff, drafts: start.drafts }) : null;
+    const goesOn = Boolean(known) && !input.conversation!.changed && !input.conversation!.message;
+    const { characters, parts, left, surplus } = goesOn ? { characters: 0, parts: [], left: [], surplus: 0 } : written ?? start;
     refuseSurplus(surplus);
-    const prompt = goesOn ? CONTINUE_MESSAGE : input.conversation?.id ? CHANGED_TASK + start.text : start.text;
-    const taskRevision = prompt && !goesOn && !input.readOnly && !left.some((part) => part.id === 'description') ? currentTaskRevision(this.store, card.id) : null;
+    const prompt = goesOn ? CONTINUE_MESSAGE : written?.text ?? (known ? CHANGED_TASK + start.text : start.text);
+    const taskRevision = prompt && !goesOn && (!written || parts.some((part) => part.id === 'title' || part.id === 'description')) && !input.readOnly && !left.some((part) => part.id === 'description') ? currentTaskRevision(this.store, card.id) : null;
     const preflight = cardRunGate(this.store, card.id, input.useWorktree === true ? undefined : null, studio !== null);
     if (!preflight.canStart) throw new Error(preflight.blockers[0]!);
     if (input.useWorktree === true && preflight.running.some((row) => !row.worktreePath)) {
@@ -444,7 +452,7 @@ export class SessionRunner {
     if (memory?.target) assertMemoryCheckout(memory.target, worktree?.cwd ?? project.path, runGit.head);
     const codexNarrow = onlyReads && agent.kind === 'codex' ? codexWithoutHelpers(launcher, input.mode === 'one-shot' ? null : agent.args, worktree?.cwd ?? project.path) : [];
     const row = reserveCardSession(this.store, { cardId: card.id, agentId, worktreePath: worktree?.path,
-      codexEphemeral: input.mode === 'one-shot' && (agent.kind === 'codex' || Boolean(input.conversation)), studio: studio !== null });
+      codexEphemeral: input.mode === 'one-shot' && (agent.kind === 'codex' || Boolean(conversation)), studio: studio !== null });
     let finalFile: { directory: string; path: string } | null = null;
     try {
       if (prompt) {
@@ -489,8 +497,8 @@ export class SessionRunner {
       args = [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent), ...codexNarrow,
         ...(teamEnv.BRANCHLOOM_TEAM_URL && agent.kind === 'codex' ? teamCodexArgs(teamEnv) : []),
         ...(onlyReads && !finalFile
-          ? buildAgentArgs(readOnlyAgent(agent), prompt, input.mode ?? 'interactive', undefined, launchOverrides, undefined, false, input.conversation)
-          : buildAgentArgs(commands ? commandAgent(agent, commands, this.store.worktreeBase, { studio: studio !== null, links: worktree ? sharedFolders(this.store, card.id, project.path) : [] }) : agent, prompt, input.mode ?? 'interactive', finalFile?.path, launchOverrides, codexAccess, withoutHelpers, input.conversation))];
+          ? buildAgentArgs(readOnlyAgent(agent), prompt, input.mode ?? 'interactive', undefined, launchOverrides, undefined, false, conversation)
+          : buildAgentArgs(commands ? commandAgent(agent, commands, this.store.worktreeBase, { studio: studio !== null, links: worktree ? sharedFolders(this.store, card.id, project.path) : [] }) : agent, prompt, input.mode ?? 'interactive', finalFile?.path, launchOverrides, codexAccess, withoutHelpers, conversation))];
       // A terminal on Windows would only end with the number 206.
       refuseSurplus(commandLineSurplus(launcher.executable, args));
     } catch (error) {
@@ -537,12 +545,13 @@ export class SessionRunner {
       // Missing CLIs, nonzero exits and uncertain outcomes never enter retry.
       throw new AgentSpawnError(error instanceof Error ? error.message : String(error));
     }
-    this.attachProcess(row, child, { executable: launcher.executable, cwd: worktree?.cwd ?? project.path }, leavesFinalMessage(agent.kind, input.mode) ? agent.kind === 'codex' ? 'codex-json' : streamsClaude(args) ? 'claude-json' : 'answer' : 'terminal', Boolean(input.conversation), Boolean(commands));
+    this.attachProcess(row, child, { executable: launcher.executable, cwd: worktree?.cwd ?? project.path }, leavesFinalMessage(agent.kind, input.mode) ? agent.kind === 'codex' ? 'codex-json' : streamsClaude(args) ? 'claude-json' : 'answer' : 'terminal', Boolean(conversation), Boolean(commands));
     this.sessionCheckoutKeys.set(row.id, checkoutKey);
     const mode = input.mode ?? 'interactive';
     const savedOnly = input.prompt === undefined && !input.stage && !input.earlier && !input.handoff && !input.review;
     const has = (...ids: StartPartId[]) => parts.some((part) => ids.includes(part.id));
-    const sources: RunSource[] = !prompt ? [] : goesOn ? [agent.kind === 'claude' ? 'claude-resume-id' : 'codex-resume-id'] : [savedOnly ? 'card-text' : 'manual-prompt'];
+    const sources: RunSource[] = !prompt ? []
+      : goesOn ? [agent.kind === 'claude' ? 'claude-resume-id' : 'codex-resume-id'] : written ? ['claude-resume-id', 'manual-prompt'] : [savedOnly ? 'card-text' : 'manual-prompt'];
     if (has('area', 'next-step')) sources.push('saved-card-plan');
     if (taskRevision) sources.push('task-revision');
     if (has('wireframe')) sources.push('approved-wireframe');
@@ -563,7 +572,10 @@ export class SessionRunner {
       recordSessionLaunch(this.store, { sessionId: row.id, agentName: agent.name, agentKind: agent.kind, mode,
         configuredModel: launchOverrides.model ?? agent.model, configuredEffort: launchOverrides.effort,
         profileArgumentCount: agent.args.length, sources, ...(memory ? { memory: memory.receipt } : {}), promptDelivery, git: runGit });
-      if (prompt && !goesOn) recordSessionStartPackage(this.store, row.id, { characters, parts, left });
+      if (prompt && !goesOn) {
+        recordSessionStartPackage(this.store, row.id, { characters, parts, left });
+        if (conversation) recordTold(this.store, row.id, card.id, start.drafts);
+      }
       if (input.directCardStart === true && mode === 'one-shot' && agent.kind === 'codex' && !input.readOnly) {
         try { reserveDirectAutoReview(this.store, row.id); }
         catch { /* An optional route can fail closed without losing the real CLI launch. */ }
@@ -851,7 +863,7 @@ export class SessionRunner {
     const child = this.processes.get(input.sessionId);
     if (!child || this.store.session(input.sessionId).state !== 'running') throw new Error('Session is not running');
     if (!input.text.trim() || input.text.length > 10_000 || /\0/.test(input.text)) throw new Error('Message must be 1-10000 characters');
-    refuseDuringSetup(this.store.session(input.sessionId).output);
+    refuseDuringSetup(this.store.db, input.sessionId);
     this.submit(input.sessionId, child, input.text);
     this.unsentInput.delete(input.sessionId);
     this.recordCapability(input.sessionId, 'input');

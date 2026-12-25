@@ -40,12 +40,12 @@
   padding: 8px; box-shadow: 0 2px 6px rgb(0 0 0 / 4%);
 }
 .work-field:focus-within { border-color: var(--muted); }
-.work-field #work-message {
+.work-field :is(#work-message, #card-message) {
   border: none; margin: 0; display: block; width: 100%; field-sizing: content; min-height: 48px; max-height: 110px; resize: none; color: var(--text);
   line-height: 1.45; font-size: 14px; padding: 4px 6px; background: transparent; box-shadow: none;
 }
-.work-field:has(#work-message:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
-.work-field #work-message:focus-visible { outline: 2px solid transparent; }
+.work-field:has(:is(#work-message, #card-message):focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+.work-field :is(#work-message, #card-message):focus-visible { outline: 2px solid transparent; }
 .work-toolbar { justify-content: space-between; flex-wrap: wrap; gap: 4px; }
 .work-toolbar .work-send { display: inline-flex; min-height: 32px; min-width: 32px; justify-content: center;
   font-size: 13px; font-weight: 550; gap: 6px; align-items: center; padding: 6px 9px; border-radius: 10px; margin-left: auto; }
@@ -84,3 +84,12 @@
 @media (pointer: coarse) {
   .work-write button:not(.primary-button), .work-toolbar .work-send, .work-links button { min-height: 44px; min-width: 44px; }
 }
+.work-waiting p { background: none; border: 1px dashed var(--border); }
+.work-waiting small button { font: inherit; padding: 0; border: none; background: none; color: var(--text); cursor: pointer; }
+.work-waiting small button svg { vertical-align: -2px; margin-right: 4px; }
+.work-thread.on-card { flex: none; --work-inset: 0px; background: none; }
+.on-card .work-thread-log { flex: none; max-height: 420px; padding-block: 0; margin-inline-end: -12px; padding-inline-end: 12px; }
+.on-card .work-thread-log > * { max-width: none; }
+.on-card .work-thread-log > :first-child { margin-top: 0; }
+.on-card .work-write { max-width: none; max-height: none; overflow: visible; padding-block: 12px 4px; }
+.on-card .work-field #card-message { max-height: 220px; }

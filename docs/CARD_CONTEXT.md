@@ -14,7 +14,7 @@ Doku-Adressen müssen HTTPS ohne eingebettete Zugangsdaten und mit einem öffent
 
 ## Was der Agent beim Start bekommt
 
-Jeder neue Kartenstart gibt denselben Startauftrag mit, egal ob er aus dem Kartenfenster, einer Spalte, der Warteschlange, einem Workflow, dem Kartengespräch oder einem [Agentenwechsel](AGENT_HANDOFF.md) kommt. Leere Teile fehlen samt Überschrift, und jede Angabe steht nur einmal darin.
+Jeder neue Kartenstart gibt denselben Startauftrag mit, egal ob er aus dem Kartenfenster, einer Spalte, der Warteschlange, einem Workflow, dem Kartengespräch oder einem [Agentenwechsel](AGENT_HANDOFF.md) kommt. Leere Teile fehlen samt Überschrift, und jede Angabe steht nur einmal darin. Schreibst du Claude Code an der Karte [weiter](CARD_CONVERSATION.md), kennt es den Auftrag schon und bekommt nur, was neu ist.
 
 - Immer ganz dabei: Titel, Beschreibung, dein eigener Text für diesen Start, alle [Abnahmekriterien](CARD_ACCEPTANCE.md), der geplante nächste Schritt und bei einem [Workflow](WORKFLOW_STEPS.md) der aktuelle Schritt.
 - Wenn vorhanden: Bereich und Labels, die größere Karte, zu der diese gehört, die [Ergebnisse der Vorgängerkarten](RUN_HANDOFF.md#wenn-eine-andere-karte-darauf-aufbaut), die [Übergabe](RUN_HANDOFF.md) des letzten Laufs dieser Karte, der Grund einer [Auftragsänderung](TASK_REVISIONS.md) seit dem letzten Lauf, offene Diff-Kommentare und fehlgeschlagene Browser-Prüfungen zum aktuellen Stand, bis zu fünf deiner Antworten auf Fragen von Agenten, bis zu 20 Kontextbezüge, bis zu zehn [Projektregeln](REVIEW_RULES.md) und Notizen vom [Whiteboard](WHITEBOARD.md), die mehr sagen als die Karte.

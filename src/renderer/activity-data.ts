@@ -1,4 +1,4 @@
-import { claudeSetup } from '../shared/claude-setup';
+import { terminalSetup } from '../shared/claude-setup';
 import { isQueueRoute } from '../shared/queue-route';
 import { agentCaption, type AgentCaption } from './agent-caption';
 import type { AgentPreset, Card, ProjectSnapshot, Session, Workflow } from '../shared/types';
@@ -35,7 +35,7 @@ export function sessionDuration(session: Session, now: number): number | null {
 }
 
 export function sessionStatus(session: Session, interrupted = false): { status: ActivityStatus; label: string } {
-  if (session.state === 'running') return { status: 'running', label: claudeSetup(session.output) ? 'Wartet auf dich' : 'Läuft' };
+  if (session.state === 'running') return { status: 'running', label: terminalSetup(session) ? 'Wartet auf dich' : 'Läuft' };
   if (interrupted) return { status: 'attention', label: 'Unterbrochen' };
   if (session.limitWait) return { status: 'paused', label: 'Wartet' };
   if (session.state === 'failed' || (session.state === 'exited' && session.exitCode !== null && session.exitCode !== 0)) return { status: 'attention', label: 'Fehlgeschlagen' };
