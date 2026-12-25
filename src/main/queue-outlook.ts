@@ -1,6 +1,7 @@
 import type { BegunQueueCard, QueueCardWait, QueueOutlook, QueueWaiting } from '../shared/queue-cards';
 import { queueWorkflowIds } from '../shared/queue-cards';
 import type { Card, Workflow } from '../shared/types';
+import { waitedNeeds } from './card-needs';
 import { deviceRunLimit } from './device-runs';
 import { cardRunGate } from './parallel-runs';
 import { queueMissingCode, type QueueMissingCode } from './queue-git-dependencies';
@@ -41,10 +42,11 @@ export function begunQueueCards(store: StudioStore, projectId: string): BegunQue
 
 function waitsFor(store: StudioStore, cardId: string, code: QueueMissingCode[]): QueueCardWait[] {
   const missing = new Map<string, QueueCardWait['state']>(code.map(({ cardId: id, reason }) => [id, reason === 'apart' || reason === 'uncommitted' || reason === 'held' ? 'result' : reason]));
-  return cardRunGate(store, cardId).dependencies.flatMap((item): QueueCardWait[] => {
+  const needed = (waitedNeeds(store.db, [cardId]).get(cardId) ?? []).map((title): QueueCardWait => ({ title, state: 'material' }));
+  return [...needed, ...cardRunGate(store, cardId).dependencies.flatMap((item): QueueCardWait[] => {
     const state = item.status === 'blocked' ? item.hand ? 'release' : 'open' : missing.get(item.prerequisiteCardId);
     return state ? [{ title: item.prerequisiteTitle, state }] : [];
-  });
+  })];
 }
 
 /** The first free cards, and the first ones that the queue leaves in To Do because they wait for others. */

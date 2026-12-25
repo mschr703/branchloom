@@ -1,28 +1,30 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
-import { Check, ChevronLeft, ChevronRight, Download, Trash2, X } from 'lucide-react';
-import { CREATION_WORDS, ICONS_WANTED, type Creation, type CreationScope, type Drawing } from '../../shared/creations';
+import { Check, ChevronLeft, ChevronRight, Download, Pencil, Plus, Trash2, Upload, X } from 'lucide-react';
+import { CREATION_WORDS, ICONS_WANTED, type CardNeed, type Creation, type CreationScope, type Drawing } from '../../shared/creations';
 import type { AgentPreset } from '../../shared/types';
+import { aimCreation, useCreationAim } from '../creation-aim';
 import { creationPhrases } from '../creations-language';
 import { reducedMotion } from '../motion';
 import { sendsMessage } from '../shortcuts';
 import { useCreations } from '../use-creations';
 import { ConversationAgentSetup } from './ConversationAgentSetup';
-import { CreationDetail, type CardChoice } from './CreationDetail';
+import { CreationDetail, useCardChoices, type CardChoice } from './CreationDetail';
+import { CreationThing, DrawingImage, kindIcons, SoundButton } from './CreationThing';
 import type { AgentOffer } from './IdeaAgentSetup';
 import './idea-composer.css';
 import './creations.css';
 
-interface Props { scope: CreationScope; /** Missing in a team, where they are read when somebody wants to choose one. */ cards?: readonly CardChoice[]; onOpenCard?: (cardId: string) => void; onOpenAgents?: () => void }
-/** Only ever as a picture. Inside of the page a drawing could do more. */
-export const DrawingImage = ({ svg, name }: { svg: string; name: string }) => <img src={`data:image/svg+xml,${encodeURIComponent(svg)}`} alt={name} draggable={false} />;
+interface Props { scope: CreationScope; /** The team that works on this project of mine. */ host?: string; /** Missing in a team, where they are read when somebody wants to choose one. */ cards?: readonly CardChoice[]; onOpenCard?: (cardId: string) => void; onOpenAgents?: () => void }
 
 /** One field, a few suggestions, and what the project keeps. */
 export function CreationStudio(props: Props) { return <Studio key={JSON.stringify(props.scope)} {...props} />; }
 
-function Studio({ scope, cards, onOpenCard, onOpenAgents }: Props) {
-  const t = creationPhrases.useText(), creations = useCreations(scope), { view, error, busy, asking, run } = creations;
+const NEEDS_SHOWN = 5;
+function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
+  const t = creationPhrases.useText(), creations = useCreations(scope, host), { view, error, busy, asking, run } = creations;
   const [words, setWords] = useState(''), [change, setChange] = useState(''), [at, setAt] = useState<number>(), [picked, setPicked] = useState<Drawing>(), [open, setOpen] = useState<string>();
   const [agents, setAgents] = useState<AgentPreset[]>([]), [chosen, setChosen] = useState(false), [offer, setOffer] = useState<AgentOffer<unknown> | null>();
+  const aim = useCreationAim(scope.projectId), [placed, setPlaced] = useState<{ cardId: string; title: string; name: string }>(), [playError, setPlayError] = useState<unknown>(), [allNeeds, setAllNeeds] = useState(false);
   const page = useRef<HTMLElement>(null), field = useRef<HTMLTextAreaElement>(null), flight = useRef<{ id: string; from: DOMRect }>(undefined), wrote = useRef(false), improving = useRef(false), sent = useRef<{ words: string; basis?: string; last?: string }>(undefined);
   useEffect(() => {
     let live = true;
@@ -42,6 +44,17 @@ function Studio({ scope, cards, onOpenCard, onOpenAgents }: Props) {
   const index = Math.min(at ?? rounds.length - 1, rounds.length - 1), round = rounds[index], collection = view?.collection ?? [];
   const inCollection = picked && collection.find(({ id }) => id === picked.id), detail = collection.find(({ id }) => id === open);
 
+  const missing = (view?.needs ?? []).filter(need => !need.creationId), cards = useCardChoices(scope, here, missing.length > 0 || open !== undefined), titles = new Map(cards?.map(card => [card.id, card.title]));
+  /** Somebody comes from a card. What is missing there is already in the field. */
+  useEffect(() => {
+    if (!aim) return;
+    setPlaced(undefined); setOpen(undefined); setPicked(undefined); setWords(aim.name);
+    if (view) creations.look();
+    field.current?.focus();
+  }, [aim]);
+  // Once its card has it, nothing is made for it any more.
+  const awaits = missing.some(({ id }) => id === aim?.needId), awaited = useRef(false);
+  useEffect(() => { if (awaited.current && !awaits) aimCreation(undefined); awaited.current = awaits; }, [awaits]);
   /** Without new suggestions the words come back, ready for another try. */
   useEffect(() => {
     const { current } = sent;
@@ -63,6 +76,7 @@ function Studio({ scope, cards, onOpenCard, onOpenAgents }: Props) {
   const text = picked ? change : words, write = picked ? setChange : setWords, ready = !asking && !busy && !view.paused && Boolean(text.trim()) && (chosen || Boolean(offer));
   const draw = async () => {
     if (!ready) return;
+    setPlaced(undefined);
     wrote.current = true; sent.current = { words: text, basis: picked?.id, last };
     if (await run({ action: 'draw', words: text, ...(picked && { basis: picked.id }), language: t.language }, async () => { if (!chosen) await offer!.take(); })) write('');
     else wrote.current = false;
@@ -75,10 +89,21 @@ function Studio({ scope, cards, onOpenCard, onOpenAgents }: Props) {
     if (from) flight.current = { id: icon.id, from };
     if (!await run({ action: 'keep', creationId: icon.id })) flight.current = undefined;
   };
-  const question = t(picked ? 'Was soll daran anders sein?' : 'Welches Icon brauchst du?'), failure = error ?? view.failure;
+  /** From a suggestion to the card that asked for it, in one step. */
+  const place = async (icon: Drawing) => {
+    const { cardId, needId, title } = aim!;
+    if (!inCollection && !await run({ action: 'keep', creationId: icon.id }) || !await run({ action: 'hangCreation', creationId: icon.id, cardId, on: true, needId })) return;
+    setPlaced({ cardId, title, name: icon.name }); setPicked(undefined); aimCreation(undefined);
+  };
+  const aimAt = ({ cardId, id: needId, kind, name }: CardNeed) => aimCreation({ projectId: scope.projectId, cardId, needId, kind, name, title: titles.get(cardId) ?? '' });
+  const question = t(picked ? 'Was soll daran anders sein?' : 'Welches Icon brauchst du?'), failure = error ?? playError ?? view.failure;
 
   return <section ref={page} className="creation-studio" aria-label={t('Erstellen')}>
     <div className="creation-columns"><div className="creation-work">
+    {(aim || placed) && <p className="creation-aim" role="status" data-done={!aim || undefined}>
+      <span>{aim ? t('Für „{0}“: {1}', aim.title, aim.name) : t('„{0}“ hängt jetzt an „{1}“.', placed!.name, placed!.title)}</span>
+      {onOpenCard && <button type="button" className="text-button" onClick={() => onOpenCard((aim ?? placed)!.cardId)}>{t('Zur Karte')}</button>}
+      <button type="button" className="icon-button" aria-label={t(aim ? 'Nicht mehr für diese Karte' : 'Schließen')} title={t(aim ? 'Nicht mehr für diese Karte' : 'Schließen')} onClick={() => { if (aim) aimCreation(undefined); else setPlaced(undefined); }}><X size={14} aria-hidden /></button></p>}
     <form className="ideas-ask creation-ask" onSubmit={event => { event.preventDefault(); void draw(); }}>
       <div className="creation-words">
         {picked && <span className="creation-basis" key={picked.id}><DrawingImage {...picked} />
@@ -111,24 +136,33 @@ function Studio({ scope, cards, onOpenCard, onOpenAgents }: Props) {
         <span className="creation-wish"><bdi>{round.wish}</bdi>{round.change && <> · <bdi>{round.change}</bdi></>}</span>
         {picked && round.icons.some(({ id }) => id === picked.id) ? <span className="creation-choose">
           <button type="button" className="icon-button" aria-label={t('Als PNG speichern')} title={t('Als PNG speichern')} disabled={busy} onClick={() => void creations.save(picked.id, 'png')}><Download size={16} aria-hidden /></button>
-          {inCollection ? <button type="button" className="primary-button" disabled={busy} onClick={() => setOpen(picked.id)}>{t('An Karte hängen')}</button>
+          {aim && view.may && !view.unsupported ? <button type="button" className="primary-button" disabled={busy} onClick={() => void place(picked)}>{t('An die Karte hängen')}</button> : inCollection ? <button type="button" className="primary-button" disabled={busy} onClick={() => setOpen(picked.id)}>{t('An Karte hängen')}</button>
             : view.may && !view.unsupported && <button type="button" className="primary-button" disabled={busy} onClick={() => void keep(picked)}>{t('In die Sammlung')}</button>}</span>
           : <button type="button" className="icon-button" aria-label={t('Vorschläge verwerfen')} title={t('Vorschläge verwerfen')} disabled={busy} onClick={() => void run({ action: 'forget', roundId: round.id })}><Trash2 size={16} aria-hidden /></button>}
       </div>
     </div>}
     </div>
+    <div className="creation-side">
+    {missing.length > 0 && <section className="creation-missing" aria-label={t('Fehlt noch')}><h3>{t('Fehlt noch')}</h3>
+      <ul>{(allNeeds ? missing : missing.slice(0, NEEDS_SHOWN)).map(need => { const Sign = kindIcons[need.kind], title = titles.get(need.cardId) ?? ''; return <li key={need.id} data-aimed={need.id === aim?.needId || undefined}>
+        <button type="button" title={need.place && t('Platzhalter in {0}', need.place)} disabled={!onOpenCard} onClick={() => onOpenCard?.(need.cardId)}><Sign size={16} aria-hidden /><span><b>{need.name}</b><small>{title}</small></span></button>
+        {view.may && need.kind === 'icon' && <button type="button" className="icon-button" disabled={asking} aria-label={t('„{0}“ zeichnen lassen', need.name)} title={t('Zeichnen lassen')} onClick={() => aimAt(need)}><Pencil size={14} aria-hidden /></button>}
+        {view.may && <button type="button" className="icon-button" disabled={busy} aria-label={t('Datei für „{0}“ wählen', need.name)} title={t('Datei wählen')} onClick={() => void creations.add({ kind: need.kind, cardId: need.cardId, needId: need.id })}><Upload size={14} aria-hidden /></button>}</li>; })}</ul>
+      {missing.length > NEEDS_SHOWN && !allNeeds && <button type="button" className="text-button" onClick={() => setAllNeeds(true)}>{t('Alle {0} zeigen', missing.length)}</button>}
+    </section>}
     <section className="creation-collection" aria-label={t('Sammlung')}>
-        <h3>{t('Sammlung')}</h3>
-        {view.unsupported ? <p className="creation-note">{t('Der Teamserver kennt diese Sammlung noch nicht. Speichere das Icon so lange als Datei.')}</p> : collection.length ? <ul>{[...collection].reverse().map(item => <li key={item.id} data-creation={item.id}><Kept item={item} t={t} onOpen={() => setOpen(item.id)} /></li>)}</ul>
+        <header><h3>{t('Sammlung')}</h3>{view.may && !view.unsupported && <button type="button" className="icon-button" disabled={busy} aria-label={t('Datei hinzufügen')} title={t('Datei hinzufügen')} onClick={() => void creations.add()}><Plus size={16} aria-hidden /></button>}</header>
+        {view.unsupported ? <p className="creation-note">{t('Der Teamserver kennt diese Sammlung noch nicht. Speichere das Icon so lange als Datei.')}</p> : collection.length ? <ul>{[...collection].reverse().map(item => <li key={item.id} data-creation={item.id}><Kept scope={scope} item={item} t={t} onOpen={() => setOpen(item.id)} />
+          {item.kind === 'sound' && item.here && <SoundButton scope={scope} item={item} onError={setPlayError} />}</li>)}</ul>
           : view.may && <p className="creation-note">{t('Was du aufnimmst, liegt hier für alle Karten bereit.')}</p>}
         {!view.may && !view.unsupported && <p className="creation-note">{t('Aufnehmen kann, wer hier Agenten starten oder Karten verwalten darf.')}</p>}
-    </section></div>
-    {detail && <CreationDetail key={detail.id} {...{ scope, cards, creations, returnTo, onOpenCard }} item={detail} may={view.may} onClose={() => setOpen(undefined)} onImprove={detail.svg ? () => improve({ id: detail.id, name: detail.name, svg: detail.svg! }) : undefined} />}
+    </section></div></div>
+    {detail && <CreationDetail key={detail.id} {...{ scope, cards, needs: missing, creations, returnTo, onOpenCard }} item={detail} may={view.may} onClose={() => setOpen(undefined)} onImprove={detail.svg ? () => improve({ id: detail.id, name: detail.name, svg: detail.svg! }) : undefined} />}
   </section>;
 }
 
-function Kept({ item, t, onOpen }: { item: Creation; t: ReturnType<typeof creationPhrases.useText>; onOpen(): void }) {
+function Kept({ scope, item, t, onOpen }: { scope: CreationScope; item: Creation; t: ReturnType<typeof creationPhrases.useText>; onOpen(): void }) {
   const cards = item.cards.length ? t('Hängt an {0} {0|Karte|Karten}', item.cards.length) : undefined;
   return <button type="button" aria-haspopup="dialog" aria-label={item.name} title={cards} onClick={onOpen}>
-    <span className="creation-field">{item.svg && <DrawingImage svg={item.svg} name="" />}{cards && <b aria-label={cards}>{item.cards.length}</b>}</span><bdi>{item.name}</bdi></button>;
+    <span className="creation-field"><CreationThing scope={scope} item={item} />{cards && <b aria-label={cards}>{item.cards.length}</b>}</span><bdi>{item.name}</bdi></button>;
 }

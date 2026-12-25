@@ -83,6 +83,7 @@ import { CardFeedback } from './CardFeedback';
 import { CardPictures } from './ResultPictures';
 import { CardBlocks } from './CardBlocks';
 import { CardStyle } from './CardStyle';
+import { aimCreation } from '../creation-aim';
 import { CardCreations } from './CardCreations';
 import { useTeamCardPreview } from './TeamCardPreview';
 import { TeamDescriptionHistory } from './TeamDescriptionHistory';
@@ -1182,7 +1183,8 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
           <CardFeedback cardId={selected.id} workspaceId={workspaceId} />
           {ownMemberId && !selected.completedAt && !rights.archived && <CardStyle projectId={projectId} team={{ workspaceId, expectedMemberId: ownMemberId }} cardId={selected.id}
             mayChange={(rights.canStartAgent || rights.canManageTask) && !offline} />}
-          {ownMemberId && !selected.completedAt && !rights.archived && <CardCreations projectId={projectId} team={{ workspaceId, expectedMemberId: ownMemberId }} cardId={selected.id} />}
+          {ownMemberId && !selected.completedAt && !rights.archived && <CardCreations projectId={projectId} team={{ workspaceId, expectedMemberId: ownMemberId }} cardId={selected.id} title={selected.title}
+            onCreate={aimCreation} onBuild={rights.canStartAgent && !offline ? showExecution : undefined} />}
           {ownMemberId && !selected.completedAt && !rights.archived && rights.canStartAgent && <CardBlocks projectId={projectId} team={{ workspaceId, expectedMemberId: ownMemberId }} cardId={selected.id}
             title={selected.title} revision={selected.revision} offline={offline} />}
           {!selected.reviewSource && selected.nextStep && <div className="remote-card-next">

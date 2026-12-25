@@ -2,8 +2,16 @@ import { readIcon } from './icon-svg';
 import type { StyleScope } from './project-style';
 import type { AdvisoryUsage } from './usage';
 
-/** What a project can have made for it. Pictures, sounds and models follow with a provider of their own. */
-export type CreationKind = 'icon';
+/** Icons are drawings that an agent can make. The others are files that somebody made. */
+export const creationKinds = ['icon', 'picture', 'sound', 'model'] as const;
+export type CreationKind = typeof creationKinds[number];
+export type FileKind = Exclude<CreationKind, 'icon'>;
+/** What such a file may end with. Programs and archives are not among them. */
+export const creationEndings: Record<FileKind, readonly string[]> = {
+  picture: ['png', 'jpg', 'jpeg', 'webp'], sound: ['mp3', 'ogg', 'wav', 'flac'], model: ['glb', 'fbx', 'obj', 'rbxm', 'rbxmx', 'blend'],
+};
+export const CREATION_FILE_SIZE = 25 * 1024 * 1024;
+export const CREATION_FILE_NAME = 120;
 export const CREATION_WORDS = 200;
 export const CREATION_NAME = 40;
 /** How many a project keeps, how many of them hang on cards, and how many one answer carries over the network. */
@@ -13,6 +21,12 @@ export const CREATIONS_AT_ONCE = 6;
 /** Earlier suggestions that stay on this device. */
 export const CREATION_ROUNDS = 20;
 export const ICONS_WANTED = 4;
+/** What can be missing on one card and in a project, and how many placeholders one run may name. */
+export const NEEDS_CARD = 20;
+export const NEEDS_MOST = 200;
+export const NEEDS_FOUND = 12;
+export const NEED_NAME = 60;
+export const NEED_PLACE = 200;
 
 export type CreationScope = StyleScope;
 /** `id` is the name it keeps when the person puts it into the collection. */
@@ -27,13 +41,18 @@ export interface CreationRound {
   icons: Drawing[];
   usage?: AdvisoryUsage;
 }
+/** A file stays on the device where somebody added it. Everybody else only learns what it is. */
+export interface CreationFile { file: string; size: number; sha256: string }
 /** Something the project keeps. */
 export interface Creation {
   id: string;
   kind: CreationKind;
   name: string;
-  /** Missing while the team server could not send it. */
+  /** The drawing of an icon. Missing while the team server could not send it. */
   svg?: string;
+  file?: CreationFile;
+  /** The file lies on this device. */
+  here?: true;
   /** Cards whose agents get it. */
   cards: string[];
   /** Who put it there, in a team. */
@@ -41,6 +60,26 @@ export interface Creation {
   /** This person may rename and remove it. */
   mine: boolean;
 }
+/** Something a card needs and does not have yet. Once it is there it stays until a run has put it in. */
+export interface CardNeed {
+  id: string;
+  cardId: string;
+  kind: CreationKind;
+  name: string;
+  /** The agent waits for it. Otherwise it goes on with a placeholder. */
+  wait: boolean;
+  /** An agent named it at the end of its run. */
+  reported?: true;
+  /** Where the placeholder of an agent is. */
+  place?: string;
+  /** What takes its place. */
+  creationId?: string;
+  /** Who said so, in a team. */
+  by?: string;
+}
+export interface FoundNeed { kind: CreationKind; name: string; place?: string }
+/** What the agent of a run got, as it was at the start. */
+export interface BuiltNeed { needId: string; creationId: string }
 export interface CreationsView {
   projectId: string;
   /** Whether this person can put something into the collection and hang it on cards. */
@@ -49,16 +88,25 @@ export interface CreationsView {
   /** The team server does not know a collection yet. */
   unsupported?: true;
   collection: Creation[];
+  needs: CardNeed[];
   /** The latest round comes last. */
   rounds: CreationRound[];
   asking?: { wish: string; change?: string };
   failure?: string;
 }
 export type CreationChange =
-  | { action: 'keepCreation'; creationId: string; kind: CreationKind; name: string; svg: string }
+  | { action: 'keepCreation'; creationId: string; kind: 'icon'; name: string; svg: string }
+  | { action: 'keepCreation'; creationId: string; kind: FileKind; name: string; file: CreationFile }
   | { action: 'renameCreation'; creationId: string; name: string }
   | { action: 'removeCreation'; creationId: string }
-  | { action: 'hangCreation'; creationId: string; cardId: string; on: boolean };
+  /** With `needId` it is what that card was waiting for. */
+  | { action: 'hangCreation'; creationId: string; cardId: string; on: boolean; needId?: string };
+export type NeedChange =
+  | { action: 'addNeed'; needId: string; cardId: string; kind: CreationKind; name: string; wait: boolean }
+  | { action: 'changeNeed'; needId: string; wait: boolean }
+  | { action: 'removeNeed'; needId: string }
+  /** After a run: the placeholders it left, and what it has put in. */
+  | { action: 'reportNeeds'; cardId: string; found: FoundNeed[]; built: BuiltNeed[] };
 export type CreationCall = CreationScope & (
   | { action: 'read' }
   /** With a basis, a suggestion or something from the collection, the words say what should be different about it. */
@@ -67,14 +115,23 @@ export type CreationCall = CreationScope & (
   | { action: 'forget'; roundId: string }
   | { action: 'keep'; creationId: string }
   | Exclude<CreationChange, { action: 'keepCreation' }>);
-/** With `creationId` it is taken off this card. */
-export type CardCreationsCall = CreationScope & { cardId: string; creationId?: string };
+export type CardMaterialChange = { action: 'hangCreation'; creationId: string; on: boolean; needId?: string } | { action: 'addNeed'; kind: CreationKind; name: string; wait: boolean }
+  | Extract<NeedChange, { action: 'changeNeed' | 'removeNeed' }>;
+export type CardCreationsCall = CreationScope & { cardId: string; change?: CardMaterialChange };
 export interface CardCreations {
-  /** Whether this person may take something off the card. */
+  /** Whether this person may change what the agent of this card gets. */
   may: boolean;
-  items: Drawing[];
+  /** The team server cannot do this yet. */
+  unsupported?: true;
+  items: Omit<Creation, 'cards' | 'mine'>[];
+  needs: CardNeed[];
+  /** What was just added, so that the next step can go on with it. */
+  needId?: string;
 }
-export type CreationFileCall = CreationScope & { creationId: string; format: 'png' | 'svg' };
+export type CreationFormat = 'png' | 'svg' | 'file';
+export type CreationFileCall = CreationScope & { creationId: string; format: CreationFormat };
+/** The person chooses a file. With a card it hangs there right away, with a need it is what was missing. `creationId` puts the same file on this device as well. */
+export type AddCreationFileCall = CreationScope & { kind?: CreationKind; name?: string; cardId?: string; needId?: string; creationId?: string };
 
 /** What a team server says about the collection of a project. */
 export interface SharedCreations {
@@ -82,16 +139,26 @@ export interface SharedCreations {
   items: Creation[];
   /** The pictures that were asked for by name. */
   pictures: { id: string; svg: string }[];
+  /** Unknown to an older server. */
+  needs?: CardNeed[];
 }
-export type TeamCreationsRequest = { projectId: string; workspaceId: string; expectedMemberId: string } & (CreationChange | { action: 'creations'; pictures: string[] });
-export const creationActions = ['creations', 'keepCreation', 'renameCreation', 'removeCreation', 'hangCreation'] as const;
+export type TeamCreationsRequest = { projectId: string; workspaceId: string; expectedMemberId: string } & (CreationChange | NeedChange | { action: 'creations'; pictures: string[] });
+export const needActions = ['addNeed', 'changeNeed', 'removeNeed', 'reportNeeds'] as const;
+export const creationActions = ['creations', 'keepCreation', 'renameCreation', 'removeCreation', 'hangCreation', ...needActions] as const;
 
-export const CREATION_GONE = 'Dieses Icon gibt es nicht mehr.';
+export const CREATION_GONE = 'Das gibt es in der Sammlung nicht mehr.';
 export const CREATION_CARD_GONE = 'Diese Karte gibt es nicht mehr.';
-export const CREATIONS_FULL = `Mehr als ${CREATIONS_MOST} Icons passen nicht in die Sammlung. Entferne zuerst eines.`;
-export const CREATION_LINKS_FULL = 'An den Karten hängen schon sehr viele Icons. Nimm zuerst welche ab.';
+export const CREATIONS_FULL = `Mehr als ${CREATIONS_MOST} Stück passen nicht in die Sammlung. Entferne zuerst etwas.`;
+export const CREATION_LINKS_FULL = 'An den Karten hängt schon sehr viel. Nimm zuerst etwas ab.';
+export const NEED_GONE = 'Das fehlt an der Karte nicht mehr.';
+export const NEEDS_FULL = `Mehr als ${NEEDS_CARD} Sachen können an einer Karte nicht fehlen. Entferne zuerst etwas.`;
+export const NEED_OTHER = 'Das passt nicht zu dem, was hier fehlt.';
 /** Refusals that a team server may give in these very words. */
-export const creationAnswers: readonly unknown[] = [CREATION_GONE, CREATION_CARD_GONE, CREATIONS_FULL, CREATION_LINKS_FULL];
+export const creationAnswers: readonly unknown[] = [CREATION_GONE, CREATION_CARD_GONE, CREATIONS_FULL, CREATION_LINKS_FULL, NEED_GONE, NEEDS_FULL, NEED_OTHER];
+/** Why no agent starts on a card that waits for something. */
+export const needsMissing = (names: readonly string[]) => `Es fehlt noch: ${names.map(name => `„${name}“`).join(', ')}. Gib es der Karte unter „Material“ oder lass den Agenten dort mit einem Platzhalter anfangen.`;
+/** An icon can also come as a picture that somebody made. */
+export const fitsNeed = (need: CreationKind, kind: CreationKind) => need === kind || need === 'icon' && kind === 'picture' || need === 'picture' && kind === 'icon';
 
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 export const isCreationId = (value: unknown): value is string => typeof value === 'string' && UUID.test(value);
@@ -105,16 +172,36 @@ export function creationLine(value: unknown, most: number): string {
   return text;
 }
 
+export const isCreationKind = (value: unknown): value is CreationKind => (creationKinds as readonly unknown[]).includes(value);
+export const fileEnding = (file: string) => file.slice(file.lastIndexOf('.') + 1).toLowerCase();
+/** What kind of file this is, going by its name. */
+export const kindOfFile = (file: string): FileKind | undefined => (Object.keys(creationEndings) as FileKind[]).find(kind => file.includes('.') && creationEndings[kind].includes(fileEnding(file)));
+
+export function checkedFile(value: unknown, kind: FileKind): CreationFile {
+  const { file, size, sha256 } = (value ?? {}) as Partial<CreationFile>;
+  if (creationLine(file, CREATION_FILE_NAME) !== file || /[\\/:*?"<>|]/.test(file) || kindOfFile(file) !== kind || !Number.isInteger(size) || size! < 1 || size! > CREATION_FILE_SIZE
+    || typeof sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(sha256)) throw wrong();
+  return { file, size: size!, sha256 };
+}
+
+function checkedNeed(value: unknown): CardNeed {
+  const need = (value ?? {}) as Partial<CardNeed>;
+  if (!isCreationId(need.id) || !isCreationId(need.cardId) || !isCreationKind(need.kind) || typeof need.wait !== 'boolean' || need.creationId !== undefined && !isCreationId(need.creationId)
+    || need.by !== undefined && (typeof need.by !== 'string' || need.by.length > 200)) throw wrong();
+  return { id: need.id, cardId: need.cardId, kind: need.kind, name: creationLine(need.name, NEED_NAME), wait: need.wait, ...(need.reported === true && { reported: true as const }),
+    ...(need.place !== undefined && { place: creationLine(need.place, NEED_PLACE) }), ...(need.creationId && { creationId: need.creationId }), ...(need.by && { by: need.by }) };
+}
+
 /** The answer of a team server is read as strictly as a drawing by an agent. */
 export function checkedCreations(value: unknown): SharedCreations {
-  const { may, items, pictures } = (value ?? {}) as Partial<SharedCreations>;
-  if (typeof may !== 'boolean' || !Array.isArray(items) || items.length > CREATIONS_MOST || !Array.isArray(pictures) || pictures.length > CREATIONS_AT_ONCE) throw wrong();
+  const { may, items, pictures, needs } = (value ?? {}) as Partial<SharedCreations>;
+  if (needs !== undefined && (!Array.isArray(needs) || needs.length > NEEDS_MOST) || typeof may !== 'boolean' || !Array.isArray(items) || items.length > CREATIONS_MOST || !Array.isArray(pictures) || pictures.length > CREATIONS_AT_ONCE) throw wrong();
   return { may, items: items.map(item => {
-    if (!item || !isCreationId(item.id) || item.kind !== 'icon' || typeof item.mine !== 'boolean' || !Array.isArray(item.cards) || item.cards.length > CREATION_LINKS || !item.cards.every(isCreationId)
+    if (!item || !isCreationId(item.id) || !isCreationKind(item.kind) || typeof item.mine !== 'boolean' || !Array.isArray(item.cards) || item.cards.length > CREATION_LINKS || !item.cards.every(isCreationId)
       || item.by !== undefined && (typeof item.by !== 'string' || item.by.length > 200)) throw wrong();
-    return { id: item.id, kind: item.kind, name: creationLine(item.name, CREATION_NAME), cards: item.cards, ...(item.by && { by: item.by }), mine: item.mine };
+    return { id: item.id, kind: item.kind, name: creationLine(item.name, CREATION_NAME), cards: item.cards, ...(item.kind !== 'icon' && { file: checkedFile(item.file, item.kind) }), ...(item.by && { by: item.by }), mine: item.mine };
   }), pictures: pictures.map(picture => {
     if (!isCreationId(picture?.id)) throw wrong();
     try { return { id: picture.id, svg: readIcon(picture.svg) }; } catch { throw wrong(); }
-  }) };
+  }), ...(needs && { needs: needs.map(checkedNeed) }) };
 }

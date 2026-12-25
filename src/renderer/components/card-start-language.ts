@@ -21,8 +21,8 @@ export const startPhrases = phraseBook({
   Beschreibung: ['Description', 'Description de la carte', '描述', 'Описание'],
   'Stil fürs Projekt': ['Project style', 'Style du projet', '项目风格', 'Стиль проекта'],
   'Bilder vom Testen': ['Pictures from testing', 'Images des essais', '测试时的图片', 'Снимки при проверке'],
-  'Icons aus der Sammlung': ['Icons from the collection', 'Icônes de la collection', '图标库中的图标', 'Значки из коллекции'],
-  '{0} {0|Icon|Icons}': ['{0} {0|icon|icons}', '{0} {0|icône|icônes}', '{0} 个图标', '{0} {0|значок|значка|значков}'],
+  Material: ['Material', 'Matériel', '素材', 'Материалы'],
+  '{0} Stück': ['{0} {0|item|items}', '{0} {0|élément|éléments}', '{0} 项', '{0} {0|вещь|вещи|вещей}'],
   '{0} {0|Bild|Bilder}': ['{0} {0|picture|pictures}', '{0} {0|image|images}', '{0} 张图片', '{0} {0|снимок|снимка|снимков}'],
   'Frühere Nachrichten': ['Earlier messages', 'Messages précédents', '之前的消息', 'Прежние сообщения'],
   'Dein Text für diesen Start': ['Your text for this start', 'Votre texte pour ce lancement', '你为本次启动写的内容', 'Ваш текст для этого запуска'],
@@ -104,7 +104,7 @@ export const startPhrases = phraseBook({
 });
 
 type Key = keyof typeof startPhrases.book;
-const names = { title: 'Titel', area: 'Bereich und Labels', description: 'Beschreibung', pictures: 'Bilder vom Testen', creations: 'Icons aus der Sammlung', conversation: 'Frühere Nachrichten', 'own-task': 'Dein Text für diesen Start',
+const names = { title: 'Titel', area: 'Bereich und Labels', description: 'Beschreibung', pictures: 'Bilder vom Testen', creations: 'Material', conversation: 'Frühere Nachrichten', 'own-task': 'Dein Text für diesen Start',
   criteria: 'Abnahmekriterien', stage: 'Schritt im Workflow', rework: 'Punkte der Prüfung', 'team-answer': 'Antwort aus dem Team-Chat', 'next-step': 'Geplanter Schritt', split: 'Teil einer größeren Karte',
   predecessors: 'Ergebnisse der Vorgängerkarten', 'missing-code': 'Fehlender Code', previous: 'Früherer Lauf dieser Karte', change: 'Grund der Änderung',
   handoff: 'Übergabe vom letzten Agenten', findings: 'Offene Befunde', answers: 'Deine Antworten', references: 'Dateien, Ordner und Links', blocks: 'Bausteine', rules: 'Projektregeln',
@@ -112,7 +112,7 @@ const names = { title: 'Titel', area: 'Bereich und Labels', description: 'Beschr
   whiteboard: 'Notizen vom Whiteboard', memory: 'Auszüge aus Memory', team: 'Absprachen im Team', review: 'Änderungen zum Prüfen', tools: 'Hinweise zu Werkzeugen', report: 'Bitte um eine Übergabe',
 } as const satisfies Record<StartPartId, Key>;
 /** These say how much there is. Title, description and text of the person count as the task. */
-const counted = { pictures: '{0} {0|Bild|Bilder}', creations: '{0} {0|Icon|Icons}', criteria: '{0} {0|Kriterium|Kriterien}', predecessors: '{0} {0|Vorgängerkarte|Vorgängerkarten}', references: '{0} {0|Datei oder Link|Dateien oder Links}', findings: '{0} {0|offener Befund|offene Befunde}',
+const counted = { pictures: '{0} {0|Bild|Bilder}', creations: '{0} Stück', criteria: '{0} {0|Kriterium|Kriterien}', predecessors: '{0} {0|Vorgängerkarte|Vorgängerkarten}', references: '{0} {0|Datei oder Link|Dateien oder Links}', findings: '{0} {0|offener Befund|offene Befunde}',
   answers: '{0} {0|Antwort|Antworten} von dir', rules: '{0} {0|Projektregel|Projektregeln}', memory: '{0} {0|Auszug|Auszüge} aus Memory',
   skills: '{0} {0|Skill|Skills}', blocks: '{0} {0|Baustein|Bausteine}',
 } as const satisfies Partial<Record<StartPartId, Key>>;

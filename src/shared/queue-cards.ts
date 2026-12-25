@@ -35,9 +35,9 @@ export interface QueueWidth {
 /**
  * `open`: the other card is not finished. `release`: a person finished it and has not let this card go yet.
  * The others say why this card would not find its code: `result`: it is not part of the project yet. `project`: it lies in the project folder
- * without a commit. `behind`: the folder of this card is older. `unknown`: Git cannot tell.
+ * without a commit. `material`: something is missing that its agent has to wait for. `behind`: the folder of this card is older. `unknown`: Git cannot tell.
  */
-export interface QueueCardWait { title: string; state: 'open' | 'release' | 'result' | 'project' | 'behind' | 'unknown' }
+export interface QueueCardWait { title: string; state: 'open' | 'release' | 'result' | 'project' | 'behind' | 'unknown' | 'material' }
 
 /** The first cards in To Do that wait for others. */
 export interface QueueWaiting {

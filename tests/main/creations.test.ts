@@ -28,7 +28,7 @@ it('keeps what was chosen for the project and gives it a name', () => {
   expect(projectCreations(f.store, f.projectId)[0]!.name).toBe('Münze');
   f.change({ action: 'removeCreation', creationId: first });
   expect(projectCreations(f.store, f.projectId).map(({ id }) => id)).toEqual([second]);
-  expect(() => f.change({ action: 'renameCreation', creationId: first, name: 'Münze' })).toThrow('Dieses Icon gibt es nicht mehr.');
+  expect(() => f.change({ action: 'renameCreation', creationId: first, name: 'Münze' })).toThrow('Das gibt es in der Sammlung nicht mehr.');
 });
 
 it('takes the same picture twice without a second entry, and refuses another one under its name', () => {
@@ -47,12 +47,21 @@ it('refuses anything that is no clean drawing with a usable name', () => {
   expect(projectCreations(f.store, f.projectId)).toEqual([]);
 });
 
+it('keeps what somebody made as a note about the file, not the file itself', () => {
+  const f = fixture(), creationId = randomUUID(), file = { file: 'Bumm laut.ogg', size: 20, sha256: 'b'.repeat(64) }, keep = (change: object) => f.change({ action: 'keepCreation', creationId, kind: 'sound', name: 'Bumm', file, ...change });
+  for (const wrong of [{ kind: 'picture' }, { kind: 'video' }, { file: undefined }, ...[{ file: '../bumm.ogg' }, { file: 'C:\\bumm.ogg' }, { file: 'bumm.exe' }, { file: 'ogg' }, { file: ' bumm.ogg' }, { size: 0 }, { size: 25 * 1024 * 1024 + 1 }, { size: 1.5 }, { sha256: 'B'.repeat(64) }].map(part => ({ file: { ...file, ...part } }))])
+    expect(() => keep(wrong)).toThrow('Ungültige Sammlung.');
+  keep({}); keep({});
+  expect(projectCreations(f.store, f.projectId)).toEqual([{ id: creationId, kind: 'sound', name: 'Bumm', file, cards: [], memberId: null }]);
+  expect(creationPictures(f.store, f.projectId, [creationId])).toEqual([]);
+});
+
 it('hangs it on cards of the same project and takes it off again', () => {
   const f = fixture(), id = f.keep(), other = f.keep(star, 'Stern'), shop = f.card('Laden bauen'), map = f.card('Karte bauen');
   for (const cardId of [map, shop, shop]) f.change({ action: 'hangCreation', creationId: id, cardId, on: true });
   f.change({ action: 'hangCreation', creationId: other, cardId: shop, on: true });
   expect(projectCreations(f.store, f.projectId)[0]!.cards).toEqual([map, shop]);
-  expect(cardCreations(f.store, shop)).toEqual([{ id, name: 'Goldmünze', svg: readIcon(coin) }, { id: other, name: 'Stern', svg: readIcon(star) }]);
+  expect(cardCreations(f.store, shop)).toEqual([{ id, kind: 'icon', name: 'Goldmünze', svg: readIcon(coin) }, { id: other, kind: 'icon', name: 'Stern', svg: readIcon(star) }]);
   f.change({ action: 'hangCreation', creationId: id, cardId: shop, on: false });
   expect(cardCreations(f.store, shop).map(({ name }) => name)).toEqual(['Stern']);
   const foreign = f.card('Fremd', f.project('Anderes Beispiel'));
@@ -67,10 +76,10 @@ it('hangs it on cards of the same project and takes it off again', () => {
 it('has an end, for the collection and for what hangs on cards', () => {
   const f = fixture(), first = f.keep(), insert = f.store.db.prepare(`INSERT INTO project_creations (id, project_id, kind, name, content, created_at) VALUES (?, ?, 'icon', 'Icon', ?, '')`);
   for (let index = 0; index < 199; index++) insert.run(randomUUID(), f.projectId, coin);
-  expect(() => f.keep(star, 'Stern')).toThrow('Mehr als 200 Icons passen nicht in die Sammlung. Entferne zuerst eines.');
+  expect(() => f.keep(star, 'Stern')).toThrow('Mehr als 200 Stück passen nicht in die Sammlung. Entferne zuerst etwas.');
   const link = f.store.db.prepare('INSERT INTO creation_cards (creation_id, card_id) VALUES (?, ?)'), cards = Array.from({ length: 501 }, (_, index) => f.card(`Karte ${index}`));
   cards.slice(0, 500).forEach(cardId => link.run(first, cardId));
-  expect(() => f.change({ action: 'hangCreation', creationId: first, cardId: cards[500], on: true })).toThrow('An den Karten hängen schon sehr viele Icons. Nimm zuerst welche ab.');
+  expect(() => f.change({ action: 'hangCreation', creationId: first, cardId: cards[500], on: true })).toThrow('An den Karten hängt schon sehr viel. Nimm zuerst etwas ab.');
   f.change({ action: 'hangCreation', creationId: first, cardId: cards[0], on: true });
   // Everything goes with the project.
   f.store.db.prepare('DELETE FROM projects WHERE id = ?').run(f.projectId);

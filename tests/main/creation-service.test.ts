@@ -12,7 +12,7 @@ import { decideProjectStyle } from '../../src/main/project-style';
 import { removeFolder } from '../../src/main/remove-folder';
 import { StudioStore } from '../../src/main/store';
 import type { PlannerInvocation } from '../../src/main/workflow-planner';
-import type { Creation, CreationScope, CreationsView, SharedCreations } from '../../src/shared/creations';
+import type { CardNeed, Creation, CreationScope, CreationsView, SharedCreations } from '../../src/shared/creations';
 import { readIcon } from '../../src/shared/icon-svg';
 import { emptyStyle } from '../../src/shared/project-style';
 
@@ -30,17 +30,20 @@ function fixture() {
   writeFileSync(join(root, '.env'), 'NEVER_USE_THIS');
   const asked: PlannerInvocation[] = [], answers: (object | string | Error | (() => Promise<object>))[] = [];
   const cloud: CreationScope = { projectId: CLOUD, team: { workspaceId: TEAM, expectedMemberId: MEMBER } };
-  const server = { known: true, may: true, paused: false, items: [] as Creation[], svgs: new Map<string, string>(), broken: false };
+  const server = { known: true, may: true, paused: false, items: [] as Creation[], svgs: new Map<string, string>(), needs: [] as CardNeed[] | undefined, broken: false };
   const teamStyle = vi.fn<CreationParts['remote']['teamStyle']>(async scope => ({ ...scope, workspaceId: TEAM, memberId: MEMBER, projectName: 'Cloudprojekt', paused: server.paused, approved: null,
     style: { revision: 1, card: { ...emptyStyle(), summary: 'Weicher Hafen', revision: 1 }, off: [] }, ...(server.known && { creations: true as const }) }));
   const teamCreations = vi.fn<CreationParts['remote']['teamCreations']>(async (_, change): Promise<SharedCreations> => {
-    if (change.action === 'keepCreation') { server.items.push({ id: change.creationId, kind: 'icon', name: change.name, cards: [], mine: true, by: 'Nora' }); server.svgs.set(change.creationId, change.svg); }
+    if (change.action === 'keepCreation') { server.items.push({ id: change.creationId, kind: change.kind, name: change.name, ...(change.kind !== 'icon' && { file: change.file }), cards: [], mine: true, by: 'Nora' }); if (change.kind === 'icon') server.svgs.set(change.creationId, change.svg); }
+    if (change.action === 'removeCreation') server.items = server.items.filter(({ id }) => id !== change.creationId);
+    if (change.action === 'addNeed') server.needs!.push({ id: change.needId, cardId: change.cardId, kind: change.kind, name: change.name, wait: change.wait });
+    if (change.action === 'hangCreation' && change.needId) server.needs = server.needs!.map(need => need.id === change.needId ? { ...need, creationId: change.creationId } : need);
     if (change.action === 'hangCreation') server.items = server.items.map(item => item.id === change.creationId ? { ...item, cards: change.on ? [change.cardId] : [] } : item);
     if (change.action === 'creations' && change.pictures.length && server.broken) throw new Error('Offline');
-    return { may: server.may, items: server.items.map(item => ({ ...item })), pictures: change.action === 'creations' ? change.pictures.map(id => ({ id, svg: server.svgs.get(id)! })) : [] };
+    return { may: server.may, items: server.items.map(item => ({ ...item })), pictures: change.action === 'creations' ? change.pictures.map(id => ({ id, svg: server.svgs.get(id)! })) : [], ...(server.needs && { needs: [...server.needs] }) };
   });
-  const raster = vi.fn<CreationParts['raster']>(async (svg, side) => Buffer.from(`png ${side} ${svg.length}`)), owner = vi.fn(async () => null);
-  const make = () => new CreationService({ store, remote: { teamStyle, teamCreations }, owner, raster, execute: async call => {
+  const raster = vi.fn<CreationParts['raster']>(async (svg, side) => Buffer.from(`png ${side} ${svg.length}`)), owner = vi.fn(async () => null), changed = vi.fn();
+  const make = () => new CreationService({ store, remote: { teamStyle, teamCreations }, owner, raster, changed, execute: async call => {
     asked.push(call);
     const next = answers.shift();
     if (next === undefined) throw new Error('Unexpected model call');
@@ -51,7 +54,7 @@ function fixture() {
   let service = make();
   const own: CreationScope = { projectId };
   const call = (input: object, scope = own): Promise<CreationsView> => service.handle({ ...scope, ...input } as never);
-  return { root, get store() { return store; }, own, cloud, asked, answers, server, teamStyle, teamCreations, raster, owner, agent, call,
+  return { root, get store() { return store; }, own, cloud, asked, answers, server, teamStyle, teamCreations, raster, owner, changed, agent, call,
     get service() { return service; },
     card: (title: string) => store.createCard({ projectId, columnId: store.snapshot(projectId).columns[0]!.id, title }).id,
     async settled(scope = own) {
@@ -64,7 +67,7 @@ function fixture() {
 
 it('has several icons drawn that fit the project and keeps them as suggestions on this device', async () => {
   const f = fixture();
-  expect(await f.call({ action: 'read' })).toEqual({ projectId: f.own.projectId, may: true, paused: false, collection: [], rounds: [] });
+  expect(await f.call({ action: 'read' })).toEqual({ projectId: f.own.projectId, may: true, paused: false, collection: [], needs: [], rounds: [] });
   decideDesignGuide(f.store, { ...f.own, workspaceId: null, expectedRevision: 0, action: 'save', draft: { text: 'Klare Kanten.', requestScreenshot: false } });
   decideDesignGuide(f.store, { ...f.own, workspaceId: null, expectedRevision: 1, action: 'approve' });
   decideProjectStyle(f.store, { ...f.own, action: 'useStyle', expectedRevision: 0, card: { ...emptyStyle(), summary: 'Warmer Spielzeughafen', colours: [{ hex: '#e8b04a', name: 'Laterne' }] } });
@@ -107,7 +110,7 @@ it('goes on from one of them with the words of the person', async () => {
   f.answers.push(answer(80, 70));
   await f.draw('Stern');
   expect([times(3), f.asked[3]!.stdin.includes('already uses')]).toEqual([1, true]);
-  await expect(f.call({ action: 'draw', words: 'x', language: 'de', basis: CARD })).rejects.toThrow('Dieses Icon gibt es nicht mehr.');
+  await expect(f.call({ action: 'draw', words: 'x', language: 'de', basis: CARD })).rejects.toThrow('Das gibt es in der Sammlung nicht mehr.');
 });
 
 it('draws on without a picture of the icon if none can be made', async () => {
@@ -129,12 +132,12 @@ it('puts a suggestion into the collection, on a card and away again', async () =
   expect((await f.call({ action: 'keep', creationId: id })).collection).toHaveLength(1);
   expect((await f.call({ action: 'renameCreation', creationId: id, name: 'Goldmünze' })).collection[0]!.name).toBe('Goldmünze');
   expect((await f.call({ action: 'hangCreation', creationId: id, cardId, on: true })).collection[0]!.cards).toEqual([cardId]);
-  expect(await f.service.card({ ...f.own, cardId })).toEqual({ may: true, items: [{ id, name: 'Goldmünze', svg: icons[0]!.svg }] });
-  expect(await f.service.card({ ...f.own, cardId, creationId: id })).toEqual({ may: true, items: [] });
+  expect(await f.service.card({ ...f.own, cardId })).toEqual({ may: true, items: [{ id, kind: 'icon', name: 'Goldmünze', svg: icons[0]!.svg }], needs: [] });
+  expect(await f.service.card({ ...f.own, cardId, change: { action: 'hangCreation', creationId: id, on: false } })).toEqual({ may: true, items: [], needs: [] });
   expect((await f.call({ action: 'removeCreation', creationId: id })).collection).toEqual([]);
   // The suggestion is still there and can be taken once more.
   expect((await f.call({ action: 'keep', creationId: id })).collection).toHaveLength(1);
-  await expect(f.call({ action: 'keep', creationId: CARD })).rejects.toThrow('Dieses Icon gibt es nicht mehr.');
+  await expect(f.call({ action: 'keep', creationId: CARD })).rejects.toThrow('Das gibt es in der Sammlung nicht mehr.');
 });
 
 it('has the files ready before an agent starts on the card, here and in a team', async () => {
@@ -145,13 +148,13 @@ it('has the files ready before an agent starts on the card, here and in a team',
   // Whoever starts the agent right after the click still gives it both files.
   f.raster.mockImplementationOnce(() => new Promise(resolve => { setTimeout(() => resolve(Buffer.from('slow')), 30); }));
   await f.call({ action: 'hangCreation', creationId: ids[0], cardId, on: true });
-  expect(startCardCreations(f.store, { projectId: f.own.projectId, id: cardId }, 'codex', true).part!.text).toContain('muenze-200.png');
+  expect(startCardCreations(f.store, { projectId: f.own.projectId, id: cardId }, 'codex', { look: true }).part!.text).toContain('muenze-200.png');
   f.raster.mockRejectedValueOnce(new Error('No window'));
   await f.call({ action: 'hangCreation', creationId: ids[1], cardId, on: true });
   const { part } = startCardCreations(f.store, { projectId: f.own.projectId, id: cardId }, 'codex');
   expect(part).toMatchObject({ id: 'creations', count: 2 });
   expect(readdirSync(part!.folder!).sort()).toEqual(['muenze-180.svg', 'muenze-200.png', 'muenze-200.svg']);
-  expect(startCardCreations(f.store, { projectId: f.own.projectId, id: f.card('Ohne') }, 'codex')).toEqual({ part: null, args: [] });
+  expect(startCardCreations(f.store, { projectId: f.own.projectId, id: f.card('Ohne') }, 'codex')).toEqual({ part: null, args: [], built: [] });
   // The card tells its agent, and a look at the start writes nothing.
   removeFolder(part!.folder!);
   const claude = f.store.saveAgent({ ...f.agent, id: undefined, kind: 'claude', name: 'Claude' }), runner = new SessionRunner(f.store, () => undefined);
@@ -161,12 +164,14 @@ it('has the files ready before an agent starts on the card, here and in a team',
   expect(existsSync(part!.folder!)).toBe(false);
   // Whatever hangs there without a picture, for example because a colleague did it, gets one with the next look.
   await f.call({ action: 'read' });
-  await vi.waitFor(() => { if (!startCardCreations(f.store, { projectId: f.own.projectId, id: cardId }, 'codex', true).part!.text.includes('muenze-180.png')) throw new Error('No picture yet'); });
+  await vi.waitFor(() => { if (!startCardCreations(f.store, { projectId: f.own.projectId, id: cardId }, 'codex', { look: true }).part!.text.includes('muenze-180.png')) throw new Error('No picture yet'); });
 
-  const { id } = (await f.draw('Stern', f.cloud)).rounds[0]!.icons[0]!, start = (look = false) => f.service.forStart({ ...f.cloud, cardId: CARD }, 'codex', look);
+  const { id } = (await f.draw('Stern', f.cloud)).rounds[0]!.icons[0]!, start = (look = false) => f.service.forStart({ ...f.cloud, cardId: CARD }, 'codex', { look });
   // What hangs on another card is none of its business.
   f.server.items.push({ id: MEMBER, kind: 'icon', name: 'Anker', cards: [TEAM], mine: false }); f.server.svgs.set(MEMBER, readIcon(drawing(30)));
-  expect(await start()).toEqual({ part: null, args: [] });
+  const before = await start();
+  expect(before).toMatchObject({ args: [], built: [], waits: [], part: { text: expect.stringContaining('Missing: ') } });
+  expect([before.part!.text.includes('Anker'), before.part!.count, before.part!.folder]).toEqual([false, undefined, undefined]);
   await f.call({ action: 'keep', creationId: id }, f.cloud);
   await f.call({ action: 'hangCreation', creationId: id, cardId: CARD, on: true }, f.cloud);
   expect((await start(true)).part).toMatchObject({ count: 1 });
@@ -177,7 +182,7 @@ it('has the files ready before an agent starts on the card, here and in a team',
   expect((await start(true)).part).toMatchObject({ count: 1, absent: 1 });
   // An older team server has none.
   f.teamCreations.mockRejectedValue(new Error('Old'));
-  expect(await start()).toEqual({ part: null, args: [] });
+  expect(await start()).toEqual({ part: null, args: [], built: [], waits: [] });
 });
 
 it('gives it out as a file', async () => {
@@ -187,7 +192,7 @@ it('gives it out as a file', async () => {
   await f.call({ action: 'keep', creationId: id });
   expect(await f.service.file({ ...f.own, creationId: id, format: 'svg' })).toEqual({ name: 'muenze-200.svg', bytes: Buffer.from(svg) });
   expect(await f.service.file({ ...f.own, creationId: id, format: 'png' })).toEqual({ name: 'muenze-200.png', bytes: Buffer.from(`png 512 ${svg.length}`) });
-  await expect(f.service.file({ ...f.own, creationId: CARD, format: 'svg' })).rejects.toThrow('Dieses Icon gibt es nicht mehr.');
+  await expect(f.service.file({ ...f.own, creationId: CARD, format: 'svg' })).rejects.toThrow('Das gibt es in der Sammlung nicht mehr.');
 });
 
 it('keeps the usable drawings, asks once more for the rest and then says that nothing came', async () => {
@@ -290,4 +295,78 @@ it('shows the names while a picture does not come, and still draws with an older
   await expect(f.call({ action: 'keep', creationId: view.rounds[0]!.icons[0]!.id }, f.cloud)).rejects.toThrow('Der Teamserver kennt diese Sammlung noch nicht. Speichere das Icon so lange als Datei.');
   f.server.known = true; f.server.may = false;
   await expect(f.call({ action: 'keep', creationId: view.rounds[0]!.icons[0]!.id }, f.cloud)).rejects.toThrow('Dafür fehlt dir das Recht in diesem Projekt.');
+});
+
+const OGG = Buffer.from('OggS and a bang');
+it('takes a file somebody made for what was missing on a card, here and in a team', async () => {
+  const f = fixture(), path = join(f.root, 'Bumm_laut 2.ogg'), here = f.card('Boss bauen');
+  writeFileSync(path, OGG);
+  for (const [scope, cardId] of [[f.own, here], [f.cloud, CARD]] as const) {
+    const { needId, needs } = await f.service.card({ ...scope, cardId, change: { action: 'addNeed', kind: 'sound', name: 'Explosion', wait: true } });
+    expect(needs).toEqual([{ id: needId, cardId, kind: 'sound', name: 'Explosion', wait: true }]);
+    if (scope === f.cloud) expect((await f.service.forStart({ ...scope, cardId }, 'codex')).waits).toEqual(['Explosion']);
+    const { creationId } = await f.service.addFile({ ...scope, kind: 'sound', cardId, needId }, path), card = await f.service.card({ ...scope, cardId });
+    // It is there, so nobody waits any more.
+    if (scope === f.cloud) expect((await f.service.forStart({ ...scope, cardId }, 'codex')).waits).toEqual([]);
+    const file = { file: 'Bumm_laut 2.ogg', size: OGG.length, sha256: expect.any(String) };
+    expect(card.items).toEqual([expect.objectContaining({ id: creationId, kind: 'sound', name: 'Bumm laut 2', file, here: true })]);
+    expect(card.needs).toEqual([expect.objectContaining({ id: needId, creationId })]);
+    expect(await f.service.content({ ...scope, creationId })).toEqual({ type: 'audio/ogg', bytes: OGG });
+    expect(await f.service.file({ ...scope, creationId, format: 'file' })).toEqual({ name: 'bumm-laut-2.ogg', bytes: OGG });
+    const start = scope === f.cloud ? await f.service.forStart({ ...scope, cardId }, 'codex') : startCardCreations(f.store, { projectId: scope.projectId, id: cardId }, 'codex', { report: 'message' });
+    expect(start.built).toEqual([{ needId, creationId }]);
+    expect(existsSync(join(start.part!.folder!, 'bumm-laut-2.ogg'))).toBe(true);
+    expect(start.part!.text).toContain('Missing: icon');
+  }
+  // The queue of this device may go on with the card now.
+  expect(f.changed).toHaveBeenCalledWith(f.own.projectId);
+  // The file goes with its entry.
+  const [{ id }] = (await f.call({ action: 'read' })).collection as [Creation];
+  await f.call({ action: 'removeCreation', creationId: id });
+  await expect(f.service.file({ ...f.own, creationId: id, format: 'file' })).rejects.toThrow('Das gibt es in der Sammlung nicht mehr.');
+  expect(readdirSync(join(f.store.worktreeBase, '..', 'creations', 'files'))).toHaveLength(1);
+});
+
+it('leaves nothing behind when a file does not fit', async () => {
+  const f = fixture(), cardId = f.card('Boss bauen'), sound = join(f.root, 'bumm.ogg'), svg = join(f.root, 'Münze.svg'), odd = join(f.root, 'odd.svg');
+  writeFileSync(sound, OGG); writeFileSync(svg, drawing(200)); writeFileSync(odd, '<svg viewBox="0 0 9 9"><script/></svg>');
+  const { needId } = await f.service.card({ ...f.own, cardId, change: { action: 'addNeed', kind: 'icon', name: 'Münze', wait: false } });
+  await expect(f.service.addFile({ ...f.own, kind: 'icon' }, sound)).rejects.toThrow('Das passt nicht zu dem, was hier fehlt.');
+  await expect(f.service.addFile({ ...f.own, cardId, needId }, sound)).rejects.toThrow('Das passt nicht zu dem, was hier fehlt.');
+  await expect(f.service.addFile({ ...f.own, cardId: CARD }, sound)).rejects.toThrow('Diese Karte gibt es nicht mehr.');
+  await expect(f.service.addFile(f.own, odd)).rejects.toThrow('Diese SVG-Datei enthält mehr als eine einfache Zeichnung. Speichere sie als PNG.');
+  expect((await f.call({ action: 'read' })).collection).toEqual([]);
+  // A drawing in a file is an icon like any other.
+  const { creationId } = await f.service.addFile({ ...f.own, cardId, needId, name: 'Goldmünze' }, svg);
+  expect(await f.service.card({ ...f.own, cardId })).toEqual({ may: true, items: [{ id: creationId, kind: 'icon', name: 'Goldmünze', svg: readIcon(drawing(200)) }], needs: [{ id: needId, cardId, kind: 'icon', name: 'Münze', wait: false, creationId }] });
+  expect(await f.service.content({ ...f.own, creationId })).toBeNull();
+});
+
+it('says when the file lies on another device, and takes the same one here', async () => {
+  const f = fixture(), path = join(f.root, 'bumm.ogg'), other = join(f.root, 'anders.ogg');
+  writeFileSync(path, OGG); writeFileSync(other, 'OggS something else');
+  const { creationId } = await f.service.addFile({ ...f.cloud, cardId: CARD }, path);
+  f.store.db.prepare('DELETE FROM creation_own_files').run();
+  expect((await f.service.card({ ...f.cloud, cardId: CARD })).items[0]).not.toHaveProperty('here');
+  expect(await f.service.content({ ...f.cloud, creationId })).toBeNull();
+  await expect(f.service.file({ ...f.cloud, creationId, format: 'file' })).rejects.toThrow('Die Datei liegt auf einem anderen Computer.');
+  const { part, built } = await f.service.forStart({ ...f.cloud, cardId: CARD }, 'codex');
+  expect([part!.absent, built, part!.text.includes('- sound “bumm”')]).toEqual([1, [], true]);
+  await expect(f.service.addFile({ ...f.cloud, creationId }, other)).rejects.toThrow('Das ist eine andere Datei als die in der Sammlung.');
+  await f.service.addFile({ ...f.cloud, creationId }, path);
+  expect((await f.service.card({ ...f.cloud, cardId: CARD })).items[0]).toMatchObject({ here: true });
+});
+
+it('passes on what a run in a team found out, and does without where the server is older', async () => {
+  const f = fixture(), found = [{ kind: 'sound' as const, name: 'Explosion' }];
+  await f.service.ran({ ...f.cloud, cardId: CARD }, { found: [], built: [] });
+  expect(f.teamCreations).not.toHaveBeenCalled();
+  await f.service.ran({ ...f.cloud, cardId: CARD }, { found, built: [] });
+  expect(f.teamCreations.mock.lastCall![1]).toMatchObject({ action: 'reportNeeds', cardId: CARD, found, built: [] });
+  f.server.needs = undefined;
+  f.server.items = [{ id: CARD, kind: 'icon', name: 'Stern', cards: [CARD], mine: false }]; f.server.svgs.set(CARD, readIcon(drawing(30)));
+  expect(await f.service.card({ ...f.cloud, cardId: CARD })).toMatchObject({ unsupported: true, items: [{ name: 'Stern' }], needs: [] });
+  expect((await f.service.forStart({ ...f.cloud, cardId: CARD }, 'codex')).part!.text).not.toContain('Missing:');
+  f.teamCreations.mockRejectedValue(new Error('Offline'));
+  await expect(f.service.ran({ ...f.cloud, cardId: CARD }, { found, built: [] })).resolves.toBeUndefined();
 });

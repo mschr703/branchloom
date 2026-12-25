@@ -1,12 +1,14 @@
 import type Database from 'better-sqlite3';
-import { CREATION_CARD_GONE, CREATION_GONE, CREATION_LINKS, CREATION_LINKS_FULL, CREATION_NAME, creationLine, CREATIONS_FULL, CREATIONS_MOST, isCreationId, type Creation, type CreationChange } from '../shared/creations';
+import { checkedFile, CREATION_CARD_GONE, CREATION_GONE, CREATION_LINKS, CREATION_LINKS_FULL, CREATION_NAME, creationLine, CREATIONS_FULL, CREATIONS_MOST, isCreationId, isCreationKind, type Creation, type CreationChange } from '../shared/creations';
 import { readIcon } from '../shared/icon-svg';
+import { fillNeed, openNeedAgain } from './card-needs';
 import type { StudioStore } from './store';
 import { containsKnownCredential } from './team-member-content-scan';
 
 type Store = Pick<StudioStore, 'db'>;
-export type StoredCreation = Pick<Creation, 'id' | 'kind' | 'name' | 'cards'> & { memberId: string | null };
-export interface CardCreation { id: string; name: string; svg: string }
+export type StoredCreation = Pick<Creation, 'id' | 'kind' | 'name' | 'file' | 'cards'> & { memberId: string | null };
+export type CardCreation = Pick<Creation, 'id' | 'kind' | 'name' | 'svg' | 'file'>;
+type Row = Pick<Creation, 'id' | 'kind' | 'name'> & { content: string };
 const wrong = () => new Error('Ungültige Sammlung.');
 
 /** The collection belongs to the project. In a team its server keeps it, otherwise this device. */
@@ -27,47 +29,52 @@ export function projectCreations({ db }: Store, projectId: string): StoredCreati
   const cards = new Map<string, string[]>();
   for (const { creation_id: id, card_id: cardId } of db.prepare(`SELECT l.creation_id, l.card_id FROM creation_cards l JOIN project_creations p ON p.id = l.creation_id WHERE p.project_id = ? ORDER BY l.rowid`).all(projectId) as { creation_id: string; card_id: string }[])
     cards.set(id, [...cards.get(id) ?? [], cardId]);
-  return (db.prepare('SELECT id, kind, name, member_id AS memberId FROM project_creations WHERE project_id = ? ORDER BY rowid').all(projectId) as Omit<StoredCreation, 'cards'>[])
-    .map(({ id, kind, name, memberId }) => ({ id, kind, name, cards: cards.get(id) ?? [], memberId }));
+  return (db.prepare("SELECT id, kind, name, CASE kind WHEN 'icon' THEN '' ELSE content END AS content, member_id AS memberId FROM project_creations WHERE project_id = ? ORDER BY rowid").all(projectId) as (Row & { memberId: string | null })[])
+    .map(({ id, kind, name, content, memberId }) => ({ id, kind, name, ...(content && { file: JSON.parse(content) }), cards: cards.get(id) ?? [], memberId }));
 }
 
 /** In the order they were asked for. What is no longer there is left out. */
 export function creationPictures({ db }: Store, projectId: string, ids: readonly string[]): { id: string; svg: string }[] {
-  const read = db.prepare('SELECT id, content AS svg FROM project_creations WHERE id = ? AND project_id = ?');
+  const read = db.prepare("SELECT id, content AS svg FROM project_creations WHERE id = ? AND project_id = ? AND kind = 'icon'");
   return ids.flatMap(id => read.get(id, projectId) as { id: string; svg: string } | undefined ?? []);
 }
 
 /** What the agent of this card gets. */
 export const cardCreations = ({ db }: Store, cardId: string): CardCreation[] =>
-  db.prepare(`SELECT p.id, p.name, p.content AS svg FROM creation_cards l JOIN project_creations p ON p.id = l.creation_id JOIN cards c ON c.id = l.card_id AND c.project_id = p.project_id
-    WHERE l.card_id = ? ORDER BY l.rowid`).all(cardId) as CardCreation[];
+  (db.prepare(`SELECT p.id, p.kind, p.name, p.content FROM creation_cards l JOIN project_creations p ON p.id = l.creation_id JOIN cards c ON c.id = l.card_id AND c.project_id = p.project_id
+    WHERE l.card_id = ? ORDER BY l.rowid`).all(cardId) as Row[]).map(({ content, ...item }) => ({ ...item, ...(item.kind === 'icon' ? { svg: content } : { file: JSON.parse(content) }) }));
 
 /** Only a click of a person gets here. An agent can draw, never put something into the collection. */
 export function changeCreations({ db }: Store, projectId: string, change: CreationChange, memberId: string | null = null): void {
   db.transaction(() => {
     if (!isCreationId(change.creationId)) throw wrong();
-    const { creationId } = change, saved = db.prepare('SELECT name, content FROM project_creations WHERE id = ? AND project_id = ?').get(creationId, projectId) as { name: string; content: string } | undefined;
+    const { creationId } = change, saved = db.prepare('SELECT id, kind, name, content FROM project_creations WHERE id = ? AND project_id = ?').get(creationId, projectId) as Row | undefined;
     if (change.action === 'keepCreation') {
-      if (change.kind !== 'icon') throw wrong();
-      const name = safeName(change.name), svg = readIcon(change.svg);
+      if (!isCreationKind(change.kind)) throw wrong();
+      const name = safeName(change.name), content = change.kind === 'icon' ? readIcon(change.svg) : JSON.stringify(checkedFile(change.file, change.kind));
       // An answer that got lost is asked for once more.
-      if (saved?.content === svg) return;
+      if (saved?.content === content) return;
       if (db.prepare('SELECT 1 FROM project_creations WHERE id = ?').get(creationId)) throw wrong();
       if (db.prepare('SELECT count(*) FROM project_creations WHERE project_id = ?').pluck().get(projectId) as number >= CREATIONS_MOST) throw new Error(CREATIONS_FULL);
-      db.prepare('INSERT INTO project_creations VALUES (?, ?, ?, ?, ?, ?, ?)').run(creationId, projectId, change.kind, name, svg, memberId, new Date().toISOString());
+      db.prepare('INSERT INTO project_creations VALUES (?, ?, ?, ?, ?, ?, ?)').run(creationId, projectId, change.kind, name, content, memberId, new Date().toISOString());
       return;
     }
     if (!['renameCreation', 'removeCreation', 'hangCreation'].includes(change.action)) throw wrong();
     if (!saved) throw new Error(CREATION_GONE);
     if (change.action === 'renameCreation') db.prepare('UPDATE project_creations SET name = ? WHERE id = ?').run(safeName(change.name), creationId);
     else if (change.action === 'removeCreation') db.prepare('DELETE FROM project_creations WHERE id = ?').run(creationId);
-    else if (change.on === false) db.prepare('DELETE FROM creation_cards WHERE creation_id = ? AND card_id = ?').run(creationId, change.cardId);
+    else if (change.on === false) {
+      db.prepare('DELETE FROM creation_cards WHERE creation_id = ? AND card_id = ?').run(creationId, change.cardId);
+      openNeedAgain({ db }, change.cardId, creationId);
+    }
     else {
       if (!db.prepare('SELECT 1 FROM cards WHERE id = ? AND project_id = ? AND archived_at IS NULL').get(change.cardId, projectId)) throw new Error(CREATION_CARD_GONE);
-      if (db.prepare('SELECT 1 FROM creation_cards WHERE creation_id = ? AND card_id = ?').get(creationId, change.cardId)) return;
+      const fill = () => fillNeed({ db }, change.cardId, saved, change.needId);
+      if (db.prepare('SELECT 1 FROM creation_cards WHERE creation_id = ? AND card_id = ?').get(creationId, change.cardId)) return fill();
       if (db.prepare('SELECT count(*) FROM creation_cards l JOIN project_creations p ON p.id = l.creation_id WHERE p.project_id = ?').pluck().get(projectId) as number >= CREATION_LINKS)
         throw new Error(CREATION_LINKS_FULL);
       db.prepare('INSERT INTO creation_cards VALUES (?, ?)').run(creationId, change.cardId);
+      fill();
     }
   }).immediate();
 }

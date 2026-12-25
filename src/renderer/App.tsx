@@ -1,4 +1,5 @@
 import { HeaderTools, ToolbarMenu } from './components/HeaderTools';
+import { useCreationJump } from './creation-aim';
 import { extensionsLabel } from './components/extension-copy';
 import { LanguageSuggestion } from './components/LanguageSuggestion';
 import { AppVersion } from './components/WhatsNew';
@@ -211,6 +212,7 @@ export function App() {
     setCurrentView(destination);
     return true;
   }, [canLeaveCurrentView]);
+  useCreationJump(useCallback(() => setView('design'), [setView]));
   // The number changes with every request, so an open settings page moves to the wanted section too.
   const [settingsTarget, setSettingsTarget] = useState<{ section?: SettingsSection; target?: string; key: number }>({ key: 0 });
   const [privateManager, setPrivateManager] = useState(false);

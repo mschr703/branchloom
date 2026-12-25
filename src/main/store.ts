@@ -10,6 +10,7 @@ import { AGENT_ROLES, type AgentRole } from '../shared/types';
 import { linkedIdsForBody, noteTitleKey, wikiLinkResolver } from '../shared/memory-links';
 import { readUsageSessions } from './usage-sessions';
 import type { UsageSessionPage } from '../shared/usage';
+import { needsMissing } from '../shared/creations';
 import { queueWorkflowIds } from '../shared/queue-cards';
 import { cardLabels, cardPriority } from '../shared/card-metadata';
 import { validCalendarDate, type CardScheduleEvent } from '../shared/card-schedule';
@@ -135,7 +136,9 @@ import { installDesignGuide } from './design-guide';
 import { installProjectStyle } from './project-style';
 import { installStyleDesk } from './style-desk';
 import { installCreations } from './creations';
+import { installCardNeeds, waitedNeeds } from './card-needs';
 import { installCreationDesk } from './creation-desk';
+import { installOwnFiles } from './creation-own-files';
 import { installDesignProofs } from './design-proofs';
 import { installTeamDesignProofs } from './team-design-proofs';
 import { installDisclosureMonitor } from './disclosure-monitor';
@@ -493,6 +496,8 @@ export class StudioStore {
     installProjectStyle(this.db);
     installStyleDesk(this.db);
     installCreations(this.db);
+    installCardNeeds(this.db);
+    installOwnFiles(this.db);
     installCreationDesk(this.db);
     installDesignProofs(this.db);
     installTeamDesignProofs(this.db);
@@ -918,8 +923,9 @@ export class StudioStore {
   /** To Do in its order, and whether a card waits for another one. Only cards with a prerequisite need a closer look, and each one asks Git many times. */
   * queueLine(projectId: string, routeId = this.projectQueue(projectId).templateWorkflowId): Generator<QueueLineCard> {
     const cards = this.eligibleQueueCards(projectId);
-    const linked = new Set(runDependencyRows(this, cards.map((item) => item.id)).map((row) => row.child_card_id));
+    const linked = new Set(runDependencyRows(this, cards.map((item) => item.id)).map((row) => row.child_card_id)), needy = waitedNeeds(this.db, cards.map((item) => item.id));
     for (const card of cards) {
+      if (needy.has(card.id)) { yield { card, waits: true, missing: null }; continue; }
       const blocked = linked.has(card.id) && cardRunGate(this, card.id).dependencies.some((item) => item.status === 'blocked');
       const missing = blocked ? null : linked.has(card.id) ? queueMissingCode(this, card.id, routeId) : [];
       yield { card, waits: !missing || missing.length > 0, missing };
@@ -952,6 +958,8 @@ export class StudioStore {
       if (queue.state !== 'running' || (queue.activeWorkflowId && !together) || queue.templateWorkflowId !== templateWorkflowId) throw new Error('Warteschlange ist nicht bereit.');
       if (!this.eligibleQueueCards(projectId).some((item) => item.id === cardId)) throw new Error('Karte ist keine freie To-Do-Karte.');
       if (cardRunGate(this, cardId).dependencies.some((item) => item.status === 'blocked')) throw new Error('Die Karte wartet noch auf eine andere Karte.');
+      const needed = waitedNeeds(this.db, [cardId]).get(cardId);
+      if (needed) throw new Error(needsMissing(needed));
       const missing = queueMissingCode(this, cardId, templateWorkflowId);
       if (missing.length) throw new Error(missing.map(queueMissingCodeText).join(' '));
       const template = this.workflow(templateWorkflowId);

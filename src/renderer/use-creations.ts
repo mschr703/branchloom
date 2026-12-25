@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { CreationCall, CreationScope, CreationsView } from '../shared/creations';
+import type { AddCreationFileCall, CreationCall, CreationFormat, CreationScope, CreationsView } from '../shared/creations';
 import { useTeamProjectNews } from './team-project-news';
 
 const LOOK_MS = 1_000;
@@ -8,7 +8,7 @@ const known = () => typeof window.studio.creations === 'function';
 type Step = CreationCall extends infer Call ? Call extends CreationCall ? Omit<Call, keyof CreationScope> : never : never;
 
 /** What a project has made for it, while that part of the Design tab is open. */
-export function useCreations(scope: CreationScope) {
+export function useCreations(scope: CreationScope, host?: string) {
   const [view, setView] = useState<CreationsView>(), [error, setError] = useState<unknown>(), [busy, setBusy] = useState(false);
   const live = useRef(true), read = useRef(false);
   /** One step after the other, so that an older answer never comes last. */
@@ -27,7 +27,8 @@ export function useCreations(scope: CreationScope) {
     if (known()) look();
     return () => { live.current = false; };
   }, []);
-  useTeamProjectNews(scope.team?.workspaceId ?? '', scope.projectId, look, Boolean(scope.team) && known());
+  const news = scope.team?.workspaceId ?? host;
+  useTeamProjectNews(news ?? '', scope.projectId, look, Boolean(news) && known());
   const asking = Boolean(view?.asking);
   useEffect(() => {
     if (!asking) return;
@@ -47,6 +48,7 @@ export function useCreations(scope: CreationScope) {
     } finally { if (live.current) setBusy(false); }
   }, []);
   const run = useCallback((step: Step, before?: () => Promise<unknown>) => attempt(async () => { await before?.(); await send(step); }), []);
-  const save = useCallback((creationId: string, format: 'png' | 'svg') => attempt(() => window.studio.saveCreation({ ...scope, creationId, format })), []);
-  return { view, error, busy, asking, look, run, save };
+  const add = useCallback((call: Omit<AddCreationFileCall, keyof CreationScope> = {}) => attempt(async () => { if (await window.studio.addCreationFile({ ...scope, ...call })) await send({ action: 'read' }); }), []);
+  const save = useCallback((creationId: string, format: CreationFormat) => attempt(() => window.studio.saveCreation({ ...scope, creationId, format })), []);
+  return { view, error, busy, asking, look, run, add, save };
 }

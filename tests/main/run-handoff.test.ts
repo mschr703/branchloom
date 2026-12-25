@@ -177,7 +177,8 @@ describe('the local tool of a running agent', () => {
     const f = fixture();
     const id = f.start(), other = f.start(f.store.createCard({ projectId: f.project.id, columnId: f.card.columnId, title: 'Water the beds' }).id);
     const events: unknown[] = [];
-    const bridge = new AgentCardMetadataBridge(f.store, (...event) => events.push(event));
+    const missing: unknown[] = [];
+    const bridge = new AgentCardMetadataBridge(f.store, (...event) => events.push(event), 0, undefined, (...found) => missing.push(found));
     await bridge.start();
     cleanup.push(() => bridge.close());
     const { BRANCHLOOM_AGENT_QUESTION_URL: url, BRANCHLOOM_AGENT_QUESTION_TOKEN: token } = bridge.environment(id);
@@ -197,6 +198,10 @@ describe('the local tool of a running agent', () => {
     expect(f.list()).toMatchObject([{ sessionId: id, state: 'running', finished: false, notes: { new: 'Beds show their day.' } }]);
     expect(runHandoffs(f.store, { projectId: f.project.id, cardId: f.store.session(other).cardId })).toEqual([]);
     expect(events).toEqual([[id, f.card.id, 'handoff'], [id, f.card.id, 'handoff']]);
+    expect(await send({ missing: [{ kind: 'sound', name: 'Explosion', place: 'boss.ts' }] })).toEqual({ status: 200, body: { cardId: f.card.id, sessionId: id, missing: 1 } });
+    expect(await send({ missing: [{ kind: 'video', name: 'Film' }] })).toMatchObject({ status: 409, body: { error: expect.stringContaining('needs a kind') } });
+    expect(await send({ missing: [], question: 'Which day?' })).toMatchObject({ status: 409 });
+    expect(missing).toEqual([[id, [{ kind: 'sound', name: 'Explosion', place: 'boss.ts' }]]]);
   });
 });
 

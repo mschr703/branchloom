@@ -40,6 +40,7 @@ import { CardFeedback } from './CardFeedback';
 import { CardPictures } from './ResultPictures';
 import { CardBlocks } from './CardBlocks';
 import { CardStyle } from './CardStyle';
+import { aimCreation } from '../creation-aim';
 import { CardCreations } from './CardCreations';
 import { CardContextPanel } from './CardContextPanel';
 import { CardMemoryPicker } from './CardMemoryPicker';
@@ -743,7 +744,8 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
           sourceContent={onOpenIdea ? <CardIdeaSources projectId={card.projectId} cardId={card.id} onOpenIdea={onOpenIdea} /> : null} />
         <CardFeedback cardId={card.id} description={card.description} locked={Boolean(card.archivedAt)} />
         {!card.archivedAt && <CardStyle projectId={card.projectId} cardId={card.id} mayChange />}
-        {!card.archivedAt && <CardCreations projectId={card.projectId} cardId={card.id} />}
+        {!card.archivedAt && <CardCreations projectId={card.projectId} cardId={card.id} title={card.title} host={workspaceId} runs={snapshot.sessions.some(item => item.cardId === card.id && item.state === 'running')}
+          onCreate={aim => { if (closePanel()) aimCreation(aim); }} onBuild={() => jumpTo('prompt')} />}
         {!card.archivedAt && <CardBlocks projectId={card.projectId} cardId={card.id} title={card.title} description={card.description} />}
         <CardAcceptancePanel key={`acceptance-${card.id}`} card={card} agents={snapshot.agents} count={snapshot.criteriaCounts?.[card.id]} proofCount={snapshot.proofCounts?.[card.id]} run={sessions[0] && `${sessions[0].id} ${sessions[0].state}`} onOpenEvidence={openAcceptanceEvidence} onChanged={contextChanged} onSaved={() => mutate(async () => null)}>
           <CardRequirementStatus projectId={card.projectId} cardId={card.id} onOpenCard={onOpenCard} />

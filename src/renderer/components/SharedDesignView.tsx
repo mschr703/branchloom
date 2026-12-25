@@ -10,6 +10,7 @@ import type { DesignGuide } from '../../shared/design-guide';
 import { useTeamConversationAccess, type ConversationAccessProps } from './useTeamConversationAccess';
 import { DesignGuidePanel } from './DesignGuidePanel';
 import { ProjectStyle } from './ProjectStyle';
+import { useAimedAt } from '../creation-aim';
 import { CreationStudio } from './CreationStudio';
 import { TeamDesignProofs } from './TeamDesignProofs';
 import { codeLimitFor } from '../team-code-limit';
@@ -58,7 +59,8 @@ export function SharedDesignView(props: ConversationAccessProps & {
   });
   const [decision, setDecision] = useState<{ identity: string; revision: number; approved: DesignGuide['approved'] }>();
   const [selection, setSelection] = useState<{ identity: string; view: 'chat' | 'rules' | 'proofs' | 'style' | 'create' }>(), beforeStyle = useRef<'chat' | 'rules' | 'proofs' | 'create'>('chat'), [createOpened, setCreateOpened] = useState(false);
-  const [proofRefresh, setProofRefresh] = useState(0);
+  const [proofRefresh, setProofRefresh] = useState(0), here = snapshot?.workspaceId === workspaceId && snapshot.projectId === projectId ? JSON.stringify([workspaceId, projectId, snapshot.memberId]) : undefined;
+  useAimedAt(here ? projectId : '', () => { setCreateOpened(true); setSelection({ identity: here!, view: 'create' }); });
   const [allCards, setAllCards] = useState(false);
   if (!snapshot || snapshot.workspaceId !== workspaceId || snapshot.projectId !== projectId) {
     return <section className="shared-design" aria-label={t('team')}>{error

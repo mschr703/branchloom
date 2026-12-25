@@ -17,6 +17,7 @@ import { TaskWireframeEditor } from './TaskWireframeEditor';
 import { DesignProjectOverview } from './DesignProjectOverview';
 import { DesignGuidePanel, hasLocalDesignInput } from './DesignGuidePanel';
 import { ProjectStyle } from './ProjectStyle';
+import { useAimedAt } from '../creation-aim';
 import { CreationStudio } from './CreationStudio';
 import { DesignProofs } from './DesignProofs';
 import { useDesignToolText } from './design-tool-phrases-language';
@@ -267,6 +268,7 @@ export function DesignInspectionView({ projectId, workspaceId, active, cards, st
   }
 
   const previewActive = active && !wireframeFocus && workspaceMode === 'preview';
+  useAimedAt(projectId, () => { setWireframeFocus(false); setCreateOpened(true); setWorkspaceMode('create'); });
   const openGuide = (mode: 'chat' | 'rules') => { setGuideOpened(true); setWorkspaceMode(mode); };
   return <section className={`design-inspection${wireframeFocus ? ' wireframe-focus' : ''}`} aria-label={t('workspace')} data-mode={workspaceMode}>
     {!wireframeFocus ? <nav className="design-workspace-modes" aria-label={t('choose')}>
@@ -279,7 +281,7 @@ export function DesignInspectionView({ projectId, workspaceId, active, cards, st
     </nav> : null}
     {!wireframeFocus && workspaceMode !== 'draft' && workspaceMode !== 'preview' && <ProjectStyle scope={{ projectId }} open={workspaceMode === 'style'} onOpenAgents={onOpenAgents}
       onOpen={() => { if (workspaceMode !== 'style') beforeStyle.current = workspaceMode; setWorkspaceMode('style'); }} onClose={() => setWorkspaceMode(beforeStyle.current)} />}
-    {createOpened && <div hidden={workspaceMode !== 'create'}><CreationStudio scope={{ projectId }} cards={cards} onOpenCard={id => void onOpenCard(id)} onOpenAgents={onOpenAgents} /></div>}
+    {createOpened && <div hidden={workspaceMode !== 'create'}><CreationStudio scope={{ projectId }} host={workspaceId} cards={cards} onOpenCard={id => void onOpenCard(id)} onOpenAgents={onOpenAgents} /></div>}
     {guideOpened && <div hidden={workspaceMode !== 'chat' && workspaceMode !== 'rules'}><DesignGuidePanel key={JSON.stringify([projectId, workspaceId])} projectId={projectId}
       view={workspaceMode === 'chat' ? 'chat' : 'rules'} onView={openGuide}
       registerLeaveGuard={registerLeaveGuard} onOpenAgents={onOpenAgents} /></div>}

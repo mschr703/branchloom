@@ -18,6 +18,8 @@ import { setTeamCapabilityGrant } from '../../src/main/team-workspace';
 import type { AgentPreset } from '../../src/shared/types';
 import type { StartPartChoice } from '../../src/shared/start-package';
 import type { TeamFinishedCard } from '../../src/shared/team-finished-card';
+import type { StartPictures } from '../../src/main/card-feedback';
+import type { FoundNeed } from '../../src/shared/creations';
 import { teamCardFixture } from './team-card-fixture';
 
 const report = 'Fertig.\n\nHandoff\nNew: Haltestellen stehen auf der Karte.\nUse: stops.ts, höchstens 40.\nChecked: npm test, grün.\nOpen: Umlaute.';
@@ -39,17 +41,17 @@ async function fixture() {
   answers(report);
   const profile = (kind: AgentPreset['kind']) => device.saveAgent({ name: 'Synthetic', kind, command: process.execPath,
     args: kind === 'custom' ? [script, '{prompt}'] : [script], model: null, enabled: true });
-  const start = async (who: typeof f.editor, more: { kind?: AgentPreset['kind']; leaveOut?: StartPartChoice[]; cardId?: string; beforeClaim?: () => void; chat?: true } = {}) => {
+  const start = async (who: typeof f.editor, more: { kind?: AgentPreset['kind']; leaveOut?: StartPartChoice[]; cardId?: string; beforeClaim?: () => void; chat?: true; creations?: StartPictures } = {}) => {
     const remote = f.client(who), agent = profile(more.kind ?? 'claude'), cardId = more.cardId ?? f.card.id;
     const input = { workspaceId: f.scope.workspaceId, projectId: f.projectId, cardId, ...(more.leaveOut && { leaveOut: more.leaveOut }),
       expectedRevision: f.store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').pluck().get(cardId) as number };
     const preview = await previewMemberStart(device, remote, { ...input, expectedMemberId: who.member.id, agentId: agent.id }, async () => undefined, async () => checkoutPath, async () => more.chat === true);
-    const said: ChatReport[] = [];
+    const said: ChatReport[] = [], missing: FoundNeed[] = [];
     const send = vi.spyOn(remote, 'reportMemberRun'), claim = remote.claimMemberRun.bind(remote);
     remote.claimMemberRun = (request) => { more.beforeClaim?.(); return claim(request); };
-    const result = await runTeamMemberWorker({ ...input, remote, deviceId: randomUUID(), mutationId: randomUUID(), checkoutPath, worktreeBase: join(root, 'worktrees'), agent, ...(more.chat && { chat: more.chat }), onReport: value => { said.push(value); } });
+    const result = await runTeamMemberWorker({ ...input, remote, deviceId: randomUUID(), mutationId: randomUUID(), checkoutPath, worktreeBase: join(root, 'worktrees'), agent, ...(more.chat && { chat: more.chat }), onReport: value => { said.push(value); }, ...(more.creations && { creations: more.creations, onMissing: (found: FoundNeed[]) => { missing.push(...found); } }) });
     const task = (await remote.cardBrief({ ...input, expectedMemberId: who.member.id, withTask: true }))!.task!;
-    return { result, preview: preview!, text: readFileSync(received, 'utf8'), sent: send.mock.calls.at(-1)![0], left: task.previous, said };
+    return { result, preview: preview!, text: readFileSync(received, 'utf8'), sent: send.mock.calls.at(-1)![0], left: task.previous, said, missing };
   };
   return { ...f, git, checkoutPath, answers, start };
 }
@@ -196,3 +198,12 @@ it('takes the last message of a Codex run from its event stream, never from tool
     codexJson: true, onFinalMessage });
   expect(onFinalMessage).toHaveBeenCalledExactlyOnceWith(report);
 });
+
+it('names what is still missing apart from the handoff', async () => {
+  const f = await fixture(), creations: StartPictures = { part: { id: 'creations', text: 'Synthetic material' }, args: [] };
+  f.answers(report.replace('Handoff\n', 'Missing: sound | Explosion | stops.ts\n\nHandoff\n').replace('Open: Umlaute.', 'Open: Umlaute.\nMissing: model | Truhe'));
+  const run = await f.start(f.editor, { creations });
+  expect(run.text).toContain('Synthetic material');
+  expect(run.missing).toEqual([{ kind: 'sound', name: 'Explosion', place: 'stops.ts' }, { kind: 'model', name: 'Truhe' }]);
+  expect(run.left).toMatchObject({ notes: { open: 'Umlaute.' } });
+}, 30_000);

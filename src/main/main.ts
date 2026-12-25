@@ -95,7 +95,9 @@ import { startFeedback } from './feedback-app';
 import { ProjectStyleService } from './project-style-service';
 import { CreationService } from './creation-service';
 import { sweepCreationFiles } from './creation-files';
-import { saveCreationFile } from './creation-save';
+import { OwnFiles } from './creation-own-files';
+import { addCreationFile, saveCreationFile } from './creation-save';
+import { needsMissing, type FoundNeed } from '../shared/creations';
 import { rasterIcon } from './icon-raster';
 import type { FeedbackService } from './feedback-service';
 import { StarterPack } from './starter-pack';
@@ -564,7 +566,7 @@ function installIpc(): void {
   const userDataDirectory = app.getPath('userData');
   const cardFiles = new CardFiles(db, join(userDataDirectory, 'card-images'));
   cardFiles.sweep();
-  sweepCreationFiles(db);
+  sweepCreationFiles(db); new OwnFiles(db).sweep();
   const teamConnections = new TeamConnectionStore(userDataDirectory,
     new TeamSecretStorage(userDataDirectory, safeStorage, 'team-connections'));
   const memberWorkerControllers = new Map<string, AbortController>();
@@ -1288,14 +1290,16 @@ function installIpc(): void {
       if (agent) await projectExtensions.beforeStart({ ...team, projectId: input.projectId });
       const skills = agent && !correction && !follow ? startSkills(db, { projectId: input.projectId, team }, agent, true) : undefined;
       const pictures = agent ? startPictures(db, input, agent.kind) : undefined;
-      const made = agent && !correction && !follow ? await creations.forStart({ projectId: input.projectId, team, cardId: input.cardId }, agent.kind) : undefined;
+      const made = agent && !correction && !follow ? await creations.forStart({ projectId: input.projectId, team, cardId: input.cardId }, agent.kind, { asks: input.readOnly !== true }) : undefined, material = { found: [] as FoundNeed[], given: false };
+      if (made?.waits.length && !input.readOnly) throw new Error(needsMissing(made.waits));
       const blocks = agent && !input.readOnly ? startBlocks(db, input, agent.kind, { write: true, inGame: studio !== undefined }) : undefined;
       const knowledge = input.knowledge && !correction && !follow
         ? await chosenRunKnowledge(teamRemoteClient, selectionScope, input.cardId, input.knowledge) : '';
       const chatTitle = own && agent && !input.workflowStep ? await teamChatAgent.concerns({ ...input, memberId: actor.memberId }, input.cardId) : null;
       let report: ChatReport | null = null;
       const result = await runTeamMemberWorker({ remote: teamRemoteClient, correction, follow, rework, roleContext, skills, pictures, creations: made, blocks, ...(chatTitle && { chat: true as const, onReport: said => { report = said; } }), knowledge, knowledgeSources: input.knowledge, leaveOut: input.leaveOut,
-        onStartPackage: (run, receipt) => recordLocalTeamStart(db, run, receipt),
+        onStartPackage: (run, receipt) => { material.given = receipt.parts.some(({ id }) => id === 'creations'); recordLocalTeamStart(db, run, receipt); },
+        ...(made?.part && !input.readOnly && { onMissing: found => { material.found = found; } }),
         ...(selected && { repository:selected.repo }),
         ...(!selected && input.allowSupplements === true && { allowSupplements: true, supplements }),
         ...(input.readOnly === true && { readOnly: true as const }), commands: claudeCommands(db.db, input.projectId).allowed, studio,
@@ -1318,6 +1322,7 @@ function installIpc(): void {
         },
       });
       await assertCurrent();
+      if (made?.part) await creations.ran({ projectId: input.projectId, team, cardId: input.cardId }, { found: material.found, built: material.given && !input.readOnly && result.state === 'succeeded' ? made.built : [] });
       // A run that somebody stopped on purpose is no news. Work with an open question is not finished yet, so nobody reviews it.
       const said = chatTitle && agent && !result.stopped ? teamChatAgent.ended({ workspaceId: input.workspaceId, projectId: input.projectId, memberId: actor.memberId, cardId: input.cardId, title: chatTitle,
         agent, profile: { agentId: input.agentId, model: input.model, effort: input.effort }, result, report, repository: selected !== null }) : null;
@@ -1335,7 +1340,7 @@ function installIpc(): void {
   bind('previewTeamMemberStart', (input: Parameters<StudioAPI['previewTeamMemberStart']>[0]) => previewMemberStart(db, teamRemoteClient, input,
     async (scope) => (await (await repositories(scope)).selected(scope, false))?.repo, async (scope) => (await agentSetup.localCheckout(scope)).checkoutPath,
     async scope => await teamChatAgent.concerns({ ...scope, memberId: scope.expectedMemberId }, input.cardId) !== null,
-    ({ workspaceId, projectId, expectedMemberId }, cardId, kind) => creations.forStart({ projectId, team: { workspaceId, expectedMemberId }, cardId }, kind, true)));
+    ({ workspaceId, projectId, expectedMemberId }, cardId, kind) => creations.forStart({ projectId, team: { workspaceId, expectedMemberId }, cardId }, kind, { look: true })));
   bind('teamRunHandoff', async (input: Parameters<StudioAPI['teamRunHandoff']>[0]) => (await teamRemoteClient.cardBrief({ ...input, withTask: true }))?.task?.previous ?? null);
   bind('deleteTeamRunHandoff', (input: Parameters<StudioAPI['deleteTeamRunHandoff']>[0]) => teamRemoteClient.deleteMemberRunNotes(input));
   bind('startTeamMemberAgent', (input: Parameters<StudioAPI['startTeamMemberAgent']>[0]) => startMemberWorker(input));
@@ -2814,10 +2819,12 @@ function installIpc(): void {
   bind('projectStyle', (input: Parameters<StudioAPI['projectStyle']>[0]) => projectStyles.handle(input));
   bind('stylePicture', (input: Parameters<StudioAPI['stylePicture']>[0]) => projectStyles.picture(input));
   bind('cardStyle', (input: Parameters<StudioAPI['cardStyle']>[0]) => projectStyles.card(input));
-  const creations = new CreationService({ store: db, remote: teamRemoteClient, owner: projectId => teamLocalService!.hostedProjectOwner(projectId), raster: rasterIcon });
+  const creations = new CreationService({ store: db, remote: teamRemoteClient, owner: projectId => teamLocalService!.hostedProjectOwner(projectId), raster: rasterIcon, changed: projectId => queueEngine.onBoardChanged(projectId) });
   bind('creations', (input: Parameters<StudioAPI['creations']>[0]) => creations.handle(input));
   bind('cardCreations', (input: Parameters<StudioAPI['cardCreations']>[0]) => creations.card(input));
   bind('saveCreation', (input: Parameters<StudioAPI['saveCreation']>[0]) => saveCreationFile(creations, input, window, smoke ? smokeDataDirectory : null));
+  bind('addCreationFile', (input: Parameters<StudioAPI['addCreationFile']>[0]) => addCreationFile(creations, input, window));
+  bind('creationContent', (input: Parameters<StudioAPI['creationContent']>[0]) => creations.content(input));
   bind('setDesignInvitationsEnabled', (input: Parameters<StudioAPI['setDesignInvitationsEnabled']>[0]) => setDesignInvitationsEnabled(db, input));
   bind('dismissDesignInvitation', (input: Parameters<StudioAPI['dismissDesignInvitation']>[0]) => dismissDesignInvitation(db, input));
   bind('checkCardDisclosure', (cardId: string) => disclosures.check(cardId));
@@ -7665,7 +7672,7 @@ else if (ownsSharedProfile) app.whenReady().then(async () => {
     if (window && !window.isDestroyed()) window.webContents.send('studio:session-event', {
       sessionId, cardId, type: 'state', data: kind === 'question' ? 'Agent question recorded' : kind === 'handoff' ? 'Handoff recorded' : 'Card metadata updated', state: 'running',
     } satisfies SessionEvent);
-  }, 0, (error) => console.error('[Branchloom] optional agent card metadata bridge unavailable', error));
+  }, 0, (error) => console.error('[Branchloom] optional agent card metadata bridge unavailable', error), (sessionId, found) => runner?.noteMissing(sessionId, found));
   void agentCardMetadataBridge.start().catch(() => undefined);
   agentBrowserBridge = new AgentBrowserBridge(store, inspectAgentBrowserPage);
   agentBrowserBridge.setLiveBrowser(new AgentBrowserLive());

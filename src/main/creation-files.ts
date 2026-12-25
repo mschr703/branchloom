@@ -1,60 +1,82 @@
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { fileEnding, type BuiltNeed, type CardNeed, type CreationKind } from '../shared/creations';
 import { ICON_SIDE } from '../shared/icon-svg';
 import type { AgentPreset } from '../shared/types';
 import { rulePath } from './agent-skills';
 import type { StartPictures } from './card-feedback';
+import { cardNeeds } from './card-needs';
 import { CreationDesk } from './creation-desk';
+import { OwnFiles } from './creation-own-files';
 import { cardCreations, type CardCreation } from './creations';
+import { NEED_REPORT, type ReportWay } from './need-report';
 import { removeFolder } from './remove-folder';
 import type { StartPart } from './start-package';
 import type { StudioStore } from './store';
 
 type Store = Pick<StudioStore, 'worktreeBase'>;
+type Written = { file: string } & ({ content: string | Buffer } | { from: string });
+/** `png` is missing while no picture could be made, `path` while the file lies on another device. */
+export type StartPiece = CardCreation & { png?: Buffer | null; path?: string | null };
+export interface StartMaterial extends StartPictures { /** What this run gets for something that was missing. */ built: BuiltNeed[] }
+export interface CardMaterial { items: readonly StartPiece[]; needs?: readonly CardNeed[]; /** The project makes use of all this, so an agent may add to it. */ used?: boolean }
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i, MONTH = 30 * 24 * 60 * 60 * 1000;
 /** Windows keeps these names for devices, with every ending. */
 const devices = /^(?:con|prn|aux|nul|com\d|lpt\d)$/;
+export const kindWords: Record<CreationKind, string> = { icon: 'icon', picture: 'picture', sound: 'sound', model: '3D model' };
 
 /** A plain name that every system takes. */
-export function fileName(name: string): string {
+export function fileName(name: string, kind: CreationKind = 'icon'): string {
   const plain = name.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').normalize('NFD').replace(/\p{M}/gu, '').replace(/[^a-z0-9]+/g, '-').slice(0, 41).replace(/^-+|-+$/g, '').slice(0, 40);
-  return !plain ? 'icon' : devices.test(plain) ? `${plain}-icon` : plain;
+  return !plain ? kind : devices.test(plain) ? `${plain}-${kind}` : plain;
 }
 
 const cardsFolder = ({ worktreeBase }: Store) => join(dirname(resolve(worktreeBase)), 'creations', 'cards');
 
-/** What the agent of this card gets: the files in a folder of their own, and what to do with them. A look at the start writes nothing. */
-export function startCreations(store: Store, cardId: string, items: readonly (CardCreation & { /** Missing while no picture could be made. */ png?: Buffer | null })[], kind: AgentPreset['kind'],
-  { look = false, absent = 0 }: { look?: boolean; /** So many hang on the card and did not arrive. */ absent?: number } = {}): StartPictures {
-  if (!items.length && !absent) return { part: null, args: [] };
+/** What the agent of this card gets: the files in a folder of their own, what is still missing, and what to do with both. A look at the start writes nothing. */
+export function startCreations(store: Store, cardId: string, { items, needs = [], used = false }: CardMaterial, kind: AgentPreset['kind'], { look = false, report = null }: { look?: boolean; report?: ReportWay } = {}): StartMaterial {
+  if (!items.length && !needs.length && !used) return { part: null, args: [], built: [] };
   if (!UUID.test(cardId)) throw new Error('Diese Karte gibt es nicht.');
-  const folder = join(cardsFolder(store), cardId), names = new Set<string>(), files = items.map(({ name, svg, png }) => {
-    const plain = fileName(name);
+  const here = items.filter(({ svg, path }) => svg !== undefined || Boolean(path)), absent = items.length - here.length;
+  const folder = join(cardsFolder(store), cardId), names = new Set<string>(), files = here.map(({ id, kind: sort, name, svg, png, file, path }) => {
+    const plain = fileName(name, sort);
     let own = plain;
     for (let number = 2; names.has(own); number++) own = `${plain}-${number}`;
     names.add(own);
-    return { name, svg: { file: `${own}.svg`, content: svg as string | Buffer }, png: png && { file: `${own}.png`, content: png } };
+    const need = needs.find(({ creationId }) => creationId === id);
+    const written: Written[] = svg !== undefined ? [{ file: `${own}.svg`, content: svg }, ...(png ? [{ file: `${own}.png`, content: png }] : [])] : [{ file: `${own}.${fileEnding(file!.file)}`, from: path! }];
+    return { name, sort, place: need?.place, written };
   });
   if (!look && files.length) {
-    const wanted = files.flatMap(({ svg, png }) => png ? [svg, png] : [svg]), kept = new Set(wanted.map(({ file }) => file));
+    const wanted = files.flatMap(({ written }) => written), kept = new Set(wanted.map(({ file }) => file));
     mkdirSync(folder, { recursive: true });
     for (const name of readdirSync(folder)) try { if (!kept.has(name)) rmSync(join(folder, name), { force: true }); } catch { /* Something old that stays there stops no start. The agent goes by the names it reads. */ }
-    for (const { file, content } of wanted) writeFileSync(join(folder, file), content);
+    for (const piece of wanted) if ('from' in piece) copyFileSync(piece.from, join(folder, piece.file)); else writeFileSync(join(folder, piece.file), piece.content);
     utimesSync(folder, new Date(), new Date());
   }
-  const shown = (count: number): StartPart => ({ id: 'creations', count, folder, ...(files.length > count && { missing: files.length - count }), ...(absent && { absent }), shorter: fewer => shown(Math.min(fewer, count)),
-    text: count ? [`The user had these icons made for this task and chose them. Each is there as SVG${files.some(({ png }) => png) ? ` and as PNG with ${ICON_SIDE} × ${ICON_SIDE} pixels, without a background` : ''}:`,
-      ...files.slice(0, count).map(({ name, svg, png }) => `- “${name}”: ${join(folder, svg.file)}${png ? ` and ${join(folder, png.file)}` : ''}`),
+  const arrived = new Set(here.map(({ id }) => id)), open = needs.filter(({ creationId }) => !creationId || !arrived.has(creationId)), named = new Set(open.map(({ creationId }) => creationId));
+  const missing = [...open, ...items.filter(({ id }) => !arrived.has(id) && !named.has(id))].map(item => `- ${kindWords[item.kind]} “${item.name}”${'place' in item && item.place ? `, placeholder so far: ${item.place}` : ''}`);
+  const drawn = files.some(({ sort }) => sort === 'icon'), pictures = files.some(({ written }) => written.length > 1);
+  const shown = (count: number): StartPart => ({ id: 'creations', ...(items.length && { count }), ...(files.length && { folder }), ...(files.length > count && { missing: files.length - count }), ...(absent && { absent }), shorter: fewer => shown(Math.min(fewer, count)),
+    text: [count > 0 && ['The user chose these for this task:',
+      ...files.slice(0, count).map(({ name, sort, place, written }) => `- ${kindWords[sort]} “${name}”: ${written.map(({ file }) => join(folder, file)).join(' and ')}${place ? `. It takes the place of the placeholder in: ${place}` : ''}`),
       files.length > count && `(${files.length - count} more are in the same folder.)`,
-      'Copy the ones you need to where this project keeps its pictures, and use them as they are. Do not redraw, recolour or replace them, and do not leave a path to that folder in the project. '
-      + 'If they cannot be put to use from here, for example because the engine wants an upload first, say at the end which ones are still missing and where they belong.'].filter(Boolean).join('\n') : '' });
-  return { part: shown(files.length), args: kind === 'claude' && files.length ? [`--add-dir=${folder}`, `--disallowedTools=Edit(${rulePath(folder)}/**)`] : [] };
+      `Copy the ones you need to where this project keeps such files, and use them as they are. Do not redraw, change or replace them, and do not leave a path to that folder in the project.${drawn && pictures ? ` The PNG of an icon has ${ICON_SIDE} × ${ICON_SIDE} pixels and no background.` : ''}`
+      + ' If one cannot be put to use from here, for example because the engine wants an upload first, leave a placeholder and say so at the end.'],
+    missing.length > 0 && ['Not there yet, a person takes care of it:', ...missing],
+    (missing.length > 0 || report) && [`${missing.length ? '' : 'If this task needs an icon, picture, sound or 3D model that nobody has made yet: '}${missing.length ? 'U' : 'u'}se one simple placeholder of your own for each, in one place only and with “placeholder” in its name, so that the real one can take its place later. `
+      + `A 3D model gets a plain block in its final size with the front marked. Do not wait for the real one and do not try hard to make it yourself.${missing.length && report ? ' Do the same for anything else of this kind that this task needs.' : ''}`, report && NEED_REPORT[report]]]
+      .flatMap(part => part ? [part.filter(Boolean).join('\n')] : []).join('\n\n') });
+  return { part: shown(files.length), args: kind === 'claude' && files.length ? [`--add-dir=${folder}`, `--disallowedTools=Edit(${rulePath(folder)}/**)`] : [],
+    built: needs.flatMap(({ id, creationId }) => creationId && arrived.has(creationId) ? [{ needId: id, creationId }] : []) };
 }
 
-/** The same for a card of this device. Its pictures were made when the icons were hung on it. */
-export function startCardCreations(store: Pick<StudioStore, 'db' | 'worktreeBase'>, card: { id: string; projectId: string }, kind: AgentPreset['kind'], look = false): StartPictures {
-  const desk = new CreationDesk(store), scope = { projectId: card.projectId };
-  return startCreations(store, card.id, cardCreations(store, card.id).map(item => ({ ...item, png: desk.picture(scope, item.id) })), kind, { look });
+/** The same for a card of this device. The pictures of its icons were made when they were hung on it. */
+export function startCardCreations(store: Pick<StudioStore, 'db' | 'worktreeBase'>, card: { id: string; projectId: string }, kind: AgentPreset['kind'], options: { look?: boolean; report?: ReportWay } = {}): StartMaterial {
+  const desk = new CreationDesk(store), files = new OwnFiles(store), scope = { projectId: card.projectId };
+  const used = Boolean(store.db.prepare('SELECT 1 FROM project_creations WHERE project_id = @id UNION ALL SELECT 1 FROM card_needs WHERE project_id = @id LIMIT 1').get({ id: card.projectId }));
+  return startCreations(store, card.id, { used: used && Boolean(options.report), needs: cardNeeds(store, card.id),
+    items: cardCreations(store, card.id).map(item => ({ ...item, ...(item.file ? { path: files.path(scope, item.id, item.file) } : { png: desk.picture(scope, item.id) }) })) }, kind, options);
 }
 
 /** Every start writes its folder again, so an old one can go. */

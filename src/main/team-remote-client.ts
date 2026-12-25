@@ -3084,7 +3084,7 @@ export class TeamRemoteClient {
     const session = await this.checkoutSession(scope.workspaceId);
     if ([scope, request].some(({ workspaceId, projectId, expectedMemberId }) => workspaceId !== scope.workspaceId || projectId !== scope.projectId || expectedMemberId !== session.memberId)) throw new TeamRemoteAccessDeniedError(403);
     const response = await this.authenticated(scope.workspaceId, `/v1/projects/${scope.projectId}/design-guide`, request, 400_000, session.memberId, 15_000, session)
-      .catch(reason => { throw (reason as Error)?.message?.startsWith('Designregeln abgelehnt') ? new Error('Der Teamserver hat das Icon abgelehnt.') : reason; });
+      .catch(reason => { throw (reason as Error)?.message?.startsWith('Designregeln abgelehnt') ? new Error('Der Teamserver hat den Eintrag abgelehnt.') : reason; });
     await this.checkoutSession(scope.workspaceId, session);
     return checkedCreations(response);
   }

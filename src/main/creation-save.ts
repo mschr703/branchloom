@@ -1,7 +1,7 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { dialog, type BrowserWindow } from 'electron';
-import type { CreationFileCall } from '../shared/creations';
+import { creationEndings, creationKinds, fitsNeed, type AddCreationFileCall, type CreationFileCall } from '../shared/creations';
 import type { CreationService } from './creation-service';
 
 /** Saves one icon wherever the person wants it. `folder` replaces the question while the app tests itself. */
@@ -12,4 +12,12 @@ export async function saveCreationFile(service: Pick<CreationService, 'file'>, c
   if (choice.canceled || !choice.filePath) return null;
   await writeFile(choice.filePath, bytes);
   return { file: choice.filePath };
+}
+
+/** Lets the person choose a file for the collection. Only kinds that fit are offered. */
+export async function addCreationFile(service: Pick<CreationService, 'addFile'>, call: AddCreationFileCall, window: BrowserWindow | null): Promise<{ creationId: string } | null> {
+  if (!window || window.isDestroyed()) throw new Error('Das Fenster ist nicht verfügbar.');
+  const extensions = creationKinds.flatMap(kind => call.kind !== undefined && !fitsNeed(call.kind, kind) ? [] : kind === 'icon' ? ['svg'] : creationEndings[kind]);
+  const { canceled, filePaths: [path] } = await dialog.showOpenDialog(window, { properties: ['openFile'], filters: [{ name: extensions.map(ending => ending.toUpperCase()).join(', '), extensions }] });
+  return canceled || !path ? null : service.addFile(call, path);
 }

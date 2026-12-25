@@ -1160,6 +1160,10 @@ export interface StudioAPI {
   cardCreations(input: import('./creations').CardCreationsCall): Promise<import('./creations').CardCreations>;
   /** Null when the person closed the file dialog. */
   saveCreation(input: import('./creations').CreationFileCall): Promise<{ file: string } | null>;
+  /** The person chooses the file in a window of the system. Null when they change their mind. */
+  addCreationFile(input: import('./creations').AddCreationFileCall): Promise<{ creationId: string } | null>;
+  /** Null for a model and for a file on another device. */
+  creationContent(input: import('./creations').CreationScope & { creationId: string }): Promise<{ type: string; bytes: Uint8Array } | null>;
   /** The speech models on this device. Only `loadSpeechModel` downloads anything. */
   feedbackRound(input: import('./feedback-round').FeedbackCall): Promise<import('./feedback-round').FeedbackView>;
   createFeedbackCards(input: import('./feedback-round').FeedbackCardsInput): Promise<import('./feedback-round').FeedbackCardsResult>;

@@ -3,6 +3,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { agentCardMetadataEnabled, cardMetadataFingerprint, projectLabels, updateAgentCardMetadata } from './agent-card-metadata';
 import { recordAgentQuestion } from './agent-questions';
 import { supportsDesignDelivery, type CardCheckDeliveryService } from './card-check-delivery';
+import type { FoundNeed } from '../shared/creations';
+import { toldNeeds } from './need-report';
 import { recordAgentHandoff } from './run-handoff';
 import { readClaims, recordClaims } from './run-proof';
 import { handoffLength } from '../shared/run-handoff';
@@ -52,6 +54,7 @@ export class AgentCardMetadataBridge {
     private readonly changed: (sessionId: string, cardId: string, kind: 'metadata' | 'question' | 'handoff') => void,
     private readonly listenPort = 0,
     private readonly unavailable: (error: Error) => void = () => undefined,
+    private readonly missing: (sessionId: string, found: FoundNeed[]) => void = () => undefined,
   ) {}
 
   get available(): boolean { return this.server?.listening === true && this.port > 0; }
@@ -185,6 +188,13 @@ GET the URL with Authorization: Bearer <token> to read the current priority, lab
           recordClaims(this.store, sessionId, claims);
           this.changed(sessionId, card.id, 'handoff');
           respond(response, 200, { cardId: card.id, sessionId, characters: handoffLength(notes) });
+          return;
+        }
+        if (Object.hasOwn(input, 'missing')) {
+          if (Object.keys(input).length > 1) throw new Error('Send missing things separately.');
+          const found = toldNeeds(input.missing);
+          this.missing(sessionId, found);
+          respond(response, 200, { cardId: card.id, sessionId, missing: found.length });
           return;
         }
         if (Object.keys(input).some((key) => !['requestId', 'question'].includes(key))) throw new Error('Unsupported question field.');

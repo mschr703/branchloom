@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
 
-const showSaveDialog = vi.hoisted(() => vi.fn());
-vi.mock('electron', () => ({ dialog: { showSaveDialog } }));
-import { saveCreationFile } from '../../src/main/creation-save';
+const { showSaveDialog, showOpenDialog } = vi.hoisted(() => ({ showSaveDialog: vi.fn(), showOpenDialog: vi.fn() }));
+vi.mock('electron', () => ({ dialog: { showSaveDialog, showOpenDialog } }));
+import { addCreationFile, saveCreationFile } from '../../src/main/creation-save';
 import { removeFolder } from '../../src/main/remove-folder';
 
 it('asks where the picture belongs and writes nothing when the person closes the dialog', async () => {
@@ -23,4 +23,21 @@ it('asks where the picture belongs and writes nothing when the person closes the
   await expect(saveCreationFile(service, call, null)).rejects.toThrow('Das Fenster ist nicht verfügbar.');
   // A look by the test of the app has nobody who could answer.
   expect(await saveCreationFile(service, call, window, root)).toEqual({ file: join(root, 'muenze.png') });
+});
+
+it('offers only files that fit, and leaves everything as it is when the person closes the dialog', async () => {
+  const window = { isDestroyed: () => false } as Electron.BrowserWindow, service = { addFile: vi.fn(async () => ({ creationId: 'c' })) }, call = { projectId: 'p', kind: 'icon' as const };
+  showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: [] });
+  expect(await addCreationFile(service, call, window)).toBeNull();
+  expect(service.addFile).not.toHaveBeenCalled();
+  showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: ['/tmp/x.png'] });
+  expect(await addCreationFile(service, call, window)).toEqual({ creationId: 'c' });
+  expect(service.addFile).toHaveBeenCalledWith(call, '/tmp/x.png');
+  expect(showOpenDialog).toHaveBeenLastCalledWith(window, { properties: ['openFile'], filters: [{ name: 'SVG, PNG, JPG, JPEG, WEBP', extensions: ['svg', 'png', 'jpg', 'jpeg', 'webp'] }] });
+  showOpenDialog.mockResolvedValue({ canceled: true, filePaths: [] });
+  await addCreationFile(service, { projectId: 'p', kind: 'sound' }, window);
+  expect(showOpenDialog.mock.lastCall![1].filters[0].extensions).toEqual(['mp3', 'ogg', 'wav', 'flac']);
+  await addCreationFile(service, { projectId: 'p' }, window);
+  expect(showOpenDialog.mock.lastCall![1].filters[0].extensions).toHaveLength(15);
+  await expect(addCreationFile(service, call, null)).rejects.toThrow('Das Fenster ist nicht verfügbar.');
 });

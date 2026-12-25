@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,7 +7,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AgentCardMetadataBridge } from '../../src/main/agent-card-metadata-bridge';
 import * as launchers from '../../src/main/agent-launcher';
 import { SessionRunner } from '../../src/main/cli';
+import { cardNeeds, changeNeeds } from '../../src/main/card-needs';
+import { changeCreations } from '../../src/main/creations';
 import { runHandoffs } from '../../src/main/run-handoff';
+import { cardProof } from '../../src/main/run-proof';
 import { StudioStore } from '../../src/main/store';
 import { localRunEvidence } from '../../src/main/local-session-report';
 import { earlierTeamRun } from '../../src/main/team-shared-runs';
@@ -76,6 +80,58 @@ describe('the report of Claude Code in a run nobody watches', () => {
     expect(asked).not.toContain('POST {"handoff":');
     // Somebody watches here and can allow the command.
     expect(runner.previewStart({ ...f.input, mode: 'interactive' }).text).toContain('POST {"handoff":');
+  });
+
+  it('says what is still missing without leaving those lines in the report', async () => {
+    const missing = 'Missing: sound | Explosion | src/boss.ts\nMissing: model | Truhe | Workspace.Chest\n', f = fixture({ answer: report.replace('**Handoff**', `${missing}\n**Handoff**`) });
+    const { needId, creationId } = { needId: randomUUID(), creationId: randomUUID() }, change = (input: object) => changeNeeds(f.store, f.project.id, { cardId: f.card.id, ...input } as never);
+    // Nobody uses all this in the project yet, so nobody asks for it.
+    expect(f.runner.previewStart(f.input).text).not.toContain('Missing:');
+    change({ action: 'addNeed', needId, kind: 'icon', name: 'Münze', wait: true });
+    expect(() => f.runner.start(f.input)).toThrow('Es fehlt noch: „Münze“.');
+    changeCreations(f.store, f.project.id, { action: 'keepCreation', creationId, kind: 'icon', name: 'Goldmünze', svg: '<svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="28"/></svg>' });
+    changeCreations(f.store, f.project.id, { action: 'hangCreation', creationId, cardId: f.card.id, on: true, needId });
+    const { text } = f.runner.previewStart(f.input);
+    for (const words of ['- icon “Goldmünze”: ', '\nMissing: icon, picture, sound or model | ']) expect(text).toContain(words);
+    expect(f.runner.previewStart({ ...f.input, mode: 'interactive' }).text).not.toContain('Missing:');
+    // Left out for this start the icon cannot be in the project afterwards.
+    f.runner.start({ ...f.input, leaveOut: ['creations'] });
+    await f.settled();
+    const found = [{ kind: 'sound', name: 'Explosion', reported: true, place: 'src/boss.ts' }, { kind: 'model', name: 'Truhe', reported: true, place: 'Workspace.Chest' }];
+    expect(cardNeeds(f.store, f.card.id)).toMatchObject([{ id: needId, creationId }, ...found]);
+    f.runner.start(f.input);
+    await f.settled(2);
+    expect(cardNeeds(f.store, f.card.id)).toMatchObject(found);
+    // Where somebody watches, the agent says it through its local tool while it still runs.
+    f.runner.noteMissing(f.runner.start(f.input).id, [{ kind: 'picture', name: 'Karte', place: 'map.png' }]);
+    await f.settled(3);
+    expect(cardNeeds(f.store, f.card.id)).toMatchObject([...found, { kind: 'picture', name: 'Karte', place: 'map.png' }]);
+    expect(f.handoffs()[0]!.notes).toEqual({ new: long, use: 'harvestDay(bed)', checked: 'npm test, 12 passed', open: 'empty beds' });
+    expect(JSON.stringify(f.store.db.prepare('SELECT * FROM session_local_reports').all())).not.toContain('Missing:');
+  });
+
+  it('tells its points and what is still missing apart, also when one stands inside the other', async () => {
+    const said = 'Proof\nThe beds know their day | shown | command npm test | 12 passed\nMissing: sound | Explosion | src/boss.ts\nEmpty beds stay empty | open | nobody tried it\n';
+    const f = fixture({ answer: report.replace('**Handoff**', `${said}\n**Handoff**`) }), creationId = randomUUID();
+    changeCreations(f.store, f.project.id, { action: 'keepCreation', creationId, kind: 'icon', name: 'Goldmünze', svg: '<svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="28"/></svg>' });
+    changeCreations(f.store, f.project.id, { action: 'hangCreation', creationId, cardId: f.card.id, on: true });
+    const { text } = f.runner.previewStart(f.input);
+    for (const words of ['\nMissing: icon, picture, sound or model | ', '\nProof\n']) expect(text).toContain(words);
+    await f.run();
+    expect(cardProof(f.store, f.card.id)?.points).toMatchObject([{ text: 'The beds know their day' }, { text: 'Empty beds stay empty', state: 'open', words: 'nobody tried it' }]);
+    expect(cardNeeds(f.store, f.card.id)).toMatchObject([{ kind: 'sound', name: 'Explosion', reported: true, place: 'src/boss.ts' }]);
+    expect(f.handoffs()[0]!.notes).toEqual({ new: long, use: 'harvestDay(bed)', checked: 'npm test, 12 passed', open: 'empty beds' });
+    const kept = JSON.stringify(f.store.db.prepare('SELECT * FROM session_local_reports').all());
+    for (const words of ['Missing:', 'Proof', 'nobody tried it']) expect(kept).not.toContain(words);
+  });
+
+  it('keeps what was missing when the run fails', async () => {
+    const f = fixture({ code: 1 }), needId = randomUUID(), creationId = randomUUID();
+    changeNeeds(f.store, f.project.id, { action: 'addNeed', needId, cardId: f.card.id, kind: 'icon', name: 'Münze', wait: false });
+    changeCreations(f.store, f.project.id, { action: 'keepCreation', creationId, kind: 'icon', name: 'Münze', svg: '<svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="28"/></svg>' });
+    changeCreations(f.store, f.project.id, { action: 'hangCreation', creationId, cardId: f.card.id, on: true, needId });
+    expect(await f.run()).toMatchObject({ state: 'failed' });
+    expect(cardNeeds(f.store, f.card.id)).toMatchObject([{ id: needId, creationId }]);
   });
 
   it('stays with the owner when the agent did not mark it for others', async () => {

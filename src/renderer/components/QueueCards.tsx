@@ -54,6 +54,7 @@ const missingCode = {
   result: 'Das Ergebnis von „{0}“ ist noch nicht übernommen',
   project: 'Die Änderungen aus „{0}“ liegen ohne Commit im Projektordner',
   behind: 'Der Arbeitsordner dieser Karte ist älter als das Ergebnis von „{0}“',
+  material: 'Es fehlt noch: „{0}“',
   unknown: 'Git kann nicht prüfen, ob das Ergebnis von „{0}“ schon da ist',
 } as const satisfies Record<Exclude<QueueCardWait['state'], 'open' | 'release'>, string>;
 

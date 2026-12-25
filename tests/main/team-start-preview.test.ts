@@ -108,7 +108,7 @@ it('shows and hands over the pictures of a feedback round that lie on this devic
 
 it('shows and hands over the icons that hang on the card', async () => {
   const f = await fixture(), claude = f.device.saveAgent({ ...f.agent, id: undefined, kind: 'claude' });
-  const creations = startCreations(f.device, f.card.id, [{ id: 'a', name: 'Münze', svg: '<svg/>', png: Buffer.from('png') }], 'claude');
+  const creations = startCreations(f.device, f.card.id, { items: [{ id: 'a', kind: 'icon', name: 'Münze', svg: '<svg/>', png: Buffer.from('png') }] }, 'claude');
   vi.spyOn(launchers, 'resolveAgentLauncher').mockReturnValue({ executable: process.execPath, prefixArgs: f.agent.args.slice(0, 1) });
   onTestFinished(() => { vi.restoreAllMocks(); });
   const look = vi.fn(async () => creations), shown = await f.preview({ agentId: claude.id }, undefined, look), started = await f.run({ agentId: claude.id }, { agent: claude, creations });

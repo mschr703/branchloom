@@ -2,7 +2,6 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { CardCreations } from '../../src/renderer/components/CardCreations';
 import { CreationStudio } from '../../src/renderer/components/CreationStudio';
 import { DesignInspectionView } from '../../src/renderer/components/DesignInspectionView';
 import { SharedDesignView } from '../../src/renderer/components/SharedDesignView';
@@ -36,7 +35,7 @@ const saveCreation = vi.fn(async (_: object) => ({ file: '/tmp/muenze.png' }));
 
 beforeEach(() => {
   calls = []; refuse = undefined;
-  view = { projectId: 'p', may: true, paused: false, collection: [], rounds: [] };
+  view = { projectId: 'p', may: true, paused: false, collection: [], rounds: [], needs: [] };
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('studio', { creations, saveCreation, agents: async () => [{ id: 'a', kind: 'codex', enabled: true, name: 'Nora', args: [] }],
     conversationAgent: async () => ({ settings: { agentId: 'a' }, overrideId: 'a', workflowId: null }) });
@@ -297,23 +296,4 @@ it('stands next to the style in the Design tab, here and in a team', async () =>
     expect(calls.at(-1)).toEqual({ projectId: 'p', action: 'read', ...(index && { team: { workspaceId: 'w', expectedMemberId: 'o' } }) });
     await act(async () => { root.unmount(); }); root = createRoot(node);
   }
-});
-
-it('shows at a card what hangs there, and nothing at all without', async () => {
-  let items = [drawing('a'), drawing('b')], may = true;
-  const cardCreations = vi.fn(async (call: { creationId?: string }) => { items = items.filter(({ id }) => id !== call.creationId); return { may, items }; });
-  vi.stubGlobal('studio', { cardCreations });
-  const card = (props = {}) => act(async () => { root.render(<CardCreations key={JSON.stringify(props)} projectId="p" cardId="c" {...props} />); });
-  await card();
-  expect([...node.querySelectorAll('img')].map(image => image.alt)).toEqual(['Münze a', 'Münze b']);
-  await press('„Münze a“ von dieser Karte nehmen');
-  expect(cardCreations).toHaveBeenLastCalledWith({ projectId: 'p', cardId: 'c', creationId: 'a' });
-  expect(node.querySelectorAll('img')).toHaveLength(1);
-  may = false;
-  await card({ team: { workspaceId: 'w', expectedMemberId: 'm' } });
-  expect(cardCreations).toHaveBeenLastCalledWith({ projectId: 'p', cardId: 'c', team: { workspaceId: 'w', expectedMemberId: 'm' } });
-  expect(node.querySelectorAll('button')).toHaveLength(0);
-  items = [];
-  await card({ cardId: 'd' });
-  expect(node.innerHTML).toBe('');
 });

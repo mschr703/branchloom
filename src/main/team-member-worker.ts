@@ -34,6 +34,8 @@ import { assertSafeModelContext } from './sensitive-content';
 import { composeStart } from './start-package';
 import { seenPredecessorCode } from './team-predecessor-code';
 import { memberCardText, memberStartParts } from './team-start-package';
+import type { FoundNeed } from '../shared/creations';
+import { readNeeds } from './need-report';
 import { FINAL_ANSWER, handoffQuestion, requestedHandoff } from './run-handoff';
 import { QUESTION_LENGTH, RESULT_LENGTH } from '../shared/agent-post';
 import { clip } from './memory-passage';
@@ -107,6 +109,8 @@ export interface TeamMemberWorkerInput {
   creations?: StartPictures;
   /** Saved work the person gave to this card on this device. */
   blocks?: StartBlocks;
+  /** What the agent says is still missing. */
+  onMissing?: (found: FoundNeed[]) => void;
   /** Released project knowledge the person chose for this run, read again from the team right before the start. */
   knowledge?: string;
   /** The releases behind this text. The team server confirms them with the claim and names them in the evidence. */
@@ -706,7 +710,9 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
         processResult = !args || !launcher || startError ? null : await runLocalMemberProcess({ executable: launcher.executable, args, cwd: path, teamEnvironment,
           designProofPath, protectSupplement: receive, commands, studioEnvironment: studio?.environment, trace: input.trace, onClaudeSignIn: input.onClaudeSignIn, onIncompleteFileChange: () => { patchIncomplete = true; },
           codexJson: agent?.kind === 'codex', claudeJson: agent?.kind === 'claude' && streamsClaude(args), onEvent: (event) => emit(event.type, event.data), signal: localSignal,
-          ...(start.parts.some(({ id }) => id === 'report') && { onFinalMessage: (text: string) => {
+          ...(start.parts.some(({ id }) => id === 'report' || id === 'creations') && { onFinalMessage: (message: string) => {
+            const { found, rest: text } = input.onMissing ? readNeeds(message) : { found: [], rest: message };
+            input.onMissing?.(found);
             left = requestedHandoff(text);
             if (talks) input.onReport?.({ result: clip(left?.new.split('\n').find(line => line.trim())?.trim() ?? '', RESULT_LENGTH) || null,
               question: input.readOnly || step ? null : handoffQuestion(text, QUESTION_LENGTH) });

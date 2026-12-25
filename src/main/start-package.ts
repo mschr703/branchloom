@@ -64,7 +64,7 @@ export interface StartRequest {
 
 export const PREVIOUS_LIMIT = 1_500;
 const LIMITS = { area: 200, split: 600, previous: PREVIOUS_LIMIT, change: 1_500, findings: 2_000, answers: 1_500, references: 2_000, rules: 2_000 } as const;
-const names: Record<OptionalStartPart, string> = { area: 'Area and labels', pictures: 'Pictures of the app', creations: 'Icons made for this task', split: 'Parts of the larger card',
+const names: Record<OptionalStartPart, string> = { area: 'Area and labels', pictures: 'Pictures of the app', creations: 'Material for this task', split: 'Parts of the larger card',
   predecessors: 'Results of earlier cards', previous: 'Earlier run on this card', findings: 'Open findings',
   answers: 'Earlier answers', references: 'Files and links', blocks: 'Building blocks', rules: 'Project rules', skills: 'Skills', style: 'Project style', whiteboard: 'Whiteboard notes', report: 'Request for a handoff' };
 const isOptional = (id: string): id is OptionalStartPart => (optionalStartParts as readonly string[]).includes(id);

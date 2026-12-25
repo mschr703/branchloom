@@ -5,6 +5,8 @@ import type { CardRunGate, ReserveCardSessionInput, RunDependency } from '../sha
 import type { Session } from '../shared/types';
 import type { StudioStore } from './store';
 import { isCardReference, REFERENCE_LOCKED } from './card-reference-lock';
+import { needsMissing } from '../shared/creations';
+import { waitedNeeds } from './card-needs';
 import { projectPauseRequested } from './project-pause';
 import { planInputBlocker } from './workflow-manual-review';
 import { checkPlanCardInputs } from './workflow-plan-inputs';
@@ -271,6 +273,8 @@ export function cardRunGate(store: StudioStore, cardId: string, proposedWorktree
   }
   if (projectPauseRequested(store, card.projectId)) blockers.push('Projekt ist sicher angehalten. Erst das Projekt bewusst fortsetzen.');
   if (card.archivedAt) blockers.push('Archivierte Karte zuerst wiederherstellen.');
+  const needed = waitedNeeds(store.db, [cardId]).get(cardId);
+  if (needed) blockers.push(needsMissing(needed));
   const occupied = running.find((row) => row.card_id === cardId);
   if (occupied) blockers.push(occupied.state === 'stopped'
     ? 'Stopp angefordert. Warte, bis der Agent beendet ist.'
