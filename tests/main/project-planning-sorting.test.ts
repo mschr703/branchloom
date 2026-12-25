@@ -397,7 +397,7 @@ it('reads the list of an imported card as a passage, also in a shortened text', 
   const f = fixture();
   const card = f.card('Boje am kai', 'Ideen', undefined, 'Viel Text. '.repeat(300) + '\n\nTrello-Liste: Abnahme');
   const { row, confirm } = await propose(f, reporter([], [['Boje', 'Review', 'Trello-Liste: Abnahme']]), {}, undefined, true);
-  expect(row(card)).toMatchObject({ kind: 'unclear', incomplete: true, columnId: f.columns.Review, passage: 'Trello-Liste: Abnahme' });
+  expect(row(card)).toMatchObject({ kind: 'task', incomplete: true, columnId: f.columns.Review, passage: 'Trello-Liste: Abnahme' });
   await confirm([edit(card, { columnId: f.columns.Review, passage: 'Trello-Liste: Abnahme' })]);
   expect(f.order('Review')).toEqual(['Boje am kai']);
 });

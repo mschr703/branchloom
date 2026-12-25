@@ -373,8 +373,10 @@ export async function designProjectPlan(input: {
     const reviewer=g?.reviewer;
     const duplicate=duplicates.get(n);
     const incomplete=cards[n-1]!.descriptionTruncated === true;
+    // An excerpt has the beginning and the end of a long text, enough to name the type. The mark for an incomplete text still asks for a look. Without any text nobody could tell.
+    const unread=incomplete && !cards[n-1]!.description;
     const suggested=g && kinds.get(n);
-    const kind = !suggested || suggested==='task' && (incomplete || unresolvedTopics.has(n) || titleNeedsReview(row.title)) ? 'unclear' : suggested;
+    const kind = !suggested || suggested==='task' && (unread || unresolvedTopics.has(n) || titleNeedsReview(row.title)) ? 'unclear' : suggested;
     if (kind==='task' && now.has(n) && !duplicate && firstTasks.size<8 &&
         (additions.get(n)??[]).every(parent=>firstTasks.has(parent))) firstTasks.add(n);
     const area=areas.get(n), target=targets.get(n), from=cards[n-1]!.columnId;

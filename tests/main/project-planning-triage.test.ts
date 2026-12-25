@@ -5,6 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { expect, it, onTestFinished } from 'vitest';
 import { ProjectPlanningService } from '../../src/main/project-planning-service';
 import { designProjectPlan, planningRows, type PlannerRunner } from '../../src/main/project-planning-model';
+import { planningDescription } from '../../src/main/planning-description';
 import { acceptTrelloIdeas, previewTrelloIdeas } from '../../src/main/trello-ideas';
 import { StudioStore } from '../../src/main/store';
 import type { PlanningCard, PlanningChoice } from '../../src/shared/project-planning';
@@ -95,6 +96,24 @@ async function trial(live: boolean) {
 
 it('retains the unpromoted types, priorities and order after a confirmed partial choice and restart', () => trial(false));
 it.runIf(process.env.JARVIS_STUDIO_LIVE_CODEX === '1')('reviews eight synthetic ideas with real Codex', () => trial(true), 200000);
+
+it('keeps the proposed type of a long text that arrives shortened, and marks it as incomplete', async () => {
+  const long = (first: string, last: string) => planningDescription(first + ' Mehr dazu.'.repeat(300) + ' ' + last);
+  const cards: PlanningCard[] = [['Steg reparieren', long('Tausche drei Bretter am Steg.', 'Fertig, wenn niemand mehr stolpert.')],
+    ['Der Hafen', long('Der Hafen hat zwei Becken.', 'Im Winter ist er zu.')], ['Kran prüfen', long('token: abc', 'Prüfe den Kran.')]]
+    .map(([title, text], i) => ({ id: 'id' + i, title: title as string, column: 'Pilot', columnId: 'ideas', priority: 'none', after: [], ...text as object }));
+  expect(cards.map(card => [!!card.description, card.descriptionTruncated])).toEqual([[true, true], [true, true], [false, true]]);
+  const run: PlannerRunner = async (_agent, _signal, _schema, _prompt, parse) => parse({
+    groups: [{ items: [1, 2, 3], name: 'Hafen', reason: 'Test', priority: 'high', role: 'code', reviewer: 'none' }],
+    triage: { task: [1, 3], concept: [2], reference: [], mixed: [], unclear: [], now: [1, 3] }, links: [], duplicates: [] });
+  const { suggestions } = await designProjectPlan({ cards, rows: planningRows(cards), signal: new AbortController().signal,
+    agent: {} as never, goal: 'Hafen', run, before: async () => {}, progress: () => {} });
+  const row = (id: string) => suggestions.find(s => s.id === id);
+  expect(row('id0')).toMatchObject({ kind: 'task', timing: 'now', incomplete: true });
+  expect(row('id1')).toMatchObject({ kind: 'concept', timing: 'later', incomplete: true });
+  // Nobody has read this text. A title alone does not make a task.
+  expect(row('id2')).toMatchObject({ kind: 'unclear', timing: 'later', incomplete: true });
+});
 
 it('limits the first task set across batches and keeps incomplete, uncertain and conflicting items out', async () => {
   const cards = Array.from({length:200}, (_,i): PlanningCard => ({id:'id'+i,title:'Station '+i,
