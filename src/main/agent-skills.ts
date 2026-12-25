@@ -135,10 +135,13 @@ export const skillArgs = (kind: AgentPreset['kind'], worktreeBase: string): stri
   ? [`--add-dir=${skillsFolder(worktreeBase)}`, `--disallowedTools=Edit(${rulePath(skillsFolder(worktreeBase))}/**)`] : [];
 
 export interface StartSkills { part: StartPart | null; args: string[]; /** Some texts are still missing on this device. */ absent: boolean }
-/** Everything one start needs. The files only have to be there for a real one. */
+/** Everything one start needs. The files only have to be there for a real one. A guide that cannot be put there counts as missing, the start goes on. */
 export function startSkills(store: Pick<StudioStore, 'db' | 'worktreeBase'>, scope: SkillScope, agent: Pick<AgentPreset, 'kind'>, write: boolean): StartSkills {
   if (!readsSkills(agent.kind)) return { part: null, args: [], absent: false };
-  const skills = projectSkills(store.db, scope), ready = skills.filter(skill => skill.state === 'ready');
-  if (write) for (const skill of ready) writeSkillFiles(store.db, store.worktreeBase, skill);
+  const usable = (skill: ProjectSkill): ProjectSkill => {
+    if (!write || skill.state !== 'ready') return skill;
+    try { writeSkillFiles(store.db, store.worktreeBase, skill); return skill; } catch { return { ...skill, state: 'missing' }; }
+  };
+  const skills = projectSkills(store.db, scope).map(usable), ready = skills.filter(skill => skill.state === 'ready');
   return { part: skillsPart(skills, store.worktreeBase), args: ready.length ? skillArgs(agent.kind, store.worktreeBase) : [], absent: skills.some(skill => skill.state === 'missing') };
 }

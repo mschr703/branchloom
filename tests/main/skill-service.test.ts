@@ -94,6 +94,12 @@ describe('the catalogue', () => {
     expect(await f.refresh()).toMatchObject({ source: 'built-in', catalog: { number: builtInSkillCatalog.number, skills: builtInSkillCatalog.skills } });
   });
 
+  it('may begin with a byte order mark', async () => {
+    const f = setup(), entry = f.web.entry('example/skills', 'skills/keyboard');
+    f.web.offer(`\ufeff${JSON.stringify(catalogOf(5, [entry]))}`);
+    expect(await f.refresh()).toMatchObject({ source: 'online', failed: false, catalog: { number: 5, skills: [entry] } });
+  });
+
   it('is read once a day even if nobody opens the library', async () => {
     const f = setup();
     f.web.offer(catalogOf(2, []));
@@ -123,6 +129,35 @@ describe('installing', () => {
     expect(await f.preview({ from: 'project', key: skillKey(seen.skill) })).toMatchObject({ files: seen.files });
     expect(await f.ask({ action: 'remove', scope: f.scope, key: skillKey(seen.skill) }, 'skills')).toEqual([]);
     expect(projectSkills(f.store.db, f.scope)).toEqual([]);
+  });
+
+  it('takes a file with a byte order mark as it is, here and on the device of a colleague', async () => {
+    const files = { 'LICENSE': MIT, 'skills/keyboard/SKILL.md': `\ufeff${guide('keyboard', 'Use when building forms.')}`, 'skills/keyboard/rules.md': '\ufeffFocus first.\r\n' };
+    const f = setup(), colleague = setup();
+    for (const { web } of [f, colleague]) web.publish('example/skills', files);
+    const { revision } = f.web.pin('example/skills', 'skills/keyboard');
+    const seen = await f.preview({ from: 'repository', repository: 'example/skills', revision, path: 'skills/keyboard' });
+    expect(seen).toMatchObject({ name: 'keyboard', description: 'Use when building forms.' });
+    expect(await f.install(seen.ticket)).toMatchObject([{ state: 'ready', description: 'Use when building forms.' }]);
+    await expect(colleague.service.follow(colleague.team, [seen.skill]).loaded).resolves.toEqual([true]);
+    for (const { store } of [f, colleague]) expect(savedSkillText(store.db, seen.skill.digest)).toEqual([
+      { path: 'SKILL.md', text: files['skills/keyboard/SKILL.md'] }, { path: 'rules.md', text: files['skills/keyboard/rules.md'] }]);
+    expect(projectSkills(colleague.store.db, colleague.team)).toMatchObject([{ state: 'ready', description: 'Use when building forms.' }]);
+  });
+
+  it('goes on without a skill it cannot save, and has it as soon as that works again', async () => {
+    const f = setup();
+    f.web.publish('example/other', { 'LICENSE': MIT, 'skills/contrast/SKILL.md': guide('contrast', 'Use for colours.') });
+    // One was already looked at and lies ready, the other one still has to be loaded.
+    const { skill } = await f.preview({ from: 'repository', ...f.web.pin('example/skills', 'skills/keyboard') }), list = [skill, f.web.pin('example/other', 'skills/contrast')];
+    f.store.db.exec("CREATE TRIGGER full BEFORE INSERT ON agent_skill_texts BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+    const { skills, loaded } = f.service.follow(f.team, list);
+    expect(skills.map(item => item.state)).toEqual(['missing', 'missing']);
+    await expect(loaded).resolves.toEqual([false, false]);
+    await expect(f.service.prepare(f.team)).resolves.toBeUndefined();
+    f.store.db.exec('DROP TRIGGER full');
+    await expect(f.service.follow(f.team, list).loaded).resolves.toEqual([true, true]);
+    expect(projectSkills(f.store.db, f.team).map(item => item.state)).toEqual(['ready', 'ready']);
   });
 
   it('installs nothing when the text is not the one from the catalogue', async () => {

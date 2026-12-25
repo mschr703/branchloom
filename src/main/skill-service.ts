@@ -142,19 +142,20 @@ export class SkillService {
     return { skills: list.map(skill => describedSkill(this.store.db, skill, withdrawn)), loaded };
   }
 
-  private ensure(skill: PinnedSkill): Promise<boolean> {
-    if (savedSkillText(this.store.db, skill.digest)) return Promise.resolve(true);
-    const seen = [...this.pending.values()].find(item => samePinnedSkill(item.skill, skill));
-    if (seen) { saveSkillText(this.store.db, skill.digest, seen.files); return Promise.resolve(true); }
-    const running = this.loading.get(skill.digest);
-    if (running) return running;
-    const work = loadSkillFiles(this.load, skill, skill.files).then(({ files, digest }) => {
-      if (digest !== skill.digest) return false;
-      saveSkillText(this.store.db, digest, files);
-      return true;
-    }, () => false).finally(() => { this.loading.delete(skill.digest); });
-    this.loading.set(skill.digest, work);
-    return work;
+  /** Says whether the text is on this device. One that cannot be loaded or saved is only missing, it never holds up the others or a start. */
+  private async ensure(skill: PinnedSkill): Promise<boolean> {
+    try {
+      if (savedSkillText(this.store.db, skill.digest)) return true;
+      const seen = [...this.pending.values()].find(item => samePinnedSkill(item.skill, skill));
+      if (seen) { saveSkillText(this.store.db, skill.digest, seen.files); return true; }
+      const work = this.loading.get(skill.digest) ?? loadSkillFiles(this.load, skill, skill.files).then(({ files, digest }) => {
+        if (digest !== skill.digest) return false;
+        saveSkillText(this.store.db, digest, files);
+        return true;
+      }).finally(() => { this.loading.delete(skill.digest); });
+      this.loading.set(skill.digest, work);
+      return await work;
+    } catch { return false; }
   }
 
   /** Loads what is still missing. That never stops the work, the next start has it. */

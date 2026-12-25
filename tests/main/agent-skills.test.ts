@@ -86,6 +86,24 @@ describe('an agent on a card', () => {
     expect(readFileSync(file, 'utf8')).toBe(keyboard.files[0]!.text);
   });
 
+  it('gets every byte of a guide, also the mark that some editors put in front', async () => {
+    const f = board(), keyboard = skill('keyboard', [{ path: 'SKILL.md', text: `\ufeff${guide('keyboard', 'Use when building forms.')}` }]);
+    f.add(keyboard);
+    const args = await f.start(), entry = /- keyboard: Use when building forms\. → (\S+)/.exec(args[args.indexOf('-p') + 1]!)![1]!;
+    expect(readFileSync(join(f.folder, entry))).toEqual(Buffer.from(keyboard.files[0]!.text));
+  });
+
+  it('starts without a guide that cannot be put into its folder', async () => {
+    const f = board();
+    f.add(skill('keyboard'), skill('contrast'));
+    const folder = /- keyboard: .* → ([^\s/\\]+)/.exec(f.preview().text)![1]!;
+    mkdirSync(f.folder, { recursive: true });
+    writeFileSync(join(f.folder, folder), 'In the way.');
+    const args = await f.start(), prompt = args[args.indexOf('-p') + 1]!;
+    expect(prompt).toContain('- contrast:');
+    expect(prompt).not.toContain('- keyboard:');
+  });
+
   it('can be started without them for once', async () => {
     const f = board();
     f.add(skill('keyboard'));

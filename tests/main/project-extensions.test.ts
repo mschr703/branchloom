@@ -3,8 +3,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
+import { projectSkills } from '../../src/main/agent-skills';
 import { DeviceExtensions } from '../../src/main/extensions';
 import { ProjectExtensions } from '../../src/main/project-extensions';
+import { SkillService } from '../../src/main/skill-service';
 import { StudioStore } from '../../src/main/store';
 import type { TeamConnectionStore } from '../../src/main/team-connection-store';
 import type { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
@@ -13,6 +15,7 @@ import { claimTeamMemberRun, reserveTeamMemberRun } from '../../src/main/team-wo
 import type { PinnedSkill } from '../../src/shared/skill-library';
 import { pausedPlugins, pluginConsentMissing, pluginPaused, type TeamExtensionItem, type TeamExtensionResult } from '../../src/shared/team-extensions';
 import { hostedProject } from './agent-context-fixture';
+import { CATALOG, github, guide as instructions } from './skill-github';
 
 type Project = Awaited<ReturnType<typeof hostedProject>>;
 type Member = Project['owner'];
@@ -153,6 +156,19 @@ it('passes the skills of the project on and waits for them only for a while', as
   expect(duty).toBeUndefined();
   expect(dev.follow).toHaveBeenLastCalledWith({ projectId: f.projectId, team: { workspaceId: f.workspaceId, expectedMemberId: f.developer.id } }, [guide]);
   await expect(dev.start()).resolves.toBeUndefined();
+});
+
+it('starts with a skill that somebody wrote under Windows, and without one that has changed', async () => {
+  const f = await hostedProject(), web = github(), owner = device(f, f.owner);
+  web.publish('example/skills', { 'skills/keyboard/SKILL.md': `\ufeff${instructions('keyboard', 'Use when building forms.')}`, 'skills/contrast/SKILL.md': instructions('contrast', 'Use for colours.') });
+  await owner.put({ kind: 'agent-skill', ...web.pin('example/skills', 'skills/keyboard') });
+  await owner.put({ kind: 'agent-skill', ...web.pin('example/skills', 'skills/contrast', { digest: 'c'.repeat(64) }) });
+  const root = mkdtempSync(join(tmpdir(), 'project-extensions-')), store = new StudioStore(join(root, 'studio.sqlite')), remote = f.client(f.developer);
+  onTestFinished(() => { store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 5 }); });
+  const extensions = new ProjectExtensions(store, remote, new SkillService(store, remote, async () => undefined, web.load, CATALOG), new DeviceExtensions(store));
+  await expect(extensions.beforeStart(f.scope(f.developer))).resolves.toBeUndefined();
+  const { projectId, workspaceId, expectedMemberId } = f.scope(f.developer);
+  expect(projectSkills(store.db, { projectId, team: { workspaceId, expectedMemberId } }).map(({ title, state }) => [title, state]).sort()).toEqual([['contrast', 'missing'], ['keyboard', 'ready']]);
 });
 
 it('works with a team server that knows neither skills nor duties', async () => {

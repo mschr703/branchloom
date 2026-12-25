@@ -44,16 +44,17 @@ async function bytesOf(load: typeof fetch, url: string, limit: number, signal: A
 /** The person has to see what the agent reads. A family of emoji may keep the joiner between its parts. */
 const joined = /(?<=[\p{Extended_Pictographic}\ufe0f\u{1f3fb}-\u{1f3ff}])\u200d(?=\p{Extended_Pictographic})/gu;
 const hidden = /[\0-\x08\x0b\x0c\x0e-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2060-\u2069]|[\u{e0000}-\u{e007f}]/u;
+/** Every byte stays, also the mark that Windows editors put in front. Otherwise the text no longer fits its digest. */
 function readText(bytes: Uint8Array): string {
   let text: string;
-  try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { throw new SkillError('unsafe'); }
+  try { text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); } catch { throw new SkillError('unsafe'); }
   if (hidden.test(text.replace(joined, ''))) throw new SkillError('unsafe');
   return text;
 }
 
 export async function loadCatalogFile(load: typeof fetch, url: string): Promise<unknown> {
   const text = readText(await bytesOf(load, url, skillLimits.catalogBytes, AbortSignal.timeout(8_000), 'text/plain'));
-  try { return JSON.parse(text); } catch { throw new SkillError('unsafe'); }
+  try { return JSON.parse(text.replace(/^\ufeff/, '')); } catch { throw new SkillError('unsafe'); }
 }
 
 type Place = Pick<PinnedSkill, 'repository' | 'revision' | 'path'>;
