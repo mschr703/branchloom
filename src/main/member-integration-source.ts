@@ -115,6 +115,9 @@ export function memberTransferReceipt(store: StudioStore, transferId: string): M
   return transfer;
 }
 
+/** The checkout in which the owner looks at a member result and tests it. */
+export const memberReviewPath = (store: StudioStore, transferId: string): string => join(store.appDataDirectory, 'team-member-reviews', transferId, 'checkout');
+
 /** Read only. Never imports, fetches, runs code or changes a Git branch. */
 export function memberIntegrationSource(store: StudioStore, transferId: string): MemberIntegrationSource {
   const receipt = memberTransferReceipt(store, transferId);
@@ -167,7 +170,7 @@ export function memberIntegrationSource(store: StudioStore, transferId: string):
       markerPresent(targetPath, hooks) || store.activeSessionForProject(manifest.projectId)) {
     throw new Error('The host checkout has local work or an active operation.');
   }
-  const reviewPath = join(store.appDataDirectory, 'team-member-reviews', transferId, 'checkout');
+  const reviewPath = memberReviewPath(store, transferId);
   blockGitAttributes(reviewPath, hooks);
   blockActiveAttributeDrivers(targetPath, hooks, manifest.changedPaths);
   blockActiveAttributeDrivers(reviewPath, hooks, manifest.changedPaths);

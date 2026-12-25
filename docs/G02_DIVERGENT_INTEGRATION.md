@@ -19,7 +19,7 @@ Viele Projekte haben keinen Test, der sich auf Knopfdruck starten lässt, etwa S
 
 - Nennt die `package.json` nur andere Skripte, macht **Test eintragen** eines davon zum Test des Projekts.
 - Ist ein Test eingestellt oder für diesen Stand schon einer durchgefallen, gibt es diesen Weg nicht.
-- Von selbst übernimmt Branchloom nichts ohne Test. Für eingereichte Ergebnisse von Mitgliedern bleibt er Pflicht.
+- Von selbst übernimmt Branchloom nichts ohne Test. Für eingereichte Ergebnisse von Mitgliedern ist er immer nötig, auch ohne Zusammenführen. Hat das Projekt keinen, geht es nur mit derselben eigenen Bestätigung. Nimmt ein Ergebnis das Skript `test` aus der `package.json`, zählt weiter der Test des Projekts.
 
 ## Konflikt
 

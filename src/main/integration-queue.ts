@@ -8,7 +8,7 @@ import { queueWorkflowIds } from '../shared/queue-cards';
 import { assertProjectCanStart } from './project-pause';
 import { mergeCardWorktree, reviewCardWorktree, worktreeRepositoryKey } from './git-worktree';
 import { assertTargetFree, discardAttempt, divergentIntegration, divergentPreviewToken, installDivergentIntegration, mergeDivergentIntegration } from './divergent-integration';
-import { memberIntegrationSource, mergeMemberIntegrationSource } from './member-integration-source';
+import { memberIntegrationSource, memberReviewPath, mergeMemberIntegrationSource } from './member-integration-source';
 import { archiveIntegrationResult, installIntegrationResultHistory } from './integration-result-history';
 import type { StudioStore } from './store';
 import { requireRoleChecks } from './custom-roles';
@@ -491,13 +491,12 @@ function requireBoundEvidence(store: StudioStore, row: Row, reviewRequired = tru
   const config = store.db.prepare('SELECT script_name FROM integration_test_config WHERE project_id = ?')
     .get(row.project_id) as { script_name: string } | undefined;
   if (!config) {
-    if (row.source_kind === 'member-transfer') {
-      throw new Error('Configure and pass an npm integration test for this member result before merging.');
-    }
-    const untested = untestedResult(store, { itemId: row.id, projectId: row.project_id, path: store.project(row.project_id).path,
-      sourceHead: row.source_head, targetHead: row.target_head });
+    const member = row.source_kind === 'member-transfer';
+    const untested = untestedResult(store, { itemId: row.id, projectId: row.project_id, sourceHead: row.source_head, targetHead: row.target_head, member,
+      path: member ? memberReviewPath(store, row.transfer_id ?? '') : store.project(row.project_id).path });
     if (untested && (untested.script || !withoutTest))
-      throw new Error('Configure and run an npm integration test for this divergent result before merging.');
+      throw new Error(member ? 'Configure and pass an npm integration test for this member result before merging.'
+        : 'Configure and run an npm integration test for this divergent result before merging.');
     return;
   }
   if (!test || test.state !== 'passed' || test.source_head !== row.source_head || test.target_head !== row.target_head
@@ -557,7 +556,7 @@ export function queueUnreviewedIntegrationAuthorized(store: StudioStore, cardId:
     && unreviewedQueueIntegrationAuthorized(store, row));
 }
 
-function integratePreparedMember(store: StudioStore, row: Row): IntegrationItem {
+function integratePreparedMember(store: StudioStore, row: Row, withoutTest = false): IntegrationItem {
   assertProjectCanStart(store, row.project_id);
   if (row.state !== 'ready' || !row.preview_token || row.source_kind !== 'member-transfer') {
     throw new Error('Prepare this member result again before approval.');
@@ -573,7 +572,7 @@ function integratePreparedMember(store: StudioStore, row: Row): IntegrationItem 
       Array<{ card_id: string }>;
   for (const entry of pending) reconcileIntegration(store, entry.card_id);
   assertTargetFree(store, row);
-  requireBoundEvidence(store, row);
+  requireBoundEvidence(store, row, true, withoutTest);
   store.db.transaction(() => {
     assertProjectCanStart(store, row.project_id);
     const current = rowForCard(store, row.card_id);
@@ -585,7 +584,7 @@ function integratePreparedMember(store: StudioStore, row: Row): IntegrationItem 
         memberIntegrationSource(store, row.transfer_id ?? '').previewToken !== source.previewToken) {
       throw new Error('The member result or card changed before approval.');
     }
-    requireBoundEvidence(store, current);
+    requireBoundEvidence(store, current, true, withoutTest);
     store.db.prepare(`UPDATE integration_items SET state = 'integrating', reason = NULL, updated_at = ?,
       integrated_head = NULL, owner_pid = ?, approval_mode = 'manual', review_mode = 'human' WHERE id = ?`)
       .run(stamp(), process.pid, row.id);
@@ -601,7 +600,7 @@ function integratePreparedMember(store: StudioStore, row: Row): IntegrationItem 
           memberIntegrationSource(store, row.transfer_id ?? '').previewToken !== source.previewToken) {
         throw new Error('Member result changed during integration.');
       }
-      requireBoundEvidence(store, current);
+      requireBoundEvidence(store, current, true, withoutTest);
       mergeMemberIntegrationSource(store, source);
       return update(store, row.id, 'integrated', null, row.source_head);
     }).immediate();
@@ -657,7 +656,7 @@ function integratePrepared(store: StudioStore, input: { cardId: string; mode: 'm
   if (row.source_kind === 'member-transfer') {
     if (input.mode !== 'manual') throw new Error('Member results require manual integration approval.');
     assertExpectedMemberIntegration(item(row), input.expectedMember);
-    return integratePreparedMember(store, row);
+    return integratePreparedMember(store, row, input.withoutTest);
   }
   if (input.mode === 'automatic') requireAutomaticEvidence(store, row);
   const previewToken = row.preview_token;

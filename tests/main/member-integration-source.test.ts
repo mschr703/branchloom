@@ -3,14 +3,14 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { StudioStore } from '../../src/main/store';
 import { TeamMemberTransferStore } from '../../src/main/team-member-transfer-store';
 import { importTeamMemberResultForReview } from '../../src/main/team-member-review-import';
 import { advanceAutomaticIntegrations, approveIntegration, enqueueMemberIntegration,
   integrationQueue, prepareIntegration, reconcileIntegration, setIntegrationPolicy } from '../../src/main/integration-queue';
 import { memberIntegrationSource } from '../../src/main/member-integration-source';
-import { attestIntegrationReview, previewIntegrationTestScript, runIntegrationTest,
+import { attestIntegrationReview, integrationEvidence, previewIntegrationTestScript, runIntegrationTest,
   setIntegrationTestScript } from '../../src/main/integration-evidence';
 
 const roots: string[] = [];
@@ -30,7 +30,7 @@ function commit(cwd: string, message: string): string {
 }
 
 function fixture(options: { attributes?: string; ignoredFeature?: boolean; reviewDependencies?: boolean;
-  rogueNpm?: boolean } = {}) {
+  rogueNpm?: boolean; scripts?: { host: Record<string, string>; member: Record<string, string> } } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-member-integration-'));
   roots.push(root);
   const host = join(root, 'host');
@@ -51,6 +51,8 @@ function fixture(options: { attributes?: string; ignoredFeature?: boolean; revie
       'node_modules/fixture-package': { version: '1.0.0', resolved: 'https://example.invalid/fixture.tgz',
         integrity: 'sha512-synthetic' } } }));
   }
+  const packageJson = (scripts: Record<string, string>) => JSON.stringify({ name: 'synthetic-review', version: '1.0.0', scripts });
+  if (options.scripts) writeFileSync(join(host, 'package.json'), packageJson(options.scripts.host));
   writeFileSync(join(host, 'base.txt'), 'base\n');
   if (options.attributes) writeFileSync(join(host, '.gitattributes'), options.attributes);
   if (options.ignoredFeature) writeFileSync(join(host, '.gitignore'),
@@ -66,6 +68,8 @@ function fixture(options: { attributes?: string; ignoredFeature?: boolean; revie
   const branch = `branchloom/member-${runId}`;
   git(member, 'checkout', '-q', '-b', branch);
   writeFileSync(join(member, 'feature.txt'), 'member result\n');
+  const newScripts = JSON.stringify(options.scripts?.member) !== JSON.stringify(options.scripts?.host);
+  if (newScripts) writeFileSync(join(member, 'package.json'), packageJson(options.scripts!.member));
   if (options.rogueNpm) writeFileSync(join(member, 'npm.cmd'),
     `@echo off\r\necho rogue>"${join(root, 'rogue-marker.txt')}"\r\nexit /b 23\r\n`);
   if (options.ignoredFeature) git(member, 'add', '-f', 'feature.txt');
@@ -78,7 +82,7 @@ function fixture(options: { attributes?: string; ignoredFeature?: boolean; revie
     workspaceId: randomUUID(), projectId: project.id, cardId: card.id, runId,
     memberId: randomUUID(), deviceId: randomUUID(), baseCommit, headCommit,
     bundleBytes: bundle.length, bundleSha256: createHash('sha256').update(bundle).digest('hex'),
-    changedPaths: ['feature.txt', ...(options.rogueNpm ? ['npm.cmd'] : [])],
+    changedPaths: ['feature.txt', ...(options.rogueNpm ? ['npm.cmd'] : []), ...(newScripts ? ['package.json'] : [])],
     createdAt: new Date().toISOString() }, bundle);
   const imported = importTeamMemberResultForReview({ transferStore, transferId,
     hostCheckoutPath: host, appDataDirectory: appData });
@@ -128,7 +132,6 @@ it('requires exact review and explicit passing npm test before a member fast-for
     expect(() => approveIntegration(f.store, { cardId: f.card.id, confirm: true, expectedMember })).toThrow('Review');
     attestIntegrationReview(f.store, { cardId: f.card.id, confirm: true, expectedMember });
     expect(() => approveIntegration(f.store, { cardId: f.card.id, confirm: true, expectedMember })).toThrow('Configure');
-    expect(() => approveIntegration(f.store, { cardId: f.card.id, confirm: true, withoutTest: true, expectedMember })).toThrow('Configure');
     setIntegrationTestScript(f.store, { projectId: f.project.id, scriptName: 'test:review' });
     const script = previewIntegrationTestScript(f.store, f.card.id);
     expect(script).toMatchObject({ scriptName: 'test:review', transferId: f.transferId,
@@ -159,6 +162,45 @@ it('requires exact review and explicit passing npm test before a member fast-for
     expect(integrationQueue(f.store, f.project.id)[0]?.transferId).toBe(f.transferId);
   } finally { f.store.close(); }
 }, 240_000);
+
+describe('a member result in a project without a test', () => {
+  const placeholder = 'echo "Error: no test specified" && exit 1', test = 'node -e "process.exit(0)"';
+  /** The result is looked at, and only the test is missing. */
+  function reviewed(host: Record<string, string>, member = host) {
+    const f = fixture({ scripts: { host, member } });
+    enqueueMemberIntegration(f.store, { projectId: f.project.id, transferId: f.transferId });
+    const ready = prepareIntegration(f.store, f.card.id);
+    const input = { cardId: f.card.id, confirm: true as const, expectedMember: { transferId: f.transferId, previewToken: ready.previewToken!, sourceHead: f.headCommit } };
+    attestIntegrationReview(f.store, input);
+    return { ...f, input };
+  }
+
+  it.each([['no script', {}, false], ['the note of npm init', { test: placeholder }, false], ['only other scripts', { build: test }, true]])(
+    'is adopted with %s after a confirmation of its own', (_name, scripts, others) => {
+      const f = reviewed(scripts as Record<string, string>);
+      try {
+        expect(integrationEvidence(f.store, f.card.id).untested).toEqual({ script: null, others });
+        expect(() => approveIntegration(f.store, f.input)).toThrow('Configure and pass');
+        expect(() => approveIntegration(f.store, { ...f.input, withoutTest: true, expectedMember: { ...f.input.expectedMember, previewToken: 'stale' } })).toThrow('member result changed');
+        expect(git(f.host, 'rev-parse', 'HEAD')).toBe(f.baseCommit);
+        expect(approveIntegration(f.store, { ...f.input, withoutTest: true })).toMatchObject({ state: 'integrated', approvalMode: 'manual' });
+        expect(git(f.host, 'rev-parse', 'HEAD')).toBe(f.headCommit);
+      } finally { f.store.close(); }
+    }, 240_000);
+
+  it.each([['the project has one', { test }, { test }], ['the member took it away', { test }, {}], ['the member brings one', {}, { test }]])(
+    'needs its test when %s', (_name, host, member) => {
+      const f = reviewed(host as Record<string, string>, member as Record<string, string>);
+      try {
+        expect(integrationEvidence(f.store, f.card.id).untested).toMatchObject({ script: 'test' });
+        expect(() => approveIntegration(f.store, { ...f.input, withoutTest: true })).toThrow('Configure and pass');
+        // A chosen test counts even more. Nobody ran it yet.
+        setIntegrationTestScript(f.store, { projectId: f.project.id, scriptName: 'test' });
+        expect(() => approveIntegration(f.store, { ...f.input, withoutTest: true })).toThrow('Run the configured test');
+        expect(git(f.host, 'rev-parse', 'HEAD')).toBe(f.baseCommit);
+      } finally { f.store.close(); }
+    }, 240_000);
+});
 
 it('tests with review dependencies only and leaves host node_modules untouched', async () => {
   const f = fixture({ reviewDependencies: true });

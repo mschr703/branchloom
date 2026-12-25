@@ -7,6 +7,7 @@ import type { IntegrationEvidence, IntegrationTestEvidence, IntegrationTestState
 import type { ExpectedMemberIntegration } from '../shared/integration-queue';
 import { assertExpectedMemberIntegration, cardFingerprint, currentPreparedIntegration, integrationPolicy } from './integration-queue';
 import type { StudioStore } from './store';
+import { memberReviewPath } from './member-integration-source';
 import { untestedResult } from './untested-result';
 import { assertProjectCanStart } from './project-pause';
 import { removeFolder } from './remove-folder';
@@ -127,13 +128,15 @@ function evidenceCurrent(store: StudioStore, row: TestRow | ReviewRow, cardId: s
 function readIntegrationEvidence(store: StudioStore, cardId: string, verified?: PreparedSnapshot): IntegrationEvidence {
   const card = store.card(cardId);
   const config = configuredScript(store, card.projectId);
-  const item = store.db.prepare('SELECT id, state, source_kind, source_head, target_head FROM integration_items WHERE card_id = ?').get(cardId) as
-    { id: number; state: string; source_kind: string; source_head: string; target_head: string } | undefined;
+  const item = store.db.prepare('SELECT id, state, source_kind, transfer_id, source_head, target_head FROM integration_items WHERE card_id = ?').get(cardId) as
+    { id: number; state: string; source_kind: string; transfer_id: string | null; source_head: string; target_head: string } | undefined;
   if (!item) return { configuredScript: config, test: null, review: null };
   let untested: UntestedResult | null = null;
-  if (!config && item.state === 'ready' && item.source_kind === 'local-run') {
+  if (!config && item.state === 'ready') {
+    const member = item.source_kind === 'member-transfer';
     // What Git cannot tell right now must not hide the evidence. The approval asks Git again and stops there.
-    try { untested = untestedResult(store, { itemId: item.id, projectId: card.projectId, path: store.project(card.projectId).path, sourceHead: item.source_head, targetHead: item.target_head }); }
+    try { untested = untestedResult(store, { itemId: item.id, projectId: card.projectId, member, sourceHead: item.source_head, targetHead: item.target_head,
+      path: member ? memberReviewPath(store, item.transfer_id ?? '') : store.project(card.projectId).path }); }
     catch { /* Without an answer nothing is offered. */ }
   }
   const row = latestTest(store, item.id);
