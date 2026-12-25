@@ -212,6 +212,39 @@ it.each([false, true])('lands in the shared project after accepting an invitatio
   expect(host.querySelector('.account-hub, .first-run')).toBeNull();
 });
 
+it('says beside an own project that the sign-in ended and lists the team projects again after signing in', async () => {
+  const connections: Connection[] = [team];
+  const { api, host } = await setup(connections, true, origin, account);
+  Object.assign(api, { personalAccountSupported: async () => true });
+  const listed = async () => {
+    await act(async () => host.querySelector<HTMLButtonElement>('.project-switcher-trigger')!.click());
+    const found = document.querySelector('.project-switcher-project[data-project-id="project"]') !== null;
+    await act(async () => host.querySelector<HTMLButtonElement>('.project-switcher-trigger')!.click());
+    return found;
+  };
+  expect(await listed()).toBe(true);
+  const answer = api.teamWorkspace.getMockImplementation()!;
+  api.teamWorkspace.mockRejectedValue(new Error('HTTP 401'));
+  api.personalAccount.mockImplementation(async () => { connections.length = 0; return null; });
+  api.endedPersonalAccount.mockResolvedValue({ username: 'noa' });
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  await act(async () => { await Promise.resolve(); });
+  const notice = host.querySelector('.signed-out-notice')!;
+  expect(notice.textContent).toContain('Du bist vom Team abgemeldet');
+  expect(host.querySelector('.project-switcher-trigger')!.textContent).toContain('Local');
+  expect(await listed()).toBe(false);
+
+  const dialog = await openProfile(host, [...notice.querySelectorAll('button')].find(button => button.textContent === 'Anmelden')!);
+  dialog.querySelector<HTMLInputElement>('input[name="password"]')!.value = 'a synthetic password';
+  api.personalAccount.mockResolvedValue(account);
+  api.teamWorkspace.mockImplementation(answer);
+  api.openMembership.mockImplementation(async () => { connections.push(team); });
+  await act(async () => dialog.querySelector('form')!.requestSubmit());
+  expect(api.openMembership).toHaveBeenCalledExactlyOnceWith({ accountId: 'account-a', workspaceId: 'ws', expectedMemberId: 'me' });
+  expect(host.querySelector('.project-switcher-trigger')!.textContent).toContain('Local');
+  expect(await listed()).toBe(true);
+});
+
 it('keeps local work open beside the notice, and the notice can be put away', async () => {
   const { api, host } = await setup([], true, origin, null, undefined, { username: null });
   const notice = host.querySelector('.signed-out-notice')!;

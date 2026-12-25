@@ -23,10 +23,14 @@ export interface TeamProjects {
 
 const pending: TeamProjects = { projects: [], connections: [], checked: new Map(), loading: true, unavailable: 0 };
 
-/** Recheck access on refresh. Never keep a previous connection's projects while checking the next one. */
+/**
+ * Recheck access on refresh. Never keep a previous connection's projects while checking the next one.
+ * After a connection was added, reread also looks when there was none before.
+ */
 export function useTeamProjects(epoch: number) {
   const [result, setResult] = useState<{ epoch: number; data: TeamProjects } | null>(null);
   const refresh = useRef<() => void>(() => {});
+  const reread = useRef<() => void>(() => {});
 
   useEffect(() => {
     let active = true;
@@ -101,15 +105,23 @@ export function useTeamProjects(epoch: number) {
         }
       }));
     };
-    const run = (background: boolean) => {
-      if (!active || busy || (background && (!connected || document.hidden))) return;
+    let again = false;
+    const run = (background: boolean, changed = false) => {
+      if (!active) return;
+      // The read under way may have started before the connections changed.
+      if (busy) { again ||= changed; return; }
+      if (background && !changed && (!connected || document.hidden)) return;
       busy = true;
       void load(background).catch(() => {
         if (active && !background) setResult({ epoch, data: { ...pending, loading: false, unavailable: 1 } });
-      }).finally(() => { busy = false; });
+      }).finally(() => {
+        busy = false;
+        if (again) { again = false; run(true, true); }
+      });
     };
     const recheck = () => run(true);
     refresh.current = recheck;
+    reread.current = () => run(true, true);
     run(false);
     const timer = setInterval(recheck, 15_000);
     document.addEventListener('visibilitychange', recheck);
@@ -120,5 +132,5 @@ export function useTeamProjects(epoch: number) {
     };
   }, [epoch]);
 
-  return { ...(result?.epoch === epoch ? result.data : pending), refresh: refresh.current };
+  return { ...(result?.epoch === epoch ? result.data : pending), refresh: refresh.current, reread: reread.current };
 }

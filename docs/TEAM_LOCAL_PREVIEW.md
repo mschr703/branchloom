@@ -14,6 +14,8 @@ In **Profile and teams → Manage**, the project selection also applies to invit
 
 Someone who is already in the team needs no second invitation for another project. **Invite** first lists everyone in the team who cannot see the chosen project yet. **Give access** lets them in without a code. They can edit it afterwards, a viewer can read it. **Manage access** shows the same people under **Without access so far**. The project then appears in their project selection. If the cloud is out of reach, the window says so, changes nothing on its own and offers another check. Only the owner can give access, as before.
 
+A personal sign-in ends after a longer break, or when it is ended from another device. The team connections on this device end with it, so the team projects leave the project selection. Branchloom then says that you are signed out, also while one of your own projects is open. After you sign in again, it connects every team of your account and lists all their projects. You do not have to open each team first. If a team cannot be reached at that moment, Branchloom tries again every 30 seconds.
+
 ## Protect a personal sign-in
 
 Open your profile and select **Password and sessions**. If the server offers **Two-step sign-in**, enter your current password, add the displayed key to your authenticator and verify a fresh six-digit code. Save the single-use recovery code outside the project. Enabling or removing the factor ends the other sessions.

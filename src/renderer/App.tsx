@@ -92,6 +92,7 @@ import { questionLabel } from './components/manager-question-language';
 import { SharedProjectNavigation, projectNavigationStatus, WorkspaceNavigation } from './components/WorkspaceNavigation';
 import { reportedView, sharedViewName, viewName, type View, type ProjectViews } from './project-views';
 import { useTeamProjects, type SharedProjectTarget } from './use-team-projects';
+import { useAccountTeams } from './use-account-teams';
 import { projectProfileUpdates } from './project-profile-events';
 import './project-collaboration.css';
 import type { SketchRequest } from './chat-sketch-layout';
@@ -249,6 +250,7 @@ export function App() {
   const [teamEpoch, setTeamEpoch] = useState(0);
   const teamProjects = useTeamProjects(teamEpoch);
   const cloudPlan = useCloudPlan(identity.confirmedPersonal, teamProjects);
+  useAccountTeams(identity, teamProjects);
   const activeTeamProject = remoteBoard && teamProjects.projects.find(item => item.workspaceId === remoteBoard.workspaceId &&
     item.projectId === remoteBoard.projectId && (!remoteBoard.expectedMemberId || item.expectedMemberId === remoteBoard.expectedMemberId));
   const remoteMemberId = remoteBoard?.expectedMemberId ?? activeTeamProject?.expectedMemberId;
