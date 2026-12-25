@@ -176,3 +176,35 @@ it('never divides shared ideas', async () => {
   expect(seen.join()).not.toContain('splits');
   await expect(confirm([edit(id, { division })])).rejects.toThrow('Invalid project planning request');
 });
+
+it('shows no Trello address to the manager and still divides the note with its links', async () => {
+  const f = fixture(), link = 'https://trello.com/c/AbCd1234/27-preisliste-fuer-die-neue-startseite-ordn';
+  const mixed = f.collect('Preisliste', `Preise gelten immer für ein Jahr, siehe ${link}. Zeige die Preise wie auf ${link}. Rabatte stehen extra.`);
+  // Made in the same millisecond, the notes would stand in any order, and the manager numbers them by age.
+  f.store.db.prepare('UPDATE ideas SET created_at = ? WHERE id = ?').run('2026-01-01T00:00:00.000Z', mixed);
+  const twins = ['EfGh5678', 'IjKl9012'].map(name => f.add('Dazu gehört', `Mehr steht auf https://trello.com/c/${name}.`));
+  const prompts: string[] = [];
+  const run: PlannerRunner = async (_agent, _signal, _schema, prompt, parse) => {
+    prompts.push(prompt);
+    return parse({ groups: [{ items: [1, 2, 3], name: 'Preise', reason: 'Synthetic', priority: 'none', role: 'code', reviewer: 'none' }], links: [], duplicates: [],
+      triage: { task: [2, 3], concept: [], reference: [], mixed: [1], unclear: [], now: [] },
+      splits: [{ item: 1, title: 'Preise zeigen', quotes: ['Zeige die Preise wie auf Link zu einer Trello-Karte.'] }] });
+  };
+  const service = new ProjectPlanningService(f.store, {} as TeamRemoteClient, undefined, run);
+  onTestFinished(() => service.dispose());
+  const scope = { projectId: f.projectId, source: 'ideas' as const }, before = await service.handle({ ...scope, action: 'read' });
+  let plan = await service.handle({ ...scope, action: 'start', agentId: f.agentId, goal: '', digest: before.digest, confirmed: true, includeDescriptions: true, ideaIds: before.cards.map(card => card.id) });
+  while (plan.status === 'running') { await new Promise(resolve => setTimeout(resolve, 10)); plan = await service.handle({ ...scope, action: 'status', jobId: plan.jobId! }); }
+  expect(prompts.join('\n')).toContain('Zeige die Preise wie auf Link zu einer Trello-Karte.');
+  expect(prompts.join('\n')).not.toContain('trello.com');
+  const row = (id: string) => plan.suggestions.find(item => item.id === id)!;
+  expect(row(mixed)).toMatchObject({ kind: 'mixed', division: { title: 'Preise zeigen', task: [1] } });
+  expect(row(mixed).passages![1]).toBe(`Zeige die Preise wie auf ${link}.`);
+  // They differ in the card that they link to, so nobody calls them the same.
+  expect(twins.map(id => row(id).duplicateOf)).toEqual([null, null]);
+  const { cardIds } = f.transfer([edit(mixed, { division: row(mixed).division })]);
+  expect(f.store.snapshot(f.projectId).cards.find(card => card.id === cardIds![0])!.description).toBe(`Zeige die Preise wie auf ${link}.`);
+  const source = f.ideas().get(mixed)!, { ruleId } = source.split as { ruleId: string };
+  expect(source.body).toContain(link);
+  expect(f.ideas().get(ruleId)!.body).toBe(`Preise gelten immer für ein Jahr, siehe ${link}. Rabatte stehen extra.`);
+});

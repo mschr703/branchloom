@@ -9,6 +9,7 @@ import { specialistSignals } from '../shared/specialist-signals';
 import { runIsolatedTextReview } from './device-manager-cli';
 import { ideaList, ideaTexts } from './idea-columns';
 import { assertSafeModelContext, scanModelContext, sharedTeamTitle } from './sensitive-content';
+import { TRELLO_CARD_LINK, withoutTrelloCardLinks } from './trello-card-links';
 
 import { planningBatchSize as batchSize, planningFanIn as fanIn, planningPortions } from '../shared/project-planning';
 export { planningCallCount, planningCallLimit } from '../shared/project-planning';
@@ -214,7 +215,8 @@ export async function designProjectPlan(input: {
   const links: Link[] = [];
   const first = new Map<string,number>();
   for (const [i,card] of cards.entries()) {
-    if (card.descriptionTruncated || rows[i]!.withheld) continue;
+    // Two notes can differ in nothing but the card that they link to.
+    if (card.descriptionTruncated || rows[i]!.withheld || card.description?.includes(TRELLO_CARD_LINK)) continue;
     const key=JSON.stringify([fold(card.title),fold(card.description??'')]), other=first.get(key);
     if (other) duplicates.set(i+1,other);
     else first.set(key,i+1);
@@ -289,7 +291,7 @@ export async function designProjectPlan(input: {
       if (passage) stated.set(item,stated.has(item) && stated.get(item)?.column!==column ? null : {column,passage});
     }
     for (const {item,title,quotes} of reply.splits ?? []) {
-      const {passages=[],title:ruleTitle}=cards[item-1]!, task=quotedPassages(passages.map(({text})=>text),quotes);
+      const {passages=[],title:ruleTitle}=cards[item-1]!, task=quotedPassages(passages.map(({text})=>withoutTrelloCardLinks(text)),quotes);
       // The rest is the rule. Without one, the note is not mixed.
       if (task.length && task.length<passages.length) divisions.set(item,{title,ruleTitle,task});
     }

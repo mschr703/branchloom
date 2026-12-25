@@ -3,7 +3,7 @@ import type { PlanningCard, PlanningChange, PlanningChoice, PlanningEdit, Planni
 import { planningTextLimit } from '../shared/project-planning';
 import { TEAM_ORDER_INVALID, TEAM_ORDER_LOCKED } from '../shared/team-run-order';
 import { markCardReferences } from './card-reference';
-import { planningDescription } from './planning-description';
+import { linkedDescription, planningDescription } from './planning-description';
 import { ideaDestinations, ideaPlaces, settleIdeaCards } from './idea-columns';
 import { divideIdea, divisiblePassages } from './idea-division';
 import { arrangedIdeas } from './idea-order';
@@ -75,11 +75,11 @@ function inventory(store: StudioStore, projectId: string, includeDescriptions = 
     const origin = split && split.role !== 'source' ? imported.get(split.sourceId) : source;
     const list = origin?.source_body?.match(/(?:^|\n\n)Trello-Liste: ([^\r\n]+)(?:\nTrello-Labels: [^\r\n]*)?$/u)?.[1]?.trim();
     open.set(row.id, row);
-    const card: PlanningCard = { id: row.id, title: row.title, columnId: 'ideas', column: list || 'Ideenraum', priority: 'none', after: [],
-      ...(includeDescriptions && planningDescription(list && source?.source_body === row.body ?
-        row.body.replace(/(?:^|\n\n)Trello-Liste: [^\r\n]+(?:\nTrello-Labels: [^\r\n]*)?$/u,'') : row.body, whole ? planningTextLimit : undefined)) };
+    const body = list && source?.source_body === row.body ? row.body.replace(/(?:^|\n\n)Trello-Liste: [^\r\n]+(?:\nTrello-Labels: [^\r\n]*)?$/u,'') : row.body;
+    const shown = includeDescriptions ? planningDescription(body, whole ? planningTextLimit : undefined) : {};
+    const card: PlanningCard = { id: row.id, title: row.title, columnId: 'ideas', column: list || 'Ideenraum', priority: 'none', after: [], ...shown };
     bytes.set(row.id, Buffer.byteLength(row.body));
-    const passages = row.placed || split || collecting.has(row.id) ? undefined : divisiblePassages(card);
+    const passages = row.placed || split || collecting.has(row.id) ? undefined : divisiblePassages({ ...card, ...linkedDescription(body, shown) });
     cards.push({ ...card, ...(passages && { passages }) });
   }
   // These texts never travel, so no sum shortens them.
