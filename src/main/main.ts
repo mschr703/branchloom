@@ -4032,8 +4032,9 @@ function createWindow(): void {
               if ((await window.studio.snapshot(boardProject.id)).runPause.state !== 'requested'
                 || !document.querySelector('.project-pause-status')?.textContent?.includes('Anhalten angefordert')) throw new Error('F07: Active CLI is not shown as a requested pause.');
               for (let attempt = 0; attempt < 200 && !document.querySelector('.project-pause-status')?.textContent?.includes('Projekt angehalten'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
-              if ((await window.studio.snapshot(boardProject.id)).runPause.state !== 'paused'
-                || !document.querySelector('.project-pause-status')?.textContent?.includes('Projekt angehalten')) throw new Error('F07: Safe pause did not become visible after the CLI ended.');
+              const f07Paused = await window.studio.snapshot(boardProject.id), f07Shown = document.querySelector('.project-pause-status')?.textContent;
+              if (f07Paused.runPause.state !== 'paused' || !f07Shown?.includes('Projekt angehalten')) throw new Error('F07: Safe pause did not become visible after the CLI ended: ' + JSON.stringify({ pause: f07Paused.runPause, shown: f07Shown?.slice(0, 200),
+                sessions: f07Paused.sessions.filter((item) => item.cardId === ${JSON.stringify(f07SafeCard.id)}).map((item) => ({ state: item.state, exitCode: item.exitCode, output: item.output.slice(-250) })) }));
               document.querySelector('.project-pause-button')?.click();
               for (let attempt = 0; attempt < 100 && (await window.studio.snapshot(boardProject.id)).runPause.state !== 'active'; attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')].find((item) => item.textContent?.trim() === 'Board')?.click();
