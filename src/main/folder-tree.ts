@@ -1,8 +1,9 @@
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync } from 'node:fs';
+import { mkdirSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { DiffTooLarge, type DiffGit } from './diff-review';
+import { copyGitIndex } from './git-index-copy';
 import { removeFolder } from './remove-folder';
 
 function run(cwd: string, args: string[], maxBuffer: number, env: NodeJS.ProcessEnv = {}): string {
@@ -27,7 +28,7 @@ export function withFolderTree<T>(path: string, work: (tree: string, git: DiffGi
     const objects = join(folder, 'objects'), env = { GIT_INDEX_FILE: join(folder, 'index'), GIT_OBJECT_DIRECTORY: objects,
       GIT_ALTERNATE_OBJECT_DIRECTORIES: [line(path, ['rev-parse', '--path-format=absolute', '--git-path', 'objects']), process.env.GIT_ALTERNATE_OBJECT_DIRECTORIES].filter(Boolean).join(delimiter) };
     mkdirSync(objects);
-    copyFileSync(line(path, ['rev-parse', '--path-format=absolute', '--git-path', 'index']), env.GIT_INDEX_FILE);
+    copyGitIndex(line(path, ['rev-parse', '--path-format=absolute', '--git-path', 'index']), env.GIT_INDEX_FILE);
     const git: DiffGit = (args, maxBuffer) => run(path, args, maxBuffer, env);
     git(['add', '--all', '--', ':/'], 1024 * 1024);
     return work(git(['write-tree'], 1_000).trim(), git);

@@ -10,6 +10,7 @@ import { previewTeamMemberResult } from '../../src/main/team-member-result-previ
 import { saveOpenMemberResult } from '../../src/main/team-member-result-saving';
 import { TeamMemberResultSharing, type TeamMemberResultSharingDependencies } from '../../src/main/team-member-result-sharing';
 import type { PendingTeamMemberBundle } from '../../src/main/team-member-bundle-outbox';
+import { changeUnnoticed } from './unnoticed-change';
 
 const roots: string[] = [];
 afterEach(() => { vi.unstubAllEnvs(); for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -82,6 +83,15 @@ it('adds the open rest to the commits of the agent', async () => {
   f.git('add', 'new.txt'); f.git('commit', '-qm', 'New file');
   await f.prepare();
   expect(f.git('log', '--format=%s', `${f.run.baseCommit}..HEAD`).split('\n')).toEqual(['Show the opening hours', 'New file']);
+});
+
+it('packs a change of the same length that came right after Git last looked', async () => {
+  const f = fixture();
+  f.git('checkout', '-q', '--', 'hours.txt');
+  changeUnnoticed(f.path, 'hours.txt', 'locked\n');
+  await f.prepare();
+  expect(f.git('show', 'HEAD:hours.txt')).toBe('locked');
+  expect(readFileSync(join(f.path, 'hours.txt'), 'utf8')).toBe('locked\n');
 });
 
 it('saves nothing when somebody went on after looking', async () => {

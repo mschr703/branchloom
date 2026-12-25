@@ -1,11 +1,12 @@
 import { basisFingerprint, basisSessionBlocker } from './worktree-basis-receipts';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmdirSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmdirSync, statSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import type { DivergentIntegration, JoinedChange } from '../shared/divergent-integration';
+import { copyGitIndex } from './git-index-copy';
 import { reviewCardWorktree, worktreeRepositoryKey } from './git-worktree';
 import { assertProjectCanStart } from './project-pause';
 import { removeFolder, removeFolderLater } from './remove-folder';
@@ -274,7 +275,7 @@ export function madeByGit(path: string, own: { target: string; source: string })
       // The files as they are now, with the marks of a conflict. The real index stays as it is.
       const folder = mkdtempSync(join(tmpdir(), 'branchloom-merge-index-')), env = { GIT_INDEX_FILE: join(folder, 'index') };
       try {
-        copyFileSync(git(path, ['rev-parse', '--path-format=absolute', '--git-path', 'index']).output, env.GIT_INDEX_FILE);
+        copyGitIndex(git(path, ['rev-parse', '--path-format=absolute', '--git-path', 'index']).output, env.GIT_INDEX_FILE);
         git(path, ['add', '--all', '--', '.'], false, false, env);
         tree = git(path, ['write-tree'], false, false, env).output;
       } finally { removeFolder(folder); }

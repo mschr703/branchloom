@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { copyFileSync, mkdtempSync, readlinkSync } from 'node:fs';
+import { mkdtempSync, readlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type Database from 'better-sqlite3';
@@ -9,6 +9,7 @@ import { FULL_CARD_DIFF, type CardDiffFile, type CardDiffPreview, type CardDiffV
 import type { StudioStore } from './store';
 import { installCardMerges, openMerge, shownMerge } from './card-merge';
 import { cardBase } from './git-defaults';
+import { copyGitIndex } from './git-index-copy';
 import { reviewCardWorktree } from './git-worktree';
 import { beforeSaves } from './run-saves';
 import { removeFolder } from './remove-folder';
@@ -262,7 +263,7 @@ function withNewFiles<T>(path: string, files: string[], solved: string[], work: 
     const env = { GIT_INDEX_FILE: join(folder, 'index') };
     let used = {}, noted = false;
     try {
-      copyFileSync(git(path, ['rev-parse', '--path-format=absolute', '--git-path', 'index']).trim(), env.GIT_INDEX_FILE);
+      copyGitIndex(git(path, ['rev-parse', '--path-format=absolute', '--git-path', 'index']).trim(), env.GIT_INDEX_FILE);
       if (solved.length) git(path, ['--literal-pathspecs', 'add', '--all', '--pathspec-from-file=-', '--pathspec-file-nul'], undefined, solved.join('\0'), env);
       used = env;
       if (files.length) git(path, ['--literal-pathspecs', 'add', '--intent-to-add', '--pathspec-from-file=-', '--pathspec-file-nul'], undefined, files.join('\0'), env);

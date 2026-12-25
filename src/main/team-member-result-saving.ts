@@ -1,8 +1,9 @@
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdtempSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { withoutHooks } from './divergent-integration';
+import { copyGitIndex } from './git-index-copy';
 import { removeFolder } from './remove-folder';
 import { BEFORE_FOLDER_SAVE } from './run-saves';
 import { containsKnownCredential, scanTeamMemberCommittedContent } from './team-member-content-scan';
@@ -35,7 +36,7 @@ export function saveOpenMemberResult({ run, worktreeBase, headCommit, seen }: { 
         return output;
       };
       const index = { GIT_INDEX_FILE: join(folder, 'index') };
-      copyFileSync(step(['rev-parse', '--path-format=absolute', '--git-path', 'index']), index.GIT_INDEX_FILE);
+      copyGitIndex(step(['rev-parse', '--path-format=absolute', '--git-path', 'index']), index.GIT_INDEX_FILE);
       step(['add', '--all', '--', ':/'], index);
       if (step(['write-tree'], index) !== seen) throw new Error(RESULT_CHANGED);
 
