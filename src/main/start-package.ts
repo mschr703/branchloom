@@ -12,6 +12,7 @@ import { clip, compact } from './memory-passage';
 import { listReviewRules } from './review-rules';
 import { missingPredecessorCode, predecessorCode, predecessors } from './predecessor-code';
 import { DETAILED, missingCodeText, predecessorFacts, resultsText, type PredecessorFacts } from './predecessor-results';
+import { cardGoal } from './project-goal-store';
 import { previousRunText } from './run-handoff';
 import { DONE_MARKER, REVIEW_PASS_MARKER } from './run-markers';
 import { START_LINE } from './run-words';
@@ -63,8 +64,8 @@ export interface StartRequest {
 }
 
 export const PREVIOUS_LIMIT = 1_500;
-const LIMITS = { area: 200, split: 600, previous: PREVIOUS_LIMIT, change: 1_500, findings: 2_000, answers: 1_500, references: 2_000, rules: 2_000 } as const;
-const names: Record<OptionalStartPart, string> = { area: 'Area and labels', pictures: 'Pictures of the app', creations: 'Material for this task', split: 'Parts of the larger card',
+const LIMITS = { area: 200, goal: 1_200, split: 600, previous: PREVIOUS_LIMIT, change: 1_500, findings: 2_000, answers: 1_500, references: 2_000, rules: 2_000 } as const;
+const names: Record<OptionalStartPart, string> = { area: 'Area and labels', pictures: 'Pictures of the app', creations: 'Material for this task', goal: 'The goal behind this card', split: 'Parts of the larger card',
   predecessors: 'Results of earlier cards', previous: 'Earlier run on this card', findings: 'Open findings',
   answers: 'Earlier answers', references: 'Files and links', blocks: 'Building blocks', rules: 'Project rules', skills: 'Skills', style: 'Project style', whiteboard: 'Whiteboard notes', report: 'Request for a handoff' };
 const isOptional = (id: string): id is OptionalStartPart => (optionalStartParts as readonly string[]).includes(id);
@@ -204,6 +205,13 @@ export function splitPart({ title, parts }: { title: string; parts: readonly str
     fitting(parts.map(bullet), LIMITS.split - head.length), parts.length) : { id: 'split', text: head };
 }
 
+/** What this card is good for. The other cards are only named, so nobody builds them as well. */
+export function goalPart({ title, text, brings, others }: { title: string; text: string; brings: readonly string[]; others: readonly string[] }): StartPart {
+  const head = [`This card is one step towards a goal: ${title}`, ...(text ? [text] : []), ...(brings.length ? ['It helps to reach this:', ...brings.map(bullet)] : [])].join('\n');
+  const listed = fitting(others.map(bullet), Math.max(0, LIMITS.goal - head.length));
+  return listed.length ? listPart('goal', `${head}\nOther cards do the rest, their work does not belong to this task:`, listed, others.length) : { id: 'goal', text: head };
+}
+
 export const rulesPart = (bodies: readonly string[], total = bodies.length, from = 'from the user'): StartPart =>
   listPart('rules', `Project rules ${from}:`, fitting(bodies.map(bullet), LIMITS.rules, 10), total);
 
@@ -294,6 +302,8 @@ export function cardStartParts(store: StudioStore, request: StartRequest, { find
   // The next step of the card would only lead away from the points.
   else if (card.nextStep?.trim()) parts.push(nextStepPart(card.nextStep));
 
+  const goal = cardGoal(store.db, card);
+  if (goal) parts.push(goalPart(goal));
   const larger = largerCard(store, card.id);
   if (larger) parts.push(splitPart(larger));
   if (!request.coordinated) parts.push(...predecessorParts(store, request, code));
@@ -316,7 +326,7 @@ export function cardStartParts(store: StudioStore, request: StartRequest, { find
 
 /** Whole parts give way in this order until the text fits. What the task itself says never does, nor the newest message. */
 const shortening: ReadonlyArray<[StartPartId, number]> = [['corrections', 0], ['tools', 0], ['report', 0], ['whiteboard', 0], ['skills', 10], ['predecessors', 1], ['rules', 5], ['references', 10], ['findings', 5],
-  ['skills', 0], ['blocks', 0], ['rules', 0], ['references', 0], ['findings', 0], ['answers', 0], ['split', 0], ['predecessors', 0], ['previous', 0], ['area', 0], ['style', 0], ['pictures', 5], ['creations', 6], ['conversation', 3], ['conversation', 1]];
+  ['skills', 0], ['blocks', 0], ['rules', 0], ['references', 0], ['findings', 0], ['answers', 0], ['goal', 0], ['split', 0], ['predecessors', 0], ['previous', 0], ['area', 0], ['style', 0], ['pictures', 5], ['creations', 6], ['conversation', 3], ['conversation', 1]];
 
 /** One text for the start and for its preview. */
 export function composeStart(drafts: readonly StartPart[], leaveOut: readonly StartPartChoice[] = []): Omit<StartPackagePreview, 'attachments'> {

@@ -41,6 +41,10 @@ import { withShortcut } from '../shortcut-language';
 import { ariaShortcut, sendsMessage } from '../shortcuts';
 import { useChatPosition } from '../use-chat-position';
 import { useKeepsFocus } from '../use-keeps-focus';
+import type { GoalProposal, ProjectGoal } from '../../shared/project-goal';
+import { GoalDraft } from './GoalDraft';
+import { ProjectGoalsButton, ProjectGoalsPanel, useProjectGoals } from './ProjectGoals';
+import { goalText } from './project-goal-language';
 
 interface Props {
   snapshot: ProjectSnapshot;
@@ -67,6 +71,8 @@ interface Props {
 interface ConversationTurn extends DraftTurn, ProjectChatFinding { sources?: ChatSource[]; indexedAt?: string | null; restored?: boolean; recipientKey?: string; rules?: string[] }
 interface ChatIdeaDraft { answer: IdeaReply; title: string; body: string;
   category: IdeaCategory; turns: DraftTurn[]; createToken: string; saveAttempted: boolean }
+/** The draft of a goal as the person sees it. `goalId` is missing until it was saved for the first time. */
+interface OpenGoal { goalId?: string; proposal: GoalProposal; unsaved?: true }
 interface Proposal { draft: ProjectChatSuggestion; reply: ProjectChatReply; request: string }
 
 /** Planning and prompts share one owner check. A return to a previous thread needs a fresh result. */
@@ -137,9 +143,16 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
   /** The message behind the open draft. The number tells one proposal from the next. */
   const [origin, setOrigin] = useState({ number: 0, request: '' });
   function openProposal({ draft, reply, request }: Proposal) {
+    // The draft of a goal is saved and can be opened again.
+    closeGoal();
     setDraft(draft); setDraftReply(reply); setDraftEdited(false); setPendingSuggestion(null); setSaved(false);
     setOrigin(({ number }) => ({ number: number + 1, request }));
   }
+  const goalPhrase = goalText.useText(), goalsId = useId(), goals = useProjectGoals(snapshot, onPlanApplied);
+  const [goalDraft, setGoalDraft] = useState<OpenGoal | null>(null);
+  const [goalsOpen, setGoalsOpen] = useState(false);
+  const [goalNote, setGoalNote] = useState('');
+  function showGoal(next: OpenGoal) { setGoalDraft(next); setDraft(null); setDraftReply(null); setDraftEdited(false); setPendingSuggestion(null); setGoalNote(''); }
   const [ideaDraft, setIdeaDraft] = useState<ChatIdeaDraft | null>(null);
   const [savedIdeaId, setSavedIdeaId] = useState<string | null>(null);
   const [placementSaveNotice, setPlacementSaveNotice] = useState('');
@@ -210,7 +223,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
     setDraftEdited(false); setPendingSuggestion(null); setProblem(undefined); setSaved(false); setBusy(false);
     setIdeaDraft(null); setSavedIdeaId(null); setPlacementSaveNotice('');
     setThreadId(null); setThreads([]); setConfirmDelete(false); setPendingNavigation(null); setHistoryNote('');
-    setWatchOpen(undefined); setWatchDraft(undefined);
+    setWatchOpen(undefined); setWatchDraft(undefined); setGoalDraft(null); setGoalsOpen(false); setGoalNote('');
     if (historyAvailable) {
       setBusy(true);
       void (async () => {
@@ -232,19 +245,19 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
     const feed = transcript.current;
     if (!feed || !active) return;
     // A report says the most important first, so it is read from its beginning.
-    if (ideaDraft || draft || feed.querySelector('.manager-news:last-child')) {
+    if (ideaDraft || draft || goalDraft || feed.querySelector('.manager-news:last-child')) {
       const current = feed.querySelector<HTMLElement>('.project-chat-turn:last-child, .project-chat-idea-draft, .project-chat-draft');
       if (current) feed.scrollTop = Math.max(0, current.offsetTop - 20);
     } else feed.scrollTop = feed.scrollHeight;
     keepPlace();
-  }, [turns, watch.count, Boolean(ideaDraft), Boolean(draft), active, keepPlace]);
+  }, [turns, watch.count, Boolean(ideaDraft), Boolean(draft), goalDraft?.goalId, active, keepPlace]);
 
   function newConversation() {
     projectEpoch.current++;
     setThreadId(null); setTurns([]); setMessage(''); setReply(null); setDraft(null); setDraftReply(null);
     setDraftEdited(false); setPendingSuggestion(null); setProblem(undefined); setSaved(false); setBusy(false);
     setIdeaDraft(null); setSavedIdeaId(null); setPlacementSaveNotice('');
-    savingIdea.current = null;
+    savingIdea.current = null; closeGoal();
     setConfirmDelete(false); setPendingNavigation(null); setHistoryNote(t.newHint);
   }
 
@@ -265,7 +278,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
       if (epoch !== projectEpoch.current) return;
       setThreadId(loaded.id); setTurns(loaded.turns.map((turn) => ({ ...turn, restored: true }))); setMessage(''); setReply(null); setDraft(null); setDraftReply(null);
       setDraftEdited(false); setPendingSuggestion(null); setSaved(false); setPendingNavigation(null); setHistoryNote(t.savedHistory);
-      setIdeaDraft(null); setSavedIdeaId(null); setPlacementSaveNotice('');
+      setIdeaDraft(null); setSavedIdeaId(null); setPlacementSaveNotice(''); closeGoal();
     } catch (reason) { if (epoch === projectEpoch.current) setProblem({ reason }); }
     finally { if (epoch === projectEpoch.current) setBusy(false); }
   }
@@ -282,13 +295,56 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
       setThreads(available); setThreadId(latest?.id ?? null); setTurns(latest?.turns.map((turn) => ({ ...turn, restored: true })) ?? []);
       setMessage(''); setReply(null); setDraft(null); setDraftReply(null); setDraftEdited(false);
       setPendingSuggestion(null); setSaved(false); setConfirmDelete(false); setPendingNavigation(null);
-      setIdeaDraft(null); setSavedIdeaId(null); setPlacementSaveNotice('');
+      setIdeaDraft(null); setSavedIdeaId(null); setPlacementSaveNotice(''); closeGoal();
       setHistoryNote(latest ? t.savedHistory : t.noHistory);
     } catch (reason) { if (epoch === projectEpoch.current) setProblem({ reason }); }
     finally { if (epoch === projectEpoch.current) setBusy(false); }
   }
 
-  async function ask(example?: string) {
+  /** Changes of the person go along with the next message and survive a restart. */
+  async function saveGoalDraft(open: OpenGoal | null) {
+    if (!open?.unsaved) return open;
+    const { goalId } = await goals.run({ action: 'propose', proposal: open.proposal, ...(open.goalId && { goalId: open.goalId }) });
+    const saved: OpenGoal = { goalId, proposal: open.proposal };
+    // Whoever went on typing meanwhile keeps that, and it still belongs to the same goal.
+    setGoalDraft(current => current?.proposal === open.proposal ? saved : current && !current.goalId ? { ...current, goalId } : current);
+    return saved;
+  }
+  const editing = goalDraft?.unsaved ? goalDraft : null;
+  useEffect(() => {
+    if (!editing) return;
+    const timer = setTimeout(() => { void saveGoalDraft(editing).catch(reason => setProblem({ reason })); }, 400);
+    return () => clearTimeout(timer);
+  }, [editing]);
+
+  function closeGoal() {
+    if (editing) void saveGoalDraft(editing).catch(() => undefined);
+    setGoalDraft(null); setGoalNote('');
+  }
+
+  async function createGoal(hold: boolean) {
+    if (!goalDraft || busy) return;
+    const epoch = projectEpoch.current;
+    setBusy(true); setProblem(undefined);
+    try {
+      const open = await saveGoalDraft(goalDraft);
+      const { created = 0 } = await goals.run({ action: 'create', goalId: open!.goalId!, proposal: open!.proposal, ...(hold && { hold }) });
+      if (epoch !== projectEpoch.current) return;
+      setGoalDraft(null);
+      setGoalNote(!created ? goalPhrase('Ziel angelegt.') : goalPhrase(snapshot.queue.state === 'running' && !hold ? '{0} {0|Karte|Karten} angelegt. Die Automatik nimmt sie der Reihe nach.' : '{0} {0|Karte|Karten} angelegt. Kein Agent ist gestartet.', created));
+    } catch (reason) { if (epoch === projectEpoch.current) setProblem({ reason }); }
+    finally { if (epoch === projectEpoch.current) setBusy(false); }
+  }
+
+  async function discardGoal() {
+    if (!goalDraft || busy) return;
+    const { goalId } = goalDraft;
+    setProblem(undefined);
+    try { if (goalId) await goals.run({ action: 'discard', goalId }); setGoalDraft(null); }
+    catch (reason) { setProblem({ reason }); }
+  }
+
+  async function ask(example?: string, about?: string) {
     const question = example ?? message.trim();
     if (busy || !question) return;
     if (example) setMessage(example);
@@ -316,7 +372,8 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
       if (epoch !== projectEpoch.current) return;
       // An earlier part of this conversation may have gone to somebody else. Then the person decides first.
       if (!agentReady && latest && (historyKey ?? latest.recipientKey) !== receiver?.key) return;
-      const answer = await window.studio.discussProject({ projectId, language, ...(runScope && { run: runScope }),
+      const open = runScope ? null : goalDraft?.unsaved ? await saveGoalDraft(goalDraft) : goalDraft, goalId = about ?? open?.goalId;
+      const answer = await window.studio.discussProject({ projectId, language, ...(runScope && { run: runScope }), ...(goalId && { goalId }),
         ...(receiver && { recipientKey: receiver.key }),
         ...(sketch && draft && !saved && { sketch: { title: draft.title, ...sketch } }),
         ...(draft?.change && !saved && { change: { ...draft.change, body: draft.body } }),
@@ -330,7 +387,12 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
           ...(receiver && { recipientKey: receiver.key }) }];
       setTurns(completed);
       setReply(answer);
-      if (answer.suggestion) {
+      if (answer.suggestion?.goal) {
+        const next: OpenGoal = { ...answer.suggestion.goal, unsaved: true };
+        showGoal(next); setGoalsOpen(false);
+        // Saved at once, so it is still there after a restart.
+        try { await saveGoalDraft(next); } catch (reason) { if (epoch === projectEpoch.current) setProblem({ reason }); }
+      } else if (answer.suggestion) {
         const proposal = { draft: answer.suggestion, reply: answer, request: question };
         if (draft && draftEdited && !saved) setPendingSuggestion(proposal);
         else openProposal(proposal);
@@ -469,6 +531,8 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
     else messageField.current?.focus();
   }
 
+  /** After a restart or in another conversation the draft is still open. */
+  const waitingGoal: ProjectGoal | undefined = goals.offered && !goalDraft && !goalsOpen && !draft && (!latest || latest.restored) ? goals.open.filter(goal => goal.draft).at(-1) : undefined;
   const proposedPlacement = ideaDraft?.answer.suggestedPlacement ?? null;
   const proposedAnchor = proposedPlacement ? snapshot.cards.find((card) => card.id === proposedPlacement.afterCardId
     && card.columnId === proposedPlacement.columnId && !card.archivedAt) : null;
@@ -492,6 +556,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
           {confirmDelete ? <button type="button" onClick={() => setConfirmDelete(false)}>{t.cancel}</button> : null}
         </div> : null}
         <ManagerWatchButton watch={watch} open={watchShown} controls={watchId} onToggle={() => { setWatchOpen(!watchShown); setWatchDraft(undefined); }} />
+        <ProjectGoalsButton goals={goals} snapshot={snapshot} open={goalsOpen} controls={goalsId} onToggle={() => { setGoalsOpen(!goalsOpen); setGoalNote(''); }} />
         <ProjectChatInfo key={projectId + ':' + (threadId ?? '') + ':' + turns.length}
           active={active} reply={reply?.index.projectId === projectId ? reply : null}
           previous={latest?.role === 'assistant' ? latest : undefined} onOpenCard={onOpenCard} onOpenSession={onOpenSession} onOpenIdea={onOpenIdea} />
@@ -511,6 +576,10 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
         if (watchDraft && !message) setMessage(watchDraft.goal);
         setWatchDraft(undefined); setWatchOpen(false); messageField.current?.focus();
       }} />}
+    {goals.offered && goalsOpen && <ProjectGoalsPanel id={goalsId} snapshot={snapshot} goals={goals} disabled={busy} onOpenCard={onOpenCard}
+      onWrite={() => { setGoalsOpen(false); suggestQuestion(message || `${goalPhrase('Mein Ziel:')} `); }}
+      typing={Boolean(message.trim())} onAsk={canDiscuss && !message.trim() ? goal => { setGoalsOpen(false); void ask(goalPhrase('Was fehlt noch für das Ziel „{0}“?', goal.title), goal.id); } : undefined}
+      onDraft={goal => { showGoal({ goalId: goal.id, proposal: goal.draft! }); setGoalsOpen(false); }} />}
     <div className="project-chat-layout">
       <div className="project-chat-main">
         <div className="project-chat-feed" ref={transcript}>
@@ -535,22 +604,27 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
                 : <small role="status">{t.organizeOffline}</small>}
             </div>}
             {turn.role === 'assistant' && turn.rules?.length ? <RuleSuggestions projectId={projectId} ids={turn.rules} /> : null}
-          </article></Fragment>) : !ideaDraft && !draft && !watch.count ? <div className="project-chat-empty">
+          </article></Fragment>) : !ideaDraft && !draft && !goalDraft && !watch.count ? <div className="project-chat-empty">
             <h3>{phrase('Frag deinen Manager')}</h3>
             <p><LockKeyhole size={13} aria-hidden="true" />{t.privateHint}</p>
             <div className="project-chat-prompts" aria-label={t.examples}>
               {managerExamples.map(example => <button key={example} type="button" disabled={busy || !!message.trim() || offer === undefined && !agentReady}
                 onClick={() => canDiscuss ? void ask(phrase(example)) : suggestQuestion(phrase(example))}>{phrase(example)}</button>)}
+              {goals.offered && <button type="button" disabled={busy || !!message.trim() || offer === undefined && !agentReady} onClick={() => suggestQuestion(`${goalPhrase('Mein Ziel:')} `)}>{goalPhrase('Ein Ziel in Karten aufteilen')}</button>}
             </div>
             {!runScope && !snapshot.team && <ProjectPlanningButton scope={{ projectId }} disabled={busy} onApplied={onPlanApplied} />}
           </div> : null}
           <ManagerNews watch={watch} turn={turns.length} label={t.projectAgent} onOpenCard={onOpenCard} />
         </div>
-        {!runScope && !queueRequest && <ConversationPlanButton scope={{ projectId }} disabled={busy}
+        {!runScope && !queueRequest && !goalDraft && !goalNote && <ConversationPlanButton scope={{ projectId }} disabled={busy}
           goal={ideaDraft ? [ideaDraft.title, ideaDraft.body].join('\n\n') : !turns.length ? '' : message.trim() ||
             (latest?.role === 'assistant' && !latest.restored && !latest.organize && !draft?.change && latest.basis !== 'talk' && !latest.sources?.some(row => row.sessionId)
               ? [turns.at(-2)?.text, latest.text].join('\n\n') : '')} />}
-        {(draft || ideaDraft) && <aside className="project-chat-preview" aria-label={t.evidence}>
+        {goalNote && <p className="project-chat-goal-open"><span role="status">{goalNote}</span>
+          <button type="button" className="text-button" onClick={() => { setGoalsOpen(true); setGoalNote(''); }}>{goalPhrase('Ziel ansehen')}</button></p>}
+        {waitingGoal && <p className="project-chat-goal-open"><span>{goalPhrase('Der Entwurf für „{0}“ ist noch offen.', waitingGoal.draft!.title)}</span>
+          <button type="button" className="text-button" disabled={busy} onClick={() => showGoal({ goalId: waitingGoal.id, proposal: waitingGoal.draft! })}>{goalPhrase('Ansehen')}</button></p>}
+        {(draft || ideaDraft || goalDraft) && <aside className="project-chat-preview" aria-label={t.evidence}>
         {ideaDraft ? <div className="project-chat-idea-draft" aria-label={t.ideaPreview}>
           <div className="project-chat-draft-head"><h3>{t.ideaPreview}</h3><span>{savedIdeaId ? t.saved : t.draft}</span></div>
           <p role="status">{t.workflowReply} <ModelAnswerText text={ideaDraft.answer.reply} /></p>
@@ -609,6 +683,8 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
           </> : null}
           </>}
         </div> : null}
+        {goalDraft && <GoalDraft snapshot={snapshot} goal={goals.goals.find(goal => goal.id === goalDraft.goalId)} proposal={goalDraft.proposal} disabled={busy} onOpenCard={onOpenCard}
+          onEdit={proposal => { setGoalDraft({ ...goalDraft, proposal, unsaved: true }); setProblem(undefined); }} onCreate={hold => void createGoal(hold)} onDiscard={() => void discardGoal()} />}
         </aside>}
         </div>
         {problem && <p className="inline-error" role="alert">{chatProblemText(problem, language)}</p>}

@@ -1,0 +1,78 @@
+.goals-panel {
+  flex: none; display: grid; grid-auto-rows: max-content; gap: 14px; min-width: 0; max-height: max(180px, min(480px, 100% - 280px)); overflow: auto; overscroll-behavior: contain;
+  margin: 6px 16px 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; font-size: 13px; line-height: 1.5;
+}
+.goals-panel :is(p, h3, h4) { margin: 0; overflow-wrap: anywhere; }
+.goals-panel h3 { font-size: 15px; font-weight: 620; }
+.goals-panel h4, .goal-draft h4 { font-size: 13px; font-weight: 550; }
+.goals-panel article { display: grid; gap: 10px; min-width: 0; }
+.goals-panel article + article { padding-top: 14px; border-top: 1px solid var(--border); }
+.goals-panel header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; }
+.goals-panel header > span { color: var(--muted); font-variant-numeric: tabular-nums; }
+.goals-panel [role='alert'] { color: var(--danger); }
+.goals-panel small, .goal-draft small { color: var(--muted); font-size: 12px; font-weight: 400; }
+.goal-muted { color: var(--muted); max-width: 72ch; }
+.goal-cards, .goal-signs, .goal-reached, .goal-draft-signs, .goal-draft-cards { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; min-width: 0; }
+.goal-cards { gap: 0; }
+.goal-cards > li { display: grid; grid-template-columns: 15px minmax(0, 1fr) 28px; gap: 10px; align-items: center; min-height: 30px; }
+.goal-cards > li > svg { color: var(--muted); }
+.goal-cards > [data-stage='done'] > svg { color: var(--positive); }
+.goal-cards > :is([data-stage='failed'], [data-stage='asks'], [data-stage='held'], [data-stage='confirm'], [data-stage='look']) small { color: var(--text); }
+.goal-cards > li > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; min-width: 0; }
+.goal-card { display: inline-flex; align-items: baseline; gap: 4px; padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-weight: 550; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.goal-card:hover { text-decoration: underline; }
+.goal-card:focus-visible, .goals-panel summary:focus-visible, .goal-draft summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 3px; }
+.goal-signs > li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; padding-left: 25px; overflow-wrap: anywhere; }
+.goal-signs > [data-state='none'] small { color: var(--warning); }
+.goal-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.goal-actions button { min-height: 34px; }
+.goals-panel > .goal-actions > .text-button { margin-left: -8px; }
+.goals-panel article ~ .goal-actions { margin-top: -8px; }
+.goals-panel summary, .goal-draft summary { width: fit-content; cursor: pointer; }
+.goal-reached { padding-top: 6px; }
+.goal-reached > li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.goal-reached > li > span { flex: 1; min-width: 12ch; overflow-wrap: anywhere; }
+.goal-draft-drop { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; }
+.goal-draft-drop:hover:enabled { background: var(--surface-2); color: var(--text); }
+/* Reads like a text. Whoever wants to change something finds the field right there. */
+.project-chat-preview .goal-draft :is(.goal-draft-words, .goal-draft-cards > li > div, .goal-draft-signs > li > div) > textarea {
+  min-height: 32px; padding: 4px 8px; border-color: transparent; background: transparent; box-shadow: none; font-size: 14px; line-height: 1.45; field-sizing: content; resize: none; width: calc(100% + 9px); margin-left: -9px;
+}
+.project-chat-preview .goal-draft :is(.goal-draft-words, .goal-draft-signs, .goal-draft-cards) textarea:hover:enabled { border-color: var(--border); }
+.project-chat-preview .goal-draft :is(.goal-draft-words, .goal-draft-signs, .goal-draft-cards) textarea:focus { border-color: var(--focus); background: var(--surface); outline-offset: -1px; }
+.project-chat-preview .goal-draft .goal-draft-words > .goal-draft-title { font-size: 16px; font-weight: 620; }
+.project-chat-preview .goal-draft .goal-draft-cards > li > div > textarea { font-weight: 550; }
+.goal-draft-words { display: grid; min-width: 0; }
+.goal-draft > section { display: grid; gap: 8px; min-width: 0; padding-top: 6px; }
+.goal-draft-signs { gap: 2px; }
+.goal-draft-signs p { margin: 0; font-size: 13px; line-height: 1.5; }
+.goal-draft-signs > li > div { display: grid; grid-template-columns: minmax(0, 1fr) 28px; gap: 6px; align-items: center; }
+.goal-draft-signs small { color: var(--warning); }
+.goal-draft-cards { gap: 10px; }
+.goal-draft-cards > li { display: grid; grid-template-columns: 16px 16px minmax(0, 1fr); gap: 8px; align-items: start; }
+.project-chat-preview .goal-draft input[type='checkbox'] { flex: none; width: 16px; height: 16px; min-height: 0; margin: 0; padding: 0; accent-color: var(--accent); }
+.project-chat-preview .goal-draft-cards > li > input[type='checkbox'], .goal-draft-cards > li > span { margin-top: 8px; }
+.goal-draft-cards > li > span { color: var(--muted); font-size: 13px; line-height: 16px; font-variant-numeric: tabular-nums; }
+.project-chat-preview .goal-draft-cards > li:has(> div > :is(.goal-card, strong)) > :is(input[type='checkbox'], span) { margin-top: 2px; }
+.goal-draft-cards > li > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; min-width: 0; font-size: 14px; line-height: 1.5; }
+.goal-draft-cards > li > div > .goal-card { width: 100%; }
+.goal-draft-cards details[open] { width: 100%; }
+.goal-draft-cards > [data-out] > div { opacity: .6; }
+.goal-draft-cards summary { color: var(--muted); font-size: 12px; }
+.goal-draft-cards details > label { margin-top: 8px; }
+.project-chat-draft .goal-draft-hold { display: flex; align-items: flex-start; gap: 10px; }
+.goal-draft-hold > input { margin-top: 2px; }
+.goal-draft-hold small { display: block; }
+.goal-draft .project-chat-idea-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.project-chat-goal-open { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; width: min(100%, var(--chat-column)); margin: 12px auto 0; color: var(--muted); font-size: 13px; }
+@container chat-window (max-width: 550px) {
+  .goals-panel { margin: 4px 8px 0; padding: 10px 12px; }
+  .goal-actions button, .goal-draft .project-chat-idea-actions button { min-height: 44px; }
+  .goal-draft-drop { width: 44px; height: 44px; }
+  .goal-cards > li { grid-template-columns: 15px minmax(0, 1fr) 44px; }
+  .goal-draft-signs > li > div { grid-template-columns: minmax(0, 1fr) 44px; }
+  .project-chat-heading-actions > .goals-open { min-width: 44px; }
+  .goals-open > span { position: absolute; width: 1px; height: 1px; overflow: hidden; white-space: nowrap; clip-path: inset(50%); }
+}
+@media (prefers-reduced-motion: no-preference) { .goals-panel { animation: goals-in 160ms cubic-bezier(.23, 1, .32, 1); } }
+@keyframes goals-in { from { opacity: 0; transform: translateY(-4px); } }

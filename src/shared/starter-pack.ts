@@ -19,7 +19,7 @@ export interface StarterCards { cards: { key: string; title: string; /** `null`:
 export type StarterCardsCall = StarterScope & ({ action: 'read' | 'drop' } | { action: 'create'; columnId: string; cards: StarterCard[]; /** Each card waits for the ones before it. */ ordered: boolean });
 
 /** Whoever leaves out a card in the middle still wants the others in their order. */
-export function chosenCards(cards: readonly StarterCard[], chosen: (key: string) => boolean): StarterCard[] {
+export function chosenCards<Listed extends { key: string; after: string[] }>(cards: readonly Listed[], chosen: (key: string) => boolean): Listed[] {
   const known = new Map(cards.map(card => [card.key, card]));
   const before = (key: string): string[] => (known.get(key)?.after ?? []).flatMap(earlier => chosen(earlier) ? [earlier] : before(earlier));
   return cards.filter(({ key }) => chosen(key)).map(card => ({ ...card, after: [...new Set(before(card.key))] }));

@@ -26,7 +26,7 @@ Bis zu acht Vorgänger sind möglich. Eine Karte, die selbst auf diese wartet, i
 
 Auf dem Board und in der Tabelle steht an jeder wartenden Karte, was fehlt: die noch offene Karte, eine offene Freigabe oder **Frei, Vorgänger erledigt**. Die Zeile verschwindet, sobald die Karte selbst gelaufen, erledigt oder archiviert ist. Gesperrt ist nur der Start von Agenten. Verschieben und bearbeiten lässt sich eine wartende Karte weiterhin.
 
-Der Manager legt keine Abhängigkeit selbst an. Seine Planung schlägt sie vor, gespeichert wird erst, was eine Person dort bestätigt. Danach lässt sie sich an der Karte wie jede andere entfernen.
+Der Manager legt keine Abhängigkeit selbst an. Seine Planung schlägt sie vor, gespeichert wird erst, was eine Person dort bestätigt. Dasselbe gilt für die Karten zu einem [Ziel](PROJECT_CHAT.md#telling-the-manager-a-goal), ihre Reihenfolge kommt mit dem Klick auf **Karten anlegen**. Danach lässt sie sich an der Karte wie jede andere entfernen.
 
 ## Wann eine Karte frei ist
 

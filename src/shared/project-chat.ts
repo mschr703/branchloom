@@ -1,6 +1,7 @@
 import type { AdviceProgram } from './advice';
 import type { CardChange } from './card-change';
 import type { ChatSketch } from './chat-sketch';
+import type { GoalProposal } from './project-goal';
 import type { DraftTurn } from './task-draft';
 import type { ProjectMemoryHit, ProjectMemoryIndexStatus } from './project-memory-index';
 import type { RuleSuggestion } from './rule-suggestions';
@@ -25,9 +26,11 @@ export interface ProjectChatInput {
   sketch?: ChatSketch & { title: string };
   /** The change to a card that the person has not saved yet. */
   change?: CardChange & { body: string };
+  /** The goal whose draft is open in this conversation, or the one the question is about. */
+  goalId?: string;
 }
 export interface ProjectChatSuggestion {
-  kind: 'task' | 'canvas' | 'change';
+  kind: 'task' | 'canvas' | 'change' | 'goal';
   title: string;
   body: string;
   steps: string[];
@@ -35,6 +38,8 @@ export interface ProjectChatSuggestion {
   change?: CardChange;
   /** Several connected boxes. `steps` names them again for a place that takes only one note. */
   sketch?: ChatSketch;
+  /** For kind `goal`. `steps` names its cards. */
+  goal?: { /** Missing for a new goal. */ goalId?: string; proposal: GoalProposal };
 }
 /** The answer rests on a whole list instead of single cards. */
 export const chatOverviews = ['board', 'ideas', 'agents', 'history'] as const;

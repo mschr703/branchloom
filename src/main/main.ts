@@ -334,6 +334,9 @@ import { endWorkflowPlanRun } from './workflow-plan-end';
 import { confirmManualPlanResult, workflowManualIssues } from './workflow-manual-review';
 import { discussTaskDraft } from './task-draft';
 import { discussProject, projectChatSources } from './project-chat';
+import { projectGoals } from './project-goal-store';
+import { localProject } from './worktree-basis';
+import { ProjectGoals } from './project-goals';
 import { deleteProjectChatThread, getProjectChatThread, listProjectChatThreads, saveProjectChatThread } from './project-chat-history';
 import { convertIdeaToCard, discussIdea, discussIdeaSelection, listIdeas, previewIdeaCardConversion, previewIdeaSelection, previewIdeaSynthesis, saveIdea, saveIdeaSynthesis } from './ideas';
 import { linkIdeaMatch, previewIdeaMatches, unlinkIdeaMatch } from './idea-matches';
@@ -1641,7 +1644,7 @@ function installIpc(): void {
   bind('snapshot', (projectId: string) => db.db.transaction(() => {
     const snapshot = db.snapshot(projectId);
     return { ...snapshot, sessions: markStandstills(db.db, markClaudeTerminals(db.db, markLimitWaits(db.db, markPausedSessions(db.db, snapshot.sessions)))), workflows: markLimitedWorkflows(db.db, markWaitingWorkflows(db.db, reviewedWorkflows(db, projectId, snapshot.workflows))),
-      cardWaits: cardWaits(db, projectId), directLinks: directWorkflowLinks(db, projectId, true), manualIssues: workflowManualIssues(db, projectId),
+      cardWaits: cardWaits(db, projectId), ...(localProject(db, projectId) && { goals: projectGoals(db.db, projectId) }), directLinks: directWorkflowLinks(db, projectId, true), manualIssues: workflowManualIssues(db, projectId),
       basisRestrictions: basisResumeRestrictions(db, snapshot.sessions) };
   })());
   bind('apiContractOverview', (projectId: string) => apiContractOverview(db, projectId));
@@ -2716,6 +2719,8 @@ function installIpc(): void {
   bind('removeCardFeedbackPicture', (input: Parameters<StudioAPI['removeCardFeedbackPicture']>[0]) => feedback!.removeCardPicture(input));
   const starterPack = new StarterPack({ store: db, remote: teamRemoteClient, boardChanged: projectId => queueEngine.onBoardChanged(projectId) });
   bind('starterCards', (input: Parameters<StudioAPI['starterCards']>[0]) => starterPack.cards(input));
+  const goals = new ProjectGoals(db, projectId => queueEngine.onBoardChanged(projectId));
+  bind('projectGoals', (call: Parameters<StudioAPI['projectGoals']>[0]) => goals.handle(call));
   sweepBlockFolders(db);
   const blocks = new BlockDesk({ store: db, remote: teamRemoteClient, studio: robloxStudio, boardChanged: projectId => queueEngine.onBoardChanged(projectId),
     checkout: async ({ projectId, team }) => (await agentSetup.localCheckout({ projectId, ...team })).checkoutPath,

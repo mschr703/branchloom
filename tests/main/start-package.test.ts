@@ -11,6 +11,7 @@ import { ensureCardWorktree } from '../../src/main/git-worktree';
 import { createReviewRuleFromComment, updateReviewRule } from '../../src/main/review-rules';
 import { DONE_MARKER, REVIEW_PASS_MARKER } from '../../src/main/run-markers';
 import { cardStartParts, composeStart, type StartRequest } from '../../src/main/start-package';
+import { ProjectGoals } from '../../src/main/project-goals';
 import { StudioStore } from '../../src/main/store';
 import { confirmTaskRevision, recordTaskRevisionInLaunch, taskRevisionHistory } from '../../src/main/task-revisions';
 import { createWhiteboardEdge, createWhiteboardNode } from '../../src/main/whiteboard';
@@ -113,6 +114,20 @@ describe('what a card hands to an agent', () => {
       ['criteria', 2], ['next-step', undefined], ['split', 1], ['findings', 2], ['answers', 1], ['references', 2], ['rules', 1], ['whiteboard', 2]]);
     expect(parts.reduce((sum, part) => sum + part.characters, 0)).toBeLessThanOrEqual(text.length);
     expect([left, surplus]).toEqual([[], 0]);
+  });
+
+  it('tells what the card is good for as long as its goal is open', () => {
+    const f = fixture(), goals = new ProjectGoals(f.store, () => undefined), projectId = f.project.id, other = f.other('Gießplan anzeigen');
+    const part = (cardId: string, signs: number[]) => ({ key: cardId, cardId, title: '', description: '', points: [], after: [], signs });
+    const proposal = { title: 'Garten planen', text: 'Alle sehen, was wann dran ist.', signs: ['Man sieht den Erntetag.', 'Man sieht den Gießtag.'], parts: [part(f.card.id, [0]), part(other.id, [1])] };
+    const goalId = goals.handle({ projectId, action: 'propose', proposal }).goalId!;
+    expect(f.start().text).not.toContain('Garten planen');
+    goals.handle({ projectId, action: 'create', goalId, proposal });
+    expect(f.start().text).toContain('This card is one step towards a goal: Garten planen\nAlle sehen, was wann dran ist.\nIt helps to reach this:\n- Man sieht den Erntetag.\n'
+      + 'Other cards do the rest, their work does not belong to this task:\n- Gießplan anzeigen');
+    expect(f.start({}, ['goal']).text).not.toContain('Garten planen');
+    goals.handle({ projectId, action: 'reach', goalId });
+    expect(f.start().text).not.toContain('Garten planen');
   });
 
   it('adds no empty headings to an empty card', () => {

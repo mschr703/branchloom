@@ -942,6 +942,7 @@ const studio: StudioAPI = {
   cardFeedback: (input) => invoke('cardFeedback', input),
   removeCardFeedbackPicture: (input) => invoke('removeCardFeedbackPicture', input),
   starterCards: (input) => invoke('starterCards', input),
+  projectGoals: (call) => invoke('projectGoals', call),
   onFeedbackRound: (callback) => {
     const listener = () => callback();
     ipcRenderer.on('studio:feedback-round', listener);

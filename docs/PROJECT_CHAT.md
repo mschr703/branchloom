@@ -57,6 +57,18 @@ The conversation knows which agent, model and reasoning effort each column uses.
 
 Nobody recorded who moved a card, so an answer names no person. A run that finished only shows that the program ended normally. Work outside of Branchloom and commits on other branches do not appear. An answer may cite the list as a whole as **Verlauf dieses Projekts**, also when nothing was recorded. General questions and a question about one agent run never carry it, and the team conversation does not receive it.
 
+### Telling the manager a goal
+
+“Mein Ziel: Kunden sollen online einen Termin buchen können” is more than one card. In a project that is not shared, the manager answers with a draft below the conversation: the goal in a few words, the signs by which people notice that it is reached, and up to twelve cards in the order of the work. Each new card has a description, up to five points that say when it is done, and the cards it waits for. A card that is on the board already is only named. It stays as it is and is not created a second time, also if the agent overlooks that the title is the same.
+
+Everything in the draft can be changed there, single cards can be left out, or the person says what should be different and the manager corrects the draft. It says when no chosen card brings a sign about. The draft is saved on this device, so it is still there after a restart. **Karten anlegen** creates all chosen cards in To Do with their [points](CARD_ACCEPTANCE.md) and their [order](PARALLEL_RUNS.md#wartet-auf), or none if something is in the way. No agent starts because of it. If the [automatic queue](QUEUE.md) is running, the new cards wait for a click first. The person can turn that off in the draft.
+
+**Ziele** in the header shows for each goal its cards in order, what is next, what a card waits for and what the last agent of a card [could show](CARD_ACCEPTANCE.md#was-der-agent-am-ende-zeigt). The state is counted from the cards alone, without an agent and without a percentage. A sign reads **Noch keine Karte dafür**, **Noch offen** or **Karten dazu fertig**. Finished cards do not prove that people can really do it, so only the person says **Ziel erreicht**. **Alle freigeben** lets the cards go that still wait for a click, also those that wait for a release after a card was finished by hand.
+
+**Was fehlt noch?** asks the manager. It compares the signs with the cards and proposes only what is missing, again as a draft. The signs that cards already belong to keep their wording. Removing a goal or taking a card out of it leaves the cards on the board.
+
+An agent that starts a card of an open goal is told [which goal stands behind it](CARD_CONTEXT.md#was-der-agent-beim-start-bekommt). An answer about goals follows the same rules for evidence as every other answer. Limits: at most 20 open goals. The daily limit of the [regular look](MANAGER_WATCH.md) does not count these cards, because a person created them. In a shared project goals are not offered here yet.
+
 ### Asking the manager to look regularly
 
 “Schau alle 3 Stunden, ob alles passt” is an order, not a question. The conversation opens a form for it, see [Letting the manager check regularly](MANAGER_WATCH.md). A question about it, such as “Wann schaust du wieder nach?”, is answered from the saved order and the last look.

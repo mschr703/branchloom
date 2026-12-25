@@ -10,6 +10,8 @@ Der Vorschlag ist ein Entwurf. Er liegt neben der Karte, bleibt nach einem Neust
 
 Eine Karte, deren Text nach Zugangsdaten aussieht, bekommt der Agent nicht, und das Fenster nennt sie. Infokarten, archivierte Karten und Karten mit Kriterien bleiben außen vor. Eine unbrauchbare Antwort darf der Agent einmal verbessern, danach zeigt Branchloom einen Fehler und speichert nichts. Schließt du die App während der Frage, geht nur diese Frage verloren.
 
+Karten, die der Manager zu einem [Ziel](PROJECT_CHAT.md#telling-the-manager-a-goal) vorschlägt, bringen ihre Punkte schon mit. Du siehst und änderst sie im Entwurf, bevor die Karten entstehen.
+
 ## Was der Agent am Ende zeigt
 
 Am Ende eines Laufs nennt der Agent zu jedem Kriterium eine Stelle, an der man sieht, dass es erfüllt ist. Branchloom sieht jede Stelle selbst nach, ohne ein Modell zu fragen:

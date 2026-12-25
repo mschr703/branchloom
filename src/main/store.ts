@@ -73,6 +73,7 @@ import { clearAgentCapabilityEvidence, installAgentCapabilities, listAgentCapabi
 import { installSessionEvidence } from './session-evidence';
 import { installPredecessorCode } from './predecessor-code';
 import { installRunHandoffs } from './run-handoff';
+import { installProjectGoals } from './project-goal-store';
 import { installRunProofs, proofCounts } from './run-proof';
 import { installCodexObservedEvents } from './codex-observed-events';
 import { installQueueAgentReview } from './queue-agent-review';
@@ -425,6 +426,7 @@ export class StudioStore {
     installManagerWatch(this.db);
     installStandstills(this.db);
     installManagerActions(this.db);
+    installProjectGoals(this.db);
     installBoardReviews(this.db);
     installDesignChecks(this.db);
     installTeamCardReviews(this.db);

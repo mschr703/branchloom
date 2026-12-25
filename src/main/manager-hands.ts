@@ -57,7 +57,8 @@ export class ManagerHands {
       const session = kind === 'crash' && cardId && !waits('restart', cardId) ? this.failedRun(cardId) : null;
       if (session) actions.push({ kind: 'restart', cardId: cardId!, sessionId: session.id, points: actionOfRun(this.store.db, session.id)?.points ?? null });
     }
-    const room = MAX_NEW_CARDS_A_DAY - (this.store.db.prepare('SELECT count(*) FROM manager_cards m JOIN cards c ON c.id = m.card_id WHERE c.project_id = ? AND m.created_at >= ?').pluck().get(projectId, midnight(this.now())) as number);
+    // Cards that a person took from a goal have no other card behind them and are not counted.
+    const room = MAX_NEW_CARDS_A_DAY - (this.store.db.prepare('SELECT count(*) FROM manager_cards m JOIN cards c ON c.id = m.card_id WHERE c.project_id = ? AND m.created_at >= ? AND m.because_card_id IS NOT NULL').pluck().get(projectId, midnight(this.now())) as number);
     for (const draft of drafts.slice(0, Math.max(0, room))) {
       actions.push(this.create(projectId, level, draft));
       // The new card takes care of it.

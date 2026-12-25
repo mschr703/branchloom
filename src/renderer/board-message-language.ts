@@ -2,6 +2,13 @@ import type { Phrases } from './phrase-book';
 
 /** What the main process reports in German only about the board, the queue, workflows, runs and Git. It can surface anywhere in the app. */
 export const boardMessages = {
+  'Ziele gibt es nur in Projekten, die du nicht teilst.': ['Goals only exist in projects that you do not share.', 'Les objectifs n’existent que dans les projets que vous ne partagez pas.', '目标仅存在于你未共享的项目中。', 'Цели есть только в проектах, которыми вы не делитесь.'],
+  'Dieses Ziel gibt es nicht mehr.': ['This goal no longer exists.', 'Cet objectif n’existe plus.', '此目标已不存在。', 'Этой цели больше нет.'],
+  'Es gibt schon viele offene Ziele. Schließe zuerst eines ab.': ['There are already many open goals. Finish one first.', 'Il y a déjà beaucoup d’objectifs ouverts. Terminez-en un d’abord.', '未完成的目标已经很多。请先完成一个。', 'Открытых целей уже много. Сначала завершите одну.'],
+  'Der Vorschlag für das Ziel ist unvollständig.': ['The proposal for the goal is incomplete.', 'La proposition pour l’objectif est incomplète.', '目标的建议不完整。', 'Предложение для цели неполное.'],
+  'Wähle mindestens eine Karte aus.': ['Choose at least one card.', 'Choisissez au moins une carte.', '请至少选择一张卡片。', 'Выберите хотя бы одну карточку.'],
+  'Jede Karte braucht einen Titel.': ['Every card needs a title.', 'Chaque carte a besoin d’un titre.', '每张卡片都需要标题。', 'Каждой карточке нужно название.'],
+  '„{0}“ liegt nicht mehr am Board. Nimm die Karte aus dem Vorschlag.': ['“{0}” is no longer on the board. Take the card out of the proposal.', '« {0} » n’est plus sur le tableau. Retirez la carte de la proposition.', '“{0}”已不在看板上。请从建议中移除此卡片。', '«{0}» больше нет на доске. Уберите карточку из предложения.'],
   // Columns and cards
   'Spaltenname existiert in diesem Projekt bereits.': ['A column with this name already exists in this project.', 'Une colonne de ce projet porte déjà ce nom.', '此项目中已有同名列。', 'В этом проекте уже есть столбец с таким названием.'],
   'Für automatischen Start zuerst einen Spaltenagenten wählen.': ['Choose an agent for the column before switching on automatic start.', 'Choisissez un agent pour la colonne avant d’activer le démarrage automatique.', '请先为该列选择智能体，再启用自动启动。', 'Сначала выберите агента для столбца, затем включите автозапуск.'],
