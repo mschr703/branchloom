@@ -1,0 +1,30 @@
+/* Two buttons that stand together and keep their names at every width. */
+.wb-talk-buttons { display: flex; flex: none; gap: 6px; }
+.wb-talk-buttons button { white-space: nowrap; }
+:root[data-theme] .wb-talk-buttons .secondary-button.secondary-button[aria-expanded='true'] { background: var(--surface-3); }
+@container whiteboard (max-width: 920px) { .wb-heading-actions .wb-talk-buttons button { min-height: 44px; } }
+@container team-sketch (max-width: 920px) { .team-wb-heading .wb-talk-buttons button { min-height: 44px; } }
+.wb-talk-buttons .is-new svg { color: var(--positive); }
+
+/* The field stays at the bottom and only the conversation above it moves. */
+.wb-chat-thread:has(> .wb-talk) { display: flex; overflow: hidden; padding: 0; }
+.wb-talk { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.wb-talk-scroll { flex: 1; display: flex; flex-direction: column; gap: 14px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 14px 18px 12px; --wb-proposal-edge: -12px; }
+.wb-talk-where { flex: 1; min-width: 0; overflow: hidden; font-size: 13px; line-height: 29px; text-overflow: ellipsis; white-space: nowrap; }
+.wb-chat-context .wb-talk-restart { width: auto; padding: 0 6px; font-size: 12px; }
+.wb-talk-intro { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.wb-talk-thread { display: grid; gap: 18px; margin: 0; padding: 0; list-style: none; }
+.wb-talk-thread > li { display: grid; gap: 10px; min-width: 0; scroll-margin-top: 8px; }
+.wb-talk-thread p { margin: 0; font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; white-space: pre-wrap; }
+.wb-talk-thread .is-user { justify-self: end; max-width: 88%; padding: 7px 12px; border-radius: 14px 14px 4px 14px; background: var(--surface-2); }
+.wb-talk-thread .is-user span { display: flex; align-items: center; gap: 6px; font-weight: 600; }
+.wb-talk-thread .is-user small { display: block; color: var(--muted); }
+.wb-talk-answer { display: grid; gap: 8px; min-width: 0; }
+.wb-talk-answer > small { color: var(--muted); line-height: 1.45; }
+.wb-chat-thread .wb-talk .wb-cited-sources { margin-block: 0; }
+.wb-talk-thread .wb-talk-note { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; color: var(--muted); font-size: 13px; }
+.wb-talk-composer { flex: none; display: grid; gap: 8px; padding: 8px 18px 14px; }
+.wb-talk-composer > p { margin: 0; }
+.wb-talk-composer .ideas-ask-tools button:not(.ideas-ask-send) { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 4px 11px; font-size: 13px; }
+:root[data-theme] .wb-talk-composer textarea { margin: 0; }
+@media (max-width: 650px) { .wb-talk-composer .ideas-ask-tools button:not(.ideas-ask-send) { min-height: 44px; } }

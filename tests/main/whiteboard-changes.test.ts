@@ -297,4 +297,42 @@ describe('several Whiteboard edits saved as one', () => {
       expect(store.card(card.id).title).toBe('Automat bauen');
     });
   });
+
+  it('makes a new inner whiteboard together with its boxes and takes all of it back in one step', () => {
+    const { store, projectId, add, board } = fixture();
+    const history = new WhiteboardHistory(store);
+    add('Vorher');
+    const [shop, till, first, second] = Array.from({ length: 4 }, () => randomUUID()) as [string, string, string, string];
+    // What lies inside may be named before the whiteboard it goes into.
+    history.record(projectId, () => applyWhiteboardChanges(store, { projectId, changes: [
+      { kind: 'create-node', id: first, title: 'Startseite', x: 40, y: 40, boardId: till },
+      { kind: 'create-node', id: second, title: 'Bezahlen', x: 340, y: 40, boardId: till },
+      { kind: 'create-node', id: till, title: 'Kasse', x: 40, y: 40, boardId: shop, subBoard: true },
+      { kind: 'create-node', id: shop, title: 'Laden', x: 600, y: 0, subBoard: true },
+      { kind: 'create-edge', id: randomUUID(), sourceId: first, targetId: second, endMarker: 'arrow' },
+    ] }));
+    const saved = new Map(board().nodes.map(node => [node.id, node]));
+    // A whiteboard is only a place, its boxes are what somebody approves.
+    expect(saved.get(shop)).toMatchObject({ title: 'Laden', subBoard: true, planState: 'accepted' });
+    expect(saved.get(till)).toMatchObject({ boardId: shop, subBoard: true });
+    expect(saved.get(first)).toMatchObject({ boardId: till, planState: 'draft' });
+    expect(board().edges).toHaveLength(1);
+    history.step({ projectId, direction: 'undo' });
+    expect(board().nodes.map(node => node.title)).toEqual(['Vorher']);
+    expect(board().edges).toEqual([]);
+  });
+
+  it('refuses an inner whiteboard that is something else as well, or that lies in itself', () => {
+    const { store, projectId, board, apply } = fixture();
+    const [id, other] = [randomUUID(), randomUUID()];
+    const base = { kind: 'create-node' as const, id, title: 'Laden', x: 0, y: 0, subBoard: true as const };
+    const card = store.createCard({ projectId, columnId: store.snapshot(projectId).columns[0]!.id, title: 'Karte' });
+    for (const change of [{ ...base, subBoard: false }, { ...base, cardId: card.id }, { ...base, shape: 'note' }])
+      expect(() => apply(change as unknown as WhiteboardChange), JSON.stringify(change)).toThrow(WHITEBOARD_CHANGES_UNSUPPORTED);
+    expect(() => apply({ ...base, boardId: id })).toThrow(WHITEBOARD_CHANGES_CONFLICT);
+    expect(() => apply({ ...base, boardId: other }, { ...base, id: other, boardId: id })).toThrow(WHITEBOARD_CHANGES_CONFLICT);
+    // Nothing lies in a box that is not a whiteboard.
+    expect(() => apply({ kind: 'create-node', id, title: 'Box', x: 0, y: 0 }, { kind: 'create-node', id: other, title: 'Darin', x: 0, y: 0, boardId: id })).toThrow(WHITEBOARD_CHANGES_CONFLICT);
+    expect(board().nodes).toEqual([]);
+  });
 });

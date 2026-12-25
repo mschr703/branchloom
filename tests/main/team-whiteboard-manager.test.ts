@@ -89,7 +89,7 @@ it('says why Claude Code has no answer and keeps every other reason to itself', 
   launch.mockRejectedValueOnce(new Error(claudeFailures.login));
   await expect(f.ask(key)).rejects.toThrow(new Error(claudeFailures.login));
   launch.mockRejectedValueOnce(new Error('Something private'));
-  await expect(f.ask(key)).rejects.toThrow('Der Agent konnte die Auswahl nicht beantworten');
+  await expect(f.ask(key)).rejects.toThrow('Der Agent konnte nicht antworten');
 });
 
 it('waits longer for Extra High than for the other levels', async () => {

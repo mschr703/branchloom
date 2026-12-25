@@ -7,7 +7,7 @@ const foreground = new Set<keyof StudioAPI>([
   'acceptTeamTrelloIdeas', 'startCardSpecialists', 'startVisualCheck', 'runCardQa', 'runCardQaBatch', 'runQaCoverageCell',
   'runIntegrationTest', 'runBugScenario', 'checkTeamJointResult', 'suggestWorkflowPlan',
   'proposeWorkflow', 'proposeReviewedWorkflow', 'reviseReviewedPlan', 'discussTaskDraft',
-  'discussIdea', 'discussIdeaSelection', 'discussWhiteboardSelection', 'discussTeamWhiteboardSelection',
+  'discussIdea', 'discussIdeaSelection', 'discussWhiteboardSelection', 'discussTeamWhiteboardSelection', 'discussWhiteboardLevel', 'discussTeamWhiteboardLevel',
   'brainstormIdeas', 'proposeCardWireframe', 'managerReviewTask',
 ]);
 

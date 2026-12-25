@@ -215,6 +215,29 @@ describe('a set of team Whiteboard edits', () => {
     expect(readTeamWhiteboard(store, { projectId, credential: editor.credential, levels: true })).toEqual(saved);
   });
 
+  it('brings new whiteboards with their boxes, for everybody and only as a whole', () => {
+    const { store, projectId, board, send, add, editor, invite } = fixture();
+    expect(checkedTeamWhiteboardProjection(board()).boardSetsEnabled).toBe(true);
+    expect(checkedTeamWhiteboardProjection({ ...board(), boardSetsEnabled: undefined })).not.toHaveProperty('boardSetsEnabled');
+    expect(() => checkedTeamWhiteboardProjection({ ...board(), boardSetsEnabled: 1 as unknown as true })).toThrow();
+    const start = add('Startseite'), [till, bill, pay, slip] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()], viewer = invite('viewer');
+    const inside = (id: string, title: string, boardId: string, extra: object = {}): WhiteboardChange => ({ kind: 'create-node', id, title, x: 40, y: 40, boardId, ...extra });
+    // The order of the set does not matter.
+    const operation = set(inside(slip, 'Beleg', bill), inside(pay, 'Zahlung', till), inside(bill, 'Rechnung', till, { subBoard: true }),
+      { kind: 'create-node', id: till, title: 'Kasse', x: 0, y: 300, subBoard: true }, { kind: 'create-edge', id: randomUUID(), sourceId: start.id, targetId: till });
+    const whole = () => readTeamWhiteboard(store, { projectId, credential: viewer.credential, levels: true }), before = whole();
+    expect(() => send(operation, viewer.credential)).toThrow('not permitted');
+    expect(() => send(set(inside(pay, 'Zahlung', randomUUID()), { kind: 'create-node', id: till, title: 'Kasse', x: 0, y: 300, subBoard: true }))).toThrow('changed');
+    expect(whole()).toEqual(before);
+    expect(send(operation, editor.credential)).toMatchObject({ changed: 5 });
+    const after = new Map(whole().nodes.map(node => [node.id, node]));
+    expect(after.get(till)).toMatchObject({ title: 'Kasse', subBoard: true, planState: 'accepted' });
+    expect(after.get(bill)).toMatchObject({ boardId: till, subBoard: true });
+    expect([after.get(pay), after.get(slip)]).toMatchObject([{ boardId: till, planState: 'draft' }, { boardId: bill, planState: 'draft' }]);
+    // An app that does not know whiteboards inside sees one box.
+    expect(board().nodes.map(node => node.title).toSorted()).toEqual(['Kasse', 'Startseite']);
+  });
+
   it('keeps new columns within what one answer may carry', () => {
     const { store, send, board } = fixture();
     store.db.transaction(() => { for (let i = 0; i < 100; i++) send({ kind: 'create-column', title: 'Spalte ' + i, x: i * 400, y: 0 }); })();

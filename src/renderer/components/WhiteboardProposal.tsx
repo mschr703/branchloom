@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useMemo, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode, type RefObject } from 'react';
 import type { Edge, Node, NodeChange, ReactFlowInstance } from '@xyflow/react';
 import type { WhiteboardNode } from '../../shared/types';
 import type { WhiteboardChange } from '../../shared/whiteboard-changes';
 import { useUiLanguage } from '../ui-language';
-import { chosenChanges, drawnBox, fitsBoard, previewProposal, proposalParts, type DrawAreas, type ProposalBoard, type ProposalPart, type ProposedLook } from '../whiteboard-proposal-parts';
+import { chosenChanges, drawnBox, fitsBoard, previewProposal, proposalParts, proposedWhole, type DrawAreas, type ProposalBoard, type ProposalPart, type ProposedLook } from '../whiteboard-proposal-parts';
 import { namedEdges } from './canvas-language';
 import { useProposalText } from './whiteboard-proposal-language';
+import { whiteboardFocus } from './WhiteboardShortcuts';
 import { motionTime } from '../whiteboard-motion';
 import './whiteboard-proposal.css';
 
@@ -34,9 +35,11 @@ export function useWhiteboardProposal(scope: string, board: ProposalBoard,
     const boxes = [...board.nodes.map(node => ({ id: node.id, title: titleOf(node) })), ...chosen.filter(change => change.kind === 'create-node')];
     return { nodes, edges: edges.map(edge => edge.ariaLabel ? edge : namedEdges(language, [edge], boxes)[0]!) };
   }, [after, chosen, board, marks, sizes, look, drawAreas, titleOf, language]);
+  /** With a proposal that reaches into other levels: everything as it would be afterwards. */
+  const whole = useMemo(() => after ? proposedWhole(chosen, board) : null, [after, chosen, board]);
   const edit = (values: Partial<Offer>) => setOffer(old => old && { ...old, ...values });
   return {
-    open: changes.length > 0, changes, parts, chosen, off, after, outdated,
+    open: changes.length > 0, changes, parts, chosen, off, after, outdated, whole,
     /** An answer without edits leaves the proposal as it is. */
     offer(next: WhiteboardChange[]) {
       if (next.length) setOffer(old => ({ scope, changes: next, off: old?.scope === scope ? old.off : nothing, after: true }));
@@ -69,7 +72,7 @@ export function useProposalView(review: ProposalReview, canvas: RefObject<HTMLEl
     const surface = canvas.current?.querySelector('.react-flow');
     if (!measured || !surface || typeof ResizeObserver === 'undefined') return;
     const boxes = review.touched.map(id => ({ id }));
-    const observer = new ResizeObserver(() => { void flow.current?.fitView({ nodes: boxes, padding: '12%', maxZoom: 1, duration: motionTime(280) }); });
+    const observer = new ResizeObserver(() => { void flow.current?.fitView({ nodes: boxes, ...whiteboardFocus, maxZoom: 1, duration: motionTime(280) }); });
     observer.observe(surface);
     return () => observer.disconnect();
   }, [review.changes, measured]);
@@ -80,7 +83,7 @@ function PartDetail({ part }: { part: ProposalPart }) {
   const { before, after } = part;
   // The place above the list already says that these are waiting cards.
   if (part.card) return part.into ? null : <small>{t.marks.card}</small>;
-  if (part.group === 'add') return after?.description ? <small>{after.description}</small> : null;
+  if (part.group === 'add') return <>{part.board && <small>{t.newBoard}</small>}{after?.description && <small>{after.description}</small>}</>;
   if (part.group === 'remove') return part.lines ? <small>{t.lines}: {part.lines}</small> : null;
   if (part.group === 'line') return <small>{before && <del>{before.label || t.marks.remove}</del>}{before && after && ' '}{after && <ins>{after.label || t.marks.add}</ins>}</small>;
   if (part.group !== 'edit') return null;
@@ -89,9 +92,15 @@ function PartDetail({ part }: { part: ProposalPart }) {
     {after?.shape && <small>{t.shape}</small>}</>;
 }
 
+/** The canvas already shows a long proposal. What would go missing is always listed. */
+function Parts({ folded, children }: { folded?: string; children: ReactNode }) {
+  const list = <div className="wb-proposal-parts">{children}</div>;
+  return folded ? <details className="wb-proposal-pick"><summary>{folded}</summary>{list}</details> : list;
+}
+
 /** Compare, choose and apply. Nothing on the canvas is saved before the last step. */
-export function WhiteboardProposal({ review, team, busy, blocked, onApply, onShow, onReveal, note, reasons }: {
-  review: ProposalReview; team?: boolean; busy: boolean; blocked: boolean; onApply: () => void; onShow: (boxes: string[]) => void;
+export function WhiteboardProposal({ review, team, folded, busy, blocked, onApply, onShow, onReveal, note, reasons }: {
+  review: ProposalReview; team?: boolean; /** A long list opens on request. */ folded?: boolean; busy: boolean; blocked: boolean; onApply: () => void; onShow: (boxes: string[]) => void;
   /** Set while something covers the canvas. */
   onReveal?: () => void;
   /** What a person should know before applying it. */
@@ -110,7 +119,7 @@ export function WhiteboardProposal({ review, team, busy, blocked, onApply, onSho
     const items = parts.filter(part => part.group === group);
     return [...new Set(items.map(part => part.into?.id))].map(id => {
       const own = items.filter(part => part.into?.id === id), into = own[0]!.into;
-      return { key: group + ':' + (id ?? ''), items: own, fresh: into?.fresh, reason: into && reasons?.get(into.id),
+      return { key: group + ':' + (id ?? ''), items: own, fresh: into?.fresh ? t.newColumn : into?.board && t.newBoard, reason: into && reasons?.get(into.id),
         title: !into ? t.groups[group] : into.title === null ? t.gone : into.title || t.canvas };
     });
   });
@@ -120,20 +129,20 @@ export function WhiteboardProposal({ review, team, busy, blocked, onApply, onSho
         <button key={label} type="button" aria-pressed={after === value} onClick={() => review.show(value)}>{label}</button>)}</div>
     </header>
     {onReveal && <button type="button" className="secondary-button" onClick={onReveal}>{t.reveal}</button>}
-    <div className="wb-proposal-parts">{groups.map(({ key, title, fresh, reason, items }) => {
+    <Parts folded={folded && parts.length > 5 && !outdated.size && !parts.some(part => part.group === 'remove') ? t.pick : undefined}>{groups.map(({ key, title, fresh, reason, items }) => {
       const active = items.filter(on).length;
       return <fieldset key={key} disabled={busy}><legend>{items.length > 1
         ? <label><input type="checkbox" checked={active === items.length} ref={node => { if (node) node.indeterminate = active > 0 && active < items.length; }}
             onChange={() => review.choose(items.map(part => part.key), active < items.length)} />{title} <span>{active}/{items.length}</span></label>
         : title}</legend>
-        {(fresh || reason) && <p>{fresh && <em>{t.newColumn}</em>} {reason}</p>}
+        {(fresh || reason) && <p>{fresh && <em>{fresh}</em>} {reason}</p>}
         <ul>{items.map(part => <li key={part.key} className={on(part) ? '' : 'is-off'}>
           <input type="checkbox" aria-label={title + ': ' + part.title} checked={on(part)} disabled={!possible(part)}
             onChange={event => review.choose([part.key], event.target.checked)} />
           <div><button type="button" title={t.show} disabled={!part.boxes.length} onClick={() => { onReveal?.(); onShow(part.boxes); }}>{part.title}</button>{outdated.has(part.key) && <small className="wb-proposal-outdated">{t.changed}</small>}<PartDetail part={part} /></div>
         </li>)}</ul>
       </fieldset>;
-    })}</div>
+    })}</Parts>
     {outdated.size > 0 && !busy && <p role="alert">{t.outdated}</p>}
     {note && <p role="note">{note}</p>}
     <footer><button type="button" className="primary-button" disabled={busy || blocked || !count || outdated.size > 0} onClick={onApply}>{busy ? t.applying : t.apply + ' · ' + count}</button>

@@ -11,7 +11,9 @@
 }
 .team-wb-heading { position: relative; justify-content: space-between; padding: 14px 0 12px; }
 .team-wb-heading > .wb-path-head { flex: 1 1 0; min-width: 0; }
-.team-wb-heading .wb-board-map { margin-inline-start: auto; }
+.team-wb-heading :is(.wb-talk-buttons, .wb-board-map) { margin-inline-start: auto; }
+/* The two buttons for the agent begin the group on the right. */
+.team-wb-heading .wb-talk-buttons ~ :is(.wb-board-map, .wb-inbox-toggle) { margin-inline-start: 0; }
 .team-wb-heading .wb-board-map > button { min-height: 32px; padding: 0 9px; font-size: 13px; }
 .team-wb-heading .wb-board-map-panel { z-index: 20; }
 @container team-sketch (max-width: 920px) {
@@ -307,6 +309,8 @@ button.team-wb-presence-person:focus-visible { outline: 2px solid var(--focus); 
     border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 8px 24px rgb(20 20 22 / 12%);
   }
 }
+/* One row is enough for the name and everything beside it. */
+@container team-sketch (max-width: 1100px) { .team-wb-heading p.team-wb-about { display: none; } }
 @container team-sketch (max-width: 760px) {
   .team-wb-workspace, .team-wb-workspace.has-details, .team-wb-workspace.has-details:has(> .wb-inbox:not([hidden])) { grid-template-columns: [tray canvas details] minmax(0, 1fr); grid-template-rows: clamp(390px, calc(100dvh - 286px), 620px) auto; }
   .team-wb-heading { flex-wrap: wrap; gap: 4px; }
@@ -318,6 +322,14 @@ button.team-wb-presence-person:focus-visible { outline: 2px solid var(--focus); 
   .team-wb-workspace .wb-inbox-icon { width: 44px; height: 44px; margin-top: 0; }
   .team-wb-workspace :is(.wb-inbox-search input, .wb-inbox-hidden summary, .wb-inbox .wb-board-map > button) { min-height: 44px; }
   .team-wb-workspace .wb-inbox-hidden summary { align-content: center; }
+}
+@container team-sketch (max-width: 480px) {
+  .team-wb-heading .wb-talk-buttons button { padding-inline: 9px; }
+  .team-wb-heading > .wb-path-head { flex-basis: 100%; }
+}
+/* Beside the chat the canvas is narrow, but the window is as high as before. */
+@media (min-width: 901px) {
+  @container team-sketch (max-width: 760px) { .team-wb-workspace:not(.has-details) { grid-template-rows: clamp(440px, calc(100dvh - 144px), 1024px); } }
 }
 @media (max-width: 900px) { .team-shared-whiteboard { padding-inline: 16px; } }
 

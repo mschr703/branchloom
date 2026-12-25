@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { WhiteboardEdge, WhiteboardNode } from '../../src/shared/types';
 import type { WhiteboardChange } from '../../src/shared/whiteboard-changes';
-import { chosenChanges, fitsBoard, previewProposal, proposalParts } from '../../src/renderer/whiteboard-proposal-parts';
+import { chosenChanges, fitsBoard, previewProposal, proposalParts, proposedWhole } from '../../src/renderer/whiteboard-proposal-parts';
 
 const at = '2026-01-01';
 const node = (id: string, x: number, y = 0): WhiteboardNode => ({ id, projectId: 'p', title: 'Box ' + id, description: '', x, y, width: null, height: null,
@@ -121,5 +121,75 @@ describe('the parts of a proposed set', () => {
     expect(fitsBoard(placed, { ...board, cards: new Set() })).toBe(false);
     expect(fitsBoard(placed, { ...board, nodes: [there()] })).toBe(false);
     expect(fitsBoard(placed, { ...board, nodes: [there({ boardId: 'inside' })] })).toBe(true);
+  });
+});
+
+describe('edits that reach into inner whiteboards', () => {
+  const shop = { ...node('shop', 900), title: 'Laden', subBoard: true as const }, shelf = { ...node('shelf', 0), boardId: 'shop' };
+  const nodes = [...board.nodes, shop, shelf];
+  const whole = { nodes, edges: board.edges, sections: [] };
+  const open = { nodes: nodes.filter(item => !('boardId' in item)), edges: board.edges, whole, boardId: null };
+  const inner: WhiteboardChange[] = [
+    { kind: 'create-node', id: 'till', title: 'Kasse', x: 0, y: 400, subBoard: true },
+    { kind: 'create-node', id: 'pay', title: 'Zahlung', x: 0, y: 0, boardId: 'till' },
+    { kind: 'create-node', id: 'safe', title: 'Tresor', x: 300, y: 0, boardId: 'till', subBoard: true },
+    { kind: 'create-node', id: 'coin', title: 'Münzen', x: 0, y: 0, boardId: 'safe' },
+    { kind: 'create-node', id: 'tea', title: 'Tee', x: 300, y: 0, boardId: 'shop' },
+    { kind: 'create-edge', id: 'line', sourceId: 'shelf', targetId: 'tea' },
+  ];
+  const names = (item: WhiteboardNode) => item.title;
+
+  it('lists each new box by the whiteboard it goes into', () => {
+    expect(proposalParts(inner, open, names)).toMatchObject([
+      { key: 'add:till', board: true, boxes: ['till'], needs: [], into: { id: '', title: '' } },
+      { key: 'add:pay', boxes: ['till'], needs: ['add:till'], into: { id: 'till', title: 'Kasse', board: true } },
+      { key: 'add:safe', boxes: ['till'], needs: ['add:till'], into: { id: 'till' } },
+      { key: 'add:coin', boxes: ['till'], needs: ['add:safe'], into: { id: 'safe', title: 'Kasse / Tresor', board: true } },
+      { key: 'add:tea', boxes: ['shop'], needs: [], into: { id: 'shop', title: 'Laden' } },
+      // Both ends lie in there, so the canvas shows the box that leads to them.
+      { key: 'connect:line', title: 'Box shelf → Tee', boxes: ['shop'], needs: ['add:tea'] },
+    ]);
+    expect(proposalParts(inner, open, names)[4]!.into).not.toHaveProperty('board');
+  });
+
+  it('leaves out everything inside once a new whiteboard is not wanted', () => {
+    const left = (...off: string[]) => chosenChanges(inner, new Set(off), open).map(change => change.id);
+    expect(left()).toEqual(['till', 'pay', 'safe', 'coin', 'tea', 'line']);
+    expect(left('add:till')).toEqual(['tea', 'line']);
+    expect(left('add:safe')).toEqual(['till', 'pay', 'tea', 'line']);
+    expect(left('add:tea')).toEqual(['till', 'pay', 'safe', 'coin']);
+  });
+
+  it('fits as long as the whiteboards it goes into are there', () => {
+    expect(fitsBoard(inner, open)).toBe(true);
+    expect(fitsBoard(inner.slice(1), open)).toBe(false);
+    const without = (id: string) => ({ ...open, nodes: open.nodes.filter(item => item.id !== id), whole: { ...whole, nodes: nodes.filter(item => item.id !== id) } });
+    expect(fitsBoard(inner, without('shop'))).toBe(false);
+    expect(fitsBoard(inner, without('shelf'))).toBe(false);
+    expect(fitsBoard(inner, without('a'))).toBe(true);
+  });
+
+  it('draws only the open level and marks a whiteboard that gets more boxes', () => {
+    const flow = { nodes: open.nodes.map(item => ({ id: item.id, position: { x: item.x, y: item.y }, data: {}, className: 'wb-node' })), edges: [] };
+    const looks: Array<object> = [];
+    const shown = previewProposal(flow, inner, open, { move: '', edit: '', add: 'Neu', remove: '' }, new Map(), values => { looks.push(values); return { data: {} }; });
+    expect(shown.nodes.map(item => item.id)).toEqual(['a', 'b', 'c', 'd', 'shop', 'till']);
+    expect(looks).toMatchObject([{ title: 'Kasse', boardId: 'till' }]);
+    const tile = shown.nodes.find(item => item.id === 'shop')!;
+    expect(tile.className).toContain('wb-proposed-add');
+    expect((tile.style as Record<string, string>)['--wb-proposed']).toBe('"+1"');
+    expect(shown.nodes[0]!.className).toBe('wb-node');
+    expect(shown.edges).toEqual([]);
+  });
+
+  it('knows the whiteboard as it would be afterwards, for the small drawings on the tiles', () => {
+    const after = proposedWhole([...inner, { kind: 'update-node', id: 'a', base: { x: 0 }, x: 70 }, { kind: 'delete-node', id: 'd', expectedUpdatedAt: at }, { kind: 'delete-edge', id: 'cd', expectedUpdatedAt: at }], open)!;
+    expect(after.nodes.filter(item => item.boardId === 'till').map(item => item.title)).toEqual(['Zahlung', 'Tresor']);
+    expect(after.nodes.find(item => item.id === 'till')).toMatchObject({ subBoard: true });
+    expect(after.nodes.find(item => item.id === 'a')).toMatchObject({ x: 70, title: 'Box a' });
+    expect(after.nodes.some(item => item.id === 'd')).toBe(false);
+    expect(after.edges.map(item => item.id)).toEqual(['ab', 'bc', 'line']);
+    expect(proposedWhole(inner, board)).toBeNull();
+    expect(nodes).toHaveLength(6);
   });
 });

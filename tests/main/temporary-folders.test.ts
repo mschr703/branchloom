@@ -20,6 +20,7 @@ import { importTeamMemberResultForReview } from '../../src/main/team-member-revi
 import type { TeamMemberTransferStore } from '../../src/main/team-member-transfer-store';
 import { createTeamWorkspace } from '../../src/main/team-workspace';
 import { discussWhiteboardSelection } from '../../src/main/whiteboard-discussion';
+import { discussWhiteboardLevel } from '../../src/main/whiteboard-level-talk';
 import { createWhiteboardNode } from '../../src/main/whiteboard';
 import { proposeCardWireframe } from '../../src/main/wireframe-proposal';
 import { proposeWorkflow, type PlannerExecutor } from '../../src/main/workflow-planner';
@@ -67,6 +68,7 @@ const calls: Record<string, (f: ReturnType<typeof fixture>, execute: PlannerExec
   'selected whiteboard boxes': ({ store, projectId }, execute) => discussWhiteboardSelection(store, { projectId, question: 'Was fehlt?',
     recipientKey: projectChatSettings(store).recipient!.key,
     nodeIds: [createWhiteboardNode(store, { projectId, x: 0, y: 0, title: 'Menü', description: '', planState: 'draft' }).id] }, execute),
+  'a whole whiteboard': ({ store, projectId }, execute) => discussWhiteboardLevel(store, { projectId, boardId: null, question: '', plan: true, recipientKey: projectChatSettings(store).recipient!.key }, execute),
   'a wireframe': ({ store, projectId, cardId }, execute) => proposeCardWireframe(store, { projectId, cardId }, execute),
   'the design': ({ store, projectId }, execute) => discussDesign(store, { projectId, expectedRevision: 0, workspaceId: null, draft: { text: 'Hell.', requestScreenshot: false }, question: 'Was passt?' }, execute),
   'the preview setup': ({ store, projectId, cardId }, execute) => new GuidedDevEnvironment(store, new DevEnvironmentRunner(store), execute).advise({ projectId, cardId }),

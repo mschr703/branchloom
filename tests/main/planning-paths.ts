@@ -22,6 +22,7 @@ import { acceptTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace, re
 import { createWhiteboardNode } from '../../src/main/whiteboard';
 import { suggestCardPlaces } from '../../src/main/whiteboard-card-suggestion';
 import { discussWhiteboardSelection } from '../../src/main/whiteboard-discussion';
+import { discussWhiteboardLevel } from '../../src/main/whiteboard-level-talk';
 import { proposeCardWireframe } from '../../src/main/wireframe-proposal';
 import { proposeWorkflow, type PlannerExecutor } from '../../src/main/workflow-planner';
 
@@ -71,6 +72,7 @@ export const planningPaths: Record<string, (f: Fixture, execute: PlannerExecutor
   'workflow-planner.ts': local(({ store, projectId }, execute) => proposeWorkflow(store, { projectId, request: 'Plane das Menü.' }, execute)),
   'whiteboard-discussion.ts': local(({ store, projectId }, execute) => discussWhiteboardSelection(store, { projectId, question: 'Was fehlt?', recipientKey: projectChatSettings(store).recipient!.key,
     nodeIds: [createWhiteboardNode(store, { projectId, x: 0, y: 0, title: 'Menü', description: '', planState: 'draft' }).id] }, execute)),
+  'whiteboard-level-talk.ts': local(({ store, projectId }, execute) => discussWhiteboardLevel(store, { projectId, boardId: null, question: 'Was fehlt?', recipientKey: projectChatSettings(store).recipient!.key }, execute)),
   'whiteboard-card-suggestion.ts': local(({ store, projectId, cardId }, execute) => suggestCardPlaces(store, { projectId, cardIds: [cardId], wish: '', recipientKey: projectChatSettings(store).recipient!.key }, execute)),
   'wireframe-proposal.ts': local(({ store, projectId, cardId }, execute) => proposeCardWireframe(store, { projectId, cardId }, execute)),
   'design-discussion.ts': local(({ store, projectId }, execute) => discussDesign(store, { projectId, expectedRevision: 0, workspaceId: null, draft: { text: 'Hell.', requestScreenshot: false }, question: 'Was passt?' }, execute)),

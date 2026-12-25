@@ -20,6 +20,9 @@
 .wb-proposal header button { min-height: 28px; padding: 0 10px; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
 .wb-proposal header button[aria-pressed='true'] { background: var(--surface-3); color: var(--text); font-weight: 600; }
 .wb-proposal-parts { display: grid; gap: 10px; max-height: min(44vh, 420px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.wb-proposal-pick > summary { width: fit-content; min-height: 28px; color: var(--muted); font-size: 13px; line-height: 28px; cursor: pointer; }
+.wb-proposal-pick > summary:hover { color: var(--text); }
+.wb-proposal-pick > .wb-proposal-parts { margin-block-start: 6px; }
 .wb-proposal fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 .wb-proposal legend { padding: 0; color: var(--muted); font-size: 12px; font-weight: 600; }
 .wb-proposal legend label { margin: 0; display: flex; flex-direction: row; align-items: center; gap: 8px; min-height: 28px; font-size: 12px; font-weight: 600; cursor: pointer; }

@@ -1,5 +1,5 @@
 import type { TeamWhiteboardMutationResult, TeamWhiteboardNode, TeamWhiteboardOperation, TeamWhiteboardSnapshot } from './team-whiteboard';
-import { MAX_WHITEBOARD_CHANGES, MAX_WHITEBOARD_CHANGES_BYTES, type WhiteboardChange, type WhiteboardEdgeValues,
+import { bringsPlace, MAX_WHITEBOARD_CHANGES, MAX_WHITEBOARD_CHANGES_BYTES, type WhiteboardChange, type WhiteboardEdgeValues,
   type WhiteboardNodeValues } from './whiteboard-changes';
 import { whiteboardInside } from './whiteboard-levels';
 
@@ -113,7 +113,7 @@ export function teamWhiteboardStep(operation: TeamWhiteboardOperation, board: Te
       if (!removeEdge(operation.id)) return null;
       break;
     case 'change-set':
-      if (operation.changes.some(change => change.kind === 'create-section')) {
+      if (bringsPlace(operation.changes)) {
         step.command = { id: mutationId, items: operation.changes.map(change => change.id) };
         break;
       }

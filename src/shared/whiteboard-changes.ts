@@ -13,9 +13,14 @@ export type WhiteboardEdgeValues = Pick<WhiteboardEdge, 'label' | 'lineStyle' | 
 export type WhiteboardChange =
   /** A new column. Its boxes follow in the same set, and it takes its height from them. */
   | { kind: 'create-section'; id: string; title: string; x: number; y: number; layout: 'column'; boardId?: string | null }
-  | ({ kind: 'create-node'; id: string; sectionId?: string | null; boardId?: string | null; /** The box shows this card and has no text of its own. */ cardId?: string } & Pick<WhiteboardNodeValues, 'title' | 'x' | 'y'> & Partial<WhiteboardNodeValues>)
+  | ({ kind: 'create-node'; id: string; sectionId?: string | null; boardId?: string | null; /** The box shows this card and has no text of its own. */ cardId?: string;
+    /** The box is a whiteboard of its own. Boxes of the same set may already lie in it. */ subBoard?: true } & Pick<WhiteboardNodeValues, 'title' | 'x' | 'y'> & Partial<WhiteboardNodeValues>)
   | ({ kind: 'update-node'; id: string; base: Partial<WhiteboardNodeValues> } & Partial<WhiteboardNodeValues>)
   | { kind: 'delete-node'; id: string; expectedUpdatedAt: string; /** Needed for the box of a card. The card itself stays. */ cardId?: string }
   | ({ kind: 'create-edge'; id: string; sourceId: string; targetId: string } & Partial<WhiteboardEdgeValues>)
   | ({ kind: 'update-edge'; id: string; base: Partial<WhiteboardEdgeValues> } & Partial<WhiteboardEdgeValues>)
   | { kind: 'delete-edge'; id: string; expectedUpdatedAt: string };
+
+/** New columns and new whiteboards. In a team only the host can take them back together with what lies in them. */
+export const bringsPlace = (changes: readonly WhiteboardChange[]) =>
+  changes.some(change => change.kind === 'create-section' || (change.kind === 'create-node' && !!change.subBoard));

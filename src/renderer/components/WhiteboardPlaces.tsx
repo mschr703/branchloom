@@ -88,6 +88,13 @@ export function useSuggestedPlaces({ scope, boardId, whole, board, waiting, titl
 }
 type Places = ReturnType<typeof useSuggestedPlaces>;
 
+/** Columns and areas of a proposal, drawn like the saved ones. */
+export function useProposedAreas(): DrawAreas {
+  const tx = useWorkspaceText(), t = useWhiteboardPhrases();
+  return useCallback((sections, nodes) => createWhiteboardSectionNodes({ sections, nodes, selectedSectionId: null, disabled: true,
+    columnLabel: tx('Spalte'), t, onResize: () => undefined }), [t, tx]);
+}
+
 /** The person's own Whiteboard asks the workflow agent on this device. */
 export function useWhiteboardPlaces({ projectId, ...board }: PlacesBoard & { projectId: string }) {
   const tx = useWorkspaceText(), t = useWhiteboardPhrases();
@@ -97,8 +104,7 @@ export function useWhiteboardPlaces({ projectId, ...board }: PlacesBoard & { pro
     look: useCallback(({ title, inColumn }, column) => ({ className: 'wb-node wb-node-card wb-shape-card wb-node-linked' + (inColumn ? ' wb-column-member' : ''),
       data: { label: <div className="wb-node-content"><span className="wb-node-kind"><LayoutList size={13} aria-hidden="true" />{tx('Entwurf')}</span><strong>{title}</strong>
         <small>{t('Board')} · {column}</small></div> } }), [t, tx]),
-    drawAreas: useCallback((sections, nodes) => createWhiteboardSectionNodes({ sections, nodes, selectedSectionId: null, disabled: true,
-      columnLabel: tx('Spalte'), t, onResize: () => undefined }), [t, tx]) });
+    drawAreas: useProposedAreas() });
   return { ...places, recipient };
 }
 

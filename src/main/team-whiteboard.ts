@@ -22,7 +22,7 @@ import { createWhiteboardEdge, createWhiteboardNode, createWhiteboardSection, de
   deleteWhiteboardNode, deleteWhiteboardSection, insertWhiteboardEdgeDependency, previewWhiteboardEdgeDependency,
   updateWhiteboardEdge, updateWhiteboardNode, updateWhiteboardSection, whiteboardSnapshot } from './whiteboard';
 import { applyWhiteboardChanges, checkedWhiteboardChanges } from './whiteboard-changes';
-import { MAX_WHITEBOARD_CHANGES_BYTES, WHITEBOARD_CHANGES_CONFLICT, WHITEBOARD_CHANGES_UNSUPPORTED } from '../shared/whiteboard-changes';
+import { bringsPlace, MAX_WHITEBOARD_CHANGES_BYTES, WHITEBOARD_CHANGES_CONFLICT, WHITEBOARD_CHANGES_UNSUPPORTED } from '../shared/whiteboard-changes';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024;
@@ -345,7 +345,7 @@ function projectWhiteboardSnapshot(store: StudioStore, input: { projectId: strin
   if (store.db.prepare('SELECT 1 FROM whiteboard_free_lines WHERE project_id = ? LIMIT 1 OFFSET ?')
     .get(input.projectId, MAX_WHITEBOARD_FREE_LINES)) throw new Error('Whiteboard snapshot is too large for team preview.');
   const result = checkedTeamWhiteboardProjection({ projectId: input.projectId, revision: revision(store, input.projectId),
-    columnsEnabled: true, boardMapEnabled: true, changeSetsEnabled: true, cardBoxesEnabled: true, columnSetsEnabled: true, levelsEnabled: true, boardAutoFill: teamBoardAutoFill(store.db, input.projectId),
+    columnsEnabled: true, boardMapEnabled: true, changeSetsEnabled: true, cardBoxesEnabled: true, columnSetsEnabled: true, boardSetsEnabled: true, levelsEnabled: true, boardAutoFill: teamBoardAutoFill(store.db, input.projectId),
     cardInbox: teamCardInbox(store, input.projectId, sharedBoard, board.nodes),
     sections: board.sections ?? [], lines: whiteboardFreeLines(store, input.projectId),
     nodes: board.nodes.map((node) => {
@@ -413,8 +413,8 @@ export function applyTeamWhiteboardMutation(store: StudioStore, input: { credent
         edge: id => objectRevision(store, 'whiteboard_edges', projectId, id, 0, true),
         section: id => requireColumn(store, projectId, id) });
       try {
-        // The app of a member cannot remove a column together with its boxes, or bring it back under the same ID.
-        if (operation.changes.some(change => change.kind === 'create-section')) ({ keep } = observeTeamCommand(store, scope, apply));
+        // The app of a member cannot remove a column or a sub-board together with its boxes, or bring it back under the same ID.
+        if (bringsPlace(operation.changes)) ({ keep } = observeTeamCommand(store, scope, apply));
         else apply();
       } catch (error) {
         const { message } = error as Error;

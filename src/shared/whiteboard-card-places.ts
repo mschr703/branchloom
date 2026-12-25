@@ -36,7 +36,7 @@ export function columnHeight(section: WhiteboardSection, nodes: readonly Whitebo
 
 export const proposedNode = (change: NewNode, projectId: string): WhiteboardNode => ({ id: change.id, projectId, title: change.title, description: change.description ?? '',
   x: change.x, y: change.y, width: change.width ?? null, height: change.height ?? null, shape: change.shape ?? 'card', planState: 'draft',
-  reference: change.cardId === undefined ? null : { kind: 'card', cardId: change.cardId }, sectionId: change.sectionId ?? null, ...(change.boardId && { boardId: change.boardId }), createdAt: '', updatedAt: '' });
+  reference: change.cardId === undefined ? null : { kind: 'card', cardId: change.cardId }, sectionId: change.sectionId ?? null, ...(change.boardId && { boardId: change.boardId }), ...(change.subBoard && { subBoard: true as const }), createdAt: '', updatedAt: '' });
 
 /** A column that goes on beside a full one has its title with a number behind it, as in "Payment (2)". */
 const topic = (title: string) => title.replace(/ \(\d+\)$/, '').slice(0, 110);

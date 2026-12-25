@@ -41,15 +41,16 @@ export function workflowProfile(store: Dependencies['store'], recipientKey: unkn
   return { agent, effort: settings.effort, model: advisorLabel(agent) };
 }
 
-export async function askAgent(profile: ReturnType<typeof workflowProfile> | Awaited<ReturnType<typeof requireWhiteboardManager>>, prompt: string, answerSchema: object) {
+export async function askAgent(profile: ReturnType<typeof workflowProfile> | Awaited<ReturnType<typeof requireWhiteboardManager>>, prompt: string, answerSchema: object,
+  limit = answerTime(profile.effort)) {
   try {
     // The isolated launcher reads stdin in a temporary directory with only the fixed schema.
     // It rejects tool events, extra answers, timeouts and unclean exits.
-    return await runIsolatedTextReview(profile.agent, AbortSignal.timeout(answerTime(profile.effort)), answerSchema, prompt,
-      value => value, undefined, undefined, profile.effort);
+    return await runIsolatedTextReview(profile.agent, AbortSignal.timeout(limit), answerSchema, prompt,
+      value => value, undefined, undefined, profile.effort, limit);
   } catch (error) {
     if (error instanceof Error && claudeCause(error.message)) throw error;
-    throw new Error('Der Agent konnte die Auswahl nicht beantworten. Prüfe CLI, Anmeldung und Workflow-Modell.');
+    throw new Error('Der Agent konnte nicht antworten. Prüfe CLI, Anmeldung und Workflow-Modell.');
   }
 }
 

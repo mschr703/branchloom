@@ -7,12 +7,14 @@ import { IdeaAgentSetup } from './IdeaAgentSetup';
 import { projectChatText } from './project-chat-language';
 import './whiteboard-recipient.css';
 
-/** The agent that answers here is always the one shown. A running conversation moves to another one only on request. */
-export function useWhiteboardRecipient(talking: boolean) {
+/** The agent that answers here is always the one shown. A running conversation moves to another one only on request.
+ * A conversation that outlives this view keeps for itself who answered last. */
+export function useWhiteboardRecipient(talking: boolean, kept?: { to?: string; keep(key?: string): void }) {
   const t = projectChatText[useUiLanguage()];
   const [recipient, show] = useState<ProjectChatRecipient | null>();
   const [ready, setReady] = useState(false);
-  const [talkedTo, setTalkedTo] = useState<string>();
+  const own = useState<string>();
+  const [talkedTo, setTalkedTo] = kept ? [kept.to, kept.keep] : own;
   const [epoch, setEpoch] = useState(0);
   const unconfirmed = !!recipient && talking && talkedTo !== recipient.key;
   return {

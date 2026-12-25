@@ -62,35 +62,42 @@ export function useSelectionChat(enabled = true) {
   };
 }
 
+/** A conversation of the whiteboard in the place of the private chat. */
+export function WhiteboardChatFrame({ chat, label, context, close, onClose, children }: {
+  chat: ReturnType<typeof useSelectionChat>; label: string; /** What the conversation is about. */ context: ReactNode;
+  close: string; onClose: () => void; children: ReactNode;
+}) {
+  const first = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (chat.target) focusChat(first.current);
+  }, [chat.target]);
+  return chat.target && createPortal(<section className="wb-chat-private" aria-label={label} ref={first}
+    onKeyDown={event => { if (event.key !== 'Escape') event.stopPropagation(); }}>
+    <div className="wb-chat-context">
+      <PanelsTopLeft size={15} aria-hidden />
+      {context}
+      <button type="button" className="icon-button" aria-label={close} title={close} onClick={() => { chat.remove(); onClose(); }}><X size={15} aria-hidden /></button>
+    </div>
+    <div className="wb-chat-thread">{children}</div>
+  </section>, chat.target);
+}
+const focusChat = (frame: Element | null | undefined) => frame?.querySelector<HTMLElement>('select:enabled,textarea:enabled')?.focus({ preventScroll: true });
+
 export function WhiteboardChatPanel({ chat, titles, children, onOpen, inline, disabled }: {
   chat: ReturnType<typeof useSelectionChat>; titles: string[]; children: ReactNode;
   onOpen?: () => void; inline?: ReactNode; disabled?: boolean;
 }) {
   const t = useSelectionLabels();
-  const first = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => {
-    if (!chat.target) return;
-    first.current?.querySelector<HTMLElement>('select:enabled,textarea:enabled')?.focus({ preventScroll: true });
-  }, [chat.target]);
   if (!chat.hosted) return <>{inline ?? children}</>;
   return <>
     <button ref={button} className="secondary-button wb-chat-open" type="button" disabled={disabled}
       aria-expanded={chat.active} onClick={() => {
-        if (chat.active) first.current?.querySelector<HTMLElement>('textarea:enabled,select:enabled')?.focus();
+        if (chat.active) focusChat(chat.target);
         else { onOpen?.(); chat.open(); }
       }}><MessageCircle size={15} aria-hidden />{chat.active ? t[5] : t[0]}</button>
-    {chat.target && createPortal(<section className="wb-chat-private" aria-label={t[5]} ref={first}
-      onKeyDown={event => { if (event.key !== 'Escape') event.stopPropagation(); }}>
-      <div className="wb-chat-context">
-        <PanelsTopLeft size={15} aria-hidden />
-        <details><summary>{t[1]} · {titles.length} <span>{titles[0]}</span></summary>
-          <ul>{titles.map((title, i) => <li key={i}>{title}</li>)}</ul>
-        </details>
-        <button type="button" className="icon-button" aria-label={t[2]} title={t[2]}
-          onClick={() => { chat.remove(); button.current?.focus(); }}><X size={15} aria-hidden /></button>
-      </div>
-      <div className="wb-chat-thread">{children}</div>
-    </section>, chat.target)}
+    <WhiteboardChatFrame chat={chat} label={t[5]} close={t[2]} onClose={() => button.current?.focus()} context={<details><summary>{t[1]} · {titles.length} <span>{titles[0]}</span></summary>
+      <ul>{titles.map((title, i) => <li key={i}>{title}</li>)}</ul>
+    </details>}>{children}</WhiteboardChatFrame>
   </>;
 }

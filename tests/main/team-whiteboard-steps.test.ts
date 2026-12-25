@@ -386,6 +386,26 @@ describe('steps on a sub-board', () => {
     expect(board().nodes.map(node => node.id)).toEqual([slot.id]);
   });
 
+  it('takes a new whiteboard with its boxes and lines back as a whole, and repeats it', () => {
+    const { act, take, board, picture, add, send, steps } = fixture(), start = add('Startseite'), [till, pay, bill] = [randomUUID(), randomUUID(), randomUUID()], before = picture();
+    act({ kind: 'change-set', changes: [{ kind: 'create-node', id: till, title: 'Kasse', x: 0, y: 300, subBoard: true },
+      { kind: 'create-node', id: pay, title: 'Zahlung', x: 40, y: 40, boardId: till }, { kind: 'create-node', id: bill, title: 'Beleg', x: 340, y: 40, boardId: till },
+      { kind: 'create-edge', id: randomUUID(), sourceId: pay, targetId: bill }, { kind: 'create-edge', id: randomUUID(), sourceId: start.id, targetId: till },
+      { kind: 'update-node', id: start.id, base: { title: 'Startseite' }, title: 'Anfang' }] });
+    const after = picture();
+    expect(steps().undo.at(-1)!.command!.items).toContain(till);
+    expect(take('undo')).toBe(true);
+    expect(picture()).toEqual(before);
+    expect(take('redo')).toBe(true);
+    expect(picture()).toEqual(after);
+    expect(board().nodes.filter(node => node.boardId === till)).toHaveLength(2);
+    // Something of somebody else lies in it by now, so it stays.
+    send({ kind: 'create-node', title: 'Notiz von Ben', x: 0, y: 400, boardId: till });
+    const later = board();
+    expect(() => take('undo')).toThrow('changed');
+    expect(board()).toEqual(later);
+  });
+
   it('keeps a new column that someone else uses by now', () => {
     const { act, take, board, send } = fixture(), id = randomUUID();
     act({ kind: 'change-set', changes: [{ kind: 'create-section', id, title: 'Bezahlen', x: 0, y: 0, layout: 'column' }, { kind: 'create-node', id: randomUUID(), title: 'Rechnung', x: 0, y: 0, sectionId: id }] });

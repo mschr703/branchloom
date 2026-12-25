@@ -5,6 +5,7 @@ import { WhiteboardFullHandle, WhiteboardFullToggle } from './WhiteboardFull';
 import { WhiteboardSelectAll, WhiteboardTools } from './WhiteboardTools';
 import { useChatBesideCard } from './useChatPlacement';
 import { useSelectionChat, WhiteboardChatPanel } from './WhiteboardChat';
+import { useArrivingProposal, useOwnWhiteboardTalk, WhiteboardTalk, WhiteboardTalkButtons } from './WhiteboardTalk';
 import { useWhiteboardRecipient, WhiteboardRecipient } from './WhiteboardRecipient';
 import { useWhiteboardLeaveNotice } from './WhiteboardLeaveNotice';
 import { WhiteboardUndo } from './WhiteboardUndo';
@@ -20,7 +21,7 @@ import { besideInbox, cardDragType, useWhiteboardInbox, WhiteboardInbox, Whitebo
 import { useArrivingPlaces, useWhiteboardPlaces, WhiteboardPlaces } from './WhiteboardPlaces';
 import { useWhiteboardInboxText } from './whiteboard-inbox-language';
 import { SubBoardFoot, WhiteboardPath, type PathDrop } from './WhiteboardPath';
-import { SubBoardPreview } from './SubBoardPreview';
+import { ProposedWhole, SubBoardPreview } from './SubBoardPreview';
 import { WhiteboardMove } from './WhiteboardMove';
 import { useWhiteboardLevelText } from './whiteboard-level-language';
 import { changedLevels, heldOverPath, useLevelArrival, useWhiteboardLevels } from '../whiteboard-levels';
@@ -33,7 +34,7 @@ import { whiteboardFit, whiteboardFocus, WhiteboardShortcuts, useWhiteboardKeys 
 import { whiteboardEdgeTypes } from './WhiteboardLine';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ReactFlow, Background, Controls, MiniMap, MarkerType, NodeChangeset, NodeResizer, Position, SelectionMode, useNodesState, type Connection, type Edge, type Node, type ReactFlowInstance } from '@xyflow/react';
-import { ArrowLeft, ArrowRight, CheckSquare2, Columns2, ExternalLink, FileText, Folder, FolderInput, FolderTree, Image as ImageIcon, LassoSelect, Layers2, LayoutList, Link2, Minus, Plus, Ruler, Search, StickyNote, Trash2 } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CheckSquare2, Columns2, ExternalLink, FileText, Folder, FolderInput, FolderTree, Image as ImageIcon, LassoSelect, Layers2, LayoutList, Link2, Minus, Plus, Ruler, Search, Spline, StickyNote, Trash2 } from 'lucide-react';
 import type { ProjectSnapshot, WhiteboardEdge, WhiteboardEdgeDependencyPreview, WhiteboardFreeLine, WhiteboardNode, WhiteboardNodeShape, WhiteboardReference, WhiteboardSection, WhiteboardSnapshot, WhiteboardTaskPromotionPreview } from '../../shared/types';
 import { MAX_WHITEBOARD_IMAGE_SOURCE_BYTES } from '../../shared/types';
 import type { RepoMapProposal, RepoMapImportResult } from '../../shared/repo-map';
@@ -368,10 +369,15 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
   const openCards = useMemo(() => new Map(snapshot.cards.filter(card => !card.archivedAt).map(card => [card.id, card.title])), [snapshot.cards]);
   const areaReview = useWhiteboardProposal([projectId, ...[...areaIds].sort()].join('|'), useMemo(() => ({ ...board, cards: openCards }), [board, openCards]), titleOf);
   const places = useWhiteboardPlaces({ projectId, boardId, whole: wholeWithLines, board, waiting: inbox.waiting, titleOf });
-  const review = places.review.open ? places.review : areaReview;
+  const levelName = levels.path.at(-1)?.title ?? levelText.main;
+  const talk = useOwnWhiteboardTalk({ projectId, boardId, where: levelName, titleOf, goTo: next => goToLevel(next),
+    board: useMemo(() => ({ ...board, cards: openCards, whole: wholeWithLines, boardId }), [board, openCards, wholeWithLines, boardId]) });
+  const review = places.review.open ? places.review : talk.review.open ? talk.review : areaReview;
   const [proposalNotice, setProposalNotice] = useState<'applied' | 'present' | null>(null);
   /** A sketch from the project chat and places for waiting cards are compared without a selection. */
   const sketching = review.open && !selectArea;
+  /** While the conversation is open, its proposal is decided there. */
+  const inChat = talk.review.open && talk.chat.active;
   const firstView = sketching ? { nodes: [...new Set(review.parts.flatMap(part => part.boxes))].map(id => ({ id })), padding: whiteboardFocus.padding, maxZoom: 1 } as const : whiteboardFit;
   const shownSketch = useRef<SketchRequest | null>(null);
   const citedSourceState = (id: string) => {
@@ -639,7 +645,8 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
   // A floating chat would hide what is being compared. It moves beside the canvas and stays there for the rest of this conversation.
   const [comparedInChat, setComparedInChat] = useState(false);
   useEffect(() => { setComparedInChat(old => selectionChat.active && (old || comparing)); }, [selectionChat.active, comparing]);
-  const chatCovers = !useChatBesideCard(comparedInChat) && selectionChat.active;
+  // Whoever talks about the whole whiteboard wants to see it.
+  const chatCovers = !useChatBesideCard(comparedInChat || talk.chat.active) && (selectionChat.active || talk.chat.active);
   const shownFlow = useMemo(() => comparing && !showRepository ? previewReview({ nodes: canvasNodes, edges: flowEdges }) : { nodes: canvasNodes, edges: flowEdges },
     [comparing, previewReview, showRepository, canvasNodes, flowEdges]);
   useProposalView(review, canvasRef, flowApi);
@@ -689,7 +696,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
   const memberColumn = board.sections?.find(section => section.layout === 'column' && section.id === selectedNode?.sectionId);
   const stack = memberColumn ? columnMembers(board.nodes, memberColumn.id) : [];
   const stackIndex = stack.findIndex(node => node.id === selectedNode?.id);
-  const inspectorVisible = showRepository || Boolean(sketching || newNodeDraft || newEdgeDraft || selectedNode || (selectedSection && !selectedColumn) || edge || selectArea || lineMode || freeLineDraft || selectedFreeLine || levelMove.open);
+  const inspectorVisible = showRepository || Boolean((sketching && !inChat) || newNodeDraft || newEdgeDraft || selectedNode || (selectedSection && !selectedColumn) || edge || selectArea || lineMode || freeLineDraft || selectedFreeLine || levelMove.open);
   useBesideDetails(inspectorVisible, selected, flowApi, canvasRef);
   const sectionDirty = Boolean(selectedSection && (sectionFields.title !== selectedSection.title
     || sectionFields.width !== String(selectedSection.width) || sectionFields.height !== String(selectedSection.height)));
@@ -720,7 +727,9 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
   const unsavedWhiteboardWorkOutsideCardDraft = Boolean(extraDraft || (contentDirty && revisionNotice) || geometryPending || edgeAppearanceDirty || sectionDirty
     || (newNodeDraft && newNodeDraft.title.trim()) || newEdgeDraft || freeLineDraft);
   const unsavedWhiteboardWork = Boolean(unsavedWhiteboardWorkOutsideCardDraft || cardDraft || impactCardDraft);
-  useArrivingPlaces(places, readyForCanvasAction && !inboxBlocked && !unsavedWhiteboardWork && !editing && !connector.picking);
+  const canvasFree = readyForCanvasAction && !inboxBlocked && !unsavedWhiteboardWork && !editing && !connector.picking;
+  useArrivingPlaces(places, canvasFree);
+  useArrivingProposal(talk, canvasFree, boardId);
   const canLeaveWhiteboard = useCallback(() => {
     if (batchOpen) return false;
     const completed = completedCardNavigation.current;
@@ -756,7 +765,8 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
 
   /** Opens another level. Text that is still being saved goes first, then the level opens by itself. */
   function goToLevel(next: string | null, focus?: string) {
-    if (loading || areaBusy || batchOpen || review.open) return;
+    // The proposal of the conversation stays there and can be looked at again.
+    if (loading || areaBusy || batchOpen || (review.open && review !== talk.review)) return;
     if (canLeaveWhiteboard()) { setWaitingLevel(null); showLevel(next, focus); if (focus) setNodeFocusId(focus); }
     else if (leaveSaves) setWaitingLevel({ next, focus });
   }
@@ -1567,9 +1577,14 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
       setBoard(next);
       if (!failure) {
         if (places.review.open) places.saved();
-        else if (sketching) { shownSketch.current?.onSaved?.(); onSketchClosed?.(); }
-        else followArea(whiteboardLevel(next, boardId));
-        review.discard(); setProposalNotice('applied');
+        else if (talk.review.open) talk.applied();
+        else {
+          if (sketching) { shownSketch.current?.onSaved?.(); onSketchClosed?.(); }
+          else followArea(whiteboardLevel(next, boardId));
+          review.discard();
+        }
+        // The conversation says it below the answer.
+        if (!inChat) setProposalNotice('applied');
       }
     } catch (reason) { failure ||= message(reason); }
     finally { if (latestProjectId.current === projectId) { setBusy(false); setError(failure.includes(WHITEBOARD_CHANGES_CONFLICT) ? proposalText.conflict : failure); } }
@@ -1610,7 +1625,11 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
     if (!found) return;
     if (nodeIndexRef.current) nodeIndexRef.current.open = false;
     nodeIndexRef.current?.querySelector<HTMLElement>('summary')?.focus();
-    if ((found.boardId ?? null) !== boardId) { goToLevel(found.boardId ?? null, id); return; }
+    goToBox(found);
+  }
+
+  function goToBox({ id, boardId: level }: WhiteboardNode) {
+    if ((level ?? null) !== boardId) { goToLevel(level ?? null, id); return; }
     setNodeFocusId(id);
     void flowApi.current?.fitView({ nodes: [{ id }], ...whiteboardFocus, duration: motionTime(180) });
   }
@@ -2029,6 +2048,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
     <div className="view-header wb-heading">{boardId ? <WhiteboardPath path={levels.path} inside={contents.get(boardId)!} drop={pathDrop} onOpen={next => goToLevel(next)} />
       : <div><h2>{t('Whiteboard')}</h2><p>{t('Gedanken sammeln, im Raum ordnen und gemeinsam zu einem Plan formen.')}</p></div>}
       <div className="wb-heading-actions">
+        {!showRepository && <WhiteboardTalkButtons talk={talk} disabled={loading} />}
         {selectArea && !snapshot.team && areaIds.length > 0 ? <button className="secondary-button wb-batch-trigger" type="button"
           data-wb-batch="open" disabled={batchDisabled} onClick={() => setBatchOpen(true)}>
           {tx('Sammelvorschau')} · {areaIds.length}</button> : null}
@@ -2047,7 +2067,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
             </> : <small>{t('Suche nach einer gespeicherten Box oder einem verknüpften Kartentitel.')}</small>}
           </div>
         </details> : null}
-        {!loading && !inspectorVisible && board.edges.length > 0 ? <details className="wb-connection-index"><summary>{tx('Verbindungen')} · {board.edges.length}</summary><div>{board.edges.map((item) => <button type="button" key={item.id} onClick={() => { if (!mayLeaveNode()) return; connectionIndexFocus.current = true; setSelectedEdge(item.id); setSelected(null); setCardDraft(null); }}><span>{nodeTitleById(item.sourceId)} → {nodeTitleById(item.targetId)}</span></button>)}</div></details> : null}
+        {!loading && !inspectorVisible && board.edges.length > 0 ? <details className="wb-connection-index"><summary title={tx('Verbindungen')}><Spline size={16} aria-hidden="true" /><span className="sr-only">{tx('Verbindungen')} · </span>{board.edges.length}</summary><div>{board.edges.map((item) => <button type="button" key={item.id} onClick={() => { if (!mayLeaveNode()) return; connectionIndexFocus.current = true; setSelectedEdge(item.id); setSelected(null); setCardDraft(null); }}><span>{nodeTitleById(item.sourceId)} → {nodeTitleById(item.targetId)}</span></button>)}</div></details> : null}
         {!selectArea && !boardId ? <button className={'secondary-button wb-view-toggle' + (canvasMode === 'repository' ? ' is-open' : '')} type="button" disabled={loading || Boolean(freeLineDraft) || lineMode}
           aria-label={canvasMode === 'repository' ? tx('Arbeitsfläche ansehen') : tx('Git-Struktur ansehen')}
           title={canvasMode === 'repository' ? tx('Arbeitsfläche ansehen') : tx('Git-Struktur ansehen')}
@@ -2063,6 +2083,14 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
     {leaveNotice}
     {proposalNotice && !selectArea ? <p className="wb-import-result" role="status">{proposalText[proposalNotice]}</p> : null}
     {mapResult ? <p className="wb-import-result" role="status">{t('Repo-Struktur übernommen: {0} neue Boxen, {1} vorhandene Boxen, {2} neue Verbindungen.', mapResult.createdNodes, mapResult.reusedNodes, mapResult.createdEdges)}</p> : null}
+    <WhiteboardTalk talk={talk} where={levelName} free={canvasFree} saving={busy} onApply={() => void applyProposal()} onShow={showProposed} onReveal={chatCovers ? talk.chat.finish : undefined}
+      onOpenBox={id => {
+        const found = whole.nodes.find(node => node.id === id);
+        if (!found) return;
+        if (chatCovers) talk.chat.finish();
+        goToBox(found);
+      }}>
+      <WhiteboardRecipient state={talk.recipient} agents={snapshot.agents ?? []} disabled={talk.talk.busy} onOpenAgents={onOpenAgents} /></WhiteboardTalk>
     <div className={`wb-workspace${inspectorVisible ? '' : ' wb-workspace-full'}`}>
       <WhiteboardFullHandle full={full} />
       <div ref={canvasRef} {...connector.canvasProps} className={`wb-canvas${canvasMode !== 'repository' && !loading ? ' wb-canvas-has-rail' : ''}`} aria-label={t('Whiteboard-Arbeitsfläche')}
@@ -2106,7 +2134,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
           }
         }} onDrop={dropOnCanvas}>
         {connector.preview}{connector.chooser}{connector.navigation}
-        {loading ? <div className="wb-loading">{tx('Whiteboard wird geladen…')}</div> : <ReactFlow ariaLabelConfig={canvasLabels(t.language)} nodes={shownFlow.nodes} edges={shownFlow.edges} nodeTypes={whiteboardNodeTypes} edgeTypes={whiteboardEdgeTypes} {...connector.flowProps}
+        {loading ? <div className="wb-loading">{tx('Whiteboard wird geladen…')}</div> : <ProposedWhole value={review.whole}><ReactFlow ariaLabelConfig={canvasLabels(t.language)} nodes={shownFlow.nodes} edges={shownFlow.edges} nodeTypes={whiteboardNodeTypes} edgeTypes={whiteboardEdgeTypes} {...connector.flowProps}
           onNodesChange={changes => {
             // While edits are compared, a click on the canvas must not change the selection they belong to.
             if (review.open) review.measure(changes);
@@ -2147,7 +2175,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
           deleteKeyCode={null} selectionKeyCode={selectArea ? null : 'Shift'} attributionPosition="bottom-right">
           {selectionActions}
           <Background color="var(--border)" gap={24} size={1} /><Controls orientation="horizontal" showInteractive={false} fitViewOptions={whiteboardFit}>{!showRepository && board.history && <WhiteboardUndo undo={shortcuts.undo} redo={shortcuts.redo} />}</Controls>{!showRepository ? <WhiteboardFreeLineLayer lines={freeLines} draft={freeLineDraft} selectedId={selectedFreeLineId} onSelect={(id) => { if (!mayLeaveNode()) return; discardMoveDraft(); setSelectedFreeLineId(id); setSelected(null); setSelectedEdge(null); setSelectedSectionId(null); setCardDraft(null); }} /> : null}{(overview?.nodes.length ?? board.nodes.length) > 8 ? <MiniMap pannable zoomable maskColor="var(--surface-2)" /> : null}
-        </ReactFlow>}
+        </ReactFlow></ProposedWhole>}
         {lineMode && !loading ? <div className="wb-line-draw-surface" aria-label={t('Linie auf der Arbeitsfläche zeichnen')} onPointerDown={startLinePointer} onPointerMove={moveLinePointer} onPointerUp={endLinePointer} onPointerCancel={(event) => { if (linePointer.current === event.pointerId) { linePointer.current = null; setFreeLineDraft(null); } }} /> : null}
         {canvasMode !== 'repository' && !loading ? <WhiteboardTools selection={selectAll} connecting={connector.picking} connectDisabled={!connector.available}
           onConnect={toggleConnector} open={toolPaletteOpen} onOpenChange={setToolPaletteOpen}
@@ -2184,7 +2212,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
         {!loading && showRepository && !overview?.nodes.length ? <div className="wb-empty"><strong>{automaticMapBusy ? t('Git-Struktur wird gelesen…') : automaticMapError ? t('Git-Struktur nicht verfügbar.') : t('Keine geeigneten Git-Pfade.')}</strong><span>{automaticMapError ? t('Die Arbeitsfläche bleibt erhalten. Du kannst zu ihr zurückkehren oder eigene Boxen anlegen.') : t('Nur versionierte Projektpfade erscheinen in dieser Vorschau. Es wird nichts gespeichert.')}</span></div> : null}
       </div>
       {inspectorVisible ? <aside ref={inspectorRef} className="wb-inspector" aria-label={t('Whiteboard-Details')}>
-        {sketching ? <WhiteboardProposal review={{ ...review, discard: () => { if (places.review.open) places.close(); else { review.discard(); onSketchClosed?.(); } } }} busy={busy} blocked={false}
+        {sketching && !inChat ? <WhiteboardProposal review={{ ...review, discard: () => { if (places.review.open) places.close(); else { review.discard(); if (!talk.review.open) onSketchClosed?.(); } } }} busy={busy} blocked={false}
           onApply={() => void applyProposal()} onShow={showProposed} {...(places.review.open && { reasons: places.reasons, note: places.notes })} />
         : showRepository ? <section className="wb-source-inspector"><h3>{t('Git-Struktur')}</h3><p>{t('Die Vorschau liest nur versionierte Pfade. Linien bedeuten „liegt im Ordner“; Importbeziehungen sind damit nicht belegt. Deine Arbeitsfläche wird dabei nicht verändert.')}</p>
           {automaticProposal?.truncated ? <p className="wb-source-warning">{t('Der Scan ist begrenzt. Die vollständige Auswahl zeigt alle erfassten Pfade.')}</p> : null}

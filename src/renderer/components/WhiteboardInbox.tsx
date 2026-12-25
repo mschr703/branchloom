@@ -11,6 +11,8 @@ const PORTION = 100;
 const SEARCH_FROM = 9;
 /** From this width on, the tray and the canvas fit side by side. */
 const SIDE_BY_SIDE = 860;
+/** Below this width of the whole view the tray lies on the canvas, as in its styles. */
+const OVER_CANVAS = 920;
 
 const plain = (text: string) => text.toLocaleLowerCase('de-DE').normalize('NFKD').replace(/\p{M}/gu, '');
 
@@ -39,19 +41,30 @@ export type Inbox = ReturnType<typeof useWhiteboardInbox>;
 export function useInboxTray(projectId: string, waits: boolean, loaded: boolean, canvas: RefObject<HTMLElement | null>) {
   const key = 'branchloom:whiteboard-inbox:v1:' + projectId;
   const [wide, setWide] = useState<boolean>();
-  const [visit, setVisit] = useState({ key: '', open: false });
+  const [tight, setTight] = useState(false);
+  const [visit, setVisit] = useState({ key: '', open: false, over: false });
   const trigger = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => setWide((canvas.current?.clientWidth ?? 0) >= SIDE_BY_SIDE), [key, loaded, canvas]);
+  useLayoutEffect(() => {
+    const view = canvas.current?.parentElement;
+    if (!view || typeof ResizeObserver === 'undefined') return;
+    const measure = () => setTight(view.clientWidth < OVER_CANVAS);
+    const observer = new ResizeObserver(measure);
+    observer.observe(view);
+    measure();
+    return () => observer.disconnect();
+  }, [key, loaded, canvas]);
   // Decided once per visit and together with the first drawing, so the canvas fits its boxes into the room that is left.
   // A card that arrives later raises the number and moves nothing on the screen.
   const at = loaded && wide !== undefined ? key : '';
   if (visit.key !== at) {
     const choice = at && remembered(key);
-    setVisit({ key: at, open: !!at && !!wide && (choice ? choice === 'open' : waits) });
+    setVisit({ key: at, open: !!at && !!wide && (choice ? choice === 'open' : waits), over: false });
   }
-  const open = visit.key === at && visit.open;
+  // A chat beside the canvas takes the room the tray stood in. It then steps aside and comes back with the room, unless somebody opens it there.
+  const open = visit.key === at && visit.open && (!tight || visit.over);
   function setOpen(next: boolean) {
-    setVisit({ key: at, open: next });
+    setVisit({ key: at, open: next, over: next && tight });
     try { localStorage.setItem(key, next ? 'open' : 'closed'); } catch { /* It then holds until the project is left. */ }
     if (!next) trigger.current?.focus({ preventScroll: true });
   }

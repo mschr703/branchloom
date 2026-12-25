@@ -114,3 +114,96 @@ describe('a proposed set of Whiteboard edits', () => {
     expect(() => readProposal(Array.from({ length: 101 }, (_, i) => step('add', { box: 'N' + (i + 1), title: 'Neu', x: 0, y: i * 200 })), scope)).toThrow('not possible');
   });
 });
+
+/** A main board with a column, an area and the inner whiteboard "Laden", which holds "Kasse" and that one "Bezahlen". */
+function levels() {
+  const { slot, price, line } = fixture();
+  const shop = node('Laden', 600, 0, { subBoard: true, planState: 'accepted' }), till = node('Kasse', 40, 40, { subBoard: true, planState: 'accepted', boardId: shop.id });
+  const start = node('Startseite', 340, 40, { boardId: shop.id }), pay = node('Bezahlen', 40, 40, { boardId: till.id });
+  const area = (title: string, x: number, extra: object = {}) => ({ id: randomUUID(), projectId, title, x, y: 400, width: 372, height: 180, createdAt: at, updatedAt: at, ...extra });
+  const column = area('Jetzt', 0, { layout: 'column' as const }), frame = area('Technik', 420, { width: 700, height: 500 });
+  const waiting = node('Beleg', 16, 452, { sectionId: column.id });
+  const nodes = [slot, price, shop, waiting, till, start, pay], sections = [column, frame];
+  const names = new Map([slot, price, shop, waiting, till, start, pay].map((item, i) => ['B' + (i + 1), item.id]));
+  sections.forEach((item, i) => names.set('S' + (i + 1), item.id));
+  const scope: ProposalScope = { nodes: nodes.filter(item => !item.boardId), edges: [line], sections, selected: [slot, price, shop, waiting].map(item => item.id), boardId: null,
+    resolve: id => names.get(id), alias: id => [...names].find(([, value]) => value === id)?.[0] ?? '?', inside: { nodes, edges: [line], sections, boards: true } };
+  return { slot, price, shop, till, start, pay, column, frame, waiting, scope };
+}
+const into = (action: string, extra: object = {}) => ({ ...step(action), in: null, ...extra });
+
+describe('edits that reach into inner whiteboards', () => {
+  it('adds a new whiteboard with boxes in it, the whiteboard first', () => {
+    const { scope } = levels();
+    const changes = readProposal([
+      into('add', { box: 'N2', title: 'Rechnung', in: 'N1', x: 40, y: 40 }), into('add', { box: 'N3', title: 'Mahnung', in: 'N1', x: 40, y: 40 }),
+      into('add', { box: 'N1', title: 'Buchhaltung', shape: 'whiteboard', x: 900, y: 0 }), into('connect', { from: 'N2', to: 'N3' }), into('connect', { from: 'B1', to: 'N1' }),
+    ], scope);
+    const [board, bill, reminder] = changes;
+    expect(board).toMatchObject({ kind: 'create-node', title: 'Buchhaltung', subBoard: true, shape: 'card', x: 900, y: 0 });
+    expect(board).not.toHaveProperty('boardId');
+    expect(bill).toMatchObject({ title: 'Rechnung', boardId: board!.id, x: 40, y: 40 });
+    expect(bill).not.toHaveProperty('subBoard');
+    // Boxes only make room for others on the same whiteboard.
+    expect((reminder as { y: number }).y).toBeGreaterThan(100);
+    expect(changes.slice(3)).toMatchObject([{ kind: 'create-edge', sourceId: bill!.id, targetId: reminder!.id }, { kind: 'create-edge', targetId: board!.id }]);
+  });
+
+  it('adds boxes to whiteboards, columns and areas that exist', () => {
+    const { shop, till, start, column, frame, waiting, scope } = levels();
+    const changes = readProposal([into('add', { box: 'N1', title: 'Gutschein', in: 'B5', x: 40, y: 40 }), into('add', { box: 'N2', title: 'Suche', in: 'B3', x: 700, y: 40 }),
+      into('add', { box: 'N3', title: 'Bon', in: 'S1' }), into('add', { box: 'N4', title: 'Drucker', in: 'S2' }), into('connect', { from: 'B6', to: 'N2', label: 'findet' })], scope);
+    expect(changes[0]).toMatchObject({ boardId: till.id });
+    expect((changes[0] as { y: number }).y).toBeGreaterThan(100);
+    expect(changes[1]).toMatchObject({ boardId: shop.id, x: 700, y: 40 });
+    // The column decides where its boxes lie.
+    expect(changes[2]).toMatchObject({ sectionId: column.id, x: column.x + 16 });
+    expect((changes[2] as { y: number }).y).toBeGreaterThan(waiting.y + 100);
+    const inFrame = changes[3] as { x: number; y: number };
+    expect(changes[3]).toMatchObject({ sectionId: frame.id });
+    expect(inFrame.x >= frame.x && inFrame.y >= frame.y && inFrame.x < frame.x + frame.width).toBe(true);
+    expect(changes[4]).toMatchObject({ sourceId: start.id, targetId: changes[1]!.id, label: 'findet' });
+  });
+
+  it('keeps new boxes on the open canvas out of columns and areas', () => {
+    const { frame, scope } = levels();
+    const [change] = readProposal([into('add', { box: 'N1', title: 'Neu', x: frame.x + 80, y: frame.y + 100 })], scope) as Array<{ y: number }>;
+    expect(change!.y).toBeGreaterThanOrEqual(frame.y + frame.height);
+  });
+
+  it('leaves out what has no effect, but refuses a wrong target', () => {
+    const { pay, scope } = levels();
+    // A box in a column keeps its place, and no line crosses from one whiteboard into another.
+    expect(readProposal([into('move', { box: 'B4', x: 0, y: 0 }), into('connect', { from: 'B1', to: 'B6' })], scope)).toEqual([]);
+    const refuse = (items: unknown[], changed: Partial<ProposalScope> = {}) => expect(() => readProposal(items, { ...scope, ...changed }), JSON.stringify(items)).toThrow('not possible');
+    const add = (extra: object) => into('add', { box: 'N1', title: 'Neu', x: 0, y: 0, ...extra });
+    refuse([add({ in: 'B1' })]); refuse([add({ in: 'B99' })]); refuse([add({ in: 'N1', shape: 'whiteboard' })]); refuse([add({ in: 'N2' })]);
+    refuse([add({ in: 'N2', shape: 'whiteboard' }), add({ box: 'N2', in: 'N1', shape: 'whiteboard' })]);
+    refuse([into('edit', { box: 'B7', title: 'Anders' })]); refuse([into('remove', { box: 'B7' })]); refuse([into('move', { box: 'B7', x: 0, y: 0 })]);
+    // This place does not know new whiteboards yet.
+    refuse([add({ shape: 'whiteboard' })], { inside: { ...scope.inside!, boards: false } });
+    // Nobody finds the way back from the ninth level.
+    const deep = Array.from({ length: 7 }, () => randomUUID());
+    const nodes = [...scope.inside!.nodes, ...deep.map((id, i) => ({ ...pay, id, subBoard: true as const, boardId: deep[i - 1] ?? null }))];
+    const down = (id: string) => id === 'B8' ? deep[6]! : scope.resolve(id);
+    expect(readProposal([add({ in: 'B8', shape: 'whiteboard' })], { ...scope, resolve: down, inside: { ...scope.inside!, nodes } })).toHaveLength(1);
+    refuse([add({ in: 'B8', shape: 'whiteboard' }), add({ box: 'N2', in: 'N1', shape: 'whiteboard' })], { resolve: down, inside: { ...scope.inside!, nodes } });
+  });
+
+  it('keeps a text the agent saw only in part', () => {
+    const { price, scope } = levels();
+    expect(readProposal([into('edit', { box: 'B2', title: 'Preise', text: 'Kurz' })], { ...scope, cut: new Set([price.id]) })).toEqual([
+      { kind: 'update-node', id: price.id, base: { title: 'Preis' }, title: 'Preise' }]);
+  });
+
+  it('describes its own proposal again, so that a follow-up corrects it', () => {
+    const { shop, column, scope } = levels();
+    const asked = [into('add', { box: 'N1', title: 'Buchhaltung', shape: 'whiteboard', x: 1000, y: 0 }), into('add', { box: 'N2', title: 'Rechnung', in: 'N1', x: 40, y: 40 }),
+      into('add', { box: 'N3', title: 'Suche', in: 'B3', x: 700, y: 40 }), into('add', { box: 'N4', title: 'Bon', in: 'S1' })];
+    const first = readProposal(asked, scope);
+    expect(first[2]).toMatchObject({ boardId: shop.id });
+    expect(first[3]).toMatchObject({ sectionId: column.id });
+    expect(describeProposal(first, scope)).toMatchObject([{ box: 'N1', shape: 'whiteboard', in: null }, { box: 'N2', in: 'N1' }, { box: 'N3', in: 'B3' }, { box: 'N4', in: 'S1' }]);
+    expect(readProposal(asked, scope, first)).toEqual(first);
+  });
+});

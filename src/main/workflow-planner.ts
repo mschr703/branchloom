@@ -18,17 +18,18 @@ import { savedWhiteboardProjectContext } from './whiteboard-card-context';
 const MAX_PLANNER_OUTPUT = 200_000;
 
 export interface PlannerInvocation { executable: string; args: string[]; cwd: string; outputPath: string; stdin?: string;
-  /** Set for Claude Code, which reads and reports in a form of its own. `patient`: the chosen level takes longer. */ claude?: { patient: boolean } }
+  /** Set for Claude Code, which reads and reports in a form of its own. `patient`: the chosen level takes longer. */ claude?: { patient: boolean };
+  /** A long answer, which takes longer at every level. */ patient?: true }
 export type PlannerExecutor = (invocation: PlannerInvocation) => Promise<void>;
 
 /** No shell, no inherited project MCP configuration, and a hard timeout. The answer comes in a file, events are only read for their token count. */
 export const executePlanner: PlannerExecutor = (invocation) => invocation.claude
-  ? adviseWithClaude(invocation, answerTime(invocation.claude.patient ? 'xhigh' : null)) : new Promise<void>((resolve, reject) => {
+  ? adviseWithClaude(invocation, answerTime(invocation.patient || invocation.claude.patient ? 'xhigh' : null)) : new Promise<void>((resolve, reject) => {
   const call = beginModelCall();
   const events = new CodexJsonlOutput();
   const child = spawn(invocation.executable, invocation.args.flatMap(arg => arg === 'exec' ? [arg, '--json'] : [arg]), {
     cwd: invocation.cwd,
-    timeout: answerTime(invocation.args.includes('model_reasoning_effort="xhigh"') ? 'xhigh' : null),
+    timeout: answerTime(invocation.patient || invocation.args.includes('model_reasoning_effort="xhigh"') ? 'xhigh' : null),
     windowsHide: true,
     shell: false,
     stdio: ['pipe', 'pipe', 'ignore'],

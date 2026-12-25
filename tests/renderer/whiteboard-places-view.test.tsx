@@ -285,8 +285,8 @@ describe('places the agent suggests for waiting cards', () => {
     await form(view);
     await view.press(view.button('Vorschlag holen · 1'));
     expect(view.find('.wb-proposal legend').textContent).toContain('Shop');
-    expect(view.host.querySelector('.react-flow .wb-proposed-add')).toBeNull();
-    // The canvas moves to the sub-board, although the card itself is not drawn on this level.
+    // The card itself is not drawn on this level, but the sub-board says that something comes in.
+    expect([...view.host.querySelectorAll<HTMLElement>('.react-flow .wb-proposed-add')].map(item => item.dataset.id)).toEqual([shop]);
     expect(fitView.mock.lastCall![0].nodes).toEqual([{ id: shop }]);
     await view.press(view.button('Übernehmen · 1'));
     expect(view.linked()).toMatchObject([{ boardId: shop, title: 'Anmeldung' }]);

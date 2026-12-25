@@ -26,6 +26,8 @@ export interface TeamWhiteboardSnapshot {
   cardBoxesEnabled?: true;
   /** A set can bring new columns for its boxes, and 'take-back' undoes such a set. */
   columnSetsEnabled?: true;
+  /** A set can also bring new sub-boards. 'take-back' undoes such a set as well. */
+  boardSetsEnabled?: true;
   /** Sub-boards. Only for an app that asks for them. Without it, everything in the answer lies on the main board. */
   levelsEnabled?: true;
   /** Cards beside the Whiteboard. Omitted by coordinators that do not know this list. */
@@ -57,7 +59,7 @@ export type TeamWhiteboardOperation =
   | { kind: 'delete-board'; id: string; expectedRevision: number; contents: number }
   /** `expected` is what the person saw, from whiteboardMoveKey. */
   | ({ kind: 'move-items'; expected: string } & WhiteboardMoveItems)
-  /** Undoes an own 'move-items', 'delete-board', 'take-back' or a set with new columns as a whole. `id` is its mutation ID. */
+  /** Undoes an own 'move-items', 'delete-board', 'take-back' or a set with new columns or sub-boards as a whole. `id` is its mutation ID. */
   | { kind: 'take-back'; id: string }
   | { kind: 'create-edge'; sourceId: string; targetId: string; label?: string;
       lineStyle?: WhiteboardLineStyle; endMarker?: WhiteboardEndMarker }

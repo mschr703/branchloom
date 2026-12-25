@@ -190,6 +190,29 @@ describe('tray for cards from the board', () => {
     expect(wide.host.textContent).toContain('Gerade wartet keine Karte.');
   });
 
+  it('steps aside while a chat takes its room, and comes back with it', async () => {
+    let width = 1_200;
+    const seen = new Set<() => void>();
+    vi.stubGlobal('ResizeObserver', class { constructor(private readonly call: () => void) {} observe() { seen.add(this.call); } unobserve() {} disconnect() { seen.delete(this.call); } });
+    const { render, press, tray, trigger } = fixture();
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => width);
+    const resize = (next: number) => act(async () => { width = next; for (const call of seen) call(); });
+    await render(project([card('a')]));
+    await resize(754);
+    expect(tray().hidden).toBe(true);
+    // Nobody closed it, so nothing is remembered.
+    expect(localStorage).toHaveLength(0);
+    await resize(1_200);
+    expect(tray().hidden).toBe(false);
+    await resize(754);
+    // Asked for, it lies on the canvas.
+    await press(trigger());
+    expect(tray().hidden).toBe(false);
+    await press(trigger());
+    await resize(1_200);
+    expect(tray().hidden).toBe(true);
+  });
+
   it('stays closed on a narrow window until it is asked for', async () => {
     const narrow = fixture({ width: 500 });
     localStorage.setItem('branchloom:whiteboard-inbox:v1:p', 'open');

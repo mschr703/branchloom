@@ -13,7 +13,7 @@ const FIELDS: Record<WhiteboardChange['kind'], { required: readonly string[]; op
   'delete-node': { required: ['expectedUpdatedAt'], optional: ['cardId'] },
   'update-node': { required: ['base'], edits: NODE },
   'create-section': { required: ['title', 'x', 'y', 'layout'], optional: ['boardId'] },
-  'create-node': { required: ['title', 'x', 'y'], optional: [...NODE, 'sectionId', 'boardId', 'cardId'] },
+  'create-node': { required: ['title', 'x', 'y'], optional: [...NODE, 'sectionId', 'boardId', 'cardId', 'subBoard'] },
   'update-edge': { required: ['base'], edits: EDGE },
   'create-edge': { required: ['sourceId', 'targetId'], optional: EDGE },
 };
@@ -38,14 +38,32 @@ export function checkedWhiteboardChanges(value: unknown): WhiteboardChange[] {
       || Object.keys(change).some(key => !['kind', 'id', ...required, ...optional, ...edits].includes(key))
       // A card brings its own text, and nobody could change another one there.
       || (change.kind === 'create-section' && change.layout !== 'column')
-      || (change.cardId !== undefined && (typeof change.cardId !== 'string' || !change.cardId || !!change.description))) throw unsupported();
+      || (change.cardId !== undefined && (typeof change.cardId !== 'string' || !change.cardId || !!change.description))
+      || (change.subBoard !== undefined && (change.subBoard !== true || change.cardId !== undefined || (change.shape ?? 'card') !== 'card'))) throw unsupported();
     seen.add(change.id);
     if (!edits.length) continue;
     const changed = edits.filter(key => Object.hasOwn(change, key));
     if (!isRecord(change.base) || !changed.length || Object.keys(change.base).length !== changed.length
       || changed.some(key => !Object.hasOwn(change.base as object, key))) throw unsupported();
   }
-  return [...value as WhiteboardChange[]].sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind));
+  return outerFirst([...value as WhiteboardChange[]].sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind)));
+}
+
+/** A new whiteboard goes before everything that lies in it. Apart from that the order stays. */
+export function outerFirst(steps: WhiteboardChange[]): WhiteboardChange[] {
+  const boards = new Map(steps.flatMap(step => step.kind === 'create-node' && step.subBoard ? [[step.id, step] as const] : []));
+  if (!boards.size) return steps;
+  const seen = new Set<WhiteboardChange>(), ordered: WhiteboardChange[] = [];
+  const add = (step: WhiteboardChange) => {
+    // Boards that lie in each other end here and are refused when they are saved.
+    if (seen.has(step)) return;
+    seen.add(step);
+    const outer = 'boardId' in step && step.boardId ? boards.get(step.boardId) : undefined;
+    if (outer) add(outer);
+    ordered.push(step);
+  };
+  steps.forEach(add);
+  return ordered;
 }
 
 /** Saves a set of edits as a whole. If one of them no longer fits, none is saved. */

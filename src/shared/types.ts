@@ -725,6 +725,8 @@ export interface StudioAPI {
   updateWhiteboardFreeLine(input: { projectId: string; id: string; expectedUpdatedAt: string; x1?: number; y1?: number; x2?: number; y2?: number; lineStyle?: WhiteboardLineStyle; endMarker?: WhiteboardEndMarker; label?: string }): Promise<WhiteboardFreeLine>;
   deleteWhiteboardFreeLine(input: { projectId: string; id: string; expectedUpdatedAt: string }): Promise<void>;
   discussWhiteboardSelection(input: WhiteboardDiscussionInput): Promise<WhiteboardDiscussionReply>;
+  discussWhiteboardLevel(input: import('./whiteboard-talk').WhiteboardTalkInput): Promise<import('./whiteboard-talk').WhiteboardTalkReply>;
+  discussTeamWhiteboardLevel(input: import('./whiteboard-talk').TeamWhiteboardTalkInput): Promise<import('./whiteboard-talk').WhiteboardTalkReply>;
   themeTokens(projectId: string): Promise<ThemeTokenInventory>;
   previewThemeTokenEdit(input: { projectId: string; token: ThemeTokenDefinition; value: string }): Promise<ThemeTokenEditPreview>;
   applyThemeTokenEdit(input: { projectId: string; token: ThemeTokenDefinition; value: string; reviewToken: string; confirm: boolean }): Promise<ThemeTokenEditResult>;
