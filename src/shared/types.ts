@@ -593,6 +593,10 @@ export interface StudioAPI {
   setProjectCodexWorkflowAccess(input: import('./project-agent-rights').SetProjectCodexWorkflowAccessInput): Promise<import('./project-agent-rights').ProjectCodexWorkflowAccess>;
   claudeCommands(projectId: string): Promise<import('./project-agent-rights').ClaudeCommands>;
   setClaudeCommands(input: import('./project-agent-rights').SetClaudeCommandsInput): Promise<import('./project-agent-rights').ClaudeCommands>;
+  /** The first setting that is proven to be missing here, unless the person dismissed it. Changes nothing. */
+  setupHints(scope: import('./setup-hints').SetupHintScope): Promise<import('./setup-hints').SetupHint[]>;
+  settleSetupHint(input: import('./setup-hints').SettleSetupHintInput): Promise<void>;
+  onSetupHints(callback: () => void): () => void;
   /** With `look` Roblox Studio is asked first which games are open. That takes a few seconds. */
   projectStudio(input: { projectId: string; look: boolean }): Promise<import('./roblox-studio').ProjectStudio>;
   setProjectStudio(input: import('./roblox-studio').SetProjectStudioInput): Promise<import('./roblox-studio').ProjectStudio>;

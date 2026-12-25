@@ -10,6 +10,8 @@ Karten mit Claude Code können direkt in dem Spiel arbeiten, das in Roblox Studi
 
 Die Einstellung erscheint nur, wenn Roblox Studio auf dem Computer installiert ist. Sie braucht darüber **Dateien und Befehle** bei [Claude Code in automatischen Läufen](WORKFLOW_STEPS.md#rechte-von-claude-code). Beides gilt je Projekt und nur auf diesem Computer. Im Team wählt jedes Mitglied selbst.
 
+Ist das Projekt erkennbar ein Roblox-Spiel und noch kein Spiel gewählt, [weist der Manager einmal darauf hin](PROJECT_CHAT.md#pointing-out-a-missing-setting). Er schaltet nichts selbst ein.
+
 ## Was beim Start passiert
 
 - **Nacheinander.** Es gibt ein Studio, also arbeitet immer nur eine Karte darin. Die anderen zeigen **Wartet auf Roblox Studio**. An der Karte lässt sich unter den Startoptionen **In Roblox Studio arbeiten** ausschalten, dann läuft sie neben anderen und ändert nichts im Spiel.

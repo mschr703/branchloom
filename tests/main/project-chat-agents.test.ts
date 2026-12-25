@@ -10,6 +10,7 @@ import { StudioStore } from '../../src/main/store';
 import { recordSessionLaunch } from '../../src/main/session-evidence';
 import type { CodexModel } from '../../src/shared/codex-models';
 import type { ProjectChatInput } from '../../src/shared/project-chat';
+import type { MissingSetting } from '../../src/shared/setup-hints';
 import type { AgentPreset, ColumnEffort } from '../../src/shared/types';
 
 const question = 'Prüf mal die Modellwahl';
@@ -40,6 +41,7 @@ function fixture() {
     store.db.prepare('UPDATE sessions SET started_at=?, ended_at=? WHERE id=?').run(new Date(start).toISOString(), new Date(start + minutes * 60_000).toISOString(), session.id);
   }
   const context = (asked = true, models = () => catalog) => agentContext(store, store.snapshot(project.id), asked, models)!;
+  const missing: { value: MissingSetting[] } = { value: [] };
   async function ask(message: string | ProjectChatInput, ...answers: { basis: string; cite?: string[]; answer?: string }[]) {
     const prompts: string[] = [];
     const input = typeof message === 'string' ? { projectId: project.id, turns: [{ role: 'user' as const, text: message }] } : message;
@@ -48,10 +50,10 @@ function fixture() {
       if (!next) throw Error('Unexpected model call');
       writeFileSync(call.outputPath, JSON.stringify({ answer: next.answer ?? 'In Review arbeitet Tim.', basis: next.basis, citedSourceIds: next.cite ?? [], organizeGoal: '', organizeFrom: 'cards', organizeIdeaIds: [],
         suggestionKind: 'none', suggestionTitle: '', suggestionBody: '', suggestionSteps: [], suggestionBoxes: [], suggestionLines: [], changeCards: [], changeOld: '', changeTitle: '', changeMark: 'none' }));
-    });
+    }, async () => missing.value);
     return { ...reply, prompts, agents: JSON.parse(/^Agents: (.*)$/mu.exec(prompts.at(-1)!)?.[1] ?? 'null') as ReturnType<typeof agentContext> | null };
   }
-  return { store, project, nora, tim, agent, column, card, run, context, ask };
+  return { store, project, nora, tim, agent, column, card, run, context, missing, ask };
 }
 
 describe('agents, models and levels in the private project chat', () => {
@@ -170,5 +172,20 @@ describe('a question about agents and models', () => {
     const run = await f.ask({ projectId: f.project.id, run: { cardId: card.id, sessionId: session.id }, turns: [{ role: 'user', text: question }] }, { basis: 'project', cite: ['agents'] }, { basis: 'missing' });
     expect(run.prompts[0]).not.toContain('Agents: ');
     expect(run.prompts).toHaveLength(2);
+  });
+
+  it('knows a proven missing setting, with its proof and the place to change it, and may cite it', async () => {
+    const f = fixture();
+    expect((await f.ask('Kann der Agent das Spiel testen?', { basis: 'missing' })).prompts[0]).not.toContain('Missing settings');
+    f.missing.value = [{ kind: 'studio', proof: { source: 'cards', count: 4 } }];
+    const reply = await f.ask('Kann der Agent das Spiel testen?', { basis: 'project', cite: ['agents'], answer: 'Noch nicht. Roblox Studio ist hier nicht verbunden.' });
+    expect(reply).toMatchObject({ basis: 'project', overview: ['agents'] });
+    expect(reply.unproven).toBeUndefined();
+    const [, listed] = /^Missing settings: (.*)$/mu.exec(reply.prompts[0]!)!;
+    expect(JSON.parse(listed!)).toEqual([{ setting: 'Roblox Studio', means: expect.stringContaining('no game'), shownBy: '4 cards name Roblox', where: expect.stringContaining('settings of this project') }]);
+    expect(reply.prompts[0]).toMatch(/You cannot change a setting/);
+    // One run is another subject.
+    const card = f.card('Gleis bauen', 'Review'), session = f.store.createSession({ cardId: card.id, agentId: f.tim.id });
+    expect((await f.ask({ projectId: f.project.id, run: { cardId: card.id, sessionId: session.id }, turns: [{ role: 'user', text: question }] }, { basis: 'missing' })).prompts[0]).not.toContain('Missing settings');
   });
 });

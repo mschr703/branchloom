@@ -283,9 +283,10 @@ import { agentBrowserPolicy, setAgentBrowserPolicy } from './agent-browser-polic
 import { AgentBrowserLive } from './agent-browser-live';
 import { agentBrowserSteps } from './agent-browser-steps';
 import { projectCodexWorkflowAccess, setProjectCodexWorkflowAccess } from './project-agent-rights';
-import { claudeCommands, setClaudeCommands } from './claude-commands';
+import { claudeCommands, lacksCommands, setClaudeCommands } from './claude-commands';
 import { markClaudeTerminals } from './claude-terminal';
 import { worksAlone } from '../shared/agent-run-rights';
+import { noteClaudeRun, settleSetupHint, SetupHints, teamSetupFacts } from './setup-hints';
 import { cardStudio, memberUsesStudio, RobloxStudio, setCardStudio, setProjectStudio } from './roblox-studio';
 import { type MemberStudio, RobloxStudioBridge } from './roblox-studio-bridge';
 import { chosenStudio } from './roblox-studio-client';
@@ -648,7 +649,10 @@ function installIpc(): void {
     if (window && !window.isDestroyed()) window.webContents.send('studio:session-event', event);
     eventNotices.changed();
   };
-  const robloxStudio = new RobloxStudio(db.db, { find: () => chosenStudio(app.isPackaged ? undefined : process.env.BRANCHLOOM_DEV_ROBLOX_STUDIO), onChange: () => placeFree(),
+  /** A run ended or somebody made a choice, so another setting may be missing now, or none. */
+  const setupChanged = () => { if (window && !window.isDestroyed()) window.webContents.send('studio:setup-hints'); };
+  const studioProgram = () => chosenStudio(app.isPackaged ? undefined : process.env.BRANCHLOOM_DEV_ROBLOX_STUDIO);
+  const robloxStudio = new RobloxStudio(db.db, { find: studioProgram, onChange: () => placeFree(),
     wanted: () => designAutomation.waitsForStudio() || [...slotLine(db.db).values()].some(wait => wait.reason === 'studio'), backups: join(userDataDirectory, 'roblox-copies') });
   const studioBridge = new RobloxStudioBridge(robloxStudio);
   void studioBridge.start().catch(error => console.error('[Branchloom] optional bridge to Roblox Studio unavailable', error));
@@ -667,7 +671,7 @@ function installIpc(): void {
   runner = new SessionRunner(db, (event: SessionEvent) => {
     if (window && !window.isDestroyed()) window.webContents.send('studio:session-event', event);
     if (event.type === 'state') eventNotices.changed();
-    if (event.type === 'state' && event.state !== 'running') leftoverMonitor?.look();
+    if (event.type === 'state' && event.state !== 'running') { leftoverMonitor?.look(); setupChanged(); }
   }, async (session, finalMessage) => {
     // Without a saved wait the run is an ordinary failure.
     const waits = await usageLimitMonitor?.runEnded(session).catch(() => false);
@@ -1249,6 +1253,7 @@ function installIpc(): void {
         trace: memberRunNotes.trace({ kind: agent?.kind ?? null, chat: chatTitle && agent ? { title: chatTitle, agent: agent.name, agentId: input.agentId,
           ...(input.model && { model: input.model }), ...(input.effort && { effort: input.effort }), repository: selected !== null } : null }),
         onUsage: (run, usage, context, launch) => recordLocalTeamUsage(db, run, usage, context, launch),
+        onClaudeSignIn: signIn => noteClaudeRun(db.db, { projectId: input.projectId, signIn, filesOnly: agent !== null && !input.readOnly && lacksCommands(db.db, input.projectId, agent) }),
         onCoordinatedResult: (run, group, paths) => jointResults.record(run, group, paths),
         onEvent: (event) => {
           memberActivity.append({ workspaceId: input.workspaceId, projectId: input.projectId,
@@ -1269,6 +1274,7 @@ function installIpc(): void {
       memberWorkerControllers.delete(key); release();
       if (ended) teamReviewAutomation.finished(input, ended);
       placeFree();
+      setupChanged();
     }
   }
   bind('previewTeamMemberStart', (input: Parameters<StudioAPI['previewTeamMemberStart']>[0]) => previewMemberStart(db, teamRemoteClient, input,
@@ -1776,13 +1782,20 @@ function installIpc(): void {
   bind('projectCodexWorkflowAccess', (projectId: string) => projectCodexWorkflowAccess(db, projectId));
   bind('setProjectCodexWorkflowAccess', (input: Parameters<StudioAPI['setProjectCodexWorkflowAccess']>[0]) => setProjectCodexWorkflowAccess(db, input));
   bind('claudeCommands', (projectId: string) => claudeCommands(db.db, projectId));
-  bind('setClaudeCommands', (input: Parameters<StudioAPI['setClaudeCommands']>[0]) => setClaudeCommands(db.db, input));
+  bind('setClaudeCommands', (input: Parameters<StudioAPI['setClaudeCommands']>[0]) => {
+    const saved = setClaudeCommands(db.db, input);
+    setupChanged();
+    return saved;
+  });
   bind('projectStudio', async ({ projectId, look }: Parameters<StudioAPI['projectStudio']>[0]) => {
     if (look === true) await robloxStudio.look();
     return robloxStudio.project(projectId);
   });
   bind('setProjectStudio', (input: Parameters<StudioAPI['setProjectStudio']>[0]) => {
     setProjectStudio(db.db, input);
+    // Whoever takes the game out again does not want to hear about it.
+    if (!input.place) settleSetupHint(db.db, { projectId: input.projectId, kind: 'studio', how: 'dismissed' });
+    setupChanged();
     // Cards that waited for the other game, or for Studio at all, may start now.
     placeFree();
     return robloxStudio.project(input.projectId);
@@ -1970,7 +1983,7 @@ function installIpc(): void {
     locateAgents.clear();
     return detectAgents(keptAgents(db.agents()), process.env, input);
   });
-  bind('agentProgramAction', agentProgramActions({
+  const programAction = agentProgramActions({
     profile: id => db.agent(id),
     guide: url => shell.openExternal(url),
     confirm: async options => {
@@ -1979,7 +1992,19 @@ function installIpc(): void {
       const { response } = await dialog.showMessageBox(parent, options);
       return response === 1 && parent === window && !parent.isDestroyed();
     },
-  }));
+  });
+  bind('agentProgramAction', programAction);
+  const setupHints = new SetupHints(db, {
+    studioInstalled: () => typeof studioProgram() === 'object',
+    signedIn: async () => {
+      const profile = db.agents().find(agent => agent.enabled && agent.kind === 'claude');
+      return !!profile && await programAction({ action: 'loginStatus', kind: 'claude', profileId: profile.id }) === 'signedIn';
+    },
+    team: scope => teamSetupFacts(scope, teamRemoteClient, input => agentSetup.read(input)),
+  });
+  deviceManager.missingSettings = scope => setupHints.missing(scope);
+  bind('setupHints', (scope: Parameters<StudioAPI['setupHints']>[0]) => setupHints.open(scope));
+  bind('settleSetupHint', (input: Parameters<StudioAPI['settleSetupHint']>[0]) => { settleSetupHint(db.db, input); setupChanged(); });
   bind('chooseAgentProgram', async () => {
     const parent = window;
     if (!parent || parent.isDestroyed()) return null;
@@ -2237,7 +2262,7 @@ function installIpc(): void {
         suggestion: { kind: 'canvas' as const, title: 'Draft from chat', body: 'Review the saved source.', steps: ['Inspect source'] } };
     }
     requireProjectRecipient(db, input.recipientKey);
-    return discussProject(db, input);
+    return discussProject(db, input, undefined, () => setupHints.missing({ projectId: input.projectId }));
   });
   bind('listProjectChatThreads', (projectId: string) => listProjectChatThreads(db, projectId));
   bind('getProjectChatThread', (input: Parameters<StudioAPI['getProjectChatThread']>[0]) => getProjectChatThread(db, input));

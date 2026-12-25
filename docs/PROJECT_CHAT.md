@@ -59,6 +59,23 @@ Nobody recorded who moved a card, so an answer names no person. A run that finis
 
 “Schau alle 3 Stunden, ob alles passt” is an order, not a question. The conversation opens a form for it, see [Letting the manager check regularly](MANAGER_WATCH.md). A question about it, such as “Wann schaust du wieder nach?”, is answered from the saved order and the last look.
 
+### Pointing out a missing setting
+
+The manager says by itself when a setting is missing that the work in this project needs. It only opens the place where the person changes the setting. It never changes one. There are four cases, and each needs its proof:
+
+| Missing | Shown when |
+| --- | --- |
+| Roblox Studio | Studio is installed here, no game is chosen, an enabled Claude Code agent could work in it, and the project is a Roblox game: a place file or a Rojo project of a game lies in the project folder, the project name says so, or at least three open cards name Roblox, Rojo or Luau |
+| Sign-in of Claude Code | A run on a card failed because Claude Code was not signed in. It goes away with the next run that works, or once Claude Code itself says that it is signed in |
+| Commands on team cards | A run in a shared project could only change files, and this person has not decided about commands on this computer yet |
+| Shared repository | The owner chose a project folder without a remote in a team where somebody else may start agents |
+
+A case appears once in the corner, one at a time, and then waits in the chat until the setting is made. **Nicht mehr hinweisen** ends it for this project on this device, also after a restart. The next lost sign-in is a new case. In a team everybody sees only what concerns their own computer, and nothing about it is sent to the team server.
+
+Asked about it, the private manager answers from the same list, also for cases that were dismissed. An answer that the team can read never receives it.
+
+Limits: Only the top level of the project folder is searched, and only Claude Code tells that its sign-in is missing. Runs in a terminal and questions to the manager do not count. In a cloud project the cards are counted at most every ten minutes. The button leads to the right page, not to the single field.
+
 ### Changing an existing card
 
 A wish such as “the price should be visible at the cola machine” leads to a draft for the card it belongs to. The draft shows the passage it replaces and the new wording, or the text that is added at the end. The rest of the description stays as it is. The person can edit the new wording and the reason, which starts with their own message. **Änderung übernehmen** saves it as a confirmed change of the task and keeps the earlier wording in its history. Until then the card stays untouched. **Rückgängig** restores the earlier text as long as no agent has received the change.

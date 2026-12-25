@@ -85,6 +85,8 @@ export class ClaudeJsonlOutput {
   finalMessage(): string | null { return this.answer === undefined ? this.plain.trim() ? this.plain : null : this.answer; }
   /** Only what the closing event named as the answer. Printed text can also be a prompt or a warning. */
   report(): string | null { return this.answer ?? null; }
+  /** What the run proves about the account on this device. Null when it ended without an answer for another reason. */
+  signIn(): 'missing' | 'works' | null { return typeof this.answer === 'string' ? 'works' : this.answer === null && this.signedOut ? 'missing' : null; }
 
   /** Only totals. The history of single events belongs to Codex and names it. */
   drainEvents(): CodexEventBatch {

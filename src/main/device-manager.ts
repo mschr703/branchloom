@@ -3,6 +3,7 @@ import { answerTime, deviceManagerEfforts, deviceManagerErrors as errors, device
   type DeviceManagerEffort } from '../shared/device-manager';
 import { checkedDeputy, validDeputyCommand, type DeputyCommand, type DeviceDeputy,
   type TeamManagerDeputy } from '../shared/team-manager-deputy';
+import type { MissingSetting } from '../shared/setup-hints';
 import type {
   DeviceManagerAnswer, DeviceManagerPreview, DeviceManagerRequest, DeviceManagerScope, DeviceManagerSettings,
   SaveDeviceManager, StartDeviceManager, ManagerFocus,
@@ -278,6 +279,9 @@ export class DeviceManagerService {
     },
   });
 
+  /** What this device can prove about missing settings. Set once the services for it run. */
+  missingSettings?: (scope: DeviceManagerScope) => Promise<MissingSetting[]>;
+
   constructor(private readonly store: StudioStore, private readonly connections: Pick<TeamConnectionStore, 'get'>,
     private readonly remote: Remote, private readonly origin: string | null, private readonly run = runDeviceManager,
     private readonly platform: NodeJS.Platform = process.platform, private readonly review = runTeamSpecialist,
@@ -285,6 +289,7 @@ export class DeviceManagerService {
     this.permissions = new ManagerDelegations(store, origin);
     const device: ConstructorParameters<typeof CloudPrivateChat>[3] = {
       suggest: (scope, agents) => suggest(agents, store.db.prepare('SELECT agent_id FROM device_manager_profiles WHERE scope = ?').pluck().get(this.key(scope)) as string | null | undefined),
+      settings: async scope => await this.missingSettings?.(scope) ?? [],
       connection: async scope => (await this.connection(scope, true)).token,
       budget: scope => this.chatBudget(scope),
       cancel: ticket => {

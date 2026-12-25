@@ -27,11 +27,12 @@ import { codexWorkflowProfileArgs, projectCodexWorkflowAccess } from './project-
 import type { CodexWorkflowAccessMode } from '../shared/project-agent-rights';
 import { claudeRunArgs, runRights } from '../shared/agent-run-rights';
 import { refuseDuringSetup } from './claude-terminal';
-import { claudeCommands, commandAgent, COMMANDS_NOTE, SHARED_COMMANDS_NOTE, sharedFoldersNote, withoutPush } from './claude-commands';
+import { claudeCommands, commandAgent, COMMANDS_NOTE, lacksCommands, SHARED_COMMANDS_NOTE, sharedFoldersNote, withoutPush } from './claude-commands';
 import { studioNote, studioPlace, studioReport, usesStudio } from './roblox-studio';
 import { NO_STUDIO_ACCESS, type RobloxStudioBridge } from './roblox-studio-bridge';
 import type { CodexUsageLimit } from './codex-usage-limit';
 import { conversationMessage, recordTold } from './claude-conversation';
+import { noteClaudeRun } from './setup-hints';
 import { ClaudeJsonlOutput, claudeStreamArgs, keepsClaudeConversation, streamsClaude } from './claude-jsonl';
 import { CODEX_PATCH_INCOMPLETE, CodexJsonlOutput } from './codex-jsonl';
 import { recordFinalReport } from './local-session-report';
@@ -339,6 +340,7 @@ export class SessionRunner {
     const withoutHelpers = input.readOnly || onlyReads;
     const rights = claudeCommands(this.store.db, card.projectId);
     const commands = input.mode === 'one-shot' && !withoutHelpers && runRights(agent, rights.allowed).type === 'commands' ? rights : null;
+    const filesOnly = input.mode === 'one-shot' && !withoutHelpers && lacksCommands(this.store.db, card.projectId, agent);
     const passesText = agent.kind !== 'custom' || (input.mode === 'one-shot' && agent.args.some((arg) => arg.includes('{prompt}')));
     if (input.memory !== undefined && (!hasText || input.readOnly || input.directCardStart !== true || !passesText))
       throw new Error('Memory braucht einen direkten Kartenstart mit unterstützter Auftragsübergabe.');
@@ -362,7 +364,7 @@ export class SessionRunner {
       ? this.browserBridge!.requirePreview(card.id, agent.id, input.previewApproval)
       : withoutHelpers ? '' : this.browserBridge?.instructions(card.projectId) ?? '';
     const studio = commands && usesStudio(this.store, card.id, agent) ? studioPlace(this.store.db, card.projectId) : null;
-    const context = { memory, shared, sharedLaunch, directTask, designContext, componentContext, commands, studio };
+    const context = { memory, shared, sharedLaunch, directTask, designContext, componentContext, commands, filesOnly, studio };
     if (!hasText) {
       // An empty task opens the program without a word. Its card still must not name credentials.
       assertSafeModelContext([{ field: 'Kartentitel', text: card.title }, { field: 'Kartenbeschreibung', text: card.description }]);
@@ -431,7 +433,7 @@ export class SessionRunner {
     if (!launcher) throw new Error(`Agent executable or supported Node shim not found: ${agent.command}`);
     if (input.conversation && (!['codex', 'claude'].includes(agent.kind) || input.mode !== 'one-shot' || input.readOnly)) throw new Error('Only a one-shot run of Codex or Claude Code keeps its conversation.');
     const start = this.compose(input, card, agent, onlyReads);
-    const { memory, shared, sharedLaunch, directTask, designContext, componentContext, commands, studio } = start;
+    const { memory, shared, sharedLaunch, directTask, designContext, componentContext, commands, filesOnly, studio } = start;
     // Claude Code saves every conversation. Remembered here, the person can go on writing on the card.
     const conversation = input.conversation ?? (agent.kind === 'claude' && input.mode === 'one-shot' && !shared && keepsClaudeConversation(agent.args) ? { id: null } : undefined);
     const known = input.conversation?.id, written = known && input.conversation!.message
@@ -548,6 +550,7 @@ export class SessionRunner {
       throw new AgentSpawnError(error instanceof Error ? error.message : String(error));
     }
     this.attachProcess(row, child, { executable: launcher.executable, cwd: worktree?.cwd ?? project.path }, leavesFinalMessage(agent.kind, input.mode) ? agent.kind === 'codex' ? 'codex-json' : streamsClaude(args) ? 'claude-json' : 'answer' : 'terminal', Boolean(conversation), Boolean(commands));
+    if (filesOnly) this.noteSetup(row.projectId, null, true);
     this.sessionCheckoutKeys.set(row.id, checkoutKey);
     const mode = input.mode ?? 'interactive';
     const savedOnly = input.prompt === undefined && !input.stage && !input.earlier && !input.handoff && !input.review;
@@ -695,6 +698,11 @@ export class SessionRunner {
     try { this.store.recordAgentCapability(sessionId, capability); } catch { /* The operation remains visible in the session. */ }
   }
 
+  /** What the manager may point out later. A run never fails because of it. */
+  private noteSetup(projectId: string, signIn: ReturnType<ClaudeJsonlOutput['signIn']>, filesOnly = false): void {
+    try { noteClaudeRun(this.store.db, { projectId, signIn, filesOnly }); } catch { /* Then there is no hint. */ }
+  }
+
   private attachProcess(row: Session, child: AgentProcess, spawned: { executable: string; cwd: string }, writes: 'terminal' | 'codex-json' | 'claude-json' | 'answer' = 'terminal', kept = false, commands = false): void {
     const claude = writes === 'claude-json' ? new ClaudeJsonlOutput(kept, commands) : null;
     const decoder = writes === 'codex-json' ? new CodexJsonlOutput(row.codexEphemeral === true && !kept) : claude;
@@ -779,6 +787,7 @@ export class SessionRunner {
       const finalMessage = this.readAndClearFinalMessage(row.id) ?? (exitCode !== 0 ? null : claude ? claude.finalMessage()?.slice(-FINAL_ANSWER) : answer.trim() ? answer : null) ?? null;
       this.teamBridge?.revoke(row.id);
       if (this.disposed) return;
+      if (claude) this.noteSetup(row.projectId, claude.signIn());
       const current = this.store.session(row.id);
       if (this.stopAwaitingExit.delete(row.id) && current.state === 'stopped') this.recordCapability(row.id, 'stop');
       const checkoutPath = row.worktreePath ?? this.store.project(row.projectId).path;

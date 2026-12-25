@@ -1,6 +1,7 @@
 import { localRunEvidence } from './local-session-report';
 import { localProject } from './worktree-basis';
 import { MAX_CHAT_SOURCES, projectChatBases } from '../shared/project-chat';
+import type { MissingSetting } from '../shared/setup-hints';
 import type { ChatOverview, ChatSource, ProjectChatBasis, ProjectChatRun, ProjectChatInput, ProjectChatReply, ProjectChatSuggestion } from '../shared/project-chat';
 import type { ProjectMemoryHit, ProjectMemoryIndexStatus } from '../shared/project-memory-index';
 import type { Card, Column } from '../shared/types';
@@ -17,7 +18,8 @@ import { descriptionSearch } from './team-manager-descriptions';
 import { BOARD_SOURCE, boardContext, type BoardContext } from './project-board-context';
 import { IDEAS_SOURCE, ideaContext, ideasPrompt, mentionsIdeas, NO_IDEAS, orderedIdeas, organizeFields, type IdeaContext } from './project-idea-context';
 import { listIdeas } from './ideas';
-import { AGENTS_SOURCE, agentContext, agentsPrompt, mentionsAgents, type AgentContext } from './project-agent-context';
+import { settingsPrompt } from './manager-settings';
+import { AGENTS_SOURCE, agentContext, agentsPrompt, mentionsAgents } from './project-agent-context';
 import { watchPrompt } from './manager-watch-store';
 import { HISTORY_SOURCE, mentionsHistory, recentContext, recentPrompt, type RecentContext } from './project-recent-context';
 import { askManager } from './manager-call';
@@ -127,7 +129,7 @@ export async function projectChatSources(store: StudioStore, projectId: string, 
 }
 
 type Answer = Pick<ProjectChatReply, 'answer' | 'basis' | 'unproven' | 'overview' | 'organize' | 'organizeFrom' | 'organizeIds' | 'sources' | 'suggestion'>;
-type Evidence = { sources: ProjectMemoryHit[]; board?: BoardContext; ideas?: IdeaContext; agents?: AgentContext; happened?: RecentContext; scope: ChatScope; run?: boolean;
+type Evidence = { sources: ProjectMemoryHit[]; board?: BoardContext; ideas?: IdeaContext; agents?: boolean; happened?: RecentContext; scope: ChatScope; run?: boolean;
   /** Absent where a card is not the person's alone to change. */ changeable?: { cards: readonly Card[]; references: readonly string[]; columns: readonly Column[] } };
 
 /** `problem` tells the agent what to repair. The answer beside it is what remains if it cannot. */
@@ -151,7 +153,7 @@ function parseReply(raw: string, { sources, board, ideas, agents, happened, scop
   // The same card can stand on the board and among the detailed sources. The detailed text wins.
   const byKey = new Map([...listed, ...[...listed.map(([, hit]) => hit), ...sources].map(hit => [sourceKey(hit), hit] as const)]);
   const ids = [...new Set(item.citedSourceIds as string[])];
-  const whole: (ChatOverview | undefined)[] = [board && BOARD_SOURCE, ideas && IDEAS_SOURCE, agents && AGENTS_SOURCE, happened && HISTORY_SOURCE];
+  const whole: (ChatOverview | undefined)[] = [board && BOARD_SOURCE, ideas && IDEAS_SOURCE, agents ? AGENTS_SOURCE : undefined, happened && HISTORY_SOURCE];
   const unknown = ids.filter(id => !byKey.has(id) && !whole.some(item => item === id));
   const cited = new Map(ids.flatMap(id => byKey.get(id) ?? []).map(hit => [sourceKey(hit), byKey.get(sourceKey(hit))!] as const));
   const fields = item.suggestionKind === 'change' ? changeFrom(item) : undefined;
@@ -242,7 +244,7 @@ function generalPrompt(turns: ProjectChatInput['turns'], language: ProjectChatIn
 }
 
 /** Explicit read-only discussion. No card, workflow, canvas item or repository file is written. */
-export async function discussProject(store: StudioStore, input: ProjectChatInput, execute: PlannerExecutor = executePlanner): Promise<ProjectChatReply> {
+export async function discussProject(store: StudioStore, input: ProjectChatInput, execute: PlannerExecutor = executePlanner, settings: () => Promise<MissingSetting[]> = async () => []): Promise<ProjectChatReply> {
   // A scoped question is independent of the private transcript, including older long replies.
   const given = input.run !== undefined && Array.isArray(input.turns) ? input.turns.slice(-1) : input.turns;
   // An answer can be longer than a message. Its beginning is enough for the next one.
@@ -294,6 +296,7 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
   const recent = [question.text, ...conversation.questions.slice(-2)];
   const ideas = own ? ideaContext(listIdeas(store, input.projectId), question.text, conversation.questions.slice(-2), mentionsIdeas(recent)) : undefined;
   const agents = snapshot && agentContext(store, snapshot, mentionsAgents(recent));
+  const missing = snapshot ? await settings().catch(() => []) : [];
   const changeable = own ? { cards: snapshot.cards, references: snapshot.references ?? [], columns: snapshot.columns } : undefined;
   const numbers = new Map([...board?.hits ?? []].map(([id, hit]) => [hit.sourceId, id]));
   const happened = snapshot && recentContext(store, input.projectId, numbers, mentionsHistory(recent));
@@ -333,6 +336,7 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
       organizeRule('that a proposal can be started below'), INFO_OR_TASK,
       ...(ideas ? ideasPrompt(ideas) : [NO_IDEAS]),
       ...(agents ? agentsPrompt(agents) : []),
+      ...settingsPrompt(missing, AGENTS_SOURCE),
       ...watched,
       ...(happened ? recentPrompt(happened) : []),
       'When the person asks for a new card, note or plan, fill suggestionKind task or canvas with a finished draft they can edit. Do not claim that it was saved or started, and do not suggest a new card when an existing one already covers it. Use suggestionKind none when no useful suggestion follows.',
@@ -351,7 +355,7 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
     languageReminder('the last user message'),
     `Conversation: ${JSON.stringify(turns.map(({ role, text }) => ({ role, text })))}`,
   ].join('\n\n');
-  const reply = await answered(prompt, { sources: detailed, board, ideas, agents, happened, scope, run: input.run !== undefined, changeable });
+  const reply = await answered(prompt, { sources: detailed, board, ideas, agents: Boolean(agents || missing.length), happened, scope, run: input.run !== undefined, changeable });
   if (input.run !== undefined) {
     const current = projectRunSources(store, input.projectId, input.run).sources[0];
     if (!current || current.cardId !== sources[0]?.cardId || current.sessionId !== sources[0]?.sessionId)

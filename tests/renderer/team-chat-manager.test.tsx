@@ -372,6 +372,20 @@ it('asks once whether Claude Code may run commands before the first start', asyn
   await again.settle(() => again.service.startTeamMemberAgent.mock.calls.length);
 });
 
+it('keeps the manager from pointing out what the person just declined in the chat', async () => {
+  saveMemberAgentPreference(window.localStorage, workspaceId, projectId, 'nino', 'claude');
+  const api = { agents: vi.fn(async () => [{ ...claude, args: [] }]), claudeCommands: vi.fn(async () => ({ projectId, shared: true, allowed: false })), setClaudeCommands: vi.fn(), settleSetupHint: vi.fn(async () => { throw new Error('synthetic'); }) };
+  const f = await show([answer()], { me: 'nino', api });
+  await f.settle(() => f.button('Starten: Preis anzeigen') && !f.button('Starten: Preis anzeigen')!.disabled);
+  await f.press('Starten: Preis anzeigen');
+  await f.press('Nein, nur Dateien ändern');
+  await f.settle(() => f.service.startTeamMemberAgent.mock.calls.length);
+  expect(api.settleSetupHint).toHaveBeenCalledExactlyOnceWith({ projectId, kind: 'commands', how: 'dismissed' });
+  expect(api.setClaudeCommands).not.toHaveBeenCalled();
+  // The start does not depend on it.
+  expect(f.service.startTeamMemberAgent).toHaveBeenCalledTimes(1);
+});
+
 it('asks about commands also when the agent was changed on a card while the chat was open', async () => {
   saveMemberAgentPreference(window.localStorage, workspaceId, projectId, 'nino', 'codex');
   const codex = { ...claude, id: 'codex', name: 'Codex', kind: 'codex', args: [] };

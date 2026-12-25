@@ -76,6 +76,9 @@ import { ProjectChatLauncher } from './components/ProjectChatLauncher';
 import { hasCompletedWork } from './components/CommunityNotice';
 import { limitedProgramAtWork, LimitContinueNotice } from './components/UsageLimit';
 import { ManagerPulse } from './components/ManagerPulse';
+import { SetupHintNotice } from './components/SetupHintNotice';
+import { useSetupHint } from './use-setup-hint';
+import type { SetupHintKind } from '../shared/setup-hints';
 import type { ProjectChatRun } from '../shared/project-chat';
 import { workCopy } from './components/work-chat-copy';
 import type { WorkTarget } from './components/WorkHub';
@@ -350,7 +353,9 @@ export function App() {
   const focusBeforeSearch = useRef<HTMLElement | null>(null);
 
   function openSettings(section?: SettingsSection) {
-    if (setView('settings')) setSettingsTarget(({ key }) => ({ section, key: key + 1 }));
+    const moved = setView('settings');
+    if (moved) setSettingsTarget(({ key }) => ({ section, key: key + 1 }));
+    return moved;
   }
 
 
@@ -1026,6 +1031,8 @@ export function App() {
     ? { workspaceId: selectedWorkspace, projectId: selectedProject, expectedMemberId: remoteMemberId } : null;
   const feed = useAgentFeed(localSnapshot, teamTarget, language, feedVisible && !workTarget && !resultPage,
     resultPage || (feedVisible && !!workTarget), (chatVisible || view === 'chat') && !accessLost);
+  const setup = useSetupHint(!selectedProject || accessLost ? null : !remoteBoard ? { projectId: selectedProject }
+    : remoteMemberId ? { projectId: selectedProject, workspaceId: remoteBoard.workspaceId, memberId: remoteMemberId } : null, localSnapshot?.cards.length);
   const feedText = feedCopy(language);
   const [followUp, setFollowUp] = useState<string>();
   const [followRun, setFollowRun] = useState<ProjectChatRun>();
@@ -1117,6 +1124,13 @@ export function App() {
   }
   function goFromResults(next: () => boolean | void) {
     if (next() !== false) { setResultsFor(null); setChatDockOpen(false); }
+  }
+  /** Something else fills the page or already speaks for the manager. */
+  const covered = chatDockOpen || view === 'chat' || resultPage || creatingProject || searchOpen || !!identity.target || view === 'browser';
+  function openSetup(kind: SetupHintKind) {
+    if (!(kind === 'signin' ? setView('agents') : kind === 'repository' ? setView('team') : openSettings(remoteBoard ? 'agents' : 'rights'))) return;
+    setResultsFor(null);
+    if (!chatWindow.onSideChange) setChatDockOpen(false);
   }
   function openFeedCard(id: string, requestId?: string) {
     if (openProjectCard(id, requestId)) {
@@ -1494,6 +1508,7 @@ export function App() {
         privateManager={selectionChat.active || Boolean(remoteBoard && privateManager)} onScope={remoteBoard && (privateManager || (!cloudChat && (chatScope !== 'private' || selectionChat.active))) ? undefined : scope => {
           if (scope !== chatScope && (!guards.current.chat || guards.current.chat())) setChatScope(scope);
         }}>
+        {chatScope !== 'agents' && (chatVisible || view === 'chat') && <SetupHintNotice place="chat" setup={setup} language={language} shared={!!selectedWorkspace} onOpen={openSetup} />}
         <ViewBoundary place="chat" about={chatScope}>
         <div ref={selectionChat.setSlot} hidden={!selectionChat.active} />
         {localSnapshot && snapshot && <div hidden={selectionChat.active || chatScope !== 'private'}><Suspense fallback={<div className="content-message" role="status">{text.loadingChat}</div>}><ProjectChat key={snapshot.project.id} onPlanApplied={refresh} followUp={followUp} followRun={followRun} onFollowUpUsed={() => { setFollowUp(undefined); setFollowRun(undefined); }} onBoardDiscussion={chatWindow.onBoardDiscussion} workspaceId={localLink?.workspaceId} onSharedDraft={nodeId => {
@@ -1587,10 +1602,12 @@ export function App() {
       </ConversationPlanProvider></SketchHandoff.Provider></TeamNewsContext.Provider>
       </div>
     </main>
+    <div className="manager-corner">
+    <SetupHintNotice place="corner" setup={setup} language={language} shared={!!selectedWorkspace} onOpen={openSetup} hidden={covered} />
     <ManagerPulse feed={feed} language={language} onOpen={showFeed} local={localChatReady}
       onWork={showWorkItem} onCard={openFeedCard}
-      hidden={!selectedProject || accessLost || chatDockOpen || view === 'chat' || resultPage ||
-        creatingProject || searchOpen || !!identity.target || view === 'browser'} />
+      hidden={!selectedProject || accessLost || covered} />
+    </div>
     {identity.target && <Suspense fallback={null}><AccountHub key={JSON.stringify([identity.target.page, identity.target.projectId])}
       target={identity.target} personal={identity.personal} ended={identity.ended} replace={identity.replace} reload={identity.reload}
       projects={projects} activeId={projectId} connections={teamProjects.connections} teamProjects={teamProjects.projects}

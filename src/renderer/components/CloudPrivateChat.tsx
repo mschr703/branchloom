@@ -12,6 +12,7 @@ import { managerReplyLabel } from './manager-reply-language';
 import { ModelAnswerText } from './ModelAnswerText';
 import { ProjectPlanningButton } from './ProjectPlanning';
 import { projectChatText } from './project-chat-language';
+import { settingNote } from './setup-hint-language';
 import { ManagerGap } from './ManagerGap';
 import { ManagerPrompts, useManagerPromptChoice } from './ManagerPrompts';
 import { managerPromptText } from './manager-prompt-language';
@@ -325,7 +326,7 @@ function Conversation({ workspaceId, projectId, memberId, projectName, initialQu
           disabled={!!busy || limit || (!!cardId && !card)} text={question} onPlanApplied={onPlanApplied}
           onDraft={draft => { editQuestion(draft); input.current?.focus(); }} />}
         <details className="cloud-private-sent"><summary>{phrase('Was wird mitgeschickt?')}</summary>
-          <small>{[context, phrase(descriptionNote[view.descriptions]), t.warning, privacy].join(language === 'zh-CN' ? '' : ' ')}</small></details>
+          <small>{[context, phrase(descriptionNote[view.descriptions]), ...(view.descriptions === 'team' ? [] : [settingNote(language)]), t.warning, privacy].join(language === 'zh-CN' ? '' : ' ')}</small></details>
         <small>{question.length > maxQuestion ? `${question.length} / ${maxQuestion}` : limit ? t.limit : `${view.attempts} / ${view.limit} ${attempts}`}</small>
       </div>
       {view.truncated && <small>{t.partial}</small>}

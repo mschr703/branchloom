@@ -38,6 +38,11 @@ if (resumed && !known) {
   process.exit(1);
 }
 if (prompt.includes('fail before the start')) process.exit(1);
+if (prompt.includes('signed out')) {
+  say({ type: 'assistant', message: { model: '<synthetic>', content: [{ type: 'text', text: 'Not logged in' }] }, error: 'authentication_failed' });
+  say({ type: 'result', subtype: 'success', is_error: true, result: 'Not logged in' });
+  process.exit(1);
+}
 const id = resumed ?? require('node:crypto').randomUUID(), file = known ?? join(place, id + '.jsonl');
 appendFileSync(file, JSON.stringify(prompt) + '\\n');
 say({ type: 'system', subtype: 'init', session_id: id, model: 'claude-opus-5-6', permissionMode: after('--permission-mode') });
@@ -118,6 +123,19 @@ describe('writing on a card after Claude Code has worked on it', () => {
     expect(f.view()).toMatchObject({ latestReply: 'Answer 3', turns: [{ text: '- Make the line green', reply: 'Answer 2', delivery: 'started' }, { text: 'Now bigger', reply: 'Answer 3' }] });
     expect(sessionRunEvidence(f.store, { projectId: f.project.id, sessionId: third.id })).toMatchObject({ launch: { sources: ['claude-resume-id', 'manual-prompt'], promptDelivery: 'argv' },
       startPackage: { parts: [{ id: 'own-task' }], left: [] } });
+  });
+
+  it('leaves behind what a run proves about the settings of this device', async () => {
+    const f = board(), noticed = () => f.store.db.prepare('SELECT kind FROM setup_hints WHERE noticed_at IS NOT NULL ORDER BY kind').pluck().all();
+    await f.start({ prompt: 'signed out' });
+    expect(noticed()).toEqual(['signin']);
+    await f.start();
+    expect(noticed()).toEqual([]);
+    // In a team nobody allowed commands here yet.
+    f.store.db.pragma('foreign_keys = OFF');
+    f.store.db.prepare("INSERT INTO team_projects (project_id, workspace_id, added_at) VALUES (?, 'w', '2026-01-01')").run(f.project.id);
+    await f.start();
+    expect(noticed()).toEqual(['commands']);
   });
 
   it('tells it again only what has changed on the card in between', async () => {

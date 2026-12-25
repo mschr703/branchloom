@@ -1,0 +1,26 @@
+/* Both notices of the manager share this corner. The one that stays keeps its place. */
+.manager-corner {
+  position: fixed; right: 16px; bottom: 16px; z-index: 20;
+  display: flex; flex-direction: column-reverse; gap: 8px; width: min(360px, calc(100vw - 32px)); pointer-events: none;
+}
+.manager-corner > * { pointer-events: auto; }
+.manager-corner > .manager-pulse { position: static; width: auto; }
+
+.setup-hint {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 8px;
+  color: var(--text); font-size: 14px; line-height: 1.5;
+}
+.setup-hint > div { display: grid; justify-items: start; min-width: 0; }
+.setup-hint-from { color: var(--muted); font-size: 13px; }
+.setup-hint strong { font-weight: 550; overflow-wrap: anywhere; }
+.setup-hint p { margin: 2px 0 10px; max-width: 64ch; color: var(--muted); font-size: 13px; }
+.setup-hint-dismiss { color: var(--muted); }
+.setup-hint[data-place='corner'] {
+  padding: 12px 8px 14px 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface);
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--text) 10%, transparent);
+  animation: setup-hint-in 180ms ease-out;
+}
+.setup-hint[data-place='chat'] { flex: none; padding: 12px 12px 14px 20px; border-bottom: 1px solid var(--border); background: var(--surface-2); }
+@keyframes setup-hint-in { from { opacity: 0; transform: translateY(8px); } }
+@media (prefers-reduced-motion: reduce) { .setup-hint[data-place='corner'] { animation: none; } }
+@media (max-width: 600px), (pointer: coarse) { .setup-hint button { min-height: 44px; min-width: 44px; } }

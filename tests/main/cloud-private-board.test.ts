@@ -245,3 +245,20 @@ it.runIf(process.env.JARVIS_STUDIO_LIVE_CODEX === '1')('talks privately about a 
   expect((await ask('Danke!')).finding!.basis).toBe('talk');
   expect(f.board).toEqual(before);
 }, 900_000);
+
+it('knows a missing setting of this device in the private chat, and never takes it into an answer for the team', async () => {
+  const f = fixture(undefined, true);
+  f.service.missingSettings = vi.fn(async () => [{ kind: 'commands' as const }]);
+  const { view, prompts } = await f.ask('Warum testet der Agent an der Karte Inventar nichts selbst?', [reply('Befehle sind hier noch aus.', { citedCards: ['settings'] })]);
+  expect(f.service.missingSettings).toHaveBeenCalledWith(f.scope);
+  expect(JSON.parse(/^Missing settings: (.*)$/mu.exec(prompts[0]!)![1]!)).toEqual([{ setting: 'commands of Claude Code', means: expect.stringContaining('only changes files'), where: expect.any(String) }]);
+  expect(view.finding).toMatchObject({ basis: 'project', cards: [] });
+  expect(view.finding).not.toHaveProperty('unproven');
+  // Without a proof there is nothing to cite.
+  f.service.missingSettings = async () => [];
+  const other = await f.ask('Warum testet der Agent an der Karte Inventar nichts selbst?', [reply('Befehle sind aus.', { citedCards: ['settings'] }), reply('Befehle sind aus.', { citedCards: ['settings'] })]);
+  expect(other.prompts[0]).not.toContain('Missing settings');
+  expect(other.view.finding).toMatchObject({ basis: 'missing', unproven: true });
+  f.service.missingSettings = async () => { throw new Error('synthetic'); };
+  expect((await f.ask('Welche Karte ist wichtig?', [reply('Keine Angabe.', { basis: 'missing' })])).prompts[0]).not.toContain('Missing settings');
+});

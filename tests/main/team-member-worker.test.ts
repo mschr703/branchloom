@@ -163,6 +163,20 @@ it('lets Claude Code run commands only after the person at this computer allowed
   }
 }, 30_000);
 
+it('says after the run whether Claude Code was signed in, and only when that is certain', async () => {
+  const start = async (events: object[], kind: 'claude' | 'custom' = 'claude') => {
+    const f = fixture(), script = join(f.root, 'synthetic-agent.cjs'), said = vi.fn();
+    writeFileSync(script, `for (const event of ${JSON.stringify(events)}) process.stdout.write(JSON.stringify(event) + '\\n');`);
+    await runTeamMemberWorker({ ...f.input, agent: { ...f.input.agent, kind, args: kind === 'custom' ? [script, '{prompt}'] : [script] }, remote: f.remote, onClaudeSignIn: said });
+    return said.mock.calls;
+  };
+  const refused = [{ type: 'assistant', message: { content: [{ type: 'text', text: 'Not logged in' }] }, error: 'authentication_failed' }, { type: 'result', subtype: 'success', is_error: true, result: 'Not logged in' }];
+  expect(await start(refused)).toEqual([['missing']]);
+  expect(await start([{ type: 'result', subtype: 'success', is_error: false, result: 'Done' }])).toEqual([['works']]);
+  expect(await start([])).toEqual([]);
+  expect(await start(refused, 'custom')).toEqual([]);
+}, 30_000);
+
 it('lets the run work in Roblox Studio, tells what it changed there and gives Studio back before the team hears of the end', async () => {
   const f = fixture(), outside = studioStandIn([{ id: 'studio-1', name: 'Synthetic Garden', placeId: 4711, mode: 'Edit' }]), store = new StudioStore(join(f.root, 'studio.sqlite')), { db } = store;
   const studio = new RobloxStudio(db, { find: () => outside.command, onChange: () => {}, wanted: () => false, backups: f.root, settle: 0 }), bridge = new RobloxStudioBridge(studio);

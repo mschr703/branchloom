@@ -84,6 +84,7 @@ import { installCardPages } from './card-page';
 import { installProjectAgentRights } from './project-agent-rights';
 import { installClaudeCommands } from './claude-commands';
 import { installRobloxStudio } from './roblox-studio';
+import { installSetupHints } from './setup-hints';
 import { devEnvironmentProfile, installDevEnvironments } from './dev-environment';
 import { installDevAccounts } from './dev-account';
 import { attachmentAvailable, canOpenAttachment, checkedAttachmentPath, MAX_CARD_ATTACHMENTS } from './card-attachments';
@@ -436,6 +437,7 @@ export class StudioStore {
     installProjectAgentRights(this.db);
     installClaudeCommands(this.db);
     installRobloxStudio(this.db);
+    installSetupHints(this.db);
     installDevEnvironments(this);
     installDevAccounts(this.db);
     installParallelRuns(this.db);

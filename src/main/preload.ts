@@ -533,6 +533,13 @@ const studio: StudioAPI = {
   setProjectCodexWorkflowAccess: (input) => invoke('setProjectCodexWorkflowAccess', input),
   claudeCommands: (projectId) => invoke('claudeCommands', projectId),
   setClaudeCommands: (input) => invoke('setClaudeCommands', input),
+  setupHints: (scope) => invoke('setupHints', scope),
+  settleSetupHint: (input) => invoke('settleSetupHint', input),
+  onSetupHints: (callback) => {
+    const listener = (): void => callback();
+    ipcRenderer.on('studio:setup-hints', listener);
+    return () => ipcRenderer.removeListener('studio:setup-hints', listener);
+  },
   projectStudio: (input) => invoke('projectStudio', input),
   setProjectStudio: (input) => invoke('setProjectStudio', input),
   cardStudio: (input) => invoke('cardStudio', input),

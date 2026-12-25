@@ -114,6 +114,8 @@ export interface TeamMemberWorkerInput {
   onReport?: (report: ChatReport) => void;
   remote: TeamMemberRunRemote;
   onUsage?: (run: TeamMemberRun, usage: CodexTokenUsage | null, context?: RunContextCounts, launch?: LocalRunLaunch) => void;
+  /** Whether the run proved that Claude Code is signed in on this device, or that it is not. */
+  onClaudeSignIn?: (signIn: 'missing' | 'works') => void;
   /** Optional parts of the task the person took out for this start. */
   leaveOut?: StartPartChoice[];
   /** What went along, by name and size and only on this device. */
@@ -293,6 +295,7 @@ export function runLocalMemberProcess(input: { executable: string; args: string[
   onUsage?: (usage: CodexTokenUsage | null, receipt?: RunReceipt) => void;
   /** The last words of the agent: from its event stream, otherwise what a one-shot program printed. */
   onFinalMessage?: (text: string) => void;
+  onClaudeSignIn?: (signIn: 'missing' | 'works') => void;
   codexJson?: boolean; claudeJson?: boolean; onEvent?: (event: { type: 'state' | 'output' | 'raw'; data: string }) => void; onSpawn?: () => void;
   /** Around the start itself. Nothing may come between the process and its ID. */
   trace?: Pick<MemberRunTrace, 'launching' | 'launched'>;
@@ -386,6 +389,8 @@ export function runLocalMemberProcess(input: { executable: string; args: string[
       try { if (spawned) input.onUsage?.(decoder?.tokenUsage() ?? null,
         decoder ? { model: null, reportedCost: null, ...claude?.receipt(), cacheWriteTokens: decoder.workCounts()?.cacheWriteTokens ?? null } : undefined); }
       catch { /* Missing usage can never change a run outcome. */ }
+      const signIn = claude?.signIn();
+      if (signIn) input.onClaudeSignIn?.(signIn);
       const said = decoder ? decoder.finalMessage() : answer;
       if (said) input.onFinalMessage?.(said);
       if (tail && emitted < 256 * 1024) {
@@ -684,7 +689,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
           } catch { emit('state', 'Lokale Screenshot-Ablage nicht verfügbar.'); }
         }
         processResult = !args || !launcher || startError ? null : await runLocalMemberProcess({ executable: launcher.executable, args, cwd: path, teamEnvironment,
-          designProofPath, protectSupplement: receive, commands, studioEnvironment: studio?.environment, trace: input.trace, onIncompleteFileChange: () => { patchIncomplete = true; },
+          designProofPath, protectSupplement: receive, commands, studioEnvironment: studio?.environment, trace: input.trace, onClaudeSignIn: input.onClaudeSignIn, onIncompleteFileChange: () => { patchIncomplete = true; },
           codexJson: agent?.kind === 'codex', claudeJson: agent?.kind === 'claude' && streamsClaude(args), onEvent: (event) => emit(event.type, event.data), signal: localSignal,
           ...(start.parts.some(({ id }) => id === 'report') && { onFinalMessage: (text: string) => {
             left = requestedHandoff(text);

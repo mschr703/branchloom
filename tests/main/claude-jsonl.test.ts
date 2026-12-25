@@ -130,6 +130,9 @@ describe('the event stream of Claude Code', () => {
     const reason = 'Not logged in · Please run /login';
     const signedOut = run(start, { ...says([text(reason)]), error: 'authentication_failed' }, done({ is_error: true, result: reason }));
     expect(signedOut.shown.slice(-3)).toEqual([reason, 'Claude Code hat abgebrochen (Fehler).', 'Claude Code ist nicht angemeldet. Den Befehl zum Anmelden findest du in Branchloom unter „Agenten“.']);
+    expect(signedOut.output.signIn()).toBe('missing');
+    // Another failure proves nothing about it, and neither does a run that never came to its end.
+    expect([limit, turns, run(start, done()), run(start)].map(({ output }) => output.signIn())).toEqual([null, null, 'works', null]);
   });
 
   it('reads any split of the stream the same way and keeps lines that are no events', () => {

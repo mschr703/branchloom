@@ -4,6 +4,7 @@ import type { ChatOverview, ChatSource, ProjectChatReply } from '../../shared/pr
 import { useUiLanguage } from '../ui-language';
 import { languageLocale } from '../language';
 import { projectChatText } from './project-chat-language';
+import { settingNote } from './setup-hint-language';
 import { ProjectChatContext } from './ProjectChatContext';
 
 type Props = {
@@ -73,7 +74,7 @@ export function ProjectChatInfo({ reply, previous, active, onOpenCard, onOpenSes
       <p className="project-chat-muted">{t.privateHint}</p>
       <details className="project-chat-disclosure">
         <summary>{t.disclosure}</summary>
-        <small className="project-chat-idea-disclosure">{t.disclosureText}</small>
+        <small className="project-chat-idea-disclosure">{t.disclosureText}{language === 'zh-CN' ? '' : ' '}{settingNote(language)}</small>
       </details>
       {open && (reply || previous) && <>
         <p className="project-chat-muted">

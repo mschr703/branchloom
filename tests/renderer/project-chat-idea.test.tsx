@@ -149,6 +149,7 @@ it('discusses the current text as a private editable idea and saves only after a
     await act(async () => { typeIn(text, 'Ich habe Idee X, adde die'); });
     const disclosure = host.querySelector<HTMLElement>('.project-chat-idea-disclosure');
     expect(disclosure?.textContent).toContain('bis zu 80 aktive Board-Karten');
+    expect(disclosure?.textContent).toContain('Fehlt auf diesem Gerät eine nötige Einstellung, geht auch das mit.');
     expect(disclosure?.textContent).toContain('Spalten- und Karten-ID');
     expect(disclosure?.textContent).toContain('Bei mehr Karten ist diese Übersicht unvollständig');
     expect(disclosure?.compareDocumentPosition(host.querySelector<HTMLButtonElement>('.project-chat-compose-actions button'))

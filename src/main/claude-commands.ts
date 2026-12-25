@@ -22,6 +22,9 @@ export function installClaudeCommands(db: Database.Database): void {
 const isShared = (db: Database.Database, projectId: string) => !db.prepare('SELECT 1 FROM projects WHERE id = ?').get(projectId)
   || Boolean(db.prepare('SELECT 1 FROM team_projects WHERE project_id = ?').get(projectId));
 
+const savedChoice = (db: Database.Database, projectId: string, shared: boolean) =>
+  db.prepare('SELECT allowed FROM claude_command_rights WHERE project_id = ? AND shared = ?').pluck().get(projectId, Number(shared)) as number | undefined;
+
 /**
  * Whether Claude Code may run commands in automatic runs of this project on this computer. In an own project it may until somebody turns it off.
  * In a team other people write the cards, so there it may only once the person at this computer said so. A choice from before the project
@@ -30,9 +33,16 @@ const isShared = (db: Database.Database, projectId: string) => !db.prepare('SELE
 export function claudeCommands(db: Database.Database, projectId: string): ClaudeCommands {
   if (typeof projectId !== 'string' || !projectId) throw new Error('Invalid project.');
   const shared = isShared(db, projectId);
-  const saved = db.prepare('SELECT allowed FROM claude_command_rights WHERE project_id = ? AND shared = ?').pluck().get(projectId, Number(shared)) as number | undefined;
+  const saved = savedChoice(db, projectId, shared);
   return { projectId, shared, allowed: saved === undefined ? !shared : saved === 1 };
 }
+
+/** Whether the person at this computer chose it, or only the default counts. */
+export const claudeCommandsDecided = (db: Database.Database, projectId: string): boolean => savedChoice(db, projectId, isShared(db, projectId)) !== undefined;
+
+/** Whether this profile only changes files here because commands are off. A profile with a mode of its own never runs them. */
+export const lacksCommands = (db: Database.Database, projectId: string, agent: Pick<AgentPreset, 'kind' | 'args'>): boolean =>
+  !claudeCommands(db, projectId).allowed && runRights(agent, true).type === 'commands';
 
 /** Counts for the next start. A run that already works keeps what it started with. */
 export function setClaudeCommands(db: Database.Database, input: SetClaudeCommandsInput): ClaudeCommands {

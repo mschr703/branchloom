@@ -37,6 +37,8 @@ export function asksForCommands(scope: ChatStartScope, { agents, commands }: Pic
 /** Saves the decision for this project on this computer. It can be changed in the project options. */
 export async function decideCommands(scope: ChatStartScope, allowed: boolean): Promise<void> {
   if (allowed) await window.studio.setClaudeCommands({ projectId: scope.projectId, shared: true, allowed });
+  // The manager would only repeat the question.
+  else await window.studio.settleSetupHint?.({ projectId: scope.projectId, kind: 'commands', how: 'dismissed' }).catch(() => undefined);
   try { boardPreferenceStorage()?.setItem(askedKey(scope), 'asked'); } catch { /* Then the question comes once more. */ }
 }
 

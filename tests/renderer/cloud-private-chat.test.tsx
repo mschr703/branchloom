@@ -352,6 +352,15 @@ it.each([['included', /bis zu 300 offenen Karten.*bis zu zehn passenden Karten i
   expect(f.host.querySelector('.cloud-private-compose')!.textContent).toMatch(text);
 });
 
+it('names a missing setting of this device among what goes along, but not where the answer can go to the team', async () => {
+  const f = await fixture(), sent = () => f.host.querySelector('.cloud-private-sent')!.textContent;
+  expect(sent()).toContain('Fehlt auf diesem Gerät eine nötige Einstellung, geht auch das mit.');
+  f.profile.descriptions = 'team';
+  await f.show('other');
+  await f.show();
+  expect(sent()).not.toContain('Einstellung');
+});
+
 it.each([['de', /worauf sie warten.*letzter Agentenlauf/u], ['en', /what they are waiting for.*last agent run/u], ['fr', /attendent.*dernière exécution/u],
   ['zh-CN', /等待.*最近一次智能体运行/u], ['ru', /ожидают.*последн\S+ запуск/u]] as const)('names what the open cards wait for and their last run before sending (%s)', async (language, text) => {
   const f = await fixture('', true, undefined, language);
