@@ -114,6 +114,18 @@ it('shares without a question what the others can fetch, and asks to upload it f
   expect(studio.shareTeamProjectState).toHaveBeenCalledTimes(2); expect(said()).toContain('Neue Läufe starten jetzt von diesem Stand.');
 });
 
+it('never says that an uploaded state is missing while it is being shared', async () => {
+  let finish!: () => void;
+  studio.openTeamResult!.mockResolvedValue(look({ adopted: true, test: null }));
+  studio.teamAgentSetup!.mockResolvedValue({ kind: 'commit', canManage: true, commit: commit('a'), revision: 1, checkoutPath: '/project', localCommit: commit('c'), ready: true, uploaded: true });
+  studio.shareTeamProjectState!.mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve; }));
+  await show(); await press('Für alle freigeben');
+  expect(studio.shareTeamProjectState).toHaveBeenCalledOnce();
+  expect(said()).not.toContain('noch nicht hochgeladen'); expect(button('Für alle freigeben')?.disabled).toBe(true);
+  await act(async () => finish());
+  expect(said()).toContain('Neue Läufe starten jetzt von diesem Stand.');
+});
+
 it('leaves the last word about sharing to the person', async () => {
   studio.openTeamResult!.mockResolvedValue(look({ adopted: true, test: null }));
   studio.teamAgentSetup!.mockResolvedValue({ kind: 'commit', canManage: true, commit: commit('a'), revision: 1, checkoutPath: '/project', localCommit: commit('c'), ready: true, uploaded: false });

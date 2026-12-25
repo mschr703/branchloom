@@ -149,8 +149,11 @@ export function TeamResultAdoption({ target, name, declined, active, offline, on
   const share = (commit: string, sure = false) => run(step === 'done' ? 'checking' : 'sharing', async () => {
     if (!sure) {
       const now = (await window.studio.teamAgentSetup({ ...scope, upload: true })).uploaded;
-      setUploaded(now); setStep('share');
-      if (!now) { if (step === 'share') setError(t('Branchloom sieht den hochgeladenen Stand noch nicht. Hast du ihn aus diesem Projektordner hochgeladen?')); return; }
+      if (!now) {
+        setUploaded(now); setStep('share');
+        if (step === 'share') setError(t('Branchloom sieht den hochgeladenen Stand noch nicht. Hast du ihn aus diesem Projektordner hochgeladen?'));
+        return;
+      }
     }
     await window.studio.shareTeamProjectState({ ...scope, commit }); setShared({ done: true, commit }); setStep('done');
   });
