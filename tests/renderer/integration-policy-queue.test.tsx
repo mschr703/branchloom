@@ -107,9 +107,9 @@ describe('the line of a project', () => {
   });
 
   it('keeps the last known line and says what went wrong', async () => {
-    const view = await mount({ rows: [row()], api: { withdrawIntegration: vi.fn(async () => { throw Error('Pause the project queue before taking this card out of the line.'); }) } });
+    const view = await mount({ rows: [row()], api: { withdrawIntegration: vi.fn(async () => { throw Error('The queue is still working on this card.'); }) } });
     await act(async () => view.button('Nicht mehr vormerken')!.click());
-    expect(view.host.querySelector('[role=alert]')!.textContent).toMatch(/pausier/i);
+    expect(view.host.querySelector('[role=alert]')!.textContent).toContain('Die Automatik arbeitet noch an dieser Karte.');
     expect(view.host.querySelectorAll('.integration-queue-list li')).toHaveLength(1);
   });
 });

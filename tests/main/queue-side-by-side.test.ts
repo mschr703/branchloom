@@ -634,7 +634,7 @@ describe('what may not change while several cards run', () => {
       const runner = new SessionRunner(f.store, () => undefined, () => undefined);
       return () => runner.start({ cardId: f.id('Karte 4'), agentId: missing.id, prompt: 'Synthetic', mode: 'one-shot', cols: 80, rows: 24 });
     };
-    expect(byHand({ git: false })).toThrow('In der aktiven Projektwarteschlange läuft bereits ein Agent.');
+    expect(byHand({ git: false })).toThrow('Es arbeitet schon ein Agent, und die Automatik lässt immer nur einen laufen. Warte, bis er fertig ist, oder pausiere die Automatik.');
     // The next check already looks for the program.
     expect(byHand({})).toThrow('Agent executable or supported Node shim not found');
   }, TIME);

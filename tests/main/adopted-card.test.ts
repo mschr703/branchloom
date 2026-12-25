@@ -220,7 +220,7 @@ describe('the route of an adopted card', () => {
     git(f.store.cardWorktree(b)!.path, 'rebase', '-q', 'main');
     f.adopt(b);
     expect(f.store.projectQueue(f.projectId)).toMatchObject({ state: 'paused', activeWorkflowId: null,
-      pauseReason: 'Das Ergebnis der Karte ist im Projekt. Setze die Warteschlange für die nächste Karte fort.' });
+      pauseReason: 'Das Ergebnis der Karte ist im Projekt. Setze die Automatik für die nächste Karte fort.' });
   });
 });
 

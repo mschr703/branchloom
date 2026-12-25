@@ -122,7 +122,7 @@ const parts: Record<string, { content: ReactNode; steps: string[]; german: strin
   revision: { content: <ManualRevisionPanel cardId={card.id} />, steps: ['button', '.manual-revision-row .text-button'], german: ['Manuelle Zwischenänderungen', 'Diese manuelle Revision wurde schon übernommen.'] },
   integration: { content: <CardChanges card={card} running={false} round={0} areaRef={null} loading="" snapshot={{ cards: [card], queue: { state: 'paused' } } as unknown as ProjectSnapshot}
     onAdopted={nothing} onOpenCard={nothing} onDraft={nothing} onOpenPart={nothing}>{null}</CardChanges>, steps: [],
-    german: ['Diese Karte und main ändern dieselben Stellen.', 'Vom Agenten lösen lassen', 'Reihenfolge und Regeln · 2 vorgemerkt', 'Branches sind auseinander', 'Ergebnismappe · 1 übernommen, 2 offen', '2 gespeicherte Testläufe'] },
+    german: ['Diese Karte und das Projekt ändern dieselben Stellen.', 'Vom Agenten lösen lassen', 'Reihenfolge und Regeln · 2 vorgemerkt', 'Branches sind auseinander', 'Ergebnismappe · 1 übernommen, 2 offen', '2 gespeicherte Testläufe'] },
   record: { content: <SessionEvidencePanel sessions={[session]} archived={false} onOpenQa={nothing} />, steps: [],
     german: ['sauber', 'Tokenverbrauch unbekannt', '1 zugeordnete Browser-QA', '2 Auszüge aus dem Projektwissen', 'Weitere CLI-Dateizugriffe wurden nicht erfasst.'] },
   coverage: { content: <QaCoveragePanel snapshot={{ project: { id: 'project' }, cards: [card], columns: [], sessions: [] } as unknown as ProjectSnapshot} onOpenQaReport={nothing} />, steps: [],

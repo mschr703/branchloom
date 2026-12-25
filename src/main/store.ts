@@ -1034,7 +1034,7 @@ export class StudioStore {
     const queue = this.projectQueue(projectId), active = queueWorkflowIds(queue), rest = active.filter(id => id !== workflowId);
     if (rest.length === active.length) return;
     this.saveProjectQueue({ projectId, state: queue.state, templateWorkflowId: queue.templateWorkflowId, activeWorkflowId: null, activeWorkflowIds: rest,
-      pauseReason: queue.state !== 'paused' || rest.length ? queue.pauseReason : 'Das Ergebnis der Karte ist im Projekt. Setze die Warteschlange für die nächste Karte fort.' });
+      pauseReason: queue.state !== 'paused' || rest.length ? queue.pauseReason : 'Das Ergebnis der Karte ist im Projekt. Setze die Automatik für die nächste Karte fort.' });
   }
 
   /** Changes only which routes the queue is working on. */

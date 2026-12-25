@@ -4,6 +4,7 @@ import { basisFingerprint, basisSessionBlocker } from './worktree-basis-receipts
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import type { ExpectedMemberIntegration, IntegrationItem, IntegrationPolicy, IntegrationState } from '../shared/integration-queue';
+import { queueWorkflowIds } from '../shared/queue-cards';
 import { assertProjectCanStart } from './project-pause';
 import { mergeCardWorktree, reviewCardWorktree, worktreeRepositoryKey } from './git-worktree';
 import { assertTargetFree, discardAttempt, divergentIntegration, divergentPreviewToken, installDivergentIntegration, mergeDivergentIntegration } from './divergent-integration';
@@ -328,9 +329,12 @@ export function insertLocalIntegration(store: StudioStore, cardId: string, key: 
   return item(rowForCard(store, cardId)!);
 }
 
-/** A running queue decides about its own cards from this record. */
-const queueDecides = (store: StudioStore, row: Row) => store.projectQueue(row.project_id).state === 'running'
-  && !!store.db.prepare('SELECT 1 FROM queue_runs WHERE project_id = ? AND card_id = ?').get(row.project_id, row.card_id);
+/** A running queue still needs this record while it works on the card, for example for its test. A card it has finished or set aside waits for a person. */
+function queueWorksOn(store: StudioStore, row: Row): boolean {
+  const queue = store.projectQueue(row.project_id);
+  const flow = store.db.prepare('SELECT workflow_id FROM queue_runs WHERE project_id = ? AND card_id = ?').pluck().get(row.project_id, row.card_id) as string | undefined;
+  return queue.state === 'running' && flow !== undefined && queueWorkflowIds(queue).includes(flow);
+}
 
 /** Takes a card out of the line again. The card and the project stay as they are, and so does a merge somebody worked on. */
 export function withdrawIntegration(store: StudioStore, cardId: string): void {
@@ -342,7 +346,7 @@ export function withdrawIntegration(store: StudioStore, cardId: string): void {
     if (row.state === 'integrating') throw new Error('Integration is already completed or being reconciled.');
     if (store.db.prepare("SELECT 1 FROM integration_test_runs WHERE item_id = ? AND state = 'running'").get(row.id))
       throw new Error('An integration test is still running for this card.');
-    if (queueDecides(store, row)) throw new Error('Pause the project queue before taking this card out of the line.');
+    if (queueWorksOn(store, row)) throw new Error('The queue is still working on this card.');
     discardAttempt(store, cardId);
     store.db.prepare('DELETE FROM integration_items WHERE id = ?').run(row.id);
   }).immediate();
@@ -352,7 +356,7 @@ export function withdrawIntegration(store: StudioStore, cardId: string): void {
 export function releaseIntegration(store: StudioStore, cardId: string): boolean {
   return store.db.transaction(() => {
     const row = rowForCard(store, cardId);
-    if (!row || row.source_kind === 'member-transfer' || !['queued', 'ready', 'blocked'].includes(row.state) || queueDecides(store, row)) return false;
+    if (!row || row.source_kind === 'member-transfer' || !['queued', 'ready', 'blocked'].includes(row.state) || queueWorksOn(store, row)) return false;
     return store.db.prepare(`DELETE FROM integration_items WHERE id = ? AND NOT EXISTS (SELECT 1 FROM divergent_integration_attempts WHERE item_id = integration_items.id)
       AND NOT EXISTS (SELECT 1 FROM integration_test_runs WHERE item_id = integration_items.id) AND NOT EXISTS (SELECT 1 FROM integration_reviews WHERE item_id = integration_items.id)`)
       .run(row.id).changes > 0;

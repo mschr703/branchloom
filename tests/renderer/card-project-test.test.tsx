@@ -69,7 +69,7 @@ it('says why a command could not be chosen and keeps the choice as it was', asyn
   choose.mockRejectedValue(new Error('Pause the project queue or disable automatic integration before changing its npm test script.'));
   await show(check({ testable: null }));
   await pick('test');
-  expect(document.querySelector('[role=alert]')!.textContent).toBe('Pausiere die Projekt-Queue oder schalte die automatische Übernahme aus, bevor du ihr npm-Testskript änderst.');
+  expect(document.querySelector('[role=alert]')!.textContent).toBe('Pausiere die Automatik oder schalte die automatische Übernahme aus, bevor du ihr npm-Testskript änderst.');
   expect(document.querySelector('select')!.value).toBe('');
   expect(document.querySelector('select')!.disabled).toBe(false);
 });

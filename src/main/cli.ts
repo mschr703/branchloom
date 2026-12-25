@@ -413,7 +413,7 @@ export class SessionRunner {
       : runLaunchSettings(agent, launchSettings(this.store, card.id, agent), input);
     if (this.store.latestSession(card.id)?.state === 'running') throw new Error('An agent is already running for this card');
     if (this.store.projectQueue(project.id).state === 'running' && this.store.activeSessionForProject(project.id) && queueWidth(this.store, project.id).cards === 1) {
-      throw new Error('In der aktiven Projektwarteschlange läuft bereits ein Agent.');
+      throw new Error('Es arbeitet schon ein Agent, und die Automatik lässt immer nur einen laufen. Warte, bis er fertig ist, oder pausiere die Automatik.');
     }
     if (input.useWorktree === true && this.store.activeCommandTerminalForCard(card.id)) throw new Error('Im Karten-Worktree läuft noch ein Befehlsterminal. Zuerst stoppen.');
     if (input.useWorktree !== true && cardWorkspace(this.store.db, card.id)?.team) throw new Error(TEAM_BASE_OWN_FOLDER);

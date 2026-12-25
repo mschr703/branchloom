@@ -21,7 +21,7 @@ Im Reiter **Änderungen** steht oben eine Leiste mit genau einem nächsten Schri
 
 Das sind meist zwei Klicks, mit und ohne Test. Der zweite ist die Erklärung, die gezeigte Änderung geprüft zu haben, und die Freigabe. Er lässt sich erst nach einem Moment drücken, damit ein Doppelklick ihn nicht auslöst. Die Knöpfe für den Agenten legen nur einen Auftrag im Feld der Karte ab, gestartet wird er von Hand.
 
-**Abbrechen** stoppt einen laufenden Test und nimmt die Karte wieder aus der Reihe. Das Projekt und der Ordner der Karte bleiben, wie sie sind. Ein Ordner für die Zusammenführung verschwindet nur, wenn niemand darin gearbeitet hat. Bestätigung und Testergebnis dieses Versuchs gelten danach nicht mehr. Solange die Übernahme schon schreibt oder die laufende Projekt-Queue über die Karte entscheidet, geht das nicht.
+**Abbrechen** stoppt einen laufenden Test und nimmt die Karte wieder aus der Reihe. Das Projekt und der Ordner der Karte bleiben, wie sie sind. Ein Ordner für die Zusammenführung verschwindet nur, wenn niemand darin gearbeitet hat. Bestätigung und Testergebnis dieses Versuchs gelten danach nicht mehr. Das geht auch, während die Automatik läuft: Eine Karte, mit der sie fertig ist, wartet auf dich. Gesperrt ist es nur, solange die Übernahme schon schreibt oder die Automatik selbst noch an der Karte arbeitet, zum Beispiel an ihrem Test. Für **Vom Agenten lösen lassen** und **Selbst lösen** gilt dasselbe.
 
 Jede Karte geht für sich. Eine, die nicht weiterkommt, hält die anderen nicht auf.
 
@@ -31,7 +31,7 @@ Mit dem Übernehmen ist die Karte fertig. Das gilt für jeden Weg, also auch fü
 
 - **Spalte:** Die Karte geht in die Spalte für fertige Arbeit. Branchloom erkennt sie am Namen, etwa **Done**, **Erledigt** oder **Abgeschlossen**, sonst am Symbol „Fertig“. Hat das Board keine, nimmt Branchloom die letzte Spalte, solange dort kein Agent eingestellt ist und ihr Name nicht nach Arbeit, Ideen oder Ablage klingt. Passt auch die nicht, bleibt die Karte liegen und ist als erledigt markiert. Eine Karte, die schon weiter rechts liegt, bleibt dort.
 - **Ablauf:** Ein offener oder pausierter Workflow der Karte ist beendet und sagt „Mit dem Übernehmen beendet“. Wartete er nur noch auf den Blick eines Menschen, gilt dieser Schritt als bestätigt. Nicht gelaufene Schritte bekommen keinen erfundenen Beleg. Arbeitet der Workflow an mehreren Karten, geht er mit den anderen weiter.
-- **Wartende Karten:** Karten, die auf diese gewartet haben, sind frei. In einer laufenden Warteschlange beginnt die nächste von selbst.
+- **Wartende Karten:** Karten, die auf diese gewartet haben, sind frei. Läuft die Automatik, beginnt die nächste von selbst.
 - **Zurückziehen:** Wer die Karte nach links zieht, öffnet sie wieder, und wartende Karten warten wieder. Der Code bleibt im Projekt, das ändert nur Git.
 
 Liegen bleibt eine Karte, an der gerade ein Agent arbeitet, die nach der Übernahme schon jemand verschoben oder neu gestartet hat, oder deren Spalte eine Pflichtprüfung verlangt, die noch fehlt. Die Übernahme selbst gilt trotzdem.
