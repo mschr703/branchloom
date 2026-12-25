@@ -20,7 +20,7 @@ import { projectPauseRequested } from './project-pause';
 import { queueKeepsAlone } from './queue-width';
 import { assertSafeModelContext } from './sensitive-content';
 import type { StudioStore } from './store';
-import { confirmTaskRevision } from './task-revisions';
+import { ASKED_IN_CONVERSATION, confirmTaskRevision } from './task-revisions';
 import { suspiciousTeamPlanText } from './team-plan-snapshot';
 import { openWorkflowRound, workflowRoundGeneration } from './workflow-round-ledger';
 import { localProject } from './worktree-basis';
@@ -362,7 +362,7 @@ export function sendCardMessage(store: StudioStore, runner: Runner, input: SendC
       if (description.length > 6000) throw new Error('The saved description and change exceed 6000 characters. Edit the task revision instead.');
       assertSafeModelContext([{ field: 'Title', text: card.title }, { field: 'Description', text: description }]);
       const updated = confirmTaskRevision(store, { projectId: card.projectId, cardId: card.id, title: card.title, description,
-        reason: 'Change requested in the card conversation.', expectedContentRevision: revision });
+        reason: ASKED_IN_CONVERSATION, expectedContentRevision: revision });
       // The description only gained this wish. Earlier messages still belong to it.
       store.db.prepare('UPDATE card_conversation_turns SET task_hash=? WHERE card_id=? AND task_hash=?')
         .run(cardTextHash(card.title, description), card.id, cardTextHash(card.title, card.description));

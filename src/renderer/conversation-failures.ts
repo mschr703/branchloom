@@ -42,6 +42,7 @@ export const conversationFailure = {
   'Invalid project chat recipient': damaged,
   'Invalid project chat basis': damaged,
   'Invalid project chat goal': damaged,
+  'Invalid project chat rules': damaged,
   'Invalid project chat sources': damaged,
   'Invalid project chat source': damaged,
   'Invalid project chat source kind': damaged,

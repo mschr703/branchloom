@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { MAX_CHAT_SOURCES, ORGANIZE_GOAL_LIMIT, ORGANIZE_IDEAS_LIMIT, chatOverviews, projectChatBases } from '../shared/project-chat';
 import type { ChatOverview, ChatSource, ProjectChatBasis, ProjectChatThread, ProjectChatThreadInput, ProjectChatThreadSummary, ProjectChatTurn, SaveProjectChatThreadInput } from '../shared/project-chat';
+import { RULES_FOUND } from '../shared/rule-suggestions';
 import { scanModelContext } from './sensitive-content';
 import type { StudioStore } from './store';
 
@@ -56,11 +57,14 @@ function validatedTurns(value: unknown): ProjectChatTurn[] {
     if (turn.organizeFrom !== undefined && turn.organizeFrom !== 'ideas') throw new Error('Invalid project chat goal');
     if (turn.organizeIds !== undefined && (!Array.isArray(turn.organizeIds) || turn.organizeIds.length > ORGANIZE_IDEAS_LIMIT)) throw new Error('Invalid project chat goal');
     const organizeIds = (turn.organizeIds as unknown[] | undefined)?.map(id => string(id, 160, 'project chat goal')) ?? [];
+    if (turn.rules !== undefined && (!Array.isArray(turn.rules) || turn.rules.length > RULES_FOUND)) throw new Error('Invalid project chat rules');
+    const rules = (turn.rules as unknown[] | undefined)?.map(id => string(id, 160, 'project chat rules')) ?? [];
     return { role, text, sources: (turn.sources as unknown[] | undefined)?.map(source) ?? [],
       ...(typeof turn.recipientKey === 'string' && { recipientKey: turn.recipientKey }),
       ...(turn.basis !== undefined && { basis: turn.basis as ProjectChatBasis }), ...(turn.unproven === true && { unproven: true as const }),
       ...((turn.overview as ChatOverview[] | undefined)?.length && { overview: turn.overview as ChatOverview[] }),
       ...(organize && { organize, ...(turn.organizeFrom && { organizeFrom: 'ideas' as const, ...(organizeIds.length && { organizeIds }) }) }),
+      ...(rules.length && { rules }),
       indexedAt: optionalString(turn.indexedAt ?? null, 60, 'project chat index date') };
   });
 }

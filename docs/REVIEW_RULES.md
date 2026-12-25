@@ -1,6 +1,6 @@
 # Projektregeln
 
-Regeln entstehen aus deinen Kommentaren in Reviews oder aus dem [Startpaket](STARTER_PACK.md).
+Regeln entstehen aus deinen Kommentaren in Reviews, aus dem [Startpaket](STARTER_PACK.md) oder daraus, dass du einen Agenten oder den Manager [korrigierst](#vorschläge-aus-korrekturen).
 
 1. Einen Planvorschlag oder eine Karte mit Code-Diff öffnen und einen konkreten Kommentar speichern.
 2. Am Kommentar **Als Projektregel übernehmen** klicken. Branchloom übernimmt den gespeicherten Kommentartext mit Planzeile beziehungsweise Dateipfad und Diff-Zeile als Quelle. Der Klick startet keinen Agenten. Danach steht am Kommentar, dass er eine Projektregel ist.
@@ -15,4 +15,25 @@ Regeln entstehen aus deinen Kommentaren in Reviews oder aus dem [Startpaket](STA
 
 Regeln sind durch den Nutzer bestätigter Projektkontext. Sie ändern keine CLI-Berechtigungen und werden nicht an bereits laufende Agenten gesendet. Ein Kommentar aus einem anderen Projekt lässt sich nicht übernehmen. Der Kommentar bleibt unverändert, wenn die Regel später bearbeitet oder entfernt wird. Diff- oder Plan-Kommentare werden nicht automatisch zu Regeln. Regeln aus dem Startpaket haben keinen Kommentar als Quelle, an ihnen steht **Startpaket**.
 
-Eine automatische Wiederholungserkennung ist offen. Ein älterer Teamserver nimmt Regeln noch nicht auf, sie bleiben dann auf dem Gerät des Owners. Die Regeln sind nicht Teil des reduzierten Projektpakets; für eine vollständige Sicherung muss der lokale Branchloom-Datenordner gesichert werden.
+## Vorschläge aus Korrekturen
+
+Sagst du einem Agenten, was dir an seiner Arbeit nicht passt, kann Branchloom daraus eine kurze Regel fürs ganze Projekt vorschlagen, zum Beispiel „Preise stehen immer in Euro“. Darunter stehen deine eigenen Worte, auf denen sie beruht.
+
+Ein Vorschlag kann entstehen aus
+
+- einer Nachricht an der Karte oder dem Text, mit dem du einen weiteren Lauf startest,
+- einem Kommentar zu den Änderungen,
+- dem Grund, den du beim Ändern des Auftrags nennst,
+- einer Nachricht an den Manager im privaten Projektgespräch.
+
+Antworten auf Fragen von Agenten zählen nicht dazu, und ein erster Lauf auch nicht, denn dort gibt es noch nichts zu korrigieren.
+
+Ein Vorschlag ist nur ein Entwurf. **Übernehmen** macht ihn zur Projektregel, **Ändern** lässt dich den Satz vorher umschreiben, **Verwerfen** legt ihn weg, und er kommt nicht wieder. Er steht dort, wo du gerade bist: an der Karte im Reiter **Agent**, unter der Antwort des Managers, unter **Entscheidungen** und bei den Projektregeln. Dort zählt er nicht als offene Entscheidung, weil er nichts aufhält. Übernommene Regeln tragen **Aus deiner Korrektur** und deine Worte als Herkunft. Ab dann bekommen sie neue Agenten beim Start und der Manager im privaten Gespräch. In diesem Gespräch gelten dieselben Grenzen wie beim Kartenstart.
+
+Dafür startet kein eigener Lauf und keine eigene Anfrage. Ein Lauf, der mit einer Korrektur beginnt, bekommt eine Bitte von wenigen Sätzen mit, in einem Gespräch mit Claude Code nur einmal. Der Manager nennt die Regel in der Antwort, die er ohnehin gibt. In der Vorschau vor dem Start steht dieser Teil als **Bitte um Regelvorschläge**.
+
+Branchloom glaubt dem Agenten nicht einfach. Stehen die genannten Worte nicht wörtlich in deinem Text, gibt es keinen Vorschlag. Dasselbe gilt für Regeln, die es schon gibt, und für Texte, die nach Zugangsdaten oder privaten Pfaden aussehen. Ein Lauf oder eine Antwort bringt höchstens zwei Vorschläge. Je Projekt bleiben höchstens zehn offen, der älteste weicht. In einem Terminal liest Branchloom nicht mit. Dort kann ein Agent die Regel über dasselbe lokale Werkzeug melden wie [Rückfragen](AGENT_QUESTIONS.md).
+
+Vorschläge liegen nur auf diesem Gerät. In einem Projekt, das mit einem Team geteilt ist, entstehen auf diesem Weg keine.
+
+Branchloom erkennt nicht, ob sich zwei verschieden formulierte Regeln widersprechen oder dasselbe meinen. Ein älterer Teamserver nimmt Regeln noch nicht auf, sie bleiben dann auf dem Gerät des Owners. Die Regeln sind nicht Teil des reduzierten Projektpakets; für eine vollständige Sicherung muss der lokale Branchloom-Datenordner gesichert werden.

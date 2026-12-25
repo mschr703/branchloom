@@ -132,7 +132,7 @@ label.agent-question-choice { cursor: pointer; }
 .own-decision textarea { resize: vertical; min-height: 62px; }
 .own-decision > div { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
 .own-decision p { flex: 1 1 320px; margin: 0; color: var(--muted); font-size: 13px; line-height: 1.45; }
-.decision-page .own-decision-saved { margin: 16px 0; }
+.decision-page :is(.own-decision-saved, .rule-suggestions) { margin: 16px 0; }
 @media (prefers-reduced-motion: no-preference) { .own-decision { animation: decision-quiet-enter 160ms ease-out; } }
 .global-team-requests { margin: 0 0 24px; padding-top: 16px; border-top: 1px solid var(--border); }
 .global-team-requests-head { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 10px 20px; }

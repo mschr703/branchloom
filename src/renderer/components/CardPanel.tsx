@@ -1,5 +1,6 @@
 import { CardAgentSettings } from './CardAgentChoice';
 import { RunAgentChoice, useRunSettings } from './RunAgentChoice';
+import { RuleSuggestions } from './RuleSuggestions';
 import { terminalSetup } from '../../shared/claude-setup';
 import { CardStudioChoice } from './RobloxStudio';
 import { worksAlone } from '../../shared/agent-run-rights';
@@ -820,6 +821,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
           </> },
           { id: 'agent', label: board('agent'), icon: Bot, live: hasRunningSession ? heldRunLabel(language, overviewSession!) ?? board('agentRunning') : undefined, content: <div className="card-part">
             {talkArea}
+            {!card.archivedAt && <RuleSuggestions key={`rules-${card.id}`} projectId={card.projectId} cardId={card.id} stamp={sessions[0] && `${sessions[0].id} ${sessions[0].state}`} />}
             {/* The run in progress comes first. Without one the start does. */}
             {hasRunningSession ? [runArea, startArea] : [startArea, runArea]}
           </div> },

@@ -31,6 +31,7 @@ import { mentionsBoard } from './chat-board-context';
 import { ProjectChatInfo } from './ProjectChatInfo';
 import { CardCaptureCompare } from './ProjectResultCaptures';
 import { ProjectPlanningButton } from './ProjectPlanning';
+import { RuleSuggestions } from './RuleSuggestions';
 import { ManagerPrompts, useManagerPromptChoice } from './ManagerPrompts';
 import { ManagerNews, ManagerWatchButton, ManagerWatchPanel, useManagerWatch, type WatchDraft } from './ManagerWatch';
 import { managerWatchText } from './manager-watch-language';
@@ -63,7 +64,7 @@ interface Props {
   focusCard?: { cardId: string; token: number } | null;
 }
 
-interface ConversationTurn extends DraftTurn, ProjectChatFinding { sources?: ChatSource[]; indexedAt?: string | null; restored?: boolean; recipientKey?: string }
+interface ConversationTurn extends DraftTurn, ProjectChatFinding { sources?: ChatSource[]; indexedAt?: string | null; restored?: boolean; recipientKey?: string; rules?: string[] }
 interface ChatIdeaDraft { answer: IdeaReply; title: string; body: string;
   category: IdeaCategory; turns: DraftTurn[]; createToken: string; saveAttempted: boolean }
 interface Proposal { draft: ProjectChatSuggestion; reply: ProjectChatReply; request: string }
@@ -325,6 +326,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
         { role: 'assistant', text: answer.answer, sources: answer.sources, indexedAt: answer.index.indexedAt,
           ...(answer.basis && { basis: answer.basis }), ...(answer.unproven && { unproven: true }), ...(answer.overview && { overview: answer.overview }), ...(answer.organize && { organize: answer.organize }),
           ...(answer.organizeFrom && { organizeFrom: answer.organizeFrom }), ...(answer.organizeIds && { organizeIds: answer.organizeIds }),
+          ...(answer.rules?.length && { rules: answer.rules.map(({ id }) => id) }),
           ...(receiver && { recipientKey: receiver.key }) }];
       setTurns(completed);
       setReply(answer);
@@ -532,6 +534,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
                 className="secondary-button small" disabled={busy} onApplied={onPlanApplied} />
                 : <small role="status">{t.organizeOffline}</small>}
             </div>}
+            {turn.role === 'assistant' && turn.rules?.length ? <RuleSuggestions projectId={projectId} ids={turn.rules} /> : null}
           </article></Fragment>) : !ideaDraft && !draft && !watch.count ? <div className="project-chat-empty">
             <h3>{phrase('Frag deinen Manager')}</h3>
             <p><LockKeyhole size={13} aria-hidden="true" />{t.privateHint}</p>

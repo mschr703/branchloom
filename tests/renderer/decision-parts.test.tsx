@@ -41,6 +41,16 @@ it('says once that nothing is open instead of once in every part', async () => {
   expect(host.querySelector<HTMLElement>('.agent-questions')!.hidden).toBe(true);
 });
 
+it('lets a suggested rule stand instead of saying that nothing is open', async () => {
+  const onOpenCard = vi.fn();
+  api({ ruleSuggestions: vi.fn(async () => [{ id: 'r', projectId: 'p', body: 'Knöpfe sind rund.', words: 'mach sie rund', source: 'message', cardId: 'c', cardTitle: 'Shop', createdAt: date }]) });
+  await inbox({ onOpenCard }); await settle();
+  expect(block()).toHaveLength(0);
+  expect(host.querySelector('.rule-suggestions')!.textContent).toContain('Knöpfe sind rund.');
+  await click('Shop');
+  expect(onOpenCard).toHaveBeenCalledWith('c');
+});
+
 it('waits in one line until every part has answered', async () => {
   let answer!: (items: unknown[]) => void;
   api({ agentQuestions: vi.fn(() => new Promise(done => { answer = done; })) });

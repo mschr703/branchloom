@@ -6,7 +6,7 @@ import type { ColumnEffort } from './types';
 /** Everything a card can hand to an agent at the start, in the order of the text. */
 export const startPartIds = ['title', 'area', 'description', 'pictures', 'creations', 'conversation', 'own-task', 'criteria', 'stage', 'rework', 'team-answer', 'next-step', 'split',
   'predecessors', 'missing-code', 'previous', 'change', 'handoff', 'findings', 'answers', 'references', 'blocks', 'rules', 'repository', 'role', 'skills', 'design', 'style', 'wireframe', 'api-contract', 'components',
-  'whiteboard', 'memory', 'team', 'review', 'tools', 'report'] as const;
+  'whiteboard', 'memory', 'team', 'review', 'corrections', 'tools', 'report'] as const;
 export type StartPartId = typeof startPartIds[number];
 
 /** Parts a person may leave out for one start. Everything else belongs to the task itself. */

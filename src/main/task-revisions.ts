@@ -113,6 +113,9 @@ export function currentTaskRevision(store: StudioStore, cardId: string): TaskRev
   return row.to_title === card.title && row.to_description === card.description ? revision(row) : null;
 }
 
+/** The reason of a change that came out of the conversation on the card. The person did not write it. */
+export const ASKED_IN_CONVERSATION = 'Change requested in the card conversation.';
+
 /** Why the task is not what an earlier run knew, oldest reason first. The new text itself is already on the card.
  * A run of a team member counts like one on this device: it knows the revisions its own card revision contains. */
 export function taskChangeReasons(store: StudioStore, cardId: string): string[] {

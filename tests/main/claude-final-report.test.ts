@@ -11,6 +11,7 @@ import { cardNeeds, changeNeeds } from '../../src/main/card-needs';
 import { changeCreations } from '../../src/main/creations';
 import { runHandoffs } from '../../src/main/run-handoff';
 import { cardProof } from '../../src/main/run-proof';
+import { openRuleSuggestions } from '../../src/main/rule-suggestions';
 import { StudioStore } from '../../src/main/store';
 import { localRunEvidence } from '../../src/main/local-session-report';
 import { earlierTeamRun } from '../../src/main/team-shared-runs';
@@ -34,11 +35,12 @@ function fixture(says: { answer?: string; note?: string; code?: number; waits?: 
   writeFileSync(join(repo, 'plan.md'), 'Beds\n');
   git(repo, 'init', '-q'); git(repo, 'add', '.'); git(repo, 'commit', '-qm', 'Baseline');
   const { answer = report, note = '', code = 0, waits = false } = says;
-  writeFileSync(script, `if (process.argv[2] === '--version') { console.log('2.1.357 (Claude Code)'); process.exit(0); }
+  const play = (answer: string) => writeFileSync(script, `if (process.argv[2] === '--version') { console.log('2.1.357 (Claude Code)'); process.exit(0); }
     process.stdout.write(${JSON.stringify(answer)});
     process.stderr.write(${JSON.stringify(note)});
     process.exitCode = ${code};
     ${waits ? 'setInterval(() => undefined, 1_000);' : ''}`);
+  play(answer);
   vi.spyOn(launchers, 'resolveAgentLauncher').mockReturnValue({ executable: process.execPath, prefixArgs: [script] });
   const store = new StudioStore(join(root, 'studio.sqlite'));
   cleanup.push(() => store.close());
@@ -52,7 +54,7 @@ function fixture(says: { answer?: string; note?: string; code?: number; waits?: 
   const input = { cardId: card.id, agentId: claude.id, mode: 'one-shot' as const };
   const settled = (count = 1) => vi.waitFor(() => expect(released).toBeGreaterThanOrEqual(count), { interval: 50 });
   const run = async () => { const { id } = runner.start(input); await settled(); return store.session(id); };
-  return { store, project, columns, card, claude, runner, input, run, settled,
+  return { store, project, columns, card, claude, runner, input, run, settled, play,
     handoffs: () => runHandoffs(store, { projectId: project.id, cardId: card.id }), useEngine: (next: WorkflowEngine) => { engine = next; return next; } };
 }
 
@@ -123,6 +125,22 @@ describe('the report of Claude Code in a run nobody watches', () => {
     expect(f.handoffs()[0]!.notes).toEqual({ new: long, use: 'harvestDay(bed)', checked: 'npm test, 12 passed', open: 'empty beds' });
     const kept = JSON.stringify(f.store.db.prepare('SELECT * FROM session_local_reports').all());
     for (const words of ['Missing:', 'Proof', 'nobody tried it']) expect(kept).not.toContain(words);
+  });
+
+  it('takes a rule out of the same list once the person has corrected the agent', async () => {
+    const says = (rule: string) => report.replace('**Handoff**', `Proof\nThe beds know their day | shown | command npm test | 12 passed\n${rule}Missing: sound | Explosion | src/boss.ts\nEmpty beds stay empty | open | nobody tried it\n\n**Handoff**`);
+    const f = fixture({ answer: says('') }), creationId = randomUUID();
+    changeCreations(f.store, f.project.id, { action: 'keepCreation', creationId, kind: 'icon', name: 'Goldmünze', svg: '<svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="28"/></svg>' });
+    changeCreations(f.store, f.project.id, { action: 'hangCreation', creationId, cardId: f.card.id, on: true });
+    await f.run();
+    f.play(says('Rule: Tage stehen immer als Datum da. | Tage immer als Datum\n'));
+    const { id } = f.runner.start({ ...f.input, directCardStart: true, prompt: 'Bitte die Tage immer als Datum zeigen.' });
+    await f.settled(2);
+    expect(openRuleSuggestions(f.store, f.project.id)).toMatchObject([{ body: 'Tage stehen immer als Datum da.', words: 'Tage immer als Datum' }]);
+    expect(cardProof(f.store, f.card.id)?.points).toMatchObject([{ text: 'The beds know their day' }, { text: 'Empty beds stay empty', state: 'open' }]);
+    expect(cardNeeds(f.store, f.card.id)).toMatchObject([{ kind: 'sound', name: 'Explosion', reported: true }]);
+    expect(f.handoffs()[0]!.notes).toEqual({ new: long, use: 'harvestDay(bed)', checked: 'npm test, 12 passed', open: 'empty beds' });
+    expect(JSON.stringify(f.store.db.prepare('SELECT * FROM session_local_reports WHERE session_id = ?').all(id))).not.toContain('Rule:');
   });
 
   it('keeps what was missing when the run fails', async () => {

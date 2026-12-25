@@ -94,6 +94,7 @@ export const taskToolMessages = {
   'Review-Kommentar gehört nicht zu diesem Projekt.': ['The review comment does not belong to this project.', 'Le commentaire de revue n’appartient pas à ce projet.', '审查评论不属于此项目。', 'Комментарий проверки не относится к этому проекту.'],
   'Maximal 30 Projektregeln. Alte Regeln zuerst entfernen.': ['At most 30 project rules. Remove old rules first.', '30 règles de projet au maximum. Supprimez d’abord les anciennes.', '最多 30 条项目规则。请先移除旧规则。', 'Не более 30 правил проекта. Сначала удалите старые.'],
   'Ungültige Projektregel.': ['Invalid project rule.', 'Règle de projet non valide.', '项目规则无效。', 'Недопустимое правило проекта.'],
+  'Dieser Vorschlag ist nicht mehr offen.': ['This suggestion is no longer open.', 'Cette proposition n’est plus ouverte.', '此建议已不再待处理。', 'Это предложение уже закрыто.'],
   'Projektregel nicht gefunden.': ['Project rule not found.', 'Règle de projet introuvable.', '找不到项目规则。', 'Правило проекта не найдено.'],
   'Keine Regeländerung angegeben.': ['No change to the rule was given.', 'Aucune modification de règle indiquée.', '未指定规则更改。', 'Изменение правила не указано.'],
   'Ungültiger Regelstatus.': ['Invalid rule status.', 'État de règle non valide.', '规则状态无效。', 'Недопустимый статус правила.'],

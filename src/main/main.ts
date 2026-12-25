@@ -228,6 +228,7 @@ import { agentQuestionDecisionCount, agentQuestions, answerAgentQuestions } from
 import { globalInboxItems } from './global-inbox';
 import { acceptReviewedPlan, createPlanComment, listPlanComments, listReviewedPlans, reviseReviewedPlan, saveReviewedPlan } from './plan-review';
 import { addStarterRules, createReviewRuleFromComment, deleteReviewRule, listReviewRules, updateReviewRule } from './review-rules';
+import { decideRuleSuggestion, openRuleSuggestions } from './rule-suggestions';
 import { reviewCardWorktreeConflicts, reviewProjectConflicts } from './conflict-radar';
 import { basisResumeRestrictions } from './worktree-basis-receipts';
 import { advanceCardBasis, reviewCardBasis } from './worktree-basis-update';
@@ -2424,6 +2425,8 @@ function installIpc(): void {
   bind('addStarterRules', (input: Parameters<StudioAPI['addStarterRules']>[0]) => addStarterRules(db, input));
   bind('updateReviewRule', (input: Parameters<StudioAPI['updateReviewRule']>[0]) => updateReviewRule(db, input));
   bind('deleteReviewRule', (input: Parameters<StudioAPI['deleteReviewRule']>[0]) => deleteReviewRule(db, input));
+  bind('ruleSuggestions', (projectId: string) => openRuleSuggestions(db, projectId));
+  bind('decideRuleSuggestion', (input: Parameters<StudioAPI['decideRuleSuggestion']>[0]) => decideRuleSuggestion(db, input));
   bind('reviewCardConflicts', (cardId: string) => reviewCardWorktreeConflicts(db, cardId));
   bind('reviewProjectConflicts', (projectId: string) => reviewProjectConflicts(db, projectId));
   bind('integrationQueue', (projectId: string) => integrationQueue(db, projectId));
@@ -7672,9 +7675,9 @@ else if (ownsSharedProfile) app.whenReady().then(async () => {
   projectStaticPreviewManager = new ProjectStaticPreviewManager(store);
   agentCardMetadataBridge = new AgentCardMetadataBridge(store, (sessionId, cardId, kind) => {
     if (window && !window.isDestroyed()) window.webContents.send('studio:session-event', {
-      sessionId, cardId, type: 'state', data: kind === 'question' ? 'Agent question recorded' : kind === 'handoff' ? 'Handoff recorded' : 'Card metadata updated', state: 'running',
+      sessionId, cardId, type: 'state', data: kind === 'question' ? 'Agent question recorded' : kind === 'handoff' ? 'Handoff recorded' : kind === 'rules' ? 'Rule suggested' : 'Card metadata updated', state: 'running',
     } satisfies SessionEvent);
-  }, 0, (error) => console.error('[Branchloom] optional agent card metadata bridge unavailable', error), (sessionId, found) => runner?.noteMissing(sessionId, found));
+  }, 0, (error) => console.error('[Branchloom] optional agent card metadata bridge unavailable', error), (sessionId, found) => runner?.noteMissing(sessionId, found), (sessionId, found) => runner?.noteRules(sessionId, found) ?? 0);
   void agentCardMetadataBridge.start().catch(() => undefined);
   agentBrowserBridge = new AgentBrowserBridge(store, inspectAgentBrowserPage);
   agentBrowserBridge.setLiveBrowser(new AgentBrowserLive());

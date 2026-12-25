@@ -26,12 +26,14 @@ import { askManager } from './manager-call';
 import { proofLines } from './run-proof';
 import { boardPrompt, correctionFor, GENERAL_KNOWLEDGE, HOW_TO_TALK, INFO_OR_TASK, languageReminder, NO_ACTION, organizeGoal, organizeRule, replyLanguage, sourceKey, today, withTitles } from './manager-prompt';
 import { changeFields, changeFrom, changeRule, NO_CHANGE, openChange, openChangeRule, readCardChange } from './chat-card-change';
+import { managerRules, NO_RULE, ruleFields, ruleRule, suggestedRules } from './chat-rules';
+import { suggestRules } from './rule-suggestions';
 import { HOW_TO_DRAW, sketchFields } from './chat-sketch';
 import { conversationScope, mentionsCode, unprovenText, withoutGeneralLabel, type ChatScope } from './project-chat-scope';
 
 const schema = {
   type: 'object', additionalProperties: false,
-  required: ['answer', 'basis', 'citedSourceIds', 'organizeGoal', 'suggestionKind', 'suggestionTitle', 'suggestionBody', 'suggestionSteps', ...Object.keys(sketchFields), ...Object.keys(changeFields), ...Object.keys(organizeFields)],
+  required: ['answer', 'basis', 'citedSourceIds', 'organizeGoal', 'suggestionKind', 'suggestionTitle', 'suggestionBody', 'suggestionSteps', ...Object.keys(sketchFields), ...Object.keys(changeFields), ...Object.keys(organizeFields), ...Object.keys(ruleFields)],
   properties: {
     answer: { type: 'string' },
     basis: { type: 'string', enum: [...projectChatBases] },
@@ -44,6 +46,7 @@ const schema = {
     ...sketchFields,
     ...changeFields,
     ...organizeFields,
+    ...ruleFields,
   },
 };
 
@@ -241,11 +244,11 @@ function generalPrompt(turns: ProjectChatInput['turns'], language: ProjectChatIn
     replyLanguage('the last user message', language), HOW_TO_TALK, today(),
     'You have not received anything about the project of this person. Never claim anything about it, its implementation, status or actions.',
     'Use basis talk for greetings, thanks and ordinary conversation and basis general for explanations and ideas. Use basis missing when a helpful answer needs the cards of this project. The app then hands them to you and asks again.', GENERAL_KNOWLEDGE,
-    'Leave citedSourceIds, suggestionSteps, suggestionBoxes and suggestionLines empty, suggestionKind none, and organizeGoal, suggestionTitle and suggestionBody empty.', NO_CHANGE, NO_IDEAS,
+    'Leave citedSourceIds, suggestionSteps, suggestionBoxes and suggestionLines empty, suggestionKind none, and organizeGoal, suggestionTitle and suggestionBody empty.', NO_CHANGE, NO_IDEAS, NO_RULE,
     NO_ACTION, languageReminder('the last user message'), `Conversation: ${JSON.stringify(turns.map(({ role, text }) => ({ role, text })))}`].join('\n\n');
 }
 
-/** Explicit read-only discussion. No card, workflow, canvas item or repository file is written. */
+/** Explicit read-only discussion. No card, workflow, canvas item or repository file is written, only the draft of a rule that the person decides about. */
 export async function discussProject(store: StudioStore, input: ProjectChatInput, execute: PlannerExecutor = executePlanner, settings: () => Promise<MissingSetting[]> = async () => []): Promise<ProjectChatReply> {
   // A scoped question is independent of the private transcript, including older long replies.
   const given = input.run !== undefined && Array.isArray(input.turns) ? input.turns.slice(-1) : input.turns;
@@ -268,7 +271,8 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
       let problem: string;
       try {
         const result = parseReply(raw, evidence, unproven);
-        if (!result.problem || attempt) return result.reply;
+        // Its form has been checked above. A rule is only looked at once the answer stands.
+        if (!result.problem || attempt) return { ...result.reply, found: suggestedRules((JSON.parse(raw) as { suggestedRules?: unknown }).suggestedRules) };
         problem = result.problem;
       } catch (reason) {
         if (attempt) throw reason;
@@ -282,7 +286,7 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
   if (input.run === undefined && conversation.scope === 'general' && !sketch) {
     const recent = turns.slice(conversation.from);
     assertSafeModelContext(recent.map((turn, index) => ({ field: `Conversation turn ${index + 1}`, text: turn.text })));
-    const reply = await answered(generalPrompt(recent, input.language), { sources: [], scope: 'general' });
+    const { found: _, ...reply } = await answered(generalPrompt(recent, input.language), { sources: [], scope: 'general' });
     if (reply.basis !== 'missing') return { ...reply, index: projectMemoryIndexStatus(store, input.projectId), supplied: { messages: recent.length, items: [] } };
   }
 
@@ -310,7 +314,7 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
       boardColumn: card ? snapshot?.columns.find(column => column.id === card.columnId)?.name ?? null : null };
   });
   // The plan texts of a team project follow other rules, and there nobody looks yet.
-  const watched = own ? watchPrompt(store, input.projectId) : [];
+  const watched = own ? watchPrompt(store, input.projectId) : [], rules = own ? managerRules(store, input.projectId) : [];
   assertSafeModelContext([
     { field: 'Project name', text: project.name },
     ...turns.map((turn, index) => ({ field: `Conversation turn ${index + 1}`, text: turn.text })),
@@ -343,11 +347,12 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
       ...(happened ? recentPrompt(happened) : []),
       'When the person asks for a new card, note or plan, fill suggestionKind task or canvas with a finished draft they can edit. Do not claim that it was saved or started, and do not suggest a new card when an existing one already covers it. Use suggestionKind none when no useful suggestion follows.',
       ...(change ? [openChangeRule] : []),
+      ...rules, ...(own ? [ruleRule] : [NO_RULE]),
       changeable ? changeRule : 'A single card of this shared project is changed on the card itself, not here. ' + NO_CHANGE,
       'Draw with suggestionKind canvas when the person asks for a flow, a structure, a diagram or a sketch of several parts. ' + HOW_TO_DRAW +
         ', keep suggestionBody to one or two sentences and suggestionSteps empty. The app places the boxes, and the person compares the sketch on the whiteboard before anything is saved. Leave both lists empty for a card or a single note.',
       ...(sketch ? ['Current sketch is the open draft of this conversation. When the person wants it changed, return the complete corrected sketch, keep what they did not mention and answer in one sentence what is different. Otherwise use suggestionKind none.'] : []),
-    ] : ['Leave organizeGoal empty and use suggestionKind none.', NO_CHANGE, NO_IDEAS]),
+    ] : ['Leave organizeGoal empty and use suggestionKind none.', NO_CHANGE, NO_IDEAS, NO_RULE]),
     NO_ACTION,
     `Project: ${JSON.stringify(project.name)}`,
     ...(mentionsCode([question.text, ...conversation.questions.slice(-2)]) ? [codeState(index)] : []),
@@ -357,7 +362,7 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
     languageReminder('the last user message'),
     `Conversation: ${JSON.stringify(turns.map(({ role, text }) => ({ role, text })))}`,
   ].join('\n\n');
-  const reply = await answered(prompt, { sources: detailed, board, ideas, agents: Boolean(agents || missing.length), happened, scope, run: input.run !== undefined, changeable });
+  const { found, ...reply } = await answered(prompt, { sources: detailed, board, ideas, agents: Boolean(agents || missing.length), happened, scope, run: input.run !== undefined, changeable });
   if (input.run !== undefined) {
     const current = projectRunSources(store, input.projectId, input.run).sources[0];
     if (!current || current.cardId !== sources[0]?.cardId || current.sessionId !== sources[0]?.sessionId)
@@ -367,7 +372,9 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
   const listed = [...board?.hits.values() ?? []].filter(hit => !known.has(sourceKey(hit)));
   const columns = new Map(board?.rows.map(row => [board.hits.get(row.id)!.sourceId, row.column]));
   const totalCards = board && board.total > board.rows.length ? board.total : undefined;
-  return { ...reply, index, supplied: { messages: turns.length, ...(totalCards !== undefined && { totalCards }),
+  // Only what the person has just written counts. An earlier message had its own answer.
+  const suggested = own ? suggestRules(store, { projectId: input.projectId, cardId: null, sessionId: null }, found, [{ source: 'manager', text: question.text }]) : [];
+  return { ...reply, ...(suggested.length && { rules: suggested }), index, supplied: { messages: turns.length, ...(totalCards !== undefined && { totalCards }),
     items: [...detailed.map((hit, i) => ({ ...hit, column: context[i]!.boardColumn })), ...listed.map(hit => ({ ...hit, column: columns.get(hit.sourceId) ?? null })),
       ...[...ideas?.hits ?? []].map(([id, hit]) => ({ ...hit, column: ideas!.rows.find(row => row.id === id)?.list ?? null }))] } };
 }

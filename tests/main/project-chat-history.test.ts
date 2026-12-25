@@ -89,6 +89,17 @@ describe('local project conversation history', () => {
     } finally { store.close(); }
   });
 
+  it('keeps which rules an answer suggested, without their text', () => {
+    const { store, project } = fixture();
+    const save = (rules: unknown) => saveProjectChatThread(store, { projectId: project.id, id: null, turns: [turns[0]!, { ...turns[1]!, rules }] as ProjectChatTurn[] });
+    try {
+      expect(save(['r1', 'r2']).turns[1]).toMatchObject({ rules: ['r1', 'r2'] });
+      expect(save([]).turns[1]).not.toHaveProperty('rules');
+      expect(() => save(['r1', 'r2', 'r3'])).toThrow('rules');
+      expect(() => save([{ body: 'Always' }])).toThrow('rules');
+    } finally { store.close(); }
+  });
+
   it('accepts the links of an answer about many cards, but not an unlimited list', () => {
     const { store, project } = fixture();
     const save = (count: number) => saveProjectChatThread(store, { projectId: project.id, id: null, turns: [turns[0]!,

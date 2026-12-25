@@ -15,7 +15,7 @@ export function claudeConversationSaved(id: string, env: NodeJS.ProcessEnv = pro
 
 /** What stays true for a card beyond one run. Everything else belongs to a single start. */
 const lasting: readonly StartPartId[] = ['area', 'criteria', 'next-step', 'split', 'predecessors', 'change', 'findings', 'answers', 'references', 'blocks', 'rules', 'role', 'skills', 'design', 'style', 'wireframe',
-  'api-contract', 'components', 'whiteboard', 'tools'];
+  'api-contract', 'components', 'whiteboard', 'corrections', 'tools'];
 /** Without a word the agent would go on with these. The others end by themselves, like a finding that is done. */
 const revocable: readonly StartPartId[] = ['area', 'description', 'criteria', 'next-step', 'split', 'blocks', 'rules', 'role', 'skills', 'design', 'style', 'wireframe', 'api-contract', 'components'];
 
@@ -51,7 +51,7 @@ export function conversationMessage(store: StudioStore, input: { cardId: string;
   const start = composeStart([...changed, { id: 'own-task', text: `New message from the user on this card:\n${input.message}`, check: [{ field: 'Agentenauftrag', text: input.message }] }]);
   const text = [input.cutOff && 'Branchloom was closed while you were still working. Check what is already done before you go on.',
     input.moved && 'This folder now holds a newer version of the project. Read files again before you rely on what you remember of them.',
-    changed.length && 'Parts of the task have changed since your last turn and stand here again. Where they differ from before, only this counts.',
+    changed.some(({ id }) => id !== 'corrections') && 'Parts of the task have changed since your last turn and stand here again. Where they differ from before, only this counts.',
     gone.length && `No longer part of the task: ${gone.join(', ')}.`, start.text].filter(Boolean).join('\n\n');
   return { ...start, text, characters: text.length };
 }

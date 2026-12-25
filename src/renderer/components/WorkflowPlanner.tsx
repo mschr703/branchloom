@@ -17,7 +17,7 @@ import { ReviewRulesPanel } from './ReviewRulesPanel';
 import { WorkflowProposalEditor } from './WorkflowProposalEditor';
 import { workflowRevisionRequest } from '../workflow-revision';
 
-interface Props { language?: LanguagePreference; snapshot: ProjectSnapshot; mutate: Mutate; openPlan?: { id: string; token: number } | null }
+interface Props { language?: LanguagePreference; snapshot: ProjectSnapshot; mutate: Mutate; openPlan?: { id: string; token: number } | null; onOpenCard?: (id: string) => void }
 const emptySettings: WorkflowAgentSettings = { agentId: null, model: null, effort: null };
 
 function errorMessage(reason: unknown): string {
@@ -51,7 +51,7 @@ export function ProposalPreview({ language: preference, proposal, snapshot, onAc
   </section>;
 }
 
-export function WorkflowPlanner({ language: preference, snapshot, mutate, openPlan }: Props) {
+export function WorkflowPlanner({ language: preference, snapshot, mutate, openPlan, onOpenCard }: Props) {
   const currentLanguage = useUiLanguage();
   const language = preference ?? currentLanguage;
   const t = workflowLabels(language);
@@ -221,6 +221,6 @@ export function WorkflowPlanner({ language: preference, snapshot, mutate, openPl
       </form> : null}
       <PlanReviewPanel plan={planDraft} onRuleSaved={() => setRulesRevision((value) => value + 1)} />
     </div> : null}
-    <ReviewRulesPanel projectId={snapshot.project.id} refreshKey={rulesRevision} team={Boolean(snapshot.team)} />
+    <ReviewRulesPanel projectId={snapshot.project.id} refreshKey={rulesRevision} team={Boolean(snapshot.team)} onOpenCard={onOpenCard} />
   </section>;
 }

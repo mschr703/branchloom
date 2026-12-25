@@ -270,7 +270,7 @@ describe('plans and rules', () => {
     expect(rest(host, language)).toEqual([]);
     await clearShown();
     const empty = await show(language, { reviewRules: async () => [] }, <ReviewRulesPanel projectId={projectId} />);
-    expect(empty.textContent).toContain(say(language, 'Noch keine Review-Regel übernommen. Bei einem Plan- oder Diff-Kommentar kannst du eine Regel anlegen.'));
+    expect(empty.textContent).toContain(say(language, 'Noch keine Regel übernommen. Bei einem Plan- oder Diff-Kommentar kannst du eine anlegen. Korrigierst du einen Agenten oder den Manager, kann Branchloom eine vorschlagen.'));
     expect(rest(empty, language)).toEqual([]);
   });
 });

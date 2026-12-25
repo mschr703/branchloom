@@ -17,7 +17,7 @@ const ruleOf = (row: RuleRow): ReviewRule => ({ id: row.id, projectId: row.proje
 const table = (name: string) => `CREATE TABLE IF NOT EXISTS ${name} (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     body TEXT NOT NULL, enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
-    source_kind TEXT NOT NULL CHECK(source_kind IN ('plan','diff','starter')),
+    source_kind TEXT NOT NULL CHECK(source_kind IN ('plan','diff','starter','correction')),
     source_id TEXT NOT NULL, source_label TEXT NOT NULL,
     created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
     UNIQUE(source_kind, source_id)
@@ -25,8 +25,8 @@ const table = (name: string) => `CREATE TABLE IF NOT EXISTS ${name} (
 
 export function installReviewRules(db: Database.Database): void {
   const saved = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'review_rules'").pluck().get() as string | undefined;
-  // The first version of the table refuses rules of a starter pack. SQLite can only change that with a new table.
-  if (saved && !saved.includes("'starter'")) db.transaction(() => {
+  // Earlier versions of the table refuse rules of a starter pack or from a correction. SQLite can only change that with a new table.
+  if (saved && !(saved.includes("'starter'") && saved.includes("'correction'"))) db.transaction(() => {
     db.exec(`${table('review_rules_next')};
       INSERT INTO review_rules_next (id, project_id, body, enabled, source_kind, source_id, source_label, created_at, updated_at)
         SELECT id, project_id, body, enabled, source_kind, source_id, source_label, created_at, updated_at FROM review_rules ORDER BY rowid;
@@ -87,6 +87,16 @@ export function addStarterRules(store: StudioStore, input: AddStarterRules): Rev
     for (const body of rules.reverse()) { const id = randomUUID(); add.run(id, input.projectId, body, id, at, at); }
     return listReviewRules(store, input.projectId);
   })();
+}
+
+/** The person accepted a suggestion. A rule that already says the same stays the only one. */
+export function acceptCorrectionRule(store: StudioStore, input: { projectId: string; id: string; body: string; words: string }): ReviewRule {
+  const body = checkedBody(input.body), rules = listReviewRules(store, input.projectId), same = rules.find(rule => rule.body === body);
+  if (same) return same.enabled ? same : updateReviewRule(store, { projectId: input.projectId, id: same.id, enabled: true });
+  if (rules.length >= MAX_RULES) throw new Error('Maximal 30 Projektregeln. Alte Regeln zuerst entfernen.');
+  const id = randomUUID(), at = new Date().toISOString();
+  store.db.prepare("INSERT INTO review_rules VALUES (?, ?, ?, 1, 'correction', ?, ?, ?, ?)").run(id, input.projectId, body, input.id, input.words, at, at);
+  return ruleOf(store.db.prepare('SELECT * FROM review_rules WHERE id = ?').get(id) as RuleRow);
 }
 
 export function updateReviewRule(store: StudioStore, input: UpdateReviewRule): ReviewRule {

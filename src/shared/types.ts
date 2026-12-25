@@ -8,6 +8,7 @@ import type { ChangelogPeriod, ChangelogScope, ProjectChangelog } from './change
 import type { CommunityPage } from './community-page';
 import type { ThemeTokenInventory, ThemeTokenDefinition, ThemeTokenEditPreview, ThemeTokenEditResult } from './theme-tokens';
 import type { CreateReviewRuleFromComment, ReviewRule, UpdateReviewRule } from './review-rules';
+import type { DecideRuleSuggestion, RuleSuggestion } from './rule-suggestions';
 import type { ReviewInboxPage, ReviewInboxQuery, AcknowledgeReviewInboxComment, AcknowledgeQaInboxReport, AcknowledgeGuestInboxComment } from './review-inbox';
 import type { CreateOutputErrorCard, OutputErrorPreview, OutputErrorSourceKind } from './output-errors';
 import type { WhiteboardImpact, WhiteboardDirectImporter } from './whiteboard-impact';
@@ -1068,6 +1069,10 @@ export interface StudioAPI {
   addStarterRules(input: import('./review-rules').AddStarterRules): Promise<ReviewRule[]>;
   updateReviewRule(input: UpdateReviewRule): Promise<ReviewRule>;
   deleteReviewRule(input: { projectId: string; id: string }): Promise<void>;
+  /** Drafts of rules that rest on corrections, newest first. */
+  ruleSuggestions(projectId: string): Promise<RuleSuggestion[]>;
+  /** Only here a draft becomes a rule. Null when it was dismissed. */
+  decideRuleSuggestion(input: DecideRuleSuggestion): Promise<ReviewRule | null>;
   reviewCardConflicts(cardId: string): Promise<ConflictRadarResult>;
   reviewProjectConflicts(projectId: string): Promise<ProjectConflictRadarResult>;
   integrationQueue(projectId: string): Promise<IntegrationItem[]>;

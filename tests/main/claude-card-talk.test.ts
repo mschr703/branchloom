@@ -16,6 +16,7 @@ import { phaseRules, setPhaseRules } from '../../src/main/phase-rules';
 import { decideProjectStyle, setCardStyle } from '../../src/main/project-style';
 import { recordQueueReviewLaunch } from '../../src/main/queue-agent-review';
 import { removeFolder } from '../../src/main/remove-folder';
+import { ruleRequests } from '../../src/main/rule-suggestions';
 import { recordSessionLaunch, sessionRunEvidence } from '../../src/main/session-evidence';
 import { skillDigest } from '../../src/main/skill-source';
 import { StudioStore } from '../../src/main/store';
@@ -122,7 +123,7 @@ describe('writing on a card after Claude Code has worked on it', () => {
 
     const [begin, message, next] = f.starts();
     expect(begin).toMatchObject({ resumed: null, prompt: expect.stringContaining('A line under each bed.') });
-    expect(message).toMatchObject({ resumed: first.codexThreadId, prompt: 'New message from the user on this card:\n- Make the line green', cwd: begin!.cwd });
+    expect(message).toMatchObject({ resumed: first.codexThreadId, prompt: `New message from the user on this card:\n- Make the line green\n\n${ruleRequests.message}`, cwd: begin!.cwd });
     expect(next).toMatchObject({ resumed: first.codexThreadId, prompt: 'New message from the user on this card:\nNow bigger' });
     expect(f.view()).toMatchObject({ latestReply: 'Answer 3', turns: [{ text: '- Make the line green', reply: 'Answer 2', delivery: 'started' }, { text: 'Now bigger', reply: 'Answer 3' }] });
     expect(sessionRunEvidence(f.store, { projectId: f.project.id, sessionId: third.id })).toMatchObject({ launch: { sources: ['claude-resume-id', 'manual-prompt'], promptDelivery: 'argv' },
@@ -337,7 +338,7 @@ describe('writing on a card after Claude Code has worked on it', () => {
     writeFileSync(join(f.root, 'released'), '');
     await f.ended(id);
     await vi.waitFor(() => expect(f.view()).toMatchObject({ waiting: null, turns: [{ text: 'Make the line green\n\nAnd the last one red', state: 'exited', reply: 'Answer 2' }] }), { interval: 20 });
-    expect(f.starts()[1]).toMatchObject({ resumed: f.store.session(id).codexThreadId, prompt: 'New message from the user on this card:\nMake the line green\n\nAnd the last one red' });
+    expect(f.starts()[1]).toMatchObject({ resumed: f.store.session(id).codexThreadId, prompt: `New message from the user on this card:\nMake the line green\n\nAnd the last one red\n\n${ruleRequests.message}` });
     expect(f.store.card(f.card.id).description).toBe('A line under each bed.');
   });
 
@@ -361,7 +362,8 @@ describe('writing on a card after Claude Code has worked on it', () => {
     const f = board();
     await f.start();
     const cut = sendCardMessage(f.store, f.runner, f.input(f.view(), 'work until stopped')).sessionId!;
-    await vi.waitFor(() => expect(f.starts()).toHaveLength(2), { interval: 20 });
+    // Only then is it certain that the conversation holds what this start said.
+    await vi.waitFor(() => expect(f.store.session(cut).codexThreadId).not.toBeNull(), { interval: 20 });
     sendCardMessage(f.store, f.runner, f.input(f.view(), 'Make the line green'));
     f.restart();
     expect(f.view()).toMatchObject({ route: 'continue', remembers: true, interrupted: true, waiting: { text: 'Make the line green' }, turns: [{ text: 'work until stopped', state: 'interrupted', reply: null }] });
@@ -409,7 +411,7 @@ describe('writing on a card after Claude Code has worked on it', () => {
     const corrected = await f.ended(f.runner.start({ cardId: f.card.id, agentId: f.agent.id, mode: 'one-shot', useWorktree: true, rework }).id);
     expect(f.starts().at(-1)).toMatchObject({ resumed: null, prompt: expect.stringContaining('count before it where they differ:\n- Yes, adapt the test\n') });
     await f.write('Now bigger');
-    expect(f.starts().at(-1)).toMatchObject({ resumed: corrected.codexThreadId, prompt: 'New message from the user on this card:\nNow bigger' });
+    expect(f.starts().at(-1)).toMatchObject({ resumed: corrected.codexThreadId, prompt: `New message from the user on this card:\nNow bigger\n\n${ruleRequests.message}` });
 
     const running = sendCardMessage(f.store, f.runner, f.input(f.view(), 'work until stopped')).sessionId!;
     await vi.waitFor(() => expect(f.store.session(running).codexThreadId).not.toBeNull(), { interval: 20 });

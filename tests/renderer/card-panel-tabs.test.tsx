@@ -207,3 +207,16 @@ it('puts the conversation with Claude Code before the form for a new start', asy
   await show({ card: { ...card, id: 'other' }, snapshot: { ...snapshot, sessions: [session('exited', 'other')] } });
   expect(cardConversation).not.toHaveBeenCalled();
 });
+
+it('offers the rules that came out of a correction on this card, once its run has ended', async () => {
+  const rule = { id: 'r', projectId: 'p', body: 'Holz ist immer dunkel.', words: 'das Holz ist zu hell', source: 'message', cardId: 'card', cardTitle: 'Brücke bauen', createdAt: stamp };
+  let open: object[] = [];
+  Object.assign(studio, { ruleSuggestions: vi.fn(async () => open) });
+  await show({ snapshot: { ...snapshot, sessions: [session('running')] } });
+  await act(async () => tabs()[1]!.click());
+  expect(host.querySelector('.rule-suggestions')).toBeNull();
+  open = [rule, { ...rule, id: 's', cardId: 'other', body: 'Tore quietschen.' }];
+  await show({ snapshot: { ...snapshot, sessions: [session('exited')] } });
+  expect(host.querySelector('.card-part .rule-suggestions')!.textContent).toContain('Holz ist immer dunkel.');
+  expect(host.textContent).not.toContain('Tore quietschen.');
+});

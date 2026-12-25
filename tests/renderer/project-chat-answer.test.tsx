@@ -176,3 +176,20 @@ describe('answer details in plain words', () => {
     expect(projectChatText[language].disclosureText).toContain('300');
   });
 });
+
+describe('a correction of the manager', () => {
+  const rule = { id: 'r1', projectId: 'local', body: 'Karten haben kurze Titel.', words: 'die Titel sind zu lang', source: 'manager', cardId: null, cardTitle: null, createdAt: '2026-12-25T12:00:00.000Z' };
+  it('is offered as a rule below its answer, stays there after reopening and holds only once accepted', async () => {
+    const { api, send, last } = await setup([{ answer: 'Ich kürze sie.', basis: 'talk', rules: [rule] }]);
+    let open = [rule, { ...rule, id: 'other', body: 'Von einer anderen Stelle.' }];
+    const decideRuleSuggestion = vi.fn(async () => { open = []; return null; });
+    Object.assign(api, { ruleSuggestions: vi.fn(async () => open), decideRuleSuggestion });
+    await send('Nein, die Titel sind zu lang');
+    expect(last().querySelector('.rule-suggestions')?.textContent).toContain('Karten haben kurze Titel.');
+    expect(last().textContent).not.toContain('Von einer anderen Stelle.');
+    expect(api.saveProjectChatThread.mock.calls[0]![0].turns[1]).toMatchObject({ rules: ['r1'] });
+    expect(decideRuleSuggestion).not.toHaveBeenCalled();
+    await act(async () => [...last().querySelectorAll('button')].find(button => button.textContent === 'Übernehmen')!.click());
+    expect(decideRuleSuggestion).toHaveBeenCalledExactlyOnceWith({ projectId: 'local', id: 'r1', accept: true });
+  });
+});

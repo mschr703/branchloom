@@ -1,5 +1,6 @@
 export type ReviewRuleSource = 'plan' | 'diff'
-  /** Confirmed in the starter pack of the project. */ | 'starter';
+  /** Confirmed in the starter pack of the project. */ | 'starter'
+  /** Suggested from a correction and accepted. The label holds the words it rests on. */ | 'correction';
 
 export interface ReviewRule {
   id: string;
@@ -15,7 +16,7 @@ export interface ReviewRule {
 
 export interface CreateReviewRuleFromComment {
   projectId: string;
-  sourceKind: Exclude<ReviewRuleSource, 'starter'>;
+  sourceKind: Exclude<ReviewRuleSource, 'starter' | 'correction'>;
   sourceId: string;
 }
 

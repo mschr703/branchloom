@@ -4,7 +4,9 @@ import { agentCardMetadataEnabled, cardMetadataFingerprint, projectLabels, updat
 import { recordAgentQuestion } from './agent-questions';
 import { supportsDesignDelivery, type CardCheckDeliveryService } from './card-check-delivery';
 import type { FoundNeed } from '../shared/creations';
+import type { FoundRule } from '../shared/rule-suggestions';
 import { toldNeeds } from './need-report';
+import { toldRules } from './rule-suggestions';
 import { recordAgentHandoff } from './run-handoff';
 import { readClaims, recordClaims } from './run-proof';
 import { handoffLength } from '../shared/run-handoff';
@@ -51,10 +53,11 @@ export class AgentCardMetadataBridge {
 
   constructor(
     private readonly store: StudioStore,
-    private readonly changed: (sessionId: string, cardId: string, kind: 'metadata' | 'question' | 'handoff') => void,
+    private readonly changed: (sessionId: string, cardId: string, kind: 'metadata' | 'question' | 'handoff' | 'rules') => void,
     private readonly listenPort = 0,
     private readonly unavailable: (error: Error) => void = () => undefined,
     private readonly missing: (sessionId: string, found: FoundNeed[]) => void = () => undefined,
+    private readonly rules: (sessionId: string, found: FoundRule[]) => number = () => 0,
   ) {}
 
   get available(): boolean { return this.server?.listening === true && this.port > 0; }
@@ -195,6 +198,13 @@ GET the URL with Authorization: Bearer <token> to read the current priority, lab
           const found = toldNeeds(input.missing);
           this.missing(sessionId, found);
           respond(response, 200, { cardId: card.id, sessionId, missing: found.length });
+          return;
+        }
+        if (Object.hasOwn(input, 'rules')) {
+          if (Object.keys(input).length > 1) throw new Error('Send rules separately.');
+          const added = this.rules(sessionId, toldRules(input.rules));
+          if (added) this.changed(sessionId, card.id, 'rules');
+          respond(response, 200, { cardId: card.id, sessionId, rules: added });
           return;
         }
         if (Object.keys(input).some((key) => !['requestId', 'question'].includes(key))) throw new Error('Unsupported question field.');

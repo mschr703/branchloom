@@ -1,0 +1,21 @@
+.rule-suggestions { container: rules / inline-size; display: grid; gap: 10px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.rule-suggestions header h4 { margin: 0; font-size: 14px; font-weight: 620; }
+.rule-suggestions header p { margin: 2px 0 0; max-width: 72ch; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.rule-suggestions > ul { display: grid; margin: 0; padding: 0; list-style: none; }
+.rule-suggestions li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 16px; padding: 10px 0; border-top: 1px solid var(--border); }
+.rule-suggestions li:last-child { padding-bottom: 0; }
+.rule-suggestions li > form { grid-column: 1 / -1; display: grid; gap: 8px; }
+.rule-suggestions textarea { box-sizing: border-box; width: 100%; resize: vertical; font-size: 14px; line-height: 1.5; }
+.rule-suggestions .rule-suggestion-text { margin: 0; font-size: 14px; font-weight: 550; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rule-suggestions .rule-suggestion-from { grid-column: 1; margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.rule-suggestion-from button { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.rule-suggestion-from button:hover { color: var(--text); }
+.rule-suggestions li > .rule-suggestion-actions { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+.rule-suggestion-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.rule-suggestion-actions button { min-height: 32px; font-size: 13px; }
+.rule-suggestions .rule-suggestion-kept { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; outline: none; }
+.rule-suggestions .inline-error { margin: 0; }
+@container rules (max-width: 520px) {
+  .rule-suggestions li { grid-template-columns: minmax(0, 1fr); }
+  .rule-suggestions li > .rule-suggestion-actions { grid-column: 1; grid-row: auto; margin-top: 6px; }
+}

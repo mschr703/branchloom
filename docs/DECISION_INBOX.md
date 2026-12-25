@@ -4,6 +4,8 @@ Die Ansicht **Entscheidungen** startet mit offenen Prüfungen aus dem aktiven Pr
 
 Im aktiven Projekt stehen außerdem [Fragen laufender Kartenagenten](AGENT_QUESTIONS.md) mit Sitzung und Auftragsrevision. Zwei Fragen verschiedener Karten können nach bewusster Auswahl dieselbe Antwort erhalten. Terminalzustellung und inhaltliche Übernahme werden getrennt ausgewiesen. Die projektübergreifende Sammelansicht enthält diese Fragen noch nicht.
 
+Hat ein Agent oder der Manager aus deiner Korrektur eine [Projektregel vorgeschlagen](REVIEW_RULES.md#vorschläge-aus-korrekturen), steht sie hier zum Übernehmen, Ändern oder Verwerfen. Solche Vorschläge halten nichts auf und zählen deshalb nicht in der Zahl an **Entscheidungen**.
+
 Ist nirgends etwas offen, steht dort nur ein Block **Nichts zu entscheiden**. Agentenfragen, Prüfungen, Teamfreigaben und Widersprüche melden sich also nicht einzeln als leer. Lädt ein Teil noch oder scheitert er, behauptet die Seite nicht, dass nichts offen ist. Ein erledigter Eintrag verlässt die Liste, und die übrigen rücken nach.
 
 - pausierte Workflows mit Grund **Freigabe**, **manueller Schritt**, **Review** oder **vom Nutzer pausiert**;

@@ -265,7 +265,7 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
       })} />
     <details ref={plannerSection} className="wf-planner-disclosure" key={'planner-' + snapshot.project.id}>
       <summary>{t('plan')}</summary>
-      <WorkflowPlanner language={language} snapshot={snapshot} mutate={mutate} openPlan={openPlan} />
+      <WorkflowPlanner language={language} snapshot={snapshot} mutate={mutate} openPlan={openPlan} onOpenCard={onOpenCard} />
     </details>
 
     {switchOpen ? <QueueSwitchDialog key={'switch-' + snapshot.project.id} snapshot={snapshot} mutate={mutate} language={language} onOpenCard={onOpenCard}

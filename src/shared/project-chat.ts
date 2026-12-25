@@ -3,6 +3,7 @@ import type { CardChange } from './card-change';
 import type { ChatSketch } from './chat-sketch';
 import type { DraftTurn } from './task-draft';
 import type { ProjectMemoryHit, ProjectMemoryIndexStatus } from './project-memory-index';
+import type { RuleSuggestion } from './rule-suggestions';
 
 /** What an answer can point to. An idea belongs to the person's own collection and is no part of the project index. */
 export type ChatSource = Omit<ProjectMemoryHit, 'kind'> & { kind: ProjectMemoryHit['kind'] | 'idea' };
@@ -64,6 +65,8 @@ export interface ProjectChatReply extends ProjectChatFinding {
   supplied?: { messages: number; totalCards?: number; items: (ChatSource & { column: string | null })[] };
   index: ProjectMemoryIndexStatus;
   suggestion: ProjectChatSuggestion | null;
+  /** Rules read out of a correction in the last message. Drafts until the person decides. */
+  rules?: RuleSuggestion[];
 }
 
 /** Local-only conversation history. Source excerpts are snapshots, never live citations. */
@@ -71,6 +74,8 @@ export interface ProjectChatTurn extends DraftTurn, ProjectChatFinding {
   recipientKey?: string;
   sources?: ChatSource[];
   indexedAt?: string | null;
+  /** Which rules this answer suggested. What became of them is kept with the rules. */
+  rules?: string[];
 }
 export interface ProjectChatThreadSummary {
   id: string;

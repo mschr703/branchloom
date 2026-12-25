@@ -5,6 +5,7 @@ import { startSkills } from './agent-skills';
 import { startBlocks } from './building-blocks';
 import { startPictures } from './card-feedback';
 import { NEEDS_FOUND, type BuiltNeed, type FoundNeed } from '../shared/creations';
+import type { FoundRule } from '../shared/rule-suggestions';
 import { reportRun } from './card-needs';
 import { startCardCreations } from './creation-files';
 import { readNeeds } from './need-report';
@@ -46,6 +47,7 @@ import { CODEX_PATCH_INCOMPLETE, CodexJsonlOutput } from './codex-jsonl';
 import type { RunSign } from './open-commands';
 import { recordFinalReport } from './local-session-report';
 import { FINAL_ANSWER, handoffRequests, leavesFinalMessage, readHandoff, recordFinalHandoff } from './run-handoff';
+import { cardCorrections, provenCorrection, readRules, ruleRequests, startCorrects, suggestRules } from './rule-suggestions';
 import { askedPoints, proofRequest, recordClaims, rememberAsked, rememberReader, settleProof } from './run-proof';
 import { batchIsEmpty, recordCodexObservedEvents } from './codex-observed-events';
 import { recordGitCaptureSettled, recordProcessExited, recordStopRequested, sessionFinalization } from './session-finalization';
@@ -264,6 +266,8 @@ export class SessionRunner {
   private readonly sessionCheckoutKeys = new Map<string, string>();
   /** What a run got for something that was missing, and what it says is still missing. */
   private readonly material = new Map<string, { found: FoundNeed[]; built: BuiltNeed[] }>();
+  /** Runs that were asked for rules, with the text of the person that began them. */
+  private readonly corrected = new Map<string, string>();
   private disposed = false;
   constructor(
     private readonly store: StudioStore,
@@ -421,6 +425,9 @@ export class SessionRunner {
     // Points of its own make no sense for a mere message, a design preview or a run that only reads.
     const asked = way && !input.previewApproval && !onlyReads ? askedPoints(this.store, card.id) : [], points = asked.length || way && !input.previewApproval && !onlyReads && !input.earlier ? asked : null;
     const request = way ? [points && proofRequest(points, { tool: way === 'tool', studio: studio !== null }), handoffRequests[way]].filter(Boolean).join('\n\n') : '';
+    // Only a run that begins with a correction, and only the words of the person themselves. Points of a review are not theirs.
+    const corrects = way && !input.stage && !input.review && !input.rework && (!input.conversation || input.conversation.message) && !onlyReads && !input.previewApproval && startCorrects(this.store, card.id, { own: Boolean(ownTask) && input.directCardStart === true, parts });
+    if (corrects) add('corrections', ruleRequests[way]);
     const tools: StartPart = { id: 'tools', text: (metadataInstructions + browserInstructions + proofInstructions + (onlyReads ? `\n\n${readOnlyNote}` : commands ? `\n\n${commands.shared ? SHARED_COMMANDS_NOTE : COMMANDS_NOTE}${sharedFoldersNote(input.useWorktree === true ? sharedFolders(this.store, card.id, project.path) : [])}` : '') + (studio ? `\n\n${studioNote(studio.name)}` : '')
       + (request && `\n\n${request}`)).trim() };
     // A hint for new 3D files is worth less than anything else in the text.
@@ -503,6 +510,7 @@ export class SessionRunner {
     }
     if (finalFile) this.finalMessageFiles.set(row.id, finalFile);
     if (start.material) this.material.set(row.id, { found: [], built: parts.some(({ id }) => id === 'creations') ? start.material : [] });
+    if (start.drafts.some(({ id }) => id === 'corrections')) this.listenForRules(row.id, input.prompt ?? '');
     let args: string[];
     let metadataEnv: Record<string, string> = {};
     let browserEnv: Record<string, string> = {};
@@ -821,8 +829,15 @@ export class SessionRunner {
       // Claude Code prints the reason of a failure in the same place as its answer.
       const finalMessage = this.readAndClearFinalMessage(row.id) ?? (exitCode !== 0 ? null : claude ? claude.finalMessage()?.slice(-FINAL_ANSWER) : answer.trim() ? answer : null) ?? null;
       this.teamBridge?.revoke(row.id);
-      const material = this.material.get(row.id), said = material && finalMessage ? readNeeds(finalMessage) : { found: [], rest: finalMessage };
+      const material = this.material.get(row.id), corrected = this.corrected.get(row.id);
+      // Every part of the last message has one reader, who hands the rest on to the next.
+      const read = (message: string) => {
+        const needs = material ? readNeeds(message) : { found: [], rest: message }, rules = corrected === undefined ? { found: [], rest: needs.rest } : readRules(needs.rest);
+        return { needs: needs.found, rules: rules.found, rest: rules.rest };
+      };
+      const said = read(finalMessage ?? '');
       this.material.delete(row.id);
+      this.corrected.delete(row.id);
       if (this.disposed) return;
       if (claude) this.noteSetup(row.projectId, claude.signIn());
       const current = this.store.session(row.id);
@@ -843,15 +858,19 @@ export class SessionRunner {
         finished = current.state === 'running'
           ? this.store.finishSession(row.id, exitCode === 0 && !patchIncomplete ? 'exited' : 'failed', exitCode) : null;
         if (finished && finalMessage) {
-          // What is missing comes out first, because an agent may name it in the middle of the list of its points.
-          const report = claude ? material ? readNeeds(claude.report()).rest : claude.report() : said.rest, { claims, rest } = takeProof(said.rest ?? '');
+          // What is missing and the rules come out first, because an agent may name them in the middle of the list of its points.
+          const full = claude && claude.report(), report = claude ? full && read(full).rest : said.rest, { claims, rest } = takeProof(said.rest);
           try {
             recordClaims(this.store, finished.id, claims);
             recordFinalHandoff(this.store, finished, rest);
             recordFinalReport(this.store, finished, report && (readHandoff(report)?.rest || takeProof(report).rest));
           } catch { /* Missing report must not prevent exit notification or workflow finalization. */ }
         }
-        if (finished && material) reportRun(this.store, finished, { found: [...material.found, ...said.found].slice(0, NEEDS_FOUND), built: finished.state === 'exited' ? material.built : [] });
+        if (finished && material) reportRun(this.store, finished, { found: [...material.found, ...said.needs].slice(0, NEEDS_FOUND), built: finished.state === 'exited' ? material.built : [] });
+        if (finished && said.rules.length) {
+          try { suggestRules(this.store, { projectId: finished.projectId, cardId: finished.cardId, sessionId: finished.id }, said.rules, cardCorrections(this.store, finished.cardId, corrected)); }
+          catch { /* A suggestion is an extra. The run has ended either way. */ }
+        }
         const limit = kept && finished?.state === 'failed' ? claude?.usageLimit() : null;
         if (limit) this.limits.set(row.id, limit);
         try { this.proofs?.finish(row.id, finished?.state === 'exited'); }
@@ -996,6 +1015,18 @@ export class SessionRunner {
     this.stopAwaitingExit.add(sessionId);
     if (child.stop) child.stop(); else child.kill();
     this.emit({ sessionId, cardId: session.cardId, type: 'state', data: 'Stop requested; process exit not yet confirmed', state: 'stopped' });
+  }
+
+  /** From here on the run may suggest rules that rest on the words of the person. */
+  listenForRules(sessionId: string, own: string): void { this.corrected.set(sessionId, own); }
+
+  /** The agent of a running session suggests rules. It learns when the words are not those of the person. */
+  noteRules(sessionId: string, found: readonly FoundRule[]): number {
+    const own = this.corrected.get(sessionId), { projectId, cardId } = this.store.session(sessionId);
+    if (own === undefined) throw new Error('Nobody asked for rules in this run.');
+    const corrections = cardCorrections(this.store, cardId, own);
+    if (!found.every(({ words }) => provenCorrection(words, corrections))) throw new Error('These words are not in what the user wrote on this card. Copy them exactly, or leave the rule out.');
+    return suggestRules(this.store, { projectId, cardId, sessionId }, found, corrections).length;
   }
 
   /** The agent of a running session names what is missing. The last word counts, and it is noted when the run ends. */

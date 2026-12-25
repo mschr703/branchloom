@@ -315,7 +315,7 @@ export function cardStartParts(store: StudioStore, request: StartRequest, { find
 }
 
 /** Whole parts give way in this order until the text fits. What the task itself says never does, nor the newest message. */
-const shortening: ReadonlyArray<[StartPartId, number]> = [['tools', 0], ['report', 0], ['whiteboard', 0], ['skills', 10], ['predecessors', 1], ['rules', 5], ['references', 10], ['findings', 5],
+const shortening: ReadonlyArray<[StartPartId, number]> = [['corrections', 0], ['tools', 0], ['report', 0], ['whiteboard', 0], ['skills', 10], ['predecessors', 1], ['rules', 5], ['references', 10], ['findings', 5],
   ['skills', 0], ['blocks', 0], ['rules', 0], ['references', 0], ['findings', 0], ['answers', 0], ['split', 0], ['predecessors', 0], ['previous', 0], ['area', 0], ['style', 0], ['pictures', 5], ['creations', 6], ['conversation', 3], ['conversation', 1]];
 
 /** One text for the start and for its preview. */

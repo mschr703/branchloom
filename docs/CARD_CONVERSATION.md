@@ -9,6 +9,7 @@ Das geht auf eigenen Karten auf diesem Gerät, auch nach einem Neustart der App 
 - Deine Nachricht, bis 4.000 Zeichen. Zugangsdaten werden erkannt und nicht gesendet.
 - Hat sich die Karte seit dem letzten Mal geändert, etwa Beschreibung, Abnahmekriterien oder Regeln, gehen die geänderten Teile noch einmal mit. Was wegfiel, wird genannt.
 - Hast du die Arbeitskopie der Karte auf einen neueren Stand des Projekts gebracht, steht auch das dabei.
+- Einmal je Gespräch die Bitte, aus deiner Korrektur [eine Regel fürs Projekt](REVIEW_RULES.md#vorschläge-aus-korrekturen) vorzuschlagen.
 
 ## Rechte und Sperren
 
