@@ -64,6 +64,14 @@ interface Joined { tree: string; conflicts: string[]; joined: boolean;
   parents: string[];
   /** Earlier results that were taken out of the project and are part of this one. They come back with it. */
   back: TeamAdoption[] }
+/** Whether a result has one in it that was taken back, because it goes on from there. One that started after that knows the project without it. */
+function stillHas(git: Git, head: string, { result_head, left_before, left_after }: TeamAdoption): boolean {
+  if (result_head === head) return true;
+  if (!contains(git, result_head, head) || contains(git, left_after!, head)) return false;
+  // It may have come and gone more than once. Where it is not in the files, taking it out changes nothing.
+  const tree = treeOf(git, head), there = line(git, ...namedBy(git), 'commit-tree', tree, '-p', left_before!, '-m', 'Look'), rest = without(git, there, [left_after!, left_before!]);
+  return rest.conflicts.length > 0 || rest.tree !== tree;
+}
 /** Both states together, exactly as Git would join them. */
 function joinStates(git: Git, target: string, head: string, back: TeamAdoption[]): Joined {
   if (!back.length && contains(git, target, head)) return { tree: treeOf(git, head), joined: false, conflicts: [], parents: [], back };
@@ -276,7 +284,7 @@ export class TeamResultAdoption {
     const result = withBoth(root, source.path, (git, settings) => {
       const { base, run } = source, open = run && openFiles(source.path).length ? openCommit(source, keep ? {} : settings) : undefined;
       const head = open?.head ?? source.head;
-      const out = this.adoptions.out(input, git, target).filter(row => contains(git, row.result_head, head));
+      const out = this.adoptions.out(input, git, target).filter(row => stillHas(git, head, row));
       const adopted = !open?.blocker && head !== base && contains(git, head, target) && !out.some(row => row.result_head === head);
       const joined: Joined = adopted ? { tree: treeOf(git, target), joined: false, conflicts: [], parents: [], back: [] } : joinStates(git, target, head, out);
       const range = adopted || joined.conflicts.length ? [base, head] : [target, joined.tree];

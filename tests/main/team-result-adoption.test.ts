@@ -535,6 +535,32 @@ it('does not lose the first part when a run goes on from a result that was taken
   expect([inProject(f, 'new.txt'), inProject(f, 'more.txt')]).toEqual([null, null]);
 });
 
+it('leaves out what was taken back when another card has started after that', async () => {
+  const f = await team(), other = randomUUID(), { target } = await f.handOver({ 'game.txt': lines({ 3: 'jump' }), 'new.txt': 'new\n' });
+  withBoard(f, [{ id: other, title: 'Roof', columnId: 'doing', revision: 1, completedAt: null }]);
+  await adoptNow(f, target);
+  const { commit: from } = await takeBackNow(f, target);
+  const roof = await f.handOver({ 'game.txt': lines({ 3: 'fly' }), 'roof.txt': 'roof\n' }, 'Roof', [], { cardId: other, from }), look = await f.adoption.look(roof.target);
+  expect(look).toMatchObject({ conflicts: [] });
+  expect(look.files.map(file => file.path)).toEqual(['game.txt', 'roof.txt']);
+  await adoptNow(f, roof.target);
+  expect([f.text('game.txt'), inProject(f, 'new.txt'), f.text('roof.txt')]).toEqual([lines({ 3: 'fly' }), null, 'roof\n']);
+  expect(await f.adoption.look(target)).toMatchObject({ adopted: false });
+});
+
+it('leaves it out as well when it came and went once more in the meantime', async () => {
+  const f = await team(), other = randomUUID(), { target } = await f.handOver({ 'new.txt': 'new\n' });
+  withBoard(f, [{ id: other, title: 'Roof', columnId: 'doing', revision: 1, completedAt: null }]);
+  await adoptNow(f, target);
+  const { commit: from } = await takeBackNow(f, target);
+  await adoptNow(f, target);
+  await takeBackNow(f, target);
+  const roof = await f.handOver({ 'roof.txt': 'roof\n' }, 'Roof', [], { cardId: other, from });
+  expect((await f.adoption.look(roof.target)).files.map(file => file.path)).toEqual(['roof.txt']);
+  await adoptNow(f, roof.target);
+  expect([inProject(f, 'new.txt'), f.text('roof.txt')]).toEqual([null, 'roof\n']);
+});
+
 it('gives the same answer in the next second when a result that was taken back no longer fits', async () => {
   const f = await team(), first = await f.handOver({ 'game.txt': lines({ 3: 'jump' }) });
   await adoptNow(f, first.target);
