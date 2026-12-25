@@ -11,15 +11,15 @@ export interface FeedbackEdits { of: string; drafts: EditedDraft[]; changed: boo
 export const planKey = (round: FeedbackRound): string => JSON.stringify([round.id, round.plan?.by, round.plan?.drafts]);
 export const freshEdits = (round: FeedbackRound): FeedbackEdits => ({ of: planKey(round), changed: false, drafts: (round.plan?.drafts ?? []).map(draft => ({ ...draft, on: true })) });
 
-export function FeedbackReview({ view, round, edits, onEdits, columns, columnId, onColumn, note, t, busy, error, create, ask, onOpenCard, onContinue, onDiscard }: {
+export function FeedbackReview({ view, round, edits, onEdits, columns, columnId, onColumn, note, t, busy, error, collecting, create, ask, onErrors, onOpenCard, onContinue, onDiscard }: {
   view: FeedbackView; round: FeedbackRound; edits: FeedbackEdits; onEdits: (edits: FeedbackEdits) => void;
-  columns: readonly FeedbackColumn[]; columnId: string; onColumn: (id: string) => void; note?: string; t: FeedbackText; busy: boolean; error: string;
-  create: (drafts: FeedbackDraft[]) => Promise<FeedbackCardsResult | void>; ask: (readerId: string | null) => void;
+  columns: readonly FeedbackColumn[]; columnId: string; onColumn: (id: string) => void; note?: string; t: FeedbackText; busy: boolean; error: string; /** Roblox Studio is being asked for its errors. */ collecting: boolean;
+  create: (drafts: FeedbackDraft[]) => Promise<FeedbackCardsResult | void>; ask: (readerId: string | null) => void; onErrors: () => void;
   onOpenCard: (id: string) => void; onContinue: () => void; onDiscard: () => void;
 }) {
-  const id = useId(), { plan, pieces, pictures, waiting, asking, failure } = round, [readerId, setReaderId] = useState(view.readerId);
+  const id = useId(), { plan, pieces, pictures, waiting, asking, failure, studio } = round, [readerId, setReaderId] = useState(view.readerId);
   const reader = view.readers.find(({ id: known }) => known === readerId) ?? view.readers.find(({ id: known }) => known === view.readerId);
-  const heard = pieces.filter(piece => piece.text !== null), nothing = !heard.length && !pictures.length && !waiting;
+  const heard = pieces.filter(piece => piece.text !== null), nothing = !heard.length && !pictures.length && !waiting && !studio;
   const created = new Set(plan?.created?.map(({ key }) => key)), locked = busy || !!plan?.created, chosen = edits.drafts.filter(({ on }) => on), open = chosen.filter(({ key }) => !created.has(key));
   const numbers = new Map(pictures.map((picture, index) => [picture.id, index + 1]));
   const change = (drafts: EditedDraft[]) => onEdits({ ...edits, drafts, changed: true });
@@ -37,8 +37,8 @@ export function FeedbackReview({ view, round, edits, onEdits, columns, columnId,
   const words = (list: readonly number[]) => pieces.filter(piece => list.includes(piece.id)).map(piece => piece.text ?? '').join(' ');
   // The agent may have read a sentence into two things. Only the wish of the person takes it out of what is planned.
   const wished = edits.drafts.filter(({ key }) => key.startsWith('N'));
-  const planned = (plan?.planned ?? []).filter(item => !wished.some(draft => item.pieces.some(part => draft.pieces.includes(part)) || item.pictures.some(part => draft.pictures.includes(part))));
-  const apart = new Set([...planned.flatMap(item => item.pieces), ...plan?.aside ?? [], ...plan?.withheld ?? []]), shownElsewhere = new Set(planned.flatMap(item => item.pictures));
+  const planned = (plan?.planned ?? []).filter(item => item.draft ? !edits.drafts.some(({ key }) => key === item.draft!.key) : !wished.some(draft => item.pieces.some(part => draft.pieces.includes(part)) || item.pictures.some(part => draft.pictures.includes(part))));
+  const apart = new Set([...planned.flatMap(item => item.pieces), ...plan?.aside ?? [], ...plan?.withheld ?? []]), shownElsewhere = new Set(planned.flatMap(item => item.draft?.pictures ?? item.pictures));
   const openPieces = heard.filter(piece => !usedPieces.has(piece.id) && !apart.has(piece.id)), openPictures = pictures.filter(({ id: known }) => !usedPictures.has(known) && !shownElsewhere.has(known));
   const aside = heard.filter(piece => plan?.aside.includes(piece.id) && !usedPieces.has(piece.id)), withheld = heard.filter(piece => plan?.withheld.includes(piece.id) && !usedPieces.has(piece.id));
   const asCard = (label: string, act: () => void) => locked ? null : <button type="button" className="text-button" aria-label={t('Als Karte: {0}', label)} onClick={act}>{t('Als Karte')}</button>;
@@ -58,9 +58,10 @@ export function FeedbackReview({ view, round, edits, onEdits, columns, columnId,
           : asking ? <div className="feedback-note" role="status"><p>{t('{0} liest dein Feedback und gleicht es mit dem Projekt ab.', reader?.name ?? t('Der Agent'))}</p>{byTime}</div>
             : failure ? <div className="feedback-note" role="alert"><p><strong>{t('Die Karten ließen sich nicht schreiben.')}</strong> {t.message(failure)}</p><div>{choice}{again(t('Noch einmal versuchen'), false)}{byTime}</div></div>
               : !plan ? <div className="feedback-note"><div>{choice}{again(t('Von einem Agenten lesen lassen'), false)}{byTime}</div></div>
-                : plan.by === null && !plan.created ? <div className="feedback-note"><p>{t('Nach Zeit sortiert, noch von keinem Agenten gelesen.')}</p><div>{choice}{again(t('Von einem Agenten lesen lassen'), false)}</div></div> : null}
+                : plan.by === null && !plan.created && !studio?.only ? <div className="feedback-note"><p>{t('Nach Zeit sortiert, noch von keinem Agenten gelesen.')}</p><div>{choice}{again(t('Von einem Agenten lesen lassen'), false)}</div></div> : null}
       {plan?.created && <p className="feedback-note" role="alert">{t('{0} von {1} Karten sind angelegt. Der Rest kommt mit einem neuen Versuch, nichts entsteht doppelt.', created.size, edits.drafts.length)}</p>}
       {error && <p className="feedback-note" role="alert">{error}</p>}
+      {studio?.noPicture && <p>{studio.noPicture === 'stopped' ? t('Ohne Bild, weil das Testspiel nicht mehr lief.') : t('Ohne Bild. Roblox Studio hat kein Bild gegeben.')}</p>}
 
       {plan && !asking && (edits.drafts.length ? <ol className="feedback-drafts" aria-label={t('Karten aus deinem Feedback')}>{edits.drafts.map(draft => {
         const done = created.has(draft.key);
@@ -72,7 +73,8 @@ export function FeedbackReview({ view, round, edits, onEdits, columns, columnId,
             {done && <small>{t('Schon angelegt')}</small>}
           </div>
           {draft.pictures.length > 0 && <div className="feedback-pictures">{draft.pictures.map(shown => picture(shown, locked ? undefined : () => edit(draft.key, { pictures: draft.pictures.filter(other => other !== shown) })))}</div>}
-        </li>; })}</ol> : !nothing && !openPieces.length && !openPictures.length && <p className="feedback-empty">{t('Alles davon ist schon geplant oder war kein Wunsch.')}</p>)}
+        </li>; })}</ol> : !nothing && !openPieces.length && !openPictures.length && <p className="feedback-empty">{studio?.only ? t('Für diese Fehler gibt es schon Karten.') : t('Alles davon ist schon geplant oder war kein Wunsch.')}</p>)}
+      {plan && !asking && !!studio?.more && <p>{t('{0} weitere Fehler sind nicht dabei. Hole sie danach noch einmal.', studio.more)}</p>}
 
       {plan && !asking && (openPieces.length > 0 || openPictures.length > 0) && <section aria-labelledby={id + 'open'}>
         <h3 id={id + 'open'}>{t('Noch ohne Karte')}</h3>
@@ -83,18 +85,19 @@ export function FeedbackReview({ view, round, edits, onEdits, columns, columnId,
 
       {plan && !asking && folded(t('Schon geplant'), planned.length, <ul className="feedback-planned">{planned.map(item => <li key={item.id}>
         <div>{item.kind === 'card' ? <button type="button" className="text-button" aria-label={t('Karte öffnen: {0}', item.title)} onClick={() => onOpenCard(item.id)}>{item.title}</button> : <strong>{item.title}</strong>}
-          <small>{item.kind === 'card' ? t('Karte in {0}', item.place) : t('Idee im Ideenraum')}</small><span>{words(item.pieces)}</span></div>
-        {asCard(item.title, () => add(item.pieces, item.pictures))}
+          <small>{item.kind === 'card' ? t('Karte in {0}', item.place) : t('Idee im Ideenraum')}</small><span>{!item.draft ? words(item.pieces) : item.draft.title !== item.title && item.draft.title}</span></div>
+        {asCard(item.title, () => item.draft ? change([...edits.drafts, { ...item.draft, on: true }]) : add(item.pieces, item.pictures))}
       </li>)}</ul>)}
       {plan && !asking && folded(t('Nicht als Karte'), aside.length, said(aside))}
       {plan && !asking && withheld.length > 0 && <section aria-labelledby={id + 'withheld'}><h3 id={id + 'withheld'}>{t('Nicht an den Agenten gegeben')}</h3><p>{t('Das sieht nach Zugangsdaten aus.')}</p>{said(withheld)}</section>}
       {folded(t('Alles, was du gesagt hast'), pieces.length, <ol className="feedback-transcript">{pieces.map(piece => <li key={piece.id}><time>{feedbackClock(piece.at)}</time><span>{piece.text ?? <em>{t('Nicht verstanden')}</em>}</span></li>)}</ol>)}
       {plan && plan.by !== null && !asking && !failure && !plan.created && <div>{again(t('Noch einmal lesen lassen'))}</div>}
+      {view.studio && plan && !asking && !plan.created && <div><button type="button" className="text-button" disabled={busy} onClick={onErrors}>{collecting ? t('Fehler werden geholt …') : t('Fehler aus dem Testspiel dazuholen')}</button></div>}
       {note && <p>{note}</p>}
     </div>
     <footer>
       <button type="button" className="text-button" disabled={busy} onClick={onDiscard}>{t('Verwerfen')}</button>
-      {!plan?.created && <button type="button" className="secondary-button" disabled={busy || waiting > 0} onClick={onContinue}>{t('Weiter aufnehmen')}</button>}
+      {!plan?.created && !studio?.only && <button type="button" className="secondary-button" disabled={busy || waiting > 0} onClick={onContinue}>{t('Weiter aufnehmen')}</button>}
       {plan && !asking && edits.drafts.length > 0 && <>
         <label>{t('Spalte')}<select value={columnId} disabled={locked} onChange={event => onColumn(event.target.value)}>
           {columns.map(({ id: known, name, starts }) => <option key={known} value={known}>{starts ? t('{0} (startet Agenten)', name) : name}</option>)}</select></label>

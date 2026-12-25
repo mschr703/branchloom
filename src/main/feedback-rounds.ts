@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import type Database from 'better-sqlite3';
-import type { FeedbackPicture, FeedbackPiece, FeedbackPlan, FeedbackScope } from '../shared/feedback-round';
+import type { FeedbackDraft, FeedbackPicture, FeedbackPiece, FeedbackPlan, FeedbackPlanned, FeedbackScope, FeedbackStudio } from '../shared/feedback-round';
 import { removeFolder } from './remove-folder';
 import type { StudioStore } from './store';
 
@@ -28,6 +28,7 @@ export function installFeedbackRounds(db: Database.Database): void {
     at_ms INTEGER NOT NULL, file TEXT NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL, marked INTEGER NOT NULL DEFAULT 0, taken_at TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS feedback_pictures_round ON feedback_pictures(round_id, at_ms);
+  CREATE TABLE IF NOT EXISTS feedback_errors (round_id TEXT PRIMARY KEY REFERENCES feedback_rounds(id) ON DELETE CASCADE, errors_json TEXT NOT NULL);
   CREATE TRIGGER IF NOT EXISTS feedback_rounds_project_gone AFTER DELETE ON projects BEGIN
     DELETE FROM feedback_rounds WHERE project_id = OLD.id AND workspace_id IS NULL;
   END`);
@@ -36,7 +37,9 @@ export function installFeedbackRounds(db: Database.Database): void {
 type Row = { id: string; project_id: string; workspace_id: string | null; member_id: string | null; started_at: string; spoken_ms: number; state: 'running' | 'ended';
   interrupted: number; reader_id: string | null; language: string; plan_json: string | null; creating_json: string | null };
 export interface SavedRound { id: string; scope: FeedbackScope; startedAt: string; spokenMs: number; ended: boolean; interrupted: boolean; readerId: string | null; language: string;
-  waiting: number; pieces: FeedbackPiece[]; pictures: FeedbackPicture[]; plan?: FeedbackPlan }
+  waiting: number; pieces: FeedbackPiece[]; pictures: FeedbackPicture[]; plan?: FeedbackPlan; errors?: SavedErrors }
+/** Errors of the test game in this round. They stay when an agent reads the words again. */
+export interface SavedErrors extends Omit<FeedbackStudio, 'only'> { known: string[]; drafts: FeedbackDraft[]; planned: FeedbackPlanned[]; pictures: string[] }
 export interface SavedPicture extends FeedbackPicture { path: string; takenAt: string }
 export interface Shot { bytes: Buffer; type: 'png' | 'jpg'; width: number; height: number }
 
@@ -84,10 +87,12 @@ export class FeedbackRounds {
   private saved(row: Row): SavedRound {
     const pieces = this.db.prepare('SELECT id, at_ms AS at, until_ms AS until, waiting, text FROM feedback_pieces WHERE round_id = ? ORDER BY at_ms, id')
       .all(row.id) as (FeedbackPiece & { waiting: number })[];
+    const errors = this.db.prepare('SELECT errors_json FROM feedback_errors WHERE round_id = ?').pluck().get(row.id) as string | undefined;
     return { id: row.id, scope: { projectId: row.project_id, ...(row.workspace_id && { team: { workspaceId: row.workspace_id, expectedMemberId: row.member_id! } }) },
       startedAt: row.started_at, spokenMs: row.spoken_ms, ended: row.state === 'ended', interrupted: row.interrupted === 1, readerId: row.reader_id, language: row.language,
       waiting: pieces.filter(piece => piece.waiting).length, pieces: pieces.filter(piece => !piece.waiting).map(({ waiting: _, ...piece }) => piece),
-      pictures: this.pictures(row.id).map(({ path: _, takenAt: __, ...picture }) => picture), ...(row.plan_json && { plan: JSON.parse(row.plan_json) as FeedbackPlan }) };
+      pictures: this.pictures(row.id).map(({ path: _, takenAt: __, ...picture }) => picture), ...(row.plan_json && { plan: JSON.parse(row.plan_json) as FeedbackPlan }),
+      ...(errors && { errors: JSON.parse(errors) as SavedErrors }) };
   }
 
   /** Goes on with a round that had already ended. What an agent made of the first part no longer fits. */
@@ -98,6 +103,8 @@ export class FeedbackRounds {
   spoken(id: string, ms: number): boolean { return this.db.prepare('UPDATE feedback_rounds SET spoken_ms = ? WHERE id = ?').run(Math.round(ms), id).changes === 1; }
   end(id: string): void { this.change(id, `state = 'ended'`); }
   plan(id: string, plan: FeedbackPlan | null): void { this.change(id, 'plan_json = ?', plan && JSON.stringify(plan)); }
+
+  saveErrors(id: string, errors: SavedErrors): void { this.db.prepare('INSERT OR REPLACE INTO feedback_errors (round_id, errors_json) VALUES (?, ?)').run(id, JSON.stringify(errors)); }
 
   /** What is on its way to the team server. The same command must be repeated until it answered. */
   creating<T>(id: string): T | null {

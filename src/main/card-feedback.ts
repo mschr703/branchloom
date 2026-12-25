@@ -82,7 +82,7 @@ export function startPictures(store: Store, scope: CardFeedbackScope, kind: Agen
   const saved = rows(store, scope).map(row => ({ ...row, path: join(cardFolder(store, scope.cardId), row.file) })), found = saved.filter(({ path }) => existsSync(path));
   if (!found.length) return none;
   const folder = cardFolder(store, scope.cardId);
-  const intro = 'The user took these pictures of the running app while talking about this task. Open every one of them before you change anything.'
+  const intro = 'The user took these pictures of the running app for this task. Open every one of them before you change anything.'
     + (found.some(({ marked }) => marked) ? ' A thick line that somebody drew by hand marks what the words mean. It is not part of the app.' : '');
   const shown = (count: number): StartPart => ({ id: 'pictures', count, folder, ...(found.length > count && { missing: found.length - count }),
     ...(saved.length > found.length && { absent: saved.length - found.length }), shorter: fewer => shown(Math.min(fewer, count)),

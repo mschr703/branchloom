@@ -79,6 +79,8 @@ export function FeedbackRound({ scope, columns, disabled, open, onOpen, onOpenCa
     if (round && before.current?.id === round.id && before.current.state !== 'ended' && round.state === 'ended') onOpen(true);
     before.current = round && { id: round.id, state: round.state };
   }, [round?.id, round?.state]);
+  // Somebody may have chosen a game or another agent in the settings since.
+  useEffect(() => { if (open) void send({ action: 'read' }).catch(() => { /* What is known stays. */ }); }, [open, send]);
   if (!available()) return null;
   const label = live ? `${t('Feedback-Runde läuft')}, ${clock}` : round ? t('Feedback-Runde ansehen') : t('Feedback-Runde starten');
   return <>
@@ -94,7 +96,7 @@ function FeedbackDialog({ scope, columns, view, send, t, clock, edits, onEdits, 
   onClose: () => void; trigger: () => HTMLElement | null;
 }) {
   const dialog = useModalDialog(trigger), { round } = view, board = useBoard(scope, columns, true);
-  const [busy, setBusy] = useState(false), [error, setError] = useState(''), [column, setColumn] = useState('');
+  const [busy, setBusy] = useState(false), [error, setError] = useState(''), [column, setColumn] = useState(''), [collecting, setCollecting] = useState(false);
   const columnId = board?.columns.some(({ id }) => id === column) ? column : usualColumn(board?.columns ?? []);
   const act = async (work: () => Promise<unknown>) => {
     if (busy) return;
@@ -115,26 +117,44 @@ function FeedbackDialog({ scope, columns, view, send, t, clock, edits, onEdits, 
     if (result.cards.length) onCreated(t('{0} {0|Karte|Karten} angelegt.', result.cards.length));
     if (result.failure) setError(t.message(result.failure)); else { onEdits(null); onClose(); }
   });
-  const running = round && round.state !== 'ended' ? round : null;
+  const collect = () => act(async () => {
+    setCollecting(true);
+    try {
+      const next = (await send({ action: 'errors', language: t.language })).round;
+      // The new drafts come behind what the person already changed.
+      if (next && edits) onEdits({ ...edits, of: planKey(next), drafts: [...edits.drafts, ...freshEdits(next).drafts.filter(({ key }) => !round?.plan?.drafts.some(draft => draft.key === key))] });
+    } finally { setCollecting(false); }
+  });
+  const running = round && round.state !== 'ended' ? round : null, onlyErrors = !!round?.studio?.only;
   return <dialog ref={dialog} className="feedback-round" data-kind={round && !running ? 'review' : 'small'} aria-labelledby="feedback-round-heading" onCancel={event => { event.preventDefault(); onClose(); }}>
     <header>
-      <h2 id="feedback-round-heading">{t('Feedback-Runde')}</h2>
-      {round && <small>{running ? clock : feedbackClock(round.spokenMs)}{round.pictures.length ? ` · ${t('{0} {0|Bild|Bilder}', round.pictures.length)}` : ''}</small>}
+      <h2 id="feedback-round-heading">{onlyErrors ? t('Fehler aus dem Testspiel') : t('Feedback-Runde')}</h2>
+      {round && !onlyErrors && <small>{running ? clock : feedbackClock(round.spokenMs)}{round.pictures.length ? ` · ${t('{0} {0|Bild|Bilder}', round.pictures.length)}` : ''}</small>}
       <button type="button" className="icon-button" aria-label={t('Schließen')} title={t('Schließen')} onClick={onClose}><X size={18} aria-hidden /></button>
     </header>
     {running ? <Running round={running} t={t} busy={busy} error={error} act={action => void act(() => send({ action }))} />
-      : round && current ? <FeedbackReview view={view} round={round} edits={current} onEdits={onEdits} columns={board?.columns ?? []} columnId={columnId} onColumn={setColumn} t={t} busy={busy} error={error}
-        note={scope.team && round.pictures.length ? t('Die Bilder bleiben auf diesem Computer. Im Team kommen nur die Karten mit deinen Worten an.') : undefined} create={create} onOpenCard={onOpenCard}
+      : round && current ? <FeedbackReview view={view} round={round} edits={current} onEdits={onEdits} columns={board?.columns ?? []} columnId={columnId} onColumn={setColumn} t={t} busy={busy} error={error} collecting={collecting} onErrors={() => void collect()}
+        note={!scope.team || !round.pictures.length ? undefined : onlyErrors ? t('Das Bild bleibt auf diesem Computer. Im Team kommt nur der Text der Karten an.')
+          : t('Die Bilder bleiben auf diesem Computer. Im Team kommen nur die Karten mit deinen Worten an.')} create={create} onOpenCard={onOpenCard}
         ask={readerId => { if (!edits?.changed || window.confirm(t('Deine Änderungen an den Karten verwerfen? Die Karten werden neu geschrieben.'))) void act(() => send({ action: 'ask', roundId: round.id, readerId, language: t.language })); }}
         onContinue={() => { if (!edits?.changed || window.confirm(t('Deine Änderungen an den Karten verwerfen? Die Karten werden neu geschrieben.'))) void start(view.readerId); }}
-        onDiscard={() => { if (window.confirm(t('Diese Feedback-Runde verwerfen? Text und Bilder werden gelöscht.'))) void act(async () => { await send({ action: 'discard', roundId: round.id }); onEdits(null); onClose(); }); }} />
-        : <Start view={view} board={board} team={!!scope.team} photoKey={photoKeys[0] ? comboLabel(photoKeys[0], t.language) : null} t={t} busy={busy} error={error} onStart={readerId => void start(readerId)}
+        onDiscard={() => { if (window.confirm(onlyErrors ? t('Diese Fehler verwerfen? Das Bild wird gelöscht.') : t('Diese Feedback-Runde verwerfen? Text und Bilder werden gelöscht.'))) void act(async () => { await send({ action: 'discard', roundId: round.id }); onEdits(null); onClose(); }); }} />
+        : <Start view={view} board={board} team={!!scope.team} photoKey={photoKeys[0] ? comboLabel(photoKeys[0], t.language) : null} t={t} busy={busy} error={error} onStart={readerId => void start(readerId)} collecting={collecting} onErrors={() => void collect()}
           onVoiceSettings={() => { onClose(); onVoiceSettings(); }} />}
   </dialog>;
 }
 
-function Start({ view, board, team, photoKey, t, busy, error, onStart, onVoiceSettings }: {
-  view: FeedbackView; board: Board | null; team: boolean; photoKey: string | null; t: FeedbackText; busy: boolean; error: string; onStart: (readerId: string | null) => void; onVoiceSettings: () => void;
+/** Only a click takes the picture, and the words beside it say so. */
+function StudioErrors({ game, t, disabled, collecting, onErrors }: { game: string; t: FeedbackText; disabled: boolean; collecting: boolean; onErrors: () => void }) {
+  return <section>
+    <h3>{t('Fehler aus dem Testspiel')}</h3>
+    <p>{t('Branchloom liest die Fehler aus „{0}“ und nimmt dabei ein Bild vom Testspiel auf.', game)}</p>
+    <button type="button" className="secondary-button small" disabled={disabled} onClick={onErrors}>{collecting ? t('Fehler werden geholt …') : t('Fehler und Bild holen')}</button>
+  </section>;
+}
+
+function Start({ view, board, team, photoKey, t, busy, error, collecting, onErrors, onStart, onVoiceSettings }: {
+  view: FeedbackView; board: Board | null; team: boolean; photoKey: string | null; t: FeedbackText; busy: boolean; error: string; collecting: boolean; onErrors: () => void; onStart: (readerId: string | null) => void; onVoiceSettings: () => void;
 }) {
   const [readerId, setReaderId] = useState(view.readerId ?? nobody), reader = view.readers.find(({ id }) => id === readerId);
   const [speech, setSpeech] = useState<boolean | null>(null);
@@ -146,8 +166,8 @@ function Start({ view, board, team, photoKey, t, busy, error, onStart, onVoiceSe
     }, () => { if (live) setSpeech(true); });
     return () => { live = false; };
   }, []);
-  const refused = view.elsewhere ? t('In einem anderen Projekt läuft gerade eine Feedback-Runde. Beende sie dort zuerst.')
-    : board && !board.allowed ? t('In diesem Projekt darfst du keine Karten mit Beschreibung anlegen. Das kann der Owner erlauben.') : '';
+  const denied = !!board && !board.allowed, refused = view.elsewhere ? t('In einem anderen Projekt läuft gerade eine Feedback-Runde. Beende sie dort zuerst.')
+    : denied ? t('In diesem Projekt darfst du keine Karten mit Beschreibung anlegen. Das kann der Owner erlauben.') : '';
   return <>
     <div className="feedback-body">
       <p className="feedback-lead">{t('Benutze dein Spiel oder deine App und sag dabei, was dir auffällt. Am Ende werden daraus Karten.')}</p>
@@ -162,6 +182,7 @@ function Start({ view, board, team, photoKey, t, busy, error, onStart, onVoiceSe
         {(reader || !team) && <small>{reader ? t('{0} bekommt am Ende den Text, die Bilder und die Titel auf dem Board. Was schon geplant ist, wird keine neue Karte.', reader.name) : t('Text und Bilder bleiben auf diesem Computer.')}</small>}</label>
       {team && <p>{t('Die Bilder bleiben auf diesem Computer. Im Team kommen nur die Karten mit deinen Worten an.')}</p>}
       {refused ? <p className="feedback-note" role="alert">{refused}</p> : speech === false && <p className="feedback-note" role="alert">{t('Es ist noch kein Sprachmodell geladen. Ohne eines wird aus deiner Stimme kein Text.')}</p>}
+      {view.studio && <StudioErrors game={view.studio} t={t} disabled={busy || denied} collecting={collecting} onErrors={onErrors} />}
       {error && <p className="feedback-note" role="alert">{error}</p>}
     </div>
     <footer>{speech === false && !refused ? <button type="button" className="primary-button" onClick={onVoiceSettings}>{t('Sprachmodell laden')}</button>

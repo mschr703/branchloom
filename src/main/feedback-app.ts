@@ -14,7 +14,7 @@ function shrink(path: string): { bytes: Buffer; type: 'jpg' } {
 }
 
 /** The feedback round of the running app: its small windows, the key for the whole computer and the locks of the screen. */
-export function startFeedback({ window, speech, tell, ...parts }: Pick<FeedbackServiceParts, 'store' | 'remote' | 'boardChanged'> & {
+export function startFeedback({ window, speech, tell, ...parts }: Pick<FeedbackServiceParts, 'store' | 'remote' | 'studio' | 'boardChanged'> & {
   window: () => BrowserWindow | null; speech: Pick<ReturnType<typeof startSpeech>, 'dictation'>; tell: (channel: string) => void;
 }): FeedbackService {
   const service: FeedbackService = new FeedbackService({ ...parts, shrink,

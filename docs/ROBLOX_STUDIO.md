@@ -20,6 +20,19 @@ Ist das Projekt erkennbar ein Roblox-Spiel und noch kein Spiel gewählt, [weist 
 - **Selbst testen.** Der Startauftrag bittet den Agenten, das Testspiel zu starten, die Ausgabe zu lesen, Fehler zu beheben und das Testspiel zu beenden.
 - **Bericht.** Am Ende des Verlaufs steht, welche Skripte im Editor geändert wurden, ob der Agent sonst im Spiel gearbeitet hat, wie oft getestet wurde und ob der Stand danach gespeichert ist.
 
+## Fehler aus dem Testspiel als Karten
+
+Du testest dein Spiel selbst und es kommt ein Fehler. Lass das Testspiel laufen, klicke in Branchloom oben auf das Symbol mit den Tonwellen und dann auf **Fehler und Bild holen**. Das geht, sobald für das Projekt [ein Spiel gewählt](#einrichten) ist.
+
+- **Ein Entwurf je Fehler.** Er nennt das Skript, die ganze Meldung und den Weg dorthin. Kam ein Fehler öfter, steht die Zahl dabei. Erst **Karten anlegen** legt etwas an, und kein Agent startet dadurch, außer du wählst selbst eine Spalte, die Agenten startet.
+- **Ein Bild vom Testspiel.** Es entsteht nur bei deinem Klick und zeigt das Spiel in diesem Moment, nicht im Moment des Fehlers. Du kannst es bei jedem Entwurf entfernen. Läuft das Testspiel nicht mehr, gibt es kein Bild.
+- **Keine zweite Karte.** Steht der Fehler schon in einer offenen Karte, zeigt Branchloom diese unter **Schon geplant**. Kommt er wieder, obwohl die Karte erledigt ist, gibt es einen neuen Entwurf. Auf einem Teamboard erkennt Branchloom vorhandene Karten nur am Titel.
+- **Zusammen mit einer [Feedback-Runde](FEEDBACK_ROUND.md).** In der Durchsicht holt **Fehler aus dem Testspiel dazuholen** die Fehler zu dem, was du gesagt hast.
+
+Im Spiel ändert sich dabei nichts. Solange eine Karte in Studio arbeitet, geht es nicht, denn dann gehört das Testspiel ihrem Agenten. Startest du später einen Agenten an der Karte, bekommt er Meldung und Bild.
+
+Studio kennzeichnet Fehler in seiner Ausgabe nicht. Branchloom erkennt sie am Weg dorthin, den Studio unter die Meldung schreibt, oder am Skript davor. Eine eigene Warnung mit `warn` wird deshalb meist keine Karte, ein endloses Warten mit `WaitForChild` schon. Fehler von Plugins zählen nicht. Auf einmal kommen höchstens 20 Entwürfe, den Rest holst du danach.
+
 ## Was gesperrt bleibt
 
 Branchloom gibt eine feste Liste von Werkzeugen weiter. Nicht dabei sind Veröffentlichen, Hochladen, das Öffnen und Schließen von Spielen und Rechte des Roblox-Kontos. Neue Werkzeuge einer späteren Studio-Version bleiben zu, bis Branchloom sie kennt. Andere MCP-Server aus der eigenen Claude-Konfiguration sind in diesem Lauf nicht verbunden.
@@ -33,3 +46,4 @@ Branchloom gibt eine feste Liste von Werkzeugen weiter. Nicht dabei sind Veröff
 - [**Zurücknehmen**](INTEGRATION_QUEUE.md#zurücknehmen) an einer Karte ändert nur Dateien im Projektordner, nicht das Spiel in Studio.
 - Einzelne Karten lassen sich im Spiel nicht getrennt zurücknehmen, wenn nach ihnen schon andere im Spiel gearbeitet haben. Versionsverlauf und Kopie stellen immer das ganze Spiel wieder her.
 - Schließt jemand Studio während eines Laufs, sagt der Agent das im Abschlussbericht. Nach einem Neustart von Branchloom beginnt die Karte neu.
+- Das Holen der Fehler ist mit nachgebauten Antworten geprüft, die einer Aufzeichnung aus Roblox Studio folgen, noch nicht mit einem laufenden Studio.

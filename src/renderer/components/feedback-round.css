@@ -68,7 +68,8 @@ dialog.feedback-round[data-kind='review'] { width: min(860px, calc(100vw - 32px)
 .feedback-picture:is(:hover, :focus-within) .feedback-picture-remove { opacity: 1; }
 @media (hover: none) { .feedback-picture-remove { opacity: 1; } }
 
-.feedback-body > section { display: grid; gap: 8px; }
+.feedback-body > section { display: grid; justify-items: start; gap: 8px; }
+.feedback-body > section > ul, .feedback-body > section > .feedback-pictures { justify-self: stretch; }
 .feedback-said li, .feedback-planned li { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding: 8px 0; border-top: 1px solid var(--border); font-size: 13px; }
 .feedback-said li button, .feedback-planned > li > button { flex: none; }
 .feedback-planned li > div { display: grid; justify-items: start; gap: 1px; }

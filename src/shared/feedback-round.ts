@@ -25,7 +25,8 @@ export interface FeedbackPicture { id: string; at: number; width: number; height
 
 export interface FeedbackDraft { key: string; title: string; description: string; pieces: number[]; pictures: string[] }
 /** What the project already plans. It becomes no card, but the person sees it. */
-export interface FeedbackPlanned { kind: 'card' | 'idea'; id: string; title: string; place: string; pieces: number[]; pictures: string[] }
+export interface FeedbackPlanned { kind: 'card' | 'idea'; id: string; title: string; place: string; pieces: number[]; pictures: string[];
+  /** Nobody said it, it is an error of the test game. This card comes out of it when the person wants another one. */ draft?: FeedbackDraft }
 export interface FeedbackPlan {
   /** The agent that made the cards. `null`: only sorted by time, without anybody reading it. */ by: string | null;
   drafts: FeedbackDraft[];
@@ -37,6 +38,12 @@ export interface FeedbackPlan {
   /** What was already created before the connection broke. */ created?: FeedbackCreated[];
 }
 export interface FeedbackCreated { key: string; cardId: string; title: string }
+
+/** Errors that Roblox Studio showed while somebody tested the game. */
+export interface FeedbackStudio { place: string;
+  /** Nobody spoke, and no other picture was taken. */ only: boolean;
+  /** Different errors that did not fit. */ more: number;
+  /** The test game had already ended, or Studio gave none. */ noPicture?: 'stopped' | 'failed' }
 
 export type FeedbackMicrophone = 'denied' | 'none' | 'missing' | 'inUse' | 'unavailable' | 'failed' | 'lost' | 'locked';
 export type FeedbackProblem = FeedbackMicrophone | 'picture' | 'tooManyPictures' | 'tooLong';
@@ -55,6 +62,7 @@ export interface FeedbackRound {
   pictures: FeedbackPicture[];
   problem?: FeedbackProblem;
   plan?: FeedbackPlan;
+  studio?: FeedbackStudio;
   /** The agent is reading right now. */ asking: boolean;
   /** Why it could not. */ failure?: string;
 }
@@ -65,6 +73,7 @@ export interface FeedbackView {
   /** Another project is being recorded right now. */ elsewhere: string | null;
   readers: FeedbackReader[];
   readerId: string | null;
+  /** The game in Roblox Studio whose errors can become cards. */ studio?: string;
 }
 
 export interface FeedbackVoice { microphone: string; model: SpeechModelId; detect: boolean; language: DictationLanguage }
@@ -75,6 +84,7 @@ export interface FeedbackStart { voice: FeedbackVoice; look: QuestionLook; langu
 export type FeedbackCall = FeedbackScope & (
   | { action: 'read' | 'pause' | 'resume' | 'photo' | 'finish' }
   | ({ action: 'start' } & FeedbackStart)
+  | { action: 'errors'; language: string }
   | { action: 'ask'; roundId: string; /** `null` sorts without an agent. */ readerId: string | null; language: string }
   | { action: 'discard'; roundId: string });
 export type FeedbackCardsInput = FeedbackScope & { roundId: string; columnId: string; drafts: FeedbackDraft[] };

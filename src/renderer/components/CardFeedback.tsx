@@ -21,8 +21,8 @@ export function CardFeedback({ cardId, workspaceId, description, locked }: CardF
     try { setPictures(await window.studio.removeCardFeedbackPicture({ ...scope, pictureId })); setError(''); } catch (reason) { setError(t.message(reason)); }
   };
   if (!pictures.length && !error) return null;
-  return <section className="card-feedback" aria-label={t('Aus der Feedback-Runde')}>
-    <div className="section-heading"><h3>{t('Aus der Feedback-Runde')}</h3></div>
+  return <section className="card-feedback" aria-label={t('Bilder vom Testen')}>
+    <div className="section-heading"><h3>{t('Bilder vom Testen')}</h3></div>
     <ul>{pictures.map((picture, index) => <li key={picture.id}>
       <FeedbackPicture id={picture.id} number={index + 1} t={t} load={() => window.studio.feedbackPicture({ ...scope, pictureId: picture.id })}
         onRemove={locked ? undefined : () => void remove(picture.id)} removeLabel={t('Bild {0} entfernen', index + 1)} />

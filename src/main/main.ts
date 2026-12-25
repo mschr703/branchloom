@@ -2673,7 +2673,7 @@ function installIpc(): void {
   const speech = startSpeech({ locked: () => tellWindow('studio:device-locked'), setup: setup => tellWindow('studio:speech-setup', setup) },
     testProfile ? join(app.getPath('userData'), 'speech-models') : undefined);
   app.once('will-quit', () => speech.dispose());
-  feedback = startFeedback({ store: db, remote: teamRemoteClient, speech, window: () => window, tell: tellWindow, boardChanged: projectId => queueEngine.onBoardChanged(projectId) });
+  feedback = startFeedback({ store: db, remote: teamRemoteClient, studio: robloxStudio, speech, window: () => window, tell: tellWindow, boardChanged: projectId => queueEngine.onBoardChanged(projectId) });
   bind('feedbackRound', (input: Parameters<StudioAPI['feedbackRound']>[0]) => feedback!.handle(input));
   bind('createFeedbackCards', (input: Parameters<StudioAPI['createFeedbackCards']>[0]) => feedback!.create(input));
   bind('feedbackPicture', (input: Parameters<StudioAPI['feedbackPicture']>[0]) => feedback!.picture(input));

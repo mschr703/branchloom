@@ -275,3 +275,37 @@ it('frees Studio even when it no longer answers', async () => {
   expect(await ended).toMatchObject({ saved: false });
   expect(f.studio.wait(f.project.id)).toBeNull();
 });
+
+it('reads what the test game wrote and how it looks, and changes nothing', async () => {
+  const f = fixture([{ id: 'studio-1', name: 'Synthetic Garden', placeId: 4711, mode: 'Play' }]);
+  f.outside.change({ console: 'Ernte beginnt\nServerScriptService.Ernte:3: Kein Korb', picture: Buffer.from('picture').toString('base64') });
+  await expect(f.studio.playTest(f.project.id)).rejects.toThrow('kein Spiel in Roblox Studio gewählt');
+  choose(f);
+  expect(await f.studio.playTest(f.project.id)).toEqual({ place: 'Synthetic Garden', playing: true, output: 'Ernte beginnt\nServerScriptService.Ernte:3: Kein Korb', picture: Buffer.from('picture') });
+  expect(f.outside.read().calls).toEqual([{ name: 'get_console_output', arguments: { studio_id: 'studio-1' } },
+    { name: 'screen_capture', arguments: { studio_id: 'studio-1', datamodel_type: 'Client', capture_id: expect.any(String) } }]);
+});
+
+it('takes no picture of a game that is only being built, and none does not hide the messages', async () => {
+  const f = fixture();
+  choose(f);
+  f.outside.change({ console: 'Kein Korb', picture: 'AAAA' });
+  expect(await f.studio.playTest(f.project.id)).toMatchObject({ playing: false, output: 'Kein Korb', picture: null });
+  expect(f.outside.calls()).toEqual(['get_console_output']);
+  f.outside.change({ studios: [{ id: 'studio-1', name: 'Synthetic Garden', placeId: 4711, mode: 'Play' }], picture: undefined });
+  expect(await f.studio.playTest(f.project.id)).toMatchObject({ playing: true, output: 'Kein Korb', picture: null });
+});
+
+it('leaves the test game of a running card alone and says what is missing', async () => {
+  const f = fixture();
+  choose(f);
+  await f.studio.look();
+  f.studio.begin({ id: 'run-1', projectId: f.project.id, title: 'Beete' });
+  await expect(f.studio.playTest(f.project.id)).rejects.toThrow('In Roblox Studio arbeitet gerade „Beete“.');
+  await f.studio.finish('run-1');
+  f.outside.change({ studios: [{ id: 'studio-1', name: 'Synthetic Garden', placeId: 4711, mode: 'Play' }, { id: 'studio-2', name: 'Synthetic Garden', placeId: 4711, mode: 'Edit' }] });
+  await expect(f.studio.playTest(f.project.id)).rejects.toThrow('zweimal offen');
+  f.outside.change({ studios: [] });
+  await expect(f.studio.playTest(f.project.id)).rejects.toThrow('Öffne „Synthetic Garden“ in Roblox Studio');
+  expect(f.outside.calls()).toEqual([]);
+});

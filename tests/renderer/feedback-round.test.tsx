@@ -254,6 +254,11 @@ describe('the pictures at a card', () => {
     await card({ cardId: 'k2', workspaceId: 'team' }); expect(host.textContent).toContain('Nur auf diesem Computer.');
   });
 
+  it('does not say that a picture of the test game comes from a round', async () => {
+    cardFeedback.mockResolvedValue([picture('p1', '')]);
+    await card(); expect(host.querySelector('h3')!.textContent).toBe('Bilder vom Testen'); expect(host.querySelector('section')!.getAttribute('aria-label')).toBe('Bilder vom Testen');
+  });
+
   it('opens a picture without closing the card below', async () => {
     cardFeedback.mockResolvedValue([picture('p1', '')]);
     const below = vi.fn();
@@ -273,5 +278,92 @@ describe('the pictures at a card', () => {
 
   it('is not there without pictures', async () => {
     cardFeedback.mockResolvedValue([]); await card(); expect(host.innerHTML).toBe('');
+  });
+});
+
+describe('errors of the test game', () => {
+  const studio = { place: 'Garden', only: true, more: 0 };
+  const card = { key: 'E1', title: 'Fehler in Ernte: Kein Korb da', description: 'Im Testspiel kam dieser Fehler.', pieces: [], pictures: ['p1'] };
+  const errors = (changes: Partial<Round> = {}, drafts = [card]) => round({ spokenMs: 0, pieces: [], pictures: [{ id: 'p1', at: 0, width: 800, height: 600, marked: false }], studio, plan: plan({ by: null, drafts }), ...changes });
+
+  it('gets them on a click and says before that a picture is taken', async () => {
+    view = { ...view, studio: 'Garden' };
+    await show(); await open();
+    expect(dialog()!.textContent).toContain('Branchloom liest die Fehler aus „Garden“ und nimmt dabei ein Bild vom Testspiel auf.');
+    feedbackRound.mockImplementationOnce(async () => view = { ...view, round: errors() });
+    await click('Fehler und Bild holen');
+    expect(feedbackRound).toHaveBeenLastCalledWith({ projectId: 'game', action: 'errors', language: 'de' });
+    expect(titles()).toEqual(['Fehler in Ernte: Kein Korb da']);
+    expect(dialog()!.querySelector('h2')!.textContent).toBe('Fehler aus dem Testspiel');
+    // Nobody spoke, so there is nothing to read again, no time and nothing to go on with.
+    expect(dialog()!.textContent).not.toMatch(/Nach Zeit sortiert|0:00|nichts gesagt|Weiter aufnehmen/);
+    await click('1 Karte anlegen');
+    expect(createFeedbackCards).toHaveBeenCalledWith({ projectId: 'game', roundId: 'r1', columnId: 'todo', drafts: [card] });
+  });
+
+  it('is not there without a game, and stays open with the reason when it fails', async () => {
+    await show(); await open();
+    expect(find('Fehler und Bild holen')).toBeUndefined();
+    await changed({ ...view, studio: 'Garden' });
+    feedbackRound.mockRejectedValueOnce(new Error("Error invoking remote method 'feedbackRound': Error: In Roblox Studio steht gerade kein Fehler."));
+    await click('Fehler und Bild holen');
+    expect(host.querySelector('[role=alert]')!.textContent).toBe('In Roblox Studio steht gerade kein Fehler.');
+  });
+
+  it('knows of a game that was chosen in the settings since', async () => {
+    await show();
+    view = { ...view, studio: 'Garden' };
+    await open();
+    expect(find('Fehler und Bild holen')).toBeDefined();
+  });
+
+  it('needs no speech model, but the right to create such cards', async () => {
+    speechSetup.mockResolvedValue(models([])); view = { ...view, studio: 'Garden' };
+    await show(); await open();
+    expect(find<HTMLButtonElement>('Fehler und Bild holen').disabled).toBe(false);
+    teamWorkspace.mockResolvedValue({ member: { role: 'member' }, projects: [{ id: 'game', canAcceptPlan: false, canStartAgent: true, archived: false }] });
+    await show(shared);
+    expect(find<HTMLButtonElement>('Fehler und Bild holen').disabled).toBe(true);
+  });
+
+  it('adds them to what was said and keeps the changes of the person', async () => {
+    view = { ...view, studio: 'Garden', round: round() };
+    await show(); await open();
+    await type(find<HTMLInputElement>('Titel'), 'Theke viel größer');
+    feedbackRound.mockImplementationOnce(async () => view = { ...view, round: round({ studio: { ...studio, only: false }, plan: plan({ drafts: [...plan().drafts, card] }) }) });
+    await click('Fehler aus dem Testspiel dazuholen');
+    expect(confirm).not.toHaveBeenCalled();
+    expect(titles()).toEqual(['Theke viel größer', 'Knopf grün machen', 'Fehler in Ernte: Kein Korb da']);
+    expect(dialog()!.querySelector('h2')!.textContent).toBe('Feedback-Runde');
+  });
+
+  it('says why there is no picture and what did not fit', async () => {
+    view = { ...view, round: errors({ pictures: [], studio: { ...studio, more: 4, noPicture: 'stopped' } }) };
+    await show(); await open();
+    expect(dialog()!.textContent).toContain('Ohne Bild, weil das Testspiel nicht mehr lief.');
+    expect(dialog()!.textContent).toContain('4 weitere Fehler sind nicht dabei. Hole sie danach noch einmal.');
+    expect(dialog()!.textContent).not.toContain('nichts gesagt');
+    await changed({ ...view, round: errors({ pictures: [], studio: { ...studio, noPicture: 'failed' } }) });
+    expect(dialog()!.textContent).toContain('Roblox Studio hat kein Bild gegeben.');
+  });
+
+  it('shows the card that already asks for an error and makes another one on request', async () => {
+    const second = { ...card, key: 'E2', title: 'Fehler in Beete: Kein Wasser' }, planned = (id: string, draft: typeof card) => ({ kind: 'card' as const, id, title: `Karte ${id}`, place: 'To Do', pieces: [], pictures: [], draft });
+    view = { ...view, round: errors({ plan: plan({ by: null, drafts: [], planned: [planned('k1', card), planned('k2', second)] }) }) };
+    await show(); await open();
+    expect(host.querySelector('.feedback-planned')!.textContent).toContain('Fehler in Ernte: Kein Korb da');
+    expect(dialog()!.textContent).not.toContain('Noch ohne Karte');
+    await click('Als Karte: Karte k1');
+    expect(titles()).toEqual(['Fehler in Ernte: Kein Korb da']);
+    expect([...host.querySelectorAll('.feedback-planned li')].map(item => item.querySelector('button')!.textContent)).toEqual(['Karte k2']);
+    // The card often has the same name, and once is enough.
+    await changed({ ...view, round: errors({ id: 'r2', plan: plan({ by: null, drafts: [], planned: [{ ...planned('k3', card), title: card.title }] }) }) });
+    expect(host.querySelector('.feedback-planned')!.textContent!.split(card.title)).toHaveLength(2);
+  });
+
+  it('tells a team where the picture stays', async () => {
+    view = { ...view, round: errors() };
+    await show(shared); await open();
+    expect(dialog()!.textContent).toContain('Das Bild bleibt auf diesem Computer. Im Team kommt nur der Text der Karten an.');
   });
 });

@@ -104,7 +104,19 @@ export const feedbackPhrases = phraseBook({
   'Deine Änderungen an den Karten verwerfen? Die Karten werden neu geschrieben.': ['Discard your changes to the cards? The cards are written again.', 'Abandonner vos modifications des cartes ? Les cartes seront réécrites.', '放弃你对卡片的修改？卡片将重新生成。', 'Удалить ваши правки карточек? Карточки будут написаны заново.'],
   Schließen: ['Close', 'Fermer', '关闭', 'Закрыть'],
 
-  'Aus der Feedback-Runde': ['From the feedback round', 'Issu du tour de retours', '来自反馈记录', 'Из сбора отзывов'],
+  'Fehler aus dem Testspiel': ['Errors from the play test', 'Erreurs du test de jeu', '试玩中的错误', 'Ошибки из тестовой игры'],
+  'Branchloom liest die Fehler aus „{0}“ und nimmt dabei ein Bild vom Testspiel auf.': ['Branchloom reads the errors of “{0}” and takes a picture of the play test.', 'Branchloom lit les erreurs de « {0} » et prend une image du test de jeu.', 'Branchloom 会读取“{0}”的错误，同时截取一张试玩画面。', 'Branchloom прочитает ошибки «{0}» и сделает снимок тестовой игры.'],
+  'Fehler und Bild holen': ['Get errors and picture', 'Récupérer les erreurs et l’image', '获取错误和画面', 'Получить ошибки и снимок'],
+  'Fehler werden geholt …': ['Getting the errors …', 'Récupération des erreurs…', '正在获取错误…', 'Получаем ошибки…'],
+  'Fehler aus dem Testspiel dazuholen': ['Add errors from the play test', 'Ajouter les erreurs du test de jeu', '添加试玩中的错误', 'Добавить ошибки из тестовой игры'],
+  'Ohne Bild, weil das Testspiel nicht mehr lief.': ['Without a picture, because the play test was no longer running.', 'Sans image, car le test de jeu était déjà terminé.', '没有画面，因为试玩已经结束。', 'Без снимка: тестовая игра уже не шла.'],
+  'Ohne Bild. Roblox Studio hat kein Bild gegeben.': ['Without a picture. Roblox Studio gave none.', 'Sans image. Roblox Studio n’en a pas fourni.', '没有画面。Roblox Studio 未提供。', 'Без снимка: Roblox Studio его не дала.'],
+  '{0} weitere Fehler sind nicht dabei. Hole sie danach noch einmal.': ['{0} more {0|error is|errors are} not included. Get them again afterwards.', '{0} {0|autre erreur n’est pas incluse|autres erreurs ne sont pas incluses}. Récupérez-les ensuite.', '还有 {0} 个错误未包含在内，之后请再次获取。', 'Ещё ошибок: {0}. Их здесь нет, получите их потом ещё раз.'],
+  'Für diese Fehler gibt es schon Karten.': ['There are already cards for these errors.', 'Il existe déjà des cartes pour ces erreurs.', '这些错误已有对应的卡片。', 'Для этих ошибок уже есть карточки.'],
+  'Das Bild bleibt auf diesem Computer. Im Team kommt nur der Text der Karten an.': ['The picture stays on this computer. Only the text of the cards reaches the team.', 'L’image reste sur cet ordinateur. L’équipe ne reçoit que le texte des cartes.', '画面只保留在这台电脑上，团队只会收到卡片的文字。', 'Снимок остаётся на этом компьютере. Команда получит только текст карточек.'],
+  'Diese Fehler verwerfen? Das Bild wird gelöscht.': ['Discard these errors? The picture is deleted.', 'Abandonner ces erreurs ? L’image sera supprimée.', '放弃这些错误？画面将被删除。', 'Отбросить эти ошибки? Снимок будет удалён.'],
+
+  'Bilder vom Testen': ['Pictures from testing', 'Images des essais', '测试时的图片', 'Снимки при проверке'],
   'Der Agent bekommt diese Bilder beim Start.': ['The agent gets these pictures at the start.', 'L’agent reçoit ces images au lancement.', '智能体启动时会收到这些图片。', 'Агент получит эти снимки при запуске.'],
   'Nur auf diesem Computer. Ein Agent, den du hier startest, bekommt sie.': ['Only on this computer. An agent you start here gets them.', 'Uniquement sur cet ordinateur. Un agent lancé ici les reçoit.', '仅在这台电脑上。你在这里启动的智能体会收到它们。', 'Только на этом компьютере. Их получит агент, которого вы запустите здесь.'],
   'Dazu gesagt: „{0}“': ['Said about it: “{0}”', 'Dit à ce sujet : « {0} »', '相关原话：“{0}”', 'Сказано об этом: «{0}»'],
@@ -121,6 +133,9 @@ export const feedbackPhrases = phraseBook({
   'Wähle mindestens eine Karte aus.': ['Choose at least one card.', 'Choisissez au moins une carte.', '请至少选择一张卡片。', 'Выберите хотя бы одну карточку.'],
   'Jede Karte braucht einen kurzen Titel.': ['Every card needs a short title.', 'Chaque carte a besoin d’un titre court.', '每张卡片都需要一个简短的标题。', 'Каждой карточке нужно короткое название.'],
   'Ein Bild der Feedback-Runde lässt sich nicht lesen.': ['A picture of the feedback round cannot be read.', 'Une image du tour de retours est illisible.', '无法读取反馈记录中的一张图片。', 'Не удаётся прочитать снимок из сбора отзывов.'],
+  'In Roblox Studio steht gerade kein Fehler.': ['Roblox Studio shows no error right now.', 'Roblox Studio n’affiche aucune erreur pour le moment.', 'Roblox Studio 目前没有显示错误。', 'Сейчас в Roblox Studio нет ошибок.'],
+  'In Roblox Studio steht gerade kein Fehler. Starte dort das Testspiel und warte, bis er kommt.': ['Roblox Studio shows no error right now. Start the play test there and wait until it comes up.', 'Roblox Studio n’affiche aucune erreur pour le moment. Lancez-y le test de jeu et attendez qu’elle apparaisse.', 'Roblox Studio 目前没有显示错误。请在那里开始试玩，等错误出现。', 'Сейчас в Roblox Studio нет ошибок. Запустите там тестовую игру и дождитесь ошибки.'],
+  'Seit dem letzten Mal ist kein Fehler dazugekommen.': ['No error was added since the last time.', 'Aucune nouvelle erreur depuis la dernière fois.', '自上次以来没有新的错误。', 'С прошлого раза новых ошибок нет.'],
   'Dieses Bild gibt es nicht mehr.': ['This picture no longer exists.', 'Cette image n’existe plus.', '此图片已不存在。', 'Этого снимка больше нет.'],
 });
 export type FeedbackText = ReturnType<typeof feedbackPhrases.speak>;

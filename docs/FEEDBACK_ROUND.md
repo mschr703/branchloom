@@ -33,9 +33,11 @@ Klappt der Agent nicht, zum Beispiel am Nutzungslimit, bleibt die Runde liegen. 
 
 Lies die Texte, bevor du anlegst. Das Sprachmodell verhört sich, vor allem bei Namen. Der Agent gleicht solche Stellen mit den Bildern und dem Board ab, sicher ist das nicht.
 
+Testest du ein Spiel in Roblox Studio, kannst du in demselben Fenster auch [die Fehler aus dem Testspiel holen](ROBLOX_STUDIO.md#fehler-aus-dem-testspiel-als-karten), mit oder ohne Runde.
+
 ## Was der Agent an der Karte bekommt
 
-Die Karte zeigt die Bilder unter **Aus der Feedback-Runde**. Startest du dort einen Agenten, bekommt er sie mit deiner Zeichnung und dem, was du dazu gesagt hast. In der [Vorschau vor dem Start](CARD_CONTEXT.md#was-der-agent-beim-start-bekommt) heißt der Teil **Bilder vom Testen** und lässt sich abwählen. Claude Code darf die Bilder lesen, aber nicht ändern. In einem Projekt auf diesem Gerät bekommt ein Lauf, der nur prüft, sie nicht.
+Die Karte zeigt die Bilder unter **Bilder vom Testen**. Startest du dort einen Agenten, bekommt er sie mit deiner Zeichnung und dem, was du dazu gesagt hast. In der [Vorschau vor dem Start](CARD_CONTEXT.md#was-der-agent-beim-start-bekommt) heißt der Teil genauso und lässt sich abwählen. Claude Code darf die Bilder lesen, aber nicht ändern. In einem Projekt auf diesem Gerät bekommt ein Lauf, der nur prüft, sie nicht.
 
 ## Im Cloud-Projekt
 

@@ -103,8 +103,11 @@ const told = new Set(['multi_edit', 'start_stop_play', 'character_navigation', '
 const AT_ONCE = 'anthropic/alwaysLoad';
 const always = new Set(['script_read', 'multi_edit', 'execute_luau', 'search_game_tree', 'start_stop_play', 'get_console_output', 'screen_capture']);
 
-/** `twice`: two windows show the same game, and nothing tells which one is meant. */
-interface FoundPlace extends OpenStudioPlace { id: string; edits: boolean; twice: boolean }
+/** `twice`: two windows show the same game, and nothing tells which one is meant. `view` is what the window shows: the game being built, the player or the server. */
+interface FoundPlace extends OpenStudioPlace { id: string; edits: boolean; twice: boolean; view: string }
+
+/** What the test game wrote. A picture only exists while it runs, because the game being built shows no error. */
+export interface PlayTest { place: string; playing: boolean; output: string; picture: Buffer | null }
 
 type Fields = Record<string, unknown>;
 const first = (fields: Fields, ...names: string[]) => names.map(name => fields[name]).find(value => typeof value === 'string' && value !== '' || typeof value === 'number' && value !== 0);
@@ -122,6 +125,7 @@ function openPlaces(answer: StudioAnswer): FoundPlace[] {
     if (id === undefined || name === undefined) continue;
     const key = place !== undefined ? `place:${place}` : file !== undefined ? `file:${file}` : `name:${name}`;
     places.set(key, { id: String(id), key, name: String(name), edits: mode === undefined || /^edit$/i.test(String(mode)), twice: places.has(key),
+      view: /Focused DataModel in the viewport: (\w+)/.exec(String(item.state))?.[1] ?? 'Client',
       saved: place !== undefined || item.persistedToCloud === true || file !== undefined });
   }
   return [...places.values()];
@@ -243,6 +247,10 @@ export class RobloxStudio {
     if (state === 'ready') return null;
     if (state === 'checking') this.asked = true;
     if (state !== 'busy') this.watch(state === 'checking' ? 0 : this.options.pause ?? 15_000);
+    return this.reason(state, place);
+  }
+
+  private reason(state: Exclude<StudioState, 'ready'>, place: StudioPlace): string {
     return {
       busy: `In Roblox Studio arbeitet gerade ${this.run?.title ? `„${this.run.title}“` : 'eine andere Karte'}.`,
       checking: 'Die Verbindung zu Roblox Studio wird geprüft.',
@@ -253,6 +261,20 @@ export class RobloxStudio {
       twice: `„${place.name}“ ist in Roblox Studio zweimal offen. Schließe eines der Fenster.`,
       playing: 'In Roblox Studio läuft gerade das Spiel. Beende es, damit die Karte starten kann.',
     }[state];
+  }
+
+  /** What the test game wrote and how it looks now. It only reads, and only a click of the person may lead here, because a picture is taken. */
+  async playTest(projectId: string): Promise<PlayTest> {
+    const chosen = studioPlace(this.db, projectId);
+    if (!chosen) throw new Error('Für dieses Projekt ist kein Spiel in Roblox Studio gewählt.');
+    await this.look();
+    const state = this.state(chosen), open = this.seen?.places.find(({ key }) => key === chosen.key);
+    if (state !== 'ready' && state !== 'playing') throw new Error(this.reason(state, chosen));
+    const where = { studio_id: open!.id }, console = await this.connection().call('get_console_output', where).catch(() => null);
+    if (!console || console.isError) throw new Error('Roblox Studio hat seine Meldungen nicht gegeben. Versuche es noch einmal.');
+    const shown = state === 'ready' ? null : await this.connection().call('screen_capture', { ...where, datamodel_type: open!.view, capture_id: 'ScreenCapture_1' }).catch(() => null);
+    const picture = shown?.isError ? undefined : shown?.content.find(({ type }) => type === 'image')?.data;
+    return { place: chosen.name, playing: state === 'playing', output: console.content.map(part => part.text ?? '').join('\n'), picture: typeof picture === 'string' ? Buffer.from(picture, 'base64') : null };
   }
 
   /** While a card waits, nothing else tells that Studio was opened. */

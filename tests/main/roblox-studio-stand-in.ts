@@ -8,7 +8,8 @@ import type { StudioCommand } from '../../src/main/roblox-studio-client';
 /** Studio names a game from a file only by the name of the file. Where it lies (`path`) stands in the answer to saving. */
 export interface StandInPlace { id: string; name?: string | null; placeId?: number; file?: string; path?: string; mode?: string; persistedToCloud?: boolean }
 /** `shows`: how many games a fresh connection names in its first answers. */
-interface State { studios: StandInPlace[]; save?: string; raw?: unknown; silent?: string[]; shows?: number[]; calls: Array<{ name: string; arguments: Record<string, unknown> }>; starts: number }
+/** `console` and `picture` (Base64) are what the test game shows. */
+interface State { studios: StandInPlace[]; save?: string; raw?: unknown; silent?: string[]; shows?: number[]; console?: string; picture?: string; calls: Array<{ name: string; arguments: Record<string, unknown> }>; starts: number }
 
 /** Speaks like the connection of Roblox Studio, as recorded in December 2026, and writes down every call. No real Studio takes part. */
 export function studioStandIn(studios: StandInPlace[] = [{ id: 'studio-1', name: 'Synthetic Garden', placeId: 4711, mode: 'Edit', persistedToCloud: true }]) {
@@ -39,12 +40,16 @@ function call(name, args) {
   const state = read();
   if ((state.silent || []).includes(name)) return null;
   if (name !== 'list_roblox_studios') { state.calls.push({ name, arguments: args }); write(state); }
-  if (name === 'list_roblox_studios') return state.raw ?? { studios: state.studios.slice(0, state.shows?.[asked++]).map(({ path, ...place }) => place) };
+  if (name === 'list_roblox_studios') return state.raw ?? { studios: state.studios.slice(0, state.shows?.[asked++]).map(({ path, ...place }) => ({ state: place.mode === 'Play'
+    ? '- Current Studio Mode: Play\\n- Available DataModels: Client, Server\\n- Focused DataModel in the viewport: Client' : '- Current Studio Mode: Edit\\n- Available DataModels: Edit\\n- Focused DataModel in the viewport: Edit', ...place })) };
   const place = state.studios.find(item => item.id === args.studio_id);
   if (!place) return { error: 'No Studio with this ID.' };
   if (args.fails) return { error: 'It stopped halfway.' };
   if (name === 'save_place') return save(place, state.save);
   if (name === 'start_stop_play') { place.mode = args.is_start ? 'Play' : 'Edit'; write(state); return args.is_start ? 'Game Started' : 'Game Stopped'; }
+  if (name === 'get_console_output' && state.console !== undefined) return state.console;
+  if (name === 'screen_capture' && (!args.datamodel_type || !args.capture_id)) return { error: 'Missing argument.' };
+  if (name === 'screen_capture' && state.picture !== undefined) return [{ type: 'text', text: 'Captured the ' + args.datamodel_type + ' view.' }, { type: 'image', data: state.picture, mimeType: 'image/jpeg' }];
   return name + ' done in ' + place.name;
 }
 let rest = '';
@@ -54,7 +59,7 @@ process.stdin.on('data', data => { rest += data; let end; while ((end = rest.ind
   if (message.method === 'initialize') { process.stdout.write('Starting up, this line is no message.\\n'); say({ protocolVersion: message.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'Stand-in', version: '1' } }); }
   else if (message.method === 'tools/list') say({ tools });
   else if (message.method === 'tools/call') { const answer = call(message.params.name, message.params.arguments ?? {});
-    if (answer !== null) say({ content: (Array.isArray(answer) && message.params.name === 'save_place' ? answer : [answer]).map(part => ({ type: 'text', text: typeof part === 'string' ? part : JSON.stringify(part) })), isError: Boolean(answer.error) }); }
+    if (answer !== null) say({ content: (Array.isArray(answer) && ['save_place', 'screen_capture'].includes(message.params.name) ? answer : [answer]).map(part => part.type ? part : ({ type: 'text', text: typeof part === 'string' ? part : JSON.stringify(part) })), isError: Boolean(answer.error) }); }
 } });
 process.stdin.on('end', () => process.exit(0));
 `);
