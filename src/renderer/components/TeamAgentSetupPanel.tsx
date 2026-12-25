@@ -55,7 +55,7 @@ function checkoutStatus(setup: Checkout, manage: boolean, step: Step, compact: b
   if (manage && step === 'empty') return t.emptyHint;
   if (manage && step === 'commit' && setup.kind !== 'legacy') {
     return <>{setup.checkoutPath && folderName(setup.checkoutPath)} · <code>{setup.localCommit}</code><br />
-      {t.hashOnly}</>;
+      {setup.uploaded === false ? t.notUploaded : t.hashOnly}</>;
   }
   if (setup.kind === 'unset') return manage ? t.chooseBase
     : setup.canManage ? t.setBase
@@ -71,7 +71,7 @@ function checkoutStatus(setup: Checkout, manage: boolean, step: Step, compact: b
   }
   if (setup.kind === 'empty') return t.needCopy;
   if (setup.kind === 'commit' && setup.checkoutPath && setup.localCommit && setup.localCommit !== setup.commit)
-    return <>{t.pending}{version}</>;
+    return <>{setup.canFetch ? t.newState : t.pending}{version}</>;
   return <>{setup.checkoutPath ? t.wrongFolder : t.chooseRoot}{version}</>;
 }
 
@@ -221,15 +221,18 @@ function ProjectSetup({ workspaceId, projectId, memberId, compact = false, owner
         onClick={() => void run(t.checkingFolder, () => window.studio.chooseTeamAgentFolder({ ...scope, forPublication: true }), true)}>{t.gitFolder}</button>
       {step === 'change' && cancel}
     </>;
+    const fetchable = setup.kind !== 'legacy' && setup.canFetch;
     return <>
-      {setup.kind === 'commit' && setup.commit && !setup.ready && setup.checkoutPath && setup.localCommit && memberId
+      {fetchable && <button type="button" className="secondary-button" disabled={locked}
+        onClick={() => void run(t.fetchingState, () => window.studio.fetchTeamProjectState(localScope))}>{t.fetchState}</button>}
+      {!fetchable && setup.kind === 'commit' && setup.commit && !setup.ready && setup.checkoutPath && setup.localCommit && memberId
         && typeof window.studio.useLocalReviewBase === 'function' &&
         <button type="button" className="secondary-button team-setup-local" disabled={locked}
           onClick={() => setStep('local')}>{t.useNew}</button>}
       {setup.kind === 'empty' && !path && <button type="button" className="secondary-button" disabled={locked}
         onClick={() => void run(t.creatingCopy, () => window.studio.prepareTeamAgentCheckout(localScope))}>
         {t.createCopy}</button>}
-      {setup.kind !== 'empty' && <button type="button" className={path ? 'text-button' : 'secondary-button'} disabled={locked}
+      {setup.kind !== 'empty' && <button type="button" className={path || fetchable ? 'text-button' : 'secondary-button'} disabled={locked}
         onClick={chooseLocal}>{t.chooseFolder}</button>}
       {manage && <button type="button" className="text-button" disabled={locked} onClick={() => setStep('change')}>{t.change}</button>}
     </>;

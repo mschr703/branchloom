@@ -12,10 +12,9 @@ const processes = new Set<{ end: () => void }>();
 
 const config = (root: string, key: string) => { try { return git(root, 'config', '--get', key); } catch { return ''; } };
 
-/** The remote behind the base branch. With several remotes and no hint, nobody is asked for data by guesswork. */
-function remoteOf(store: StudioStore, repository: Repository): string | null {
+/** The remote behind this branch. With several remotes and no hint, nobody is asked for data by guesswork. */
+function remoteOf(repository: Repository, ref = checkedOutRef(repository.root) ?? ''): string | null {
   const remotes = git(repository.root, 'remote').split('\n').filter(Boolean);
-  const ref = defaultsOf(store, repository.id).baseRef ?? checkedOutRef(repository.root) ?? '';
   const tracked = remotes.filter(name => ref.startsWith(`refs/remotes/${name}/`)).sort((a, b) => b.length - a.length)[0];
   if (tracked) return tracked;
   const upstream = ref.startsWith('refs/heads/') ? config(repository.root, `branch.${ref.slice(11)}.remote`) : '';
@@ -73,7 +72,7 @@ export function fetchRemote(store: StudioStore, projectId: string, now = new Dat
   const active = running.get(repository.id);
   if (active) return active;
   const attempt = (async () => {
-    const remote = remoteOf(store, repository);
+    const remote = remoteOf(repository, defaultsOf(store, repository.id).baseRef ?? undefined);
     const problem = remote ? await run(repository, remote, automatic) : 'no-remote';
     if (problem === 'ended') return fetchStateOf(store, repository.id);
     const before = fetchStateOf(store, repository.id), { autoFetch, fetchMinutes } = defaultsOf(store, repository.id), time = now.toISOString();
@@ -84,6 +83,22 @@ export function fetchRemote(store: StudioStore, projectId: string, now = new Dat
   })().finally(() => running.delete(repository.id));
   running.set(repository.id, attempt);
   return attempt;
+}
+
+/** The same for a folder that is only the copy of a team project. Only when the person asks for it, so nothing is saved or repeated. */
+export async function fetchCheckout(path: string): Promise<GitFetchProblem | null> {
+  const repository = repositoryOf(path), remote = remoteOf(repository);
+  await running.get(repository.id)?.catch(() => undefined);
+  const problem = remote ? await run(repository, remote, false) : 'no-remote';
+  return problem === 'ended' ? 'failed' : problem;
+}
+
+/** Whether the remote of this folder has the commit, as far as this device knows without asking it. Null without a remote. */
+export function uploadedCommit(path: string, commit: string): boolean | null {
+  try {
+    const repository = repositoryOf(path), remote = remoteOf(repository);
+    return remote ? git(repository.root, 'for-each-ref', '--count=1', `--contains=${commit}`, '--format=%(refname)', `refs/remotes/${remote}/`) !== '' : null;
+  } catch { return null; }
 }
 
 /** Looks once a minute for repositories whose time has come. Runs only while the app is open. */

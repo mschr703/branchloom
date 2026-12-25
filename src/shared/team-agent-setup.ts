@@ -18,6 +18,10 @@ export interface TeamAgentSetup extends TeamAgentBase {
   checkoutPath: string | null;
   localCommit: string | null;
   ready: boolean;
+  /** The folder lacks the shared commit, and there is a remote that may have it. */
+  canFetch?: true;
+  /** Whether the remote has the commit of the folder. Only on request, and missing without a remote. */
+  uploaded?: boolean;
 }
 
 export interface PublishTeamAgentBase extends TeamAgentScope {

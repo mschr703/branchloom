@@ -93,6 +93,36 @@ it('asks before everybody starts from the new state, because a member without it
   expect(said()).toContain('Neue Läufe starten jetzt von diesem Stand.'); expect(button('Für alle freigeben')).toBeUndefined();
 });
 
+it('shares without a question what the others can fetch, and asks to upload it first otherwise', async () => {
+  const state = (uploaded: boolean) => ({ kind: 'commit', canManage: true, commit: commit('a'), revision: 1, checkoutPath: '/project', localCommit: commit('c'), ready: true, uploaded });
+  studio.openTeamResult!.mockResolvedValue(look({ adopted: true, test: null }));
+  studio.teamAgentSetup!.mockResolvedValue(state(false));
+  await show(); await press('Für alle freigeben');
+  expect(studio.teamAgentSetup).toHaveBeenLastCalledWith({ ...scope, upload: true });
+  const question = 'Dieser Stand ist noch nicht hochgeladen.Lade ihn zuerst hoch, zum Beispiel mit „Push origin“ in GitHub Desktop. Sonst kann dein Team danach keinen Agenten mehr starten.';
+  expect(said()).toBe(question);
+  // Saying so is not enough.
+  await press('Hochgeladen, jetzt freigeben');
+  expect(studio.shareTeamProjectState).not.toHaveBeenCalled(); expect(said()).toBe(question);
+  expect(host.querySelector('.inline-error')?.textContent).toBe('Branchloom sieht den hochgeladenen Stand noch nicht. Hast du ihn aus diesem Projektordner hochgeladen?');
+  studio.teamAgentSetup!.mockResolvedValue(state(true));
+  await press('Hochgeladen, jetzt freigeben');
+  expect(studio.shareTeamProjectState).toHaveBeenCalledExactlyOnceWith({ ...scope, commit: commit('c') });
+  expect(said()).toContain('Neue Läufe starten jetzt von diesem Stand.');
+  await act(async () => root.unmount()); root = createRoot(host);
+  await show(); await press('Für alle freigeben');
+  expect(studio.shareTeamProjectState).toHaveBeenCalledTimes(2); expect(said()).toContain('Neue Läufe starten jetzt von diesem Stand.');
+});
+
+it('leaves the last word about sharing to the person', async () => {
+  studio.openTeamResult!.mockResolvedValue(look({ adopted: true, test: null }));
+  studio.teamAgentSetup!.mockResolvedValue({ kind: 'commit', canManage: true, commit: commit('a'), revision: 1, checkoutPath: '/project', localCommit: commit('c'), ready: true, uploaded: false });
+  await show(); await press('Für alle freigeben'); await press('Abbrechen');
+  expect(studio.shareTeamProjectState).not.toHaveBeenCalled();
+  await press('Für alle freigeben'); await press('Trotzdem freigeben');
+  expect(studio.shareTeamProjectState).toHaveBeenCalledExactlyOnceWith({ ...scope, commit: commit('c') });
+});
+
 it('keeps the question open when the new state could not be shared', async () => {
   studio.openTeamResult!.mockResolvedValue(look({ adopted: true, test: null }));
   studio.shareTeamProjectState!.mockRejectedValueOnce(failure('Der Teamserver ist nicht erreichbar.'));

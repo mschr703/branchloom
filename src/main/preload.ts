@@ -222,6 +222,7 @@ const studio: StudioAPI = {
   teamMemberReviewRoute: (input) => invoke('teamMemberReviewRoute', input),
   saveTeamMemberReviewRoute: (input) => invoke('saveTeamMemberReviewRoute', input),
   teamAgentSetup: (input) => invoke('teamAgentSetup', input),
+  fetchTeamProjectState: (input) => invoke('fetchTeamProjectState', input),
   chooseTeamAgentFolder: (input) => invoke('chooseTeamAgentFolder', input),
   prepareTeamAgentCheckout: (input) => invoke('prepareTeamAgentCheckout', input),
   publishTeamAgentBase: (input) => invoke('publishTeamAgentBase', input),

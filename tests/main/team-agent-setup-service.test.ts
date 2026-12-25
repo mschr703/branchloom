@@ -208,19 +208,21 @@ it('shares only a confirmed commit, rejects stale selections and keeps the previ
     git('clone', '-q', repo, copy);
     guest.picker.mockResolvedValue(copy);
     expect((await guest.setup.choose(scope))?.ready).toBe(true);
-    git('-C', repo, 'commit', '--allow-empty', '-qm', 'three');
-    guest.picker.mockResolvedValue(repo);
+    const foreign = join(root, 'foreign-tree');
+    git('init', '-q', foreign); git('-C', foreign, 'commit', '--allow-empty', '-qm', 'foreign');
+    guest.picker.mockResolvedValue(foreign);
     await expect(guest.setup.choose(scope)).rejects.toThrow('anderen Stand');
     expect((await guest.setup.read(scope)).checkoutPath).toBe(copy);
+    owner.picker.mockResolvedValue(foreign);
+    await expect(owner.setup.choose(scope)).rejects.toThrow('anderen Stand');
     git('-C', copy, 'commit', '--allow-empty', '-qm', 'candidate');
     owner.picker.mockResolvedValue(copy);
-    await expect(owner.setup.choose(scope)).rejects.toThrow('anderen Stand');
     const candidate = await owner.setup.choose({ ...scope, forPublication: true });
     expect(candidate?.checkoutPath).toBe(copy);
     expect((await owner.setup.read(scope)).checkoutPath).toBe(repo);
     await expect(owner.setup.publish({ ...request, commit: candidate!.localCommit })).rejects.toThrow('geändert');
     expect((await owner.setup.read(scope)).checkoutPath).toBe(repo);
-    expect(t.sent.join('')).not.toMatch(/private-working-tree|member-copy|local\.txt|LOCAL_FILE_DO_NOT_UPLOAD/);
+    expect(t.sent.join('')).not.toMatch(/private-working-tree|member-copy|foreign-tree|local\.txt|LOCAL_FILE_DO_NOT_UPLOAD/);
     expect(t.sent.map((s) => JSON.parse(s)).filter((v) => v.kind === 'commit')).toEqual([
       { kind: 'commit', commit: fresh!.localCommit, expectedRevision: 0 },
     ]);
@@ -253,6 +255,79 @@ it('keeps a folder usable that went on, and lets the owner share its new state w
     expect((await guest.setup.read(scope)).ready).toBe(true);
   } finally { await t.dispose(); }
 });
+
+it('fetches a new shared state into the folder of a member with one step, and says why it is not there', async () => {
+  const t = await fixture();
+  const { root, owner, guest, scope, grant } = t, repo = join(root, 'owner-tree'), copy = join(root, 'guest-tree'), hub = join(root, 'hub.git');
+  const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' }).trim();
+  const commit = (text: string) => { writeFileSync(join(repo, 'app.txt'), text); git(repo, 'add', '.'); git(repo, 'commit', '-qm', text); return git(repo, 'rev-parse', 'HEAD'); };
+  const sent = { workspaceId: scope.workspaceId, projectId: scope.projectId };
+  try {
+    git(root, 'init', '-q', '--bare', '-b', 'main', hub); git(root, 'init', '-q', '-b', 'main', repo);
+    const one = commit('one');
+    owner.picker.mockResolvedValue(repo);
+    // Without a remote nobody is told to upload anything.
+    expect((await owner.setup.choose({ ...scope, forPublication: true }))!.uploaded).toBeUndefined();
+    git(repo, 'remote', 'add', 'origin', hub);
+    expect((await owner.setup.choose({ ...scope, forPublication: true }))!.uploaded).toBe(false);
+    git(repo, 'push', '-qu', 'origin', 'main');
+    expect((await owner.setup.choose({ ...scope, forPublication: true }))!.uploaded).toBe(true);
+    await owner.setup.publish({ ...sent, kind: 'commit', expectedRevision: 0, commit: one });
+    await owner.remote.setTeamAgentStart(grant);
+    git(root, 'clone', '-q', hub, copy); guest.picker.mockResolvedValue(copy);
+    expect(await guest.setup.choose(scope)).toMatchObject({ ready: true });
+    expect((await guest.setup.read(scope)).canFetch).toBeUndefined();
+
+    const two = commit('two');
+    expect(await owner.setup.read({ ...scope, upload: true })).toMatchObject({ localCommit: two, uploaded: false });
+    expect((await owner.setup.read(scope)).uploaded).toBeUndefined();
+    await owner.setup.shareHead({ ...scope, commit: two });
+    writeFileSync(join(copy, 'own.txt'), 'mine');
+    expect(await guest.setup.read(scope)).toMatchObject({ commit: two, ready: false, canFetch: true });
+    await expect(guest.setup.fetchShared(scope)).rejects.toThrow('noch nicht hochgeladen');
+    git(repo, 'push', '-q');
+    expect((await owner.setup.read({ ...scope, upload: true })).uploaded).toBe(true);
+    // The folder stays the one the person chose, on the commit and with the files it has.
+    expect(await guest.setup.fetchShared(scope)).toMatchObject({ commit: two, localCommit: one, checkoutPath: copy, ready: true });
+    expect([git(copy, 'rev-parse', 'HEAD'), git(copy, 'status', '--porcelain'), readFileSync(join(copy, 'app.txt'), 'utf8')]).toEqual([one, '?? own.txt', 'one']);
+    // Nothing to do is no failure, and needs no remote.
+    git(copy, 'remote', 'set-url', 'origin', join(root, 'gone.git'));
+    expect((await guest.setup.fetchShared(scope)).ready).toBe(true);
+
+    await owner.setup.shareHead({ ...scope, commit: commit('three') }); git(repo, 'push', '-q');
+    await expect(guest.setup.fetchShared(scope)).rejects.toThrow('GitHub-Konto');
+    git(copy, 'remote', 'remove', 'origin');
+    expect((await guest.setup.read(scope)).canFetch).toBeUndefined();
+    await expect(guest.setup.fetchShared(scope)).rejects.toThrow('mit keinem gemeinsamen Repository verbunden');
+    await owner.remote.setTeamAgentStart({ ...grant, expectedCanStartAgent: true, grant: false });
+    await expect(guest.setup.fetchShared(scope)).rejects.toThrow('Startberechtigung');
+  } finally { await t.dispose(); }
+}, 120_000);
+
+it('accepts every folder that has the shared state, or can fetch it, and no other', async () => {
+  const t = await fixture();
+  const { root, owner, guest, scope, grant } = t, repo = join(root, 'owner-tree'), hub = join(root, 'hub.git');
+  const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' }).trim();
+  const commit = (text: string) => { git(repo, 'commit', '--allow-empty', '-qm', text); return git(repo, 'rev-parse', 'HEAD'); };
+  try {
+    git(root, 'init', '-q', '--bare', '-b', 'main', hub); git(root, 'init', '-q', '-b', 'main', repo); git(repo, 'remote', 'add', 'origin', hub);
+    const one = commit('one'); git(repo, 'push', '-qu', 'origin', 'main'); git(root, 'clone', '-q', hub, join(root, 'early'));
+    const two = commit('two'); git(repo, 'push', '-q');
+    owner.picker.mockResolvedValue(repo); await owner.setup.choose({ ...scope, forPublication: true });
+    await owner.setup.publish({ ...scope, kind: 'commit', expectedRevision: 0, commit: two });
+    await owner.remote.setTeamAgentStart(grant);
+    const three = commit('three'); git(repo, 'push', '-q'); git(root, 'clone', '-q', hub, join(root, 'late'));
+
+    guest.picker.mockResolvedValue(join(root, 'late'));
+    expect(await guest.setup.choose(scope)).toMatchObject({ commit: two, localCommit: three, ready: true });
+    guest.picker.mockResolvedValue(join(root, 'early'));
+    expect(await guest.setup.choose(scope)).toMatchObject({ commit: two, localCommit: one, ready: true, checkoutPath: join(root, 'early') });
+    git(root, 'init', '-q', '-b', 'main', join(root, 'foreign')); git(join(root, 'foreign'), 'commit', '--allow-empty', '-qm', 'foreign');
+    guest.picker.mockResolvedValue(join(root, 'foreign'));
+    await expect(guest.setup.choose(scope)).rejects.toThrow(`Projektkopie mit Commit ${two.slice(0, 8)}`);
+    expect((await guest.setup.read(scope)).checkoutPath).toBe(join(root, 'early'));
+  } finally { await t.dispose(); }
+}, 120_000);
 
 it('looks up a file or folder for a card in the commit its runs start from, and keeps the own folder to itself', async () => {
   const t = await fixture();

@@ -40,6 +40,7 @@ function setup(initial = unset, me = owner) {
     hostedTeamProject: vi.fn().mockResolvedValue(null),
     teamAgentSetup: vi.fn().mockResolvedValue(initial),
     useLocalReviewBase: vi.fn(),
+    fetchTeamProjectState: vi.fn(),
     chooseTeamAgentFolder: vi.fn().mockResolvedValue(null),
     publishTeamAgentBase: vi.fn().mockResolvedValue(ready),
     prepareTeamAgentCheckout: vi.fn().mockResolvedValue({ ...ready, canManage: false }),
@@ -348,6 +349,42 @@ it('confirms the exact peer copy locally and never republishes the project base'
     confirmed: true, expectedRevision: 3 });
   expect(onCheckoutChange).toHaveBeenLastCalledWith(copy);
   expect(api.publishTeamAgentBase).not.toHaveBeenCalled();
+});
+
+it('fetches the new shared state into the own folder with one click, and offers it again after a failure', async () => {
+  const next = 'e'.repeat(40);
+  const old: TeamAgentSetup = { ...ready, kind: 'commit', revision: 3, commit: next, ready: false, canManage: false, canFetch: true };
+  const { api, click, render, button, host } = setup(old, developer);
+  const onCheckoutChange = vi.fn();
+  await render(<TeamAgentSetupPanel {...scope} memberId={developer.id} compact onCheckoutChange={onCheckoutChange} />);
+  expect(host.textContent).toContain('Es gibt einen neuen gemeinsamen Stand. Er fehlt noch in deinem Ordner.');
+  expect(button('Neuen Stand verwenden …')).toBeUndefined();
+  api.fetchTeamProjectState.mockRejectedValueOnce(new Error("Error invoking remote method 'fetchTeamProjectState': Error: Der neue Stand ist noch nicht hochgeladen. Bitte den Owner, ihn hochzuladen, zum Beispiel zu GitHub."));
+  await click('Neuen Stand holen');
+  expect(host.querySelector('[role=alert]')?.textContent).toBe('Der neue Stand ist noch nicht hochgeladen. Bitte den Owner, ihn hochzuladen, zum Beispiel zu GitHub.');
+  await click('Erneut prüfen');
+  let finish!: (value: TeamAgentSetup) => void;
+  api.fetchTeamProjectState.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  await click('Neuen Stand holen');
+  expect(host.textContent).toContain('Neuer Stand wird geholt …'); expect(button('Neuen Stand holen')!.disabled).toBe(true);
+  await act(async () => finish({ ...old, ready: true, canFetch: undefined }));
+  expect(host.textContent).toContain('Arbeitskopie bereit in');
+  expect(api.fetchTeamProjectState).toHaveBeenLastCalledWith({ ...scope, expectedMemberId: developer.id });
+  expect(onCheckoutChange).toHaveBeenLastCalledWith(checkoutPath);
+  expect(api.useLocalReviewBase).not.toHaveBeenCalled();
+});
+
+it('says before sharing that the others cannot fetch a commit that is not uploaded', async () => {
+  const { api, click, render, host } = setup({ ...ready, kind: 'commit' });
+  const warning = 'Dieser Stand ist noch nicht hochgeladen. Lade ihn zuerst hoch, zum Beispiel zu GitHub, sonst kann ihn dein Team nicht holen.';
+  await render(<TeamAgentSetupPanel {...scope} owner />);
+  api.chooseTeamAgentFolder.mockResolvedValue({ ...ready, kind: 'commit', localCommit: 'c'.repeat(40), ready: false, uploaded: false });
+  await click('Ändern'); await click('Git-Ordner wählen');
+  expect(host.textContent).toContain(warning);
+  await click('Abbrechen');
+  api.chooseTeamAgentFolder.mockResolvedValue({ ...ready, kind: 'commit', localCommit: 'c'.repeat(40), ready: false, uploaded: true });
+  await click('Ändern'); await click('Git-Ordner wählen');
+  expect(host.textContent).toContain('Commit teilen'); expect(host.textContent).not.toContain(warning);
 });
 
 it('forgets a pending activation on account switch and rejects a different local revision', async () => {

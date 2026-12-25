@@ -1112,6 +1112,7 @@ function installIpc(): void {
     return { kind:'commit' as const, canManage:false, revision:selected.repo.revision, repositoryName:selected.repo.fullName,
       commit:selected.checkout.commit, localCommit:selected.checkout.commit, checkoutPath:selected.checkout.path, ready:true };
   });
+  bind('fetchTeamProjectState', (input: Parameters<StudioAPI['fetchTeamProjectState']>[0]) => agentSetup.fetchShared(input));
   bind('chooseTeamAgentFolder', (input: Parameters<StudioAPI['chooseTeamAgentFolder']>[0]) => agentSetup.choose(input));
   bind('prepareTeamAgentCheckout', (input: Parameters<StudioAPI['prepareTeamAgentCheckout']>[0]) => agentSetup.prepare(input));
   bind('publishTeamAgentBase', (input: Parameters<StudioAPI['publishTeamAgentBase']>[0]) => agentSetup.publish(input));

@@ -108,7 +108,7 @@ it('connects a matching local checkout and opens the board without starting an a
   const { host, service, click, onNavigate } = await setup('editor', true);
   const actor = { ...scope, expectedMemberId: 'member' };
   expect(service.teamAgentSetup).toHaveBeenCalledExactlyOnceWith(actor);
-  expect(host.textContent).toContain('Repository-Adresse');
+  expect(host.textContent).toContain('Adresse und Zugriff bekommst du vom Owner.');
   expect(host.textContent).not.toContain('Zum Board');
   expect(service.chooseTeamAgentFolder).not.toHaveBeenCalled();
   service.chooseTeamAgentFolder.mockResolvedValueOnce({ ...base, checkoutPath: '/synthetic/work', localCommit: base.commit, ready: true });

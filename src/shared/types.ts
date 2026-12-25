@@ -218,7 +218,9 @@ export interface StudioAPI {
   stageReviewBase(input: import('./team-review-base').ReviewBaseStage): Promise<import('./team-review-base').ReviewBaseStaged>;
   openTeamJointResult(input: import('./team-joint-result').JointOpen):
     Promise<boolean>;
-  teamAgentSetup(input: TeamAgentScope): Promise<TeamAgentSetup>;
+  teamAgentSetup(input: TeamAgentScope & { upload?: boolean }): Promise<TeamAgentSetup>;
+  /** Gets the shared commit from the remote of the person's own folder. Changes no branch and no file there. */
+  fetchTeamProjectState(input: TeamAgentScope): Promise<TeamAgentSetup>;
   chooseTeamAgentFolder(input: TeamAgentScope & { forPublication?: boolean }): Promise<TeamAgentSetup | null>;
   prepareTeamAgentCheckout(input: TeamAgentScope): Promise<TeamAgentSetup>;
   publishTeamAgentBase(input: PublishTeamAgentBase): Promise<TeamAgentSetup>;

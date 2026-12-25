@@ -2,6 +2,8 @@ import type { TeamAgentBase, TeamAgentScope, PublishTeamAgentBase, TeamAgentSetu
 import type Database from 'better-sqlite3';
 import { validBaseCommit, type TeamBaseBranches, type TeamBaseSetting } from '../shared/team-card-base';
 import { branches, commitOf, movedBranch, repositoryOf } from './git-defaults';
+import { fetchCheckout, uploadedCommit } from './git-fetch';
+import type { GitFetchProblem } from '../shared/git-defaults';
 import { validProjectPath, type CheckedProjectPath } from '../shared/team-agent-context';
 import { pathsInCommit } from './git-paths';
 import type { ReviewBaseLocal } from '../shared/team-review-base';
@@ -21,6 +23,16 @@ type Session = Awaited<ReturnType<Remote['checkoutSession']>>;
 
 const changed = reviewBaseMessages.changed;
 const noAccess = 'Für dieses Projekt fehlt die Startberechtigung. Bitte den Owner um Freigabe.';
+const signIn = 'Git ist hier nicht angemeldet. Hole den neuen Stand selbst in deinen Ordner, zum Beispiel mit „Fetch origin“ in GitHub Desktop.';
+/** What the person can do, never what Git said: that can contain addresses. */
+const notFetched: Record<GitFetchProblem, string> = {
+  'no-remote': 'Dein Ordner ist mit keinem gemeinsamen Repository verbunden. Wähle einen Ordner, den du zum Beispiel von GitHub geklont hast.',
+  'sign-in': signIn, program: signIn,
+  missing: 'Das Repository wurde nicht gefunden. Prüfe, ob dein GitHub-Konto Zugriff darauf hat.',
+  offline: 'Das Repository ist gerade nicht erreichbar. Prüfe deine Internetverbindung.',
+  failed: 'Der neue Stand ließ sich nicht holen. Hole ihn selbst in deinen Ordner, zum Beispiel mit „Fetch origin“ in GitHub Desktop.',
+};
+const notUploaded = 'Der neue Stand ist noch nicht hochgeladen. Bitte den Owner, ihn hochzuladen, zum Beispiel zu GitHub.';
 
 export class TeamAgentSetupService {
   // A candidate is never an active checkout until the owner confirms the pinned commit.
@@ -54,12 +66,37 @@ export class TeamAgentSetupService {
     // The folder may have gone on, for example with an adopted result. A run only needs the shared commit in it.
     const known = !!base.commit && !!localCommit && (localCommit === base.commit || await hasLocalReviewCommit(checkoutPath!, base.commit));
     await this.remote.checkoutSession(scope.workspaceId, actor);
-    return { ...base, checkoutPath, localCommit, ready: known && !reprepare };
+    const fetchable = !known && !!checkoutPath && !!localCommit && base.kind !== 'empty' && this.canFetch(scope, base, actor, checkoutPath, localCommit);
+    return { ...base, checkoutPath, localCommit, ready: known && !reprepare, ...fetchable && { canFetch: true as const } };
   }
 
-  async read(scope: TeamAgentScope): Promise<TeamAgentSetup> {
-    const actor = await this.access(scope);
+  private canFetch(scope: TeamAgentScope, base: TeamAgentBase, actor: Session, path: string, head: string): boolean {
+    if (!base.commit || uploadedCommit(path, head) === null) return false;
+    // A copy that this device already prepared for the shared commit goes first.
+    const key = stageKey({ workspaceId: scope.workspaceId, projectId: scope.projectId, memberId: actor.memberId }, this.device.deviceId(), actor.fingerprint, base.commit, base.revision);
+    return !this.db?.prepare('SELECT 1 FROM local_review_base_stages WHERE id = ?').get(key);
+  }
+
+  /** Gets the shared commit from the remote of the person's own folder. The folder, its branch and its files stay as they are. */
+  async fetchShared(scope: TeamAgentScope): Promise<TeamAgentSetup> {
+    const actor = await this.access(scope), base = await this.remote.teamAgentBase(scope, actor.memberId);
+    const path = this.device.checkout(scope.workspaceId, scope.projectId, actor.memberId);
+    if (!path || !base.commit) throw new Error(changed);
+    if (!await hasLocalReviewCommit(path, base.commit)) {
+      const problem = await fetchCheckout(path);
+      if (problem) throw new Error(notFetched[problem]);
+      if (!await hasLocalReviewCommit(path, base.commit)) throw new Error(notUploaded);
+    }
+    // The project can have gone on in the meantime.
     return this.status(scope, await this.remote.teamAgentBase(scope, actor.memberId), actor);
+  }
+
+  /** `upload` also says whether the remote has the commit of the folder. That costs a few calls of Git, so nobody asks for it regularly. */
+  async read({ upload, ...scope }: TeamAgentScope & { upload?: boolean }): Promise<TeamAgentSetup> {
+    const actor = await this.access(scope);
+    const setup = await this.status(scope, await this.remote.teamAgentBase(scope, actor.memberId), actor);
+    const uploaded = upload && setup.checkoutPath && setup.localCommit ? uploadedCommit(setup.checkoutPath, setup.localCommit) : null;
+    return uploaded === null ? setup : { ...setup, uploaded };
   }
 
   /** Shared by legacy coordinator setup and the worker. Identity comes from the authenticated workspace. */
@@ -118,11 +155,18 @@ export class TeamAgentSetupService {
     if (base.commit !== head) {
       if (base.canManage && scope.forPublication === true) {
         this.candidates.set(key, { actor: actor.fingerprint, path, head, revision: base.revision });
-        return { ...base, checkoutPath: path, localCommit: head, ready: false };
+        const uploaded = uploadedCommit(path, head);
+        return { ...base, checkoutPath: path, localCommit: head, ready: false, ...uploaded !== null && { uploaded } };
       }
-      throw new Error(base.commit
-        ? `Der Ordner hat einen anderen Stand. Wähle die Projektkopie mit Commit ${base.commit.slice(0, 8)}.`
-        : 'Bitte den Owner zuerst um einen gemeinsamen Projektstand.');
+      if (!base.commit) throw new Error('Bitte den Owner zuerst um einen gemeinsamen Projektstand.');
+      // Runs start from the shared commit, so the folder only has to have it. A clone can be older or newer.
+      if (!await hasLocalReviewCommit(path, base.commit)) {
+        const problem = await fetchCheckout(path);
+        if (problem && problem !== 'no-remote') throw new Error(notFetched[problem]);
+        if (!await hasLocalReviewCommit(path, base.commit))
+          throw new Error(`Der Ordner hat einen anderen Stand. Wähle die Projektkopie mit Commit ${base.commit.slice(0, 8)}.`);
+        await this.access(scope, scope.forPublication === true, actor);
+      }
     }
     this.device.setCheckout(scope.workspaceId, scope.projectId, actor.memberId, path);
     return this.status(scope, base, actor);

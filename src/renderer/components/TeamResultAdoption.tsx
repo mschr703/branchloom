@@ -15,8 +15,8 @@ import { useTeamResultText } from './team-result-language';
 import './adoption-bar.css';
 import './team-member-result-preview.css';
 
-type Step = 'loading' | 'open' | 'testing' | 'confirm' | 'adopting' | 'moved' | 'declining' | 'declined' | 'done' | 'share' | 'sharing' | 'failed';
-const busySteps: Step[] = ['loading', 'testing', 'adopting', 'declining', 'sharing'];
+type Step = 'loading' | 'open' | 'testing' | 'confirm' | 'adopting' | 'moved' | 'declining' | 'declined' | 'done' | 'checking' | 'share' | 'sharing' | 'failed';
+const busySteps: Step[] = ['loading', 'testing', 'adopting', 'declining', 'checking', 'sharing'];
 /** A click right after the one before must not answer a question nobody could read yet. */
 const READING_TIME = 400;
 const NO_FOLDER = /Choose the project folder on this device first/;
@@ -57,6 +57,8 @@ export function TeamResultAdoption({ target, name, declined, active, offline, on
   const [error, setError] = useState('');
   /** `undefined` while nobody knows whether everybody starts from the adopted state. */
   const [shared, setShared] = useState<{ done: boolean; commit: string | null }>();
+  /** Whether the others can fetch it. `undefined` without a remote behind the folder. */
+  const [uploaded, setUploaded] = useState<boolean>();
   const [told, setTold] = useState(true), [column, setColumn] = useState<string>();
   const [answerable, setAnswerable] = useState(false);
   const working = useRef(false), moved = useRef(false), testNext = useRef(false), bar = useRef<HTMLDivElement>(null), clicked = useRef(false);
@@ -85,7 +87,7 @@ export function TeamResultAdoption({ target, name, declined, active, offline, on
     if (next?.test && !next.blocker && testNext.current) void runTest(next);
     testNext.current = false;
   }
-  const sharing = step === 'share' || step === 'sharing', adopted = step === 'done' || sharing;
+  const sharing = step === 'share' || step === 'sharing', adopted = step === 'done' || step === 'checking' || sharing;
   useEffect(() => {
     if (!adopted) return;
     let current = true;
@@ -144,7 +146,14 @@ export function TeamResultAdoption({ target, name, declined, active, offline, on
     await window.studio.declineTeamResult({ ...target, transferId, runId: undefined });
     setStep('declined'); onDecided?.();
   });
-  const share = (commit: string) => run('sharing', async () => { await window.studio.shareTeamProjectState({ ...scope, commit }); setShared({ done: true, commit }); setStep('done'); });
+  const share = (commit: string, sure = false) => run(step === 'done' ? 'checking' : 'sharing', async () => {
+    if (!sure) {
+      const now = (await window.studio.teamAgentSetup({ ...scope, upload: true })).uploaded;
+      setUploaded(now); setStep('share');
+      if (!now) { if (step === 'share') setError(t('Branchloom sieht den hochgeladenen Stand noch nicht. Hast du ihn aus diesem Projektordner hochgeladen?')); return; }
+    }
+    await window.studio.shareTeamProjectState({ ...scope, commit }); setShared({ done: true, commit }); setStep('done');
+  });
   const choose = () => run('failed', async () => { if (await window.studio.chooseTeamAgentFolder(scope)) again(); });
 
   if (!seen) return null;
@@ -164,19 +173,29 @@ export function TeamResultAdoption({ target, name, declined, active, offline, on
       buttons = other(t('Doch übernehmen'), again);
     }
   }
-  else if (step === 'done') {
+  else if (step === 'done' || step === 'checking') {
     text = <span className="adoption-done"><Check size={16} aria-hidden />{a('adopted', branch)}</span>;
     note = [name !== null && (told ? t('{0} sieht das jetzt an der Karte.', name) : t('{0} erfährt es, sobald der Teamserver wieder erreichbar ist.', name)),
       column !== undefined && t('Die Karte steht jetzt unter „{0}“.', column),
       shared && (shared.done ? t('Neue Läufe starten jetzt von diesem Stand.') : t('Neue Läufe starten noch vom alten Stand.'))].filter(Boolean).join(' ');
-    if (shared?.commit && !shared.done && !offline) buttons = main(t('Für alle freigeben'), () => { clicked.current = true; setStep('share'); });
+    if (shared?.commit && !shared.done && !offline) {
+      const { commit } = shared;
+      buttons = main(t('Für alle freigeben'), () => void share(commit));
+    }
   }
   // A member who cannot find the shared state on the own device cannot start anything from it.
   else if (sharing && shared?.commit) {
     const { commit } = shared;
-    text = <strong>{t('Haben alle im Team diesen Stand schon, zum Beispiel über GitHub?')}</strong>;
-    warning = t('Wer ihn nicht im eigenen Ordner hat, kann danach keinen Agenten mehr starten.');
-    buttons = <>{main(t('Ja, für alle freigeben'), () => void share(commit))}{other(a('cancel'), () => setStep('done'))}</>;
+    const cancel = other(a('cancel'), () => { setError(''); setStep('done'); });
+    if (uploaded === undefined) {
+      text = <strong>{t('Haben alle im Team diesen Stand schon, zum Beispiel über GitHub?')}</strong>;
+      warning = t('Wer ihn nicht im eigenen Ordner hat, kann danach keinen Agenten mehr starten.');
+      buttons = <>{main(t('Ja, für alle freigeben'), () => void share(commit, true))}{cancel}</>;
+    } else {
+      text = <strong>{t('Dieser Stand ist noch nicht hochgeladen.')}</strong>;
+      warning = t('Lade ihn zuerst hoch, zum Beispiel mit „Push origin“ in GitHub Desktop. Sonst kann dein Team danach keinen Agenten mehr starten.');
+      buttons = <>{main(t('Hochgeladen, jetzt freigeben'), () => void share(commit))}{other(t('Trotzdem freigeben'), () => void share(commit, true))}{cancel}</>;
+    }
   } else if (step === 'testing') { text = a('testing', test?.script ?? ''); buttons = other(a('cancel'), () => { if (look) void window.studio.stopTeamResultTest({ token: look.token }); }); }
   else if (step === 'adopting') { text = a('adopting'); buttons = main(a('now'), undefined, merge); }
   else if (step === 'loading' || step === 'declining') text = step === 'loading' ? t('Das Ergebnis wird geholt und geprüft …') : null;
