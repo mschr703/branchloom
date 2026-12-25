@@ -63,7 +63,7 @@ it('offers one way to continue a paused run and leaves an archived card alone', 
   const t = answerPauseCopy('de');
   expect(panel(run).querySelector('.session-state')!.textContent).toBe(t.paused);
   expect(panel(run).querySelector('.resume-controls')).toBeNull();
-  expect(panel(stopped).querySelector('.session-state')!.textContent).toBe('Stoppen angefordert');
+  expect(panel(stopped).querySelector('.session-state')!.textContent).toBe('Gestoppt');
   expect(panel(stopped).querySelector('.resume-controls')).not.toBeNull();
   const data = snapshot(run);
   expect(renderToStaticMarkup(<CardOverview card={{ ...data.cards[0]!, archivedAt: later }} column={data.columns[0]} columnAgent={undefined}
@@ -83,4 +83,21 @@ it('offers one way to continue after a usage limit', () => {
   expect(panel(atLimit).querySelector('.session-state')!.textContent).toBe(t.reached);
   expect(panel(atLimit).querySelector('.resume-controls')).toBeNull();
   expect(panel(atLimit).textContent).toContain(t.now);
+});
+
+it.each([['de', 'Stoppen angefordert', 'Gestoppt'], ['en', 'Stop requested', 'Stopped']] as const)('says that a stop is asked for only until the agent has ended (%s)', async (language, asked, ended) => {
+  let ends = false;
+  const data = snapshot(stopped), host = document.createElement('div'), root = createRoot(host);
+  const gate = async () => ({ cardId: 'c', projectId: 'p', capacity: 2, runningCount: ends ? 0 : 1, running: ends ? [] : [{ cardId: 'c', title: 'Menu', sessionId: 's', worktreePath: null }], dependency: null, dependencies: [], blockers: [], canStart: ends });
+  vi.useFakeTimers();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal('studio', new Proxy({}, { get: (_target, name) => name === 'cardRunGate' ? gate : String(name).startsWith('on') ? () => () => undefined : () => new Promise(() => undefined) }));
+  onTestFinished(async () => { await act(async () => root.unmount()); vi.useRealTimers(); vi.unstubAllGlobals(); });
+  const show = () => act(async () => root.render(<UiLanguageContext.Provider value={language}><CardPanel card={data.cards[0]!} snapshot={{ ...data }} mutate={mutate} onClose={() => undefined} onOpenCard={() => undefined} /></UiLanguageContext.Provider>));
+  const label = () => host.querySelector('.session-state')!.textContent;
+  await show();
+  await vi.waitFor(async () => { await act(async () => { await vi.advanceTimersByTimeAsync(500); }); expect(label()).toBe(asked); });
+  ends = true;
+  await vi.waitFor(async () => { await act(async () => { await vi.advanceTimersByTimeAsync(2_000); }); expect(label()).toBe(ended); });
 });
