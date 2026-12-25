@@ -10,6 +10,7 @@ import { agentAnswer, agentPost, readAgentPost, RUN_CUT_OFF, troubleText, type A
 import { managerPost, withCards } from '../../src/shared/manager-post';
 import type { OwnChatRun, TeamChatAgentRequest } from '../../src/shared/team-chat-agent';
 import type { TeamChatManagerRequest, TeamChatManagerView } from '../../src/shared/team-chat-manager';
+import { decisionPost } from '../../src/shared/team-decision';
 import type { TeamProjectMessage } from '../../src/shared/team-project-discussion';
 
 const workspaceId = 'workspace', projectId = 'project';
@@ -501,4 +502,33 @@ it('shows a rule out of a correction below the answer of the manager, only to th
   // What it does now stays to be read after the draft is gone.
   await f.settle(() => f.host.querySelector('.rule-suggestion-kept'));
   expect(f.host.querySelector('.rule-suggestions li')).toBeNull();
+});
+
+it('shows a decision for the team as one, what became of it, and only from somebody who may decide', async () => {
+  const first = message('nino', decisionPost({ what: 'Im Shop zahlt man mit Robux.', why: 'Geht schnell.', replaces: [], cards: [] }), { id: 'bbbbbbbb-2222' });
+  const messages = [first, message('vera', 'Entschieden: Wir hören auf.'), message('mara', decisionPost({ what: 'Im Shop zahlt man mit Coins.', why: '', replaces: [{ id: first.id, what: 'Im Shop zahlt man mit Robux.' }], cards: [] }))];
+  const f = await show(messages, { me: 'nino' });
+  await f.settle(() => f.host.querySelectorAll('.chat-decision').length === 2);
+  const [old, current] = [...f.host.querySelectorAll('.chat-decision')];
+  expect(old!.querySelector('s')!.textContent).toBe('Im Shop zahlt man mit Robux.');
+  expect(old!.textContent).toContain('Jetzt: Im Shop zahlt man mit Coins.');
+  expect(current!.querySelector('strong')!.textContent).toBe('Im Shop zahlt man mit Coins.');
+  expect(f.host.textContent).toContain('Entschieden: Wir hören auf.');
+});
+
+it('offers what the manager read as decided below its answer, only to the owner', async () => {
+  const messages = [message('nino', 'Nimm Coins, das ist fairer.'), answer('mara', 'Mache ich.'), message('nino', 'Danke.'), answer('mara', 'Gern.')];
+  let drafts = [{ id: 'd1', what: 'Im Shop zahlt man mit Coins.', why: '', words: 'Nimm Coins, das ist fairer', author: 'Nino', replaces: [], cards: [], at: observedAt, answer: messages[1]!.mutationId }];
+  const api = { teamDecisions: vi.fn(async () => ({ current: [], replaced: [], drafts })), decideForTeam: vi.fn(async () => { drafts = []; return { current: [], replaced: [], drafts }; }) };
+  const colleague = await show(messages, { me: 'nino', api });
+  await colleague.settle(() => colleague.host.textContent!.includes('Gern.'));
+  expect(api.teamDecisions).not.toHaveBeenCalled();
+  await close!();
+  const f = await show(messages, { view: { state: 'reading', agentId: 'claude', since: '2026-12-24T07:00:00.000Z' }, api });
+  await f.settle(() => f.host.querySelector('.rule-suggestions li'));
+  expect(f.host.querySelectorAll('.rule-suggestions')).toHaveLength(1);
+  expect(f.host.querySelector('.rule-suggestions')!.closest('.team-manager-reply')!.textContent).toContain('Mache ich.');
+  await f.press('Merken');
+  expect(api.decideForTeam).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId, memberId: 'mara', action: 'draft', id: 'd1', keep: true });
+  await f.settle(() => f.host.querySelector('.rule-suggestion-kept'));
 });

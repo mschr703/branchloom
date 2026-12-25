@@ -71,7 +71,19 @@ Eine gemerkte Entscheidung ist eine gewöhnliche Notiz mit dem Schlagwort `entsc
 
 **Wer davon weiß:** Der Manager bekommt im privaten Gespräch deine geltenden Entscheidungen, auch beim Ausarbeiten einer Aufgabe, und fragt dasselbe nicht noch einmal. Ein Agent bekommt beim Start höchstens fünf, und nur solche, die [zu seiner Karte passen](CARD_CONTEXT.md#was-der-agent-beim-start-bekommt). Ersetzte bekommt keiner mehr.
 
-Alles bleibt auf diesem Gerät. In einem Projekt, das mit einem Team geteilt ist, kannst du Entscheidungen für dich festhalten. Der Manager und die Agenten bekommen sie dort nicht, weil andere sehen können, was daraus wird.
+Alles bleibt auf diesem Gerät. Ist ein Projekt mit einem Team geteilt, gelten dort nur die [Entscheidungen des Teams](#entscheidungen-des-teams). Was du vorher für dich festgehalten hast, bleibt in Memory. Der Manager und die Agenten bekommen es im Teamprojekt nicht, weil andere sehen können, was daraus wird.
+
+## Entscheidungen des Teams
+
+In einem Teamprojekt steht hier, was fürs ganze Projekt entschieden ist, mit Grund, Name und Datum. Alle im Projekt sehen die Liste. Festhalten, ersetzen und zurücknehmen können nur Owner und Admins.
+
+- **Entscheidung festhalten** schreibt eine Nachricht in den Team-Chat. Dort steht sie als **Entschieden**. Schreibt ein Owner oder Admin selbst `Entschieden: …` in **Allgemein**, zählt das genauso. Bei allen anderen bleibt es eine gewöhnliche Nachricht.
+- [Liest der Manager im Team-Chat mit](TEAM_SYNC.md#the-manager-reads-along) und erkennt er in einer Nachricht eine Entscheidung, sieht nur der Owner darunter **Als Entscheidung merken?**, mit dem Namen und den genauen Worten der Person. Erst **Merken** hält sie fürs Team fest.
+- Eine neuere Entscheidung ersetzt eine frühere wie oben. Im Chat ist die alte Nachricht dann durchgestrichen und nennt die neue. **Gilt nicht mehr** nimmt eine zurück, **Gilt wieder** kehrt das um. Auch das steht im Chat.
+
+Der Manager bekommt sie im Team-Chat und im privaten Gespräch jedes Mitglieds. Agenten bekommen beim Start höchstens fünf, die zur Karte passen, egal wer den Lauf startet. Private Gespräche und Antworten an die eigenen Agenten werden nie von selbst zu einer Entscheidung des Teams.
+
+Es zählt das Recht, das jemand beim Schreiben hatte. Verlässt ein Admin das Projekt, gelten seine Entscheidungen weiter. Ohne Verbindung zeigt die Seite, was dieses Gerät zuletzt gesehen hat. Ein älterer Teamserver liefert nur die letzten 100 Nachrichten. Dann kennt ein Gerät nur die Entscheidungen, die es darin gesehen hat.
 
 Bei einer unterbrochenen Sitzung führen **Verlauf prüfen** und **Karte öffnen** zu den vorhandenen Quellen. **Prüfung abgeschlossen** erfordert eine ausdrückliche Bestätigung und quittiert nur diesen Hinweis. Die Sitzung bleibt fehlgeschlagen, ihr Verlauf bleibt erhalten und ein pausierter Workflow oder eine Queue bleibt pausiert. Die Datenbank liefert bis zu 100 offene Unterbrechungen je Projekt; weitere werden nach Quittierung der jüngeren sichtbar. Andere Fehler ohne App-Neustart erzeugen keinen Unterbrechungseintrag. [Genauer Ablauf](SESSION_RESUME.md).
 

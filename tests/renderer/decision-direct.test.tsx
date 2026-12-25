@@ -183,6 +183,12 @@ describe('decisions of a person', () => {
     expect((await page({})).host.querySelector('.own-decision')).toBeNull();
   });
 
+  it('leaves it to the part of the team where a team decides', async () => {
+    const { host, button } = await page({ team: { workspaceId: 'w1', revisions: {} } });
+    expect(host.querySelector('h2')).not.toBeNull();
+    expect(button('Entscheidung festhalten')).toBeUndefined();
+  });
+
   it('never carries an unfinished decision over to another project', async () => {
     const other = { ...base, project: { ...base.project, id: 'other', name: 'Garten' } };
     const { host, click, write } = await page({}, { switchTo: other });

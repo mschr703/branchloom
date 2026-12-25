@@ -29,6 +29,7 @@ export interface TeamChatDraft { topicCardId: string | null; inCard: boolean; bo
 
 export const MAX_DISCUSSION_CARDS = 5_000;
 export const MAX_DISCUSSION_CATALOG_BYTES = 512 * 1024;
+export const MAX_DISCUSSION_DECISIONS = 300;
 export const discussionCatalogVersion = /^[a-f0-9]{64}$/;
 export interface TeamDiscussionCatalog {
   version: string;
@@ -44,6 +45,8 @@ export interface TeamDiscussionPage {
   supportsProtectedMessages?: true;
   topicCardIds?: string[];
   topicCatalog?: TeamDiscussionCatalog;
+  /** All messages that decided something for the team. Missing on an older server and for everyone who did not ask for them. */
+  decisions?: TeamProjectMessage[];
 }
 
 export const markedForOwner = (text: string) => /^@Manager(?:\s|$)/u.test(text);

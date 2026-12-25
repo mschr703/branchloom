@@ -15,10 +15,13 @@ import { setProjectStudio, studioNote } from '../../src/main/roblox-studio';
 import { decideDesignGuide } from '../../src/main/design-guide';
 import { skillDigest } from '../../src/main/skill-source';
 import { StudioStore } from '../../src/main/store';
+import { teamDecisionsFor } from '../../src/main/team-decisions';
+import { postTeamProjectMessage } from '../../src/main/team-project-discussion';
 import { previewMemberStart } from '../../src/main/team-start-preview';
 import { runTeamMemberWorker, type TeamMemberWorkerInput } from '../../src/main/team-member-worker';
 import { setTeamCapabilityGrant } from '../../src/main/team-workspace';
 import type { MemberStartRequest } from '../../src/shared/start-package';
+import { decisionPost } from '../../src/shared/team-decision';
 import { teamCardFixture } from './team-card-fixture';
 
 /** The team server, a member who may start agents and an own device with its own database. */
@@ -42,10 +45,11 @@ require('node:fs').writeFileSync('preise.txt', '1');`);
     expectedMemberId: f.editor.member.id, agentId: agent.id, ...more,
     expectedRevision: f.store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').pluck().get(f.card.id) as number });
   const remote = f.client(f.editor);
-  const preview = (more?: Partial<MemberStartRequest>, who = remote, creations?: Parameters<typeof previewMemberStart>[6]) => previewMemberStart(device, who, request(more), async () => undefined, async () => checkoutPath, undefined, creations);
+  const decided = () => teamDecisionsFor(device.db, remote, { workspaceId: f.scope.workspaceId, projectId: f.projectId, memberId: f.editor.member.id });
+  const preview = (more?: Partial<MemberStartRequest>, who = remote, creations?: Parameters<typeof previewMemberStart>[6]) => previewMemberStart(device, who, request(more), async () => undefined, async () => checkoutPath, undefined, creations, decided);
   const run = async (more?: Partial<MemberStartRequest>, own: Partial<Pick<TeamMemberWorkerInput, 'agent' | 'skills' | 'pictures' | 'creations' | 'blocks'>> = {}) => {
     const { agentId: _agent, expectedMemberId: _member, knowledge: _knowledge, allowSupplements: _supplement, ...input } = request(more);
-    const result = await runTeamMemberWorker({ ...input, remote, deviceId: randomUUID(), mutationId: randomUUID(), checkoutPath, worktreeBase: join(root, 'worktrees'), agent, ...own });
+    const result = await runTeamMemberWorker({ ...input, remote, deviceId: randomUUID(), mutationId: randomUUID(), checkoutPath, worktreeBase: join(root, 'worktrees'), agent, decisions: await decided(), ...own });
     return { result, text: readFileSync(received, 'utf8'), args: JSON.parse(readFileSync(`${received}.json`, 'utf8')) as string[] };
   };
   return { ...f, get store() { return f.store; }, device, agent, request, preview, run };
@@ -175,4 +179,18 @@ it('shows the words about commands only when this computer allows them for the p
   expect(await text()).toContain(studioNote('Synthetic Garden'));
   expect(await text({ readOnly: true })).not.toContain('Roblox');
   expect((await f.preview())!.text).not.toContain('Roblox');
+});
+
+it('hands the decisions of the team that concern the card to the agent, and shows them before', async () => {
+  const f = await fixture();
+  const decide = (what: string) => postTeamProjectMessage(f.store, { credential: f.owner.credential, projectId: f.projectId, mutationId: randomUUID(), body: decisionPost({ what, why: '', replaces: [], cards: [] }), topicCardId: null });
+  decide(`${f.card.title}: Preise stehen immer in Coins.`);
+  decide('Nachts leuchten die Laternen blau.');
+  const shown = await f.preview();
+  expect(shown!.parts.find(part => part.id === 'decisions')).toMatchObject({ count: 1 });
+  const { text } = await f.run();
+  expect(text).toBe(shown!.text);
+  expect(text).toMatch(/Decisions the team already made that may concern this task\..*\n- .*Preise stehen immer in Coins\. \(\d{4}-\d\d-\d\d\)/);
+  expect(text).not.toContain('Laternen');
+  expect((await f.preview({ leaveOut: ['decisions'] }))!.text).not.toContain('Preise stehen immer in Coins');
 });

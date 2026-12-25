@@ -6,6 +6,7 @@ import { DECISION_REASON, DECISION_TEXT, DECISIONS_FOUND, decisionLabel, isDecis
 import { noteTitleKey } from '../shared/memory-links';
 import { mentions, plain } from '../shared/telling-words';
 import { RULE_WORDS } from '../shared/rule-suggestions';
+import type { Card } from '../shared/types';
 import { clip, compact, memoryTopics, unsafe } from './memory-passage';
 import { bare, provenCorrection, safe, trimSuggestions } from './rule-suggestions';
 import type { StudioStore } from './store';
@@ -156,19 +157,19 @@ export function decideDecisionDraft(store: StudioStore, input: DecideDecisionDra
 /** An answer that a newer decision replaced. The later runs of its card must not follow it. */
 export const isReplacedAnswer = ({ db }: Db, answerId: string) => db.prepare('SELECT 1 FROM decision_replacements WHERE old_id = ?').get(answerId) !== undefined;
 
-/** What the person already decided about the subject of this card, the best match first. Only words, links and labels decide, no model. */
-export function cardDecisions(store: StudioStore, cardId: string, ownTask = '', without: readonly string[] = []): ProjectDecision[] {
-  const card = store.card(cardId);
-  // Its own answers go along with every run of the card anyway.
-  const open = saved(store, card.projectId).filter(item => !item.replaced && ![item.id, ...item.asked].some(id => without.includes(id)) && !(item.kind === 'answer' && item.cards.some(({ id }) => id === cardId)));
+/** What a decision has to say about itself to be matched with a card. A card may be named by the beginning of its number. */
+type Matchable = Pick<ProjectDecision, 'what' | 'why' | 'question'> & { cards: readonly DecisionCard[]; tags?: readonly string[]; /** An answer to one agent. */ kind?: ProjectDecision['kind'] };
+export type MatchedCard = Pick<Card, 'id' | 'title' | 'description' | 'labels'> & Partial<Pick<Card, 'planningArea' | 'nextStep'>>;
+
+/** The decisions about the subject of this card, the best match first. Only words, links and labels decide, no model. `board` is the text of its cards. */
+export function matchingDecisions<T extends Matchable>(open: readonly T[], card: MatchedCard, ownTask: string, board: readonly string[]): T[] {
   if (!open.length) return [];
   const { references, labels } = memoryTopics(card, ownTask);
   const title = plain(card.title), text = plain([card.title, card.description, card.planningArea, card.nextStep, card.labels.join(' '), ownTask].join('\n'));
-  const board = (store.db.prepare('SELECT title, description FROM cards WHERE project_id = ? AND archived_at IS NULL').all(card.projectId) as { title: string; description: string }[]).map(other => plain(`${other.title}\n${other.description}`));
-  const spread = new Map<string, boolean>();
+  const others = board.map(plain), spread = new Map<string, boolean>();
   /** A word that a quarter of the board uses tells nothing about one card. */
   const common = (term: string) => {
-    if (!spread.has(term)) spread.set(term, board.filter(other => mentions(other, term)).length > Math.max(3, board.length / 4));
+    if (!spread.has(term)) spread.set(term, others.filter(other => mentions(other, term)).length > Math.max(3, others.length / 4));
     return spread.get(term)!;
   };
   const hits = (terms: readonly string[], where: string) => terms.filter(term => mentions(where, term) && !common(term));
@@ -176,9 +177,18 @@ export function cardDecisions(store: StudioStore, cardId: string, ownTask = '', 
     if (unsafe([item.what, item.why, item.question ?? ''])) return [];
     const head = telling(item.question ? `${item.question} ${item.what}` : item.what), rest = telling(item.why).filter(term => !head.includes(term));
     const named = hits(head, text).length, all = named + hits(rest, text).length;
-    const score = item.cards.some(({ id }) => id === cardId) || references.has(noteTitleKey(item.what)) ? 100 : item.tags.some(tag => labels.has(noteTitleKey(tag))) ? 50
+    const score = item.cards.some(({ id }) => card.id.startsWith(id)) || references.has(noteTitleKey(item.what)) ? 100 : item.tags?.some(tag => labels.has(noteTitleKey(tag))) ? 50
       // An answer was given for one card, so it has to be about more than the same word.
-      : item.kind === 'note' && hits(head, title).length || named && all > 1 ? all : 0;
+      : item.kind !== 'answer' && hits(head, title).length || named && all > 1 ? all : 0;
     return score ? [{ item, score }] : [];
-  }).sort((a, b) => b.score - a.score).map(({ item }) => shown(item));
+  }).sort((a, b) => b.score - a.score).map(({ item }) => item);
 }
+
+/** What the person already decided on this device about the subject of this card. */
+export function cardDecisions(store: StudioStore, cardId: string, ownTask = '', without: readonly string[] = []): ProjectDecision[] {
+  const card = store.card(cardId);
+  // Its own answers go along with every run of the card anyway.
+  const open = saved(store, card.projectId).filter(item => !item.replaced && ![item.id, ...item.asked].some(id => without.includes(id)) && !(item.kind === 'answer' && item.cards.some(({ id }) => id === cardId)));
+  return matchingDecisions(open, card, ownTask, open.length ? boardTexts(store, card.projectId) : []).map(shown);
+}
+export const boardTexts = ({ db }: Db, projectId: string) => (db.prepare('SELECT title, description FROM cards WHERE project_id = ? AND archived_at IS NULL').all(projectId) as { title: string; description: string }[]).map(other => `${other.title}\n${other.description}`);

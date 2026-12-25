@@ -40,7 +40,7 @@ import type { RunSign } from './open-commands';
 import { commandRuns } from './stuck-runs';
 import type { RunLook } from './team-chat-agent';
 import { seenPredecessorCode } from './team-predecessor-code';
-import { memberCardText, memberStartParts, showsPoints } from './team-start-package';
+import { memberCardText, memberStartParts, showsPoints, type MemberStart } from './team-start-package';
 import type { FoundNeed } from '../shared/creations';
 import { readNeeds } from './need-report';
 import { FINAL_ANSWER, handoffQuestion, requestedHandoff } from './run-handoff';
@@ -117,6 +117,8 @@ export interface TeamMemberWorkerInput {
   creations?: StartPictures;
   /** Saved work the person gave to this card on this device. */
   blocks?: StartBlocks;
+  /** What the team decided about the subject of a card. */
+  decisions?: MemberStart['decisions'];
   /** What the agent says is still missing. */
   onMissing?: (found: FoundNeed[]) => void;
   /** Released project knowledge the person chose for this run, read again from the team right before the start. */
@@ -537,7 +539,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     const talks = input.chat === true && !binding;
     const folder = repo ? undefined : { path: root, at: earlier?.head ?? run.baseCommit };
     const seen = folder && await seenPredecessorCode(input.remote, input, run.task?.predecessors, folder);
-    const partsOf = (from: TeamMemberRun) => memberStartParts({ title: run.cardTitle, ...memberCardText(from), planning: planningContext, ...(repo && { repository: repo }), roleContext: input.roleContext, skills: input.skills?.part, pictures: input.pictures?.part, creations: input.creations?.part, blocks: input.blocks?.part,
+    const partsOf = (from: TeamMemberRun) => memberStartParts({ cardId: run.cardId, title: run.cardTitle, ...memberCardText(from), decisions: input.decisions, planning: planningContext, ...(repo && { repository: repo }), roleContext: input.roleContext, skills: input.skills?.part, pictures: input.pictures?.part, creations: input.creations?.part, blocks: input.blocks?.part,
       ...(input.knowledge && { knowledge: { text: input.knowledge, count: input.knowledgeSources?.length ?? 0 } }), ...(step && { step }), receive, readOnly: input.readOnly, commands, studio: studio?.place, chat: talks,
       ...(agent && { agentKind: agent.kind }), folder, seen, ...(rework && { rework }) });
     let parts = partsOf(run), start = composeStart(parts, input.leaveOut);

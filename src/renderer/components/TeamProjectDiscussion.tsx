@@ -32,6 +32,8 @@ import type { ResultWay } from '../chat-card-state';
 import { ChatGoal, ChatGoalAgreement, ChatGoalStep } from './ChatGoal';
 import { AgentTrouble, AgentWords, ChatCards, ownRunOf, useChatBoard, type OpenChatCard } from './ChatCards';
 import { RuleSuggestions } from './RuleSuggestions';
+import { readDecisionPost, teamDecisions } from '../../shared/team-decision';
+import { TeamDecisionDrafts, TeamDecisionMessage } from './TeamDecisions';
 import { TeamChatWatch } from './TeamChatWatch';
 import { TeamChatManagerProblem, TeamChatManagerSetup, useTeamChatManager } from './TeamChatManagerControl';
 import { chatManagerText } from './team-chat-manager-language';
@@ -357,7 +359,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
   /** The manager runs with the owner. Whoever writes to it should know that nobody may be there to answer. */
   const ownerAway = useMemberAway(owner?.id, viewers) && hosted && !managerRole;
   const later = ownerAway && owner ? along('{0} ist gerade nicht hier. Die Antwort kann später kommen.', owner.name) : '';
-  const last = messages.at(-1), unheard = last?.authorId === memberId && (reads || isManagerQuestion(last.body)) && !readAgentAnswer(last.body);
+  const last = messages.at(-1), unheard = last?.authorId === memberId && (reads || isManagerQuestion(last.body)) && !readAgentAnswer(last.body) && !readDecisionPost(last.body);
   /** Answers with a rule read out of a correction. They stay listed, so that what a decision did can still be read below them. */
   const [learned, setLearned] = useState<ReadonlySet<string>>(new Set());
   useEffect(() => {
@@ -366,6 +368,17 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     void window.studio.teamRuleSuggestions?.({ workspaceId, projectId, memberId }).then(found => { if (current && found.length) setLearned(old => new Set([...old, ...found.map(({ answer }) => answer!)])); }, () => undefined);
     return () => { current = false; };
   }, [answersHere, topicCardId, loading, workspaceId, projectId, memberId, last?.id]);
+  /** Answers with something that sounded decided. */
+  const [settled, setSettled] = useState<ReadonlySet<string>>(new Set());
+  useEffect(() => {
+    if (!answersHere || topicCardId || loading) return;
+    let current = true;
+    void window.studio.teamDecisions?.({ workspaceId, projectId, memberId }).then(({ drafts }) => { if (current && drafts.length) setSettled(old => new Set([...old, ...drafts.map(({ answer }) => answer)])); }, () => undefined);
+    return () => { current = false; };
+  }, [answersHere, topicCardId, loading, workspaceId, projectId, memberId, last?.id]);
+  const leads = new Set(people.flatMap(person => person.leads ? [person.id] : []));
+  /** What replaced a decision always stands below it, so the messages at hand are enough. */
+  const decided = new Map(teamDecisions(topicCardId ? [] : messages, message => leads.has(message.authorId)).replaced.map(item => [item.id, item.replaced]));
   /** The whole text of the drafts that this device wrote into the chat. */
   const [goalDrafts, setGoalDrafts] = useState<TeamChatGoal[]>([]);
   useEffect(() => {
@@ -1086,6 +1099,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
         const agent = !voice && sent && !topicCardId ? readAgentPost(sent.protectedBody ?? sent.body) : null;
         const toAgent = !voice && !agent && sent && !topicCardId ? readAgentAnswer(sent.protectedBody ?? sent.body) : null;
         const agreed = !voice && !agent && sent && !topicCardId ? readGoalAgreement(sent.body) : null, goalState = goalStates.get(entry.id);
+        const decision = !voice && !agent && sent && !topicCardId && leads.has(sent.authorId) ? readDecisionPost(sent.body) : null;
         const compact = entry.kind === 'human' && previous?.kind === 'human' && !newDay && !voice && !agent && !voices.has(previous.id) && !readAgentPost(previous.message.protectedBody ?? previous.message.body) &&
           previous.message.authorId === entry.message.authorId &&
           Date.parse(entry.time) - Date.parse(previous.time) < 5 * 60_000;
@@ -1126,12 +1140,14 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
               onCreate={without => void post(goalAgreement(voice.goal!, without), false, false)} onShow={focusMessage} />}
             {voice.step && <ChatGoalStep step={voice.step} />}
             {voice.cards.length > 0 && <ChatCards cards={voice.cards} at={entry.time} from={chatBoard} canStart={canPost && canUseDescriptions} onOpenCard={onOpenCard} onAnswer={canPost && !answering ? answerAgent : undefined} />}
-            {learned.has(entry.message.mutationId) && <RuleSuggestions projectId={projectId} team={{ workspaceId, projectId, memberId }} answer={entry.message.mutationId} />}</>
+            {learned.has(entry.message.mutationId) && <RuleSuggestions projectId={projectId} team={{ workspaceId, projectId, memberId }} answer={entry.message.mutationId} />}
+            {settled.has(entry.message.mutationId) && <TeamDecisionDrafts scope={{ workspaceId, projectId, memberId }} answer={entry.message.mutationId} />}</>
             : agent ? <>{endsRun(agent.kind) ? <AgentWords voice={{ post: { ...agent, kind: agent.kind, id: entry.id, by: entry.message.authorName, byId: entry.message.authorId, at: entry.time } }}
                 own={entry.message.authorId === memberId && agentTalk.get(agent.card.id)?.post.id === entry.id ? ownRunOf(chatBoard.own, agent.card) : undefined} />
                 : <AgentTrouble post={agent} at={entry.time} own={entry.message.authorId === memberId && troubles.get(agent.card.id)?.id === entry.id ? chatBoard.stuck.find(run => run.cardId.startsWith(agent.card.id)) : undefined} />}
               <ChatCards cards={[agent.card]} at={entry.time} from={chatBoard} canStart={canPost && canUseDescriptions} onOpenCard={onOpenCard} onAnswer={canPost && !answering ? answerAgent : undefined} /></>
             : toAgent ? <><small className="team-agent-answer">{along('Antwort an den Agenten: {0}', toAgent.card.title)}</small><MessageText message={{ ...entry.message, body: toAgent.text }} people={people} me={memberId} /></>
+            : decision ? <TeamDecisionMessage post={decision} replaced={decided.get(entry.id)} />
             : agreed ? <ChatGoalAgreement agreed={agreed} goal={goalOf(agreed)} />
             : <MessageText message={entry.message} people={people} me={memberId} />}
           {entry.message.managerQuestionId && <small className="manager-question-link">
@@ -1150,7 +1166,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
             {mayAnswer && entry.message.managerAnswerId === null && entry.message.authorId !== memberId &&
               <button type="button" className="team-manager-ask-link" disabled={busy || !!pending || !!planningSource || muteBusy}
                 onClick={() => setQuestionFocus({ source: entry.message })}>{q('answer')}</button>}</div>}
-          {!onlyCard && !voice && !agent && !toAgent && (mayAskManager || canPropose || projectGoal || onDiscussMessage) && <div className="team-message-actions">
+          {!onlyCard && !voice && !agent && !toAgent && !decision && (mayAskManager || canPropose || projectGoal || onDiscussMessage) && <div className="team-message-actions">
           {onDiscussMessage && manager?.repliesSupported === false && (canAskManager || deviceDeputy) && canPost &&
             entry.message.projectId === projectId && entry.message.topicCardId === topicCardId && entry.message.body.length <= 600 &&
             <button type="button" className="team-manager-ask-link" disabled={busy || Boolean(pending) || Boolean(body)}

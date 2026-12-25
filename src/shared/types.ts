@@ -1079,6 +1079,10 @@ export interface StudioAPI {
   ruleSuggestions(projectId: string): Promise<RuleSuggestion[]>;
   /** Only here a draft becomes a rule. Null when it was dismissed. */
   decideRuleSuggestion(input: DecideRuleSuggestion): Promise<ReviewRule | null>;
+  /** What the team decided in its chat, and what its manager drafted on this device. */
+  teamDecisions(input: import('./team-decision').TeamDecisionScope): Promise<import('./team-decision').TeamDecisions>;
+  /** Only owner and admins. It says so in the chat of the project. */
+  decideForTeam(input: import('./team-decision').DecideForTeam): Promise<import('./team-decision').TeamDecisions>;
   /** The same out of the chat of a team. Only the device of its owner has them. */
   teamRuleSuggestions(input: import('./device-manager').DeviceManagerScope): Promise<RuleSuggestion[]>;
   /** What the drafts of goals in a team chat leave out. Only the device of its manager has it. */

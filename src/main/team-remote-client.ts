@@ -150,7 +150,7 @@ import { checkedTrashCommand, checkedTrashEffects, checkedTrashEffectsQuery, che
 import { MAX_FULL_TEAM_BOARD_CARDS, MAX_TEAM_BOARD_CARDS } from '../shared/whiteboard-board-map';
 import type { TeamBoardSnapshot } from '../shared/team-board';
 import { isManagerQuestion, managerQuestionPageSize, markedForOwner, questionsUnsupported, questionChanged,
-  discussionCatalogVersion, MAX_DISCUSSION_CARDS, MAX_DISCUSSION_CATALOG_BYTES, type TeamDiscussionPage,
+  discussionCatalogVersion, MAX_DISCUSSION_CARDS, MAX_DISCUSSION_CATALOG_BYTES, MAX_DISCUSSION_DECISIONS, type TeamDiscussionPage,
   sameMessageText, type MessageText, type TeamProjectMessage, type TeamProjectMessageResult, type ManagerQuestionScope,
   type ManagerQuestionPage, type ManagerQuestionQuery, type ManagerQuestionPost } from '../shared/team-project-discussion';
 import { readActivity, validPulse, type TypingRequest } from '../shared/team-typing';
@@ -1704,20 +1704,25 @@ export class TeamRemoteClient {
   }
 
   async discussionPage(input: { workspaceId: string; projectId: string; expectedMemberId: string;
-    topicCardId?: string | null; catalogVersion?: string }, includeIndex = true): Promise<TeamDiscussionPage> {
+    topicCardId?: string | null; catalogVersion?: string; /** Of the whole chat, not only of the newest messages. */ decisions?: true }, includeIndex = true): Promise<TeamDiscussionPage> {
     if (!UUID.test(input.projectId) || (input.topicCardId != null && !UUID.test(input.topicCardId)) ||
       (input.catalogVersion !== undefined && (typeof input.catalogVersion !== 'string' || !discussionCatalogVersion.test(input.catalogVersion))))
       throw new Error('Invalid team project message.');
     const topic = input.topicCardId === undefined ? '' : `?topic=${encodeURIComponent(input.topicCardId === null ? 'general' : `card:${input.topicCardId}`)}`;
     const index = includeIndex && topic ? '&topics=' + (input.catalogVersion ?? '1') : '';
+    const decided = input.decisions && input.topicCardId === null ? '&decisions=1' : '';
     const value = record(await this.discussionRequest(input,
-      `/v1/projects/${input.projectId}/discussion/messages${topic}${index}`, undefined, 15_000, undefined,
-      index ? MAX_RESPONSE + MAX_DISCUSSION_CATALOG_BYTES + MAX_DISCUSSION_CARDS * 40 : MAX_RESPONSE));
+      `/v1/projects/${input.projectId}/discussion/messages${topic}${index}${decided}`, undefined, 15_000, undefined,
+      (index ? MAX_RESPONSE + MAX_DISCUSSION_CATALOG_BYTES + MAX_DISCUSSION_CARDS * 40 : MAX_RESPONSE) + (decided ? 200 * 1024 : 0)));
     if (!value || !Array.isArray(value.messages) || value.messages.length > 100)
       throw new Error('Coordinator returned invalid team project messages.');
     const messages = value.messages.map((item: unknown) => checkedTeamProjectMessage(item, input.projectId));
     if (input.topicCardId !== undefined && messages.some(row => row.topicCardId !== input.topicCardId))
       throw new Error('Coordinator returned unrelated team project messages.');
+    if (decided && value.decisions !== undefined && (!Array.isArray(value.decisions) || value.decisions.length > MAX_DISCUSSION_DECISIONS))
+      throw new Error('Coordinator returned invalid team project messages.');
+    const decisions = decided && value.decisions ? (value.decisions as unknown[]).map(item => checkedTeamProjectMessage(item, input.projectId)) : undefined;
+    if (decisions?.some(row => row.topicCardId !== null)) throw new Error('Coordinator returned unrelated team project messages.');
     const topics = value.topicCardIds;
     if (topics !== undefined && (!Array.isArray(topics) || topics.length > MAX_DISCUSSION_CARDS ||
       !topics.every(id => typeof id === 'string' && UUID.test(id)) || new Set(topics).size !== topics.length))
@@ -1748,7 +1753,7 @@ export class TeamRemoteClient {
     return { messages, supportsManagerQuestions: value.supportsManagerQuestions === true,
       ...(value.supportsProtectedMessages === true && { supportsProtectedMessages: true as const }),
       ...(activity && { activity }),
-      ...(topics !== undefined && { topicCardIds: topics as string[] }), ...(topicCatalog && { topicCatalog }) };
+      ...(topics !== undefined && { topicCardIds: topics as string[] }), ...(topicCatalog && { topicCatalog }), ...(decisions && { decisions }) };
   }
 
   private async questionRequest(scope: ManagerQuestionScope, device: Pick<DeviceManagerService, 'deputy'>,

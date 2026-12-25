@@ -7,6 +7,7 @@ import { requireTeamProjectCapability } from './team-workspace';
 import { sharedTeamTitle } from './sensitive-content';
 import type { TeamProjectMessage, TeamProjectMessageResult } from '../shared/team-project-discussion';
 import { isManagerQuestion, markedForOwner, MAX_DISCUSSION_CARDS, MAX_DISCUSSION_CATALOG_BYTES } from '../shared/team-project-discussion';
+import { teamDecisionMessages } from './team-decision-messages';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export const MAX_MESSAGES_PER_PROJECT = 5_000;
@@ -41,6 +42,9 @@ export function installTeamProjectDiscussion(db: Database.Database): void {
     db.exec('ALTER TABLE team_project_messages ADD COLUMN manager_question_id TEXT REFERENCES team_project_messages(id) ON DELETE SET NULL');
   if (!columns.some(column => column.name === 'protected_body'))
     db.exec('ALTER TABLE team_project_messages ADD COLUMN protected_body TEXT');
+  // Whether the author could decide for the team when they wrote it. Unknown for messages from before.
+  if (!columns.some(column => column.name === 'decides'))
+    db.exec('ALTER TABLE team_project_messages ADD COLUMN decides INTEGER');
   db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS team_project_messages_one_answer
     ON team_project_messages(manager_question_id) WHERE manager_question_id IS NOT NULL;`);
   db.exec(`CREATE INDEX IF NOT EXISTS team_project_messages_by_topic
@@ -88,6 +92,11 @@ export function listTeamProjectMessages(store: StudioStore, input: { credential:
     ORDER BY created_at DESC, rowid DESC LIMIT ?`).all(input.projectId,
       ...(input.topicCardId === undefined ? [] : [input.topicCardId]), MAX_VISIBLE_MESSAGES) as MessageRow[];
   return rows.reverse().map(row => projectMessage(row, allowed));
+}
+
+export function listTeamDecisionMessages(store: StudioStore, input: { credential: string; projectId: string }): TeamProjectMessage[] {
+  requireTeamProjectCapability(store.db, input.credential, input.projectId, 'read');
+  return teamDecisionMessages(store.db, input.projectId);
 }
 
 /** Only shared conversations on visible cards. The separate picker needs titles, never message or task bodies. */
@@ -147,8 +156,9 @@ export function postTeamProjectMessage(store: StudioStore, input: { credential: 
     const id = randomUUID();
     const createdAt = new Date().toISOString();
     store.db.prepare(`INSERT INTO team_project_messages (id, workspace_id, project_id, mutation_id, author_id,
-      author_name, body, protected_body, topic_card_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
-      id, actor.workspaceId, input.projectId, input.mutationId, actor.id, actor.displayName, body, protectedBody, topicCardId, createdAt);
+      author_name, body, protected_body, topic_card_id, created_at, decides) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      id, actor.workspaceId, input.projectId, input.mutationId, actor.id, actor.displayName, body, protectedBody, topicCardId, createdAt,
+      actor.role === 'owner' || actor.role === 'admin' ? 1 : 0);
     return { message: { id, projectId: input.projectId, mutationId: input.mutationId,
       authorId: actor.id, authorName: actor.displayName, body, topicCardId, createdAt,
       ...(protectedBody !== null && { usesDescriptions: true as const, protectedBody }),

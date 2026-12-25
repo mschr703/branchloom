@@ -9,11 +9,12 @@ import type { Mutate } from './shared';
 /** What was written but not kept yet. Leaving the page does not lose it. */
 const drafts = new Map<string, { title: string; why: string }>();
 
-export function useOwnDecision(projectId: string) {
-  const fresh = { projectId, open: drafts.has(projectId), saved: '' };
-  const [state, setState] = useState(fresh), { open, saved } = state.projectId === projectId ? state : fresh;
-  return { open, saved, start: () => setState({ projectId, open: true, saved: '' }),
-    close: (title = '') => { drafts.delete(projectId); setState({ projectId, open: false, saved: title }); } };
+/** `place`: the project, or the project of one team. */
+export function useOwnDecision(place: string) {
+  const fresh = { place, open: drafts.has(place), saved: '' };
+  const [state, setState] = useState(fresh), { open, saved } = state.place === place ? state : fresh;
+  return { open, saved, start: () => setState({ place, open: true, saved: '' }),
+    close: (title = '') => { drafts.delete(place); setState({ place, open: false, saved: title }); } };
 }
 
 /** What is decided in this project. Without it the page only offers less, so a failure stays silent. */
@@ -32,30 +33,33 @@ function useDecisions(projectId: string, stamp = '') {
   return known?.projectId === projectId ? known : undefined;
 }
 
-const spoken = (item: ProjectDecision) => [item.question, item.what].filter(Boolean).join(' ');
+const spoken = (item: { what: string; question?: string }) => [item.question, item.what].filter(Boolean).join(' ');
 
-export function OwnDecisionForm({ projectId, team = false, mutate, onClose }: { projectId: string; /** Here the manager and agents do not get notes of one person. */ team?: boolean; mutate: Mutate; onClose: (saved?: string) => void }) {
+export interface WrittenDecision { what: string; why: string; replaces: string[] }
+export function DecisionForm<T extends { id: string; what: string; question?: string }>({ place, known, longest = DECISION_REASON, hint, error, save, onClose }: {
+  place: string; /** What a new one may replace. */ known: readonly T[]; /** Of the reason. */ longest?: number; hint: string; error?: string;
+  /** False when it was not kept. */ save: (decision: WrittenDecision) => Promise<boolean>; onClose: (saved?: string) => void }) {
   const t = decisionRowText.useText(), id = useId();
-  const [draft, setDraft] = useState(() => drafts.get(projectId) ?? { title: '', why: '' }), [busy, setBusy] = useState(false);
-  const [ticked, setTicked] = useState<readonly string[]>([]), known = useDecisions(projectId)?.current;
-  const earlier = useMemo(() => decisionsLike(draft.title, known ?? []), [draft.title, known]);
+  const [draft, setDraft] = useState(() => drafts.get(place) ?? { title: '', why: '' }), [busy, setBusy] = useState(false);
+  const [ticked, setTicked] = useState<readonly string[]>([]);
+  const earlier = useMemo(() => decisionsLike(draft.title, known), [draft.title, known]);
   const field = useRef<HTMLInputElement>(null);
   useEffect(() => { field.current?.focus(); }, []);
   function write(change: Partial<typeof draft>) {
     const next = { ...draft, ...change };
     setDraft(next);
-    if (next.title.trim() || next.why.trim()) drafts.set(projectId, next); else drafts.delete(projectId);
+    if (next.title.trim() || next.why.trim()) drafts.set(place, next); else drafts.delete(place);
   }
-  return <form className="own-decision" aria-label={t('Entscheidung festhalten')} onKeyDown={event => { if (event.key === 'Escape' && !drafts.has(projectId)) { event.stopPropagation(); onClose(); } }}
+  return <form className="own-decision" aria-label={t('Entscheidung festhalten')} onKeyDown={event => { if (event.key === 'Escape' && !drafts.has(place)) { event.stopPropagation(); onClose(); } }}
     onSubmit={async event => {
       event.preventDefault();
       const what = draft.title.trim();
       if (!what || busy) return;
       setBusy(true);
       // Only what is on screen can be replaced.
-      const saved = await mutate(() => window.studio.keepDecision({ projectId, what, why: draft.why.trim(), replaces: earlier.flatMap(old => ticked.includes(old.id) ? [old.id] : []), language: t.language }));
+      const saved = await save({ what, why: draft.why.trim(), replaces: earlier.flatMap(old => ticked.includes(old.id) ? [old.id] : []) });
       setBusy(false);
-      if (saved) { window.dispatchEvent(new Event(DECISIONS_CHANGED)); onClose(what); }
+      if (saved) onClose(what);
     }}>
     <label htmlFor={id + 'what'}>{t('Was ist entschieden?')}</label>
     <input id={id + 'what'} ref={field} required maxLength={DECISION_TEXT} value={draft.title} onChange={event => write({ title: event.target.value })} />
@@ -63,11 +67,23 @@ export function OwnDecisionForm({ projectId, team = false, mutate, onClose }: { 
       {earlier.map(old => <label key={old.id}><input type="checkbox" checked={ticked.includes(old.id)} disabled={busy} onChange={event => setTicked(event.target.checked ? [...ticked, old.id] : ticked.filter(item => item !== old.id))} /><bdi>{spoken(old)}</bdi></label>)}
     </fieldset>}
     <label htmlFor={id + 'why'}>{t('Warum?')} <span>{t('freiwillig')}</span></label>
-    <textarea id={id + 'why'} rows={2} maxLength={DECISION_REASON} value={draft.why} onChange={event => write({ why: event.target.value })} />
-    <div><p>{t(team ? 'Steht danach in deinem Memory auf diesem Gerät.' : 'Der Manager fragt dann nicht noch einmal, und passende Karten bekommen sie beim Start mit.')}</p>
+    <textarea id={id + 'why'} rows={2} maxLength={longest} value={draft.why} onChange={event => write({ why: event.target.value })} />
+    {error && <p className="inline-error" role="alert">{error}</p>}
+    <div><p>{hint}</p>
       <button type="button" className="text-button" disabled={busy} onClick={() => onClose()}>{t('Abbrechen')}</button>
       <button type="submit" className="primary-button" disabled={busy || !draft.title.trim()}>{busy ? t('Speichert…') : t('Festhalten')}</button></div>
   </form>;
+}
+
+const none: readonly ProjectDecision[] = [];
+export function OwnDecisionForm({ projectId, mutate, onClose }: { projectId: string; mutate: Mutate; onClose: (saved?: string) => void }) {
+  const t = decisionRowText.useText(), known = useDecisions(projectId)?.current ?? none;
+  return <DecisionForm place={projectId} known={known} hint={t('Der Manager fragt dann nicht noch einmal, und passende Karten bekommen sie beim Start mit.')} onClose={onClose}
+    save={async decision => {
+      const saved = await mutate(() => window.studio.keepDecision({ projectId, ...decision, language: t.language }));
+      if (saved) window.dispatchEvent(new Event(DECISIONS_CHANGED));
+      return Boolean(saved);
+    }} />;
 }
 
 /** An answer to an agent stands with its question further up on the page. Here it only appears once it was replaced. */

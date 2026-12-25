@@ -95,7 +95,7 @@ export function newRules<T extends { text: string }>(rules: readonly FoundRule[]
 }
 
 /** The newest open ones stay, and enough decided ones to know them again. */
-export function trimSuggestions(db: Database.Database, table: 'rule_suggestions' | 'team_rule_suggestions' | 'decision_drafts', column: 'project_id' | 'scope', value: string): void {
+export function trimSuggestions(db: Database.Database, table: 'rule_suggestions' | 'team_rule_suggestions' | 'decision_drafts' | 'team_decision_drafts', column: 'project_id' | 'scope', value: string): void {
   const trim = db.prepare(`DELETE FROM ${table} WHERE id IN (SELECT id FROM ${table} WHERE ${column} = ? AND (state = 'open') = ? ORDER BY rowid DESC LIMIT -1 OFFSET ?)`);
   trim.run(value, 1, MOST_OPEN);
   trim.run(value, 0, MOST_DECIDED);

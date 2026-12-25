@@ -6,6 +6,7 @@ import type { TeamEarlierRun } from '../shared/team-earlier-run';
 import type { TeamFinishedCard } from '../shared/team-finished-card';
 import type { WorkerStep } from '../shared/team-worker-step';
 import type { AgentPreset } from '../shared/types';
+import type { MatchedCard } from './decisions';
 import type { SeenCode } from './team-predecessor-code';
 import type { TeamAnswer } from './team-rework';
 import { pathsInCommit } from './git-paths';
@@ -22,6 +23,7 @@ import { answeredPart, areaPart, changePart, criteriaPart, nextStepPart, PREVIOU
 
 /** Everything one run of a team card gets on this device. */
 export interface MemberStart {
+  cardId?: string;
   title: string;
   description: string;
   /** What else the card says. Missing if the team server is older. */
@@ -38,6 +40,8 @@ export interface MemberStart {
   /** Saved work of this person that the card should build in. It stays on this device. */
   blocks?: StartPart | null;
   knowledge?: { text: string; count: number };
+  /** What the team decided, for the card it is asked about. */
+  decisions?: (card: MatchedCard) => StartPart | null;
   step?: WorkerStep;
   /** The person can still send a change to the running agent. */
   receive?: boolean;
@@ -120,6 +124,8 @@ export function memberStartParts(input: MemberStart): StartPart[] {
       const found = input.folder ? pathsInCommit(input.folder.path, input.folder.at ?? 'HEAD', entries) ?? [] : entries;
       if (found.length) parts.push(referencesPart(found, total - entries.length + found.length));
     }
+    const decided = input.decisions?.({ id: input.cardId ?? '', title, description, labels: task.labels, planningArea: task.area, nextStep: task.nextStep });
+    if (decided) parts.push(decided);
     if (task.rules) parts.push(rulesPart(task.rules.entries, task.rules.total, 'from its owner'));
     add('design', task.design, [{ field: 'Designregeln', text: task.design }]);
     add('style', task.style);

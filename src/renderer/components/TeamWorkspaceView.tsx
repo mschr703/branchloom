@@ -62,6 +62,7 @@ import { decisionCopy } from './decision-language';
 import { CreationDecisions } from './CreationDecisions';
 import { DecisionParts } from './DecisionParts';
 import { TeamManagerDecisionOverview } from './TeamManagerDecisionOverview';
+import { TeamDecisionDrafts, TeamDecisionList } from './TeamDecisions';
 import { TeamCalendarView } from './TeamCalendarView';
 import { TeamMemberRemoveButton, TeamMemberRemoveDialog } from './TeamMemberRemove';
 import { JoinAgain } from './JoinAgain';
@@ -749,7 +750,9 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
       <TeamPlanRequestInbox {...scoped} board={board} canDecide={selectedProject.canAcceptPlan} focusRequestId={requestId} onOpenNode={openNode} />
       <TeamPlanBundleInbox {...scoped} board={board} canDecide={selectedProject.canAcceptPlan} focusRequestId={requestId} onOpenNode={openNode} />
       {hosted && <TeamMemberReviewInbox hosted={hosted} board={board} />}
+      {owner && memberId && <TeamDecisionDrafts scope={{ workspaceId, projectId, memberId }} />}
       {owner && memberId && <RuleSuggestions projectId={projectId} team={{ workspaceId, projectId, memberId }} />}
+      {memberId && <TeamDecisionList scope={{ workspaceId, projectId, memberId }} canDecide={admin && !archived} />}
     </>}</DecisionParts>
   </div>;
 

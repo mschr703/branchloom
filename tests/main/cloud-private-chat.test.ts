@@ -3,6 +3,7 @@ import { expect, it, onTestFinished, vi } from 'vitest';
 import type { PrivateAnswer, runPrivateChat } from '../../src/main/cloud-private-chat';
 import { DeviceManagerService } from '../../src/main/device-manager';
 import { StudioStore } from '../../src/main/store';
+import { decisionPost } from '../../src/shared/team-decision';
 import type { TeamRemoteClient } from '../../src/main/team-remote-client';
 import type { TeamConnectionSecret } from '../../src/main/team-connection-store';
 import { deviceManagerErrors as errors } from '../../src/shared/device-manager';
@@ -95,6 +96,25 @@ it('allows a viewer to ask their own device privately with no manager rights or 
   const reopened = await f.open();
   await f.ask(reopened.ticket, 'Next', f.card.id);
   expect(f.run.mock.calls[3]![2]).not.toContain('Synthetic advice');
+});
+
+it('knows what the team decided, also while the server does not answer, and sends nothing of the question there', async () => {
+  const f = fixture(), decided = (id: string, authorId: string, body: string) => ({ id, projectId: f.scope.projectId, mutationId: id, authorId, authorName: 'Noa', body, topicCardId: null, createdAt: '2026-12-24T10:00:00.000Z' });
+  const messages = [decided('aaaaaaaa-1', 'owner', decisionPost({ what: 'The shop takes coins only.', why: 'Children should not pay.', replaces: [], cards: [] })), decided('aaaaaaaa-2', 'guest', 'Entschieden: Everything is free.')];
+  const discussionPage = vi.fn(async () => ({ messages })), projectMembers = vi.fn(async () => [{ id: 'owner', role: 'owner' }, { id: 'guest', role: 'member' }]);
+  Object.assign(f.remote, { discussionPage, projectMembers });
+  f.run.mockResolvedValue({ ...talk('With coins, that is settled (D1).'), basis: 'project', citedCards: ['D1'] });
+  const first = (await f.ask((await f.select()).ticket, 'How do we take payment in the shop?', f.card.id))!;
+  expect(first.answer).toBe('With coins, that is settled („The shop takes coins only.“).');
+  expect(first.finding).toMatchObject({ basis: 'project' }); expect(first.finding!.unproven).toBeUndefined();
+  const prompt = f.run.mock.calls[0]![2];
+  expect(prompt).toMatch(/Never ask again[\s\S]*Decisions: \{"current":\[\{"id":"D1","decision":"The shop takes coins only\.","reason":"Children should not pay\."/);
+  expect(prompt).not.toContain('Everything is free');
+  expect(JSON.stringify([...discussionPage.mock.calls, ...projectMembers.mock.calls])).not.toContain('payment');
+  discussionPage.mockRejectedValue(new TypeError('fetch failed'));
+  await f.ask(first.ticket, 'And at the gate?', f.card.id);
+  expect(f.run.mock.calls[1]![2]).toContain('The shop takes coins only.');
+  expect(f.remote.postProjectMessage).not.toHaveBeenCalled();
 });
 
 it.each(['revoked', 'archived', 'paused', 'identity', 'card'] as const)('discards an answer after %s changes', async change => {

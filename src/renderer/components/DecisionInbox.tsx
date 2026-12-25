@@ -236,7 +236,7 @@ export function DecisionInbox({ snapshot, focusQuestion, onFocusConsumed, teamRe
   const nothingFound = filtering && Boolean(reviews) && !shown;
   return <div className="standard-page decision-page">
     <div className="view-header"><h2>{t.decisions}</h2>
-      {mutate && scope === 'project' && !own.open && <button type="button" className="secondary-button decision-record" onClick={own.start}><NotebookPen size={16} aria-hidden="true" />{d('Entscheidung festhalten')}</button>}</div>
+      {mutate && !snapshot.team && scope === 'project' && !own.open && <button type="button" className="secondary-button decision-record" onClick={own.start}><NotebookPen size={16} aria-hidden="true" />{d('Entscheidung festhalten')}</button>}</div>
     {onOpenGlobalItem ? <div className="decision-scope" role="group" aria-label={t.scope}>
       <button type="button" aria-pressed={scope === 'project'} onClick={() => setScope('project')}>{t.project}</button>
       <button type="button" aria-pressed={scope === 'all'} onClick={() => setScope('all')}>{t.projects}</button>
@@ -244,7 +244,7 @@ export function DecisionInbox({ snapshot, focusQuestion, onFocusConsumed, teamRe
     {scope === 'all' && onOpenGlobalItem && <CrossProjectInbox onOpen={item => { if (item.kind === 'creation') setScope('project'); onOpenGlobalItem(item); }}
       onOpenTeamPlanRequest={onOpenTeamPlanRequest ? target => { setScope('project'); onOpenTeamPlanRequest(target); } : undefined} />}
     <div hidden={scope === 'all' && Boolean(onOpenGlobalItem)}>
-    {mutate && own.open && <OwnDecisionForm key={`own-${snapshot.project.id}`} projectId={snapshot.project.id} team={Boolean(snapshot.team)} mutate={mutate} onClose={own.close} />}
+    {mutate && !snapshot.team && own.open && <OwnDecisionForm key={`own-${snapshot.project.id}`} projectId={snapshot.project.id} mutate={mutate} onClose={own.close} />}
     {own.saved && <p className="inline-note own-decision-saved" role="status">{d('Festgehalten: {0}', own.saved)}</p>}
     <DecisionParts key={snapshot.project.id} own={shown || filtering || reviewError || teamRequestError || reviewUpdateAvailable ? 'open' : reviews ? 'quiet' : 'loading'}>
     <AgentQuestions key={snapshot.project.id} projectId={snapshot.project.id} focusQuestion={focusQuestion} onFocusConsumed={onFocusConsumed} onOpenCard={onOpenCard} onOpenSession={onOpenSession} />

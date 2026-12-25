@@ -216,6 +216,20 @@ it('puts rules that rest on a correction in the team chat before the owner alone
   }
 });
 
+it('shows what the team decided to everybody and lets only owner and admins decide', async () => {
+  const decided = { current: [{ id: 'd1', what: 'Prices are in euros.', why: '', cards: [], by: 'Noa', byId: 'noa', at: board.observedAt }], replaced: [], drafts: [] };
+  for (const role of ['owner', 'admin', 'viewer'] as const) {
+    const v = setup(role), teamDecisions = vi.fn(async () => decided);
+    v.hostedTeamProject.mockResolvedValue(null);
+    vi.stubGlobal('studio', { ...window.studio, teamDecisions });
+    await v.render(<TeamWorkspaceView {...scope} area="reviews" />);
+    expect(teamDecisions).toHaveBeenCalledWith({ ...scope, memberId: 'member' });
+    const section = v.host.querySelector('.team-decisions')!;
+    expect(section.textContent).toContain('Prices are in euros.');
+    expect([...section.querySelectorAll('button')].map(button => button.textContent)).toEqual(role === 'viewer' ? [] : ['Entscheidung festhalten', 'Gilt nicht mehr']);
+  }
+});
+
 it('binds plan reviews to the selected workspace and project, ignoring a stale link to another team', async () => {
   const v = setup();
   const open = vi.fn();

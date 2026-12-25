@@ -101,7 +101,7 @@ import { flushTeamBoardAutoFill, acceptTeamPlanBundle, acceptTeamWhiteboardPromo
   decideTeamPlanBundle, decideTeamPlanRequest, listTeamPlanBundles, listTeamPlanRequests,
   previewTeamPlanBundle, previewTeamPlanRequest, previewTeamWhiteboardPromotion, readTeamWhiteboard,
   submitTeamPlanBundle, submitTeamPlanRequest } from './team-whiteboard';
-import { listTeamDiscussionTopics, listTeamProjectMessages, postTeamProjectMessage } from './team-project-discussion';
+import { listTeamDecisionMessages, listTeamDiscussionTopics, listTeamProjectMessages, postTeamProjectMessage } from './team-project-discussion';
 import { DiscussionActivityStore } from './team-typing';
 import { validPulse, visibleActivity } from '../shared/team-typing';
 import { answerManagerQuestion, listManagerQuestions } from './team-manager-questions';
@@ -1034,7 +1034,8 @@ export class TeamCoordinatorHttp {
           ...(topicCardId !== undefined && catalog && {
             activity: visibleActivity(this.liveState.typing.read(this.store, actorCredential, scope.projectId, topicCardId)),
           }),
-          ...(topicCardId !== undefined && catalog && listTeamDiscussionTopics(this.store, scope, catalog)) });
+          ...(topicCardId !== undefined && catalog && listTeamDiscussionTopics(this.store, scope, catalog)),
+          ...(topicCardId === null && requestUrl.searchParams.get('decisions') === '1' && { decisions: listTeamDecisionMessages(this.store, scope) }) });
       }
       if (projectMessages && request.method === 'POST') {
         const value = await body(request, 16 * 1024);

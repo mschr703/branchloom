@@ -1,0 +1,41 @@
+import type Database from 'better-sqlite3';
+import { DECISION_STARTS, readDecisionPost } from '../shared/team-decision';
+import { MAX_DISCUSSION_DECISIONS, type TeamProjectMessage } from '../shared/team-project-discussion';
+
+/** A decision of the team is a message in its chat, so the server vouches for the person and the time. This device only keeps
+ * what it saw, for servers that hand out nothing but the newest messages, and the drafts of its manager. */
+export function installTeamDecisions(db: Database.Database): void {
+  db.exec(`CREATE TABLE IF NOT EXISTS team_decisions_seen (
+    scope TEXT NOT NULL, message_id TEXT NOT NULL, author_id TEXT NOT NULL, author_name TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL,
+    PRIMARY KEY (scope, message_id)
+  );
+  CREATE TABLE IF NOT EXISTS team_decision_drafts (
+    id TEXT PRIMARY KEY, scope TEXT NOT NULL, answer TEXT NOT NULL, author TEXT, body TEXT NOT NULL, reason TEXT NOT NULL, words TEXT NOT NULL,
+    replaces_json TEXT NOT NULL, cards_json TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'open' CHECK(state IN ('open','kept','dismissed')), created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS team_decision_drafts_scope ON team_decision_drafts(scope, state)`);
+}
+
+const ROOM = 192 * 1024;
+interface Row { id: string; mutation_id: string; author_id: string; author_name: string; body: string; created_at: string }
+
+/** Every message of the chat of the whole project that decides something, oldest first. A long chat does not hide them.
+ * They still count after their author has left or lost the role. */
+export function teamDecisionMessages(db: Database.Database, projectId: string): TeamProjectMessage[] {
+  const rows = db.prepare(`SELECT m.id, m.mutation_id, m.author_id, m.author_name, m.body, m.created_at FROM team_project_messages m JOIN team_members a ON a.id = m.author_id
+    WHERE m.project_id = ? AND m.topic_card_id IS NULL AND m.protected_body IS NULL AND m.manager_question_id IS NULL
+      AND (${DECISION_STARTS.map(start => `substr(m.body, 1, ${start.length}) = ?`).join(' OR ')})
+      AND coalesce(m.decides, a.role IN ('owner', 'admin')) = 1
+    ORDER BY m.created_at DESC, m.rowid DESC`).iterate(projectId, ...DECISION_STARTS) as Iterable<Row>;
+  const found: TeamProjectMessage[] = [];
+  let room = ROOM;
+  for (const row of rows) {
+    if (!readDecisionPost(row.body)) continue;
+    const message: TeamProjectMessage = { id: row.id, projectId, mutationId: row.mutation_id, authorId: row.author_id, authorName: row.author_name, body: row.body, topicCardId: null, createdAt: row.created_at };
+    room -= Buffer.byteLength(JSON.stringify(message)) + 1;
+    if (room < 0 || found.length === MAX_DISCUSSION_DECISIONS) break;
+    found.push(message);
+  }
+  return found.reverse();
+}

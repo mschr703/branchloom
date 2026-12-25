@@ -23,7 +23,7 @@ const generic = new Set(`aber alle auch aufgabe aufgaben bauen bitte branchloom 
   about agent also build card cards change create from have into make must only please project should task that their this what when which with work would`.split(/\s+/));
 
 /** What a task is about: titles it links to, its labels and its telling words. */
-export function memoryTopics(card: Card, prompt: string) {
+export function memoryTopics(card: Pick<Card, 'title' | 'description' | 'labels'> & Partial<Pick<Card, 'planningArea' | 'nextStep'>>, prompt: string) {
   const context = [card.title, card.description, card.planningArea, card.nextStep, prompt].join('\n');
   const words = noteTitleKey(context.replace(/\[\[[^\[\]\n]*\]\]/g, ' ')).match(/[\p{L}\p{N}]+/gu) ?? [];
   return { references: new Set(wikiLinkTitles(context).map(noteTitleKey)), labels: new Set(card.labels.map(noteTitleKey)),

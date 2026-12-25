@@ -46,3 +46,10 @@ button.chat-card-title:hover { text-decoration: underline; text-underline-offset
 .chat-proof { display: grid; gap: 8px; margin: 10px 0 2px; }
 .chat-proof .point-proof-list { gap: 8px; }
 .chat-proof .point-proof-list p { margin: 1px 0 0; color: var(--muted); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.chat-decision { display: grid; gap: 3px; width: fit-content; max-width: min(100%, 60ch); margin: 4px 0 2px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); overflow-wrap: anywhere; }
+.chat-decision > small { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+.chat-decision > small svg { flex: none; color: var(--positive); }
+.chat-decision > strong { font-size: 14px; font-weight: 600; line-height: 1.45; }
+.chat-decision > s { color: var(--muted); font-size: 14px; line-height: 1.45; }
+.team-discussion-entry .chat-decision > p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.chat-decision.is-over > small svg { color: var(--muted); }

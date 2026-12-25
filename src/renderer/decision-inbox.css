@@ -196,6 +196,17 @@ label.agent-question-choice { cursor: pointer; }
 .own-decisions details > ul { margin: 0; padding: 0; list-style: none; }
 .own-decisions details li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; padding: 8px 0; color: var(--muted); font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
 .own-decisions details small { display: block; font-size: 13px; }
+.own-decisions li > .text-button { display: inline-flex; width: auto; min-height: 32px; padding: 6px 8px; border-radius: 6px; font-size: 13px; }
+.team-decisions > header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.team-decisions h3 { margin: 0; font-size: 16px; font-weight: 600; }
+.team-decisions > header button { min-height: 34px; font-size: 13px; }
+.team-decisions > p:not(.inline-note, .inline-error) { max-width: 72ch; margin: 4px 0 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.team-decisions > ul > li { display: grid; grid-template-columns: 17px minmax(0, 1fr) auto; align-items: start; gap: 4px 12px; padding: 12px 16px; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+.team-decisions > ul > li > svg { margin-top: 2px; color: var(--muted); }
+.team-decisions > ul p { margin: 1px 0 0; color: var(--muted); font-size: 13px; }
+.team-decisions > ul small { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; }
+.team-decisions details li { padding-inline: 16px; }
+.team-decisions > .inline-error { margin: 8px 0 0; }
 @container decisions (max-width: 560px) {
   .decision-finished li > button { grid-template-columns: 17px minmax(0, 1fr) 15px; padding-inline: 12px; }
   .decision-finished li :is(span, time, span:not(:empty) + time) { grid-column: 2; margin: 0; }

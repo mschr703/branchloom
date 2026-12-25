@@ -10,6 +10,7 @@ import { deviceManagerErrors as errors } from '../../src/shared/device-manager';
 import { agentAnswer, agentPost, troubleText, withProof } from '../../src/shared/agent-post';
 import { managerPost, readCards, readManagerPost, withCards } from '../../src/shared/manager-post';
 import { AGENT_RULES, AGENT_RULES_CHANGED, type AgentRules, type AgentRulesChange } from '../../src/shared/team-agent-context';
+import { decisionPost } from '../../src/shared/team-decision';
 import type { TeamProjectMessage } from '../../src/shared/team-project-discussion';
 
 const says = (reply: string, more: Partial<ChatTurn> = {}): ChatTurn => ({ reply, basis: 'talk', citedCards: [], newCards: [], ...more });
@@ -79,6 +80,7 @@ function fixture() {
     on: () => service.teamChat.handle({ ...scope, action: 'on', agentId, language: 'de' }), off: () => service.teamChat.handle({ ...scope, action: 'off' }),
     status: () => service.teamChat.handle({ ...scope, action: 'status' }),
     suggested: () => service.teamChat.ruleSuggestions(scope), decide: (choice: { id: string; accept: true; body?: string } | { id: string; accept: false }) => service.teamChat.decideRule({ ...scope, ...choice }),
+    decided: () => service.teamChat.decisions(scope), settle: (choice: { id: string; keep: true; what?: string } | { id: string; keep: false }) => service.teamChat.decide({ ...scope, action: 'draft', ...choice }),
     greet: (greeting: string) => service.teamChat.handle({ ...scope, action: 'on', agentId, language: 'de', greeting }),
     pause: () => { store.db.prepare('INSERT INTO projects (id, name, path, created_at) VALUES (?, ?, ?, ?)').run(projectId, 'Synthetic', 'synthetic', new Date(now).toISOString());
       store.db.prepare('INSERT INTO project_run_pauses(project_id, requested_at) VALUES (?, ?)').run(projectId, new Date(now).toISOString()); }, wait: (ms: number) => { now += ms; }, restart: () => { service.dispose(); service = start(); } };
@@ -503,4 +505,71 @@ it('follows the rules of the team itself, but only where everybody who reads the
   await f.look();
   expect(f.model.mock.calls[1]![2]).toContain('Project rules of the team:\n- Preise in Cent.');
   expect(f.model.mock.calls[1]![2]).not.toContain('- Alt.');
+});
+
+const coins = { decision: 'Im Laden zahlt man nur mit Coins.', reason: 'Kinder sollen kein Geld ausgeben.', words: 'nehmt nur Coins', replaces: [] as string[], cards: [] as string[] };
+const settled = 'Für den Laden: nehmt nur Coins, Kinder sollen kein Geld ausgeben.';
+
+it('takes what somebody settled in the chat as a draft, which counts for the team once the owner keeps it', async () => {
+  const f = fixture();
+  await f.on();
+  f.board.cards.push({ id: randomUUID(), title: 'Laden bauen', columnId: f.columns[0]!.id, revision: 1 });
+  f.model.mockResolvedValue(says('Gut, dann nur Coins.', { newDecisions: [{ ...coins, cards: ['C1', 'C9'] }] }));
+  f.say(f.colleague, settled);
+  await f.look();
+  expect(f.model).toHaveBeenCalledOnce();
+  expect(f.model.mock.calls[0]![2]).toContain('put it into newDecisions');
+  const [post] = f.posts();
+  f.restart();
+  const { drafts: [draft], current } = await f.decided();
+  expect(current).toEqual([]);
+  expect(draft).toMatchObject({ what: coins.decision, why: coins.reason, words: coins.words, author: 'Nino', answer: post!.message.mutationId, cards: [{ title: 'Laden bauen' }] });
+  expect(await f.settle({ id: draft!.id, keep: true })).toMatchObject({ drafts: [], current: [{ what: coins.decision, by: 'Mara', said: { by: 'Nino', words: coins.words } }] });
+  expect(f.messages.at(-1)!.body).toMatch(/^Entschieden: Im Laden zahlt man nur mit Coins\.\nGrund: Kinder sollen kein Geld ausgeben\.\nIm Chat von Nino: „nehmt nur Coins“\n\n#/);
+  // It is no message for the manager.
+  await f.look(4);
+  expect(f.model).toHaveBeenCalledOnce();
+});
+
+it('knows what the team decided and what still waits, and may rest its answer on it', async () => {
+  const f = fixture();
+  await f.on();
+  const old = f.say(f.colleague, decisionPost({ what: 'Im Laden zahlt man mit Robux.', why: '', replaces: [], cards: [] }));
+  f.say(f.scope.memberId, decisionPost({ what: coins.decision, why: coins.reason, replaces: [{ id: old.id, what: 'Im Laden zahlt man mit Robux.' }], cards: [] }));
+  // Vera may not decide for the team.
+  f.say(f.viewer, decisionPost({ what: 'Alles kostet nichts.', why: '', replaces: [], cards: [] }));
+  f.model.mockResolvedValue(says('Mit Coins, das steht fest (D1).', { basis: 'project', citedCards: ['D1'], newDecisions: [{ ...coins, decision: 'Der Teich ist rund.', words: 'der Teich ist rund' }] }));
+  f.say(f.colleague, 'Womit zahlt man im Laden? Und der Teich ist rund.');
+  await f.look();
+  expect(f.model).toHaveBeenCalledOnce();
+  const prompt = f.model.mock.calls[0]![2];
+  expect(prompt).toContain('Never ask again about something it settles');
+  expect(prompt).toMatch(/Decisions: \{"current":\[\{"id":"D1","decision":"Im Laden zahlt man nur mit Coins\.","reason":"Kinder sollen kein Geld ausgeben\.","at":"2026-12-24","by":"Mara"\}\],"before":\[\{"decision":"Im Laden zahlt man mit Robux\.","replacedBy":"Im Laden zahlt man nur mit Coins\."\}\]\}/);
+  expect(prompt.slice(prompt.indexOf('Decisions: {'), prompt.indexOf('Earlier messages'))).not.toContain('Alles kostet nichts');
+  expect(f.posts()).toMatchObject([{ text: 'Mit Coins, das steht fest („Im Laden zahlt man nur mit Coins.“).', cards: [] }]);
+  f.say(f.colleague, 'Wie groß ist der Teich?');
+  await f.look();
+  expect(f.model.mock.calls[1]![2]).toContain('"waiting":[{"decision":"Der Teich ist rund."');
+});
+
+it('drafts no decision where nobody could keep it, and none that it already drafts as a rule', async () => {
+  const f = fixture();
+  await f.on();
+  f.model.mockResolvedValue(says('Gut.', { newDecisions: [{ ...coins, words: german.words }], suggestedRules: [german] }));
+  f.say(f.colleague, correction);
+  await f.look();
+  expect((await f.decided()).drafts).toEqual([]);
+  const members = await f.remote.projectMembers();
+  f.remote.projectMembers.mockResolvedValue(members.map(member => member.id === f.scope.memberId ? { ...member, role: 'admin' } : member));
+  f.model.mockResolvedValue(says('Gut.', { newDecisions: [coins] }));
+  f.say(f.colleague, settled);
+  await f.look();
+  expect(f.model.mock.calls[1]![2]).toContain('Leave newDecisions empty.');
+  expect((await f.decided()).drafts).toEqual([]);
+});
+
+it('does not lose an answer over a broken decision', () => {
+  const answer = { reply: 'Mache ich.', basis: 'talk', citedCards: [], newCards: [] };
+  for (const newDecisions of [undefined, null, 'x', [], [null], [{ decision: 'Ohne Beleg.' }]]) expect(checkedChatTurn({ ...answer, newDecisions })).toEqual(answer);
+  expect(checkedChatTurn({ ...answer, newDecisions: [null, coins] })).toEqual({ ...answer, newDecisions: [coins] });
 });

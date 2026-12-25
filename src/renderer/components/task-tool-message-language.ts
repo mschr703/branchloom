@@ -98,6 +98,12 @@ export const taskToolMessages = {
   'Diese Entscheidung gibt es nicht mehr.': ['This decision no longer exists.', 'Cette décision n’existe plus.', '该决定已不存在。', 'Этого решения больше нет.'],
   'Diese Entscheidung gilt schon.': ['This decision already holds.', 'Cette décision est déjà valable.', '该决定已生效。', 'Это решение уже действует.'],
   'Eine Entscheidung braucht 1 bis {0} Zeichen, ihr Grund höchstens {1}.': ['A decision needs 1 to {0} characters, its reason at most {1}.', 'Une décision doit contenir de 1 à {0} caractères, sa raison {1} au maximum.', '决定需要 1 到 {0} 个字符，原因最多 {1} 个。', 'Решение должно содержать от 1 до {0} символов, причина не более {1}.'],
+  'Nur Owner und Admins können für das Team entscheiden.': ['Only the owner and admins can decide for the team.', 'Seuls le propriétaire et les admins peuvent décider pour l’équipe.', '只有所有者和管理员可以为团队做决定。', 'Решать за команду могут только владелец и администраторы.'],
+  'Diese Entscheidung nennt vielleicht Zugangsdaten oder private Pfade. Das ganze Team könnte sie lesen.': [
+    'This decision may name credentials or private paths. The whole team could read it.',
+    'Cette décision mentionne peut-être des identifiants ou des chemins privés. Toute l’équipe pourrait la lire.',
+    '该决定可能包含凭据或私人路径，整个团队都能看到。',
+    'В этом решении, возможно, есть учётные данные или личные пути. Его смогла бы прочитать вся команда.'],
   'Ungültige Entscheidung.': ['Invalid decision.', 'Décision non valide.', '决定无效。', 'Недопустимое решение.'],
   'Dieser Vorschlag ist nicht mehr offen.': ['This suggestion is no longer open.', 'Cette proposition n’est plus ouverte.', '此建议已不再待处理。', 'Это предложение уже закрыто.'],
   'Projektregel nicht gefunden.': ['Project rule not found.', 'Règle de projet introuvable.', '找不到项目规则。', 'Правило проекта не найдено.'],

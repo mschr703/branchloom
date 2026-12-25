@@ -9,6 +9,7 @@ import { finishedColumnName } from '../shared/review-destination';
 import { CARD_DETAILS_INVALID, CARD_DETAILS_PROTECTED, CARD_DETAILS_TOO_LARGE } from '../shared/new-card';
 import { isTodoColumn, queueTakesFrom } from '../shared/queue-route';
 import type { DecideTeamRuleSuggestion, RuleSuggestion } from '../shared/rule-suggestions';
+import { readDecisionPost, type DecideForTeam, type TeamDecisions, type TeamDecisionScope } from '../shared/team-decision';
 import type { AgentRules } from '../shared/team-agent-context';
 import type { TeamChatGoal, TeamChatManagerRequest, TeamChatManagerView } from '../shared/team-chat-manager';
 import { chatWatchOrder, orderText } from '../shared/team-chat-watch';
@@ -18,6 +19,7 @@ import { validManagerId } from '../shared/team-manager-check-validation';
 import type { ProjectChatInput } from '../shared/project-chat';
 import type { AgentPreset } from '../shared/types';
 import { checkedClaim, privateBoard } from './cloud-private-chat';
+import { meantDecisions, teamDecisionContext } from './chat-decisions';
 import { correctionFor } from './manager-prompt';
 import type { CollaborativeTeamBoard, TeamRemoteClient } from './team-remote-client';
 import type { StudioStore } from './store';
@@ -26,6 +28,7 @@ import { agreedParts, chatGoalView, goalLinks, partText, readChatGoal, TeamChatG
 import { goalOutcome, goalRefusal, type GoalRefusal } from './team-chat-goal-words';
 import { chatTurnPrompt, type ChatLine, type ChatTurn, type NewChatLine } from './team-chat-prompt';
 import { TeamChatWatch } from './team-chat-watch';
+import { decideForTeam, lastTeamDecisions, readTeamDecisions, suggestTeamDecisions, teamDecisionScope } from './team-decisions';
 import { decideTeamRule, installTeamRuleSuggestions, openTeamRules, suggestTeamRules } from './team-rule-suggestions';
 import { scanModelContext } from './sensitive-content';
 
@@ -123,6 +126,8 @@ const draftPlace = (messages: readonly TeamProjectMessage[], goals: readonly Cha
   const own = readManagerPost(body), shown = own && readGoalDraft(readCards(own.text).text).goal;
   return !!shown && id.startsWith(shown.id) && goals.some(({ goal, draft }) => goal.id === id && draft === shown.draft);
 });
+/** Whoever keeps a decision tells the team, not the manager. It gets them all as a list. */
+const decides = (message: TeamProjectMessage) => readDecisionPost(message.body) !== null;
 const secret = (text: string) => scanModelContext([{ field: 'chat', text }]).length > 0;
 function line(message: TeamProjectMessage): ChatLine | null {
   // The text behind this notice rests on descriptions that not everyone may read.
@@ -130,8 +135,8 @@ function line(message: TeamProjectMessage): ChatLine | null {
   // Whose agent it was is none of the model's business.
   const agent = readAgentPost(message.body), said = agent && `On the card “${agent.card.title}” the agent ${agentWords[agent.kind]}${agent.trouble ? `: ${troubleWords[agent.trouble.kind](agent.trouble.count)}` : agent.text && `: ${agent.text}`}${agent.proof ? (agent.text ? '' : '.') + lookedUp(agent.proof) : ''}`;
   if (said) return secret(said) ? null : { author: 'Agent', text: said.slice(0, LINE) };
-  const answer = readAgentAnswer(message.body), agreed = readGoalAgreement(message.body);
-  const own = readManagerPost(message.body), text = (own ? ownWords(readCards(own.text).text) : agreed ? `agrees to the draft of the goal “${agreed.title}”` : answer ? `Answer to the agent on the card “${answer.card.title}”: ${answer.text}` : message.body).slice(0, LINE);
+  const answer = readAgentAnswer(message.body), agreed = readGoalAgreement(message.body), decision = readDecisionPost(message.body);
+  const own = readManagerPost(message.body), text = (own ? ownWords(readCards(own.text).text) : agreed ? `agrees to the draft of the goal “${agreed.title}”` : decision ? decision.kind === 'decided' ? `Entschieden: ${decision.what}` : `Gilt nicht mehr: ${decision.old.what}` : answer ? `Answer to the agent on the card “${answer.card.title}”: ${answer.text}` : message.body).slice(0, LINE);
   return secret(text) || secret(message.authorName) ? null : own ? { author: 'Manager', text, manager: true } : { author: message.authorName, text };
 }
 
@@ -225,6 +230,17 @@ export class TeamChatManager {
   goalDrafts(input: DeviceManagerScope): TeamChatGoal[] {
     if (!input || ![input.workspaceId, input.projectId, input.memberId].every(validManagerId)) throw Error(errors.input);
     return this.goals.drafts(keyOf(input));
+  }
+
+  /** What the whole team decided, and what waits for the owner on this device. */
+  decisions(input: TeamDecisionScope): Promise<TeamDecisions> {
+    if (!input || ![input.workspaceId, input.projectId, input.memberId].every(validManagerId)) throw Error(errors.input);
+    return readTeamDecisions(this.store.db, this.remote, scopeOf(input));
+  }
+
+  async decide(input: DecideForTeam): Promise<TeamDecisions> {
+    if (!input || ![input.workspaceId, input.projectId, input.memberId].every(validManagerId)) throw Error(errors.input);
+    return decideForTeam(this.store.db, this.remote, input);
   }
 
   /** Words that no model wrote. They wait like an answer until they are sent. */
@@ -361,7 +377,7 @@ export class TeamChatManager {
     if (await this.takeAgreement(scope, row, page.messages)) return;
     if (!last) return;
     const read = () => this.advance(row, last);
-    const wishes = news.filter(message => !readManagerPost(message.body) && !withAgent(message) && !readGoalAgreement(message.body) && !message.managerQuestionId && !message.usesDescriptions).slice(-FRESH_LINES);
+    const wishes = news.filter(message => !readManagerPost(message.body) && !withAgent(message) && !decides(message) && !readGoalAgreement(message.body) && !message.managerQuestionId && !message.usesDescriptions).slice(-FRESH_LINES);
     if (!wishes.length) { read(); return; }
     if (this.stillTalking(row.scope, last.id, (page.activity?.people.length ?? 0) > 0)) return;
     const orders = new Map(wishes.flatMap(message => { const order = chatWatchOrder(message.body); return order ? [[message.id, order] as const] : []; }));
@@ -377,9 +393,10 @@ export class TeamChatManager {
     if (this.turns(row.scope) >= CHAT_TURNS_PER_DAY) throw Error(errors.limit);
     this.unanswered.set(row.scope, last);
     await this.whileWorking(row.scope, async () => {
-      const [board, members, rules] = await Promise.all([this.remote.board({ ...target, cards: 'all' }).then(board => withOlderRuns(board, () => this.remote.memberRunEvents(target))), this.remote.projectMembers(target),
+      const [board, members, rules, decisions] = await Promise.all([this.remote.board({ ...target, cards: 'all' }).then(board => withOlderRuns(board, () => this.remote.memberRunEvents(target))), this.remote.projectMembers(target),
         // An older team server has none. The answer matters more.
-        this.remote.agentRules(target).then(({ rules }) => rules, () => null)]);
+        this.remote.agentRules(target).then(({ rules }) => rules, () => null),
+        readTeamDecisions(this.store.db, this.remote, scope).catch(() => lastTeamDecisions(this.store.db, scope))]);
       if (board.projectPauseState !== 'active') return;
       const mayAdd = mayAddCards(members);
       const fresh = asked.flatMap((message, index): (NewChatLine & { message: TeamProjectMessage })[] => {
@@ -397,13 +414,14 @@ export class TeamChatManager {
       const asking = askingCards(page.messages, context), over = (state: 'succeeded' | 'failed') => endedCards(board, context, state).filter(number => !asking.includes(number));
       // The reply is there for everyone, so it must not rest on rules that somebody in the chat may not read.
       const open = members.every(member => member.canStartAgent) ? (rules ?? []).filter(({ body, enabled }) => enabled && !secret(body)) : [];
-      const learns = rules !== null && members.some(member => member.id === scope.memberId && member.role === 'owner');
+      const keeps = members.some(member => member.id === scope.memberId && member.role === 'owner'), learns = rules !== null && keeps;
+      const decided = teamDecisionContext(decisions, [question, ...earlier.slice(-2).map(item => item.text)]);
       const prompt = chatTurnPrompt({ board: context, ended: over('succeeded'), failed: over('failed'), asking, earlier, language, fresh: fresh.map(({ message: _, ...rest }) => rest),
-        rules: open.map(({ body }) => body), learns, goals: view });
+        rules: open.map(({ body }) => body), learns, decided, keeps, goals: view });
       const started = this.store.db.prepare('INSERT INTO team_chat_turns(scope, started_at) VALUES (?, ?)').run(row.scope, this.now()).lastInsertRowid as number;
       this.store.db.prepare('DELETE FROM team_chat_turns WHERE started_at < ? AND plan IS NULL').run(this.now() - 2 * DAY);
 
-      const claim = (turn: ChatTurn) => checkedClaim({ answer: turn.reply, basis: turn.basis, citedCards: turn.citedCards, organizeGoal: '', openCards: [] }, context, false, language);
+      const claim = (turn: ChatTurn) => checkedClaim({ answer: turn.reply, basis: turn.basis, citedCards: turn.citedCards, organizeGoal: '', openCards: [] }, context, false, language, false, decided);
       const goalOf = (turn: ChatTurn) => readChatGoal(turn, view, context, board, spoken, id => fresh.some(item => item.id === id && item.mayAddCards));
       const turn = await this.device.ask(scope, agent, async () => (await this.device.lead(scope)).proof === proof, async ask => {
         const first = await ask(prompt);
@@ -432,8 +450,10 @@ export class TeamChatManager {
         if (!read()) return false;
         if (wish) Object.assign(plan, this.wished(scope, row.scope, last.id, wish, board, spoken, early));
         if (!this.store.db.prepare('UPDATE team_chat_turns SET plan = ? WHERE id = ?').run(JSON.stringify(plan), started).changes) return false;
-        if (learns && turn.suggestedRules) suggestTeamRules(this.store.db, { scope: row.scope, answer: plan.mutationId, now: this.now() }, turn.suggestedRules,
-          fresh.map(({ message }) => ({ text: message.body, ...(message.authorId !== scope.memberId && { author: message.authorName }) })), rules!);
+        const at = { answer: plan.mutationId, now: this.now() }, said = fresh.map(({ message }) => ({ text: message.body, ...(message.authorId !== scope.memberId && { author: message.authorName }) }));
+        if (learns && turn.suggestedRules) suggestTeamRules(this.store.db, { scope: row.scope, ...at }, turn.suggestedRules, said, rules!);
+        if (keeps && turn.newDecisions) suggestTeamDecisions(this.store.db, { scope: teamDecisionScope(scope), ...at }, meantDecisions(turn.newDecisions, learns ? (turn.suggestedRules ?? []).map(({ rule: body, words }) => ({ body, words })) : [], decided, context.hits)
+          .map(item => ({ ...item, cards: item.cards.flatMap(id => { const card = board.cards.find(card => card.id === id); return card ? [{ id, title: card.title }] : []; }) })), said, decisions);
         return true;
       }).immediate();
       if (claimed) await this.carryOut(scope, started, plan);

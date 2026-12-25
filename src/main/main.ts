@@ -34,6 +34,7 @@ import { cardProofReview } from './card-proof-review';
 import { CardSpecialistService } from './card-specialist-service';
 import { recordLocalTeamStart, recordLocalTeamUsage, readLocalTeamUsage } from './local-team-usage';
 import { previewMemberStart } from './team-start-preview';
+import { teamDecisionsFor } from './team-decisions';
 import { withModelCalls } from './model-calls';
 import { CardDisclosureCheckService } from './card-disclosure-check';
 import { dismissDisclosureNotice } from './disclosure-monitor';
@@ -824,6 +825,8 @@ function installIpc(): void {
   bind('teamChatManager', (input: Parameters<StudioAPI['teamChatManager']>[0]) => deviceManager.teamChat.handle(input));
   bind('teamRuleSuggestions', (input: Parameters<StudioAPI['teamRuleSuggestions']>[0]) => deviceManager.teamChat.ruleSuggestions(input));
   bind('teamChatGoalDrafts', (input: Parameters<StudioAPI['teamChatGoalDrafts']>[0]) => deviceManager.teamChat.goalDrafts(input));
+  bind('teamDecisions', (input: Parameters<StudioAPI['teamDecisions']>[0]) => deviceManager.teamChat.decisions(input));
+  bind('decideForTeam', (input: Parameters<StudioAPI['decideForTeam']>[0]) => deviceManager.teamChat.decide(input));
   bind('decideTeamRuleSuggestion', (input: Parameters<StudioAPI['decideTeamRuleSuggestion']>[0]) => deviceManager.teamChat.decideRule(input));
   deviceManager.teamChat.start();
   bind('teamChatAgent', (input: Parameters<StudioAPI['teamChatAgent']>[0]) => teamChatAgent.handle(input));
@@ -1304,9 +1307,10 @@ function installIpc(): void {
       const blocks = agent && !input.readOnly ? startBlocks(db, input, agent.kind, { write: true, inGame: studio !== undefined }) : undefined;
       const knowledge = input.knowledge && !correction && !follow
         ? await chosenRunKnowledge(teamRemoteClient, selectionScope, input.cardId, input.knowledge) : '';
+      const decisions = agent && !correction && !follow ? await teamDecisionsFor(db.db, teamRemoteClient, { workspaceId: input.workspaceId, projectId: input.projectId, memberId: actor.memberId }) : undefined;
       const chatTitle = own && agent && !input.workflowStep ? await teamChatAgent.concerns({ ...input, memberId: actor.memberId }, input.cardId) : null;
       let report: ChatReport | null = null;
-      const result = await runTeamMemberWorker({ remote: teamRemoteClient, correction, follow, rework, roleContext, skills, pictures, creations: made, blocks, ...(chatTitle && { chat: true as const, onReport: said => { report = said; },
+      const result = await runTeamMemberWorker({ remote: teamRemoteClient, correction, follow, rework, roleContext, skills, pictures, creations: made, blocks, decisions, ...(chatTitle && { chat: true as const, onReport: said => { report = said; },
         watch: (runId, look) => teamChatAgent.watch({ workspaceId: input.workspaceId, projectId: input.projectId, memberId: actor.memberId, runId, cardId: input.cardId, title: chatTitle, agent: agent!.name }, look) }), knowledge, knowledgeSources: input.knowledge, leaveOut: input.leaveOut,
         onStartPackage: (run, receipt) => { material.given = receipt.parts.some(({ id }) => id === 'creations'); recordLocalTeamStart(db, run, receipt); },
         ...(made?.part && !input.readOnly && { onMissing: found => { material.found = found; } }),
@@ -1350,7 +1354,8 @@ function installIpc(): void {
   bind('previewTeamMemberStart', (input: Parameters<StudioAPI['previewTeamMemberStart']>[0]) => previewMemberStart(db, teamRemoteClient, input,
     async (scope) => (await (await repositories(scope)).selected(scope, false))?.repo, async (scope) => (await agentSetup.localCheckout(scope)).checkoutPath,
     async scope => await teamChatAgent.concerns({ ...scope, memberId: scope.expectedMemberId }, input.cardId) !== null,
-    ({ workspaceId, projectId, expectedMemberId }, cardId, kind) => creations.forStart({ projectId, team: { workspaceId, expectedMemberId }, cardId }, kind, { look: true })));
+    ({ workspaceId, projectId, expectedMemberId }, cardId, kind) => creations.forStart({ projectId, team: { workspaceId, expectedMemberId }, cardId }, kind, { look: true }),
+    ({ workspaceId, projectId, expectedMemberId }) => teamDecisionsFor(db.db, teamRemoteClient, { workspaceId, projectId, memberId: expectedMemberId })));
   bind('teamRunHandoff', async (input: Parameters<StudioAPI['teamRunHandoff']>[0]) => (await teamRemoteClient.cardBrief({ ...input, withTask: true }))?.task?.previous ?? null);
   bind('deleteTeamRunHandoff', (input: Parameters<StudioAPI['deleteTeamRunHandoff']>[0]) => teamRemoteClient.deleteMemberRunNotes(input));
   bind('startTeamMemberAgent', (input: Parameters<StudioAPI['startTeamMemberAgent']>[0]) => startMemberWorker(input));

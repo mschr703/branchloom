@@ -69,7 +69,7 @@ const weak = new Set(`immer nie niemals alles nichts nimmt nehmen bleibt bleiben
 export const telling = (text: string) => searchTerms(text).filter(term => !weak.has(term));
 
 /** Decisions on the same subject, which the one a person is writing may replace. At most two, the closest first. */
-export function decisionsLike(text: string, current: readonly ProjectDecision[]): ProjectDecision[] {
+export function decisionsLike<T extends { what: string; question?: string }>(text: string, current: readonly T[]): T[] {
   const terms = telling(text);
   return current.map(item => { const known = plain(`${item.question ?? ''} ${item.what}`); return { item, hits: terms.filter(term => mentions(known, term)).length }; })
     .filter(({ hits }) => hits > 0 && hits * 2 >= terms.length).sort((a, b) => b.hits - a.hits).slice(0, 2).map(({ item }) => item);

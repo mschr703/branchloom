@@ -1,4 +1,5 @@
 import { phraseBook } from '../phrase-book';
+import { taskToolMessages } from './task-tool-message-language';
 
 /** What a person can decide right on the page, and the decisions they keep there. */
 export const decisionRowText = phraseBook({
@@ -21,12 +22,26 @@ export const decisionRowText = phraseBook({
     'Le manager ne pose alors plus la question, et les cartes concernées la reçoivent au démarrage.',
     '这样项目经理就不会再问，相关卡片启动时也会收到它。',
     'Тогда менеджер не спросит снова, а подходящие карточки получат это решение при запуске.'],
-  'Steht danach in deinem Memory auf diesem Gerät.': ['It is then in your Memory on this device.', 'Elle se trouve ensuite dans votre Memory sur cet appareil.', '之后会保存在此设备上你的 Memory 中。', 'Потом она будет в вашей Memory на этом устройстве.'],
+  'Steht danach für alle im Team-Chat.': ['Everybody then finds it in the team chat.', 'Tout le monde la trouve ensuite dans le chat d’équipe.', '之后所有人都能在团队聊天中看到它。', 'Потом его увидят все в командном чате.'],
   'Festhalten': ['Record', 'Noter', '记录', 'Записать'],
   'Speichert…': ['Saving…', 'Enregistrement…', '正在保存…', 'Сохраняется…'],
   'Abbrechen': ['Cancel', 'Annuler', '取消', 'Отмена'],
   'Festgehalten: {0}': ['Recorded: {0}', 'Noté : {0}', '已记录：{0}', 'Записано: {0}'],
   'Deine Entscheidungen': ['Your decisions', 'Vos décisions', '你的决定', 'Ваши решения'],
+  'Entscheidungen des Teams': ['Decisions of the team', 'Décisions de l’équipe', '团队的决定', 'Решения команды'],
+  'Entschieden': ['Decided', 'Décidé', '已决定', 'Решено'],
+  'Gilt nicht mehr': ['No longer holds', 'N’est plus valable', '不再有效', 'Больше не действует'],
+  'Zurückgenommen von {0}': ['Taken back by {0}', 'Retirée par {0}', '由 {0} 撤回', 'Отменено: {0}'],
+  '{0} frühere': ['{0} earlier', '{0} {0|précédente|précédentes}', '之前的 {0} 条', 'Прежние: {0}'],
+  'Für: {0}': ['For: {0}', 'Pour : {0}', '适用于：{0}', 'Для: {0}'],
+  'Du': ['You', 'Vous', '你', 'Вы'],
+  'Du im Team-Chat: {0}': ['You in the team chat: {0}', 'Vous dans le chat d’équipe : {0}', '你在团队聊天中：{0}', 'Вы в командном чате: {0}'],
+  '{0} im Team-Chat: {1}': ['{0} in the team chat: {1}', '{0} dans le chat d’équipe : {1}', '{0} 在团队聊天中：{1}', '{0} в командном чате: {1}'],
+  'Das siehst nur du. Was du merkst, steht danach für alle im Team-Chat, und passende Karten bekommen es beim Start mit.': [
+    'Only you see this. What you keep is then in the team chat for everybody, and cards it concerns get it when they start.',
+    'Vous seul voyez ceci. Ce que vous retenez figure ensuite dans le chat d’équipe pour tous, et les cartes concernées le reçoivent au démarrage.',
+    '只有你能看到。你记住的内容之后会出现在团队聊天中，所有人都能看到，相关卡片启动时也会收到它。',
+    'Это видите только вы. То, что вы запомните, увидят все в командном чате, а подходящие карточки получат это при запуске.'],
   '{0} ersetzt': ['{0} replaced', '{0} {0|remplacée|remplacées}', '已取代 {0} 条', 'Заменено: {0}'],
   'Jetzt: {0}': ['Now: {0}', 'Désormais : {0}', '现在：{0}', 'Теперь: {0}'],
   'Gilt wieder': ['Holds again', 'De nouveau valable', '重新生效', 'Снова действует'],
@@ -38,4 +53,4 @@ export const decisionRowText = phraseBook({
   'Ersetzt: {0}': ['Replaces: {0}', 'Remplace : {0}', '取代：{0}', 'Заменяет: {0}'],
   'Du an den Manager: {0}': ['You to the manager: {0}', 'Vous au manager : {0}', '你对项目经理说：{0}', 'Вы менеджеру: {0}'],
   '{0} weitere zeigen': ['Show {0} more', 'Afficher {0} de plus', '再显示 {0} 条', 'Показать ещё {0}'],
-});
+}, taskToolMessages);
