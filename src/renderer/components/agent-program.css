@@ -15,9 +15,11 @@
 .agent-program-help summary { color: var(--text); cursor: pointer; min-height: 32px; padding-block: 6px; font-weight: 510; }
 .agent-program-help summary:hover { text-decoration: underline; text-underline-offset: 3px; }
 .agent-program-help code {
-  display: inline-block; font-size: 13px; padding: 4px 8px; margin: 8px 0;
+  font-size: 13px; padding: 4px 8px;
   background: var(--surface-2); color: var(--text); border-radius: 4px; user-select: all;
 }
+.program-command { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin: 8px 0; }
+.program-command code { min-width: 0; }
 .program-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
 .agent-overview .agent-program-help :is(.text-button, .secondary-button), .text-button.program-path {
   display: inline-flex; align-items: center; justify-self: start; gap: 6px;

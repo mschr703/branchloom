@@ -66,6 +66,39 @@ it('rechecks after installation and verifies login separately with no model requ
   expect(host.querySelector('input, textarea')).toBeNull();
 });
 
+const signIn = "& 'D:\\Profile\\Mila Berg\\.local\\bin\\claude.exe' auth login";
+const claude: AgentDetection = { ...ready, kind: 'claude', command: 'claude' };
+
+it.each(LANGUAGE_OPTIONS)('shows the command that works on this device and copies exactly that in $value', async ({ value }) => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+  const { host, root, click } = setup({});
+  const render = (item: AgentDetection) => act(async () => root.render(<UiLanguageContext.Provider value={value}>
+    <AgentProgramHelp item={item} detecting={false} onRecheck={vi.fn()} /></UiLanguageContext.Provider>));
+  await render({ ...claude, login: 'claude auth login' });
+  expect(host.querySelector('code')!.textContent).toBe('claude auth login');
+  expect(host.querySelector('details p')!.textContent).not.toContain('PowerShell');
+  await click('.program-command button');
+  expect(writeText).toHaveBeenLastCalledWith('claude auth login');
+  expect(host.querySelector('.program-command [role=status]')!.textContent).toBe(host.querySelector('.program-command button')!.textContent);
+  await render({ ...claude, login: signIn });
+  // Another command was not copied yet.
+  expect(host.querySelector('.program-command [role=status]')!.textContent).toBe('');
+  expect(host.querySelector('code')!.textContent).toBe(signIn);
+  expect(host.querySelector('details p')!.textContent).toContain('PowerShell');
+  await click('.program-command button');
+  expect(writeText).toHaveBeenLastCalledWith(signIn);
+});
+
+it('says so when the command could not be copied', async () => {
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: vi.fn().mockRejectedValue(new Error('denied')) } });
+  const { host, root, click } = setup({});
+  await act(async () => root.render(<AgentProgramHelp item={{ ...claude, login: signIn }} detecting={false} onRecheck={vi.fn()} />));
+  await click('.program-command button');
+  expect(host.querySelector('.program-command [role=status]')!.textContent).toContain('von Hand');
+  expect(host.textContent).not.toContain('denied');
+});
+
 it('offers a guide instead of an install or login check for Google and keeps errors out of the renderer', async () => {
   const agentProgramAction = vi.fn().mockRejectedValue(new Error('private account data'));
   const { host, root, click } = setup({ agentProgramAction });

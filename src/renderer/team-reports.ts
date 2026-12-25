@@ -501,11 +501,11 @@ export const teamReports: Record<string, readonly [string, string, string, strin
     '团队所有者设备上的 Claude Code 版本过旧，需要在该设备上更新。',
     'Версия Claude Code на устройстве владельца команды слишком старая. Её нужно там обновить.'],
   'Selected team manager CLI is unavailable or failed. Claude Code is not signed in there.': [
-    'Claude Code ist auf dem Gerät des Team-Owners nicht angemeldet. Dort hilft im Terminal „claude auth login“.',
-    'Claude Code is not signed in on the device of the team owner. Running “claude auth login” in a terminal there helps.',
-    'Claude Code n’est pas connecté sur l’appareil du propriétaire. Il suffit d’y exécuter « claude auth login » dans un terminal.',
-    '团队所有者设备上的 Claude Code 尚未登录。请在该设备的终端运行“claude auth login”。',
-    'Claude Code на устройстве владельца команды не выполнил вход. Там поможет команда «claude auth login» в терминале.'],
+    'Claude Code ist auf dem Gerät des Team-Owners nicht angemeldet. Dort steht unter „Agenten“, wie es geht.',
+    'Claude Code is not signed in on the device of the team owner. Agents shows how to do it there.',
+    'Claude Code n’est pas connecté sur l’appareil du propriétaire. La marche à suivre s’y trouve dans Agents.',
+    '团队所有者设备上的 Claude Code 尚未登录。可在该设备的“智能体”中查看登录方法。',
+    'Claude Code на устройстве владельца команды не выполнил вход. Как войти, показано там в разделе «Агенты».'],
   'Selected team manager CLI is unavailable or failed. The usage limit of Claude Code is reached there.': [
     'Das Nutzungslimit von Claude Code ist beim Team-Owner erreicht. Frag später noch einmal.',
     'The team owner has reached the usage limit of Claude Code. Ask again later.',

@@ -129,7 +129,7 @@ describe('the event stream of Claude Code', () => {
     // Nobody can follow "run /login" in a run without a terminal.
     const reason = 'Not logged in · Please run /login';
     const signedOut = run(start, { ...says([text(reason)]), error: 'authentication_failed' }, done({ is_error: true, result: reason }));
-    expect(signedOut.shown.slice(-3)).toEqual([reason, 'Claude Code hat abgebrochen (Fehler).', 'Claude Code ist nicht angemeldet. Öffne ein Terminal, gib claude ein und melde dich dort einmal an.']);
+    expect(signedOut.shown.slice(-3)).toEqual([reason, 'Claude Code hat abgebrochen (Fehler).', 'Claude Code ist nicht angemeldet. Den Befehl zum Anmelden findest du in Branchloom unter „Agenten“.']);
   });
 
   it('reads any split of the stream the same way and keeps lines that are no events', () => {

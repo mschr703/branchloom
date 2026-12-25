@@ -24,6 +24,8 @@ Für [Antigravity CLI](https://antigravity.google/docs/install/) und [Gemini CLI
 
 Öffne **Beim Anbieter anmelden** und führe den angegebenen Befehl in einem neuen Terminal aus. Melde dich direkt beim Anbieter an. Zugangsdaten gehören weder in den Profilnamen noch in die Argumente.
 
+Der Befehl ist kurz, zum Beispiel `claude auth login`, wenn das Programm im Suchpfad steht. Sonst nennt er den vollen Pfad des gefundenen Programms. Manche Installationen tragen ihren Ordner unter Windows nicht in den Suchpfad ein, etwa `%USERPROFILE%\.local\bin` bei Claude Code. Auch bei einem npm-Paket mit eigenem PowerShell-Skript nennt Branchloom den Pfad, weil Windows Skripte oft sperrt. Ein Befehl mit `&` am Anfang braucht PowerShell. **Kopieren** übernimmt ihn unverändert.
+
 Nach einer erfolgreichen WinGet-Installation prüft Branchloom die Programme erneut. Nach einer manuellen Installation wählst du **Programme prüfen**. Bei einer bestätigten Version von Codex oder Claude prüft **Anmeldung prüfen** den Rückgabewert von [`codex login status`](https://developers.openai.com/codex/cli/reference/) oder [`claude auth status`](https://code.claude.com/docs/en/cli-reference). Der Vorgang läuft ohne Profilargumente in einem temporären Verzeichnis und liest keine Kontodaten aus der Programmausgabe. Nach zwölf Sekunden bricht die Prüfung ab. Prüfe bei anderen Programmen die Anmeldung in der jeweiligen CLI.
 
 Eine gemeldete Anmeldung belegt keinen Zugriff auf ein bestimmtes Modell. Die Prüfung sendet keine Modellanfrage.

@@ -60,6 +60,7 @@ import { assertNoTeamMemberRun } from './team-workspace';
 import type { AgentCardMetadataBridge } from './agent-card-metadata-bridge';
 import type { AgentBrowserBridge } from './agent-browser-bridge';
 import { removeFolder } from './remove-folder';
+import { signInCommand } from './sign-in-command';
 import { NO_TEAM_AGENT_ACCESS, teamAgentLaunch, teamCodexArgs, type TeamAgentBridge } from './team-agent-bridge';
 import { commandLineSurplus } from './windows-command-line';
 import { coordinationForCard, postLocalCoordination, readLocalCoordination, recordTeamCoordinationLaunch } from './team-coordination';
@@ -116,12 +117,13 @@ export function readVersion(launcher: AgentLauncher, timeoutMs = 8_000, env: Nod
 async function inspectAgent(kind: AgentPreset['kind'], command: string, env: NodeJS.ProcessEnv, profileId?: string): Promise<AgentDetection> {
   const launcher = resolveAgentLauncher(command, env);
   if (!launcher) return { kind, command, profileId, available: false, version: null, status: 'missing' };
+  const login = signInCommand(kind, command, env);
   // Custom programs and renamed executables are only resolved. Running arbitrary user-configured code just to draw this screen would be surprising.
   const binary = kind === 'antigravity' ? 'agy' : kind;
-  if (kind === 'custom' || !new RegExp(`^${binary}(?:\\.(?:exe|cmd))?$`, 'i').test(basename(command))) return { kind, command, profileId, available: true, version: null, status: 'found' };
+  if (kind === 'custom' || !new RegExp(`^${binary}(?:\\.(?:exe|cmd))?$`, 'i').test(basename(command))) return { kind, command, profileId, available: true, version: null, status: 'found', login };
   // On Windows, agy 1.5.13 can take over 12 seconds to answer --version.
   const result = await readVersion(launcher, kind === 'antigravity' ? 20_000 : 8_000, env);
-  return { kind, command, profileId, available: result.status === 'ready', ...result };
+  return { kind, command, profileId, available: result.status === 'ready', login, ...result };
 }
 
 export async function detectAgents(profiles: AgentPreset[] = [], env: NodeJS.ProcessEnv = process.env,

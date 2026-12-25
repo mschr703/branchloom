@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Download, ExternalLink, FolderOpen, RefreshCw } from 'lucide-react';
+import { Check, Copy, Download, ExternalLink, FolderOpen, RefreshCw } from 'lucide-react';
 import type { AgentDetection } from '../../shared/types';
 import { agentPrograms, confirmationLabels, type AgentProgramRequest, type ProgramOutcome } from '../../shared/agent-program';
 import { useUiLanguage } from '../ui-language';
@@ -25,6 +25,25 @@ export function AgentProgramPathButton({ onPath, disabled }: { onPath: (path: st
       <FolderOpen size={15} aria-hidden />{t('path')}
     </button>
     {invalid && <small className="inline-error" role="alert">{t('invalidPath')}</small>}
+  </>;
+}
+
+/** The command names the program the way a terminal on this device finds it. */
+function SignInCommand({ command }: { command: string }) {
+  const t = programLabels(useUiLanguage());
+  const [copy, setCopy] = useState<{ command: string; result: 'copied' | 'copyFailed' }>();
+  const result = copy?.command === command ? copy.result : undefined;
+  const Icon = result === 'copied' ? Check : Copy;
+  return <>
+    <p>{t(command.startsWith('& ') ? 'powershell' : 'terminal')}</p>
+    <div className="program-command">
+      <code>{command}</code>
+      <button type="button" className="text-button" onClick={() => void navigator.clipboard.writeText(command)
+        .then(() => 'copied' as const, () => 'copyFailed' as const).then(result => setCopy({ command, result }))}>
+        <Icon size={14} aria-hidden />{t(result === 'copied' ? 'copied' : 'copy')}
+      </button>
+      <small role="status" className={result === 'copied' ? 'sr-only' : undefined}>{result && t(result)}</small>
+    </div>
   </>;
 }
 
@@ -97,8 +116,7 @@ export function AgentProgramHelp({ item, detecting, onRecheck, onPath }: Props) 
     </>}
     {item.available && program && kind !== 'custom' && <details ref={loginDetails}>
       <summary>{t('login')}</summary>
-      <p>{t('terminal')} {item.command !== program.command && t('customPath')}</p>
-      <code>{program.login}</code>
+      <SignInCommand command={item.login ?? program.login} />
       <div className="program-actions">
         {supportsCheck && <button type="button" className="secondary-button" disabled={disabled}
           onClick={() => void request({ action: 'loginStatus', kind, profileId: item.profileId })}>

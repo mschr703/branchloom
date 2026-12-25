@@ -403,7 +403,9 @@ it('names the program of each profile and what Claude Code itself says about a m
   await f.enter();
   const alert = f.host.querySelector('[role=alert]')!.textContent;
   expect(alert).toContain('Claude Code');
-  expect(alert).toContain('claude auth login');
+  // The short command fails where the search path misses the program. The help under Agents names one that works.
+  expect(alert).toContain('Melde dich unter „Agenten“ beim Anbieter an');
+  expect(alert).not.toContain('auth login');
   expect(f.field().value).toBe('Was fehlt noch?');
   await f.show('another');
   expect([...f.host.querySelector('select')!.options].slice(1).map(option => option.textContent))

@@ -258,7 +258,7 @@ export class ClaudeJsonlOutput {
     const shown = words && words !== this.said ? lines(words) + '\r\n' : '';
     this.said = '';
     return shown + (failed ? `Claude Code hat abgebrochen (${label(event.subtype === 'success' ? 'Fehler' : event.subtype, 'Fehler')}).\r\n` : 'Claude Code ist fertig.\r\n')
-      + (failed && this.signedOut ? 'Claude Code ist nicht angemeldet. Öffne ein Terminal, gib claude ein und melde dich dort einmal an.\r\n' : '');
+      + (failed && this.signedOut ? 'Claude Code ist nicht angemeldet. Den Befehl zum Anmelden findest du in Branchloom unter „Agenten“.\r\n' : '');
   }
 
   /** Totals of the whole run. Only the figures by model contain the helpers, the others count the agent alone. */
