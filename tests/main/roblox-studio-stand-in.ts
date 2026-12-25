@@ -1,8 +1,8 @@
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { onTestFinished } from 'vitest';
-import { removeFolder } from '../../src/main/remove-folder';
 import type { StudioCommand } from '../../src/main/roblox-studio-client';
 
 /** Studio names a game from a file only by the name of the file. Where it lies (`path`) stands in the answer to saving. */
@@ -13,7 +13,8 @@ interface State { studios: StandInPlace[]; save?: string; raw?: unknown; silent?
 /** Speaks like the connection of Roblox Studio, as recorded in December 2026, and writes down every call. No real Studio takes part. */
 export function studioStandIn(studios: StandInPlace[] = [{ id: 'studio-1', name: 'Synthetic Garden', placeId: 4711, mode: 'Edit', persistedToCloud: true }]) {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-studio-stand-in-'));
-  onTestFinished(() => removeFolder(root));
+  // The stand-in lives in this folder. Under Windows it stays in use until the program has ended, and that needs the event loop.
+  onTestFinished(() => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   const file = join(root, 'state.json'), script = join(root, 'studio.cjs');
   const read = () => JSON.parse(readFileSync(file, 'utf8')) as State;
   const change = (next: Partial<State>) => writeFileSync(file, JSON.stringify({ ...read(), ...next }));

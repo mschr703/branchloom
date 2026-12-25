@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import Database from 'better-sqlite3';
-import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { RobloxStudio, setProjectStudio, studioNote } from '../../src/main/roblox-studio';
 import { RobloxStudioBridge } from '../../src/main/roblox-studio-bridge';
 import { StudioStore } from '../../src/main/store';
@@ -28,8 +28,9 @@ vi.mock('../../src/main/windows-command-line', async original => {
   return { ...real, commandLineSurplus: (executable: string, args: readonly string[]) => real.commandLineSurplus(executable, args, system.windows ? 'win32' : 'linux') };
 });
 
-const roots: string[] = [];
-afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
+const roots: string[] = [], ends: Array<() => void> = [];
+// What still uses a folder ends first. Under Windows the folder could not be removed otherwise.
+afterEach(() => { for (const end of ends.splice(0)) end(); for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-member-worker-')); roots.push(root);
@@ -165,7 +166,7 @@ it('lets Claude Code run commands only after the person at this computer allowed
 it('lets the run work in Roblox Studio, tells what it changed there and gives Studio back before the team hears of the end', async () => {
   const f = fixture(), outside = studioStandIn([{ id: 'studio-1', name: 'Synthetic Garden', placeId: 4711, mode: 'Edit' }]), store = new StudioStore(join(f.root, 'studio.sqlite')), { db } = store;
   const studio = new RobloxStudio(db, { find: () => outside.command, onChange: () => {}, wanted: () => false, backups: f.root, settle: 0 }), bridge = new RobloxStudioBridge(studio);
-  onTestFinished(() => { bridge.close(); studio.dispose(); store.close(); });
+  ends.push(() => { bridge.close(); studio.dispose(); store.close(); });
   setProjectStudio(db, { projectId: f.input.projectId, shared: true, place: { key: 'place:4711', name: 'Synthetic Garden' } });
   await bridge.start();
   const received = join(f.root, 'received.json'), script = join(f.root, 'synthetic-agent.cjs');
