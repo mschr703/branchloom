@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -118,4 +119,55 @@ it('fails closed on unrelated history and excessive commit count', () => {
     f.commit(`step ${index}`);
   }
   expect(f.scan().blockers).toContainEqual({ path: '[history]', category: 'inspection-limit' });
+});
+
+const png = (size: number) => Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0]), randomBytes(size - 10)]);
+
+it('lets images, sounds and models of up to 10 MB through, also long ones in text form', () => {
+  const f = fixture();
+  mkdirSync(join(f.root, 'assets'));
+  for (const name of ['train.png', 'bell.OGG', 'station.rbxl', 'wagon.glb']) writeFileSync(join(f.root, 'assets', name), png(2_000));
+  writeFileSync(join(f.root, 'assets', 'sky.png'), png(10 * 1024 * 1024));
+  writeFileSync(join(f.root, 'assets', 'hill.obj'), 'v 0.1 0.2 0.3\n'.repeat(60_000));
+  f.commit('assets');
+  expect(f.scan()).toMatchObject({ allowed: true, blockers: [], scannedBlobs: 6, unreadable: 5 });
+});
+
+it('blocks an asset over 10 MB and a result over 25 MB', () => {
+  const f = fixture();
+  writeFileSync(join(f.root, 'big.png'), png(10 * 1024 * 1024 + 1));
+  f.commit('one big picture');
+  expect(f.scan().blockers).toEqual([{ path: 'big.png', category: 'large-asset' }]);
+  const g = fixture();
+  for (const name of ['a.png', 'b.wav', 'c.fbx']) writeFileSync(join(g.root, name), png(9 * 1024 * 1024));
+  g.commit('27 MB');
+  expect(g.scan().blockers).toEqual([{ path: '[content]', category: 'inspection-limit' }]);
+});
+
+it('blocks programs by their name and by their first bytes, whatever they are called', () => {
+  const f = fixture(), rest = Buffer.alloc(64);
+  writeFileSync(join(f.root, 'setup.exe'), png(600 * 1024));
+  writeFileSync(join(f.root, 'physics.dll'), 'not even a program');
+  for (const [name, start] of [['win.png', [0x4d, 0x5a]], ['linux.ogg', [0x7f, 0x45, 0x4c, 0x46]], ['mac.glb', [0xcf, 0xfa, 0xed, 0xfe]], ['fat.fbx', [0xca, 0xfe, 0xba, 0xbe]], ['tool', [0x4d, 0x5a]]] as const)
+    writeFileSync(join(f.root, name), Buffer.concat([Buffer.from(start), rest]));
+  f.commit('programs');
+  const { allowed, blockers } = f.scan();
+  expect(allowed).toBe(false);
+  for (const path of ['setup.exe', 'physics.dll', 'win.png', 'linux.ogg', 'mac.glb', 'fat.fbx', 'tool']) expect(blockers).toContainEqual({ path, category: 'program' });
+  expect(blockers.every(({ category }) => category === 'program')).toBe(true);
+});
+
+it('still finds a key that lies readable in a picture or a long model', () => {
+  const f = fixture(), secret = `ghp_${'X'.repeat(25)}`;
+  writeFileSync(join(f.root, 'note.png'), Buffer.concat([png(500), Buffer.from(` ${secret} `), Buffer.alloc(4)]));
+  writeFileSync(join(f.root, 'scene.gltf'), 'a'.repeat(600 * 1024) + ` ${secret} `);
+  f.commit('keys');
+  expect(f.scan().blockers).toEqual(expect.arrayContaining([{ path: 'note.png', category: 'credential' }, { path: 'scene.gltf', category: 'credential' }]));
+});
+
+it('is as strict as the strictest name when the same content lies in two places', () => {
+  const f = fixture(), bytes = png(600 * 1024);
+  writeFileSync(join(f.root, 'sky.png'), bytes); writeFileSync(join(f.root, 'sky.dat'), bytes);
+  f.commit('twice');
+  expect(f.scan().blockers).toEqual([{ path: 'sky.dat', category: 'oversize' }]);
 });

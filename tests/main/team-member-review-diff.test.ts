@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { expandImportedTeamMemberReviewDiff, previewImportedTeamMemberReviewDiff, previewTeamMemberReviewDiff } from '../../src/main/team-member-review-diff';
+import { expandImportedTeamMemberReviewDiff, picturesOfImportedTeamMemberReview, previewImportedTeamMemberReviewDiff, previewTeamMemberReviewDiff } from '../../src/main/team-member-review-diff';
 import type { CardDiffView } from '../../src/shared/diff-review';
 import type { TeamMemberReviewImport } from '../../src/main/team-member-review-import';
 import type { MemberTransferReceipt } from '../../src/main/team-member-transfer-store';
@@ -71,7 +71,7 @@ function fixture() {
   const expand = (paths: string[], view: CardDiffView = all, fingerprint = importedPreview(view).fingerprint) =>
     expandImportedTeamMemberReviewDiff({ receipt, hostCheckoutPath: host, appDataDirectory: appData, ...view, fingerprint, paths });
   /** Adds one more commit of the member to the received result. */
-  const add = (message: string, files: Record<string, string | null>) => {
+  const add = (message: string, files: Record<string, string | Buffer | null>) => {
     for (const [path, text] of Object.entries(files)) {
       if (text === null) rmSync(join(reviewPath, path)); else writeFileSync(join(reviewPath, path), text);
     }
@@ -81,7 +81,9 @@ function fixture() {
     saveImport();
     return commitId;
   };
-  return { root, host, appData, reviewPath, savedReceiptPath, receipt, imported,
+  const pictures = (paths: string[], fingerprint = importedPreview().fingerprint) =>
+    picturesOfImportedTeamMemberReview({ receipt, hostCheckoutPath: host, appDataDirectory: appData, ...all, fingerprint, paths });
+  return { root, host, appData, reviewPath, savedReceiptPath, pictures, receipt, imported,
     git, commit, preview, importedPreview, expand, add, saveImport, baseCommit, headCommit };
 }
 
@@ -280,4 +282,16 @@ describe('the same comparisons as on a card', () => {
     f.expand(['page.txt'], { scope: 'commit', ignoreWhitespace: true });
     expect(existsSync(marker)).toBe(false);
   });
+});
+
+it('names the size of files without lines and hands over the pictures among them', () => {
+  const f = fixture(), head = Buffer.alloc(60);
+  Buffer.from('89504e470d0a1a0a0000000d494844520000000400000004', 'hex').copy(head);
+  f.add('assets', { 'train.png': head, 'bell.ogg': Buffer.concat([Buffer.from('OggS'), Buffer.alloc(96)]) });
+  const { files, fingerprint } = f.importedPreview();
+  expect(files.map(({ path, size }) => ({ path, size }))).toEqual([{ path: 'bell.ogg', size: { before: null, after: 100 } }, { path: 'page.txt', size: undefined }, { path: 'train.png', size: { before: null, after: 60 } }]);
+  expect(f.pictures(files.map(({ path }) => path), fingerprint)).toEqual([{ path: 'train.png', before: null, after: { type: 'image/png', bytes: new Uint8Array(head) } }]);
+  expect(() => f.pictures(['other.png'], fingerprint)).toThrow('nicht Teil des Vergleichs');
+  writeFileSync(join(f.reviewPath, 'train.png'), 'changed');
+  expect(() => f.pictures(['train.png'], fingerprint)).toThrow('changed after review import');
 });

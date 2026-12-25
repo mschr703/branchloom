@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { FULL_CARD_DIFF, type CardDiffView, type DiffPreview, type ExpandCardDiff, type ExpandedCardDiff } from '../shared/diff-review';
-import { checkedDiffPaths, checkedDiffView, expandChanges, readCommit, readFittingChanges, type DiffGit } from './diff-review';
+import { checkedDiffPaths, checkedDiffView, expandChanges, readCommit, readFittingChanges, withSizes, type DiffGit } from './diff-review';
 import { withFolderTree } from './folder-tree';
 import { localMemberWorktreePath } from './team-member-device';
 import { previewConnectedTeamResult } from './team-member-result-preview';
@@ -30,7 +30,7 @@ async function read<T>(remote: Remote, deviceId: string, worktreeBase: string, i
     const range = [baseCommit, tree], { raw, files } = readFittingChanges(git, range, view.ignoreWhitespace);
     const open = git(['rev-parse', '--verify', `${headCommit}^{tree}`], 1_000).trim() === tree ? null : tree;
     const fingerprint = createHash('sha256').update(JSON.stringify([runId, baseCommit, headCommit, tree, raw])).digest('hex');
-    return work({ ...view, runId, cardId, baseCommit, headCommit, open, from: baseCommit, head: readCommit(git, headCommit).head, fingerprint, files }, git, range);
+    return work({ ...view, runId, cardId, baseCommit, headCommit, open, from: baseCommit, head: readCommit(git, headCommit).head, fingerprint, files: withSizes(git, range, files) }, git, range);
   });
 }
 

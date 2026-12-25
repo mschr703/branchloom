@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 import { createPortal } from 'react-dom';
 import { Maximize2, RefreshCw } from 'lucide-react';
-import type { CardDiffPreview, CardDiffView, CreateReviewComment, DiffLine, DiffPreview, DiffScope, ExpandCardDiff, ExpandedCardDiff, ReviewComment } from '../../shared/diff-review';
+import { isPicture, type CardDiffPreview, type CardDiffView, type CreateReviewComment, type DiffLine, type DiffPicture, type DiffPreview, type DiffScope, type ExpandCardDiff, type ExpandedCardDiff, type PictureFile, type ReviewComment } from '../../shared/diff-review';
 import { boardPreferenceStorage } from '../board-view-preference';
 import { diffRows, fileTree, orderFiles, readDiffPreferences, saveDiffPreferences, treeOrder, type DiffPreferences } from '../diff-view-model';
 import { languageLocale } from '../language';
 import { shownFailure } from '../phrase-book';
 import { useUiLanguage } from '../ui-language';
-import { anchorKey, anchorOf, ReviewCommentForm, ReviewComments, ReviewDiffFile, type DiffAnchor } from './ReviewDiffFile';
+import { anchorKey, anchorOf, ReviewCommentForm, ReviewComments, ReviewDiffFile, type DiffAnchor, type ShownPicture } from './ReviewDiffFile';
 import { ReviewDiffFileList } from './ReviewDiffFileList';
 import { reviewDiffText, type ReviewDiffCopy } from './review-diff-language';
 import './review-diff.css';
@@ -48,7 +48,8 @@ interface Comparison<P extends DiffPreview> {
   title: string;
   hint: string;
   /** Both stay the same for the same work. A new one is read at once. */
-  source: { read: (view: CardDiffView) => Promise<P | null>; expand: (input: Omit<ExpandCardDiff, 'cardId'>) => Promise<ExpandedCardDiff> };
+  source: { read: (view: CardDiffView) => Promise<P | null>; expand: (input: Omit<ExpandCardDiff, 'cardId'>) => Promise<ExpandedCardDiff>;
+    /** Missing where only the name of a picture is known. */ pictures?: (input: Omit<ExpandCardDiff, 'cardId'>) => Promise<DiffPicture[]> };
   /** What can be compared, with its name. There is no choice for a single one. */
   scopes: (readonly [DiffScope, string])[];
   describe: (preview: P) => { summary: string; warning: string | null; empty: string; missing?: ReactNode };
@@ -60,6 +61,26 @@ interface Comparison<P extends DiffPreview> {
     promote?: (comment: ReviewComment) => Promise<unknown>; /** Comments that are rules of the project already. */ rules?: () => Promise<string[]>;
     focus?: { id: string; token: number } | null };
   ref?: Ref<{ showAll: () => void }>;
+}
+
+const noPictures: ReadonlyMap<string, ShownPicture> = new Map();
+/** The pictures of a comparison live as long as it is on screen. */
+function usePictures(preview: DiffPreview | null | undefined, source: Comparison<DiffPreview>['source']): ReadonlyMap<string, ShownPicture> {
+  const [shown, setShown] = useState(noPictures);
+  useEffect(() => {
+    const paths = source.pictures && preview ? preview.files.filter(file => file.binary && isPicture(file.path)).map(file => file.path) : [];
+    if (!preview || !paths.length) return;
+    const { scope, ignoreWhitespace, fingerprint } = preview, addresses: string[] = [];
+    let current = true;
+    const address = (file: PictureFile | null) => file && (addresses.push(URL.createObjectURL(new Blob([file.bytes], { type: file.type }))), addresses.at(-1)!);
+    void source.pictures!({ scope, ignoreWhitespace, fingerprint, paths }).catch(() => []).then(found => {
+      if (!current) return;
+      const known = new Map(found.map(({ path, before, after }) => [path, { before: address(before), after: address(after) }]));
+      setShown(new Map(paths.map(path => [path, known.get(path) ?? null])));
+    });
+    return () => { current = false; setShown(noPictures); for (const item of addresses) URL.revokeObjectURL(item); };
+  }, [preview, source]);
+  return shown;
 }
 
 /** Reads and shows a comparison, whether it belongs to a card or to a result from the team. */
@@ -90,6 +111,7 @@ export function DiffComparison<P extends DiffPreview>({ title, hint, source, sco
   const heading = useRef<HTMLHeadingElement>(null);
   const focusComment = notes?.focus;
   const { ignoreWhitespace, fold, wrap } = preferences;
+  const pictures = usePictures(preview, source);
 
   useEffect(() => { void load(); return () => { request.current += 1; }; }, [source, scope, ignoreWhitespace]);
 
@@ -287,7 +309,7 @@ export function DiffComparison<P extends DiffPreview>({ title, hint, source, sco
       <div className="review-diff-files-body" data-wrap={wrap || undefined}>{files.map(file => {
         const context = contexts.get(file.path);
         return <ReviewDiffFile key={file.path} file={file} rows={rows.get(file.path)!} split={split} wrap={wrap} closed={closed.has(file.path)}
-          context={Array.isArray(context) ? 'ready' : context ?? null} comments={attached.get(file.path)} rules={rules} selected={selected?.filePath === file.path ? selected : null}
+          context={Array.isArray(context) ? 'ready' : context ?? null} picture={pictures.get(file.path)} comments={attached.get(file.path)} rules={rules} selected={selected?.filePath === file.path ? selected : null}
           draft={draft} busy={saving} locale={locale} t={t} actions={stable} />;
       })}</div>
       {selected && !selectedVisible ? <ReviewCommentForm anchor={selected} draft={draft} busy={saving} t={t} onSave={stable.save} onCancel={() => actions.select(null)} /> : null}

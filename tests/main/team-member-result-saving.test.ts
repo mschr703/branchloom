@@ -110,8 +110,8 @@ it('saves nothing when somebody went on after looking', async () => {
 
 it('says which file cannot be sent, and why', async () => {
   const f = fixture();
-  writeFileSync(join(f.path, 'train.png'), Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0]));
-  await expect(f.prepare()).rejects.toThrow('binary files cannot be sent yet: train.png');
+  writeFileSync(join(f.path, 'old.zip'), Buffer.from([80, 75, 3, 4, 0, 0]));
+  await expect(f.prepare()).rejects.toThrow('These files are something else: old.zip');
   expect(f.git('rev-parse', 'HEAD')).toBe(f.run.baseCommit);
 });
 

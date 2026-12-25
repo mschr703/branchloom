@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TeamResultLook, TeamResultTest } from '../../src/shared/team-result-adoption';
 import { TeamResultAdoption } from '../../src/renderer/components/TeamResultAdoption';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
@@ -19,7 +19,7 @@ let host: HTMLElement, root: Root, studio: Record<string, ReturnType<typeof vi.f
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   localStorage.clear();
-  studio = { openTeamResult: vi.fn(async () => look()), expandTeamResult: vi.fn(), testTeamResult: vi.fn(async () => tested('passed')), stopTeamResultTest: vi.fn(async () => undefined), setTeamResultTestScript: vi.fn(async () => undefined),
+  studio = { openTeamResult: vi.fn(async () => look()), expandTeamResult: vi.fn(), picturesOfTeamResult: vi.fn(async () => []), testTeamResult: vi.fn(async () => tested('passed')), stopTeamResultTest: vi.fn(async () => undefined), setTeamResultTestScript: vi.fn(async () => undefined),
     adoptTeamResult: vi.fn(async () => ({ branch: 'main', commit: commit('c'), told: true })), declineTeamResult: vi.fn(async () => undefined), chooseTeamAgentFolder: vi.fn(async () => ({})),
     teamAgentSetup: vi.fn(async () => ({ kind: 'commit', canManage: true, commit: commit('a'), revision: 1, checkoutPath: '/project', localCommit: commit('c'), ready: true })),
     shareTeamProjectState: vi.fn(async () => ({ kind: 'commit', canManage: true, commit: commit('c'), revision: 2, checkoutPath: '/project', localCommit: commit('c'), ready: true })) };
@@ -157,4 +157,43 @@ it('says in simple words why a result cannot be read', async () => {
   expect(host.textContent).toContain('Dieses Ergebnis liegt nicht mehr auf dem Teamserver.'); expect(button('Übernehmen')).toBeUndefined();
   await show({ offline: true });
   expect(button('Erneut prüfen')).toBeDefined();
+});
+
+describe('files without lines', () => {
+  const file = (path: string, status: 'added' | 'modified' | 'deleted', size: { before: number | null; after: number | null }) =>
+    ({ path, status, lines: [], added: 0, removed: 0, binary: true, hidden: 0, size });
+  const files = [file('bell.ogg', 'added', { before: null, after: 2_516_582 }), file('gone.png', 'deleted', { before: 900, after: null }), file('train.png', 'modified', { before: 12_288, after: 41_984 })];
+  const picture = (value: number) => ({ type: 'image/png', bytes: new Uint8Array([value]) });
+  const facts = (path: string) => {
+    const shown = [...host.querySelectorAll('.review-diff-file')].find(item => item.getAttribute('data-path') === path)!.querySelector('.review-diff-facts')!.cloneNode(true) as HTMLElement;
+    for (const hidden of shown.querySelectorAll('.sr-only')) hidden.remove();
+    return shown.textContent;
+  };
+  let made: Blob[], gone: string[];
+  beforeEach(() => {
+    made = []; gone = [];
+    Object.assign(URL, { createObjectURL: (blob: Blob) => { made.push(blob); return `blob:${made.length}`; }, revokeObjectURL: (url: string) => { gone.push(url); } });
+  });
+
+  it('shows name and size before the adoption, and pictures before and after', async () => {
+    const shown = look({ files });
+    studio.openTeamResult!.mockResolvedValue(shown);
+    studio.picturesOfTeamResult!.mockResolvedValue([{ path: 'gone.png', before: picture(1), after: null }, { path: 'train.png', before: picture(2), after: picture(3) }]);
+    await show();
+    expect(facts('bell.ogg')).toBe('Neu2,4 MB'); expect(facts('gone.png')).toBe('Gelöscht900 B'); expect(facts('train.png')).toBe('Geändert12 KB → 41 KB');
+    expect(studio.picturesOfTeamResult).toHaveBeenCalledExactlyOnceWith({ ...target, scope: 'base', ignoreWhitespace: false, fingerprint: shown.fingerprint, paths: ['gone.png', 'train.png'] });
+    expect([...host.querySelectorAll('img')].map(image => [image.getAttribute('src'), image.alt])).toEqual([['blob:1', 'gone.png'], ['blob:2', 'train.png, vorher'], ['blob:3', 'train.png, nachher']]);
+    expect(made.map(blob => blob.type)).toEqual(['image/png', 'image/png', 'image/png']);
+    expect(host.textContent).toContain('Binärdatei. Ein Textvergleich ist nicht möglich.');
+    await show({ target: { ...target } });
+    expect(gone).toEqual(['blob:1', 'blob:2', 'blob:3']);
+  });
+
+  it('says so when a picture cannot be shown', async () => {
+    studio.openTeamResult!.mockResolvedValue(look({ files: [files[2]!] }));
+    studio.picturesOfTeamResult!.mockRejectedValue(new Error('no'));
+    await show();
+    expect(host.querySelector('img')).toBeNull(); expect(host.querySelector('.review-diff-empty')?.textContent).toBe('Dieses Bild lässt sich hier nicht zeigen.');
+    expect(button('Übernehmen')).toBeDefined();
+  });
 });

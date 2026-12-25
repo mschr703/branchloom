@@ -54,6 +54,11 @@
 .review-diff-file > summary { padding: 9px 11px; cursor: pointer; overflow-wrap: anywhere; font-size: 12px; }
 .review-diff-file > summary > bdi { margin-right: 10px; font-family: 'Cascadia Code', Consolas, monospace; font-size: 11px; font-weight: 600; }
 .review-diff-file > summary:focus-visible, .review-diff-gutter:focus-visible, .review-diff-fold:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.review-diff-pictures { display: flex; flex-wrap: wrap; gap: 12px; padding: 12px; border-top: 1px solid var(--border); }
+.review-diff-pictures figure { display: grid; gap: 6px; min-width: 0; max-width: 100%; margin: 0; }
+.review-diff-pictures figcaption { color: var(--muted); font-size: 12px; }
+/* The squares show where a picture is see-through. */
+.review-diff-pictures img { max-width: min(100%, 420px); max-height: 320px; border: 1px solid var(--border); background: repeating-conic-gradient(var(--surface-2) 0 25%, var(--surface) 0 50%) 0 0 / 16px 16px; }
 .review-diff-empty { margin: 0; padding: 10px 12px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; }
 
 .review-diff-lines { --gutter: 92px; position: relative; border-top: 1px solid var(--border); font: 11px/1.55 'Cascadia Code', Consolas, monospace; tab-size: 4; }

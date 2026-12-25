@@ -21,15 +21,16 @@ function git(cwd: string, ...args: string[]) {
   if (result.status !== 0) throw new Error(String(result.stderr));
   return result.stdout.trim();
 }
-function commit(cwd: string, files: Record<string, string>, message = 'work') {
+function commit(cwd: string, files: Files, message = 'work') {
   for (const [path, text] of Object.entries(files)) { mkdirSync(join(cwd, path, '..'), { recursive: true }); writeFileSync(join(cwd, path), text); }
   git(cwd, 'add', '-A'); git(cwd, ...name, 'commit', '-qm', message);
   return git(cwd, 'rev-parse', 'HEAD');
 }
+type Files = Record<string, string | Buffer>;
 const lines = (change: Record<number, string> = {}) => Array.from({ length: 30 }, (_, index) => change[index] ?? `line ${index}`).join('\n') + '\n';
 
 /** Mara owns the project, Nino worked on a card on another device. Every folder and every commit is real, only the server is not. */
-async function team(start: Record<string, string> = {}) {
+async function team(start: Files = {}) {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-result-adoption-')), db = new Database(':memory:');
   open.push({ root, db });
   const project = join(root, 'mara'), data = join(root, 'mara-data'), worktrees = join(root, 'mara-worktrees'), ninoData = join(root, 'nino-data');
@@ -60,10 +61,11 @@ async function team(start: Record<string, string> = {}) {
   const run = (actorId: string, deviceId: string, at = base): TeamMemberRun => ({ id: randomUUID(), workspaceId, projectId, cardId, actorId, deviceId, mutationId: randomUUID(), cardRevision: 0, baseCommit: at,
     cardTitle: 'Card', cardBrief: '', state: 'succeeded', createdAt: new Date().toISOString(), expiresAt: new Date().toISOString(), updatedAt: new Date().toISOString(), exitCode: 0, changedPaths: [] });
   /** Nino hands over what the agent made. */
-  async function handOver(files: Record<string, string>, message = 'Nino') {
+  async function handOver(files: Files, message = 'Nino', remove: string[] = []) {
     const done = run(nino, randomUUID()), folder = join(ninoData, 'worktrees', projectId, done.id);
     mkdirSync(join(folder, '..'), { recursive: true });
     git(clone, 'worktree', 'add', '-q', '-b', `branchloom/member-${done.id}`, folder, base);
+    for (const path of remove) rmSync(join(folder, path));
     const head = commit(folder, files, message);
     const { manifest, bundlePath } = await prepareTeamMemberBundle({ run: done, worktreeBase: join(ninoData, 'worktrees'), appDataDirectory: ninoData, confirmedHeadCommit: head });
     results.push({ manifest, receivedAt: new Date().toISOString(), state: 'quarantined', decision: null, decidedAt: null } as MemberResult);
@@ -332,4 +334,35 @@ it('does not lose the test of the project through the name of a script that does
   const look = await f.adoption.look(target);
   expect(look.test).toMatchObject({ script: 'test', state: 'open' });
   await expect(f.adoption.adopt({ ...target, token: look.token, confirm: true, untested: true })).rejects.toThrow('has to pass'); expect(f.head()).toBe(f.base);
+});
+
+const picture = (width: number, height: number, rest = 40) => {
+  const head = Buffer.alloc(33); Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex').copy(head);
+  head.writeUInt32BE(width, 16); head.writeUInt32BE(height, 20);
+  return Buffer.concat([head, Buffer.alloc(rest, 7)]);
+};
+
+it('names pictures, sounds and models with their size, shows the pictures and brings every byte into the project', async () => {
+  const train = picture(4, 4, 900), old = picture(8, 8, 100), bell = Buffer.concat([Buffer.from('OggS'), Buffer.alloc(2_000)]);
+  const f = await team({ 'assets/train.png': old, 'assets/gone.png': old });
+  const { target } = await f.handOver({ 'assets/train.png': train, 'assets/bell.ogg': bell, 'assets/huge.png': picture(60_000, 60_000), 'fake.jpg': bell, 'new.txt': 'new\n' }, 'Nino', ['assets/gone.png']);
+  const look = await f.adoption.look(target), file = (path: string) => look.files.find(item => item.path === path);
+  expect(look.blocker).toBeNull();
+  expect(file('assets/train.png')).toMatchObject({ binary: true, status: 'modified', size: { before: old.length, after: train.length } });
+  expect(file('assets/bell.ogg')).toMatchObject({ binary: true, status: 'added', size: { before: null, after: 2_004 } });
+  expect(file('assets/gone.png')).toMatchObject({ status: 'deleted', size: { before: old.length, after: null } });
+  expect(file('new.txt')).not.toHaveProperty('size');
+
+  const paths = look.files.map(item => item.path), ask = { ...target, scope: look.scope, ignoreWhitespace: false, fingerprint: look.fingerprint };
+  const shown = await f.adoption.pictures({ ...ask, paths });
+  expect(shown).toEqual([
+    { path: 'assets/gone.png', before: { type: 'image/png', bytes: new Uint8Array(old) }, after: null },
+    { path: 'assets/train.png', before: { type: 'image/png', bytes: new Uint8Array(old) }, after: { type: 'image/png', bytes: new Uint8Array(train) } },
+  ]);
+  await expect(f.adoption.pictures({ ...ask, paths: ['game.txt'] })).rejects.toThrow('nicht Teil des Vergleichs');
+  await expect(f.adoption.pictures({ ...ask, fingerprint: 'other', paths })).rejects.toThrow('geändert');
+
+  await f.adoption.adopt({ ...target, token: look.token, confirm: true, untested: true });
+  expect(readFileSync(join(f.project, 'assets/train.png')).equals(train)).toBe(true); expect(readFileSync(join(f.project, 'assets/bell.ogg')).equals(bell)).toBe(true);
+  expect(existsSync(join(f.project, 'assets/gone.png'))).toBe(false);
 });

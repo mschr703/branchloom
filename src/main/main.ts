@@ -74,7 +74,7 @@ import { TeamMemberResultSharing } from './team-member-result-sharing';
 import { TeamMemberTransferStore } from './team-member-transfer-store';
 import { importTeamMemberResultForReview } from './team-member-review-import';
 import { hostedMemberReceiptForReview, hostedMemberReceipts, openHostedMemberReview } from './team-member-review-access';
-import { expandImportedTeamMemberReviewDiff, previewImportedTeamMemberReviewDiff } from './team-member-review-diff';
+import { expandImportedTeamMemberReviewDiff, picturesOfImportedTeamMemberReview, previewImportedTeamMemberReviewDiff } from './team-member-review-diff';
 import { recoverTeamMemberReports } from './team-member-report-recovery';
 import { LostMemberRuns } from './team-member-run-recovery';
 import { MemberRunNotes } from './team-member-run-notes';
@@ -793,6 +793,14 @@ function installIpc(): void {
       appDataDirectory: userDataDirectory, scope: input.scope, ignoreWhitespace: input.ignoreWhitespace,
       fingerprint: input.fingerprint, paths: input.paths });
   });
+  bind('picturesOfHostedTeamMemberReview', async (input: Parameters<StudioAPI['picturesOfHostedTeamMemberReview']>[0]) => {
+    const receipt = await hostedMemberReceiptForReview(input,
+      (id) => teamLocalService!.hostedProjectOwner(id), memberTransferStore);
+    return picturesOfImportedTeamMemberReview({ receipt,
+      hostCheckoutPath: db.project(input.projectId).path,
+      appDataDirectory: userDataDirectory, scope: input.scope, ignoreWhitespace: input.ignoreWhitespace,
+      fingerprint: input.fingerprint, paths: input.paths });
+  });
   // A last read from the board can arrive after before-quit has disposed the service.
   bind('hostedTeamMemberRunForCard', async (input: Parameters<StudioAPI['hostedTeamMemberRunForCard']>[0]) =>
     teamLocalService ? teamLocalService.memberRunForCard(input.projectId, input.cardId) : null);
@@ -1111,6 +1119,7 @@ function installIpc(): void {
   bind('teamResults', (input: Parameters<StudioAPI['teamResults']>[0]) => teamRemoteClient.memberResults(input));
   bind('openTeamResult', (input: Parameters<StudioAPI['openTeamResult']>[0]) => teamResults.look(input));
   bind('expandTeamResult', (input: Parameters<StudioAPI['expandTeamResult']>[0]) => teamResults.expand(input));
+  bind('picturesOfTeamResult', (input: Parameters<StudioAPI['picturesOfTeamResult']>[0]) => teamResults.pictures(input));
   bind('testTeamResult', (input: Parameters<StudioAPI['testTeamResult']>[0]) => teamResults.test(input));
   bind('stopTeamResultTest', async (input: Parameters<StudioAPI['stopTeamResultTest']>[0]) => teamResults.stopTest(input));
   bind('setTeamResultTestScript', (input: Parameters<StudioAPI['setTeamResultTestScript']>[0]) => teamResults.setScript(input.target, input.script));

@@ -8,8 +8,10 @@ const reasons: [MemberContentBlockerCategory, string][] = [
   ['symlink', 'Links to other files cannot be sent: '],
   ['submodule', 'Git submodules cannot be sent: '],
   ['lfs-pointer', 'Files from Git LFS cannot be sent yet: '],
-  ['binary', 'Images, sounds, models and other binary files cannot be sent yet: '],
-  ['oversize', 'Files over 512 KB cannot be sent yet: '],
+  ['program', 'Programs cannot be sent: '],
+  ['binary', 'Text, images, sounds and models can be sent. These files are something else: '],
+  ['large-asset', 'Images, sounds and models can have up to 10 MB each. These are larger: '],
+  ['oversize', 'Files other than images, sounds and models can have up to 512 KB each. These are larger: '],
 ];
 
 /** Why a result stays on this device, with the files that hold it back. The names are relative and already checked by the scan. */
@@ -19,5 +21,5 @@ export function contentRefusal(blockers: readonly MemberContentBlocker[]): Error
     const files = [...new Set(blockers.filter(blocker => blocker.category === category).map(({ path }) => path))];
     if (files.length) return new Error(`${reason}${files.slice(0, MAX_NAMED).join(', ')}${files.length > MAX_NAMED ? ` (+${files.length - MAX_NAMED})` : ''}`);
   }
-  return new Error('The result cannot be checked completely before sending. Up to 250 changed files, 5 MB and 30 commits are possible.');
+  return new Error('The result cannot be checked completely before sending. Up to 250 changed files, 25 MB and 30 commits are possible.');
 }

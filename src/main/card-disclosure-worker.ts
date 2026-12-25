@@ -15,6 +15,7 @@ async function inspect(): Promise<CardDisclosureSummary> {
   for (const { category } of scan.blockers) {
     add(category === 'credential' || category === 'sensitive-path' ? category : 'unreadable');
   }
+  for (let index = 0; index < scan.unreadable; index += 1) add('unreadable');
 
   // Commit messages and identities live outside the blobs. Treat the bounded log as one source.
   const log = spawnSync('git', ['--no-pager', '-c', 'core.fsmonitor=false', 'log', '--no-show-signature',

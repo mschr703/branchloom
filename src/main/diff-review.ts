@@ -219,10 +219,33 @@ export function readCommit(git: DiffGit, commit: string): { head: DiffPreview['h
   return { head: { commit, subject: subject.trim().slice(0, 200), at }, parent: parents.split(' ')[0] || null };
 }
 
-/** The unchanged lines around the changes of an unaltered preview, read on request because files can be long. */
-export function expandChanges(git: DiffGit, range: string[], preview: DiffPreview, input: Pick<ExpandCardDiff, 'fingerprint' | 'paths'>): ExpandedCardDiff {
+/** What a commit or tree holds at these paths. */
+export function storedFiles(git: DiffGit, tree: string, paths: string[]): Map<string, { id: string; size: number }> {
+  if (paths.length > 1 && paths.join(' ').length > MAX_PATH_LETTERS)
+    return new Map([...storedFiles(git, tree, paths.slice(0, paths.length >> 1)), ...storedFiles(git, tree, paths.slice(paths.length >> 1))]);
+  if (!paths.length) return new Map();
+  return new Map(git(['--literal-pathspecs', 'ls-tree', '--full-tree', '-l', '-z', tree, '--', ...paths], MAX_DIFF_BYTES * 4).split('\0').flatMap((entry) => {
+    const [, id, size, path] = /^100\d{3} blob ([0-9a-f]+) +(\d+)\t([^]+)$/.exec(entry) ?? [];
+    return path ? [[path, { id: id!, size: Number(size) }]] : [];
+  }));
+}
+
+/** Files without lines on screen say with their size what changed. */
+export function withSizes(git: DiffGit, [from, to]: string[], files: CardDiffFile[]): CardDiffFile[] {
+  const paths = files.filter((file) => file.binary || file.left).map((file) => file.path);
+  const before = storedFiles(git, from!, paths), after = storedFiles(git, to!, paths);
+  return files.map((file) => file.binary || file.left ? { ...file, size: { before: before.get(file.path)?.size ?? null, after: after.get(file.path)?.size ?? null } } : file);
+}
+
+/** Whoever asks for more about a file means the comparison on screen. */
+export function checkAsked(preview: DiffPreview, input: Pick<ExpandCardDiff, 'fingerprint' | 'paths'>): void {
   if (input.paths.some((path) => !preview.files.some((file) => file.path === path))) throw new Error('Diese Datei ist nicht Teil des Vergleichs.');
   if (preview.fingerprint !== input.fingerprint) throw new Error(CHANGED);
+}
+
+/** The unchanged lines around the changes of an unaltered preview, read on request because files can be long. */
+export function expandChanges(git: DiffGit, range: string[], preview: DiffPreview, input: Pick<ExpandCardDiff, 'fingerprint' | 'paths'>): ExpandedCardDiff {
+  checkAsked(preview, input);
   const full = (paths: string[]): DiffFile[] => {
     if (paths.length > 1 && paths.join(' ').length > MAX_PATH_LETTERS) return [...full(paths.slice(0, paths.length >> 1)), ...full(paths.slice(paths.length >> 1))];
     return parseCardDiff(git(patch(range, preview.ignoreWhitespace, 1_000_000, paths), MAX_EXPANDED_BYTES), Infinity, Infinity);

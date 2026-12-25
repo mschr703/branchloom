@@ -22,6 +22,7 @@ export function TeamMemberReviewChanges({ projectId, transferId, hint, onShown, 
   const source = useMemo(() => ({
     read: (view: CardDiffView) => window.studio.previewHostedTeamMemberReviewDiff({ projectId, transferId, view }),
     expand: (input: Omit<ExpandCardDiff, 'cardId'>) => window.studio.expandHostedTeamMemberReviewDiff({ projectId, transferId, ...input }),
+    pictures: (input: Omit<ExpandCardDiff, 'cardId'>) => window.studio.picturesOfHostedTeamMemberReview({ projectId, transferId, ...input }),
   }), [projectId, transferId]);
   return <DiffComparison ref={ref} title={work('Änderungen im isolierten Checkout')} hint={hint} source={source}
     scopes={commits > 1 ? [['base', t('result')], ['commit', t('commit')]] : [['base', t('result')]]}

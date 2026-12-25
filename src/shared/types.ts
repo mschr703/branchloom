@@ -239,6 +239,7 @@ export interface StudioAPI {
   hostedTeamMemberReceipts(projectId: string): Promise<import('../main/team-member-transfer-store').MemberTransferReceipt[]>;
   previewHostedTeamMemberReviewDiff(input: { projectId: string; transferId: string; view?: CardDiffView }): Promise<import('../main/team-member-review-diff').TeamMemberReviewDiff>;
   expandHostedTeamMemberReviewDiff(input: { projectId: string; transferId: string } & Omit<ExpandCardDiff, 'cardId'>): Promise<ExpandedCardDiff>;
+  picturesOfHostedTeamMemberReview(input: { projectId: string; transferId: string } & Omit<ExpandCardDiff, 'cardId'>): Promise<import('./diff-review').DiffPicture[]>;
   openHostedTeamMemberReview(input: { projectId: string; transferId: string }): Promise<import('../main/team-member-review-import').TeamMemberReviewImport>;
   hostedTeamMemberRunForCard(input: { projectId: string; cardId: string }): Promise<import('../main/team-workspace').TeamMemberRunSummary | null>;
   hostedTeamMemberRunCollisions(input: { projectId: string; runId: string }): Promise<import('../main/team-member-collisions').TeamMemberCollisionAssessment>;
@@ -405,6 +406,7 @@ export interface StudioAPI {
   /** The way of a result into the project folder of the owner. Looking writes nothing in there. */
   openTeamResult(input: import('./team-result-adoption').TeamResultTarget & { view?: CardDiffView }): Promise<import('./team-result-adoption').TeamResultLook>;
   expandTeamResult(input: import('./team-result-adoption').TeamResultTarget & Omit<import('./diff-review').ExpandCardDiff, 'cardId'>): Promise<import('./diff-review').ExpandedCardDiff>;
+  picturesOfTeamResult(input: import('./team-result-adoption').TeamResultTarget & Omit<import('./diff-review').ExpandCardDiff, 'cardId'>): Promise<import('./diff-review').DiffPicture[]>;
   testTeamResult(input: import('./team-result-adoption').TeamResultTarget & { token: string }): Promise<import('./team-result-adoption').TeamResultTest>;
   stopTeamResultTest(input: { token: string }): Promise<void>;
   setTeamResultTestScript(input: { target: import('./team-result-adoption').TeamResultTarget; script: string }): Promise<void>;

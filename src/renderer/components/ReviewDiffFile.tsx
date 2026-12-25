@@ -1,6 +1,8 @@
 import { memo, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { Check, MessageSquarePlus } from 'lucide-react';
 import type { CardDiffFile, DiffLine, DiffSide, ReviewComment } from '../../shared/diff-review';
+import { fileSize } from '../file-size';
+import { useUiLanguage } from '../ui-language';
 import { splitRows, textColumns, type DiffFoldRow, type DiffLineRow, type DiffRow } from '../diff-view-model';
 import type { ReviewDiffCopy } from './review-diff-language';
 
@@ -43,12 +45,23 @@ export function ReviewCommentForm({ anchor, draft, busy, t, onSave, onCancel }: 
 }
 
 export function FileFacts({ file, t }: { file: CardDiffFile; t: ReviewDiffCopy }) {
+  const language = useUiLanguage(), sizes = [file.size?.before ?? null, file.size?.after ?? null].flatMap(bytes => bytes === null ? [] : [fileSize(language, bytes)]);
   return <span className="review-diff-facts">
     <span className="review-diff-status" data-status={file.status}>{t(file.status)}</span>
-    <span className="review-diff-counts" title={t('counts', file.added, file.removed)}>
+    {sizes[1] && sizes[0] !== sizes[1] ? <span><span className="sr-only">{t('sizes', sizes[0]!, sizes[1])}</span><span aria-hidden="true">{sizes.join(' → ')}</span></span> : sizes[0] && <span>{sizes[0]}</span>}
+    {!file.binary && <span className="review-diff-counts" title={t('counts', file.added, file.removed)}>
       <span className="sr-only">{t('counts', file.added, file.removed)}</span>
-      <span aria-hidden="true" data-kind="added">+{file.added}</span> <span aria-hidden="true" data-kind="removed">−{file.removed}</span></span>
+      <span aria-hidden="true" data-kind="added">+{file.added}</span> <span aria-hidden="true" data-kind="removed">−{file.removed}</span></span>}
   </span>;
+}
+
+/** Addresses of the pictures of a file. `null` once it is clear that there is none to show. */
+export type ShownPicture = { before: string | null; after: string | null } | null;
+
+function Pictures({ path, picture: { before, after }, t }: { path: string; picture: NonNullable<ShownPicture>; t: ReviewDiffCopy }) {
+  const both = before !== null && after !== null;
+  return <div className="review-diff-pictures">{([['before', before], ['after', after]] as const).map(([side, address]) => address !== null && <figure key={side}>
+    {both && <figcaption>{t(side)}</figcaption>}<img src={address} alt={both ? t(side === 'before' ? 'pictureBefore' : 'pictureAfter', path) : path} loading="lazy" decoding="async" /></figure>)}</div>;
 }
 
 interface Props {
@@ -59,6 +72,8 @@ interface Props {
   closed: boolean;
   context: 'loading' | 'tooLarge' | 'ready' | null;
   comments: ReviewComment[] | undefined;
+  /** Missing for everything that is no picture, and while it is still being read. */
+  picture?: ShownPicture;
   rules: ReadonlySet<string>;
   selected: DiffAnchor | null;
   draft: RefObject<string>;
@@ -77,7 +92,7 @@ interface Props {
   };
 }
 
-export const ReviewDiffFile = memo(function ReviewDiffFile({ file, rows, split, wrap, closed, context, comments = [], rules, selected, draft, busy, locale, t, actions }: Props) {
+export const ReviewDiffFile = memo(function ReviewDiffFile({ file, rows, split, wrap, closed, context, picture, comments = [], rules, selected, draft, busy, locale, t, actions }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const columns = useMemo(() => rows.reduce((most, row) => row.kind === 'line' ? Math.max(most, textColumns(row.line.text)) : most, 0), [rows]);
   const pairs = useMemo(() => split ? splitRows(rows) : null, [rows, split]);
@@ -118,11 +133,11 @@ export const ReviewDiffFile = memo(function ReviewDiffFile({ file, rows, split, 
   }
 
   const unread = file.left && !rows.length && context !== 'tooLarge';
-  const empty = rows.length ? null : t(file.left ? 'tooLongToShow' : file.binary ? 'binary' : file.status === 'mode' ? 'modeOnly' : file.status === 'conflict' ? 'conflictHint' : file.hidden ? 'onlyWhitespace' : 'blank');
+  const empty = rows.length ? null : t(file.left ? 'tooLongToShow' : file.binary ? picture === null ? 'noPicture' : 'binary' : file.status === 'mode' ? 'modeOnly' : file.status === 'conflict' ? 'conflictHint' : file.hidden ? 'onlyWhitespace' : 'blank');
   return <details className="review-diff-file" data-path={file.path} open={!closed} onToggle={event => actions.toggle(file.path, event.currentTarget.open)}>
     <summary><bdi>{file.path}</bdi><FileFacts file={file} t={t} /></summary>
     {closed ? null : unread ? <button type="button" className="review-diff-fold" disabled={context === 'loading'} onClick={() => actions.show(file.path)}>{t('showLeft', file.added + file.removed)}</button>
-      : empty ? <p className="review-diff-empty">{empty}</p> : <div className="review-diff-lines" style={{ '--columns': columns } as CSSProperties} data-split={split || undefined}
+      : picture ? <Pictures path={file.path} picture={picture} t={t} /> : empty ? <p className="review-diff-empty">{empty}</p> : <div className="review-diff-lines" style={{ '--columns': columns } as CSSProperties} data-split={split || undefined}
       onWheel={event => { if (scroller.current && Math.abs(event.deltaX) > Math.abs(event.deltaY)) scroller.current.scrollLeft += event.deltaX; }}>
       {file.status === 'conflict' ? <p className="review-diff-empty">{t('conflictHint')}</p> : null}
       {pairs ? pairs.map((pair, index) => 'kind' in pair ? fold(pair) : <div key={index}>

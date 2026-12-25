@@ -52,6 +52,12 @@ it('shows saved and unsaved work of an own run together and writes nothing', asy
   expect((await f.read()).fingerprint).not.toBe(shown.fingerprint);
 });
 
+it('names the size of a file without lines, so the member knows what is about to be sent', async () => {
+  const f = fixture();
+  writeFileSync(join(f.path, 'bell.ogg'), Buffer.concat([Buffer.from('OggS'), Buffer.alloc(2_000)]));
+  expect((await f.read()).files).toMatchObject([{ path: 'bell.ogg', binary: true, size: { before: null, after: 2_004 } }]);
+});
+
 it('names an own run without any change instead of failing', async () => {
   expect(await fixture().read()).toMatchObject({ open: null, files: [] });
 });

@@ -68,6 +68,7 @@ export function TeamResultAdoption({ target, name, declined, active, offline, on
       catch (reason) { setError(failureText(reason)); throw reason; }
     },
     expand: (input: Omit<ExpandCardDiff, 'cardId'>) => window.studio.expandTeamResult({ ...target, ...input }),
+    pictures: (input: Omit<ExpandCardDiff, 'cardId'>) => window.studio.picturesOfTeamResult({ ...target, ...input }),
   // Another round is another source, so the comparison reads again as well.
   }), [target, round]);
   const again = () => { setStep('loading'); setLook(null); setRound(value => value + 1); };

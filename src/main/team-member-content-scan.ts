@@ -16,13 +16,24 @@ const MAX_COMMITS = 30;
 const MAX_TREE_ENTRIES = 20_000;
 const MAX_BLOBS = 250;
 const MAX_BLOB_BYTES = 512 * 1024;
-const MAX_TOTAL_BYTES = 5 * 1024 * 1024;
+const MAX_ASSET_BYTES = 10 * 1024 * 1024;
+const MAX_TOTAL_BYTES = 25 * 1024 * 1024;
 const MAX_GIT_OUTPUT = 4 * 1024 * 1024;
 const MAX_DURATION_MS = 30_000;
 
+/** Pictures, sounds and models. `bin` holds the geometry of a glTF model, `rbxl` and `rbxm` come from Roblox Studio. */
+const ASSET = new RegExp('\\.(?:' + [
+  'png|jpe?g|gif|webp|avif|bmp|ico|tiff?|tga|dds|ktx2?|exr|hdr|psd|aseprite|svg',
+  'mp3|ogg|oga|opus|wav|flac|m4a|aac|aiff?|midi?',
+  'glb|gltf|bin|obj|fbx|stl|ply|dae|3ds|3mf|blend|usd[acz]?|vox|rbx[lm]x?',
+].join('|') + ')$', 'i');
+const PROGRAM = /\.(?:exe|dll|msi|scr|sys|so|dylib|jar|class)$/i;
+/** How programs for Windows, Linux and macOS begin. The last one is a Java class as well. */
+const programStart = /^(?:4d5a|7f454c46|feedfac[ef]|c[ef]faedfe|cafebabe)/;
+
 export type MemberContentBlockerCategory =
   | 'invalid-history' | 'inspection-limit' | 'unsafe-path' | 'sensitive-path'
-  | 'symlink' | 'submodule' | 'oversize' | 'binary' | 'lfs-pointer' | 'credential';
+  | 'symlink' | 'submodule' | 'oversize' | 'large-asset' | 'program' | 'binary' | 'lfs-pointer' | 'credential';
 
 export interface MemberContentBlocker {
   /** Relative Git path only. An unsafe path is replaced rather than echoed. */
@@ -35,6 +46,8 @@ export interface MemberContentScan {
   blockers: MemberContentBlocker[];
   scannedBlobs: number;
   scannedBytes: number;
+  /** Pictures, sounds and models that may travel, although nobody can search them completely. */
+  unreadable: number;
   /** This is a known-pattern screen, never a guarantee that a result contains no secrets. */
   caveat: 'Known-pattern screening cannot prove that a result contains no secrets.';
 }
@@ -82,13 +95,14 @@ export function scanTeamMemberCommittedContent(input: {
   const seen = new Set<string>();
   let scannedBlobs = 0;
   let scannedBytes = 0;
+  let unreadable = 0;
   const add = (path: string, category: MemberContentBlockerCategory): void => {
     const clean = safePath(path);
     const key = `${category}\0${clean}`;
     if (!seen.has(key)) { seen.add(key); blockers.push({ path: clean, category }); }
   };
   const finish = (): MemberContentScan => ({ allowed: blockers.length === 0, blockers,
-    scannedBlobs, scannedBytes,
+    scannedBlobs, scannedBytes, unreadable,
     caveat: 'Known-pattern screening cannot prove that a result contains no secrets.' });
   const git = (args: string[], maxBuffer = MAX_GIT_OUTPUT): Buffer => {
     const remaining = MAX_DURATION_MS - (Date.now() - started);
@@ -146,6 +160,7 @@ export function scanTeamMemberCommittedContent(input: {
         if (baseByPath.get(entry.path) === `${entry.mode}:${entry.oid}`) continue;
         if (safePath(entry.path) === '[unsafe path]') add(entry.path, 'unsafe-path');
         if (sensitivePath(entry.path)) add(entry.path, 'sensitive-path');
+        if (PROGRAM.test(entry.path)) add(entry.path, 'program');
         if (entry.mode === '120000') add(entry.path, 'symlink');
         if (entry.mode === '160000' || entry.type === 'commit') add(entry.path, 'submodule');
         // A changed path can reuse an older blob object; screen it anyway.
@@ -158,11 +173,19 @@ export function scanTeamMemberCommittedContent(input: {
     if (blobPaths.size > MAX_BLOBS) { add('[content]', 'inspection-limit'); return finish(); }
 
     const decoder = new TextDecoder('utf-8', { fatal: true });
-    for (const [oid, paths] of blobPaths) {
+    for (const [oid, everyPath] of blobPaths) {
+      const named = [...everyPath].filter((path) => !PROGRAM.test(path));
+      if (!named.length) continue;
       const sizeText = git(['cat-file', '-s', oid], 128).toString('ascii').trim();
       const size = Number(sizeText);
       if (!Number.isSafeInteger(size) || size < 0) throw new Error('inspection-limit');
-      if (size > MAX_BLOB_BYTES) { for (const path of paths) add(path, 'oversize'); continue; }
+      const paths = named.filter((path) => {
+        const asset = ASSET.test(path);
+        if (size <= (asset ? MAX_ASSET_BYTES : MAX_BLOB_BYTES)) return true;
+        add(path, asset ? 'large-asset' : 'oversize');
+        return false;
+      });
+      if (!paths.length) continue;
       if (scannedBytes + size > MAX_TOTAL_BYTES) { add('[content]', 'inspection-limit'); return finish(); }
       const bytes = git(['cat-file', 'blob', oid], size + 4096);
       if (bytes.length !== size) throw new Error('inspection-limit');
@@ -173,8 +196,13 @@ export function scanTeamMemberCommittedContent(input: {
         if (bytes.includes(0)) throw new Error('binary');
         content = decoder.decode(bytes);
       } catch {
-        for (const path of paths) add(path, 'binary');
-        continue;
+        const program = programStart.test(bytes.toString('hex', 0, 4));
+        const blocked = program ? paths : paths.filter((path) => !ASSET.test(path));
+        for (const path of blocked) add(path, program ? 'program' : 'binary');
+        if (blocked.length) continue;
+        unreadable += 1;
+        // What lies in there as plain text can still be found.
+        content = bytes.toString('latin1');
       }
       if (content.startsWith('version https://git-lfs.github.com/spec/v1\n')) {
         for (const path of paths) add(path, 'lfs-pointer');

@@ -2,8 +2,9 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
-import { FULL_CARD_DIFF, type CardDiffView, type DiffPreview, type ExpandCardDiff, type ExpandedCardDiff } from '../shared/diff-review';
-import { checkedDiffPaths, checkedDiffView, DiffTooLarge, expandChanges, readChanges, readCommit, type DiffGit } from './diff-review';
+import { FULL_CARD_DIFF, type CardDiffView, type DiffPicture, type DiffPreview, type ExpandCardDiff, type ExpandedCardDiff } from '../shared/diff-review';
+import { checkedDiffPaths, checkedDiffView, DiffTooLarge, expandChanges, readChanges, readCommit, withSizes, type DiffGit } from './diff-review';
+import { diffPictures, storedBytes } from './diff-pictures';
 import type { TeamMemberReviewImport } from './team-member-review-import';
 import type { MemberTransferReceipt } from './team-member-transfer-store';
 
@@ -111,6 +112,16 @@ export function expandImportedTeamMemberReviewDiff(input: ImportedReviewTarget &
   });
 }
 
+/** The pictures among the changed files, after the same checks as the preview. */
+export function picturesOfImportedTeamMemberReview(input: ImportedReviewTarget & Omit<ExpandCardDiff, 'cardId'>): DiffPicture[] {
+  checkedDiffPaths(input?.paths);
+  const imported = savedImport(input);
+  return checkedReviewFile(() => {
+    const read = readTeamMemberReviewDiff({ ...input, imported, view: input });
+    return diffPictures(read.run, storedBytes(imported.reviewPath), read.range, read.preview, input);
+  });
+}
+
 const canonical = (path: string): string => process.platform === 'win32' ? path.toLowerCase() : path;
 
 function git(cwd: string, hooks: string, args: string[], maxBuffer = 4096,
@@ -213,6 +224,6 @@ function readTeamMemberReviewDiff(input: ImportedReviewTarget & { imported: Team
   ])).digest('hex');
   return { run, range, preview: { ...view, transferId: manifest.transferId, cardId: manifest.cardId,
     baseCommit: manifest.baseCommit, headCommit: manifest.headCommit, hostHeadNow,
-    hostRelation, from, head, fingerprint, files, complete: complete && from === manifest.baseCommit,
+    hostRelation, from, head, fingerprint, files: withSizes(run, range, files), complete: complete && from === manifest.baseCommit,
     commits: Number(git(checkout, hooks, ['rev-list', '--count', `${manifest.baseCommit}..${manifest.headCommit}`, '--']).output) } };
 }

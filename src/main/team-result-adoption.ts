@@ -4,9 +4,10 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'node:os';
 import { delimiter, isAbsolute, join, resolve } from 'node:path';
 import type Database from 'better-sqlite3';
-import { FULL_CARD_DIFF, type CardDiffView, type ExpandCardDiff, type ExpandedCardDiff } from '../shared/diff-review';
+import { FULL_CARD_DIFF, type CardDiffView, type DiffPicture, type ExpandCardDiff, type ExpandedCardDiff } from '../shared/diff-review';
 import type { AdoptedTeamResult, AdoptTeamResult, TeamResultLook, TeamResultTarget, TeamResultTest } from '../shared/team-result-adoption';
-import { checkedDiffPaths, checkedDiffView, DiffTooLarge, expandChanges, MAX_NEW_FILES, readCommit, readFittingChanges, type DiffGit } from './diff-review';
+import { checkedDiffPaths, checkedDiffView, DiffTooLarge, expandChanges, MAX_NEW_FILES, readCommit, readFittingChanges, withSizes, type DiffGit } from './diff-review';
+import { diffPictures, storedBytes } from './diff-pictures';
 import { withoutHooks } from './divergent-integration';
 import { copyGitIndex } from './git-index-copy';
 import { worktreeRepositoryKey } from './git-worktree';
@@ -267,7 +268,7 @@ export class TeamResultAdoption {
 
   /** Everything about one result on the present state of the project. `work` gets it together with a Git that knows both.
    * Only with `keep` the commit of open files outlives this call. */
-  private async read<T>(input: TeamResultTarget, view: CardDiffView, work: (look: TeamResultLook, git: DiffGit, range: string[], place: Place, source: Source, joined: Joined) => T, keep = false): Promise<T> {
+  private async read<T>(input: TeamResultTarget, view: CardDiffView, work: (look: TeamResultLook, git: DiffGit, range: string[], place: Place, source: Source, joined: Joined, settings: NodeJS.ProcessEnv) => T, keep = false): Promise<T> {
     const place = await this.place(input), { root, target, branch } = place, own = gitIn(root);
     let source: Source, receipt: MemberResult | undefined;
     if (input.transferId !== undefined) {
@@ -291,9 +292,9 @@ export class TeamResultAdoption {
       const token = sha(JSON.stringify([input.workspaceId, input.projectId, input.cardId, input.transferId ?? input.runId, root, branch, target, head, joined.tree, joined.conflicts]));
       const test = adopted || joined.conflicts.length ? null : this.testOf(input, git, target, joined.tree, token);
       const blocker = adopted ? null : open?.blocker ?? blockerOf(root, branch, git, source, target, joined);
-      const look: TeamResultLook = { ...view, from: range[0]!, head: readCommit(diff, head).head, fingerprint: sha(token + raw), files, token, adopted, branch,
+      const look: TeamResultLook = { ...view, from: range[0]!, head: readCommit(diff, head).head, fingerprint: sha(token + raw), files: withSizes(diff, range, files), token, adopted, branch,
         joined: joined.joined, conflicts: joined.conflicts, blocker, test, ...(!adopted && !test && otherScripts(git, joined.tree) && { others: true }) };
-      return { look, answer: work(look, diff, range, place, { ...source, head }, joined) };
+      return { look, answer: work(look, diff, range, place, { ...source, head }, joined, settings) };
     });
     // The server did not hear about it the last time.
     if (result.look.adopted && receipt && receipt.decision !== 'adopted') await this.tell(input);
@@ -318,6 +319,10 @@ export class TeamResultAdoption {
   expand(input: TeamResultTarget & Omit<ExpandCardDiff, 'cardId'>): Promise<ExpandedCardDiff> {
     checkedDiffPaths(input?.paths);
     return this.read(input, checkedDiffView(input, ['base']), (look, git, range) => expandChanges(git, range, look, input));
+  }
+  pictures(input: TeamResultTarget & Omit<ExpandCardDiff, 'cardId'>): Promise<DiffPicture[]> {
+    checkedDiffPaths(input?.paths);
+    return this.read(input, checkedDiffView(input, ['base']), (look, git, range, place, _source, _joined, settings) => diffPictures(git, storedBytes(place.root, settings), range, look, input));
   }
 
   /** Another script than the one before, for example because the usual one never ends by itself. */

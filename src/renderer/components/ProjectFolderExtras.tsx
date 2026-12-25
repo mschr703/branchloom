@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ExtraPreview, FolderExtras, FolderExtrasView } from '../../shared/worktree-extras';
-import { languageLocale, type LanguagePreference } from '../language';
+import { fileSize } from '../file-size';
+import type { LanguagePreference } from '../language';
 import { shownFailure } from '../phrase-book';
 import { folderExtrasText } from './folder-extras-language';
 import { messageOf } from './git-defaults-language';
@@ -53,11 +54,7 @@ export function ProjectFolderExtras({ projectId, language = 'de' }: { projectId:
     const list = (kind: 'copy' | 'link') => view.chosen.filter(item => item.kind === kind && item.path !== skip).map(item => item.path);
     return { copies: list('copy'), links: list('link') };
   };
-  const size = (bytes: number) => {
-    const [value, unit] = bytes < 1024 ? [bytes, 'B'] : bytes < 1024 * 1024 ? [bytes / 1024, 'KB'] : [bytes / 1024 / 1024, 'MB'];
-    return `${value.toLocaleString(languageLocale(language), { maximumFractionDigits: 1 })} ${unit}`;
-  };
-  const amount = (item: ExtraPreview) => item.more ? t('many') : t(item.fileCount === 1 ? 'one' : 'count', String(item.fileCount), size(item.bytes));
+  const amount = (item: ExtraPreview) => item.more ? t('many') : t(item.fileCount === 1 ? 'one' : 'count', String(item.fileCount), fileSize(language, item.bytes));
   const details = (item: ExtraPreview) => <>
     {item.sensitive.length ? <p className="project-folder-extras-warning">{t('sensitive', item.sensitive.length > 3 ? t('andMore', item.sensitive.slice(0, 3).join(', '), String(item.sensitive.length - 3)) : item.sensitive.join(', '))}</p> : null}
     {item.folder && !item.more && item.files.length ? <details><summary>{t('show')}</summary><ul>{item.files.map(file => <li key={file}><bdi>{file}</bdi></li>)}</ul></details> : null}

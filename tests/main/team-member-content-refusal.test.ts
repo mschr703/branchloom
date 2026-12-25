@@ -6,9 +6,9 @@ import { coreFailure } from '../../src/renderer/phrase-book';
 const found = (category: MemberContentBlockerCategory, ...paths: string[]): MemberContentBlocker[] => paths.map(path => ({ path, category }));
 
 it('names the files and says what is wrong with them, in every language', () => {
-  const text = contentRefusal(found('binary', 'assets/train.png', 'sounds/bell.ogg')).message;
-  expect(coreFailure('de', text)).toBe('Bilder, Töne, Modelle und andere Binärdateien lassen sich noch nicht senden: assets/train.png, sounds/bell.ogg');
-  for (const category of ['credential', 'sensitive-path', 'symlink', 'submodule', 'lfs-pointer', 'binary', 'oversize'] as const) {
+  const text = contentRefusal(found('binary', 'fonts/title.ttf', 'old.zip')).message;
+  expect(coreFailure('de', text)).toBe('Senden lassen sich Text, Bilder, Töne und Modelle. Diese Dateien gehören nicht dazu: fonts/title.ttf, old.zip');
+  for (const category of ['credential', 'sensitive-path', 'symlink', 'submodule', 'lfs-pointer', 'program', 'binary', 'large-asset', 'oversize'] as const) {
     const message = contentRefusal(found(category, 'src/a, b (1).txt')).message;
     for (const language of ['de', 'fr', 'zh-CN', 'ru'] as const) {
       expect(coreFailure(language, message), `${category} ${language}`).toContain('src/a, b (1).txt');

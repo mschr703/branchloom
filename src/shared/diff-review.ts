@@ -33,6 +33,8 @@ export interface CardDiffFile extends DiffFile {
   binary: boolean;
   /** Changed lines this view does not show because only white space differs. */
   hidden: number;
+  /** Bytes before and after, for files whose lines are not on screen. Only between two states that Git has stored. */
+  size?: { before: number | null; after: number | null };
   /** The whole comparison would be too long, so the lines of this file come on request. The counts are complete. */
   left?: true;
 }
@@ -86,6 +88,13 @@ export interface ExpandedCardDiff {
   files: DiffFile[];
   tooLarge: string[];
 }
+
+/** What the app can show as a picture. SVG is text and has lines. */
+export const isPicture = (path: string) => /\.(?:png|jpe?g|gif|webp|bmp)$/i.test(path);
+
+export interface PictureFile { type: string; bytes: Uint8Array<ArrayBuffer> }
+/** One side is missing when the file is new, deleted, too large or no picture after all. */
+export interface DiffPicture { path: string; before: PictureFile | null; after: PictureFile | null }
 
 export interface ReviewComment {
   id: string;
