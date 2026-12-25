@@ -32,10 +32,17 @@ it('shows the owner what a colleague handed over, with the package itself, also 
     .toEqual({ transferId: manifest.transferId, runId: manifest.runId, memberId: f.developer.id, receivedAt: receipt.receivedAt, decision: null });
 });
 
+const announced = async (f: Project) => (await (await fetch(new URL('/v1/workspace', (await f.raw('/board')).url), { headers: { Authorization: `Bearer ${f.owner.credential}` } })).json() as { protocolCapabilities: Record<string, unknown> }).protocolCapabilities.memberResults;
+
 it('announces that a cloud project hands results over', async () => {
-  const f = await hostedProject();
-  const { protocolCapabilities } = await (await fetch(new URL('/v1/workspace', (await f.raw('/board')).url), { headers: { Authorization: `Bearer ${f.owner.credential}` } })).json() as { protocolCapabilities: Record<string, number> };
-  expect(protocolCapabilities.memberResults).toBe(1);
+  expect(await announced(await hostedProject())).toBe(1);
+});
+
+it('offers nothing and lets nothing wait as long as the service in front does not pass results on', async () => {
+  const f = await hostedProject(undefined, undefined, false), { manifest } = await handOver(f, f.developer);
+  expect(await announced(f)).toBeUndefined();
+  expect((await f.client().board(f.scope())).cards.find(card => card.id === f.card)).not.toHaveProperty('lastResult');
+  for (const path of ['', `/${manifest.transferId}/package`]) expect((await f.raw(`/member-results${path}`)).status).toBe(404);
 });
 
 it('gives the package and the decision to the owner alone', async () => {

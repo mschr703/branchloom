@@ -54,7 +54,8 @@ export async function startLoopbackTeamCoordinator(dataDirectory: string, port =
     }
     if (hostedAccountsRequired) assertHostedOwnerSecret(store.db, join(dataDirectory, 'owner-bootstrap.secret'));
     // The coordinator cannot run a CLI or start a card agent until a separate worker protocol exists.
-    const coordinator = new TeamCoordinatorHttp(store, undefined, Date.now, undefined, null, hostedAccountsRequired);
+    const coordinator = new TeamCoordinatorHttp(store, undefined, Date.now, undefined, null, hostedAccountsRequired,
+      undefined, undefined, undefined, hostedAccountsRequired);
     const address = await coordinator.start(port, '127.0.0.1');
     const activeStore = store;
     return { address, close: async () => {

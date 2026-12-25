@@ -308,7 +308,9 @@ export class TeamCoordinatorHttp {
     private readonly allowProjectWrite?: (projectId: string, expectedRevision?: string) => boolean,
     // Replaces the source of labels shared with the project. By default these are the ones shared one by one.
     private readonly sharedLabels?: (projectId: string, ids: readonly string[]) => ReadonlyMap<string, unknown>,
-    private readonly boardMaintenance?: TeamBoardMaintenance) {
+    private readonly boardMaintenance?: TeamBoardMaintenance,
+    // The service in front has to pass the results of members on. Until it says so, nobody is offered to send one.
+    private readonly resultPickup = false) {
     this.memberTransfers = new TeamMemberTransferStore(store.db, dirname(store.worktreeBase));
     if (hostedAccountsRequired) installMemberResults(store.db);
   }
@@ -744,7 +746,7 @@ export class TeamCoordinatorHttp {
         return;
       }
       // On the device of the owner the packages lie next to the project, so only a hosted team server hands them over.
-      const results = this.hostedAccountsRequired && /^\/v1\/projects\/([0-9a-f-]{36})\/member-results(?:\/([0-9a-f-]{36})\/(package|decision))?$/.exec(path);
+      const results = this.resultPickup && /^\/v1\/projects\/([0-9a-f-]{36})\/member-results(?:\/([0-9a-f-]{36})\/(package|decision))?$/.exec(path);
       if (results && [results[1]!, results[2] ?? results[1]!].every(id => UUID.test(id)) && request.method === (results[3] === 'decision' ? 'POST' : 'GET')) {
         const [, projectId, transferId, part] = results as unknown as [string, string, string, string?];
         if (request.url !== path || request.headers['content-encoding']) throw Error('Invalid request body');
@@ -822,7 +824,7 @@ export class TeamCoordinatorHttp {
             ...(access === 'paused' ? { codePaused: true } : {}) }, workspaceName: workspace.name,
           ...(hostedAccount ? { accountId: hostedAccount.accountId } : {}),
           protocolCapabilities: { cardPlanningDueDate: 1, planningRole: 1, ideaAreas: 1, ideaPlacement: 1, cardReferences: 1, boardReferences: 1, ideaList: 1, ideaTransfer: 1, boardSorting: 1, cardKnowledge: 1, runKnowledge: 1, ideaSorting: 1,
-            ...(this.hostedAccountsRequired && { agentContext: 1, memberResults: 1 }) },
+            ...(this.hostedAccountsRequired && { agentContext: 1 }), ...(this.resultPickup && { memberResults: 1 }) },
           projects: projects.map((project) => {
           let canEditDraft = true;
           let canManageTask = true;
@@ -1311,7 +1313,7 @@ export class TeamCoordinatorHttp {
               actorId: string; actorName: string; state: 'succeeded' | 'failed';
               updatedAt: string; exitCode: number | null; stopRequestedAt: string | null }> : [];
           const lastMemberRuns = lastEndedRuns(this.store.db, board[1]!, visibleCardIds);
-          const cardResults = this.hostedAccountsRequired ? lastCardResults(this.store.db, board[1]!, new Set(visibleCardIds)) : null;
+          const cardResults = this.resultPickup ? lastCardResults(this.store.db, board[1]!, new Set(visibleCardIds)) : null;
           const reviewSources = reviewTaskSources(this.store.db, board[1]!, visibleCardIds);
           return { ...snapshot, totalCards, dataState: this.dataState, ...(this.hostedAccountsRequired && !this.managerExecutor && { supportsReviewTasks: true }),
             supportsColumnSettings: true, supportsColumnPlan: true, supportsCardDetails: true, supportsCardAgents: true, supportsCardBases: true, supportsPhaseRules: true, supportsCardReleases: true,
