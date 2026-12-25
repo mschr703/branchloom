@@ -12,6 +12,7 @@ import { advanceAutomaticIntegrations, approveIntegration, enqueueMemberIntegrat
 import { memberIntegrationSource } from '../../src/main/member-integration-source';
 import { attestIntegrationReview, integrationEvidence, previewIntegrationTestScript, runIntegrationTest,
   setIntegrationTestScript } from '../../src/main/integration-evidence';
+import { openWork } from './open-work';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 5 }); });
@@ -249,6 +250,26 @@ it('uses npm from an absolute PATH entry instead of a member-controlled npm.cmd'
   } finally { f.store.close(); }
 });
 
+it('leaves open files of the owner alone and names the ones that the result would overwrite', () => {
+  const f = fixture();
+  try {
+    const work = openWork(f.host, 'base.txt'), before = work();
+    enqueueMemberIntegration(f.store, { projectId: f.project.id, transferId: f.transferId });
+    const expectedMember = { transferId: f.transferId, previewToken: prepareIntegration(f.store, f.card.id).previewToken!, sourceHead: f.headCommit };
+    attestIntegrationReview(f.store, { cardId: f.card.id, confirm: true, expectedMember });
+    expect(integrationEvidence(f.store, f.card.id)).toMatchObject({ openFiles: true });
+    const approve = () => approveIntegration(f.store, { cardId: f.card.id, confirm: true, withoutTest: true, expectedMember });
+    writeFileSync(join(f.host, 'Feature.txt'), 'mine\n');
+    expect(approve).toThrow('Das Ergebnis würde eigene Änderungen im Projektordner überschreiben: Feature.txt.');
+    expect([git(f.host, 'rev-parse', 'HEAD'), readFileSync(join(f.host, 'Feature.txt'), 'utf8')]).toEqual([f.baseCommit, 'mine\n']);
+    rmSync(join(f.host, 'Feature.txt'));
+    expect(prepareIntegration(f.store, f.card.id)).toMatchObject({ state: 'ready', reason: null });
+    expect(approve()).toMatchObject({ state: 'integrated', integratedHead: f.headCommit });
+    expect(readFileSync(join(f.host, 'feature.txt'), 'utf8')).toBe('member result\n');
+    expect(work()).toEqual(before);
+  } finally { f.store.close(); }
+}, 240_000);
+
 it('blocks a swapped manifest identity, advanced host and ignored local collision', () => {
   const f = fixture();
   try {
@@ -273,7 +294,7 @@ it('blocks a swapped manifest identity, advanced host and ignored local collisio
   try {
     writeFileSync(join(ignored.host, 'feature.txt'), 'local ignored content\n');
     expect(() => enqueueMemberIntegration(ignored.store,
-      { projectId: ignored.project.id, transferId: ignored.transferId })).toThrow('overwrite');
+      { projectId: ignored.project.id, transferId: ignored.transferId })).toThrow('überschreiben: feature.txt.');
     expect(readFileSync(join(ignored.host, 'feature.txt'), 'utf8')).toBe('local ignored content\n');
   } finally { ignored.store.close(); }
 }, 240_000); // Three independent Git repositories and bundles on Windows.

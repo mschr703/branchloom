@@ -12,6 +12,7 @@ import { withoutHooks } from './divergent-integration';
 import { copyGitIndex } from './git-index-copy';
 import { worktreeRepositoryKey } from './git-worktree';
 import { integrationScriptDefinition, runNpm } from './integration-evidence';
+import { CHANGES, moveForward, OPEN_OVERLAP, openFiles, overlap, readChanges, undecided, type OpenFile } from './open-project-files';
 import { removeFolder } from './remove-folder';
 import { localMemberWorktreePath, type TeamMemberDevice } from './team-member-device';
 import { importTeamMemberResultForReview } from './team-member-review-import';
@@ -146,44 +147,44 @@ function otherScripts(git: Git, tree: string): boolean {
 /** npm writes this into every new package.json. */
 const placeholder = (body: string) => /no test specified/.test(body);
 
-function present(root: string, path: string): boolean {
+/** A folder on the way there leads somewhere else, and nobody else decides what is written behind it. */
+function linked(root: string, path: string): boolean {
   let current = root;
   for (const part of path.split('/')) {
     current = join(current, part);
     try { if (lstatSync(current).isSymbolicLink()) return true; }
     catch (error) { if (['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) return false; throw error; }
   }
-  return true;
+  return false;
 }
 
 /** What keeps Git from moving the branch, or what nobody should let into the own folder. */
-function blockerOf(root: string, branch: string | null, git: Git, source: Source, target: string, { tree, conflicts }: Joined): TeamResultLook['blocker'] {
+function blockerOf(root: string, open: OpenFile[], branch: string | null, git: Git, source: Source, target: string, { tree, conflicts }: Joined): TeamResultLook['blocker'] {
   const own = gitIn(root), block = (reason: string, files: string[] = []) => ({ reason, files: files.slice(0, MAX_NAMED) });
   if (!branch) return block('Ziel-Checkout hat keinen aktiven Branch.');
-  if (gitBusy(own)) return block('Im Ziel-Checkout läuft bereits ein Git-Vorgang.');
-  const changes = openFiles(own);
-  if (changes.length) return block('Ziel-Checkout ist nicht sauber.', changes);
+  if (gitBusy(own) || undecided(open)) return block('Im Ziel-Checkout läuft bereits ein Git-Vorgang.');
   if (source.foreign) {
     const changed = names(git(['diff', '--no-ext-diff', '--no-renames', '--name-only', '-z', source.base, source.head, '--']).output);
     const settings = changed.filter(path => ['.gitattributes', '.gitmodules', '.lfsconfig'].includes(path.split('/').at(-1)!.toLowerCase()));
     if (settings.length) return block(ATTRIBUTES, settings);
     // A filter is a program of this device that Git would start with the content of somebody else.
     const picked: string[] = [];
-    for (let index = 0; index < changed.length; index += 200) {
-      const fields = own(['check-attr', '-z', 'filter', 'merge', '--', ...changed.slice(index, index + 200)]).output.split('\0');
+    // Git reads the rules on the disk or the ones it has saved, and the owner may be changing them right now.
+    for (const saved of [[], ['--cached']]) for (let index = 0; index < changed.length; index += 200) {
+      const fields = own(['check-attr', '-z', ...saved, 'filter', 'merge', '--', ...changed.slice(index, index + 200)]).output.split('\0');
       for (let at = 0; at + 2 < fields.length; at += 3) if (!['unspecified', 'unset'].includes(fields[at + 2]!)) picked.push(fields[at]!);
     }
     if (picked.length) return block(DRIVERS, [...new Set(picked)]);
   }
-  // Git hides ignored files in its status and would replace them.
-  const hidden = conflicts.length ? [] : names(git(['diff', '--no-ext-diff', '--no-renames', '--name-only', '--diff-filter=A', '-z', target, tree, '--']).output).filter(path => present(root, path));
-  return hidden.length ? block('Ein neuer Commit-Pfad würde eine lokale Zieldatei überdecken.', hidden) : null;
+  if (conflicts.length) return null;
+  const changes = readChanges(git([...CHANGES, target, tree, '--']).output), inTheWay = overlap(root, open, changes);
+  if (source.foreign) inTheWay.push(...changes.filter(({ path, added }) => added && !inTheWay.includes(path) && linked(root, path)).map(({ path }) => path));
+  return inTheWay.length ? block(OPEN_OVERLAP, inTheWay) : null;
 }
 function gitBusy(git: Git): boolean {
   const directory = line(git, 'rev-parse', '--path-format=absolute', '--git-dir');
   return ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply', 'index.lock'].some(marker => existsSync(join(directory, marker)));
 }
-const openFiles = (git: Git) => names(git(['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all']).output).map(entry => entry.slice(3));
 
 interface Evidence { state: 'running' | 'passed' | 'failed'; output: string; stopper?: AbortController }
 interface Dependencies {
@@ -284,7 +285,7 @@ export class TeamResultAdoption {
     await this.given.remote.checkoutSession(input.workspaceId, place.session);
 
     const result = withBoth(root, source.path, (git, settings) => {
-      const { base, run } = source, open = run && openFiles(gitIn(source.path)).length ? openCommit(source, keep ? {} : settings) : undefined;
+      const { base, run } = source, open = run && openFiles(source.path).length ? openCommit(source, keep ? {} : settings) : undefined;
       const head = open?.head ?? source.head;
       const adopted = !open?.blocker && head !== base && contains(git, head, target);
       const joined: Joined = adopted ? { tree: line(git, 'rev-parse', `${target}^{tree}`), joined: false, conflicts: [] } : joinStates(git, target, head);
@@ -293,9 +294,10 @@ export class TeamResultAdoption {
       const { raw, files } = readFittingChanges(diff, range, view.ignoreWhitespace);
       const token = sha(JSON.stringify([input.workspaceId, input.projectId, input.cardId, input.transferId ?? input.runId, root, branch, target, head, joined.tree, joined.conflicts]));
       const test = adopted || joined.conflicts.length ? null : this.testOf(input, git, target, joined.tree, token);
-      const blocker = adopted ? null : open?.blocker ?? blockerOf(root, branch, git, source, target, joined);
+      const kept = adopted ? [] : openFiles(root);
+      const blocker = adopted ? null : open?.blocker ?? blockerOf(root, kept, branch, git, source, target, joined);
       const look: TeamResultLook = { ...view, from: range[0]!, head: readCommit(diff, head).head, fingerprint: sha(token + raw), files: withSizes(diff, range, files), token, adopted, branch,
-        joined: joined.joined, conflicts: joined.conflicts, blocker, test, ...(!adopted && !test && otherScripts(git, joined.tree) && { others: true }) };
+        joined: joined.joined, conflicts: joined.conflicts, blocker, test, ...(!adopted && !test && otherScripts(git, joined.tree) && { others: true }), ...(kept.length > 0 && { openFiles: true }) };
       return { look, answer: work(look, diff, range, place, { ...source, head }, joined, settings) };
     });
     // The server did not hear about it the last time.
@@ -379,8 +381,8 @@ export class TeamResultAdoption {
       const again = joinStates(git, target, source.head);
       if (again.tree !== joined.tree || again.conflicts.length) throw new Error(RESULT_MOVED);
       const commit = commitJoined(git, again, target, source.head);
-      if (commitOf(git, 'HEAD') !== target || openFiles(git).length) throw new Error(RESULT_MOVED);
-      withoutHooks(options => git([...options, 'merge', '--quiet', '--ff-only', commit]));
+      if (commitOf(git, 'HEAD') !== target) throw new Error(RESULT_MOVED);
+      withoutHooks(options => moveForward(root, target, commit, args => git([...options, ...args])));
       if (commitOf(git, 'HEAD') !== commit) throw new Error(RESULT_NOT_THERE);
       // It is in the project now, whatever comes of this.
       try { this.given.adopted?.(root, target, commit); } catch { /* The next adoption takes it along. */ }

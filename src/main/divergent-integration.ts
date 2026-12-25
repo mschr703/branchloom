@@ -10,6 +10,7 @@ import type { DivergentIntegration, JoinedChange } from '../shared/divergent-int
 import { copyGitIndex } from './git-index-copy';
 import { reviewCardWorktree, worktreeRepositoryKey } from './git-worktree';
 import { dropLinks, linkedFolders } from './linked-folders';
+import { changesBetween, moveForward, openFiles, overlap, overlapReason } from './open-project-files';
 import { assertProjectCanStart } from './project-pause';
 import { removeFolder, removeFolderLater } from './remove-folder';
 import type { StudioStore } from './store';
@@ -127,15 +128,9 @@ export function divergentIntegration(store: StudioStore, cardId: string): Diverg
     const clean = !git(row.path, ['status', '--porcelain', '--untracked-files=all']).output;
     const sourceIncluded = git(row.path, ['merge-base', '--is-ancestor', row.original_source_head, head], true).status === 0;
     const targetIncluded = git(row.path, ['merge-base', '--is-ancestor', row.target_head, head], true).status === 0;
-    const addedPaths = git(row.path, ['diff', '--no-renames', '--name-only', '-z', '--diff-filter=A', `${row.target_head}..${head}`, '--'], false, true)
-      .output.split('\0').filter(Boolean);
-    const overlapsLocalFile = Boolean(original && addedPaths.some((file) => {
-      const destination = join(original.targetPath, file);
-      return inside(original.targetPath, destination) && existsSync(destination);
-    }));
-    // This reason needs the person, so it has the words that the check of the card itself uses for it.
-    if (overlapsLocalFile) return { cardId, path: row.path, branch: row.branch, originalSourceHead: row.original_source_head,
-      targetHead: row.target_head, resultHead: null, conflicts: [], state: 'stale', reason: 'Ein neuer Commit-Pfad würde eine lokale Zieldatei überdecken.' };
+    const inTheWay = original ? overlap(original.targetPath, openFiles(original.targetPath), changesBetween(row.path, row.target_head, head)) : [];
+    if (inTheWay.length) return { cardId, path: row.path, branch: row.branch, originalSourceHead: row.original_source_head,
+      targetHead: row.target_head, resultHead: null, conflicts: [], state: 'stale', reason: overlapReason(inTheWay), overlap: inTheWay };
     const unchanged = original?.sourceHead === row.original_source_head && original?.targetBranch === row.target_branch
       && original.blockers.length === 1 && original.blockers[0]?.startsWith('Branches sind auseinander')
       && worktreeRepositoryKey(original.targetPath) === row.repository_key && target === row.target_head
@@ -422,10 +417,9 @@ export function mergeDivergentIntegration(store: StudioStore, cardId: string, so
   const target = store.project(store.card(cardId).projectId).path;
   const saved = rowForCard(store, cardId);
   if (!saved || git(target, ['rev-parse', 'HEAD']).output !== targetHead
-    || git(target, ['symbolic-ref', '--quiet', '--short', 'HEAD']).output !== saved.target_branch
-    || git(target, ['status', '--porcelain', '--untracked-files=all']).output)
+    || git(target, ['symbolic-ref', '--quiet', '--short', 'HEAD']).output !== saved.target_branch)
     throw new Error('Target branch or checkout changed immediately before integration. Review and test again.');
-  withoutHooks(options => git(target, [...options, 'merge', '--ff-only', sourceHead]));
+  withoutHooks(options => moveForward(target, targetHead, sourceHead, args => git(target, [...options, ...args])));
   if (git(target, ['rev-parse', 'HEAD']).output !== sourceHead)
     throw new Error('Git did not report the expected integration result at target HEAD.');
 }

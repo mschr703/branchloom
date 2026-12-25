@@ -17,6 +17,8 @@ export interface ResultBatchPreview extends ResultBatchSelection {
   cards: ResultBatchCard[];
   diff: string;
   script: { name: string; body: string; pre: string | null; post: string | null };
+  /** There are open files in the project folder. They stay as they are, and the test does not see them. */
+  openFiles?: true;
 }
 
 export interface ResultBatchApproval extends ResultBatchSelection {

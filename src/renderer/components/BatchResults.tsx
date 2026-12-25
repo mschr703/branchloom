@@ -92,7 +92,7 @@ export function BatchResults({ projectId, language, onIntegrated, version }: {
           </details>
           <strong>npm run {plan.script.name}</strong>
           <pre>{[plan.script.pre, plan.script.body, plan.script.post].filter(Boolean).join('\n')}</pre>
-          <p>{t('warning')}</p>
+          <p>{t('warning')}{plan.openFiles && ` ${t('ownFiles')}`}</p>
           <div className="project-result-actions">
             <button type="button" className="primary-button" disabled={!!busy} onClick={() => void check({ projectId,
               cardIds: plan.cardIds, previewToken: plan.previewToken, confirm: true })}>{t(busy ? 'running' : 'accept')}</button>

@@ -104,25 +104,28 @@ describe('reviewed worktree fast-forward', () => {
     store.close();
   });
 
-  it('blocks dirty targets, ignored path collisions, active sessions, and detached targets', () => {
+  it('blocks open files that the result changes, ignored path collisions, active sessions, and detached targets', () => {
     const { store, card, repository } = fixture();
     const worktree = ensureCardWorktree(store, card.id);
     commit(worktree.path, 'source.txt', 'source');
     writeFileSync(join(repository, 'tracked.txt'), 'local edit');
     writeFileSync(join(repository, 'untracked.txt'), 'keep');
+    expect(reviewCardWorktree(store, card.id)).toMatchObject({ canFastForward: true, blockers: [], overlap: [] });
+    writeFileSync(join(repository, 'source.txt'), 'keep');
     const dirty = reviewCardWorktree(store, card.id)!;
     expect(dirty.canFastForward).toBe(false);
-    expect(dirty.targetStatus.join('\n')).toContain('untracked.txt');
+    expect(dirty.targetStatus).toEqual([' M tracked.txt', '?? source.txt', '?? untracked.txt']);
     expect(() => mergeCardWorktree(store, { cardId: card.id, previewToken: dirty.previewToken, confirm: true })).toThrow('Fast-Forward nicht möglich');
     expect(readFileSync(join(repository, 'tracked.txt'), 'utf8')).toBe('local edit');
     writeFileSync(join(repository, 'tracked.txt'), 'base');
     unlinkSync(join(repository, 'untracked.txt'));
+    unlinkSync(join(repository, 'source.txt'));
     const exclude = git(repository, ['rev-parse', '--git-path', 'info/exclude']);
     appendFileSync(isAbsolute(exclude) ? exclude : join(repository, exclude), '\nsource.txt\n');
     writeFileSync(join(repository, 'source.txt'), 'ignored local content');
     const ignoredCollision = reviewCardWorktree(store, card.id)!;
     expect(ignoredCollision.targetStatus).toEqual([]);
-    expect(ignoredCollision.blockers.join(' ')).toContain('überdecken');
+    expect(ignoredCollision).toMatchObject({ blockers: ['Das Ergebnis würde eigene Änderungen im Projektordner überschreiben.'], overlap: ['source.txt'] });
     unlinkSync(join(repository, 'source.txt'));
     git(worktree.path, ['mv', 'tracked.txt', 'renamed.txt']);
     git(worktree.path, ['-c', 'user.name=Studio Test', '-c', 'user.email=studio-test@example.invalid', 'commit', '-qm', 'Rename tracked file']);
@@ -130,7 +133,7 @@ describe('reviewed worktree fast-forward', () => {
     writeFileSync(join(repository, 'renamed.txt'), 'ignored target content');
     const renamedCollision = reviewCardWorktree(store, card.id)!;
     expect(renamedCollision.targetStatus).toEqual([]);
-    expect(renamedCollision.blockers.join(' ')).toContain('überdecken');
+    expect(renamedCollision.overlap).toEqual(['renamed.txt']);
     unlinkSync(join(repository, 'renamed.txt'));
     const agent = store.agents()[0]!;
     const active = store.createSession({ cardId: card.id, agentId: agent.id });

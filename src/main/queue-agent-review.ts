@@ -13,7 +13,7 @@ export { REVIEW_PASS_MARKER };
 /** Give the reviewer the exact, bounded committed diff. A read-only Codex run
  * must not depend on shell approvals to discover what it is reviewing. */
 export function queueReviewDiff(review: WorktreeReview): string {
-  if (!review.canFastForward || review.sourceStatus.length || review.targetStatus.length)
+  if (!review.canFastForward || review.sourceStatus.length)
     throw new Error('Independent review needs a clean, fast-forward card worktree.');
   const result = spawnSync('git', ['--no-pager', 'diff', '--no-ext-diff', '--no-textconv',
     '--full-index', '--no-color', `${review.targetHead}..${review.sourceHead}`, '--'], {
@@ -84,7 +84,7 @@ export function recordQueueAgentReview(store: StudioStore, input: {
     || launch.dirty !== false || result.dirty !== false || !launch.head || launch.head !== result.head
     || !reviewedDiff || reviewedDiff.sourceHead !== launch.head || reviewedDiff.targetHead !== source.targetHead
     || result.head !== source.sourceHead || session.worktreePath !== source.path
-    || !source.canFastForward || source.sourceStatus.length || source.targetStatus.length) return false;
+    || !source.canFastForward || source.sourceStatus.length) return false;
   const queue = store.projectQueue(session.projectId);
   // The same read-only stage may be used in a manually started workflow. It
   // completes there, but only a live queue claim may create an auto-merge receipt.

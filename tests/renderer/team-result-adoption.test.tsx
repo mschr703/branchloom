@@ -236,10 +236,23 @@ it('names conflicts and what is in the way, and offers nothing that would fail',
   studio.openTeamResult!.mockResolvedValue(look({ branch: 'release', conflicts: ['src/page.ts'], joined: true, test: null }));
   await press('Erneut prüfen');
   expect(said()).toContain('Dieses Ergebnis und release ändern dieselben Stellen.');
-  studio.openTeamResult!.mockResolvedValue(look({ blocker: { reason: 'Ziel-Checkout ist nicht sauber.', files: ['notes.txt'] } }));
+  studio.openTeamResult!.mockResolvedValue(look({ blocker: { reason: 'Das Ergebnis würde eigene Änderungen im Projektordner überschreiben.', files: ['notes.txt'] } }));
   await press('Erneut prüfen');
-  expect(said()).toContain('Im Projektordner liegen Änderungen ohne Commit.'); expect(host.querySelector('.adoption-more')?.textContent).toContain('notes.txt');
+  expect(said()).toContain('Diese Dateien sind im Projektordner schon anders. Das Ergebnis würde sie überschreiben.'); expect(host.querySelector('.adoption-more')?.textContent).toContain('notes.txt');
   expect(button('Übernehmen')).toBeUndefined();
+});
+
+it('says that open files in the project stay, and that the test did not see them', async () => {
+  studio.openTeamResult!.mockResolvedValue(look({ openFiles: true, test: tested('passed') }));
+  await show(); await press('Übernehmen');
+  expect(said()).toContain('Der Test lief ohne deine eigenen Änderungen im Projektordner. Sie bleiben, wie sie sind.');
+  studio.openTeamResult!.mockResolvedValue(look({ openFiles: true, test: null, token: 'two' }));
+  act(() => root.unmount()); root = createRoot(host);
+  await show(); await press('Übernehmen');
+  expect(said()).toContain('Deine eigenen Änderungen im Projektordner bleiben, wie sie sind.');
+  studio.openTeamResult!.mockResolvedValue(look({ openFiles: true, test: tested('failed'), token: 'three' }));
+  act(() => root.unmount()); root = createRoot(host); await show();
+  expect(said()).toContain('Der Test lief ohne deine eigenen Änderungen im Projektordner.'); expect(said()).not.toContain('Sie bleiben');
 });
 
 it('looks again when something changed in between', async () => {

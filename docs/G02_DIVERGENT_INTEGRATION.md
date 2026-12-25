@@ -48,7 +48,7 @@ Kein Agent startet von selbst, und Branchloom hält bei jeder Konfliktstelle an,
 
 ## Was vor dem Schreiben geprüft wird
 
-Die Bestätigung gilt für Ergebniscommit, Zielcommit und Kartenstand. Der Ergebniscommit muss beide Stände enthalten, sein Ordner sauber sein, und keine neue Datei darf eine ignorierte Datei im Projekt überdecken. Unmittelbar vor `git merge --ff-only` prüft der Hauptprozess Belege, Karte, beide Commits, Zielbranch und Arbeitsbaum erneut. Git-Hooks des Projekts laufen bei diesen Schritten nicht.
+Die Bestätigung gilt für Ergebniscommit, Zielcommit und Kartenstand. Der Ergebniscommit muss beide Stände enthalten, sein Ordner sauber sein, und er darf keine [offene oder ignorierte Datei im Projektordner](INTEGRATION_QUEUE.md#offene-dateien-im-projektordner) überschreiben. Unmittelbar vor `git merge --ff-only` prüft der Hauptprozess Belege, Karte, beide Commits, Zielbranch und offene Dateien erneut. Git-Hooks des Projekts laufen bei diesen Schritten nicht.
 
 Sehr große Änderungen zeigt der Vergleich nur teilweise. Welche Dateien fehlen, steht mit Namen darüber, und **Ordner öffnen** führt zu ihnen.
 

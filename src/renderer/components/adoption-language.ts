@@ -54,8 +54,15 @@ const labels = {
   again: line('Erneut prüfen', 'Check again', 'Vérifier à nouveau', '重新检查', 'Проверить снова'),
   uncommitted: line('Im Ordner der Karte liegen noch Änderungen, die Git nicht aufnimmt.', 'The folder of the card still has changes that Git does not take.',
     'Le dossier de la carte contient encore des modifications que Git n’enregistre pas.', '卡片的文件夹中仍有 Git 未收录的更改。', 'В папке карточки ещё есть изменения, которые Git не принимает.'),
-  openProjectFiles: line('Im Projektordner liegen Änderungen ohne Commit. Committe sie zuerst, damit nichts überschrieben wird.', 'The project folder has changes without a commit. Commit them first, so that nothing is overwritten.',
-    'Le dossier du projet contient des modifications sans commit. Committez-les d’abord pour ne rien écraser.', '项目文件夹中有未提交的更改。请先提交，以免被覆盖。', 'В папке проекта есть изменения без коммита. Сначала сделайте коммит, чтобы ничего не перезаписать.'),
+  openProjectFiles: line('Diese Dateien sind im Projektordner schon anders. Das Ergebnis würde sie überschreiben.', 'These files are already different in the project folder. The result would overwrite them.',
+    'Ces fichiers sont déjà différents dans le dossier du projet. Le résultat les écraserait.', '这些文件在项目文件夹中已有不同内容，该结果会覆盖它们。', 'Эти файлы в папке проекта уже изменены. Результат перезапишет их.'),
+  keepOwn: line('Sichere deine Fassung zuerst mit einem Commit, zum Beispiel in GitHub Desktop. Eine neue Datei kannst du auch an einen anderen Ort legen.', 'Save your version with a commit first, for example in GitHub Desktop. You can also move a new file somewhere else.',
+    'Enregistrez d’abord votre version avec un commit, par exemple dans GitHub Desktop. Vous pouvez aussi déplacer un nouveau fichier ailleurs.', '请先用提交保存你的版本，例如在 GitHub Desktop 中。新文件也可以移到别处。', 'Сначала сохраните свою версию коммитом, например в GitHub Desktop. Новый файл можно также переместить в другое место.'),
+  ownStay: line('Deine eigenen Änderungen im Projektordner bleiben, wie sie sind.', 'Your own changes in the project folder stay as they are.', 'Vos propres modifications dans le dossier du projet restent telles quelles.',
+    '你在项目文件夹中的更改保持不变。', 'Ваши собственные изменения в папке проекта останутся как есть.'),
+  withoutOwn: line('Der Test lief ohne deine eigenen Änderungen im Projektordner.', 'The test ran without your own changes in the project folder.', 'Le test a tourné sans vos propres modifications du dossier du projet.',
+    '测试时未包含你在项目文件夹中的更改。', 'Тест шёл без ваших собственных изменений в папке проекта.'),
+  theyStay: line('Sie bleiben, wie sie sind.', 'They stay as they are.', 'Elles restent telles quelles.', '这些更改保持不变。', 'Они останутся как есть.'),
   projectFolder: line('Projektordner öffnen', 'Open project folder', 'Ouvrir le dossier du projet', '打开项目文件夹', 'Открыть папку проекта'),
   rerun: line('Neuen Lauf vorbereiten', 'Prepare a new run', 'Préparer une nouvelle exécution', '准备新的运行', 'Подготовить новый запуск'),
   checks: line('Prüfung ansehen', 'View the check', 'Voir le contrôle', '查看检查', 'Посмотреть проверку'),
@@ -153,3 +160,6 @@ const project: Partial<Record<AdoptionTextKey, ReturnType<typeof line>>> = {
 
 export const adoptionText = (language: LanguagePreference) => (key: AdoptionTextKey, ...values: string[]) =>
   ((/^(?:main|master)$/.test(values.at(-1) ?? '') && project[key]) || labels[key])[language].replace(/\{(\d)\}/g, (_, index: string) => values[Number(index)] ?? '');
+
+/** What becomes of open files in the project, and that the test did not see them. */
+export const ownFiles = (t: ReturnType<typeof adoptionText>, tested: boolean) => tested ? `${t('withoutOwn')} ${t('theyStay')}` : t('ownStay');

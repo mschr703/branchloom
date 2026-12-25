@@ -4,7 +4,7 @@ import type { LanguagePreference } from '../language';
 import { adoptionBusy, reasonText, type AdoptionStep, type useAdoption } from '../use-adoption';
 import type { CardMerge } from '../../shared/diff-review';
 import type { JoinedChange } from '../../shared/divergent-integration';
-import { adoptionText } from './adoption-language';
+import { adoptionText, ownFiles } from './adoption-language';
 import { useCheckText } from './check-phrases-language';
 import { LeftIntegrations, leftOf } from './LeftIntegrations';
 import './adoption-bar.css';
@@ -125,7 +125,7 @@ export function AdoptionBar({ adoption, language, branch, running, onShowAll, on
       buttons = complete ? main(t('look'), again) : main(t('showAll'), onShowAll);
       break;
     case 'testFailed':
-      text = t('testFailed'); alert = wrong = true;
+      text = t('testFailed'); alert = wrong = true; note = step.openFiles && t('withoutOwn');
       buttons = onDraft ? <>{main(t('fix'), () => onDraft(`${t('fixDraft', step.script)}\n\n${step.output.trim().slice(-2_000)}`))}{other(t('testAgain'), () => void adoption.test())}</>
         : main(t('testAgain'), () => void adoption.test());
       if (step.output) more = <details className="adoption-more" open><summary>{t('output')}</summary><pre>{step.output}</pre></details>;
@@ -135,7 +135,7 @@ export function AdoptionBar({ adoption, language, branch, running, onShowAll, on
       break;
     case 'confirm': {
       warning = adoption.secret && t('secrets', adoption.secret);
-      note = [adoption.mergeDiff && t('joined', step.branch), step.script && t('passed', step.script)].filter(Boolean).join(' ');
+      note = [adoption.mergeDiff && t('joined', step.branch), step.script && t('passed', step.script), step.openFiles && ownFiles(t, !!step.script)].filter(Boolean).join(' ');
       const doubt = step.lastRun && ({ stopped: ['stoppedRun', 'halfDone'], elsewhere: ['otherRun', 'onlyHere'] } as const)[step.lastRun];
       if (step.untested) {
         // Nothing but the person stands between a joined result and the project here.
@@ -192,7 +192,8 @@ export function AdoptionBar({ adoption, language, branch, running, onShowAll, on
       if (files?.length) more = <div className="adoption-more"><ul>{files.slice(0, 8).map(file => <li key={file}><code>{file}</code></li>)}{files.length > 8 && <li>+{files.length - 8}</li>}</ul></div>;
       alert = true; wrong = ['other', 'files', 'qa', 'rerun'].includes(obstacle);
       text = obstacle === 'order' ? t('order', target ?? '') : obstacle === 'agent' ? t('running') : obstacle === 'commit' ? t('uncommitted')
-        : obstacle === 'target' ? t('openProjectFiles') : reasonText(reason) ? checks.message(reason) : t('stopped');
+        : obstacle === 'target' && files?.length ? t('openProjectFiles') : reasonText(reason) ? checks.message(reason) : t('stopped');
+      if (obstacle === 'target') note = t('keepOwn');
       const solve = obstacle === 'target' && item ? main(t('projectFolder'), () => void window.studio.openResultDirectory(item.projectId).catch(adoption.fail))
         : obstacle === 'files' ? main(t('folder'), cardFolder)
           : obstacle === 'rerun' && onOpenPart ? main(t('rerun'), () => onOpenPart('agent'))

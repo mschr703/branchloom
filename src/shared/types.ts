@@ -143,7 +143,9 @@ export interface TrelloIdeaComparison {
 }
 export interface TrelloBoardSummary { id: string; name: string }
 export interface TrelloConnectionStatus { connected: boolean; memberName: string | null }
-export interface WorktreeReview { cardId: string; path: string; branch: string; targetPath: string; targetBranch: string | null; sourceHead: string; targetHead: string; sourceStatus: string[]; targetStatus: string[]; uncommittedStat: string; committedStat: string; ahead: number; behind: number; canFastForward: boolean; blockers: string[]; previewToken: string;
+export interface WorktreeReview { cardId: string; path: string; branch: string; targetPath: string; targetBranch: string | null; sourceHead: string; targetHead: string; sourceStatus: string[]; targetStatus: string[];
+  /** Open files in the project folder that the work of the card would overwrite. */
+  overlap: string[]; uncommittedStat: string; committedStat: string; ahead: number; behind: number; canFastForward: boolean; blockers: string[]; previewToken: string;
   /** Commit that is being merged into the folder of the card right now. */
   mergeHead?: string }
 export interface PrDraftPreview { cardId: string; sourceHead: string; targetHead: string; text: string; reportCount: number }

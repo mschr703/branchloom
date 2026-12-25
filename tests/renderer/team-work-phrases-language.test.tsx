@@ -109,7 +109,7 @@ it.each(languages)('shows a received result from the diff to the integration in 
   const review = { current: true }, stale = { ...test, current: false };
   for (const [items, evidence, more] of [
     [[], undefined, {}], [[{ ...queued, transferId: id(30) }], undefined, {}], [[{ ...queued, state: 'queued' }], undefined, {}], [[{ ...queued, state: 'integrating' }], undefined, {}], [[{ ...queued, state: 'integrated' }], undefined, {}],
-    [[{ ...queued, state: 'blocked', reason: 'The host checkout has local work or an active operation.' }], undefined, {}], [[queued], undefined, {}],
+    [[{ ...queued, state: 'blocked', reason: 'The host checkout has an active operation.' }], undefined, {}], [[queued], undefined, {}],
     [[queued], { configuredScript: 'test', review, test }, {}], [[queued], { configuredScript: 'test', review, test: { ...test, state: 'failed' } }, {}], [[queued], { configuredScript: 'test', review: { current: false }, test: stale }, {}],
     [[queued], { configuredScript: 'test', review, test: { ...stale, state: 'running' } }, { previewIntegrationTestScript: async () => { throw new Error('The npm lifecycle scripts must be strings.'); } }],
     [[], undefined, { previewHostedTeamMemberReviewDiff: async () => ({ ...diff, hostRelation: 'diverged', files: [] }) }], [[], undefined, { previewHostedTeamMemberReviewDiff: async () => ({ ...diff, hostRelation: 'advanced' }) }],

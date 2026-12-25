@@ -9,6 +9,7 @@ import { saveCardWork } from './card-work-commit';
 import { reviewCardWorktree, worktreeRepositoryKey } from './git-worktree';
 import { integrationScriptDefinition, npmScriptApprovalHash, runNpm } from './integration-evidence';
 import { cardFingerprint, insertLocalIntegration, reconcileIntegration, recoveryGitEnvironment, settleBatchReservation } from './integration-queue';
+import { CHANGES, moveForward, OPEN_OVERLAP, openFiles, overlap, overlapReason, readChanges } from './open-project-files';
 import { assertProjectCanStart, projectRunPause } from './project-pause';
 import { removeFolder } from './remove-folder';
 import { RUN_SAVE } from './run-saves';
@@ -62,7 +63,7 @@ function source(store: StudioStore, projectId: string, cardId: string) {
   if (run.open || !review || !review.targetBranch || review.ahead < 1 || review.sourceHead !== run.git_head ||
     review.path !== run.worktree_path || !oid.test(review.sourceHead) || !oid.test(review.targetHead)) throw Error(changed);
   const blocker = review.blockers.find(reason => !reason.startsWith('Branches sind auseinander'));
-  if (blocker) throw Error(blocker);
+  if (blocker) throw Error(blocker === OPEN_OVERLAP ? overlapReason(review.overlap) : blocker);
   return { card: { cardId, title: card.title, sourceHead: review.sourceHead }, sessionId: run.id,
     endedAt: run.ended_at, fingerprint: cardFingerprint(store, cardId), targetBranch: review.targetBranch,
     targetHead: review.targetHead, targetPath: review.targetPath };
@@ -74,10 +75,7 @@ export function resultBatchCandidates(store: StudioStore, projectId: string): Re
   if (!trees.length) return [];
   const repo = store.project(projectId).path;
   let target: string;
-  try {
-    if (git(repo, ['status', '--porcelain', '--untracked-files=all'])) return [];
-    target = git(repo, ['rev-parse', '--verify', 'HEAD']).trim();
-  } catch { return []; }
+  try { target = git(repo, ['rev-parse', '--verify', 'HEAD']).trim(); } catch { return []; }
   // Keep the chooser inexpensive. The explicit preview and final write both perform
   // the complete checkout identity, file collision and queue order checks.
   return trees.flatMap(({ cardId, path, branch }) => {
@@ -210,12 +208,14 @@ function prepare(store: StudioStore, input: ResultBatchSelection, path: string) 
   const diff = git(path, ['diff', '--binary', '--full-index', '--no-ext-diff', '--no-textconv', '--no-color', range, '--']);
   if (!diff || diff.length > 100_000 || diff.includes('\uFFFD'))
     throw Error('Der gemeinsame Diff ist leer, zu groß oder nicht vollständig darstellbar. Prüfe die Karten einzeln.');
+  const open = openFiles(scope.targetPath), inTheWay = overlap(scope.targetPath, open, readChanges(git(path, [...CHANGES, range, '--'])));
+  if (inTheWay.length) throw Error(overlapReason(inTheWay));
   const packageEntry = git(path, ['ls-tree', resultHead, '--', 'package.json']);
   if (!/^100(644|755) blob /u.test(packageEntry)) throw Error('Dem Ergebnis fehlt eine reguläre package.json.');
   const { body, pre, post, lifecycleHash } = integrationScriptDefinition(git(path, ['show', resultHead + ':package.json']), name);
   const data = { projectId: input.projectId, cardIds: [...input.cardIds], targetBranch, targetHead, resultHead,
     cards: scope.sources.map(s => s.card), diff, script: { name, body, pre, post } };
-  const preview: ResultBatchPreview = { ...data, previewToken: digest([data, scope, positions]) };
+  const preview: ResultBatchPreview = { ...data, previewToken: digest([data, scope, positions]), ...(open.length > 0 && { openFiles: true }) };
   return { scope, positions, preview, lifecycleHash };
 }
 
@@ -313,10 +313,8 @@ function promote(store: StudioStore, plan: Prepared, reservation: Reservation) {
       // from the working directory in which the user-approved npm script just ran.
       if (combine(temp.path, scope, true) !== preview.resultHead) throw Error(changed);
       if (git(scope.targetPath, ['symbolic-ref', '--quiet', '--short', 'HEAD']).trim() !== scope.targetBranch ||
-        git(scope.targetPath, ['rev-parse', 'HEAD']).trim() !== scope.targetHead ||
-        git(scope.targetPath, ['status', '--porcelain', '--untracked-files=all'])) throw Error(changed);
-      writing = true;
-      git(scope.targetPath, ['merge', '--ff-only', '--no-overwrite-ignore', '--no-edit', '--no-stat', preview.resultHead]);
+        git(scope.targetPath, ['rev-parse', 'HEAD']).trim() !== scope.targetHead) throw Error(changed);
+      moveForward(scope.targetPath, scope.targetHead, preview.resultHead, args => { writing = true; git(scope.targetPath, args); });
       if (git(scope.targetPath, ['rev-parse', 'HEAD']).trim() !== preview.resultHead) throw Error(changed);
       settleBatchReservation(store, id, null);
     }).immediate();

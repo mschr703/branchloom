@@ -7,6 +7,7 @@ import { TeamMemberTransferStore } from './team-member-transfer-store';
 import { previewImportedTeamMemberReviewDiff } from './team-member-review-diff';
 import type { TeamMemberReviewDiff } from './team-member-review-diff';
 import { worktreeRepositoryKey } from './git-worktree';
+import { changesBetween, moveForward, openFiles, overlap, overlapReason, undecided } from './open-project-files';
 import type { StudioStore } from './store';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -67,7 +68,7 @@ function pathPresentOrLinked(root: string, relativePath: string): boolean {
     try {
       if (lstatSync(current).isSymbolicLink()) return true;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      if (['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) return false;
       throw error;
     }
   }
@@ -83,6 +84,8 @@ function blockGitAttributes(checkout: string, hooks: string): void {
   const executableDriver = /(?:^|\s)(?:filter|merge)\s*=/im;
   for (const path of paths) {
     const file = join(checkout, path);
+    // The owner may have deleted it for now. The rules that Git still has are asked for each path below.
+    if (!existsSync(file)) continue;
     if (lstatSync(file).isSymbolicLink() || readFileSync(file).length > 64 * 1024 ||
         executableDriver.test(readFileSync(file, 'utf8'))) {
       throw new Error('Member integration does not accept Git filter or merge drivers.');
@@ -98,8 +101,9 @@ function blockGitAttributes(checkout: string, hooks: string): void {
 
 function blockActiveAttributeDrivers(checkout: string, hooks: string, paths: string[]): void {
   if (!paths.length) return;
-  const fields = git(checkout, hooks, ['check-attr', '-z', 'filter', 'merge', '--', ...paths]).output
-    .split('\0').filter(Boolean);
+  // Git reads the rules on the disk or the ones it has saved, and the owner may be changing them right now.
+  const fields = [[], ['--cached']].flatMap(saved => git(checkout, hooks, ['check-attr', '-z', ...saved, 'filter', 'merge', '--', ...paths]).output
+    .split('\0').filter(Boolean));
   if (fields.length % 3 !== 0) throw new Error('Git attributes could not be verified for member paths.');
   for (let index = 0; index < fields.length; index += 3) {
     if (fields[index + 2] !== 'unspecified' && fields[index + 2] !== 'unset') {
@@ -166,14 +170,16 @@ export function memberIntegrationSource(store: StudioStore, transferId: string):
       targetBranch.split('/').some((part) => !part || part === '..')) {
     throw new Error('The host target branch is unavailable or unsafe.');
   }
-  if (git(targetPath, hooks, ['status', '--porcelain=v1', '-z', '--untracked-files=all']).output ||
-      markerPresent(targetPath, hooks) || store.activeSessionForProject(manifest.projectId)) {
-    throw new Error('The host checkout has local work or an active operation.');
+  const open = openFiles(targetPath);
+  if (undecided(open) || markerPresent(targetPath, hooks) || store.activeSessionForProject(manifest.projectId)) {
+    throw new Error('The host checkout has an active operation.');
   }
   const reviewPath = memberReviewPath(store, transferId);
   blockGitAttributes(reviewPath, hooks);
   blockActiveAttributeDrivers(targetPath, hooks, manifest.changedPaths);
   blockActiveAttributeDrivers(reviewPath, hooks, manifest.changedPaths);
+  const changes = changesBetween(reviewPath, manifest.baseCommit, manifest.headCommit), inTheWay = overlap(targetPath, open, changes);
+  if (inTheWay.length) throw new Error(overlapReason(inTheWay));
   const added = git(reviewPath, hooks, ['diff', '--no-ext-diff', '--no-textconv', '--no-renames',
     '--name-only', '-z', '--diff-filter=A', manifest.baseCommit, manifest.headCommit, '--']).output
     .split('\0').filter(Boolean);
@@ -211,7 +217,7 @@ export function mergeMemberIntegrationSource(store: StudioStore, source: MemberI
   }
   const before = memberIntegrationSource(store, source.transferId);
   if (before.previewToken !== source.previewToken) throw new Error('Host or member result changed after fetch.');
-  git(source.targetPath, hooks, ['merge', '--ff-only', '--no-edit', source.sourceHead]);
+  moveForward(source.targetPath, source.targetHead, source.sourceHead, args => git(source.targetPath, hooks, args));
   if (git(source.targetPath, hooks, ['rev-parse', '--verify', 'HEAD^{commit}']).output.trim() !== source.sourceHead) {
     throw new Error('Git did not leave the host at the approved member commit.');
   }

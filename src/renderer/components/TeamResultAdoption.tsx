@@ -7,7 +7,7 @@ import { failureText } from '../failure-text';
 import { languageLocale } from '../language';
 import { useUiLanguage } from '../ui-language';
 import { obstacleOf } from '../use-adoption';
-import { adoptionText } from './adoption-language';
+import { adoptionText, ownFiles } from './adoption-language';
 import { useCheckText } from './check-phrases-language';
 import { GitUpload } from './GitUpload';
 import { useOwnResultText } from './own-result-language';
@@ -211,17 +211,18 @@ export function TeamResultAdoption({ target, name, declined, active, offline, on
     more = files(look.conflicts); buttons = other(a('again'), again);
   } else if (look.blocker) {
     const { reason, files: paths } = look.blocker;
-    text = obstacleOf(reason) === 'target' ? a('openProjectFiles') : obstacleOf(reason) === 'commit' ? a('uncommitted') : checks.message(reason);
+    const own = obstacleOf(reason) === 'target';
+    text = own ? a('openProjectFiles') : obstacleOf(reason) === 'commit' ? a('uncommitted') : checks.message(reason); note = own && a('keepOwn');
     alert = refusable = true; more = paths.length > 0 && files(paths); buttons = main(a('again'), again);
   } else if (step === 'moved') { text = a('moved'); alert = refusable = true; buttons = main(a('look'), () => begin(look)); }
   else if (step === 'confirm') {
     text = <strong>{a('confirm', branch)}</strong>;
     warning = !test && t('Dieses Projekt hat keinen Test. Niemand hat geprüft, ob danach noch alles läuft.');
-    note = [look.joined && a('joined', branch), test && a('passed', test.script)].filter(Boolean).join(' ');
+    note = [look.joined && a('joined', branch), test && a('passed', test.script), look.openFiles && ownFiles(a, !!test)].filter(Boolean).join(' ');
     buttons = <>{main(a('now'), () => void adopt(look), merge)}{other(a('cancel'), () => setStep('open'))}</>;
     more = look.others && otherTest;
   } else if (test?.state === 'failed') {
-    text = a('testFailed'); alert = wrong = refusable = true;
+    text = a('testFailed'); alert = wrong = refusable = true; note = look.openFiles && a('withoutOwn');
     buttons = main(a('testAgain'), () => void runTest(look));
     more = <>{test.output && <details className="adoption-more" open><summary>{a('output')}</summary><pre>{test.output}</pre></details>}{otherTest}</>;
   } else {

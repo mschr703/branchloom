@@ -9,6 +9,7 @@ import { assertExpectedMemberIntegration, cardFingerprint, currentPreparedIntegr
 import type { StudioStore } from './store';
 import { latestRunEnd } from './latest-run';
 import { memberReviewPath } from './member-integration-source';
+import { openFiles } from './open-project-files';
 import { untestedResult } from './untested-result';
 import { assertProjectCanStart } from './project-pause';
 import { removeFolder } from './remove-folder';
@@ -151,7 +152,10 @@ function readIntegrationEvidence(store: StudioStore, cardId: string, verified?: 
   };
   const folder = item.state === 'ready' && item.source_kind === 'local-run' ? store.cardWorktree(cardId)?.path : undefined;
   const lastRun = folder ? latestRunEnd(store, cardId, folder) : null;
-  return { configuredScript: config, test, ...(untested && { untested }), ...(lastRun && lastRun !== 'finished' && { lastRun }),
+  let open = false;
+  try { open = item.state === 'ready' && openFiles(store.project(card.projectId).path).length > 0; }
+  catch { /* The approval asks Git again. */ }
+  return { configuredScript: config, test, ...(untested && { untested }), ...(lastRun && lastRun !== 'finished' && { lastRun }), ...(open && { openFiles: true }),
     review: review ? { cardId, sourceHead: review.source_head, targetHead: review.target_head,
       cardFingerprint: review.card_fingerprint, reviewedAt: review.reviewed_at,
       current: evidenceCurrent(store, review, cardId, undefined, verified) } : null };

@@ -6,6 +6,8 @@ import { CardChanges } from '../../src/renderer/components/CardChanges';
 import { ResultAdoption } from '../../src/renderer/components/ResultChanges';
 import { mergeLines } from '../../src/renderer/components/AdoptionBar';
 import { adoptionText } from '../../src/renderer/components/adoption-language';
+import { NOT_WRITTEN, OPEN_OVERLAP } from '../../src/main/open-project-files';
+import { coreFailure } from '../../src/renderer/phrase-book';
 import { obstacleOf } from '../../src/renderer/use-adoption';
 import type { CardDiffPreview, CardMerge } from '../../src/shared/diff-review';
 import type { DivergentIntegration, JoinedChange, LeftIntegration } from '../../src/shared/divergent-integration';
@@ -28,7 +30,7 @@ const attempt = (more: Partial<DivergentIntegration> = {}): DivergentIntegration
 const diverged = 'Branches sind auseinander gelaufen; nur Fast-Forward ist erlaubt.';
 
 /** Stands in for the main process: the same order of steps, with a record of every one that writes. */
-async function mount(world: { queue?: IntegrationItem[]; shown?: CardDiffPreview | null; script?: string | null; untested?: UntestedResult; lastRun?: LastRunDoubt; tests?: ('passed' | 'failed')[]; blocked?: string | null;
+async function mount(world: { queue?: IntegrationItem[]; shown?: CardDiffPreview | null; script?: string | null; untested?: UntestedResult; lastRun?: LastRunDoubt; openFiles?: true; tests?: ('passed' | 'failed')[]; blocked?: string | null;
   automatic?: boolean; merge?: DivergentIntegration | null; joined?: Partial<DivergentIntegration>; begun?: Partial<CardMerge>; api?: object; running?: boolean; goOn?: boolean } = {}) {
   let queue = world.queue ?? [], script = world.script ?? null, passed: string | null = null, merge = world.merge ?? null, id = 5, mode = world.automatic ? 'automatic' : 'manual';
   const state = { shown: world.shown === undefined ? diff() : world.shown, blocked: world.blocked ?? null, automatic: false, reviewed: false, head: undefined as string | undefined };
@@ -40,7 +42,7 @@ async function mount(world: { queue?: IntegrationItem[]; shown?: CardDiffPreview
     previewCardDiff: vi.fn(async () => state.shown), listReviewComments: vi.fn(async () => []),
     integrationQueue: vi.fn(async () => queue.map(item => ({ ...item }))),
     integrationPolicy: vi.fn(async () => ({ projectId: 'project', mode, updatedAt: null })),
-    integrationEvidence: vi.fn(async () => ({ configuredScript: script, ...(!script && world.untested && { untested: world.untested }), ...(world.lastRun && { lastRun: world.lastRun }), review: state.reviewed ? { current: true } : null,
+    integrationEvidence: vi.fn(async () => ({ configuredScript: script, ...(!script && world.untested && { untested: world.untested }), ...(world.lastRun && { lastRun: world.lastRun }), ...(world.openFiles && { openFiles: true }), review: state.reviewed ? { current: true } : null,
       test: passed ? { current: true, state: passed, outputTail: 'line of output' } : null })),
     divergentIntegration: vi.fn(async () => queue.length ? merge : null),
     divergentIntegrationDiff: vi.fn(async (): Promise<JoinedChange> => ({ files: 1, hidden: [], diff: 'diff --git a/src/beds.ts b/src/beds.ts\nindex 1..2\n--- a/src/beds.ts\n+++ b/src/beds.ts\n@@ -1 +1 @@\n--- old\n+merged beds' })),
@@ -442,7 +444,7 @@ describe('what is in the way', () => {
   it.each([
     ['Worktree hat nicht committete Änderungen.', 'commit'], ['Worktree hat nicht committete Änderungen. ' + diverged, 'commit'],
     ['Auf dieser Karte oder im Ziel-Checkout läuft noch ein Agent.', 'agent'], [diverged, 'merge'],
-    ['Ziel-Checkout ist nicht sauber. ' + diverged, 'target'], [diverged + ' Im Ziel-Checkout läuft bereits ein Git-Vorgang.', 'other'], ['The latest card run is no longer a successful worktree run.', 'rerun'],
+    [diverged + ' Das Ergebnis würde eigene Änderungen im Projektordner überschreiben: a.txt.', 'target'], [diverged + ' Im Ziel-Checkout läuft bereits ein Git-Vorgang.', 'other'], ['The latest card run is no longer a successful worktree run.', 'rerun'],
     ['The latest saved browser QA report failed. Review it before integration.', 'qa'],
     ['„inner/“ lässt sich nicht mit übernehmen. Verschiebe oder lösche es im Arbeitsordner der Karte.', 'files'],
     ['Hier liegen 900 neue Dateien. Meist fehlt dann ein Ordner wie node_modules in .gitignore.', 'files'],
@@ -457,10 +459,11 @@ describe('what is in the way', () => {
   });
 
   it('names the open files of the project folder that Git must not overwrite', async () => {
-    const targetStatus = [' M README.md', ...Array.from({ length: 9 }, (_, i) => `?? note-${i}.txt`)];
-    const view = await mount({ blocked: 'Ziel-Checkout ist nicht sauber.', api: { reviewCardWorktree: vi.fn(async () => ({ targetStatus })), openResultDirectory: vi.fn(async () => undefined) } });
+    const overlap = ['README.md', ...Array.from({ length: 9 }, (_, i) => `note-${i}.txt`)];
+    const view = await mount({ blocked: 'Das Ergebnis würde eigene Änderungen im Projektordner überschreiben: README.md, note-0.txt, note-1.txt und 7 weitere.', api: { reviewCardWorktree: vi.fn(async () => ({ overlap })), openResultDirectory: vi.fn(async () => undefined) } });
     await view.press('Übernehmen');
-    expect(view.bar()!.textContent).toContain('Im Projektordner liegen Änderungen ohne Commit.');
+    expect(view.bar()!.textContent).toContain('Diese Dateien sind im Projektordner schon anders. Das Ergebnis würde sie überschreiben.');
+    expect(view.bar()!.textContent).toContain('Sichere deine Fassung zuerst mit einem Commit');
     expect([...view.host.querySelectorAll('.adoption-more li')].map(entry => entry.textContent)).toEqual(['README.md', ...Array.from({ length: 7 }, (_, i) => `note-${i}.txt`), '+2']);
     await view.press('Projektordner öffnen');
     expect((view.studio as unknown as { openResultDirectory: () => void }).openResultDirectory).toHaveBeenCalledWith('project');
@@ -469,8 +472,62 @@ describe('what is in the way', () => {
     expect(step(view)).toBe('confirm');
   });
 
+  it('says that open files stay as they are, and that the test did not see them', async () => {
+    const stay = 'Deine eigenen Änderungen im Projektordner bleiben, wie sie sind.', without = 'Der Test lief ohne deine eigenen Änderungen im Projektordner.';
+    const plain = await mount({ openFiles: true });
+    await plain.press('Übernehmen');
+    expect(plain.bar()!.textContent).toContain(stay);
+    act(() => plain.unmount());
+    const tested = await mount({ openFiles: true, script: 'verify', tests: ['failed', 'passed'] });
+    await tested.press('Übernehmen');
+    expect(step(tested)).toBe('testFailed'); expect(tested.bar()!.textContent).toContain(without); expect(tested.bar()!.textContent).not.toContain('Sie bleiben');
+    await tested.press('Test wiederholen');
+    expect(tested.bar()!.textContent).toContain(`„npm run verify“ ist bestanden. ${without} Sie bleiben, wie sie sind.`);
+    act(() => tested.unmount());
+    const none = await mount({ script: 'verify' });
+    await none.press('Übernehmen');
+    expect(none.bar()!.textContent).not.toContain('eigenen Änderungen');
+  });
+
+  const inTheWay = 'Das Ergebnis würde eigene Änderungen im Projektordner überschreiben: src/beds.ts.';
+  const names = (view: { host: HTMLElement }) => [...view.host.querySelectorAll('.adoption-more li')].map(entry => entry.textContent);
+  it('names files that the person went on with while the test was running, instead of calling it failed', async () => {
+    const view = await mount({ script: 'verify', api: { reviewCardWorktree: vi.fn(async () => ({ overlap: ['src/beds.ts'] })),
+      runIntegrationTest: vi.fn(async () => { view.state.blocked = inTheWay; return { current: false, state: 'passed', outputTail: '' }; }) } });
+    await view.press('Übernehmen');
+    expect(step(view)).toBe('stuck'); expect(names(view)).toEqual(['src/beds.ts']);
+    expect(view.bar()!.textContent).toContain('Diese Dateien sind im Projektordner schon anders.');
+  });
+
+  it('names files that came in the way at the last click', async () => {
+    const view = await mount({ api: { reviewCardWorktree: vi.fn(async () => ({ overlap: ['src/beds.ts'] })),
+      attestIntegrationReview: vi.fn(async () => { throw new Error(`Error invoking remote method 'studio:attestIntegrationReview': Error: ${inTheWay}`); }) } });
+    await view.press('Übernehmen'); await view.press('Geprüft, jetzt übernehmen');
+    expect(step(view)).toBe('stuck'); expect(names(view)).toEqual(['src/beds.ts']); expect(view.calls).not.toContain('adopt');
+  });
+
+  it('names files that only the joined result would overwrite', async () => {
+    const view = await mount({ blocked: diverged, joined: { state: 'stale', resultHead: null, reason: inTheWay, overlap: ['src/beds.ts'] }, api: { reviewCardWorktree: vi.fn(async () => ({ overlap: [] })) } });
+    await view.press('Übernehmen');
+    expect(step(view)).toBe('stuck'); expect(names(view)).toEqual(['src/beds.ts']); expect(view.buttons()).toContain('Projektordner öffnen');
+  });
+
+  it('still says the reason when the files cannot be read any more', async () => {
+    const view = await mount({ blocked: inTheWay, api: { reviewCardWorktree: vi.fn(async () => { throw new Error('gone'); }) } });
+    await view.press('Übernehmen');
+    expect(view.bar()!.textContent).toContain(inTheWay); expect(names(view)).toEqual([]);
+  });
+
+  it('says it in the language of the person, with the names as they are', () => {
+    const several = inTheWay.replace('src/beds.ts', 'a.txt, Notizen/äö.txt, b.txt und 4 weitere');
+    expect(coreFailure('de', inTheWay)).toBe(inTheWay);
+    expect(coreFailure('en', several)).toBe('The result would overwrite your own changes in the project folder: a.txt, Notizen/äö.txt, b.txt and 4 more.');
+    for (const language of ['en', 'fr', 'zh-CN', 'ru'] as const) for (const text of [inTheWay, several, NOT_WRITTEN, OPEN_OVERLAP, 'Übernommen wurde nichts, aber diese Dateien im Projektordner sind jetzt anders als vorher: a.txt.'])
+      expect(coreFailure(language, text), `${language}: ${text}`).not.toMatch(/würde|konnte|weitere|wurde/);
+  });
+
   it('does not repeat an old reason when the card is opened again', async () => {
-    const view = await mount({ queue: [row({ state: 'blocked', reason: 'Ziel-Checkout ist nicht sauber.' })] });
+    const view = await mount({ queue: [row({ state: 'blocked', reason: 'Das Ergebnis würde eigene Änderungen im Projektordner überschreiben: a.txt.' })] });
     expect(view.buttons()).toEqual(['Übernehmen', 'Nicht mehr vormerken']);
     await view.press('Übernehmen');
     expect(view.calls).toEqual(['prepare']);
@@ -594,9 +651,9 @@ describe('two states that moved apart', () => {
   });
 
   it('does not join while something else is for the person to do', async () => {
-    const view = await mount({ blocked: 'Ziel-Checkout ist nicht sauber. ' + diverged, api: { reviewCardWorktree: vi.fn(async () => ({ targetStatus: [' M README.md'] })) } });
+    const view = await mount({ blocked: diverged + ' Das Ergebnis würde eigene Änderungen im Projektordner überschreiben: README.md.', api: { reviewCardWorktree: vi.fn(async () => ({ overlap: ['README.md'] })) } });
     await view.press('Übernehmen');
-    expect(view.bar()!.textContent).toContain('Im Projektordner liegen Änderungen ohne Commit.');
+    expect(view.bar()!.textContent).toContain('Diese Dateien sind im Projektordner schon anders.');
     expect(view.calls).toEqual(['enqueue', 'prepare']);
   });
 

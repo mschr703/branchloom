@@ -19,7 +19,7 @@ export async function inspectCardChecks({ projectId, id, updatedAt }: VerifierCa
   const source = worktree?.sourceHead;
   const clean = !!source && !worktree?.sourceStatus.length;
   const integration = !test ? 'missing'
-    : !clean || worktree?.targetStatus.length || !test.current || test.cardId !== id ||
+    : !clean || !test.current || test.cardId !== id ||
       test.sourceHead !== source || test.targetHead !== worktree?.targetHead || test.scriptName !== evidence.configuredScript ? 'stale'
     : test.state !== 'passed' ? test.state
     : test.exitCode === 0 && test.endedAt ? 'passed' : 'missing';

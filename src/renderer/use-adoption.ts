@@ -12,7 +12,7 @@ const obstacles: [Obstacle, RegExp][] = [
   ['agent', /läuft noch ein Agent/],
   ['commit', /Worktree hat nicht committete Änderungen/],
   ['files', /im Arbeitsordner der Karte\.$|in \.gitignore|Git-Konflikt offen/],
-  ['target', /Ziel-Checkout ist nicht sauber/],
+  ['target', /eigene Änderungen im Projektordner überschreiben/],
   ['rerun', /latest card run (must finish|is no longer)/],
   ['qa', /browser QA report failed/],
   ['order', /Another card is going into/],
@@ -33,13 +33,14 @@ export type AdoptionStep =
   /** `name` is the test the project already has. */
   | { kind: 'script'; name: string | null }
   | { kind: 'testing'; script: string }
-  | { kind: 'testFailed'; script: string; output: string }
-  /** `script` is the test that passed for exactly this state. `untested` says that two states were joined and no test exists for them. */
-  | { kind: 'confirm'; branch: string; script: string | null; untested?: UntestedResult; lastRun?: LastRunDoubt }
+  | { kind: 'testFailed'; script: string; output: string; openFiles?: true }
+  /** `script` is the test that passed for exactly this state. `untested` says that two states were joined and no test exists for them.
+   * `openFiles` says that the project folder has more than the last commit. The test did not see that, and it stays. */
+  | { kind: 'confirm'; branch: string; script: string | null; untested?: UntestedResult; lastRun?: LastRunDoubt; openFiles?: true }
   | { kind: 'done'; branch: string }
   /** Released by a person. The project setting does the rest by itself. */
   | { kind: 'released'; reason: string | null }
-  /** `files` are the open changes in the project folder that keep Git from moving the branch. */
+  /** `files` are open in the project folder, and the result would overwrite them. */
   | { kind: 'stuck'; reason: unknown; obstacle: Obstacle; files?: string[] }
   /** Both states could not be joined without a person. `problem` says why Git did not go on in the folder. */
   | { kind: 'merge'; attempt: DivergentIntegration; problem?: unknown }
@@ -153,7 +154,7 @@ export function useAdoption({ projectId, cardId, shown, startAtOnce, onStarted, 
       await reading.current;
       const now = visit.current, go = shower();
       go({ kind });
-      try { await work(go); } catch (reason) { go(stuck(reason)); }
+      try { await work(go); } catch (reason) { await blocked(reason, go); }
       finally {
         working.current = false;
         if (!mounted.current || shownCard.current !== cardId) leave(cardId);
@@ -168,11 +169,13 @@ export function useAdoption({ projectId, cardId, shown, startAtOnce, onStarted, 
     })();
   }
 
-  async function blocked(row: IntegrationItem, go: (next: AdoptionStep) => void) {
-    const next = stuck(row.reason);
+  /** The reason itself has room for three files. */
+  async function blocked(reason: unknown, go: (next: AdoptionStep) => void) {
+    const next = stuck(reason);
     if (next.kind !== 'stuck' || next.obstacle !== 'target') return go(next);
-    const status = await window.studio.reviewCardWorktree(cardId).then(review => review?.targetStatus, () => undefined);
-    go({ ...next, files: status?.map(line => line.slice(3)) });
+    const files = await Promise.all([window.studio.reviewCardWorktree(cardId), window.studio.divergentIntegration(cardId)])
+      .then(([review, attempt]) => review?.overlap.length ? review.overlap : attempt?.overlap, () => undefined);
+    go({ ...next, files });
   }
 
   async function prepare(go: (next: AdoptionStep) => void) {
@@ -194,6 +197,7 @@ export function useAdoption({ projectId, cardId, shown, startAtOnce, onStarted, 
     }
     let row = await window.studio.prepareIntegration(cardId);
     setItem(row);
+    if (row.state !== 'ready' && obstacleOf(row.reason) === 'target') return blocked(row.reason, go);
     let attempt = await window.studio.divergentIntegration(cardId);
     // Only this is left between the card and the project. Everything else is for a person, and joining would not solve it.
     if (row.state !== 'ready' && (attempt ? row.reason === attempt.reason : obstacleOf(row.reason) === 'merge')) {
@@ -206,9 +210,9 @@ export function useAdoption({ projectId, cardId, shown, startAtOnce, onStarted, 
       }
       row = await window.studio.prepareIntegration(cardId);
       setItem(row);
-      if (attempt && row.state !== 'ready' && row.reason === attempt.reason) return go({ kind: 'merge', attempt });
+      if (attempt && row.state !== 'ready' && row.reason === attempt.reason && !attempt.overlap) return go({ kind: 'merge', attempt });
     }
-    if (row.state !== 'ready') return blocked(row, go);
+    if (row.state !== 'ready') return blocked(row.reason, go);
     if (attempt) setMergeDiff(await window.studio.divergentIntegrationDiff(cardId));
     else {
       setMergeDiff(undefined);
@@ -219,17 +223,20 @@ export function useAdoption({ projectId, cardId, shown, startAtOnce, onStarted, 
 
   /** The test of the project comes by itself, because a person entered it for exactly this. Only a failed one waits for a click. */
   async function evidence(row: IntegrationItem, go: (next: AdoptionStep) => void, repeat = false) {
-    const { configuredScript: script, test, untested, lastRun } = await window.studio.integrationEvidence(cardId);
+    const { configuredScript: script, test, untested, lastRun, openFiles } = await window.studio.integrationEvidence(cardId);
     if (untested?.script) return go({ kind: 'script', name: untested.script });
-    if (!script || (test?.current && test.state === 'passed')) return go({ kind: 'confirm', branch: row.targetBranch, script, untested, lastRun });
-    if (test?.current && test.state === 'failed' && !repeat) return go({ kind: 'testFailed', script, output: test.outputTail });
+    if (!script || (test?.current && test.state === 'passed')) return go({ kind: 'confirm', branch: row.targetBranch, script, untested, lastRun, openFiles });
+    if (test?.current && test.state === 'failed' && !repeat) return go({ kind: 'testFailed', script, output: test.outputTail, openFiles });
     go({ kind: 'testing', script });
     const result = await window.studio.runIntegrationTest(cardId);
     // Whoever stopped it goes on from here.
     if (stopping.current) return;
     const next = own(await readQueue());
-    if (!next || next.state !== 'ready') return go(stuck(next?.reason ?? null));
-    go(result.current && result.state === 'passed' ? { kind: 'confirm', branch: next.targetBranch, script, lastRun } : { kind: 'testFailed', script, output: result.outputTail });
+    if (!next || next.state !== 'ready') return blocked(next?.reason ?? null, go);
+    // Somebody went on in the project or in the card while it ran, so it says nothing about the present state.
+    const now = result.current ? next : await window.studio.prepareIntegration(cardId);
+    if (now.state !== 'ready') { setItem(now); return blocked(now.reason, go); }
+    go(result.current && result.state === 'passed' ? { kind: 'confirm', branch: next.targetBranch, script, lastRun, openFiles } : { kind: 'testFailed', script, output: result.outputTail, openFiles });
   }
 
   const latest = useRef(prepare);

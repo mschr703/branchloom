@@ -43,4 +43,6 @@ export interface IntegrationEvidence {
   review: IntegrationReviewEvidence | null;
   untested?: UntestedResult;
   lastRun?: LastRunDoubt;
+  /** There are open files in the project folder. They stay as they are, and the test does not see them. */
+  openFiles?: true;
 }

@@ -7,6 +7,7 @@ import type { WorktreeReview } from '../shared/types';
 import type { WorktreeCleanupPreview } from '../shared/worktree-cleanup';
 import { cardMergeRow, committedConflicts } from './card-merge';
 import { cardBase } from './git-defaults';
+import { changesBetween, moveForward, OPEN_OVERLAP, openFiles, overlap, undecided } from './open-project-files';
 import type { CardWorktree, StudioStore } from './store';
 import { applyFolderExtras, standingExtras, withoutLinks } from './worktree-extras';
 import { finishRemoval, folderIsBack, removedFolder } from './worktree-removal';
@@ -30,11 +31,6 @@ function git(cwd: string, args: string[], timeout = 30_000): string {
 function within(parent: string, child: string): boolean {
   const part = relative(parent, child);
   return part === '' || (part !== '..' && !part.startsWith(`..\\`) && !part.startsWith('../') && !isAbsolute(part));
-}
-
-function pathPresent(path: string): boolean {
-  try { lstatSync(path); return true; }
-  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error; }
 }
 
 function gitRoot(path: string): string {
@@ -133,9 +129,9 @@ export function reviewCardWorktree(store: StudioStore, cardId: string): Worktree
   let targetBranch: string | null = null;
   try { targetBranch = git(targetPath, ['symbolic-ref', '--quiet', '--short', 'HEAD']); } catch { /* Detached target. */ }
   const sourceStatusText = git(record.path, ['-c', 'core.fsmonitor=false', '-c', 'core.quotePath=true', 'status', '--porcelain=v1', '--untracked-files=all']);
-  const targetStatusText = git(targetPath, ['-c', 'core.fsmonitor=false', '-c', 'core.quotePath=true', 'status', '--porcelain=v1', '--untracked-files=all']);
+  const open = openFiles(targetPath);
   const sourceStatus = sourceStatusText ? sourceStatusText.split(/\r?\n/).slice(0, 100) : [];
-  const targetStatus = targetStatusText ? targetStatusText.split(/\r?\n/).slice(0, 100) : [];
+  const targetStatus = open.slice(0, 100).map(({ state, path }) => `${state} ${path}`);
   const uncommittedStat = git(record.path, ['diff', 'HEAD', '--no-ext-diff', '--no-textconv', '--stat']).slice(0, 6000);
   const counts = git(targetPath, ['rev-list', '--left-right', '--count', `${targetHead}...${sourceHead}`, '--']).trim().split(/\s+/).map(Number);
   const behind = counts[0] ?? 0;
@@ -146,7 +142,6 @@ export function reviewCardWorktree(store: StudioStore, cardId: string): Worktree
   const blockers: string[] = [];
   if (!targetBranch) blockers.push('Ziel-Checkout hat keinen aktiven Branch.');
   if (sourceStatusText) blockers.push('Worktree hat nicht committete Änderungen.');
-  if (targetStatusText) blockers.push('Ziel-Checkout ist nicht sauber.');
   if (sourceHead === targetHead) blockers.push('Keine neuen Commits im Worktree.');
   const merge = cardMergeRow(store.db, cardId);
   if (merge && committedConflicts(record.path, merge)) blockers.push('In dieser Karte ist noch ein Git-Konflikt offen.');
@@ -165,19 +160,18 @@ export function reviewCardWorktree(store: StudioStore, cardId: string): Worktree
   for (const [checkout, label] of [[targetPath, 'Ziel-Checkout'], [record.path, 'Worktree']] as const) {
     const gitDirectory = git(checkout, ['rev-parse', '--path-format=absolute', '--git-dir']);
     for (const marker of ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply', 'index.lock']) {
-      if (existsSync(join(gitDirectory, marker))) { blockers.push(`Im ${label} läuft bereits ein Git-Vorgang.`); break; }
+      if (existsSync(join(gitDirectory, marker)) || (checkout === targetPath && undecided(open))) { blockers.push(`Im ${label} läuft bereits ein Git-Vorgang.`); break; }
     }
     if (checkout === record.path && existsSync(join(gitDirectory, 'MERGE_HEAD')))
       mergeHead = /^([a-f0-9]{40,64})\s*$/.exec(readFileSync(join(gitDirectory, 'MERGE_HEAD'), 'utf8'))?.[1];
   }
-  // Git status hides ignored paths. An added committed file must not replace
-  // an ignored local file in the target checkout.
-  // Treat renames as delete+add so an ignored target file at the new name is
-  // checked exactly like any other newly committed path.
-  const addedPaths = git(targetPath, ['diff', '--no-renames', '--name-only', '-z', '--diff-filter=A', `${targetHead}..${sourceHead}`, '--']).split('\0').filter(Boolean);
-  if (addedPaths.some((item) => within(targetPath, join(targetPath, item)) && pathPresent(join(targetPath, item)))) blockers.push('Ein neuer Commit-Pfad würde eine lokale Zieldatei überdecken.');
+  // What the card brings along, also if the project went on since then. The joined result is looked at once more by itself.
+  let inTheWay: string[] = [];
+  try { inTheWay = overlap(targetPath, open, changesBetween(targetPath, targetHead, sourceHead, true)); }
+  catch (error) { if (behind === 0) throw error; /* No common base. */ }
+  if (inTheWay.length) blockers.push(OPEN_OVERLAP);
   const previewToken = createHash('sha256').update(JSON.stringify([cardId, record.branch, sourceHead, targetBranch, targetHead])).digest('hex');
-  return { cardId, path: record.path, branch: record.branch, targetPath, targetBranch, sourceHead, targetHead, sourceStatus, targetStatus, uncommittedStat, committedStat, ahead, behind, canFastForward: blockers.length === 0 && ahead > 0, blockers, previewToken, ...(mergeHead && { mergeHead }) };
+  return { cardId, path: record.path, branch: record.branch, targetPath, targetBranch, sourceHead, targetHead, sourceStatus, targetStatus, overlap: inTheWay, uncommittedStat, committedStat, ahead, behind, canFastForward: blockers.length === 0 && ahead > 0, blockers, previewToken, ...(mergeHead && { mergeHead }) };
 }
 
 export function assertCleanWorktreeBase(path: string): void {
@@ -249,7 +243,8 @@ export function mergeCardWorktree(store: StudioStore, input: { cardId: string; p
   // during this app-initiated merge. It is removed only if still empty.
   const emptyHooks = mkdtempSync(join(tmpdir(), 'jarvis-studio-empty-hooks-'));
   try {
-    git(review.targetPath, ['-c', `core.hooksPath=${emptyHooks}`, '-c', 'core.fsmonitor=false', 'merge', '--ff-only', review.sourceHead], 120_000);
+    moveForward(review.targetPath, review.targetHead, review.sourceHead, args =>
+      git(review.targetPath, ['-c', `core.hooksPath=${emptyHooks}`, '-c', 'core.fsmonitor=false', ...args], 120_000));
   } finally {
     try { rmdirSync(emptyHooks); } catch { /* No user worktree data is touched. */ }
   }

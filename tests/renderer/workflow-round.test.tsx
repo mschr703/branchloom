@@ -120,7 +120,7 @@ function ended() {
     ],
   };
   const read = vi.fn().mockResolvedValue(report);
-  const review = vi.fn().mockResolvedValue({ cardId: 'logic', sourceStatus: [], targetStatus: [], targetBranch: 'main',
+  const review = vi.fn().mockResolvedValue({ cardId: 'logic', sourceStatus: [], targetStatus: [], overlap: [], targetBranch: 'main',
     ahead: 1, behind: 0, path: 'private-path', previewToken: 'private-proof' });
   vi.stubGlobal('studio', { ...window.studio, workflowRoundResults: read, reviewCardWorktree: review });
   return { ...f, report, read, review, logic: logic!, hud: hud! };
@@ -206,7 +206,7 @@ it('ignores a late Git response after switching to a different round', async () 
   await f.click('Check Git status');
   f.read.mockResolvedValueOnce({ ...f.report, id: 'previous', reason: 'restart', olderId: null, newerId: 'recent' });
   await f.click('Previous round');
-  await act(async () => resolve({ cardId: 'logic', targetBranch: 'main', sourceStatus: [], targetStatus: [], ahead: 1, behind: 0 }));
+  await act(async () => resolve({ cardId: 'logic', targetBranch: 'main', sourceStatus: [], targetStatus: [], overlap: [], ahead: 1, behind: 0 }));
   expect(f.host.textContent).not.toContain('Commits are missing from the project.');
   expect(f.host.textContent).toContain('Checkout not checked yet');
   expect(f.review).toHaveBeenCalledTimes(1);

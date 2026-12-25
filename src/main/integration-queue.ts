@@ -12,6 +12,7 @@ import { assertTargetFree, discardAttempt, divergentIntegration, divergentPrevie
 import { latestRunEnd } from './latest-run';
 import { memberIntegrationSource, memberReviewPath, mergeMemberIntegrationSource } from './member-integration-source';
 import { archiveIntegrationResult, installIntegrationResultHistory } from './integration-result-history';
+import { OPEN_OVERLAP, overlapReason } from './open-project-files';
 import type { StudioStore } from './store';
 import { requireRoleChecks } from './custom-roles';
 import { queueAutoQaReceiptMatches } from './queue-auto-qa-proof';
@@ -303,7 +304,7 @@ export function enqueueIntegration(store: StudioStore, cardId: string): Integrat
   const review = reviewCardWorktree(store, cardId);
   if (existing?.state === 'integrated' && review && review.sourceHead === existing.source_head
     && review.targetBranch === existing.target_branch && review.sourceStatus.length === 0
-    && review.targetStatus.length === 0 && worktreeRepositoryKey(review.targetPath) === existing.repository_key
+    && worktreeRepositoryKey(review.targetPath) === existing.repository_key
     && cardFingerprint(store, cardId) === existing.card_fingerprint
     && priorIntegrationIsPresent(review.targetPath, existing.integrated_head, review.targetHead)) return item(existing);
   if (!review || !review.targetBranch || review.ahead < 1) throw new Error('A saved worktree with new commits and an active target branch is required.');
@@ -433,10 +434,11 @@ export function prepareIntegration(store: StudioStore, cardId: string): Integrat
   const card = store.card(cardId);
   const attempt = divergentIntegration(store, cardId);
   // A started merge must not hide what a person has to solve first, such as open files in the project.
-  const first = review.blockers.filter(blocker => !blocker.startsWith('Branches sind auseinander')).join(' ');
+  const blockers = review.blockers.map(blocker => blocker === OPEN_OVERLAP ? overlapReason(review.overlap) : blocker);
+  const first = blockers.filter(blocker => !blocker.startsWith('Branches sind auseinander')).join(' ');
   const reason = card.archivedAt ? 'The card is archived.'
     : !latestRunEnd(store, cardId, review.path) ? 'The latest card run is no longer a successful worktree run.'
-      : qaFailure(store, cardId) ?? (attempt ? first || attempt.reason : review.blockers.join(' '));
+      : qaFailure(store, cardId) ?? (attempt ? first || attempt.reason : blockers.join(' '));
   const ready = attempt ? attempt.state === 'ready' && !reason : review.canFastForward && !reason;
   const sourceHead = attempt?.state === 'ready' && attempt.resultHead ? attempt.resultHead : review.sourceHead;
   const previewToken = ready && review.targetBranch ? (attempt
@@ -466,6 +468,9 @@ export function currentPreparedIntegration(store: StudioStore, cardId: string): 
   }
   const review = reviewCardWorktree(store, cardId);
   const attempt = divergentIntegration(store, cardId);
+  // Somebody went on in the project folder. Nothing else has changed, so the files say it best.
+  const inTheWay = review?.overlap.length ? review.overlap : attempt?.overlap;
+  if (inTheWay) throw new Error(overlapReason(inTheWay));
   const valid = attempt ? attempt.state === 'ready' && attempt.resultHead === row.source_head
     && attempt.originalSourceHead === review?.sourceHead && review?.targetHead === row.target_head
     && review?.targetBranch === row.target_branch

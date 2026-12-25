@@ -11,7 +11,7 @@ import type { StudioAPI } from '../../shared/types';
 import type { HostedTeamWorkspace } from '../../main/team-local-service';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import { failureText } from '../failure-text';
-import { adoptionText } from './adoption-language';
+import { adoptionText, ownFiles } from './adoption-language';
 import { useDecisionPart } from './DecisionParts';
 import { reviewDiffText } from './review-diff-language';
 import { TeamMemberReviewChanges } from './TeamMemberReviewChanges';
@@ -326,6 +326,7 @@ export function TeamMemberReviewInbox({ hosted, board }: {
               {integration.state === 'ready' ? <div className="team-member-review-checks">
                 <p>{integrationEvidence?.review ? integrationEvidence.review.current ? work('Diff-Prüfung: aktuell') : work('Diff-Prüfung: veraltet') : work('Diff-Prüfung: offen')} · {integrationEvidence?.test ? integrationEvidence.test.state === 'passed' && integrationEvidence.test.current ? work('Integrationstest: bestanden')
                     : integrationEvidence.test.state === 'running' ? work('Integrationstest: läuft') : integrationEvidence.test.state === 'failed' ? work('Integrationstest: fehlgeschlagen') : work('Integrationstest: veraltet') : testMissing(integrationEvidence) ? work('Integrationstest: nicht vorhanden') : work('Integrationstest: offen')}</p>
+                 {integrationEvidence?.openFiles ? <p>{ownFiles(adoption, testCurrent)}</p> : null}
                  {!reviewCurrent ? <div className="team-member-review-step">
                    <strong>1 · {work('Diff prüfen')}</strong><p>{comparison.complete
                      ? work('Sieh dir die Änderungen oben an. Erst deine Bestätigung öffnet den Testschritt.') : view('incomplete')}</p>

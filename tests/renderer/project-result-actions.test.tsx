@@ -24,7 +24,7 @@ function setup() {
     resultBatchHistory: vi.fn(async () => []),
     previewResultBatch: vi.fn(async () => ({ projectId: 'p', cards, cardIds: ['a','b'], targetHead: 'd'.repeat(40),
       targetBranch: 'main', resultHead: source.commit, previewToken: 'issued', diff: '+both',
-      script: { name: 'check', pre: 'setup', body: 'verify.js', post: 'done' } })),
+      script: { name: 'check', pre: 'setup', body: 'verify.js', post: 'done' }, openFiles: true })),
     integrateResultBatch: vi.fn(async () => ({ projectId: 'p', integratedHead: source.commit,
       scriptName: 'check', integratedAt: new Date().toISOString(), targetBranch: 'main' })),
   };
@@ -72,6 +72,7 @@ it('inspects exactly the chosen commits and shows all three scripts before a sin
   expect(api.previewResultBatch).toHaveBeenCalledWith({ projectId: 'p', cardIds: ['a', 'b'] });
   expect(el.textContent).toContain('+both');
   expect(el.textContent).toContain('setup\nverify.js\ndone');
+  expect(el.textContent).toContain('The test runs without your own changes in the project folder. They stay as they are.');
   expect(api.integrateResultBatch).not.toHaveBeenCalled();
   await click('.batch-selection .primary-button');
   expect(api.integrateResultBatch).toHaveBeenCalledWith({ projectId: 'p', cardIds: ['a','b'], previewToken: 'issued', confirm: true });

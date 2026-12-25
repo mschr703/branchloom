@@ -25,7 +25,7 @@ interface Props {
 
 function gitHint(review: WorktreeReview | null, cardId: string) {
   if (!review || review.cardId !== cardId || !review.targetBranch) return 'uncertain';
-  if (review.sourceStatus.length || review.targetStatus.length) return 'dirty';
+  if (review.sourceStatus.length || review.overlap.length) return 'dirty';
   if (review.ahead && review.behind) return 'divergent';
   if (review.ahead) return 'ahead';
   if (review.behind) return 'behind';

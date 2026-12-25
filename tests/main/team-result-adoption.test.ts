@@ -8,9 +8,11 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { MemberResult, MemberResultDecision } from '../../src/main/team-member-results';
 import { prepareTeamMemberBundle } from '../../src/main/team-member-bundle';
 import { TeamMemberDevice } from '../../src/main/team-member-device';
+import { OPEN_OVERLAP } from '../../src/main/open-project-files';
 import { TeamResultAdoption } from '../../src/main/team-result-adoption';
 import type { TeamMemberRun } from '../../src/main/team-workspace';
 import { removeFolder } from '../../src/main/remove-folder';
+import { openWork } from './open-work';
 
 const open: Array<{ root: string; db: Database.Database }> = [];
 afterEach(() => { for (const { root, db } of open.splice(0)) { db.close(); removeFolder(root); } });
@@ -144,22 +146,42 @@ it('adopts only what was on screen', async () => {
 
 it('says what is in the way in the project folder and overwrites nothing', async () => {
   const f = await team({ '.gitignore': 'local/\n' }), { target } = await f.handOver({ 'new.txt': 'new\n' });
-  writeFileSync(join(f.project, 'game.txt'), 'open work\n');
+  writeFileSync(join(f.project, 'New.txt'), 'open work\n');
   const open = await f.adoption.look(target);
-  expect(open.blocker).toEqual({ reason: 'Ziel-Checkout ist nicht sauber.', files: ['game.txt'] });
-  await expect(f.adoption.adopt({ ...target, token: open.token, confirm: true, untested: true })).rejects.toThrow('Ziel-Checkout ist nicht sauber.');
-  git(f.project, 'checkout', '-q', '--', 'game.txt'); git(f.project, 'checkout', '-q', '--detach');
+  expect(open).toMatchObject({ blocker: { reason: OPEN_OVERLAP, files: ['New.txt'] }, openFiles: true });
+  await expect(f.adoption.adopt({ ...target, token: open.token, confirm: true, untested: true })).rejects.toThrow(OPEN_OVERLAP);
+  expect(f.text('New.txt')).toBe('open work\n'); expect(f.head()).toBe(f.base);
+  rmSync(join(f.project, 'New.txt')); git(f.project, 'checkout', '-q', '--detach');
   expect((await f.adoption.look(target)).blocker?.reason).toBe('Ziel-Checkout hat keinen aktiven Branch.');
   git(f.project, 'checkout', '-q', 'main'); writeFileSync(join(f.project, '.git', 'MERGE_HEAD'), f.base + '\n');
   expect((await f.adoption.look(target)).blocker?.reason).toBe('Im Ziel-Checkout läuft bereits ein Git-Vorgang.');
+});
+
+it('leaves open files of the owner alone and tests without them', async () => {
+  const f = await team({ 'mine.txt': 'base\n', 'package.json': script('node check.cjs'), 'check.cjs': "process.exit(require('node:fs').existsSync('Entwürfe') ? 1 : 0);" });
+  // The project went on in the same file that the owner has open now.
+  const { target } = await f.handOver({ 'game.txt': lines({ 3: 'jump' }), 'new.txt': 'new\n' }), mine = commit(f.project, { 'mine.txt': 'later\n' });
+  const work = openWork(f.project, 'mine.txt'), before = work(), look = await f.adoption.look(target);
+  expect(look).toMatchObject({ joined: true, blocker: null, openFiles: true, from: mine });
+  expect(await f.adoption.test({ ...target, token: look.token })).toMatchObject({ state: 'passed' });
+  const { commit: now } = await f.adoption.adopt({ ...target, token: look.token, confirm: true });
+  expect(f.head()).toBe(now); expect(f.text('game.txt')).toBe(lines({ 3: 'jump' })); expect(f.text('new.txt')).toBe('new\n');
+  expect(work()).toEqual(before);
+  expect((await f.adoption.look(target)).openFiles).toBeUndefined();
+});
+
+it('leaves the own folder of a run on this device out of what is open in the project', async () => {
+  const f = await team(), own = f.ownRun({ 'new.txt': 'new\n' });
+  writeFileSync(join(own.folder, 'later.txt'), 'made afterwards\n');
+  expect((await f.adoption.look(own.target)).openFiles).toBeUndefined();
 });
 
 it('never replaces a file that Git ignores in the project folder', async () => {
   const f = await team(), { target } = await f.handOver({ 'local.txt': 'from Nino\n' });
   writeFileSync(join(f.project, '.git', 'info', 'exclude'), 'local.txt\n'); writeFileSync(join(f.project, 'local.txt'), 'only here\n');
   const look = await f.adoption.look(target);
-  expect(look.blocker).toEqual({ reason: 'Ein neuer Commit-Pfad würde eine lokale Zieldatei überdecken.', files: ['local.txt'] });
-  await expect(f.adoption.adopt({ ...target, token: look.token, confirm: true, untested: true })).rejects.toThrow('überdecken');
+  expect(look.blocker).toEqual({ reason: OPEN_OVERLAP, files: ['local.txt'] });
+  await expect(f.adoption.adopt({ ...target, token: look.token, confirm: true, untested: true })).rejects.toThrow(OPEN_OVERLAP);
   expect(f.text('local.txt')).toBe('only here\n');
 });
 

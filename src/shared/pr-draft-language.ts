@@ -34,12 +34,11 @@ export const prDraftLines = {
   // What the Git comparison reports, see reviewCardWorktree.
   'Ziel-Checkout hat keinen aktiven Branch.': ['The target checkout has no active branch.', 'Le checkout cible n’a pas de branche active.', '目标检出没有活动分支。', 'В целевой рабочей копии нет активной ветки.'],
   'Worktree hat nicht committete Änderungen.': ['The worktree has uncommitted changes.', 'Le worktree contient des modifications sans commit.', '工作树中有未提交的更改。', 'В рабочем дереве есть изменения без коммита.'],
-  'Ziel-Checkout ist nicht sauber.': ['The target checkout is not clean.', 'Le checkout cible n’est pas propre.', '目标检出中有改动。', 'В целевой рабочей копии есть изменения.'],
   'Branches sind auseinander gelaufen; nur Fast-Forward ist erlaubt.': ['The branches have diverged. Only fast-forward is allowed.', 'Les branches ont divergé. Seul le fast-forward est autorisé.', '分支已分叉，只允许快进合并。', 'Ветки разошлись. Разрешён только fast-forward.'],
   'Auf dieser Karte oder im Ziel-Checkout läuft noch ein Agent.': ['An agent is still running on this card or in the target checkout.', 'Un agent est encore en cours sur cette carte ou dans le checkout cible.', '此卡片或目标检出中仍有智能体在运行。', 'На этой карточке или в целевой рабочей копии ещё работает агент.'],
   'Im Worktree läuft bereits ein Git-Vorgang.': ['A Git operation is already running in the worktree.', 'Une opération Git est déjà en cours dans le worktree.', '工作树中已有 Git 操作在进行。', 'В рабочем дереве уже выполняется операция Git.'],
   'Im Ziel-Checkout läuft bereits ein Git-Vorgang.': ['A Git operation is already running in the target checkout.', 'Une opération Git est déjà en cours dans le checkout cible.', '目标检出中已有 Git 操作在进行。', 'В целевой рабочей копии уже выполняется операция Git.'],
-  'Ein neuer Commit-Pfad würde eine lokale Zieldatei überdecken.': ['A new path of the commit would cover a local file in the target.', 'Un nouveau chemin du commit masquerait un fichier local de la cible.', '提交中的新路径会覆盖目标中的本地文件。', 'Новый путь из коммита перекрыл бы локальный файл в целевой копии.'],
+  'Das Ergebnis würde eigene Änderungen im Projektordner überschreiben.': ['The result would overwrite your own changes in the project folder.', 'Le résultat écraserait vos propres modifications dans le dossier du projet.', '该结果会覆盖你在项目文件夹中的更改。', 'Результат перезапишет ваши собственные изменения в папке проекта.'],
 } as const satisfies Record<string, readonly [string, string, string, string]>;
 
 type Line = keyof typeof prDraftLines;

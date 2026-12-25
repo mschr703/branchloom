@@ -31,6 +31,8 @@ export interface TeamResultLook extends DiffPreview {
   test: TeamResultTest | null;
   /** The project has no test, but other scripts, and one of them could be it. */
   others?: true;
+  /** There are open files in the project folder. They stay as they are, and the test does not see them. */
+  openFiles?: true;
 }
 
 export interface AdoptTeamResult { token: string; confirm: true; /** Somebody read that no test looked at it. */ untested?: boolean }

@@ -13,6 +13,7 @@ import { integrateResultBatch, previewResultBatch, resultBatchCandidates, result
 import { captureRunGit, recordSessionGitResult, recordSessionLaunch } from '../../src/main/session-evidence';
 import { StudioStore } from '../../src/main/store';
 import { createTeamWorkspace } from '../../src/main/team-workspace';
+import { openWork } from './open-work';
 
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, windowsHide: true, encoding: 'utf8' }).trim();
 const fixtures: Array<{ root: string; store: StudioStore }> = [];
@@ -154,6 +155,27 @@ describe('joint local results', () => {
     expect(resultBatchHistory(f.store, f.projectId)).toEqual([]);
     expect(f.preview().targetHead).toBe(f.base);
   });
+
+  it('leaves open files in the project alone and tests without them', async () => {
+    // The test would fail if it saw the new files of the person.
+    const f = await fixture(false, `node -e "if (require('node:fs').existsSync('Entwürfe')) process.exit(1)"`);
+    commit(f.repo, 'mine.txt', 'later\n');
+    const work = openWork(f.repo, 'mine.txt'), before = work();
+    expect(resultBatchCandidates(f.store, f.projectId)).toHaveLength(2);
+    const preview = f.preview(), done = await f.apply(preview.previewToken);
+    expect(git(f.repo, 'rev-parse', 'HEAD')).toBe(done.integratedHead);
+    expect(readFileSync(join(f.repo, 'b.txt'), 'utf8')).toBe('second\n');
+    expect(work()).toEqual(before);
+  }, 60_000);
+
+  it('names the open files that the cards would overwrite, before and after the look', async () => {
+    const f = await fixture(), reason = 'Das Ergebnis würde eigene Änderungen im Projektordner überschreiben: B.TXT.';
+    const { previewToken } = f.preview();
+    writeFileSync(join(f.repo, 'B.TXT'), 'mine\n');
+    expect(() => f.preview()).toThrow(reason);
+    await expect(f.apply(previewToken)).rejects.toThrow(reason);
+    expect([git(f.repo, 'rev-parse', 'HEAD'), readFileSync(join(f.repo, 'B.TXT'), 'utf8'), existsSync(join(f.repo, 'a.txt'))]).toEqual([f.base, 'mine\n', false]);
+  }, 60_000);
 
   it('keeps new work in the target when the checkout changes during the approved test', async () => {
     const f = await fixture();

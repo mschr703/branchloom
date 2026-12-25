@@ -8,6 +8,8 @@ export interface DivergentIntegration {
   conflicts: string[];
   state: 'merging' | 'ready' | 'integrated' | 'stale' | 'missing';
   reason: string | null;
+  /** Open files in the project folder that the joined result would overwrite. */
+  overlap?: string[];
 }
 
 /** What a joined result brings into the project. */

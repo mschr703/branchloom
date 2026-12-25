@@ -38,7 +38,7 @@ function setup() {
   const record = store.saveCardWorktree({ path: root, sourceRoot: root, branch: 'test', cardId: card.id, projectId });
   calls.open.mockReturnValue({ path: root, cwd: root, branch: 'test' });
   calls.review.mockReturnValue({ cardId: card.id, path: root, targetPath: root, sourceHead: after, targetHead: before,
-    sourceStatus: [], targetStatus: [], ahead: 1, behind: 0, targetBranch: 'main', blockers: [], canFastForward: true,
+    sourceStatus: [], targetStatus: [], overlap: [], ahead: 1, behind: 0, targetBranch: 'main', blockers: [], canFastForward: true,
     previewToken: 'c'.repeat(64) });
   const start = (codexThreadId?: string) => reserveCardSession(store, { cardId: card.id, agentId: agent.id,
     worktreePath: root, codexThreadId });

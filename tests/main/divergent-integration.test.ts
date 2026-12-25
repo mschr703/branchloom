@@ -375,14 +375,16 @@ describe('joining a card and the project in a folder of their own', () => {
     try {
       joinDivergentIntegration(store, second.id);
       writeFileSync(join(repo, 'open.txt'), 'open');
-      expect(prepareIntegration(store, second.id)).toMatchObject({ state: 'blocked', reason: 'Ziel-Checkout ist nicht sauber.' });
-      rmSync(join(repo, 'open.txt'));
+      expect(prepareIntegration(store, second.id).state).toBe('ready');
+      writeFileSync(join(repo, 'second.txt'), 'open');
+      expect(prepareIntegration(store, second.id)).toMatchObject({ state: 'blocked', reason: 'Das Ergebnis würde eigene Änderungen im Projektordner überschreiben: second.txt.' });
+      rmSync(join(repo, 'second.txt'));
       expect(prepareIntegration(store, second.id).state).toBe('ready');
       // Git would overwrite an ignored file without a word.
       writeFileSync(join(repo, '.git', 'info', 'exclude'), '\n second.txt\nsecond.txt\n');
       writeFileSync(join(repo, 'second.txt'), 'private local file');
-      expect(prepareIntegration(store, second.id)).toMatchObject({ state: 'blocked', reason: expect.stringContaining('lokale Zieldatei') });
-      expect(divergentIntegration(store, second.id)).toMatchObject({ state: 'stale', reason: expect.stringContaining('lokale Zieldatei') });
+      expect(prepareIntegration(store, second.id)).toMatchObject({ state: 'blocked', reason: expect.stringContaining('überschreiben: second.txt.') });
+      expect(divergentIntegration(store, second.id)).toMatchObject({ state: 'stale', overlap: ['second.txt'] });
       expect(readFileSync(join(repo, 'second.txt'), 'utf8')).toBe('private local file');
     } finally { store.close(); }
   }, 360_000);
