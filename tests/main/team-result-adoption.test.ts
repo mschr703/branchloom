@@ -577,6 +577,20 @@ it('opens the card again where it was, and releases nothing behind it any more',
   expect(board.stage()).toBe('todo');
 });
 
+it('opens a card again that stood among the finished ones before its result came in', async () => {
+  const f = await team(), board = withBoard(f), { target } = await f.handOver({ 'new.txt': 'new\n' });
+  await board.moveCard({ cardId: f.cardId, columnId: 'done' });
+  expect(await adoptNow(f, target)).toMatchObject({ column: 'Done' });
+  expect(await takeBackNow(f, target)).toMatchObject({ column: 'Executing' });
+  expect(board.stage()).toBe('doing');
+
+  // Adopted by an app that did not note yet where the card came from.
+  expect(await adoptNow(f, target)).toMatchObject({ column: 'Done' });
+  f.db.prepare('UPDATE team_adoptions SET from_column_id = NULL, to_column_id = NULL').run();
+  expect(await takeBackNow(f, target)).toMatchObject({ column: 'Executing' });
+  expect(board.stage()).toBe('doing');
+});
+
 it('says when the colleague does not hear about it, and tells them with the next look', async () => {
   const f = await team(), { target } = await f.handOver({ 'new.txt': 'new\n' });
   await adoptNow(f, target);

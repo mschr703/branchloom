@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { adoptedColumn } from '../shared/adopted-column';
+import { isTodoColumn } from '../shared/queue-route';
 import { finishedColumnName } from '../shared/review-destination';
 import type { CollaborativeTeamBoard, TeamRemoteClient } from './team-remote-client';
 
@@ -31,14 +32,17 @@ export async function finishAdoptedCard(remote: Remote, scope: AdoptionScope, ca
 }
 
 /**
- * The result is out of the project again, so the card goes back to where it was before it was finished. Returns that column, or `null` when
- * the card stays: somebody moved it since, or an agent would start there by itself.
+ * The result is out of the project again, so the card goes back to where it was before it was finished. If it stood among the finished ones
+ * already, or nobody noted where it came from, it goes to the last open column before them. Returns that column, or `null` when the card
+ * stays: somebody moved it since, or an agent would start there by itself.
  */
 export async function reopenCard(remote: Remote, scope: AdoptionScope, cardId: string, way: { from: string; to: string } | null): Promise<string | null> {
   try {
-    if (!way || way.from === way.to) return null;
-    const { columns, cards } = await read(remote, scope), card = cards.find(item => item.id === cardId), target = columns.find(column => column.id === way.from);
-    if (!card || !target || target.startsAgent || held(card) || card.columnId !== way.to) return null;
+    const { columns, cards } = await read(remote, scope), card = cards.find(item => item.id === cardId), here = columns.findIndex(column => column.id === card?.columnId);
+    if (!card || here < 0 || held(card) || way && card.columnId !== way.to) return null;
+    const target = way && way.from !== way.to ? columns.find(column => column.id === way.from)
+      : finishedColumnName(columns[here]!.name) ? columns.slice(0, here).filter(column => !column.startsAgent && !isTodoColumn(column) && !finishedColumnName(column.name)).at(-1) : undefined;
+    if (!target || target.startsAgent) return null;
     await remote.moveCard({ workspaceId: scope.workspaceId, projectId: scope.projectId, cardId, columnId: target.id, expectedRevision: card.revision, mutationId: randomUUID(), expectedAutoStart: false });
     return target.name;
   } catch { return null; }
