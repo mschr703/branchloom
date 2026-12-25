@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { claudeFailures } from '../shared/claude-failures';
 import type { AgentPreset, ColumnEffort } from '../shared/types';
@@ -19,23 +19,27 @@ export function adviceLauncher({ kind, command }: Pick<AgentPreset, 'kind' | 'co
 
 /** One read-only call in an empty folder outside of the project. The start options of the profile may loosen permissions, so they never go along. */
 export function adviceCall(agent: Pick<AgentPreset, 'kind' | 'model'>, launcher: AgentLauncher, cwd: string, schema: object,
-  settings: { model: string | null; effort: ColumnEffort | null }): PlannerInvocation {
+  settings: { model: string | null; effort: ColumnEffort | null }, /** Names of pictures in this folder. */ pictures: readonly string[] = []): PlannerInvocation {
   const { executable, prefixArgs } = launcher, { effort } = settings, model = settings.model ?? agent.model;
   const outputPath = join(cwd, 'reply.json');
-  if (agent.kind === 'claude') return { executable, cwd, outputPath, claude: { patient: effort === 'xhigh' || effort === 'max' },
+  if (agent.kind === 'claude') return { executable, cwd, outputPath, claude: { patient: effort === 'xhigh' || effort === 'max' }, ...(pictures.length && { pictures }),
     args: [...prefixArgs, ...claudeArguments(ADVISER_ROLE, schema, model, effort)] };
   const schemaPath = join(cwd, 'schema.json');
   writeFileSync(schemaPath, JSON.stringify(schema));
   return { executable, cwd, outputPath, args: [...prefixArgs, ...codexPackagedArgs(launcher, agent), 'exec', '--ignore-user-config', '--ephemeral',
-    '--sandbox', 'read-only', '--skip-git-repo-check', '--output-schema', schemaPath, '--output-last-message', outputPath,
+    // The option takes everything up to the next flag, so another one has to follow.
+    ...(pictures.length ? ['--image', pictures.join(',')] : []), '--sandbox', 'read-only', '--skip-git-repo-check', '--output-schema', schemaPath, '--output-last-message', outputPath,
     ...(model ? ['--model', model] : []), ...(effort ? ['--config', `model_reasoning_effort="${effort}"`] : []), '-'] };
 }
 
 /** Leaves the answer in the same file as Codex, so that every place checks it in the same way. */
-export async function adviseWithClaude({ executable, args, cwd, outputPath, stdin = '' }: PlannerInvocation, limit: number): Promise<void> {
+export async function adviseWithClaude({ executable, args, cwd, outputPath, stdin = '', pictures = [] }: PlannerInvocation, limit: number): Promise<void> {
   const call = beginModelCall();
   try {
-    const child = new CodexPipeProcess(executable, args, { cwd, env: claudeEnvironment(), stdin: claudeMessage([{ type: 'text', text: stdin }]) });
+    const child = new CodexPipeProcess(executable, args, { cwd, env: claudeEnvironment(), stdin: claudeMessage([
+      ...pictures.flatMap((name, index) => [{ type: 'text', text: `P${index + 1}` },
+        { type: 'image', source: { type: 'base64', media_type: name.endsWith('.png') ? 'image/png' : 'image/jpeg', data: readFileSync(join(cwd, name)).toString('base64') } }]),
+      { type: 'text', text: stdin }]) });
     const { value, tokens } = await receiveClaude(child, { signal: new AbortController().signal, limit, waiting: true, validate: answer => answer });
     writeFileSync(outputPath, JSON.stringify(value));
     call.end(true, tokens);

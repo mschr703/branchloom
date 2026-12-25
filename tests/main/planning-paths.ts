@@ -7,6 +7,7 @@ import { expect, onTestFinished } from 'vitest';
 import { brainstormIdeas } from '../../src/main/brainstorm';
 import { discussDesign } from '../../src/main/design-discussion';
 import { DevEnvironmentRunner } from '../../src/main/dev-environment';
+import { askForCards, ownBoard } from '../../src/main/feedback-cards';
 import { GuidedDevEnvironment } from '../../src/main/guided-dev-environment';
 import { discussIdea, discussIdeaSelection, previewIdeaSelection, saveIdea } from '../../src/main/ideas';
 import { discussProject } from '../../src/main/project-chat';
@@ -77,6 +78,10 @@ export const planningPaths: Record<string, (f: Fixture, execute: PlannerExecutor
   'wireframe-proposal.ts': local(({ store, projectId, cardId }, execute) => proposeCardWireframe(store, { projectId, cardId }, execute)),
   'design-discussion.ts': local(({ store, projectId }, execute) => discussDesign(store, { projectId, expectedRevision: 0, workspaceId: null, draft: { text: 'Hell.', requestScreenshot: false }, question: 'Was passt?' }, execute)),
   'guided-dev-environment.ts': local(({ store, projectId, cardId }, execute) => new GuidedDevEnvironment(store, new DevEnvironmentRunner(store), execute).advise({ projectId, cardId })),
+  'feedback-cards.ts': async ({ store, projectId, agentId, model, effort }, execute) => {
+    const round = { id: randomUUID(), scope: { projectId }, startedAt: '', spokenMs: 2_000, ended: true, interrupted: false, readerId: agentId, language: 'de', waiting: 0, pieces: [{ id: 1, at: 0, until: 2_000, text: 'Das Menü ist zu klein.' }], pictures: [] };
+    return askForCards({ round, project: ownBoard(store, projectId, round), agent: store.agent(agentId), settings: { model, effort }, pictures: [] }, execute);
+  },
   'team-manager-brief.ts': shared(({ store, scope }, execute) => createTeamManagerBrief(store, scope, execute)),
   'team-manager-relations.ts': shared(({ store, scope, workspaceId, agentId, revision }, execute) => suggestManagerRelations(store, { ...scope, workspaceId, expectedManagerId: agentId, expectedManagerRevision: revision }, execute)),
   'team-manager-replies.ts': shared(({ store, scope }, execute) => requestTeamManagerReply(store, { ...scope, mutationId: randomUUID(), question: 'Was fehlt noch?',

@@ -19,6 +19,8 @@ export const startPhrases = phraseBook({
   Titel: ['Title', 'Titre', '标题', 'Название'],
   'Bereich und Labels': ['Area and labels', 'Domaine et étiquettes', '领域和标签', 'Область и метки'],
   Beschreibung: ['Description', 'Description de la carte', '描述', 'Описание'],
+  'Bilder vom Testen': ['Pictures from testing', 'Images des essais', '测试时的图片', 'Снимки при проверке'],
+  '{0} {0|Bild|Bilder}': ['{0} {0|picture|pictures}', '{0} {0|image|images}', '{0} 张图片', '{0} {0|снимок|снимка|снимков}'],
   'Frühere Nachrichten': ['Earlier messages', 'Messages précédents', '之前的消息', 'Прежние сообщения'],
   'Dein Text für diesen Start': ['Your text for this start', 'Votre texte pour ce lancement', '你为本次启动写的内容', 'Ваш текст для этого запуска'],
   Abnahmekriterien: ['Acceptance criteria', 'Critères d’acceptation', '验收标准', 'Критерии приёмки'],
@@ -95,7 +97,7 @@ export const startPhrases = phraseBook({
 });
 
 type Key = keyof typeof startPhrases.book;
-const names = { title: 'Titel', area: 'Bereich und Labels', description: 'Beschreibung', conversation: 'Frühere Nachrichten', 'own-task': 'Dein Text für diesen Start',
+const names = { title: 'Titel', area: 'Bereich und Labels', description: 'Beschreibung', pictures: 'Bilder vom Testen', conversation: 'Frühere Nachrichten', 'own-task': 'Dein Text für diesen Start',
   criteria: 'Abnahmekriterien', stage: 'Schritt im Workflow', rework: 'Punkte der Prüfung', 'team-answer': 'Antwort aus dem Team-Chat', 'next-step': 'Geplanter Schritt', split: 'Teil einer größeren Karte',
   predecessors: 'Ergebnisse der Vorgängerkarten', 'missing-code': 'Fehlender Code', previous: 'Früherer Lauf dieser Karte', change: 'Grund der Änderung',
   handoff: 'Übergabe vom letzten Agenten', findings: 'Offene Befunde', answers: 'Deine Antworten', references: 'Dateien, Ordner und Links', rules: 'Projektregeln',
@@ -103,7 +105,7 @@ const names = { title: 'Titel', area: 'Bereich und Labels', description: 'Beschr
   whiteboard: 'Notizen vom Whiteboard', memory: 'Auszüge aus Memory', team: 'Absprachen im Team', review: 'Änderungen zum Prüfen', tools: 'Hinweise zu Werkzeugen', report: 'Bitte um eine Übergabe',
 } as const satisfies Record<StartPartId, Key>;
 /** These say how much there is. Title, description and text of the person count as the task. */
-const counted = { criteria: '{0} {0|Kriterium|Kriterien}', predecessors: '{0} {0|Vorgängerkarte|Vorgängerkarten}', references: '{0} {0|Datei oder Link|Dateien oder Links}', findings: '{0} {0|offener Befund|offene Befunde}',
+const counted = { pictures: '{0} {0|Bild|Bilder}', criteria: '{0} {0|Kriterium|Kriterien}', predecessors: '{0} {0|Vorgängerkarte|Vorgängerkarten}', references: '{0} {0|Datei oder Link|Dateien oder Links}', findings: '{0} {0|offener Befund|offene Befunde}',
   answers: '{0} {0|Antwort|Antworten} von dir', rules: '{0} {0|Projektregel|Projektregeln}', memory: '{0} {0|Auszug|Auszüge} aus Memory',
   skills: '{0} {0|Skill|Skills}',
 } as const satisfies Partial<Record<StartPartId, Key>>;

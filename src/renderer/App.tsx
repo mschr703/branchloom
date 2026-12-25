@@ -34,6 +34,7 @@ import { ProjectCalendarView, TeamProjectCalendarView } from './components/Proje
 import { CommandTerminalView } from './components/CommandTerminalView';
 import { TerminalLauncher } from './components/TerminalLauncher';
 import { QuickPrompts, type PromptRun } from './components/QuickPrompts';
+import { FeedbackRound, FeedbackRoundEntry } from './components/FeedbackRound';
 import { MilestonesView } from './components/MilestonesView';
 import { SearchPalette, TeamSearchPalette } from './components/SearchPalette';
 import { ActivityView } from './components/ActivityView';
@@ -110,6 +111,7 @@ import { CardChatLayout, useChatPlacement } from './components/useChatPlacement'
 import './first-run.css';
 import { comboLabel } from './shortcut-language';
 import { appShortcut, useShortcuts } from './shortcuts';
+import { queueTakesFrom } from '../shared/queue-route';
 import { ShortcutKeys } from './components/ShortcutKeys';
 import { ViewBoundary } from './components/ViewBoundary';
 import { Dictation } from './components/Dictation';
@@ -181,6 +183,7 @@ export function App() {
     return guards.current[currentView.current]?.() ?? true;
   }, []);
   const [extensionsOpen, setExtensionsOpen] = useState(false);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [projectDetailsOpen, setProjectDetailsOpen] = useState(false);
   const [deviceRunsOpen, setDeviceRunsOpen] = useState(false);
   const [libraryTarget, setLibraryTarget] = useState<LibraryTarget>();
@@ -1190,6 +1193,9 @@ export function App() {
       .map(item => ({ key: item.id, cardId: item.cardId, sessionId: item.source === 'local' ? item.sessionId : undefined, runId: item.runId,
         agent: item.agentName, card: item.cardTitle }))}
     onManager={openPrivatePrompt} onRun={openRunPrompt} /> : null;
+  const feedbackScope = remoteBoard ? accessLost ? undefined : extensionProject : localSnapshot ? { projectId: localSnapshot.project.id } : undefined;
+  const feedbackColumns = localSnapshot && [...localSnapshot.columns].sort((a, b) => a.position - b.position)
+    .map(column => ({ id: column.id, name: column.name, starts: column.autoStart || queueTakesFrom(localSnapshot.queue.state, column) }));
   const settings = { language, onLanguageChange: setLanguage, theme, onThemeChange: setTheme, onNavigate: setView, initialSection: settingsTarget.section };
   const common = {
     // The persistent chat host below also holds unsent messages while docked.
@@ -1434,6 +1440,8 @@ export function App() {
             }} />
           {selectedProject && <TerminalLauncher language={language} projectId={projectId} shared={remoteBoard}
             current={view === 'terminal' && !resultPage} disabled={accessLost} onOpen={() => setView('terminal')} />}
+          {feedbackScope && <FeedbackRound key={'feedback:' + pageKey} scope={feedbackScope} columns={feedbackColumns ?? undefined} disabled={teamEntryBusy} open={feedbackOpen} onOpen={setFeedbackOpen} onOpenCard={openFeedCard}
+            onVoiceSettings={() => openSettings('voice')} onCreated={message => { setNotice(message); setTeamEpoch(value => value + 1); void refresh().catch(reason => setError(messageOf(reason))); }} />}
           {quickPrompts(false)}
           <HeaderTools language={language} active={!!selectedProject}>
             {selectedProject && <>
@@ -1444,6 +1452,7 @@ export function App() {
               {projectProfile && <ProjectDetailsButton className="mobile-extensions" size={17} editable={canChangeProfile} onOpen={() => setProjectDetailsOpen(true)} />}
               <button type="button" className="mobile-extensions" onClick={() => setExtensionsOpen(true)}><Puzzle size={17} aria-hidden />{extensionsLabel[language]}<MissingExtensions shared={sharedExtensions} language={language} /></button>
               <button type="button" className="mobile-extensions" onClick={() => setDeviceRunsOpen(true)}><MonitorPlay size={17} aria-hidden />{deviceRunCopy(language).title}</button>
+              {feedbackScope && <FeedbackRoundEntry disabled={teamEntryBusy} onOpen={() => setFeedbackOpen(true)} />}
             </>}
             <button className="icon-button" type="button" title={ui('settings')} aria-label={ui('settings')} disabled={teamEntryBusy} aria-current={view === 'settings' ? 'page' : undefined} onClick={() => openSettings()}><Settings2 size={17} aria-hidden="true" />{selectedProject && ui('settings')}</button>
             <button className="icon-button theme-toggle" type="button" title={ui(themeColorScheme(theme) === 'dark' ? 'lightMode' : 'darkMode')} aria-label={ui(themeColorScheme(theme) === 'dark' ? 'lightMode' : 'darkMode')} onClick={toggleTheme}>{themeColorScheme(theme) === 'dark' ? <Sun size={17} aria-hidden="true" /> : <Moon size={17} aria-hidden="true" />}{selectedProject && ui(themeColorScheme(theme) === 'dark' ? 'lightMode' : 'darkMode')}</button>

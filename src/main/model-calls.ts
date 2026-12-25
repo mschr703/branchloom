@@ -9,7 +9,7 @@ const purposes: Record<string, ModelCallPurpose> = {
   discussProject: 'manager', startDeviceManager: 'manager', deviceManagerFollowup: 'manager', cloudPrivateChat: 'manager',
   requestTeamManagerReply: 'manager', teamManagerBrief: 'manager', teamManagerCoordination: 'manager', answerTeamManagerQuestion: 'manager', managerWatch: 'manager',
   proposeWorkflow: 'planning', proposeReviewedWorkflow: 'planning', reviseReviewedPlan: 'planning', suggestWorkflowPlan: 'planning',
-  projectPlanning: 'planning', discussTaskDraft: 'planning', proposeCriteria: 'planning',
+  projectPlanning: 'planning', discussTaskDraft: 'planning', proposeCriteria: 'planning', feedbackRound: 'planning',
   brainstormIdeas: 'ideas', discussIdea: 'ideas', discussIdeaSelection: 'ideas',
   discussWhiteboardSelection: 'whiteboard', discussTeamWhiteboardSelection: 'whiteboard', discussWhiteboardLevel: 'whiteboard', discussTeamWhiteboardLevel: 'whiteboard',
   discussDesign: 'design', discussTeamDesign: 'design', proposeCardWireframe: 'design',

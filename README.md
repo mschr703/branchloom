@@ -70,7 +70,7 @@ Link a field note to the offline map and to the relevant Git commit. Follow thos
 
 | When you want to… | Try |
 | --- | --- |
-| Collect requests | [Ideas](docs/IDEAS.md), selected [Trello imports](docs/IMPORT.md), attachments and optional [voice input](docs/VOICE.md). |
+| Collect requests | [Ideas](docs/IDEAS.md), selected [Trello imports](docs/IMPORT.md), attachments, optional [voice input](docs/VOICE.md) and [feedback rounds](docs/FEEDBACK_ROUND.md): talk while you test your app, take pictures and turn both into cards. |
 | Plan a release | [Calendar](docs/CALENDAR.md), milestones, labels, priorities, task splits, dependencies and [bulk updates](docs/BULK_BOARD.md). |
 | Work on independent changes | [Parallel runs](docs/PARALLEL_RUNS.md), per-card development environments, a project terminal and a [conflict check](docs/CONFLICT_RADAR.md). |
 | Automate a repeatable sequence | [Workflow steps](docs/WORKFLOW_STEPS.md), optional time-limited [queues](docs/QUEUE.md) and explicit approval points. |

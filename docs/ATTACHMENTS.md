@@ -6,4 +6,6 @@ In einer Karte unter **Dateien → Datei verknüpfen** wählst du eine oder mehr
 
 Anhänge werden nicht automatisch gelesen, in Agentenprompts eingefügt oder mit Workflows verarbeitet. Die Dateiverweise bleiben lokal auf diesem Gerät; das JSON-[Projektpaket](PROJECT_PACKAGE.md) und das öffentliche Repository enthalten sie nicht. Ein Agent mit Zugriff auf den Projektordner kann Dateien dort unabhängig von dieser Anhangsfunktion lesen.
 
+Bilder aus einer [Feedback-Runde](FEEDBACK_ROUND.md#was-der-agent-an-der-karte-bekommt) sind keine Anhänge. Sie stehen an der Karte für sich, und der Agent bekommt sie beim Start.
+
 Liegt ein Anhang innerhalb des Kartenprojekts, kannst du seinen Namen in **Kontextbezüge** ziehen oder **Als Kontext vorbereiten** wählen. Das füllt nach erneuter Pfadprüfung nur den [Kontextentwurf](CARD_CONTEXT.md); gespeichert wird er mit **Bezug hinzufügen**. Außerhalb liegende Anhänge bleiben normale Anhänge.

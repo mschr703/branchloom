@@ -112,7 +112,9 @@ import { installWhiteboardFreeLines } from './whiteboard-lines';
 import { installHiddenWhiteboardCards } from './whiteboard-hidden-cards';
 import { installReviewComments } from './diff-review';
 import { criteriaCounts, installCardAcceptance } from './card-acceptance';
+import { installCardFeedback } from './card-feedback';
 import { installCriteriaProposals } from './criteria-proposals';
+import { installFeedbackRounds } from './feedback-rounds';
 import { heldManagerCards, installManagerActions, managerCards, managerGaps } from './manager-action-store';
 import { shownManagerCardAgent } from './manager-card-agent';
 import { installManagerWatch } from './manager-watch-store';
@@ -400,6 +402,8 @@ export class StudioStore {
     installBugReplay(this.db);
     installQaCoverage(this.db);
     installCardAcceptance(this.db);
+    installFeedbackRounds(this.db);
+    installCardFeedback(this.db);
     installCriteriaProposals(this.db);
     installManagerWatch(this.db);
     installManagerActions(this.db);

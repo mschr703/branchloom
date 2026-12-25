@@ -30,6 +30,7 @@ export const comboLabel = (combo: Combo, language: LanguagePreference) => comboP
 const open = line('{view} öffnen', 'Open {view}', 'Ouvrir : {view}', '打开{view}', 'Открыть: {view}');
 const titles: Record<Exclude<ShortcutId, `open:${string}`>, Record<LanguagePreference, string>> = {
   search: line('Im Projekt suchen', 'Search the project', 'Rechercher dans le projet', '在项目中搜索', 'Поиск по проекту'),
+  feedbackPhoto: line('Bild aufnehmen, während eine Feedback-Runde läuft', 'Take a picture while a feedback round is running', 'Prendre une image pendant un tour de retours', '在反馈记录进行时截图', 'Сделать снимок во время сбора отзывов'),
   moveCard: line('Karte in eine andere Spalte verschieben', 'Move card to another column', 'Déplacer la carte vers une autre colonne', '将卡片移到其他列', 'Переместить карточку в другой столбец'),
   send: line('Nachricht senden oder Auswahl bestätigen', 'Send message or confirm selection', 'Envoyer le message ou confirmer la sélection', '发送消息或确认选择', 'Отправить сообщение или подтвердить выбор'),
   dictate: line('Diktieren, solange die Taste gedrückt ist', 'Dictate while the key is held down', 'Dicter tant que la touche est maintenue', '按住按键时听写', 'Диктовать, пока клавиша нажата'),

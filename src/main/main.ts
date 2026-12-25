@@ -85,6 +85,9 @@ import { ProjectPlanningService } from './project-planning-service';
 import { PersonalPrompts } from './personal-prompts';
 import { desktopTeamPrompts } from './team-prompts-desktop';
 import { savedSkillCatalog, startSkills } from './agent-skills';
+import { startPictures, sweepCardPictures } from './card-feedback';
+import { startFeedback } from './feedback-app';
+import type { FeedbackService } from './feedback-service';
 import { ProjectExtensions } from './project-extensions';
 import { SkillService } from './skill-service';
 import { projectChatSettings, requireProjectRecipient } from './project-chat-recipient';
@@ -380,6 +383,7 @@ let answerPauseMonitor: AnswerPauseMonitor | null = null;
 let usageLimitMonitor: UsageLimitMonitor | null = null;
 let leftoverMonitor: LeftoverMonitor | null = null;
 let browser: StudioBrowser | null = null;
+let feedback: FeedbackService | null = null;
 let designInspector: DesignInspector | null = null;
 let trelloSignIn: TrelloSignIn | null = null;
 let agentCardMetadataBridge: AgentCardMetadataBridge | null = null;
@@ -1267,11 +1271,12 @@ function installIpc(): void {
       const team = { workspaceId: input.workspaceId, expectedMemberId: actor.memberId };
       if (agent) await projectExtensions.beforeStart({ ...team, projectId: input.projectId });
       const skills = agent && !correction && !follow ? startSkills(db, { projectId: input.projectId, team }, agent, true) : undefined;
+      const pictures = agent ? startPictures(db, input, agent.kind) : undefined;
       const knowledge = input.knowledge && !correction && !follow
         ? await chosenRunKnowledge(teamRemoteClient, selectionScope, input.cardId, input.knowledge) : '';
       const chatTitle = own && agent && !input.workflowStep ? await teamChatAgent.concerns({ ...input, memberId: actor.memberId }, input.cardId) : null;
       let report: ChatReport | null = null;
-      const result = await runTeamMemberWorker({ remote: teamRemoteClient, correction, follow, rework, roleContext, skills, ...(chatTitle && { chat: true as const, onReport: said => { report = said; } }), knowledge, knowledgeSources: input.knowledge, leaveOut: input.leaveOut,
+      const result = await runTeamMemberWorker({ remote: teamRemoteClient, correction, follow, rework, roleContext, skills, pictures, ...(chatTitle && { chat: true as const, onReport: said => { report = said; } }), knowledge, knowledgeSources: input.knowledge, leaveOut: input.leaveOut,
         onStartPackage: (run, receipt) => recordLocalTeamStart(db, run, receipt),
         ...(selected && { repository:selected.repo }),
         ...(!selected && input.allowSupplements === true && { allowSupplements: true, supplements }),
@@ -1943,7 +1948,7 @@ function installIpc(): void {
   bind('localCardTrash', (input: Parameters<StudioAPI['localCardTrash']>[0]) => {
     const result = localCardTrash(db, input);
     if (input.action !== 'list') queueEngine.onBoardChanged(result.projectId);
-    if (input.action === 'purge') cardFiles.sweep(0);
+    if (input.action === 'purge') { cardFiles.sweep(0); sweepCardPictures(db); }
     return result;
   });
   bind('teamCardReferences', ({ request, ...scope }: Parameters<StudioAPI['teamCardReferences']>[0]) =>
@@ -2668,6 +2673,12 @@ function installIpc(): void {
   const speech = startSpeech({ locked: () => tellWindow('studio:device-locked'), setup: setup => tellWindow('studio:speech-setup', setup) },
     testProfile ? join(app.getPath('userData'), 'speech-models') : undefined);
   app.once('will-quit', () => speech.dispose());
+  feedback = startFeedback({ store: db, remote: teamRemoteClient, speech, window: () => window, tell: tellWindow, boardChanged: projectId => queueEngine.onBoardChanged(projectId) });
+  bind('feedbackRound', (input: Parameters<StudioAPI['feedbackRound']>[0]) => feedback!.handle(input));
+  bind('createFeedbackCards', (input: Parameters<StudioAPI['createFeedbackCards']>[0]) => feedback!.create(input));
+  bind('feedbackPicture', (input: Parameters<StudioAPI['feedbackPicture']>[0]) => feedback!.picture(input));
+  bind('cardFeedback', (input: Parameters<StudioAPI['cardFeedback']>[0]) => feedback!.cardPictures(input));
+  bind('removeCardFeedbackPicture', (input: Parameters<StudioAPI['removeCardFeedbackPicture']>[0]) => feedback!.removeCardPicture(input));
   bind('speechSetup', () => speech.setup());
   bind('loadSpeechModel', speech.load);
   bind('cancelSpeechModel', speech.cancel);
@@ -3649,6 +3660,8 @@ function createWindow(): void {
   if (!smoke && process.platform !== 'darwin') window.on('close', event => { if (!appClosing.mayClose()) event.preventDefault(); });
   // Windows is shutting down and waits for nobody.
   window.on('session-end', () => appClosing.allow());
+  // The bar of a feedback round is a window too and would keep the app open. What was said so far is saved.
+  window.on('closed', () => feedback?.recorder.dispose());
   // The page sets its own title. The window of a test profile must stay recognizable beside the usual one.
   if (testProfile) window.on('page-title-updated', event => event.preventDefault());
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));

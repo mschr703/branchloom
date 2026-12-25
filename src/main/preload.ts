@@ -912,6 +912,16 @@ const studio: StudioAPI = {
   exportMemoryVault: (projectId) => invoke('exportMemoryVault', projectId),
   previewMemoryVaultImport: (projectId) => invoke('previewMemoryVaultImport', projectId),
   acceptMemoryVaultImport: (input) => invoke('acceptMemoryVaultImport', input),
+  feedbackRound: (input) => invoke('feedbackRound', input),
+  createFeedbackCards: (input) => invoke('createFeedbackCards', input),
+  feedbackPicture: (input) => invoke('feedbackPicture', input),
+  cardFeedback: (input) => invoke('cardFeedback', input),
+  removeCardFeedbackPicture: (input) => invoke('removeCardFeedbackPicture', input),
+  onFeedbackRound: (callback) => {
+    const listener = () => callback();
+    ipcRenderer.on('studio:feedback-round', listener);
+    return () => ipcRenderer.removeListener('studio:feedback-round', listener);
+  },
   speechSetup: () => invoke('speechSetup'),
   loadSpeechModel: (id) => invoke('loadSpeechModel', id),
   cancelSpeechModel: (id) => invoke('cancelSpeechModel', id),

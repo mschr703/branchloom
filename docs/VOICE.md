@@ -27,6 +27,8 @@ Die Modelle bietet das Projekt [sherpa-onnx](https://github.com/k2-fsa/sherpa-on
 
 Das Modell bleibt nach einem Diktat zwei Minuten im Arbeitsspeicher, damit das nächste schneller geht. Danach beendet Branchloom den Prozess.
 
+Dasselbe Modell schreibt in einer [Feedback-Runde](FEEDBACK_ROUND.md) mit, während du deine App benutzt.
+
 ### Wie gut die Modelle erkennen
 
 Gemessen unter Linux mit zehn Sätzen je Sprache aus zwei **künstlichen Stimmen**, für Chinesisch aus einer. Das zeigt den Unterschied zwischen den Modellen, nicht die Güte mit echten Menschen, echtem Mikrofon oder Nebengeräuschen.

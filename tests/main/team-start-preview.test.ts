@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import * as launchers from '../../src/main/agent-launcher';
 import { saveSharedSkills, saveSkillText, startSkills } from '../../src/main/agent-skills';
+import { givePictures, startPictures } from '../../src/main/card-feedback';
 import { createCardCriterion } from '../../src/main/card-acceptance';
 import { MEMBER_COMMANDS_NOTE, setClaudeCommands } from '../../src/main/claude-commands';
 import { setProjectStudio, studioNote } from '../../src/main/roblox-studio';
@@ -40,7 +41,7 @@ require('node:fs').writeFileSync('preise.txt', '1');`);
     expectedRevision: f.store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').pluck().get(f.card.id) as number });
   const remote = f.client(f.editor);
   const preview = (more?: Partial<MemberStartRequest>, who = remote) => previewMemberStart(device, who, request(more), async () => undefined, async () => checkoutPath);
-  const run = async (more?: Partial<MemberStartRequest>, own: Partial<Pick<TeamMemberWorkerInput, 'agent' | 'skills'>> = {}) => {
+  const run = async (more?: Partial<MemberStartRequest>, own: Partial<Pick<TeamMemberWorkerInput, 'agent' | 'skills' | 'pictures'>> = {}) => {
     const { agentId: _agent, expectedMemberId: _member, knowledge: _knowledge, allowSupplements: _supplement, ...input } = request(more);
     const result = await runTeamMemberWorker({ ...input, remote, deviceId: randomUUID(), mutationId: randomUUID(), checkoutPath, worktreeBase: join(root, 'worktrees'), agent, ...own });
     return { result, text: readFileSync(received, 'utf8'), args: JSON.parse(readFileSync(`${received}.json`, 'utf8')) as string[] };
@@ -85,6 +86,22 @@ it('shows and hands over the skills of the project, for a program that can read 
   expect(shown!.text).toContain('- Contrast: Use when choosing colours. →');
   expect(started.args[started.args.indexOf('-p') + 1]).toBe(shown!.text);
   expect(started.args).toEqual(expect.arrayContaining(skills.args));
+}, 30_000);
+
+it('shows and hands over the pictures of a feedback round that lie on this device', async () => {
+  const f = await fixture(), scope = { cardId: f.card.id, workspaceId: f.scope.workspaceId }, picture = join(tmpdir(), `synthetic-${randomUUID()}.png`);
+  writeFileSync(picture, 'synthetic picture'); onTestFinished(() => rmSync(picture, { force: true }));
+  givePictures(f.device, scope, [{ path: picture, said: 'Die soll größer sein.', marked: true, takenAt: '2026-12-25T00:00:00.000Z' }]);
+  const claude = f.device.saveAgent({ ...f.agent, id: undefined, kind: 'claude' }), pictures = startPictures(f.device, scope, 'claude');
+  vi.spyOn(launchers, 'resolveAgentLauncher').mockReturnValue({ executable: process.execPath, prefixArgs: f.agent.args.slice(0, 1) });
+  onTestFinished(() => { vi.restoreAllMocks(); });
+  const shown = await f.preview({ agentId: claude.id }), started = await f.run({ agentId: claude.id }, { agent: claude, pictures });
+  expect(shown!.parts.find(({ id }) => id === 'pictures')).toMatchObject({ count: 1 });
+  expect(shown!.text).toMatch(/\.png \(with a mark\): “Die soll größer sein\.”/u);
+  expect(started.args[started.args.indexOf('-p') + 1]).toBe(shown!.text);
+  expect(started.args).toEqual(expect.arrayContaining(pictures.args));
+  // The same card on another team, or without pictures, says nothing about them.
+  expect(startPictures(f.device, { cardId: f.card.id }, 'claude')).toEqual({ part: null, args: [] });
 }, 30_000);
 
 it('refuses a preview for a member without the right to start agents and for an outdated card', async () => {

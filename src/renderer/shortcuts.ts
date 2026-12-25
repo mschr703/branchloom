@@ -7,7 +7,7 @@ export type ShortcutArea = 'app' | 'board' | 'text' | 'terminal' | 'whiteboard';
 
 export const shortcutViews = ['board', 'ideas', 'whiteboard', 'workflows', 'calendar', 'chat', 'team', 'decisions', 'memory', 'design',
   'agents', 'terminal', 'browser', 'settings'] as const satisfies readonly View[];
-export type ShortcutId = 'search' | `open:${typeof shortcutViews[number]}` | 'moveCard' | 'send' | 'dictate' | 'linkNote' | 'leaveTerminal'
+export type ShortcutId = 'search' | `open:${typeof shortcutViews[number]}` | 'moveCard' | 'send' | 'dictate' | 'linkNote' | 'leaveTerminal' | 'feedbackPhoto'
   | `wb:${'selectAll' | 'fit' | 'note' | 'text' | 'column' | 'list' | 'line' | 'connect' | 'undo' | 'redo' | 'full' | 'help'}`;
 
 interface Shortcut {
@@ -23,10 +23,12 @@ interface Shortcut {
 }
 const whiteboard = (id: ShortcutId, ...keys: Combo[]): Shortcut => ({ id, area: 'whiteboard', keys });
 
-/** Every new action starts without a key. An update must not give a known key a new meaning. */
+/** Every new action starts without a key. An update must not give a known key a new meaning.
+ * The photo has one because it only works while a feedback round runs, and a game leaves no other way to press a button. */
 const table: Shortcut[] = [
   { id: 'search', area: 'app', keys: ['Mod+K'] },
   ...shortcutViews.map((view): Shortcut => ({ id: `open:${view}`, area: 'app', keys: [] })),
+  { id: 'feedbackPhoto', area: 'app', keys: ['F4'] },
   { id: 'moveCard', area: 'board', keys: ['M'] },
   { id: 'send', area: 'text', keys: ['Mod+Enter'] },
   { id: 'dictate', area: 'text', keys: [], hold: true },
@@ -188,7 +190,8 @@ export function isMouseShortcut(id: ShortcutId, event: Pick<MouseEvent, 'button'
 /** The app-wide action of a key press, unless a field already used the key or a terminal owns it. */
 export function appShortcut(event: KeyboardEvent): ShortcutId | null {
   if (event.defaultPrevented || event.target instanceof Element && event.target.closest('.xterm')) return null;
-  return table.find(entry => entry.area === 'app' && isShortcut(entry.id, event))?.id ?? null;
+  // The running round listens to its key itself, on the whole computer.
+  return table.find(entry => entry.area === 'app' && entry.id !== 'feedbackPhoto' && isShortcut(entry.id, event))?.id ?? null;
 }
 
 /** For aria-keyshortcuts. Screen readers know both spellings of the main modifier. */

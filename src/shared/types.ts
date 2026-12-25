@@ -1148,6 +1148,13 @@ export interface StudioAPI {
   previewMemoryVaultImport(projectId: string): Promise<MemoryVaultImportPreview | null>;
   acceptMemoryVaultImport(input: { projectId: string; token: string; keys: string[] }): Promise<MemoryVaultImportResult>;
   /** The speech models on this device. Only `loadSpeechModel` downloads anything. */
+  feedbackRound(input: import('./feedback-round').FeedbackCall): Promise<import('./feedback-round').FeedbackView>;
+  createFeedbackCards(input: import('./feedback-round').FeedbackCardsInput): Promise<import('./feedback-round').FeedbackCardsResult>;
+  /** A picture of an open round or of a card. */
+  feedbackPicture(input: { roundId: string; pictureId: string } | (import('./feedback-round').CardFeedbackScope & { pictureId: string })): Promise<Uint8Array>;
+  cardFeedback(input: import('./feedback-round').CardFeedbackScope): Promise<import('./feedback-round').CardFeedbackPicture[]>;
+  removeCardFeedbackPicture(input: import('./feedback-round').CardFeedbackScope & { pictureId: string }): Promise<import('./feedback-round').CardFeedbackPicture[]>;
+  onFeedbackRound(callback: () => void): () => void;
   speechSetup(): Promise<import('./speech-models').SpeechSetup>;
   loadSpeechModel(id: import('./speech-models').SpeechModelId): Promise<void>;
   cancelSpeechModel(id: import('./speech-models').SpeechModelId): Promise<void>;

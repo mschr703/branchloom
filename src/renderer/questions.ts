@@ -3,7 +3,8 @@ import { closeQuestion } from '../shared/close-question';
 import { currentLanguage } from './language';
 import { questionText } from './question-text';
 
-function look(): QuestionLook {
+/** The colors of the app right now, for its small windows. */
+export function look(): QuestionLook {
   const root = document.documentElement, style = getComputedStyle(root);
   return Object.fromEntries([['dark', root.dataset.theme === 'dark'], ...LOOK.map(name => [name, style.getPropertyValue(`--${name}`).trim()])]) as QuestionLook;
 }

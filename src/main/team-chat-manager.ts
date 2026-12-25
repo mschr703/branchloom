@@ -41,7 +41,7 @@ interface PlannedCard { mutationId: string; columnId: string; title: string; des
 /** Everything that follows from one answer of the model. It is saved before the first step, so a restart ends it without asking again. */
 interface Plan { agent: string; reply: string; cards: PlannedCard[]; cited: { id: string; title: string }[]; mutationId: string; question: string | null; grant?: { assignmentId: string; assignmentRevision: number } }
 /** The server understood the command and does not want it. Repeating it changes nothing. */
-const refused = (reason: unknown) => reason instanceof Error && (/\(HTTP (?:400|404|409|413|422)\)/.test(reason.message) || [CARD_DETAILS_INVALID, CARD_DETAILS_PROTECTED, CARD_DETAILS_TOO_LARGE].includes(reason.message));
+export const refused = (reason: unknown) => reason instanceof Error && (/\(HTTP (?:400|404|409|413|422)\)/.test(reason.message) || [CARD_DETAILS_INVALID, CARD_DETAILS_PROTECTED, CARD_DETAILS_TOO_LARGE].includes(reason.message));
 
 export const CHAT_TURNS_PER_DAY = 150;
 const DAY = 86_400_000;
