@@ -28,8 +28,8 @@ export function commandRuns(output: string): CommandRun[] {
   return found;
 }
 
-/** The error that a run keeps running into, or null. The same command ending well once means that the agent got further. */
-export function repeatedError(output: string): string | null {
+/** The error that a run ran into last and how often it came back in a row. The same command ending well once means that the agent got further. */
+export function errorStreak(output: string): { error: string; times: number } | null {
   let last = '', failing = '', shown = '', times = 0;
   for (const { command, output: message, good } of commandRuns(output.slice(-TAIL))) {
     const text = steady(message.join('\n')).slice(-MAX_SIGNATURE);
@@ -40,7 +40,12 @@ export function repeatedError(output: string): string | null {
       shown = message.map(item => item.trim()).filter(Boolean).slice(0, 2).join(' ').slice(0, 240);
     }
   }
-  return times >= REPEATS ? shown : null;
+  return times ? { error: shown, times } : null;
+}
+/** The error that a run keeps running into, or null. */
+export function repeatedError(output: string): string | null {
+  const streak = errorStreak(output);
+  return streak && streak.times >= REPEATS ? streak.error : null;
 }
 
 /** Runs that work on their own until they end. */

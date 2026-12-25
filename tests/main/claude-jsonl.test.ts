@@ -200,6 +200,26 @@ describe('a card run with Claude Code', () => {
   });
 });
 
+it('knows the command a card run is waiting for, and nothing once the run has ended', async () => {
+  const { root, script } = standIn(''), go = join(root, 'go'), folder = join(root, 'garden');
+  mkdirSync(folder);
+  writeFileSync(script, `if (process.argv[2] === '--version') { console.log('2.1.357 (Claude Code)'); process.exit(0); }
+    process.stdout.write(${JSON.stringify(stream(start, says([tool('1', 'Bash', { command: 'npm run dev' })])))});
+    const timer = setInterval(() => { if (!require('node:fs').existsSync(${JSON.stringify(go)})) return; clearInterval(timer); process.stdout.write(${JSON.stringify(stream(gives('1', 'ready'), done()))}); }, 50);`);
+  vi.spyOn(launchers, 'resolveAgentLauncher').mockReturnValue({ executable: process.execPath, prefixArgs: [script] });
+  const store = new StudioStore(join(root, 'studio.sqlite'));
+  cleanup.push(() => store.close());
+  const project = store.createProject({ name: 'Garden', path: folder });
+  const agent = store.saveAgent({ name: 'Simulated Claude', kind: 'claude', command: 'claude', args: [], model: null, enabled: true });
+  const card = store.createCard({ projectId: project.id, columnId: store.snapshot(project.id).columns[0]!.id, title: 'Show harvest day' });
+  const runner = new SessionRunner(store, () => undefined), { id } = runner.start({ cardId: card.id, agentId: agent.id, mode: 'one-shot' });
+  cleanup.push(() => runner.dispose());
+  await vi.waitFor(() => expect(runner.lastSign(id)?.command?.command).toBe('npm run dev'), { interval: 50 });
+  writeFileSync(go, '');
+  await vi.waitFor(() => expect(store.session(id).state).toBe('exited'), { interval: 50 });
+  expect(runner.lastSign(id)).toBeNull();
+});
+
 describe('a team card run with Claude Code', () => {
   it('shows the account of the work and reports the figures to this device only', async () => {
     const { root, script } = standIn(stream(start, says([tool('1', 'Bash', { command: 'npm test' })]), gives('1', '12 passed'), done()));
@@ -223,5 +243,29 @@ describe('a team card run with Claude Code', () => {
     expect(shown).toBeLessThan(256 * 1024 + 20_000);
     expect(measured).toHaveBeenCalledWith({ inputTokens: 970, cachedInputTokens: 800, outputTokens: 45 }, expect.objectContaining({ reportedCost: .021 }));
     expect(answer).toHaveBeenCalledOnce();
+  });
+});
+
+describe('the command an agent waits for', () => {
+  const after = (...events: object[]) => run(start, ...events).output.openCommand()?.command ?? null;
+  const bash = (id: string, command: string) => says([tool(id, 'Bash', { command })]);
+  it('is open from its start until its result comes', () => {
+    expect(after()).toBeNull();
+    expect(after(bash('1', 'npm run dev'))).toBe('npm run dev');
+    expect(after(bash('1', 'npm run dev'), gives('1', 'ready'))).toBeNull();
+    expect(after(bash('1', 'npm run dev'), gives('1', 'failed', true))).toBeNull();
+    expect(after(says([tool('1', 'Read', { file_path: 'plan.md' })]))).toBeNull();
+  });
+  it('is the oldest of several, also from a helper', () => {
+    expect(after(bash('1', 'npm run dev'), bash('2', 'npm test'))).toBe('npm run dev');
+    expect(after(bash('1', 'npm run dev'), bash('2', 'npm test'), gives('1', 'ready'))).toBe('npm test');
+    expect(after(says([tool('9', 'Bash', { command: 'npm run watch' })], '5'))).toBe('npm run watch');
+    expect(after(says([tool('9', 'Bash', { command: 'npm run watch' })], '5'), gives('9', 'done', false, '5'))).toBeNull();
+  });
+  it('is not claimed once a part of the stream is missing', () => {
+    const output = new ClaudeJsonlOutput();
+    output.feed(stream(start, bash('1', 'npm run dev')));
+    output.feed('{"type":"user","message":{"broken\n');
+    expect(output.openCommand()).toBeNull();
   });
 });

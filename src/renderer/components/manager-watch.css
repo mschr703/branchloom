@@ -55,6 +55,7 @@
 .manager-report .manager-new-card { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .manager-report .manager-error { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .manager-report-list .secondary-button { margin-top: 8px; }
+.manager-report .manager-asked { padding-left: 10px; border-left: 2px solid var(--border); white-space: pre-line; }
 .manager-report [role='alert'] { color: var(--danger); }
 :root[data-theme] .task-card-kicker > .task-card-manager { margin-right: auto; white-space: nowrap; }
 .manager-check { margin-top: 6px; font-size: 12px; line-height: 1.45; }

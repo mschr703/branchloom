@@ -20,6 +20,8 @@ export interface NoticeSource {
   /** The cards behind this event. They connect a failed run with the workflow it stopped. */
   cards: string[];
   open: EventNoticeTarget;
+  /** The same event under its own kind. Whoever hears about that one is not told twice. */
+  same?: { kind: EventKind; key: string };
 }
 type Row = { id: string; projectId: string; projectName: string; title: string; at: string; agentId: string | null; cardId: string };
 
@@ -77,7 +79,12 @@ export function noticeSources(store: StudioStore, kind: EventKind, since: string
       const found = (row: Row, key: string): NoticeSource => ({ ...card(row, key), title: row.projectName, cards: [], open: { kind: 'manager', id: `manager:${row.projectId}`, projectId: row.projectId, sourceId: row.projectId } });
       return [
         ...read("r.id, '' AS title, r.ended_at AS at, NULL AS agentId, '' AS cardId", 'manager_watch_reports r JOIN projects p ON p.id = r.project_id',
-          "r.state = 'done' AND r.attention > 0 AND r.seen = 0 AND r.ended_at >= ?", since).map(row => found(row, `report:${row.id}`)),
+          "r.state = 'done' AND r.origin <> 'notice' AND r.attention > 0 AND r.seen = 0 AND r.ended_at >= ?", since).map(row => found(row, `report:${row.id}`)),
+        ...(read("k.key AS id, c.title, r.ended_at AS at, s.agent_id AS agentId, c.id AS cardId, json_extract(h.value, '$.kind') AS kind",
+          `manager_watch_reports r JOIN projects p ON p.id = r.project_id JOIN json_each(r.result_json, '$.hints') h JOIN run_standstills k ON k.key = json_extract(h.value, '$.key')
+          JOIN sessions s ON s.id = k.session_id JOIN cards c ON c.id = s.card_id AND c.archived_at IS NULL`,
+          "r.state = 'done' AND r.origin = 'notice' AND r.seen = 0 AND k.ended_at IS NULL AND r.ended_at >= ?", since) as Array<Row & { kind: EventKind }>)
+          .map(row => ({ ...found(row, `report:${row.id}`), title: row.title, cards: [row.cardId], same: { kind: row.kind, key: row.id } })),
         ...read("w.question AS id, '' AS title, w.next_at AS at, NULL AS agentId, '' AS cardId", 'manager_watch w JOIN projects p ON p.id = w.project_id', "w.state = 'asks'")
           .map(row => found(row, `report:${row.id}:${row.projectId}`)),
         ...teamLooks(store, since).map(({ workspaceId, projectId, memberId, at }): NoticeSource => ({ key: `team-report:${projectId}:${at}`, projectId, projectName: '', title: '', at, agentId: null, cards: [],

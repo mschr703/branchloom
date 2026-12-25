@@ -142,7 +142,7 @@ export class EventNotices {
     for (const kind of this.kinds()) {
       const rank = EVENT_KINDS.indexOf(kind), known = this.seen.get(kind)!, items = this.read(kind);
       this.seen.set(kind, new Set(items.map((item) => item.key)));
-      const found = items.filter((item) => !known.has(item.key) && !(item.agentId && this.preferences.mutedAgentIds.includes(item.agentId)) &&
+      const found = items.filter((item) => !known.has(item.key) && !(item.same && this.seen.get(item.same.kind)?.has(item.same.key)) && !(item.agentId && this.preferences.mutedAgentIds.includes(item.agentId)) &&
         !item.cards.some((card) => (this.causes.get(card)?.rank ?? rank) < rank));
       if (!found.length) continue;
       for (const card of found.flatMap((item) => item.cards)) this.causes.set(card, { rank, at: time });

@@ -3,6 +3,7 @@ import type { RunLinkedQa, SessionRunEvidence } from '../shared/session-evidence
 import type { ProjectSnapshot, Session } from '../shared/types';
 import type { AgentFeedItem } from './agent-feed-types';
 import { limitNext } from './components/UsageLimit';
+import { standstillLine, standstillName } from './components/standstill-language';
 import { usageLimitCopy } from './components/usage-limit-language';
 import type { LanguagePreference } from './language';
 
@@ -137,6 +138,7 @@ export function agentRunReports(snapshot: ProjectSnapshot, language: LanguagePre
       && row.currentRevision === row.cardRevision && (!snapshot.team || snapshot.team.revisions[cardId] === row.cardRevision)
       && Date.parse(row.askedAt) >= Date.parse(startedAt))
       .sort((a, b) => Date.parse(b.askedAt) - Date.parse(a.askedAt))[0] : undefined;
+    const stuck = running && !superseded && !question && !card.archivedAt ? session.standstill : undefined;
     const saved = receipts.get(id);
     const receipt = saved?.cardId === cardId ? saved : undefined;
     const launch = receipt?.launch;
@@ -151,10 +153,11 @@ export function agentRunReports(snapshot: ProjectSnapshot, language: LanguagePre
       agentId, agentName: launch?.agentName || agents.get(agentId) || t.agent,
       at: question?.askedAt ?? end ?? startedAt,
       state: running ? 'running' : session.limitWait?.ask || state === 'failed' ? 'attention' : state === 'stopped' ? 'stopped' : 'finished',
-      label: question ? t.question : interrupted ? t.interrupted : session.limitWait ? usageLimitCopy(language).reached : t[state],
+      label: question ? t.question : stuck ? standstillName(language, stuck) : interrupted ? t.interrupted : session.limitWait ? usageLimitCopy(language).reached : t[state],
       ...(superseded && !running && { superseded: true }),
       ...(!superseded && !card.completedAt && !card.archivedAt && card.nextStep?.trim() && { nextStep: visibleText(card.nextStep).slice(0, 180) }),
       ...(question ? { questionId: question.id, detail: visibleText(question.question) } : notes.length ? { detail: notes.join(' · ') } : {}),
+      ...(stuck && { stuck: { since: stuck.since, text: standstillLine(language, stuck) } }),
       ...(session.limitWait && { limit: limitNext(language, session.limitWait) }),
       ...(report && { report }), ...(git && { commit: git.commit }),
       ...linkedChecks(receipt?.linkedQa ?? [], startedAt, t),

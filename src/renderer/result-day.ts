@@ -33,7 +33,7 @@ export const asksTeam = ({ facts, stage }: Pick<ResultCard, 'facts' | 'stage'>) 
 
 export function dayGroup(row: ActivityRow, card: ResultCard | undefined, me: string | undefined): DayGroup | null {
   const { item } = row;
-  if (!card) return row.question ? 'needs' : 'running';
+  if (!card) return row.question || item.stuck ? 'needs' : 'running';
   // The owner has cleared up this run. Its result is unknown.
   if (item.state === 'update') return null;
   if (settled(card)) return 'done';

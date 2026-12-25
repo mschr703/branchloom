@@ -33,6 +33,30 @@ An order from before this choice existed keeps **Nur berichten**. If others work
 
 In a hosted team the manager looks [from the team chat](TEAM_SYNC.md#the-manager-looks-at-the-board-by-itself) instead. There it reports what the shared board shows and does nothing by itself.
 
+## An agent that does not get on
+
+For this the manager needs no order and asks no model. In every project on this device it says once in the chat when an agent does not get on, with what shows it:
+
+| What | When | What the chat quotes |
+| --- | --- | --- |
+| **Hat eine Frage an dich** | nobody has answered for 2 minutes | the question |
+| **Lauf gescheitert** | the last run of a card failed and nothing followed within a minute | since when |
+| **Nutzungslimit erreicht** | the run does not go on by itself and you have to decide | the program |
+| **Immer derselbe Fehler** | the same command error came four times in a row | the error and how often |
+| **Befehl dauert lange** | one command has not ended for 30 minutes | the command |
+| **Meldet sich nicht mehr** | nothing has come from the agent for 15 minutes, and it waits for no command | since when |
+
+This is what was recorded, not a judgment. A silent agent may still be thinking, so the chat says that it *may* be stuck.
+
+- **It stops nobody.** The agent goes on. You can stop it on its card. Only where you allowed the manager more than **Nur berichten** does it act on repeated errors and failed runs as [described above](#what-it-may-do). There it reports them afterwards instead.
+- **It says it once.** The same silence, question or error is not reported again, also not after a restart of the app. If the same agent falls silent once more, it takes twice as long until the next report.
+- **It says what became of it.** The report changes as soon as the agent goes on, you answered, the card was started again or the run ended. If everything goes on before you have opened the chat, it does not appear there as news.
+- The card, the results page and the overview of the agents show the same words instead of **arbeitet** as long as it holds.
+- Time in which the computer slept does not count. A paused project is left alone until it goes on.
+- Commands and errors are shortened to one line. Text that looks like a secret is removed. When you ask the manager what is stuck, its model only gets the kind and the minutes.
+
+Whether you also get a [notification](NOTIFICATIONS.md) is the same choice as for its other reports. If the notification for the single event is on as well, for example for open questions, you get only that one.
+
 ## What it reads
 
 One look covers up to 20 cards of the project whose last run ended well since the last look. For each card the agent receives:
@@ -63,5 +87,5 @@ A report with news stands in the chat at the place where it arrived. The chat th
 - Each look is one call of the agent, two if the first answer was unusable. It counts as planning in the usage view.
 - What it has decided to start begins two minutes after the start of the app at the earliest.
 - It does not switch the queue on and does not change the title, text, column or priority of a card.
-- Codex and Claude Code report command errors. An agent with a program of its own cannot be recognized as running in circles.
-- A project that is shared in the cloud does not offer it yet.
+- Codex and Claude Code report their commands and errors. An agent with a program of its own or in a terminal is never called silent or running in circles, because nothing shows it.
+- A project that is shared in the cloud does not offer regular checks yet. There it still says when an agent on this device does not get on.

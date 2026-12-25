@@ -5,8 +5,10 @@ import { ManagerCardNotice } from '../../src/renderer/components/ManagerCardNoti
 import { CardAcceptancePanel } from '../../src/renderer/components/CardAcceptancePanel';
 import { ProjectChat } from '../../src/renderer/components/ProjectChat';
 import { managerWatchText } from '../../src/renderer/components/manager-watch-language';
+import { standstillPhrases } from '../../src/renderer/components/standstill-language';
 import type { LanguagePreference } from '../../src/renderer/language';
-import type { WatchAction, WatchCard, WatchOrder, WatchOverview, WatchReport, WatchRequest } from '../../src/shared/manager-watch';
+import type { Standstill } from '../../src/shared/standstill';
+import type { WatchAction, WatchCard, WatchHint, WatchOrder, WatchOverview, WatchReport, WatchRequest } from '../../src/shared/manager-watch';
 import type { AgentPreset, Card, ProjectSnapshot } from '../../src/shared/types';
 import { clearShown, leftInGerman, press, show } from './shown-language';
 
@@ -139,7 +141,10 @@ describe('ordering the manager to look', () => {
   it('is not offered in a team project yet', async () => {
     const { host, api } = await shown({}, { team: true });
     expect(host.querySelector('.manager-watch-open')).toBeNull();
-    expect(api.managerWatch).not.toHaveBeenCalled();
+    await write(host, 'Schau alle 2 Stunden, ob die Kasse läuft');
+    await send(host);
+    expect(host.querySelector('.manager-watch')).toBeNull();
+    expect(api.discussProject).toHaveBeenCalledOnce();
   });
 });
 
@@ -299,6 +304,67 @@ describe('what the manager reports', () => {
       hints: [{ key: 'k', kind: 'crash', cardId: 'dough', title: 'Dough', at: '' }], kept: { till: 'rounds' }, actions: [did('stop', 'done', { text: 'Error' }), did('restart', 'failed', { cardId: 'dough' }), did('card', 'held', { cardId: 'n1', agent: 'Nora' }), did('card', 'held', { cardId: 'n2' }), did('card', 'waiting', { cardId: 'n3' }), did('card', 'dropped', { cardId: 'n4' })] }), report({ id: 0, state: 'failed', problem: 'interrupted' })] }, { language });
     expect(leftInGerman(host.querySelector('.manager-news')!, language, managerWatchText, ['Nora', 'Schau, ob alles passt'])).toEqual([]);
     expect(leftInGerman(host.querySelector('.manager-watch')!, language, managerWatchText, ['Nora', 'Schau, ob alles passt'])).toEqual([]);
+  });
+});
+
+describe('an agent that does not get on', () => {
+  const since = '2028-01-01T09:40:00.000Z';
+  const hint = (key: string, proof: Standstill, more: Partial<WatchHint> = {}): WatchHint => ({ key, kind: 'silent', cardId: key, title: `Karte ${key}`, at: since, proof, ...more });
+  const notice = (hints: WatchHint[], more: Partial<WatchReport> = {}) => report({ by: 'notice', hints, ...more });
+  const every: WatchHint[] = [hint('a', { kind: 'silent', since, text: '' }), hint('b', { kind: 'command', since, text: 'npm run dev' }), hint('c', { kind: 'repeat', since, text: 'Error: no left-pad', times: 4 }),
+    hint('d', { kind: 'question', since, text: 'Left or right?' }, { kind: 'question' }), hint('e', { kind: 'crash', since, text: '' }, { kind: 'crash' }), hint('f', { kind: 'limit', since, text: 'Codex' }, { kind: 'waiting' })];
+
+  it('is named in the chat without an order, with what shows it, and marked as read', async () => {
+    const { host, api, opened } = await shown({ reports: [notice([every[1]!])] }), news = host.querySelector('.manager-news')!;
+    expect(news.textContent).toContain('1 Agent kommt vielleicht nicht weiter');
+    expect(news.textContent).toContain('Befehl dauert lange');
+    expect(news.querySelector('code')!.textContent).toBe('npm run dev');
+    expect(news.textContent).toContain('Von selbst hält der Manager hier nichts an.');
+    expect(news.textContent).not.toContain('Nachgeschaut');
+    expect(api.readManagerWatch).toHaveBeenCalledWith({ projectId: 'project', upTo: 1 });
+    await act(async () => { button(host, 'Karte öffnen').click(); });
+    expect(opened).toHaveBeenCalledWith('b');
+    // It is no look that somebody ordered.
+    await press(host, '.manager-watch-open');
+    expect(host.querySelector('.manager-watch')!.textContent).not.toContain('npm run dev');
+  });
+
+  it('says what became of it and then offers nothing more', async () => {
+    const { host } = await shown({ reports: [notice([{ ...every[0]!, over: 'moves' }, every[3]!])] }), news = host.querySelector('.manager-news')!;
+    expect(news.textContent).toContain('2 Karten warten auf dich');
+    expect(news.textContent).toContain('Inzwischen geht es weiter.');
+    expect(news.textContent).toContain('Left or right?');
+    expect(news.textContent).not.toContain('Von selbst hält der Manager');
+    // Two notices that still hold say it once.
+    const two = await shown({ reports: [notice([every[1]!], { id: 8 }), notice([every[2]!], { id: 7 })] });
+    expect(two.host.querySelectorAll('.manager-news')).toHaveLength(2);
+    expect(two.host.textContent!.split('Von selbst hält der Manager')).toHaveLength(2);
+    expect([...news.querySelectorAll('button')].filter(item => item.textContent === 'Karte öffnen')).toHaveLength(1);
+  });
+
+  it('is said on a shared board too, where the manager takes no orders yet', async () => {
+    const { host } = await shown({ shared: true, reports: [notice([every[0]!])] }, { team: true });
+    expect(host.querySelector('.manager-news')!.textContent).toContain('Meldet sich nicht mehr');
+    expect(host.querySelector('.manager-watch-open')).toBeNull();
+  });
+
+  it('is no news once everything goes on again', async () => {
+    const { host, api } = await shown({ reports: [notice([{ ...every[0]!, over: 'moves' }])] });
+    expect(host.querySelector('.manager-news')).toBeNull();
+    expect(api.readManagerWatch).not.toHaveBeenCalled();
+  });
+
+  it('does not hide that the manager is looking right now', async () => {
+    const { host } = await shown({ order: order(), reports: [notice([every[0]!], { id: 5 }), report({ id: 4, state: 'running', endedAt: null })] });
+    await press(host, '.manager-watch-open');
+    expect(host.querySelector('.manager-watch [role="status"]')!.textContent).toContain('schaut gerade nach');
+  });
+
+  it.each(['en', 'fr', 'zh-CN', 'ru'] as const)('is complete in %s', async language => {
+    const overs = (['moves', 'answered', 'again', 'ended', 'done'] as const).map((over, index) => ({ ...every[index]!, key: `over-${over}`, over }));
+    const { host } = await shown({ reports: [notice([...every, ...overs]), notice([every[0]!], { id: 2 })] }, { language });
+    expect(host.querySelectorAll('.manager-news li')).toHaveLength(12);
+    expect(leftInGerman(host.querySelector('.manager-news')!, language, standstillPhrases, ['Karte ', 'npm', 'left-pad', 'Left or', 'Codex'])).toEqual([]);
   });
 });
 

@@ -11,6 +11,7 @@ import { useKeptFocus } from '../use-kept-focus';
 import { useDeviceRuns } from '../useDeviceRuns';
 import { answerPauseCopy } from './answer-pause-language';
 import { SettingSwitch } from './SettingRows';
+import { standstillName } from './standstill-language';
 import { limitTime, usageLimitCopy } from './usage-limit-language';
 import './usage-limit.css';
 
@@ -25,9 +26,9 @@ export function limitNext(language: LanguagePreference, wait: LimitWait): string
   return wait.ask ? usageLimitCopy(language).asks[wait.ask].replace('{program}', wait.program) : limitSummary(language, wait);
 }
 
-/** The state word of a run that does not get on by itself: this app ended it without a result, or Claude Code asks something first. Null for every other run. */
+/** The state word of a run that does not get on by itself: this app ended it without a result, Claude Code asks something first, or nothing shows that it gets anywhere. Null for every other run. */
 export function heldRunLabel(language: LanguagePreference, session: Session): string | null {
-  if (session.state === 'running') return terminalSetup(session) ? boardLabels(language)('waitingForYou') : null;
+  if (session.state === 'running') return terminalSetup(session) ? boardLabels(language)('waitingForYou') : session.standstill ? standstillName(language, session.standstill) : null;
   return session.limitWait ? usageLimitCopy(language).reached : session.answerPausedAt ? answerPauseCopy(language).paused : null;
 }
 

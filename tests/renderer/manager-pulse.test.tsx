@@ -295,3 +295,21 @@ it('does not show team notices on reader changes, failed preferences, reduced in
   await act(async () => { release([]); });
   expect(f.host.textContent).toBe('');
 });
+
+it('tells about an agent that does not get on like about a question, once for every time', async () => {
+  const stuck = { ...start, label: 'Has gone quiet', stuck: { since: local.at, text: 'Nothing new has come from it since 08:30.' } };
+  expect(acceptsNotice(stuck, 'quiet')).toBe(true);
+  expect(noticeKey(stuck)).not.toBe(noticeKey(start));
+  expect(noticeKey({ ...stuck, at: 'later' })).toBe(noticeKey(stuck));
+  expect(noticeKey({ ...stuck, stuck: { ...stuck.stuck, since: 'later' } })).not.toBe(noticeKey(stuck));
+  const f = setup();
+  await f.render([start]);
+  await f.render([stuck]);
+  await f.tick();
+  expect(f.host.textContent).toContain('Has gone quiet');
+  expect(f.host.textContent).toContain('Nothing new has come from it since 08:30.');
+  // There is no result to talk about, only the card.
+  await act(async () => { f.host.querySelector<HTMLButtonElement>('.manager-pulse-revise')!.click(); });
+  expect(f.card).toHaveBeenCalledWith('card');
+  expect(f.work).not.toHaveBeenCalled();
+});

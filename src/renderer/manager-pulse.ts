@@ -25,11 +25,11 @@ export function useManagerPulseLevel() {
 }
 
 export const needsAttention = (item: AgentFeedItem) =>
-  !item.superseded && !!(item.questionId || item.checkFailed || item.state === 'attention');
+  !item.superseded && !!(item.questionId || item.stuck || item.checkFailed || item.state === 'attention');
 export const completed = (item: AgentFeedItem) => item.state === 'finished' || item.state === 'integrated';
 
 export function canReact(item: AgentFeedItem, local: boolean, teamUnavailable: boolean) {
-  return item.canOpenCard !== false && !item.superseded && !item.questionId && !item.limit &&
+  return item.canOpenCard !== false && !item.superseded && !item.questionId && !item.limit && !item.stuck &&
     (item.source === 'team' ? !!item.runId && !teamUnavailable : !!item.sessionId && local) &&
     (completed(item) || needsAttention(item) || item.state === 'stopped' || item.state === 'running');
 }
@@ -66,7 +66,7 @@ export function eventEvidence(item: AgentFeedItem) {
 }
 
 export function noticeKey(item: AgentFeedItem) {
-  return JSON.stringify([item.source, item.projectId, item.id, item.state, item.questionId, eventEvidence(item)]);
+  return JSON.stringify([item.source, item.projectId, item.id, item.state, item.questionId, eventEvidence(item), item.stuck?.since]);
 }
 
 /** Show a card once in the compact notice. Keep every distinct source for follow-ups. */

@@ -150,3 +150,14 @@ it('keeps failed and interrupted attempts in history after a retry, independent 
   expect(rows.find(row => row.sessionId === 'retry')?.superseded).toBeUndefined();
   expect(rows.some(row => row.report)).toBe(false);
 });
+
+it('says that a running agent does not get on, and what shows it', () => {
+  const standstill = { kind: 'command' as const, since: askedAt, text: 'npm run dev' };
+  const read = (more: Partial<Session> = {}, questions: AgentQuestion[] = []) => agentRunReports({ ...snapshot, sessions: [{ ...running, standstill, ...more }] }, 'en', [receipt], questions)[0]!;
+  expect(read()).toMatchObject({ state: 'running', label: 'Command takes long', stuck: { since: askedAt } });
+  expect(read().stuck!.text).toMatch(/^This command has been running since .+: npm run dev$/);
+  // Its question comes first, and an ended run has its own words.
+  expect(read({}, [question])).toMatchObject({ questionId: 'q', label: 'Open question' });
+  expect(read({}, [question]).stuck).toBeUndefined();
+  expect(read({ state: 'exited', endedAt, exitCode: 0 }).stuck).toBeUndefined();
+});

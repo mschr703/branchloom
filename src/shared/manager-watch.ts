@@ -1,5 +1,6 @@
 import type { AnswerLanguage } from './answer-language';
 import type { EventKind } from './event-notices';
+import type { Standstill, StandstillOver } from './standstill';
 
 /** The manager never looks more often than once an hour. */
 export const WATCH_HOURS = [1, 2, 3, 4, 6, 8, 12, 24] as const;
@@ -34,7 +35,7 @@ export type WatchVerdict = 'fits' | 'gaps' | 'unproven';
 export interface WatchCard { cardId: string; title: string; state: WatchVerdict; /** The manager's own words. */ reason: string; points: WatchPoint[]; testFailed: boolean }
 export type CardWatchCheck = WatchCard & { checkedAt: string; /** An agent has worked on the card since. */ outdated: boolean };
 /** What this device saved about a run, without a model. */
-export interface WatchHint { key: string; kind: EventKind; cardId: string | null; title: string; at: string }
+export interface WatchHint { key: string; kind: EventKind; cardId: string | null; title: string; at: string; /** What shows that the agent does not get on. */ proof?: Standstill; /** What became of it since. */ over?: StandstillOver }
 
 /** What the manager did after a look. */
 export interface WatchAction {
@@ -72,8 +73,8 @@ export interface WatchOrder {
   until: string; nextAt: string;
 }
 export interface WatchReport {
-  /** 'stuck': it stopped an agent between two looks. */
-  id: number; by: 'plan' | 'person' | 'stuck'; startedAt: string; endedAt: string | null;
+  /** 'stuck': it stopped an agent between two looks. 'notice': it only says that an agent does not get on. */
+  id: number; by: 'plan' | 'person' | 'stuck' | 'notice'; startedAt: string; endedAt: string | null;
   /** 'quiet': nothing had happened, so nobody was asked. */
   state: 'running' | 'done' | 'quiet' | 'failed';
   cards: WatchCard[]; hints: WatchHint[]; actions: WatchAction[];

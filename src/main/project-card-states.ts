@@ -1,6 +1,7 @@
 import type { CardWaitState } from '../shared/card-waits';
 import { memberRunFreshness } from '../shared/member-run-freshness';
 import { finishedColumnName } from '../shared/review-destination';
+import type { Standstill } from '../shared/standstill';
 import type { Card, ProjectSnapshot } from '../shared/types';
 import type { CollaborativeTeamBoard } from './team-remote-client';
 
@@ -8,6 +9,8 @@ import type { CollaborativeTeamBoard } from './team-remote-client';
 export interface CardState {
   waits?: readonly { cardId: string; state: CardWaitState }[];
   run?: 'running' | 'silent' | 'failed' | 'stopped' | 'interrupted' | 'limit';
+  /** The agent goes on, but nothing shows that it gets anywhere. */
+  still?: Standstill;
   /** What a person has to do before the card goes on. */
   needs?: readonly string[];
   /** The latest finished work that a member handed over to the owner of the project. */
@@ -26,14 +29,20 @@ const RESULTS = { waiting: 'waits for the project owner to adopt it', adopted: '
 /** A card that nobody listed. Its title stays here. */
 const OTHER = 'other';
 
+/** Without the command and the error themselves. They can hold more than a card does. */
+function stillText({ kind, since, times }: Standstill): string {
+  const minutes = Math.max(1, Math.floor((Date.now() - Date.parse(since)) / 60_000));
+  return `running, but ${kind === 'repeat' ? `the same error came back ${times} times in a row` : kind === 'command' ? `the same command has not ended for ${minutes} minutes` : `nothing has come from it for ${minutes} minutes`}`;
+}
+
 type Placed = Pick<Card, 'archivedAt' | 'completedAt'>;
 /** What a finished card or a note once waited for holds nothing back. */
-export function stateFields({ waits = [], run, needs = [], result }: CardState, card: Placed, column: string, info: boolean, numberOf: (cardId: string) => string | undefined): StateFields {
+export function stateFields({ waits = [], run, still, needs = [], result }: CardState, card: Placed, column: string, info: boolean, numberOf: (cardId: string) => string | undefined): StateFields {
   const ahead = !info && !card.archivedAt && !card.completedAt && !finishedColumnName(column);
   const first = (state: CardWaitState) => waits.filter(wait => wait.state === state).map(wait => numberOf(wait.cardId) ?? OTHER);
   const [waitsFor, toRelease, ready] = ahead ? [first('open'), first('confirm'), first('done')] : [[], [], []];
   return { ...(waitsFor.length && { waitsFor }), ...(toRelease.length && { toRelease }), ...(ready.length && { ready }),
-    ...(run && (ahead || run === 'running' || run === 'silent') && { run: RUNS[run] }), ...(ahead && needs.length && { needs }), ...(result && { result: RESULTS[result] }) };
+    ...(run && (ahead || run === 'running' || run === 'silent') && { run: still && run === 'running' ? stillText(still) : RUNS[run] }), ...(ahead && needs.length && { needs }), ...(result && { result: RESULTS[result] }) };
 }
 
 const NO_GUESS = 'never derive an order from titles, columns or priorities.';

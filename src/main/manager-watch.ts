@@ -1,5 +1,7 @@
 import { answerLanguage } from '../shared/answer-language';
-import type { WatchLook, WatchOverview, WatchReport, WatchRequest } from '../shared/manager-watch';
+import type { EventKind } from '../shared/event-notices';
+import type { WatchHint, WatchLook, WatchOverview, WatchReport, WatchRequest } from '../shared/manager-watch';
+import type { StandstillKind } from '../shared/standstill';
 import { recipientChanged } from '../shared/project-chat';
 import { openProjects } from './manager-action-store';
 import { ManagerHands, type ManagerAccess } from './manager-hands';
@@ -8,15 +10,20 @@ import { beginReport, closeInterrupted, countFailure, dropRunning, dueOrders, en
 import { withModelCalls } from './model-calls';
 import { requireProjectRecipient } from './project-chat-recipient';
 import { assertProjectCanStart, projectPauseRequested } from './project-pause';
+import { findStandstills, saveStandstills } from './standstills';
 import type { StudioStore } from './store';
 import { programLimitedUntil } from './usage-limit-wait';
 import type { PlannerExecutor } from './workflow-planner';
 
 const EVERY = 30_000;
+/** After such a gap the computer has slept. */
+const GAP = 3 * 60_000;
 /** After a start the person comes first. */
 const SETTLE = 2 * 60_000;
 const HOUR = 3_600_000;
 const MAX_FAILURES = 3;
+/** The same words as in a look and in the notifications. */
+const EVENTS: Record<StandstillKind, EventKind> = { question: 'question', crash: 'crash', limit: 'waiting', repeat: 'silent', command: 'silent', silent: 'silent' };
 const WITHOUT_ORDER = 'Look whether the finished cards are what they ask for.';
 
 /**
@@ -30,11 +37,13 @@ export class ManagerWatch {
   /** The look that counts for each project. One that was ended finds another number here and is thrown away. */
   private readonly looking = new Map<string, number>();
   private readonly begun: number;
+  private lastPoll: number | null = null;
+  private awake: number;
   private readonly hands: ManagerHands;
 
-  constructor(private readonly store: StudioStore, access: ManagerAccess, private readonly options: { now?: () => number; online?: () => boolean; execute?: PlannerExecutor; onReport?: (projectId: string) => void } = {}) {
+  constructor(private readonly store: StudioStore, private readonly access: ManagerAccess, private readonly options: { now?: () => number; online?: () => boolean; execute?: PlannerExecutor; onReport?: (projectId: string) => void } = {}) {
     this.hands = new ManagerHands(store, access, () => this.now());
-    this.begun = this.now();
+    this.begun = this.awake = this.now();
     closeInterrupted(store.db, this.begun);
   }
 
@@ -75,6 +84,22 @@ export class ManagerWatch {
   /** A person lets an agent work on a card that the manager created. */
   startCard(cardId: string): void { this.hands.start(cardId); }
 
+  /** Says at once that an agent does not get on, and what shows it. That needs no order, asks no model and stops nobody. */
+  private notice(): void {
+    const { db } = this.store, now = this.now();
+    if (this.lastPoll !== null && now - this.lastPoll > GAP) this.awake = now;
+    this.lastPoll = now;
+    if (now - this.begun < SETTLE) return;
+    const acts = new Set(runningOrders(db).map(({ projectId }) => projectId).filter(projectId => watchLevel(db, projectId) !== 'report'));
+    const { news, closed } = saveStandstills(db, findStandstills(this.store, { now, begun: this.begun, awake: this.awake, sign: id => this.access.sign?.(id) ?? null }, acts), now);
+    for (const projectId of new Set(news.map(item => item.projectId))) {
+      const hints = news.filter(item => item.projectId === projectId).map(({ key, kind, cardId, title, since, text, times }): WatchHint => ({ key, kind: EVENTS[kind], cardId, title, at: since, proof: { kind, since, text, ...(times && { times }) } }));
+      endReport(db, projectId, beginReport(db, projectId, 'notice', now), now, { result: { ...nothing, hints }, judged: [], quiet: false, actions: [] });
+    }
+    // The board shows it as well, and that it is over.
+    for (const projectId of new Set([...news.map(item => item.projectId), ...closed])) this.options.onReport?.(projectId);
+  }
+
   /** What does not wait for the next look: open tasks for agents, and agents that run in circles. */
   work(): void {
     if (this.closed || !this.store.db.open || this.now() - this.begun < SETTLE) return;
@@ -91,6 +116,9 @@ export class ManagerWatch {
   }
 
   async poll(): Promise<void> {
+    // What it says must never keep it from what it was ordered to do.
+    try { if (!this.closed && this.store.db.open) this.notice(); }
+    catch { console.error('[Branchloom] standstills could not be checked'); }
     this.work();
     if (this.polling || this.closed || !this.store.db.open) return;
     this.polling = true;

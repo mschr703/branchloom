@@ -3,7 +3,7 @@ import { Eye } from 'lucide-react';
 import { DEFAULT_WATCH_HOURS, MAX_WATCH_GOAL, WATCH_HOURS, WATCH_LEVELS, type WatchLevel, type WatchOrder, type WatchOverview, type WatchReport } from '../../shared/manager-watch';
 import { recipientChanged } from '../../shared/project-chat';
 import { BranchloomMark } from './BranchloomMark';
-import { ManagerReport, watchCounts, watchTime } from './ManagerReport';
+import { ManagerReport, stillStuck, watchCounts, watchTime } from './ManagerReport';
 import { managerWatchText } from './manager-watch-language';
 import './manager-watch.css';
 
@@ -12,21 +12,22 @@ interface News { projectId: string; at: number; report: WatchReport }
 export interface WatchDraft { goal: string; everyHours: number }
 type OrderDraft = WatchDraft & { level: WatchLevel };
 
-/** A look that nobody asked for and that failed is made up for by the next one. After three it asks. */
-const isNews = (report: WatchReport) => !report.seen && (report.state === 'done' || (report.state === 'failed' && report.by === 'person'));
+/** A look that nobody asked for and that failed is made up for by the next one. After three it asks. An agent that got on meanwhile is no news either. */
+const isNews = (report: WatchReport) => !report.seen && !(report.by === 'notice' && report.hints.every(hint => hint.over)) && (report.state === 'done' || (report.state === 'failed' && report.by === 'person'));
 
 /**
  * What the manager found since the person was here last, at the place in the conversation where it arrived. `turns` is the conversation,
- * `settled` says that nothing is being loaded or answered right now.
+ * `settled` says that nothing is being loaded or answered right now. Without `orders` the manager looks at nothing
+ * here by itself, but it still says when an agent on this device does not get on.
  */
-export function useManagerWatch({ projectId, enabled, active, settled, turns }: { projectId: string; enabled: boolean; active: boolean; settled: boolean; turns: readonly { restored?: boolean }[] }) {
-  const available = enabled && typeof window !== 'undefined' && typeof window.studio?.managerWatch === 'function';
+export function useManagerWatch({ projectId, orders, active, settled, turns }: { projectId: string; orders: boolean; active: boolean; settled: boolean; turns: readonly { restored?: boolean }[] }) {
+  const available = typeof window !== 'undefined' && typeof window.studio?.managerWatch === 'function';
   const [held, setHeld] = useState<{ projectId: string; overview: WatchOverview }>();
   const [news, setNews] = useState<News[]>([]);
   const [unread, setUnread] = useState<{ projectId: string; upTo: number }>();
   const shown = useRef(new Set<number>());
   const overview = available && held?.projectId === projectId ? held.overview : undefined;
-  const running = overview?.reports[0]?.state === 'running';
+  const running = overview?.reports.some(report => report.state === 'running') ?? false;
 
   const receive = useCallback((next: WatchOverview) => setHeld({ projectId, overview: next }), [projectId]);
   useEffect(() => {
@@ -70,7 +71,9 @@ export function useManagerWatch({ projectId, enabled, active, settled, turns }: 
   // What the manager began after a report goes on, so the chat shows how it stands now.
   const current = (report: WatchReport) => overview?.reports.find(item => item.id === report.id) ?? report;
   const reload = () => window.studio.managerWatch(projectId).then(receive, () => undefined);
-  return { projectId, overview, running, receive, reload, count: here.length, inChat: (id: number) => here.some(item => item.report.id === id),
+  return { projectId, overview: orders ? overview : undefined, running, receive, reload, count: here.length, inChat: (id: number) => here.some(item => item.report.id === id),
+    /** Several notices below each other say only once who can stop a run. */
+    foot: here.map(item => current(item.report)).filter(stillStuck).at(-1)?.id,
     /** Reports that arrived after this many turns. The last place also takes everything behind it. */
     newsAt: (turn: number) => here.filter(item => Math.min(item.at, turns.length) === turn).map(item => current(item.report)) };
 }
@@ -82,7 +85,7 @@ const rhythm = (t: Text, hours: number) => hours === 1 ? t('Stündlich') : hours
 export function ManagerNews({ watch, turn, label, onOpenCard }: { watch: Watch; turn: number; label: string; onOpenCard?: (cardId: string) => void }) {
   return watch.newsAt(turn).map(report => <article key={`watch-${report.id}`} className="project-chat-turn assistant manager-news" aria-label={label}>
     <span className="project-chat-avatar" title={label} aria-hidden="true"><BranchloomMark /></span>
-    <ManagerReport report={report} onOpenCard={onOpenCard} onStarted={watch.reload} />
+    <ManagerReport report={report} foot={report.id === watch.foot} onOpenCard={onOpenCard} onStarted={watch.reload} />
   </article>);
 }
 
@@ -137,7 +140,8 @@ export function ManagerWatchPanel({ id, watch, draft, agent, receiver, onRecipie
 
   const ordered = order && order.state !== 'off' ? order : null,
     // What stands in the chat right now is not said a second time above it.
-    finished = reports.filter(report => report.state !== 'running' && !watch.inChat(report.id));
+    // A notice speaks about one moment and belongs to the chat alone.
+    finished = reports.filter(report => report.state !== 'running' && report.by !== 'notice' && !watch.inChat(report.id));
   const form = editing || (!ordered && !running);
   return <section id={id} className="manager-watch" aria-label={t('Regelmäßig nachschauen')}>
     {form ? <WatchForm key={draft?.goal} start={draft ?? order} level={order?.level ?? 'click'} shared={shared} known={!!ordered} agent={agent} busy={busy} onSave={save} onLook={ordered ? undefined : look}

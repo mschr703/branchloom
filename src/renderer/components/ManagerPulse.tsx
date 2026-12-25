@@ -60,7 +60,7 @@ function Notices({ feed, pulse, language, onOpen, onWork, onCard, local = true }
   const quietUntil = useRef(0);
   const live = pulse.level === 'live';
   const current = feed.items.filter(item => !item.superseded && (feed.fresh.has(item.id)
-    || live && item.source === 'local' && item.state === 'running' && !item.questionId)
+    || live && item.source === 'local' && item.state === 'running' && !item.questionId && !item.stuck)
     && (item.source === 'local' || (!feed.unavailable && pulse.team?.projectId === item.projectId)));
 
   useLayoutEffect(() => {
@@ -141,7 +141,7 @@ function Notices({ feed, pulse, language, onOpen, onWork, onCard, local = true }
           const progress = live ? liveProgress(item, feed.evidence, Date.now()) : undefined;
           return <span className="manager-pulse-line" key={item.id}>
             <strong><bdi>{managerStatus(item, language, progress?.kind)}</bdi></strong>
-            {item.limit && <span>{item.limit}</span>}
+            {(item.limit ?? item.stuck?.text) && <span>{item.limit ?? item.stuck?.text}</span>}
             <bdi>{item.cardTitle}</bdi>
           </span>;
         })}
@@ -154,7 +154,7 @@ function Notices({ feed, pulse, language, onOpen, onWork, onCard, local = true }
     {single && onWork && canReact(single, local, feed.unavailable) &&
       <button className="manager-pulse-revise" type="button" aria-description={single.cardTitle}
         onClick={() => onWork(single, 'revise')}>{t('revise')}</button>}
-    {single?.limit && onCard && single.canOpenCard !== false &&
+    {(single?.limit || single?.stuck) && onCard && single.canOpenCard !== false &&
       <button className="manager-pulse-revise" type="button" aria-description={single.cardTitle}
         onClick={() => { dismiss(); onCard(single.cardId); }}>{t('openCard')}</button>}
   </aside>;

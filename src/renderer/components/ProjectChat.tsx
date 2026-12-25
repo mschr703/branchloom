@@ -162,7 +162,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
   const cardIntro = card ? `Zur Karte „${card.title}“ (#${card.id.slice(0, 6)}): ` : '';
   const historyAvailable = typeof window !== 'undefined' && typeof window.studio?.listProjectChatThreads === 'function';
   const queueRequest = Boolean(!runScope && onQueueCommand && isQueueTimeCommand(message));
-  const watch = useManagerWatch({ projectId, enabled: !snapshot.team && workspaceId === undefined, active, settled: !busy, turns });
+  const watch = useManagerWatch({ projectId, orders: !snapshot.team && workspaceId === undefined, active, settled: !busy, turns });
   const watchId = useId(), watchPhrase = managerWatchText.useText();
   /** Undefined until the person decides: a question of the manager opens it by itself. */
   const [watchOpen, setWatchOpen] = useState<boolean>();

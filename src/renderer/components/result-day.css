@@ -38,6 +38,7 @@
 .result-day-sections h5 { margin: 0; font-size: 17px; font-weight: 600; line-height: 1.35; letter-spacing: -.01em; overflow-wrap: anywhere; }
 .result-day-question { display: flex; gap: 9px; }
 .result-day-question svg { flex: none; margin-top: 3px; color: var(--focus); }
+.result-day-question .lucide-circle-alert { color: var(--warning); }
 .project-result-content .result-day-meta { display: flex; flex-wrap: wrap; gap: 0 12px; margin-top: 4px; min-width: 0; color: var(--muted); font-size: 13px; line-height: 1.5; font-variant-numeric: tabular-nums; }
 .result-day-meta > * { min-width: 0; overflow-wrap: anywhere; }
 

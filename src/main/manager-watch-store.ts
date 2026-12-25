@@ -7,6 +7,7 @@ import { projectPauseRequested } from './project-pause';
 import { localDay, modelText } from './project-board-context';
 import { requireProjectRecipient } from './project-chat-recipient';
 import { assertSafeModelContext } from './sensitive-content';
+import { toldStandstills } from './standstills';
 import type { StudioStore } from './store';
 
 const KEPT = 30, SHOWN = 10;
@@ -67,7 +68,7 @@ export function saveOrder(store: StudioStore, { projectId, goal, everyHours, lev
   if (!WATCH_LEVELS.includes(level) || (level !== 'report' && sharedBoard(store.db, projectId))) throw new Error('Choose what the manager may do.');
   assertSafeModelContext([{ field: 'Auftrag', text }]);
   const old = watchOrder(store.db, projectId);
-  const last = old?.state === 'on' ? store.db.prepare("SELECT MAX(started_at) FROM manager_watch_reports WHERE project_id = ? AND origin <> 'stuck'").pluck().get(projectId) as string | null : null;
+  const last = old?.state === 'on' ? store.db.prepare("SELECT MAX(started_at) FROM manager_watch_reports WHERE project_id = ? AND origin IN ('plan','person')").pluck().get(projectId) as string | null : null;
   if (level === 'report') dropOpenActions(store.db, projectId);
   // What it only reported so far is looked at once more, so that it can take care of it.
   else if (old?.level === 'report') store.db.prepare("UPDATE manager_watch_cards SET evidence = '' WHERE json_extract(check_json, '$.state') = 'gaps' AND card_id IN (SELECT id FROM cards WHERE project_id = ?)").run(projectId);
@@ -95,16 +96,23 @@ export const nothing: WatchResult = { cards: [], hints: [], kept: {}, note: '', 
 type ReportRow = { id: number; origin: WatchReport['by']; started_at: string; ended_at: string | null; state: WatchReport['state']; result_json: string | null; problem: string | null; seen: number };
 
 /** What was said about a card disappears with the card. */
-function report(row: ReportRow, titles: ReadonlyMap<string, string>, actions: WatchAction[] = []): WatchReport {
-  const { cards, hints, withheld, ...rest } = { ...nothing, ...JSON.parse(row.result_json ?? '{}') } as WatchResult;
+function report(row: ReportRow, titles: ReadonlyMap<string, string>, told: ReturnType<typeof toldStandstills>, actions: WatchAction[] = []): WatchReport {
+  const { cards, withheld, ...saved } = { ...nothing, ...JSON.parse(row.result_json ?? '{}') } as WatchResult;
+  const { hints: found, ...rest } = saved;
+  const hints = row.origin !== 'notice' ? found : found.map(hint => {
+    const now = told.get(hint.key);
+    // Without its run nothing is left that could go on.
+    return !now ? { ...hint, over: 'ended' as const } : { ...hint, proof: now.proof, ...(now.over && { over: now.over }) };
+  });
   const current = <T extends { cardId: string | null; title: string }>(items: T[]) => items.flatMap(item => !item.cardId ? [item] : titles.has(item.cardId) ? [{ ...item, title: titles.get(item.cardId)! }] : []);
   return { id: row.id, by: row.origin, startedAt: row.started_at, endedAt: row.ended_at, state: row.state, problem: row.problem, seen: row.seen === 1, ...rest, actions,
     cards: current(cards), hints: current(hints), withheld: withheld.flatMap(({ id }) => titles.has(id) ? [{ id, title: titles.get(id)! }] : []) };
 }
 export function watchReports(db: Database.Database, projectId: string, limit = SHOWN): WatchReport[] {
   const titles = new Map((db.prepare('SELECT id, title FROM cards WHERE project_id = ?').all(projectId) as { id: string; title: string }[]).map(card => [card.id, card.title]));
-  const actions = reportActions(db, projectId);
-  return (db.prepare('SELECT * FROM manager_watch_reports WHERE project_id = ? ORDER BY id DESC LIMIT ?').all(projectId, limit) as ReportRow[]).map(row => report(row, titles, actions.get(row.id)));
+  const actions = reportActions(db, projectId), told = toldStandstills(db, projectId);
+  const latest = (notices: boolean) => db.prepare(`SELECT * FROM manager_watch_reports WHERE project_id = ? AND origin ${notices ? '=' : '<>'} 'notice' ORDER BY id DESC LIMIT ?`).all(projectId, limit) as ReportRow[];
+  return [...latest(true), ...latest(false)].sort((a, b) => b.id - a.id).map(row => report(row, titles, told, actions.get(row.id)));
 }
 export function watchOverview(store: StudioStore, projectId: string): WatchOverview {
   store.project(projectId);
@@ -136,7 +144,8 @@ export function endReport(db: Database.Database, projectId: string, id: number, 
     }
     // Only the last quiet look says something: when the manager looked for the last time.
     db.prepare("DELETE FROM manager_watch_reports WHERE project_id = ? AND id < ? AND state = 'quiet'").run(projectId, id);
-    db.prepare('DELETE FROM manager_watch_reports WHERE project_id = ? AND id NOT IN (SELECT id FROM manager_watch_reports WHERE project_id = ? ORDER BY id DESC LIMIT ?)').run(projectId, projectId, KEPT);
+    for (const same of ["origin = 'notice'", "origin <> 'notice'"])
+      db.prepare(`DELETE FROM manager_watch_reports WHERE project_id = ? AND ${same} AND id NOT IN (SELECT id FROM manager_watch_reports WHERE project_id = ? AND ${same} ORDER BY id DESC LIMIT ?)`).run(projectId, projectId, KEPT);
   })();
 }
 export function dropRunning(db: Database.Database, projectId: string): void {
@@ -162,16 +171,16 @@ export function cardWatchCheck(store: StudioStore, cardId: string): CardWatchChe
   return row ? { ...JSON.parse(row.check_json) as WatchCard, title: store.card(cardId).title, checkedAt: row.checked_at, outdated: !!row.outdated } : null;
 }
 export const secretKey = (cardId: string) => 'secret:' + cardId;
-/** What the last look already told. The same again is no news. */
+/** What the last look or a notice already told. The same again is no news. */
 export const lastKnown = (db: Database.Database, projectId: string): Set<string> => {
-  const row = db.prepare("SELECT result_json FROM manager_watch_reports WHERE project_id = ? AND origin <> 'stuck' AND state IN ('done','quiet') ORDER BY id DESC LIMIT 1").pluck().get(projectId) as string | undefined;
+  const row = db.prepare("SELECT result_json FROM manager_watch_reports WHERE project_id = ? AND origin IN ('plan','person') AND state IN ('done','quiet') ORDER BY id DESC LIMIT 1").pluck().get(projectId) as string | undefined;
   const { hints = [], withheld = [] } = JSON.parse(row ?? '{}') as Partial<WatchResult>;
-  return new Set([...hints.map(hint => hint.key), ...withheld.map(({ id }) => secretKey(id))]);
+  return new Set([...toldStandstills(db, projectId).keys(), ...hints.map(hint => hint.key), ...withheld.map(({ id }) => secretKey(id))]);
 };
 /** Finished work before the last complete look is known. A day back catches what happened before the first one. */
 export function watchSince(db: Database.Database, projectId: string, now: number): string {
   const day = iso(now - 24 * HOUR);
-  const rows = db.prepare("SELECT started_at, result_json FROM manager_watch_reports WHERE project_id = ? AND origin <> 'stuck' AND state IN ('done','quiet') ORDER BY id DESC").all(projectId) as { started_at: string; result_json: string }[];
+  const rows = db.prepare("SELECT started_at, result_json FROM manager_watch_reports WHERE project_id = ? AND origin IN ('plan','person') AND state IN ('done','quiet') ORDER BY id DESC").all(projectId) as { started_at: string; result_json: string }[];
   const last = (rows.find(row => !(JSON.parse(row.result_json) as WatchResult).left) ?? rows.at(-1))?.started_at;
   return last && last < day ? last : day;
 }
@@ -184,7 +193,7 @@ const allowed: Record<WatchLevel, string> = {
   auto: 'You may create cards for what is missing, start your own new cards, start a failed card again and let a finished card be corrected up to three times.',
 };
 export function watchPrompt(store: StudioStore, projectId: string): string[] {
-  const order = watchOrder(store.db, projectId), last = watchReports(store.db, projectId).find(report => report.state === 'done' && report.by !== 'stuck');
+  const order = watchOrder(store.db, projectId), last = watchReports(store.db, projectId).find(report => report.state === 'done' && (report.by === 'plan' || report.by === 'person'));
   const found = last && { at: minute(last.startedAt), cards: last.cards.map(({ title, state, reason, points }) => ({ title: modelText(title), state, reason, open: points.filter(point => point.state === 'open').map(point => point.text) })),
     waiting: last.hints.map(({ kind, title }) => ({ what: kind, title: modelText(title) })), ...(last.note && { note: last.note }) };
   const waiting = heldTitles(store.db, projectId);

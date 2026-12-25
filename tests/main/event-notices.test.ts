@@ -9,6 +9,7 @@ import { noticeSources } from '../../src/main/event-notice-source';
 import { EventNotices, type EventNoticeDevice } from '../../src/main/event-notices';
 import { reviseReviewedPlan, saveReviewedPlan } from '../../src/main/plan-review';
 import { ProjectQueueEngine } from '../../src/main/queue';
+import { saveStandstills } from '../../src/main/standstills';
 import { StudioStore } from '../../src/main/store';
 import { WorkflowEngine } from '../../src/main/workflows';
 import { EVENT_KINDS, type EventNoticeStatus } from '../../src/shared/event-notices';
@@ -353,6 +354,26 @@ describe('event notices', () => {
     wait(10 * 60_000); notices.look();
     expect(notify).toHaveBeenCalledTimes(1);
     expect(kinds(notices.status())).toEqual(['crash']);
+  });
+
+  it('announce that an agent does not get on once, under its own kind if that is on', () => {
+    for (const both of [true, false]) {
+      const { store, card, run, notify, open, wait } = fixture();
+      const notices = open();
+      notices.save({ events: both ? allOn : { report: allOn.report! } });
+      const session = run(card().id), now = Date.now();
+      store.appendOutput(session.id, 'Working');
+      const at = store.db.prepare('SELECT last_output_at FROM sessions WHERE id = ?').pluck().get(session.id) as string;
+      wait(11 * 60_000); notices.look();
+      expect(notify).toHaveBeenCalledTimes(both ? 1 : 0);
+      // What the manager writes into the chat after 15 minutes.
+      const { news } = saveStandstills(store.db, [{ key: `silent:${session.id}:${at}`, sessionId: session.id, projectId: session.projectId, cardId: session.cardId, title: '', kind: 'silent', since: at, text: '' }], now);
+      store.db.prepare("INSERT INTO manager_watch_reports (project_id, origin, started_at, ended_at, state, attention, result_json) VALUES (?, 'notice', ?, ?, 'done', 1, ?)")
+        .run(session.projectId, new Date(now + 16 * 60_000).toISOString(), new Date(now + 16 * 60_000).toISOString(), JSON.stringify({ hints: [{ key: news[0]!.key, kind: 'silent' }] }));
+      wait(5 * 60_000); notices.look(); notices.look();
+      expect(notify).toHaveBeenCalledTimes(1);
+      expect(kinds(notices.status())).toEqual([both ? 'silent' : 'report']);
+    }
   });
 
   it('stay silent during quiet hours and do not repeat those events afterwards', () => {

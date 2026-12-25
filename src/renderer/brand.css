@@ -575,6 +575,7 @@
 :root[data-theme] .inline-error { color: var(--danger); }
 :root[data-theme] .session-state { border-color: var(--border); }
 :root[data-theme] .session-state.running { color: var(--positive); border-color: var(--positive); }
+:root[data-theme] .session-state.stuck { color: var(--warning); border-color: var(--warning); }
 :root[data-theme] .voice-button { background: var(--surface-2); border-color: var(--border); color: var(--accent); }
 :root[data-theme] .voice-button.recording { background: var(--danger-bg); border-color: var(--danger); color: var(--danger); }
 :root[data-theme] .trello-card-list { background: var(--surface-2); border-color: var(--border); color: var(--text); }

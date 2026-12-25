@@ -657,7 +657,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
   </details>;
   const runArea = <div key="run" className="card-run">
         <CardMemberRunSection key={card.id} projectId={card.projectId} cardId={card.id} onState={setMemberRun} />
-        {session ? <div ref={sessionHeadingRef} className="section-heading" tabIndex={-1}><Terminal size={19} /><h3>{t.terminal}</h3><span className={session?.state === 'running' && !setup ? 'session-state running' : 'session-state'}>{session ? runLabel(session) : t.noRun}</span></div> : null}
+        {session ? <div ref={sessionHeadingRef} className="section-heading" tabIndex={-1}><Terminal size={19} /><h3>{t.terminal}</h3><span className={session?.state === 'running' && !setup ? `session-state ${session.standstill ? 'stuck' : 'running'}` : 'session-state'}>{session ? runLabel(session) : t.noRun}</span></div> : null}
         <TaskRevisionPanel card={card} session={session} inputMode={sessionInputMode} mutate={mutate} />
         {session && !setup && observedSessionActivity(session.output) ? <p className="card-observed-activity">{t.lastOutput}: {observedSessionActivity(session.output)}</p> : null}
         {sessions.length > 1 ? <label className="field-label">{t.selectSession}<select aria-label={t.selectSession} value={session?.id ?? ''} onChange={(event) => setSessionChoice(event.target.value)}>{sessions.map((item) => {

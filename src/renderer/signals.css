@@ -323,7 +323,8 @@
 :root[data-theme] .column-header-add:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 :root[data-theme] .board-column .column-title h3 { font-size: 12px; font-weight: 620; }
 :root[data-theme] .board-card-wrap > .task-card[data-run-state='failed'] .task-card-footer { color: var(--danger); }
-:root[data-theme] .board-card-wrap > .task-card[data-run-state='stopped'] .task-card-footer { color: var(--warning); }
+:root[data-theme] .board-card-wrap > .task-card[data-run-state='stopped'] .task-card-footer,
+:root[data-theme] .board-card-wrap > .task-card[data-standstill] .task-card-footer { color: var(--warning); }
 :root[data-theme] .board-scroll::-webkit-scrollbar { width: 7px; height: 7px; }
 :root[data-theme] .board-scroll::-webkit-scrollbar-thumb { border-radius: 8px; background: color-mix(in srgb, var(--muted) 48%, transparent); }
 :root[data-theme] .board-scroll::-webkit-scrollbar-track { background: transparent; }
@@ -541,6 +542,8 @@
   background: linear-gradient(90deg, transparent, var(--column-edge, var(--accent)), transparent);
   animation: board-card-working 2.2s ease-in-out infinite alternate;
 }
+/* Nothing shows that this one gets anywhere, so nothing moves. */
+:root[data-theme] .board-card-wrap > .task-card[data-standstill]::after { width: 100%; background: var(--warning); animation: none; }
 @keyframes board-card-working { to { left: 58%; } }
 @media (prefers-reduced-motion: reduce) {
   :root[data-theme] .board-card-wrap > .task-card.is-running::after { animation: none; width: 100%; }

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { CircleHelp, Clock, FlaskConical, Globe2, ListChecks, X } from 'lucide-react';
+import { CircleAlert, CircleHelp, Clock, FlaskConical, Globe2, ListChecks, X } from 'lucide-react';
 import type { AgentFeedItem } from '../agent-feed-types';
 import type { LanguagePreference } from '../language';
 import { asksTeam, dayEntries, inPeriod, resultPeriods, type DayEntry, type DayGroup, type ResultPeriod } from '../result-day';
@@ -90,6 +90,18 @@ function Question({ id, at, item, language, actions }: { id: string; at: string;
     <div className="result-day-actions">
       {actions.onQuestion && <button type="button" className="primary-button" aria-description={item.cardTitle} onClick={() => actions.onQuestion!(item.questionId!)}>{t('answer')}</button>}
       <button type="button" className="secondary-button" aria-description={item.cardTitle} onClick={() => actions.onOpenCard(id)}>{t('openCard')}</button>
+    </div>
+  </div></article>;
+}
+
+/** Nothing shows that this agent gets anywhere. It goes on as long as nobody stops it. */
+function Stuck({ id, item, language, actions }: { id: string; item: AgentFeedItem } & Shared) {
+  return <article><div>
+    <h5 className="result-day-question"><CircleAlert size={18} aria-hidden /><bdi>{item.label}</bdi></h5>
+    <p className="result-day-task"><bdi>{item.stuck!.text}</bdi></p>
+    <p className="result-day-meta"><bdi>{item.cardTitle}</bdi><bdi>{item.agentName}</bdi></p>
+    <div className="result-day-actions">
+      <button type="button" className="primary-button" aria-description={item.cardTitle} onClick={() => actions.onOpenCard(id)}>{resultDayText(language)('openCard')}</button>
     </div>
   </div></article>;
 }
@@ -192,6 +204,7 @@ export function ResultDay({ source, projectId, language, me, team, waitingFor, a
       {group === 'done' || !entry.row ? <Finished entry={entry} language={language} actions={actions} />
         : group === 'running' ? <Running id={entry.id} item={entry.row.item} card={entry.card} now={now} task={source.cards.get(entry.id)?.description.trim()} language={language} actions={actions} />
           : entry.card && entry.stage ? <Waiting entry={entry} card={entry.card} stage={entry.stage} projectId={projectId} language={language} actions={actions} />
+            : entry.row.item.stuck ? <Stuck id={entry.id} item={entry.row.item} language={language} actions={actions} />
             : <Question id={entry.id} at={entry.at} item={entry.row.item} language={language} actions={actions} />}</li>)}</ul>
     {groups[group].length > counts[group] && <button type="button" className="text-button" onClick={() => { setCounts(before => ({ ...before, [group]: before[group] + 12 })); onMore?.(); }}>
       {t('more', String(Math.min(12, groups[group].length - counts[group])))}</button>}

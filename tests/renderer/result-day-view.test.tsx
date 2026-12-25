@@ -449,3 +449,14 @@ it('explains runs of the team with the state of their card, and offers nothing t
   const refused = await show(async () => { throw Error('Access denied'); });
   expect(refused.card('a').textContent).not.toContain('Explain this to me');
 });
+
+it('shows an agent that does not get on under what needs the person, with what shows it', async () => {
+  const page = await mount();
+  const items = page.items.map(item => item.id === 'night' ? { ...item, label: 'Has gone quiet', stuck: { since: ago(18), text: 'Nothing new has come from it.' } } : item);
+  await page.render({ items });
+  expect(page.section('needs')).toContain('Has gone quiet');
+  expect(page.section('needs')).toContain('Nothing new has come from it.');
+  expect(page.section('needs')).toContain('Day and night');
+  await act(async () => { [...page.host.querySelectorAll<HTMLButtonElement>('[data-group=needs] button')].find(button => button.getAttribute('aria-description') === 'Day and night')!.click(); });
+  expect(page.onOpenCard).toHaveBeenCalledWith('night');
+});

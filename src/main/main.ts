@@ -286,6 +286,7 @@ import { phasePreview } from './phase-preview';
 import { approvePhaseStart } from './phase-start';
 import { UsageLimitMonitor } from './usage-limit-monitor';
 import { continueLimitedRun, markLimitedWorkflows } from './usage-limit-route';
+import { markStandstills } from './standstills';
 import { endLimitWait, limitWait, markLimitWaits, planLimitContinue, setLimitContinue } from './usage-limit-wait';
 import { AnswerPauseMonitor, continueCodexSession, endAnswerPause, markPausedSessions, setAnswerPauseMinutes } from './answer-pause';
 import { setProjectRunPause } from './project-pause';
@@ -771,7 +772,7 @@ function installIpc(): void {
     queueEngine.onSessionFinished(stopped);
   };
   const managerWatch = new ManagerWatch(db, { takesPoints: cardId => designAutomation.takesPoints(cardId), complete: (cardId, missing) => designAutomation.complete(cardId, missing),
-    launch: input => runner!.start(input), retry: input => { queueEngine.retryCard(input); }, stop: stopSession, boardChanged: projectId => queueEngine.onBoardChanged(projectId) },
+    launch: input => runner!.start(input), retry: input => { queueEngine.retryCard(input); }, stop: stopSession, boardChanged: projectId => queueEngine.onBoardChanged(projectId), sign: sessionId => runner?.lastSign(sessionId) ?? null },
   { online: () => net.isOnline(), onReport: () => {
     // The board shows new cards and what is missing at once, not only with its next look.
     const event: SessionEvent = { sessionId: '', cardId: '', type: 'evidence', data: 'Manager report saved' };
@@ -1635,7 +1636,7 @@ function installIpc(): void {
   });
   bind('snapshot', (projectId: string) => db.db.transaction(() => {
     const snapshot = db.snapshot(projectId);
-    return { ...snapshot, sessions: markClaudeTerminals(db.db, markLimitWaits(db.db, markPausedSessions(db.db, snapshot.sessions))), workflows: markLimitedWorkflows(db.db, markWaitingWorkflows(db.db, reviewedWorkflows(db, projectId, snapshot.workflows))),
+    return { ...snapshot, sessions: markStandstills(db.db, markClaudeTerminals(db.db, markLimitWaits(db.db, markPausedSessions(db.db, snapshot.sessions)))), workflows: markLimitedWorkflows(db.db, markWaitingWorkflows(db.db, reviewedWorkflows(db, projectId, snapshot.workflows))),
       cardWaits: cardWaits(db, projectId), directLinks: directWorkflowLinks(db, projectId, true), manualIssues: workflowManualIssues(db, projectId),
       basisRestrictions: basisResumeRestrictions(db, snapshot.sessions) };
   })());

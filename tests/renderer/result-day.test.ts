@@ -29,6 +29,12 @@ describe('where a card belongs', () => {
     expect(group(result('failed', { session: { limitWait: { ask: 'weekly' } } }))).toBe('needs');
   });
 
+  it('puts a run that does not get on where the person sees it', () => {
+    const running = (item: object) => dayEntries({ all: [], live: [live({ item })], byHand: [] }, undefined)[0]?.group;
+    expect(running({})).toBe('running');
+    expect(running({ stuck: { since: at, text: 'Quiet.' } })).toBe('needs');
+  });
+
   it('counts a card that a person finished without an agent', () => {
     const [entry] = dayEntries({ all: [], live: [], byHand: [{ id: 'sign', title: 'Order the sign', completedAt: later }] }, 'me');
     expect(entry).toEqual({ id: 'sign', title: 'Order the sign', group: 'done', stage: 'closed', at: later, outcome: { sentence: null, points: [], open: [] } });

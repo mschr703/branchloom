@@ -1,17 +1,15 @@
 import { useRef, useState } from 'react';
 import { Check, CircleAlert, CircleHelp, OctagonX, SquarePlus } from 'lucide-react';
 import { eventNoticeText } from '../../shared/event-notice-text';
-import type { WatchAction, WatchCard, WatchLeft, WatchPoint, WatchReport } from '../../shared/manager-watch';
+import type { WatchAction, WatchCard, WatchHint, WatchLeft, WatchPoint, WatchReport } from '../../shared/manager-watch';
+import { RUNNING_STANDSTILLS } from '../../shared/standstill';
 import { failureMessage, startReason } from '../failure-message';
 import { managerWatchText } from './manager-watch-language';
+import { clockTime, standstillName, standstillOver, standstillPhrases, standstillProof } from './standstill-language';
 
 type Text = ReturnType<typeof managerWatchText.useText>;
 
-/** Today only the time counts. */
-export function watchTime(t: Pick<Text, 'date'>, at: string): string {
-  const day = (value: Date) => value.toDateString();
-  return t.date(at, { ...(day(new Date(at)) !== day(new Date()) && { weekday: 'short', day: 'numeric', month: 'numeric' }), hour: '2-digit', minute: '2-digit' });
-}
+export { clockTime as watchTime };
 
 const cardsIn = (report: WatchReport, state: WatchCard['state']) => report.cards.filter(card => card.state === state);
 
@@ -64,12 +62,35 @@ export function StartManagerCard({ cardId, title, label, primary, disabled, onSt
     {error ? <p className="inline-error" role="alert">{error}</p> : null}</>;
 }
 
-/** What one look has found. What a person has to know comes first. */
-export function ManagerReport({ report, heading = true, onOpenCard, onStarted = () => undefined }: { report: WatchReport; heading?: boolean; onOpenCard?: (cardId: string) => void; onStarted?: () => unknown }) {
+const goesOn = ({ proof }: WatchHint) => !!proof && (RUNNING_STANDSTILLS as readonly string[]).includes(proof.kind);
+
+/** An agent that does not get on, with what shows it and what became of it since. */
+function Notice({ report: { hints, endedAt, startedAt }, foot, onOpenCard }: { report: WatchReport; foot: boolean; onOpenCard?: (cardId: string) => void }) {
+  const t = standstillPhrases.useText(), at = endedAt ?? startedAt, stuck = hints.filter(goesOn).length;
+  return <div className="manager-report">
+    <p className="manager-report-head"><strong>{stuck === hints.length ? t('{0} {0|Agent kommt|Agenten kommen} vielleicht nicht weiter', stuck) : t('{0} {0|Karte wartet|Karten warten} auf dich', hints.length)}</strong>
+      <time dateTime={at}>{clockTime(t, at)}</time></p>
+    <ul className="manager-report-list">{hints.map(({ key, cardId, title, proof, over }) => <li key={key} data-state={over ? 'new' : 'gaps'}>
+      {over ? <Check size={15} aria-hidden="true" /> : <CircleAlert size={15} aria-hidden="true" />}
+      <div><strong>{title}</strong>{proof ? <><span>{standstillName(t.language, proof)}</span>
+        <p>{standstillProof(t, proof)}</p>
+        {proof.text && proof.kind === 'question' ? <p className="manager-asked">{proof.text}</p> : proof.text && proof.kind !== 'limit' ? <code className="manager-error">{proof.text}</code> : null}</> : null}
+        {over ? <p className="manager-care">{standstillOver(t, over)}</p>
+          : cardId && onOpenCard ? <button type="button" className="secondary-button small" aria-description={title} onClick={() => onOpenCard(cardId)}>{t('Karte öffnen')}</button> : null}
+      </div></li>)}</ul>
+    {foot ? <p className="manager-report-more">{t('Von selbst hält der Manager hier nichts an. Stoppen kannst du den Lauf an der Karte.')}</p> : null}
+  </div>;
+}
+
+/** A notice about a run that still goes on. */
+export const stillStuck = ({ by, hints }: WatchReport) => by === 'notice' && hints.some(hint => goesOn(hint) && !hint.over);
+
+/** What one look has found. What a person has to know comes first. `foot`: whether a notice says who can stop the run. */
+export function ManagerReport({ report, heading = true, foot = stillStuck(report), onOpenCard, onStarted = () => undefined }: { report: WatchReport; heading?: boolean; foot?: boolean; onOpenCard?: (cardId: string) => void; onStarted?: () => unknown }) {
   const t = managerWatchText.useText();
   const name = (cardId: string | null, title: string) => cardId && onOpenCard
     ? <button type="button" className="manager-report-card" onClick={() => onOpenCard(cardId)}>{title}</button> : <strong>{title}</strong>;
-  const fits = cardsIn(report, 'fits'), counts = watchCounts(t, report), at = watchTime(t, report.endedAt ?? report.startedAt);
+  const fits = cardsIn(report, 'fits'), counts = watchCounts(t, report), at = clockTime(t, report.endedAt ?? report.startedAt);
   const about = (kind: WatchAction['kind'], cardId: string | null) => report.actions.find(action => action.kind === kind && action.cardId === cardId);
   /** Says what the manager did about it, or why it leaves this to the person. */
   const care = (kind: 'rework' | 'restart', cardId: string | null) => {
@@ -77,6 +98,7 @@ export function ManagerReport({ report, heading = true, onOpenCard, onStarted = 
     return action || left ? <p className="manager-care" data-state={action?.state ?? 'left'}>{action ? outcome(t, action) : t(leaves[left as WatchLeft])}</p> : null;
   };
   const stopped = report.actions.filter(({ kind }) => kind === 'stop'), created = report.actions.filter(({ kind }) => kind === 'card');
+  if (report.by === 'notice') return <Notice report={report} foot={foot} onOpenCard={onOpenCard} />;
   return <div className="manager-report">
     {heading ? <p className="manager-report-head">{counts ? <strong>{counts}</strong> : null}<time dateTime={report.endedAt ?? report.startedAt}>{report.by === 'stuck' ? at : t('Nachgeschaut {0}', at)}</time></p> : null}
     {report.state === 'failed' ? <p>{problemText(t, report.problem)}</p> : null}

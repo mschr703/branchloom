@@ -98,6 +98,14 @@ export const waitingQuestionCards = (store: StudioStore, projectId: string) => s
   JOIN sessions s ON s.id = q.session_id AND s.card_id = q.card_id AND s.project_id = q.project_id
   WHERE q.project_id = ? AND (${RECEIVABLE_SQL} OR ${PAUSED_SQL})`).pluck().all(projectId) as string[];
 
+/** Across all local projects: every question that a person still has to answer, also for a run that was paused meanwhile. */
+export function openAgentQuestions(db: Database.Database): Array<{ id: string; projectId: string; cardId: string; title: string; sessionId: string; question: string; askedAt: string }> {
+  return db.prepare(`SELECT q.id, q.project_id AS projectId, q.card_id AS cardId, c.title, q.session_id AS sessionId, q.question, q.asked_at AS askedAt
+    FROM agent_questions q JOIN cards c ON c.id = q.card_id AND c.project_id = q.project_id
+    JOIN sessions s ON s.id = q.session_id AND s.card_id = q.card_id AND s.project_id = q.project_id
+    WHERE ${RECEIVABLE_SQL} OR ${PAUSED_SQL} ORDER BY q.asked_at, q.id`).all() as ReturnType<typeof openAgentQuestions>;
+}
+
 /** Across all local projects: the oldest question that each running agent provably still waits on. */
 export function receivableAgentQuestions(db: Database.Database): Array<{ id: string; projectId: string; cardId: string; sessionId: string; askedAt: string }> {
   return db.prepare(`SELECT q.id, q.project_id AS projectId, q.card_id AS cardId, q.session_id AS sessionId, min(q.asked_at) AS askedAt

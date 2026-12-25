@@ -43,6 +43,7 @@ import { conversationMessage, recordTold } from './claude-conversation';
 import { noteClaudeRun } from './setup-hints';
 import { ClaudeJsonlOutput, claudeStreamArgs, keepsClaudeConversation, streamsClaude } from './claude-jsonl';
 import { CODEX_PATCH_INCOMPLETE, CodexJsonlOutput } from './codex-jsonl';
+import type { RunSign } from './open-commands';
 import { recordFinalReport } from './local-session-report';
 import { FINAL_ANSWER, handoffRequests, leavesFinalMessage, readHandoff, recordFinalHandoff } from './run-handoff';
 import { askedPoints, proofRequest, recordClaims, rememberAsked, rememberReader, settleProof } from './run-proof';
@@ -249,6 +250,8 @@ function typedText(data: string): string | null {
 /** A single explicit user-triggered agent run. No shell string or implicit restart. */
 export class SessionRunner {
   private readonly processes = new Map<string, AgentProcess>();
+  /** Runs whose stream of events this app reads, and when the last of them came. */
+  private readonly streams = new Map<string, { at: number; decoder: ClaudeJsonlOutput | CodexJsonlOutput }>();
   private readonly pendingFirstTurn = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly unsentInput = new Set<string>();
   private readonly submissions = new Map<string, string[]>();
@@ -759,6 +762,7 @@ export class SessionRunner {
     let answer = '';
     if (decoder && !claude) this.store.startCodexRawLog(row.id);
     this.processes.set(row.id, child);
+    if (decoder) this.streams.set(row.id, { at: Date.now(), decoder });
     // ConPTY can report the process ID only after the first output.
     const spawnedAt = new Date().toISOString();
     let identified = false;
@@ -783,6 +787,7 @@ export class SessionRunner {
       identify();
       if (decoder && !claude) this.store.appendCodexRawLog(row.id, data);
       const parsed = decoder?.feed(data);
+      if (decoder) this.streams.set(row.id, { at: Date.now(), decoder });
       persistObservedEvents();
       if (parsed?.threadId) {
         try { this.store.linkCodexThread(row.id, parsed.threadId); }
@@ -809,6 +814,7 @@ export class SessionRunner {
       if (pending) clearTimeout(pending);
       this.pendingFirstTurn.delete(row.id);
       this.processes.delete(row.id);
+      this.streams.delete(row.id);
       this.unsentInput.delete(row.id);
       this.metadataBridge?.revoke(row.id);
       this.browserBridge?.revoke(row.id);
@@ -948,6 +954,12 @@ export class SessionRunner {
   /** An in-memory PTY handle proves only that this app still owns the local process. */
   hasLiveProcess(sessionId: string): boolean { return this.processes.has(sessionId); }
 
+  /** The last sign of a run that works on its own, also one that is not shown, and the command it is waiting for. Null for a terminal and for a program without events. */
+  lastSign(sessionId: string): RunSign | null {
+    const stream = this.streams.get(sessionId);
+    return stream ? { at: stream.at, command: stream.decoder.openCommand() } : null;
+  }
+
   /** Text that a person typed into the terminal and has not sent yet. */
   hasUnsentInput(sessionId: string): boolean { return this.unsentInput.has(sessionId); }
 
@@ -999,6 +1011,7 @@ export class SessionRunner {
       if (pending) clearTimeout(pending);
       this.pendingFirstTurn.delete(sessionId);
       this.processes.delete(sessionId);
+      this.streams.delete(sessionId);
       this.metadataBridge?.revoke(sessionId);
       this.browserBridge?.revoke(sessionId);
       this.teamBridge?.revoke(sessionId);

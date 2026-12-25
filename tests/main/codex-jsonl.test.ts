@@ -193,3 +193,17 @@ it('does not infer success for a failed patch without a target, or failure from 
   decoder.feed('{"type":"item.failed","item":{"type":"file_change"}}\n');
   expect(decoder.incompleteFileChange()).toBe(true);
 });
+
+describe('the command Codex waits for', () => {
+  const event = (type: string, id: string, command: string, more: object = {}) => JSON.stringify({ type, item: { id, type: 'command_execution', command, ...more } }) + '\n';
+  const after = (...lines: string[]) => { const output = new CodexJsonlOutput(); output.feed(lines.join('')); return output.openCommand()?.command ?? null; };
+  it('is open from its start until it has ended', () => {
+    expect(after()).toBeNull();
+    expect(after(event('item.started', '1', 'npm run dev'))).toBe('npm run dev');
+    expect(after(event('item.started', '1', 'npm run dev'), event('item.started', '2', 'npm test'), event('item.completed', '2', 'npm test', { exit_code: 0 }))).toBe('npm run dev');
+    expect(after(event('item.started', '1', 'npm run dev'), event('item.completed', '1', 'npm run dev', { exit_code: 1 }))).toBeNull();
+  });
+  it('is not claimed once a part of the stream is missing', () => {
+    expect(after(event('item.started', '1', 'npm run dev'), '{"type":"item.comp\n')).toBeNull();
+  });
+});

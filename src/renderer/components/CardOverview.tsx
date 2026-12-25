@@ -2,6 +2,7 @@ import { useUiLanguage } from '../ui-language';
 import { AgentIdentity } from './AgentIdentity';
 import { ResumePausedRun } from './AnswerPause';
 import { answerPauseCopy } from './answer-pause-language';
+import { standstillLine } from './standstill-language';
 import { heldRunLabel, LimitWaitPanel } from './UsageLimit';
 import { usageLimitCopy } from './usage-limit-language';
 import { ApprovedText } from './TeamCardBrief';
@@ -61,7 +62,8 @@ export function CardOverview({ card, column, columnAgent, agentFixed, latestSess
       : <div className="card-overview-purpose"><p>{t('Noch kein Ziel beschrieben.')}</p>{edit}</div>}
     <dl className="card-overview-facts">
       {/* The title and the column field already name the column. This line is for what else is going on. */}
-      {(card.archivedAt || runState || !column) && <div><dt>{t('Stand')}</dt><dd>{card.archivedAt ? `${stage} · ${t('Archiviert')}` : runState ? `${stage} · ${runState}` : stage}</dd></div>}
+      {(card.archivedAt || runState || !column) && <div><dt>{t('Stand')}</dt><dd>{card.archivedAt ? `${stage} · ${t('Archiviert')}` : runState ? `${stage} · ${runState}` : stage}
+        {latestSession?.standstill && !card.archivedAt ? <small>{standstillLine(language, latestSession.standstill)}</small> : null}</dd></div>}
       <div><dt>{t('Zuständigkeit')}</dt><dd>{assigneeContent}</dd></div>
       {columnAgent && <div><dt>{t('Agent')}</dt><dd><AgentIdentity agent={columnAgent} /> <small>{t(agentFixed ? 'für diese Karte gewählt' : 'von der Spalte')}</small></dd></div>}
       {reviewerContent}

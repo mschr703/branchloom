@@ -25,6 +25,8 @@ export interface AgentFeedItem {
   detail?: string;
   /** The run ended at its usage limit and its work is not done. When it goes on, or what it waits for. */
   limit?: string;
+  /** It runs, but nothing shows that it gets anywhere: since when, and what shows it. */
+  stuck?: { since: string; text: string };
   report?: string;
   commit?: string;
   checks?: string;

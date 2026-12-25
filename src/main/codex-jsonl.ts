@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { CodexEventBatch, CodexMachineEvent } from './codex-observed-events';
 import { CodexWorkCounter } from './codex-work-counts';
+import { OpenCommands, type OpenCommand } from './open-commands';
 import { codexTokenUsage, type CodexTokenUsage, type RunWorkCounts } from '../shared/usage';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -112,6 +113,7 @@ export class CodexJsonlOutput {
   }
   private usage: CodexTokenUsage | null | undefined;
   private message: string | null = null;
+  private readonly running = new OpenCommands();
 
   constructor(private readonly ephemeral = false,
     private readonly displayEvent?: (event: Record<string, unknown>) => string) {}
@@ -123,6 +125,9 @@ export class CodexJsonlOutput {
 
   /** The last words of the agent itself, never the output of a tool. */
   finalMessage(): string | null { return this.message; }
+
+  /** The command that the agent is waiting for. */
+  openCommand(): OpenCommand | null { return this.running.oldest(); }
 
   /** Totals of this process so far, or null before the first structured event. */
   workCounts(): RunWorkCounts | null { return this.work.counts(); }
@@ -152,7 +157,7 @@ export class CodexJsonlOutput {
     while (newline !== -1) {
       const line = this.pending.slice(0, newline).replace(/\r$/, '');
       this.pending = this.pending.slice(newline + 1);
-      if (line.length > MAX_PENDING) this.work.lost();
+      if (line.length > MAX_PENDING) this.lost();
       const result = line.length > MAX_PENDING
         ? { display: OVERSIZE_MESSAGE, threadId: null }
         : this.line(line);
@@ -162,7 +167,7 @@ export class CodexJsonlOutput {
     }
     if (this.pending.length > MAX_PENDING) {
       display += OVERSIZE_MESSAGE;
-      this.work.lost();
+      this.lost();
       this.pending = '';
       this.droppingOversizedLine = true;
     }
@@ -181,6 +186,16 @@ export class CodexJsonlOutput {
     return value;
   }
 
+  /** The missing line can be the end of a command, so none counts as running any more. */
+  private lost(): void { this.work.lost(); this.running.forget(); }
+
+  private observeCommand({ type, item }: Record<string, unknown>): void {
+    const { id, type: kind, command } = item && typeof item === 'object' ? item as Record<string, unknown> : {};
+    if (kind !== 'command_execution') return;
+    if (type === 'item.started') this.running.begin(id, command);
+    else if (type === 'item.completed') this.running.end(id);
+  }
+
   private line(line: string): { display: string; threadId: string | null } {
     if (!line) return { display: '', threadId: null };
     let event: unknown;
@@ -192,12 +207,13 @@ export class CodexJsonlOutput {
     const bracketedDiagnostic = /^\[[A-Z][A-Z0-9 _-]{1,20}\](?:\s|$)/.test(normalized);
     const looksStructured = normalized.startsWith('{') || normalized.startsWith('[') && !bracketedDiagnostic;
     try { event = JSON.parse(normalized); }
-    catch { if (looksStructured) this.work.lost();
+    catch { if (looksStructured) this.lost();
       return { display: this.displayEvent ? '' : looksStructured ? MALFORMED_EVENT_MESSAGE : `${line}\r\n`, threadId: null }; }
     if (!event || typeof event !== 'object' || !('type' in event))
       return { display: MALFORMED_EVENT_MESSAGE, threadId: null };
     const record = event as Record<string, unknown>;
     this.work.observe(record);
+    this.observeCommand(record);
     const said = record.type === 'item.completed' ? record.item as { type?: unknown; text?: unknown } | null : null;
     if (said?.type === 'agent_message' && typeof said.text === 'string') this.message = said.text;
     const observed = observedEvent(record);

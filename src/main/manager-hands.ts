@@ -14,6 +14,7 @@ import type { CardDraft } from './manager-watch-look';
 import type { Judged, WatchResult } from './manager-watch-store';
 import { hasCommit, queueUsesOwnFolder, queueWidth } from './queue-width';
 import { studioWait, usesStudio } from './roblox-studio';
+import type { RunSign } from './open-commands';
 import type { StudioStore } from './store';
 import { oneShotRuns, stuckRuns } from './stuck-runs';
 import { limitWait, programLimitedUntil } from './usage-limit-wait';
@@ -29,6 +30,8 @@ export interface ManagerAccess {
   retry: (input: QueueRetry) => void;
   stop: (sessionId: string) => void;
   boardChanged: (projectId: string) => void;
+  /** What the run itself last gave away. */
+  sign?: (sessionId: string) => RunSign | null;
 }
 export const NO_CARD_AGENT = 'Choose an agent for this card or column';
 /** Shown in words of the app. */

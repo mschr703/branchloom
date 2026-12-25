@@ -16,7 +16,7 @@ const empty: ReadState = { at: '', seen: [] };
 export function eventKey(item: AgentFeedItem) {
   // An active team's timestamp can be the latest heartbeat. Its scoped ID
   // already encodes the run and transition, including the stale-run state.
-  return JSON.stringify([item.id, item.state, item.source === 'team' ? null : item.at, item.questionId, eventEvidence(item)]);
+  return JSON.stringify([item.id, item.state, item.source === 'team' ? null : item.at, item.questionId, eventEvidence(item), ...(item.stuck ? [item.stuck.since] : [])]);
 }
 
 function readState(key: string) {
@@ -73,7 +73,7 @@ function useReadState(key: string, items: AgentFeedItem[], viewing: boolean, cha
   const known = new Set(baseline.seen);
   const acknowledged = baseline === previous ? known : new Set(previous.seen);
   const fresh = new Set(items.filter(item => isNew(item, known)).map(item => item.id));
-  const unread = items.filter(item => !item.superseded && (item.state !== 'running' || item.questionId) &&
+  const unread = items.filter(item => !item.superseded && (item.state !== 'running' || item.questionId || item.stuck) &&
     isNew(item, acknowledged)).length;
   return { fresh, unread, since: baseline.at, markRead };
 }

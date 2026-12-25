@@ -6,6 +6,7 @@ import { runEnd } from './project-agent-context';
 import { modelText } from './project-board-context';
 import { memberRunState, NEEDS, runsPausedPrompt, type CardState, type CardStates } from './project-card-states';
 import { needsPerson } from './queue-outlook';
+import { standstillOf } from './standstills';
 import type { StudioStore } from './store';
 import { memberReports } from './team-card-states';
 import { limitedWorkflows } from './usage-limit-route';
@@ -15,7 +16,7 @@ const STEPS = { approval: NEEDS.leave, manual: NEEDS.hand, review: NEEDS.look, w
 
 /** What this device recorded about the cards of a project: their order, the last run and what waits for the person. */
 export function localCardStates(store: StudioStore, { project, phaseWaits = {}, workflows }: Pick<ProjectSnapshot, 'project' | 'phaseWaits' | 'workflows'>): CardStates {
-  const { db } = store, states = new Map<string, { waits: NonNullable<CardState['waits']>; run?: CardState['run']; needs: string[] }>();
+  const { db } = store, states = new Map<string, { waits: NonNullable<CardState['waits']>; run?: CardState['run']; still?: CardState['still']; needs: string[] }>();
   const of = (id: string) => states.get(id) ?? states.set(id, { waits: [], needs: [] }).get(id)!;
   const need = (id: string, what: string) => { const { needs } = of(id); if (!needs.includes(what)) needs.push(what); };
   for (const [id, waits] of Object.entries(cardWaits(store, project.id))) of(id).waits = waits;
@@ -24,11 +25,13 @@ export function localCardStates(store: StudioStore, { project, phaseWaits = {}, 
   const last = db.prepare(`SELECT s.id, s.card_id AS cardId, s.state, s.exit_code AS exitCode, s.started_at AS startedAt, s.interrupted_at AS interruptedAt FROM sessions s
     WHERE s.project_id = ? AND s.rowid = (SELECT rowid FROM sessions WHERE card_id = s.card_id ORDER BY started_at DESC, rowid DESC LIMIT 1)`).all(project.id) as
     (Pick<Session, 'id' | 'cardId' | 'startedAt' | 'exitCode'> & { state: SessionState; interruptedAt: string | null })[];
+  const stands = standstillOf(db, last.filter(run => run.state === 'running').map(run => run.id));
   for (const { id, cardId, state, exitCode, startedAt, interruptedAt } of last) {
     if ((reports.get(cardId)?.createdAt ?? '') > startedAt) continue;
     reports.delete(cardId);
     const limit = limits.get(id), end = state === 'running' ? 'running' : limit ? 'limit' : interruptedAt ? 'interrupted' : runEnd(state, exitCode);
     if (end !== 'finished') of(cardId).run = end;
+    if (stands.has(id)) of(cardId).still = stands.get(id);
     if (limit?.ask) need(cardId, NEEDS.limit);
   }
   for (const [id, report] of reports) of(id).run = memberRunState(report, now);

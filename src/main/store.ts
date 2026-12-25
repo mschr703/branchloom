@@ -123,6 +123,7 @@ import { installFeedbackRounds } from './feedback-rounds';
 import { heldManagerCards, installManagerActions, managerCards, managerGaps } from './manager-action-store';
 import { shownManagerCardAgent } from './manager-card-agent';
 import { installManagerWatch } from './manager-watch-store';
+import { installStandstills } from './standstills';
 import { installCardSplits } from './card-split';
 import { installIdeas } from './ideas';
 import { installIdeaMatches } from './idea-matches';
@@ -420,6 +421,7 @@ export class StudioStore {
     installRunExplanations(this.db);
     installCriteriaProposals(this.db);
     installManagerWatch(this.db);
+    installStandstills(this.db);
     installManagerActions(this.db);
     installBoardReviews(this.db);
     installDesignChecks(this.db);

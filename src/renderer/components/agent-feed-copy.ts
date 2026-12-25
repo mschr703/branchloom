@@ -115,6 +115,7 @@ export function managerStatus(item: AgentFeedItem, language: LanguagePreference,
   }
   const verb = progress ?? (item.questionId ? 'hasQuestion' : item.state === 'running' ? 'working' :
     item.state === 'finished' && item.source === 'team' ? 'teamEnded' : item.report ? 'hasReport' : undefined);
+  if (item.stuck && !progress) return item.agentName + ' · ' + item.label;
   if (item.checkFailed) return item.agentName + ' · ' + t('checkFailed');
   if (verb) return item.agentName + (language === 'zh-CN' ? '' : ' ') + t(verb);
   if (item.state === 'finished') return t('runEnded').replace('{agent}', () => item.agentName);
