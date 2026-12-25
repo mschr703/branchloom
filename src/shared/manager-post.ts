@@ -30,6 +30,17 @@ const lineOf = ({ id, title }: NamedCard) => {
 export const withCards = (text: string, cards: readonly NamedCard[]) =>
   [text.trim(), ...(cards.length ? ['', ...cards.slice(0, MAX_POST_CARDS).map(lineOf)] : [])].join('\n');
 
+const CHOICES = 'Zum Antippen: ', MAX_CHOICES = 4;
+/** Short answers to the question of the manager. A click posts one as an ordinary message, and an older version simply shows the line. */
+export function withChoices(text: string, choices: readonly string[]): string {
+  const kept = [...new Set(choices.map(choice => choice.replace(/\s*\/\s*/gu, '/').replace(/\s+/gu, ' ').trim()).filter(choice => choice && choice.length <= 60))].slice(0, MAX_CHOICES);
+  return kept.length > 1 ? `${text.trim()}\n${CHOICES}${kept.join(' / ')}` : text;
+}
+export function readChoices(text: string): { text: string; choices: string[] } {
+  const lines = text.trimEnd().split('\n'), last = lines.at(-1)!, choices = last.startsWith(CHOICES) ? last.slice(CHOICES.length).split(' / ') : [];
+  return choices.length > 1 && choices.length <= MAX_CHOICES ? { text: lines.slice(0, -1).join('\n').trimEnd(), choices } : { text, choices: [] };
+}
+
 /** Takes the lines off again. `id` is only the beginning of a card number, and the title the one from back then. */
 export function readCards(text: string): { text: string; cards: NamedCard[] } {
   const lines = text.trimEnd().split('\n'), cards: NamedCard[] = [];

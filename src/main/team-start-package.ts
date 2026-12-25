@@ -1,3 +1,4 @@
+import type { CardQuestion } from '../shared/card-questions';
 import type { ReworkPoints } from '../shared/design-review';
 import type { ProjectRepository } from '../shared/project-repositories';
 import type { StartPartId } from '../shared/start-package';
@@ -9,6 +10,7 @@ import type { AgentPreset } from '../shared/types';
 import type { MatchedCard } from './decisions';
 import type { SeenCode } from './team-predecessor-code';
 import type { TeamAnswer } from './team-rework';
+import { openQuestionsText } from './card-questions';
 import { pathsInCommit } from './git-paths';
 import { compact } from './memory-passage';
 import { readOnlyNote } from './phase-access';
@@ -19,7 +21,7 @@ import { studioNote } from './roblox-studio';
 import { resultModelHint } from './result-model-hint';
 import { earlierRunText, handoffRequests } from './run-handoff';
 import type { ModelContextField } from './sensitive-content';
-import { answeredPart, areaPart, changePart, criteriaPart, nextStepPart, PREVIOUS_LIMIT, referencesPart, resultParts, reworkPart, rulesPart, splitPart, type StartPart } from './start-package';
+import { answeredPart, areaPart, changePart, criteriaPart, givenAnswersPart, nextStepPart, PREVIOUS_LIMIT, referencesPart, resultParts, reworkPart, rulesPart, splitPart, type StartPart } from './start-package';
 
 /** Everything one run of a team card gets on this device. */
 export interface MemberStart {
@@ -32,6 +34,8 @@ export interface MemberStart {
   planning?: string;
   repository?: Pick<ProjectRepository, 'fullName' | 'defaultBranch' | 'visibility' | 'rules' | 'privatePaths'>;
   roleContext?: string;
+  /** What the manager asked the person at this device about the card before a start. */
+  asked?: readonly CardQuestion[];
   /** The skills of the project and those of the person at this device. */
   skills?: StartPart | null;
   /** What the person at this device showed while talking about the card. */
@@ -130,6 +134,10 @@ export function memberStartParts(input: MemberStart): StartPart[] {
     add('design', task.design, [{ field: 'Designregeln', text: task.design }]);
     add('style', task.style);
   } else if (input.planning && !corrects) add('next-step', input.planning, [{ field: 'Saved team card planning', text: input.planning }]);
+  const given = givenAnswersPart(input.asked ?? []);
+  if (given) parts.push(given);
+  // Whoever goes on with work that is there no longer chooses between readings.
+  if (!input.rework) add('open-questions', openQuestionsText(input.asked ?? []));
   if (input.rework) parts.push(input.rework.answer ? answeredPart(input.rework.answer) : reworkPart(input.rework.points));
   if (step) add('stage', `Current shared workflow step ${step.step}${step.role ? ` (${step.role})` : ''}`
     + '. Work only on this step. Do not start another task, mark it approved or expand permissions.'

@@ -5,8 +5,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { chatGoalStates, type GoalVoice } from '../../src/renderer/chat-goal-state';
 import { TeamProjectDiscussion } from '../../src/renderer/components/TeamProjectDiscussion';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
-import { goalAgreement, readGoalDraft, readGoalStep, withGoalDraft, withGoalStep } from '../../src/shared/goal-post';
-import { managerPost, readCards, readManagerPost, withCards } from '../../src/shared/manager-post';
+import { goalAgreement, goalAnswer, readGoalDraft, readGoalStep, withGoalDraft, withGoalStep } from '../../src/shared/goal-post';
+import { managerPost, readCards, readManagerPost, withCards, withChoices } from '../../src/shared/manager-post';
 import type { GoalPart, GoalProposal } from '../../src/shared/project-goal';
 import type { TeamProjectMessage } from '../../src/shared/team-project-discussion';
 
@@ -72,6 +72,39 @@ it('shows the draft below the words of the manager and sends a yes without the c
   expect(f.button('2 Karten anlegen')).toBeUndefined();
   expect(f.host.textContent).toContain('Karten für das Ziel „Termine buchen“ anlegenOhne „Buchen“');
   expect(f.host.textContent).not.toContain('Ja, leg die Karten an.');
+});
+
+const asking: GoalProposal = { ...proposal, parts: proposal.parts.map((item, index) => index === 1 ? { ...item, questions: [{ text: 'Wer darf buchen?', options: ['Alle', 'Nur Mitglieder'] }] } : item) };
+const asked = () => message('mara', managerPost('Claude Code', withGoalDraft('Eins fehlt mir noch.', goal, asking), true));
+
+it('answers a question below the draft with a tap and lets everybody see the answer', async () => {
+  const f = await show([asked()], { me: 'nino' });
+  await f.settle(() => f.button('Alle') && !f.button('Alle')!.disabled);
+  expect(f.goals()[0]!.textContent).toContain('Ohne Antwort nimmt der Agent den ersten Vorschlag');
+  await f.press('Nur Mitglieder');
+  expect(f.service.postTeamProjectMessage).toHaveBeenCalledWith(expect.objectContaining({ body: goalAnswer(goal, 1, 'Nur Mitglieder'), topicCardId: null }));
+  await f.settle(() => f.button('Antwort auf „Wer darf buchen?“ ändern'));
+  expect(f.goals()[0]!.textContent).not.toContain('Ohne Antwort nimmt der Agent');
+  expect(f.host.textContent).not.toContain('Antwort auf Frage 1');
+  expect([...f.host.querySelectorAll('.is-own p')].map(item => item.textContent)).toEqual(['Wer darf buchen?Nur Mitglieder']);
+  // A card that nobody wants needs no answer.
+  await act(async () => f.goals()[0]!.querySelector<HTMLInputElement>('input[aria-label="„Buchen“ mitnehmen"]')!.click());
+  expect(f.goals()[0]!.querySelector('.card-question')).toBeNull();
+});
+
+it('shows a question to those who cannot decide, and counts no answer of theirs', async () => {
+  const f = await show([asked(), message('vera', goalAnswer(goal, 1, 'Alle'))], { me: 'vera', on: true });
+  expect(f.goals()[0]!.querySelector('.card-question')!.textContent).toBe('Wer darf buchen?Alle · Nur Mitglieder');
+  expect(f.goals()[0]!.querySelector('.card-question button')).toBeNull();
+});
+
+it('offers short answers to a question of the manager until somebody goes on', async () => {
+  const f = await show([draft(), message('mara', managerPost('Claude Code', withChoices('Womit bezahlt man?', ['Karte', 'Rechnung']), true)), message('nino', 'Gute Frage.')]);
+  await f.settle(() => f.button('Rechnung') && !f.button('Rechnung')!.disabled);
+  expect(f.host.textContent).not.toContain('Zum Antippen');
+  await f.press('Rechnung');
+  expect(f.service.postTeamProjectMessage).toHaveBeenCalledWith(expect.objectContaining({ body: 'Rechnung', topicCardId: null }));
+  await f.settle(() => !f.button('Rechnung'));
 });
 
 it('leads from the draft to the cards and shows how they stand', async () => {

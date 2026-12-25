@@ -10,6 +10,7 @@ import { studioReport } from './roblox-studio';
 import { NO_STUDIO_ACCESS, type MemberStudio } from './roblox-studio-bridge';
 import type { CodexTokenUsage, LocalRunLaunch, RunContextCounts, RunReceipt } from '../shared/usage';
 import type { ReferenceChoice } from '../shared/card-reference';
+import type { CardQuestion } from '../shared/card-questions';
 import type { AgentPreset, ColumnEffort } from '../shared/types';
 import type { TeamAgentSetting } from '../shared/team-card-agent';
 import type { StartSkills } from './agent-skills';
@@ -144,6 +145,8 @@ export interface TeamMemberWorkerInput {
   onUsage?: (run: TeamMemberRun, usage: CodexTokenUsage | null, context?: RunContextCounts, launch?: LocalRunLaunch) => void;
   /** Whether the run proved that Claude Code is signed in on this device, or that it is not. */
   onClaudeSignIn?: (signIn: 'missing' | 'works') => void;
+  /** What the manager asked this member about the card. */
+  asked?: (words: { title: string; description: string }) => readonly CardQuestion[];
   /** Optional parts of the task the person took out for this start. */
   leaveOut?: StartPartChoice[];
   /** What went along, by name and size and only on this device. */
@@ -539,7 +542,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     const talks = input.chat === true && !binding;
     const folder = repo ? undefined : { path: root, at: earlier?.head ?? run.baseCommit };
     const seen = folder && await seenPredecessorCode(input.remote, input, run.task?.predecessors, folder);
-    const partsOf = (from: TeamMemberRun) => memberStartParts({ cardId: run.cardId, title: run.cardTitle, ...memberCardText(from), decisions: input.decisions, planning: planningContext, ...(repo && { repository: repo }), roleContext: input.roleContext, skills: input.skills?.part, pictures: input.pictures?.part, creations: input.creations?.part, blocks: input.blocks?.part,
+    const partsOf = (from: TeamMemberRun) => memberStartParts({ cardId: run.cardId, title: run.cardTitle, ...memberCardText(from), decisions: input.decisions, ...(input.asked && { asked: input.asked({ title: run.cardTitle, description: memberCardText(from).description }) }), planning: planningContext, ...(repo && { repository: repo }), roleContext: input.roleContext, skills: input.skills?.part, pictures: input.pictures?.part, creations: input.creations?.part, blocks: input.blocks?.part,
       ...(input.knowledge && { knowledge: { text: input.knowledge, count: input.knowledgeSources?.length ?? 0 } }), ...(step && { step }), receive, readOnly: input.readOnly, commands, studio: studio?.place, chat: talks,
       ...(agent && { agentKind: agent.kind }), folder, seen, ...(rework && { rework }) });
     let parts = partsOf(run), start = composeStart(parts, input.leaveOut);

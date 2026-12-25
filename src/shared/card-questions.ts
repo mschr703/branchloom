@@ -20,10 +20,12 @@ export interface CardQuestions {
   /** The card says so little that somebody should look at it before an agent begins. Nobody has done so for this text yet. */
   unsure: boolean;
 }
-export type CardQuestionCall = { projectId: string; cardId: string } & (
+/** Names a card of a shared project on the device of a member. Questions and answers stay there. */
+export interface QuestionTeam { workspaceId: string; expectedMemberId: string; expectedRevision: number }
+export type CardQuestionCall = { projectId: string; cardId: string; team?: QuestionTeam } & (
   | { action: 'read' }
-  /** One question to the agent of the manager. Only for a card that is unsure. */
-  | { action: 'ask'; recipientKey?: string; language?: AnswerLanguage }
+  /** One question to the agent of the manager, or to the one that is about to start where nobody chose a manager. Only for a card that is unsure. */
+  | { action: 'ask'; recipientKey?: string; agentId?: string; language?: AnswerLanguage }
   /** From a draft of the manager. It has looked at the card, also when it has no question. */
   | { action: 'keep'; questions: DraftQuestion[] }
   | { action: 'answer'; id: string; answer: string });

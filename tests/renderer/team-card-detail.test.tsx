@@ -5,6 +5,7 @@ import { expect, it, onTestFinished, vi } from 'vitest';
 import { TeamStartArea } from '../../src/renderer/components/TeamStartArea';
 import { RemoteTeamBoardView } from '../../src/renderer/components/RemoteTeamBoardView';
 import { memberAgentPreferenceKey } from '../../src/renderer/member-agent-preference';
+import { pressStartElsewhere } from '../../src/renderer/start-asker';
 import { TeamNewsContext } from '../../src/renderer/team-news';
 import type { SharedDraftState } from '../../src/renderer/components/TeamCardDraftEditor';
 import { filterChoice } from './filter-choice';
@@ -367,15 +368,19 @@ it('opens what the agent left and leaves the folder to whose agent it was', asyn
 it('unfolds the start for whoever comes to start, and only then', async () => {
   const host = document.createElement('div'), root = createRoot(host);
   onTestFinished(() => act(async () => root.unmount()));
-  const show = (asked: object | null) => act(async () => root.render(<TeamStartArea working={false} folded asked={asked} run="Result">Form</TeamStartArea>));
+  const show = (asked: object | null, working = false) => act(async () => root.render(<TeamStartArea working={working} folded={!working} asked={asked} run="Result">Form</TeamStartArea>));
   await show(null);
   expect(host.querySelector('details')!.open).toBe(false);
   await show({});
   expect(host.querySelector('details')!.open).toBe(true);
   await act(async () => host.querySelector<HTMLElement>('summary')!.click());
   expect(host.querySelector('details')!.open).toBe(false);
-  await show({});
+  const again = {};
+  await show(again);
   expect(host.querySelector('details')!.open).toBe(true);
+  await show(again, true);
+  await show(again);
+  expect(host.querySelector('details')!.open).toBe(false);
 });
 
 it.each([
@@ -399,6 +404,33 @@ it('shows only what goes on while the agent works', async () => {
   expect(fold(f).hidden).toBe(true);
   expect(f.panel().querySelector('.remote-member-worker-output')!.textContent).toBe('Reading the shop page.');
   expect(f.panel().querySelector('.remote-member-worker-output')!.closest('[hidden]')).toBeNull();
+});
+
+const payment = { id: 'q1', text: 'How does one pay?', options: ['By card', 'By invoice'] };
+it.each([
+  ['while the agent works', { state: 'running', exitCode: null, changedPaths: [] }],
+  ['after its run', {}],
+])('keeps what the agent was told before the start readable %s', async (_, change) => {
+  const f = await open({ studio: { teamCardReferences: async () => ({ projectId, items: [] }), teamMemberRunForCard: async () => memberRun(change),
+    cardQuestions: async () => ({ cardId: shop, questions: [{ ...payment, answer: 'By card', answeredAt: observedAt }], unsure: false }) } });
+  await f.openCard(shop);
+  const told = () => [...f.panel().querySelectorAll('.card-question-notes')].filter(item => !item.closest('details:not([open]), [hidden]'));
+  await vi.waitFor(() => expect(told().map(item => item.textContent)).toEqual([expect.stringContaining('How does one pay?By card')]));
+  expect(told()[0]!.querySelector('button')).toBeNull();
+  if (change.state) return;
+  // Whoever starts another run can change it there, and it does not stand twice.
+  await f.click(fold(f).querySelector('summary'));
+  expect(told()).toHaveLength(1);
+  expect(told()[0]!.querySelector('button')).not.toBeNull();
+});
+
+it('unfolds the start for a question that somebody who pressed start in the chat still has to answer', async () => {
+  pressStartElsewhere(shop);
+  const f = await open({ studio: { teamCardReferences: async () => ({ projectId, items: [] }), teamMemberRunForCard: async () => memberRun(),
+    cardQuestions: async () => ({ cardId: shop, questions: [payment], unsure: false }) } });
+  await f.openCard(shop);
+  await vi.waitFor(() => expect(fold(f).open).toBe(true));
+  expect(fold(f).querySelector('.start-questions')!.textContent).toContain('Nach deiner Antwort startet der Agent.');
 });
 
 it('says nothing about waiting to somebody who can neither see nor change anything there', async () => {

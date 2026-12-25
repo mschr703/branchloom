@@ -1571,7 +1571,7 @@ export function App() {
           if (!column) throw new Error(text.noColumn);
           const card = await window.studio.createCard({ projectId: sourceProjectId, columnId: column.id, title, description });
           // The card is there either way. Without this the manager would only look at it once more.
-          if (!snapshot.team) await window.studio.cardQuestions({ action: 'keep', projectId: sourceProjectId, cardId: card.id, questions }).catch(() => undefined);
+          await window.studio.cardQuestions({ action: 'keep', projectId: sourceProjectId, cardId: card.id, questions }).catch(() => undefined);
           if (activeProjectId.current !== sourceProjectId) return;
           await refresh();
           if (activeProjectId.current !== sourceProjectId) return;

@@ -23,7 +23,7 @@ const shop = { ...base, id: 'shop', title: 'Shop bauen' }, menu = { ...base, id:
 const agent = { id: 'worker', kind: 'custom' as const, name: 'Beispielagent', command: 'sample', args: [], model: null, enabled: true };
 const place = { id: 'q1', text: 'Wo soll der Shop aufgehen?', options: ['Auf der Startseite', 'Im Menü'] }, money = { id: 'q2', text: 'Womit bezahlt man?', options: ['Mit Karte', 'Auf Rechnung'] };
 
-let host: HTMLElement, root: Root, errors: string[], missing: MissingPredecessorCode[], manager: object | null, calls: CardQuestionCall[], state: Record<string, CardQuestions>, running: boolean;
+let host: HTMLElement, root: Root, errors: string[], missing: MissingPredecessorCode[], manager: object | null, calls: CardQuestionCall[], state: Record<string, CardQuestions>, running: boolean, shared: boolean;
 /** What the manager finds out. The test lets it answer. */
 let looks: { done: (questions: CardQuestion[]) => Promise<void>; fail: () => Promise<void> }[];
 const startSession = vi.fn(async (_input: object) => ({ id: 's1' }));
@@ -43,7 +43,7 @@ const cardQuestions = async (call: CardQuestionCall) => {
 const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(600); });
 const render = (content: React.ReactNode, language: LanguagePreference = 'de') => act(async () => root.render(<UiLanguageContext.Provider value={language}>{content}</UiLanguageContext.Provider>));
 const show = async (card: typeof shop | null = shop, language: LanguagePreference = 'de') => {
-  const snapshot = { project: { id: 'booking', name: 'Terminseite', path: '/synthetic', createdAt: at }, columns: [{ id: 'todo', projectId: 'booking', name: 'To Do', position: 0, autoStart: false, agentId: 'worker', model: null, effort: null }],
+  const snapshot = { ...(shared && { team: { workspaceId: 'w', revisions: {} } }), project: { id: 'booking', name: 'Terminseite', path: '/synthetic', createdAt: at }, columns: [{ id: 'todo', projectId: 'booking', name: 'To Do', position: 0, autoStart: false, agentId: 'worker', model: null, effort: null }],
     cards: [shop, menu], agents: [agent], sessions: running ? [{ id: 's1', cardId: 'shop', projectId: 'booking', agentId: 'worker', state: 'running', exitCode: null, output: '', startedAt: at, endedAt: null }] : [], workflows: [], attachments: [], notes: [], runs: [],
     cardQuestions: Object.fromEntries(Object.values(state).flatMap(item => openQuestions(item.questions).length ? [[item.cardId, openQuestions(item.questions).length]] : [])),
     queue: { projectId: 'booking', state: 'off', templateWorkflowId: null, activeWorkflowId: null, pauseReason: null, completedCount: 0, updatedAt: null } } as unknown as ProjectSnapshot;
@@ -63,7 +63,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
-  errors = []; missing = []; calls = []; looks = []; running = false;
+  errors = []; missing = []; calls = []; looks = []; running = false; shared = false;
   manager = { key: 'manager-1', name: 'Nora', kind: 'codex', model: null, effort: null };
   state = { shop: { cardId: 'shop', questions: [], unsure: true }, menu: { cardId: 'menu', questions: [], unsure: false } };
   startSession.mockClear();
@@ -263,6 +263,16 @@ it('can be switched off in the settings', async () => {
   await act(async () => box.click());
   expect(localStorage.getItem('branchloom:ask-before-start')).toBe('off');
   expect(host.querySelector<HTMLInputElement>('input')!.checked).toBe(false);
+});
+
+it('asks the owner of a shared project just the same', async () => {
+  shared = true;
+  await show();
+  await act(async () => [...start().querySelectorAll<HTMLButtonElement>('.primary-button')].at(-1)!.click()); await settle();
+  await looks[0]!.done([place]);
+  await click(place.options[0]!, block()!);
+  expect(startSession).toHaveBeenCalledOnce();
+  expect(host.querySelector('.card-question-notes')!.textContent).toContain(place.options[0]);
 });
 
 it.each(['en', 'fr', 'zh-CN', 'ru'] as const)('speaks %s', async language => {

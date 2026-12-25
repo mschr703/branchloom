@@ -1,9 +1,9 @@
 import { LoaderCircle, Play } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { openQuestions, type CardQuestion, type CardQuestionCall, type CardQuestions } from '../../shared/card-questions';
-import type { ProjectChatRecipient } from '../../shared/project-chat';
-import type { Card } from '../../shared/types';
+import { openQuestions, type CardQuestion, type CardQuestionCall, type CardQuestions, type QuestionTeam } from '../../shared/card-questions';
+import type { AgentPreset, Card } from '../../shared/types';
 import { useAskBeforeStart } from '../ask-before-start';
+import { startAsker, takePressedStart, type StartAsker } from '../start-asker';
 import { cardQuestionText } from './card-questions-language';
 import { DECISIONS_CHANGED } from './DecisionDrafts';
 import { QuestionChoice } from './QuestionChoice';
@@ -11,21 +11,24 @@ import './card-questions.css';
 
 const available = () => typeof window !== 'undefined' && typeof window.studio?.cardQuestions === 'function';
 
+/** With `team` it is a card that only the team server knows. */
+type AskedCard = Pick<Card, 'id' | 'projectId'> & { team?: QuestionTeam };
+
 /** What the manager asked about one card. `revision` says when it has to be read again. */
-export function useCardQuestions(card: Pick<Card, 'id' | 'projectId'> | null, revision: string) {
+export function useCardQuestions(card: AskedCard | null, revision: string) {
   const t = cardQuestionText.useText();
   const [found, setFound] = useState<CardQuestions>(), [busy, setBusy] = useState(false), [error, setError] = useState('');
-  const cardId = card?.id, projectId = card?.projectId, shown = useRef(cardId);
+  const cardId = card?.id, projectId = card?.projectId, team = card?.team, shown = useRef(cardId);
   shown.current = cardId;
   useEffect(() => {
     setError('');
     if (!cardId || !projectId || !available()) return;
     let active = true;
-    window.studio.cardQuestions({ action: 'read', projectId, cardId }).then(next => { if (active) setFound(next); }, () => undefined);
+    window.studio.cardQuestions({ action: 'read', projectId, cardId, ...(team && { team }) }).then(next => { if (active) setFound(next); }, () => undefined);
     return () => { active = false; };
-  }, [cardId, projectId, revision]);
+  }, [cardId, projectId, team && JSON.stringify(team), revision]);
   async function call(input: CardQuestionCall): Promise<CardQuestions> {
-    const next = await window.studio.cardQuestions(input);
+    const next = await window.studio.cardQuestions(team ? { ...input, team } : input);
     if (shown.current === next.cardId) setFound(next);
     // The board counts open questions, and an answer is a decision about its card.
     window.dispatchEvent(new Event(DECISIONS_CHANGED));
@@ -48,12 +51,13 @@ type Step<Go> = { key: string; kind: 'looking' | 'asked' | 'passed'; go?: Go };
 
 /** Stands between the click on start and the agent. A card with questions shows them, and one that says little is read once by the manager.
  * Nothing here can hold a start back: it goes on without an answer, and also when the manager cannot be reached. */
-export function useStartQuestions<Go>(card: Card, view: CardQuestionView, { active, said, start }: {
-  active: boolean; /** The person has already written what this run is about. */ said: boolean; /** `go` is what the click brought along. */ start: (go?: Go) => void;
+export function useStartQuestions<Go>(card: Pick<Card, 'id' | 'projectId' | 'title' | 'description'>, view: CardQuestionView, { active, said, agent, start, came }: {
+  active: boolean; /** The one that would start. */ agent?: AgentPreset | null; /** The person has already written what this run is about. */ said: boolean; /** `go` is what the click brought along. */ start: (go?: Go) => void;
+  /** The start was pressed somewhere else, so the question must not wait in a folded part. */ came?: () => void;
 }) {
   const t = cardQuestionText.useText(), id = useId(), wanted = useAskBeforeStart();
   const key = JSON.stringify([card.id, card.title, card.description]);
-  const [saved, setStep] = useState<Step<Go>>(), [manager, setManager] = useState<ProjectChatRecipient | null>(null);
+  const [saved, setStep] = useState<Step<Go>>(), [manager, setManager] = useState<StartAsker | null>(null);
   const step = active && saved?.key === key ? saved : undefined, open = active ? openQuestions(view.questions) : [];
   const reads = active && wanted && !said && view.unsure && !step;
   // What was just answered keeps its place. Otherwise the next question would slip under the pointer.
@@ -68,11 +72,14 @@ export function useStartQuestions<Go>(card: Card, view: CardQuestionView, { acti
   useEffect(() => () => { const left = pressed.current; pressed.current = undefined; setStep(undefined); left?.start(left.go); }, [card.id]);
   useEffect(() => { if (step?.kind !== 'looking') pressed.current = undefined; });
   useEffect(() => {
-    if (!reads || typeof window.studio.workflowAgentSettings !== 'function') return;
+    if (!reads) return;
     let current = true;
-    window.studio.workflowAgentSettings('private').then(({ recipient }) => { if (current) setManager(recipient ?? null); }, () => { if (current) setManager(null); });
+    startAsker(agent).then(found => { if (current) setManager(found); }, () => { if (current) setManager(null); });
     return () => { current = false; };
-  }, [reads]);
+  }, [reads, agent?.id]);
+
+  const asking = open.length > 0;
+  useEffect(() => { if (asking && takePressedStart(card.id)) { setStep({ key, kind: 'asked' }); came?.(); } }, [asking, card.id]);
 
   // The button that was pressed is gone, so the keyboard comes along to what takes its place.
   useEffect(() => {
@@ -89,7 +96,7 @@ export function useStartQuestions<Go>(card: Card, view: CardQuestionView, { acti
     const looking: Step<Go> = { key, kind: 'looking', ...(next !== undefined && { go: next }) }, still = () => now.current.key === key && now.current.step === looking;
     pressed.current = { cardId: card.id, start, go: next };
     setStep(looking);
-    view.call({ action: 'ask', projectId: card.projectId, cardId: card.id, recipientKey: manager.key, language: t.language }).then(({ questions }) => {
+    view.call({ action: 'ask', projectId: card.projectId, cardId: card.id, ...manager.by, language: t.language }).then(({ questions }) => {
       if (!still()) return;
       if (openQuestions(questions).length) setStep({ ...looking, kind: 'asked' }); else go(next);
     // Looking first is an extra. Without it the click means what it always meant.
@@ -120,13 +127,14 @@ export function useStartQuestions<Go>(card: Card, view: CardQuestionView, { acti
 }
 
 /** What was settled before an agent began, on the card itself. */
-export function CardQuestionNotes({ view, locked }: { view: CardQuestionView; locked: boolean }) {
+export function CardQuestionNotes({ view, locked, note }: { view: CardQuestionView; locked: boolean; note?: string }) {
   const t = cardQuestionText.useText(), id = useId(), open = openQuestions(view.questions), shown = locked ? view.questions.filter(question => question.answer !== undefined) : view.questions;
   if (!shown.length) return null;
   return <section className="card-question-notes" aria-labelledby={id}>
     <h3 id={id}>{t(!open.length || locked ? 'Vor dem Start geklärt' : open.length > 1 ? 'Zwei kurze Fragen vor dem Start' : 'Kurze Frage vor dem Start')}</h3>
     {shown.map(question => <QuestionChoice key={question.id} question={question} note={question.passed ? t('Ohne Antwort gestartet') : undefined} disabled={view.busy}
       onAnswer={locked ? undefined : text => void view.answer(question.id, text)} />)}
+    {note && <p className="field-help">{note}</p>}
     {view.error && <p className="inline-error" role="alert">{view.error}</p>}
   </section>;
 }

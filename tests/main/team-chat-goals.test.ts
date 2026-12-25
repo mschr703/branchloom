@@ -5,7 +5,7 @@ import { StudioStore } from '../../src/main/store';
 import { checkedChatTurn, type ChatTurn } from '../../src/main/team-chat-prompt';
 import type { TeamConnectionSecret } from '../../src/main/team-connection-store';
 import type { TeamRemoteClient } from '../../src/main/team-remote-client';
-import { goalAgreement, readGoalDraft, readGoalStep, type PostedGoal } from '../../src/shared/goal-post';
+import { goalAgreement, goalAnswer, readGoalDraft, readGoalStep, type PostedGoal } from '../../src/shared/goal-post';
 import { readCards, readManagerPost } from '../../src/shared/manager-post';
 import type { TeamProjectMessage } from '../../src/shared/team-project-discussion';
 
@@ -136,6 +136,26 @@ it('takes a yes in their own words, but only from somebody who may add cards', a
   await f.look();
   expect(f.waits()).toEqual({ 'Zeiten im Kalender': [], Buchen: ['Zeiten im Kalender'] });
   expect(f.posts().at(-1)).toMatchObject({ text: 'Die zwei Karten stehen auf dem Board.', step: { step: 'made' }, cards: [{ title: 'Zeiten im Kalender' }, { title: 'Buchen' }] });
+});
+
+it('asks below the draft, takes a tapped answer without the model and writes it into the card', async () => {
+  const f = fixture(), asked = part('Zeiten im Kalender', { questions: [{ question: 'Was steht dort?', options: ['Stunden', 'Tage'] }] }), second = part('Buchen', { after: [1], questions: [{ question: 'Wer darf buchen?', options: ['Alle', 'Nur Mitglieder'] }] });
+  const goal = await f.propose(booking({ goalParts: [asked, second, part('Buchung anzeigen', { after: [2], signs: [2] })] })), count = f.model.mock.calls.length, said = f.messages.length;
+  expect(goal.parts.map(item => item.questions?.map(({ text }) => text))).toEqual([['Was steht dort?'], ['Wer darf buchen?'], undefined]);
+  f.say(f.member, goalAnswer(goal, 1, 'Stunden'));
+  f.say(f.admin, goalAnswer(goal, 1, 'Stunden'));
+  f.say(f.admin, goalAnswer(goal, 1, 'Tage'));
+  f.say(f.admin, goalAnswer(goal, 1, `Tage und ${'sk-ant-'}${'a1B2'.repeat(12)}`));
+  f.say(f.admin, goalAnswer({ ...goal, draft: 9 }, 2, 'Nur Mitglieder'));
+  await f.look();
+  expect(f.model).toHaveBeenCalledTimes(count);
+  expect(f.messages).toHaveLength(said + 5);
+  f.say(f.owner, goalAgreement(goal));
+  await f.look();
+  expect(f.board.cards.map(card => card.description)).toEqual([
+    'Zeiten im Kalender auf der Seite. Mehr nicht.\n\nVorher geklärt:\n- Was steht dort? Tage\n\nFertig, wenn:\n- Zeiten im Kalender klappt.',
+    'Buchen auf der Seite. Mehr nicht.\n\nNoch offen. Ohne Antwort gilt der erste Vorschlag:\n- Wer darf buchen? Alle / Nur Mitglieder\n\nFertig, wenn:\n- Buchen klappt.',
+    'Buchung anzeigen auf der Seite. Mehr nicht.\n\nFertig, wenn:\n- Buchung anzeigen klappt.']);
 });
 
 it('refuses a click without the right to add cards', async () => {

@@ -42,6 +42,7 @@
 .team-start > summary[hidden] { display: none; }
 .remote-member-worker .card-start-preview { margin-top: 14px; }
 .remote-member-worker .missing-code { margin-top: 12px; }
+.remote-member-worker .card-question > p { color: var(--text); }
 .remote-team-card-detail .run-handoff { margin-block: 14px; }
 .remote-team-card-detail .run-handoff > summary { padding: 10px 14px; font-size: 13px; font-weight: 600; line-height: 1.4; }
 .remote-team-card-detail .card-waits:has(+ .remote-card-execution) { border-bottom: 0; }

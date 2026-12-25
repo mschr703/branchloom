@@ -71,10 +71,16 @@ export function keepQuestions(store: StudioStore, cardId: string, found: readonl
   }
 }
 
-export function answerCardQuestion(store: StudioStore, { cardId, id, answer }: { cardId: string; id: string; answer: string }): void {
-  const text = typeof answer === 'string' ? answer.trim() : '', { db } = store;
+/** What a person wrote or tapped. It goes to an agent, so it holds nothing that must not get there. */
+export function checkedAnswer(answer: unknown): string {
+  const text = typeof answer === 'string' ? answer.trim() : '';
   if (!text || text.length > QUESTION_LIMITS.answer || text.includes('\0')) throw new Error(`Eine Antwort braucht 1 bis ${QUESTION_LIMITS.answer} Zeichen.`);
   if (scanModelContext([{ field: 'Antwort', text }]).length) throw new Error('Die Antwort sieht nach Zugangsdaten oder einem privaten Pfad aus. Sie geht an den Agenten, deshalb nimm sie bitte heraus.');
+  return text;
+}
+
+export function answerCardQuestion(store: StudioStore, { cardId, id, answer }: { cardId: string; id: string; answer: string }): void {
+  const text = checkedAnswer(answer), { db } = store;
   db.transaction(() => {
     const card = store.card(cardId);
     if (card.archivedAt || !rows(db, card).some(row => row.id === id)) throw new Error('Diese Frage gibt es an der Karte nicht mehr.');

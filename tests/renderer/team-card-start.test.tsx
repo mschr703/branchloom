@@ -1,11 +1,16 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TeamCardStart } from '../../src/renderer/components/TeamCardStart';
+import { cardQuestionText } from '../../src/renderer/components/card-questions-language';
 import type { LanguagePreference } from '../../src/renderer/language';
+import { pressStartElsewhere } from '../../src/renderer/start-asker';
+import type { AgentPreset } from '../../src/shared/types';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
+import type { CardQuestion, CardQuestionCall, CardQuestions } from '../../src/shared/card-questions';
 import type { MemberStartRequest, MissingPredecessorCode, StartPackagePreview } from '../../src/shared/start-package';
+import { leftInGerman } from './shown-language';
 
 const request: MemberStartRequest = { workspaceId: 'w', projectId: 'p', cardId: 'fares', expectedMemberId: 'm', expectedRevision: 1, agentId: 'a' };
 let host: HTMLElement, root: Root, missingCode: MissingPredecessorCode[], owner: string | null, fixed: boolean, here: boolean;
@@ -93,4 +98,124 @@ it('stays quiet once the code is there', async () => {
   missingCode = [];
   await show();
   expect(note()).toBeNull();
+});
+
+describe('a card that says little', () => {
+  const place = { id: 'q1', text: 'Wo soll der Tarif stehen?', options: ['Am Automaten', 'Im Menü'] }, team = { workspaceId: 'w', expectedMemberId: 'm', expectedRevision: 1 };
+  const about = { projectId: 'p', cardId: 'fares', team };
+  let state: CardQuestions, calls: CardQuestionCall[], next: CardQuestion[] | Error, manager: object | null;
+  const started = vi.fn();
+  const claude = { id: 'a', name: 'Claude Code', kind: 'claude' as const, command: 'claude', args: [], model: null, enabled: true };
+  const open = async ({ active = true, locked = false, language = 'de' as LanguagePreference, agent = undefined as AgentPreset | undefined } = {}) => {
+    await act(async () => root.render(<UiLanguageContext.Provider value={language}><TeamCardStart request={request} revision="" language={language} disabled={false} agreement={false} fallback="" code={{ owner, fixed, here, onOpen: openCard }}
+      asked={{ card: { id: 'fares', projectId: 'p', title: 'Tarife', team }, agent, active, locked, start: started }}>
+      {({ blocked, press }) => <button type="button" disabled={blocked || locked} onClick={press}>Start</button>}</TeamCardStart></UiLanguageContext.Provider>));
+    await settle();
+  };
+  const click = async (name: string) => { await act(async () => button(name)!.click()); await settle(); };
+  const asks = () => host.querySelector<HTMLElement>('.start-questions');
+
+  beforeEach(() => {
+    missingCode = []; calls = []; next = [place]; manager = { key: 'manager-1', name: 'Nora' }; state = { cardId: 'fares', questions: [], unsure: true }; started.mockClear(); localStorage.clear();
+    vi.stubGlobal('studio', { previewTeamMemberStart: preview, workflowAgentSettings: async () => ({ recipient: manager }), cardQuestions: async (call: CardQuestionCall) => {
+      calls.push(call);
+      if (call.action === 'ask') { if (next instanceof Error) throw next; state = { ...state, questions: next, unsure: false }; }
+      if (call.action === 'answer') state = { ...state, questions: state.questions.map(item => item.id === call.id ? { ...item, answer: call.answer } : item) };
+      return structuredClone(state);
+    } });
+  });
+
+  it('is read once after the click, and the answer starts the agent', async () => {
+    await open();
+    expect(host.textContent).toContain('Die Karte sagt noch wenig. Nora liest sie vor dem Start');
+    expect(calls).toEqual([{ action: 'read', ...about }]);
+    await click('Start');
+    expect(calls[1]).toEqual({ action: 'ask', ...about, recipientKey: 'manager-1', language: 'de' });
+    expect(asks()!.textContent).toContain('Wo soll der Tarif stehen?');
+    expect(started).not.toHaveBeenCalled();
+    // The start button comes back once the question is through.
+    expect(button('Start')).toBeUndefined();
+    await click('Am Automaten');
+    expect(calls[2]).toEqual({ action: 'answer', ...about, id: 'q1', answer: 'Am Automaten' });
+    expect(started).toHaveBeenCalledOnce();
+    expect(asks()).toBeNull();
+    const notes = host.querySelector('.card-question-notes')!;
+    expect(notes.textContent).toContain('Am Automaten');
+    expect(notes.textContent).toContain('Das bleibt auf diesem Gerät. Nur dein Agent bekommt es.');
+  });
+
+  it('is read by the agent that would start where nobody chose a manager', async () => {
+    manager = null;
+    await open({ agent: claude });
+    expect(host.textContent).toContain('Claude Code liest sie vor dem Start');
+    await click('Start');
+    expect(calls[1]).toEqual({ action: 'ask', ...about, agentId: 'a', language: 'de' });
+    await click('Am Automaten');
+    expect(started).toHaveBeenCalledOnce();
+  });
+
+  it('starts at once when neither a manager nor the agent can read it', async () => {
+    manager = null;
+    await open({ agent: { ...claude, kind: 'custom' } }); await click('Start');
+    expect(started).toHaveBeenCalledOnce();
+    expect(calls).toEqual([{ action: 'read', ...about }]);
+  });
+
+  it('starts anyway, and also when the manager cannot be reached', async () => {
+    await open(); await click('Start'); await click('Trotzdem starten');
+    expect(started).toHaveBeenCalledOnce();
+    state = { cardId: 'fares', questions: [], unsure: true }; next = new Error('offline');
+    await act(async () => root.render(null)); await open(); await click('Start');
+    expect(started).toHaveBeenCalledTimes(2);
+  });
+
+  it('goes back to the button on cancel, with the question still there to answer', async () => {
+    await open(); await click('Start'); await click('Abbrechen');
+    expect(started).not.toHaveBeenCalled();
+    expect(asks()!.textContent).toContain('Wo soll der Tarif stehen?');
+    await click('Im Menü');
+    // Nobody pressed start this time.
+    expect(started).not.toHaveBeenCalled();
+    await click('Start');
+    expect(started).toHaveBeenCalledOnce();
+    expect(calls.filter(call => call.action === 'ask')).toHaveLength(1);
+  });
+
+  it('goes on with a start that was pressed in the chat', async () => {
+    state.questions = [place]; state.unsure = false; pressStartElsewhere('fares');
+    await open();
+    expect(asks()!.textContent).toContain('Nach deiner Antwort startet der Agent.');
+    await click('Am Automaten');
+    expect(started).toHaveBeenCalledOnce();
+    // It counts once.
+    state.questions = [place]; await act(async () => root.render(null)); await open(); await click('Im Menü');
+    expect(started).toHaveBeenCalledOnce();
+  });
+
+  it('does not offer a start that something else holds back, and stays quiet while an agent works', async () => {
+    state.questions = [place]; state.unsure = false;
+    await open({ locked: true });
+    expect(button('Trotzdem starten')!.disabled).toBe(true);
+    await click('Im Menü');
+    expect(started).not.toHaveBeenCalled();
+    await open({ active: false });
+    expect(asks()).toBeNull();
+    expect(host.querySelector('.card-question-notes')!.querySelector('button')).toBeNull();
+  });
+
+  it('leaves out what the person took out of this start, also after a question', async () => {
+    preview.mockResolvedValue({ text: '', characters: 1, surplus: 0, attachments: 0, left: [], parts: [{ id: 'title', characters: 12 }, { id: 'area', characters: 9 }], missingCode: [] });
+    await open();
+    await act(async () => host.querySelector<HTMLInputElement>('.card-start-preview input[type="checkbox"]')!.click()); await settle();
+    await click('Start'); await click('Am Automaten');
+    expect(started).toHaveBeenCalledExactlyOnceWith(['area']);
+  });
+
+  it.each(['en', 'fr', 'zh-CN', 'ru'] as const)('speaks %s', async language => {
+    await open({ language }); await click('Start');
+    const [start] = [...asks()!.querySelectorAll('button')].filter(item => item.querySelector('svg'));
+    await act(async () => start!.click()); await settle();
+    state.questions = [{ ...place, answer: 'Im Menü' }]; await act(async () => root.render(null)); await open({ language });
+    expect(leftInGerman(host.querySelector('.card-question-notes')!, language, cardQuestionText, [place.text, ...place.options])).toEqual([]);
+  });
 });

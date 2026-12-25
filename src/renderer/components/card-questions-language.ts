@@ -13,6 +13,7 @@ export const cardQuestionText = phraseBook({
   'Nach deinen Antworten startet der Agent.': ['The agent starts after your answers.', 'L’agent se lance après vos réponses.', '回答完后智能体就会启动。', 'Агент запустится после ваших ответов.'],
   'Nach deiner Antwort startet der Agent.': ['The agent starts after your answer.', 'L’agent se lance après votre réponse.', '回答后智能体就会启动。', 'Агент запустится после вашего ответа.'],
   'Ohne Antwort nimmt der Agent den ersten Vorschlag und sagt es dir am Ende.': ['Without an answer the agent takes the first suggestion and tells you at the end.', 'Sans réponse, l’agent retient la première proposition et vous le dit à la fin.', '如果不回答，智能体会采用第一个建议，并在结束时告诉你。', 'Без ответа агент возьмёт первый вариант и скажет об этом в конце.'],
+  'Das bleibt auf diesem Gerät. Nur dein Agent bekommt es.': ['This stays on this device. Only your agent gets it.', 'Cela reste sur cet appareil. Seul votre agent le reçoit.', '这些内容只保留在本设备上，只有你的智能体会收到。', 'Это остаётся на этом устройстве. Это получит только ваш агент.'],
   'Trotzdem starten': ['Start anyway', 'Lancer quand même', '仍然启动', 'Всё равно запустить'],
   Abbrechen: ['Cancel', 'Annuler', '取消', 'Отмена'],
   '{0} liest die Karte …': ['{0} is reading the card …', '{0} lit la carte …', '{0} 正在阅读卡片……', '{0} читает карточку …'],

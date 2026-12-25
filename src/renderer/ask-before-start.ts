@@ -4,7 +4,7 @@ const KEY = 'branchloom:ask-before-start';
 const CHANGED = 'branchloom:ask-before-start-changed';
 
 /** The choice stays in this window profile, like the jump to open questions. */
-function read(): boolean {
+export function askBeforeStart(): boolean {
   try { return localStorage.getItem(KEY) !== 'off'; } catch { return true; }
 }
 export function setAskBeforeStart(enabled: boolean): void {
@@ -16,4 +16,4 @@ function subscribe(changed: () => void): () => void {
   return () => window.removeEventListener(CHANGED, changed);
 }
 /** Whether the manager may look at a card that says little before an agent begins. */
-export const useAskBeforeStart = (): boolean => useSyncExternalStore(subscribe, read, () => true);
+export const useAskBeforeStart = (): boolean => useSyncExternalStore(subscribe, askBeforeStart, () => true);

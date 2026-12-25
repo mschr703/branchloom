@@ -128,6 +128,11 @@ describe('a goal in the private project chat', () => {
     expect(known(parts2[1]!)).toEqual([['Wie zeigt man Zeiten?', 'Nur sieben Tage']]);
     expect(known(parts2[2]!)).toContainEqual(['Wie viele auf einmal?', undefined]);
 
+    // A card with a new name is still the same card. One that is really gone takes its answer along.
+    const revise = async (...changed: Part[]) => (await f.ask({ goalId: goalId!, turns: [{ role: 'user', text: 'Anders bitte.' }] }, { goalId: 'G1', parts: changed })).suggestion!.goal!.proposal.parts;
+    expect((await revise(parts[0]!, { ...times, title: 'Tage zeigen' }, book)).map(known)).toEqual([undefined, [['Wie zeigt man Zeiten?', 'Nur sieben Tage']], undefined]);
+    expect((await revise(parts[0]!, { ...book, after: [1] })).map(known)).toEqual([undefined, undefined]);
+
     f.goals.handle({ projectId: f.projectId, action: 'create', goalId: goalId!, proposal: next.suggestion!.goal!.proposal });
     const board = f.store.snapshot(f.projectId), made = (title: string) => board.cards.find(card => card.title === title)!;
     expect(board.cardQuestions).toEqual({ [made('Zeit buchen').id]: 1 });

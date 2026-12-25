@@ -1,3 +1,4 @@
+import type { CardQuestion } from '../shared/card-questions';
 import type { ReworkPoints } from '../shared/design-review';
 import { optionalStartParts, startPartIds, START_TEXT_LIMIT, type MissingPredecessorCode, type OptionalStartPart, type StartPackagePreview, type StartPartChoice,
   type StartPartId, type StartPartLeft } from '../shared/start-package';
@@ -167,8 +168,15 @@ function answers(store: StudioStore, cardId: string, chosen: readonly string[]):
   return { entries: fitting(entries, LIMITS.answers, 5).reverse(), total: rows.length };
 }
 
+const ANSWERS = 'Answers the user already gave on this card:';
+/** The same for a card of a shared project, where they lie with the member and not with the card. */
+export function givenAnswersPart(questions: readonly CardQuestion[]): StartPart | null {
+  const entries = questions.flatMap(({ text, answer }) => answer === undefined ? [] : [bullet(`${clip(text, 240)} ${clip(compact(answer), 700)}`)]);
+  return entries.length ? listPart('answers', ANSWERS, fitting(entries, LIMITS.answers, 5), entries.length) : null;
+}
+
 /** Notes of this person stay out of shared projects, where others can read what an agent makes of them. There only the decisions of the team count. */
-function decisionsPart(store: StudioStore, card: Card, ownTask: string, chosen: readonly string[]): StartPart | null {
+export function decisionsPart(store: StudioStore, card: Card, ownTask = '', chosen: readonly string[] = []): StartPart | null {
   if (localProject(store, card.projectId)) return decidedPart('the user', cardDecisions(store, card.id, ownTask, chosen));
   const { current } = teamDecisions(teamDecisionMessages(store.db, card.projectId), () => true);
   return current.length ? teamDecisionsPart(current, card, ownTask, boardTexts(store, card.projectId)) : null;
@@ -307,7 +315,7 @@ export function cardStartParts(store: StudioStore, request: StartRequest, { find
   if (criteria.length) parts.push(criteriaPart(criteria, !!review));
 
   const known = answers(store, card.id, request.answered ?? []);
-  if (known.total) parts.push(listPart('answers', 'Answers the user already gave on this card:', known.entries, known.total));
+  if (known.total) parts.push(listPart('answers', ANSWERS, known.entries, known.total));
   // A review and a correction judge what is there. Nobody chooses between readings any more.
   const left = review || request.rework ? '' : openQuestionsText(cardQuestions(store, card.id).questions);
   if (left) add('open-questions', left);

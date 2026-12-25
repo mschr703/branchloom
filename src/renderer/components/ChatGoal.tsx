@@ -1,12 +1,14 @@
 import { Target } from 'lucide-react';
 import { useId, useState, type ReactNode } from 'react';
-import type { GoalStep, GoalRef, PostedGoal } from '../../shared/goal-post';
+import type { GoalStep, GoalRef, PostedGoal, PostedPart } from '../../shared/goal-post';
 import { chosenCards } from '../../shared/starter-pack';
 import type { TeamChatGoal } from '../../shared/team-chat-manager';
 import type { ChatGoalState } from '../chat-goal-state';
 import { languageLocale } from '../language';
 import { useUiLanguage } from '../ui-language';
+import { cardQuestionText } from './card-questions-language';
 import { chatGoalText } from './chat-goal-language';
+import { QuestionChoice } from './QuestionChoice';
 import './chat-goal.css';
 
 interface Props {
@@ -23,17 +25,20 @@ interface Props {
   later?: string;
   disabled: boolean;
   onCreate: (without: number[]) => void;
+  onAnswer: (question: number, answer: string) => void;
   onShow: (messageId: string) => void;
 }
 
 /** The draft of a goal below the words of the manager. Everybody sees the same, and nothing of it stands on the board before somebody agrees. */
-export function ChatGoal({ goal, state, whole, me, mayCreate, reads, later, disabled, onCreate, onShow }: Props) {
-  const t = chatGoalText.useText(), id = useId(), list = new Intl.ListFormat(languageLocale(useUiLanguage()));
+export function ChatGoal({ goal, state, whole, me, mayCreate, reads, later, disabled, onCreate, onAnswer, onShow }: Props) {
+  const t = chatGoalText.useText(), say = cardQuestionText.useText(), id = useId(), list = new Intl.ListFormat(languageLocale(useUiLanguage()));
   const [left, setLeft] = useState<ReadonlySet<number>>(new Set());
   const open = state.kind === 'open', choose = open && mayCreate, out = choose ? left : new Set<number>();
   const chosen = new Map(chosenCards(goal.parts.map((part, index) => ({ key: String(index + 1), after: part.after.map(String), known: part.known })), key => !out.has(Number(key))).map(part => [part.key, part]));
   const fresh = [...chosen.values()].filter(part => !part.known).length;
   const toggle = (place: number) => setLeft(old => { const next = new Set(old); if (!next.delete(place)) next.add(place); return next; });
+  const questionsOf = (part: PostedPart) => (part.questions ?? []).map(question => ({ ...question, answer: state.answers?.get(question.number) ?? question.answer }));
+  const unanswered = goal.parts.some((part, index) => !out.has(index + 1) && questionsOf(part).some(({ answer }) => answer === undefined));
   const parts = <>
     <ol className="chat-goal-cards" aria-label={t('Karten in ihrer Reihenfolge')}>{goal.parts.map((part, index) => {
       const place = index + 1, after = chosen.get(String(place))?.after ?? part.after.map(String), text = part.known ? undefined : whole?.parts[index];
@@ -45,6 +50,9 @@ export function ChatGoal({ goal, state, whole, me, mayCreate, reads, later, disa
         <div><strong dir="auto">{part.title}</strong>
           {part.known ? <small>{t('Schon am Board')}</small> : !out.has(place) && after.length > 0 && <small>{t('Wartet auf {0}', list.format(after))}</small>}
           {part.what && <p dir="auto">{part.what}</p>}
+          {!out.has(place) && questionsOf(part).map(question => choose || question.answer !== undefined
+            ? <QuestionChoice key={question.number} question={question} disabled={disabled || !reads} onAnswer={choose ? answer => onAnswer(question.number, answer) : undefined} />
+            : <div key={question.number} className="card-question"><p dir="auto">{question.text}</p><small dir="auto">{question.options.join(' · ')}</small></div>)}
           {text && (rest || text.points.length > 0) && <details><summary>{t('Beschreibung und Punkte')}</summary>
             {rest && <p dir="auto" className="chat-goal-text">{rest}</p>}
             {text.points.length > 0 && <div><small>{t('Fertig, wenn')}</small><ul>{text.points.map(point => <li key={point} dir="auto">{point}</li>)}</ul></div>}
@@ -52,6 +60,7 @@ export function ChatGoal({ goal, state, whole, me, mayCreate, reads, later, disa
         </div>
       </li>;
     })}</ol>
+    {open && unanswered && <small>{say('Ohne Antwort nimmt der Agent den ersten Vorschlag und sagt es dir am Ende.')}</small>}
     {goal.signs.length > 0 && <div className="chat-goal-signs"><h5 id={`${id}-signs`}>{t('Daran merkt man es')}</h5>
       <ul aria-labelledby={`${id}-signs`}>{goal.signs.map(sign => <li key={sign} dir="auto">{sign}</li>)}</ul></div>}
   </>;
@@ -86,4 +95,10 @@ export function ChatGoalAgreement({ agreed: { title, without }, goal }: { agreed
     const part = goal?.parts[place - 1];
     return part ? t('„{0}“', part.title) : t('Karte {0}', place);
   })))}</small>}</p>;
+}
+
+/** An answer from below a draft, with the question it belongs to. */
+export function ChatGoalAnswer({ given: { title, number, answer }, goal }: { given: GoalRef & { number: number; answer: string }; goal?: PostedGoal }) {
+  const question = goal?.parts.flatMap(part => part.questions ?? []).find(item => item.number === number);
+  return <p dir="auto"><small className="chat-goal-asked">{question?.text ?? title}</small>{answer}</p>;
 }

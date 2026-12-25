@@ -29,7 +29,7 @@ import { useTeamChatDrafts } from '../team-chat-drafts';
 import { useTeamNews } from '../team-news';
 import { MentionList, useMentionList, useTeamPeople, type TeamPerson } from './TeamMentions';
 import type { ResultWay } from '../chat-card-state';
-import { ChatGoal, ChatGoalAgreement, ChatGoalStep } from './ChatGoal';
+import { ChatGoal, ChatGoalAgreement, ChatGoalAnswer, ChatGoalStep } from './ChatGoal';
 import { AgentTrouble, AgentWords, ChatCards, ownRunOf, useChatBoard, type OpenChatCard } from './ChatCards';
 import { RuleSuggestions } from './RuleSuggestions';
 import { readDecisionPost, teamDecisions } from '../../shared/team-decision';
@@ -41,8 +41,8 @@ import { TeamManagerAnswer, type PreparedAnswers } from './TeamManagerAnswer';
 import { teamMentionText } from './team-mentions-language';
 import { forManager, MANAGER, managerPost, mentions, mentionsManager, readManagerPost } from '../team-mentions';
 import { agentAnswer, agentTroubles, agentVoices, endsRun, readAgentAnswer, readAgentPost } from '../../shared/agent-post';
-import { goalAgreement, readGoalAgreement, readGoalDraft, readGoalStep, type GoalRef } from '../../shared/goal-post';
-import { readCards, withCards, type NamedCard } from '../../shared/manager-post';
+import { goalAgreement, goalAnswer, readGoalAgreement, readGoalAnswer, readGoalDraft, readGoalStep, type GoalRef } from '../../shared/goal-post';
+import { readCards, readChoices, withCards, type NamedCard } from '../../shared/manager-post';
 import type { TeamChatGoal } from '../../shared/team-chat-manager';
 import { chatGoalStates } from '../chat-goal-state';
 import { MAX_TEAM_CHAT_LINES, MAX_TEAM_QUESTION } from '../../shared/cloud-private-chat';
@@ -160,8 +160,8 @@ export function TeamProjectDiscussion(props: DiscussionProps) {
 function managerVoice(message: TeamProjectMessage, people: readonly TeamPerson[]) {
   const post = message.usesDescriptions ? null : readManagerPost(message.body);
   if (!post || people.find(person => person.id === message.authorId)?.leads === false) return null;
-  const { cards, text } = readCards(post.text), step = readGoalStep(text), draft = step.goal ? undefined : readGoalDraft(text);
-  return { agent: post.agent, reading: post.reading, cards, text: (draft ?? step).text, goal: draft?.goal, step: step.goal };
+  const { cards, text: said } = readCards(post.text), { text, choices } = readChoices(said), step = readGoalStep(text), draft = step.goal ? undefined : readGoalDraft(text);
+  return { agent: post.agent, reading: post.reading, cards, choices, text: (draft ?? step).text, goal: draft?.goal, step: step.goal };
 }
 
 function withoutManager(snapshot?: TypingSnapshot) {
@@ -387,7 +387,9 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     void window.studio.teamChatGoalDrafts?.({ workspaceId, projectId, memberId }).then(found => { if (current) setGoalDrafts(found); }, () => undefined);
     return () => { current = false; };
   }, [answersHere, topicCardId, loading, workspaceId, projectId, memberId, last?.id]);
-  const goalStates = chatGoalStates(topicCardId ? [] : messages, id => voices.get(id));
+  const goalStates = chatGoalStates(topicCardId ? [] : messages, id => voices.get(id), undefined, id => people.find(person => person.id === id)?.leads !== false);
+  // A question of the manager can be answered with a tap until it goes on or this person has said something.
+  const newest = messages.filter(message => voices.has(message.id)).at(-1), asksNow = newest && reads && canPost && !topicCardId && !messages.slice(messages.indexOf(newest) + 1).some(message => message.authorId === memberId) ? newest.id : undefined;
   const goalOf = (agreed: GoalRef) => [...voices.values()].find(({ goal }) => goal?.id === agreed.id && goal.draft === agreed.draft)?.goal;
   /** Agents only speak in the general channel, where their cards come from. */
   const agentTalk = agentVoices(topicCardId ? [] : messages), troubles = agentTroubles(topicCardId ? [] : messages);
@@ -1098,7 +1100,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
         const voice = entry.kind === 'human' ? voices.get(entry.id) : undefined;
         const agent = !voice && sent && !topicCardId ? readAgentPost(sent.protectedBody ?? sent.body) : null;
         const toAgent = !voice && !agent && sent && !topicCardId ? readAgentAnswer(sent.protectedBody ?? sent.body) : null;
-        const agreed = !voice && !agent && sent && !topicCardId ? readGoalAgreement(sent.body) : null, goalState = goalStates.get(entry.id);
+        const agreed = !voice && !agent && sent && !topicCardId ? readGoalAgreement(sent.body) : null, chosen = !voice && !agent && sent && !topicCardId ? readGoalAnswer(sent.body) : null, goalState = goalStates.get(entry.id);
         const decision = !voice && !agent && sent && !topicCardId && leads.has(sent.authorId) ? readDecisionPost(sent.body) : null;
         const compact = entry.kind === 'human' && previous?.kind === 'human' && !newDay && !voice && !agent && !voices.has(previous.id) && !readAgentPost(previous.message.protectedBody ?? previous.message.body) &&
           previous.message.authorId === entry.message.authorId &&
@@ -1137,7 +1139,9 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
           {voice ? <>{voice.text && <p dir="auto"><ModelAnswerText text={voice.text} /></p>}
             {voice.goal && goalState && <ChatGoal goal={voice.goal} state={goalState} whole={goalDrafts.find(({ id, draft }) => id === voice.goal!.id && draft === voice.goal!.draft)} me={memberId}
               mayCreate={canAddCards && canPost} reads={reads || !!readError} later={later} disabled={busy || loading || !!readError || answering || !!pending}
-              onCreate={without => void post(goalAgreement(voice.goal!, without), false, false)} onShow={focusMessage} />}
+              onCreate={without => void post(goalAgreement(voice.goal!, without), false, false)} onAnswer={(question, answer) => void post(goalAnswer(voice.goal!, question, answer), false, false)} onShow={focusMessage} />}
+            {voice.choices.length > 0 && entry.id === asksNow && <div className="card-question-options chat-choices">{voice.choices.map(choice => <button key={choice} type="button" dir="auto"
+              disabled={busy || loading || !!readError || answering || !!pending} onClick={() => void post(choice, false, false)}>{choice}</button>)}</div>}
             {voice.step && <ChatGoalStep step={voice.step} />}
             {voice.cards.length > 0 && <ChatCards cards={voice.cards} at={entry.time} from={chatBoard} canStart={canPost && canUseDescriptions} onOpenCard={onOpenCard} onAnswer={canPost && !answering ? answerAgent : undefined} />}
             {learned.has(entry.message.mutationId) && <RuleSuggestions projectId={projectId} team={{ workspaceId, projectId, memberId }} answer={entry.message.mutationId} />}
@@ -1148,7 +1152,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
               <ChatCards cards={[agent.card]} at={entry.time} from={chatBoard} canStart={canPost && canUseDescriptions} onOpenCard={onOpenCard} onAnswer={canPost && !answering ? answerAgent : undefined} /></>
             : toAgent ? <><small className="team-agent-answer">{along('Antwort an den Agenten: {0}', toAgent.card.title)}</small><MessageText message={{ ...entry.message, body: toAgent.text }} people={people} me={memberId} /></>
             : decision ? <TeamDecisionMessage post={decision} replaced={decided.get(entry.id)} />
-            : agreed ? <ChatGoalAgreement agreed={agreed} goal={goalOf(agreed)} />
+            : agreed ? <ChatGoalAgreement agreed={agreed} goal={goalOf(agreed)} /> : chosen ? <ChatGoalAnswer given={chosen} goal={goalOf(chosen)} />
             : <MessageText message={entry.message} people={people} me={memberId} />}
           {entry.message.managerQuestionId && <small className="manager-question-link">
             {questionLink(entry.message.managerQuestionId, mention('Zur Frage'), q('replyTo'))}</small>}

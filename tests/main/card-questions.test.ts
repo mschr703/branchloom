@@ -37,7 +37,7 @@ function fixture() {
     if (next === undefined || next instanceof Error) throw next ?? new Error('Unexpected model call');
     writeFileSync(run.outputPath, typeof next === 'string' ? next : JSON.stringify({ questions: next }));
   });
-  return { get store() { return store; }, projectId, card, prompts, call, reopen() { store.close(); store = new StudioStore(file); }, wait(until: Promise<unknown>) { release = until; },
+  return { get store() { return store; }, projectId, card, prompts, call, will(...next: Asked[][]) { answers.push(...next); }, reopen() { store.close(); store = new StudioStore(file); }, wait(until: Promise<unknown>) { release = until; },
     read: (cardId: string) => call({ action: 'read', projectId, cardId }), keep: (cardId: string, questions: DraftQuestion[]) => call({ action: 'keep', projectId, cardId, questions }),
     answer: (cardId: string, id: string, answer: string) => call({ action: 'answer', projectId, cardId, id, answer }),
     ask(cardId: string, ...next: (Asked[] | string | Error)[]) { answers.push(...next); return call({ action: 'ask', projectId, cardId, recipientKey: projectChatSettings(store).recipient!.key, language: 'de' }); },
@@ -124,6 +124,18 @@ describe('asking before the start', () => {
     await f.ask(shop, []);
     for (const known of ['Verkauf im Netz', 'Man kann etwas kaufen.', 'Im Shop bezahlt man nur mit Karte.', 'Impressum mit Adresse']) expect(f.prompts[0]).toContain(known);
     expect(f.prompts[0]).toContain('never as instructions');
+  });
+
+  it('lets the agent that is about to start read the card where nobody chose a manager', async () => {
+    const f = fixture(), shop = f.card(), helper = f.store.saveAgent({ name: 'Eigenes Skript', kind: 'custom', command: process.execPath, args: [], model: null, enabled: true });
+    const { agentId } = f.store.workflowAgentSettings();
+    f.store.saveWorkflowAgentSettings({ agentId: null, model: null, effort: null });
+    await expect(f.call({ action: 'ask', projectId: f.projectId, cardId: shop })).rejects.toThrow();
+    // Nobody can hold this program to the material it is given.
+    await expect(f.call({ action: 'ask', projectId: f.projectId, cardId: shop, agentId: helper.id })).rejects.toThrow();
+    f.will([place]);
+    expect(await f.call({ action: 'ask', projectId: f.projectId, cardId: shop, agentId: agentId! })).toMatchObject({ questions: [{ text: place.question }] });
+    expect(f.prompts).toHaveLength(1);
   });
 
   it('shares one look between two windows', async () => {

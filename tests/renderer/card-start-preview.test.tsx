@@ -126,8 +126,9 @@ describe('preview of a start for a team card', () => {
   const preview = vi.fn(async (_input: MemberStartRequest): Promise<StartPackagePreview | null> => null);
   const started = vi.fn((_leaveOut: StartPartChoice[] | undefined) => undefined);
   const open = async (more: { request?: MemberStartRequest | null; agreement?: boolean } = {}) => {
-    await act(async () => root.render(<TeamCardStart request={member} revision="1" language="de" disabled={false} agreement={false} fallback="Der Agent bekommt die Beschreibung." note="Der Entwurf zählt nicht." code={{ owner: null, fixed: false, here: true, onOpen: () => undefined }} {...more}>
-      {({ blocked, leaveOut, reset }) => <button disabled={blocked} onClick={() => { started(leaveOut); reset(); }}>Start</button>}</TeamCardStart>));
+    await act(async () => root.render(<TeamCardStart request={member} revision="1" language="de" disabled={false} agreement={false} fallback="Der Agent bekommt die Beschreibung." note="Der Entwurf zählt nicht." code={{ owner: null, fixed: false, here: true, onOpen: () => undefined }}
+      asked={{ card: { id: 'beet', projectId: 'p', title: 'Beet', team: { workspaceId: 'w', expectedMemberId: 'm', expectedRevision: 2 } }, active: true, locked: false, start: started }} {...more}>
+      {({ blocked, press }) => <button disabled={blocked} onClick={press}>Start</button>}</TeamCardStart>));
     await act(async () => { await vi.advanceTimersByTimeAsync(600); });
   };
   const button = () => host.querySelector<HTMLButtonElement>('button')!;

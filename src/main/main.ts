@@ -161,6 +161,7 @@ import { cardPreviewPorts, openCardPreview } from './card-preview-browser';
 import { CardPages } from './card-page';
 import { markCardPage } from './page-mark';
 import { joinCardPages, TeamCardPages } from './team-card-page';
+import { TeamCardQuestions } from './team-card-questions';
 import { teamCardOf } from '../shared/browser-space';
 import { PageWindows } from './page-window';
 import { AppClosing, askToClose } from './app-closing';
@@ -337,7 +338,7 @@ import { confirmManualPlanResult, workflowManualIssues } from './workflow-manual
 import { discussTaskDraft } from './task-draft';
 import { discussProject, projectChatSources } from './project-chat';
 import { projectGoals } from './project-goal-store';
-import { handleCardQuestions } from './card-question-check';
+import { handleCardQuestions, handleTeamCardQuestions } from './card-question-check';
 import { localProject } from './worktree-basis';
 import { ProjectGoals } from './project-goals';
 import { deleteProjectChatThread, getProjectChatThread, listProjectChatThreads, saveProjectChatThread } from './project-chat-history';
@@ -745,6 +746,7 @@ function installIpc(): void {
   devEnvironmentRunner = devRunner;
   const previewPorts = cardPreviewPorts(db, devRunner);
   agentBrowserBridge?.setPreviewPorts(previewPorts.cardOn);
+  const teamCardQuestions = new TeamCardQuestions(db.db);
   const teamPages = new TeamCardPages(db.db, previewPorts, () => browser, async workspaceId => (await teamConnections.get(workspaceId))?.memberId ?? null);
   const pages = cardPages = joinCardPages(new CardPages(db, devRunner, previewPorts, () => browser), teamPages);
   teamConnections.watch(workspaceId => { void teamPages.connectionChanged(workspaceId); });
@@ -1309,11 +1311,13 @@ function installIpc(): void {
       const knowledge = input.knowledge && !correction && !follow
         ? await chosenRunKnowledge(teamRemoteClient, selectionScope, input.cardId, input.knowledge) : '';
       const decisions = agent && !correction && !follow ? await teamDecisionsFor(db.db, teamRemoteClient, { workspaceId: input.workspaceId, projectId: input.projectId, memberId: actor.memberId }) : undefined;
+      const questionOwner = { workspaceId: input.workspaceId, projectId: input.projectId, memberId: actor.memberId };
       const chatTitle = own && agent && !input.workflowStep ? await teamChatAgent.concerns({ ...input, memberId: actor.memberId }, input.cardId) : null;
       let report: ChatReport | null = null;
       const result = await runTeamMemberWorker({ remote: teamRemoteClient, correction, follow, rework, roleContext, skills, pictures, creations: made, blocks, decisions, ...(chatTitle && { chat: true as const, onReport: said => { report = said; },
         watch: (runId, look) => teamChatAgent.watch({ workspaceId: input.workspaceId, projectId: input.projectId, memberId: actor.memberId, runId, cardId: input.cardId, title: chatTitle, agent: agent!.name }, look) }), knowledge, knowledgeSources: input.knowledge, leaveOut: input.leaveOut,
-        onStartPackage: (run, receipt) => { material.given = receipt.parts.some(({ id }) => id === 'creations'); recordLocalTeamStart(db, run, receipt); },
+        ...(!input.readOnly && { asked: words => teamCardQuestions.questions(questionOwner, input.cardId, words) }),
+        onStartPackage: (run, receipt) => { teamCardQuestions.began(questionOwner, input.cardId); material.given = receipt.parts.some(({ id }) => id === 'creations'); recordLocalTeamStart(db, run, receipt); },
         ...(made?.part && !input.readOnly && { onMissing: found => { material.found = found; } }),
         ...(selected && { repository:selected.repo }),
         ...(!selected && input.allowSupplements === true && { allowSupplements: true, supplements }),
@@ -1356,7 +1360,8 @@ function installIpc(): void {
     async (scope) => (await (await repositories(scope)).selected(scope, false))?.repo, async (scope) => (await agentSetup.localCheckout(scope)).checkoutPath,
     async scope => await teamChatAgent.concerns({ ...scope, memberId: scope.expectedMemberId }, input.cardId) !== null,
     ({ workspaceId, projectId, expectedMemberId }, cardId, kind) => creations.forStart({ projectId, team: { workspaceId, expectedMemberId }, cardId }, kind, { look: true }),
-    ({ workspaceId, projectId, expectedMemberId }) => teamDecisionsFor(db.db, teamRemoteClient, { workspaceId, projectId, memberId: expectedMemberId })));
+    ({ workspaceId, projectId, expectedMemberId }) => teamDecisionsFor(db.db, teamRemoteClient, { workspaceId, projectId, memberId: expectedMemberId }),
+    ({ workspaceId, projectId, expectedMemberId }, words) => teamCardQuestions.questions({ workspaceId, projectId, memberId: expectedMemberId }, input.cardId, words)));
   bind('teamRunHandoff', async (input: Parameters<StudioAPI['teamRunHandoff']>[0]) => (await teamRemoteClient.cardBrief({ ...input, withTask: true }))?.task?.previous ?? null);
   bind('deleteTeamRunHandoff', (input: Parameters<StudioAPI['deleteTeamRunHandoff']>[0]) => teamRemoteClient.deleteMemberRunNotes(input));
   bind('startTeamMemberAgent', (input: Parameters<StudioAPI['startTeamMemberAgent']>[0]) => startMemberWorker(input));
@@ -2733,7 +2738,7 @@ function installIpc(): void {
   bind('starterCards', (input: Parameters<StudioAPI['starterCards']>[0]) => starterPack.cards(input));
   const goals = new ProjectGoals(db, projectId => queueEngine.onBoardChanged(projectId));
   bind('projectGoals', (call: Parameters<StudioAPI['projectGoals']>[0]) => goals.handle(call));
-  bind('cardQuestions', (call: Parameters<StudioAPI['cardQuestions']>[0]) => handleCardQuestions(db, call));
+  bind('cardQuestions', (call: Parameters<StudioAPI['cardQuestions']>[0]) => call.team ? handleTeamCardQuestions(db, teamCardQuestions, teamRemoteClient, { ...call, team: call.team }, undefined, scope => teamDecisionsFor(db.db, teamRemoteClient, scope)) : handleCardQuestions(db, call));
   sweepBlockFolders(db);
   const blocks = new BlockDesk({ store: db, remote: teamRemoteClient, studio: robloxStudio, boardChanged: projectId => queueEngine.onBoardChanged(projectId),
     checkout: async ({ projectId, team }) => (await agentSetup.localCheckout({ projectId, ...team })).checkoutPath,

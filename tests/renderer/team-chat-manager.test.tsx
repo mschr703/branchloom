@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setAskBeforeStart } from '../../src/renderer/ask-before-start';
 import { AgentTrouble, AgentWords } from '../../src/renderer/components/ChatCards';
 import { TeamProjectDiscussion } from '../../src/renderer/components/TeamProjectDiscussion';
 import { saveMemberAgentPreference } from '../../src/renderer/member-agent-preference';
@@ -243,6 +244,51 @@ it.each([
   await f.settle(() => f.opened.mock.calls.length);
   expect(f.opened).toHaveBeenCalledExactlyOnceWith(cardId, true);
   expect(f.service.startTeamMemberAgent).not.toHaveBeenCalled();
+});
+
+describe('a card in the chat that says little', () => {
+  const place = { id: 'q1', text: 'Wo steht der Preis?', options: ['Am Automaten', 'Im Menü'] };
+  const about = { projectId, cardId, team: { workspaceId, expectedMemberId: 'nino', expectedRevision: 3 } };
+  const start = async (questions: object[], more: { unsure?: boolean; recipient?: object | null; ask?: () => Promise<unknown> } = {}) => {
+    saveMemberAgentPreference(window.localStorage, workspaceId, projectId, 'nino', 'claude');
+    const cardQuestions = vi.fn(async ({ action }: { action: string }) => action === 'ask' ? more.ask ? more.ask() : { cardId, questions, unsure: false } : { cardId, questions: [], unsure: more.unsure ?? true });
+    const f = await show([answer()], { me: 'nino', api: { cardQuestions, workflowAgentSettings: async () => ({ recipient: more.recipient === undefined ? { key: 'manager-1', name: 'Nora' } : more.recipient }) } });
+    await f.settle(() => f.button('Starten: Preis anzeigen')?.disabled === false);
+    await f.press('Starten: Preis anzeigen');
+    return { ...f, cardQuestions };
+  };
+
+  it('is read by the own manager, and its question opens the card', async () => {
+    const f = await start([place]);
+    await f.settle(() => f.opened.mock.calls.length);
+    expect(f.opened).toHaveBeenCalledExactlyOnceWith(cardId, true);
+    expect(f.cardQuestions.mock.calls.map(([call]) => call)).toEqual([{ action: 'read', ...about }, { action: 'ask', ...about, recipientKey: 'manager-1', language: 'de' }]);
+    expect(f.service.startTeamMemberAgent).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['nothing important is missing', [], {}, 2],
+    ['the card is clear', [], { unsure: false }, 1],
+    ['the manager cannot be reached', [], { ask: async () => { throw new Error('offline'); } }, 2],
+  ] as const)('starts right away when %s', async (_name, questions, more, calls) => {
+    const f = await start([...questions], more);
+    await f.settle(() => f.service.startTeamMemberAgent.mock.calls.length);
+    expect(f.cardQuestions).toHaveBeenCalledTimes(calls);
+    expect(f.opened).not.toHaveBeenCalled();
+  });
+
+  it('is read by the agent that would start where nobody chose a manager', async () => {
+    const f = await start([place], { recipient: null });
+    await f.settle(() => f.opened.mock.calls.length);
+    expect(f.cardQuestions).toHaveBeenLastCalledWith({ action: 'ask', ...about, agentId: 'claude', language: 'de' });
+  });
+
+  it('starts right away for whoever switched the questions off', async () => {
+    setAskBeforeStart(false);
+    const f = await start([place]);
+    await f.settle(() => f.service.startTeamMemberAgent.mock.calls.length);
+    expect(f.cardQuestions).toHaveBeenCalledTimes(1);
+  });
 });
 
 it('shows a refused start on the card and offers it again', async () => {

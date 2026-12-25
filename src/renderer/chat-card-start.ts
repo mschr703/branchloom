@@ -1,9 +1,12 @@
 import type { CollaborativeTeamBoard } from '../main/team-remote-client';
 import { runRights } from '../shared/agent-run-rights';
+import { openQuestions } from '../shared/card-questions';
 import type { TeamMemberWorkerResult } from '../main/team-member-worker';
 import type { AgentPreset } from '../shared/types';
+import { askBeforeStart } from './ask-before-start';
 import { boardPreferenceStorage } from './board-view-preference';
 import { readMemberAgentPreference } from './member-agent-preference';
+import { pressStartElsewhere, startAsker } from './start-asker';
 import { memberStart, teamAgentOf } from './team-card-agent-view';
 import { readsOnly } from './team-phase-view';
 import { areaConflict } from './team-work-areas';
@@ -42,6 +45,20 @@ export async function decideCommands(scope: ChatStartScope, allowed: boolean): P
   try { boardPreferenceStorage()?.setItem(askedKey(scope), 'asked'); } catch { /* Then the question comes once more. */ }
 }
 
+/** Whether the card has a question for the person. One that says little is read once by the manager, exactly as on the card itself. */
+async function asksFirst({ workspaceId, projectId, memberId }: ChatStartScope, card: Card, agent: AgentPreset | undefined, language: LanguagePreference): Promise<boolean> {
+  if (typeof window.studio.cardQuestions !== 'function') return false;
+  const about = { projectId, cardId: card.id, team: { workspaceId, expectedMemberId: memberId, expectedRevision: card.revision } };
+  // Without an answer the start means what it always meant.
+  try {
+    const { questions, unsure } = await window.studio.cardQuestions({ action: 'read', ...about });
+    if (openQuestions(questions).length) return true;
+    if (!unsure || !askBeforeStart()) return false;
+    const asker = await startAsker(agent);
+    return !!asker && openQuestions((await window.studio.cardQuestions({ action: 'ask', ...about, ...asker.by, language })).questions).length > 0;
+  } catch { return false; }
+}
+
 /** Starts the agent that this device has chosen now, also when that changed since the chat was opened. `look` means that the card shows something the person
  * should see before, `ask` that the one decision about commands is missing. */
 export async function startFromChat({ workspaceId, projectId, memberId }: ChatStartScope, board: CollaborativeTeamBoard, card: Card, language: LanguagePreference,
@@ -59,6 +76,7 @@ export async function startFromChat({ workspaceId, projectId, memberId }: ChatSt
   if (preview && (preview.surplus > 0 || preview.missingCode.some(item => !item.accepted))) return 'look';
   const areas = overview.workAreas;
   if (areas?.lists.some(list => areaConflict(list, board, language, areas.canManage)?.cards.some(item => item.id === card.id))) return 'look';
+  if (await asksFirst({ workspaceId, projectId, memberId }, card, known.agents.find(agent => agent.id === choice.agentId), language)) { pressStartElsewhere(card.id); return 'look'; }
   onStarted(window.studio.startTeamMemberAgent({ ...request, ...choice }));
   return 'started';
 }

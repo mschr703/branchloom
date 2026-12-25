@@ -1,3 +1,4 @@
+import type { CardQuestion } from '../shared/card-questions';
 import type { ProjectRepository } from '../shared/project-repositories';
 import type { MemberStartRequest, StartPackagePreview } from '../shared/start-package';
 import type { AgentPreset } from '../shared/types';
@@ -23,7 +24,8 @@ export async function previewMemberStart(store: StudioStore, remote: Pick<TeamRe
   selectedRepository: (scope: Scope) => Promise<ProjectRepository | undefined>, checkout: (scope: Scope) => Promise<string | null>,
   fromChat: (scope: Scope) => Promise<boolean> = async () => false,
   creations: (scope: Scope, cardId: string, kind: AgentPreset['kind']) => Promise<StartPictures> = async () => ({ part: null, args: [] }),
-  decisions: (scope: Scope) => Promise<MemberStart['decisions']> = async () => undefined): Promise<StartPackagePreview | null> {
+  decisions: (scope: Scope) => Promise<MemberStart['decisions']> = async () => undefined,
+  asked: (scope: Scope, words: { title: string; description: string }) => readonly CardQuestion[] = () => []): Promise<StartPackagePreview | null> {
   const { workspaceId, projectId, expectedMemberId, cardId, expectedRevision, knowledge = [], workflowStep: step } = input;
   const scope = { workspaceId, projectId, expectedMemberId };
   const brief = await remote.cardBrief({ ...scope, cardId, expectedRevision, withTask: true });
@@ -39,6 +41,6 @@ export async function previewMemberStart(store: StudioStore, remote: Pick<TeamRe
     roleContext: cardRoleContext(store, { projectId, team: { workspaceId, expectedMemberId } }, input.agentId, cardId, !step),
     skills: startSkills(store, { projectId, team: { workspaceId, expectedMemberId } }, agent, false).part, pictures: startPictures(store, { cardId, workspaceId }, agent.kind).part, creations: (await creations(scope, cardId, agent.kind)).part,
     blocks: startBlocks(store, { cardId, workspaceId }, agent.kind, { write: false, inGame: studio !== undefined }).part,
-    ...(text && { knowledge: { text, count: knowledge.length } }), step, readOnly: input.readOnly, chat: !step && await fromChat(scope),
+    ...(text && { knowledge: { text, count: knowledge.length } }), step, ...(!input.readOnly && { asked: asked(scope, { title, description: brief.description }) }), readOnly: input.readOnly, chat: !step && await fromChat(scope),
     commands: runRights(agent, claudeCommands(store.db, projectId).allowed).type === 'commands', studio, agentKind: agent.kind, ...(folder && { folder, seen: await seenPredecessorCode(remote, scope, task.predecessors, folder) }) }), input.leaveOut), attachments: 0 };
 }

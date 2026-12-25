@@ -1,6 +1,7 @@
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { AgentPreset, WorkflowAgentSettings } from '../shared/types';
 import { adviceCall, adviceLauncher, canAdvise } from './advice-call';
 import { requireProjectRecipient } from './project-chat-recipient';
 import { removeFolder } from './remove-folder';
@@ -23,7 +24,11 @@ export async function askManager(store: StudioStore, recipientKey: string | unde
   const verified = recipientKey === undefined ? null : requireProjectRecipient(store, recipientKey);
   const settings = verified?.settings ?? store.workflowAgentSettings();
   if (!settings.agentId) throw new Error('Choose a workflow agent in Settings before starting a project conversation.');
-  const agent = verified?.agent ?? store.agent(settings.agentId);
+  return askAgent(verified?.agent ?? store.agent(settings.agentId), settings, schema, prompt, execute, longest);
+}
+
+/** The same with a certain profile, for a place where nobody has chosen a manager. */
+export async function askAgent(agent: AgentPreset, settings: Pick<WorkflowAgentSettings, 'model' | 'effort'>, schema: object, prompt: string, execute: PlannerExecutor = executePlanner, longest = 24_000): Promise<string> {
   if (!canAdvise(agent)) throw new Error('Project conversation requires an enabled Codex CLI or Claude Code agent.');
   const launcher = adviceLauncher(agent, 'The selected Codex CLI is unavailable.');
   const directory = mkdtempSync(join(tmpdir(), 'branchloom-project-chat-'));

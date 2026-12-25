@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
 import type { AnswerLanguage } from '../shared/answer-language';
-import { CHAT_GOAL_PARTS } from '../shared/goal-post';
+import { CHAT_GOAL_PARTS, goalQuestions, postedChoice } from '../shared/goal-post';
 import { chosenParts, GOAL_LIMITS, joinSigns, type GoalCard, type GoalPart, type GoalProposal, type ProjectGoal } from '../shared/project-goal';
 import { finishedColumnName } from '../shared/review-destination';
 import type { TeamChatGoal } from '../shared/team-chat-manager';
@@ -8,7 +8,7 @@ import { goalContext, readGoal, type GoalView } from './goal-prompt';
 import type { BoardContext } from './project-board-context';
 import { withheldCardDescription } from './team-card-brief';
 import type { ChatTurn } from './team-chat-prompt';
-import { pointsHeading } from './team-chat-goal-words';
+import { pointsHeading, questionHeadings } from './team-chat-goal-words';
 import type { CollaborativeTeamBoard } from './team-remote-client';
 
 /** A goal of a team chat with the number of its newest draft. */
@@ -53,6 +53,15 @@ export class TeamChatGoals {
   }
   private remove(scope: string, id: string) { this.db.prepare('DELETE FROM team_chat_goals WHERE scope = ? AND id = ?').run(scope, id); }
 
+  /** What somebody chose below the draft goes into it. The draft stays the same one, because nobody has to read it again. */
+  answer(scope: string, { goal, draft }: ChatGoal, number: number, answer: string, now: number): void {
+    const asked = goal.draft && goalQuestions(goal.draft)[number - 1]?.question;
+    if (!asked) return;
+    // The line in the chat shortens a long suggestion.
+    asked.answer = asked.options.find(option => postedChoice(option) === answer) ?? answer;
+    this.save(scope, goal, draft, now);
+  }
+
   /** The cards stand on the board. Nothing of the draft is left to create. */
   join(scope: string, id: string, cards: readonly GoalCard[], now: number): void {
     const known = this.list(scope).find(({ goal }) => goal.id === id);
@@ -93,9 +102,12 @@ export function chatGoalView(goals: readonly ChatGoal[], board: Board, context: 
   return goalContext(goals.map(({ goal }) => goal), { cards: board.cards.map(card => ({ ...card, archivedAt: null })), columns: board.columns }, numbers, goals.filter(({ goal }) => goal.draft).at(-1)?.goal.id);
 }
 
-/** A card of a goal says itself when it is done, because the agent of a member reads only the card. */
-export const partText = ({ description, points }: Pick<GoalPart, 'description' | 'points'>, language: AnswerLanguage) =>
-  [description, ...(points.length ? [`${pointsHeading(language)}\n${points.map(point => `- ${point}`).join('\n')}`] : [])].filter(Boolean).join('\n\n');
+/** A card of a goal says itself when it is done and what was settled about it, because the agent of a member reads only the card. */
+export function partText({ description, points, questions = [] }: Pick<GoalPart, 'description' | 'points' | 'questions'>, language: AnswerLanguage): string {
+  const { settled, open } = questionHeadings(language), block = (heading: string, lines: string[]) => lines.length ? [`${heading}\n${lines.map(line => `- ${line}`).join('\n')}`] : [];
+  return [description, ...block(settled, questions.flatMap(({ text, answer }) => answer === undefined ? [] : [`${text} ${answer}`])),
+    ...block(open, questions.flatMap(({ text, options, answer }) => answer === undefined ? [`${text} ${options.join(' / ')}`] : [])), ...block(pointsHeading(language), points)].filter(Boolean).join('\n\n');
+}
 
 /** Cards of the goal are not proposed again. But a new one that waits for them only makes sense beside them. */
 function withFirstCards(parts: GoalPart[], cards: readonly { id: string; title: string }[]): GoalPart[] {
@@ -119,8 +131,7 @@ export function readChatGoal({ goal: turn, newCards }: ChatTurn, view: GoalView,
   }
   const cards = board.cards.map(({ id, title }) => ({ id, title, archivedAt: null }));
   const { suggestion, problem } = readGoal({ ...fields }, view, id => { const cardId = context.hits.get(id)?.cardId; return cards.find(card => card.id === cardId); }, cards, []);
-  // The chat has no place to answer them.
-  const read = suggestion?.goal?.proposal, proposal = read && { ...read, parts: withFirstCards(read.parts.map(({ questions: _none, ...part }) => part), cards) };
+  const read = suggestion?.goal?.proposal, proposal = read && { ...read, parts: withFirstCards(read.parts, cards) };
   if (!proposal) return { problem: problem ?? 'gave a goal without usable goalParts' };
   if (proposal.parts.length > CHAT_GOAL_PARTS) return { problem: `gave more than ${CHAT_GOAL_PARTS} goalParts` };
   // The team server would refuse such a card, but only after people have agreed to it.

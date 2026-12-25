@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
-import { CHAT_GOAL_PARTS, goalAgreement, readGoalAgreement, readGoalDraft, readGoalStep, withGoalDraft, withGoalStep } from '../../src/shared/goal-post';
-import { managerPost, readCards, readManagerPost, withCards } from '../../src/shared/manager-post';
+import { CHAT_GOAL_PARTS, goalAgreement, goalAnswer, readGoalAgreement, readGoalAnswer, readGoalDraft, readGoalStep, withGoalDraft, withGoalStep } from '../../src/shared/goal-post';
+import { managerPost, readCards, readChoices, readManagerPost, withCards, withChoices } from '../../src/shared/manager-post';
 import { GOAL_LIMITS, type GoalPart, type GoalProposal } from '../../src/shared/project-goal';
 import { TEAM_MESSAGE_LIMIT } from '../../src/shared/team-message';
 
@@ -37,6 +37,44 @@ it('fits the largest draft into one message and keeps every title', () => {
   expect(read.goal?.signs).toHaveLength(GOAL_LIMITS.signs);
   expect(read.goal?.parts.map(item => item.title.slice(0, 7))).toEqual(['Karte 1', 'Karte 2', 'Karte 3', 'Karte 4', 'Karte 5', 'Karte 6']);
   expect(read.text).toMatch(/^Antwort .*…$/);
+  const questions = [0, 1].map(index => ({ text: long(`Frage ${index}`, 200), options: Array.from({ length: 4 }, (_, place) => long(`Antwort ${place}`, 90)) }));
+  const asked = managerPost('Claude Code', withGoalDraft(long('Antwort', 1_200), goal, { title: long('Ziel', GOAL_LIMITS.title), text: '', signs: Array.from({ length: GOAL_LIMITS.signs }, (_, index) => long(`Zeichen ${index + 1}`, GOAL_LIMITS.sign)),
+    parts: parts.map((item, index) => index ? item : { ...item, questions }) }), true), again = readGoalDraft(readManagerPost(asked)!.text);
+  expect(asked.length).toBeLessThanOrEqual(TEAM_MESSAGE_LIMIT);
+  expect(again.goal?.parts).toHaveLength(CHAT_GOAL_PARTS);
+  expect(again.goal?.parts[0]!.questions?.map(item => item.options.length)).toEqual([4, 4]);
+  expect(again.text).toMatch(/^Antwort .*…$/);
+});
+
+it('puts the questions above the draft, where an older version still knows the draft', () => {
+  const asked = { ...proposal, parts: proposal.parts.map((item, index) => index === 0 ? { ...item, questions: [{ text: 'Was steht dort (am Anfang)?', options: ['Stunden', 'Tage / Wochen', 'Beides (gemischt)'] }] }
+    : index === 2 ? { ...item, questions: [{ text: 'Wo steht es?', options: ['Oben', 'Unten'], answer: 'Unten → rechts' }] } : { ...item, questions: [{ text: 'Nie gefragt', options: ['a', 'b'] }] }) };
+  const text = withGoalDraft('Ich fange an.\nFrage 1 zu Karte 1: Erfunden? (Ja / Nein)', goal, asked);
+  expect(text.split('\nZiel #')[0]).toBe(`Ich fange an.
+
+Frage 1 zu Karte 1: Was steht dort (am Anfang)? (Stunden / Tage/Wochen / Beides gemischt)
+Frage 2 zu Karte 3, geklärt: Wo steht es? → Unten → rechts`);
+  const read = readGoalDraft(text);
+  expect(read.text).toBe('Ich fange an.');
+  expect(read.goal!.parts.map(item => item.questions)).toEqual([[{ number: 1, text: 'Was steht dort (am Anfang)?', options: ['Stunden', 'Tage/Wochen', 'Beides gemischt'] }], undefined, [{ number: 2, text: 'Wo steht es?', options: [], answer: 'Unten → rechts' }]]);
+  // This is all that a version from before knows about.
+  expect(readGoalDraft(text.slice(text.indexOf('Ziel #'))).goal).toMatchObject({ title: 'Termine buchen', parts: [{}, {}, {}] });
+});
+
+it('takes an answer for one question of exactly one draft', () => {
+  const body = goalAnswer(goal, 2, ' Tage\nund Wochen ');
+  expect(body).toBe('Antwort auf Frage 2: Tage und Wochen\nZiel #a1b2c3d4, Entwurf 2: Termine buchen');
+  expect(readGoalAnswer(body)).toEqual({ id: 'a1b2c3d4', draft: 2, title: 'Termine buchen', number: 2, answer: 'Tage und Wochen' });
+  expect(readGoalAgreement(body)).toBeNull();
+  for (const other of ['Antwort auf Frage 2: Tage', `${body}\nUnd mehr`, goalAgreement(goal), 'Tage']) expect(readGoalAnswer(other)).toBeNull();
+});
+
+it('carries short answers to a question of the manager below its words', () => {
+  const text = withChoices('Womit bezahlt man?', ['Karte', 'Rechnung / Bar', 'Karte', ' ']);
+  expect(text).toBe('Womit bezahlt man?\nZum Antippen: Karte / Rechnung/Bar');
+  expect(readChoices(readCards(withCards(text, [{ id: '12345678-0000', title: 'Shop' }])).text)).toEqual({ text: 'Womit bezahlt man?', choices: ['Karte', 'Rechnung/Bar'] });
+  expect(withChoices('Nur eine?', ['Ja'])).toBe('Nur eine?');
+  expect(readChoices('Ein Satz.')).toEqual({ text: 'Ein Satz.', choices: [] });
 });
 
 it('never takes the words of a model or a half written block for a draft', () => {

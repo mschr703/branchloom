@@ -20,6 +20,9 @@ export const NO_GOAL = 'Leave goalId, goalSigns and goalParts empty.';
 
 /** More of them would be a form to fill in. */
 const GOAL_QUESTIONS = 2;
+const goalQuestionRule = `questions stays empty for most parts. ${questionRule} At most ${GOAL_QUESTIONS} for the whole goal, each at the part it decides about. `;
+/** The questions of a draft that somebody wants changed. */
+const repeatQuestions = 'Repeat open questions and questions with an answer word for word, except one that their message settles. Then write it into the card and leave the question out.';
 
 const partsRule = (most: number, questions: string) => `goalSigns are two to ${GOAL_LIMITS.signs} short sentences about what anybody can see or try out once the goal is reached, without technical words. ` +
   `goalParts are the cards in the order of the work, at most ${most}. One part is one result that one agent finishes alone and a person can look at. Take few good parts and never split into planning, building and testing. ` +
@@ -29,13 +32,13 @@ const partsRule = (most: number, questions: string) => `goalSigns are two to ${G
 
 export const goalRule = 'A goal is something people should be able to do in the finished product and that takes several cards, such as “customers can book an appointment online”. When the person names one, use suggestionKind goal instead of one large card or a list. ' +
   'suggestionTitle is the goal in a few words, suggestionBody says in one to three sentences what changes for the people who use it, suggestionSteps stays empty and goalId is empty for a new goal. ' +
-  partsRule(GOAL_LIMITS.parts, `questions stays empty for most parts. ${questionRule} At most ${GOAL_QUESTIONS} for the whole goal, each at the part it decides about. `) +
+  partsRule(GOAL_LIMITS.parts, goalQuestionRule) +
   'Add nothing that nobody asked for. Whatever you decided yourself, say it in the answer. When one card is enough, it is no goal but a task. When the wish is so open that the parts would be guesses, ask your one question first and use suggestionKind none. ' +
   'In the answer, say in two or three sentences how you would go about it and which part comes first. The cards stand below as a draft, so do not list them, and no agent starts on its own because of it.';
 
 /** In a chat of several people. Whoever may add cards agrees there, with a click or in their own words. */
 export const teamGoalRule = 'A goal is something people should be able to do in the finished product and that takes several cards that build on each other, such as “customers can book an appointment online”. When somebody names one, use goalAction propose and leave newCards empty. Nobody needs a right for that, because it stays a draft in the chat. ' +
-  'goalTitle is the goal in a few words, goalId is empty for a new goal. ' + partsRule(CHAT_GOAL_PARTS, 'questions stays empty. ') +
+  'goalTitle is the goal in a few words, goalId is empty for a new goal. ' + partsRule(CHAT_GOAL_PARTS, goalQuestionRule) +
   'Add nothing that nobody asked for. When one card is enough, or when several wishes have nothing to do with each other, it is no goal and belongs into newCards. When the wish is so open that the parts would be guesses, ask your one question first and use goalAction none. ' +
   'In the reply, say in one or two sentences how you would go about it and which part comes first. The app shows the goal, its signs and its cards below your reply with a button to create them, so do not list them. They are not on the board yet, so never say that you have created something.';
 
@@ -72,7 +75,7 @@ export function goalsPrompt({ rows, ids, open }: GoalView): string[] {
   return [goalRule,
     'Goals are what the person already plans to reach. signs are what people should be able to see at the end, cards the cards that belong to it with the numbers of the signs they bring about. points counts the checks of a card and shown those that its last run could show. draft are cards that the person has not created yet. ' +
       'Only the person says that a goal is reached. ' + progressRule + 'suggestionKind goal and the goalId of that goal. Repeat its signs word for word and in the same order, and add a new one only when the person asks for more. When nothing is missing, say so and use suggestionKind none.',
-    ...(draft ? [`${open} is the open draft of this conversation. When the person wants it changed, return the complete corrected draft with goalId ${open}, keep what they did not mention and answer in one sentence what is different. Leave out parts marked leftOut unless the person asks for them. Repeat open questions and questions with an answer word for word, except one that their message settles. Then write it into the card and leave the question out. Otherwise use suggestionKind none and leave it alone.`]
+    ...(draft ? [`${open} is the open draft of this conversation. When the person wants it changed, return the complete corrected draft with goalId ${open}, keep what they did not mention and answer in one sentence what is different. Leave out parts marked leftOut unless the person asks for them. ${repeatQuestions} Otherwise use suggestionKind none and leave it alone.`]
       : open ? [`The last message is about ${open}.`] : []),
     `Goals: ${JSON.stringify(rows)}`];
 }
@@ -85,7 +88,7 @@ export function teamGoalsPrompt({ rows, ids, open }: GoalView): string[] {
       progressRule + 'goalAction propose and the goalId of that goal. Repeat its signs word for word and in the same order. When nothing is missing, say so and use goalAction none.',
     'Only a person with mayAddCards decides about a goal. goalFrom is then the ID of their new message and goalId the goal. create: they agree to the draft. goalWithout holds the numbers of the parts they do not want, and the reply says as something done that the cards are on the board and that no agent has started. drop: they no longer want the draft. reached: they say that the goal is reached. ' +
       'When somebody without mayAddCards says so, use goalAction none and say that the owner or an admin has to agree. When nobody names a goal, uses a draft or decides about one, use goalAction none.',
-    ...(draft ? [`${open} has the newest draft. When somebody wants it changed, use goalAction propose with goalId ${open} and the complete corrected draft, keep what they did not mention and say in one sentence what is different.`] : []),
+    ...(draft ? [`${open} has the newest draft. When somebody wants it changed, use goalAction propose with goalId ${open} and the complete corrected draft, keep what they did not mention and say in one sentence what is different. ${repeatQuestions}`] : []),
     `Goals: ${JSON.stringify(rows)}`];
 }
 
@@ -94,7 +97,10 @@ const same = (text: string) => text.normalize('NFKC').replace(/\s+/gu, ' ').trim
 
 /** The agent never gets to change what the person answered in the draft before, and it does not ask for more than a person likes to answer. */
 function keepAnswers(proposal: GoalProposal, before: readonly GoalPart[]): GoalProposal {
-  const answered = before.flatMap(part => (part.questions ?? []).flatMap(item => item.answer ? [{ ...item, title: same(part.title) }] : []));
+  const titles = (parts: readonly GoalPart[], other: readonly GoalPart[]) => parts.map(part => same(part.title)).filter(title => !other.some(part => same(part.title) === title));
+  // When one title went and one came, it is the same card with a new name.
+  const gone = titles(before, proposal.parts), added = titles(proposal.parts, before), now = (title: string) => gone.length === 1 && added.length === 1 && title === gone[0] ? added[0] : title;
+  const answered = before.flatMap(part => (part.questions ?? []).flatMap(item => item.answer ? [{ ...item, title: now(same(part.title)) }] : []));
   let left = GOAL_QUESTIONS;
   return { ...proposal, parts: proposal.parts.map(part => {
     if (part.cardId) return part;

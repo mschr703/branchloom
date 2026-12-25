@@ -18,6 +18,10 @@
 .team-discussion-entry .chat-goal-cards :is(p, details) { color: var(--soft); font-size: 13px; line-height: 1.45; }
 .chat-goal-cards > li[data-out] > :is(span, div) { opacity: .6; }
 .chat-goal-cards > li[data-out] strong { text-decoration: line-through; text-decoration-thickness: 1px; }
+.chat-goal-cards .card-question { flex-basis: 100%; margin: 6px 0 2px; }
+.team-discussion-entry .chat-goal-cards .card-question p { color: var(--text); font-size: 14px; }
+.chat-goal-asked { display: block; color: var(--muted); font-size: 13px; }
+.team-discussion-entry .chat-choices { margin: 8px 0 2px; }
 .chat-goal-text { white-space: pre-wrap; }
 .chat-goal-cards details[open] > :not(summary) { margin-top: 6px; padding-left: 14px; }
 .chat-goal-cards details ul, .chat-goal-signs ul { display: grid; gap: 3px; padding-left: 16px; list-style: disc; }

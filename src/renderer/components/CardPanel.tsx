@@ -425,7 +425,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
   const previewChoice = usePreviewChoice(card.id, chosenAgentId, JSON.stringify([memoryKey, chosenAgent]),
     Boolean(memoryAvailable && useWorktree && workspaceId === null && !unsavedCard), language, asked);
   const memory = memoryAvailable && !unsavedCard && memoryChoice?.key === memoryKey ? memoryChoice.selection : undefined;
-  const questionView = useCardQuestions(snapshot.team ? null : card, JSON.stringify([card.updatedAt, session?.id, session?.state, snapshot.cardQuestions?.[card.id]]));
+  const questionView = useCardQuestions(card, JSON.stringify([card.updatedAt, session?.id, session?.state, snapshot.cardQuestions?.[card.id]]));
   const startPreview = useStartPreview(!chosenAgent || card.archivedAt || hasRunningSession ? null : {
     cardId: card.id, agentId: chosenAgentId, prompt: ownText, useWorktree,
     ...(previewChoice.approval ? { previewApproval: previewChoice.approval } : {}),
@@ -444,7 +444,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
     }
   }, [memoryChoice, memory]);
   useEffect(() => { setMemoryNotice(''); }, [card.id]);
-  const beforeStart = useStartQuestions<string[]>(card, questionView, { active: !snapshot.team && !card.archivedAt && !hasRunningSession, said: Boolean(ownText),
+  const beforeStart = useStartQuestions<string[]>(card, questionView, { active: !card.archivedAt && !hasRunningSession, said: Boolean(ownText), agent: chosenAgent,
     // The code of an earlier card is the next thing the person decides about.
     start: (withoutCode) => { if (withoutCode || !missingCode.length) void startAgent(withoutCode); } });
   function pressStart(withoutCode?: string[]) { if (!beforeStart.holds(withoutCode)) void startAgent(withoutCode); }
@@ -758,7 +758,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
           </ReviewCardLink>}
           whiteboardContent={onOpenWhiteboard ? <CardWhiteboardLinks cardId={card.id} onOpenWhiteboard={onOpenWhiteboard} /> : null}
           sourceContent={onOpenIdea ? <CardIdeaSources projectId={card.projectId} cardId={card.id} onOpenIdea={onOpenIdea} /> : null} />
-        {!snapshot.team && <CardQuestionNotes view={questionView} locked={Boolean(card.archivedAt) || hasRunningSession} />}
+        <CardQuestionNotes view={questionView} locked={Boolean(card.archivedAt) || hasRunningSession} />
         <CardFeedback cardId={card.id} description={card.description} locked={Boolean(card.archivedAt)} />
         {!card.archivedAt && <CardStyle projectId={card.projectId} cardId={card.id} mayChange />}
         {!card.archivedAt && <CardCreations projectId={card.projectId} cardId={card.id} title={card.title} host={workspaceId} runs={snapshot.sessions.some(item => item.cardId === card.id && item.state === 'running')}
