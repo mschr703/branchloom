@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { isAbsolute, join, relative } from 'node:path';
+import { dirname, isAbsolute, join, relative } from 'node:path';
 import { StudioStore } from '../../src/main/store';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
 import { advanceAutomaticIntegrations, approveIntegration, enqueueIntegration, prepareIntegration, setIntegrationPolicy, withdrawIntegration } from '../../src/main/integration-queue';
@@ -36,6 +36,7 @@ function git(cwd: string, args: string[]): string {
   return result.stdout.trim();
 }
 function commit(cwd: string, file: string, body: string): string {
+  mkdirSync(dirname(join(cwd, file)), { recursive: true });
   writeFileSync(join(cwd, file), body);
   git(cwd, ['add', '--', file]);
   git(cwd, ['-c', 'user.name=Branchloom Test', '-c', 'user.email=branchloom-test@example.invalid', 'commit', '-qm', 'Synthetic change']);
@@ -327,6 +328,47 @@ describe('joining a card and the project in a folder of their own', () => {
       expect(git(path, ['rev-parse', 'HEAD'])).toBe(next.resultHead);
     } finally { store.close(); }
   }, 480_000);
+
+  // Elsewhere Git keeps the link itself and never looks behind it.
+  describe.runIf(process.platform === 'win32')('with a folder that somebody linked in there', () => {
+    const outside = (root: string, body = 'tone') => {
+      const folder = join(root, 'outside');
+      mkdirSync(folder); writeFileSync(join(folder, 'tone.txt'), body); writeFileSync(join(folder, 'voice.txt'), 'voice');
+      return folder;
+    };
+    const behind = (folder: string) => ['tone.txt', 'voice.txt'].map(name => existsSync(join(folder, name)) && readFileSync(join(folder, name), 'utf8'));
+
+    it.each([false, true])('joins the next change of the project into real files (ignored folder: %s)', ignored => {
+      const { root, repo, store, second } = diverged(conflict);
+      try {
+        const { path } = joinDivergentIntegration(store, second.id)!, folder = outside(root), sounds = join(path, 'sounds');
+        if (ignored) writeFileSync(join(repo, '.git', 'info', 'exclude'), 'sounds/\n');
+        symlinkSync(folder, sounds, 'junction');
+        if (!ignored) git(path, ['add', '--', 'sounds']);
+        commit(path, 'shared.txt', 'both');
+        mkdirSync(join(repo, 'sounds')); writeFileSync(join(repo, 'sounds', 'tone.txt'), 'another tone');
+        git(repo, ['add', '-f', '--', 'sounds']); commit(repo, 'later.txt', 'later');
+        prepareIntegration(store, second.id);
+        expect(joinDivergentIntegration(store, second.id)).toMatchObject(ignored ? { state: 'ready' } : { state: 'merging', conflicts: ['sounds/tone.txt'] });
+        expect(behind(folder)).toEqual(['tone', 'voice']);
+        expect([lstatSync(sounds).isSymbolicLink(), existsSync(join(sounds, 'voice.txt'))]).toEqual([false, !ignored]);
+        expect(readFileSync(join(sounds, 'tone.txt'), 'utf8')).toContain('another tone');
+      } finally { store.close(); }
+    }, 360_000);
+
+    it('begins again with real files when the linked ones were the same', () => {
+      const { root, repo, store, second } = diverged({ second: ['sounds/tone.txt', 'tone'] });
+      try {
+        const { path } = joinDivergentIntegration(store, second.id)!, folder = outside(root), sounds = join(path, 'sounds');
+        rmSync(join(folder, 'voice.txt')); rmSync(sounds, { recursive: true }); symlinkSync(folder, sounds, 'junction');
+        commit(repo, 'later.txt', 'later');
+        prepareIntegration(store, second.id);
+        expect(joinDivergentIntegration(store, second.id)).toMatchObject({ state: 'ready' });
+        expect(behind(folder)).toEqual(['tone', false]);
+        expect([lstatSync(sounds).isSymbolicLink(), readFileSync(join(sounds, 'tone.txt'), 'utf8'), git(path, ['status', '--porcelain'])]).toEqual([false, 'tone', '']);
+      } finally { store.close(); }
+    }, 360_000);
+  });
 
   it('says first what the person has to do, such as open files in the project', () => {
     const { repo, store, second } = diverged();

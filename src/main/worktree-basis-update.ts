@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { BasisBlock, BasisOutcome, CardBasisApproval, CardBasisPreview, CardBasisTarget } from '../shared/worktree-basis';
 import { cardBase } from './git-defaults';
 import type { StudioStore } from './store';
+import { dropLinks, LINK_STAYS } from './linked-folders';
 import { inspectBasis, localProject } from './worktree-basis';
 import { activity, checkoutBlock, checkoutStamp, cleanStatus, isClean } from './worktree-basis-guards';
 import { reserveBasisAdvance, settleBasisAdvance } from './worktree-basis-receipts';
@@ -92,7 +93,8 @@ function checkedGit(path: string, args: string[]) {
 }
 
 /** The renderer supplies only a single-use receipt. The checkout and commit come
- * entirely from a new inspection. A failed Git command never triggers a reset. */
+ * entirely from a new inspection. A failed Git command never triggers a reset.
+ * Links to other folders go before Git writes, because Git for Windows would write through them. */
 export async function advanceCardBasis(store: StudioStore, input: CardBasisApproval): Promise<BasisOutcome> {
   const open = offers.get(store);
   const offer = open?.get(input?.cardId);
@@ -128,6 +130,15 @@ export async function advanceCardBasis(store: StudioStore, input: CardBasisAppro
         return 'changed';
       }
       attempted = true;
+      try {
+        // The folder is clean here, so this only puts the files of the last commit where a link was.
+        if (dropLinks(record.path, { keep: standingExtras(store, record.cardId, record.path).links }).length)
+          checkedGit(record.path, ['reset', '--quiet', '--hard', 'HEAD']);
+      } catch (reason) {
+        if (!(reason instanceof Error) || reason.message !== LINK_STAYS) throw reason;
+        settleBasisAdvance(store.db, attempt, false);
+        return 'linked';
+      }
       checkedGit(record.path, ['merge', '--ff-only', '--no-autostash', '--no-overwrite-ignore', '--no-stat', '--no-edit', basis.projectHead]);
       // The committed reservation remains unresolved on *any* failed post-check.
       if (current.identity !== checkoutStamp(record, targetRoot)

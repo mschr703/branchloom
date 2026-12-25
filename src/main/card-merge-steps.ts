@@ -1,11 +1,12 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, statSync, symlinkSync, unlinkSync } from 'node:fs';
+import { existsSync, statSync, symlinkSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import type { CardMerge } from '../shared/diff-review';
 import { cardMergeRow, committedConflicts, mergeConflicts, openMerge, shownMerge, type CardMergeRow } from './card-merge';
 import { withoutHooks } from './divergent-integration';
 import { reviewCardWorktree, verifiedCardWorktreePath } from './git-worktree';
 import { withdrawIntegration } from './integration-queue';
+import { dropLinks } from './linked-folders';
 import { cardSessionOccupied } from './local-session-occupancy';
 import { assertProjectCanStart } from './project-pause';
 import type { StudioStore } from './store';
@@ -31,28 +32,6 @@ const forget = (store: StudioStore, cardId: string) => store.db.prepare('DELETE 
 function noteConflicts(store: StudioStore, cardId: string, path: string): void {
   const joined = git(path, ['rev-parse', '--verify', 'MERGE_HEAD']).output;
   store.db.prepare('UPDATE card_merges SET begun = 1, files_json = ? WHERE card_id = ?').run(JSON.stringify(mergeConflicts(path, joined)), cardId);
-}
-
-/**
- * Git for Windows takes a linked folder for a normal one. A merge or a reset would then write and delete files that belong to somebody
- * else. So the link goes first, and nothing but the link. `reset` puts files of the card that were behind it into a real folder.
- */
-function dropLinks(path: string): string[] {
-  if (process.platform !== 'win32') return [];
-  const links = new Set<string>(), folders = new Set<string>();
-  // The letter in front of each file keeps a space at the beginning of its name.
-  for (const entry of git(path, ['ls-files', '-t', '--cached', '--others', '--exclude-standard', '-z']).output.split('\0')) {
-    const parts = entry.slice(2).split('/');
-    for (let depth = 1; depth < parts.length; depth++) {
-      const folder = parts.slice(0, depth).join('/');
-      if (folders.has(folder)) continue;
-      if (links.has(folder)) break;
-      if (lstatSync(join(path, folder), { throwIfNoEntry: false })?.isSymbolicLink()) { links.add(folder); break; }
-      folders.add(folder);
-    }
-  }
-  for (const link of links) unlinkSync(join(path, link));
-  return [...links];
 }
 
 /**

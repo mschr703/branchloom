@@ -9,6 +9,7 @@ import { dirname, isAbsolute, join, relative } from 'node:path';
 import type { DivergentIntegration, JoinedChange } from '../shared/divergent-integration';
 import { copyGitIndex } from './git-index-copy';
 import { reviewCardWorktree, worktreeRepositoryKey } from './git-worktree';
+import { dropLinks, linkedFolders } from './linked-folders';
 import { assertProjectCanStart } from './project-pause';
 import { removeFolder, removeFolderLater } from './remove-folder';
 import type { StudioStore } from './store';
@@ -176,6 +177,16 @@ function divergedCard(store: StudioStore, queued: QueuedCard, cardId: string) {
   return review;
 }
 
+/** What was behind a link comes back as real files before Git writes there. The files of somebody else stay as they are. */
+function withoutLinks(path: string, next: string, options: string[]): void {
+  const coming = git(path, ['diff', '--no-renames', '--name-only', '-z', `HEAD...${next}`, '--'], false, true).output.split('\0').filter(Boolean);
+  if (!linkedFolders(path, { coming }).size) return;
+  if (git(path, ['status', '--porcelain', '--untracked-files=all']).output)
+    throw new Error('The integration worktree has unstaged or untracked files. Review them manually.');
+  dropLinks(path, { coming });
+  git(path, [...options, 'reset', '--hard', '--quiet', 'HEAD']);
+}
+
 /** Starts a merge without a commit. Git asks for a committer even then, so it gets one that never appears in a commit. */
 function startMerge(path: string, head: string, options: string[]): void {
   const merge = git(path, [...options, '-c', 'user.name=Branchloom Merge Preparation',
@@ -328,7 +339,8 @@ export function joinDivergentIntegration(store: StudioStore, cardId: string): Di
         // Commits that left the project or the card must not come back through the older result.
         if (git(path, ['status', '--porcelain', '--untracked-files=all']).output || !contains(path, row.target_head, review.targetHead)
           || !contains(path, row.original_source_head, review.sourceHead)) return divergentIntegration(store, cardId);
-      }
+        // Before anything is noted, because a link that has to stay ends this here.
+      } else dropLinks(path);
       store.db.prepare('UPDATE divergent_integration_attempts SET original_source_head = ?, target_head = ?, card_fingerprint = ? WHERE card_id = ?')
         .run(review.sourceHead, review.targetHead, queued.card_fingerprint, cardId);
       row = rowForCard(store, cardId)!;
@@ -339,6 +351,7 @@ export function joinDivergentIntegration(store: StudioStore, cardId: string): Di
     if (open.state === 'merging') saveMerge(path, row, options);
     for (const head of [row.target_head, row.original_source_head]) {
       if (contains(path, head)) continue;
+      withoutLinks(path, head, options);
       startMerge(path, head, options);
       const now = divergentIntegration(store, cardId)!;
       if (now.state !== 'merging' || now.conflicts.length) return now;

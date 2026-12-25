@@ -73,7 +73,7 @@ it('opens the single running card from a neutral notice without implying a confl
 it('requires a separate confirmation and discards stale offers without retrying', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const review = vi.fn().mockResolvedValue(preview);
-  const advance = vi.fn().mockResolvedValueOnce('changed').mockResolvedValueOnce('advanced');
+  const advance = vi.fn().mockResolvedValueOnce('changed').mockResolvedValueOnce('linked').mockResolvedValueOnce('advanced');
   vi.stubGlobal('studio', { reviewCardBasis: review, advanceCardBasis: advance });
   const el = document.createElement('div'), root = createRoot(el), onAdvanced = vi.fn();
   const click = async (label: string) => {
@@ -93,8 +93,12 @@ it('requires a separate confirmation and discards stale offers without retrying'
     expect(onAdvanced).not.toHaveBeenCalled();
     await click(basisCopy.de.check);
     await click(basisCopy.de.advance);
+    expect(el.textContent).toContain('Es wurde nichts geändert. Prüfe sie von Hand.');
+    expect(onAdvanced).not.toHaveBeenCalled();
+    await click(basisCopy.de.check);
+    await click(basisCopy.de.advance);
     expect(onAdvanced).toHaveBeenCalledOnce();
     expect(el.textContent).toContain(basisCopy.de.advanced);
-    expect(advance).toHaveBeenCalledTimes(2);
+    expect(advance).toHaveBeenCalledTimes(3);
   } finally { await act(async () => root.unmount()); }
 });

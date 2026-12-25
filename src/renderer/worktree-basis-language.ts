@@ -16,6 +16,7 @@ const de = {
   confirm: 'Nur diesen Karten-Worktree per Fast-Forward aktualisieren. Schließe vorher externe Werkzeuge, die Dateien ändern.',
   advance: 'Worktree aktualisieren', advanced: 'Worktree aktualisiert. Starte einen neuen Lauf auf diesem Stand und wiederhole Tests und Review.',
   inspect: 'Ergebnis unklar. Prüfe beide Arbeitsordner und ihre Commits. Starte danach einen neuen Lauf.',
+  linked: 'Im Ordner der Karte ist ein anderer Ordner verknüpft, und die Verknüpfung lässt sich nicht lösen. Es wurde nichts geändert. Prüfe sie von Hand.',
 };
 type Copy = Record<keyof typeof de, string>;
 
@@ -37,6 +38,7 @@ export const basisCopy: Record<LanguagePreference, Copy> = {
     confirm: 'Fast-forward only this card worktree. Close external tools that can change files first.',
     advance: 'Update worktree', advanced: 'Worktree updated. Start a new run on this revision and repeat tests and review.',
     inspect: 'Result uncertain. Inspect both worktrees and their commits, then start a new run.',
+    linked: 'Another folder is linked inside the card folder, and the link cannot be removed. Nothing was changed. Check it by hand.',
   },
   fr: {
     check: 'Vérifier la base de travail', checking: 'Vérification…',
@@ -54,6 +56,7 @@ export const basisCopy: Record<LanguagePreference, Copy> = {
     confirm: 'Seul le worktree de la carte avancera par fast-forward. Fermez les outils externes qui modifient les fichiers.',
     advance: 'Mettre à jour le worktree', advanced: 'Worktree à jour. Démarrez une nouvelle session et refaites les tests et la revue.',
     inspect: 'Résultat incertain. Vérifiez les deux dossiers et leurs commits, puis démarrez une nouvelle session.',
+    linked: 'Un autre dossier est lié dans le dossier de la carte et ce lien ne peut pas être supprimé. Rien n’a été modifié. Vérifiez-le à la main.',
   },
   'zh-CN': {
     check: '检查工作基准', checking: '正在检查…',
@@ -71,6 +74,7 @@ export const basisCopy: Record<LanguagePreference, Copy> = {
     confirm: '仅快进此卡片的工作树。请先关闭可能修改文件的外部工具。',
     advance: '更新卡片', advanced: '工作树已更新。请基于新版本启动新运行并重新测试和审核。',
     inspect: '结果不确定。请检查两个工作目录及其提交，然后启动新运行。',
+    linked: '卡片文件夹中链接了另一个文件夹，且该链接无法移除。未做任何更改。请手动检查。',
   },
   ru: {
     check: 'Проверить основу работы', checking: 'Проверка…',
@@ -88,5 +92,6 @@ export const basisCopy: Record<LanguagePreference, Copy> = {
     confirm: 'Только рабочее дерево карточки будет обновлено методом fast-forward. Сначала закройте внешние инструменты, меняющие файлы.',
     advance: 'Обновить рабочее дерево', advanced: 'Рабочее дерево обновлено. Начните новый запуск на этой версии и повторите тесты и проверку.',
     inspect: 'Результат неясен. Проверьте оба рабочих каталога и их коммиты, затем начните новый запуск.',
+    linked: 'В папке карточки есть ссылка на другую папку, и её не удаётся удалить. Ничего не изменено. Проверьте её вручную.',
   },
 };

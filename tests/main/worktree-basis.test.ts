@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StudioStore } from '../../src/main/store';
@@ -9,6 +9,7 @@ import { assertBasisResume } from '../../src/main/worktree-basis-receipts';
 import { recordSessionLaunch } from '../../src/main/session-evidence';
 import { reviewProjectConflicts } from '../../src/main/conflict-radar';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
+import { dropLinks, LINK_STAYS } from '../../src/main/linked-folders';
 import { LINK_LOCK } from '../../src/main/worktree-extras';
 import { advanceCardBasis, reviewCardBasis } from '../../src/main/worktree-basis-update';
 import { recordGitCaptureSettled, recordProcessExited, recordStopRequested } from '../../src/main/session-finalization';
@@ -22,6 +23,10 @@ vi.mock('node:child_process', async original => {
     if (args[0] === 'git' && args[1]?.includes('--ff-only') && result.status === 0) afterForward.change?.();
     return result;
   } };
+});
+vi.mock('../../src/main/linked-folders', async original => {
+  const real = await original<typeof import('../../src/main/linked-folders')>();
+  return { ...real, dropLinks: vi.fn(real.dropLinks) };
 });
 vi.mock('node-pty', () => ({ spawn: () => { throw new Error('Unexpected spawn'); } }));
 afterEach(() => {
@@ -262,6 +267,42 @@ describe('local worktree basis', { timeout: 60_000 }, () => {
       expect(() => runner.resumeCodex({ sessionId: previous.id })).toThrow('neuen Lauf starten');
       expect(() => runner.resumeCodex({ sessionId: previous.id, picker: true })).toThrow('neuen Lauf starten');
     } finally { restored.close(); }
+  });
+
+  // Elsewhere Git keeps the link itself and never looks behind it.
+  it.runIf(process.platform === 'win32')('takes away only the link an agent made, and never writes to the files behind it', async () => {
+    const { root, store, path, repo, branch, target } = fixture();
+    const outside = join(root, 'outside'), sounds = join(path, 'sounds');
+    mkdirSync(outside); writeFileSync(join(outside, 'tone.txt'), 'tone'); writeFileSync(join(outside, 'voice.txt'), 'voice'); writeFileSync(join(outside, 'same.txt'), 'same');
+    symlinkSync(outside, sounds, 'junction');
+    git(path, 'add', '.'); git(path, 'commit', '-qm', 'Fixture');
+    // The result of the card is in the project, which then goes on with real files.
+    git(repo, 'merge', '-q', '--no-edit', branch); git(repo, 'rm', '-q', 'sounds/voice.txt');
+    const end = commit(repo, 'sounds/tone.txt', 'another tone');
+    const offer = (await reviewCardBasis(store, target))!;
+    expect(offer).toMatchObject({ relation: 'behind', blockedBy: null });
+    expect(await advanceCardBasis(store, { ...target, confirmation: offer.confirmation!, confirmed: true })).toBe('advanced');
+    expect(['tone.txt', 'voice.txt', 'same.txt'].map(name => existsSync(join(outside, name)) && readFileSync(join(outside, name), 'utf8'))).toEqual(['tone', 'voice', 'same']);
+    expect([lstatSync(sounds).isSymbolicLink(), readFileSync(join(sounds, 'tone.txt'), 'utf8'), readFileSync(join(sounds, 'same.txt'), 'utf8'), existsSync(join(sounds, 'voice.txt'))])
+      .toEqual([false, 'another tone', 'same', false]);
+    expect([git(path, 'rev-parse', 'HEAD'), git(path, 'status', '--porcelain')]).toEqual([end, '']);
+  });
+
+  it('changes nothing while a linked folder cannot be taken away, and goes on once it can', async () => {
+    const { store, path, start, end, approve, run } = fixture();
+    const previous = run();
+    store.finishSession(previous.id, 'exited', 0); recordProcessExited(store, previous.id, 0); recordGitCaptureSettled(store, previous.id, true);
+    vi.mocked(dropLinks).mockImplementationOnce(() => { throw new Error(LINK_STAYS); });
+    expect(await advanceCardBasis(store, await approve())).toBe('linked');
+    expect([git(path, 'rev-parse', 'HEAD'), git(path, 'status', '--porcelain'), readFileSync(join(path, 'app.txt'), 'utf8')]).toEqual([start, '', 'before']);
+    expect(() => assertBasisResume(store, previous)).not.toThrow();
+    // A link that could not even be put back leaves an unclear state.
+    vi.mocked(dropLinks).mockImplementationOnce(() => { throw new Error('EPERM'); });
+    expect(await advanceCardBasis(store, await approve())).toBe('inspect');
+    expect(git(path, 'rev-parse', 'HEAD')).toBe(start);
+    expect(() => assertBasisResume(store, previous)).toThrow('nicht bestätigt');
+    expect(await advanceCardBasis(store, await approve())).toBe('advanced');
+    expect(git(path, 'rev-parse', 'HEAD')).toBe(end);
   });
 
   it.each(['card', 'project'])('never records success when the %s checkout changes immediately after Git', async side => {

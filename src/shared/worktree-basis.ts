@@ -33,4 +33,5 @@ export interface CardBasisPreview extends CardBasis {
   blockedBy: BasisBlock | null;
 }
 export interface CardBasisApproval extends CardBasisTarget { confirmation: string; confirmed: true }
-export type BasisOutcome = 'advanced' | 'changed' | 'inspect';
+/** `linked`: a folder that an agent linked in there cannot be taken away, so nothing was changed. */
+export type BasisOutcome = 'advanced' | 'changed' | 'inspect' | 'linked';

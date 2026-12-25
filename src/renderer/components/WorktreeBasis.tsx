@@ -64,7 +64,7 @@ export function WorktreeBasis({ projectId, cardId, onAdvanced }: CardBasisTarget
     try {
       const outcome = await window.studio.advanceCardBasis({ projectId, cardId, confirmation: preview.confirmation, confirmed: true });
       setMessage(outcome);
-      if (active.current && outcome !== 'changed') onAdvanced();
+      if (active.current && outcome !== 'changed' && outcome !== 'linked') onAdvanced();
     } catch { setMessage('inspect'); if (active.current) onAdvanced(); }
     finally { setBusy(false); }
   }
