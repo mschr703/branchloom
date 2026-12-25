@@ -5,6 +5,7 @@ import { repositoryChanged, repositoryRequired, type RunRepository } from './pro
 import type { Change as RepositoryChange } from './project-repository-data';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { randomBytes } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import { profileBodyLimit, profileChanged, profileTaken } from '../shared/team-profile';
 import { teamProfile, saveTeamProfile } from './team-profile';
 import { sharedProjectTitle, teamProjectProfile } from './team-project-profile';
@@ -142,7 +143,8 @@ import { withModelCalls } from './model-calls';
 import { executePlanner, type PlannerExecutor } from './workflow-planner';
 import type { TeamPlanBundleInput, TeamWhiteboardMove, TeamWhiteboardMutationResult, TeamWhiteboardOperation, TeamWhiteboardSelectionMember } from '../shared/team-whiteboard';
 import { activeTailnetIPv4, isTailnetIPv4 } from './team-review-tailnet';
-import { TeamMemberTransferStore, type MemberTransferManifest } from './team-member-transfer-store';
+import { RESULTS_FULL, RESULTS_OF_RUN_FULL, TeamMemberTransferStore, type MemberTransferManifest, type MemberTransferReceipt } from './team-member-transfer-store';
+import { decideMemberResult, installMemberResults, lastCardResults, listMemberResults, memberResultPackage, RESULT_ADOPTED, RESULT_DENIED, RESULT_GONE } from './team-member-results';
 import { assertProjectCanStart, PROJECT_PAUSE_MESSAGE } from './project-pause';
 import { claimHostedTeamInvite, requireHostedAccount } from './team-hosted-accounts';
 
@@ -202,6 +204,12 @@ function reply(response: ServerResponse, status: number, body: unknown): void {
   response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
   response.end(JSON.stringify(body));
+}
+
+/** The app compares the bytes with the receipt it already has, so nothing about them has to be told again. */
+function sendPackage(response: ServerResponse, { receipt, path }: { receipt: MemberTransferReceipt; path: string }): void {
+  response.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': receipt.manifest.bundleBytes, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+  createReadStream(path).on('error', () => response.destroy()).pipe(response);
 }
 
 function credential(request: IncomingMessage): string {
@@ -302,6 +310,7 @@ export class TeamCoordinatorHttp {
     private readonly sharedLabels?: (projectId: string, ids: readonly string[]) => ReadonlyMap<string, unknown>,
     private readonly boardMaintenance?: TeamBoardMaintenance) {
     this.memberTransfers = new TeamMemberTransferStore(store.db, dirname(store.worktreeBase));
+    if (hostedAccountsRequired) installMemberResults(store.db);
   }
 
   /** A request over the network has no local sender. These calls run on this device, so they count for its project here. */
@@ -730,7 +739,24 @@ export class TeamCoordinatorHttp {
         assertWritable();
         this.assertMemberTransfer(actorCredential, projectId, transferId, manifest);
         const receipt = this.memberTransfers.receive(manifest, bytes);
-        return reply(response, 201, receipt);
+        reply(response, 201, receipt);
+        this.liveState.boardChanged?.(projectId);
+        return;
+      }
+      // On the device of the owner the packages lie next to the project, so only a hosted team server hands them over.
+      const results = this.hostedAccountsRequired && /^\/v1\/projects\/([0-9a-f-]{36})\/member-results(?:\/([0-9a-f-]{36})\/(package|decision))?$/.exec(path);
+      if (results && [results[1]!, results[2] ?? results[1]!].every(id => UUID.test(id)) && request.method === (results[3] === 'decision' ? 'POST' : 'GET')) {
+        const [, projectId, transferId, part] = results as unknown as [string, string, string, string?];
+        if (request.url !== path || request.headers['content-encoding']) throw Error('Invalid request body');
+        if (!part) return reply(response, 200, { results: listMemberResults(this.store.db, this.memberTransfers, actorCredential, projectId) });
+        if (part === 'package') return void sendPackage(response, memberResultPackage(this.store.db, this.memberTransfers, actorCredential, projectId, transferId));
+        requireTeamProjectCapability(this.store.db, actorCredential, projectId, 'read_code');
+        const { decision } = await body(request, 256);
+        requireHostedAccount(this.store.db, actorCredential);
+        const decided = decideMemberResult(this.store.db, actorCredential, projectId, transferId, decision, new Date(this.now()).toISOString());
+        reply(response, 200, decided);
+        this.liveState.boardChanged?.(projectId);
+        return;
       }
       const projectInvite = /^\/v1\/projects\/([0-9a-f-]{36})\/invitations$/.exec(path);
       if (request.method === 'POST' && (path === '/v1/workspace/invitations' || projectInvite)) {
@@ -796,7 +822,7 @@ export class TeamCoordinatorHttp {
             ...(access === 'paused' ? { codePaused: true } : {}) }, workspaceName: workspace.name,
           ...(hostedAccount ? { accountId: hostedAccount.accountId } : {}),
           protocolCapabilities: { cardPlanningDueDate: 1, planningRole: 1, ideaAreas: 1, ideaPlacement: 1, cardReferences: 1, boardReferences: 1, ideaList: 1, ideaTransfer: 1, boardSorting: 1, cardKnowledge: 1, runKnowledge: 1, ideaSorting: 1,
-            ...(this.hostedAccountsRequired && { agentContext: 1 }) },
+            ...(this.hostedAccountsRequired && { agentContext: 1, memberResults: 1 }) },
           projects: projects.map((project) => {
           let canEditDraft = true;
           let canManageTask = true;
@@ -1285,6 +1311,7 @@ export class TeamCoordinatorHttp {
               actorId: string; actorName: string; state: 'succeeded' | 'failed';
               updatedAt: string; exitCode: number | null; stopRequestedAt: string | null }> : [];
           const lastMemberRuns = lastEndedRuns(this.store.db, board[1]!, visibleCardIds);
+          const cardResults = this.hostedAccountsRequired ? lastCardResults(this.store.db, board[1]!, new Set(visibleCardIds)) : null;
           const reviewSources = reviewTaskSources(this.store.db, board[1]!, visibleCardIds);
           return { ...snapshot, totalCards, dataState: this.dataState, ...(this.hostedAccountsRequired && !this.managerExecutor && { supportsReviewTasks: true }),
             supportsColumnSettings: true, supportsColumnPlan: true, supportsCardDetails: true, supportsCardAgents: true, supportsCardBases: true, supportsPhaseRules: true, supportsCardReleases: true,
@@ -1319,6 +1346,7 @@ export class TeamCoordinatorHttp {
             plannedDueDate: plannedDueDates.get(card.id) ?? null,
             completedAt: completedAt.get(card.id) ?? null,
             memberRun: memberRuns.get(card.id) ?? null,
+            ...(cardResults?.has(card.id) && { lastResult: cardResults.get(card.id) }),
             ...(!memberRuns.has(card.id) && lastMemberRuns.has(card.id) && { lastMemberRun: lastMemberRuns.get(card.id) }) })), recentMemberRuns };
         })();
         return reply(response, 200, view);
@@ -1837,6 +1865,10 @@ export class TeamCoordinatorHttp {
         reply(response, 403, { error: message });
       } else if (message === 'Pause the project queue before promoting a Whiteboard draft.') {
         reply(response, 423, { error: message });
+      } else if (message === RESULT_DENIED || message === RESULT_GONE || message === RESULT_ADOPTED) {
+        reply(response, message === RESULT_DENIED ? 403 : message === RESULT_GONE ? 404 : 409, { error: message });
+      } else if (message === RESULTS_FULL || message === RESULTS_OF_RUN_FULL) {
+        reply(response, message === RESULTS_FULL ? 413 : 422, { error: message });
       } else if (message === supplementDenied || message === supplementChanged) {
         reply(response, message === supplementDenied ? 403 : 409, { error: message });
       } else if (message === questionDenied || message === questionChanged) {

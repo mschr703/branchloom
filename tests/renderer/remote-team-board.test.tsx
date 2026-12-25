@@ -2074,6 +2074,107 @@ it('does not offer to send a result in a cloud that cannot hand it over', async 
   } finally { await view.cleanup(); }
 });
 
+/** A cloud project with Mara as its owner and the result of Nino at the card. */
+async function cloudResult({ self, result, own = false, pickup = true, focus, cloud = true }: { self: 'mara' | 'nino' | 'lea'; own?: boolean; pickup?: boolean; focus?: string; cloud?: boolean;
+  result?: { runId?: string; decision?: 'adopted' | 'declined' | null; receivedAt?: string } }) {
+  const ids = { mara: uuid('000000000090'), nino: uuid('000000000097'), lea: uuid('000000000089') }, at = new Date().toISOString(), role = self === 'mara' ? 'owner' : 'developer';
+  const view = setup(false, true, true, role), transferId = uuid('000000000091'), runId = uuid('000000000099');
+  const lastResult = result && { transferId, runId: uuid('000000000088'), memberId: ids.nino, receivedAt: at, decision: null, ...result };
+  const answer = (change: object = {}) => ({ ...board, cards: [{ ...board.cards[0]!, ...(lastResult && { lastResult: { ...lastResult, ...change } }) }] });
+  view.teamBoard.mockResolvedValue(answer());
+  const { projects } = await view.teamWorkspace();
+  view.teamWorkspace.mockResolvedValue({ member: { id: ids[self], displayName: self, role }, projects, ...(cloud && (pickup ? { resultPickup: true } : { noResultPickup: true })) });
+  view.teamProjectMembers.mockResolvedValue(([['mara', 'Mara', 'owner'], ['nino', 'Nino', 'developer'], ['lea', 'Lea', 'developer']] as const).map(([key, displayName, role]) => ({ id: ids[key], displayName, role,
+    roleRevision: 0, projectAccess: 'edit', canEditDraft: true, canManageTask: false, canStartAgent: true })));
+  if (own) view.teamMemberRunForCard.mockResolvedValue({ id: runId, workspaceId, projectId, cardId, actorId: ids[self], deviceId: uuid('000000000096'), mutationId: uuid('000000000095'),
+    cardRevision: 0, baseCommit: 'a'.repeat(40), cardTitle: 'Build sign-in', state: 'succeeded', createdAt: at, updatedAt: at, expiresAt: at, exitCode: 0, changedPaths: ['src/sign-in.tsx'] });
+  const look = { scope: 'base', ignoreWhitespace: false, from: 'a'.repeat(40), head: { commit: 'b'.repeat(40), subject: 'work', at }, fingerprint: 'f', token: 'one', adopted: false, branch: 'main', joined: false, conflicts: [], blocker: null,
+    files: [{ path: 'src/sign-in.tsx', lines: [], status: 'added', added: 1, removed: 0, binary: false, hidden: 0 }], test: { script: 'test', changed: null, state: 'passed', output: '' } };
+  const studio = { openTeamResult: vi.fn(async () => look), adoptTeamResult: vi.fn(async () => { view.teamBoard.mockResolvedValue(answer({ decision: 'adopted' })); return { branch: 'main', commit: 'c'.repeat(40), told: true }; }), teamAgentSetup: vi.fn(async () => ({ canManage: false })) };
+  Object.assign(window.studio, studio);
+  await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined}
+    teamReviewFocus={focus ? { cardId, requestId: focus, token: 1 } : null} />); });
+  const tabs = () => [...view.host.querySelectorAll<HTMLButtonElement>('.remote-team-card-detail [role="tab"]')], target = { workspaceId, projectId, cardId, expectedMemberId: ids[self] };
+  return { view, studio, transferId, runId, target, tab: (name: string) => tabs().find(item => item.textContent === name), tile: () => view.host.querySelector('.task-card .task-card-agent-state')?.textContent,
+    notice: () => view.host.querySelector('.own-result-notice')?.textContent, bar: () => view.host.querySelector('.own-result .adoption-bar')?.textContent,
+    open: () => act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); }),
+    press: async (text: string) => { const found = () => [...view.host.querySelectorAll<HTMLButtonElement>('button')].find(item => item.textContent === text); await vi.waitFor(() => expect(found()?.disabled).toBe(false)); await act(async () => found()!.click()); },
+    close: async () => { for (const key of ['sent-results', 'adopted-runs']) localStorage.removeItem('branchloom.team.' + key); await view.cleanup(); } };
+}
+
+it('brings the result of a colleague to the owner of a cloud project: at the board, in the card and into the project', async () => {
+  const { studio, transferId, target, close, ...at } = await cloudResult({ self: 'mara', result: {} });
+  try {
+    expect(at.tile()).toBe('Ergebnis von Nino wartet auf dich');
+    await at.open();
+    expect(at.notice()).toBe('Nino ist fertig. Sieh dir das Ergebnis an und übernimm es.Ergebnis von Nino');
+    // Nothing is fetched before somebody looks.
+    expect(at.tab('Änderungen')?.getAttribute('aria-selected')).toBe('false'); expect(studio.openTeamResult).not.toHaveBeenCalled();
+    await at.press('Ergebnis von Nino');
+    expect(at.tab('Änderungen')?.getAttribute('aria-selected')).toBe('true');
+    expect(studio.openTeamResult).toHaveBeenCalledWith(expect.objectContaining({ ...target, transferId }));
+    await at.press('Übernehmen'); await at.press('Geprüft, jetzt übernehmen');
+    expect(at.bar()).toContain('Ins Projekt übernommen');
+    await vi.waitFor(() => expect(at.tile()).toBe('Ergebnis von Nino übernommen'));
+    expect(at.bar()).toContain('Ins Projekt übernommen'); expect(at.notice()).toBe('Ergebnis von Nino übernommen');
+  } finally { await close(); }
+});
+
+it('opens a waiting result directly when somebody comes for it', async () => {
+  const { studio, close, ...at } = await cloudResult({ self: 'mara', result: {}, focus: uuid('000000000091') });
+  try {
+    await vi.waitFor(() => expect(at.tab('Änderungen')?.getAttribute('aria-selected')).toBe('true'));
+    expect(studio.openTeamResult).toHaveBeenCalledOnce();
+  } finally { await close(); }
+});
+
+it.each([true, false])('lets the owner of a cloud project adopt an own run without the team server (it hands results over: %s)', async pickup => {
+  const { studio, runId, target, close, ...at } = await cloudResult({ self: 'mara', own: true, pickup });
+  try {
+    await at.open();
+    expect(at.notice()).toBe('Dein Agent ist fertig. Sieh dir das Ergebnis an und übernimm es.Ergebnis ansehen');
+    await at.press('Ergebnis ansehen');
+    expect(studio.openTeamResult).toHaveBeenCalledWith(expect.objectContaining({ ...target, runId }));
+    expect(at.bar()).not.toMatch(/bereitlegen|niemand/);
+    await at.press('Übernehmen'); await at.press('Geprüft, jetzt übernehmen');
+    expect(at.bar()).toContain('Ins Projekt übernommen'); expect(at.notice()).toBe('Übernommen');
+  } finally { await close(); }
+});
+
+it('puts the result that waits before an own run, and the newer one otherwise', async () => {
+  const waiting = await cloudResult({ self: 'mara', own: true, result: { receivedAt: '2026-11-01T10:00:00.000Z' } });
+  try { await waiting.open(); expect(waiting.notice()).toContain('Nino ist fertig.'); } finally { await waiting.close(); }
+  const decided = await cloudResult({ self: 'mara', own: true, result: { receivedAt: '2026-11-01T10:00:00.000Z', decision: 'adopted' } });
+  try { await decided.open(); expect(decided.notice()).toContain('Dein Agent ist fertig.'); } finally { await decided.close(); }
+});
+
+it('tells the sender what became of the result, even on a device that forgot sending it', async () => {
+  const own = uuid('000000000099');
+  for (const [decision, text] of [[null, 'Ergebnis an Mara gesendet'], ['adopted', 'Mara hat dein Ergebnis übernommen.'], ['declined', 'Mara hat dein Ergebnis nicht übernommen.']] as const) {
+    const { studio, close, view, ...at } = await cloudResult({ self: 'nino', own: true, result: { runId: own, decision } });
+    try {
+      await at.open(); expect(at.notice()).toBe(text + 'Ergebnis ansehen');
+      await at.press('Ergebnis ansehen');
+      expect(at.bar()).toContain(text); expect(view.host.querySelector('.own-result .primary-button')).toBeNull(); expect(studio.openTeamResult).not.toHaveBeenCalled();
+    } finally { await close(); }
+  }
+});
+
+it('shows everybody else only where a result is', async () => {
+  for (const [decision, text] of [[null, 'Ergebnis von Nino wartet auf Mara'], ['adopted', 'Ergebnis von Nino übernommen'], ['declined', 'Ergebnis von Nino nicht übernommen']] as const) {
+    const { studio, close, view, ...at } = await cloudResult({ self: 'lea', result: { decision }, focus: uuid('000000000091') });
+    try {
+      expect(at.tile()).toBe(text); await vi.waitFor(() => expect(view.host.querySelector('.remote-open-card-run')?.textContent).toContain(text));
+      expect(at.notice()).toBeUndefined(); expect(at.tab('Änderungen')).toBeUndefined(); expect(studio.openTeamResult).not.toHaveBeenCalled();
+    } finally { await close(); }
+  }
+});
+
+it('keeps the way over the decisions where the team runs on the device of its owner', async () => {
+  const { studio, close, ...at } = await cloudResult({ self: 'mara', own: true, cloud: false });
+  try { await at.open(); await at.press('Ergebnis ansehen'); expect(studio.openTeamResult).not.toHaveBeenCalled(); } finally { await close(); }
+});
+
 it('does not offer a local result preview for another member', async () => {
   const view = setup(false, true);
   const run = { id: uuid('000000000099'), workspaceId, projectId, cardId,

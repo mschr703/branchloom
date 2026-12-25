@@ -102,7 +102,7 @@ it('blocks a credential in an intermediate commit even when HEAD is clean', asyn
   f.commit('intermediate');
   writeFileSync(join(f.worktree, 'src.txt'), 'safe content\n');
   f.commit('remove token');
-  await expect(f.prepare()).rejects.toThrow('content or history');
+  await expect(f.prepare()).rejects.toThrow('credentials, so the result cannot be sent: src.txt');
   expect(existsSync(join(f.appDataDirectory, 'team-member-bundles'))).toBe(false);
 });
 

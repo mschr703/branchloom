@@ -31,7 +31,7 @@ export async function historyAccess({ workspaceId, projectId, expectedMemberId }
   const project = projects.find(item => item.id === projectId);
   if (!project || member.revokedAt !== null || !member.id || member.workspaceId !== workspaceId ||
     (expectedMemberId !== undefined && member.id !== expectedMemberId)) throw Error();
-  return { scope: { workspaceId, projectId, expectedMemberId: member.id }, canStartAgent: project.canStartAgent === true && !project.archived,
+  return { scope: { workspaceId, projectId, expectedMemberId: member.id }, decidesResults: member.role === 'owner', canStartAgent: project.canStartAgent === true && !project.archived,
     codeLimit: codeLimitFor(member, project) };
 }
 
@@ -71,7 +71,7 @@ function sources(board: Board, events: TeamGitEvent[], memberId: string) {
   return { runs, entries };
 }
 
-export async function readTeamHistory({ scope, canStartAgent, codeLimit }: Awaited<ReturnType<typeof historyAccess>>, view: TeamHistoryView,
+export async function readTeamHistory({ scope, decidesResults, canStartAgent, codeLimit }: Awaited<ReturnType<typeof historyAccess>>, view: TeamHistoryView,
   t = projectActivityText.de) {
   const changelog = view === 'changelog';
   const [board, history, setup] = await Promise.all([
@@ -91,7 +91,9 @@ export async function readTeamHistory({ scope, canStartAgent, codeLimit }: Await
   if (changelog) events.sort((a, b) => b.at - a.at);
   const { runs, entries } = sources(board, events, scope.expectedMemberId);
   return {
-    resultCards: board.cards.map(({ id, title, revision, completedAt }) => ({ id, title, revision, completedAt })),
+    /** What members hand over waits for this person. */
+    decidesResults,
+    resultCards: board.cards.map(({ id, title, revision, completedAt, lastResult }) => ({ id, title, revision, completedAt, lastResult })),
     jointBoard: joint ? board : undefined,
     codeLimit, view, scope, canStartAgent, observedAt: board.observedAt, entries, runs: changelog && canStartAgent ? runs : [],
     current: setup && setup.kind !== 'unset' && setup.commit && validOid(setup.commit)

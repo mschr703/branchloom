@@ -38,7 +38,7 @@ interface Props {
   inline?: boolean;
   language: LanguagePreference;
   onClose: () => void;
-  onOpenCard: (id: string) => void;
+  onOpenCard: (id: string, requestId?: string) => void;
   onCheck?: (cardId: string, reportId: string) => void;
   onBrowser?: () => void;
   onChanges?: () => void;
@@ -142,7 +142,7 @@ function TeamResults(props: ViewProps & { remote: TeamAgentScope }) {
             if (request !== generation || project.archived) throw Error();
             account.current = scope.expectedMemberId;
             // Even members with start rights need only shared records here. Setup would inspect a local checkout.
-            const log = await readTeamHistory({ scope, canStartAgent: false, codeLimit: codeLimitFor(member, project) },
+            const log = await readTeamHistory({ scope, decidesResults: member.role === 'owner', canStartAgent: false, codeLimit: codeLimitFor(member, project) },
               'changelog', projectActivityText[language]);
             if (!log.jointBoard || !window.studio.teamProjectMembers) return log;
             const people = await window.studio.teamProjectMembers(scope);

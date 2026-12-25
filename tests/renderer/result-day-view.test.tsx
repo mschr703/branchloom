@@ -267,6 +267,24 @@ it('separates what waits for this person from the rest of the team and filters b
   expect(section('needs')).toContain('Card mine');
 });
 
+it('puts the finished work of a colleague before the owner of a cloud project until it is decided', async () => {
+  const remote = { workspaceId: 'space', projectId, expectedMemberId: 'me' };
+  const items = ['open', 'taken', 'refused', 'older', 'broken'].map(id => ({ id, source: 'team', runId: id, projectId, cardId: id, cardTitle: `Card ${id}`, agentName: 'Nino', personId: 'nino', at: ago(20),
+    state: id === 'broken' ? 'attention' : 'finished', label: 'Done' }) as AgentFeedItem);
+  const result = (runId: string, decision: string | null) => ({ transferId: `transfer ${runId}`, runId, memberId: 'nino', receivedAt: ago(15), decision });
+  const results: Record<string, object> = { open: result('open', null), taken: result('taken', 'adopted'), refused: result('refused', 'declined'), older: result('another run', null) };
+  const show = (decidesResults: boolean) => mount({ remote, snapshot: null, items, feed: { evidence: [], pulse: { team: remote } } as unknown as Props['feed'],
+    teamHistory: { scope: remote, decidesResults, resultCards: items.map(({ cardId, cardTitle }) => ({ id: cardId, title: cardTitle, revision: 1, lastResult: results[cardId] })), entries: [] as unknown[] } as Props['teamHistory'] });
+  const owner = await show(true);
+  expect(owner.section('needs') ?? '').toContain('Card open'); expect(owner.section('needs')).toContain('Built, not in the project yet'); expect(owner.section('needs')).not.toMatch(/taken|refused|older|broken/);
+  expect(owner.section('done')).toContain('Card taken'); expect(owner.section('done')).toContain('Card refused'); expect(owner.section('done')).toContain('Card older'); expect(owner.section('others')).toContain('Card broken');
+  await owner.click('[data-card=open] button', 'Adopt');
+  // The card holds the comparison and the test, so the decision is made there.
+  expect(owner.onOpenCard).toHaveBeenCalledExactlyOnceWith('open', 'transfer open');
+  const colleague = await show(false);
+  expect(colleague.section('others')).toContain('Card open'); expect(colleague.section('needs')).toBeNull(); expect(colleague.card('open').textContent).not.toContain('Adopt');
+});
+
 it('pairs the page after the run with the same page before it', () => {
   const shot = (id: string, minute: number, more: Partial<ProjectQaCapture> = {}) => ({ id, cardId: 'hats', requestedUrl: 'http://127.0.0.1:4173/shop?token=1', viewportWidth: 1280, viewportHeight: 800,
     endedAt: new Date(Date.UTC(2026, 2, 4, 10, minute)).toISOString(), startedAt: '', screenshotAvailable: true, ...more }) as ProjectQaCapture;

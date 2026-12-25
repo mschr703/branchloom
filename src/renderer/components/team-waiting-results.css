@@ -1,0 +1,9 @@
+.team-waiting-results { padding: 16px 0; border-top: 1px solid var(--border); font-size: 14px; }
+.team-waiting-results h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.team-waiting-results ul { list-style: none; margin: 8px 0 0; padding: 0; }
+.team-waiting-results li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; min-height: 52px; padding: 8px 0; }
+.team-waiting-results li + li { border-top: 1px solid var(--border); }
+.team-waiting-results li > div { flex: 1 1 240px; min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.team-waiting-results strong { font-weight: 550; }
+.team-waiting-results time { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+@container reviews (max-width: 660px) { .team-waiting-results button { min-height: 44px; flex: 1 1 100%; } }

@@ -101,6 +101,7 @@ import type { TeamManagerBrief } from './team-manager-brief';
 import type { TeamManagerReply, TeamManagerReplyResult, TeamManagerReplySource } from './team-manager-replies';
 import type { ColumnEffort, StudioAPI } from '../shared/types';
 import type { MemberTransferManifest, MemberTransferReceipt } from './team-member-transfer-store';
+import { RESULT_ADOPTED, RESULT_GONE, type CardResult, type MemberResult, type MemberResultDecision, type MemberResultDecisionReceipt } from './team-member-results';
 import type { TeamCardBrief, TeamCardBriefRequest } from '../shared/team-card-brief';
 import { checkedCardTask } from '../shared/team-card-task';
 import { checkedBriefRequest, checkedCardBrief, withheldCardDescription } from './team-card-brief';
@@ -225,6 +226,11 @@ function checkedPlanningSource(value: unknown, requestId: string, cardId: string
 const ROLES: readonly TeamRole[] = ['owner', 'admin', 'editor', 'developer', 'viewer'];
 const ASSIGNABLE_ROLES: readonly AssignableTeamRole[] = ['admin', 'editor', 'developer', 'planner', 'viewer'];
 const MAX_RESPONSE = 768 * 1024;
+/** Fifty results, each with up to a hundred paths. */
+const MAX_RESULT_LIST = 2 * 1024 * 1024;
+const INVALID_RESULTS = 'Coordinator returned an invalid list of results.';
+export const RESULT_BROKEN = 'The result did not arrive completely. Try again.';
+export const RESULTS_BUSY = 'Too many results were fetched in a short time. Try again in a few minutes.';
 const MAX_BOARD_RESPONSE = 4 * 1024 * 1024;
 const unsupportedCardBrief = Symbol('unsupportedCardBrief');
 function checkedStepDigest(value: unknown): { stepDigest?: string } {
@@ -327,7 +333,9 @@ export interface CollaborativeTeamBoard extends Omit<TeamBoardSnapshot, 'cards' 
     memberRun: { runId: string; actorId: string; actorName: string; agent?: TeamAgentSetting; baseBranch?: string; readOnly?: true;
       state: 'reserved' | 'dispatching' | 'running'; updatedAt: string; stopRequestedAt: string | null } | null;
     /** How the last run of this card ended. Older team servers only name the latest runs of the whole project. */
-    lastMemberRun?: EndedMemberRun }>;
+    lastMemberRun?: EndedMemberRun;
+    /** The newest result a member handed over for this card. Only a cloud project names it. */
+    lastResult?: CardResult }>;
   recentMemberRuns: Array<EndedMemberRun & { cardId: string }>;
 }
 
@@ -810,6 +818,13 @@ function endedMemberRun(run: Record<string, unknown> | null): EndedMemberRun {
     ...(time(run.stopRequestedAt) && { stopRequestedAt: run.stopRequestedAt }) };
 }
 
+const resultDecision = (value: unknown): value is CardResult['decision'] => value === null || value === 'adopted' || value === 'declined';
+function checkedCardResult(result: Record<string, unknown> | null): CardResult {
+  if (!result || ![result.transferId, result.runId, result.memberId].every(id => typeof id === 'string' && UUID.test(id)) ||
+    typeof result.receivedAt !== 'string' || !Number.isFinite(Date.parse(result.receivedAt)) || !resultDecision(result.decision)) throw new Error('Coordinator returned an invalid team board.');
+  return { transferId: result.transferId as string, runId: result.runId as string, memberId: result.memberId as string, receivedAt: result.receivedAt, decision: result.decision };
+}
+
 export function checkedBoard(value: unknown, limit = MAX_TEAM_BOARD_CARDS): CollaborativeTeamBoard {
   const item = record(value);
   if (item && item.projectPauseState === undefined) {
@@ -913,7 +928,8 @@ export function checkedBoard(value: unknown, limit = MAX_TEAM_BOARD_CARDS): Coll
         updatedAt: run.updatedAt as string, stopRequestedAt: run.stopRequestedAt as string | null ?? null,
         ...(run.agent !== undefined ? { agent: checkedTeamAgent(run.agent) } : {}),
         ...(validTeamBranch(run.baseBranch) ? { baseBranch: run.baseBranch } : {}), ...(run.readOnly === true ? { readOnly: true as const } : {}) } : null,
-      ...(card.lastMemberRun != null ? { lastMemberRun: endedMemberRun(record(card.lastMemberRun)) } : {}) };
+      ...(card.lastMemberRun != null ? { lastMemberRun: endedMemberRun(record(card.lastMemberRun)) } : {}),
+      ...(card.lastResult != null ? { lastResult: checkedCardResult(record(card.lastResult)) } : {}) };
   });
   const recentMemberRuns = item.recentMemberRuns.map((raw) => {
     const run = record(raw);
@@ -1231,7 +1247,7 @@ function checkedMemberCollisions(value: unknown, runId: string): TeamMemberColli
     differentBasePending: item.differentBasePending === true, matches };
 }
 
-async function limitedJson(response: Response, maxBytes = MAX_RESPONSE): Promise<unknown> {
+async function limitedBytes(response: Response, maxBytes: number): Promise<Buffer> {
   if (!response.body) throw new Error('Coordinator returned no response.');
   const reader = response.body.getReader();
   const parts: Uint8Array[] = [];
@@ -1243,7 +1259,11 @@ async function limitedJson(response: Response, maxBytes = MAX_RESPONSE): Promise
     if (size > maxBytes) { await reader.cancel(); throw new Error('Coordinator response is too large.'); }
     parts.push(item.value);
   }
-  const raw = Buffer.concat(parts).toString('utf8');
+  return Buffer.concat(parts);
+}
+
+async function limitedJson(response: Response, maxBytes = MAX_RESPONSE): Promise<unknown> {
+  const raw = (await limitedBytes(response, maxBytes)).toString('utf8');
   try { return JSON.parse(raw) as unknown; }
   catch { throw new Error('Coordinator returned invalid JSON.'); }
 }
@@ -1488,7 +1508,7 @@ export class TeamRemoteClient {
       ...(offers?.githubInvites === 1 && { githubInvites: true as const }),
       ...(offers?.githubDeadlines === 1 && { githubDeadlines: true as const }),
       // A team on somebody's own device shows received results there. A cloud has to hand them over.
-      ...(connection.coordinatorUrl.endsWith('/cloud') && offers?.memberResults !== 1 && { noResultPickup: true as const }), ...dueMark(value.member as Record<string, unknown>) };
+      ...(connection.coordinatorUrl.endsWith('/cloud') && (offers?.memberResults === 1 ? { resultPickup: true as const } : { noResultPickup: true as const })), ...dueMark(value.member as Record<string, unknown>) };
   }
 
   /** Owner only. The service names every member who may handle code, with or without a change. */
@@ -2426,6 +2446,9 @@ export class TeamRemoteClient {
     if (response.status === 401 || response.status === 403) throw new Error('Team result sharing was revoked or denied.');
     if (response.status === 409) throw new Error('Member result transfer conflicts with an existing transfer or changed run.');
     if (response.status >= 500) throw new Error('Member result upload status is uncertain. Check this transfer ID before retrying the same package.');
+    if (response.status === 413) throw new Error('The team server has no room left for results. Your result stays on this device.');
+    if (response.status === 422) throw new Error('The team server has three results of this run already. Let the card run again to send another one.');
+    if (response.status === 429) throw new Error('The team server takes no more results right now. Try again later. Your result stays on this device.');
     if (!response.ok) throw new Error(`Coordinator rejected the member result (HTTP ${response.status}).`);
     let receipt: MemberTransferReceipt;
     try { receipt = checkedMemberTransferReceipt(await limitedJson(response)); }
@@ -2460,6 +2483,48 @@ export class TeamRemoteClient {
       throw new Error('Coordinator returned a receipt for another member result.');
     }
     return receipt;
+  }
+
+  /** What was handed over in a cloud project: for the owner everything, for a member only the own results. */
+  async memberResults(scope: { workspaceId: string; projectId: string; expectedMemberId?: string }): Promise<MemberResult[]> {
+    if (![scope.workspaceId, scope.projectId].every(id => UUID.test(id))) throw new Error('Invalid member result receipt target.');
+    const value = record(await this.projectRead(scope, `/v1/projects/${scope.projectId}/member-results`, undefined, 15_000, MAX_RESULT_LIST));
+    if (!Array.isArray(value?.results) || value.results.length > 50) throw new Error(INVALID_RESULTS);
+    return value.results.map((item: unknown): MemberResult => {
+      const row = record(item), { decision, decidedAt, missing, ...given } = row ?? {}, receipt = checkedMemberTransferReceipt(given);
+      if (receipt.manifest.workspaceId !== scope.workspaceId || receipt.manifest.projectId !== scope.projectId || !resultDecision(decision) ||
+        (decision === null ? decidedAt !== null : typeof decidedAt !== 'string' || !Number.isFinite(Date.parse(decidedAt)))) throw new Error(INVALID_RESULTS);
+      return { ...receipt, decision, decidedAt: decidedAt as string | null, ...(missing === true && { missing }) };
+    });
+  }
+
+  /** The bytes of one listed result. Nothing is kept unless they are exactly what the receipt names. */
+  async memberResultPackage(scope: { workspaceId: string; projectId: string; expectedMemberId?: string }, receipt: MemberTransferReceipt): Promise<Buffer> {
+    const { manifest } = checkedMemberTransferReceipt(receipt);
+    if (manifest.workspaceId !== scope.workspaceId || manifest.projectId !== scope.projectId) throw new Error('Invalid member result receipt target.');
+    const session = await this.checkoutSession(scope.workspaceId), connection = await this.connections.get(scope.workspaceId);
+    if (!connection || (scope.expectedMemberId !== undefined && session.memberId !== scope.expectedMemberId)) throw new TeamRemoteAccessDeniedError(403);
+    let response: Response;
+    try {
+      response = await this.guardedRequest(`${connection.coordinatorUrl}/v1/projects/${scope.projectId}/member-results/${manifest.transferId}/package`,
+        { method: 'GET', headers: { Authorization: `Bearer ${connection.credential}` }, signal: AbortSignal.timeout(120_000) });
+    } catch { throw new Error(teamOutage(connection.coordinatorUrl)); }
+    if (response.status === 401 || response.status === 403) throw new TeamRemoteAccessDeniedError(response.status);
+    if (response.status === 404) throw new Error(RESULT_GONE);
+    if (response.status === 429) throw new Error(RESULTS_BUSY);
+    if (!response.ok) throw new Error(teamOutage(connection.coordinatorUrl));
+    const bytes = await limitedBytes(response, manifest.bundleBytes).catch(() => { throw new Error(RESULT_BROKEN); });
+    await this.checkoutSession(scope.workspaceId, session);
+    if (bytes.length !== manifest.bundleBytes || createHash('sha256').update(bytes).digest('hex') !== manifest.bundleSha256) throw new Error(RESULT_BROKEN);
+    return bytes;
+  }
+
+  /** Tells the team what became of a result. The owner's device has done it by then. */
+  async decideMemberResult(scope: { workspaceId: string; projectId: string; expectedMemberId?: string; transferId: string }, decision: MemberResultDecision): Promise<MemberResultDecisionReceipt> {
+    if (![scope.workspaceId, scope.projectId, scope.transferId].every(id => UUID.test(id))) throw new Error('Invalid member result receipt target.');
+    const value = record(await this.projectRead(scope, `/v1/projects/${scope.projectId}/member-results/${scope.transferId}/decision`, { decision }));
+    if (value?.transferId !== scope.transferId || value.decision !== decision || typeof value.decidedAt !== 'string' || !Number.isFinite(Date.parse(value.decidedAt))) throw new Error(INVALID_RESULTS);
+    return { transferId: scope.transferId, decision, decidedAt: value.decidedAt };
   }
 
   async claimMemberRun(input: { workspaceId: string; projectId: string; runId: string; deviceId: string; coordination?: TeamCoordinationRef;
@@ -3901,6 +3966,10 @@ export class TeamRemoteClient {
       if (response.status === 404) throw Error(profileUnavailable);
       if (response.status === 422) throw Error(projectProfileTaken);
       if (response.status === 400) throw Error('Invalid request body');
+    }
+    if (/\/member-results\/[0-9a-f-]{36}\/decision$/.test(path)) {
+      if (response.status === 404) throw Error(RESULT_GONE);
+      if (response.status === 409 && record(await limitedJson(response.clone(), 2_048).catch(() => null))?.error === RESULT_ADOPTED) throw Error(RESULT_ADOPTED);
     }
     if (path.endsWith('/providers') && [404, 405, 501].includes(response.status)) throw Error(PROVIDERS_UNSUPPORTED);
     if (!response.ok && path.endsWith('/profile')) {

@@ -1,0 +1,318 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import Database from 'better-sqlite3';
+import { afterEach, expect, it, vi } from 'vitest';
+import type { MemberResult, MemberResultDecision } from '../../src/main/team-member-results';
+import { prepareTeamMemberBundle } from '../../src/main/team-member-bundle';
+import { TeamMemberDevice } from '../../src/main/team-member-device';
+import { TeamResultAdoption } from '../../src/main/team-result-adoption';
+import type { TeamMemberRun } from '../../src/main/team-workspace';
+import { removeFolder } from '../../src/main/remove-folder';
+
+const open: Array<{ root: string; db: Database.Database }> = [];
+afterEach(() => { for (const { root, db } of open.splice(0)) { db.close(); removeFolder(root); } });
+
+const name = ['-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid'];
+function git(cwd: string, ...args: string[]) {
+  const result = spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
+  if (result.status !== 0) throw new Error(String(result.stderr));
+  return result.stdout.trim();
+}
+function commit(cwd: string, files: Record<string, string>, message = 'work') {
+  for (const [path, text] of Object.entries(files)) { mkdirSync(join(cwd, path, '..'), { recursive: true }); writeFileSync(join(cwd, path), text); }
+  git(cwd, 'add', '-A'); git(cwd, ...name, 'commit', '-qm', message);
+  return git(cwd, 'rev-parse', 'HEAD');
+}
+const lines = (change: Record<number, string> = {}) => Array.from({ length: 30 }, (_, index) => change[index] ?? `line ${index}`).join('\n') + '\n';
+
+/** Mara owns the project, Nino worked on a card on another device. Every folder and every commit is real, only the server is not. */
+async function team(start: Record<string, string> = {}, untestedColleagues = true) {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-result-adoption-')), db = new Database(':memory:');
+  open.push({ root, db });
+  const project = join(root, 'mara'), data = join(root, 'mara-data'), worktrees = join(root, 'mara-worktrees'), ninoData = join(root, 'nino-data');
+  for (const folder of [project, data, worktrees, ninoData]) mkdirSync(folder);
+  git(project, 'init', '-q', '--initial-branch=main'); git(project, 'config', 'user.name', 'Mara'); git(project, 'config', 'user.email', 'mara@example.invalid');
+  const base = commit(project, { 'game.txt': lines(), ...start }, 'Start');
+  const workspaceId = randomUUID(), projectId = randomUUID(), cardId = randomUUID(), mara = randomUUID(), nino = randomUUID();
+  const device = new TeamMemberDevice(db);
+  device.setCheckout(workspaceId, projectId, mara, project);
+  const clone = join(root, 'nino'); git(root, 'clone', '-q', project, clone);
+
+  const results: MemberResult[] = [], bundles = new Map<string, Buffer>(), runs = new Map<string, TeamMemberRun>();
+  const session = { memberId: mara, fingerprint: 'a' }, state = { role: 'owner', offline: false };
+  const remote = {
+    checkoutSession: vi.fn(async () => session),
+    workspace: vi.fn(async () => ({ member: { id: mara, role: state.role }, projects: [{ id: projectId, canStartAgent: true }] })),
+    memberResults: vi.fn(async () => results),
+    memberResultPackage: vi.fn(async (_: unknown, receipt: MemberResult) => bundles.get(receipt.manifest.transferId)!),
+    decideMemberResult: vi.fn(async ({ transferId }: { transferId: string }, decision: MemberResultDecision) => {
+      if (state.offline) throw new Error('The team server does not answer.');
+      results.find(result => result.manifest.transferId === transferId)!.decision = decision;
+      return { transferId, decision, decidedAt: new Date().toISOString() };
+    }),
+    memberRunForCard: vi.fn(async ({ cardId: id }: { cardId: string }) => [...runs.values()].find(run => run.cardId === id) ?? null),
+  };
+  const adoption = new TeamResultAdoption({ remote: remote as never, device, appDataDirectory: data, worktreeBase: worktrees, db, untestedColleagues, busy: () => false });
+
+  const run = (actorId: string, deviceId: string, at = base): TeamMemberRun => ({ id: randomUUID(), workspaceId, projectId, cardId, actorId, deviceId, mutationId: randomUUID(), cardRevision: 0, baseCommit: at,
+    cardTitle: 'Card', cardBrief: '', state: 'succeeded', createdAt: new Date().toISOString(), expiresAt: new Date().toISOString(), updatedAt: new Date().toISOString(), exitCode: 0, changedPaths: [] });
+  /** Nino hands over what the agent made. */
+  async function handOver(files: Record<string, string>, message = 'Nino') {
+    const done = run(nino, randomUUID()), folder = join(ninoData, 'worktrees', projectId, done.id);
+    mkdirSync(join(folder, '..'), { recursive: true });
+    git(clone, 'worktree', 'add', '-q', '-b', `branchloom/member-${done.id}`, folder, base);
+    const head = commit(folder, files, message);
+    const { manifest, bundlePath } = await prepareTeamMemberBundle({ run: done, worktreeBase: join(ninoData, 'worktrees'), appDataDirectory: ninoData, confirmedHeadCommit: head });
+    results.push({ manifest, receivedAt: new Date().toISOString(), state: 'quarantined', decision: null, decidedAt: null } as MemberResult);
+    bundles.set(manifest.transferId, readFileSync(bundlePath));
+    return { head, target: { workspaceId, projectId, cardId, expectedMemberId: mara, transferId: manifest.transferId } };
+  }
+  /** A run of Mara on this device, in a folder of the same repository. */
+  function ownRun(files: Record<string, string>) {
+    const done = run(mara, device.deviceId()), folder = join(worktrees, projectId, done.id);
+    mkdirSync(join(folder, '..'), { recursive: true });
+    git(project, 'worktree', 'add', '-q', '-b', `branchloom/member-${done.id}`, folder, base);
+    const head = commit(folder, files, 'Mara'); runs.set(done.id, done);
+    return { head, folder, target: { workspaceId, projectId, cardId, expectedMemberId: mara, runId: done.id } };
+  }
+  const head = () => git(project, 'rev-parse', 'HEAD'), text = (path: string) => readFileSync(join(project, path), 'utf8');
+  return { root, project, data, base, remote, results, bundles, state, session, adoption, handOver, ownRun, head, text, nino, mara, workspaceId, projectId, cardId, device, db };
+}
+/** A state on disk that must not change by looking. */
+const snapshot = (project: string) => createHash('sha256').update(git(project, 'count-objects', '-v') + git(project, 'for-each-ref') + git(project, 'status', '--porcelain') + git(project, 'rev-parse', 'HEAD')).digest('hex');
+const script = (body: string, more: Record<string, unknown> = {}) => JSON.stringify({ name: 'example', scripts: { test: body }, ...more });
+
+it('shows the owner what a colleague changed and puts it into the project', async () => {
+  const f = await team(), { target, head } = await f.handOver({ 'game.txt': lines({ 3: 'jump' }), 'new.txt': 'new\n' }), before = snapshot(f.project);
+  const look = await f.adoption.look(target);
+  expect(look).toMatchObject({ adopted: false, joined: false, conflicts: [], blocker: null, branch: 'main', test: null, from: f.base, head: { commit: head, subject: 'Nino' } });
+  expect(look.files.map(file => [file.path, file.status, file.added, file.removed])).toEqual([['game.txt', 'modified', 1, 1], ['new.txt', 'added', 1, 0]]);
+  expect(snapshot(f.project)).toBe(before);
+
+  expect(await f.adoption.adopt({ ...target, token: look.token, confirm: true, untested: true })).toEqual({ branch: 'main', commit: head, told: true });
+  expect(f.head()).toBe(head); expect(f.text('new.txt')).toBe('new\n'); expect(git(f.project, 'status', '--porcelain')).toBe('');
+  expect(f.results[0]!.decision).toBe('adopted');
+  expect(await f.adoption.look(target)).toMatchObject({ adopted: true, blocker: null, files: [{ path: 'game.txt' }, { path: 'new.txt' }] });
+});
+
+it('joins both states when the project went on, and shows only what is new in the project', async () => {
+  const f = await team(), { target, head } = await f.handOver({ 'game.txt': lines({ 3: 'jump' }) });
+  const mine = commit(f.project, { 'game.txt': lines({ 25: 'mine' }), 'own.txt': 'own\n' }), before = snapshot(f.project);
+  const look = await f.adoption.look(target);
+  expect(look).toMatchObject({ joined: true, conflicts: [], blocker: null, from: mine });
+  expect(look.files.map(file => file.path)).toEqual(['game.txt']);
+  expect(snapshot(f.project)).toBe(before);
+  const { commit: now } = await f.adoption.adopt({ ...target, token: look.token, confirm: true, untested: true });
+  expect(f.head()).toBe(now);
+  expect(git(f.project, 'show', '--no-patch', '--format=%P|%an', now)).toBe(`${mine} ${head}|Mara`);
+  expect(f.text('game.txt')).toBe(lines({ 3: 'jump', 25: 'mine' })); expect(f.text('own.txt')).toBe('own\n');
+});
+
+it('names the files that both changed and leaves the project alone', async () => {
+  const f = await team(), { target } = await f.handOver({ 'game.txt': lines({ 3: 'jump' }), 'new.txt': 'new\n' });
+  const mine = commit(f.project, { 'game.txt': lines({ 3: 'run' }) }), look = await f.adoption.look(target);
+  expect(look).toMatchObject({ joined: true, conflicts: ['game.txt'], from: f.base });
+  expect(look.files.map(file => file.path)).toEqual(['game.txt', 'new.txt']);
+  await expect(f.adoption.adopt({ ...target, token: look.token, confirm: true, untested: true })).rejects.toThrow('same places');
+  expect(f.head()).toBe(mine); expect(f.results[0]!.decision).toBeNull();
+});
+
+it('adopts only what was on screen', async () => {
+  const f = await team(), { target } = await f.handOver({ 'new.txt': 'new\n' }), { token } = await f.adoption.look(target);
+  const mine = commit(f.project, { 'own.txt': 'own\n' });
+  await expect(f.adoption.adopt({ ...target, token, confirm: true, untested: true })).rejects.toThrow('changed since');
+  expect(f.head()).toBe(mine);
+});
+
+it('says what is in the way in the project folder and overwrites nothing', async () => {
+  const f = await team({ '.gitignore': 'local/\n' }), { target } = await f.handOver({ 'new.txt': 'new\n' });
+  writeFileSync(join(f.project, 'game.txt'), 'open work\n');
+  const open = await f.adoption.look(target);
+  expect(open.blocker).toEqual({ reason: 'Ziel-Checkout ist nicht sauber.', files: ['game.txt'] });
+  await expect(f.adoption.adopt({ ...target, token: open.token, confirm: true, untested: true })).rejects.toThrow('Ziel-Checkout ist nicht sauber.');
+  git(f.project, 'checkout', '-q', '--', 'game.txt'); git(f.project, 'checkout', '-q', '--detach');
+  expect((await f.adoption.look(target)).blocker?.reason).toBe('Ziel-Checkout hat keinen aktiven Branch.');
+  git(f.project, 'checkout', '-q', 'main'); writeFileSync(join(f.project, '.git', 'MERGE_HEAD'), f.base + '\n');
+  expect((await f.adoption.look(target)).blocker?.reason).toBe('Im Ziel-Checkout läuft bereits ein Git-Vorgang.');
+});
+
+it('never replaces a file that Git ignores in the project folder', async () => {
+  const f = await team(), { target } = await f.handOver({ 'local.txt': 'from Nino\n' });
+  writeFileSync(join(f.project, '.git', 'info', 'exclude'), 'local.txt\n'); writeFileSync(join(f.project, 'local.txt'), 'only here\n');
+  const look = await f.adoption.look(target);
+  expect(look.blocker).toEqual({ reason: 'Ein neuer Commit-Pfad würde eine lokale Zieldatei überdecken.', files: ['local.txt'] });
+  await expect(f.adoption.adopt({ ...target, token: look.token, confirm: true, untested: true })).rejects.toThrow('überdecken');
+  expect(f.text('local.txt')).toBe('only here\n');
+});
+
+it('runs the test of the project for the joined state, and a failed one holds the result back', async () => {
+  const f = await team({ 'package.json': script('node check.cjs'), 'check.cjs': "const { readFileSync } = require('node:fs'); if (!readFileSync('game.txt', 'utf8').includes('mine') || readFileSync('new.txt', 'utf8') !== 'good\\n') { console.log('not good'); process.exit(1); }" });
+  const { target } = await f.handOver({ 'new.txt': 'bad\n' });
+  commit(f.project, { 'game.txt': lines({ 25: 'mine' }) });
+  const before = snapshot(f.project), look = await f.adoption.look(target);
+  expect(look.test).toEqual({ script: 'test', changed: null, state: 'open', output: '' });
+  for (const untested of [undefined, true]) await expect(f.adoption.adopt({ ...target, token: look.token, confirm: true, untested })).rejects.toThrow('test');
+  expect(await f.adoption.test({ ...target, token: look.token })).toMatchObject({ state: 'failed', output: expect.stringContaining('not good') });
+  await expect(f.adoption.adopt({ ...target, token: look.token, confirm: true, untested: true })).rejects.toThrow('test');
+  expect(snapshot(f.project)).toBe(before);
+
+  const better = await f.handOver({ 'new.txt': 'good\n' }), next = await f.adoption.look(better.target);
+  expect(await f.adoption.test({ ...better.target, token: next.token })).toMatchObject({ state: 'passed' });
+  expect((await f.adoption.look(better.target)).test?.state).toBe('passed');
+  await f.adoption.adopt({ ...better.target, token: next.token, confirm: true });
+  expect(f.text('new.txt')).toBe('good\n');
+});
+
+it('says when the result changes the test itself', async () => {
+  const f = await team({ 'package.json': script('node check.cjs') }), { target } = await f.handOver({ 'package.json': script('exit 0') });
+  expect((await f.adoption.look(target)).test).toMatchObject({ script: 'test', changed: 'exit 0', state: 'open' });
+});
+
+it('stops a test that takes too long for somebody', async () => {
+  const f = await team({ 'package.json': script('node -e "setInterval(() => {}, 1000)"') }), { target } = await f.handOver({ 'new.txt': 'new\n' });
+  const { token } = await f.adoption.look(target), running = f.adoption.test({ ...target, token });
+  await vi.waitFor(async () => expect((await f.adoption.look(target)).test?.state).toBe('running'));
+  f.adoption.stopTest({ ...target, token });
+  expect((await running).state).toBe('open');
+  expect(f.head()).toBe(f.base);
+});
+
+it('gives nothing to anybody but the owner', async () => {
+  const f = await team(), { target } = await f.handOver({ 'new.txt': 'new\n' }), { token } = await f.adoption.look(target);
+  f.state.role = 'admin';
+  await expect(f.adoption.look(target)).rejects.toThrow('Only the owner');
+  await expect(f.adoption.adopt({ ...target, token, confirm: true, untested: true })).rejects.toThrow('Only the owner');
+  await expect(f.adoption.decline(target)).rejects.toThrow('Only the owner');
+  f.state.role = 'owner'; f.session.memberId = randomUUID();
+  await expect(f.adoption.look(target)).rejects.toThrow('Only the owner');
+  expect(f.head()).toBe(f.base);
+});
+
+it('takes no package that is not the one of the receipt', async () => {
+  const f = await team(), { target } = await f.handOver({ 'new.txt': 'new\n' });
+  f.bundles.set(target.transferId, Buffer.from('something else'));
+  await expect(f.adoption.look(target)).rejects.toThrow('changed after receipt');
+  f.results[0]!.missing = true;
+  await expect(f.adoption.look(target)).rejects.toThrow('no longer has this result');
+  await expect(f.adoption.look({ ...target, transferId: randomUUID() })).rejects.toThrow('no longer has this result');
+  await expect(f.adoption.look({ ...target, cardId: randomUUID() })).rejects.toThrow('no longer has this result');
+  expect(f.head()).toBe(f.base);
+});
+
+it('takes no settings for Git from a colleague', async () => {
+  const f = await team({ '.gitattributes': '*.model filter=other\n' });
+  for (const [files, reason] of [[{ '.gitattributes': '* filter=evil\n' }, 'changed Git attributes'], [{ 'a.model': 'x\n' }, 'filter or merge driver']] as const) {
+    const { target } = await f.handOver(files), look = await f.adoption.look(target);
+    expect(look.blocker?.reason).toContain(reason);
+    await expect(f.adoption.adopt({ ...target, token: look.token, confirm: true, untested: true })).rejects.toThrow(reason);
+  }
+  expect(f.head()).toBe(f.base);
+});
+
+it('tells the colleague later when the server did not answer', async () => {
+  const f = await team(), { target, head } = await f.handOver({ 'new.txt': 'new\n' }), { token } = await f.adoption.look(target);
+  f.state.offline = true;
+  expect(await f.adoption.adopt({ ...target, token, confirm: true, untested: true })).toEqual({ branch: 'main', commit: head, told: false });
+  expect(await f.adoption.look(target)).toMatchObject({ adopted: true });
+  f.state.offline = false; await f.adoption.look(target);
+  expect(f.results[0]!.decision).toBe('adopted');
+});
+
+it('leaves no copy behind after a decision, and a declined result can still be adopted', async () => {
+  const f = await team(), { target, head } = await f.handOver({ 'new.txt': 'new\n' });
+  const copies = () => ['team-result-packages', 'team-member-reviews'].flatMap(folder => existsSync(join(f.data, folder)) ? readdirSync(join(f.data, folder)).filter(entry => !entry.startsWith('.')) : []);
+  await f.adoption.look(target); expect(copies().length).toBeGreaterThan(0);
+  await f.adoption.decline(target);
+  expect(copies()).toEqual([]); expect(f.results[0]!.decision).toBe('declined'); expect(f.head()).toBe(f.base);
+  const { token } = await f.adoption.look(target);
+  await f.adoption.adopt({ ...target, token, confirm: true, untested: true });
+  expect(f.head()).toBe(head); expect(copies()).toEqual([]); expect(f.results[0]!.decision).toBe('adopted');
+});
+
+it('adopts an own run straight from its folder', async () => {
+  const f = await team(), { target, head } = f.ownRun({ 'new.txt': 'mine\n' }), look = await f.adoption.look(target);
+  expect(look).toMatchObject({ adopted: false, conflicts: [], blocker: null, files: [{ path: 'new.txt' }] });
+  expect(await f.adoption.adopt({ ...target, token: look.token, confirm: true, untested: true })).toEqual({ branch: 'main', commit: head, told: true });
+  expect(f.text('new.txt')).toBe('mine\n'); expect(f.remote.decideMemberResult).not.toHaveBeenCalled();
+});
+
+it('takes the card to the finished ones, and lets go what waits for it once the new state is shared', async () => {
+  const f = await team(), { target } = await f.handOver({ 'new.txt': 'new\n' }), look = await f.adoption.look(target), next = randomUUID();
+  const columns = [{ id: randomUUID(), name: 'Executing' }, { id: randomUUID(), name: 'Done' }], card = { id: f.cardId, columnId: columns[0]!.id, revision: 3, memberRun: null };
+  const waiting = { id: next, columnId: columns[0]!.id, revision: 0, memberRun: null, runGate: { canStart: false, dependencies: [{ prerequisiteCardId: f.cardId, status: 'blocked', hand: { releasedAt: null } }] } };
+  const more = { board: vi.fn(async () => ({ columns, cards: [card, waiting] })), moveCard: vi.fn(), releaseTeamCards: vi.fn() };
+  Object.assign(f.remote, more);
+  expect(await f.adoption.adopt({ ...target, token: look.token, confirm: true, untested: true })).toMatchObject({ told: true, column: 'Done' });
+  expect(more.moveCard).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ cardId: f.cardId, columnId: columns[1]!.id, expectedRevision: 3 }));
+  expect(more.releaseTeamCards).not.toHaveBeenCalled();
+  await f.adoption.shared({ workspaceId: f.workspaceId, projectId: f.projectId });
+  expect(more.releaseTeamCards).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ expectedMemberId: f.mara, cardId: f.cardId, cardIds: [next], released: true }));
+  // Whoever holds one of them back later is not overruled.
+  await f.adoption.shared({ workspaceId: f.workspaceId, projectId: f.projectId });
+  expect(more.releaseTeamCards).toHaveBeenCalledOnce();
+});
+
+it('waits for an own run that is not finished', async () => {
+  const f = await team(), { target } = f.ownRun({ 'new.txt': 'mine\n' });
+  f.remote.memberRunForCard.mockResolvedValueOnce({ id: target.runId, actorId: f.mara, deviceId: f.device.deviceId(), state: 'running' } as never);
+  await expect(f.adoption.look(target)).rejects.toThrow('not finished');
+});
+
+it('takes the open files of an own run along, because many agents may not commit', async () => {
+  const f = await team({ 'package.json': script('node check.js') }), { target, folder, head } = f.ownRun({ 'check.js': "if (!require('fs').existsSync('picture.png')) process.exit(1);\n" });
+  writeFileSync(join(folder, 'picture.png'), Buffer.from([0, 1, 2, 255])); writeFileSync(join(folder, 'game.txt'), lines({ 5: 'open' })); rmSync(join(folder, 'check.js')); writeFileSync(join(folder, 'check.js'), "require('fs').statSync('picture.png');\n");
+  const before = snapshot(f.project), inside = snapshot(folder), look = await f.adoption.look(target);
+  expect(look).toMatchObject({ adopted: false, blocker: null, head: { subject: 'Card' } });
+  expect(look.files.map(file => [file.path, file.status])).toEqual([['check.js', 'added'], ['game.txt', 'modified'], ['picture.png', 'added']]);
+  // Looking leaves everything as it is, and the same files are the same state.
+  expect([snapshot(f.project), snapshot(folder)]).toEqual([before, inside]);
+  expect((await f.adoption.look(target)).token).toBe(look.token);
+
+  expect(await f.adoption.test({ ...target, token: look.token })).toMatchObject({ state: 'passed' });
+  const { commit: adopted } = await f.adoption.adopt({ ...target, token: look.token, confirm: true });
+  expect(f.head()).toBe(adopted); expect(f.text('game.txt')).toContain('open'); expect(readFileSync(join(f.project, 'picture.png'))).toEqual(Buffer.from([0, 1, 2, 255]));
+  expect(git(f.project, 'rev-parse', 'HEAD~1')).toBe(head); expect(git(f.project, 'status', '--porcelain')).toBe('');
+  // The folder of the run knows it as well, so nothing looks unsaved there.
+  expect(git(folder, 'rev-parse', 'HEAD')).toBe(adopted); expect(git(folder, 'status', '--porcelain')).toBe('');
+  expect(await f.adoption.look(target)).toMatchObject({ adopted: true });
+});
+
+it('sees an open change of the same length that came right after Git last looked', async () => {
+  const f = await team(), { target, folder } = f.ownRun({ 'stop.txt': 'stop 3\n' }), file = join(folder, 'stop.txt');
+  // Both in one second a while ago. Only the age of its index tells Git to read the file again, and a copy made now is too young for that.
+  const index = git(folder, 'rev-parse', '--path-format=absolute', '--git-path', 'index'), past = Math.floor(Date.now() / 1000) - 60;
+  git(folder, 'config', 'core.trustctime', 'false');
+  utimesSync(file, past, past); git(folder, 'update-index', '-q', '--refresh');
+  writeFileSync(file, 'stop 4\n'); utimesSync(file, past, past); utimesSync(index, past, past);
+  const look = await f.adoption.look(target);
+  await f.adoption.adopt({ ...target, token: look.token, confirm: true, untested: true });
+  expect(f.text('stop.txt')).toBe('stop 4\n');
+});
+
+it('looks again when somebody went on in the folder of an own run', async () => {
+  const f = await team(), { target, folder } = f.ownRun({ 'new.txt': 'mine\n' });
+  writeFileSync(join(folder, 'open.txt'), 'one\n');
+  const { token } = await f.adoption.look(target);
+  writeFileSync(join(folder, 'open.txt'), 'two\n');
+  await expect(f.adoption.adopt({ ...target, token, confirm: true, untested: true })).rejects.toThrow('changed since it was shown'); expect(f.head()).toBe(f.base);
+});
+
+it('names what cannot come along from the folder of an own run', async () => {
+  const f = await team(), { target, folder } = f.ownRun({ 'new.txt': 'mine\n' });
+  mkdirSync(join(folder, 'inner')); git(join(folder, 'inner'), 'init', '-q'); commit(join(folder, 'inner'), { 'a.txt': 'a' });
+  expect((await f.adoption.look(target)).blocker).toEqual({ reason: '„inner“ lässt sich nicht mit übernehmen. Verschiebe oder lösche es im Arbeitsordner der Karte.', files: [] });
+  rmSync(join(folder, 'inner'), { recursive: true }); writeFileSync(join(folder, 'open.txt'), 'open\n');
+  writeFileSync(join(git(folder, 'rev-parse', '--absolute-git-dir'), 'MERGE_HEAD'), f.base + '\n');
+  expect((await f.adoption.look(target)).blocker?.reason).toBe('Worktree hat nicht committete Änderungen.');
+});
+
+it('holds the work of a colleague back without a test as long as nobody allowed that, but never an own run', async () => {
+  const f = await team({}, false), theirs = await f.handOver({ 'new.txt': 'new\n' }), look = await f.adoption.look(theirs.target);
+  expect(look).toMatchObject({ test: null, blocker: { reason: 'Results of colleagues need a test in this project.', files: [] } });
+  await expect(f.adoption.adopt({ ...theirs.target, token: look.token, confirm: true, untested: true })).rejects.toThrow('need a test'); expect(f.head()).toBe(f.base);
+  const mine = f.ownRun({ 'mine.txt': 'mine\n' });
+  expect((await f.adoption.look(mine.target)).blocker).toBeNull();
+});

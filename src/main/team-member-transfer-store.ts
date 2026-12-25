@@ -12,6 +12,9 @@ const MAX_STORED_BYTES = 256 * 1024 * 1024;
 const MAX_TRANSFERS_PER_RUN = 3;
 const MAX_LISTED_RECEIPTS = 50;
 const MAX_QUARANTINE_FILES = 10_000;
+/** For everything this coordinator keeps, so for all projects of a cloud team together. */
+export const RESULTS_FULL = 'Member result quarantine is full. Review or remove older transfers first.';
+export const RESULTS_OF_RUN_FULL = 'This member run already has too many shared results.';
 /** Folder next to the coordinator database. Backups take it along. */
 export const MEMBER_TRANSFER_DIRECTORY = 'member-result-transfers';
 const MAX_PATHS = 100;
@@ -171,7 +174,7 @@ export class TeamMemberTransferStore {
 
   private diskBytes(): number {
     const files = readdirSync(this.directory);
-    if (files.length > MAX_QUARANTINE_FILES) throw new Error('Member result quarantine is full.');
+    if (files.length > MAX_QUARANTINE_FILES) throw new Error(RESULTS_FULL);
     let bytes = 0;
     for (const file of files) {
       const item = lstatSync(join(this.directory, file));
@@ -179,7 +182,7 @@ export class TeamMemberTransferStore {
         throw new Error('Member result quarantine contains an unsupported file.');
       }
       bytes += item.size;
-      if (!Number.isSafeInteger(bytes)) throw new Error('Member result quarantine is full.');
+      if (!Number.isSafeInteger(bytes)) throw new Error(RESULTS_FULL);
     }
     return bytes;
   }
@@ -221,6 +224,14 @@ export class TeamMemberTransferStore {
     return rows.map((row) => this.checkedReceipt(row, row.transfer_id, false));
   }
 
+  /** One receipt for a list. A package that is gone is named instead of hiding all the others. */
+  listed(transferId: string): MemberTransferReceipt & { missing?: true } {
+    const row = this.row(transferId);
+    if (!row) throw new Error('Invalid member transfer id.');
+    const manifest = checkedManifest(JSON.parse(row.manifest_json) as unknown), receipt = { manifest, state: 'quarantined' as const, receivedAt: row.received_at };
+    try { return this.checkedReceipt(row, transferId, false); } catch { return { ...receipt, missing: true }; }
+  }
+
   /** Trusted host-only consumer for a later, explicitly authorized isolated import. */
   bundleForImport(transferId: string): { receipt: MemberTransferReceipt; path: string } | null {
     const receipt = this.receipt(transferId);
@@ -246,13 +257,13 @@ export class TeamMemberTransferStore {
     const runCount = this.db.prepare(`SELECT COUNT(*) AS count FROM team_member_result_transfers
       WHERE json_extract(manifest_json, '$.runId') = ?`).get(manifest.runId) as { count: number };
     if (!Number.isSafeInteger(runCount.count) || runCount.count >= this.maxTransfersPerRun) {
-      throw new Error('This member run already has too many shared results.');
+      throw new Error(RESULTS_OF_RUN_FULL);
     }
     const destination = this.file(manifest.transferId);
     const alreadyOnDisk = existsSync(destination);
     const diskBytes = this.diskBytes();
     if (diskBytes + (alreadyOnDisk ? 0 : manifest.bundleBytes) > this.maxStoredBytes) {
-      throw new Error('Member result quarantine is full. Review or remove older transfers first.');
+      throw new Error(RESULTS_FULL);
     }
     if (alreadyOnDisk) {
       // The bytes may have been committed to disk just before a process crash.

@@ -38,6 +38,8 @@ export function dayGroup(row: ActivityRow, card: ResultCard | undefined, me: str
   // At the usage limit the same run goes on by itself, unless a person has to decide.
   if (card.stage === 'integrating' || (wait && !wait.ask)) return 'running';
   if (!waiting.has(card.stage)) return 'done';
+  // What was handed over waits for the owner, also when it is an own run.
+  if (card.stage === 'review' && card.facts.handedOver) return card.facts.handedOver.mine ? 'needs' : 'others';
   return item.source === 'team' && item.personId !== me ? 'others' : 'needs';
 }
 

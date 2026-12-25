@@ -22,7 +22,8 @@ import './result-day.css';
 export interface ResultDayActions {
   /** Shows everything about this card, with the adoption already open if that was the click. */
   onOpen: (cardId: string, adopt?: boolean) => void;
-  onOpenCard: (cardId: string) => void;
+  /** With a request the card opens at exactly this one. */
+  onOpenCard: (cardId: string, requestId?: string) => void;
   onQuestion?: (id: string) => void;
   onRevise?: (item: AgentFeedItem) => void;
   mayRevise: (item: AgentFeedItem) => boolean;
@@ -57,7 +58,7 @@ export function Proofs({ card: { row: { item } }, test, language }: { card: Resu
 
 /** Why a run is where it is. A member's run only has its own words, and a run at its limit says when it goes on. */
 export function stageReason({ row: { item }, facts: { session }, stage }: ResultCard, language: LanguagePreference): string {
-  if (item.source === 'team') return item.label;
+  if (item.source === 'team') return stage === 'review' ? reasonText(stage, language) : item.label;
   const held = session && heldRunLabel(language, session);
   return held ? [held, item.limit].filter(Boolean).join(language === 'zh-CN' ? '。' : '. ') : reasonText(stage, language);
 }
@@ -96,6 +97,8 @@ function Waiting({ entry: { id, group, at, outcome }, card, stage, projectId, la
   const t = resultDayText(language), test = useCardTest(card, projectId);
   // After a failed test the first step is a look, not the adoption.
   const adopt = group === 'needs' && actions.mayAdopt && !(test?.current && test.state === 'failed') && canAdopt(card.facts, stage);
+  // The card holds the comparison and the test of what a member handed over.
+  const received = group === 'needs' && stage === 'review' ? card.facts.handedOver : undefined;
   // Without a sentence for others, the first line of the report is still the agent's own word.
   const teaser = !outcome.sentence && !outcome.points.length && report ? reportTeaser(report) : '';
   const broken = stage === 'failed' || stage === 'stopped' || stage === 'unchanged';
@@ -108,7 +111,8 @@ function Waiting({ entry: { id, group, at, outcome }, card, stage, projectId, la
       {outcome.open.length > 0 && <div className="result-day-open"><b>{t('open')}</b><OutcomeList lines={outcome.open} limit={3} /></div>}
       <p className="result-day-state"><span><ResultStageIcon stage={stage} />{stageReason(card, language)}</span><Proofs card={card} test={test} language={language} /></p>
       <div className="result-day-actions">
-        {adopt && <button type="button" className="primary-button" aria-description={item.cardTitle} onClick={() => actions.onOpen(id, true)}>{t('adopt')}</button>}
+        {(adopt || received) && <button type="button" className="primary-button" aria-description={item.cardTitle}
+          onClick={() => received ? actions.onOpenCard(id, received.transferId) : actions.onOpen(id, true)}>{t('adopt')}</button>}
         <button type="button" className="secondary-button" aria-description={item.cardTitle} onClick={() => actions.onOpen(id)}>{t('view')}</button>
         {actions.onRevise && actions.mayRevise(item) && <button type="button" className="text-button" aria-description={item.cardTitle} onClick={() => actions.onRevise!(item)}>
           {t(broken ? 'message' : 'revise')}</button>}

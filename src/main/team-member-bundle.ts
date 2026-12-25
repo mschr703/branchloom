@@ -6,6 +6,7 @@ import type { TeamMemberRunSummary } from './team-workspace';
 import { localMemberWorktreePath } from './team-member-device';
 import { previewTeamMemberResult } from './team-member-result-preview';
 import { containsKnownCredential, scanTeamMemberCommittedContent } from './team-member-content-scan';
+import { contentRefusal } from './team-member-content-refusal';
 
 const HASH = /^[0-9a-f]{40,64}$/i;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -87,7 +88,7 @@ export async function prepareTeamMemberBundle(input: {
   const scan = scanTeamMemberCommittedContent({
     worktreePath, baseCommit: before.baseCommit, headCommit: before.headCommit,
   });
-  if (!scan.allowed) throw new Error('The local result contains content or history that blocks sharing.');
+  if (!scan.allowed) throw contentRefusal(scan.blockers);
   const commitMetadata = git(worktreePath, ['log', '--format=%B%x00%an%x00%ae%x00%cn%x00%ce%x00',
     `${before.baseCommit}..${before.headCommit}`, '--']);
   if (containsKnownCredential(commitMetadata)) {

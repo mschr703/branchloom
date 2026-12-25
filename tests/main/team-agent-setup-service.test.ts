@@ -227,6 +227,33 @@ it('shares only a confirmed commit, rejects stale selections and keeps the previ
   } finally { await t.dispose(); }
 });
 
+it('keeps a folder usable that went on, and lets the owner share its new state with one step', async () => {
+  const t = await fixture();
+  const { root, owner, guest, scope, grant } = t, repo = join(root, 'owner-tree'), copy = join(root, 'guest-tree');
+  const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' }).trim();
+  try {
+    git(root, 'init', '-q', repo); git(repo, 'commit', '--allow-empty', '-qm', 'one');
+    owner.picker.mockResolvedValue(repo);
+    const one = (await owner.setup.choose({ ...scope, forPublication: true }))!.localCommit!;
+    await owner.setup.publish({ ...scope, kind: 'commit', expectedRevision: 0, commit: one });
+    await owner.remote.setTeamAgentStart(grant);
+    git(root, 'clone', '-q', repo, copy); guest.picker.mockResolvedValue(copy); await guest.setup.choose(scope);
+
+    git(repo, 'commit', '--allow-empty', '-qm', 'adopted');
+    const adopted = git(repo, 'rev-parse', 'HEAD');
+    expect(await owner.setup.read(scope)).toMatchObject({ commit: one, localCommit: adopted, ready: true });
+    await expect(owner.setup.shareHead({ ...scope, commit: one })).rejects.toThrow('geändert');
+    expect(await owner.setup.shareHead({ ...scope, commit: adopted })).toMatchObject({ kind: 'commit', commit: adopted, revision: 2, ready: true, checkoutPath: repo });
+    // Twice changes nothing.
+    expect(await owner.setup.shareHead({ ...scope, commit: adopted })).toMatchObject({ commit: adopted, revision: 2 });
+    await expect(guest.setup.shareHead({ ...scope, commit: one })).rejects.toThrow('Startberechtigung');
+    // The other device does not have this commit yet, so it cannot start from it.
+    expect(await guest.setup.read(scope)).toMatchObject({ commit: adopted, localCommit: one, ready: false });
+    git(copy, 'fetch', '-q', repo);
+    expect((await guest.setup.read(scope)).ready).toBe(true);
+  } finally { await t.dispose(); }
+});
+
 it('looks up a file or folder for a card in the commit its runs start from, and keeps the own folder to itself', async () => {
   const t = await fixture();
   const { owner, scope } = t;

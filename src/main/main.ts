@@ -106,6 +106,7 @@ import { RunSupplementChannels } from './team-run-supplement-channel';
 import { checkSupplementAction, supplementDenied } from '../shared/team-run-supplement';
 import { TeamJointService } from './team-joint-service';
 import { expandOwnResultDiff, previewOwnResultDiff } from './own-result-diff';
+import { TeamResultAdoption } from './team-result-adoption';
 import { previewConnectedTeamResult } from './team-member-result-preview';
 import { runTeamMemberWorker, type MemberCorrection, type MemberFollow, type TeamMemberWorkerResult } from './team-member-worker';
 import { memberRunAgent } from './team-member-agent';
@@ -559,6 +560,9 @@ function installIpc(): void {
   const memberResultSharing = new TeamMemberResultSharing({ connections: teamConnections,
     device: teamMemberDevice, outbox: memberBundleOutbox, remote: teamRemoteClient,
     worktreeBase: db.worktreeBase, appDataDirectory: userDataDirectory });
+  const teamResults = new TeamResultAdoption({ remote: teamRemoteClient, device: teamMemberDevice, db: db.db,
+    appDataDirectory: userDataDirectory, worktreeBase: db.worktreeBase, untestedColleagues: false,
+    busy: key => !!db.db.prepare("SELECT 1 FROM integration_items WHERE repository_key = ? AND state = 'integrating'").get(key) });
   const memberTransferStore = new TeamMemberTransferStore(db.db, userDataDirectory);
   let memberReportRecoveryActive = false;
   const replayPendingMemberReports = async (): Promise<void> => {
@@ -1054,6 +1058,19 @@ function installIpc(): void {
     previewOwnResultDiff(teamRemoteClient, teamMemberDevice.deviceId(), db.worktreeBase, input));
   bind('expandOwnResultDiff', (input: Parameters<StudioAPI['expandOwnResultDiff']>[0]) =>
     expandOwnResultDiff(teamRemoteClient, teamMemberDevice.deviceId(), db.worktreeBase, input));
+  bind('teamResults', (input: Parameters<StudioAPI['teamResults']>[0]) => teamRemoteClient.memberResults(input));
+  bind('openTeamResult', (input: Parameters<StudioAPI['openTeamResult']>[0]) => teamResults.look(input));
+  bind('expandTeamResult', (input: Parameters<StudioAPI['expandTeamResult']>[0]) => teamResults.expand(input));
+  bind('testTeamResult', (input: Parameters<StudioAPI['testTeamResult']>[0]) => teamResults.test(input));
+  bind('stopTeamResultTest', async (input: Parameters<StudioAPI['stopTeamResultTest']>[0]) => teamResults.stopTest(input));
+  bind('setTeamResultTestScript', (input: Parameters<StudioAPI['setTeamResultTestScript']>[0]) => teamResults.setScript(input.target, input.script));
+  bind('adoptTeamResult', (input: Parameters<StudioAPI['adoptTeamResult']>[0]) => teamResults.adopt(input));
+  bind('declineTeamResult', (input: Parameters<StudioAPI['declineTeamResult']>[0]) => teamResults.decline(input));
+  bind('shareTeamProjectState', async (input: Parameters<StudioAPI['shareTeamProjectState']>[0]) => {
+    const setup = await agentSetup.shareHead(input);
+    await teamResults.shared(input);
+    return setup;
+  });
   bind('prepareTeamMemberResultShare', (input: Parameters<StudioAPI['prepareTeamMemberResultShare']>[0]) =>
     memberResultSharing.prepare(input));
   bind('pendingTeamMemberResultShare', (input: Parameters<StudioAPI['pendingTeamMemberResultShare']>[0]) =>

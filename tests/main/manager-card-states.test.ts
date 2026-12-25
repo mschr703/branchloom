@@ -26,7 +26,7 @@ const now = () => new Date(2026, 11, 24, 12);
 beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: now() }); });
 afterEach(() => { vi.useRealTimers(); });
 
-type Row = { id: string; title: string; waitsFor?: string[]; toRelease?: string[]; ready?: string[]; run?: string; needs?: string[] };
+type Row = { id: string; title: string; waitsFor?: string[]; toRelease?: string[]; ready?: string[]; run?: string; needs?: string[]; result?: string };
 const list = (prompt: string, name = 'Board') => {
   const value = JSON.parse(new RegExp(`^${name}[^\n]*?: ([[{].*)$`, 'mu').exec(prompt)![1]!) as Row[] | { cards: Row[] };
   return Array.isArray(value) ? value : value.cards;
@@ -34,8 +34,8 @@ const list = (prompt: string, name = 'Board') => {
 /** What the prompt says about one card, with titles instead of numbers. */
 function about(prompt: string, title: string, name?: string) {
   const rows = list(prompt, name), titleOf = (id: string) => rows.find(row => row.id === id)?.title ?? id;
-  const { waitsFor, toRelease, ready, run, needs } = rows.find(row => row.title === title)!;
-  return { ...(waitsFor && { waitsFor: waitsFor.map(titleOf) }), ...(toRelease && { toRelease: toRelease.map(titleOf) }), ...(ready && { ready: ready.map(titleOf) }), ...(run && { run }), ...(needs && { needs }) };
+  const { waitsFor, toRelease, ready, run, needs, result } = rows.find(row => row.title === title)!;
+  return { ...(waitsFor && { waitsFor: waitsFor.map(titleOf) }), ...(toRelease && { toRelease: toRelease.map(titleOf) }), ...(ready && { ready: ready.map(titleOf) }), ...(run && { run }), ...(needs && { needs }), ...(result && { result }) };
 }
 const allPaused = 'A person paused all agent runs of this project.';
 const nobodySaid = 'Nobody recorded that a card waits for another one.';
@@ -282,6 +282,21 @@ describe('the manager of a hosted team', () => {
       ['Tresor', { run: 'running, but its device has not reported lately' }], ['Waage', {}], ['Theke', { needs: ['approval of its start'] }], ['Regal', { needs: ['approval to go on'] }], ['Lampe', { needs: ['answer to a question'] }], ['Kabel', { run: 'failed' }], ['Schild', { run: 'stopped' }]]);
     expect(f.prompt()).not.toContain('Jonas');
     expect(f.prompt()).toContain('say so instead of naming a person');
+  });
+
+  it('knows what became of the results that members handed over', async () => {
+    const f = fixture(), result = (decision: string | null) => ({ transferId: randomUUID(), runId: randomUUID(), memberId: randomUUID(), receivedAt: now().toISOString(), decision });
+    f.board.cards = [f.card('Kasse', { lastResult: result(null) }), f.card('Bon', { lastResult: result('adopted') }), f.card('Tresor', { lastResult: result('declined') }),
+      // Somebody moved it, but nobody decided yet.
+      f.card('Quittung', { columnId: f.done, lastResult: result(null) }), f.card('Waage')];
+    f.reply();
+    await f.ask('Was ist fertig geworden?');
+    const waits = 'waits for the project owner to adopt it';
+    expect(f.board.cards.map(({ title }) => [title, about(f.prompt(), title)])).toEqual([['Kasse', { result: waits }], ['Bon', { result: 'adopted into the project' }],
+      ['Tresor', { result: 'not adopted' }], ['Quittung', { result: waits }], ['Waage', {}]]);
+    expect(f.prompt()).toContain('result says what became of the latest work');
+    f.board.cards = [f.card('Waage')]; f.reply(); await f.ask('Was ist fertig geworden?');
+    expect(f.prompt()).not.toContain('result says what became');
   });
 
   it('drops an answer when what the named card waits for changed meanwhile', async () => {

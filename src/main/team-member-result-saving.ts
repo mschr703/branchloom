@@ -7,6 +7,7 @@ import { copyGitIndex } from './git-index-copy';
 import { removeFolder } from './remove-folder';
 import { BEFORE_FOLDER_SAVE } from './run-saves';
 import { containsKnownCredential, scanTeamMemberCommittedContent } from './team-member-content-scan';
+import { contentRefusal } from './team-member-content-refusal';
 import { localMemberWorktreePath } from './team-member-device';
 import type { TeamMemberRunSummary } from './team-workspace';
 
@@ -45,8 +46,8 @@ export function saveOpenMemberResult({ run, worktreeBase, headCommit, seen }: { 
       const title = run.cardTitle.replace(/[\p{Cc}\s]+/gu, ' ').trim().slice(0, 200) || 'Card changes';
       const commit = step([...(named ? [] : ['-c', 'user.name=Branchloom', '-c', 'user.email=member-result@branchloom.invalid']),
         'commit-tree', seen, '-p', headCommit, '-m', title]);
-      if (!scanTeamMemberCommittedContent({ worktreePath: path, baseCommit, headCommit: commit, notYetHead: true }).allowed)
-        throw new Error('The local result contains content or history that blocks sharing.');
+      const scan = scanTeamMemberCommittedContent({ worktreePath: path, baseCommit, headCommit: commit, notYetHead: true });
+      if (!scan.allowed) throw contentRefusal(scan.blockers);
       if (containsKnownCredential(step(['cat-file', 'commit', commit]))) throw new Error('A commit message or identity contains a value that blocks sharing.');
 
       // Reviews of these files stay valid. The note is there first, so a crash in between costs nothing.

@@ -161,6 +161,31 @@ it('drops roster and presence synchronously when the selected project changes be
   expect(v.host.textContent).not.toContain('Noa');
 });
 
+it('lists for the owner of a cloud project which results wait, and opens the card at the result', async () => {
+  const result = (transferId: string, decision: string | null = null) => ({ transferId, runId: 'run', memberId: teammate.id, receivedAt: board.observedAt, decision });
+  const withResults = { ...board, cards: [{ ...card, lastResult: result('t1') }, { ...farCard, lastResult: result('t2', 'adopted') }, { ...farCard, id: 'card-3', title: 'Own work', lastResult: { ...result('t3'), memberId: 'member' } }] };
+  const v = setup('owner'), open = vi.fn();
+  v.teamBoard.mockResolvedValue(withResults); v.hostedTeamProject.mockResolvedValue(null);
+  await v.render(<TeamWorkspaceView {...scope} area="reviews" onOpenCard={open} />);
+  const list = () => v.host.querySelector('.team-waiting-results');
+  expect(list()?.querySelector('h3')?.textContent).toBe('Fertige Ergebnisse');
+  expect([...list()!.querySelectorAll('li')].map(item => item.querySelector('strong')?.textContent + '|' + item.querySelector('button')?.textContent)).toEqual([card.title + '|Ergebnis von Noa']);
+  await v.click('.team-waiting-results button');
+  expect(open).toHaveBeenCalledExactlyOnceWith(card.id, 't1');
+});
+
+it('shows waiting results neither to a colleague nor where the team runs on this device', async () => {
+  const withResult = { ...board, cards: [{ ...card, lastResult: { transferId: 't1', runId: 'run', memberId: teammate.id, receivedAt: board.observedAt, decision: null } }] };
+  const other = setup('admin');
+  other.teamBoard.mockResolvedValue(withResult); other.hostedTeamProject.mockResolvedValue(null);
+  await other.render(<TeamWorkspaceView {...scope} area="reviews" />);
+  expect(other.host.querySelector('[data-testid="target"]')).not.toBeNull(); expect(other.host.querySelector('.team-waiting-results')).toBeNull();
+  const here = setup('owner');
+  here.teamBoard.mockResolvedValue(withResult);
+  await here.render(<TeamWorkspaceView {...scope} localOwner area="reviews" />);
+  expect(here.host.querySelector('[data-testid="target"]')).not.toBeNull(); expect(here.host.querySelector('.team-waiting-results')).toBeNull();
+});
+
 it('binds plan reviews to the selected workspace and project, ignoring a stale link to another team', async () => {
   const v = setup();
   const open = vi.fn();

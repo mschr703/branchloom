@@ -305,7 +305,8 @@ function pathCommand(checkout: string, env: NodeJS.ProcessEnv, fileName: string)
   throw new Error(`A trusted ${fileName} executable could not be found on PATH.`);
 }
 
-export async function runNpm(checkout: string, script: string, timeoutMs: number, signal?: AbortSignal): Promise<{ exitCode: number | null; output: string; timedOut: boolean }> {
+/** `script` is the name of one, or what npm should do instead. */
+export async function runNpm(checkout: string, script: string | string[], timeoutMs: number, signal?: AbortSignal): Promise<{ exitCode: number | null; output: string; timedOut: boolean }> {
   const windows = process.platform === 'win32';
   const env = testEnvironment();
   const npm = pathCommand(checkout, env, windows ? 'npm.cmd' : 'npm');
@@ -321,7 +322,8 @@ export async function runNpm(checkout: string, script: string, timeoutMs: number
       throw new Error('The npm CLI must not come from the member checkout.');
   }
   const command = windows ? pathCommand(checkout, env, 'node.exe') : npm;
-  const args = windows ? [npmCli!, 'run', script] : ['run', script];
+  const wanted = typeof script === 'string' ? ['run', script] : script;
+  const args = windows ? [npmCli!, ...wanted] : wanted;
   return new Promise((resolveResult) => {
     const child = spawn(command, args, { cwd: checkout, env, windowsHide: true,
       detached: !windows, stdio: ['ignore', 'pipe', 'pipe'] });

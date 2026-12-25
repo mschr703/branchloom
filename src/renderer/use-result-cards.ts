@@ -101,10 +101,12 @@ export function useResultCards(props: ResultCardSource, picked: string | null) {
     const result = item.sessionId ? results.get(item.sessionId) : undefined;
     const teamRecord = item.source !== 'team' ? undefined
       : remote && item.runId && typeof window.studio.teamRunHandoff === 'function' ? records.get(item.runId) : 'noTeamReport';
+    const received = item.source === 'team' && remote ? visible.get(item.cardId)?.lastResult : undefined;
     const facts: ResultFacts = { row, session: item.sessionId ? sessions.get(item.sessionId) : undefined, card: cards.get(item.cardId), result,
       notes: typeof teamRecord === 'object' ? teamRecord.notes ? { notes: teamRecord.notes } : undefined : result?.handoff,
       integration: item.source === 'local' ? queue?.find(entry => entry.cardId === item.cardId) : undefined,
-      teamAdopted: shared?.some(entry => entry.revision), teamCheckFailed: shared?.find(entry => !entry.revision)?.tone === 'failed' };
+      teamAdopted: shared?.some(entry => entry.revision), teamCheckFailed: shared?.find(entry => !entry.revision)?.tone === 'failed',
+      ...(received && received.runId === item.runId && { handedOver: { ...received, mine: !!teamHistory?.decidesResults } }) };
     return { row, facts, stage: resultStage(facts), teamRecord, completedAt: (remote ? visible : cards).get(item.cardId)?.completedAt };
   });
   const onBoard = remote ? [...visible.values()] : [...cards.values()].filter(card => card.projectId === projectId && !card.archivedAt);

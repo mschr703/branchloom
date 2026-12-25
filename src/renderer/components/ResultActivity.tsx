@@ -11,7 +11,7 @@ import { activityCopy, activitySummary, resultActivity, type ActivityRow, type A
 import './result-activity.css';
 
 interface Props extends ActivitySource {
-  onOpenCard: (id: string) => void;
+  onOpenCard: (id: string, requestId?: string) => void;
   onQuestion?: (id: string) => void;
   onWork?: (item: AgentFeedItem, intent: 'why' | 'revise') => void;
   onCheck?: (cardId: string, reportId: string) => void;

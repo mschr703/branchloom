@@ -1,0 +1,211 @@
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Check, GitMerge } from 'lucide-react';
+import type { CardResult } from '../../main/team-member-results';
+import type { CardDiffView, ExpandCardDiff } from '../../shared/diff-review';
+import { RESULT_NEEDS_TEST, type TeamResultLook, type TeamResultTarget, type TeamResultTest } from '../../shared/team-result-adoption';
+import { failureText } from '../failure-text';
+import { useUiLanguage } from '../ui-language';
+import { obstacleOf } from '../use-adoption';
+import { adoptionText } from './adoption-language';
+import { useCheckText } from './check-phrases-language';
+import { useOwnResultText } from './own-result-language';
+import { DiffComparison } from './ReviewDiffPanel';
+import { useTeamResultText } from './team-result-language';
+import './adoption-bar.css';
+import './team-member-result-preview.css';
+
+type Step = 'loading' | 'open' | 'testing' | 'confirm' | 'adopting' | 'moved' | 'declining' | 'declined' | 'done' | 'failed';
+const busySteps: Step[] = ['loading', 'testing', 'adopting', 'declining'];
+/** A click right after the one before must not answer a question nobody could read yet. */
+const READING_TIME = 400;
+const NO_FOLDER = /Choose the project folder on this device first/;
+const MOVED = /changed since it was shown/;
+
+/** The strip on top of the card for the person who decides. */
+export function TeamResultNotice({ name, decision, open, onOpen }: {
+  /** Who made it, or `null` for an own run. */
+  name: string | null; decision: CardResult['decision']; open: boolean; onOpen: () => void;
+}) {
+  const t = useTeamResultText(), own = useOwnResultText();
+  let text: ReactNode;
+  if (decision === 'adopted') text = <span className="adoption-done"><Check size={16} aria-hidden />{name === null ? t('Übernommen') : t('Ergebnis von {0} übernommen', name)}</span>;
+  else if (decision === 'declined' && name !== null) text = t('Ergebnis von {0} nicht übernommen', name);
+  // The bar of the open result says the rest.
+  else if (open) text = name === null ? own('Dein Agent ist fertig.') : t('{0} ist fertig.', name);
+  else text = name === null ? t('Dein Agent ist fertig. Sieh dir das Ergebnis an und übernimm es.') : t('{0} ist fertig. Sieh dir das Ergebnis an und übernimm es.', name);
+  return <div className="own-result-notice" role="status"><p>{text}</p>
+    {!open && <button type="button" className={decision ? 'text-button' : 'primary-button'} onClick={onOpen}>{decision || name === null ? own('Ergebnis ansehen') : t('Ergebnis von {0}', name)}</button>}
+  </div>;
+}
+
+/** A finished result on its way into the project folder of the owner: look, one click that tests it, one click that adopts it. */
+export function TeamResultAdoption({ target, name, declined, active, offline, onDecided }: {
+  target: TeamResultTarget;
+  /** Who made it, or `null` for an own run. */
+  name: string | null;
+  declined: boolean;
+  /** Nothing is fetched before somebody looks. */
+  active: boolean; offline: boolean; onDecided?: () => void;
+}) {
+  const t = useTeamResultText(), language = useUiLanguage(), a = adoptionText(language), checks = useCheckText();
+  const [seen, setSeen] = useState(active);
+  const [round, setRound] = useState(0);
+  const [step, setStep] = useState<Step>(declined ? 'declined' : 'loading');
+  const [look, setLook] = useState<TeamResultLook | null>(null);
+  const [test, setTest] = useState<TeamResultTest | null>(null);
+  const [error, setError] = useState('');
+  /** `undefined` while nobody knows whether everybody starts from the adopted state. */
+  const [shared, setShared] = useState<{ done: boolean; commit: string | null }>();
+  const [told, setTold] = useState(true), [column, setColumn] = useState<string>();
+  const [answerable, setAnswerable] = useState(false);
+  const working = useRef(false), moved = useRef(false), testNext = useRef(false), bar = useRef<HTMLDivElement>(null), clicked = useRef(false);
+  useEffect(() => { if (active) setSeen(true); }, [active]);
+  const scope = { workspaceId: target.workspaceId, projectId: target.projectId, ...(target.expectedMemberId && { expectedMemberId: target.expectedMemberId }) };
+
+  const source = useMemo(() => ({
+    read: async (view: CardDiffView) => {
+      try { setError(''); return await window.studio.openTeamResult({ ...target, view }); }
+      catch (reason) { setError(failureText(reason)); throw reason; }
+    },
+    expand: (input: Omit<ExpandCardDiff, 'cardId'>) => window.studio.expandTeamResult({ ...target, ...input }),
+  // Another round is another source, so the comparison reads again as well.
+  }), [target, round]);
+  const again = () => { setStep('loading'); setLook(null); setRound(value => value + 1); };
+
+  function shown(next: TeamResultLook | null) {
+    // Another view of the same state does not take back an answer.
+    if (next && look && next.token === look.token) return setLook(next);
+    setLook(next); setTest(next?.test ?? null);
+    setStep(!next ? 'failed' : next.adopted ? 'done' : moved.current ? 'moved' : 'open');
+    moved.current = false;
+    // It got there another way, for example by hand.
+    if (next?.adopted) onDecided?.();
+    if (next?.test && !next.blocker && testNext.current) void runTest(next);
+    testNext.current = false;
+  }
+  const adopted = step === 'done';
+  useEffect(() => {
+    if (!adopted) return;
+    let current = true;
+    void window.studio.teamAgentSetup(scope).then(setup => {
+      if (current && setup.canManage && setup.localCommit) setShared({ done: setup.commit === setup.localCommit, commit: setup.localCommit });
+    }).catch(() => { /* Without an answer nothing is offered. */ });
+    return () => { current = false; };
+  }, [adopted, target]);
+
+  const busy = busySteps.includes(step);
+  useEffect(() => {
+    setAnswerable(false);
+    if (step !== 'confirm') return;
+    const timer = window.setTimeout(() => setAnswerable(true), READING_TIME);
+    return () => window.clearTimeout(timer);
+  }, [step]);
+  // The next answer is where the last one was, so the keyboard stays at it.
+  useEffect(() => {
+    if (busy || !clicked.current || (step === 'confirm' && !answerable)) return;
+    clicked.current = false;
+    const focused = document.activeElement;
+    if (focused && focused !== document.body && !bar.current?.contains(focused)) return;
+    (bar.current?.querySelector<HTMLElement>('button:not(:disabled)') ?? bar.current)?.focus({ preventScroll: true });
+  }, [step, busy, answerable]);
+
+  async function run(next: Step, work: () => Promise<void>) {
+    if (working.current) return;
+    const before = step;
+    working.current = clicked.current = true; setError(''); setStep(next);
+    try { await work(); } catch (reason) {
+      const text = failureText(reason);
+      if (MOVED.test(text)) { moved.current = true; again(); } else { setStep(before); setError(text); }
+    } finally { working.current = false; }
+  }
+  const runTest = (shownLook: TeamResultLook) => run('testing', async () => {
+    const result = await window.studio.testTeamResult({ ...target, token: shownLook.token });
+    setTest(result); setStep(result.state === 'passed' ? 'confirm' : 'open');
+  });
+  // Without a test, and with one that passed for exactly this state, only the question is left.
+  const begin = (shownLook: TeamResultLook) => { if (test && test.state !== 'passed') void runTest(shownLook); else { clicked.current = true; setStep('confirm'); } };
+  const adopt = (shownLook: TeamResultLook) => run('adopting', async () => {
+    const done = await window.studio.adoptTeamResult({ ...target, token: shownLook.token, confirm: true, ...(!test && { untested: true }) });
+    setTold(done.told); setColumn(done.column); setStep('done'); onDecided?.();
+  });
+  const decline = (transferId: string) => run('declining', async () => {
+    await window.studio.declineTeamResult({ ...target, transferId, runId: undefined });
+    setStep('declined'); onDecided?.();
+  });
+  const share = (commit: string) => run('done', async () => { await window.studio.shareTeamProjectState({ ...scope, commit }); setShared({ done: true, commit }); });
+  const choose = () => run('failed', async () => { if (await window.studio.chooseTeamAgentFolder(scope)) again(); });
+
+  if (!seen) return null;
+  const branch = look?.branch ?? a('openProject'), noFolder = step === 'failed' && NO_FOLDER.test(error);
+  const main = (label: string, onClick?: () => void, icon?: ReactNode) => <button type="button" className="primary-button" disabled={!onClick || busy || (step === 'confirm' && !answerable)} onClick={onClick}>{icon}{label}</button>;
+  const other = (label: string, onClick: () => void) => <button type="button" className="text-button" disabled={busy && step !== 'testing'} onClick={onClick}>{label}</button>;
+  const merge = <GitMerge size={16} aria-hidden />;
+  const files = (paths: string[]) => <div className="adoption-more"><ul>{paths.slice(0, 8).map(path => <li key={path}><code>{path}</code></li>)}{paths.length > 8 && <li>+{paths.length - 8}</li>}</ul></div>;
+  const otherTest = <OtherTest onSave={script => void run('loading', async () => { await window.studio.setTeamResultTestScript({ target, script }); testNext.current = true; again(); })} />;
+  let text: ReactNode, note: ReactNode, warning: ReactNode, buttons: ReactNode, more: ReactNode, alert = false, wrong = false, refusable = false;
+
+  if (step === 'declined') { text = name === null ? a('openProject') : t('Nicht übernommen. {0} sieht das an der Karte.', name); buttons = other(t('Doch übernehmen'), again); }
+  else if (step === 'done') {
+    text = <span className="adoption-done"><Check size={16} aria-hidden />{a('adopted', branch)}</span>;
+    note = [name !== null && (told ? t('{0} sieht das jetzt an der Karte.', name) : t('{0} erfährt es, sobald der Teamserver wieder erreichbar ist.', name)),
+      column !== undefined && t('Die Karte steht jetzt unter „{0}“.', column),
+      shared && (shared.done ? t('Neue Läufe starten jetzt von diesem Stand.') : `${t('Neue Läufe starten noch vom alten Stand.')} ${t('Wer mitarbeitet, braucht diesen Stand dann auch im eigenen Ordner, zum Beispiel über GitHub.')}`)].filter(Boolean).join(' ');
+    if (shared?.commit && !shared.done && !offline) buttons = main(t('Für alle freigeben'), () => void share(shared.commit!));
+  } else if (step === 'testing') { text = a('testing', test?.script ?? ''); buttons = other(a('cancel'), () => { if (look) void window.studio.stopTeamResultTest({ token: look.token }); }); }
+  else if (step === 'adopting') { text = a('adopting'); buttons = main(a('now'), undefined, merge); }
+  else if (step === 'loading' || step === 'declining') text = step === 'loading' ? t('Das Ergebnis wird geholt und geprüft …') : null;
+  else if (noFolder) { text = t('Wähle zuerst den Ordner, in dem dein Projekt liegt.'); buttons = main(t('Projektordner wählen'), () => void choose()); }
+  else if (!look) buttons = main(a('again'), again);
+  else if (look.conflicts.length) {
+    text = /^(?:main|master)$/.test(branch) ? t('Dieses Ergebnis und dein Projekt ändern dieselben Stellen.') : t('Dieses Ergebnis und {0} ändern dieselben Stellen.', branch); alert = refusable = true;
+    note = t('Am einfachsten: nicht übernehmen und die Karte vom neuen Stand aus noch einmal laufen lassen.');
+    more = files(look.conflicts); buttons = other(a('again'), again);
+  } else if (look.blocker?.reason === RESULT_NEEDS_TEST) {
+    text = t('Dieses Projekt hat keinen Test. Ergebnisse von anderen kannst du hier erst übernehmen, wenn es einen gibt.');
+    alert = refusable = true; more = otherTest; buttons = main(a('again'), again);
+  } else if (look.blocker) {
+    const { reason, files: paths } = look.blocker;
+    text = obstacleOf(reason) === 'target' ? a('openProjectFiles') : obstacleOf(reason) === 'commit' ? a('uncommitted') : checks.message(reason);
+    alert = refusable = true; more = paths.length > 0 && files(paths); buttons = main(a('again'), again);
+  } else if (step === 'moved') { text = a('moved'); alert = refusable = true; buttons = main(a('look'), () => begin(look)); }
+  else if (step === 'confirm') {
+    text = <strong>{a('confirm', branch)}</strong>;
+    warning = !test && t('Dieses Projekt hat keinen Test. Niemand hat geprüft, ob danach noch alles läuft.');
+    note = [look.joined && a('joined', branch), test && a('passed', test.script)].filter(Boolean).join(' ');
+    buttons = <>{main(a('now'), () => void adopt(look), merge)}{other(a('cancel'), () => setStep('open'))}</>;
+  } else if (test?.state === 'failed') {
+    text = a('testFailed'); alert = wrong = refusable = true;
+    buttons = main(a('testAgain'), () => void runTest(look));
+    more = <>{test.output && <details className="adoption-more" open><summary>{a('output')}</summary><pre>{test.output}</pre></details>}{otherTest}</>;
+  } else {
+    text = look.branch ? a('open', look.branch) : a('openProject'); refusable = true;
+    if (test) {
+      note = name === null ? t('Vorher läuft der Test „npm run {0}“.', test.script) : t('Vorher läuft der Test „npm run {0}“. Er führt Code von {1} auf diesem Gerät aus.', test.script, name);
+      if (test.changed !== null) more = <div className="adoption-more"><p>{t('Dieses Ergebnis ändert den Test selbst. Er startet dann:')}</p><pre>{test.changed}</pre></div>;
+    }
+    buttons = main(a('adopt'), () => begin(look), merge);
+  }
+  const { transferId } = target;
+  const refuse = refusable && transferId !== undefined && !offline && other(t('Nicht übernehmen'), () => void decline(transferId));
+  const plain = !!look && (look.adopted || look.conflicts.length > 0);
+  return <section className="card-changes own-result" aria-label={t('Ergebnis von {0}', name ?? '')}>
+    <div className="adoption-bar" ref={bar} role="group" aria-label={a('area')} tabIndex={-1} data-step={step}
+      onKeyDown={event => { if (event.repeat && event.key === 'Enter') event.preventDefault(); }}>
+      <p role={alert ? 'alert' : 'status'} data-wrong={wrong || undefined}>{text}{warning && <small data-warning>{warning}</small>}{note && <small>{note}</small>}</p>
+      {(buttons || refuse) && <span className="adoption-buttons">{buttons}{refuse}</span>}
+    </div>
+    {error && !noFolder && <p className="inline-error" role="alert">{t.message(error)}</p>}
+    {more}
+    {step !== 'declined' && !noFolder && <DiffComparison title={plain && name !== null ? t('Was {0} geändert hat', name) : t('Das ändert sich in deinem Projekt')} hint="" source={source} scopes={[]} onShown={shown}
+      describe={() => ({ summary: '', warning: null, empty: t('Das Ergebnis ändert nichts an deinem Projekt.') })} explain={() => ''} />}
+  </section>;
+}
+
+function OtherTest({ onSave }: { onSave: (script: string) => void }) {
+  const t = useTeamResultText(), a = adoptionText(useUiLanguage()), [name, setName] = useState('');
+  return <details className="adoption-more"><summary>{t('Anderen Test nehmen')}</summary>
+    <form className="adoption-script" onSubmit={event => { event.preventDefault(); if (name.trim()) onSave(name.trim()); }}>
+      <label><code>npm run</code><input value={name} maxLength={64} placeholder="test" aria-label={t('Welches Skript aus der package.json soll laufen?')} onChange={event => setName(event.target.value)} /></label>
+      <button type="submit" className="primary-button" disabled={!name.trim()}>{a('saveAndTest')}</button>
+    </form></details>;
+}

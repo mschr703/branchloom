@@ -10,26 +10,30 @@ export interface CardState {
   run?: 'running' | 'silent' | 'failed' | 'stopped' | 'interrupted' | 'limit';
   /** What a person has to do before the card goes on. */
   needs?: readonly string[];
+  /** The latest finished work that a member handed over to the owner of the project. */
+  result?: keyof typeof RESULTS;
 }
 export type CardStates = ReadonlyMap<string, CardState>;
 /** The same for the model, with the numbers of the listed cards. */
-export interface StateFields { waitsFor?: string[]; toRelease?: string[]; ready?: string[]; run?: string; needs?: readonly string[] }
+export interface StateFields { waitsFor?: string[]; toRelease?: string[]; ready?: string[]; run?: string; needs?: readonly string[]; result?: string }
 
 export const NEEDS = { start: 'approval of its start', leave: 'approval to go on', answer: 'answer to a question', hand: 'a step by hand', look: 'a look at its last run',
   wireframe: 'approval of its wireframe', limit: 'a decision after the usage limit', check: 'a look at its failed check' } as const;
 const RUNS: Record<NonNullable<CardState['run']>, string> = { running: 'running', silent: 'running, but its device has not reported lately', failed: 'failed', stopped: 'stopped',
   interrupted: 'interrupted when the app was closed', limit: 'paused at the usage limit' };
+/** Only the owner of the project adopts the work of others. */
+const RESULTS = { waiting: 'waits for the project owner to adopt it', adopted: 'adopted into the project', declined: 'not adopted' } as const;
 /** A card that nobody listed. Its title stays here. */
 const OTHER = 'other';
 
 type Placed = Pick<Card, 'archivedAt' | 'completedAt'>;
 /** What a finished card or a note once waited for holds nothing back. */
-export function stateFields({ waits = [], run, needs = [] }: CardState, card: Placed, column: string, info: boolean, numberOf: (cardId: string) => string | undefined): StateFields {
+export function stateFields({ waits = [], run, needs = [], result }: CardState, card: Placed, column: string, info: boolean, numberOf: (cardId: string) => string | undefined): StateFields {
   const ahead = !info && !card.archivedAt && !card.completedAt && !finishedColumnName(column);
   const first = (state: CardWaitState) => waits.filter(wait => wait.state === state).map(wait => numberOf(wait.cardId) ?? OTHER);
   const [waitsFor, toRelease, ready] = ahead ? [first('open'), first('confirm'), first('done')] : [[], [], []];
   return { ...(waitsFor.length && { waitsFor }), ...(toRelease.length && { toRelease }), ...(ready.length && { ready }),
-    ...(run && (ahead || run === 'running' || run === 'silent') && { run: RUNS[run] }), ...(ahead && needs.length && { needs }) };
+    ...(run && (ahead || run === 'running' || run === 'silent') && { run: RUNS[run] }), ...(ahead && needs.length && { needs }), ...(result && { result: RESULTS[result] }) };
 }
 
 const NO_GUESS = 'never derive an order from titles, columns or priorities.';
@@ -40,6 +44,7 @@ export function statesPrompt(rows: readonly StateFields[], olderRuns: boolean): 
     : `Nobody recorded that a card waits for another one. Say so when asked and ${NO_GUESS}`,
   held ? 'run is the state of the latest agent run on a card, if it goes on or did not end well. needs is what a person still has to do. Who that is, is not recorded: say so instead of naming a person.'
     : 'No listed card has a running or failed agent run or waits for a person.',
+  ...(rows.some(row => row.result) ? ['result says what became of the latest work that a member finished on a card and handed over. Work that waits is not in the project yet, so never call such a card done.'] : []),
   ...(olderRuns ? ['Only the latest runs of the team are known, an older failed run can be missing.'] : []),
   'When asked what is stuck, name the cards held back like this, overdue ones and those whose text gives a reason, or say that nothing recorded is stuck.'].join(' ');
 }
@@ -48,7 +53,7 @@ export function statesPrompt(rows: readonly StateFields[], olderRuns: boolean): 
 export const runsPausedPrompt = ({ runPause }: Pick<ProjectSnapshot, 'runPause'>): string[] =>
   runPause && runPause.state !== 'active' ? ['A person paused all agent runs of this project. Cite "board" for that.'] : [];
 
-type SharedCard = Pick<CollaborativeTeamBoard['cards'][number], 'id' | 'runGate' | 'runningSince' | 'phase' | 'coordination'>;
+type SharedCard = Pick<CollaborativeTeamBoard['cards'][number], 'id' | 'runGate' | 'runningSince' | 'phase' | 'coordination' | 'lastResult'>;
 /** The last report of a member about a card. A reservation is no run yet. */
 export interface MemberReport { state: string; updatedAt: string; stopRequestedAt?: string | null }
 export function memberRunState(report: MemberReport | null | undefined, observedAt: string): CardState['run'] {
@@ -60,7 +65,8 @@ export function memberRunState(report: MemberReport | null | undefined, observed
 export function sharedCardStates<Shown extends SharedCard>(cards: readonly Shown[], reportOf: (card: Shown) => MemberReport | null | undefined, observedAt: string): CardStates {
   return new Map(cards.map(card => {
     const run = card.runningSince ? 'running' : memberRunState(reportOf(card), observedAt), needs = [...(card.phase?.wait ? [NEEDS[card.phase.wait]] : []), ...(card.coordination?.openQuestions ? [NEEDS.answer] : [])];
-    return [card.id, { waits: card.runGate?.dependencies.map(({ prerequisiteCardId, status, hand }) => ({ cardId: prerequisiteCardId, state: status !== 'blocked' ? 'done' : hand ? 'confirm' : 'open' })), run, needs }];
+    return [card.id, { waits: card.runGate?.dependencies.map(({ prerequisiteCardId, status, hand }) => ({ cardId: prerequisiteCardId, state: status !== 'blocked' ? 'done' : hand ? 'confirm' : 'open' })), run, needs,
+      ...(card.lastResult && { result: card.lastResult.decision ?? 'waiting' }) }];
   }));
 }
 

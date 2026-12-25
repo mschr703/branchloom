@@ -108,10 +108,17 @@ it('saves nothing when somebody went on after looking', async () => {
   expect(f.pending()).toBeNull();
 });
 
+it('says which file cannot be sent, and why', async () => {
+  const f = fixture();
+  writeFileSync(join(f.path, 'train.png'), Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0]));
+  await expect(f.prepare()).rejects.toThrow('binary files cannot be sent yet: train.png');
+  expect(f.git('rev-parse', 'HEAD')).toBe(f.run.baseCommit);
+});
+
 it('finds credentials before there is a commit, so the result can still be shared after they are gone', async () => {
   const f = fixture();
   writeFileSync(join(f.path, 'new.txt'), `token = ghp_${'a1'.repeat(15)}\n`);
-  await expect(f.prepare()).rejects.toThrow('blocks sharing');
+  await expect(f.prepare()).rejects.toThrow('credentials, so the result cannot be sent: new.txt');
   expect(f.git('rev-parse', 'HEAD')).toBe(f.run.baseCommit);
   expect(f.git('status', '--porcelain')).toBe('M hours.txt\n?? new.txt');
   writeFileSync(join(f.path, 'new.txt'), 'token = from the settings\n');

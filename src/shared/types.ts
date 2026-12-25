@@ -301,8 +301,8 @@ export interface StudioAPI {
   revokeHostedMember(input: { workspaceId: string; expectedMemberId?: string; memberId: string }): Promise<void>;
   resumeTeamJoin(): Promise<import('../main/team-connection-store').SavedTeamConnection>;
   cancelTeamJoin(): Promise<void>;
-  /** `noResultPickup`: nobody could collect what a member sends from here. */
-  teamWorkspace(workspaceId: string): Promise<{ member: import('../main/team-workspace').TeamMember; workspaceName?: string; noResultPickup?: true; planningRole?: true; githubInvites?: true; githubDeadlines?: true; githubDue?: string; projects: Array<{ id: string; name: string; archived?: boolean; canReadCode: boolean; canEditDraft: boolean; canManageTask: boolean; canStartAgent: boolean; canShareResult: boolean; canProposePlan: boolean; canAcceptPlan: boolean }> }>;
+  /** Only a cloud says one of these: `resultPickup`, its owner fetches what a member sends. `noResultPickup`, nobody could. */
+  teamWorkspace(workspaceId: string): Promise<{ member: import('../main/team-workspace').TeamMember; workspaceName?: string; resultPickup?: true; noResultPickup?: true; planningRole?: true; githubInvites?: true; githubDeadlines?: true; githubDue?: string; projects: Array<{ id: string; name: string; archived?: boolean; canReadCode: boolean; canEditDraft: boolean; canManageTask: boolean; canStartAgent: boolean; canShareResult: boolean; canProposePlan: boolean; canAcceptPlan: boolean }> }>;
   teamProjectProfile(input: import('./team-project-profile').ProjectProfileInput): Promise<import('./team-project-profile').ProjectProfile>;
   /** Only for projects without a team. Shared ones use teamProjectProfile. */
   localProjectProfile(input: import('./local-project-profile').LocalProjectProfileInput): Promise<import('./team-project-profile').ProjectProfile>;
@@ -391,6 +391,18 @@ export interface StudioAPI {
   /** Everything the folder of an own run holds. Only its member reads it, on the device of the run. */
   previewOwnResultDiff(input: import('../main/own-result-diff').OwnResultTarget & { view?: CardDiffView }): Promise<import('../main/own-result-diff').OwnResultDiff>;
   expandOwnResultDiff(input: import('../main/own-result-diff').OwnResultTarget & Omit<import('./diff-review').ExpandCardDiff, 'cardId'>): Promise<import('./diff-review').ExpandedCardDiff>;
+  /** What members handed over in a cloud project. The owner gets everything, others only their own. */
+  teamResults(input: TeamAgentScope): Promise<import('../main/team-member-results').MemberResult[]>;
+  /** The way of a result into the project folder of the owner. Looking writes nothing in there. */
+  openTeamResult(input: import('./team-result-adoption').TeamResultTarget & { view?: CardDiffView }): Promise<import('./team-result-adoption').TeamResultLook>;
+  expandTeamResult(input: import('./team-result-adoption').TeamResultTarget & Omit<import('./diff-review').ExpandCardDiff, 'cardId'>): Promise<import('./diff-review').ExpandedCardDiff>;
+  testTeamResult(input: import('./team-result-adoption').TeamResultTarget & { token: string }): Promise<import('./team-result-adoption').TeamResultTest>;
+  stopTeamResultTest(input: { token: string }): Promise<void>;
+  setTeamResultTestScript(input: { target: import('./team-result-adoption').TeamResultTarget; script: string }): Promise<void>;
+  adoptTeamResult(input: import('./team-result-adoption').TeamResultTarget & import('./team-result-adoption').AdoptTeamResult): Promise<import('./team-result-adoption').AdoptedTeamResult>;
+  declineTeamResult(input: import('./team-result-adoption').TeamResultTarget & { transferId: string }): Promise<void>;
+  /** New runs of everybody start from the commit that the owner's project folder has now. */
+  shareTeamProjectState(input: TeamAgentScope & { commit: string }): Promise<TeamAgentSetup>;
   prepareTeamMemberResultShare(input: { workspaceId: string; projectId: string; cardId: string; runId: string; confirmedHeadCommit: string; confirmedOpen?: string }): Promise<import('../main/team-member-transfer-store').MemberTransferManifest>;
   pendingTeamMemberResultShare(input: { workspaceId: string; projectId: string; cardId: string; runId: string }): Promise<import('../main/team-member-transfer-store').MemberTransferManifest | null>;
   sendTeamMemberResultShare(input: { workspaceId: string; projectId: string; cardId: string; runId: string; transferId: string }): Promise<import('../main/team-member-transfer-store').MemberTransferReceipt>;

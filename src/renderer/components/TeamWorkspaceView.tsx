@@ -34,6 +34,7 @@ import { memberMonogram, ProfileButton, TeamPortrait } from './TeamProfile';
 import { TeamMemberProviders } from './TeamMemberProviders';
 import { TeamAgentSetupPanel, TeamAgentStartControl } from './TeamAgentSetupPanel';
 import { TeamMemberReviewInbox } from './TeamMemberReviewInbox';
+import { TeamWaitingResults } from './TeamWaitingResults';
 import { TeamManagerAttention } from './TeamManagerAttention';
 import { codeLimitFor } from '../team-code-limit';
 import { TeamProjectActivity } from './TeamProjectActivity';
@@ -724,6 +725,7 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
       {inside ? !spokenFor && <h2>{t.approvals}</h2> : <div className="view-header"><h2>{decisionCopy[language].decisions}</h2></div>}
       {(error || workspace) && status}
     </>}>{selectedProject && <>
+      {owner && !localOwner && <TeamWaitingResults board={board} members={members} memberId={memberId} onOpen={(cardId, transferId) => onOpenCard?.(cardId, transferId)} />}
       {admin && selectedProject.canAcceptPlan && <TeamManagerDecisionOverview {...scoped} memberId={memberId} onOpenNode={openNode}
         onOpenCard={(id, request) => {
           if (!onOpenCard) return false;

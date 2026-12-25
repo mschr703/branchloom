@@ -1110,8 +1110,8 @@ export function App() {
   function goFromResults(next: () => boolean | void) {
     if (next() !== false) { setResultsFor(null); setChatDockOpen(false); }
   }
-  function openFeedCard(id: string) {
-    if (openProjectCard(id)) {
+  function openFeedCard(id: string, requestId?: string) {
+    if (openProjectCard(id, requestId)) {
       setResultsFor(null);
       if (!chatWindow.onSideChange) setChatDockOpen(false);
     }

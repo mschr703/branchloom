@@ -51,8 +51,10 @@ export class TeamAgentSetupService {
     // Older deep managed folders are left intact. Offer explicit re-preparation on this device.
     const reprepare = checkoutPath && base.kind === 'empty' &&
       needsShortCheckout(this.userDataDirectory, checkoutPath, scope.workspaceId, scope.projectId);
+    // The folder may have gone on, for example with an adopted result. A run only needs the shared commit in it.
+    const known = !!base.commit && !!localCommit && (localCommit === base.commit || await hasLocalReviewCommit(checkoutPath!, base.commit));
     await this.remote.checkoutSession(scope.workspaceId, actor);
-    return { ...base, checkoutPath, localCommit, ready: Boolean(!reprepare && base.commit && localCommit === base.commit) };
+    return { ...base, checkoutPath, localCommit, ready: known && !reprepare };
   }
 
   async read(scope: TeamAgentScope): Promise<TeamAgentSetup> {
@@ -199,6 +201,17 @@ export class TeamAgentSetupService {
     } finally {
       if (!stage && !linked) await discardReviewCandidate(this.userDataDirectory, copy);
     }
+  }
+
+  /** After an adoption: every new run starts from the state that the owner's own folder has now. The folder is not chosen again. */
+  async shareHead({ commit, ...scope }: TeamAgentScope & { commit: string }): Promise<TeamAgentSetup> {
+    const actor = await this.access(scope, true), base = await this.remote.teamAgentBase(scope, actor.memberId);
+    const path = this.device.checkout(scope.workspaceId, scope.projectId, actor.memberId);
+    if (!base.canManage || !path || !validBaseCommit(commit) || await readTeamCheckoutHead(path) !== commit) throw new Error(changed);
+    if (base.commit === commit) return this.status(scope, base, actor);
+    await this.access(scope, true, actor);
+    const { workspaceId, projectId } = scope;
+    return this.status(scope, await this.remote.saveTeamAgentBase({ workspaceId, projectId, kind: 'commit', commit, expectedRevision: base.revision }, actor.memberId), actor);
   }
 
   async publish(input: PublishTeamAgentBase): Promise<TeamAgentSetup> {

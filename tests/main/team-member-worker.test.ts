@@ -629,6 +629,18 @@ it('starts from the fixed base of the card although the checkout stands on anoth
   expect(git('log', '-1', '--format=%s')).toBe('later on main');
 });
 
+it('starts from the shared state although a result was adopted into the project folder since', async () => {
+  const f = fixture();
+  const git = (...args: string[]) => spawnSync('git', ['-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid', ...args],
+    { cwd: f.input.checkoutPath, encoding: 'utf8', windowsHide: true }).stdout.trim();
+  const base = git('rev-parse', 'HEAD');
+  git('commit', '--allow-empty', '-qm', 'adopted');
+  const result = await runTeamMemberWorker({ ...f.input, remote: f.remote });
+  expect(result).toMatchObject({ state: 'succeeded', changedPaths: ['src/member.txt'] });
+  expect(spawnSync('git', ['merge-base', 'HEAD', git('rev-parse', 'HEAD')], { cwd: result.worktreePath, encoding: 'utf8', windowsHide: true }).stdout.trim()).toBe(base);
+  expect(git('log', '-1', '--format=%s')).toBe('adopted');
+});
+
 it('names the missing commit before claim when the checkout does not know the fixed base', async () => {
   const f = fixture();
   const remote = { ...f.remote, async reserveMemberRun() {

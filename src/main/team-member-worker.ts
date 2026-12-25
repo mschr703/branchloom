@@ -166,10 +166,10 @@ function runGit(path: string, base: string): TeamRunNotes['git'] {
   } catch { return null; }
 }
 
-function requireBase(root: string, commit: string): void {
+function requireBase(root: string, commit: string, missing = 'Local checkout does not contain the fixed base of this card. Fetch its branch first.'): void {
   let found: string;
   try { found = git(root, ['rev-parse', '--verify', '--quiet', '--end-of-options', commit + '^{commit}']); } catch { found = ''; }
-  if (found !== commit) throw new Error('Local checkout does not contain the fixed base of this card. Fetch its branch first.');
+  if (found !== commit) throw new Error(missing);
 }
 
 function canonical(path: string): string {
@@ -444,7 +444,8 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     const head = git(root, ['rev-parse', '--verify', 'HEAD']);
     // With an own base the card needs its commit, not the branch that is checked out. The checkout itself is never switched.
     if (run.baseBranch) requireBase(root, run.baseCommit);
-    else if (head !== run.baseCommit) throw new Error('Local checkout has a different Git HEAD from the host. Fetch and select the matching commit first.');
+    // The project folder may have gone on, for example with an adopted result. Every run gets its own folder from the shared commit anyway.
+    else if (head !== run.baseCommit) requireBase(root, run.baseCommit, 'Local checkout has a different Git HEAD from the host. Fetch and select the matching commit first.');
     if (rework && run.baseCommit !== rework.from.base) throw new Error(REWORK_BASE_MOVED);
     const planningContext = run.cardPlanningContext ?? '';
     const binding = reserve.coordination;

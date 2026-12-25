@@ -1,3 +1,4 @@
+import type { CardResult } from '../main/team-member-results';
 import type { IntegrationItem } from '../shared/integration-queue';
 import type { HandoffNotes } from '../shared/run-handoff';
 import { runOutcome, type RunOutcome } from '../shared/run-outcome';
@@ -32,6 +33,8 @@ export interface ResultFacts {
   /** A shared team record names this run as adopted. */
   teamAdopted?: boolean;
   teamCheckFailed?: boolean;
+  /** This run of a member was handed over to the owner of a cloud project. `mine`: this person decides about it. */
+  handedOver?: Pick<CardResult, 'transferId' | 'decision'> & { mine: boolean };
 }
 
 /** Files that differ at the end of the run, from the counted lines or from the older receipt. */
@@ -39,10 +42,10 @@ export const changedFiles = ({ row, result }: Pick<ResultFacts, 'row' | 'result'
   result?.run.changes?.files ?? row.fileCount ?? row.files?.length ?? null;
 
 export function resultStage(facts: ResultFacts): ResultStage {
-  const { row: { item }, session, card, result, integration, teamAdopted, teamCheckFailed } = facts;
-  if (item.source === 'team') return teamAdopted || item.state === 'integrated' ? 'adopted'
+  const { row: { item }, session, card, result, integration, teamAdopted, teamCheckFailed, handedOver } = facts;
+  if (item.source === 'team') return teamAdopted || item.state === 'integrated' || handedOver?.decision === 'adopted' ? 'adopted'
     : item.state === 'attention' ? 'failed' : item.state === 'stopped' ? 'stopped'
-      : item.checkFailed || teamCheckFailed ? 'checkFailed' : 'ended';
+      : item.checkFailed || teamCheckFailed ? 'checkFailed' : handedOver?.decision === null ? 'review' : 'ended';
   if (item.state === 'attention') return 'failed';
   // At the usage limit the program ends in the middle of its work, sometimes without an error.
   if (item.state === 'stopped' || session?.limitWait) return 'stopped';
