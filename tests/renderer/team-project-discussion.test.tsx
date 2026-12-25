@@ -272,6 +272,33 @@ it('shows the own message right away, even when an earlier one was being read', 
   } finally { await view.unmount(); }
 });
 
+it.each([['the latest message', 500, 620, 1_400], ['earlier messages', 90, 130, 130]])('keeps the place at %s when a card beside the chat makes it narrower', async (_, before, moved, after) => {
+  let resized = () => {}, height = 800, width = 670;
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private readonly changed: () => void) {}
+    observe(target: Element) { if (target.matches('.team-discussion-messages')) resized = this.changed; }
+    disconnect() {}
+  });
+  const view = mount({ listTeamProjectMessages: vi.fn().mockResolvedValue([sample()]) });
+  try {
+    await act(async () => view.root.render(view.view()));
+    const messages = view.host.querySelector<HTMLOListElement>('.team-discussion-messages')!;
+    Object.defineProperties(messages, { scrollHeight: { get: () => height }, clientHeight: { value: 300 }, clientWidth: { get: () => width } });
+    const scroll = async (to: number) => { messages.scrollTop = to; await act(async () => messages.dispatchEvent(new Event('scroll'))); };
+    await act(async () => resized());
+    await scroll(before);
+    // Chromium keeps the first message in view by scrolling itself. It says so before it tells the new size.
+    height = 1_400; width = 417;
+    await scroll(moved);
+    await act(async () => resized());
+    expect(messages.scrollTop).toBe(after);
+    // From then on it is the person again who scrolls.
+    await scroll(200);
+    await act(async () => resized());
+    expect(messages.scrollTop).toBe(200);
+  } finally { await view.unmount(); vi.unstubAllGlobals(); }
+});
+
 it('keeps the way to the latest message under the pointer while it is pressed', () => {
   // A pressed button in the chat shrinks by `transform`. Whoever centres it with the same property lets it jump aside, and the click is lost.
   const rule = /\.team-chat-jump button \{([^}]*)\}/.exec(readFileSync('src/renderer/components/team-project-discussion.css', 'utf8'))![1]!;

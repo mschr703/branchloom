@@ -156,6 +156,7 @@ function withoutManager(snapshot?: TypingSnapshot) {
 const accountDenied = (reason: unknown) =>
   /Team access was revoked|Team action is not permitted|Team account changed/.test(errorText(reason));
 const unanswered = (reason: unknown) => isUnanswered(errorText(reason));
+const sizeOf = (list: HTMLElement) => `${list.clientWidth}x${list.clientHeight}`;
 
 function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropose = false, canAskManager = false, canUseDescriptions = false, localOwner = canAskManager, active, topicCards: boardCards = [], onlyCard, onOpenChat, focusTopic, onDeviceManager, deviceManager,
   focusBoard, checkingDevice, runSettings, canPlanProject, onPlanApplied,
@@ -235,6 +236,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
   const bodyRef = useRef(body);
   bodyRef.current = body;
   const listRef = useRef<HTMLOListElement>(null);
+  const listSize = useRef('');
   const nearBottom = useRef(true);
   const [readingEarlier, setReadingEarlier] = useState(false);
   const appliedFocus = useRef(focusTopic);
@@ -623,6 +625,19 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     if (nearBottom.current && listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight;
   }, [messages, managerReplies, body, notice, answers, answerWorking, chatBoard.board, chatBoard.failures, chatBoard.deciding, chatBoard.own]);
 
+  // A card opens beside the chat and makes it narrower. Whoever was at the latest message still sees it then.
+  const listed = useCallback((list: HTMLOListElement | null) => {
+    listRef.current = list;
+    if (!list || typeof ResizeObserver === 'undefined') return;
+    listSize.current = sizeOf(list);
+    const observer = new ResizeObserver(() => {
+      listSize.current = sizeOf(list);
+      if (nearBottom.current) list.scrollTop = list.scrollHeight;
+    });
+    observer.observe(list);
+    return () => { observer.disconnect(); listRef.current = null; };
+  }, []);
+
   function jumpToLatest() {
     const list = listRef.current;
     if (!list) return;
@@ -1009,10 +1024,12 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
         <span>{topicCardId ? t.about : t.shared}</span>
         {canPost && !onlyCard && <span>{mention(hosted || mayAskManager ? 'Mit @ sprichst du jemanden direkt an. Mit @Manager fragst du den Manager.' : 'Mit @ sprichst du jemanden direkt an.')}</span>}
       </div> : null}
-    {!loading && entries.length ? <ol className="team-discussion-messages" ref={listRef} tabIndex={0} aria-label={t.messages}
+    {!loading && entries.length ? <ol className="team-discussion-messages" ref={listed} tabIndex={0} aria-label={t.messages}
       title={topicCardId && !onlyCard ? t.forCard : undefined}
       onScroll={(event) => {
         const list = event.currentTarget;
+        // The browser scrolls by itself when the size changes, before anyone learns of the new size. That was not the person.
+        if (listSize.current && listSize.current !== sizeOf(list)) return;
         const pinned = list.scrollHeight - list.scrollTop - list.clientHeight < 48;
         if (pinned !== nearBottom.current) { nearBottom.current = pinned; setReadingEarlier(!pinned); }
       }}>
