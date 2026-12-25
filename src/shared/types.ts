@@ -1073,6 +1073,10 @@ export interface StudioAPI {
   ruleSuggestions(projectId: string): Promise<RuleSuggestion[]>;
   /** Only here a draft becomes a rule. Null when it was dismissed. */
   decideRuleSuggestion(input: DecideRuleSuggestion): Promise<ReviewRule | null>;
+  /** The same out of the chat of a team. Only the device of its owner has them. */
+  teamRuleSuggestions(input: import('./device-manager').DeviceManagerScope): Promise<RuleSuggestion[]>;
+  /** The team server saves the rule and refuses everybody but the owner. */
+  decideTeamRuleSuggestion(input: import('./rule-suggestions').DecideTeamRuleSuggestion): Promise<import('./team-agent-context').AgentRules | null>;
   reviewCardConflicts(cardId: string): Promise<ConflictRadarResult>;
   reviewProjectConflicts(projectId: string): Promise<ProjectConflictRadarResult>;
   integrationQueue(projectId: string): Promise<IntegrationItem[]>;

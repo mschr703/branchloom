@@ -6,6 +6,8 @@ import { lastEndedRun, withOlderRuns } from '../shared/older-member-runs';
 import { finishedColumnName } from '../shared/review-destination';
 import { CARD_DETAILS_INVALID, CARD_DETAILS_PROTECTED, CARD_DETAILS_TOO_LARGE } from '../shared/new-card';
 import { isTodoColumn, queueTakesFrom } from '../shared/queue-route';
+import type { DecideTeamRuleSuggestion, RuleSuggestion } from '../shared/rule-suggestions';
+import type { AgentRules } from '../shared/team-agent-context';
 import type { TeamChatManagerRequest, TeamChatManagerView } from '../shared/team-chat-manager';
 import { chatWatchOrder, orderText } from '../shared/team-chat-watch';
 import { answerLanguage } from '../shared/answer-language';
@@ -19,9 +21,10 @@ import type { CollaborativeTeamBoard, TeamRemoteClient } from './team-remote-cli
 import type { StudioStore } from './store';
 import { chatTurnPrompt, type ChatLine, type ChatTurn, type NewChatLine } from './team-chat-prompt';
 import { TeamChatWatch } from './team-chat-watch';
+import { decideTeamRule, installTeamRuleSuggestions, openTeamRules, suggestTeamRules } from './team-rule-suggestions';
 import { scanModelContext } from './sensitive-content';
 
-type Remote = Pick<TeamRemoteClient, 'board' | 'memberRunEvents' | 'projectMembers' | 'discussionPage' | 'createCard' | 'postProjectMessage' | 'listManagerQuestions' | 'answerManagerQuestion'>;
+type Remote = Pick<TeamRemoteClient, 'board' | 'memberRunEvents' | 'projectMembers' | 'discussionPage' | 'createCard' | 'postProjectMessage' | 'listManagerQuestions' | 'answerManagerQuestion' | 'agentRules' | 'setAgentRules'>;
 /** What the device lets the manager do. Every call checks the account, the role and the pause of the project again. */
 export interface TeamChatDevice {
   /** Refuses everyone who does not speak for the team here. `proof` changes with any right, choice or account. */
@@ -126,6 +129,7 @@ export class TeamChatManager {
       id INTEGER PRIMARY KEY, scope TEXT NOT NULL, started_at INTEGER NOT NULL, plan TEXT, tries INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS team_chat_turns_recent ON team_chat_turns(scope, started_at);`);
+    installTeamRuleSuggestions(store.db);
     this.watch = new TeamChatWatch(store, remote, () => this.now());
   }
 
@@ -178,6 +182,17 @@ export class TeamChatManager {
       if (input.action === 'retry') this.store.db.prepare('UPDATE team_chat_manager SET failure = NULL, retry_at = 0 WHERE scope = ?').run(key);
       return this.view(scope, lead.agentId);
     } catch (reason) { throw deviceManagerFailure(reason); }
+  }
+
+  /** Drafts that rest on what somebody wrote in the chat. Only this device has them. */
+  ruleSuggestions(input: DeviceManagerScope): RuleSuggestion[] {
+    if (!input || ![input.workspaceId, input.projectId, input.memberId].every(validManagerId)) throw Error(errors.input);
+    return openTeamRules(this.store.db, keyOf(input), input.projectId);
+  }
+
+  async decideRule(input: DecideTeamRuleSuggestion): Promise<AgentRules | null> {
+    if (!input || ![input.workspaceId, input.projectId, input.memberId].every(validManagerId)) throw Error(errors.input);
+    return decideTeamRule(this.store.db, this.remote, keyOf(input), { workspaceId: input.workspaceId, projectId: input.projectId, expectedMemberId: input.memberId }, input);
   }
 
   /** Words that no model wrote. They wait like an answer until they are sent. */
@@ -299,7 +314,9 @@ export class TeamChatManager {
     if (this.turns(row.scope) >= CHAT_TURNS_PER_DAY) throw Error(errors.limit);
     this.unanswered.set(row.scope, last);
     await this.whileWorking(row.scope, async () => {
-      const [board, members] = await Promise.all([this.remote.board({ ...target, cards: 'all' }).then(board => withOlderRuns(board, () => this.remote.memberRunEvents(target))), this.remote.projectMembers(target)]);
+      const [board, members, rules] = await Promise.all([this.remote.board({ ...target, cards: 'all' }).then(board => withOlderRuns(board, () => this.remote.memberRunEvents(target))), this.remote.projectMembers(target),
+        // An older team server has none. The answer matters more.
+        this.remote.agentRules(target).then(({ rules }) => rules, () => null)]);
       if (board.projectPauseState !== 'active') return;
       const mayAdd = new Set(members.filter(member => member.canManageTask && member.projectAccess === 'edit' && (member.role === 'owner' || member.role === 'admin')).map(member => member.id));
       const fresh = asked.flatMap((message, index): (NewChatLine & { message: TeamProjectMessage })[] => {
@@ -314,7 +331,11 @@ export class TeamChatManager {
       const context = privateBoard(board, question, []);
       const language = (row.language ?? undefined) as ProjectChatInput['language'];
       const asking = askingCards(page.messages, context), over = (state: 'succeeded' | 'failed') => endedCards(board, context, state).filter(number => !asking.includes(number));
-      const prompt = chatTurnPrompt({ board: context, ended: over('succeeded'), failed: over('failed'), asking, earlier, language, fresh: fresh.map(({ message: _, ...rest }) => rest) });
+      // The reply is there for everyone, so it must not rest on rules that somebody in the chat may not read.
+      const open = members.every(member => member.canStartAgent) ? (rules ?? []).filter(({ body, enabled }) => enabled && !secret(body)) : [];
+      const learns = rules !== null && members.some(member => member.id === scope.memberId && member.role === 'owner');
+      const prompt = chatTurnPrompt({ board: context, ended: over('succeeded'), failed: over('failed'), asking, earlier, language, fresh: fresh.map(({ message: _, ...rest }) => rest),
+        rules: open.map(({ body }) => body), learns });
       const started = this.store.db.prepare('INSERT INTO team_chat_turns(scope, started_at) VALUES (?, ?)').run(row.scope, this.now()).lastInsertRowid as number;
       this.store.db.prepare('DELETE FROM team_chat_turns WHERE started_at < ? AND plan IS NULL').run(this.now() - 2 * DAY);
 
@@ -333,12 +354,17 @@ export class TeamChatManager {
       if (wanted.length < turn.newCards.length && !wanted.length) throw Error(errors.invalidAnswer);
       const columnId = restingColumn(board);
       if (wanted.length && !columnId) throw Error(errors.invalidAnswer);
-      const open = fresh.filter(item => item.message.authorId !== scope.memberId && isManagerQuestion(item.message.body) && item.message.managerAnswerId === null).at(-1);
+      const waiting = fresh.filter(item => item.message.authorId !== scope.memberId && isManagerQuestion(item.message.body) && item.message.managerAnswerId === null).at(-1);
       const plan: Plan = { agent: nameOf(agent), reply: answer, mutationId: commandId(scope.projectId, last.id, 'reply'),
         cards: wanted.map((card, index) => ({ mutationId: commandId(scope.projectId, last.id, 'card', index), columnId: columnId!, title: card.title, description: card.description })),
-        cited: checked.finding.cards.slice(0, MAX_POST_CARDS).map(({ id, title }) => ({ id, title })), question: open?.message.id ?? null, ...(grant && { grant }) };
+        cited: checked.finding.cards.slice(0, MAX_POST_CARDS).map(({ id, title }) => ({ id, title })), question: waiting?.message.id ?? null, ...(grant && { grant }) };
       // From here on the answer belongs to these messages, whatever happens to this device.
-      const claimed = this.store.db.transaction(() => read() && this.store.db.prepare('UPDATE team_chat_turns SET plan = ? WHERE id = ?').run(JSON.stringify(plan), started).changes === 1).immediate();
+      const claimed = this.store.db.transaction(() => {
+        if (!read() || !this.store.db.prepare('UPDATE team_chat_turns SET plan = ? WHERE id = ?').run(JSON.stringify(plan), started).changes) return false;
+        if (learns && turn.suggestedRules) suggestTeamRules(this.store.db, { scope: row.scope, answer: plan.mutationId, now: this.now() }, turn.suggestedRules,
+          fresh.map(({ message }) => ({ text: message.body, ...(message.authorId !== scope.memberId && { author: message.authorName }) })), rules!);
+        return true;
+      }).immediate();
       if (claimed) await this.carryOut(scope, started, plan);
     });
   }

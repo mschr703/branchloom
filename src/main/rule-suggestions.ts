@@ -72,9 +72,31 @@ const bare = (text: string) => alike(text).replace(/^[\s\p{P}]+|[\s\p{P}]+$/gu, 
 const tells = (words: string) => words.length >= (/\p{Script=Han}/u.test(words) ? 3 : 6);
 
 /** The text of the person that holds these words. Nobody has to believe a model here. */
-export function provenCorrection(words: string, corrections: readonly Correction[]): Correction | undefined {
+export function provenCorrection<T extends { text: string }>(words: string, corrections: readonly T[]): T | undefined {
   const looked = bare(words);
   return tells(looked) ? corrections.find(({ text }) => alike(text).includes(looked)) : undefined;
+}
+
+const safe = (text: string) => safeReportText(text) === text && !containsKnownCredential(text);
+
+/** Which of these rules rest on words of a person and are not known yet. Whoever dismissed one does not see it again. `earlier` with other words may say the same thing, so it counts on the same card or in the same chat. */
+export function newRules<T extends { text: string }>(rules: readonly FoundRule[], corrections: readonly T[], known: readonly { body: string }[], earlier: readonly { body: string; words: string; elsewhere?: boolean }[]): (FoundRule & { proof: T })[] {
+  const said = [...earlier], bodies = new Set(known.map(({ body }) => bare(body)));
+  return rules.slice(0, RULES_FOUND).flatMap(({ rule, words }) => {
+    const proof = provenCorrection(words, corrections), quote = bare(words), body = bare(rule);
+    if (!proof || !body || rule.length > RULE_TEXT || !safe(rule) || !safe(words) || bodies.has(body)) return [];
+    if (said.some(item => bare(item.body) === body || !item.elsewhere && (bare(item.words).includes(quote) || quote.includes(bare(item.words))))) return [];
+    const kept = { rule, words: clip(words, RULE_WORDS), proof };
+    said.push({ body: rule, words: kept.words });
+    return [kept];
+  });
+}
+
+/** The newest open ones stay, and enough decided ones to know them again. */
+export function trimSuggestions(db: Database.Database, table: 'rule_suggestions' | 'team_rule_suggestions', column: 'project_id' | 'scope', value: string): void {
+  const trim = db.prepare(`DELETE FROM ${table} WHERE id IN (SELECT id FROM ${table} WHERE ${column} = ? AND (state = 'open') = ? ORDER BY rowid DESC LIMIT -1 OFFSET ?)`);
+  trim.run(value, 1, MOST_OPEN);
+  trim.run(value, 0, MOST_DECIDED);
 }
 
 /** What the person wrote to the agents on this card, about their changes and as the reason for changing it. `own` is the text of one start, which nobody else saves. */
@@ -106,28 +128,18 @@ export function openRuleSuggestions(store: StudioStore, projectId: string): Rule
   return (store.db.prepare(`${select} WHERE r.project_id = ? AND r.state = 'open' ORDER BY r.rowid DESC`).all(projectId) as Row[]).map(suggestionOf);
 }
 
-const safe = (text: string) => safeReportText(text) === text && !containsKnownCredential(text);
-
-/** Keeps what rests on words of the person and is not known yet. Whoever dismissed a suggestion does not see it again. */
+/** Keeps what rests on words of the person and is not known yet. */
 export function suggestRules(store: StudioStore, at: { projectId: string; cardId: string | null; sessionId: string | null }, rules: readonly FoundRule[], corrections: readonly Correction[]): RuleSuggestion[] {
   if (!rules.length || !corrections.length) return [];
   return store.db.transaction(() => {
-    const known = new Set(listReviewRules(store, at.projectId).map(({ body }) => bare(body)));
     const earlier = store.db.prepare('SELECT card_id, body, words FROM rule_suggestions WHERE project_id = ?').all(at.projectId) as Pick<Row, 'card_id' | 'body' | 'words'>[];
-    const added: string[] = [];
-    for (const { rule, words } of rules.slice(0, RULES_FOUND)) {
-      const proof = provenCorrection(words, corrections), quote = bare(words), body = bare(rule);
-      if (!proof || !body || rule.length > RULE_TEXT || !safe(rule) || !safe(words) || known.has(body)) continue;
-      if (earlier.some(item => bare(item.body) === body || item.card_id === at.cardId && (bare(item.words).includes(quote) || quote.includes(bare(item.words))))) continue;
-      const row = { id: randomUUID(), body: rule, words: clip(words, RULE_WORDS) };
+    const added: string[] = newRules(rules, corrections, listReviewRules(store, at.projectId), earlier.map(({ card_id, ...item }) => ({ ...item, elsewhere: card_id !== at.cardId }))).map(({ rule, words, proof }) => {
+      const id = randomUUID();
       store.db.prepare('INSERT INTO rule_suggestions (id, project_id, card_id, session_id, source, body, words, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(row.id, at.projectId, at.cardId, at.sessionId, proof.source, row.body, row.words, new Date().toISOString());
-      earlier.push({ card_id: at.cardId, body: row.body, words: row.words });
-      added.push(row.id);
-    }
-    const trim = store.db.prepare(`DELETE FROM rule_suggestions WHERE id IN (SELECT id FROM rule_suggestions WHERE project_id = ? AND (state = 'open') = ? ORDER BY rowid DESC LIMIT -1 OFFSET ?)`);
-    trim.run(at.projectId, 1, MOST_OPEN);
-    trim.run(at.projectId, 0, MOST_DECIDED);
+        .run(id, at.projectId, at.cardId, at.sessionId, proof.source, rule, words, new Date().toISOString());
+      return id;
+    });
+    trimSuggestions(store.db, 'rule_suggestions', 'project_id', at.projectId);
     return openRuleSuggestions(store, at.projectId).filter(({ id }) => added.includes(id));
   }).immediate();
 }

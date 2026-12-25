@@ -36,4 +36,6 @@ Branchloom glaubt dem Agenten nicht einfach. Stehen die genannten Worte nicht w�
 
 Vorschläge liegen nur auf diesem Gerät. In einem Projekt, das mit einem Team geteilt ist, entstehen auf diesem Weg keine.
 
+In einem gehosteten Teamprojekt entstehen sie im Team-Chat, sobald der Manager dort [mitliest](TEAM_SYNC.md#the-manager-reads-along). Korrigiert jemand ihn oder einen Agenten, steht der Vorschlag unter seiner Antwort, dazu unter **Entscheidungen** und bei den Projektregeln, mit dem Namen der Person und ihren Worten. Nur der Owner sieht ihn, auf seinem Gerät. Erst wenn er ihn übernimmt, speichert der Teamserver die Regel für die Agenten aller. Private Gespräche mit dem Manager im Teamprojekt ergeben keine Vorschläge.
+
 Branchloom erkennt nicht, ob sich zwei verschieden formulierte Regeln widersprechen oder dasselbe meinen. Ein älterer Teamserver nimmt Regeln noch nicht auf, sie bleiben dann auf dem Gerät des Owners. Die Regeln sind nicht Teil des reduzierten Projektpakets; für eine vollständige Sicherung muss der lokale Branchloom-Datenordner gesichert werden.

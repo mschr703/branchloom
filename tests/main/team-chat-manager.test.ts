@@ -3,12 +3,13 @@ import { expect, it, onTestFinished, vi } from 'vitest';
 import { DeviceManagerService } from '../../src/main/device-manager';
 import { StudioStore } from '../../src/main/store';
 import { restingColumn } from '../../src/main/team-chat-manager';
-import type { ChatTurn } from '../../src/main/team-chat-prompt';
+import { checkedChatTurn, type ChatTurn } from '../../src/main/team-chat-prompt';
 import type { TeamConnectionSecret } from '../../src/main/team-connection-store';
 import type { TeamRemoteClient } from '../../src/main/team-remote-client';
 import { deviceManagerErrors as errors } from '../../src/shared/device-manager';
 import { agentAnswer, agentPost, troubleText, withProof } from '../../src/shared/agent-post';
 import { managerPost, readCards, readManagerPost, withCards } from '../../src/shared/manager-post';
+import { AGENT_RULES, AGENT_RULES_CHANGED, type AgentRules, type AgentRulesChange } from '../../src/shared/team-agent-context';
 import type { TeamProjectMessage } from '../../src/shared/team-project-discussion';
 
 const says = (reply: string, more: Partial<ChatTurn> = {}): ChatTurn => ({ reply, basis: 'talk', citedCards: [], newCards: [], ...more });
@@ -27,6 +28,7 @@ function fixture() {
   const columns = [{ id: randomUUID(), name: 'To Do', startsAgent: false }, { id: randomUUID(), name: 'Executing', startsAgent: true }, { id: randomUUID(), name: 'Done', startsAgent: false }];
   const board = { projectPauseState: 'active', queueState: 'off', truncated: false, observedAt: new Date(now).toISOString(), columns, recentMemberRuns: [], cards: [] as { id: string; title: string; columnId: string; revision: number }[] };
   const messages: TeamProjectMessage[] = [], activity = { people: [] as { id: string; name: string; visibleForMs: number }[], manager: false };
+  const rules: AgentRules = { revision: 3, rules: [{ body: 'Preise in Cent.', enabled: true }, { body: 'Alt.', enabled: false }] };
   const commands = new Map<string, { body: string; answer: unknown }>();
   /** Like the real service: one command counts once, and a different one with the same number is refused. */
   const once = <T>(mutationId: string, body: unknown, work: () => T): T => {
@@ -53,6 +55,11 @@ function fixture() {
       board.cards.push(card);
       return { cardId: card.id, repeated: false };
     })),
+    agentRules: vi.fn(async (): Promise<AgentRules> => structuredClone(rules)),
+    setAgentRules: vi.fn(async (input: AgentRulesChange) => {
+      if (input.expectedRevision !== rules.revision) throw Error(AGENT_RULES_CHANGED);
+      return structuredClone(Object.assign(rules, { revision: rules.revision + 1, rules: input.rules }));
+    }),
     postProjectMessage: vi.fn(async (input: { body: string; mutationId: string }, _keep?: boolean) => once(input.mutationId, input.body, () => ({ message: say(memberId, input.body, { mutationId: input.mutationId }), repeated: false }))),
     listManagerQuestions: vi.fn(async ({ source }: { source: string }) => ({ items: messages.filter(message => message.id === source).map(message => ({ source: message, sourceDigest: 'd'.repeat(64), topicTitle: null, answer: messages.find(item => item.managerQuestionId === source) ?? null })) })),
     answerManagerQuestion: vi.fn(async (input: { body: string; mutationId: string; sourceMessageId: string }) => once(input.mutationId, input.body, () => ({ message: say(memberId, input.body, { mutationId: input.mutationId, managerQuestionId: input.sourceMessageId }), repeated: false }))),
@@ -68,9 +75,10 @@ function fixture() {
   store.db.prepare('INSERT INTO device_manager_profiles(scope, agent_id, revision) VALUES (?, ?, 1)').run((service as unknown as { key(scope: unknown): string }).key(scope), agentId);
   const look = async (times = 2, ms = 2_500) => { for (let i = 0; i < times; i++) { await service.teamChat.tick(); now += ms; } };
   const posts = () => messages.flatMap(message => { const post = readManagerPost(message.body); return post ? [{ ...readCards(post.text), agent: post.agent, reading: post.reading, message }] : []; });
-  return { scope, colleague, viewer, store, columns, board, messages, activity, remote, model, secret, project, say, look, posts, agentId,
+  return { scope, colleague, viewer, store, columns, board, messages, activity, rules, remote, model, secret, project, say, look, posts, agentId,
     on: () => service.teamChat.handle({ ...scope, action: 'on', agentId, language: 'de' }), off: () => service.teamChat.handle({ ...scope, action: 'off' }),
     status: () => service.teamChat.handle({ ...scope, action: 'status' }),
+    suggested: () => service.teamChat.ruleSuggestions(scope), decide: (choice: { id: string; accept: true; body?: string } | { id: string; accept: false }) => service.teamChat.decideRule({ ...scope, ...choice }),
     greet: (greeting: string) => service.teamChat.handle({ ...scope, action: 'on', agentId, language: 'de', greeting }),
     pause: () => { store.db.prepare('INSERT INTO projects (id, name, path, created_at) VALUES (?, ?, ?, ?)').run(projectId, 'Synthetic', 'synthetic', new Date(now).toISOString());
       store.db.prepare('INSERT INTO project_run_pauses(project_id, requested_at) VALUES (?, ?)').run(projectId, new Date(now).toISOString()); }, wait: (ms: number) => { now += ms; }, restart: () => { service.dispose(); service = start(); } };
@@ -372,4 +380,127 @@ it('puts new cards where no agent takes them by itself', () => {
   expect(restingColumn({ columns, queueState: 'off' })).toBe('t');
   expect(restingColumn({ columns, queueState: 'running' })).toBe('i');
   expect(restingColumn({ columns: [column('t', 'To Do', true), column('d', 'Fertig')] as never, queueState: 'off' })).toBeUndefined();
+});
+
+const correction = 'Nein, schreib Karten immer auf Deutsch.', german = { rule: 'Karten sind immer auf Deutsch.', words: 'schreib Karten immer auf Deutsch' };
+const suggesting = (suggestedRules = [german]) => says('Mache ich.', { suggestedRules });
+
+it('takes a correction in the chat as a draft of a rule that only the owner sees, with the answer it gives anyway', async () => {
+  const f = fixture();
+  await f.on();
+  f.model.mockResolvedValue(suggesting());
+  f.say(f.colleague, correction);
+  await f.look();
+  expect(f.model).toHaveBeenCalledOnce();
+  expect(f.model.mock.calls[0]![2]).toContain('put it into suggestedRules');
+  const [post] = f.posts();
+  expect(post!.message.body).not.toContain(german.rule);
+  expect(f.suggested()).toMatchObject([{ body: german.rule, words: german.words, source: 'manager', author: 'Nino', answer: post!.message.mutationId, projectId: f.scope.projectId, cardId: null }]);
+  expect(f.remote.setAgentRules).not.toHaveBeenCalled();
+  f.restart();
+  expect(f.suggested()).toHaveLength(1);
+});
+
+it('makes a rule for the whole team only of what the owner accepts, and shows nothing twice', async () => {
+  const f = fixture();
+  await f.on();
+  f.model.mockResolvedValue(suggesting([german, { rule: 'Preise in Cent.', words: 'schreib Karten immer auf Deutsch' }]));
+  f.say(f.scope.memberId, correction);
+  await f.look();
+  const [draft, ...more] = f.suggested();
+  // The team has the other one already.
+  expect(more).toEqual([]);
+  expect(draft).not.toHaveProperty('author');
+  await f.decide({ id: draft!.id, accept: true, body: ' Karten immer auf Deutsch. ' });
+  expect(f.remote.setAgentRules).toHaveBeenCalledExactlyOnceWith({ workspaceId: f.scope.workspaceId, projectId: f.scope.projectId, expectedMemberId: f.scope.memberId, expectedRevision: 3,
+    rules: [{ body: 'Karten immer auf Deutsch.', enabled: true }, { body: 'Preise in Cent.', enabled: true }, { body: 'Alt.', enabled: false }] });
+  expect(f.suggested()).toEqual([]);
+  await expect(f.decide({ id: draft!.id, accept: true })).rejects.toThrow('Dieser Vorschlag ist nicht mehr offen.');
+  f.model.mockResolvedValue(suggesting([{ rule: 'Bilder nur als PNG.', words: 'Bilder bitte nur als PNG' }]));
+  for (const _ of [1, 2]) {
+    f.say(f.colleague, 'Bilder bitte nur als PNG.');
+    await f.look();
+    for (const { id } of f.suggested()) await f.decide({ id, accept: false });
+  }
+  expect(f.posts()).toHaveLength(3);
+  expect(f.store.db.prepare("SELECT body, state FROM team_rule_suggestions ORDER BY rowid").all()).toEqual([{ body: german.rule, state: 'accepted' }, { body: 'Bilder nur als PNG.', state: 'dismissed' }]);
+  expect(f.remote.setAgentRules).toHaveBeenCalledOnce();
+});
+
+it('keeps the draft when the team server does not take the rule, and switches a rule on that was only switched off', async () => {
+  const f = fixture();
+  await f.on();
+  f.model.mockResolvedValue(suggesting());
+  f.say(f.colleague, correction);
+  await f.look();
+  const [draft] = f.suggested();
+  f.remote.setAgentRules.mockRejectedValueOnce(Error(AGENT_RULES_CHANGED));
+  await expect(f.decide({ id: draft!.id, accept: true })).rejects.toThrow(AGENT_RULES_CHANGED);
+  const kept = [...f.rules.rules];
+  f.rules.rules = Array.from({ length: AGENT_RULES }, (_, index) => ({ body: `Regel ${index}`, enabled: true }));
+  await expect(f.decide({ id: draft!.id, accept: true })).rejects.toThrow('Maximal 30 Projektregeln.');
+  expect(f.suggested()).toHaveLength(1);
+  f.rules.rules = kept;
+  await f.decide({ id: draft!.id, accept: true, body: 'Alt.' });
+  expect(f.rules.rules).toEqual([{ body: 'Preise in Cent.', enabled: true }, { body: 'Alt.', enabled: true }]);
+  expect(f.suggested()).toEqual([]);
+});
+
+it('does not lose an answer over a broken rule, and reads at most two', () => {
+  const answer = { reply: 'Mache ich.', basis: 'talk', citedCards: [], newCards: [] };
+  for (const suggestedRules of [undefined, null, 'x', [], [null], [{ rule: 3, words: 4 }], [{ rule: 'Ohne Beleg.' }]]) expect(checkedChatTurn({ ...answer, suggestedRules })).toEqual(answer);
+  expect(checkedChatTurn({ ...answer, suggestedRules: [null, german, { ...german, rule: 'Noch eine.' }] })).toEqual({ ...answer, suggestedRules: [german] });
+});
+
+it('suggests nothing that rests on words nobody wrote just now, holds a secret or belongs to no answer', async () => {
+  const f = fixture();
+  await f.on();
+  f.say(f.colleague, 'Der Entwurf ist auf Englisch.');
+  await f.look();
+  const wrong = [{ rule: 'Alles auf Englisch.', words: 'Der Entwurf ist auf Englisch' }, { rule: 'Immer ghp_' + 'a'.repeat(36), words: 'Welche Karte ist' }];
+  for (const rules of wrong.map(rule => [rule])) {
+    f.model.mockResolvedValue(suggesting(rules));
+    f.say(f.colleague, 'Welche Karte ist die nächste?');
+    await f.look();
+  }
+  expect(f.posts()).toHaveLength(1 + wrong.length);
+  f.model.mockResolvedValue(says('', { suggestedRules: [german] }));
+  f.say(f.colleague, correction);
+  await f.look();
+  expect(f.suggested()).toEqual([]);
+});
+
+it('suggests nothing where the owner could not make a rule of it', async () => {
+  const f = fixture();
+  await f.on();
+  f.model.mockResolvedValue(suggesting());
+  f.remote.agentRules.mockRejectedValue(Error('Dieser Teamserver kann das noch nicht.'));
+  f.say(f.colleague, correction);
+  await f.look();
+  expect(f.posts()).toHaveLength(1);
+  expect(f.model.mock.calls[0]![2]).toContain('Leave suggestedRules empty.');
+  f.remote.agentRules.mockResolvedValue(structuredClone(f.rules));
+  // The deputy answers for the owner, but only the owner changes the rules.
+  const members = await f.remote.projectMembers();
+  f.remote.projectMembers.mockResolvedValue(members.map(member => member.id === f.scope.memberId ? { ...member, role: 'admin' } : member));
+  f.say(f.colleague, correction);
+  await f.look();
+  expect(f.posts()).toHaveLength(2);
+  expect(f.model.mock.calls[1]![2]).toContain('Leave suggestedRules empty.');
+  expect(f.suggested()).toEqual([]);
+});
+
+it('follows the rules of the team itself, but only where everybody who reads the chat may read them', async () => {
+  const f = fixture();
+  await f.on();
+  f.say(f.colleague, wish);
+  await f.look();
+  // Vera reads the chat, but may not start agents and therefore not read the rules.
+  expect(f.model.mock.calls[0]![2]).not.toContain('Preise in Cent.');
+  const members = await f.remote.projectMembers();
+  f.remote.projectMembers.mockResolvedValue(members.map(member => ({ ...member, canStartAgent: true })));
+  f.say(f.colleague, wish);
+  await f.look();
+  expect(f.model.mock.calls[1]![2]).toContain('Project rules of the team:\n- Preise in Cent.');
+  expect(f.model.mock.calls[1]![2]).not.toContain('- Alt.');
 });

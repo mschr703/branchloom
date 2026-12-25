@@ -186,6 +186,19 @@ it('shows waiting results neither to a colleague nor where the team runs on this
   expect(here.host.querySelector('[data-testid="target"]')).not.toBeNull(); expect(here.host.querySelector('.team-waiting-results')).toBeNull();
 });
 
+it('puts rules that rest on a correction in the team chat before the owner alone', async () => {
+  const suggested = [{ id: 's1', projectId: scope.projectId, cardId: null, cardTitle: null, source: 'manager', body: 'Prices are in euros.', words: 'prices in euros please', author: 'Noa', answer: 'a1', createdAt: board.observedAt }];
+  for (const role of ['owner', 'admin'] as const) {
+    const v = setup(role), teamRuleSuggestions = vi.fn(async () => suggested);
+    v.hostedTeamProject.mockResolvedValue(null);
+    vi.stubGlobal('studio', { ...window.studio, teamRuleSuggestions });
+    await v.render(<TeamWorkspaceView {...scope} area="reviews" />);
+    expect(v.host.querySelector('[data-testid="target"]')).not.toBeNull();
+    expect(v.host.querySelector('.rule-suggestions')?.textContent?.includes('Prices are in euros.') ?? false).toBe(role === 'owner');
+    expect(teamRuleSuggestions.mock.calls).toEqual(role === 'owner' ? [[{ ...scope, memberId: 'member' }]] : []);
+  }
+});
+
 it('binds plan reviews to the selected workspace and project, ignoring a stale link to another team', async () => {
   const v = setup();
   const open = vi.fn();

@@ -19,3 +19,4 @@
   .rule-suggestions li { grid-template-columns: minmax(0, 1fr); }
   .rule-suggestions li > .rule-suggestion-actions { grid-column: 1; grid-row: auto; margin-top: 6px; }
 }
+.team-discussion-entry > .rule-suggestions { margin: 8px 0 4px; }

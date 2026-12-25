@@ -3,6 +3,7 @@ import { AGENT_CONTEXT_WITHHELD, AGENT_RULE_LENGTH, AGENT_RULES, type AgentRule,
 import { TASK_RULES } from '../../shared/team-card-task';
 import { failureText } from '../failure-text';
 import { useAgentContextText } from './agent-context-language';
+import { RULES_CHANGED, RuleSuggestions } from './RuleSuggestions';
 import './review-rules.css';
 
 /** The rules of a hosted project. Its agents run on the devices of the members, so the team server keeps the rules for all of them. */
@@ -23,6 +24,12 @@ export function TeamProjectRules({ workspaceId, projectId, expectedMemberId, can
       (reason) => { if (own === turn.current) { setError(t.message(reason)); setOutdated(true); } });
     return () => { turn.current += 1; };
   }, [key, refresh, round]);
+  useEffect(() => {
+    // The owner can also accept a suggestion in the chat.
+    const again = () => setRound((value) => value + 1);
+    window.addEventListener(RULES_CHANGED, again);
+    return () => window.removeEventListener(RULES_CHANGED, again);
+  }, []);
   const unsaved = open !== null && draft.trim() !== '' && draft !== open;
   useEffect(() => { onEditing(unsaved); }, [unsaved]);
   useEffect(() => () => onEditing(false), []);
@@ -61,6 +68,7 @@ export function TeamProjectRules({ workspaceId, projectId, expectedMemberId, can
       {on.length > TASK_RULES && <p>{t('Agenten bekommen die ersten {0} eingeschalteten Regeln.', TASK_RULES)}</p>}</div>
       {canChange && <span>{rules.length} / {AGENT_RULES}</span>}</div>
     {failure}
+    {canChange && <RuleSuggestions projectId={projectId} team={{ workspaceId, projectId, memberId: expectedMemberId }} />}
     {canChange && (open === '' ? <div className="review-rules-list">{form}</div>
       : rules.length < AGENT_RULES && <button type="button" className="secondary-button" disabled={busy} onClick={() => edit('')}>{t('Regel hinzufügen')}</button>)}
     {rules.length > 0 && <ul className="review-rules-list">{(canChange ? rules : on).map((rule) => <li key={rule.body}>

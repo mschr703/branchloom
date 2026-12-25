@@ -38,6 +38,7 @@ function fixture() {
       return { message: sent.get(mutationId), repeated: false };
     }),
     listManagerQuestions: vi.fn(async () => ({ items: [] })), answerManagerQuestion: vi.fn(),
+    agentRules: vi.fn(async () => ({ revision: 0, rules: [] })), setAgentRules: vi.fn(),
   };
   const agent = store.agents().find(item => item.kind === 'claude')!, asked: string[] = [];
   const silence: ChatTurn = { reply: '', basis: 'talk', citedCards: [], newCards: [] };

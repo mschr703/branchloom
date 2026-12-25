@@ -30,6 +30,7 @@ import { useTeamNews } from '../team-news';
 import { MentionList, useMentionList, useTeamPeople, type TeamPerson } from './TeamMentions';
 import type { ResultWay } from '../chat-card-state';
 import { AgentTrouble, AgentWords, ChatCards, ownRunOf, useChatBoard, type OpenChatCard } from './ChatCards';
+import { RuleSuggestions } from './RuleSuggestions';
 import { TeamChatWatch } from './TeamChatWatch';
 import { TeamChatManagerProblem, TeamChatManagerSetup, useTeamChatManager } from './TeamChatManagerControl';
 import { chatManagerText } from './team-chat-manager-language';
@@ -349,6 +350,14 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
   const ownerAway = useMemberAway(owner?.id, viewers) && hosted && !managerRole;
   const later = ownerAway && owner ? along('{0} ist gerade nicht hier. Die Antwort kann später kommen.', owner.name) : '';
   const last = messages.at(-1), unheard = last?.authorId === memberId && (reads || isManagerQuestion(last.body)) && !readAgentAnswer(last.body);
+  /** Answers with a rule read out of a correction. They stay listed, so that what a decision did can still be read below them. */
+  const [learned, setLearned] = useState<ReadonlySet<string>>(new Set());
+  useEffect(() => {
+    if (!answersHere || topicCardId || loading) return;
+    let current = true;
+    void window.studio.teamRuleSuggestions?.({ workspaceId, projectId, memberId }).then(found => { if (current && found.length) setLearned(old => new Set([...old, ...found.map(({ answer }) => answer!)])); }, () => undefined);
+    return () => { current = false; };
+  }, [answersHere, topicCardId, loading, workspaceId, projectId, memberId, last?.id]);
   /** Agents only speak in the general channel, where their cards come from. */
   const agentTalk = agentVoices(topicCardId ? [] : messages), troubles = agentTroubles(topicCardId ? [] : messages);
   /** The newest message that names cards. A board from before it cannot know them. */
@@ -1093,7 +1102,8 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
           <time dateTime={entry.message.createdAt} title={new Date(entry.time).toLocaleString(languageLocale(language))}>
             {clock(entry.time, language, compact)}</time></div>
           {voice ? <>{voice.text && <p dir="auto"><ModelAnswerText text={voice.text} /></p>}
-            {voice.cards.length > 0 && <ChatCards cards={voice.cards} at={entry.time} from={chatBoard} canStart={canPost && canUseDescriptions} onOpenCard={onOpenCard} onAnswer={canPost && !answering ? answerAgent : undefined} />}</>
+            {voice.cards.length > 0 && <ChatCards cards={voice.cards} at={entry.time} from={chatBoard} canStart={canPost && canUseDescriptions} onOpenCard={onOpenCard} onAnswer={canPost && !answering ? answerAgent : undefined} />}
+            {learned.has(entry.message.mutationId) && <RuleSuggestions projectId={projectId} team={{ workspaceId, projectId, memberId }} answer={entry.message.mutationId} />}</>
             : agent ? <>{endsRun(agent.kind) ? <AgentWords voice={{ post: { ...agent, kind: agent.kind, id: entry.id, by: entry.message.authorName, byId: entry.message.authorId, at: entry.time } }}
                 own={entry.message.authorId === memberId && agentTalk.get(agent.card.id)?.post.id === entry.id ? ownRunOf(chatBoard.own, agent.card) : undefined} />
                 : <AgentTrouble post={agent} at={entry.time} own={entry.message.authorId === memberId && troubles.get(agent.card.id)?.id === entry.id ? chatBoard.stuck.find(run => run.cardId.startsWith(agent.card.id)) : undefined} />}

@@ -481,3 +481,24 @@ it('says why the program of an agent never began', async () => {
   await f.press('Starten: Preis anzeigen');
   await f.settle(() => f.host.querySelector('.chat-card-failure')?.textContent!.includes('Claude Code wurde nicht gefunden.'));
 });
+
+it('shows a rule out of a correction below the answer of the manager, only to the owner', async () => {
+  const messages = [message('nino', 'Nein, schreib Karten immer auf Deutsch.'), answer('mara', 'Mache ich.'), message('nino', 'Danke.'), answer('mara', 'Gern.')];
+  const draft = { id: 's1', projectId, body: 'Karten sind immer auf Deutsch.', words: 'schreib Karten immer auf Deutsch', source: 'manager', cardId: null, cardTitle: null, createdAt: observedAt, author: 'Nino', answer: messages[1]!.mutationId };
+  let open = [draft];
+  const teamRuleSuggestions = vi.fn(async () => open), decideTeamRuleSuggestion = vi.fn(async () => { open = []; return null; });
+  const colleague = await show(messages, { me: 'nino', api: { teamRuleSuggestions, decideTeamRuleSuggestion } });
+  await colleague.settle(() => colleague.host.textContent!.includes('Gern.'));
+  expect(colleague.host.querySelector('.rule-suggestions')).toBeNull();
+  expect(teamRuleSuggestions).not.toHaveBeenCalled();
+  await close!();
+  const f = await show(messages, { view: { state: 'reading', agentId: 'claude', since: '2026-12-24T07:00:00.000Z' }, api: { teamRuleSuggestions, decideTeamRuleSuggestion } });
+  await f.settle(() => f.host.querySelector('.rule-suggestions li'));
+  expect(f.host.querySelectorAll('.rule-suggestions')).toHaveLength(1);
+  expect(f.host.querySelector('.rule-suggestions')!.closest('.team-manager-reply')!.textContent).toContain('Mache ich.');
+  await f.press('Übernehmen');
+  expect(decideTeamRuleSuggestion).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId, memberId: 'mara', id: 's1', accept: true });
+  // What it does now stays to be read after the draft is gone.
+  await f.settle(() => f.host.querySelector('.rule-suggestion-kept'));
+  expect(f.host.querySelector('.rule-suggestions li')).toBeNull();
+});

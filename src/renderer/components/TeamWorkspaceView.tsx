@@ -36,6 +36,7 @@ import { TeamMemberProviders } from './TeamMemberProviders';
 import { TeamAgentSetupPanel, TeamAgentStartControl } from './TeamAgentSetupPanel';
 import { TeamMemberReviewInbox } from './TeamMemberReviewInbox';
 import { TeamWaitingResults } from './TeamWaitingResults';
+import { RuleSuggestions } from './RuleSuggestions';
 import { TeamManagerAttention } from './TeamManagerAttention';
 import { codeLimitFor } from '../team-code-limit';
 import { TeamProjectActivity } from './TeamProjectActivity';
@@ -746,6 +747,7 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
       <TeamPlanRequestInbox {...scoped} board={board} canDecide={selectedProject.canAcceptPlan} focusRequestId={requestId} onOpenNode={openNode} />
       <TeamPlanBundleInbox {...scoped} board={board} canDecide={selectedProject.canAcceptPlan} focusRequestId={requestId} onOpenNode={openNode} />
       {hosted && <TeamMemberReviewInbox hosted={hosted} board={board} />}
+      {owner && memberId && <RuleSuggestions projectId={projectId} team={{ workspaceId, projectId, memberId }} />}
     </>}</DecisionParts>
   </div>;
 
