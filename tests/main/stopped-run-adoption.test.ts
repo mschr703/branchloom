@@ -63,6 +63,23 @@ describe('what a run left that did not come to its end', () => {
     expect(git(repo, 'show', 'HEAD:page.txt')).toBe('page.txt');
   });
 
+  it.each([['nothing', false], ['half a change', true]])('goes in when the second run in the folder of the card was stopped and left %s', (_, touched) => {
+    // An agent that may not commit leaves its finished work open. Both runs work in the same folder.
+    const path = run(cardId, 'exited', folder => writeFileSync(join(folder, 'page.txt'), 'the page\n'));
+    run(cardId, 'stopped', folder => { if (touched) writeFileSync(join(folder, 'more.txt'), 'half\n'); });
+    expect(store.db.prepare('SELECT state, worktree_path AS path FROM sessions WHERE card_id = ? ORDER BY rowid').all(cardId))
+      .toEqual([{ state: 'exited', path }, { state: 'stopped', path }]);
+    const seen = previewCardDiff(store, cardId)!;
+    expect(seen.files.map(file => file.path).sort()).toEqual(touched ? ['more.txt', 'page.txt'] : ['page.txt']);
+    expect(() => saveCardWork(store, { cardId })).toThrow('must finish successfully');
+    expect(saveCardWork(store, { cardId, fingerprint: seen.fingerprint })).toMatchObject({ saved: true, same: true });
+    expect(ready()).toBe('ready');
+    expect(integrationEvidence(store, cardId).lastRun).toBe('stopped');
+    expect(() => approveIntegration(store, { cardId, confirm: true })).toThrow(LOOK);
+    expect(approveIntegration(store, { cardId, confirm: true, lastRun: 'stopped' }).state).toBe('integrated');
+    expect(git(repo, 'show', 'HEAD:page.txt')).toBe('the page');
+  });
+
   it('asks again when the run was started and stopped only after the look', () => {
     finish(cardId, 'page.txt');
     expect(ready()).toBe('ready');
