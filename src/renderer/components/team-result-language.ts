@@ -21,6 +21,8 @@ export const teamResultText = phraseBook({
   'Am einfachsten: nicht übernehmen und die Karte vom neuen Stand aus noch einmal laufen lassen.': ['The easiest way: do not adopt it and run the card again from the new state.', 'Le plus simple : ne pas l’intégrer et relancer la carte à partir du nouvel état.', '最简单的办法：不集成，让卡片从新的状态重新运行。', 'Проще всего: не переносить и запустить карточку ещё раз с нового состояния.'],
   'Nicht übernehmen': ['Do not adopt', 'Ne pas intégrer', '不集成', 'Не переносить'],
   'Nicht übernommen. {0} sieht das an der Karte.': ['Not adopted. {0} sees that at the card.', 'Non intégré. {0} le voit sur la carte.', '未集成。{0} 会在卡片上看到。', 'Не перенесено. {0} увидит это в карточке.'],
+  // {0} is a number of days with its word.
+  'Du kannst es noch {0} übernehmen, dann löscht der Teamserver es.': ['You can still adopt it for {0}, then the team server deletes it.', 'Vous pouvez encore l’intégrer pendant {0}, puis le serveur d’équipe le supprimera.', '{0}内仍可集成，之后团队服务器会将其删除。', 'Его ещё можно перенести ({0}), затем сервер команды его удалит.'],
   'Doch übernehmen': ['Adopt after all', 'Intégrer quand même', '还是集成', 'Всё-таки перенести'],
   '{0} sieht das jetzt an der Karte.': ['{0} now sees that at the card.', '{0} le voit maintenant sur la carte.', '{0} 现在会在卡片上看到。', '{0} теперь видит это в карточке.'],
   '{0} erfährt es, sobald der Teamserver wieder erreichbar ist.': ['{0} hears about it once the team server is reachable again.', '{0} l’apprendra dès que le serveur d’équipe sera de nouveau joignable.', '团队服务器恢复连接后，{0} 就会知道。', '{0} узнает об этом, когда сервер команды снова будет доступен.'],

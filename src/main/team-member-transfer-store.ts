@@ -90,10 +90,14 @@ function checkedManifest(value: unknown): MemberTransferManifest {
   };
 }
 
-/** Every confirmed package as the database names it, for offline copies. The caller compares the files. */
+const CLEANING = 'team_member_result_cleaning';
+const has = (db: Database.Database, table: string) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table);
+
+/** Every confirmed package as the database names it, for offline copies. The caller compares the files. One that was deleted on purpose is not asked for. */
 export function confirmedMemberTransfers(db: Database.Database): Array<{ file: string; bytes: number; sha256: string }> {
-  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'team_member_result_transfers'").get()) return [];
-  const rows = db.prepare('SELECT transfer_id, manifest_json, manifest_hash FROM team_member_result_transfers ORDER BY transfer_id')
+  if (!has(db, 'team_member_result_transfers')) return [];
+  const kept = has(db, CLEANING) ? `WHERE transfer_id NOT IN (SELECT transfer_id FROM ${CLEANING} WHERE removed_at IS NOT NULL)` : '';
+  const rows = db.prepare(`SELECT transfer_id, manifest_json, manifest_hash FROM team_member_result_transfers ${kept} ORDER BY transfer_id`)
     .all() as Array<{ transfer_id: string; manifest_json: string; manifest_hash: string }>;
   return rows.map((row) => {
     const manifest = checkedManifest(JSON.parse(row.manifest_json) as unknown);
@@ -151,6 +155,11 @@ export class TeamMemberTransferStore {
       transfer_id TEXT PRIMARY KEY, manifest_json TEXT NOT NULL, manifest_hash TEXT NOT NULL,
       received_at TEXT NOT NULL
     )`);
+    // How long the service kept a decided package, and when it deleted the file on purpose. Without that note a file that is gone is lost.
+    db.exec(`CREATE TABLE IF NOT EXISTS ${CLEANING} (
+      transfer_id TEXT PRIMARY KEY REFERENCES team_member_result_transfers(transfer_id) ON DELETE CASCADE,
+      decided_at TEXT NOT NULL, kept_ms INTEGER NOT NULL, removed_at TEXT
+    )`);
   }
 
   private file(transferId: string): string {
@@ -192,10 +201,26 @@ export class TeamMemberTransferStore {
       .get(transferId) as TransferRow | undefined;
   }
 
+  /** The package was deleted on purpose some time after the decision. */
+  removed(transferId: string): boolean {
+    return !!this.db.prepare(`SELECT 1 FROM ${CLEANING} WHERE transfer_id = ? AND removed_at IS NOT NULL`).get(transferId);
+  }
+
+  /** Deletes the files of all packages that are noted as removed. One that cannot be deleted now is left to the next pass. */
+  deleteRemoved(): void {
+    for (const name of readdirSync(this.directory)) {
+      const id = /^([0-9a-f-]{36})\.bundle$/.exec(name)?.[1];
+      if (!id || !UUID.test(id) || !this.removed(id)) continue;
+      try { rmSync(this.file(id), { force: true }); } catch { /* Somebody may still be reading it. */ }
+    }
+  }
+
   private checkedReceipt(row: TransferRow, transferId: string, verifyHash = true): MemberTransferReceipt {
     const manifest = checkedManifest(JSON.parse(row.manifest_json) as unknown);
     if (manifest.transferId !== transferId || digest(JSON.stringify(manifest)) !== row.manifest_hash ||
       !Number.isFinite(Date.parse(row.received_at))) throw new Error('Quarantined member result receipt is invalid.');
+    // The receipt outlives the package.
+    if (this.removed(transferId)) return { manifest, state: 'quarantined', receivedAt: row.received_at };
     // Inbox discovery is metadata-only: hashing 50 * 32 MiB synchronously would
     // block the coordinator. Explicit receipt lookup and import still rehash.
     if (verifyHash) this.checkedFile(this.file(transferId), manifest.bundleBytes, manifest.bundleSha256);
@@ -225,17 +250,18 @@ export class TeamMemberTransferStore {
   }
 
   /** One receipt for a list. A package that is gone is named instead of hiding all the others. */
-  listed(transferId: string): MemberTransferReceipt & { missing?: true } {
+  listed(transferId: string): MemberTransferReceipt & { missing?: true; removed?: true } {
     const row = this.row(transferId);
     if (!row) throw new Error('Invalid member transfer id.');
     const manifest = checkedManifest(JSON.parse(row.manifest_json) as unknown), receipt = { manifest, state: 'quarantined' as const, receivedAt: row.received_at };
+    if (this.removed(transferId)) return { ...receipt, missing: true, removed: true };
     try { return this.checkedReceipt(row, transferId, false); } catch { return { ...receipt, missing: true }; }
   }
 
   /** Trusted host-only consumer for a later, explicitly authorized isolated import. */
   bundleForImport(transferId: string): { receipt: MemberTransferReceipt; path: string } | null {
     const receipt = this.receipt(transferId);
-    return receipt ? { receipt, path: this.file(receipt.manifest.transferId) } : null;
+    return receipt && !this.removed(receipt.manifest.transferId) ? { receipt, path: this.file(receipt.manifest.transferId) } : null;
   }
 
   /** Idempotent exact receipt. Changed bytes or metadata under one ID are rejected. */

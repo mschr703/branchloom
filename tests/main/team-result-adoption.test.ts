@@ -234,6 +234,22 @@ it('leaves no copy behind after a decision, and a declined result can still be a
   expect(f.head()).toBe(head); expect(copies()).toEqual([]); expect(f.results[0]!.decision).toBe('adopted');
 });
 
+it('finishes an adoption although the server deletes the package meanwhile', async () => {
+  const f = await team(), { target } = await f.handOver({ 'game.txt': lines({ 3: 'Nino' }) });
+  await f.adoption.decline(target);
+  // Looking at it again brings the package to this device, so nothing is missing for the click that follows.
+  const { token } = await f.adoption.look(target);
+  Object.assign(f.results[0]!, { missing: true, removed: true });
+  f.state.offline = true;
+  expect(await f.adoption.adopt({ ...target, token, confirm: true, untested: true })).toMatchObject({ branch: 'main', told: false });
+  // The project has the work, but the server still thinks it was declined. The next look needs no package to correct that.
+  f.state.offline = false;
+  expect(f.results[0]!.decision).toBe('declined');
+  expect(await f.adoption.look(target)).toMatchObject({ adopted: true });
+  expect(f.results[0]!.decision).toBe('adopted');
+  expect(f.remote.memberResultPackage).toHaveBeenCalledTimes(1);
+});
+
 it('adopts an own run straight from its folder', async () => {
   const f = await team(), { target, head } = f.ownRun({ 'new.txt': 'mine\n' }), look = await f.adoption.look(target);
   expect(look).toMatchObject({ adopted: false, conflicts: [], blocker: null, files: [{ path: 'new.txt' }] });

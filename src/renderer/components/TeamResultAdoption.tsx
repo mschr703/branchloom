@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Check, GitMerge } from 'lucide-react';
-import type { CardResult } from '../../main/team-member-results';
+import type { CardResult, MemberResult } from '../../main/team-member-results';
 import type { CardDiffView, ExpandCardDiff } from '../../shared/diff-review';
 import type { TeamResultLook, TeamResultTarget, TeamResultTest } from '../../shared/team-result-adoption';
 import { failureText } from '../failure-text';
+import { languageLocale } from '../language';
 import { useUiLanguage } from '../ui-language';
 import { obstacleOf } from '../use-adoption';
 import { adoptionText } from './adoption-language';
@@ -94,6 +95,16 @@ export function TeamResultAdoption({ target, name, declined, active, offline, on
     return () => { current = false; };
   }, [adopted, target]);
 
+  /** Whether the server still has a declined result, and for how many days. */
+  const [kept, setKept] = useState<Pick<MemberResult, 'removed' | 'daysLeft'>>();
+  useEffect(() => {
+    if (step !== 'declined' || !seen) return;
+    let current = true;
+    void window.studio.teamResults(scope).then(results => { if (current) setKept(results.find(({ manifest }) => manifest.transferId === target.transferId)); })
+      .catch(() => { /* Nobody knows a time, so none is named. */ });
+    return () => { current = false; };
+  }, [step, seen, target]);
+
   const busy = busySteps.includes(step);
   useEffect(() => {
     setAnswerable(false);
@@ -145,7 +156,14 @@ export function TeamResultAdoption({ target, name, declined, active, offline, on
   const otherTest = <OtherTest onSave={script => void run('loading', async () => { await window.studio.setTeamResultTestScript({ target, script }); testNext.current = true; again(); })} />;
   let text: ReactNode, note: ReactNode, warning: ReactNode, buttons: ReactNode, more: ReactNode, alert = false, wrong = false, refusable = false;
 
-  if (step === 'declined') { text = name === null ? a('openProject') : t('Nicht übernommen. {0} sieht das an der Karte.', name); buttons = other(t('Doch übernehmen'), again); }
+  if (step === 'declined') {
+    text = name === null ? a('openProject') : t('Nicht übernommen. {0} sieht das an der Karte.', name);
+    if (kept?.removed) note = t.message('The team server no longer has this result.');
+    else {
+      if (kept?.daysLeft) note = t('Du kannst es noch {0} übernehmen, dann löscht der Teamserver es.', new Intl.NumberFormat(languageLocale(language), { style: 'unit', unit: 'day', unitDisplay: 'long' }).format(kept.daysLeft));
+      buttons = other(t('Doch übernehmen'), again);
+    }
+  }
   else if (step === 'done') {
     text = <span className="adoption-done"><Check size={16} aria-hidden />{a('adopted', branch)}</span>;
     note = [name !== null && (told ? t('{0} sieht das jetzt an der Karte.', name) : t('{0} erfährt es, sobald der Teamserver wieder erreichbar ist.', name)),

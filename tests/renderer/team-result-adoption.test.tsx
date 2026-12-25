@@ -19,7 +19,7 @@ let host: HTMLElement, root: Root, studio: Record<string, ReturnType<typeof vi.f
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   localStorage.clear();
-  studio = { openTeamResult: vi.fn(async () => look()), expandTeamResult: vi.fn(), picturesOfTeamResult: vi.fn(async () => []), testTeamResult: vi.fn(async () => tested('passed')), stopTeamResultTest: vi.fn(async () => undefined), setTeamResultTestScript: vi.fn(async () => undefined),
+  studio = { openTeamResult: vi.fn(async () => look()), expandTeamResult: vi.fn(), picturesOfTeamResult: vi.fn(async () => []), teamResults: vi.fn(async () => []), testTeamResult: vi.fn(async () => tested('passed')), stopTeamResultTest: vi.fn(async () => undefined), setTeamResultTestScript: vi.fn(async () => undefined),
     adoptTeamResult: vi.fn(async () => ({ branch: 'main', commit: commit('c'), told: true })), declineTeamResult: vi.fn(async () => undefined), chooseTeamAgentFolder: vi.fn(async () => ({})),
     teamAgentSetup: vi.fn(async () => ({ kind: 'commit', canManage: true, commit: commit('a'), revision: 1, checkoutPath: '/project', localCommit: commit('c'), ready: true })),
     shareTeamProjectState: vi.fn(async () => ({ kind: 'commit', canManage: true, commit: commit('c'), revision: 2, checkoutPath: '/project', localCommit: commit('c'), ready: true })) };
@@ -31,6 +31,7 @@ afterEach(async () => { await act(async () => root.unmount()); host.remove(); })
 const decided = vi.fn();
 const show = (props: Partial<Parameters<typeof TeamResultAdoption>[0]> = {}) => act(async () => root.render(<UiLanguageContext value="de">
   <TeamResultAdoption target={target} name="Nino" declined={false} active offline={false} onDecided={decided} {...props} /></UiLanguageContext>));
+const handedOver = (change: Record<string, unknown>) => { studio.teamResults = vi.fn(async () => [{ manifest: { transferId: id(8) }, daysLeft: 3 }, { manifest: { transferId: target.transferId }, decision: 'declined', ...change }]); };
 const button = (text: string) => [...host.querySelectorAll('button')].find(item => item.textContent === text);
 /** A question may only be answered once somebody could read it. */
 const press = async (text: string) => { await vi.waitFor(() => expect(button(text)?.disabled).toBe(false)); await act(async () => button(text)!.click()); };
@@ -52,6 +53,29 @@ it('fetches nothing before somebody looks, then brings the result into the proje
   expect(studio.adoptTeamResult).toHaveBeenCalledExactlyOnceWith({ ...target, token: 'one', confirm: true });
   expect(said()).toContain('Ins Projekt übernommen'); expect(said()).toContain('Nino sieht das jetzt an der Karte.');
   expect(decided).toHaveBeenCalled();
+});
+
+it('says how long a declined result can still be adopted', async () => {
+  handedOver({ daysLeft: 12 }); await show({ declined: true });
+  expect(studio.teamResults).toHaveBeenCalledExactlyOnceWith(scope);
+  expect(said()).toBe('Nicht übernommen. Nino sieht das an der Karte.Du kannst es noch 12 Tage übernehmen, dann löscht der Teamserver es.');
+  await act(async () => root.unmount()); root = createRoot(host);
+  handedOver({ daysLeft: 1 }); await show({ declined: true });
+  expect(said()).toContain('noch 1 Tag übernehmen');
+});
+
+it('offers nothing any more once the server deleted a declined result', async () => {
+  handedOver({ missing: true, removed: true }); await show({ declined: true });
+  expect(said()).toBe('Nicht übernommen. Nino sieht das an der Karte.Dieses Ergebnis liegt nicht mehr auf dem Teamserver.');
+  expect(button('Doch übernehmen')).toBeUndefined();
+});
+
+it('names no time while nobody knows one', async () => {
+  handedOver({}); await show({ declined: true });
+  expect(said()).toBe('Nicht übernommen. Nino sieht das an der Karte.'); expect(button('Doch übernehmen')).toBeDefined();
+  await act(async () => root.unmount()); root = createRoot(host);
+  studio.teamResults = vi.fn(async () => { throw failure('offline'); }); await show({ declined: true });
+  expect(said()).toBe('Nicht übernommen. Nino sieht das an der Karte.'); expect(button('Doch übernehmen')).toBeDefined();
 });
 
 it('offers the new state to everybody after the adoption', async () => {

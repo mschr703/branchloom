@@ -5,7 +5,7 @@ import { repositoryChanged, repositoryRequired, type RunRepository } from './pro
 import type { Change as RepositoryChange } from './project-repository-data';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { randomBytes } from 'node:crypto';
-import { createReadStream } from 'node:fs';
+import { createReadStream, openSync } from 'node:fs';
 import { profileBodyLimit, profileChanged, profileTaken } from '../shared/team-profile';
 import { teamProfile, saveTeamProfile } from './team-profile';
 import { sharedProjectTitle, teamProjectProfile } from './team-project-profile';
@@ -16,6 +16,7 @@ import { teamExtensions } from './team-extensions';
 import { projectProfileTaken, projectProfileConflict } from '../shared/team-project-profile';
 import type { AddressInfo } from 'node:net';
 import { dirname } from 'node:path';
+import { pipeline } from 'node:stream';
 import type { StudioStore } from './store';
 import type { CardPriority } from '../shared/types';
 import { isTeamPresenceView, type TeamPresenceMember, type TeamPresenceView } from '../shared/team-presence';
@@ -144,6 +145,7 @@ import { executePlanner, type PlannerExecutor } from './workflow-planner';
 import type { TeamPlanBundleInput, TeamWhiteboardMove, TeamWhiteboardMutationResult, TeamWhiteboardOperation, TeamWhiteboardSelectionMember } from '../shared/team-whiteboard';
 import { activeTailnetIPv4, isTailnetIPv4 } from './team-review-tailnet';
 import { RESULTS_FULL, RESULTS_OF_RUN_FULL, TeamMemberTransferStore, type MemberTransferManifest, type MemberTransferReceipt } from './team-member-transfer-store';
+import { checkedRetention, cleanMemberResults, RESULT_CLEANING_PAUSE, type ResultRetention } from './team-member-result-cleaning';
 import { decideMemberResult, installMemberResults, lastCardResults, listMemberResults, memberResultPackage, RESULT_ADOPTED, RESULT_DENIED, RESULT_GONE } from './team-member-results';
 import { assertProjectCanStart, PROJECT_PAUSE_MESSAGE } from './project-pause';
 import { claimHostedTeamInvite, requireHostedAccount } from './team-hosted-accounts';
@@ -208,8 +210,10 @@ function reply(response: ServerResponse, status: number, body: unknown): void {
 
 /** The app compares the bytes with the receipt it already has, so nothing about them has to be told again. */
 function sendPackage(response: ServerResponse, { receipt, path }: { receipt: MemberTransferReceipt; path: string }): void {
+  // Opened in the same moment as it was checked, so it is sent completely even if it is deleted meanwhile. A lost connection closes it.
+  const file = openSync(path, 'r');
   response.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': receipt.manifest.bundleBytes, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
-  createReadStream(path).on('error', () => response.destroy()).pipe(response);
+  pipeline(createReadStream(path, { fd: file }), response, () => {});
 }
 
 function credential(request: IncomingMessage): string {
@@ -296,6 +300,7 @@ export class TeamCoordinatorHttp {
   private address: string | null = null;
   private readonly instance = randomBytes(16).toString('base64url');
   private readonly memberTransfers: TeamMemberTransferStore;
+  private readonly keptResults: ResultRetention | null;
   private readonly managerBriefBusy = new Set<string>();
   private readonly labelSource = (projectId: string, ids: readonly string[]) => (this.sharedLabels ?? ((project: string, cards: readonly string[]) =>
     sharedCardLabels(this.store.db, project, cards)))(projectId, ids);
@@ -311,7 +316,9 @@ export class TeamCoordinatorHttp {
     private readonly sharedLabels?: (projectId: string, ids: readonly string[]) => ReadonlyMap<string, unknown>,
     private readonly boardMaintenance?: TeamBoardMaintenance,
     // The service in front has to pass the results of members on. Until it says so, nobody is offered to send one.
-    private readonly resultPickup = false) {
+    // It may also say how long a package stays after the decision. Otherwise every package stays.
+    private readonly resultPickup: boolean | ResultRetention = false) {
+    this.keptResults = typeof resultPickup === 'object' ? checkedRetention(resultPickup) : null;
     this.memberTransfers = new TeamMemberTransferStore(store.db, dirname(store.worktreeBase));
     if (hostedAccountsRequired) installMemberResults(store.db);
   }
@@ -358,7 +365,7 @@ export class TeamCoordinatorHttp {
     this.stopWatchingAccess = onTeamProjectAccessChange(this.store.db, (projectId, memberId) => {
       this.liveState.typing.recheckMember(this.store, memberId, projectId);
     });
-    let lastPrune = -Infinity;
+    let lastPrune = -Infinity, lastCleaning: number | null = null;
     this.heartbeat = setInterval(() => {
       const now = this.now();
       // Discard stale frames even if nobody is watching or the next database refresh fails.
@@ -378,6 +385,13 @@ export class TeamCoordinatorHttp {
         catch { /* Retry at the next maintenance interval. */ }
         try { pruneDesignProofs(this.store.db, now); }
         catch { /* Expired screenshots already fail the read check. */ }
+      }
+      // Measured without the clock of the server, which may be wrong or be set.
+      const running = performance.now(), passed = lastCleaning === null ? 0 : running - lastCleaning;
+      if (this.keptResults && (lastCleaning === null || passed >= RESULT_CLEANING_PAUSE)) {
+        lastCleaning = running;
+        try { cleanMemberResults(this.store.db, this.memberTransfers, this.keptResults, passed, new Date(now).toISOString()); }
+        catch { /* The time not counted here only makes a package stay longer. */ }
       }
     }, 5_000);
     this.heartbeat.unref();
@@ -756,7 +770,7 @@ export class TeamCoordinatorHttp {
       if (results && [results[1]!, results[2] ?? results[1]!].every(id => UUID.test(id)) && request.method === (results[3] === 'decision' ? 'POST' : 'GET')) {
         const [, projectId, transferId, part] = results as unknown as [string, string, string, string?];
         if (request.url !== path || request.headers['content-encoding']) throw Error('Invalid request body');
-        if (!part) return reply(response, 200, { results: listMemberResults(this.store.db, this.memberTransfers, actorCredential, projectId) });
+        if (!part) return reply(response, 200, { results: listMemberResults(this.store.db, this.memberTransfers, actorCredential, projectId, this.keptResults) });
         if (part === 'package') return void sendPackage(response, memberResultPackage(this.store.db, this.memberTransfers, actorCredential, projectId, transferId));
         requireTeamProjectCapability(this.store.db, actorCredential, projectId, 'read_code');
         const { decision } = await body(request, 256);

@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import type { TeamMemberTransferStore, MemberTransferReceipt } from './team-member-transfer-store';
+import { daysLeft, type ResultRetention } from './team-member-result-cleaning';
 import { requireTeamProjectCapability } from './team-workspace';
 
 export type MemberResultDecision = 'adopted' | 'declined';
@@ -7,8 +8,12 @@ export type MemberResultDecision = 'adopted' | 'declined';
 export interface MemberResult extends MemberTransferReceipt {
   decision: MemberResultDecision | null;
   decidedAt: string | null;
-  /** The server lost the package, so nobody can pick it up any more. */
+  /** The package is no longer there, so nobody can pick it up any more. */
   missing?: true;
+  /** It is gone because the time after the decision was over. */
+  removed?: true;
+  /** Until then the owner can still adopt what they declined. */
+  daysLeft?: number;
 }
 /** What everyone in the project sees at the card. Only the owner and the sender see more. */
 export interface MemberResultDecisionReceipt { transferId: string; decision: MemberResultDecision; decidedAt: string }
@@ -36,7 +41,7 @@ function requireOwner(db: Database.Database, credential: string, projectId: stri
 const decided = (row: { decision: MemberResultDecision | null; decidedAt: string | null }) => ({ decision: row.decision ?? null, decidedAt: row.decidedAt ?? null });
 
 /** The owner sees every result of the project, anybody else who may send only the own ones. Undecided ones come first. */
-export function listMemberResults(db: Database.Database, transfers: TeamMemberTransferStore, credential: string, projectId: string): MemberResult[] {
+export function listMemberResults(db: Database.Database, transfers: TeamMemberTransferStore, credential: string, projectId: string, keep: ResultRetention | null = null): MemberResult[] {
   const actor = requireTeamProjectCapability(db, credential, projectId, 'read');
   if (actor.role === 'owner') requireOwner(db, credential, projectId);
   else requireTeamProjectCapability(db, credential, projectId, 'share_result');
@@ -45,15 +50,20 @@ export function listMemberResults(db: Database.Database, transfers: TeamMemberTr
     WHERE json_extract(manifest_json, '$.projectId') = ? AND json_extract(manifest_json, '$.workspaceId') = ? AND (? OR json_extract(manifest_json, '$.memberId') = ?)
     ORDER BY decision.decision IS NOT NULL, received_at DESC, transfer.transfer_id DESC LIMIT ?`)
     .all(projectId, actor.workspaceId, actor.role === 'owner' ? 1 : 0, actor.id, MAX_LISTED) as { id: string; decision: MemberResultDecision | null; decidedAt: string | null }[];
-  return rows.map(row => ({ ...transfers.listed(row.id), ...decided(row) }));
+  return rows.map(row => {
+    const left = keep && row.decision === 'declined' ? daysLeft(db, keep, row.id) : null;
+    return { ...transfers.listed(row.id), ...decided(row), ...(left !== null && { daysLeft: left }) };
+  });
 }
 
 /** The bytes for the owner's own device. They are compared with the receipt before they leave. */
 export function memberResultPackage(db: Database.Database, transfers: TeamMemberTransferStore, credential: string, projectId: string, transferId: string): { receipt: MemberTransferReceipt; path: string } {
   requireOwner(db, credential, projectId);
   if (!belongs(db, projectId, transferId)) throw new Error(RESULT_GONE);
-  try { return transfers.bundleForImport(transferId)!; }
-  catch { throw new Error(RESULT_GONE); }
+  let found: ReturnType<TeamMemberTransferStore['bundleForImport']> = null;
+  try { found = transfers.bundleForImport(transferId); } catch { /* Lost or changed. */ }
+  if (!found) throw new Error(RESULT_GONE);
+  return found;
 }
 
 const belongs = (db: Database.Database, projectId: string, transferId: string) =>

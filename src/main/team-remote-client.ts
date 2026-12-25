@@ -228,6 +228,8 @@ const ASSIGNABLE_ROLES: readonly AssignableTeamRole[] = ['admin', 'editor', 'dev
 const MAX_RESPONSE = 768 * 1024;
 /** Fifty results, each with up to a hundred paths. */
 const MAX_RESULT_LIST = 2 * 1024 * 1024;
+/** Enough for the largest result on a slow line. */
+const PACKAGE_TIME = 300_000;
 const INVALID_RESULTS = 'Coordinator returned an invalid list of results.';
 export const RESULT_BROKEN = 'The result did not arrive completely. Try again.';
 export const RESULTS_BUSY = 'Too many results were fetched in a short time. Try again in a few minutes.';
@@ -2438,7 +2440,7 @@ export class TeamRemoteClient {
       response = await this.guardedRequest(target, {
         method: 'PUT', headers: { Authorization: `Bearer ${connection.credential}`,
           'Content-Type': 'application/octet-stream', 'X-Branchloom-Manifest': encoded },
-        body: new Uint8Array(input.bundle), signal: AbortSignal.timeout(120_000),
+        body: new Uint8Array(input.bundle), signal: AbortSignal.timeout(PACKAGE_TIME),
       });
     } catch {
       throw new Error('Member result upload status is uncertain. Check this transfer ID before retrying the same package.');
@@ -2491,10 +2493,11 @@ export class TeamRemoteClient {
     const value = record(await this.projectRead(scope, `/v1/projects/${scope.projectId}/member-results`, undefined, 15_000, MAX_RESULT_LIST));
     if (!Array.isArray(value?.results) || value.results.length > 50) throw new Error(INVALID_RESULTS);
     return value.results.map((item: unknown): MemberResult => {
-      const row = record(item), { decision, decidedAt, missing, ...given } = row ?? {}, receipt = checkedMemberTransferReceipt(given);
+      const row = record(item), { decision, decidedAt, missing, removed, daysLeft, ...given } = row ?? {}, receipt = checkedMemberTransferReceipt(given);
       if (receipt.manifest.workspaceId !== scope.workspaceId || receipt.manifest.projectId !== scope.projectId || !resultDecision(decision) ||
         (decision === null ? decidedAt !== null : typeof decidedAt !== 'string' || !Number.isFinite(Date.parse(decidedAt)))) throw new Error(INVALID_RESULTS);
-      return { ...receipt, decision, decidedAt: decidedAt as string | null, ...(missing === true && { missing }) };
+      return { ...receipt, decision, decidedAt: decidedAt as string | null, ...(missing === true && { missing }), ...(removed === true && { removed }),
+        ...(Number.isSafeInteger(daysLeft) && Number(daysLeft) > 0 && { daysLeft: Number(daysLeft) }) };
     });
   }
 
@@ -2507,7 +2510,7 @@ export class TeamRemoteClient {
     let response: Response;
     try {
       response = await this.guardedRequest(`${connection.coordinatorUrl}/v1/projects/${scope.projectId}/member-results/${manifest.transferId}/package`,
-        { method: 'GET', headers: { Authorization: `Bearer ${connection.credential}` }, signal: AbortSignal.timeout(120_000) });
+        { method: 'GET', headers: { Authorization: `Bearer ${connection.credential}` }, signal: AbortSignal.timeout(PACKAGE_TIME) });
     } catch { throw new Error(teamOutage(connection.coordinatorUrl)); }
     if (response.status === 401 || response.status === 403) throw new TeamRemoteAccessDeniedError(response.status);
     if (response.status === 404) throw new Error(RESULT_GONE);

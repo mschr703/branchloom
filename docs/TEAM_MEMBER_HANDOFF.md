@@ -42,7 +42,19 @@ In a project on a cloud team server the coordinator has no Git folder. The devic
 
 The owner's own runs take the same way without a package, also when the agent left files without a commit. Branchloom then writes the commit on the run branch at the adoption, with the title of the card. More than 500 new files, another repository inside the folder and an unfinished Git operation stop that with a reason.
 
-If the server does not hear about a decision, the app reports it the next time the result is opened. Packages stay on the server after the decision and count towards its limit of 256 MiB. Every cloud team has its own limit, shared by all its projects. Once it is reached, the member reads that there is no room left, and the result stays on their device.
+If the server does not hear about a decision, the app reports it the next time the result is opened. Packages count towards the limit of the server of 256 MiB. Every cloud team has its own limit, shared by all its projects. Once it is reached, the member reads that there is no room left, and the result stays on their device.
+
+### How long a package stays
+
+A service can tell the coordinator how many days a package stays after the decision, for example `{ adoptedDays: 14, declinedDays: 30 }` as the last argument of `TeamCoordinatorHttp`. With `true` instead, every package stays.
+
+- A package that waits for a decision is never deleted.
+- The receipt and the decision stay for good, so both sides still read what became of the result. Only the package goes.
+- A declined result says how many days it can still be adopted. A different decision starts a new period.
+- The coordinator counts the time during which it runs and never asks the clock of the computer. A wrong clock therefore deletes nothing too early. While the service is off nothing is counted, so a package can only stay longer.
+- The deletion is written down before the file goes. If the service stops in between, the next pass deletes the file. A package that is being fetched at that moment still arrives completely.
+- An adoption that the app could not report in time is still accepted later, without the package.
+- Backups ask only for packages that were not deleted this way. An older version of the coordinator or of a backup tool does not know this note and reports such a package as missing.
 
 ## Check a combined result before integration
 
@@ -72,10 +84,10 @@ For a ready entry, the owner reads the in-app diff and separately clicks **Diff 
 
 Only after the current diff confirmation and passing configured test does **Geprüft übernehmen** become available. A final explicit confirmation precedes a fresh receipt, source, target, card and evidence check. Branchloom fetches the exact reviewed commit into an app-owned Git ref and performs only a fast-forward on the host target branch with Git hooks disabled. A durable target-branch lock and Git-state reconciliation handle a process interruption without claiming an unverified merge. The member source is never auto-integrated, even when automatic integration is enabled for local worktrees. This action does not push to a remote, mark browser QA complete or remove the quarantined bundle.
 
-Each package is limited to 32 MiB. Quarantine has a 256 MiB aggregate limit, including leftover files, and accepts at most three new packages per run. Exact replay of an accepted transfer ID returns the original receipt; changed bytes or metadata under that ID fail. Durable receipts survive an app restart. An offline copy of a hosted team includes every package with a receipt and checks it against size and SHA-256. Quarantine retention, user-directed discard and storage cleanup remain open.
+Each package is limited to 32 MiB. Quarantine has a 256 MiB aggregate limit, including leftover files, and accepts at most three new packages per run. Exact replay of an accepted transfer ID returns the original receipt; changed bytes or metadata under that ID fail. Durable receipts survive an app restart. An offline copy of a hosted team includes every package with a receipt and checks it against size and SHA-256. On a team that runs on the computer of the owner, packages are still not deleted by themselves.
 
 ## Verified and still open
 
 Automated tests cover two independent Git checkouts, an actual HTTP coordinator and client, a real committed Git bundle, exact receipt replay, a denied viewer fetch, host receipt discovery, isolated review import and unchanged canonical host HEAD. Separate tests cover revoked sharing during upload, altered identities, dirty worktrees, known sensitive content, invalid refs and bundles, quota enforcement and host divergence. These are synthetic local tests, not a signed-in CLI test across two physical devices. The current full suite and Windows CI still need to verify the integrated source change.
 
-The integration queue now distinguishes host-local sessions from imported member transfers. The new member path is manual, bound to the exact receipt, and limited to a clean fast-forward from the reserved base. The in-app diff remains a bounded read-only preview, not a substitute for the owner's judgment. Physical two-device and disconnect tests, a packaged release and long-term storage management remain open. [Team synchronization](TEAM_SYNC.md) describes the broader team plan.
+The integration queue now distinguishes host-local sessions from imported member transfers. The new member path is manual, bound to the exact receipt, and limited to a clean fast-forward from the reserved base. The in-app diff remains a bounded read-only preview, not a substitute for the owner's judgment. Physical two-device and disconnect tests and a packaged release remain open. [Team synchronization](TEAM_SYNC.md) describes the broader team plan.
