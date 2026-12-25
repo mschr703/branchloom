@@ -35,12 +35,13 @@ async function team(start: Files = {}) {
   open.push({ root, db });
   const project = join(root, 'mara'), data = join(root, 'mara-data'), worktrees = join(root, 'mara-worktrees'), ninoData = join(root, 'nino-data');
   for (const folder of [project, data, worktrees, ninoData]) mkdirSync(folder);
-  git(project, 'init', '-q', '--initial-branch=main'); git(project, 'config', 'user.name', 'Mara'); git(project, 'config', 'user.email', 'mara@example.invalid');
+  // The files stay as they were written, also where Git is set to Windows line ends.
+  git(project, 'init', '-q', '--initial-branch=main'); git(project, 'config', 'core.autocrlf', 'false'); git(project, 'config', 'user.name', 'Mara'); git(project, 'config', 'user.email', 'mara@example.invalid');
   const base = commit(project, { 'game.txt': lines(), ...start }, 'Start');
   const workspaceId = randomUUID(), projectId = randomUUID(), cardId = randomUUID(), mara = randomUUID(), nino = randomUUID();
   const device = new TeamMemberDevice(db);
   device.setCheckout(workspaceId, projectId, mara, project);
-  const clone = join(root, 'nino'); git(root, 'clone', '-q', project, clone);
+  const clone = join(root, 'nino'); git(root, 'clone', '-q', '-c', 'core.autocrlf=false', project, clone);
 
   const results: MemberResult[] = [], bundles = new Map<string, Buffer>(), runs = new Map<string, TeamMemberRun>();
   const session = { memberId: mara, fingerprint: 'a' }, state = { role: 'owner', offline: false };
@@ -166,6 +167,20 @@ it('runs the test of the project for the joined state, and a failed one holds th
   expect((await f.adoption.look(better.target)).test?.state).toBe('passed');
   await f.adoption.adopt({ ...better.target, token: next.token, confirm: true });
   expect(f.text('new.txt')).toBe('good\n');
+});
+
+it.each([['false', 'good\n'], ['true', 'good\r\n']])('tests the files with the line ends of the project folder (autocrlf %s)', async (autocrlf, there) => {
+  const f = await team({ 'package.json': script('node check.cjs'), 'check.cjs': `process.exit(require('node:fs').readFileSync('new.txt', 'utf8') === ${JSON.stringify(there)} ? 0 : 1)` });
+  git(f.project, 'config', 'core.autocrlf', autocrlf);
+  const { target } = await f.handOver({ 'new.txt': 'good\n' }), { token } = await f.adoption.look(target);
+  expect(await f.adoption.test({ ...target, token })).toMatchObject({ state: 'passed' });
+});
+
+it('tests a project with very long paths', async () => {
+  const deep = `${'a-folder-with-a-long-name/'.repeat(8)}note.txt`, f = await team({ 'package.json': script(`node -e "require('node:fs').readFileSync('${deep}')"`) });
+  for (const folder of [f.project, join(f.root, 'nino')]) git(folder, 'config', 'core.longpaths', 'true');
+  const { target } = await f.handOver({ [deep]: 'far away\n' }), { token } = await f.adoption.look(target);
+  expect(await f.adoption.test({ ...target, token })).toMatchObject({ state: 'passed' });
 });
 
 it('says when the result changes the test itself', async () => {

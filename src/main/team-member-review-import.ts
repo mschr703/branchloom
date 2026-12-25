@@ -42,7 +42,7 @@ const gitEnvironment = () => ({ ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OP
 
 function git(cwd: string, args: string[], hooksPath: string,
   allowNonzero = false): { status: number; output: string } {
-  const result = spawnSync('git', ['-c', 'core.fsmonitor=false', '-c', 'core.autocrlf=false',
+  const result = spawnSync('git', ['-c', 'core.fsmonitor=false', '-c', 'core.autocrlf=false', '-c', 'core.longpaths=true',
     '-c', `core.hooksPath=${hooksPath}`, ...args], {
     cwd, encoding: 'utf8', timeout: 60_000, maxBuffer: MAX_OUTPUT, windowsHide: true,
     env: gitEnvironment(),

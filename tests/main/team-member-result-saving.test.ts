@@ -26,7 +26,8 @@ function fixture({ cardTitle = 'Show the opening hours', named = true } = {}) {
     if (result.status !== 0) throw new Error(String(result.stderr));
     return result.stdout.trim();
   };
-  git(checkout, 'init', '-q');
+  // The files stay as they were written, also where Git is set to Windows line ends.
+  git(checkout, 'init', '-q'); git(checkout, 'config', 'core.autocrlf', 'false');
   if (named) { git(checkout, 'config', 'user.name', 'Synthetic Member'); git(checkout, 'config', 'user.email', 'member@example.invalid'); }
   writeFileSync(join(checkout, 'hours.txt'), 'closed\n');
   git(checkout, 'add', '-A');

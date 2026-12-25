@@ -434,6 +434,13 @@ function makeCopy({ root, target }: Place, source: Source, joined: Joined): { fo
     mkdirSync(checkout);
     gitIn(folder)(['init', '--quiet', '--template=', `--object-format=${format}`, checkout]);
     const git = gitIn(checkout), directory = join(checkout, '.git');
+    // A new repository only knows the settings of the computer. The files get the line ends that they have in the project folder.
+    for (const name of ['core.autocrlf', 'core.eol']) {
+      const { output, status } = own(['config', '--get', name], { answers: [0, 1] });
+      if (status === 0) git(['config', name, output.trim()]);
+    }
+    // This folder may have a longer path than the project folder.
+    git(['config', 'core.longpaths', 'true']);
     mkdirSync(join(directory, 'objects', 'info'), { recursive: true });
     writeFileSync(join(directory, 'objects', 'info', 'alternates'), [...new Set([objectsOf(root), objectsOf(source.path)])].map(path => path + '\n').join(''));
     const shallow = line(own, 'rev-parse', '--path-format=absolute', '--git-path', 'shallow');
