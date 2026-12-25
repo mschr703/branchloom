@@ -5,6 +5,7 @@ import { projectPauseRequested } from './project-pause';
 import type { FinishedProposal } from './project-planning-service';
 import { IDLE_QUEUE_RESTART_PAUSE_REASON, IDLE_RECONNECT_PAUSE_REASON } from './queue-activations';
 import type { StudioStore } from './store';
+import { teamStandstills } from './team-standstills';
 import { teamLooks } from './team-chat-watch';
 import { returnedQueueRuns } from './queue-holds';
 import { limitedQueues, limitedWorkflows } from './usage-limit-route';
@@ -63,7 +64,9 @@ export function noticeSources(store: StudioStore, kind: EventKind, since: string
     case 'silent':
       return read(run('COALESCE(s.last_output_at, s.started_at)'), runs, `s.state = 'running' AND COALESCE(s.last_output_at, s.started_at) <= ?
         AND NOT EXISTS (SELECT 1 FROM agent_questions q WHERE q.session_id = s.id AND q.delivery = 'open' AND q.answer_id IS NULL)`,
-      new Date(now.getTime() - SILENT_MINUTES * 60_000).toISOString()).map((row) => card(row, `silent:${row.id}:${row.at}`));
+      new Date(now.getTime() - SILENT_MINUTES * 60_000).toISOString()).map((row) => card(row, `silent:${row.id}:${row.at}`))
+        .concat(teamStandstills(store.db).map(({ runId, workspaceId, projectId, memberId, title, at }) => ({ key: `team-silent:${runId}:${at}`, projectId, projectName: '', title, at, agentId: null, cards: [],
+          open: { kind: 'manager', id: `team-silent:${runId}`, projectId, sourceId: projectId, team: { workspaceId, expectedMemberId: memberId } } })));
     case 'check': {
       const inProject = 'JOIN cards c ON c.id = x.card_id AND c.archived_at IS NULL JOIN projects p ON p.id = c.project_id';
       return [

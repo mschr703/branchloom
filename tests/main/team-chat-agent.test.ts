@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { POINTS_GONE } from '../../src/main/design-automation';
+import { noticeSources } from '../../src/main/event-notice-source';
+import type { RunSign } from '../../src/main/open-commands';
 import { StudioStore } from '../../src/main/store';
 import { TeamChatAgent, type ChatRunEnd } from '../../src/main/team-chat-agent';
 import type { MemberRunNote } from '../../src/main/team-member-run-notes';
@@ -47,7 +49,16 @@ function fixture() {
     await vi.waitFor(() => expect((service as unknown as { posting: Set<string> }).posting.size).toBe(0));
     return kind;
   };
-  return { store, scope, mara, card, cardId, agent, messages, server, members, say, remote, handover, launch, end, cutOff: (note: MemberRunNote) => service.cutOff(note), wait: (ms: number) => { now += ms; }, tick: () => service.tick(),
+  /** A run that goes on. The test says what it printed and when it was heard last. */
+  const works = (runId = 'lauf-1') => {
+    const seen: { output: string; sign: RunSign | null } = { output: '', sign: { at: now, command: null } };
+    const stop = service.watch({ ...scope, runId, cardId, title: card.title, agent: agent.name }, () => seen);
+    return { seen, stop, speaks: (output = '') => { seen.output += output; seen.sign = { at: now, command: null }; }, runs: (command: string) => { seen.sign = { at: now, command: { command, at: now } }; } };
+  };
+  /** Like the clock of the app, which looks every few seconds. */
+  const pass = async (minutes: number) => { for (let left = minutes * 60_000; left > 0; left -= 60_000) { now += Math.min(left, 60_000); await service.tick(); await vi.waitFor(() => expect((service as unknown as { noticing: boolean }).noticing).toBe(false)); } };
+  return { store, scope, mara, card, cardId, agent, messages, server, members, say, remote, handover, launch, end, works, pass, view: () => service.handle({ ...scope, action: 'list' }),
+    bell: () => noticeSources(store, 'silent', new Date(0).toISOString(), new Date(now), new Set(), []), cutOff: (note: MemberRunNote) => service.cutOff(note), wait: (ms: number) => { now += ms; }, tick: () => service.tick(),
     restart: () => { service.stop(); service = start(); }, concerns: (id = cardId) => service.concerns(scope, id), posts: () => messages.flatMap(message => readAgentPost(message.protectedBody ?? message.body) ?? []),
     list: async () => (await service.handle({ ...scope, action: 'list' })).runs, goOn: (messageId: string, id = cardId) => service.handle({ ...scope, action: 'continue', cardId: id, messageId }) };
 }
@@ -196,4 +207,88 @@ it('speaks only about cards that the manager named in the chat', async () => {
   f.server.online = false;
   // Without the chat the run goes its usual way.
   expect(await f.concerns()).toBeNull();
+});
+
+const failing = '> npm test\r\nError: Cannot find module "left-pad"\r\nBefehl beendet (Exit 1).\r\n';
+
+it('tells the chat once that nothing comes from an agent any more, and once that it goes on', async () => {
+  const f = fixture(), run = f.works();
+  await f.pass(14);
+  expect(f.posts()).toEqual([]);
+  await f.pass(6);
+  expect(f.posts()).toEqual([{ agent: 'Claude Code', kind: 'stuck', text: '', trouble: { kind: 'silent', count: 15 }, card: { id: f.cardId.slice(0, 8), title: f.card.title } }]);
+  expect((await f.view()).stuck).toMatchObject([{ cardId: f.cardId, kind: 'silent', text: '' }]);
+  // The person at this device gets a notification, the others see a new message.
+  expect(f.bell()).toMatchObject([{ projectId: f.scope.projectId, title: 'Preis anzeigen', open: { kind: 'manager', team: { workspaceId: f.scope.workspaceId, expectedMemberId: f.scope.memberId } } }]);
+  run.speaks('Weiter.');
+  await f.pass(1);
+  expect(f.posts().map(post => post.kind)).toEqual(['stuck', 'moves']);
+  expect((await f.view()).stuck).toEqual([]);
+  expect(f.bell()).toEqual([]);
+  // The second time it takes twice as long.
+  await f.pass(27);
+  expect(f.posts()).toHaveLength(2);
+  await f.pass(3);
+  expect(f.posts().at(-1)).toMatchObject({ kind: 'stuck', trouble: { kind: 'silent', count: 30 } });
+  // Nothing of it stops the agent or goes on after its end.
+  run.stop();
+  await f.pass(60);
+  expect(f.posts()).toHaveLength(3);
+  expect(f.bell()).toEqual([]);
+  expect(f.launch).not.toHaveBeenCalled();
+});
+
+it('keeps the command and the error on this device', async () => {
+  const f = fixture(), run = f.works();
+  run.runs('npm run dev -- --token-file /srv/privat/geheim');
+  await f.pass(29);
+  expect(f.posts()).toEqual([]);
+  await f.pass(2);
+  expect(f.posts()).toMatchObject([{ kind: 'stuck', trouble: { kind: 'command', count: 30 } }]);
+  expect((await f.view()).stuck).toMatchObject([{ kind: 'command', text: expect.stringContaining('npm run dev') }]);
+  run.speaks(failing.repeat(4));
+  await f.pass(1);
+  // One message is enough when it does not get on for another reason.
+  expect(f.posts().map(post => post.trouble)).toEqual([{ kind: 'command', count: 30 }, { kind: 'repeat', count: 4 }]);
+  expect((await f.view()).stuck).toMatchObject([{ kind: 'repeat', text: 'Error: Cannot find module "left-pad"', times: 4 }]);
+  run.speaks(failing);
+  await f.pass(2);
+  expect(f.posts()).toHaveLength(2);
+  run.speaks('> npm test\r\n12 passed\r\nBefehl beendet (Exit 0).\r\n');
+  await f.pass(1);
+  expect(f.posts().at(-1)!.kind).toBe('moves');
+  expect(JSON.stringify(f.messages)).not.toMatch(/left-pad|npm run dev|geheim/);
+});
+
+it('does not take a sleeping computer, a program without events or a lost connection for more than it is', async () => {
+  const f = fixture(), run = f.works();
+  await f.pass(5);
+  f.wait(8 * 3_600_000);
+  await f.pass(14);
+  expect(f.posts()).toEqual([]);
+  f.server.online = false;
+  await f.pass(3);
+  expect(f.posts()).toEqual([]);
+  expect(f.bell()).toEqual([]);
+  f.server.online = true;
+  await f.pass(1);
+  expect(f.posts()).toHaveLength(1);
+  // It ends while the chat still thinks that it hangs. Its own last word follows.
+  run.stop();
+  await f.end();
+  expect(f.posts().map(post => post.kind)).toEqual(['stuck', 'done']);
+  const quiet = fixture(), mute = quiet.works();
+  mute.seen.sign = null;
+  await quiet.pass(120);
+  expect(quiet.posts()).toEqual([]);
+});
+
+it('forgets after a restart what hung before', async () => {
+  const f = fixture();
+  f.works();
+  await f.pass(16);
+  expect(f.bell()).toHaveLength(1);
+  f.restart();
+  expect(f.bell()).toEqual([]);
+  expect((await f.view()).stuck).toEqual([]);
 });

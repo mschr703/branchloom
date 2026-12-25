@@ -1,4 +1,4 @@
-import { agentVoices, readAgentPost, type CardVoice } from '../shared/agent-post';
+import { agentVoices, endsRun, readAgentPost, type CardVoice } from '../shared/agent-post';
 import { answerLanguage } from '../shared/answer-language';
 import { SILENT_MINUTES } from '../shared/event-notices';
 import { MAX_POST_CARDS, readCards, readManagerPost } from '../shared/manager-post';
@@ -57,7 +57,7 @@ function heard(messages: readonly TeamProjectMessage[]): Map<string, number> {
   const said = new Map<string, number>();
   for (const message of messages) {
     const agent = readAgentPost(message.protectedBody ?? message.body), manager = agent ? null : readManagerPost(message.body);
-    for (const { id } of agent ? agent.kind === 'question' ? [] : [agent.card] : manager ? readCards(manager.text).cards : []) said.set(id, Date.parse(message.createdAt));
+    for (const { id } of agent ? agent.kind === 'question' || !endsRun(agent.kind) ? [] : [agent.card] : manager ? readCards(manager.text).cards : []) said.set(id, Date.parse(message.createdAt));
   }
   return said;
 }

@@ -1,4 +1,5 @@
-import type { AgentPostKind } from './agent-post';
+import type { RunEndKind } from './agent-post';
+import type { Standstill } from './standstill';
 
 /** What a member's own device does for its agents in a team chat. */
 export interface TeamChatAgentScope { workspaceId: string; projectId: string; memberId: string }
@@ -9,14 +10,16 @@ export type TeamChatAgentRequest = TeamChatAgentScope & (
   | { action: 'continue'; cardId: string; messageId: string });
 export interface OwnChatRun {
   cardId: string;
-  kind: AgentPostKind;
+  kind: RunEndKind;
   /** What the agent said, and whether the chat shows it too. */
   text: string;
   shared: boolean;
   /** The agent asked something and can go on here. */
   waits: boolean;
 }
-export interface TeamChatAgentView { runs: OwnChatRun[] }
+/** An agent of this device that may not get on, with the command or the error that the chat does not get. */
+export interface OwnStandstill extends Standstill { cardId: string }
+export interface TeamChatAgentView { runs: OwnChatRun[]; stuck?: OwnStandstill[] }
 
 export const chatAgentErrors = {
   input: 'Diese Anfrage aus dem Team-Chat ist ungültig.',

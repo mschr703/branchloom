@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { deviceManagerErrors as errors, deviceManagerFailure, type DeviceManagerScope } from '../shared/device-manager';
-import { agentVoices, readAgentAnswer, readAgentPost, type PostProof } from '../shared/agent-post';
+import { agentVoices, readAgentAnswer, readAgentPost, type PostProof, type PostTrouble } from '../shared/agent-post';
 import { MAX_POST_CARDS, managerPost, readCards, readManagerPost, withCards } from '../shared/manager-post';
 import { lastEndedRun, withOlderRuns } from '../shared/older-member-runs';
 import { finishedColumnName } from '../shared/review-destination';
@@ -91,7 +91,8 @@ function askingCards(messages: readonly TeamProjectMessage[], context: ReturnTyp
 
 /** Words between an agent and the people. The manager reads them, but they are not meant for it. */
 const withAgent = (message: TeamProjectMessage) => readAgentPost(message.body) !== null || readAgentAnswer(message.body) !== null;
-const agentWords = { done: 'has ended its run', failed: 'has stopped without a result', question: 'asks the team' };
+const agentWords = { done: 'has ended its run', failed: 'has stopped without a result', question: 'asks the team', stuck: 'is still running but may not get on', moves: 'goes on again' };
+const troubleWords: Record<PostTrouble['kind'], (count: number) => string> = { silent: count => `nothing new came from it for ${count} minutes`, command: count => `one command had been running for ${count} minutes`, repeat: count => `the same error came ${count} times in a row` };
 const pointWords = { shown: 'found in its work', open: 'open', unproven: 'claimed by the agent, but not found in its work', silent: 'not mentioned by the agent' };
 /** Branchloom looked this up on the device of the agent. */
 const lookedUp = ({ shown, of, points }: PostProof) => ` Branchloom found ${shown} of ${of} points of the card in its work. ${points.map(({ state, text, words }) => `“${text}”: ${pointWords[state]}${words ? ` (${words})` : ''}`).join('; ')}.`;
@@ -100,7 +101,7 @@ function line(message: TeamProjectMessage): ChatLine | null {
   // The text behind this notice rests on descriptions that not everyone may read.
   if (message.usesDescriptions) return null;
   // Whose agent it was is none of the model's business.
-  const agent = readAgentPost(message.body), said = agent && `On the card “${agent.card.title}” the agent ${agentWords[agent.kind]}${agent.text && `: ${agent.text}`}${agent.proof ? (agent.text ? '' : '.') + lookedUp(agent.proof) : ''}`;
+  const agent = readAgentPost(message.body), said = agent && `On the card “${agent.card.title}” the agent ${agentWords[agent.kind]}${agent.trouble ? `: ${troubleWords[agent.trouble.kind](agent.trouble.count)}` : agent.text && `: ${agent.text}`}${agent.proof ? (agent.text ? '' : '.') + lookedUp(agent.proof) : ''}`;
   if (said) return secret(said) ? null : { author: 'Agent', text: said.slice(0, LINE) };
   const answer = readAgentAnswer(message.body);
   const own = readManagerPost(message.body), text = (own ? readCards(own.text).text : answer ? `Answer to the agent on the card “${answer.card.title}”: ${answer.text}` : message.body).slice(0, LINE);

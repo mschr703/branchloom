@@ -36,7 +36,9 @@ import { takeProof, type ProofPoint } from '../shared/run-proof';
 import { folderWork } from './finished-work';
 import { memberPoints } from './ready-points';
 import { lookUpPoints, safeClaims } from './run-proof';
+import type { RunSign } from './open-commands';
 import { commandRuns } from './stuck-runs';
+import type { RunLook } from './team-chat-agent';
 import { seenPredecessorCode } from './team-predecessor-code';
 import { memberCardText, memberStartParts, showsPoints } from './team-start-package';
 import type { FoundNeed } from '../shared/creations';
@@ -134,6 +136,8 @@ export interface TeamMemberWorkerInput {
   /** The card comes from the team chat. `onReport` gets what the agent says at the end, whatever the team server keeps of it. */
   chat?: true;
   onReport?: (report: ChatReport) => void;
+  /** Looks at the run of such a card as long as it goes on. What it returns ends that. */
+  watch?: (runId: string, look: () => RunLook) => () => void;
   remote: TeamMemberRunRemote;
   onUsage?: (run: TeamMemberRun, usage: CodexTokenUsage | null, context?: RunContextCounts, launch?: LocalRunLaunch) => void;
   /** Whether the run proved that Claude Code is signed in on this device, or that it is not. */
@@ -320,6 +324,8 @@ export function runLocalMemberProcess(input: { executable: string; args: string[
   onClaudeSignIn?: (signIn: 'missing' | 'works') => void;
   /** Everything it shows, also what no longer fits into the local log. */
   onPrinted?: (text: string) => void;
+  /** Its last sign and the command it waits for, as long as it goes on. Null for a program without events. */
+  onWatch?: (sign: () => RunSign | null) => void;
   codexJson?: boolean; claudeJson?: boolean; onEvent?: (event: { type: 'state' | 'output' | 'raw'; data: string }) => void; onSpawn?: () => void;
   /** Around the start itself. Nothing may come between the process and its ID. */
   trace?: Pick<MemberRunTrace, 'launching' | 'launched'>;
@@ -342,7 +348,9 @@ export function runLocalMemberProcess(input: { executable: string; args: string[
     const stderrUtf8 = new StringDecoder('utf8');
     let emitted = 0;
     let answer = '';
+    let heard = Date.now();
     const output = (text: string, source: 'stdout' | 'stderr') => {
+      if (text) heard = Date.now();
       if (input.onFinalMessage && !decoder && source === 'stdout') answer = (answer + text).slice(-FINAL_ANSWER);
       if (input.protectSupplement && (!decoder || source !== 'stdout')) return;
       const cap = 256 * 1024;
@@ -371,7 +379,7 @@ export function runLocalMemberProcess(input: { executable: string; args: string[
     child.stdout?.on('data', (chunk: Buffer) => output(stdoutUtf8.write(chunk), 'stdout'));
     child.stderr?.on('data', (chunk: Buffer) => output(stderrUtf8.write(chunk), 'stderr'));
     let spawned = false;
-    child.once('spawn', () => { spawned = true; input.onSpawn?.(); });
+    child.once('spawn', () => { spawned = true; heard = Date.now(); input.onSpawn?.(); input.onWatch?.(() => decoder && { at: heard, command: decoder.openCommand() }); });
     let stopResult: Promise<void> | null = null;
     let exited = false;
     let closed = false;
@@ -483,6 +491,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
   const reportTarget = { ...target, expectedMemberId: run.actorId };
   /** Everything this run printed here. What a command showed is looked up in it. */
   let printed = '';
+  let unwatch: (() => void) | undefined;
   const emit = (type: 'state' | 'output' | 'raw', data: string) => {
     try { input.onEvent?.({ type, data, actorId: run.actorId, runId: run.id }); }
     catch { /* A local view cannot change the durable run. */ }
@@ -730,7 +739,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
             if (talks) said = { message: text, report: { result: clip(left?.new.split('\n').find(line => line.trim())?.trim() ?? '', RESULT_LENGTH) || null,
               question: input.readOnly || step ? null : handoffQuestion(text, QUESTION_LENGTH) } };
           } }),
-          ...(talks && { onPrinted: (text: string) => { printed = (printed + text).slice(-MAX_PRINTED); } }),
+          ...(talks && { onPrinted: (text: string) => { printed = (printed + text).slice(-MAX_PRINTED); }, onWatch: (sign: () => RunSign | null) => { unwatch = input.watch?.(run.id, () => ({ output: printed, sign: sign() })); } }),
           onUsage: (usage, receipt) => input.onUsage?.(run, usage, context, launched && { ...launched, ...receipt, model: receipt?.model ?? launched.model }), onSpawn: () => {
             left = null;
             try { input.onUsage?.(run, null, context, launched); } catch { /* Telemetry is optional. */ }
@@ -754,6 +763,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
       processResult = null;
     } finally {
       revoke();
+      unwatch?.();
       // The team still counts the run as alive while its last changes in the game are saved.
       const inStudio = await studio?.finish().catch(() => null);
       if (inStudio) { emit('output', `\n[${studioReport(inStudio)}]\n`); playtest = inStudio.plays > 0; }

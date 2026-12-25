@@ -2,11 +2,11 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { AgentWords } from '../../src/renderer/components/ChatCards';
+import { AgentTrouble, AgentWords } from '../../src/renderer/components/ChatCards';
 import { TeamProjectDiscussion } from '../../src/renderer/components/TeamProjectDiscussion';
 import { saveMemberAgentPreference } from '../../src/renderer/member-agent-preference';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
-import { agentAnswer, agentPost, readAgentPost, RUN_CUT_OFF, type AgentPostKind, withProof } from '../../src/shared/agent-post';
+import { agentAnswer, agentPost, readAgentPost, RUN_CUT_OFF, troubleText, type AgentPostKind, withProof } from '../../src/shared/agent-post';
 import { managerPost, withCards } from '../../src/shared/manager-post';
 import type { OwnChatRun, TeamChatAgentRequest } from '../../src/shared/team-chat-agent';
 import type { TeamChatManagerRequest, TeamChatManagerView } from '../../src/shared/team-chat-manager';
@@ -323,6 +323,41 @@ it('says why an agent cannot go on, and offers it again', async () => {
   await f.press('Weiterarbeiten lassen: Preis anzeigen');
   await f.settle(() => f.host.querySelector('.chat-card-failure')?.textContent!.includes('gibt es auf diesem Gerät nicht mehr'));
   expect(f.button('Weiterarbeiten lassen: Preis anzeigen')).toBeTruthy();
+});
+
+it('shows that an agent may not get on, with the command only at its own device, until it goes on', async () => {
+  const working = { teamBoard: vi.fn(async () => ({ observedAt, projectPauseState: 'active', queueState: 'off', truncated: false, recentMemberRuns: [], columns: [{ id: 'todo', name: 'To Do' }],
+    cards: [cardOf({ memberRun: { runId: 'lauf-1', actorId: 'nino', actorName: 'Nino', state: 'running', updatedAt: observedAt, stopRequestedAt: null } })] })) };
+  const stuck = { ...spoke('stuck', troubleText({ kind: 'command', count: 30 })), createdAt: '2026-12-24T09:30:00.000Z' }, since = new Date('2026-12-24T09:00:00.000Z').toLocaleTimeString('de', { hour: '2-digit', minute: '2-digit' });
+  const f = await show([stuck], { api: working });
+  await f.settle(() => f.host.querySelector('.chat-cards li')?.getAttribute('data-state') === 'stuck');
+  expect(f.host.textContent).toContain('Kommt vielleicht nicht weiter. ');
+  expect(f.host.textContent).toContain(`${since} läuft derselbe Befehl.`);
+  expect(f.host.querySelector('.chat-card-state')!.textContent).toBe('Agent bei Nino kommt vielleicht nicht weiter');
+  // The way to the run, where it can be stopped.
+  await f.press('Ansehen: Preis anzeigen');
+  expect(f.opened).toHaveBeenCalledWith(cardId, true, undefined);
+  await close!(); close = undefined;
+
+  const held = { cardId, kind: 'command' as const, since: '2026-12-24T09:00:00.000Z', text: 'npm run dev' };
+  const mine = await show([stuck], { me: 'nino', api: { ...working, teamChatAgent: vi.fn(async () => ({ runs: [], stuck: [held] })) } });
+  await mine.settle(() => mine.host.querySelector('.manager-error'));
+  expect(mine.host.querySelector('.manager-error')!.textContent).toBe('npm run dev');
+  expect(mine.host.textContent).toContain('Den Befehl siehst nur du.');
+  expect(mine.host.querySelector('.chat-card-state')!.textContent).toBe('Dein Agent kommt vielleicht nicht weiter');
+  await close!(); close = undefined;
+
+  const later = await show([stuck, { ...spoke('moves', ''), createdAt: '2026-12-24T09:40:00.000Z' }], { api: working });
+  await later.settle(() => later.host.querySelector('.chat-cards li')?.getAttribute('data-state') === 'running');
+  expect(later.host.textContent).toContain('Kommt wieder voran.');
+  await close!(); close = undefined;
+  for (const language of ['en', 'fr', 'zh-CN', 'ru'] as const) for (const post of [{ kind: 'moves' as const }, ...(['silent', 'command', 'repeat'] as const).map(kind => ({ kind: 'stuck' as const, trouble: { kind, count: 30 } }))]) {
+    const host = document.createElement('div'), root = createRoot(host);
+    await act(async () => root.render(<UiLanguageContext.Provider value={language}><AgentTrouble post={post} at={stuck.createdAt} /></UiLanguageContext.Provider>));
+    expect(host.textContent).not.toMatch(/[Kk]ommt|Seit|läuft/);
+    expect(host.textContent!.length).toBeGreaterThan(4);
+    await act(async () => root.unmount());
+  }
 });
 
 it('shows which points of the card were found in the work of an agent', async () => {

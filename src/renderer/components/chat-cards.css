@@ -8,6 +8,8 @@
 .chat-cards li[data-state="ended"] > svg { color: var(--text); }
 .chat-cards li:is([data-state="needs"], [data-state="result"]) > svg { color: var(--focus); }
 .chat-cards li[data-state="failed"] > svg { color: var(--danger); }
+.chat-cards li[data-state="stuck"] > svg { color: var(--warning); }
+.team-discussion-entry .manager-error { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; margin-top: 4px; color: var(--soft); font-size: 13px; overflow-wrap: anywhere; }
 .chat-cards li > div:not(.chat-card-choice) { display: grid; flex: 1; gap: 1px; min-width: 0; }
 .chat-card-title {
   justify-self: start; max-width: 100%; padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-size: 14px; font-weight: 580;

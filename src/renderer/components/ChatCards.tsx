@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, Bot, Check, CircleAlert, CircleDashed, CircleStop, Clock3, GitMerge, HelpCircle, LockKeyhole, Play, Reply, RotateCcw, Settings2 } from 'lucide-react';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
-import { readProof, RUN_CUT_OFF, type CardVoice, type PostProof } from '../../shared/agent-post';
+import { readProof, RUN_CUT_OFF, type AgentPost, type CardVoice, type PostProof, type TroubleVoice } from '../../shared/agent-post';
 import { findCard, type NamedCard } from '../../shared/manager-post';
 import { withOlderRuns } from '../../shared/older-member-runs';
-import type { OwnChatRun } from '../../shared/team-chat-agent';
+import type { OwnChatRun, OwnStandstill } from '../../shared/team-chat-agent';
 import { chatCardState, type ChatCardState, type ResultWay } from '../chat-card-state';
 import { chatStartAgent, decideCommands, readChatStart, startFromChat, type ChatStartScope } from '../chat-card-start';
 import { failureText } from '../failure-text';
@@ -13,11 +13,12 @@ import { useTeamProjectNews } from '../team-project-news';
 import { ModelAnswerText } from './ModelAnswerText';
 import { proofMarks } from './PointProof';
 import { pointProofText } from './point-proof-language';
+import { clockTime, standstillPhrases } from './standstill-language';
 import { claudeCommandPhrases } from './claude-commands-language';
 import { chatManagerText } from './team-chat-manager-language';
 import './chat-cards.css';
 
-const icons = { gone: CircleDashed, done: Check, running: Bot, silent: Clock3, needs: HelpCircle, ended: Check, result: GitMerge, failed: CircleAlert, stopped: CircleStop, waits: Clock3, rests: CircleDashed } satisfies Record<ChatCardState['kind'], typeof Bot>;
+const icons = { gone: CircleDashed, done: Check, running: Bot, stuck: CircleAlert, silent: Clock3, needs: HelpCircle, ended: Check, result: GitMerge, failed: CircleAlert, stopped: CircleStop, waits: Clock3, rests: CircleDashed } satisfies Record<ChatCardState['kind'], typeof Bot>;
 
 const AGAIN_MS = 6_000;
 
@@ -41,6 +42,9 @@ export interface ChatBoard {
   /** The last word of an agent on each card, and the runs of this device among them. */
   voices: ReadonlyMap<string, CardVoice>;
   own: readonly OwnChatRun[];
+  /** The agents that may not get on, and those of this device among them. */
+  troubles: ReadonlyMap<string, TroubleVoice>;
+  stuck: readonly OwnStandstill[];
   way: ResultWay;
   /** Lets the agent of this device go on with an answer. */
   goOn: (cardId: string, messageId: string) => void;
@@ -51,7 +55,7 @@ export const ownRunOf = (own: readonly OwnChatRun[], line: NamedCard) => own.fin
 const SETTLE_MS = 5_000;
 
 /** One reading of the board for all messages that name cards. Nothing is read while no message does. `namedAt` is the time of the newest one. */
-export function useChatBoard({ workspaceId, projectId, memberId }: ChatStartScope, active: boolean, canStart: boolean, voices: ReadonlyMap<string, CardVoice>, way: ResultWay, onOpenCard?: OpenChatCard, namedAt = ''): ChatBoard {
+export function useChatBoard({ workspaceId, projectId, memberId }: ChatStartScope, active: boolean, canStart: boolean, voices: ReadonlyMap<string, CardVoice>, troubles: ReadonlyMap<string, TroubleVoice>, way: ResultWay, onOpenCard?: OpenChatCard, namedAt = ''): ChatBoard {
   const t = chatManagerText.useText();
   const [board, setBoard] = useState<CollaborativeTeamBoard>();
   const [device, setDevice] = useState<ChatBoard['device']>();
@@ -59,6 +63,7 @@ export function useChatBoard({ workspaceId, projectId, memberId }: ChatStartScop
   const [failures, setFailures] = useState<Readonly<Record<string, string>>>({});
   const [deciding, setDeciding] = useState<string | null>(null);
   const [own, setOwn] = useState<readonly OwnChatRun[]>([]);
+  const [stuck, setStuck] = useState<readonly OwnStandstill[]>([]);
   const live = useRef(false), reading = useRef(false);
   const scope = { workspaceId, projectId, memberId };
   const read = () => {
@@ -92,11 +97,11 @@ export function useChatBoard({ workspaceId, projectId, memberId }: ChatStartScop
     looked.current = namedAt;
     read();
   }, [board, namedAt]);
-  const heard = [...voices.values()].map(({ post, answer }) => [post.id, answer?.id]).join();
+  const heard = [...[...voices.values()].map(({ post, answer }) => [post.id, answer?.id]), ...[...troubles.values()].map(({ id }) => id)].join();
   useEffect(() => {
     if (!active || !canStart || !heard || typeof window.studio?.teamChatAgent !== 'function') return;
     let current = true;
-    void window.studio.teamChatAgent({ ...scope, action: 'list' }).then(({ runs }) => { if (current) setOwn(runs); }, () => undefined);
+    void window.studio.teamChatAgent({ ...scope, action: 'list' }).then(({ runs, stuck: held = [] }) => { if (current) { setOwn(runs); setStuck(held); } }, () => undefined);
     return () => { current = false; };
   }, [workspaceId, projectId, memberId, active, canStart, heard]);
   const mark = (cardId: string, on: boolean) => setStarting(current => { const next = new Set(current); if (on) next.add(cardId); else next.delete(cardId); return next; });
@@ -148,7 +153,7 @@ export function useChatBoard({ workspaceId, projectId, memberId }: ChatStartScop
     if (!cardId || commands === null) return;
     void decideCommands(scope, commands).then(() => { if (live.current) { readDevice(); start(cardId, true, true); } }, begin(cardId));
   }
-  return { deciding, decide, scope, board, device, starting, failures, start, voices, own, way, goOn };
+  return { deciding, decide, scope, board, device, starting, failures, start, voices, own, troubles, stuck, way, goOn };
 }
 
 /** The cards of a message, with the state they have now. The title in the message is the one from back then. */
@@ -159,7 +164,7 @@ export function ChatCards({ cards, at, from, canStart, onOpenCard, onAnswer }: {
     const card = board && findCard(line, board.cards), title = card?.title ?? line.title;
     const voice = from.voices.get(line.id);
     // Neither a shortened board nor one from before the message can prove that a card is gone.
-    const state = board && (card || (!board.truncated && board.observedAt > at)) ? chatCardState(board, card, from.scope.memberId, t, { voice, own: ownRunOf(from.own, line), way: from.way }) : undefined;
+    const state = board && (card || (!board.truncated && board.observedAt > at)) ? chatCardState(board, card, from.scope.memberId, t, { voice, trouble: from.troubles.get(line.id), own: ownRunOf(from.own, line), way: from.way }) : undefined;
     const starting = !!card && from.starting.has(card.id), failure = card && from.failures[card.id];
     const Icon = icons[state?.kind ?? 'rests'];
     const ready = !!(board && card && from.device?.folder && chatStartAgent(board, card, from.device.agents, from.device.preferred));
@@ -180,7 +185,7 @@ export function ChatCards({ cards, at, from, canStart, onOpenCard, onAnswer }: {
         : <>
           {state.act === 'again' && canStart && ready && <button type="button" className="secondary-button chat-card-action" title={t('Dein Agent auf diesem Gerät übernimmt „{0}“.', title)}
             aria-label={`${t('Noch einmal starten')}: ${title}`} onClick={() => from.start(card.id, true)}><RotateCcw size={14} aria-hidden="true" />{t('Noch einmal starten')}</button>}
-          {(state.result || ['ended', 'failed', 'stopped', 'needs'].includes(state.kind)) && onOpenCard
+          {(state.result || ['ended', 'failed', 'stopped', 'needs', 'stuck'].includes(state.kind)) && onOpenCard
             && <button type="button" className="secondary-button chat-card-action" aria-label={`${t(looks[state.act!] ?? 'Ansehen')}: ${title}`}
               onClick={() => onOpenCard(card.id, !state.result && state.kind !== 'needs', state.result)}>{t(looks[state.act!] ?? 'Ansehen')}<ArrowUpRight size={14} aria-hidden="true" /></button>}
         </>)}
@@ -207,6 +212,18 @@ function ChatProof({ proof: { shown, of, points } }: { proof: PostProof }) {
     })}</ul>
     {of > points.length && <p className="point-proof-head">{t('Dazu {0} {0|weiterer Punkt|weitere Punkte}.', of - points.length)}</p>}
   </div>;
+}
+
+/** What Branchloom noticed while an agent worked. Its command or its error only the person at that device can read. */
+export function AgentTrouble({ post: { kind, trouble }, at, own }: { post: Pick<AgentPost, 'kind' | 'trouble'>; at: string; own?: OwnStandstill }) {
+  const t = chatManagerText.useText(), about = standstillPhrases.useText();
+  if (!trouble) return kind === 'moves' ? <p>{t('Kommt wieder voran.')}</p> : null;
+  const since = clockTime(about, new Date(Date.parse(at) - trouble.count * 60_000).toISOString()), text = own?.kind === trouble.kind ? own.text : '';
+  return <><p>{t('Kommt vielleicht nicht weiter.')} {trouble.kind === 'silent' ? about('Seit {0} kommt nichts Neues von ihm.', since)
+    : trouble.kind === 'command' ? text ? about('Seit {0} läuft dieser Befehl:', since) : t('Seit {0} läuft derselbe Befehl.', since)
+    : text ? about('{0}-mal hintereinander kam dieser Fehler:', trouble.count) : t('{0}-mal hintereinander kam derselbe Fehler.', trouble.count)}</p>
+    {text && <><code className="manager-error">{text}</code>
+      <small className="protected-message-audience"><LockKeyhole size={12} aria-hidden="true" />{t(trouble.kind === 'command' ? 'Den Befehl siehst nur du.' : 'Den Fehler siehst nur du.')}</small></>}</>;
 }
 
 /** What an agent said at the end of its run. Without the right to share it, the chat only knows the fact. */

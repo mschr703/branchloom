@@ -1,17 +1,21 @@
 import { randomUUID } from 'node:crypto';
-import { agentPost, readAgentAnswer, RUN_CUT_OFF, withProof, type AgentPostKind } from '../shared/agent-post';
+import { agentPost, readAgentAnswer, RUN_CUT_OFF, troubleText, withProof, type PostTrouble, type RunEndKind } from '../shared/agent-post';
 import { readCards, readManagerPost, withCards } from '../shared/manager-post';
 import { chatAgentErrors as errors, type TeamChatAgentRequest, type TeamChatAgentScope, type TeamChatAgentView } from '../shared/team-chat-agent';
+import type { Standstill } from '../shared/standstill';
 import type { TeamCheckScope } from '../shared/team-card-check';
 import type { TeamProjectMessage } from '../shared/team-project-discussion';
 import { validManagerId } from '../shared/team-manager-check-validation';
 import type { AgentPreset, ColumnEffort } from '../shared/types';
 import { POINTS_GONE } from './design-automation';
+import type { RunSign } from './open-commands';
+import { holdsUp } from './standstills';
 import type { StudioStore } from './store';
 import type { MemberRunNote } from './team-member-run-notes';
 import type { ChatReport, TeamMemberWorkerResult } from './team-member-worker';
 import type { TeamRemoteClient } from './team-remote-client';
 import type { EarlierWork, MemberRework } from './team-rework';
+import { forgetTeamStandstill, installTeamStandstills, keepTeamStandstill } from './team-standstills';
 
 type Remote = Pick<TeamRemoteClient, 'discussionPage' | 'projectMembers' | 'postProjectMessage'>;
 interface Profile { agentId: string; model?: string; effort?: ColumnEffort }
@@ -24,11 +28,25 @@ export interface ChatRunEnd extends TeamChatAgentScope {
 }
 interface Row {
   run_id: string; workspace_id: string; project_id: string; member_id: string; card_id: string; title: string; agent: string; agent_id: string; model: string | null; effort: ColumnEffort | null;
-  kind: AgentPostKind; text: string; repository: 0 | 1; shared: 0 | 1; mutation_id: string; ended_at: number; state: 'new' | 'posted' | 'dropped'; answered: 0 | 1;
+  kind: RunEndKind; text: string; repository: 0 | 1; shared: 0 | 1; mutation_id: string; ended_at: number; state: 'new' | 'posted' | 'dropped'; answered: 0 | 1;
+}
+
+/** What this device can see of a run while it goes on. */
+export interface RunLook { output: string; sign: RunSign | null }
+export interface WatchedRun extends TeamChatAgentScope { runId: string; cardId: string; title: string; agent: string }
+interface Watched extends WatchedRun {
+  look: () => RunLook; begun: string;
+  /** How often the chat already heard that this run was silent. */
+  earlier: number;
+  told?: { found: Standstill; key: string; posted: boolean };
+  /** The same words go out under the same number, so a lost answer does not repeat them. */
+  sent?: { body: string; mutationId: string };
 }
 
 /** A message about a run from yesterday would only confuse. */
 const POST_AGE = 86_400_000, KEEP = 30 * 86_400_000;
+/** The computer slept if nothing looked for so long. */
+const GAP = 3 * 60_000, MINUTE = 60_000;
 const refused = (reason: unknown) => reason instanceof Error && /\(HTTP (?:400|404|409|413|422)\)/.test(reason.message);
 const textOf = (message: TeamProjectMessage) => message.protectedBody ?? message.body;
 
@@ -37,6 +55,10 @@ export class TeamChatAgent {
   private timer?: ReturnType<typeof setInterval>;
   private readonly posting = new Set<string>();
   private readonly going = new Set<string>();
+  private readonly watched = new Map<string, Watched>();
+  private awake: number;
+  private looked: number;
+  private noticing = false;
 
   constructor(private readonly store: StudioStore, private readonly remote: Remote,
     private readonly handover: (scope: TeamCheckScope, runId: string) => Promise<{ revision: number; from: EarlierWork; now: string | undefined }>,
@@ -48,6 +70,8 @@ export class TeamChatAgent {
     );
     CREATE INDEX IF NOT EXISTS team_chat_agent_runs_card ON team_chat_agent_runs(card_id, ended_at DESC);`);
     store.db.prepare('DELETE FROM team_chat_agent_runs WHERE ended_at < ?').run(now() - KEEP);
+    installTeamStandstills(store.db);
+    this.awake = this.looked = now();
   }
 
   /** Messages that could not be sent wait here, also over a restart. */
@@ -67,8 +91,8 @@ export class TeamChatAgent {
   }
 
   /** The run is over. What the chat hears is saved first, so neither a lost connection nor a restart swallows it. */
-  ended({ result, report, agent, ...run }: ChatRunEnd): AgentPostKind {
-    const kind: AgentPostKind = result.state === 'failed' ? 'failed' : report?.question ? 'question' : 'done';
+  ended({ result, report, agent, ...run }: ChatRunEnd): RunEndKind {
+    const kind: RunEndKind = result.state === 'failed' ? 'failed' : report?.question ? 'question' : 'done';
     this.save({ ...run, agent: agent.name, runId: result.runId }, kind, kind === 'question' ? report!.question! : kind === 'done' ? withProof(report?.result ?? '', report?.points ?? []) : '');
     return kind;
   }
@@ -78,15 +102,59 @@ export class TeamChatAgent {
     if (chat) this.save({ workspaceId, projectId, cardId, runId, memberId: actorId, title: chat.title, agent: chat.agent, profile: chat, repository: chat.repository }, 'failed', RUN_CUT_OFF);
   }
 
-  private save({ workspaceId, projectId, memberId, cardId, runId, title, agent, profile, repository }: Omit<ChatRunEnd, 'result' | 'report' | 'agent'> & { runId: string; agent: string }, kind: AgentPostKind, text: string) {
+  private save({ workspaceId, projectId, memberId, cardId, runId, title, agent, profile, repository }: Omit<ChatRunEnd, 'result' | 'report' | 'agent'> & { runId: string; agent: string }, kind: RunEndKind, text: string) {
     this.store.db.prepare(`INSERT INTO team_chat_agent_runs(run_id, workspace_id, project_id, member_id, card_id, title, agent, agent_id, model, effort, kind, text, repository, mutation_id, ended_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(run_id) DO NOTHING`).run(runId, workspaceId, projectId, memberId, cardId, title,
       agent, profile.agentId, profile.model ?? null, profile.effort ?? null, kind, text, Number(repository), randomUUID(), this.now());
     void this.tick();
   }
 
+  /** As long as the run goes on, the chat hears when nothing shows that it gets anywhere. It is only told, never stopped. */
+  watch(run: WatchedRun, look: () => RunLook): () => void {
+    const watched: Watched = { ...run, look, begun: new Date(this.now()).toISOString(), earlier: 0 };
+    this.watched.set(run.runId, watched);
+    return () => { if (this.watched.get(run.runId) === watched) this.watched.delete(run.runId); this.settle(run.runId); };
+  }
+  private settle(runId: string) { if (this.store.db.open) forgetTeamStandstill(this.store.db, runId); }
+
+  private async notice(): Promise<void> {
+    const now = this.now();
+    if (now - this.looked > GAP) this.awake = now;
+    this.looked = now;
+    await Promise.all([...this.watched.values()].map(run => this.noticeOne(run, now)));
+  }
+  private async noticeOne(run: Watched, now: number): Promise<void> {
+    const { output, sign } = run.look(), found = holdsUp({ output, sign, at: sign ? new Date(sign.at).toISOString() : run.begun, earlier: run.earlier }, { now, awake: this.awake });
+    const key = found && (found.kind === 'repeat' ? found.text : found.since);
+    if (run.told && run.told.key !== key) {
+      if (run.told.posted) {
+        this.settle(run.runId);
+        if (!found && !await this.tell(run, agentPost(run.agent, 'moves', ''))) return;
+        if (run.told.found.kind !== 'repeat') run.earlier++;
+      }
+      run.told = undefined;
+    }
+    if (!found || run.told?.posted) { if (found && run.told) run.told.found = found; return; }
+    run.told = { found, key: key!, posted: false };
+    const count = found.kind === 'repeat' ? found.times! : Math.floor((now - Date.parse(found.since)) / MINUTE);
+    if (!await this.tell(run, agentPost(run.agent, 'stuck', troubleText({ kind: found.kind as PostTrouble['kind'], count }))) || !this.watched.has(run.runId)) return;
+    run.told.posted = true;
+    keepTeamStandstill(this.store.db, { ...run, at: new Date(now).toISOString() });
+  }
+  /** False if it did not get there. The next look tries again. */
+  private async tell(run: Watched, words: string): Promise<boolean> {
+    const body = withCards(words, [{ id: run.cardId, title: run.title }]);
+    if (run.sent?.body !== body) run.sent = { body, mutationId: randomUUID() };
+    try {
+      await this.remote.postProjectMessage({ workspaceId: run.workspaceId, projectId: run.projectId, expectedMemberId: run.memberId, topicCardId: null, body, mutationId: run.sent.mutationId }, false);
+      run.sent = undefined;
+      return this.store.db.open;
+    } catch (reason) { return refused(reason) && this.store.db.open; }
+  }
+
   async tick(): Promise<void> {
     if (!this.store.db.open) return;
+    if (!this.noticing) { this.noticing = true; void this.notice().finally(() => { this.noticing = false; }); }
     this.store.db.prepare("UPDATE team_chat_agent_runs SET state = 'dropped' WHERE state = 'new' AND ended_at < ?").run(this.now() - POST_AGE);
     const rows = this.store.db.prepare("SELECT * FROM team_chat_agent_runs WHERE state = 'new' ORDER BY ended_at").all() as Row[];
     for (const row of rows) {
@@ -125,7 +193,8 @@ export class TeamChatAgent {
   async handle(input: TeamChatAgentRequest): Promise<TeamChatAgentView> {
     if (!input || ![input.workspaceId, input.projectId, input.memberId].every(validManagerId)) throw Error(errors.input);
     if (input.action === 'continue') await this.goOn(input, input.cardId, input.messageId);
-    return { runs: this.latest(input).map(row => ({ cardId: row.card_id, kind: row.kind, text: row.text, shared: row.shared === 1, waits: row.kind === 'question' && !row.answered && !this.going.has(row.run_id) })) };
+    return { runs: this.latest(input).map(row => ({ cardId: row.card_id, kind: row.kind, text: row.text, shared: row.shared === 1, waits: row.kind === 'question' && !row.answered && !this.going.has(row.run_id) })),
+      stuck: [...this.watched.values()].flatMap(({ told, cardId, ...run }) => told?.posted && run.workspaceId === input.workspaceId && run.projectId === input.projectId && run.memberId === input.memberId ? [{ ...told.found, cardId }] : []) };
   }
 
   /** The person at this device decided that the agent goes on. The answer comes from the chat itself, not from the click. */

@@ -1298,7 +1298,8 @@ function installIpc(): void {
         ? await chosenRunKnowledge(teamRemoteClient, selectionScope, input.cardId, input.knowledge) : '';
       const chatTitle = own && agent && !input.workflowStep ? await teamChatAgent.concerns({ ...input, memberId: actor.memberId }, input.cardId) : null;
       let report: ChatReport | null = null;
-      const result = await runTeamMemberWorker({ remote: teamRemoteClient, correction, follow, rework, roleContext, skills, pictures, creations: made, blocks, ...(chatTitle && { chat: true as const, onReport: said => { report = said; } }), knowledge, knowledgeSources: input.knowledge, leaveOut: input.leaveOut,
+      const result = await runTeamMemberWorker({ remote: teamRemoteClient, correction, follow, rework, roleContext, skills, pictures, creations: made, blocks, ...(chatTitle && { chat: true as const, onReport: said => { report = said; },
+        watch: (runId, look) => teamChatAgent.watch({ workspaceId: input.workspaceId, projectId: input.projectId, memberId: actor.memberId, runId, cardId: input.cardId, title: chatTitle, agent: agent!.name }, look) }), knowledge, knowledgeSources: input.knowledge, leaveOut: input.leaveOut,
         onStartPackage: (run, receipt) => { material.given = receipt.parts.some(({ id }) => id === 'creations'); recordLocalTeamStart(db, run, receipt); },
         ...(made?.part && !input.readOnly && { onMissing: found => { material.found = found; } }),
         ...(selected && { repository:selected.repo }),

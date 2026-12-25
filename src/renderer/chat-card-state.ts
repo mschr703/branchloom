@@ -1,6 +1,6 @@
 import type { CollaborativeTeamBoard } from '../main/team-remote-client';
 import { memberRunFreshness } from '../shared/member-run-freshness';
-import type { CardVoice } from '../shared/agent-post';
+import type { CardVoice, TroubleVoice } from '../shared/agent-post';
 import type { OwnChatRun } from '../shared/team-chat-agent';
 import { lastEndedRun } from '../shared/older-member-runs';
 import { finishedColumnName } from '../shared/review-destination';
@@ -13,7 +13,7 @@ import { shownResult } from './team-ended-runs';
 type Card = CollaborativeTeamBoard['cards'][number];
 type Speak = ReturnType<typeof chatManagerText.speak>;
 export interface ChatCardState {
-  kind: 'gone' | 'done' | 'running' | 'silent' | 'needs' | 'ended' | 'result' | 'failed' | 'stopped' | 'waits' | 'rests';
+  kind: 'gone' | 'done' | 'running' | 'stuck' | 'silent' | 'needs' | 'ended' | 'result' | 'failed' | 'stopped' | 'waits' | 'rests';
   label: string;
   /** What the label leaves open about the way of the result. */
   note?: string;
@@ -33,7 +33,7 @@ export interface ResultWay {
   maySend?: boolean;
 }
 /** What was said about a card in the chat, and what this device knows of it. */
-export interface CardTalk { voice?: CardVoice; own?: OwnChatRun; way?: ResultWay }
+export interface CardTalk { voice?: CardVoice; trouble?: TroubleVoice; own?: OwnChatRun; way?: ResultWay }
 
 /** What became of a result that a member handed over. */
 function handedOver({ transferId, memberId, decision }: NonNullable<Card['lastResult']>, me: string, t: Speak, { people, pickup }: ResultWay): ChatCardState {
@@ -61,7 +61,7 @@ const free = (board: CollaborativeTeamBoard, card: Card, me: string) =>
   board.projectPauseState === 'active' && (!card.assigneeMemberId || card.assigneeMemberId === me) && card.runGate?.canStart !== false;
 
 /** One short fact about a card, in the order in which it matters to somebody who reads the chat. */
-export function chatCardState(board: CollaborativeTeamBoard, card: Card | undefined, me: string, t: Speak, { voice, own, way = { people: [] } }: CardTalk = {}): ChatCardState {
+export function chatCardState(board: CollaborativeTeamBoard, card: Card | undefined, me: string, t: Speak, { voice, trouble, own, way = { people: [] } }: CardTalk = {}): ChatCardState {
   if (!card) return { kind: 'gone', label: t('Nicht mehr am Board'), open: false };
   const column = board.columns.find(item => item.id === card.columnId)?.name ?? '', run = card.memberRun;
   const ended = lastEndedRun(board, card), result = shownResult(card, ended && { runId: ended.runId, at: ended.updatedAt });
@@ -70,6 +70,9 @@ export function chatCardState(board: CollaborativeTeamBoard, card: Card | undefi
   if (run) {
     if (run.stopRequestedAt) return { kind: 'silent', label: t('Agent wird bei {0} gestoppt', run.actorName), open: false };
     if (run.state === 'reserved') return { kind: 'silent', label: t('Agent startet bei {0}', run.actorName), open: false };
+    // Trouble of an earlier run says nothing about this one.
+    if (trouble && run.state === 'running' && !(ended && ended.updatedAt > trouble.at) && memberRunFreshness(run.state, run.updatedAt, board.observedAt) === 'fresh')
+      return { kind: 'stuck', label: run.actorId === me ? t('Dein Agent kommt vielleicht nicht weiter') : t('Agent bei {0} kommt vielleicht nicht weiter', run.actorName), open: false };
     return memberRunFreshness(run.state, run.updatedAt, board.observedAt) === 'fresh'
       ? { kind: 'running', label: run.state !== 'running' ? t('Agent startet bei {0}', run.actorName) : run.actorId === me ? t('Dein Agent arbeitet') : t('Agent arbeitet bei {0}', run.actorName), open: false }
       : { kind: 'silent', label: t('Keine aktuelle Meldung von {0}', run.actorName), open: false };

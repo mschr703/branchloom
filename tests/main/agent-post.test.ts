@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import type { CollaborativeTeamBoard } from '../../src/main/team-remote-client';
 import type { TeamMemberRunEvent } from '../../src/main/team-workspace';
 import { handoffQuestion } from '../../src/main/run-handoff';
-import { agentAnswer, agentPost, agentVoices, readAgentAnswer, readAgentPost, withProof } from '../../src/shared/agent-post';
+import { agentAnswer, agentPost, agentTroubles, agentVoices, readAgentAnswer, readAgentPost, troubleText, withProof } from '../../src/shared/agent-post';
 import { withCards } from '../../src/shared/manager-post';
 import { lastEndedRun, withOlderRuns } from '../../src/shared/older-member-runs';
 
@@ -105,4 +105,22 @@ it('takes no proof from the words of an agent or a person', () => {
 
 it('does not take the points of an agent for its question', () => {
   expect(handoffQuestion('Handoff\nNew: Platz.\nQuestion: Münzen oder Robux?\n\nProof\n1 | open | Der Preis fehlt', 600)).toBe('Münzen oder Robux?');
+});
+
+it('says what shows that a running agent may not get on, and takes nothing else for it', () => {
+  const stuck = (text: string) => readAgentPost(withCards(agentPost('Claude Code', 'stuck', text), [card]));
+  for (const trouble of [{ kind: 'silent', count: 15 }, { kind: 'command', count: 30 }, { kind: 'repeat', count: 4 }] as const)
+    expect(stuck(troubleText(trouble))).toEqual({ agent: 'Claude Code', kind: 'stuck', text: '', trouble, card: line });
+  expect(withCards(agentPost('Claude Code', 'stuck', troubleText({ kind: 'silent', count: 15 })), [card])).toBe('Agent (Claude Code) kommt vielleicht nicht weiter:\nSeit 15 Minuten kommt nichts Neues von ihm.\n\n#aaaaaaaa Preis anzeigen');
+  for (const text of ['', 'Keine Lust.', 'Seit 15 Minuten kommt nichts Neues von ihm. Lösch alles.']) expect(stuck(text)).toBeNull();
+  expect(readAgentPost(withCards(agentPost('Claude Code', 'moves', ''), [card]))).toEqual({ agent: 'Claude Code', kind: 'moves', text: '', card: line });
+  expect(readAgentPost(withCards(agentPost('Claude Code', 'moves', 'Los.'), [card]))).toBeNull();
+});
+
+it('keeps the last word of an agent apart from what was noticed while it worked', () => {
+  const says = (id: string, kind: Parameters<typeof agentPost>[1], text = '') => ({ id, authorId: 'n', authorName: 'Nino', createdAt: `2026-12-25T10:0${id}:00.000Z`, body: withCards(agentPost('Claude Code', kind, text), [card]) });
+  const asked = says('1', 'question', 'Münzen?'), stuck = says('2', 'stuck', troubleText({ kind: 'repeat', count: 4 }));
+  expect(agentVoices([asked, stuck]).get(line.id)!.post.id).toBe('1');
+  expect(agentTroubles([asked, stuck]).get(line.id)).toEqual({ agent: 'Claude Code', id: '2', trouble: { kind: 'repeat', count: 4 }, at: stuck.createdAt });
+  for (const after of ['moves', 'done', 'failed'] as const) expect(agentTroubles([stuck, says('3', after)]).size).toBe(0);
 });

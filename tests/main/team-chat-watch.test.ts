@@ -4,7 +4,7 @@ import { noticeSources } from '../../src/main/event-notice-source';
 import { StudioStore } from '../../src/main/store';
 import { TeamChatManager, type TeamChatDevice } from '../../src/main/team-chat-manager';
 import type { ChatTurn } from '../../src/main/team-chat-prompt';
-import { agentAnswer, agentPost, type AgentPostKind } from '../../src/shared/agent-post';
+import { agentAnswer, agentPost, type AgentPostKind, troubleText } from '../../src/shared/agent-post';
 import { deviceManagerErrors } from '../../src/shared/device-manager';
 import { managerPost, readCards, readManagerPost, withCards } from '../../src/shared/manager-post';
 import type { TeamProjectMessage } from '../../src/shared/team-project-discussion';
@@ -110,6 +110,15 @@ it('does not repeat what an agent or the manager already said about a run, but t
   f.ended(told, 'failed');
   await f.look();
   expect(f.posts().at(-1)).toEqual({ text: 'Ich habe nachgeschaut: 1 ohne Ergebnis beendet.', cards: ['Vom Agenten gemeldet'] });
+});
+
+it('still tells how a run ended whose agent did not get on before', async () => {
+  const f = fixture();
+  await f.on(); await f.every(1);
+  const card = f.card('Musik im Hafen');
+  f.ended(card, 'failed'); f.speaks(card, 'stuck', troubleText({ kind: 'silent', count: 15 })); f.speaks(card, 'moves');
+  await f.look();
+  expect(f.posts()).toEqual([{ text: 'Ich habe nachgeschaut: 1 ohne Ergebnis beendet.', cards: ['Musik im Hafen'] }]);
 });
 
 it('reminds once of a question that nobody answered, and of an answer that nobody passed on', async () => {

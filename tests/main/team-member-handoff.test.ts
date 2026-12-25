@@ -9,6 +9,7 @@ import { CodexJsonlOutput } from '../../src/main/codex-jsonl';
 import { requestedHandoff } from '../../src/main/run-handoff';
 import { composeStart } from '../../src/main/start-package';
 import { StudioStore } from '../../src/main/store';
+import type { RunLook } from '../../src/main/team-chat-agent';
 import { seenPredecessorCode } from '../../src/main/team-predecessor-code';
 import { memberStartParts } from '../../src/main/team-start-package';
 import { previewMemberStart } from '../../src/main/team-start-preview';
@@ -46,12 +47,12 @@ async function fixture() {
     const input = { workspaceId: f.scope.workspaceId, projectId: f.projectId, cardId, ...(more.leaveOut && { leaveOut: more.leaveOut }),
       expectedRevision: f.store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').pluck().get(cardId) as number };
     const preview = await previewMemberStart(device, remote, { ...input, expectedMemberId: who.member.id, agentId: agent.id }, async () => undefined, async () => checkoutPath, async () => more.chat === true);
-    const said: ChatReport[] = [], missing: FoundNeed[] = [];
+    const said: ChatReport[] = [], missing: FoundNeed[] = [], watched: { runId: string; look: () => RunLook; over: boolean }[] = [];
     const send = vi.spyOn(remote, 'reportMemberRun'), claim = remote.claimMemberRun.bind(remote);
     remote.claimMemberRun = (request) => { more.beforeClaim?.(); return claim(request); };
-    const result = await runTeamMemberWorker({ ...input, remote, deviceId: randomUUID(), mutationId: randomUUID(), checkoutPath, worktreeBase: join(root, 'worktrees'), agent, ...(more.chat && { chat: more.chat }), onReport: value => { said.push(value); }, ...(more.creations && { creations: more.creations, onMissing: (found: FoundNeed[]) => { missing.push(...found); } }) });
+    const result = await runTeamMemberWorker({ ...input, remote, deviceId: randomUUID(), mutationId: randomUUID(), checkoutPath, worktreeBase: join(root, 'worktrees'), agent, ...(more.chat && { chat: more.chat }), onReport: value => { said.push(value); }, ...(more.creations && { creations: more.creations, onMissing: (found: FoundNeed[]) => { missing.push(...found); } }), watch: (runId, look) => { watched.push({ runId, look, over: false }); const item = watched.at(-1)!; return () => { item.over = true; }; } });
     const task = (await remote.cardBrief({ ...input, expectedMemberId: who.member.id, withTask: true }))!.task!;
-    return { result, preview: preview!, text: readFileSync(received, 'utf8'), sent: send.mock.calls.at(-1)![0], left: task.previous, said, missing };
+    return { result, preview: preview!, text: readFileSync(received, 'utf8'), sent: send.mock.calls.at(-1)![0], left: task.previous, said, missing, watched };
   };
   return { ...f, git, checkoutPath, answers, start };
 }
@@ -78,9 +79,12 @@ it('asks the agent for a handoff and gives it to the next run on another device'
 
 it('hands the last words of an agent to the team chat only for a card from there', async () => {
   const f = await fixture();
-  expect((await f.start(f.editor)).said).toEqual([]);
+  expect(await f.start(f.editor)).toMatchObject({ said: [], watched: [] });
   f.answers(report + '\nQuestion: Auch die Nachtlinien?');
-  const { text, preview, said } = await f.start(f.editor, { chat: true });
+  const { text, preview, said, watched, result } = await f.start(f.editor, { chat: true });
+  // As long as it goes on, somebody can look at it.
+  expect(watched).toEqual([{ runId: result.runId, look: expect.any(Function), over: true }]);
+  expect(watched[0]!.look()).toEqual({ output: expect.stringContaining('Auch die Nachtlinien?'), sign: { at: expect.any(Number), command: null } });
   expect(text).toBe(preview.text);
   expect(text).toContain('The first line under New also goes to the team chat.');
   expect(said).toEqual([{ result: 'Haltestellen stehen auf der Karte.', question: 'Auch die Nachtlinien?' }]);

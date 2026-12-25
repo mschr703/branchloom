@@ -7,7 +7,7 @@ import type { ChatTurn } from '../../src/main/team-chat-prompt';
 import type { TeamConnectionSecret } from '../../src/main/team-connection-store';
 import type { TeamRemoteClient } from '../../src/main/team-remote-client';
 import { deviceManagerErrors as errors } from '../../src/shared/device-manager';
-import { agentAnswer, agentPost } from '../../src/shared/agent-post';
+import { agentAnswer, agentPost, troubleText, withProof } from '../../src/shared/agent-post';
 import { managerPost, readCards, readManagerPost, withCards } from '../../src/shared/manager-post';
 import type { TeamProjectMessage } from '../../src/shared/team-project-discussion';
 
@@ -337,6 +337,33 @@ it('leaves a question of an agent to the people, but says that it is open', asyn
   await f.look(2);
   expect(f.model.mock.calls[1]![2]).not.toContain('waits for the people');
   expect(f.model.mock.calls[1]![2]).toContain('Answer to the agent on the card “Preis anzeigen”: In Münzen.');
+});
+
+it('knows what shows that an agent may not get on, but not whose agent it is, and does not answer it by itself', async () => {
+  const f = fixture(), card = { id: randomUUID(), title: 'Preis anzeigen' };
+  f.board.cards.push({ ...card, columnId: f.columns[0]!.id, revision: 1 });
+  await f.on();
+  f.say(f.colleague, withCards(agentPost('Claude Code', 'stuck', troubleText({ kind: 'repeat', count: 4 })), [card]));
+  await f.look(3);
+  expect(f.model).not.toHaveBeenCalled();
+  f.say(f.scope.memberId, 'Wie sieht es aus?');
+  await f.look(2);
+  expect(f.model.mock.calls[0]![2]).toContain('"author":"Agent","text":"On the card “Preis anzeigen” the agent is still running but may not get on: the same error came 4 times in a row"');
+  expect(f.model.mock.calls[0]![2]).not.toContain('Nino');
+  f.say(f.colleague, withCards(agentPost('Claude Code', 'moves', ''), [card]));
+  f.say(f.scope.memberId, 'Und jetzt?');
+  await f.look(2);
+  expect(f.model.mock.calls[1]![2]).toContain('On the card “Preis anzeigen” the agent goes on again');
+});
+
+it('hears from Branchloom which points of a card were not found', async () => {
+  const f = fixture(), card = { id: randomUUID(), title: 'Preis anzeigen' };
+  f.board.cards.push({ ...card, columnId: f.columns[0]!.id, revision: 1 });
+  await f.on();
+  f.say(f.colleague, withCards(agentPost('Claude Code', 'done', withProof('Der Preis steht da.', [{ state: 'shown', text: 'Der Preis steht da.', words: '' }, { state: 'unproven', text: 'Die Tests laufen.', words: '' }])), [card]));
+  f.say(f.scope.memberId, 'Ist der Preis fertig?');
+  await f.look(2);
+  expect(f.model.mock.calls[0]![2]).toContain('Branchloom found 1 of 2 points of the card in its work. “Die Tests laufen.”: claimed by the agent, but not found in its work; “Der Preis steht da.”: found in its work.');
 });
 
 it('puts new cards where no agent takes them by itself', () => {

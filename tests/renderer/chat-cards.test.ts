@@ -51,6 +51,19 @@ it.each([
   const item = card(), state = chatCardState(board([item], ran), item, me, t, { voice: said, own: mine });
   expect(state).toEqual({ kind, label, open: false, ...(act && { act }) });
 });
+it('says that a running agent may not get on only as long as that is the last word about this run', () => {
+  const trouble = { agent: 'Claude Code', id: 'm1', trouble: { kind: 'silent' as const, count: 15 }, at: '2026-12-24T09:30:00.000Z' }, running = card(run('running'));
+  const say = (item: Card, me: string, more = {}) => chatCardState(board([item], more), item, me, t, { trouble });
+  expect(say(running, 'mara')).toEqual({ kind: 'stuck', label: 'Agent bei Nino kommt vielleicht nicht weiter', open: false });
+  expect(say(running, 'nino').label).toBe('Dein Agent kommt vielleicht nicht weiter');
+  // Somebody stopped that run, and another one goes on.
+  expect(say(running, 'mara', { recentMemberRuns: [ended('failed', '2026-12-24T09:45:00.000Z')] }).kind).toBe('running');
+  expect(say(running, 'mara', { recentMemberRuns: [ended('failed')] }).kind).toBe('stuck');
+  expect(say(card(run('running', '2026-12-24T08:00:00.000Z')), 'mara').kind).toBe('silent');
+  expect(say(card(run('running', observedAt, { stopRequestedAt: observedAt })), 'mara').label).toBe('Agent wird bei Nino gestoppt');
+  expect(say(card(), 'mara').kind).toBe('rests');
+});
+
 const people = [{ id: 'mara', name: 'Mara', owner: true }, { id: 'nino', name: 'Nino', owner: false }, { id: 'lea', name: 'Lea', owner: false }];
 const handed = (decision: string | null, more = {}) => ({ lastResult: { transferId: 'transfer', runId: 'succeeded', memberId: 'nino', receivedAt: '2026-12-24T09:10:00.000Z', decision }, ...more });
 const cloud = { pickup: 'open', maySend: true } as const, today = { pickup: 'closed', maySend: true } as const, nobody = 'In diesem Cloud-Projekt kann noch niemand Ergebnisse abholen.';

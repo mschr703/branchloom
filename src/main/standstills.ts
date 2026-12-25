@@ -41,25 +41,28 @@ const kept = (text: string) => {
   return redactSensitiveText(inner.trim().split(/\r?\n/)[0]!).text.slice(0, MAX_TEXT);
 };
 
+/** One kind of evidence for a run that goes on, the clearest first. A long command explains why nothing else comes. `earlier`: how often it was silent before. */
+export function holdsUp({ output, at, sign, earlier }: { output: string; at: string; sign: RunSign | null; earlier: number }, { now, awake }: Pick<Awake, 'now' | 'awake'>): Standstill | null {
+  const streak = errorStreak(output);
+  if (streak && streak.times >= REPEATED) return { kind: 'repeat', since: at, text: kept(streak.error), times: streak.times };
+  // Without its stream of events silence says nothing: some programs only speak at the end.
+  if (!sign) return null;
+  // Whoever is told again and again stops listening, so the next time it takes twice as long.
+  const over = (since: number, minutes: number) => now - Math.max(since, awake) >= minutes * MINUTE * 2 ** Math.min(earlier, 6);
+  if (sign.command) return over(sign.command.at, COMMAND_AFTER) ? { kind: 'command', since: iso(sign.command.at), text: kept(sign.command.command) } : null;
+  return over(sign.at, SILENT_AFTER) ? { kind: 'silent', since: iso(sign.at), text: '' } : null;
+}
+
 interface Run { id: string; projectId: string; cardId: string; title: string; at: string; earlier: number }
 
-/** One kind of evidence per run, the clearest first. A long command explains why nothing else comes. */
-function running(store: StudioStore, { now, awake, sign }: Awake): FoundStandstill[] {
+function running(store: StudioStore, { sign, ...awake }: Awake): FoundStandstill[] {
   const runs = store.db.prepare(`SELECT s.id, s.project_id AS projectId, s.card_id AS cardId, c.title, COALESCE(s.last_output_at, s.started_at) AS at,
       (SELECT count(*) FROM run_standstills k WHERE k.session_id = s.id AND k.kind IN ('silent', 'command') AND k.output_at <> COALESCE(s.last_output_at, s.started_at)) AS earlier
     FROM sessions s JOIN cards c ON c.id = s.card_id AND c.archived_at IS NULL WHERE s.state = 'running' AND s.id IN (${oneShotRuns})`).all() as Run[];
   const output = store.db.prepare(`SELECT substr(output, -${TAIL}) FROM sessions WHERE id = ?`).pluck();
   return runs.flatMap(({ id, at, earlier, ...run }): FoundStandstill[] => {
-    const found = (kind: StandstillKind, since: string, text = '', key = `silent:${id}:${at}`, times?: number) => [{ ...run, sessionId: id, key, kind, since, text: kept(text), ...(times && { times }) }];
-    const streak = errorStreak(output.get(id) as string);
-    if (streak && streak.times >= REPEATED) return found('repeat', at, streak.error, `repeat:${id}:${createHash('sha256').update(streak.error).digest('hex').slice(0, 16)}`, streak.times);
-    // Without its stream of events silence says nothing: some programs only speak at the end.
-    const last = sign(id);
-    if (!last) return [];
-    // Whoever is told again and again stops listening, so the next time it takes twice as long.
-    const over = (since: number, minutes: number) => now - Math.max(since, awake) >= minutes * MINUTE * 2 ** Math.min(earlier, 6);
-    if (last.command) return over(last.command.at, COMMAND_AFTER) ? found('command', iso(last.command.at), last.command.command) : [];
-    return over(last.at, SILENT_AFTER) ? found('silent', iso(last.at)) : [];
+    const found = holdsUp({ output: output.get(id) as string, at, sign: sign(id), earlier }, awake);
+    return found ? [{ ...run, sessionId: id, key: found.kind === 'repeat' ? `repeat:${id}:${createHash('sha256').update(found.text).digest('hex').slice(0, 16)}` : `silent:${id}:${at}`, ...found }] : [];
   });
 }
 

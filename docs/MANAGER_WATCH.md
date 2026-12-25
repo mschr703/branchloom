@@ -89,3 +89,4 @@ A report with news stands in the chat at the place where it arrived. The chat th
 - It does not switch the queue on and does not change the title, text, column or priority of a card.
 - Codex and Claude Code report their commands and errors. An agent with a program of its own or in a terminal is never called silent or running in circles, because nothing shows it.
 - A project that is shared in the cloud does not offer regular checks yet. There it still says when an agent on this device does not get on.
+- For a card that the manager named in the chat of a hosted team, [that chat](TEAM_SYNC.md#agents-speak-in-the-team-chat) says when its agent does not get on, not the private one. The agents of other team cards are not watched.

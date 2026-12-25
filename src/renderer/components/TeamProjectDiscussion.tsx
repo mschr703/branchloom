@@ -29,14 +29,14 @@ import { useTeamChatDrafts } from '../team-chat-drafts';
 import { useTeamNews } from '../team-news';
 import { MentionList, useMentionList, useTeamPeople, type TeamPerson } from './TeamMentions';
 import type { ResultWay } from '../chat-card-state';
-import { AgentWords, ChatCards, ownRunOf, useChatBoard, type OpenChatCard } from './ChatCards';
+import { AgentTrouble, AgentWords, ChatCards, ownRunOf, useChatBoard, type OpenChatCard } from './ChatCards';
 import { TeamChatWatch } from './TeamChatWatch';
 import { TeamChatManagerProblem, TeamChatManagerSetup, useTeamChatManager } from './TeamChatManagerControl';
 import { chatManagerText } from './team-chat-manager-language';
 import { TeamManagerAnswer, type PreparedAnswers } from './TeamManagerAnswer';
 import { teamMentionText } from './team-mentions-language';
 import { forManager, MANAGER, managerPost, mentions, mentionsManager, readManagerPost } from '../team-mentions';
-import { agentAnswer, agentVoices, readAgentAnswer, readAgentPost } from '../../shared/agent-post';
+import { agentAnswer, agentTroubles, agentVoices, endsRun, readAgentAnswer, readAgentPost } from '../../shared/agent-post';
 import { readCards, withCards, type NamedCard } from '../../shared/manager-post';
 import { MAX_TEAM_CHAT_LINES, MAX_TEAM_QUESTION } from '../../shared/cloud-private-chat';
 import { questionLabel } from './manager-question-language';
@@ -350,10 +350,10 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
   const later = ownerAway && owner ? along('{0} ist gerade nicht hier. Die Antwort kann später kommen.', owner.name) : '';
   const last = messages.at(-1), unheard = last?.authorId === memberId && (reads || isManagerQuestion(last.body)) && !readAgentAnswer(last.body);
   /** Agents only speak in the general channel, where their cards come from. */
-  const agentTalk = agentVoices(topicCardId ? [] : messages);
+  const agentTalk = agentVoices(topicCardId ? [] : messages), troubles = agentTroubles(topicCardId ? [] : messages);
   /** The newest message that names cards. A board from before it cannot know them. */
   const namedAt = messages.filter(message => voices.get(message.id)?.cards.length || (!topicCardId && readAgentPost(message.protectedBody ?? message.body))).at(-1)?.createdAt;
-  const chatBoard = useChatBoard({ workspaceId, projectId, memberId }, active && !loading && !readError && (agentTalk.size > 0 || [...voices.values()].some(voice => voice.cards.length)), canPost && canUseDescriptions, agentTalk, { people, ...resultWay }, onOpenCard, namedAt);
+  const chatBoard = useChatBoard({ workspaceId, projectId, memberId }, active && !loading && !readError && namedAt !== undefined, canPost && canUseDescriptions, agentTalk, troubles, { people, ...resultWay }, onOpenCard, namedAt);
   /** The card whose agent gets the next message as an answer. */
   const [answerTo, setAnswerTo] = useState<NamedCard | null>(null);
   const waiting = answerTo && agentTalk.get(answerTo.id);
@@ -1094,8 +1094,9 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
             {clock(entry.time, language, compact)}</time></div>
           {voice ? <>{voice.text && <p dir="auto"><ModelAnswerText text={voice.text} /></p>}
             {voice.cards.length > 0 && <ChatCards cards={voice.cards} at={entry.time} from={chatBoard} canStart={canPost && canUseDescriptions} onOpenCard={onOpenCard} onAnswer={canPost && !answering ? answerAgent : undefined} />}</>
-            : agent ? <><AgentWords voice={{ post: { ...agent, id: entry.id, by: entry.message.authorName, byId: entry.message.authorId, at: entry.time } }}
+            : agent ? <>{endsRun(agent.kind) ? <AgentWords voice={{ post: { ...agent, kind: agent.kind, id: entry.id, by: entry.message.authorName, byId: entry.message.authorId, at: entry.time } }}
                 own={entry.message.authorId === memberId && agentTalk.get(agent.card.id)?.post.id === entry.id ? ownRunOf(chatBoard.own, agent.card) : undefined} />
+                : <AgentTrouble post={agent} at={entry.time} own={entry.message.authorId === memberId && troubles.get(agent.card.id)?.id === entry.id ? chatBoard.stuck.find(run => run.cardId.startsWith(agent.card.id)) : undefined} />}
               <ChatCards cards={[agent.card]} at={entry.time} from={chatBoard} canStart={canPost && canUseDescriptions} onOpenCard={onOpenCard} onAnswer={canPost && !answering ? answerAgent : undefined} /></>
             : toAgent ? <><small className="team-agent-answer">{along('Antwort an den Agenten: {0}', toAgent.card.title)}</small><MessageText message={{ ...entry.message, body: toAgent.text }} people={people} me={memberId} /></>
             : <MessageText message={entry.message} people={people} me={memberId} />}
