@@ -2,8 +2,8 @@ import type { WorkflowAgentSettings } from './types';
 
 export type ConversationScope = {
   projectId: string;
-  /** `create` draws icons and whatever else a project has made for it. */
-  role: 'design' | 'ideas' | 'create';
+  /** `create` draws icons. `picture` makes pictures, which only Codex can do. */
+  role: 'design' | 'ideas' | 'create' | 'picture';
   team?: { workspaceId: string; expectedMemberId: string };
 };
 

@@ -13,7 +13,7 @@ const CLOCK_TOLERANCE = 2_000;
  */
 export interface CodexRun { cwd: string; startedAt: string; until: string; known?: string | null; beganWithin?: number }
 
-const codexHome = () => process.env.CODEX_HOME || join(homedir(), '.codex');
+export const codexHome = () => process.env.CODEX_HOME || join(homedir(), '.codex');
 
 function folderKey(value: string, platform: NodeJS.Platform): string {
   if (platform !== 'win32') return value.replace(/(.)\/+$/, '$1');

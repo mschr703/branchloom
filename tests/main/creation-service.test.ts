@@ -1,4 +1,5 @@
-import { existsSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
@@ -7,18 +8,21 @@ import { startCardCreations } from '../../src/main/creation-files';
 import { CreationService, type CreationParts } from '../../src/main/creation-service';
 import { SessionRunner } from '../../src/main/cli';
 import { decideDesignGuide } from '../../src/main/design-guide';
+import type { PictureCall, PictureRun } from '../../src/main/picture-proposal';
 import { setProjectRunPause } from '../../src/main/project-pause';
 import { decideProjectStyle } from '../../src/main/project-style';
 import { removeFolder } from '../../src/main/remove-folder';
 import { StudioStore } from '../../src/main/store';
 import type { PlannerInvocation } from '../../src/main/workflow-planner';
-import type { CardNeed, Creation, CreationScope, CreationsView, SharedCreations } from '../../src/shared/creations';
+import { CREATION_ROUNDS, type CardNeed, type Creation, type CreationScope, type CreationsView, type SharedCreations } from '../../src/shared/creations';
 import { readIcon } from '../../src/shared/icon-svg';
 import { emptyStyle } from '../../src/shared/project-style';
 
 const TEAM = '11111111-1111-4111-8111-111111111111', CLOUD = '22222222-2222-4222-8222-222222222222', MEMBER = '33333333-3333-4333-8333-333333333333', CARD = '44444444-4444-4444-8444-444444444444';
 const drawing = (radius: number) => `<svg viewBox="0 0 512 512"><circle cx="256" cy="256" r="${radius}" fill="#e8b04a"/></svg>`;
 const answer = (...radii: number[]) => ({ icons: radii.map(radius => ({ name: `Münze ${radius}`, svg: drawing(radius) })) });
+
+const picture = (name: string) => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from(name)]);
 
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-creation-service-')), file = join(root, 'studio.sqlite');
@@ -28,7 +32,7 @@ function fixture() {
   const agent = store.saveAgent({ name: 'Nora', kind: 'codex', command: process.execPath, args: [], model: null, enabled: true });
   store.saveWorkflowAgentSettings({ agentId: agent.id, model: 'synthetic', effort: null });
   writeFileSync(join(root, '.env'), 'NEVER_USE_THIS');
-  const asked: PlannerInvocation[] = [], answers: (object | string | Error | (() => Promise<object>))[] = [];
+  const asked: PlannerInvocation[] = [], answers: (object | string | Error | (() => Promise<object>))[] = [], painted: PictureCall[] = [], paintings: (string[] | ((call: PictureCall) => Promise<string[]>))[] = [];
   const cloud: CreationScope = { projectId: CLOUD, team: { workspaceId: TEAM, expectedMemberId: MEMBER } };
   const server = { known: true, may: true, paused: false, items: [] as Creation[], svgs: new Map<string, string>(), needs: [] as CardNeed[] | undefined, broken: false };
   const teamStyle = vi.fn<CreationParts['remote']['teamStyle']>(async scope => ({ ...scope, workspaceId: TEAM, memberId: MEMBER, projectName: 'Cloudprojekt', paused: server.paused, approved: null,
@@ -43,7 +47,15 @@ function fixture() {
     return { may: server.may, items: server.items.map(item => ({ ...item })), pictures: change.action === 'creations' ? change.pictures.map(id => ({ id, svg: server.svgs.get(id)! })) : [], ...(server.needs && { needs: [...server.needs] }) };
   });
   const raster = vi.fn<CreationParts['raster']>(async (svg, side) => Buffer.from(`png ${side} ${svg.length}`)), owner = vi.fn(async () => null), changed = vi.fn();
-  const make = () => new CreationService({ store, remote: { teamStyle, teamCreations }, owner, raster, changed, execute: async call => {
+  /** Stands in for Codex: it leaves its pictures in a folder of its own. */
+  const paint = async (call: PictureCall): Promise<PictureRun> => {
+    painted.push(call);
+    const next = paintings.shift() ?? [], names = typeof next === 'function' ? await next(call) : next, thread = randomUUID(), folder = join(process.env.CODEX_HOME!, 'generated_images', thread);
+    mkdirSync(folder, { recursive: true });
+    for (const [index, name] of names.entries()) writeFileSync(join(folder, `ig_${index}.png`), picture(name));
+    return { thread, said: JSON.stringify({ names, problem: null }), trouble: null };
+  };
+  const make = () => new CreationService({ store, remote: { teamStyle, teamCreations }, owner, raster, changed, paint, execute: async call => {
     asked.push(call);
     const next = answers.shift();
     if (next === undefined) throw new Error('Unexpected model call');
@@ -54,7 +66,7 @@ function fixture() {
   let service = make();
   const own: CreationScope = { projectId };
   const call = (input: object, scope = own): Promise<CreationsView> => service.handle({ ...scope, ...input } as never);
-  return { root, get store() { return store; }, own, cloud, asked, answers, server, teamStyle, teamCreations, raster, owner, changed, agent, call,
+  return { root, get store() { return store; }, own, cloud, asked, answers, painted, paintings, drafts: () => { try { return readdirSync(join(root, 'creations', 'drafts')); } catch { return []; } }, server, teamStyle, teamCreations, raster, owner, changed, agent, call,
     get service() { return service; },
     card: (title: string) => store.createCard({ projectId, columnId: store.snapshot(projectId).columns[0]!.id, title }).id,
     async settled(scope = own) {
@@ -292,7 +304,7 @@ it('shows the names while a picture does not come, and still draws with an older
   const view = await f.draw('Münze', f.cloud);
   expect(view).toMatchObject({ unsupported: true, may: false, collection: [] });
   expect(view.rounds).toHaveLength(1);
-  await expect(f.call({ action: 'keep', creationId: view.rounds[0]!.icons[0]!.id }, f.cloud)).rejects.toThrow('Der Teamserver kennt diese Sammlung noch nicht. Speichere das Icon so lange als Datei.');
+  await expect(f.call({ action: 'keep', creationId: view.rounds[0]!.icons[0]!.id }, f.cloud)).rejects.toThrow('Der Teamserver kennt diese Sammlung noch nicht. Speichere es so lange als Datei.');
   f.server.known = true; f.server.may = false;
   await expect(f.call({ action: 'keep', creationId: view.rounds[0]!.icons[0]!.id }, f.cloud)).rejects.toThrow('Dafür fehlt dir das Recht in diesem Projekt.');
 });
@@ -369,4 +381,127 @@ it('passes on what a run in a team found out, and does without where the server 
   expect((await f.service.forStart({ ...f.cloud, cardId: CARD }, 'codex')).part!.text).not.toContain('Missing:');
   f.teamCreations.mockRejectedValue(new Error('Offline'));
   await expect(f.service.ran({ ...f.cloud, cardId: CARD }, { found, built: [] })).resolves.toBeUndefined();
+});
+
+/** Codex leaves its pictures below this folder. */
+function codexHome(): string {
+  const home = mkdtempSync(join(tmpdir(), 'branchloom-codex-home-'));
+  vi.stubEnv('CODEX_HOME', home);
+  onTestFinished(() => { vi.unstubAllEnvs(); removeFolder(home); });
+  return home;
+}
+it('has pictures made, shows them and gives the chosen one to the card', async () => {
+  const f = fixture(), home = codexHome(), cardId = f.card('Menü bauen');
+  decideProjectStyle(f.store, { ...f.own, action: 'useStyle', expectedRevision: 0, card: { ...emptyStyle(), summary: 'Warmer Spielzeughafen' } });
+  f.paintings.push(['Hafen am Abend', 'Hafen von oben']);
+  expect((await f.call({ action: 'draw', kind: 'picture', words: 'Hafen, abends', language: 'de' })).asking).toEqual({ kind: 'picture', wish: 'Hafen, abends' });
+  const { rounds: [round], collection } = await f.settled(), [first, second] = round!.icons;
+  expect(round).toMatchObject({ wish: 'Hafen, abends', usage: { name: 'Nora', kind: 'codex' }, icons: [{ name: 'Hafen am Abend', file: { file: 'hafen-am-abend.png', size: picture('Hafen am Abend').length } }, { name: 'Hafen von oben' }] });
+  expect([collection, f.asked, readdirSync(join(home, 'generated_images'))]).toEqual([[], [], []]);
+  for (const words of ['Hafen, abends', 'Warmer Spielzeughafen', 'exactly 2 times']) expect(f.painted[0]!.stdin).toContain(words);
+  expect(await f.service.content({ ...f.own, creationId: first!.id })).toEqual({ type: 'image/png', bytes: picture('Hafen am Abend') });
+  expect(await f.service.file({ ...f.own, creationId: second!.id, format: 'file' })).toEqual({ name: 'hafen-von-oben.png', bytes: picture('Hafen von oben') });
+  await expect(f.service.file({ ...f.own, creationId: first!.id, format: 'svg' })).rejects.toThrow('Das gibt es in der Sammlung nicht mehr.');
+  f.restart();
+  expect(await f.service.content({ ...f.own, creationId: first!.id })).not.toBeNull();
+
+  const keep = () => f.call({ action: 'keep', creationId: first!.id });
+  expect((await keep()).collection).toEqual([{ id: first!.id, kind: 'picture', name: 'Hafen am Abend', file: first!.file, here: true, cards: [], mine: true }]);
+  expect((await keep()).collection).toHaveLength(1);
+  await f.call({ action: 'hangCreation', creationId: first!.id, cardId, on: true });
+  // The suggestions can go, what the project keeps stays.
+  expect(f.drafts()).toHaveLength(2);
+  await f.call({ action: 'forget', roundId: round!.id });
+  expect(f.drafts()).toEqual([]);
+  const { part } = startCardCreations(f.store, { id: cardId, projectId: f.own.projectId }, 'codex'), path = /: (.+hafen-am-abend\.png)/.exec(part!.text)![1]!;
+  expect(readFileSync(path)).toEqual(picture('Hafen am Abend'));
+});
+
+it('changes a picture that was suggested, kept or chosen from the computer', async () => {
+  const f = fixture(); codexHome();
+  const given: string[] = [], look = (name: string) => async (call: PictureCall) => { given.push(readFileSync(join(call.cwd, call.args[call.args.indexOf('--image') + 1]!), 'latin1').slice(8)); return [name]; };
+  f.paintings.push(['Hafen', 'Boot'], look('Hafen mit Nebel'), look('Hafen mit Mond'), look('Foto mit Mond'));
+  const [round] = (await f.draw('Hafen', f.own, { kind: 'picture' })).rounds;
+  // What it is follows from what is changed.
+  const { rounds } = await f.draw('mehr Nebel', f.own, { basis: round!.icons[0]!.id });
+  expect(rounds.at(-1)).toMatchObject({ wish: 'Hafen', change: 'mehr Nebel', icons: [{ name: 'Hafen mit Nebel' }] });
+  const { id } = rounds.at(-1)!.icons[0]!;
+  await f.call({ action: 'keep', creationId: id });
+  for (const { id: roundId } of rounds) await f.call({ action: 'forget', roundId });
+  await f.draw('mit Mond', f.own, { basis: id });
+  const photo = join(f.root, 'Foto.png');
+  writeFileSync(photo, picture('photo'));
+  await f.draw('mit Mond', f.own, { basis: (await f.service.addFile(f.own, photo)).creationId });
+  expect(given).toEqual(['Hafen', 'Hafen mit Nebel', 'photo']);
+  const sound = join(f.root, 'Bumm.ogg');
+  writeFileSync(sound, OGG);
+  await expect(f.draw('lauter', f.own, { basis: (await f.service.addFile(f.own, sound)).creationId })).rejects.toThrow('Das gibt es in der Sammlung nicht mehr.');
+  expect(f.asked).toEqual([]);
+});
+
+it('has pictures made only by Codex and says so', async () => {
+  const f = fixture(); codexHome();
+  const claude = f.store.saveAgent({ name: 'Mika', kind: 'claude', command: process.execPath, args: [], model: null, enabled: true }), other = f.store.saveAgent({ name: 'Ada', kind: 'codex', command: process.execPath, args: [], model: null, enabled: true });
+  f.store.saveWorkflowAgentSettings({ agentId: claude.id, model: null, effort: null });
+  await expect(f.draw('Hafen', f.own, { kind: 'picture' })).rejects.toThrow('Bilder malt nur Codex. Wähle zuerst einen Agenten mit Codex.');
+  await expect(conversationAgent(f.store, {} as never, { ...f.own, role: 'picture' }, claude.id)).rejects.toThrow('Bilder malt nur Codex.');
+  expect((await conversationAgent(f.store, {} as never, { ...f.own, role: 'picture' })).settings.agentId).toBeNull();
+  await conversationAgent(f.store, {} as never, { ...f.own, role: 'picture' }, other.id);
+  f.paintings.push(['Hafen']);
+  expect((await f.draw('Hafen', f.own, { kind: 'picture' })).rounds[0]!.usage!.name).toBe('Ada');
+  // Who draws icons is a choice of its own.
+  expect((await conversationAgent(f.store, {} as never, { ...f.own, role: 'create' })).settings.agentId).toBe(claude.id);
+});
+
+it('ends Codex when the pictures are called off, and passes on why none came', async () => {
+  const f = fixture(); codexHome();
+  let stopped = false;
+  f.paintings.push(call => new Promise(resolve => { call.signal.addEventListener('abort', () => { stopped = true; resolve(['zu spät']); }); }), []);
+  await f.call({ action: 'draw', kind: 'picture', words: 'Hafen', language: 'de' });
+  await vi.waitFor(() => { if (!f.painted.length) throw new Error('Not asked yet'); });
+  expect((await f.call({ action: 'cancel' })).asking).toBeUndefined();
+  expect(stopped).toBe(true);
+  expect(await f.draw('Hafen', f.own, { kind: 'picture' })).toMatchObject({ rounds: [], failure: expect.stringContaining('Codex hat kein Bild gemalt.') });
+  expect(f.drafts()).toEqual([]);
+});
+
+it('keeps no picture longer than its round', async () => {
+  const f = fixture(); codexHome();
+  for (let number = 0; number <= CREATION_ROUNDS; number++) { f.paintings.push([`Hafen ${number}`]); await f.draw('Hafen', f.own, { kind: 'picture' }); }
+  const { rounds } = await f.call({ action: 'read' });
+  expect(f.drafts().sort()).toEqual(rounds.map(({ icons }) => `${icons[0]!.id}.png`).sort());
+  expect(rounds).toHaveLength(CREATION_ROUNDS);
+  // What was left behind, such as from a project that is gone, goes with the next start.
+  writeFileSync(join(f.root, 'creations', 'drafts', `${CARD}.png`), picture('left'));
+  f.restart();
+  expect(f.drafts()).toHaveLength(CREATION_ROUNDS);
+});
+
+it('does not list a picture whose file could not be kept', async () => {
+  const f = fixture(); codexHome();
+  f.paintings.push(['Hafen']);
+  const { id } = (await f.draw('Hafen', f.own, { kind: 'picture' })).rounds[0]!.icons[0]!;
+  writeFileSync(join(f.root, 'creations', 'files'), 'in the way');
+  await expect(f.call({ action: 'keep', creationId: id })).rejects.toThrow('EEXIST');
+  expect((await f.call({ action: 'read' })).collection).toEqual([]);
+});
+
+it('leaves no Codex at work when the app closes', async () => {
+  const f = fixture(); codexHome();
+  const stopped: string[] = [], waits = (name: string) => (call: PictureCall) => new Promise<string[]>(resolve => { call.signal.addEventListener('abort', () => { stopped.push(name); resolve([]); }); });
+  f.paintings.push(waits('own'), waits('team'));
+  await f.call({ action: 'draw', kind: 'picture', words: 'Hafen', language: 'de' });
+  await f.call({ action: 'draw', kind: 'picture', words: 'Boot', language: 'de' }, f.cloud);
+  await vi.waitFor(() => { if (f.painted.length < 2) throw new Error('Not asked yet'); });
+  f.service.dispose();
+  expect(stopped).toEqual(['own', 'team']);
+  expect(await f.call({ action: 'read' })).toMatchObject({ rounds: [] });
+});
+
+it('tells the team only what the picture is, the file stays here', async () => {
+  const f = fixture(); codexHome();
+  f.paintings.push(['Hafen am Abend']);
+  const { id, file } = (await f.draw('Hafen', f.cloud, { kind: 'picture' })).rounds[0]!.icons[0]!;
+  expect((await f.call({ action: 'keep', creationId: id }, f.cloud)).collection).toMatchObject([{ id, kind: 'picture', here: true }]);
+  expect(f.teamCreations.mock.calls.map(([, change]) => change).filter(({ action }) => action === 'keepCreation')).toEqual([{ projectId: CLOUD, workspaceId: TEAM, expectedMemberId: MEMBER, action: 'keepCreation', creationId: id, kind: 'picture', name: 'Hafen am Abend', file }]);
 });

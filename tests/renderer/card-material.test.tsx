@@ -89,20 +89,22 @@ it('stays one line while nothing is missing, and says nothing to somebody who co
 });
 
 it('notes what somebody makes themselves, with a placeholder unless the agent should wait', async () => {
-  await card();
+  await card({ onCreate: vi.fn() });
   await press('Material hinzufügen');
   const field = node.querySelector<HTMLInputElement>('.card-need-form > input')!;
   expect(document.activeElement).toBe(field);
   expect(button('Mache ich selbst').disabled).toBe(true);
   await choose('Sound');
-  // Only a drawing can be made by an agent here.
-  expect(button('Zeichnen lassen')).toBeUndefined();
+  // An agent only makes icons and pictures.
+  expect([button('Zeichnen lassen'), button('Malen lassen')]).toEqual([undefined, undefined]);
   await type('  Explosion  ');
   await act(async () => { node.querySelector('form')!.requestSubmit(); });
   expect(changes()).toEqual([{ action: 'addNeed', kind: 'sound', name: 'Explosion', wait: false }]);
   expect(node.querySelector('form')).toBeNull();
   expect(document.activeElement).toBe(button('Material hinzufügen'));
   expect(rows()).toEqual(['ExplosionFehlt noch']);
+  expect([button('Erstellen'), button('Datei für „Explosion“ wählen')]).toEqual([undefined, undefined]);
+  expect(button('Datei wählen')).toBeDefined();
   const wait = 'Explosion: Agent warten lassen, bis es da ist';
   expect(button(wait).getAttribute('aria-pressed')).toBe('false');
   await press(wait);
@@ -271,6 +273,21 @@ it('leads from the card to a drawing, which then hangs on the card', async () =>
   expect(onOpenCard).toHaveBeenCalledWith('c1');
   await press('Schließen');
   expect(node.querySelector('.creation-aim')).toBeNull();
+});
+
+it('leads to a picture the same way, now or later', async () => {
+  const onCreate = vi.fn();
+  await card({ onCreate });
+  await press('Material hinzufügen');
+  await choose('Bild');
+  await type('Hafen am Abend');
+  await press('Malen lassen');
+  expect(changes()).toEqual([{ action: 'addNeed', kind: 'picture', name: 'Hafen am Abend', wait: false }]);
+  const aim = { projectId: 'p', cardId: 'c1', title: 'Laden bauen', needId: 'n1', kind: 'picture', name: 'Hafen am Abend' };
+  expect(onCreate).toHaveBeenLastCalledWith(aim);
+  await press('Erstellen');
+  expect(onCreate.mock.calls).toEqual([[aim], [aim]]);
+  expect(button('Datei für „Hafen am Abend“ wählen')).toBeDefined();
 });
 
 it('lists what the project still misses, and serves it from there', async () => {

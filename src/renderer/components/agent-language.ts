@@ -471,6 +471,8 @@ const labels = {
     ru: 'Не удалось подтвердить выбор. Проверьте агента и доступ к проекту.',
   },
   create: { de: 'Zeichnen', en: 'Drawing', fr: 'Dessin', 'zh-CN': '绘制', ru: 'Рисование' },
+  picture: { de: 'Malen', en: 'Painting', fr: 'Peinture', 'zh-CN': '生成图片', ru: 'Картинки' },
+  selectPicture: { de: 'Zum Malen wählen', en: 'Use for painting', fr: 'Utiliser pour peindre', 'zh-CN': '用于生成图片', ru: 'Выбрать для картинок' },
   selectCreate: { de: 'Zum Zeichnen wählen', en: 'Use for drawing', fr: 'Utiliser pour dessiner', 'zh-CN': '用于绘制', ru: 'Выбрать для рисования' },
   selectDesign: { de: 'Für Designgespräche wählen', en: 'Use for design conversations', fr: 'Utiliser pour la conception', 'zh-CN': '用于设计对话', ru: 'Выбрать для обсуждения дизайна' },
   unsupportedAgent: { de: 'Codex oder Claude Code nötig', en: 'Requires Codex or Claude Code', fr: 'Codex ou Claude Code requis', 'zh-CN': '需要 Codex 或 Claude Code', ru: 'Нужен Codex или Claude Code' },

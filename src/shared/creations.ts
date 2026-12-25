@@ -21,6 +21,8 @@ export const CREATIONS_AT_ONCE = 6;
 /** Earlier suggestions that stay on this device. */
 export const CREATION_ROUNDS = 20;
 export const ICONS_WANTED = 4;
+/** A picture uses up far more of a plan than a drawing does. So there are few of them, and one for a change. */
+export const PICTURES_WANTED = 2;
 /** What can be missing on one card and in a project, and how many placeholders one run may name. */
 export const NEEDS_CARD = 20;
 export const NEEDS_MOST = 200;
@@ -30,7 +32,13 @@ export const NEED_PLACE = 200;
 
 export type CreationScope = StyleScope;
 /** `id` is the name it keeps when the person puts it into the collection. */
-export interface Drawing { id: string; name: string; svg: string }
+export interface Drawing { id: string; name: string; svg: string; file?: undefined }
+/** A picture that an agent made. Its file lies on this device. */
+export interface Painting { id: string; name: string; file: CreationFile; svg?: undefined }
+export type Suggestion = Drawing | Painting;
+/** What an agent can make from a few words. */
+export type MadeKind = 'icon' | 'picture';
+export const isMade = (kind: unknown): kind is MadeKind => kind === 'icon' || kind === 'picture';
 /** One answer of the agent. It stays on the device of the person who asked. */
 export interface CreationRound {
   id: string;
@@ -38,7 +46,7 @@ export interface CreationRound {
   wish: string;
   /** What should be different from the picture this round began with. */
   change?: string;
-  icons: Drawing[];
+  icons: Suggestion[];
   usage?: AdvisoryUsage;
 }
 /** A file stays on the device where somebody added it. Everybody else only learns what it is. */
@@ -91,7 +99,7 @@ export interface CreationsView {
   needs: CardNeed[];
   /** The latest round comes last. */
   rounds: CreationRound[];
-  asking?: { wish: string; change?: string };
+  asking?: { kind: MadeKind; wish: string; change?: string };
   failure?: string;
 }
 export type CreationChange =
@@ -110,7 +118,7 @@ export type NeedChange =
 export type CreationCall = CreationScope & (
   | { action: 'read' }
   /** With a basis, a suggestion or something from the collection, the words say what should be different about it. */
-  | { action: 'draw'; words: string; basis?: string; language: string }
+  | { action: 'draw'; kind?: MadeKind; words: string; basis?: string; language: string }
   | { action: 'cancel' }
   | { action: 'forget'; roundId: string }
   | { action: 'keep'; creationId: string }

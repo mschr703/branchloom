@@ -15,16 +15,20 @@ const drawing = (id: string) => ({ id, name: `Münze ${id}`, svg: svg(id) });
 const round = (id: string, wish: string, change?: string): CreationRound => ({ id, wish, ...(change && { change }), icons: ['a', 'b'].map(part => drawing(id + part)), usage: { name: 'Nora', kind: 'codex', role: 'design' } });
 const kept = (id: string, more: Partial<Creation> = {}): Creation => ({ ...drawing(id), kind: 'icon', cards: [], mine: true, ...more });
 
+const file = (name: string) => ({ file: `${name}.png`, size: 9, sha256: 'a'.repeat(64) });
+const pictures = (id: string, change?: string): CreationRound => ({ id, wish: 'Hafen', ...(change && { change }), icons: ['a', 'b'].map(part => ({ id: id + part, name: `Hafen ${id}${part}`, file: file(id + part) })) });
+/** A suggested picture as the project keeps it. */
+const painted = (id: string): Creation | undefined => { const found = view.rounds.flatMap(({ icons }) => icons).find(icon => icon.id === id); return found?.file && { id, name: found.name, file: found.file, kind: 'picture', cards: [], mine: true, here: true }; };
 let node: HTMLElement, root: ReturnType<typeof createRoot>, calls: CreationCall[], view: CreationsView, refuse: string | undefined;
 /** Stands in for the main process, with the same steps. */
 const creations = vi.fn(async (call: CreationCall): Promise<CreationsView> => {
   calls.push(call);
   if (refuse && call.action !== 'read') { const reason = refuse; refuse = undefined; throw new Error(reason); }
   const all = () => [...view.rounds.flatMap(({ icons }) => icons), ...view.collection];
-  if (call.action === 'draw') { delete view.failure; view.asking = call.basis ? { wish: all().find(({ id }) => id === call.basis)!.name, change: call.words } : { wish: call.words }; }
+  if (call.action === 'draw') { delete view.failure; const from = all().find(({ id }) => id === call.basis); view.asking = from ? { kind: from.file ? 'picture' : 'icon', wish: from.name, change: call.words } : { kind: call.kind ?? 'icon', wish: call.words }; }
   if (call.action === 'cancel') delete view.asking;
   if (call.action === 'forget') view.rounds = view.rounds.filter(({ id }) => id !== call.roundId);
-  if (call.action === 'keep') view.collection.push(kept(call.creationId));
+  if (call.action === 'keep') view.collection.push(painted(call.creationId) ?? kept(call.creationId));
   if (call.action === 'renameCreation') view.collection = view.collection.map(item => item.id === call.creationId ? { ...item, name: call.name } : item);
   if (call.action === 'removeCreation') view.collection = view.collection.filter(({ id }) => id !== call.creationId);
   if (call.action === 'hangCreation') view.collection = view.collection.map(item => item.id === call.creationId ? { ...item, cards: call.on ? [...item.cards, call.cardId] : item.cards.filter(id => id !== call.cardId) } : item);
@@ -78,7 +82,7 @@ it('asks for one thing at first and shows the suggestions when they are there', 
   expect(node.querySelector('.creation-tile img')!.getAttribute('src')).toBe(`data:image/svg+xml,${encodeURIComponent(svg('r1a'))}`);
   expect(node.textContent).toContain('Münze, golden');
   // A drawing is only ever a picture, never a part of the page.
-  expect(node.querySelector('.creation-studio circle')).toBeNull();
+  expect(node.querySelector('.creation-tiles circle')).toBeNull();
 });
 
 it('can be called off, and says when no drawing came', async () => {
@@ -263,7 +267,7 @@ it('leaves the collection alone for somebody who may not change it, and with an 
   await press('Schließen');
   view = { ...view, unsupported: true, collection: [] };
   await act(async () => { vi.mocked(useTeamProjectNews).mock.lastCall![2](); });
-  expect(node.textContent).toContain('Der Teamserver kennt diese Sammlung noch nicht. Speichere das Icon so lange als Datei.');
+  expect(node.textContent).toContain('Der Teamserver kennt diese Sammlung noch nicht. Speichere es so lange als Datei.');
 });
 
 it('does not start anything while the project is paused', async () => {
@@ -296,4 +300,91 @@ it('stands next to the style in the Design tab, here and in a team', async () =>
     expect(calls.at(-1)).toEqual({ projectId: 'p', action: 'read', ...(index && { team: { workspaceId: 'w', expectedMemberId: 'o' } }) });
     await act(async () => { root.unmount(); }); root = createRoot(node);
   }
+});
+
+const choose = (kind: string) => act(async () => { [...node.querySelectorAll<HTMLInputElement>('.creation-kinds input')].find(input => input.closest('label')!.textContent === kind)!.click(); });
+const chosenKind = () => node.querySelector('.creation-kinds label:has(:checked)')!.textContent;
+const content = () => { const read = vi.fn(async ({ creationId }: { creationId: string }) => ({ type: 'image/png', bytes: new TextEncoder().encode(creationId) })); Object.assign(window.studio, { creationContent: read }); vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:picture', revokeObjectURL: () => {} })); return read; };
+
+it('has pictures made by Codex, changes one and keeps it', async () => {
+  const read = content();
+  await show();
+  expect(chosenKind()).toBe('Icon');
+  await choose('Bild');
+  expect(field().placeholder).toBe('Welches Bild brauchst du? Zum Beispiel: Hafen am Abend');
+  expect(node.textContent).toContain('Ein Bild verbraucht dein Codex-Limit deutlich schneller als Text.');
+  await type('Hafen');
+  await press('Bilder malen');
+  expect(asked('draw')).toEqual([{ projectId: 'p', action: 'draw', kind: 'picture', words: 'Hafen', language: 'de' }]);
+  expect(node.querySelectorAll('.creation-tile[data-waiting]')).toHaveLength(2);
+  expect(node.querySelector('[role="status"]')!.textContent).toContain('Codex malt, das dauert ein paar Minuten: Hafen');
+  view = { ...view, rounds: [pictures('r1')] }; delete view.asking;
+  await settles(() => expect(node.querySelectorAll('.creation-tile img[src="blob:picture"]')).toHaveLength(2));
+  expect(read).toHaveBeenCalledWith({ projectId: 'p', creationId: 'r1a' });
+  expect(node.textContent).not.toContain('deutlich schneller');
+
+  await press('Hafen r1a');
+  expect(field().placeholder).toContain('mehr Nebel');
+  // What is picked decides what it is.
+  expect([...node.querySelectorAll<HTMLInputElement>('.creation-kinds input')].map(({ disabled }) => disabled)).toEqual([true, true]);
+  await press('Als PNG speichern');
+  expect(saveCreation).toHaveBeenCalledWith({ projectId: 'p', creationId: 'r1a', format: 'file' });
+  await type('mehr Nebel');
+  await press('Nachbessern');
+  expect(asked('draw')[1]).toEqual({ projectId: 'p', action: 'draw', kind: 'picture', words: 'mehr Nebel', basis: 'r1a', language: 'de' });
+  expect(node.querySelectorAll('.creation-tile[data-waiting]')).toHaveLength(1);
+  view = { ...view, rounds: [pictures('r1'), pictures('r2', 'mehr Nebel')] }; delete view.asking;
+  await settles(() => expect(button('Hafen r2a')).toBeDefined());
+  await press('Hafen r2a');
+  await press('In die Sammlung');
+  expect(node.querySelector('[data-creation="r2a"]')).not.toBeNull();
+  // From the collection it can be changed once more.
+  await act(async () => { node.querySelector<HTMLButtonElement>('[data-creation="r2a"] button')!.click(); });
+  await act(async () => { [...dialog().querySelectorAll('button')].find(item => item.textContent === 'Nachbessern')!.click(); });
+  expect([chosenKind(), field().placeholder.includes('mehr Nebel')]).toEqual(['Bild', true]);
+});
+
+it('goes on with what was made last, also after looking elsewhere', async () => {
+  content();
+  view.rounds = [round('r0', 'Münze'), pictures('r1')]; view.collection = [kept('stern')];
+  await show();
+  expect(chosenKind()).toBe('Bild');
+  // An icon stays one, whatever was made in between.
+  await act(async () => { node.querySelector<HTMLButtonElement>('[data-creation="stern"] button')!.click(); });
+  await act(async () => { [...dialog().querySelectorAll('button')].find(item => item.textContent === 'Nachbessern')!.click(); });
+  expect([chosenKind(), field().placeholder.includes('dickerer Rand')]).toEqual(['Icon', true]);
+  await act(async () => { root.unmount(); }); root = createRoot(node);
+  view.rounds = [round('r0', 'Münze')]; view.asking = { kind: 'picture', wish: 'Hafen' };
+  await show();
+  expect([chosenKind(), node.querySelector('[role="status"]')!.textContent, node.querySelectorAll('.creation-tile[data-waiting]').length]).toEqual(['Bild', 'Codex malt, das dauert ein paar Minuten: Hafen', 2]);
+});
+
+it('says who makes pictures when there is no Codex, and goes on with icons', async () => {
+  Object.assign(window.studio, { agents: async () => [{ id: 'a', kind: 'claude', enabled: true, name: 'Mika', args: [] }, { id: 'b', kind: 'codex', enabled: false, name: 'Aus', args: [] }] });
+  const onOpenAgents = vi.fn();
+  await show({ onOpenAgents });
+  await type('Hafen');
+  expect(button('Icons zeichnen').disabled).toBe(false);
+  await choose('Bild');
+  expect(node.textContent).toContain('Bilder malt Codex. Das ist in ChatGPT ab Plus enthalten, mit Claude Code geht es noch nicht.');
+  expect(button('Bilder malen').disabled).toBe(true);
+  await press('Agenten öffnen');
+  expect(onOpenAgents).toHaveBeenCalledOnce();
+  await choose('Icon');
+  expect([button('Icons zeichnen').disabled, field().value]).toEqual([false, 'Hafen']);
+});
+
+it('comes from a card with a picture in mind', async () => {
+  content();
+  view.needs = [{ id: 'n1', cardId: 'c1', kind: 'picture', name: 'Hintergrund', wait: false }, { id: 'n2', cardId: 'c1', kind: 'sound', name: 'Möwen', wait: false }];
+  await show();
+  expect(button('„Möwen“ malen lassen')).toBeUndefined();
+  await press('„Hintergrund“ malen lassen');
+  expect([chosenKind(), field().value]).toEqual(['Bild', 'Hintergrund']);
+  view.rounds = [pictures('r1')];
+  await act(async () => { root.unmount(); }); root = createRoot(node);
+  await show();
+  await press('Hafen r1b');
+  await press('An die Karte hängen');
+  expect(asked('hangCreation')).toEqual([{ projectId: 'p', action: 'hangCreation', creationId: 'r1b', cardId: 'c1', on: true, needId: 'n1' }]);
 });

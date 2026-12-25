@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
-import { CREATION_ROUNDS, type CreationRound, type CreationScope } from '../shared/creations';
+import { CREATION_ROUNDS, type CreationFile, type CreationRound, type CreationScope } from '../shared/creations';
+import { creationShelf } from './creation-own-files';
 import type { StudioStore } from './store';
 import { HERE, place, PLACE_COLUMNS } from './style-desk';
 
@@ -16,7 +17,7 @@ export function installCreationDesk(db: Database.Database): void {
 
 /** Suggestions and copies of one person on this device. Nothing here goes to a team server by itself. */
 export class CreationDesk {
-  constructor(private readonly store: Pick<StudioStore, 'db'>) {}
+  constructor(private readonly store: Pick<StudioStore, 'db' | 'worktreeBase'>) {}
   private get db() { return this.store.db; }
 
   rounds(scope: CreationScope): CreationRound[] {
@@ -25,15 +26,29 @@ export class CreationDesk {
       ({ id, wish, ...(change_text && { change: change_text }), icons: JSON.parse(icons_json), ...(usage_json && { usage: JSON.parse(usage_json) }) }));
   }
 
-  add(scope: CreationScope, { id, wish, change, icons, usage }: CreationRound): void {
+  /** `bytes` has the files of the pictures in this round. */
+  add(scope: CreationScope, { id, wish, change, icons, usage }: CreationRound, bytes: ReadonlyMap<string, Buffer> = new Map()): void {
+    const drafts = creationShelf(this.store, 'drafts');
+    for (const { id: name, file } of icons) if (file) drafts.put(name, { file, bytes: bytes.get(name)! });
     this.db.transaction(() => {
       this.db.prepare('INSERT INTO creation_rounds (id, project_id, workspace_id, member_id, wish, change_text, icons_json, usage_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
         .run(id, ...place(scope), wish, change ?? null, JSON.stringify(icons), usage ? JSON.stringify(usage) : null);
       this.db.prepare(`DELETE FROM creation_rounds WHERE ${HERE} AND id NOT IN (SELECT id FROM creation_rounds WHERE ${HERE} ORDER BY rowid DESC LIMIT ?)`).run(...place(scope), ...place(scope), CREATION_ROUNDS);
     })();
+    this.sweep();
   }
 
-  forget(scope: CreationScope, roundId: string): void { this.db.prepare(`DELETE FROM creation_rounds WHERE ${HERE} AND id = ?`).run(...place(scope), roundId); }
+  forget(scope: CreationScope, roundId: string): void {
+    this.db.prepare(`DELETE FROM creation_rounds WHERE ${HERE} AND id = ?`).run(...place(scope), roundId);
+    this.sweep();
+  }
+
+  /** Where the file of a suggested picture lies. */
+  draft(id: string, file: CreationFile): string | null { return creationShelf(this.store, 'drafts').path(id, file); }
+  /** A suggested picture goes with its round. */
+  sweep(): void {
+    creationShelf(this.store, 'drafts').sweep(this.db.prepare(`SELECT json_extract(drawn.value, '$.id') FROM creation_rounds, json_each(icons_json) drawn WHERE json_extract(drawn.value, '$.file') IS NOT NULL`).pluck().all() as string[]);
+  }
 
   copies(scope: CreationScope): Map<string, string> {
     return new Map((this.db.prepare(`SELECT id, svg FROM creation_files WHERE ${HERE}`).all(...place(scope)) as { id: string; svg: string }[]).map(({ id, svg }) => [id, svg]));

@@ -1,22 +1,23 @@
 import { randomUUID } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { CREATION_GONE, CREATION_NAME, CREATION_WORDS, creationLine, CREATIONS_AT_ONCE, fileEnding, fitsNeed, NEED_OTHER, needActions, type AddCreationFileCall, type BuiltNeed, type CardCreations, type CardCreationsCall, type CardNeed, type Creation, type CreationCall,
-  type CreationChange, type CreationFileCall, type CreationScope, type CreationsView, type Drawing, type FoundNeed, type NeedChange } from '../shared/creations';
+  type CreationChange, type CreationFile, type CreationFileCall, type CreationScope, type CreationsView, type FoundNeed, type MadeKind, type NeedChange, type Suggestion } from '../shared/creations';
 import { ICON_SIDE, readIcon } from '../shared/icon-svg';
 import { styleBrief } from '../shared/project-style';
 import type { AgentPreset } from '../shared/types';
 import type { AdvisoryUsage } from '../shared/usage';
 import { canAdvise } from './advice-call';
-import { conversationProfile } from './conversation-agent';
+import { conversationProfile, ONLY_CODEX } from './conversation-agent';
 import { CreationDesk } from './creation-desk';
 import { changeNeeds, projectNeeds, type StoredNeed } from './card-needs';
 import { fileName, startCreations, type StartMaterial } from './creation-files';
-import { OwnFiles, readOwnFile } from './creation-own-files';
+import { OwnFiles, readOwnFile, type OwnFile } from './creation-own-files';
 import { changeCreations, creationPictures, projectCreations } from './creations';
 import { checkedRules, designGuide } from './design-guide';
 import { askForIcons, NO_DRAWING_AGENT } from './icon-proposal';
 import { clip } from './memory-passage';
 import { leavesFinalMessage } from './run-handoff';
+import { askForPictures, type PictureExecutor } from './picture-proposal';
 import { PROJECT_PAUSE_MESSAGE, projectPauseRequested } from './project-pause';
 import { styleContext } from './project-style';
 import { assertSafeModelContext } from './sensitive-content';
@@ -32,15 +33,16 @@ export interface CreationParts {
   /** Turns a checked drawing into a picture with this many pixels on each side. */
   raster(svg: string, side: number): Promise<Buffer>;
   execute?: PlannerExecutor;
+  paint?: PictureExecutor;
   /** A card of this device may be free to start now. */
   changed?(projectId: string): void;
 }
 type Shared = Pick<CreationsView, 'projectId' | 'may' | 'paused' | 'unsupported' | 'collection' | 'needs'> & { name: string; rules: string; style: string };
 type Change = CreationChange | NeedChange;
-type Asking = { token: symbol; wish: string; change?: string };
+type Asking = { stop: AbortController; kind: MadeKind; wish: string; change?: string };
 
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
-const DRAWING = 'Der Agent zeichnet gerade.', OLDER = 'Der Teamserver kennt diese Sammlung noch nicht. Speichere das Icon so lange als Datei.', ELSEWHERE = 'Die Datei liegt auf einem anderen Computer.', DENIED = 'Dafür fehlt dir das Recht in diesem Projekt.';
+const DRAWING = 'Der Agent zeichnet gerade.', OLDER = 'Der Teamserver kennt diese Sammlung noch nicht. Speichere es so lange als Datei.', ELSEWHERE = 'Die Datei liegt auf einem anderen Computer.', DENIED = 'Dafür fehlt dir das Recht in diesem Projekt.';
 /** So many of the newest icons show the agent what a new one has to go with, as long as they are short. */
 const SET = 2, SET_LENGTH = 5_000;
 const isNeed = (change: Change): change is NeedChange => (needActions as readonly string[]).includes(change.action);
@@ -60,7 +62,10 @@ export class CreationService {
   /** What was there when the question went off. Looking after it needs no team server. */
   private readonly known = new Map<string, Shared>();
 
-  constructor(private readonly parts: CreationParts) { this.desk = new CreationDesk(parts.store); this.files = new OwnFiles(parts.store); }
+  constructor(private readonly parts: CreationParts) { this.desk = new CreationDesk(parts.store); this.files = new OwnFiles(parts.store); this.desk.sweep(); }
+
+  /** The app closes. Pictures nobody will pick up would only use up the plan. */
+  dispose(): void { for (const { stop } of this.asking.values()) stop.abort(); this.asking.clear(); }
 
   private checked(scope: CreationScope): CreationScope {
     const { projectId, team } = scope ?? {};
@@ -124,15 +129,25 @@ export class CreationService {
 
   private view(scope: CreationScope, { name: _, rules: __, style: ___, ...shared }: Shared): CreationsView {
     const asking = this.asking.get(keyOf(scope)), failure = this.failures.get(keyOf(scope));
-    return { ...shared, rounds: this.desk.rounds(scope), ...(asking && { asking: { wish: asking.wish, ...(asking.change && { change: asking.change }) } }), ...(failure && { failure }) };
+    return { ...shared, rounds: this.desk.rounds(scope), ...(asking && { asking: { kind: asking.kind, wish: asking.wish, ...(asking.change && { change: asking.change }) } }), ...(failure && { failure }) };
   }
 
   /** A suggestion on this device, or something the project keeps. */
-  private drawing(scope: CreationScope, shared: Shared, id: string): Drawing & { wish: string } {
+  private drawing(scope: CreationScope, shared: Shared, id: string): Suggestion & { wish: string } {
+    const drawn = this.drawn(scope, id), kept = drawn ? undefined : shared.collection.find(item => item.id === id);
+    if (drawn) return drawn;
+    if (kept?.svg) return { id, name: kept.name, svg: kept.svg, wish: kept.name };
+    if (kept?.kind !== 'picture' || !kept.file) throw new Error(CREATION_GONE);
+    return { id, name: kept.name, file: kept.file, wish: kept.name };
+  }
+  private drawn(scope: CreationScope, id: string): Suggestion & { wish: string } | undefined {
     for (const { wish, icons } of this.desk.rounds(scope)) { const icon = icons.find(item => item.id === id); if (icon) return { ...icon, wish }; }
-    const kept = shared.collection.find(item => item.id === id);
-    if (!kept?.svg) throw new Error(CREATION_GONE);
-    return { id, name: kept.name, svg: kept.svg, wish: kept.name };
+  }
+  /** Where the file of a suggested or kept picture, sound or model lies on this device. */
+  private lies(scope: CreationScope, id: string, file: CreationFile): string {
+    const path = this.desk.draft(id, file) ?? this.files.path(scope, id, file);
+    if (!path) throw new Error(ELSEWHERE);
+    return path;
   }
 
   async handle(call: CreationCall): Promise<CreationsView> {
@@ -141,12 +156,14 @@ export class CreationService {
     const shared = (['read', 'cancel', 'forget'].includes(call.action) && this.asking.has(key) && this.known.get(key)) || await this.shared(scope);
     switch (call.action) {
       case 'read': return this.view(scope, shared);
-      case 'cancel': this.asking.delete(key); return this.view(scope, shared);
+      case 'cancel': this.asking.get(key)?.stop.abort(); this.asking.delete(key); return this.view(scope, shared);
       case 'draw': this.draw(scope, shared, call); return this.view(scope, shared);
       case 'forget': this.desk.forget(scope, String(call.roundId)); return this.view(scope, shared);
       case 'keep': {
-        const { id: creationId, name, svg } = this.drawing(scope, shared, String(call.creationId));
-        return this.view(scope, await this.change(scope, shared, { action: 'keepCreation', creationId, kind: 'icon', name, svg }));
+        const { id, name, svg, file } = this.drawing(scope, shared, String(call.creationId));
+        if (svg !== undefined) return this.view(scope, await this.change(scope, shared, { action: 'keepCreation', creationId: id, kind: 'icon', name, svg }));
+        if (!shared.collection.some(item => item.id === id)) await this.take(scope, shared, id, name, { kind: 'picture', file, bytes: await readFile(this.lies(scope, id, file)) });
+        return this.view(scope, await this.shared(scope));
       }
       case 'renameCreation': return this.view(scope, await this.change(scope, shared, { action: call.action, creationId: call.creationId, name: call.name }));
       case 'removeCreation': return this.view(scope, await this.change(scope, shared, { action: call.action, creationId: call.creationId }));
@@ -173,26 +190,29 @@ export class CreationService {
     return making;
   }
 
-  private draw(scope: CreationScope, shared: Shared, { words, basis, language }: { words: string; basis?: string; language: string }): void {
-    const { store, execute } = this.parts, key = keyOf(scope);
+  private draw(scope: CreationScope, shared: Shared, { kind: wanted = 'icon', words, basis, language }: { kind?: MadeKind; words: string; basis?: string; language: string }): void {
+    const { store, execute, paint } = this.parts, key = keyOf(scope);
     if (this.asking.has(key)) throw new Error(DRAWING);
     const said = (() => { try { return creationLine(words, CREATION_WORDS); } catch { throw new Error('Schreib zuerst, was du brauchst.'); } })();
     assertSafeModelContext([{ field: 'Wunsch', text: said }]);
     if (shared.paused) throw new Error(PROJECT_PAUSE_MESSAGE);
-    const from = basis === undefined ? undefined : this.drawing(scope, shared, String(basis));
-    const { settings } = conversationProfile(store, { role: 'create', projectId: scope.projectId, team: scope.team }), agent = settings.agentId ? store.agent(settings.agentId) : null;
+    const from = basis === undefined ? undefined : this.drawing(scope, shared, String(basis)), kind = from ? from.file ? 'picture' : 'icon' : wanted === 'picture' ? wanted : 'icon', path = from?.file && this.lies(scope, from.id, from.file);
+    const { settings } = conversationProfile(store, { role: kind === 'picture' ? kind : 'create', projectId: scope.projectId, team: scope.team }), agent = settings.agentId ? store.agent(settings.agentId) : null;
+    if (kind === 'picture' && (!agent?.enabled || agent.kind !== 'codex')) throw new Error(ONLY_CODEX);
     if (!agent || !canAdvise(agent)) throw new Error(NO_DRAWING_AGENT);
-    const wish = from?.wish ?? said, change = from && said, usage: AdvisoryUsage = { name: agent.name, kind: agent.kind, role: 'design' }, token = Symbol(key);
+    const wish = from?.wish ?? said, change = from && said, usage: AdvisoryUsage = { name: agent.name, kind: agent.kind, role: 'design' }, stop = new AbortController(), bytes = new Map<string, Buffer>();
     const set = shared.collection.flatMap(({ id, svg }) => svg && svg.length <= SET_LENGTH && id !== from?.id ? [svg] : []).slice(-SET);
-    const ask = async () => {
+    const pictures = async (): Promise<Suggestion[]> => (await askForPictures({ project: shared, wish, ...(path && { basis: { file: from!.file!.file, bytes: await readFile(path), change: said } }), agent, settings, language, signal: stop.signal }, paint))
+      .map(({ name, own }) => { const id = randomUUID(); bytes.set(id, own.bytes); return { id, name, file: { ...own.file, file: `${fileName(name, 'picture')}.${fileEnding(own.file.file)}` } }; });
+    const icons = async (): Promise<Suggestion[]> => {
       // Without its picture the agent still has the drawing itself.
-      const picture = from && await this.parts.raster(from.svg, ICON_SIDE).catch(() => undefined);
-      return askForIcons({ project: shared, wish, ...(from && { basis: { svg: from.svg, change: said, ...(picture && { picture }) } }), set, agent, settings, language }, execute);
+      const picture = from?.svg && await this.parts.raster(from.svg, ICON_SIDE).catch(() => undefined);
+      return askForIcons({ project: shared, wish, ...(from?.svg && { basis: { svg: from.svg, change: said, ...(picture && { picture }) } }), set, agent, settings, language }, execute);
     };
     this.failures.delete(key);
-    this.asking.set(key, { token, wish, ...(change && { change }) });
-    const mine = () => this.asking.get(key)?.token === token;
-    void ask().then(icons => { if (mine()) this.desk.add(scope, { id: randomUUID(), wish, ...(change && { change }), icons, usage }); })
+    this.asking.set(key, { stop, kind, wish, ...(change && { change }) });
+    const mine = () => this.asking.get(key)?.stop === stop;
+    void (kind === 'picture' ? pictures() : icons()).then(made => { if (mine()) this.desk.add(scope, { id: randomUUID(), wish, ...(change && { change }), icons: made, usage }, bytes); })
       .catch(reason => { if (mine()) this.failures.set(key, reason instanceof Error ? reason.message : String(reason)); })
       .finally(() => { if (mine()) this.asking.delete(key); });
   }
@@ -234,26 +254,31 @@ export class CreationService {
   async file(call: CreationFileCall): Promise<{ name: string; bytes: Buffer }> {
     const scope = this.checked(call), shared = this.known.get(keyOf(scope)) ?? await this.shared(scope);
     if (call.format === 'file') {
-      const { item, path } = this.own(scope, shared, String(call.creationId));
-      return { name: `${fileName(item.name, item.kind)}.${fileEnding(item.file!.file)}`, bytes: await readFile(path) };
+      const id = String(call.creationId), kept = shared.collection.find(item => item.id === id), found = kept ?? this.drawn(scope, id);
+      if (!found?.file) throw new Error(CREATION_GONE);
+      return { name: `${fileName(found.name, kept?.kind ?? 'picture')}.${fileEnding(found.file.file)}`, bytes: await readFile(this.lies(scope, id, found.file)) };
     }
     const { name, svg } = this.drawing(scope, shared, String(call.creationId));
+    if (svg === undefined) throw new Error(CREATION_GONE);
     return call.format === 'svg' ? { name: `${fileName(name)}.svg`, bytes: Buffer.from(svg) } : { name: `${fileName(name)}.png`, bytes: await this.parts.raster(svg, ICON_SIDE) };
-  }
-
-  private own(scope: CreationScope, shared: Shared, id: string): { item: Creation; path: string } {
-    const item = shared.collection.find(kept => kept.id === id);
-    if (!item?.file) throw new Error(CREATION_GONE);
-    const path = this.files.path(scope, id, item.file);
-    if (!path) throw new Error(ELSEWHERE);
-    return { item, path };
   }
 
   /** A picture to look at or a sound to listen to. Nothing for a model and for what lies on another device. */
   async content(call: CreationScope & { creationId: string }): Promise<{ type: string; bytes: Uint8Array } | null> {
-    const scope = this.checked(call), item = (this.known.get(keyOf(scope)) ?? await this.shared(scope)).collection.find(({ id }) => id === call.creationId) ?? (await this.shared(scope)).collection.find(({ id }) => id === call.creationId);
+    const scope = this.checked(call), drawn = this.drawn(scope, call.creationId)?.file, draft = drawn && this.desk.draft(call.creationId, drawn);
+    if (draft) return { type: types[fileEnding(draft)]!, bytes: await readFile(draft) };
+    const item = (this.known.get(keyOf(scope)) ?? await this.shared(scope)).collection.find(({ id }) => id === call.creationId) ?? (await this.shared(scope)).collection.find(({ id }) => id === call.creationId);
     const path = item?.file && this.files.path(scope, item.id, item.file), type = item?.file && types[fileEnding(item.file.file)];
     return path && type ? { type, bytes: await readFile(path) } : null;
+  }
+
+  /** The project learns what it is, the file itself stays on this device. */
+  private async take(scope: CreationScope, shared: Shared, creationId: string, name: string, own: OwnFile): Promise<void> {
+    await this.change(scope, shared, { action: 'keepCreation', creationId, kind: own.kind, name, file: own.file });
+    try { this.files.keep(scope, creationId, own); } catch (reason) {
+      await this.change(scope, shared, { action: 'removeCreation', creationId }).catch(() => {});
+      throw reason;
+    }
   }
 
   /** The person chose this file. It joins the collection, and with a card it hangs there right away. */
@@ -263,15 +288,14 @@ export class CreationService {
       const kept = shared.collection.find(({ id }) => id === call.creationId), read = await readOwnFile(path);
       if (!kept?.file) throw new Error(CREATION_GONE);
       if (kept.file.sha256 !== read.file.sha256) throw new Error('Das ist eine andere Datei als die in der Sammlung.');
-      await this.files.keep(scope, kept.id, { ...read, file: kept.file });
+      this.files.keep(scope, kept.id, { ...read, file: kept.file });
       return { creationId: kept.id };
     }
     const drawn = fileEnding(path) === 'svg' ? await readDrawing(path) : undefined, read = drawn ? undefined : await readOwnFile(path), kind = read?.kind ?? 'icon', creationId = randomUUID();
     if (call.kind !== undefined && !fitsNeed(call.kind, kind)) throw new Error(NEED_OTHER);
     const said = call.name?.trim() || path.split(/[\\/]/).at(-1)!.replace(/\.[^.]*$/, '').replace(/[\s_]+/g, ' ').trim() || fileName('', kind), name = clip(said, CREATION_NAME);
-    await this.change(scope, shared, drawn ? { action: 'keepCreation', creationId, kind: 'icon', name, svg: drawn } : { action: 'keepCreation', creationId, kind: read!.kind, name, file: read!.file });
+    if (read) await this.take(scope, shared, creationId, name, read); else await this.change(scope, shared, { action: 'keepCreation', creationId, kind: 'icon', name, svg: drawn! });
     try {
-      if (read) await this.files.keep(scope, creationId, read);
       if (cardId !== undefined) await this.change(scope, shared, { action: 'hangCreation', creationId, cardId, on: true, ...(needId !== undefined && { needId }) });
       return { creationId };
     } catch (reason) {

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, Hourglass, Plus, Upload, X } from 'lucide-react';
-import { creationKinds, NEED_NAME, type CardCreations as Material, type CardMaterialChange, type CardNeed, type CreationKind, type CreationScope } from '../../shared/creations';
+import { creationKinds, isMade, NEED_NAME, type CardCreations as Material, type CardMaterialChange, type CardNeed, type CreationKind, type CreationScope, type MadeKind } from '../../shared/creations';
 import type { CreationAim } from '../creation-aim';
 import { creationPhrases } from '../creations-language';
 import { useTeamProjectNews } from '../team-project-news';
@@ -66,14 +66,14 @@ function CardMaterial({ projectId, team, host, cardId, title, runs, onCreate, on
     </header>
     {adding && adds && <NeedForm busy={busy} onClose={close} onAdd={async (kind, name, wait) => { if (await change({ action: 'addNeed', kind, name, wait })) close(); }}
       onFile={async (kind, name) => { if (await choose({ kind, ...(name && { name }) })) close(); }}
-      onCreate={onCreate && (async (name, wait) => { const added = await change({ action: 'addNeed', kind: 'icon', name, wait }); if (added?.needId) { close(); create({ id: added.needId, kind: 'icon', name }); } })} />}
+      onCreate={onCreate && (async (kind, name, wait) => { const added = await change({ action: 'addNeed', kind, name, wait }); if (added?.needId) { close(); create({ id: added.needId, kind, name }); } })} />}
     {needs.length > 0 && <ul className="card-needs">
       {open.map(need => { const Sign = kindIcons[need.kind], waits = t(need.wait ? 'Agent mit Platzhalter anfangen lassen' : 'Agent warten lassen, bis es da ist'); return <li key={need.id}>
         <Sign size={16} aria-label={t(kindNames[need.kind])} />
         <span><b>{need.name}</b><small title={need.place}>{need.wait ? t('Der Agent wartet darauf') : need.place ? t('Platzhalter in {0}', need.place) : t('Fehlt noch')}</small></span>
         {adds && <span className="card-need-steps">
-          {need.kind === 'icon' && onCreate ? <button type="button" className="text-button" disabled={busy} onClick={() => create(need)}>{t('Erstellen')}</button> : <button type="button" className="text-button" disabled={busy} onClick={() => void choose({ kind: need.kind, needId: need.id })}>{t('Datei wählen')}</button>}
-          {need.kind === 'icon' && onCreate && <button type="button" className="icon-button" disabled={busy} aria-label={t('Datei für „{0}“ wählen', need.name)} title={t('Datei wählen')} onClick={() => void choose({ kind: need.kind, needId: need.id })}><Upload size={14} aria-hidden /></button>}
+          {isMade(need.kind) && onCreate ? <button type="button" className="text-button" disabled={busy} onClick={() => create(need)}>{t('Erstellen')}</button> : <button type="button" className="text-button" disabled={busy} onClick={() => void choose({ kind: need.kind, needId: need.id })}>{t('Datei wählen')}</button>}
+          {isMade(need.kind) && onCreate && <button type="button" className="icon-button" disabled={busy} aria-label={t('Datei für „{0}“ wählen', need.name)} title={t('Datei wählen')} onClick={() => void choose({ kind: need.kind, needId: need.id })}><Upload size={14} aria-hidden /></button>}
           <button type="button" className="icon-button" aria-pressed={need.wait} disabled={busy} aria-label={`${need.name}: ${waits}`} title={waits} onClick={() => void change({ action: 'changeNeed', needId: need.id, wait: !need.wait })}><Hourglass size={14} aria-hidden /></button>
           <button type="button" className="icon-button" disabled={busy} aria-label={t('„{0}“ wird nicht mehr gebraucht', need.name)} title={t('Wird nicht mehr gebraucht')} onClick={() => void change({ action: 'removeNeed', needId: need.id })}><X size={14} aria-hidden /></button></span>}
       </li>; })}
@@ -92,7 +92,7 @@ function CardMaterial({ projectId, team, host, cardId, title, runs, onCreate, on
   </section>;
 }
 
-function NeedForm({ busy, onAdd, onFile, onCreate, onClose }: { busy: boolean; onAdd(kind: CreationKind, name: string, wait: boolean): Promise<void>; onFile(kind: CreationKind, name: string): Promise<void>; onCreate?: (name: string, wait: boolean) => Promise<void>; onClose(): void }) {
+function NeedForm({ busy, onAdd, onFile, onCreate, onClose }: { busy: boolean; onAdd(kind: CreationKind, name: string, wait: boolean): Promise<void>; onFile(kind: CreationKind, name: string): Promise<void>; onCreate?: (kind: MadeKind, name: string, wait: boolean) => Promise<void>; onClose(): void }) {
   const t = creationPhrases.useText(), [kind, setKind] = useState<CreationKind>('icon'), [name, setName] = useState(''), [wait, setWait] = useState(false), field = useRef<HTMLInputElement>(null), said = name.trim();
   useEffect(() => { field.current?.focus(); }, []);
   return <form className="card-need-form" aria-label={t('Material hinzufügen')} onSubmit={event => { event.preventDefault(); if (said && !busy) void onAdd(kind, said, wait); }}
@@ -102,7 +102,7 @@ function NeedForm({ busy, onAdd, onFile, onCreate, onClose }: { busy: boolean; o
     <label className="card-need-wait"><input type="checkbox" checked={wait} onChange={event => setWait(event.target.checked)} />{t('Agent wartet, bis es da ist')}</label>
     <div className="card-need-ways">
       <button type="submit" className="primary-button" disabled={busy || !said}>{t('Mache ich selbst')}</button>
-      {kind === 'icon' && onCreate && <button type="button" className="secondary-button" disabled={busy || !said} onClick={() => void onCreate(said, wait)}>{t('Zeichnen lassen')}</button>}
+      {isMade(kind) && onCreate && <button type="button" className="secondary-button" disabled={busy || !said} onClick={() => void onCreate(kind, said, wait)}>{t(kind === 'icon' ? 'Zeichnen lassen' : 'Malen lassen')}</button>}
       <button type="button" className="secondary-button" disabled={busy} onClick={() => void onFile(kind, said)}>{t('Datei wählen')}</button>
     </div>
   </form>;

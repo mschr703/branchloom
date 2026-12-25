@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
-import { open, writeFile } from 'node:fs/promises';
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import type Database from 'better-sqlite3';
 import { CREATION_FILE_NAME, CREATION_FILE_SIZE, fileEnding, kindOfFile, type CreationFile, type CreationScope, type FileKind } from '../shared/creations';
@@ -40,23 +40,39 @@ export async function readOwnFile(path: string): Promise<OwnFile> {
   } finally { await handle.close(); }
 }
 
+/** Files in one folder next to the working copies, each under the id of what it belongs to. */
+export class FileShelf {
+  constructor(private readonly folder: string) {}
+  private at(id: string, { file }: Pick<CreationFile, 'file'>) { return join(this.folder, `${id}.${fileEnding(file)}`); }
+
+  put(id: string, { file, bytes }: Pick<OwnFile, 'file' | 'bytes'>): void { mkdirSync(this.folder, { recursive: true }); writeFileSync(this.at(id, file), bytes); }
+  path(id: string, file: CreationFile): string | null {
+    const path = this.at(id, file);
+    try { return statSync(path).size === file.size ? path : null; } catch { return null; }
+  }
+  /** Removes every file that belongs to none of these. */
+  sweep(ids: readonly string[]): void {
+    if (!existsSync(this.folder)) return;
+    const known = new Set(ids);
+    for (const name of readdirSync(this.folder)) try { if (!known.has(name.slice(0, name.lastIndexOf('.')))) rmSync(join(this.folder, name), { force: true }); } catch { /* The next start of the app tries again. */ }
+  }
+}
+export const creationShelf = ({ worktreeBase }: Pick<StudioStore, 'worktreeBase'>, name: 'files' | 'drafts') => new FileShelf(join(dirname(resolve(worktreeBase)), 'creations', name));
+
 /** The files of the collection that somebody added on this device. They stay here, a team server only learns what they are. */
 export class OwnFiles {
   constructor(private readonly store: Pick<StudioStore, 'db' | 'worktreeBase'>) {}
-  private get folder() { return join(dirname(resolve(this.store.worktreeBase)), 'creations', 'files'); }
-  private at(id: string, { file }: Pick<CreationFile, 'file'>) { return join(this.folder, `${id}.${fileEnding(file)}`); }
+  private get shelf() { return creationShelf(this.store, 'files'); }
 
-  async keep(scope: CreationScope, id: string, { file, bytes }: OwnFile): Promise<void> {
-    mkdirSync(this.folder, { recursive: true });
-    await writeFile(this.at(id, file), bytes);
+  keep(scope: CreationScope, id: string, own: OwnFile): void {
+    this.shelf.put(id, own);
     this.store.db.prepare('INSERT INTO creation_own_files (id, project_id, workspace_id, member_id) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING').run(id, ...place(scope));
   }
 
   /** Null when the file lies on another device. */
   path(scope: CreationScope, id: string, file: CreationFile): string | null {
     if (!this.store.db.prepare(`SELECT 1 FROM creation_own_files WHERE ${HERE} AND id = ?`).get(...place(scope), id)) return null;
-    const path = this.at(id, file);
-    try { return statSync(path).size === file.size ? path : null; } catch { return null; }
+    return this.shelf.path(id, file);
   }
 
   /** What the project no longer keeps goes here as well. */
@@ -66,9 +82,5 @@ export class OwnFiles {
     if (gone.length) this.sweep();
   }
 
-  sweep(): void {
-    if (!existsSync(this.folder)) return;
-    const known = new Set(this.store.db.prepare('SELECT id FROM creation_own_files').pluck().all() as string[]);
-    for (const name of readdirSync(this.folder)) try { if (!known.has(name.slice(0, name.lastIndexOf('.')))) rmSync(join(this.folder, name), { force: true }); } catch { /* The next start of the app tries again. */ }
-  }
+  sweep(): void { this.shelf.sweep(this.store.db.prepare('SELECT id FROM creation_own_files').pluck().all() as string[]); }
 }

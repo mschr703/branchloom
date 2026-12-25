@@ -8,6 +8,7 @@ import { reviewSkills } from './review-skills';
 import { isTextAdvisor } from './text-advisor';
 import { isolatedReviewerLauncher } from './visual-review-cli';
 
+export const ONLY_CODEX = 'Bilder malt nur Codex. Wähle zuerst einen Agenten mit Codex.';
 const invalid = 'Dieses Gespräch gehört zu einem anderen Projekt oder Teamkonto.';
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
@@ -23,7 +24,7 @@ export const standardPrograms = (): Pick<ConversationProfile, 'codexStatus' | 'c
 
 function key(scope: ConversationScope) {
   const { projectId, role, team } = scope;
-  if (!uuid.test(projectId) || !['design', 'ideas', 'create'].includes(role) ||
+  if (!uuid.test(projectId) || !['design', 'ideas', 'create', 'picture'].includes(role) ||
     team !== undefined && (!team || !uuid.test(team.workspaceId) || !uuid.test(team.expectedMemberId)))
     throw new Error(invalid);
   return 'conversation-agent/' + JSON.stringify([projectId, role, team?.workspaceId, team?.expectedMemberId]);
@@ -32,7 +33,9 @@ function key(scope: ConversationScope) {
 /** Caller must already have checked access to this project and member. Never replace a disabled override silently. */
 export function conversationProfile(store: StudioStore, scope: ConversationScope): ConversationProfile {
   const record = store.db.prepare('SELECT value_json FROM settings WHERE key = ?').get(key(scope)) as { value_json: string } | undefined;
-  const workflow = store.workflowAgentSettings();
+  const general = store.workflowAgentSettings();
+  // Whoever answers questions may be a program that cannot make pictures.
+  const workflow = scope.role !== 'picture' || general.agentId && store.agent(general.agentId).kind === 'codex' ? general : { agentId: null, model: null, effort: null };
   const overrideId = record ? JSON.parse(record.value_json) as string : null;
   const settings = overrideId ? { agentId: overrideId, model: null, effort: null } : workflow;
   return { settings, overrideId, workflowId: workflow.agentId };
@@ -75,6 +78,7 @@ export async function conversationAgent(store: StudioStore, remote: TeamRemoteCl
   else if (choice !== undefined) {
     const agent = typeof choice === 'string' && store.agent(choice);
     if (!agent || !canAdvise(agent)) throw new Error('Wähle ein aktives Profil mit Codex oder Claude Code.');
+    if (role === 'picture' && agent.kind !== 'codex') throw new Error(ONLY_CODEX);
     store.db.prepare('INSERT INTO settings (key, value_json) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json')
       .run(id, JSON.stringify(agent.id));
   }
