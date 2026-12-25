@@ -62,9 +62,9 @@ interface Source { path: string; head: string; base: string; foreign: boolean; /
 interface Joined { tree: string; conflicts: string[]; joined: boolean;
   /** The commit that belongs to it goes on top of these. Without them it is the result itself. */
   parents: string[];
-  /** Earlier results that were taken out of the project and are part of this one. They come back with it. */
+  /** Earlier results of the same card that were taken out of the project and are part of this one. They come back with it. */
   back: TeamAdoption[] }
-/** Whether a result has one in it that was taken back, because it goes on from there. One that started after that knows the project without it. */
+/** Whether a result has an earlier one in it that was taken back, because it goes on from there. One that started after that knows the project without it. */
 function stillHas(git: Git, head: string, { result_head, left_before, left_after }: TeamAdoption): boolean {
   if (result_head === head) return true;
   if (!contains(git, result_head, head) || contains(git, left_after!, head)) return false;
@@ -284,7 +284,8 @@ export class TeamResultAdoption {
     const result = withBoth(root, source.path, (git, settings) => {
       const { base, run } = source, open = run && openFiles(source.path).length ? openCommit(source, keep ? {} : settings) : undefined;
       const head = open?.head ?? source.head;
-      const out = this.adoptions.out(input, git, target).filter(row => stillHas(git, head, row));
+      // What another card brought stays out, also when it was in the project while this one was at work.
+      const out = this.adoptions.out(input, git, target).filter(row => row.card_id === input.cardId && stillHas(git, head, row));
       const adopted = !open?.blocker && head !== base && contains(git, head, target) && !out.some(row => row.result_head === head);
       const joined: Joined = adopted ? { tree: treeOf(git, target), joined: false, conflicts: [], parents: [], back: [] } : joinStates(git, target, head, out);
       const range = adopted || joined.conflicts.length ? [base, head] : [target, joined.tree];

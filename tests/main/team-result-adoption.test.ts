@@ -548,17 +548,30 @@ it('leaves out what was taken back when another card has started after that', as
   expect(await f.adoption.look(target)).toMatchObject({ adopted: false });
 });
 
-it('leaves it out as well when it came and went once more in the meantime', async () => {
-  const f = await team(), other = randomUUID(), { target } = await f.handOver({ 'new.txt': 'new\n' });
+it('leaves out what was taken back while another card was at work', async () => {
+  const f = await team(), other = randomUUID(), { target } = await f.handOver({ 'game.txt': lines({ 3: 'jump' }), 'new.txt': 'new\n' });
   withBoard(f, [{ id: other, title: 'Roof', columnId: 'doing', revision: 1, completedAt: null }]);
   await adoptNow(f, target);
+  const roof = await f.handOver({ 'game.txt': lines({ 3: 'jump', 25: 'land' }), 'roof.txt': 'roof\n' }, 'Roof', [], { cardId: other, from: f.head() });
+  await takeBackNow(f, target);
+  expect((await f.adoption.look(roof.target)).files.map(file => file.path)).toEqual(['game.txt', 'roof.txt']);
+  await adoptNow(f, roof.target);
+  expect([f.text('game.txt'), inProject(f, 'new.txt'), f.text('roof.txt')]).toEqual([lines({ 25: 'land' }), null, 'roof\n']);
+  expect(await f.adoption.look(target)).toMatchObject({ adopted: false });
+});
+
+it('leaves out the first part as well when the card has started anew without it', async () => {
+  const f = await team(), { target } = await f.handOver({ 'new.txt': 'new\n' });
+  await adoptNow(f, target);
   const { commit: from } = await takeBackNow(f, target);
+  const next = await f.handOver({ 'other.txt': 'other\n' }, 'Nino again', [], { from });
+  expect((await f.adoption.look(next.target)).files.map(file => file.path)).toEqual(['other.txt']);
+  // It may even come and go once more in the meantime.
   await adoptNow(f, target);
   await takeBackNow(f, target);
-  const roof = await f.handOver({ 'roof.txt': 'roof\n' }, 'Roof', [], { cardId: other, from });
-  expect((await f.adoption.look(roof.target)).files.map(file => file.path)).toEqual(['roof.txt']);
-  await adoptNow(f, roof.target);
-  expect([inProject(f, 'new.txt'), f.text('roof.txt')]).toEqual([null, 'roof\n']);
+  expect((await f.adoption.look(next.target)).files.map(file => file.path)).toEqual(['other.txt']);
+  await adoptNow(f, next.target);
+  expect([inProject(f, 'new.txt'), f.text('other.txt')]).toEqual([null, 'other\n']);
 });
 
 it('gives the same answer in the next second when a result that was taken back no longer fits', async () => {
