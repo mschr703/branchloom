@@ -48,10 +48,10 @@ const type = (text: string) => act(async () => {
 const key = (name: string) => act(async () => { search().dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true })); });
 const options = () => [...host.querySelectorAll('[role=option]')].map(item => item.textContent);
 
-it('is there on a card that waits for nothing, and says so', async () => {
+it('is there on a card that waits for nothing, with the choice and no sentence about it', async () => {
   await field(board());
   expect(host.querySelector('h3')!.textContent).toBe('Wartet auf');
-  expect(host.textContent).toContain('Diese Karte wartet auf keine andere.');
+  expect(host.querySelector('.card-waits p')).toBeNull();
   expect(search().disabled).toBe(false);
 });
 

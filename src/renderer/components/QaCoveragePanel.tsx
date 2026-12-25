@@ -84,7 +84,7 @@ export function QaCoveragePanel({ snapshot, onOpenQaReport }: { snapshot: Projec
   }}>
     <summary title={t('Ausgewählte Routen und QA-Berichte')}><ScanSearch size={15} aria-hidden="true" /> {t('UI-Prüfung')}</summary>
     <div className="qa-coverage-body">
-      <div className="qa-coverage-intro"><p>{t('Nur bewusst gewählte Karten, Routen und Größen. Jede Zelle zeigt den jüngsten gespeicherten QA-Bericht dieser Kombination; „veraltet“ bedeutet älter als sieben Tage. Keine Aussage über andere Seiten oder Zustände.')}</p><button className="secondary-button small" type="button" disabled={loading || Boolean(busy)} onClick={() => void reload()}>{t('Berichte aktualisieren')}</button></div>
+      <div className="qa-coverage-intro"><p>{t('Nur die Karten, Seiten und Größen, die du gewählt hast. Jede Zelle zeigt den neuesten QA-Bericht dazu, „veraltet“ heißt älter als sieben Tage.')}</p><button className="secondary-button small" type="button" disabled={loading || Boolean(busy)} onClick={() => void reload()}>{t('Berichte aktualisieren')}</button></div>
       <form className="qa-coverage-form" onSubmit={(event) => void save(event)}>
         <label>{t('Karte')}<select value={cardId} required disabled={Boolean(busy)} onChange={(event) => setCardId(event.target.value)}><option value="">{t('Karte wählen')}</option>{cards.map((card) => <option key={card.id} value={card.id}>{card.title}</option>)}</select></label>
         <label>{t('Lokale Route')}<input type="url" value={url} required maxLength={500} disabled={Boolean(busy)} onChange={(event) => setUrl(event.target.value)} placeholder="http://127.0.0.1:5173/" /></label>

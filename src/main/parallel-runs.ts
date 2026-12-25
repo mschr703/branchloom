@@ -298,7 +298,7 @@ export function cardRunGate(store: StudioStore, cardId: string, proposedWorktree
     if (isCardReference(store.db, item.prerequisiteCardId)) blockers.push(`Vorgänger „${item.prerequisiteTitle}“ ist eine Referenz und liefert kein Ergebnis. Entferne die Abhängigkeit oder mach daraus wieder eine Aufgabe.`);
     else if (item.hand) blockers.push(`Vorgänger „${item.prerequisiteTitle}“ ist erledigt. Gib die Karte unter „Wartet auf“ frei.`);
     else blockers.push(reason ? `Vorgänger „${item.prerequisiteTitle}“ – ${reason}`
-      : `Vorgänger „${item.prerequisiteTitle}“ braucht ein belegtes Ergebnis oder eine bewusste QA-Freigabe.`);
+      : `Vorgänger „${item.prerequisiteTitle}“ ist noch nicht fertig. Er braucht ein belegtes Ergebnis oder eine QA-Freigabe.`);
   }
   // The link of a plan alone names no dependency above.
   for (const id of dependencyIds(store, cardId)) {

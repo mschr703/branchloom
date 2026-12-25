@@ -72,7 +72,7 @@ it('keeps each answer linked to its own evidence and preserves an edited draft u
     expect(mount.querySelector('.project-chat-draft-origin')?.textContent).toContain('Aufgabe · Source second-card');
     await act(async () => { setValue(mount.querySelectorAll<HTMLTextAreaElement>('.project-chat-draft textarea')[1]!, 'Check UI\nReview access'); });
     await act(async () => { [...mount.querySelectorAll('button')]
-      .find((button) => button.textContent === 'Karte bewusst erstellen')!.click(); });
+      .find((button) => button.textContent === 'Karte erstellen')!.click(); });
     expect(onSaveTask).toHaveBeenCalledWith('Draft second-card', 'Synthetic draft body.\n\nSchritte:\n- Check UI\n- Review access', []);
   } finally {
     await act(async () => { root.unmount(); });
@@ -93,7 +93,7 @@ it('asks about an unclear new card in its draft and saves the answer with the ca
   await act(async () => { setValue(mount.querySelector<HTMLTextAreaElement>('#project-chat-message')!, 'A shop card, please'); });
   await act(async () => { mount.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
   await click('Admins');
-  await click('Karte bewusst erstellen');
+  await click('Karte erstellen');
   expect(onSaveTask).toHaveBeenCalledExactlyOnceWith('Draft first-card', 'Synthetic draft body.', [{ text: 'For whom?', options: ['Customers', 'Admins'], answer: 'Admins' }]);
   await act(async () => root.unmount());
   mount.remove(); vi.unstubAllGlobals();

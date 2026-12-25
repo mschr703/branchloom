@@ -56,15 +56,15 @@ describe('paused multi-step workflow view', () => {
     const html = renderToStaticMarkup(createElement(WorkflowView, { snapshot: { ...snapshot, workflows: [paused] }, mutate }));
     expect(html).toContain('Fragen offen');
     expect(html).toContain('Team-Memory');
-    expect(html).not.toContain('Start vor Agentenlauf fehlgeschlagen');
+    expect(html).not.toContain('Start vor dem Agentenlauf fehlgeschlagen');
     expect(html).not.toContain('Prüfe Git');
   });
 
   it('shows a persisted prelaunch error on the paused workflow', () => {
     const failed = { ...workflow, pauseReason: 'user' as const, startError: { message: 'Kein Git-Repository gefunden', at } };
     const html = renderToStaticMarkup(createElement(WorkflowView, { snapshot: { ...snapshot, workflows: [failed] }, mutate }));
-    expect(html).toContain('Start vor Agentenlauf fehlgeschlagen: Kein Git-Repository gefunden');
-    expect(html).toContain('bewussten Fortsetzung');
+    expect(html).toContain('Start vor dem Agentenlauf fehlgeschlagen: Kein Git-Repository gefunden');
+    expect(html).toContain('Prüfe Git und den Agenten, bevor du weitermachst.');
     expect(html).toContain('Fortsetzen');
   });
 });

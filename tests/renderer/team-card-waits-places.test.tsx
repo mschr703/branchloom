@@ -93,7 +93,6 @@ it('has the field in the details of every card and saves for the member of this 
   const { api } = await open([card(orderId, 'Bestellung'), pay]);
   await click(tile(orderId));
   const field = details()!.querySelector<HTMLElement>('.card-waits')!;
-  expect(field.textContent).toContain('Diese Karte wartet auf keine andere.');
   expect(details()!.querySelector('.team-order-editor')).toBeNull();
   const search = field.querySelector('input')!, before = api.teamBoard.mock.calls.length;
   await act(async () => {

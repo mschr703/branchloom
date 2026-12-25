@@ -52,8 +52,8 @@ it('keeps an explanatory line out of the run gate, then confirms one sourced pre
     prerequisiteCardIds: [sourceCard.id] })).toThrow('Whiteboard');
   setCardRunDependencies(store, { cardId: targetCard.id, prerequisiteCardIds: [] });
   expect(cardRunGate(store, targetCard.id).dependencies.map((item) => item.prerequisiteCardId)).toEqual([sourceCard.id]);
-  expect(() => updateWhiteboardNode(store, { projectId: project.id, id: source.id, reference: null })).toThrow('bewusstes Entfernen');
-  expect(() => deleteWhiteboardNode(store, { projectId: project.id, id: source.id })).toThrow('bewusstes Entfernen');
+  expect(() => updateWhiteboardNode(store, { projectId: project.id, id: source.id, reference: null })).toThrow('Entferne zuerst die Verbindung');
+  expect(() => deleteWhiteboardNode(store, { projectId: project.id, id: source.id })).toThrow('Entferne zuerst die Verbindung');
   expect(() => deleteWhiteboardEdge(store, { projectId: project.id, id: edge.id })).toThrow('Bestätigung');
   store.close();
 

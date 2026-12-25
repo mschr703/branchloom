@@ -97,7 +97,7 @@ export function SessionRecoveryPanel({ session, card, columns, mutate }: { sessi
       ? <button type="button" className="secondary-button small" onClick={() => void mutate(() => window.studio.stopSession(session.id))}>{t('Stoppen erneut anfordern')}</button> : null}
     {state?.review?.eligible && card && mutate ? <div className="session-recovery-review">
       <strong>{t('Zur Prüfung vormerken')}</strong>
-      <p>{t('Wähle die Zielspalte bewusst. Das verschiebt die Karte; es bestätigt weder das Ergebnis noch startet es einen Agenten.')}</p>
+      <p>{t('Wähle die Zielspalte. Das verschiebt nur die Karte. Es bestätigt kein Ergebnis und startet keinen Agenten.')}</p>
       {!cardMatchesReview ? <p>{t('Die Karte hat sich seit dem Öffnen geändert. Lade ihren aktuellen Stand, bevor du sie verschiebst.')}</p> : null}
       {state.finalization?.gitCapture === 'failed' ? <p>{t('Die Git-Ergebnisaufnahme ist fehlgeschlagen. Prüfe Dateien und Verlauf selbst, bevor du die Karte verschiebst.')}</p> : null}
       {targets.length ? <><label>{t('Zielspalte für Review')}<select value={targetColumnId} disabled={!cardMatchesReview} onChange={(event) => setTargetColumnId(event.target.value)}><option value="">{t('Spalte wählen')}</option>{targets.map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}</select></label>

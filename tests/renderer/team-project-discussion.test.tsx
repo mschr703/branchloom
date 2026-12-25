@@ -1083,7 +1083,7 @@ it('requires a separate click and mutation ID for a new member attempt after an 
       button.textContent === 'Antwort anfordern')!;
     await act(async () => { request.click(); });
     await act(async () => { request.click(); });
-    expect(view.host.textContent).toContain('bewusst einen neuen Versuch starten');
+    expect(view.host.textContent).toContain('startest du einen neuen Versuch');
     expect(requestTeamManagerReply.mock.calls[0]![0].mutationId)
       .toBe(requestTeamManagerReply.mock.calls[1]![0].mutationId);
     await act(async () => { request.click(); });

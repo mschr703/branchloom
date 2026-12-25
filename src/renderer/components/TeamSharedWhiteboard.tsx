@@ -748,7 +748,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
       return false;
     }
     if (busy) return false;
-    if (pending) { setNotice('Änderung nicht bestätigt. Erneut senden oder den Entwurf bewusst verwerfen.' satisfies TeamWhiteboardPhrase); return false; }
+    if (pending) { setNotice('Änderung nicht bestätigt. Sende sie noch einmal oder verwirf den Entwurf.' satisfies TeamWhiteboardPhrase); return false; }
     setNotice('Es gibt einen nicht gespeicherten Entwurf. Speichern oder „Entwurf verwerfen“ wählen.' satisfies TeamWhiteboardPhrase);
     return false;
   }, [batchOpen, unsaved, unsentText, newShape, newTitle, newDescription, newPosition, writable, busy, pending, dirtyDraft, draft, selectedEditable, draftTargetLost]);

@@ -844,7 +844,7 @@ const labels = {
     ru: 'Tailscale недоступен. Branchloom восстанавливает прежнее подключение на этом устройстве. До восстановления новые приглашения через Tailscale недоступны.',
   },
   disabled: {
-    de: 'Aus. Für ein zweites Gerät im selben Tailnet bewusst aktivieren. Die Freigabe endet beim Schließen von Branchloom.',
+    de: 'Aus. Schalte es für ein zweites Gerät im selben Tailnet ein. Die Freigabe endet beim Schließen von Branchloom.',
     en: 'Off. Enable for a second device on the same tailnet. Access ends when you close Branchloom.',
     fr: 'Désactivé. Activez cet accès pour un autre appareil du même réseau Tailscale. L’accès prend fin à la fermeture de Branchloom.',
     'zh-CN': '已关闭。可为同一 Tailscale 网络中的其他设备启用。关闭 Branchloom 后访问将结束。',

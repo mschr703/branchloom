@@ -838,6 +838,8 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
   const search = query.trim().toLocaleLowerCase();
   const matches = (value: string | undefined) => value?.toLocaleLowerCase().includes(search);
   const filtered = Boolean(query || metadata.active);
+  /** What the column is for says enough. Only an empty board needs a word of its own, and that once. */
+  const emptyText = (column: { id: string; purpose?: string | null }) => filtered ? t('noCards') : column.purpose ?? (!board?.cards.length && column.id === board?.columns[0]?.id ? t('empty') : null);
   const matching = board?.cards.filter((card) => reviews.matches(card.id) && metadata.matches(card) && teamBoardAssigneeMatches(card.assigneeMemberId, effectiveAssigneeFilter)
     && (!search || reviews.matchesQuery(card.id, search) || matches(card.title) || card.labels?.some(matches) || (card.assigneeMemberId && matches(memberNames[card.assigneeMemberId]))
       || (isRunning(card) && matches(card.memberRun?.actorName))
@@ -1127,7 +1129,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
                 next={canReorder && canSwap(next) ? next : undefined}
                 reorder={(other, direction) => void positions.reorder(card, other, direction, column.name)} />}
           </div>}</ReviewTarget>;
-        }}</ColumnCards>{cards.length === 0 ? <p className="empty-column">{filtered ? t('noCards') : column.purpose ?? t('empty')}</p> : null}
+        }}</ColumnCards>{cards.length === 0 && emptyText(column) ? <p className="empty-column">{emptyText(column)}</p> : null}
           {onStarterPack && !filtered && !board.cards.length && column === board.columns[0] && ownMemberId && !offline && rights?.canCreateCard && <StarterPackButton onOpen={onStarterPack} />}</div>
         {showCreate && <footer className="column-footer">
           <button type="button" className="column-add-task" aria-label={t('addCardIn', column.name)}

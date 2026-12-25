@@ -90,10 +90,9 @@ it('keeps the manager read-only and never reads device profiles or a local proje
   expect(host.textContent).toContain('To Do');
 });
 
-it('routes a member without a start grant to the team owner without inspecting a checkout', async () => {
+it('routes a member without a start grant to the team page without inspecting a checkout', async () => {
   const { host, service, click, onNavigate } = await setup('editor');
-  expect(host.textContent).toContain('Team-Owner');
-  expect(host.textContent).toContain('„Agenten starten“');
+  expect(host.textContent).toContain('Auf der Teamseite kannst du sie anfragen.');
   expect(host.querySelector('.team-agent-setup, .shared-agent-choice')).toBeNull();
   expect(service.agents).not.toHaveBeenCalled();
   expect(service.locateAgents).not.toHaveBeenCalled();
@@ -160,7 +159,7 @@ it('removes checkout controls on grant withdrawal even when a folder selection f
     projectAccess: 'edit', canStartAgent: false }]);
   await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
   await act(async () => finish({ ...base, ready: true, localCommit: base.commit, checkoutPath: '/synthetic/stale-folder' }));
-  expect(host.textContent).toContain('Team-Owner');
+  expect(host.textContent).toContain('Auf der Teamseite kannst du sie anfragen.');
   expect(host.querySelector('.team-agent-setup, .shared-agent-choice')).toBeNull();
   expect(host.innerHTML).not.toContain('stale-folder');
   expect(service.startTeamMemberAgent).not.toHaveBeenCalled();

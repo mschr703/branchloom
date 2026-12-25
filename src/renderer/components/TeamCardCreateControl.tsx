@@ -159,7 +159,7 @@ function CardCreation({ workspaceId, projectId, expectedMemberId, board, canCrea
   };
 
   if (offline && !open && !pending) return null;
-  if (!canCreate) return canPropose ? <p className="team-card-create-proposal">{c('propose')} <button type="button" className="text-button" onClick={onOpenWhiteboard}>{c('proposeAction')}</button></p> : null;
+  if (!canCreate) return canPropose ? <p className="team-card-create-proposal"><button type="button" className="text-button" onClick={onOpenWhiteboard}>{c('propose')}</button></p> : null;
   return <div className="team-card-create-area">
     {orderRejected && <p role="alert">{c('orderRejected')}</p>}
     {loading ? <p className="team-card-create-hint" role="status">{c('checkingOpen')}</p> :

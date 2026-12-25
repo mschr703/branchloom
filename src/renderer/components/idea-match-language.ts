@@ -46,7 +46,7 @@ const labels = {
     'Cette idée est déjà rattachée à une idée principale. Ouvrez-la ci-dessous pour y vérifier d’autres sources.',
     '此想法已归入一个主要想法。请在下方打开主要想法以检查更多来源。',
     'Эта идея уже относится к основной идее. Откройте её ниже, чтобы проверить другие источники.'),
-  linkedNow: line('Quelle bewusst mit dieser Idee verknüpft. Beide Originaleinträge bleiben erhalten.',
+  linkedNow: line('Quelle mit dieser Idee verknüpft. Beide Einträge bleiben erhalten.',
     'Source linked to this idea. Both original entries are kept.',
     'Source associée à cette idée. Les deux éléments d’origine sont conservés.',
     '来源已关联到此想法。两个原始条目均会保留。',

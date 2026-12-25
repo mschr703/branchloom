@@ -168,7 +168,7 @@ it('leaves a full house to the line that offers to wait for a place', async () =
 
 it('says beside the button what the card waits for and leads there', async () => {
   gate = { canStart: false, dependencies: [{ prerequisiteCardId: 'other', prerequisiteTitle: 'Tor bauen', source: 'manual', status: 'blocked', approvalNote: null, reports: [] }],
-    blockers: ['Vorgänger „Tor bauen“ braucht ein belegtes Ergebnis oder eine bewusste QA-Freigabe.', 'Archivierte Karte zuerst wiederherstellen.'] };
+    blockers: ['Vorgänger „Tor bauen“ ist noch nicht fertig. Er braucht ein belegtes Ergebnis oder eine QA-Freigabe.', 'Archivierte Karte zuerst wiederherstellen.'] };
   await show({ snapshot: { ...snapshot, cardWaits: { card: [{ cardId: 'other', title: 'Tor bauen', state: 'open', source: 'manual' }] } } as never });
   const reasons = [...host.querySelectorAll('.card-start-blockers li')].map((line) => line.textContent);
   expect(reasons).toEqual(['Wartet auf Tor bauen', 'Archivierte Karte zuerst wiederherstellen.']);
@@ -183,7 +183,7 @@ it('says beside the button what the card waits for and leads there', async () =>
 
 it('opens the options where a person can still let the card go', async () => {
   gate = { canStart: false, dependencies: [{ prerequisiteCardId: 'other', prerequisiteTitle: 'Tor bauen', source: 'manual', status: 'blocked', approvalNote: null, reports: [{ id: 'report', endedAt: stamp }] }],
-    blockers: ['Vorgänger „Tor bauen“ braucht ein belegtes Ergebnis oder eine bewusste QA-Freigabe.'] };
+    blockers: ['Vorgänger „Tor bauen“ ist noch nicht fertig. Er braucht ein belegtes Ergebnis oder eine QA-Freigabe.'] };
   await show();
   expect(options().open).toBe(true);
 });

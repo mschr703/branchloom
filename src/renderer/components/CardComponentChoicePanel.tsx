@@ -63,7 +63,7 @@ export function ProjectComponentLibraryList({ library, disabled, selectedKeys, o
       {entry.variants.length ? <div className="card-component-choice__library-variants">{entry.variants.map((variant) => <div key={variant.id}><small>{variant.label} · {t('Bild aus „{0}“', variant.sourceCardTitle)} · {t.date(variant.capturedAt)}</small>
         <VariantSnapshot cardId={variant.sourceCardId} variantId={variant.id} label={variant.label} /></div>)}</div> : <small>{t('Keine gerenderte Beispielroute gespeichert.')}</small>}
       <button type="button" className="text-button" disabled={disabled || !entry.currentCandidate || selectedKeys.includes(`${entry.path}:${entry.name}`)} onClick={() => { if (entry.currentCandidate) onInspect(entry.currentCandidate); }}>{t('Für diese Karte prüfen')}</button>
-    </li>)}</ul> : <p>{library.entries.length ? t('Keine passenden Projektbeispiele.') : t('Für dieses Projekt wurden noch keine Komponenten bewusst an Karten gebunden.')}</p>}
+    </li>)}</ul> : <p>{library.entries.length ? t('Keine passenden Projektbeispiele.') : t('An den Karten dieses Projekts hängen noch keine Komponenten.')}</p>}
     {library.limited || library.catalogPartial ? <small>{t('Die Liste oder Git-Inventur ist begrenzt. Weitere Quellen können fehlen.')}</small> : null}
   </section>;
 }

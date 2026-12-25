@@ -416,7 +416,7 @@ const labels = {
   },
   answering: { de: 'Antwort angefordert …', en: 'Reply requested…', fr: 'Réponse demandée…', 'zh-CN': '已请求回复…', ru: 'Ответ запрошен…' },
   managerAttemptStarted: {
-    de: 'Dieser Versuch wurde bereits gestartet. Die Anfrage geht nicht erneut an das Modell. Prüfe den Verlauf. Mit „Antwort anfordern“ kannst du bewusst einen neuen Versuch starten. Er zählt erneut zum 24-Stunden-Limit.',
+    de: 'Dieser Versuch wurde bereits gestartet. Die Anfrage geht nicht erneut an das Modell. Prüfe den Verlauf. Mit „Antwort anfordern“ startest du einen neuen Versuch. Er zählt erneut zum 24-Stunden-Limit.',
     en: 'This attempt already started. The request won’t be sent to the model again. Check the chat history. Select “Request reply” to start a new attempt. It counts separately toward the 24-hour limit.',
     fr: 'Cette tentative a déjà démarré. La demande ne sera pas renvoyée au modèle. Vérifiez l’historique. Sélectionnez « Demander une réponse » pour lancer une nouvelle tentative. Elle compte aussi dans la limite sur 24 heures.',
     'zh-CN': '本次尝试已开始，系统不会再次向模型发送该请求。请查看聊天记录。如需重新尝试，请选择“请求回复”。新尝试会再次计入 24 小时限额。',

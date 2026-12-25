@@ -50,7 +50,7 @@ export const teamWhiteboardPhrases = phraseBook({
   'Nicht gespeicherte Änderungen können nicht gelesen werden: {0}': ['Unsaved changes cannot be read: {0}', 'Impossible de lire les modifications non enregistrées : {0}', '无法读取未保存的更改：{0}', 'Не удалось прочитать несохранённые изменения: {0}'],
   Whiteboard: ['Whiteboard', 'Tableau blanc', '白板', 'Холст'],
   'unbekannter Spalte': ['unknown column', 'colonne inconnue', '未知列', 'неизвестный столбец'],
-  'Änderung nicht bestätigt. Erneut senden oder den Entwurf bewusst verwerfen.': ['Change not confirmed. Send it again or discard the draft.', 'Modification non confirmée. Renvoyez-la ou abandonnez le brouillon.', '更改未确认。请重新发送，或放弃草稿。', 'Изменение не подтверждено. Отправьте его ещё раз или удалите черновик.'],
+  'Änderung nicht bestätigt. Sende sie noch einmal oder verwirf den Entwurf.': ['Change not confirmed. Send it again or discard the draft.', 'Modification non confirmée. Renvoyez-la ou abandonnez le brouillon.', '更改未确认。请重新发送，或放弃草稿。', 'Изменение не подтверждено. Отправьте его ещё раз или удалите черновик.'],
   'Es gibt einen nicht gespeicherten Entwurf. Speichern oder „Entwurf verwerfen“ wählen.': ['There is an unsaved draft. Save it or choose “Discard draft”.', 'Un brouillon n’est pas enregistré. Enregistrez-le ou choisissez « Abandonner le brouillon ».', '有未保存的草稿。请保存，或选择“放弃草稿”。', 'Есть несохранённый черновик. Сохраните его или выберите «Удалить черновик».'],
   'Verbindungsentwurf verwerfen?': ['Discard the connection draft?', 'Abandonner le brouillon de connexion ?', '要放弃连接草稿吗？', 'Удалить черновик связи?'],
   'Hier schreiben…': ['Write here…', 'Écrivez ici…', '在此输入…', 'Пишите здесь…'],

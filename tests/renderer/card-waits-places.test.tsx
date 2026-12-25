@@ -77,7 +77,7 @@ it('asks on the board for the release and opens the card from there', async () =
 
 it('has the field on every card, also on one that waits for nothing', () => {
   const page = document.createElement('div');
-  for (const [id, text] of [['menu', 'Diese Karte wartet auf keine andere.'], ['order', 'Noch offen · Geplant']] as const) {
+  for (const [id, text] of [['menu', 'Wartet auf'], ['order', 'Noch offen · Geplant']] as const) {
     page.innerHTML = renderToStaticMarkup(<CardPanel card={base.cards.find(item => item.id === id)!} snapshot={base} mutate={mutate} onClose={vi.fn()} onOpenCard={vi.fn()} />);
     // Visible at once, not behind something that has to be opened first.
     expect(page.querySelector('.card-waits')!.closest('details')).toBeNull();

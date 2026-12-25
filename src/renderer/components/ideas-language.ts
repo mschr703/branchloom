@@ -8,7 +8,7 @@ const de = {
   discardMessage: 'Ungesendete Nachricht verwerfen?',
   savedLocal: 'Notiz lokal gespeichert.',
   ideas: 'Ideenraum',
-  intro: 'Schreib den Gedanken auf oder sammle Trello-Karten. Unfertiges bleibt hier, bis du es bewusst in den Plan oder als Aufgabe übernimmst.',
+  intro: 'Schreib den Gedanken auf oder sammle Trello-Karten. Unfertiges bleibt hier, bis du es in den Plan oder als Aufgabe übernimmst.',
   saveTrello: 'Speichere die aktuelle Notiz vor dem Trello-Abgleich.',
   importTrello: 'Trello-Board auswählen und Karten als Notizen importieren',
   trello: 'Importieren',

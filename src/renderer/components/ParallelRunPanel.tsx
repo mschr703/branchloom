@@ -86,7 +86,7 @@ export function ParallelRunPanel({ card, waits, mutate, onGate }: { card: Card; 
         </select></label> : null}
         <label className="field-label">{t('Bestandenen QA-Bericht auswählen')}<select required value={reportId} onChange={(event) => setReportId(event.target.value)}><option value="">{t('Bericht wählen')}</option>{selected.reports.map((report) => <option key={report.id} value={report.id}>{t.date(report.endedAt)} · {report.id.slice(0, 8)}</option>)}</select></label>
         <label className="field-label">{t('Warum darf die nächste Karte starten?')}<textarea required minLength={10} maxLength={1000} rows={2} value={note} onChange={(event) => setNote(event.target.value)} /></label>
-        <button className="secondary-button" type="submit" disabled={busy || !reportId || note.trim().length < 10}>{t('Vorgänger bewusst freigeben')}</button>
+        <button className="secondary-button" type="submit" disabled={busy || !reportId || note.trim().length < 10}>{t('Vorgänger freigeben')}</button>
       </form> : null}
       {gate.blockers.map((blocker) => <p className="inline-note" key={blocker}>{t.message(blocker)}</p>)}
       <p className="field-help">{t('Parallele Agenten brauchen getrennte Git-Worktrees. Eine Freigabe startet keinen Agenten.')}</p>

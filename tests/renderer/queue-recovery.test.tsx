@@ -44,7 +44,7 @@ describe('queue recovery view', () => {
     const paused = renderToStaticMarkup(createElement(WorkflowView, { snapshot: { ...snapshot, queue: { ...snapshot.queue, autoResumeIdle: true } }, mutate }));
     expect(paused).toContain('Ruhende Queue nach Netzrückkehr fortsetzen');
     expect(paused).toContain('Für beide automatischen Wiederaufnahmen ist eine Endzeit nötig');
-    expect(paused).toContain('Begonnene Schritte und Nutzer-Pausen brauchen weiter eine bewusste Prüfung');
+    expect(paused).toContain('Begonnene Schritte und deine eigenen Pausen prüfst du weiter selbst');
     const running = renderToStaticMarkup(createElement(WorkflowView, { snapshot: { ...snapshot, queue: { ...snapshot.queue, state: 'running', autoResumeIdle: true } }, mutate }));
     const control = running.match(/<input[^>]*type="checkbox"[^>]*><span>Ruhende Queue nach Netzrückkehr fortsetzen/u)?.[0];
     expect(control).toContain('checked=""');

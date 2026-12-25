@@ -218,7 +218,7 @@ it('creates with the key people chose for sending and names it on the button', a
   const usual = setup();
   await usual.show();
   await usual.enter(usual.field('Titel'), 'Plant trees');
-  expect(usual.button('Aufgabe erstellen').title).toBe('Strg+Enter');
+  expect(usual.button('Karte erstellen').title).toBe('Strg+Enter');
   await press('Enter', { ctrlKey: true, isComposing: true });
   expect(usual.createCard).not.toHaveBeenCalled();
   await press('Enter', { ctrlKey: true });
@@ -229,8 +229,8 @@ it('creates with the key people chose for sending and names it on the button', a
   const changed = setup();
   await changed.show();
   await changed.enter(changed.field('Titel'), 'Water trees');
-  expect(changed.button('Aufgabe erstellen').title).toBe('Strg+J');
-  expect(changed.button('Aufgabe erstellen').getAttribute('aria-keyshortcuts')).toBe('Control+J Meta+J');
+  expect(changed.button('Karte erstellen').title).toBe('Strg+J');
+  expect(changed.button('Karte erstellen').getAttribute('aria-keyshortcuts')).toBe('Control+J Meta+J');
   await press('Enter', { ctrlKey: true });
   expect(changed.createCard).not.toHaveBeenCalled();
   await press('j', { ctrlKey: true });

@@ -70,7 +70,7 @@ const labels = {
     ru: ' Откройте соответствующую карточку и проверьте память команды.',
   },
   startError: {
-    de: 'Start vor Agentenlauf fehlgeschlagen: {0}. Prüfe Git und Agentenkonfiguration vor einer bewussten Fortsetzung.',
+    de: 'Start vor dem Agentenlauf fehlgeschlagen: {0}. Prüfe Git und den Agenten, bevor du weitermachst.',
     en: 'Start failed before the agent ran. {0}. Check Git and the agent configuration before resuming manually.',
     fr: 'Échec avant le lancement de l’agent. {0}. Vérifiez Git et la configuration de l’agent avant de reprendre manuellement.',
     'zh-CN': '智能体运行前启动失败。{0}。手动继续前请检查 Git 和智能体配置。',
@@ -241,7 +241,7 @@ const labels = {
     ru: 'При достижении срока работающий агент не останавливается.',
   },
   duration: {
-    de: 'Die gewählte Dauer beginnt mit jedem bewussten Start oder Fortsetzen erneut. Nach Ablauf bleiben Karten und Agentenverlauf erhalten; laufende Schritte werden nicht abgebrochen.',
+    de: 'Die gewählte Dauer beginnt mit jedem Start oder Fortsetzen neu. Danach bleiben Karten und Verlauf erhalten, laufende Schritte werden nicht abgebrochen.',
     en: 'The duration resets each time you manually start or resume. Cards and agent history are kept after the deadline. Running steps continue.',
     fr: 'La durée repart de zéro à chaque démarrage ou reprise manuelle. Les cartes et l’historique sont conservés à l’échéance. Les étapes en cours continuent.',
     'zh-CN': '每次手动启动或继续时都会重新计时。到期后将保留卡片和智能体历史记录，正在执行的步骤会继续。',
@@ -283,7 +283,7 @@ const labels = {
     ru: 'Автоматически проверять локальный предпросмотр карточки после теста npm',
   },
   preapproveQuestion: {
-    de: 'Die Freigabe-Haltepunkte der ausgewählten Agentenroute für einen bewusst gestarteten Queue-Lauf mit Endzeit vorab bestätigen? Branchloom startet dann diese Agentenschritte ohne einzelne Freigabeklicks. Manuelle Schritte, Wireframes, Fehler und Rückfragen bleiben gesperrt.',
+    de: 'Die Freigabe-Haltepunkte der ausgewählten Agentenroute für einen Queue-Lauf mit Endzeit vorab bestätigen? Branchloom startet dann diese Agentenschritte ohne einzelne Freigabeklicks. Manuelle Schritte, Wireframes, Fehler und Rückfragen bleiben gesperrt.',
     en: 'Preapprove agent approval points on this route for a queue run you explicitly start with a deadline? Branchloom will start these agent steps without individual approval clicks. Manual steps, wireframes, errors and questions still block progress.',
     fr: 'Approuver à l’avance les points de validation des agents sur ce parcours pour une file lancée explicitement avec une heure de fin ? Branchloom démarrera ces étapes sans demander de confirmation individuelle. Les étapes manuelles, maquettes, erreurs et questions resteront bloquantes.',
     'zh-CN': '是否为你明确启动并设置结束时间的队列运行，预先批准所选路径中智能体步骤的审批节点？Branchloom 将直接启动这些智能体步骤，无需逐一点击批准。手动步骤、线框图、错误和待答问题仍会阻止流程继续。',
@@ -346,7 +346,7 @@ const labels = {
     ru: 'Для обоих вариантов нужно время окончания, и действуют они, только когда карточки не выполняются.',
   },
   resumeHint: {
-    de: 'Nach Netzrückkehr oder App-Neustart darf nur eine vorher ruhende Queue ohne aktiven Workflow oder Agentenlauf innerhalb ihrer Frist weitergehen, wenn die jeweilige Option vorher aktiviert war. Für beide automatischen Wiederaufnahmen ist eine Endzeit nötig. Begonnene Schritte und Nutzer-Pausen brauchen weiter eine bewusste Prüfung. Diese Einstellungen ändern keine CLI- oder Git-Rechte.',
+    de: 'Nach Netzrückkehr oder App-Neustart darf nur eine vorher ruhende Queue ohne aktiven Workflow oder Agentenlauf innerhalb ihrer Frist weitergehen, wenn die jeweilige Option vorher aktiviert war. Für beide automatischen Wiederaufnahmen ist eine Endzeit nötig. Begonnene Schritte und deine eigenen Pausen prüfst du weiter selbst. Diese Einstellungen ändern keine CLI- oder Git-Rechte.',
     en: 'After reconnecting or restarting the app, only a previously idle queue with no active workflow or agent run can resume within its deadline, and only if the corresponding option was already enabled. Both auto-resume options require a deadline. Steps already started and manual pauses still require review. CLI and Git permissions stay unchanged.',
     fr: 'Après reconnexion ou redémarrage, seule une file en attente sans flux ni agent actif peut reprendre avant son échéance, si l’option correspondante était déjà activée. Les deux modes de reprise automatique exigent une heure de fin. Les étapes commencées et les pauses manuelles nécessitent toujours une vérification. Les droits CLI et Git restent inchangés.',
     'zh-CN': '网络恢复或应用重启后，仅当相应选项已提前开启、队列原本处于空闲状态且没有活动的工作流或智能体运行时，才能在截止时间前自动继续。两种自动恢复方式都需要设置结束时间。已经启动的步骤和手动暂停仍须人工检查。这些设置不会更改 CLI 或 Git 权限。',

@@ -125,7 +125,7 @@ export function ManualRevisionPanel({ cardId }: { cardId: string }) {
     {open ? <>
     <button className="text-button" type="button" disabled={busy || Boolean(editingConflictId)} onClick={() => void refresh()}>{t('Dateien aktualisieren')}</button>
     {editingConflictId ? <p role="status">{t('Speichere die eigene Fassung oder brich die Bearbeitung ab, bevor du Datei oder Revision wechselst.')}</p> : null}
-    <p>{t('Eine bewusst ausgewählte Textdatei mit dem Karten-Commit vergleichen. Der Vergleich schreibt noch nichts.')}</p>
+    <p>{t('Vergleiche eine Textdatei mit dem Commit der Karte. Geschrieben wird dabei noch nichts.')}</p>
     <div className="manual-revision-row"><label>{t('Geänderte Zieldatei')}<select value={path} onChange={(event) => setPath(event.target.value)} disabled={busy || Boolean(editingConflictId) || files.length === 0}>
       {files.length ? files.map((file) => <option key={file} value={file}>{file}</option>) : <option value="">{t('Keine passende Datei')}</option>}
     </select></label><button className="secondary-button" type="button" disabled={busy || Boolean(editingConflictId) || !path} onClick={() => void capture()}>{t('Änderung festhalten')}</button></div>

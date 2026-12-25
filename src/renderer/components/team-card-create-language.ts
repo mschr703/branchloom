@@ -3,8 +3,7 @@ import type { LanguagePreference } from '../language';
 const copy = {
   columnGone: ['Diese Spalte ist nicht mehr verfügbar. Wähle eine andere.', 'This column is no longer available. Choose another.',
     'Cette colonne n’est plus disponible. Choisissez-en une autre.', '此列已不可用。请选择其他列。', 'Этот столбец больше недоступен. Выберите другой.'],
-  propose: ['Neue Karte vorschlagen:', 'Suggest a new card:', 'Proposer une nouvelle carte :', '建议新卡片：', 'Предложить новую карточку:'],
-  proposeAction: ['Im Whiteboard entwerfen', 'Draft on the whiteboard', 'Esquisser sur le tableau blanc', '在白板上起草', 'Набросать на холсте'],
+  propose: ['Karte im Whiteboard vorschlagen', 'Suggest a card on the whiteboard', 'Proposer une carte sur le tableau blanc', '在白板上建议卡片', 'Предложить карточку на холсте'],
   orderRejected: ['Die Anlage mit Vorgänger wurde abgelehnt. Prüfe den aktuellen Ablauf vor einer neuen Freigabe.',
     'Creating the card with a predecessor was rejected. Check the current workflow before approving again.',
     'La création avec un prédécesseur a été refusée. Vérifiez le déroulement actuel avant une nouvelle approbation.',

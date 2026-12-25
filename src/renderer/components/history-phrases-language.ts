@@ -384,7 +384,7 @@ export const historyText = phraseBook({
   'Git-Ausgang wird geprüft': ['Checking Git outcome', 'Vérification du résultat Git', '正在检查 Git 结果', 'Проверяется результат Git'],
   'Bericht öffnen': ['Open report', 'Ouvrir le rapport', '打开报告', 'Открыть отчёт'],
   'Karten-Worktree': ['Card worktree', 'Worktree de la carte', '卡片工作树', 'Рабочее дерево карточки'],
-  'bewusst ohne Einzelreview': ['deliberately without individual review', 'volontairement sans revue individuelle', '有意不做单独审查', 'намеренно без отдельной проверки'],
+  'ohne einzelne Prüfung, so eingestellt': ['without individual review, as set', 'sans revue individuelle, selon le réglage', '按设置未单独审查', 'без отдельной проверки, как настроено'],
   'Test: {0}': ['Test: {0}', 'Test : {0}', '测试：{0}', 'Тест: {0}'],
   'Exit {0}': ['exit {0}', 'code de sortie {0}', '退出码 {0}', 'код выхода {0}'],
   Bestanden: ['Passed', 'Réussi', '已通过', 'Пройдено'],

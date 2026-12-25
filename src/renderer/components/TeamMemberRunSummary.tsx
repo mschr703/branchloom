@@ -59,7 +59,6 @@ export function TeamMemberRunSummary({ run, actorName, collisionAssessment, card
         <span key={path}>{index ? ', ' : ''}<code>{path}</code></span>))}</li>)}</ul>
       {collisions.differentBasePending ? <small>{t('Eine weitere Karte baut auf einem anderen Stand auf und ist hier nicht verglichen.')}</small>
         : collisions.incomplete ? <small>{t('Weitere Läufe konnten nicht verglichen werden.')}</small> : null}
-    </aside> : !ended ? null : collisions?.differentBasePending ? <p className="team-member-run-collision-note">{t('Eine andere Karte baut auf einem anderen Stand auf. Ob sie dieselben Dateien ändert, ist noch offen.')}</p>
-      : collisions?.incomplete ? <p className="team-member-run-collision-note">{t('Ob andere Karten dieselben Dateien ändern, ist noch nicht bekannt.')}</p> : null}
+    </aside> : !ended ? null : collisions?.differentBasePending ? <p className="team-member-run-collision-note">{t('Eine andere Karte baut auf einem anderen Stand auf. Ob sie dieselben Dateien ändert, ist noch offen.')}</p> : null}
   </section>;
 }

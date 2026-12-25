@@ -2,7 +2,9 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
+import { CardPanel } from '../../src/renderer/components/CardPanel';
 import { HostedCardAssigneeControl } from '../../src/renderer/components/HostedCardAssigneeControl';
+import type { ProjectSnapshot } from '../../src/shared/types';
 
 const uuid = (end: string) => `00000000-0000-4000-8000-${end}`;
 const projectId = uuid('000000000001');
@@ -165,4 +167,24 @@ it('clears stale owner names and edit controls on failed or revoked reads', asyn
     expect(view.host.textContent).not.toContain('Sam');
     expect(view.host.querySelector('select[aria-label="Zuständige Person"]')).toBeNull();
   } finally { await view.cleanup(); }
+});
+
+it('leaves the person out of a card only while the project has no team to choose from', async () => {
+  const at = '2026-01-01T00:00:00.000Z', snapshot = { project: { id: projectId, name: 'Beispielprojekt', path: '/synthetic', createdAt: at }, agents: [], sessions: [], workflows: [], notes: [],
+    columns: [{ id: 'todo', projectId, name: 'To Do', position: 0, autoStart: false, agentId: null, model: null, effort: null }],
+    cards: [{ id: cardId, projectId, columnId: 'todo', title: 'Preis anzeigen', description: '', priority: 'none', labels: [], position: 0, createdAt: at, updatedAt: at, archivedAt: null }],
+    queue: { projectId, state: 'off', templateWorkflowId: null, activeWorkflowId: null, pauseReason: null, completedCount: 0, updatedAt: null } } as unknown as ProjectSnapshot;
+  const shown = async (link: object | null, change: { snapshot?: object; card?: object } = {}) => {
+    const view = setup(), known: Record<string, unknown> = { ...window.studio, teamProjectLink: async () => link };
+    Object.defineProperty(window, 'studio', { configurable: true, value: new Proxy({}, { get: (_target, name) => known[String(name)] ?? (String(name).startsWith('on') ? () => () => undefined : () => new Promise(() => undefined)) }) });
+    try {
+      await act(async () => view.root.render(<CardPanel card={{ ...snapshot.cards[0]!, ...change.card }} snapshot={{ ...snapshot, ...change.snapshot }} mutate={async action => action()} onClose={() => undefined} onOpenCard={() => undefined} />));
+      return [...view.host.querySelectorAll('.card-overview-facts dt')].map(item => item.textContent).includes('Zuständigkeit');
+    } finally { await view.cleanup(); }
+  };
+  expect(await shown(null)).toBe(false);
+  expect(await shown({ workspaceId: 'w' })).toBe(true);
+  expect(await shown(null, { snapshot: { team: { workspaceId: 'w', revisions: {} } } })).toBe(true);
+  // Somebody was assigned before the team was left.
+  expect(await shown(null, { card: { assigneeMemberId: memberId } })).toBe(true);
 });

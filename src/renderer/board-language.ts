@@ -346,7 +346,7 @@ const labels = {
   columnName: { de: 'Spaltenname', en: 'Column name', fr: 'Nom de la colonne', 'zh-CN': '列名', ru: 'Название столбца' },
   newColumn: { de: 'Neue Spalte', en: 'New column', fr: 'Nouvelle colonne', 'zh-CN': '新建列', ru: 'Новый столбец' },
   create: { de: 'Erstellen', en: 'Create', fr: 'Créer', 'zh-CN': '创建', ru: 'Создать' },
-  createTask: { de: 'Aufgabe erstellen', en: 'Create task', fr: 'Créer une tâche', 'zh-CN': '创建任务', ru: 'Создать задачу' },
+  createTask: { de: 'Karte erstellen', en: 'Create card', fr: 'Créer la carte', 'zh-CN': '创建卡片', ru: 'Создать карточку' },
   confirmArchive: { de: 'Archivierung bestätigen', en: 'Confirm archive', fr: 'Confirmer l’archivage', 'zh-CN': '确认归档', ru: 'Подтвердить архивацию' },
   archiveQuestion: { de: '{0} archivieren?', en: 'Archive {0}?', fr: 'Archiver {0} ?', 'zh-CN': '归档 {0} 吗？', ru: 'Архивировать выбранные карточки ({0})?' },
   restore: {

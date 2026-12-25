@@ -68,7 +68,8 @@ const enter = () => act(async () => { search()!.dispatchEvent(new KeyboardEvent(
 it('has the field on every team card, also on one that waits for nothing', async () => {
   await show([card('order', 'Bestellung'), pay]);
   expect(field().querySelector('h3')!.textContent).toBe('Wartet auf');
-  expect(field().textContent).toContain('Diese Karte wartet auf keine andere.');
+  expect(field().querySelector('p')).toBeNull();
+  expect(search()).not.toBeNull();
   expect(line()).toBeNull();
 });
 

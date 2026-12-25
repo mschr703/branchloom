@@ -530,7 +530,7 @@ it('retains an uncertain mutation ID for deliberate retry and refreshes from coo
     await waitForAutoSave();
     expect(view.host.textContent).toContain('Dein Entwurf bleibt hier');
     await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="accepted"]')!.click());
-    expect(view.host.textContent).toContain('Änderung nicht bestätigt. Erneut senden');
+    expect(view.host.textContent).toContain('Änderung nicht bestätigt. Sende sie noch einmal');
     await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="draft"]')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
     expect(view.host.textContent).toContain('Änderung nicht bestätigt');
     await act(async () => view.host.querySelector<HTMLButtonElement>('.team-wb-unsaved button')!.click());

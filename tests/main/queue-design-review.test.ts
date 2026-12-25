@@ -286,7 +286,7 @@ describe('cards that build on a reviewed one', () => {
     await f.succeed('Karte 1'); await started(f, 1); await answer(f, improve);
     await f.fail('Karte 1');
     expect(gate()).toMatchObject({ canStart: false, dependencies: [{ status: 'blocked' }] });
-    expect(gate().blockers).toEqual(['Vorgänger „Karte 1“ braucht ein belegtes Ergebnis oder eine bewusste QA-Freigabe.']);
+    expect(gate().blockers).toEqual(['Vorgänger „Karte 1“ ist noch nicht fertig. Er braucht ein belegtes Ergebnis oder eine QA-Freigabe.']);
   }, TIME);
 });
 

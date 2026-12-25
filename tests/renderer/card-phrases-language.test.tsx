@@ -48,7 +48,7 @@ const studio = {
   cardRunGate: async () => ({ capacity: 2, runningCount: 1, device: { limit: 3 }, running: [{ sessionId: 's', title: 'Other', worktreePath: null }],
     dependencies: [{ prerequisiteCardId: 'q', prerequisiteTitle: own.earlier, status: 'blocked', source: 'split', approvalNote: null, reports: [{ id: 'report-1', endedAt: at }] },
       { prerequisiteCardId: 'w', prerequisiteTitle: 'Done', status: 'approved', source: 'manual', approvalNote: 'Geprüft', reports: [] }],
-    blockers: [`Vorgänger „${own.earlier}“ braucht ein belegtes Ergebnis oder eine bewusste QA-Freigabe.`, 'Projektkapazität erreicht: 2 von 2 Plätzen belegt.', 'Unbekannte Meldung'] }),
+    blockers: [`Vorgänger „${own.earlier}“ ist noch nicht fertig. Er braucht ein belegtes Ergebnis oder eine QA-Freigabe.`, 'Projektkapazität erreicht: 2 von 2 Plätzen belegt.', 'Unbekannte Meldung'] }),
   cardComponentChoiceState: async () => ({ contentRevision: 1, choices: [{ id: 'x', ...candidate, purpose: '', current: false, variants: [
     { id: 'v', label: 'Kompakt', previewUrl: 'http://127.0.0.1:5173/a', reportId: '12345678', capturedAt: at, sourceFingerprint: 'b'.repeat(64) }] }] }),
   taskRevisionHistory: async () => ({ cardId: 'card', projectId: 'project', contentRevision: 2, total: 9, revisions: [

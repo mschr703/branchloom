@@ -58,6 +58,19 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('chosen comparison', () => {
+  it('leaves the arrangement out where there is no file, unless hidden spaces could be the reason', async () => {
+    width = 1200;
+    read.mockImplementation(async (_card: string, view: CardDiffView) => preview(view, view.scope === 'base' ? { files: [] } : {}));
+    await render();
+    expect(text()).toContain('Seit dem Basisbranch hat sich noch nichts geändert.');
+    expect([page().querySelector('.review-diff-checks'), page().querySelector('.review-diff-choice')]).toEqual([null, null]);
+    await choose(scope(), 'working');
+    expect(page().querySelector('.review-diff-choice')).not.toBeNull();
+    await click(box('Leerraum ausblenden'));
+    await choose(scope(), 'base');
+    expect(box('Leerraum ausblenden').checked).toBe(true);
+  });
+
   it('starts with everything since the base branch and names both sides', async () => {
     await render();
     expect(read).toHaveBeenCalledExactlyOnceWith('card', { scope: 'base', ignoreWhitespace: false });

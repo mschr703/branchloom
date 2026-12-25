@@ -237,7 +237,7 @@ function ProjectAgents({ libraryTarget, workspaceId, projectId, expectedMemberId
           assignmentRevision={managerRole === 'deputy' ? deputy?.revision : undefined}
           team={{ workspaceId, expectedMemberId: access.memberId }} onDesignChange={refreshProfiles} />}
         {access.canStart ? <MemberProfileChoice {...access} onNavigate={onNavigate} onCreated={refreshProfiles} /> : <div className="shared-agent-next">
-          <p>{t('Für eigene Kartenläufe brauchst du Bearbeitungszugang und die Freigabe „Agenten starten“. Bitte den Team-Owner, deine Rechte für dieses Projekt zu prüfen.')}</p>
+          <p>{t('Für eigene Agenten brauchst du eine Freigabe. Auf der Teamseite kannst du sie anfragen.')}</p>
           {onNavigate && <button type="button" className="text-button" onClick={() => onNavigate('team')}>
             {t('Team öffnen')} <ArrowRight size={16} aria-hidden="true" />
           </button>}

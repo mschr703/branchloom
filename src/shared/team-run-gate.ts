@@ -29,7 +29,7 @@ export interface TeamRunGate {
 export const TEAM_RUN_READY = {
   workflow: 'Der aktuelle Workflow-Schritt des Vorgängers ist belegt.',
   approved: 'Die aktuelle QA des Vorgängers wurde ausdrücklich freigegeben.',
-  released: 'Der Vorgänger ist von Hand erledigt und wurde bewusst freigegeben. Dahinter steht kein Agentenlauf.',
+  released: 'Der Vorgänger ist von Hand erledigt und freigegeben. Dahinter steht kein Agentenlauf.',
   member: 'Das Gerät meldet den erfolgreichen Vorgängerlauf. Dateien werden nicht automatisch übernommen.',
 } as const;
 export const TEAM_RUN_WAITING = {

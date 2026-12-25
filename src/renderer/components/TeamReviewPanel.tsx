@@ -124,7 +124,7 @@ export function TeamReviewPanel({ card, report }: { card: Card; report: CardQaRe
 
   return <details className="team-review-panel" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
     <summary>{t('Gemeinsamer Bild-Review')} <span>{reportRooms.length}</span></summary>
-    <p>{t('Ein gespeicherter QA-Screenshot wird für markierte Kommentare festgehalten. Der normale Link funktioniert auf diesem Rechner; ein zweiter Link kann bewusst über eine verbundene Tailscale-Umgebung freigegeben werden.')}</p>
+    <p>{t('Für Kommentare im Bild wird ein gespeicherter QA-Screenshot festgehalten. Der Link funktioniert auf diesem Rechner, einen zweiten kannst du über Tailscale freigeben.')}</p>
     {error ? <p className="inline-error" role="alert">{error}</p> : null}
     {reportRooms.length ? <label>{t('Reviewstand')} <select aria-label={t('Reviewstand wählen')} value={selectedId} onChange={(event) => { setSelectedId(event.target.value); setShare(null); }}><option value="">{t('Reviewstand wählen')}</option>{reportRooms.map((room) => <option value={room.id} key={room.id}>{room.scenario} · {t.date(room.createdAt)}{room.closedAt ? ` · ${t('geschlossen')}` : ''}</option>)}</select></label> : null}
     {selected ? <section className="team-review-current" aria-label={t('Reviewstand {0}', selected.scenario)}>

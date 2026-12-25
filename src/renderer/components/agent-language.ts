@@ -95,7 +95,7 @@ const labels = {
     ru: 'Не удалось проверить версию. Проверьте CLI в терминале и повторите поиск.',
   },
   foundHint: {
-    de: 'Programm gefunden. Eigene CLIs werden aus Sicherheitsgründen erst beim bewussten Kartenstart ausgeführt.',
+    de: 'Programm gefunden. Eigene CLIs laufen aus Sicherheitsgründen erst, wenn du eine Karte startest.',
     en: 'Program found. For safety, custom CLIs only run when you explicitly start a card.',
     fr: 'Programme trouvé. Par sécurité, les CLI personnalisées ne s’exécutent que lorsque vous lancez explicitement une carte.',
     'zh-CN': '已找到程序。为安全起见，只有明确启动卡片时才会运行自定义 CLI。',

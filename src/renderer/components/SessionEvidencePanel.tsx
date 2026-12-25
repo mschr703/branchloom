@@ -82,7 +82,7 @@ export function SessionEvidencePanel({ sessions, archived, onOpenQa }: { session
   return <details className="session-evidence">
     <summary>{t('Laufbeleg')} <span>{t('{0} zugeordnete Browser-QA', evidence?.linkedQa.length ?? 0)}</span></summary>
     <div className="session-evidence-body">
-      <p>{t('Lokale Startdaten und bewusst zugeordnete Prüfberichte. Ein gestarteter Prozess oder QA-Bericht beweist keine Modellantwort und keine abgeschlossene Kartenaufgabe.')}</p>
+      <p>{t('Startdaten dieses Geräts und zugeordnete Prüfberichte. Sie beweisen nicht, dass das Modell geantwortet hat oder die Aufgabe fertig ist.')}</p>
       <label className="session-evidence-select">{t('Agentenlauf')}<select value={session.id} onChange={(event) => setSelectedSessionId(event.target.value)}>{sessions.map((item) => <option key={item.id} value={item.id}>{t.date(item.startedAt)} · {item.state}</option>)}</select></label>
       {loading ? <p role="status">{t('Laufbeleg wird geladen…')}</p> : launch ? <><dl className="session-evidence-facts">
         <div><dt>{t('Agent beim Start')}</dt><dd><AgentIdentity sessionId={launch.sessionId} name={launch.agentName} kind={launch.agentKind} role={null} /> · {launch.agentKind}</dd></div>

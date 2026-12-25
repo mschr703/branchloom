@@ -103,6 +103,23 @@ it('works a rough one out, and goes on from what came of it', async () => {
   expect(asked('draw')[1]).not.toHaveProperty('finer');
 });
 
+it('says how it goes on with the big model before one is chosen', async () => {
+  view.rounds = [round('r1', [built('s1', 3), built('s2', 4), built('s3', 5)])];
+  await show();
+  expect(node.querySelector('[aria-pressed="true"]')).toBeNull();
+  expect([...node.querySelectorAll('.creation-line button')].map(item => item.getAttribute('aria-label') ?? item.textContent)).toEqual(['Als GLB speichern', 'Ausarbeiten', 'In die Sammlung', 'Vorschläge verwerfen']);
+  // Words for something new are not a wish for this one, and they are not lost.
+  await type('Brunnen');
+  await press('Ausarbeiten');
+  expect(asked('draw')).toEqual([expect.objectContaining({ words: 'Ausarbeiten', basis: 's1', finer: true })]);
+  answers(round('r2', [built('s4', 40)], 'Ausarbeiten'));
+  await settles(() => expect(button('Stand s4')?.getAttribute('aria-pressed')).toBe('true'));
+  await press('Auswahl aufheben');
+  expect(field().value).toBe('Brunnen');
+  await press('In die Sammlung');
+  expect(asked('keep')).toEqual([expect.objectContaining({ creationId: 's4' })]);
+});
+
 it('takes the words in the field along, and gives them back when nothing came of it', async () => {
   view.rounds = [round('r1', [built('o1', 3)])];
   photograph.mockRejectedValue(new Error('No WebGL'));

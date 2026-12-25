@@ -84,13 +84,13 @@ export function CardWaitsField({ language, snapshot, card, mutate, actions = own
       {answer && !wait.away && wait.releasedAt && <button className="text-button" type="button" disabled={busy} onClick={() => release(wait, false)}>{t('Zurücknehmen')}</button>}
       {!locked && wait.source === 'manual' && <button className="icon-button" type="button" disabled={busy} aria-label={t('Nicht mehr auf „{0}“ warten', wait.title)}
         title={t('Nicht mehr auf „{0}“ warten', wait.title)} onClick={() => press(() => link(wait.cardId, false))}><X size={15} aria-hidden /></button>}
-    </li>)}</ul> : <p>{t('Diese Karte wartet auf keine andere.')}</p>}
+    </li>)}</ul> : locked && <p>{t('Diese Karte wartet auf keine andere.')}</p>}
     {!locked && (waits.length >= WAIT_LIMIT ? <p>{t('Eine Karte kann auf höchstens acht andere warten.')}</p>
       : <WaitPicker t={t} input={picker} candidates={waitCandidates(snapshot, card)} busy={busy} onType={() => setError('')} onPick={cardId => link(cardId, true)} />)}
     {!locked && snapshot.partial && <p>{t('Zur Auswahl stehen die geladenen Karten des Boards.')}</p>}
     {error && <p className="inline-error" role="alert">{error}</p>}
     {waitStage(waits) === 'waiting' && !card.archivedAt && <p>{t(answer ? 'Bis dahin startet hier kein Agent. Freigeben allein startet nichts.' : 'Bis dahin startet hier kein Agent.')}</p>}
-    {hold && <p>{t(held[hold])}</p>}
+    {hold && waits.length > 0 && <p>{t(held[hold])}</p>}
     {next.length > 0 && <p className="card-waits-next">{t('Auf diese Karte {0|wartet|warten}:', next.length)} {listed(language, next.map(item => title(item.id, item.title)))}</p>}
   </section>;
 }

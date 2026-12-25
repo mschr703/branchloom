@@ -92,7 +92,7 @@ it('does not show an old project save completion in the new project', async () =
     await act(async () => { root.render(<ProjectChat snapshot={snapshot('project-a')} onSaveTask={onSaveTask} />); });
     await act(async () => { ask(mount, 'Plan A'); });
     act(() => { [...mount.querySelectorAll('button')]
-      .find((button) => button.textContent === 'Karte bewusst erstellen')!.click(); });
+      .find((button) => button.textContent === 'Karte erstellen')!.click(); });
     expect(onSaveTask).toHaveBeenCalledOnce();
 
     await act(async () => { root.render(<ProjectChat snapshot={snapshot('project-b')} onSaveTask={onSaveTask} />); });

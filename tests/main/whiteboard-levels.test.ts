@@ -176,7 +176,7 @@ describe('levels of the Whiteboard', () => {
     const edge = createWhiteboardEdge(store, { projectId, sourceId: first!.id, targetId: next!.id });
     const preview = previewWhiteboardEdgeDependency(store, { projectId, edgeId: edge.id, direction: 'source-before-target' });
     confirmWhiteboardEdgeDependency(store, { projectId, edgeId: edge.id, direction: 'source-before-target', previewToken: preview.previewToken });
-    expect(() => deleteWhiteboardNode(store, { projectId, id: inner.id, contents: 3 })).toThrow('Bestätigte Whiteboard-Abhängigkeit');
+    expect(() => deleteWhiteboardNode(store, { projectId, id: inner.id, contents: 3 })).toThrow('Diese Abhängigkeit ist bestätigt.');
     expect(board().nodes).toHaveLength(3);
   });
 

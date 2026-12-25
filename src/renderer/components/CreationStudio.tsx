@@ -64,7 +64,11 @@ function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
     wrote.current = false;
   }
   const index = Math.min(at ?? rounds.length - 1, rounds.length - 1), round = rounds[index], collection = view?.collection ?? [];
-  const inCollection = picked && collection.find(({ id }) => id === picked.id), detail = collection.find(({ id }) => id === open), unchecked = collection.filter(({ waits }) => waits), kept = collection.filter(({ waits }) => !waits);
+  const inRound = Boolean(picked && round?.icons.some(({ id }) => id === picked.id)), shown = inRound ? picked : round?.icons[0];
+  /** What the buttons below are about. The model on the stage has them without being chosen first. */
+  const chosenOne = picked ?? (shown?.model !== undefined ? shown : undefined);
+  const onStage = picked && !inRound ? undefined : chosenOne;
+  const inCollection = chosenOne && collection.find(({ id }) => id === chosenOne.id), detail = collection.find(({ id }) => id === open), unchecked = collection.filter(({ waits }) => waits), kept = collection.filter(({ waits }) => !waits);
 
   const missing = (view?.needs ?? []).filter(need => !need.creationId), cards = useCardChoices(scope, here, missing.length > 0 || unchecked.length > 0 || open !== undefined), titles = new Map(cards?.map(card => [card.id, card.title]));
   /** Somebody comes from a card. What is missing there is already in the field. */
@@ -105,9 +109,12 @@ function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
     setPlaced(undefined);
     // The person listens over there and comes back with the address.
     if (sounds) { if (await run({ action: 'searchSounds', words })) linkField.current?.focus(); return; }
-    wrote.current = true; sent.current = { words: text, basis: picked?.id, last };
-    const call: Omit<Extract<CreationCall, { action: 'draw' }>, keyof CreationScope> = { action: 'draw', ...(kind !== 'icon' && !sounds && { kind }), words: text.trim() ? text : t('Ausarbeiten'), ...(picked && { basis: picked.id }), ...(finer && { finer }), language: t.language };
-    if (await run(call, async () => { if (!chosen) await offer!.take(); if (picked?.model !== undefined) call.look = await modelLook(scope, picked); })) write('');
+    // Words for something new stay where they are while the model on the stage is worked out.
+    const basis = finer ? chosenOne : picked, said = finer && !picked ? '' : text;
+    if (finer && !picked) { setPicked(basis); setChange(''); }
+    wrote.current = true; sent.current = { words: said, basis: basis?.id, last };
+    const call: Omit<Extract<CreationCall, { action: 'draw' }>, keyof CreationScope> = { action: 'draw', ...(kind !== 'icon' && !sounds && { kind }), words: said.trim() ? said : t('Ausarbeiten'), ...(basis && { basis: basis.id }), ...(finer && { finer }), language: t.language };
+    if (await run(call, async () => { if (!chosen) await offer!.take(); if (basis?.model !== undefined) call.look = await modelLook(scope, basis); })) { if (said) write(''); }
     else wrote.current = false;
   };
   const pick = (icon: Suggestion) => { setPicked(old => old?.id === icon.id ? undefined : icon); setChange(''); };
@@ -134,7 +141,7 @@ function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
   const listen = (creationId: string) => void run({ action: 'openSound', creationId });
   const aimAt = ({ cardId, id: needId, kind, name }: CardNeed) => aimCreation({ projectId: scope.projectId, cardId, needId, kind, name, title: titles.get(cardId) ?? '' });
   const look = (icon: Suggestion) => <CreationThing scope={scope} item={{ id: icon.id, kind: madeKind(icon), name: icon.name, svg: icon.svg, model: icon.model, here: true }} name={icon.name} />;
-  const inRound = Boolean(picked && round?.icons.some(({ id }) => id === picked.id)), shown = inRound ? picked : round?.icons[0], rough = picked?.model !== undefined && isRough(picked.model), next = rough ? 'secondary-button' : 'primary-button', renews = collection.some(({ id, mine, notYet }) => id === round?.instead && mine && notYet !== undefined);
+  const rough = chosenOne?.model !== undefined && isRough(chosenOne.model), next = rough ? 'secondary-button' : 'primary-button', renews = collection.some(({ id, mine, notYet }) => id === round?.instead && mine && notYet !== undefined);
   // The next step for a rough model. It can also be kept the way it is.
   const workOut = rough && <button type="button" className="primary-button" disabled={!free} onClick={() => void draw(true)}>{t('Ausarbeiten')}</button>;
   const question = t(picked ? 'Was soll daran anders sein?' : say.question), failure = error ?? playError ?? (sounds ? undefined : view.failure);
@@ -188,11 +195,11 @@ function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
           <small>{t('{0} von {1}', index + 1, rounds.length)}</small>
           <button type="button" className="icon-button" aria-label={t('Spätere Vorschläge')} title={t('Spätere Vorschläge')} disabled={index === rounds.length - 1} onClick={() => setAt(index + 1)}><ChevronRight size={16} aria-hidden /></button></span>}
         <span className="creation-wish"><bdi>{round.wish}</bdi>{round.change && <> · <bdi>{round.change}</bdi></>}</span>
-        {picked && inRound ? <span className="creation-choose">
-          <button type="button" className="icon-button" aria-label={t(picked.model === undefined ? 'Als PNG speichern' : 'Als GLB speichern')} title={t(picked.model === undefined ? 'Als PNG speichern' : 'Als GLB speichern')} disabled={busy} onClick={() => void creations.save(picked.id, picked.file ? 'file' : picked.model === undefined ? 'png' : 'glb')}><Download size={16} aria-hidden /></button>{workOut}
-          {aim && view.may && !view.unsupported ? <button type="button" className={next} disabled={busy} onClick={() => void place(picked)}>{t('An die Karte hängen')}</button> : inCollection ? <button type="button" className={next} disabled={busy} onClick={() => setOpen(picked.id)}>{t('An Karte hängen')}</button>
-            : view.may && !view.unsupported && <button type="button" className={next} disabled={busy} onClick={() => void keep(picked)}>{t(renews ? 'Neue Fassung abgeben' : 'In die Sammlung')}</button>}</span>
-          : <button type="button" className="icon-button" aria-label={t('Vorschläge verwerfen')} title={t('Vorschläge verwerfen')} disabled={busy} onClick={() => void run({ action: 'forget', roundId: round.id })}><Trash2 size={16} aria-hidden /></button>}
+        {onStage && <span className="creation-choose">
+          <button type="button" className="icon-button" aria-label={t(onStage.model === undefined ? 'Als PNG speichern' : 'Als GLB speichern')} title={t(onStage.model === undefined ? 'Als PNG speichern' : 'Als GLB speichern')} disabled={busy} onClick={() => void creations.save(onStage.id, onStage.file ? 'file' : onStage.model === undefined ? 'png' : 'glb')}><Download size={16} aria-hidden /></button>{workOut}
+          {aim && view.may && !view.unsupported ? <button type="button" className={next} disabled={busy} onClick={() => void place(onStage)}>{t('An die Karte hängen')}</button> : inCollection ? <button type="button" className={next} disabled={busy} onClick={() => setOpen(onStage.id)}>{t('An Karte hängen')}</button>
+            : view.may && !view.unsupported && <button type="button" className={next} disabled={busy} onClick={() => void keep(onStage)}>{t(renews ? 'Neue Fassung abgeben' : 'In die Sammlung')}</button>}</span>}
+        {!inRound && <button type="button" className="icon-button" aria-label={t('Vorschläge verwerfen')} title={t('Vorschläge verwerfen')} disabled={busy} onClick={() => void run({ action: 'forget', roundId: round.id })}><Trash2 size={16} aria-hidden /></button>}
       </div>
     </div>}
     </div>

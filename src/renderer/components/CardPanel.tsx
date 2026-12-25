@@ -742,7 +742,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
         <CardStateSource cardId={card.id} sources={snapshot.stateSources} language={language} />
         <ManagerCardNotice key={'manager-' + card.id} snapshot={snapshot} card={card} blocked={asked || hasRunningSession} onStarted={() => mutate(async () => null)} />
         <CardOverview card={card} pictures={overviewSession && overviewSession.state !== 'running' && <CardPictures key={overviewSession.id} scope={{ projectId: card.projectId }} cardId={card.id} runId={overviewSession.id} language={language} />} onEdit={card.archivedAt || textOpen ? undefined : editText} editor={textEditor} editing={textOpen} column={cardColumn} columnAgent={defaultAgent ?? undefined} agentFixed={cardAgent?.source === 'card'} latestSession={overviewSession} onStep={overviewSession || !memberRun && !asked && startsHere(snapshot, card) ? followStep : undefined} onResumed={async () => { await mutate(async () => null); }}
-          assigneeContent={<HostedCardAssigneeControl key={card.id} projectId={card.projectId} cardId={card.id} assigneeMemberId={card.assigneeMemberId}
+          assigneeContent={(workspaceId !== null || snapshot.team || card.assigneeMemberId) && <HostedCardAssigneeControl key={card.id} projectId={card.projectId} cardId={card.id} assigneeMemberId={card.assigneeMemberId}
             updatedAt={card.updatedAt} onRevision={recordRevision} />}
           reviewerContent={!card.archivedAt && <ReviewCardLink id={card.id} asFact>
             {hasCardChecks() && <CardChecks key={card.id} card={card} agents={snapshot.agents} agentId={chosenAgentId}

@@ -284,14 +284,16 @@ export function DiffComparison<P extends DiffPreview>({ title, hint, source, sco
     <input type="checkbox" checked={preferences[key]} onChange={event => change({ [key]: event.target.checked })} />{label}</label>;
 
   const blank = Boolean(notes) && preview === null && !busy && !error;
+  // Without a file there is nothing to arrange. Hidden spaces could still be the reason for that.
+  const bare = Boolean(preview) && !files.length && !preferences.ignoreWhitespace;
   const content = <div className="review-diff-content" ref={watchWidth} data-side={large && width >= SIDE_LIST_WIDTH && files.length > 1 || undefined} aria-busy={busy}>
     {!blank && <div className="review-diff-tools">
       {scopes.length > 1 ? <label className="review-diff-scope">{t('scope')}<select value={scope} onChange={event => setScope(event.target.value as DiffScope)}>
         {scopes.map(([item, name]) => <option key={item} value={item}>{name}</option>)}</select></label> : null}
       <button type="button" className="secondary-button" disabled={busy} onClick={() => void load()}><RefreshCw size={14} aria-hidden="true" /> {t('refresh')}</button>
-      {canSplit ? <div className="review-diff-choice" role="group" aria-label={t('layout')}>{(['split', 'unified'] as const).map(layout => <button type="button" key={layout}
+      {canSplit && !bare ? <div className="review-diff-choice" role="group" aria-label={t('layout')}>{(['split', 'unified'] as const).map(layout => <button type="button" key={layout}
         aria-pressed={preferences.layout === layout} onClick={() => change({ layout })}>{t(layout)}</button>)}</div> : null}
-      <div className="review-diff-checks">{check('ignoreWhitespace', t('whitespace'), t('whitespaceHint'))}{check('fold', t('fold'))}{check('wrap', t('wrap'))}</div>
+      {bare ? null : <div className="review-diff-checks">{check('ignoreWhitespace', t('whitespace'), t('whitespaceHint'))}{check('fold', t('fold'))}{check('wrap', t('wrap'))}</div>}
     </div>}
     {busy ? <p className="review-diff-meta" role="status">{t('loading')}</p> : null}
     {error ? <p className="inline-error" role="alert">{error}</p> : null}

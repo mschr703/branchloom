@@ -562,7 +562,7 @@ export function updateWhiteboardNode(store: StudioStore, input: { projectId: str
   if ((JSON.stringify(reference) !== JSON.stringify(existing.reference) || planState === 'draft') &&
     store.db.prepare(`SELECT 1 FROM whiteboard_edges edge JOIN whiteboard_edge_dependencies dependency ON dependency.edge_id = edge.id
       WHERE edge.source_id = ? OR edge.target_id = ? LIMIT 1`).get(input.id, input.id))
-    throw new Error('Bestätigte Whiteboard-Abhängigkeit zuerst durch bewusstes Entfernen der Verbindung lösen.');
+    throw new Error('Diese Abhängigkeit ist bestätigt. Entferne zuerst die Verbindung.');
   const x = input.x === undefined ? existing.x : position(input.x);
   const y = input.y === undefined ? existing.y : position(input.y);
   const width = input.width === undefined ? existing.width : dimension(input.width, WHITEBOARD_MIN_WIDTH, WHITEBOARD_MAX_WIDTH);
@@ -699,7 +699,7 @@ export function deleteWhiteboardNode(store: StudioStore, input: { projectId: str
     const ids = JSON.stringify([input.id, ...inside?.ids ?? []]);
     if (store.db.prepare(`SELECT 1 FROM whiteboard_edges edge JOIN whiteboard_edge_dependencies dependency ON dependency.edge_id = edge.id
       WHERE edge.source_id IN (SELECT value FROM json_each(@ids)) OR edge.target_id IN (SELECT value FROM json_each(@ids)) LIMIT 1`).get({ ids }))
-      throw new Error('Bestätigte Whiteboard-Abhängigkeit zuerst durch bewusstes Entfernen der Verbindung lösen.');
+      throw new Error('Diese Abhängigkeit ist bestätigt. Entferne zuerst die Verbindung.');
     if (inside && inside.total !== (input.contents ?? 0))
       throw new Error(inside.total === 1 ? 'In diesem Whiteboard liegt 1 Element. Prüfe es noch einmal, bevor du es entfernst.'
         : `In diesem Whiteboard liegen ${inside.total} Elemente. Prüfe es noch einmal, bevor du es entfernst.`);

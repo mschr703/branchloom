@@ -197,7 +197,7 @@ it.each(languages)('keeps an unsaved text and says why it was refused in %s', as
   expect(host.textContent).toContain(say(language, 'Entwurf verwerfen und Stand laden'));
   expect(rest(host, language)).toEqual([]);
   await press(host, '[data-node="plan"]');
-  expect(host.textContent).toContain(say(language, 'Änderung nicht bestätigt. Erneut senden oder den Entwurf bewusst verwerfen.'));
+  expect(host.textContent).toContain(say(language, 'Änderung nicht bestätigt. Sende sie noch einmal oder verwirf den Entwurf.'));
   expect(rest(host, language)).toEqual([]);
 });
 

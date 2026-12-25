@@ -66,7 +66,7 @@ export function PlanReviewPanel({ plan, onRuleSaved }: { plan: ReviewedPlan; onR
   }
 
   return <section className="plan-review" aria-label={t('Plan kommentieren')}>
-    <div className="plan-review-heading"><div><h4>{t('Planstellen kommentieren')}</h4><p>{t('Eine Zeile wählen und Feedback lokal speichern. Für eine Überarbeitung Feedback kopieren und bewusst in einen neuen Auftrag einfügen. Es wird nicht automatisch an einen Agenten gesendet.')}</p></div>
+    <div className="plan-review-heading"><div><h4>{t('Planstellen kommentieren')}</h4><p>{t('Wähle eine Zeile und schreib dein Feedback dazu. Es bleibt auf diesem Gerät. Für eine Überarbeitung kopierst du es in einen neuen Auftrag.')}</p></div>
       <button className="secondary-button" type="button" disabled={comments.length === 0} onClick={() => void copyFeedback()}>{t('Feedback kopieren')}</button></div>
     {plan.state !== 'open' ? <p className="inline-note" role="status">{plan.state === 'accepted' ? t('Dieser Vorschlag wurde übernommen. Kommentare bleiben lesbar.') : t('Ein neuerer Vorschlag liegt vor. Kommentare bleiben lesbar.')}</p> : null}
     {error ? <p className="inline-error" role="alert">{t.message(error)}</p> : null}

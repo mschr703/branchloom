@@ -56,14 +56,15 @@ it('names only exact reported path overlaps and labels the comparison as incompl
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
 
-it('does not treat an incomplete empty comparison as proof of no collision', async () => {
+it('says nothing about other cards while their files are not known', async () => {
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   try {
     await act(async () => { root.render(<TeamMemberRunSummary run={run} collisionAssessment={{ runId: run.id,
       source: 'member-reported-paths', state: 'pending', comparedRuns: 0, incomplete: true, matches: [] }} />); });
-    expect(host.textContent).toContain('Ob andere Karten dieselben Dateien ändern, ist noch nicht bekannt.');
+    expect(host.querySelector('.team-member-run-collision-note')).toBeNull();
+    expect(host.textContent).not.toMatch(/andere Karte|konfliktfrei/);
     expect(host.querySelector('[aria-label="Dieselben Dateien wie bei einer anderen Karte"]')).toBeNull();
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });

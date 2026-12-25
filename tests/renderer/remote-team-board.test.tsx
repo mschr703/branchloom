@@ -297,6 +297,20 @@ it.each([['admin', true, true], ['admin without plans', false, false], ['editor'
   } finally { await view.cleanup(); }
 });
 
+it('says once that an empty board has no cards, and leaves empty columns quiet otherwise', async () => {
+  const view = setup(true), column = (at: number, purpose?: string) => ({ id: uuid(`00000000003${at}`), name: `Column ${at}`, startsAgent: false, ...(purpose && { purpose }) });
+  const columns = [board.columns[0]!, column(1), column(2, 'Everything that is done')], shown = () => [...view.host.querySelectorAll('.empty-column')].map(item => item.textContent);
+  try {
+    view.teamBoard.mockResolvedValue({ ...board, columns, cards: [] });
+    await act(async () => view.root.render(<RemoteTeamBoardView key="empty" workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />));
+    expect(shown()).toEqual(['Noch keine Karten', 'Everything that is done']);
+    view.teamBoard.mockResolvedValue({ ...board, columns });
+    await act(async () => view.root.render(<RemoteTeamBoardView key="cards" workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />));
+    expect(view.host.textContent).toContain('Build sign-in');
+    expect(shown()).toEqual(['Everything that is done']);
+  } finally { await view.cleanup(); }
+});
+
 it.each(['admin', 'viewer'])('shows all columns to %s and lets only owner and admin change them together', async role => {
   const dialogs = HTMLDialogElement.prototype;
   Object.assign(dialogs, { showModal() { (this as unknown as HTMLDialogElement).open = true; }, close() { (this as unknown as HTMLDialogElement).open = false; } });

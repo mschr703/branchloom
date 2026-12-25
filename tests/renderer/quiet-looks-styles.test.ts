@@ -94,3 +94,9 @@ it('keeps the button of an open note at the end of its row, and a row that is to
   document.body.innerHTML = '<section class="ideas-open"><div class="ideas-editor-foot"><button></button></div></section>';
   expect([look('.ideas-editor-foot').flexWrap, look('button').marginLeft]).toEqual(['wrap', 'auto']);
 });
+
+it('opens the menu of a person without moving the rows below', () => {
+  // As a grid the open menu had a gap below its button, and the row grew by it.
+  expect(readFileSync('src/renderer/components/team-hub.css', 'utf8')).toMatch(/\.team-member-actions details\[open\] \{[^}]*display: grid; gap: 10px;/);
+  expect(readFileSync('src/renderer/components/TeamPeople.css', 'utf8')).toMatch(/\.team-people \.team-member-actions \.team-member-menu\[open\] \{ display: block;/);
+});
