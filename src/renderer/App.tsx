@@ -82,8 +82,11 @@ import { hasCompletedWork } from './components/CommunityNotice';
 import { limitedProgramAtWork, LimitContinueNotice } from './components/UsageLimit';
 import { ManagerPulse } from './components/ManagerPulse';
 import { SetupHintNotice } from './components/SetupHintNotice';
+import type { ResultStart } from './components/ResultOverview';
 import { settingTargets } from './settings-search';
 import { useSetupHint } from './use-setup-hint';
+import { useAway } from './away';
+import { returnReportText } from './components/return-report-language';
 import type { SetupHintKind } from '../shared/setup-hints';
 import type { ProjectChatRun } from '../shared/project-chat';
 import { workCopy } from './components/work-chat-copy';
@@ -136,6 +139,7 @@ const MemoryView = lazy(() => import('./components/MemoryView').then((module) =>
 const TeamMemoryView = lazy(() => import('./components/TeamMemoryView').then((module) => ({ default: module.TeamMemoryView })));
 const WorkHub = lazy(() => import('./components/WorkHub').then(m => ({ default: m.WorkHub })));
 const AgentFeedPanel = lazy(() => import('./components/AgentFeedPanel').then(m => ({ default: m.AgentFeedPanel })));
+const ReturnReport = lazy(() => import('./components/ReturnReport').then(m => ({ default: m.ReturnReport })));
 const ProjectResultView = lazy(() => import('./components/ProjectResultView').then(m => ({ default: m.ProjectResultView })));
 const ProjectChat = lazy(() => import('./components/ProjectChat').then((module) => ({ default: module.ProjectChat })));
 const BrowserView = lazy(() => import('./components/BrowserView').then((module) => ({ default: module.BrowserView })));
@@ -194,6 +198,7 @@ export function App() {
   const [deviceRunsOpen, setDeviceRunsOpen] = useState(false);
   const [libraryTarget, setLibraryTarget] = useState<LibraryTarget>();
   const [resultsFor, setResultsFor] = useState<string | null>(null);
+  const [resultStart, setResultStart] = useState<ResultStart>();
   const [resultChat, setResultChat] = useState(false);
   const [chatDockOpen, setChatDockOpen] = useState(false);
   const chatWindow = useChatPlacement(chatDockOpen);
@@ -1040,8 +1045,10 @@ export function App() {
   const feedVisible = chatScope === 'agents' && (chatVisible || view === 'chat') && !accessLost;
   const teamTarget = selectedWorkspace && selectedProject && !accessLost && (!remoteBoard || remoteMemberId)
     ? { workspaceId: selectedWorkspace, projectId: selectedProject, expectedMemberId: remoteMemberId } : null;
+  const { away, close: closeReport } = useAway(accessLost || !selectedProject ? null : pageKey);
+  const [reporting, setReporting] = useState(false);
   const feed = useAgentFeed(localSnapshot, teamTarget, language, feedVisible && !workTarget && !resultPage,
-    resultPage || (feedVisible && !!workTarget), (chatVisible || view === 'chat') && !accessLost);
+    resultPage || !!away || (feedVisible && !!workTarget), (chatVisible || view === 'chat') && !accessLost);
   const setup = useSetupHint(!selectedProject || accessLost ? null : !remoteBoard ? { projectId: selectedProject }
     : remoteMemberId ? { projectId: selectedProject, workspaceId: remoteBoard.workspaceId, memberId: remoteMemberId } : null, localSnapshot?.cards.length);
   const feedText = feedCopy(language);
@@ -1101,10 +1108,11 @@ export function App() {
     setWorkTarget(undefined); setChatScope('agents');
     return true;
   }
-  function showProject() {
+  function openResults(start?: ResultStart) {
     if (!pageKey || accessLost || resultPage) return;
-    setResultsFor(pageKey);
+    setResultStart(start); setResultsFor(pageKey);
   }
+  const showProject = () => openResults();
   function closeResults() {
     setResultsFor(null);
     if (besideResults && guards.current.chat) setChatDockOpen(true);
@@ -1515,7 +1523,7 @@ export function App() {
       projectId={selectedProject} projectName={placeName ?? ''}
       snapshot={localSnapshot} remote={shared || undefined} items={feed.items} language={language}
       feed={feed} onQuestion={openFeedQuestion} onWork={showWorkItem}
-      onClose={closeResults} onFeed={showFeed} onOpenCard={openFeedCard}
+      onClose={closeResults} onFeed={showFeed} onOpenCard={openFeedCard} start={resultStart}
       onCheck={(id, reportId) => goFromResults(() => navigateToQaReport(id, reportId))}
       onBrowser={() => goFromResults(() => setView('browser'))}
       onChanges={() => goFromResults(() => setView('changelog'))}
@@ -1627,7 +1635,10 @@ export function App() {
       </div>
     </main>
     <div className="manager-corner">
-    <SetupHintNotice place="corner" setup={setup} language={language} shared={!!selectedWorkspace} onOpen={openSetup} hidden={covered} />
+    <SetupHintNotice place="corner" setup={setup} language={language} shared={!!selectedWorkspace} onOpen={openSetup} hidden={covered || reporting} />
+    {away && selectedProject && !accessLost && (localSnapshot || shared) && <ViewBoundary place={{ view: returnReportText.speak(language)('Bericht nach der Pause') }}><Suspense fallback={null}><ReturnReport key={pageKey} away={away} projectId={selectedProject} language={language}
+      snapshot={localSnapshot} remote={shared || undefined} items={feed.items} feed={feed} hidden={covered} onShow={setReporting}
+      onClose={closeReport} onOpen={openResults} onCard={openFeedCard} onQuestion={openFeedQuestion} onDecisions={() => goFromResults(() => setView('decisions'))} /></Suspense></ViewBoundary>}
     <ManagerPulse feed={feed} language={language} onOpen={showFeed} local={localChatReady}
       onWork={showWorkItem} onCard={openFeedCard}
       hidden={!selectedProject || accessLost || covered} />

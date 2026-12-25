@@ -10,7 +10,7 @@ import { MEMBER_RUN_STALE_AFTER_MS } from '../../shared/member-run-freshness';
 import type { AgentFeedItem } from '../agent-feed-types';
 import type { AgentFeed } from '../use-agent-feed';
 import { ResultPreview } from './ResultPreview';
-import { ResultFiles } from './ResultOverview';
+import { ResultFiles, type ResultStart } from './ResultOverview';
 import { resultPreviewCopy } from './result-preview-copy';
 import type { LanguagePreference } from '../language';
 import { openCurrentCardPreview } from '../card-preview-open';
@@ -45,6 +45,7 @@ interface Props {
   onFeed: () => void;
   onDesign?: () => void;
   onWorktree?: (cardId: string, draft?: string) => void;
+  start?: ResultStart;
 }
 
 type Copy = ReturnType<typeof projectResultCopy>;

@@ -274,7 +274,7 @@ it('puts the finished work of a colleague before the owner of a cloud project un
   const result = (runId: string, decision: string | null) => ({ transferId: `transfer ${runId}`, runId, memberId: 'nino', receivedAt: ago(15), decision });
   const results: Record<string, object> = { open: result('open', null), taken: result('taken', 'adopted'), refused: result('refused', 'declined'), older: result('another run', null) };
   const show = (decidesResults: boolean) => mount({ remote, snapshot: null, items, feed: { evidence: [], pulse: { team: remote } } as unknown as Props['feed'],
-    teamHistory: { scope: remote, decidesResults, resultCards: items.map(({ cardId, cardTitle }) => ({ id: cardId, title: cardTitle, revision: 1, lastResult: results[cardId] })), entries: [] as unknown[] } as Props['teamHistory'] });
+    teamHistory: { scope: remote, decidesResults, adoptedAt: new Map(), resultCards: items.map(({ cardId, cardTitle }) => ({ id: cardId, title: cardTitle, revision: 1, lastResult: results[cardId] })), entries: [] as unknown[] } as Props['teamHistory'] });
   const owner = await show(true);
   expect(owner.section('needs') ?? '').toContain('Card open'); expect(owner.section('needs')).toContain('Built, not in the project yet'); expect(owner.section('needs')).not.toMatch(/taken|refused|older|broken/);
   expect(owner.section('done')).toContain('Card taken'); expect(owner.section('done')).toContain('Card refused'); expect(owner.section('done')).toContain('Card older'); expect(owner.section('others')).toContain('Card broken');
@@ -349,6 +349,30 @@ it('opens the small pictures of a card in the same place', async () => {
   expect(host.innerHTML).toBe('');
 });
 
+it('opens where the report about a pause points: at everything since then, or at one card', async () => {
+  const since = now.getTime() - DAY * 60_000 - 60_000;
+  const all = await mount({ start: { since } });
+  expect(all.one('h3').textContent).toBe('2 cards have been finished since last time. 4 need you.');
+  expect([...all.host.querySelectorAll('.result-day-periods button')].map(entry => [entry.textContent, entry.getAttribute('aria-pressed')])[0]).toEqual(['Since last time', 'true']);
+  expect(all.numbers()).toEqual(['2Finished since then', '1Running now', '4Needs you']);
+  expect(all.section('done')).toMatch(/picture of the island.*Boats no longer/);
+  expect(all.section('done')).not.toContain('Saving');
+  // A second click on a number leads back to the same look.
+  await all.click('.result-day-numbers button', 'Needs you');
+  expect(all.section('done')).toBeNull();
+  await all.click('.result-day-numbers button', 'Needs you');
+  expect(all.section('done')).toContain('Boats no longer');
+  await all.click('.result-day-periods button', 'Today');
+  expect(all.section('done')).not.toContain('Boats');
+  const single = await mount({ start: { since, cardId: 'hats' } });
+  expect(single.one('.result-overview').textContent).toContain('Shop system v2');
+  expect(single.one('.result-day').closest('[hidden]')).not.toBeNull();
+  await single.click('button', 'Back');
+  expect(single.one('h3').textContent).toContain('since last time');
+  // Without a pause nobody sees the word for it.
+  expect((await mount()).one('.result-day-periods').textContent).not.toContain('last time');
+});
+
 it('has every text in five languages', () => {
   for (const language of ['de', 'en', 'fr', 'zh-CN', 'ru'] as const) {
     for (const period of resultPeriods) {
@@ -362,6 +386,7 @@ it('has every text in five languages', () => {
   expect(daySentence('de', 'today', 5, 2)).toBe('Heute sind 5 Karten fertig geworden. 2 brauchen dich.');
   expect(daySentence('de', 'today', 1, 1)).toBe('Heute ist 1 Karte fertig geworden. 1 braucht dich.');
   expect(daySentence('de', 'yesterday', 0, 3)).toBe('Gestern ist nichts fertig geworden.');
+  expect(daySentence('de', 'away', 2, 1)).toBe('Seit dem letzten Mal sind 2 Karten fertig geworden. 1 braucht dich.');
 });
 
 type View = import('../../src/shared/run-explanation').RunExplanationView;

@@ -8,12 +8,14 @@ function line(de: string, en: string, fr: string, zh: string, ru: string) {
 }
 
 const periods: Record<ResultPeriod, ReturnType<typeof line>> = {
+  away: line('Seit dem letzten Mal', 'Since last time', 'Depuis la dernière fois', '上次之后', 'С прошлого раза'),
   today: line('Heute', 'Today', 'Aujourd’hui', '今天', 'Сегодня'),
   yesterday: line('Gestern', 'Yesterday', 'Hier', '昨天', 'Вчера'),
   week: line('Diese Woche', 'This week', 'Cette semaine', '本周', 'На этой неделе'),
   all: line('Auch ältere', 'Older too', 'Et avant', '包括更早', 'И раньше'),
 };
 const finished: Record<ResultPeriod, ReturnType<typeof line>> = {
+  away: line('Seitdem fertig', 'Finished since then', 'Terminé depuis', '此后完成', 'Готово с тех пор'),
   today: line('Heute fertig', 'Finished today', 'Terminé aujourd’hui', '今天完成', 'Готово сегодня'),
   yesterday: line('Gestern fertig', 'Finished yesterday', 'Terminé hier', '昨天完成', 'Готово вчера'),
   week: line('Diese Woche fertig', 'Finished this week', 'Terminé cette semaine', '本周完成', 'Готово на этой неделе'),
@@ -98,24 +100,24 @@ export const reasonText = (stage: ResultStage, language: LanguagePreference) => 
 type Day = Exclude<ResultPeriod, 'all'>;
 const done: Record<LanguagePreference, (n: number, period: Day) => string> = {
   de: (n, period) => {
-    const when = { today: 'Heute', yesterday: 'Gestern', week: 'Diese Woche' }[period];
+    const when = { away: 'Seit dem letzten Mal', today: 'Heute', yesterday: 'Gestern', week: 'Diese Woche' }[period];
     return n ? `${when} ${n === 1 ? 'ist 1 Karte' : `sind ${n} Karten`} fertig geworden.` : `${when} ist ${period === 'yesterday' ? 'nichts' : 'noch nichts'} fertig geworden.`;
   },
   en: (n, period) => {
-    const when = { today: 'today', yesterday: 'yesterday', week: 'this week' }[period];
+    const when = { away: 'since last time', today: 'today', yesterday: 'yesterday', week: 'this week' }[period];
     const verb = period === 'yesterday' ? n === 1 ? 'was' : 'were' : n === 1 ? 'has been' : 'have been';
     return n ? `${n} ${n === 1 ? 'card' : 'cards'} ${verb} finished ${when}.` : period === 'yesterday' ? 'Nothing was finished yesterday.' : `Nothing has been finished ${when}.`;
   },
   fr: (n, period) => {
-    const when = { today: 'Aujourd’hui', yesterday: 'Hier', week: 'Cette semaine' }[period];
+    const when = { away: 'Depuis la dernière fois', today: 'Aujourd’hui', yesterday: 'Hier', week: 'Cette semaine' }[period];
     return n ? `${when}, ${n === 1 ? '1 carte a été terminée' : `${n} cartes ont été terminées`}.` : `${when}, rien n’a ${period === 'yesterday' ? '' : 'encore '}été terminé.`;
   },
   'zh-CN': (n, period) => {
-    const when = { today: '今天', yesterday: '昨天', week: '本周' }[period];
+    const when = { away: '上次之后', today: '今天', yesterday: '昨天', week: '本周' }[period];
     return n ? `${when}完成了 ${n} 张卡片。` : `${when}${period === 'yesterday' ? '没有' : '还没有'}完成任何卡片。`;
   },
   ru: (n, period) => {
-    const when = { today: 'Сегодня', yesterday: 'Вчера', week: 'На этой неделе' }[period];
+    const when = { away: 'С прошлого раза', today: 'Сегодня', yesterday: 'Вчера', week: 'На этой неделе' }[period];
     return n ? `${when} ${russianCountForm(n, 'завершена', 'завершены', 'завершено')} ${n} ${russianCountForm(n, 'карточка', 'карточки', 'карточек')}.`
       : `${when} ${period === 'yesterday' ? 'ничего не завершено' : 'пока ничего не завершено'}.`;
   },
@@ -137,4 +139,4 @@ const waiting: Record<LanguagePreference, (n: number) => string> = {
 };
 /** One sentence for the whole page. What waits is always about now, so a look back leaves it out. */
 export const daySentence = (language: LanguagePreference, period: ResultPeriod, finishedCards: number, needs: number) =>
-  period === 'all' ? listed[language](finishedCards) : done[language](finishedCards, period) + (period === 'today' ? (language === 'zh-CN' ? '' : ' ') + waiting[language](needs) : '');
+  period === 'all' ? listed[language](finishedCards) : done[language](finishedCards, period) + (period === 'today' || period === 'away' ? (language === 'zh-CN' ? '' : ' ') + waiting[language](needs) : '');

@@ -3,7 +3,8 @@ import type { ActivityRow } from './components/result-activity';
 import { cardOutcome, type ResultStage } from './result-review';
 import type { CompletedCard, ResultCard } from './use-result-cards';
 
-export const resultPeriods = ['today', 'yesterday', 'week', 'all'] as const;
+/** `away`: since the person was last here. Only after a pause. */
+export const resultPeriods = ['away', 'today', 'yesterday', 'week', 'all'] as const;
 export type ResultPeriod = typeof resultPeriods[number];
 /** `others`: something is stuck, but with the agent of another member. */
 export type DayGroup = 'needs' | 'others' | 'running' | 'done';
@@ -48,8 +49,9 @@ export function dayGroup(row: ActivityRow, card: ResultCard | undefined, me: str
 
 /** Work counts as finished when it was adopted or the card was closed. Only without either, the end of the run counts. */
 function finishedAt(card: ResultCard): string {
-  const { stage, completedAt, facts: { row: { item }, integration } } = card;
+  const { stage, completedAt, facts: { row: { item }, integration, teamAdoptedAt } } = card;
   if (stage === 'adopted' && integration?.state === 'integrated' && integration.updatedAt >= item.at) return integration.updatedAt;
+  if (stage === 'adopted' && teamAdoptedAt && teamAdoptedAt >= Date.parse(item.at)) return new Date(teamAdoptedAt).toISOString();
   return settled(card) && stage !== 'adopted' ? completedAt! : item.at;
 }
 
@@ -69,8 +71,9 @@ export function dayEntries({ all, live, byHand }: { all: ResultCard[]; live: Act
 }
 
 /** Days begin and weeks turn over in the time zone of this device. A week begins on Monday. */
-export function inPeriod(at: string, period: ResultPeriod, now: Date): boolean {
+export function inPeriod(at: string, period: ResultPeriod, now: Date, since = Infinity): boolean {
   if (period === 'all') return true;
+  if (period === 'away') return Date.parse(at) > since;
   const day = (back: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() - back).getTime(), time = Date.parse(at);
   if (period === 'yesterday') return time >= day(1) && time < day(0);
   return time >= day(period === 'week' ? (now.getDay() + 6) % 7 : 0);

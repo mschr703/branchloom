@@ -13,6 +13,17 @@ Oben steht in einem Satz, was heute fertig geworden ist und wie viel auf dich wa
 
 **Gestern**, **Diese Woche** und **Auch ältere** blicken zurück und zeigen nur, was fertig wurde. Grundlage sind die letzten 200 Läufe des Projekts. Eine Woche beginnt am Montag, Tage zählen nach der Uhr dieses Geräts. Im Team lässt sich nach Person filtern.
 
+### Nach einer Pause
+
+Warst du mindestens zwei Stunden nicht in diesem Projekt, steht bei deiner Rückkehr unten rechts ein kleiner Bericht: was seit dem letzten Mal **fertig** wurde, was **hängt** und was **auf dich wartet**, zum Beispiel „Neu seit gestern, 22:10 Uhr“. Er kommt auch nach einem Neustart der App. Gibt es nichts Neues, erscheint nichts.
+
+- Jede Zeile führt an ihre Stelle: zum Ergebnis, zur Frage oder zur Karte. **Alle Ergebnisse ansehen** öffnet diese Seite mit dem zusätzlichen Zeitraum **Seit dem letzten Mal**.
+- Je Gruppe stehen höchstens drei Zeilen da, die Zahl daneben zählt alle.
+- Was inzwischen erledigt ist, verschwindet von selbst. Mit dem Kreuz schließt du den Bericht.
+- Er entsteht aus den gespeicherten Läufen, Übernahmen und Entscheidungen. Kein Agent wird gefragt, er kostet keine Tokens.
+- Anwesend bist du, wenn du Maus oder Tastatur im Projekt benutzt. Nur dieser Zeitpunkt wird gemerkt, je Projekt und nur auf diesem Gerät.
+- Im Team nennt er nur Karten, die du sehen darfst. Hängt der Agent eines anderen Mitglieds, steht der Name dabei. Was auf andere wartet, steht nicht darin.
+
 ### Woher die Sätze kommen
 
 Statt des Kartentitels steht vorn ein Satz für Menschen, die nicht programmieren, etwa „Spieler können jetzt im Shop Hüte kaufen“. Den Satz, bis zu drei Neuerungen und **Noch offen** schreibt der Agent am Ende seines Laufs in seine [Übergabe](RUN_HANDOFF.md). Branchloom sortiert sie nur und erfindet nichts dazu:

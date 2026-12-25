@@ -127,7 +127,8 @@ function useReceipts(snapshot: ProjectSnapshot | null, enabled: boolean, limit: 
     document.addEventListener('visibilitychange', load);
     return () => { cancelled = true; window.clearInterval(timer); document.removeEventListener('visibilitychange', load); };
   }, [id, enabled, signature, revision, limit]);
-  return data?.id === id ? data : undefined;
+  const known = data?.id === id ? data : undefined;
+  return { ...known, settled: !ids.length || !!known && (known.partial || known.evidence.length >= ids.length) };
 }
 
 export function useAgentFeed(snapshot: ProjectSnapshot | null, target: TeamReadScope | null, language: LanguagePreference,
@@ -138,16 +139,16 @@ export function useAgentFeed(snapshot: ProjectSnapshot | null, target: TeamReadS
   useEffect(() => { setLimit(40); }, [snapshot?.project.id]);
   const receipts = useReceipts(snapshot, viewing || resultsOpen, limit);
   const items = useMemo(() => {
-    const local = snapshot ? agentRunReports(snapshot, language, receipts?.evidence, receipts?.questions) : [];
+    const local = snapshot ? agentRunReports(snapshot, language, receipts.evidence, receipts.questions) : [];
     return [...local, ...team.items].sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || a.id.localeCompare(b.id));
-  }, [snapshot, language, receipts, team.items]);
+  }, [snapshot, language, receipts.evidence, receipts.questions, team.items]);
   const key = snapshot || target ? 'branchloom:run-visit:v1:' + JSON.stringify([
     snapshot?.project.id, ...(!snapshot && target ? [target.workspaceId, target.projectId, target.expectedMemberId] : [])]) : '';
   const status = useReadState(key, items, viewing, chatOpen);
   const pulse = { ...preference, key: JSON.stringify([key, target?.workspaceId, target?.projectId, target?.expectedMemberId]),
     team: team.scope };
-  return { ...status, items, pulse, loadMore: () => setLimit(n => n + 24), evidence: receipts?.evidence ?? [], loading: team.loading,
-    partial: !!receipts?.partial, unavailable: team.unavailable };
+  return { ...status, items, pulse, loadMore: () => setLimit(n => n + 24), evidence: receipts.evidence ?? [], settled: receipts.settled, loading: team.loading,
+    partial: !!receipts.partial, unavailable: team.unavailable };
 }
 
 type LiveFeed = ReturnType<typeof useAgentFeed>;

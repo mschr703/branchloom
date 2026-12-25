@@ -9,7 +9,7 @@ import { resultStage, type ResultFacts, type ResultStage } from './result-review
 import { historyAccessDenied, type TeamHistory } from './team-changelog';
 import { useDeviceRuns } from './useDeviceRuns';
 import { useResultPictures, type RunPictures } from './use-result-pictures';
-import { useRunResults } from './use-run-results';
+import { unreadResults, useRunResults } from './use-run-results';
 import type { ExplanationTarget } from './use-run-explanation';
 
 export interface ResultCardSource extends ActivitySource {
@@ -80,8 +80,8 @@ function useTestNews(every?: number): number {
   return overview?.testedAt && overview.testedAt !== first.current ? Date.parse(overview.testedAt) : 0;
 }
 
-/** The latest run of every card with what the records say about it. `live` are the runs that have not ended. */
-export function useResultCards(props: ResultCardSource, picked: string | null) {
+/** The latest run of every card with what the records say about it. `live` are the runs that have not ended. `brief` leaves out pictures and does not look for new tests. */
+export function useResultCards(props: ResultCardSource, picked: string | null, brief = false) {
   const { projectId, snapshot, remote, teamHistory, queue } = props;
   const [adoptions, setAdoptions] = useState(0);
   const foreign = !!remote && (!teamHistory || teamHistory.scope.projectId !== projectId ||
@@ -96,13 +96,18 @@ export function useResultCards(props: ResultCardSource, picked: string | null) {
   });
   const live = latest.filter(({ item }) => item.state === 'running' || item.starting);
   const rows = latest.filter(({ item }) => item.state !== 'running');
-  const version = (props.version ?? 0) + adoptions + useTestNews(remote ? undefined : 5_000);
-  const results = useRunResults(projectId, rows.flatMap(({ item }) => item.source === 'local' && item.sessionId ? [item.sessionId] : []), version);
+  const version = (props.version ?? 0) + adoptions + useTestNews(remote || brief ? undefined : 5_000);
+  const recorded = rows.flatMap(({ item }) => item.source === 'local' && item.sessionId ? [item.sessionId] : []);
+  const results = useRunResults(projectId, recorded, version);
   const pictures = useResultPictures({ projectId, ...(remote?.expectedMemberId && { team: { workspaceId: remote.workspaceId, memberId: remote.expectedMemberId } }) },
-    rows.flatMap(({ item: { cardId, sessionId, runId } }) => { const id = remote ? runId : sessionId; return id ? [{ cardId, runId: id }] : []; }), version);
+    brief ? [] : rows.flatMap(({ item: { cardId, sessionId, runId } }) => { const id = remote ? runId : sessionId; return id ? [{ cardId, runId: id }] : []; }), version);
   const ended = remote ? rows.filter(({ item }) => item.state !== 'update' && item.runId) : [];
-  const records = useTeamRecords([...ended.filter(({ item }) => item.cardId === picked), ...ended.filter(({ item }) => item.cardId !== picked).slice(0, TEAM_RECORDS)]
-    .map(({ item }) => ({ scope: teamHistory!.scope, cardId: item.cardId, revision: visible.get(item.cardId)!.revision, runId: item.runId! })));
+  const targets = [...ended.filter(({ item }) => item.cardId === picked), ...ended.filter(({ item }) => item.cardId !== picked).slice(0, TEAM_RECORDS)]
+    .map(({ item }) => ({ scope: teamHistory!.scope, cardId: item.cardId, revision: visible.get(item.cardId)!.revision, runId: item.runId! }));
+  const records = useTeamRecords(targets);
+  /** Every record that decides about a stage has been read, or cannot be. */
+  const ready = (!recorded.length || typeof window.studio.runResults !== 'function' || results !== unreadResults) &&
+    (typeof window.studio.teamRunHandoff !== 'function' || targets.every(({ runId }) => records.has(runId)));
   const sessions = useMemo(() => new Map(snapshot?.sessions?.map(session => [session.id, session])), [snapshot?.sessions]);
   const cards = useMemo(() => new Map(snapshot?.cards.map(card => [card.id, card])), [snapshot?.cards]);
   const all = rows.map((row): ResultCard => {
@@ -112,12 +117,13 @@ export function useResultCards(props: ResultCardSource, picked: string | null) {
     const result = item.sessionId ? results.get(item.sessionId) : undefined;
     const teamRecord = item.source !== 'team' ? undefined
       : remote && item.runId && typeof window.studio.teamRunHandoff === 'function' ? records.get(item.runId) : 'noTeamReport';
-    const received = item.source === 'team' && remote ? visible.get(item.cardId)?.lastResult : undefined;
+    const last = item.source === 'team' && remote ? visible.get(item.cardId)?.lastResult : undefined, received = last?.runId === item.runId ? last : undefined;
+    const adopted = shared?.find(entry => entry.revision);
     const facts: ResultFacts = { row, session: item.sessionId ? sessions.get(item.sessionId) : undefined, card: cards.get(item.cardId), result,
       notes: typeof teamRecord === 'object' ? teamRecord.notes ? { notes: teamRecord.notes } : undefined : result?.handoff,
       integration: item.source === 'local' ? queue?.find(entry => entry.cardId === item.cardId) : undefined,
-      teamAdopted: shared?.some(entry => entry.revision), teamCheckFailed: shared?.find(entry => !entry.revision)?.tone === 'failed',
-      ...(received && received.runId === item.runId && { handedOver: { ...received, mine: !!teamHistory?.decidesResults } }) };
+      teamAdopted: shared && !!adopted, teamAdoptedAt: adopted?.at ?? (received && teamHistory?.adoptedAt.get(received.transferId)), teamCheckFailed: shared?.find(entry => !entry.revision)?.tone === 'failed',
+      ...(received && { handedOver: { ...received, mine: !!teamHistory?.decidesResults } }) };
     const runId = remote ? item.runId : item.sessionId ?? item.runId, team = remote?.expectedMemberId ? { workspaceId: remote.workspaceId, memberId: remote.expectedMemberId } : undefined;
     const explains = !runId || item.state === 'update' || teamRecord === 'reportRights' || !!remote !== !!team || typeof window.studio.runExplanation !== 'function' ? undefined
       : { projectId, cardId: item.cardId, runId, ...(team && { team, revision: visible.get(item.cardId)?.revision }) };
@@ -125,5 +131,5 @@ export function useResultCards(props: ResultCardSource, picked: string | null) {
   });
   const onBoard = remote ? [...visible.values()] : [...cards.values()].filter(card => card.projectId === projectId && !card.archivedAt);
   const byHand = foreign ? [] : onBoard.flatMap(({ id, title, completedAt }): CompletedCard[] => completedAt && !seen.has(id) ? [{ id, title, completedAt }] : []);
-  return { foreign, history, all, live, byHand, cards, adopted: () => setAdoptions(value => value + 1) };
+  return { foreign, ready, history, all, live, byHand, cards, adopted: () => setAdoptions(value => value + 1) };
 }

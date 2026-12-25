@@ -24,7 +24,10 @@ export interface ResultReviewProps extends Pick<ResultCardSource, 'version' | 'q
   onPreview?: (cardId: string) => void;
   onWorktree?: (cardId: string, draft?: string) => void;
   onAdopted?: () => void;
+  start?: ResultStart;
 }
+/** Where the page opens when the report about a pause leads here. */
+export interface ResultStart { since: number; cardId?: string }
 type Props = React.ComponentProps<typeof ResultActivity> & ResultReviewProps & Pick<ResultCardSource, 'teamHistory'>;
 
 export function ResultFiles({ files, label, total, limit = 4 }: {
@@ -90,13 +93,13 @@ function EarlierRun({ row, latest, props }: { row: ActivityRow; latest: Activity
  * report and a Git adoption each need their own evidence. The page begins with
  * the day in plain words. One card in full and the list of all come after a click. */
 export function ResultOverview(props: Props) {
-  const { language, snapshot, remote, projectId, teamHistory, previews, onWork, onCheck, onOpenCard, feed } = props;
+  const { language, snapshot, remote, projectId, teamHistory, previews, start, onWork, onCheck, onOpenCard, feed } = props;
   const t = resultPreviewCopy(language), copy = projectResultCopy(language), r = resultReviewText(language), d = resultDayText(language);
   const [count, setCount] = useState(12);
   const [group, setGroup] = useState<ResultGroup | 'all'>('all');
-  const [picked, setPicked] = useState<string | null>(null);
-  const [opened, setOpened] = useState(false);
-  const [place, setPlace] = useState<'day' | 'card' | 'list'>('day');
+  const [picked, setPicked] = useState<string | null>(start?.cardId ?? null);
+  const [opened, setOpened] = useState(!!start?.cardId);
+  const [place, setPlace] = useState<'day' | 'card' | 'list'>(start?.cardId ? 'card' : 'day');
   const [adopting, setAdopting] = useState(false);
   /** The run whose card was opened with this question. A later run of the card never asks by itself. */
   const [explaining, setExplaining] = useState<string>();
@@ -142,7 +145,7 @@ export function ResultOverview(props: Props) {
     setPicked(cardId); setAdopting(adopt); setExplaining(explain); setOpened(next === 'card'); setPlace(next);
   };
   const notice = feed?.unavailable ? feedCopy(language)('unavailable') : feed?.loading ? feedCopy(language)('waiting') : null;
-  const day = <div hidden={place !== 'day'}><ResultDay source={source} projectId={projectId} language={language} team={!!remote || !!snapshot?.team}
+  const day = <div hidden={place !== 'day'}><ResultDay source={source} projectId={projectId} language={language} since={start?.since} team={!!remote || !!snapshot?.team}
     me={remote?.expectedMemberId ?? feed?.pulse?.team?.expectedMemberId} waitingFor={notice && <p className="result-quiet" role="status">{notice}</p>}
     onMore={feed?.loadMore} onList={() => go('list', null)} actions={{
       onOpen: (id, adopt) => go('card', id, adopt), onExplain: id => go('card', id, false, all.find(({ row }) => row.item.cardId === id)?.explains?.runId), onOpenCard, onQuestion: props.onQuestion, mayRevise: mayAsk,

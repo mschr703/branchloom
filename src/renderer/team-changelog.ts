@@ -26,6 +26,15 @@ async function optionalRead<T>(read: () => Promise<T> | T) {
   }
 }
 
+/** When the owner adopted what members handed over. Only the list of results names the time, and not everybody may read it. */
+async function adoptionTimes(scope: Scope, board: Board): Promise<ReadonlyMap<string, number>> {
+  if (!board.cards.some(card => card.lastResult?.decision === 'adopted')) return new Map();
+  try {
+    return new Map((await window.studio.teamResults(scope)).flatMap(({ manifest, decision, decidedAt }) =>
+      decision === 'adopted' && decidedAt ? [[manifest.transferId, Date.parse(decidedAt)] as const] : []));
+  } catch { return new Map(); }
+}
+
 export async function historyAccess({ workspaceId, projectId, expectedMemberId }: TeamAgentScope) {
   const { member, projects } = await window.studio.teamWorkspace(workspaceId);
   const project = projects.find(item => item.id === projectId);
@@ -90,9 +99,11 @@ export async function readTeamHistory({ scope, decidesResults, canStartAgent, co
   // The adoption history already comes in authoritative descending revision order.
   if (changelog) events.sort((a, b) => b.at - a.at);
   const { runs, entries } = sources(board, events, scope.expectedMemberId);
+  const adoptedAt = changelog && !codeLimit ? await adoptionTimes(scope, board) : new Map<string, number>();
   return {
     /** What members hand over waits for this person. */
     decidesResults,
+    adoptedAt,
     resultCards: board.cards.map(({ id, title, revision, completedAt, lastResult }) => ({ id, title, revision, completedAt, lastResult })),
     jointBoard: joint ? board : undefined,
     codeLimit, view, scope, canStartAgent, observedAt: board.observedAt, entries, runs: changelog && canStartAgent ? runs : [],

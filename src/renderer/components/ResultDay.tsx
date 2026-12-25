@@ -163,16 +163,18 @@ function Finished({ entry, language, actions }: { entry: DayEntry } & Shared) {
 }
 
 /** The first look at the results: what is finished, what runs and what waits for this person. In whole sentences, for people who do not program. */
-export function ResultDay({ source, projectId, language, me, team, waitingFor, actions, onList, onMore }: Shared & {
+export function ResultDay({ source, projectId, language, me, team, since, waitingFor, actions, onList, onMore }: Shared & {
   source: ReturnType<typeof useResultCards>; projectId: string;
   /** This person in the team. */
   me?: string;
   team: boolean;
+  /** The page was opened from the report about a pause that began then. */
+  since?: number;
   /** Said instead of an empty page while a source has not answered. */
   waitingFor: ReactNode;
   onList: () => void; onMore?: () => void;
 }) {
-  const [period, setPeriod] = useState<ResultPeriod>('today');
+  const [period, setPeriod] = useState<ResultPeriod>(since === undefined ? 'today' : 'away');
   const [only, setOnly] = useState<DayGroup | null>(null);
   const [person, setPerson] = useState('');
   const [counts, setCounts] = useState(FIRST);
@@ -184,10 +186,10 @@ export function ResultDay({ source, projectId, language, me, team, waitingFor, a
   const chosen = people.has(person) ? person : '';
   const entries = chosen ? all.filter(entry => entry.person === chosen) : all;
   const groups: Record<DayGroup, DayEntry[]> = { needs: [], others: [], running: [], done: [] };
-  for (const entry of entries) if (entry.group !== 'done' || inPeriod(entry.at, period, now)) groups[entry.group].push(entry);
+  for (const entry of entries) if (entry.group !== 'done' || inPeriod(entry.at, period, now, since)) groups[entry.group].push(entry);
   const picked = only && groups[only].length ? only : null;
   // A look back is about what was finished. The rest is always about now.
-  const shown: DayGroup[] = picked ? [picked] : period === 'today' ? ['needs', 'others', 'running', 'done'] : ['done'];
+  const shown: DayGroup[] = picked ? [picked] : period === 'today' || period === 'away' ? ['needs', 'others', 'running', 'done'] : ['done'];
   const sections = shown.filter(group => groups[group].length);
   const earlier = period === 'today' && !groups.done.length && !picked ? (['yesterday', 'week', 'all'] as const).flatMap(name => {
     const count = entries.filter(entry => entry.group === 'done' && inPeriod(entry.at, name, now)).length;
@@ -220,13 +222,13 @@ export function ResultDay({ source, projectId, language, me, team, waitingFor, a
             <FilterChoice language={language} name={t('person')} label={t('person')} value={chosen} options={[...people].map(([value, name]) => ({ value, name }))} onChange={setPerson} />
           </FilterMenu>
         </>}
-        <div className="result-day-periods" role="group" aria-label={t('look')}>{resultPeriods.map(name => <button key={name} type="button" aria-pressed={period === name}
+        <div className="result-day-periods" role="group" aria-label={t('look')}>{resultPeriods.filter(name => name !== 'away' || since !== undefined).map(name => <button key={name} type="button" aria-pressed={period === name}
           onClick={() => { setPeriod(name); setOnly(null); setCounts(FIRST); }}>{periodText(name, language)}</button>)}</div>
       </div>
     </header>
     <div className="result-day-numbers" role="group" aria-label={t('numbers')}>{(['done', 'running', 'needs'] as const).map(group =>
       <button key={group} type="button" data-group={group} aria-pressed={sections.length === 1 && shown.length === 1 && shown[0] === group} disabled={!groups[group].length}
-        onClick={() => { if (shown.length === 1 && shown[0] === group) { setOnly(null); setPeriod('today'); } else setOnly(group); }}>
+        onClick={() => { if (shown.length === 1 && shown[0] === group) { setOnly(null); if (period !== 'away') setPeriod('today'); } else setOnly(group); }}>
         <b key={groups[group].length}>{groups[group].length}</b><span>{sectionText(group, period, language)}</span></button>)}</div>
     {waitingFor}
     <div className="result-day-sections">

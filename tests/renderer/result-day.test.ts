@@ -77,6 +77,12 @@ describe('where a card belongs', () => {
     const adopted = (updatedAt: string) => dayEntries({ all: [result('adopted', { integration: { state: 'integrated', updatedAt } })], live: [], byHand: [] }, undefined)[0]!.at;
     expect(adopted(later)).toBe(later);
     expect(adopted(before)).toBe(at);
+    // In a team the record of the shared state knows when that was.
+    const shared = (teamAdoptedAt?: number) => { const card = result('adopted', { item: { source: 'team' } });
+      return dayEntries({ all: [{ ...card, facts: { ...card.facts, teamAdopted: true, teamAdoptedAt } }], live: [], byHand: [] }, undefined)[0]!.at; };
+    expect(shared(Date.parse(later))).toBe(later);
+    expect(shared(Date.parse(before))).toBe(at);
+    expect(shared()).toBe(at);
   });
 
   it('repeats no success of a run that broke off, only what is missing', () => {
@@ -98,4 +104,10 @@ describe('periods in the time of this device', () => {
     ['on Monday, seen on Sunday', local(2), local(8), ['week', 'all']],
     ['a week ago', local(2), local(9), ['all']],
   ])('%s', (_, when, now, expected) => expect(during(when, now)).toEqual(expected));
+
+  it('begins with the last visit when there is one', () => {
+    const since = local(3, 22, 10).getTime();
+    expect([local(3, 22, 9), local(3, 23), local(4, 7)].map(when => inPeriod(when.toISOString(), 'away', local(4, 8), since))).toEqual([false, true, true]);
+    expect(inPeriod(local(4, 7).toISOString(), 'away', local(4, 8))).toBe(false);
+  });
 });

@@ -1,0 +1,28 @@
+.return-report {
+  display: grid; gap: 12px; padding: 12px 8px 10px; max-height: min(560px, calc(100dvh - 120px)); overflow-y: auto; overscroll-behavior: contain;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); font-size: 14px; line-height: 1.45;
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--text) 10%, transparent);
+  animation: return-report-in 180ms ease-out;
+}
+.return-report header { display: flex; align-items: flex-start; gap: 8px; padding-left: 8px; }
+.return-report h2 { flex: 1; min-width: 0; margin: 0; padding-top: 4px; font-size: 14px; font-weight: 600; line-height: 1.45; letter-spacing: 0; }
+.return-report header .icon-button { flex: none; color: var(--muted); }
+.return-report h3 { display: flex; align-items: center; gap: 6px; margin: 0 0 2px; padding: 0 8px; color: var(--muted); font-size: 13px; font-weight: 500; }
+.return-report h3 span { font-variant-numeric: tabular-nums; }
+.return-report h3 svg { flex: none; }
+.return-report [data-group='done'] svg { color: var(--positive); }
+.return-report [data-group='stuck'] svg { color: var(--warning); }
+.return-report [data-group='waits'] svg { color: var(--focus); }
+.return-report ul { display: grid; margin: 0; padding: 0; list-style: none; }
+.return-report li button {
+  display: grid; width: 100%; padding: 5px 8px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer;
+}
+.return-report li button:hover { background: var(--surface-2); }
+.return-report li b, .return-report li span { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+.return-report li b { font-weight: 500; }
+.return-report li span { color: var(--muted); font-size: 13px; }
+.return-report [data-group='waits'] li b { font-weight: 600; }
+.return-report > .text-button { justify-self: start; }
+@keyframes return-report-in { from { opacity: 0; transform: translateY(8px); } }
+@media (prefers-reduced-motion: reduce) { .return-report { animation: none; } }
+@media (max-width: 600px), (pointer: coarse) { .return-report button { min-height: 44px; min-width: 44px; } }

@@ -32,9 +32,10 @@ export interface ResultFacts {
   notes?: AgentNotes;
   /** A shared team record names this run as adopted. */
   teamAdopted?: boolean;
+  teamAdoptedAt?: number;
   teamCheckFailed?: boolean;
   /** This run of a member was handed over to the owner of a cloud project. `mine`: this person decides about it. */
-  handedOver?: Pick<CardResult, 'transferId' | 'decision'> & { mine: boolean };
+  handedOver?: Pick<CardResult, 'transferId' | 'decision'> & Partial<Pick<CardResult, 'receivedAt'>> & { mine: boolean };
 }
 
 /** Files that differ at the end of the run, from the counted lines or from the older receipt. */
