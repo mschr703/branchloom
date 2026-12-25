@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, statSync, unlinkSync } from 'node:fs';
+import { existsSync, lstatSync, statSync, symlinkSync, unlinkSync } from 'node:fs';
+import { join } from 'node:path';
 import type { CardMerge } from '../shared/diff-review';
 import { cardMergeRow, committedConflicts, mergeConflicts, openMerge, shownMerge, type CardMergeRow } from './card-merge';
 import { withoutHooks } from './divergent-integration';
@@ -33,13 +34,37 @@ function noteConflicts(store: StudioStore, cardId: string, path: string): void {
 }
 
 /**
+ * Git for Windows takes a linked folder for a normal one. A merge or a reset would then write and delete files that belong to somebody
+ * else. So the link goes first, and nothing but the link. `reset` puts files of the card that were behind it into a real folder.
+ */
+function dropLinks(path: string): string[] {
+  if (process.platform !== 'win32') return [];
+  const links = new Set<string>(), folders = new Set<string>();
+  // The letter in front of each file keeps a space at the beginning of its name.
+  for (const entry of git(path, ['ls-files', '-t', '--cached', '--others', '--exclude-standard', '-z']).output.split('\0')) {
+    const parts = entry.slice(2).split('/');
+    for (let depth = 1; depth < parts.length; depth++) {
+      const folder = parts.slice(0, depth).join('/');
+      if (folders.has(folder)) continue;
+      if (links.has(folder)) break;
+      if (lstatSync(join(path, folder), { throwIfNoEntry: false })?.isSymbolicLink()) { links.add(folder); break; }
+      folders.add(folder);
+    }
+  }
+  for (const link of links) unlinkSync(join(path, link));
+  return [...links];
+}
+
+/**
  * Brings the folder of a card back to its last commit. What somebody already did in the merge stays in the repository
  * under `refs/branchloom/stopped-merges/<card>`, because resolved places are work too.
  */
 function putBack(store: StudioStore, cardId: string, path: string): void {
   const given = appliedExtras(store, cardId), extras = [...given.copies, ...given.links].map(item => `:(exclude,top,literal)${item.path}`);
   withoutHooks(options => {
-    git(path, [...options, 'add', '--all', '--', ':/', ...extras]);
+    const dropped = dropLinks(path);
+    // Git adds everything else and answers 1 where it ignores one of the extras anyway.
+    git(path, [...options, 'add', '--all', '--', ':/', ...extras], [0, 1]);
     const tree = git(path, ['write-tree']).output;
     // Git keeps what it wrote itself, with all marks in it.
     const made = git(path, ['rev-parse', '--quiet', '--verify', 'AUTO_MERGE^{tree}'], [0, 1, 128]);
@@ -49,6 +74,7 @@ function putBack(store: StudioStore, cardId: string, path: string): void {
       git(path, ['update-ref', `refs/branchloom/stopped-merges/${cardId}`, kept]);
     }
     git(path, [...options, 'reset', '--quiet', '--hard', 'HEAD']);
+    for (const { path: place, target } of given.links) if (dropped.includes(place) && !existsSync(join(path, place))) symlinkSync(target, join(path, place), 'junction');
   });
 }
 
@@ -104,8 +130,11 @@ export function startCardMerge(store: StudioStore, { cardId }: { cardId: string 
   let problem: unknown;
   try {
     // The marks also show the state before both changes. A remembered answer from another time would hide a place from the person.
-    withoutHooks(options => git(path, [...options, ...NO_NAME, '-c', 'merge.conflictStyle=diff3', '-c', 'rerere.enabled=false',
-      'merge', '--no-commit', '--no-ff', '--no-edit', '--quiet', `refs/heads/${targetBranch}`], [0, 1]));
+    withoutHooks(options => {
+      if (dropLinks(path).length) git(path, [...options, 'reset', '--quiet', '--hard', 'HEAD']);
+      git(path, [...options, ...NO_NAME, '-c', 'merge.conflictStyle=diff3', '-c', 'rerere.enabled=false',
+        'merge', '--no-commit', '--no-ff', '--no-edit', '--quiet', `refs/heads/${targetBranch}`], [0, 1]);
+    });
   } catch (reason) { problem = reason; }
   recoverCardMerge(store, cardId);
   if (!cardMergeRow(store.db, cardId)) throw problem ?? new Error('Git-Worktree: Git-Aufruf fehlgeschlagen');

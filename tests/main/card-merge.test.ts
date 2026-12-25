@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -8,6 +8,7 @@ import { saveCardWork } from '../../src/main/card-work-commit';
 import { previewCardDiff } from '../../src/main/diff-review';
 import { divergentIntegration, joinDivergentIntegration } from '../../src/main/divergent-integration';
 import { finishedWork } from '../../src/main/finished-work';
+import { writeSetting } from '../../src/main/git-defaults';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
 import { attestIntegrationReview } from '../../src/main/integration-evidence';
 import { approveIntegration, enqueueIntegration, prepareIntegration } from '../../src/main/integration-queue';
@@ -245,6 +246,61 @@ describe('merging the project into a card', () => {
     expect(shown().merge).toBeUndefined();
     startCardMerge(store, { cardId });
     expect(shown().merge!.open).toEqual(['prices.txt']);
+  });
+
+  it('can be stopped in a card that got an ignored file of the project along, and keeps that file to itself', () => {
+    put(repo, '.git/info/exclude', 'local.env\n'); put(path, 'local.env', 'mine\n');
+    writeSetting(store, `card_extras:${cardId}`, { copies: [{ path: 'local.env', hash: 'synthetic' }], links: [] });
+    for (const ignored of [true, false]) {
+      startCardMerge(store, { cardId });
+      put(path, 'prices.txt', 'solved\n');
+      if (!ignored) put(repo, '.git/info/exclude', '');
+      stopCardMerge(store, { cardId });
+      expect([merging(), text('prices.txt'), text('local.env')]).toEqual([false, 'a\nboat 50\nc\n', 'mine\n']);
+      expect(git(repo, 'show', `${kept()}:prices.txt`)).toBe('solved');
+      expect(git(repo, 'ls-tree', '-r', '--name-only', kept()!).split('\n')).not.toContain('local.env');
+    }
+  });
+
+  describe('with a linked folder in it', () => {
+    let outside: string;
+    const behind = () => ['tone.txt', 'deep/voice.txt'].map(name => { try { return readFileSync(join(outside, name), 'utf8'); } catch { return null; } });
+    const isLink = (name: string) => lstatSync(join(path, name), { throwIfNoEntry: false })?.isSymbolicLink();
+    beforeEach(() => { outside = join(root, 'outside'); put(outside, 'tone.txt', 'tone\n'); put(outside, 'deep/voice.txt', 'voice\n'); });
+
+    it('takes only the link away when the merge is stopped', async () => {
+      startCardMerge(store, { cardId });
+      symlinkSync(outside, join(path, 'sounds'), 'junction');
+      await run({ 'prices.txt': 'a\nboat 50, crab 5\nc\n' });
+      stopCardMerge(store, { cardId });
+      expect(behind()).toEqual(['tone\n', 'voice\n']);
+      expect([status(), isLink('sounds'), text('prices.txt')]).toEqual(['', undefined, 'a\nboat 50\nc\n']);
+      expect(git(repo, 'show', `${kept()}:prices.txt`)).toBe('a\nboat 50, crab 5\nc');
+    });
+
+    // Elsewhere Git keeps the link itself and never looks behind it.
+    it.runIf(process.platform === 'win32')('merges into real files where a run saved copies of the ones behind the link', async () => {
+      symlinkSync(outside, join(path, 'sounds'), 'junction');
+      await run({}); saveCardWork(store, { cardId });
+      commit(repo, { 'sounds/tone.txt': 'another tone\n' });
+      startCardMerge(store, { cardId });
+      expect(behind()).toEqual(['tone\n', 'voice\n']);
+      expect(shown().merge!.open).toEqual(['prices.txt', 'sounds/tone.txt']);
+      expect([isLink('sounds'), text('sounds/deep/voice.txt')]).toEqual([false, 'voice\n']);
+      put(path, 'sounds/tone.txt', 'both tones\n'); stopCardMerge(store, { cardId });
+      expect(behind()).toEqual(['tone\n', 'voice\n']);
+      expect([status(), text('sounds/tone.txt')]).toEqual(['', 'tone\n']);
+    });
+
+    it.runIf(process.platform === 'win32')('gives the card its shared folder back when the project now holds files in it', () => {
+      put(repo, 'node_modules/tool.js', 'tool\n');
+      symlinkSync(join(repo, 'node_modules'), join(path, 'node_modules'), 'junction');
+      writeSetting(store, `card_extras:${cardId}`, { copies: [], links: [{ path: 'node_modules', target: join(repo, 'node_modules') }] });
+      git(repo, 'add', '-f', 'node_modules/tool.js'); git(repo, 'commit', '-qm', 'the project keeps its tools');
+      startCardMerge(store, { cardId }); stopCardMerge(store, { cardId });
+      expect(readFileSync(join(repo, 'node_modules', 'tool.js'), 'utf8')).toBe('tool\n');
+      expect([git(repo, 'status', '--porcelain'), status(), isLink('node_modules')]).toEqual(['', '', true]);
+    });
   });
 
   it('refuses to begin where work could get lost', async () => {
