@@ -58,20 +58,23 @@ function defaultModelDirectory(): string {
   return join(appData, 'JarvisStudio', 'voice-models');
 }
 
-/** Whether `scripts/setup-voice.ps1` ran on this device. The script puts the model there last. */
-export function earlierVoiceSetup(directory = process.env.JARVIS_STUDIO_WHISPER_MODEL_DIR ?? defaultModelDirectory()): boolean {
+/** Whether `scripts/setup-voice.ps1` ran for this app. The script puts the model there last. The model outlives the folder of an app, but without the Python of the setup nothing can listen. */
+export function earlierVoiceSetup(directory = process.env.JARVIS_STUDIO_WHISPER_MODEL_DIR ?? defaultModelDirectory(), python: string | null = process.env.JARVIS_STUDIO_PYTHON ?? setupPython()): boolean {
+  if (!python) return false;
   try { return readdirSync(directory).some(name => name.startsWith('models--')); } catch { return false; }
 }
 
 /** Find the optional setup beside source or inside a portable Forge bundle. */
-export function defaultVoicePython(): string {
+function setupPython(): string | null {
   const executable = process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python';
   const candidates = [
     join(process.cwd(), '.venv', executable),
     ...(process.resourcesPath ? [join(process.resourcesPath, 'app', '.venv', executable)] : []),
   ];
-  return candidates.find((candidate) => existsSync(candidate)) ?? 'python';
+  return candidates.find((candidate) => existsSync(candidate)) ?? null;
 }
+
+export function defaultVoicePython(): string { return setupPython() ?? 'python'; }
 
 /** Offline speech-to-text in the chosen dictation language. No recording or transcript file is written. */
 export async function transcribeAudio(audio: Uint8Array, options: VoiceRuntimeOptions = {}): Promise<string> {

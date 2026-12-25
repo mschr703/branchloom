@@ -96,13 +96,16 @@ describe('local speech transcription', () => {
       .rejects.toThrow('Whisper-Modell fehlt');
   });
 
-  it('recognizes an earlier setup by its model, not by an empty folder', () => {
+  it('recognizes an earlier setup by its model and its Python, not by an empty folder', () => {
     const root = mkdtempSync(join(tmpdir(), 'branchloom-voice-'));
     try {
-      expect(earlierVoiceSetup(join(root, 'missing'))).toBe(false);
-      expect(earlierVoiceSetup(root)).toBe(false);
+      const setup = join(root, 'python.exe');
+      expect(earlierVoiceSetup(join(root, 'missing'), setup)).toBe(false);
+      expect(earlierVoiceSetup(root, setup)).toBe(false);
       mkdirSync(join(root, 'models--Systran--faster-whisper-base'));
-      expect(earlierVoiceSetup(root)).toBe(true);
+      expect(earlierVoiceSetup(root, setup)).toBe(true);
+      // The model outlives the folder with the Python. Nobody would hear what is said, and a feedback round keeps no sound.
+      expect(earlierVoiceSetup(root, null)).toBe(false);
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 

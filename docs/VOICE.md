@@ -123,7 +123,7 @@ Unter **Design** kannst du nach der Auswahl eines gespeicherten lokalen Elements
 
 ## Frühere Einrichtung mit Python
 
-Vor den ladbaren Modellen lief die Erkennung über Python 3.13 und Faster-Whisper. Wer das eingerichtet hat, muss nichts tun: Branchloom benutzt es weiter, solange kein passendes Modell geladen ist, und zeigt das in den Einstellungen an. Für eine neue Einrichtung ist Python nicht nötig.
+Vor den ladbaren Modellen lief die Erkennung über Python 3.13 und Faster-Whisper. Wer das eingerichtet hat, muss nichts tun: Branchloom benutzt es weiter, solange kein passendes Modell geladen ist, und zeigt das in den Einstellungen an. Dafür muss auch das Python dieser Einrichtung noch da sein, also `.venv` neben der App oder `JARVIS_STUDIO_PYTHON`. Liegt nur noch das alte Modell auf dem Computer, lädst du einmal ein neues. Für eine neue Einrichtung ist Python nicht nötig.
 
 Aus dem Quellcode richtet `.\scripts\setup-voice.ps1` diesen Weg weiterhin ein, im entpackten Windows-ZIP `.\resources\app\scripts\setup-voice.ps1`. Das Skript verlangt Python 3.13, erstellt bei Bedarf `.venv`, installiert `faster-whisper==1.2.1` und `av==18.1.0` und lädt das Modell nur, wenn es fehlt. Es liegt unter `%LOCALAPPDATA%\JarvisStudio\voice-models`. Mit `-Python` und `-ModelDirectory` wählst du eine andere Python-Installation oder einen anderen Ordner. Der Ordner muss absolut und außerhalb des Repositories liegen. Das Skript setzt `JARVIS_STUDIO_PYTHON` und `JARVIS_STUDIO_WHISPER_MODEL_DIR` für die aktuelle PowerShell und zeigt die Befehle für später an. Ein erneutes Entpacken des ZIP kann die `.venv` überschreiben, das Modell bleibt.
 
