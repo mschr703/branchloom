@@ -15,8 +15,8 @@ import { useTeamResultText } from './team-result-language';
 import './adoption-bar.css';
 import './team-member-result-preview.css';
 
-type Step = 'loading' | 'open' | 'testing' | 'confirm' | 'adopting' | 'moved' | 'declining' | 'declined' | 'done' | 'failed';
-const busySteps: Step[] = ['loading', 'testing', 'adopting', 'declining'];
+type Step = 'loading' | 'open' | 'testing' | 'confirm' | 'adopting' | 'moved' | 'declining' | 'declined' | 'done' | 'share' | 'sharing' | 'failed';
+const busySteps: Step[] = ['loading', 'testing', 'adopting', 'declining', 'sharing'];
 /** A click right after the one before must not answer a question nobody could read yet. */
 const READING_TIME = 400;
 const NO_FOLDER = /Choose the project folder on this device first/;
@@ -85,7 +85,7 @@ export function TeamResultAdoption({ target, name, declined, active, offline, on
     if (next?.test && !next.blocker && testNext.current) void runTest(next);
     testNext.current = false;
   }
-  const adopted = step === 'done';
+  const sharing = step === 'share' || step === 'sharing', adopted = step === 'done' || sharing;
   useEffect(() => {
     if (!adopted) return;
     let current = true;
@@ -105,16 +105,16 @@ export function TeamResultAdoption({ target, name, declined, active, offline, on
     return () => { current = false; };
   }, [step, seen, target]);
 
-  const busy = busySteps.includes(step);
+  const busy = busySteps.includes(step), asking = step === 'confirm' || step === 'share';
   useEffect(() => {
     setAnswerable(false);
-    if (step !== 'confirm') return;
+    if (!asking) return;
     const timer = window.setTimeout(() => setAnswerable(true), READING_TIME);
     return () => window.clearTimeout(timer);
   }, [step]);
   // The next answer is where the last one was, so the keyboard stays at it.
   useEffect(() => {
-    if (busy || !clicked.current || (step === 'confirm' && !answerable)) return;
+    if (busy || !clicked.current || (asking && !answerable)) return;
     clicked.current = false;
     const focused = document.activeElement;
     if (focused && focused !== document.body && !bar.current?.contains(focused)) return;
@@ -144,12 +144,12 @@ export function TeamResultAdoption({ target, name, declined, active, offline, on
     await window.studio.declineTeamResult({ ...target, transferId, runId: undefined });
     setStep('declined'); onDecided?.();
   });
-  const share = (commit: string) => run('done', async () => { await window.studio.shareTeamProjectState({ ...scope, commit }); setShared({ done: true, commit }); });
+  const share = (commit: string) => run('sharing', async () => { await window.studio.shareTeamProjectState({ ...scope, commit }); setShared({ done: true, commit }); setStep('done'); });
   const choose = () => run('failed', async () => { if (await window.studio.chooseTeamAgentFolder(scope)) again(); });
 
   if (!seen) return null;
   const branch = look?.branch ?? a('openProject'), noFolder = step === 'failed' && NO_FOLDER.test(error);
-  const main = (label: string, onClick?: () => void, icon?: ReactNode) => <button type="button" className="primary-button" disabled={!onClick || busy || (step === 'confirm' && !answerable)} onClick={onClick}>{icon}{label}</button>;
+  const main = (label: string, onClick?: () => void, icon?: ReactNode) => <button type="button" className="primary-button" disabled={!onClick || busy || (asking && !answerable)} onClick={onClick}>{icon}{label}</button>;
   const other = (label: string, onClick: () => void) => <button type="button" className="text-button" disabled={busy && step !== 'testing'} onClick={onClick}>{label}</button>;
   const merge = <GitMerge size={16} aria-hidden />;
   const files = (paths: string[]) => <div className="adoption-more"><ul>{paths.slice(0, 8).map(path => <li key={path}><code>{path}</code></li>)}{paths.length > 8 && <li>+{paths.length - 8}</li>}</ul></div>;
@@ -168,8 +168,15 @@ export function TeamResultAdoption({ target, name, declined, active, offline, on
     text = <span className="adoption-done"><Check size={16} aria-hidden />{a('adopted', branch)}</span>;
     note = [name !== null && (told ? t('{0} sieht das jetzt an der Karte.', name) : t('{0} erfährt es, sobald der Teamserver wieder erreichbar ist.', name)),
       column !== undefined && t('Die Karte steht jetzt unter „{0}“.', column),
-      shared && (shared.done ? t('Neue Läufe starten jetzt von diesem Stand.') : `${t('Neue Läufe starten noch vom alten Stand.')} ${t('Wer mitarbeitet, braucht diesen Stand dann auch im eigenen Ordner, zum Beispiel über GitHub.')}`)].filter(Boolean).join(' ');
-    if (shared?.commit && !shared.done && !offline) buttons = main(t('Für alle freigeben'), () => void share(shared.commit!));
+      shared && (shared.done ? t('Neue Läufe starten jetzt von diesem Stand.') : t('Neue Läufe starten noch vom alten Stand.'))].filter(Boolean).join(' ');
+    if (shared?.commit && !shared.done && !offline) buttons = main(t('Für alle freigeben'), () => { clicked.current = true; setStep('share'); });
+  }
+  // A member who cannot find the shared state on the own device cannot start anything from it.
+  else if (sharing && shared?.commit) {
+    const { commit } = shared;
+    text = <strong>{t('Haben alle im Team diesen Stand schon, zum Beispiel über GitHub?')}</strong>;
+    warning = t('Wer ihn nicht im eigenen Ordner hat, kann danach keinen Agenten mehr starten.');
+    buttons = <>{main(t('Ja, für alle freigeben'), () => void share(commit))}{other(a('cancel'), () => setStep('done'))}</>;
   } else if (step === 'testing') { text = a('testing', test?.script ?? ''); buttons = other(a('cancel'), () => { if (look) void window.studio.stopTeamResultTest({ token: look.token }); }); }
   else if (step === 'adopting') { text = a('adopting'); buttons = main(a('now'), undefined, merge); }
   else if (step === 'loading' || step === 'declining') text = step === 'loading' ? t('Das Ergebnis wird geholt und geprüft …') : null;

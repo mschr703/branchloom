@@ -78,13 +78,28 @@ it('names no time while nobody knows one', async () => {
   expect(said()).toBe('Nicht übernommen. Nino sieht das an der Karte.'); expect(button('Doch übernehmen')).toBeDefined();
 });
 
-it('offers the new state to everybody after the adoption', async () => {
+it('asks before everybody starts from the new state, because a member without it could not start an agent any more', async () => {
   studio.openTeamResult!.mockResolvedValue(look({ adopted: true, test: null }));
   await show();
   expect(said()).toContain('Neue Läufe starten noch vom alten Stand.');
   await press('Für alle freigeben');
+  expect(said()).toBe('Haben alle im Team diesen Stand schon, zum Beispiel über GitHub?Wer ihn nicht im eigenen Ordner hat, kann danach keinen Agenten mehr starten.');
+  expect(button('Ja, für alle freigeben')?.disabled).toBe(true);
+  await press('Abbrechen');
+  expect(studio.shareTeamProjectState).not.toHaveBeenCalled();
+  expect(said()).toContain('Neue Läufe starten noch vom alten Stand.');
+  await press('Für alle freigeben'); await press('Ja, für alle freigeben');
   expect(studio.shareTeamProjectState).toHaveBeenCalledExactlyOnceWith({ ...scope, commit: commit('c') });
   expect(said()).toContain('Neue Läufe starten jetzt von diesem Stand.'); expect(button('Für alle freigeben')).toBeUndefined();
+});
+
+it('keeps the question open when the new state could not be shared', async () => {
+  studio.openTeamResult!.mockResolvedValue(look({ adopted: true, test: null }));
+  studio.shareTeamProjectState!.mockRejectedValueOnce(failure('Der Teamserver ist nicht erreichbar.'));
+  await show(); await press('Für alle freigeben'); await press('Ja, für alle freigeben');
+  expect(host.querySelector('.inline-error')?.textContent).toBe('Der Teamserver ist nicht erreichbar.');
+  await press('Ja, für alle freigeben');
+  expect(said()).toContain('Neue Läufe starten jetzt von diesem Stand.');
 });
 
 it('says where the card stands now', async () => {
