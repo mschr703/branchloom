@@ -87,7 +87,11 @@
 .card-drawer .drawer-divider:has(+ .dev-account-panel) { display: none; }
 .card-drawer .card-start-options + .card-memory-picker { margin-top: -13px; }
 .card-drawer :is(input, select, textarea) { font-weight: 400; }
-.card-drawer .card-part > .card-dev-env:first-child { padding-top: 0; border-top: 0; }
+.card-drawer .card-part > .card-page-tests:first-child > .card-dev-env, .card-drawer .card-page-tests.card-detail-group > .card-dev-env { padding-top: 0; border-top: 0; }
+:root[data-theme] .card-drawer .card-page-tests > .drawer-divider { margin: 18px 0; }
+.card-drawer .card-page-tests.card-detail-group > :last-child { padding-bottom: 14px; }
+/* The group below draws the line between them. */
+.card-drawer .card-page-tests.card-detail-group { margin-bottom: -14px; border-bottom: 0; }
 :root[data-theme] .card-drawer .card-run .terminal-empty { min-height: 0; padding: 0; border: 0; background: none; color: var(--muted); font-size: 13px; text-align: left; place-items: start; }
 /* Closed parts look alike, whichever panel they come from. */
 .card-drawer .agent-handoff { margin: 0; border-width: 1px 0; border-radius: 0; background: none; }

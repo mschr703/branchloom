@@ -68,6 +68,7 @@ import { ParallelRunPanel } from './ParallelRunPanel';
 import type { CardRunGate } from '../../shared/parallel-runs';
 import type { CardCriterionEvidenceKind } from '../../shared/card-acceptance';
 import { CardProjectTest } from './CardProjectTest';
+import { CardPageTests } from './CardPageTests';
 import { CardQaPanel } from './CardQaPanel';
 import { CardBugReplayPanel } from './CardBugReplayPanel';
 import { PrDraftPanel } from './PrDraftPanel';
@@ -847,10 +848,12 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
           { id: 'test', label: s('test'), icon: FlaskConical, content: <div className="card-part">
         {shownPart === 'test' && typeof window.studio?.designCheck === 'function' && <CardProjectTest key={`test-${card.id}`} projectId={card.projectId} cardId={card.id}
           stamp={[card.updatedAt, card.completedAt, sessions[0]?.id, sessions[0]?.state].join()} shared={Boolean(snapshot.team) || workspaceId !== null} archived={Boolean(card.archivedAt)} />}
+        <CardPageTests key={`page-tests-${card.id}`} projectId={card.projectId} asked={criterionQaFocus ?? focusQaReport} running={Boolean(preview.runId || (previewAt?.cardId === card.id && previewAt.url))}>
         <CardDevEnvironmentPanel key={`dev-env-${card.id}`} cardId={card.id} projectId={card.projectId} archived={Boolean(card.archivedAt)} startedRunId={preview.runId} onOpenBrowser={preview.show} onAddress={url => setPreviewAt({ cardId: card.id, url })} />
         <div className="drawer-divider" />
         <CardQaPanel key={`qa-${card.id}`} card={card} previewUrl={previewAt?.cardId === card.id ? previewAt.url : null} onOpenDesignOverview={onOpenDesignOverview}
           onCheckDesign={id => { openPart('details'); setDirectDesign({ id, cardId: card.id, token: Date.now() }); }} focusReport={criterionQaFocus ?? focusQaReport} />
+        </CardPageTests>
         <div className="card-detail-groups card-test-more">
         <CardBugReplayPanel key={`bug-replay-${card.id}`} cardId={card.id} archived={Boolean(card.archivedAt)} sectionRef={bugReplayRef}
           localCard={workspaceId === null ? card : undefined} unsaved={workspaceId === null && unsavedCard} />

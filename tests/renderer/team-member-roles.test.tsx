@@ -8,7 +8,7 @@ import type { HostedTeamMember } from '../../src/main/team-local-service';
 import type { LanguagePreference } from '../../src/renderer/language';
 import { AccountActions } from '../../src/renderer/components/AccountEntry';
 import { TeamMemberOverview, TeamMemberRoleControl } from '../../src/renderer/components/TeamWorkspaceView';
-import { TeamProjectRights } from '../../src/renderer/components/TeamProjectRights';
+import { TeamProjectRights, type ProjectGrant } from '../../src/renderer/components/TeamProjectRights';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
 
 const right = { projectAccess: 'edit' as const, canStartAgent: false, canManageTask: false, canEditDraft: true, roleRevision: 3 };
@@ -187,4 +187,46 @@ it('offers a planning member on the own host only the right that works there', a
   expect(host.textContent).toContain('Agentenstarts bleiben gesperrt');
   await render(rights({ ...member, planningOnly: undefined }));
   expect(names()).toHaveLength(3);
+});
+
+it('shows every project right as one switch and explains it before it is given', async () => {
+  const { host, render } = await mount();
+  const member: HostedTeamMember = { id: 'dev', workspaceId: 'ws', displayName: 'Cem', role: 'developer', roleRevision: 4,
+    revokedAt: null, projectAccess: null, extraCapabilities: ['share_result'] };
+  const onGrant = vi.fn(), onReview = vi.fn();
+  const show = (value: HostedTeamMember, right: ProjectGrant | null, busy = false) => render(<TeamProjectRights member={value} defaultAccess="edit" busy={busy}
+    onAccess={vi.fn()} onGrant={onGrant} review={right && { memberId: 'dev', roleRevision: 4, right }} onReview={onReview} />);
+  const switches = () => [...host.querySelectorAll<HTMLButtonElement>('.team-workspace-extra-right [role=switch]')];
+  const press = (button: HTMLButtonElement) => act(async () => button.click());
+
+  await show(member, null);
+  expect(switches().map(item => [item.getAttribute('aria-label'), item.getAttribute('aria-checked')])).toEqual([
+    ['Aufgabensteuerung: Cem', 'false'], ['Agenten starten: Cem', 'false'], ['Ergebnisweitergabe: Cem', 'true']]);
+  expect(host.querySelectorAll('.team-workspace-extra-right p')).toHaveLength(0);
+
+  // Turning on only asks. Turning off applies at once, as before.
+  await press(switches()[1]!);
+  expect(onReview).toHaveBeenLastCalledWith({ memberId: 'dev', roleRevision: 4, right: 'start_agent' });
+  expect(onGrant).not.toHaveBeenCalled();
+  await press(switches()[2]!);
+  expect(onGrant).toHaveBeenCalledExactlyOnceWith('share_result', false);
+
+  await show(member, 'start_agent');
+  const [, asked] = [...host.querySelectorAll('.team-workspace-extra-right')];
+  expect(asked!.querySelector('p')?.textContent).toContain('auch deinen lokalen Agenten starten');
+  expect(switches()[1]!.getAttribute('aria-checked')).toBe('false');
+  expect(host.querySelectorAll('.team-workspace-confirm')).toHaveLength(1);
+  await press(asked!.querySelector<HTMLButtonElement>('.team-workspace-confirm button')!);
+  expect(onGrant).toHaveBeenLastCalledWith('start_agent', true);
+  // The switch takes the question back as well.
+  await press(switches()[1]!);
+  expect(onReview).toHaveBeenLastCalledWith(null);
+  expect(onGrant).toHaveBeenCalledTimes(2);
+
+  await show(member, 'start_agent', true);
+  expect([...host.querySelectorAll<HTMLButtonElement>('.team-workspace-extra-right button')].every(({ disabled }) => disabled)).toBe(true);
+
+  await show({ ...member, role: 'admin' }, null);
+  expect(switches()).toHaveLength(0);
+  expect([...host.querySelectorAll('.team-workspace-extra-right small')].map(({ textContent }) => textContent)).toEqual(Array(3).fill('In der Admin-Rolle enthalten.'));
 });

@@ -146,7 +146,7 @@ export function setPhaseRules(store: StudioStore, input: { projectId: string; co
 
 const unstarted = 'SELECT session_id FROM local_unstarted_sessions';
 /** A run on the device of a member counts once that device took the card. A lapsed reservation never ran. */
-const taken = (run: string) => `${run}.state NOT IN ('cancelled','expired') AND (${run}.state <> 'reserved' OR ${run}.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now'))`;
+export const taken = (run: string) => `${run}.state NOT IN ('cancelled','expired') AND (${run}.state <> 'reserved' OR ${run}.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now'))`;
 /** The last run of card c since its arrival e, on this device or on the one of a member. */
 const lastRun = `SELECT id FROM (
     SELECT s.id, s.started_at AS at, s.rowid AS seq FROM sessions s WHERE s.card_id = c.id AND s.id NOT IN (${unstarted}) AND (e.id IS NULL OR s.started_at >= e.recorded_at)

@@ -5,6 +5,7 @@ import { heldManagerCards, leftManagerCards } from './manager-action-store';
 import { waitingCards, workflowLeaves } from './phase-rules';
 import { openQueueHolds, returnedQueueRuns } from './queue-holds';
 import { limitedQueues, limitedWorkflows } from './usage-limit-route';
+import { finishedRuns } from './finished-runs';
 import { waitingAgentRequests } from './team-agent-requests';
 import { waitingResults } from './team-member-results';
 import { undecidedLimits } from './usage-limit-wait';
@@ -70,6 +71,10 @@ export function globalInboxItems(store: StudioStore, input: GlobalInboxQuery = {
       'Sieh dir das Ergebnis an und schieb die Karte weiter.', f.recorded_at, NULL
     FROM flows f JOIN cards c ON c.id = f.finished_card AND c.archived_at IS NULL
     WHERE f.category = 'manual' AND c.id NOT IN (SELECT card_id FROM (${leftManagerCards}))
+    UNION ALL
+    SELECT 'look:' || json_extract(run.value, '$.sessionId'), 'look', 'review', p.id, p.name, c.id, substr(c.title, 1, 160),
+      'Der Agent ist fertig. Sieh dir das Ergebnis an.', json_extract(run.value, '$.at'), NULL
+    FROM json_each(?) run JOIN cards c ON c.id = json_extract(run.value, '$.cardId') JOIN projects p ON p.id = c.project_id
     UNION ALL
     SELECT 'workflow:' || w.id, 'workflow', 'review', p.id, p.name, w.id, substr(w.name, 1, 160), substr(hold.reason, 1, 300), hold.held_at, NULL
     FROM (${openQueueHolds}) hold JOIN workflows w ON w.id = hold.workflow_id AND w.state = 'done' JOIN projects p ON p.id = w.project_id
@@ -166,7 +171,7 @@ export function globalInboxItems(store: StudioStore, input: GlobalInboxQuery = {
   WHERE (? = '' OR instr(review_search_fold(project_name), ?) > 0 OR instr(review_search_fold(title), ?) > 0 OR instr(review_search_fold(detail), ?) > 0)
     AND (? = 'all' OR category = ?)
     ${active}
-  ORDER BY recorded_at DESC, id DESC LIMIT ? OFFSET ?`).all(query, query, query, query, category, category, PAGE_SIZE + 1, offset) as Row[];
+  ORDER BY recorded_at DESC, id DESC LIMIT ? OFFSET ?`).all(JSON.stringify(finishedRuns(store.db)), query, query, query, query, category, category, PAGE_SIZE + 1, offset) as Row[];
   return {
     items: rows.slice(0, PAGE_SIZE).map((row) => ({
       id: row.id, kind: row.kind, category: row.category,

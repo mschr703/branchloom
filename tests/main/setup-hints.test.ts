@@ -198,3 +198,18 @@ it('refuses a choice it cannot read', () => {
   for (const wrong of [null, {}, { projectId: '', kind: 'studio', how: 'dismissed' }, { projectId: 'p', kind: 'other', how: 'dismissed' }, { projectId: 'p', kind: 'studio', how: 'later' }])
     expect(() => settleSetupHint(f.store.db, wrong as never)).toThrow('Invalid');
 });
+
+it('knows a Roblox project by the chosen game or by what proves one, also after the hint was dismissed', async () => {
+  const f = fixture({ installed: false });
+  expect(await f.hints.robloxProject(f.project.id)).toBe(false);
+  expect(await f.hints.robloxProject('unknown')).toBe(false);
+  f.settle('studio');
+  writeFileSync(join(f.path, 'Garden.rbxl'), '');
+  expect(await f.hints.robloxProject(f.project.id)).toBe(true);
+
+  const chosen = fixture();
+  setProjectStudio(chosen.store.db, { projectId: chosen.project.id, shared: false, place: { key: 'id:1', name: 'Garten' } });
+  expect(await chosen.hints.robloxProject(chosen.project.id)).toBe(true);
+  const named = fixture({ name: 'Mein Roblox-Spiel' });
+  expect(await named.hints.robloxProject(named.project.id)).toBe(true);
+});

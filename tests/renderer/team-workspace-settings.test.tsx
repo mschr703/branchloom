@@ -273,10 +273,10 @@ it.each([
   const selectAccess = panel.querySelector('select')!;
   expect(selectAccess.selectedOptions[0]?.textContent).toBe(label);
   expect(panel.textContent?.includes('erst bei vollem Projektzugang')).toBe(defaultMemberAccess !== 'edit');
+  await click('Agenten starten');
   expect(panel.textContent).toContain('Spaltenwechsel auch deinen lokalen Agenten starten');
-  await click('Agenten starten erlauben');
   expect(panel.textContent).toContain('Agentenstart bestätigen');
-  await click('Aufgabensteuerung erlauben');
+  await click('Aufgabensteuerung');
   expect(panel.textContent).not.toContain('Agentenstart bestätigen');
   expect(panel.textContent).toContain('Aufgabensteuerung bestätigen');
   await select(selectAccess, 'edit');
@@ -299,7 +299,7 @@ it('does not present a retained project override as an inherited choice after de
   const current = panel.querySelector('select')!.selectedOptions[0]!;
   expect(current.disabled).toBe(true);
   expect(current.textContent).toContain('Rolle „Ansicht“');
-  expect(panel.textContent).not.toContain('Ergebnisweitergabe erlauben');
+  expect(panel.textContent).not.toContain('Ergebnisweitergabe');
 });
 
 it('keeps local project access and each confirmed capability or revocation in the rights dialog', async () => {
@@ -320,9 +320,9 @@ it('keeps local project access and each confirmed capability or revocation in th
   expect(setProjectAccess).toHaveBeenCalledWith({ projectId: 'project', memberId: 'colleague', access: 'read' });
   expect(rights.textContent).toContain('erst bei vollem Projektzugang');
   const grants = [
-    ['Aufgabensteuerung erlauben', 'Aufgabensteuerung bestätigen', 'manage_task'],
-    ['Agenten starten erlauben', 'Agentenstart bestätigen', 'start_agent'],
-    ['Ergebnisweitergabe erlauben', 'Weitergabe bestätigen', 'share_result'],
+    ['Aufgabensteuerung', 'Aufgabensteuerung bestätigen', 'manage_task'],
+    ['Agenten starten', 'Agentenstart bestätigen', 'start_agent'],
+    ['Ergebnisweitergabe', 'Weitergabe bestätigen', 'share_result'],
   ] as const;
   for (const [index, [grant, confirm, capability]] of grants.entries()) {
     await click(grant);

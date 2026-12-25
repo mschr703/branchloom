@@ -12,7 +12,7 @@ export function FinishedCards({ cards, onOpen }: { cards: readonly { id: string;
   const shown = all ? cards : cards.slice(0, 5);
   return <section className="decision-finished" aria-label={t('Fertig, wartet auf dich')}>
     <h3 data-glide>{t('Fertig, wartet auf dich')} <span>{cards.length}</span></h3>
-    <p data-glide>{t('Sieh dir das Ergebnis an und schieb die Karte weiter. Dann ist sie hier weg.')}</p>
+    <p data-glide>{t('Sieh dir das Ergebnis an. Sobald du es übernimmst oder die Karte abschließt, ist sie hier weg.')}</p>
     <ul>{shown.map((card) => <li data-glide key={card.id}><button type="button" onClick={() => onOpen(card.id)}>
       <CircleCheck className="decision-icon" size={17} aria-hidden="true" /><strong>{card.title}</strong><span>{card.place}</span>
       {card.at && <time dateTime={card.at}>{t.date(card.at, { dateStyle: 'medium', timeStyle: 'short' })}</time>}

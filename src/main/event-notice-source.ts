@@ -60,7 +60,7 @@ export function noticeSources(store: StudioStore, kind: EventKind, since: string
         'c.id IN (SELECT value FROM json_each(?))', JSON.stringify([...free.keys()])).map((row) => card({ ...row, at: free.get(row.cardId)! }, `free:${row.id}`));
     }
     case 'done':
-      return read(run('s.ended_at'), runs, "s.state = 'exited' AND s.ended_at >= ?", since).map((row) => card(row, `done:${row.id}`));
+      return read(run('s.ended_at'), runs, "s.state = 'exited' AND s.ended_at >= ?", since).map((row) => card(row, `done:${row.id}`, 'card', `look:${row.id}`));
     case 'silent':
       return read(run('COALESCE(s.last_output_at, s.started_at)'), runs, `s.state = 'running' AND COALESCE(s.last_output_at, s.started_at) <= ?
         AND NOT EXISTS (SELECT 1 FROM agent_questions q WHERE q.session_id = s.id AND q.delivery = 'open' AND q.answer_id IS NULL)`,

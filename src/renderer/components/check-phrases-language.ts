@@ -102,6 +102,7 @@ export const checkText = phraseBook({
   'Vorschau läuft': ['Preview is running', 'L’aperçu est en marche', '预览正在运行', 'Предпросмотр запущен'],
   'Starte zuerst die Vorschau.': ['Start the preview first.', 'Lancez d’abord l’aperçu.', '请先启动预览。', 'Сначала запустите предпросмотр.'],
   'Nur für die Vorschau dieser Karte.': ['Only for this card’s preview.', 'Uniquement pour l’aperçu de cette carte.', '仅用于此卡片的预览。', 'Только для предпросмотра этой карточки.'],
+  'Webseite testen': ['Test a website', 'Tester un site web', '测试网站', 'Проверить сайт'],
   'Seite prüfen': ['Check page', 'Vérifier une page', '检查页面', 'Проверить страницу'],
   'Öffnet die Seite einmal in einem frischen Browser, macht ein Bild und meldet Fehler.': ['Opens the page once in a fresh browser, takes a picture and reports errors.', 'Ouvre la page une fois dans un navigateur vierge, prend une image et signale les erreurs.', '在全新的浏览器中打开一次页面，截图并报告错误。', 'Один раз открывает страницу в чистом браузере, делает снимок и сообщает об ошибках.'],
   Adresse: ['Address', 'Adresse', '地址', 'Адрес'],

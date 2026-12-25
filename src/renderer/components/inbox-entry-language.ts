@@ -33,6 +33,7 @@ const entryText = phraseBook({
   'Diagnose nicht lesbar.': ['The diagnosis cannot be read.', 'Le diagnostic est illisible.', '无法读取诊断信息。', 'Не удаётся прочитать диагностику.'],
   'Keine Details gespeichert.': ['No details were saved.', 'Aucun détail enregistré.', '未保存详细信息。', 'Подробности не сохранены.'],
   // Written by branchloom alone
+  'Der Agent ist fertig. Sieh dir das Ergebnis an.': ['The agent is done. Look at the result.', 'L’agent a terminé. Regardez le résultat.', '智能体已完成。请查看结果。', 'Агент закончил. Посмотрите результат.'],
   'Sieh dir das Ergebnis an und schieb die Karte weiter.': ['Look at the result and move the card on.', 'Regardez le résultat et avancez la carte.', '查看结果并移动卡片。', 'Посмотрите результат и передвиньте карточку.'],
   'Automatik pausiert': ['Autopilot paused', 'Automatique en pause', '自动处理已暂停', 'Автоматика на паузе'],
   'Schalte sie am Board wieder ein, wenn es weitergehen soll.': ['Switch it back on at the board when work should go on.', 'Réactivez-la sur le tableau quand le travail doit continuer.', '需要继续时，请在看板上重新开启。', 'Включите её снова на доске, когда работу нужно продолжить.'],

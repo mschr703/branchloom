@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { DecisionInbox, ReviewInboxList } from '../../src/renderer/components/DecisionInbox';
 import { decisionItems, filterDecisionItems } from '../../src/renderer/decision-inbox';
+import { decisionNavigationStatus } from '../../src/renderer/decision-navigation';
 import type { ProjectSnapshot, Workflow } from '../../src/shared/types';
 
 const date = '2026-01-01T10:00:00.000Z';
@@ -98,6 +99,20 @@ describe('decision inbox', () => {
     expect(html.match(/<li /g)).toHaveLength(5);
     expect(html).toContain('2 weitere zeigen');
     expect(html).not.toContain('decision-list');
+  });
+
+  it('lists an own finished run beside the finished cards of the queue, the newest first, and counts it', () => {
+    const steps = [approval.steps[0]!, { ...approval.steps[0]!, id: 'look', agentId: null, requireApproval: false }];
+    const done = { ...approval, id: 'route', steps, currentStep: 1, pauseReason: 'manual' as const };
+    const own = { ...snapshot, queue: { ...snapshot.queue, state: 'off' as const }, workflows: [done], cards: [...snapshot.cards, { ...snapshot.cards[0]!, id: 'gate', title: 'Tor bauen' }],
+      finishedRuns: { gate: { sessionId: 'run', at: '2026-01-01T11:00:00.000Z' }, gone: { sessionId: 'old', at: date } } };
+    expect(decisionItems(own)).toEqual([
+      expect.objectContaining({ id: 'look:run', kind: 'look', category: 'review', title: 'Tor bauen', cardId: 'gate', sessionId: 'run', workflowId: null, context: 'Planning', updatedAt: '2026-01-01T11:00:00.000Z' }),
+      expect.objectContaining({ id: 'look:route', title: 'Karte prüfen' })]);
+    expect(decisionNavigationStatus(own, 'project', { projectId: 'project', reviewCount: 0, questionCount: 0, hasMore: false })?.count).toBe(2);
+    const html = renderToStaticMarkup(createElement(DecisionInbox, { snapshot: own, onOpenWorkflow: () => undefined, onOpenQueue: () => undefined } as never));
+    expect(html).toContain('Fertig, wartet auf dich <span>2</span>');
+    expect(html.indexOf('Tor bauen')).toBeLessThan(html.indexOf('Karte prüfen'));
   });
 
   it('filters by saved reason and searchable card context without changing decisions', () => {

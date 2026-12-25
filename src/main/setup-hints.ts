@@ -126,6 +126,13 @@ export class SetupHints {
     return found;
   }
 
+  /** A project on this device whose work is a Roblox game, by the game chosen for its cards or by what proves one. */
+  async robloxProject(projectId: string): Promise<boolean> {
+    if (studioPlace(this.store.db, projectId)) return true;
+    const facts = await this.facts({ projectId });
+    return facts !== null && await this.game(projectId, facts, false) !== null;
+  }
+
   private async facts({ projectId, workspaceId, memberId }: SetupHintScope): Promise<Facts | null> {
     if (workspaceId && memberId) return this.services.team({ projectId, workspaceId, memberId }).catch(() => null);
     const project = this.store.db.prepare('SELECT name, path FROM projects WHERE id = ?').get(projectId) as { name: string; path: string } | undefined;

@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CardDevEnvironmentPanel } from '../../src/renderer/components/CardDevEnvironmentPanel';
 import { CardQaPanel } from '../../src/renderer/components/CardQaPanel';
+import { CardPageTests } from '../../src/renderer/components/CardPageTests';
 import type { CardDevEnvironment, DevEnvironmentProfile } from '../../src/shared/dev-environment';
 import type { Card } from '../../src/shared/types';
 
@@ -77,4 +78,47 @@ it('puts the address of the running preview into the page check and leaves a typ
   start.mockImplementationOnce(async () => (run = ready(4300)));
   await press('Vorschau starten');
   expect(field().value).toBe('http://127.0.0.1:9000/');
+});
+
+describe('in a project for Roblox', () => {
+  const part = () => host.querySelector<HTMLDetailsElement>('.card-page-tests')!;
+  const summary = () => part().querySelector<HTMLElement>(':scope > summary')!;
+  const show = async (roblox: boolean | Error, more: { asked?: object; running?: boolean } = {}) => {
+    const robloxProject = vi.fn(async () => { if (roblox instanceof Error) throw roblox; return roblox; });
+    Object.assign(window.studio, { robloxProject });
+    await act(async () => root.render(<CardPageTests key={String(roblox)} projectId="project" {...more}><p>Seite</p></CardPageTests>));
+    return robloxProject;
+  };
+
+  it('keeps the tests of a website folded behind one line', async () => {
+    expect(await show(true)).toHaveBeenCalledExactlyOnceWith('project');
+    expect(part().open).toBe(false);
+    expect(summary().hidden).toBe(false);
+    expect(summary().textContent).toBe('Webseite testen');
+    await act(async () => summary().click());
+    expect(part().open).toBe(true);
+    await act(async () => summary().click());
+    expect(part().open).toBe(false);
+  });
+
+  it('opens them for a report, a running preview and a project that has a start command', async () => {
+    await show(true);
+    await show(true, { asked: {} });
+    expect(part().open).toBe(true);
+    await act(async () => root.render(null));
+    await show(true, { running: true });
+    expect(part().open).toBe(true);
+    await act(async () => root.render(null));
+    profile = { ...command, updatedAt: '', fingerprint: 'f' };
+    await show(true);
+    expect(part().open).toBe(true);
+  });
+
+  it('shows them as before everywhere else, also when nobody could say what the project is', async () => {
+    for (const answer of [false, new Error('gone')]) {
+      await show(answer);
+      expect(part().open).toBe(true);
+      expect(summary().hidden).toBe(true);
+    }
+  });
 });

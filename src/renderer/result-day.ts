@@ -32,6 +32,7 @@ const settled = ({ completedAt, row: { item } }: ResultCard) => !!completedAt &&
 /** The run ended with a question, and nobody has decided about its work since. */
 export const asksTeam = ({ facts, stage }: Pick<ResultCard, 'facts' | 'stage'>) => stage === 'ended' && !facts.handedOver && !!cardOutcome(facts, stage).question;
 
+/** `src/main/finished-runs.ts` asks the same in SQL for the finished runs of this device. */
 export function dayGroup(row: ActivityRow, card: ResultCard | undefined, me: string | undefined): DayGroup | null {
   const { item } = row;
   if (!card) return row.question || item.stuck ? 'needs' : 'running';

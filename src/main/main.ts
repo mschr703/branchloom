@@ -2090,6 +2090,7 @@ function installIpc(): void {
     team: scope => teamSetupFacts(scope, teamRemoteClient, input => agentSetup.read(input)),
   });
   deviceManager.missingSettings = scope => setupHints.missing(scope);
+  bind('robloxProject', (projectId: string) => setupHints.robloxProject(projectId));
   bind('setupHints', (scope: Parameters<StudioAPI['setupHints']>[0]) => setupHints.open(scope));
   bind('settleSetupHint', (input: Parameters<StudioAPI['settleSetupHint']>[0]) => { settleSetupHint(db.db, input); setupChanged(); });
   bind('chooseAgentProgram', async () => {

@@ -551,6 +551,7 @@ const studio: StudioAPI = {
     ipcRenderer.on('studio:setup-hints', listener);
     return () => ipcRenderer.removeListener('studio:setup-hints', listener);
   },
+  robloxProject: (projectId) => invoke('robloxProject', projectId),
   projectStudio: (input) => invoke('projectStudio', input),
   setProjectStudio: (input) => invoke('setProjectStudio', input),
   cardStudio: (input) => invoke('cardStudio', input),

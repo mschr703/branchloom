@@ -40,7 +40,7 @@ function finish() {
 
 describe('event notices in the desktop app', () => {
   it('shows a silent notification, plays its own sound in the window and opens the card after a click', () => {
-    const cardId = finish();
+    const cardId = finish(), session = store.latestSession(cardId)!.id;
     expect(system.shown[0]!.options).toEqual({ title: 'Agent run finished', body: 'Open Branchloom to see it.', silent: true });
     expect(page.webContents.send.mock.calls).toEqual([['studio:event-notice', { sound: 'bell', volume: 60 }]]);
     system.shown[0]!.emit('show');
@@ -49,7 +49,7 @@ describe('event notices in the desktop app', () => {
     system.shown[0]!.emit('click');
     expect(page.restore).toHaveBeenCalledOnce(); expect(page.show).toHaveBeenCalledOnce(); expect(page.focus).toHaveBeenCalledOnce();
     expect(page.webContents.send).toHaveBeenLastCalledWith('studio:open-event-notice',
-      { kind: 'card', id: `card:${cardId}`, projectId: project, sourceId: cardId });
+      { kind: 'card', id: `look:${session}`, projectId: project, sourceId: cardId });
   });
 
   it('reports a notification the system refused or does not support', () => {

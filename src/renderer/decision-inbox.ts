@@ -71,6 +71,11 @@ export function decisionItems(snapshot: ProjectSnapshot, language: LanguagePrefe
     return card && !card.archivedAt ? [{ id: `look:${workflow.id}`, kind: 'look', category: 'review', title: card.title, reason: '',
       context: columns.get(card.columnId)?.name ?? null, nextAction: '', updatedAt: workflow.updatedAt, workflowId: workflow.id, sessionId: null, cardId: card.id }] : [];
   });
+  const own = Object.entries(snapshot.finishedRuns ?? {}).sort(([, a], [, b]) => b.at.localeCompare(a.at)).flatMap(([cardId, { sessionId, at }]): DecisionItem[] => {
+    const card = cards.get(cardId);
+    return card ? [{ id: `look:${sessionId}`, kind: 'look', category: 'review', title: card.title, reason: '',
+      context: columns.get(card.columnId)?.name ?? null, nextAction: '', updatedAt: at, workflowId: null, sessionId, cardId }] : [];
+  });
   const workflows = open.filter((workflow) => !finishedCard(workflow))
     .map((workflow): DecisionItem => {
       const step = workflow.steps[workflow.currentStep];
@@ -140,7 +145,8 @@ export function decisionItems(snapshot: ProjectSnapshot, language: LanguagePrefe
       context: [usageLimitCopy(language).reached, agents.get(session.agentId)?.name].filter(Boolean).join(' · '),
       nextAction: limitReason(language, wait), updatedAt: wait.reachedAt, workflowId: null, sessionId: session.id, cardId: card.id }] : [];
   });
-  const others = [...interruptions, ...limits, ...waiting, ...byManager, ...gaps, ...workflows, ...finished.filter(item => !snapshot.managerGaps?.[item.cardId!])];
+  const others = [...interruptions, ...limits, ...waiting, ...byManager, ...gaps, ...workflows,
+    ...[...finished.filter(item => !snapshot.managerGaps?.[item.cardId!]), ...own].sort((a, b) => b.updatedAt!.localeCompare(a.updatedAt!))];
   if (snapshot.queue.state !== 'paused') return others;
   const taken = queueWorkflowIds(snapshot.queue).flatMap((id) => snapshot.workflows.find((workflow) => workflow.id === id) ?? []);
   if (taken.some((workflow) => workflow.limitWait) && queueStoppedAtLimit(snapshot.queue.pauseReason)) return others;

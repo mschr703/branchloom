@@ -326,7 +326,6 @@ const labels = {
   noEntry: { de: 'kein Zugang', en: 'no access', fr: 'aucun accès', 'zh-CN': '无权访问', ru: 'нет доступа' },
   readOnlyLabel: { de: 'nur lesen', en: 'read only', fr: 'lecture seule', 'zh-CN': '只读', ru: 'только чтение' },
   inherit: { de: 'Teamrolle übernehmen', en: 'use team role', fr: 'reprendre le rôle d’équipe', 'zh-CN': '使用团队角色', ru: 'использовать роль в команде' },
-  removeGrant: { de: 'Zusatzrecht entfernen', en: 'Remove extra permission', fr: 'Retirer le droit supplémentaire', 'zh-CN': '移除额外权限', ru: 'Снять дополнительное право' },
   confirmTasks: { de: 'Aufgabensteuerung bestätigen', en: 'Confirm task management', fr: 'Confirmer la gestion des tâches', 'zh-CN': '确认任务管理权限', ru: 'Подтвердить управление задачами' },
   tasksHint: {
     de: 'Erlaubt, Karten zu verschieben und die Priorität zu ändern. Planfreigaben und das Übernehmen von Code bleiben getrennt.',
@@ -335,7 +334,6 @@ const labels = {
     'zh-CN': '允许移动卡片和更改优先级。计划审批与代码合并仍然分开。',
     ru: 'Можно перемещать карточки и менять приоритет. Утверждение планов и слияние кода остаются отдельными действиями.',
   },
-  removeAgent: { de: 'Agentenstartrecht entfernen', en: 'Remove agent start permission', fr: 'Retirer le droit de lancer des agents', 'zh-CN': '移除智能体启动权限', ru: 'Отозвать право запуска агентов' },
   confirmAgent: {
     de: 'Agentenstart bestätigen',
     en: 'Confirm agent start permission',
@@ -350,7 +348,6 @@ const labels = {
     'zh-CN': '成员可在自己的设备上启动智能体。如果拥有任务管理权限，跨列移动卡片也可能启动你的本地智能体。',
     ru: 'Участник сможет запускать агентов на своём устройстве. С правом управления задачами перенос карточки в другой столбец может запустить и вашего локального агента.',
   },
-  removeShare: { de: 'Weitergaberecht entfernen', en: 'Remove sharing permission', fr: 'Retirer le droit de partage', 'zh-CN': '移除分享权限', ru: 'Отозвать право передачи' },
   confirmShare: { de: 'Weitergabe bestätigen', en: 'Confirm sharing permission', fr: 'Confirmer le partage', 'zh-CN': '确认分享权限', ru: 'Подтвердить передачу' },
   shareHint: {
     de: 'Das Mitglied kann einen geprüften Git-Commit nach Bestätigung an deinen Rechner senden. Du prüfst die Änderungen vor der Übernahme.',
@@ -381,8 +378,6 @@ const labels = {
     ru: 'Для дополнительных прав нужен полный доступ к проекту.',
   },
   included: { de: 'In der Admin-Rolle enthalten.', en: 'Included in the admin role.', fr: 'Inclus dans le rôle administrateur.', 'zh-CN': '管理员角色已包含此权限。', ru: 'Входит в роль администратора.' },
-  forMember: { de: 'für', en: 'for', fr: 'pour', 'zh-CN': '对象', ru: 'для' },
-  allow: { de: 'erlauben', en: 'Allow', fr: 'Autoriser', 'zh-CN': '允许', ru: 'Разрешить' },
   removeTitle: {
     de: '{name} aus dem Team entfernen?',
     en: 'Remove {name} from the team?',

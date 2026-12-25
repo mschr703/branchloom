@@ -75,6 +75,7 @@ import { installPredecessorCode } from './predecessor-code';
 import { installRunHandoffs } from './run-handoff';
 import { installProjectGoals } from './project-goal-store';
 import { installRunProofs, proofCounts } from './run-proof';
+import { finishedRunsByCard } from './finished-runs';
 import { installCodexObservedEvents } from './codex-observed-events';
 import { installQueueAgentReview } from './queue-agent-review';
 import { installBasisReceipts } from './worktree-basis-receipts';
@@ -719,7 +720,7 @@ export class StudioStore {
     const columns = (this.db.prepare('SELECT * FROM columns WHERE project_id = ? ORDER BY position, id').all(projectId) as ColumnRow[]).map(column);
     const rules = projectPhaseRules(this.db, projectId, columns), waits = phaseWaits(this, projectId);
     const shared = Object.entries(phaseRuns(this, projectId)).flatMap(([id, run]) => run?.shared ? [{ id, run }] : []), busy = shared.filter(item => item.run.running).map(item => item.id);
-    const confirmed = stateSources(this.db, projectId), fromManager = managerCards(this.db, projectId), gaps = managerGaps(this.db, projectId), counts = criteriaCounts(this.db, projectId), proofs = proofCounts(this.db, projectId), questions = openQuestionCounts(this.db, projectId);
+    const confirmed = stateSources(this.db, projectId), fromManager = managerCards(this.db, projectId), gaps = managerGaps(this.db, projectId), counts = criteriaCounts(this.db, projectId), proofs = proofCounts(this.db, projectId), questions = openQuestionCounts(this.db, projectId), looks = finishedRunsByCard(this.db, projectId);
     return {
       project: this.project(projectId),
       ...(trash ? { trash } : {}),
@@ -737,6 +738,7 @@ export class StudioStore {
       ...(Object.keys(counts).length ? { criteriaCounts: counts } : {}),
       ...(Object.keys(proofs).length ? { proofCounts: proofs } : {}),
       ...(Object.keys(questions).length ? { cardQuestions: questions } : {}),
+      ...(Object.keys(looks).length ? { finishedRuns: looks } : {}),
       columnOrderRevision: columnOrderRevision(this.db, projectId),
       columns,
       cards: rows.map(card),

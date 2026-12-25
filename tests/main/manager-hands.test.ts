@@ -70,7 +70,8 @@ const builder = () => card.store.agents()[0]!.id;
 const page = (cwd: string) => put(cwd, 'page.css', 'button { color: green }\n');
 const mine = () => card.store.snapshot(card.projectId).managerCards ?? {};
 const latest = () => view().reports[0]!;
-const inbox = () => globalInboxItems(card.store).items;
+/** What the manager asks. The finished run of the card itself waits for the person as well. */
+const inbox = () => globalInboxItems(card.store).items.filter(({ kind }) => kind !== 'look');
 /** What the manager hears in the chat about a card that waits for the person. */
 const needs = (id: string) => localCardStates(card.store, card.store.snapshot(card.projectId)).get(id)?.needs ?? [];
 
@@ -158,6 +159,7 @@ describe('work that misses something', () => {
     card.store.moveCard({ id: card.cardId, columnId: card.store.snapshot(card.projectId).columns.at(-1)!.id, position: 0 });
     card.store.db.prepare('UPDATE card_column_events SET recorded_at = ?').run(new Date(now + 1).toISOString());
     expect(inbox()).toEqual([]);
+    expect(globalInboxItems(card.store).items).toMatchObject([{ kind: 'look', sourceId: card.cardId }]);
   });
 
   it('is corrected up to three times when the manager is on its own', async () => {

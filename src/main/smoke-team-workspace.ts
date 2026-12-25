@@ -799,8 +799,8 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     const rights = member.querySelector('.team-workspace-member-rights');
     if (!(rights instanceof HTMLDetailsElement)) throw new Error('Project rights are unavailable.');
     rights.querySelector('summary').click();
-    const allow = await wait(() => [...rights.querySelectorAll('button')]
-      .find((button) => button.textContent === 'Aufgabensteuerung erlauben' && !button.disabled), 'task grant action');
+    const allow = await wait(() => [...rights.querySelectorAll('button[role="switch"][aria-checked="false"]')]
+      .find((button) => button.textContent === 'Aufgabensteuerung' && !button.disabled), 'task grant action');
     allow.click();
     const confirm = await wait(() => [...rights.querySelectorAll('button')]
       .find((button) => button.textContent === 'Aufgabensteuerung bestätigen'), 'task grant confirmation');
@@ -810,7 +810,7 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
       'persisted task grant');
     await wait(() => [...rights.querySelectorAll('.team-workspace-extra-right')].some((section) =>
       section.querySelector('strong')?.textContent === 'Aufgabensteuerung' &&
-      section.querySelector('button:enabled')?.textContent === 'Zusatzrecht entfernen'), 'visible task grant');
+      section.querySelector('button:enabled')?.getAttribute('aria-checked') === 'true'), 'visible task grant');
     ${closeTeamAccess}
     ${openOwnerDraft(card.id)}
     return true;
