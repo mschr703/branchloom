@@ -1053,7 +1053,12 @@ export interface StudioAPI {
   joinDivergentIntegration(cardId: string): Promise<import('./divergent-integration').DivergentIntegration | null>;
   divergentIntegrationDiff(cardId: string): Promise<import('./divergent-integration').JoinedChange>;
   openDivergentIntegration(cardId: string): Promise<void>;
-  approveIntegration(input: { cardId: string; confirm: boolean;
+  leftIntegrations(cardId: string): Promise<import('./divergent-integration').LeftIntegration[]>;
+  openLeftIntegration(input: { cardId: string; name: string }): Promise<void>;
+  /** Answers `false` if the folder no longer is what the person saw. */
+  removeLeftIntegration(input: { cardId: string; name: string; seen: string }): Promise<boolean>;
+  /** `withoutTest` is the separate answer of a person to a joined result that nobody can test. */
+  approveIntegration(input: { cardId: string; confirm: boolean; withoutTest?: true;
     expectedMember?: import('./integration-queue').ExpectedMemberIntegration }): Promise<IntegrationItem>;
   integrationEvidence(cardId: string): Promise<import('./integration-evidence').IntegrationEvidence>;
   setIntegrationTestScript(input: { projectId: string; scriptName: string }): Promise<string | null>;

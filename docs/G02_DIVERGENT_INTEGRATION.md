@@ -6,12 +6,20 @@ Arbeiten mehrere Agenten zugleich, starten ihre Karten vom selben Projektstand. 
 
 1. **Übernehmen** an der Karte oder unter [Ergebnisse](RESULTS.md). Braucht es eine Zusammenführung, legt Branchloom dafür einen Ordner mit eigenem Branch am aktuellen Projektstand an, holt die Karte dazu und speichert das Ergebnis dort als Commit.
 2. Die Leiste sagt, dass seitdem Neues dazukam. Darunter steht, was zusammen herauskommt: der Vergleich des Ergebnisses mit dem aktuellen Projektstand.
-3. Der eingestellte npm-Test läuft auf genau diesem Ergebnis. **Abbrechen** stoppt ihn. Ist noch kein Skript eingestellt, fragt die Leiste einmal danach. Für zusammengeführte Ergebnisse ist der Test Pflicht.
+3. Der eingestellte npm-Test läuft auf genau diesem Ergebnis. **Abbrechen** stoppt ihn. Ist noch kein Skript eingestellt, die `package.json` nennt aber eines namens `test`, fragt die Leiste einmal danach. Ein vorhandener Test muss bestehen. Hat das Projekt keinen, geht es [ohne Test](#ohne-automatischen-test) weiter.
 4. **Geprüft, jetzt übernehmen** bestätigt Vergleich und Test in einem Klick und schreibt per `git merge --ff-only` ins Projekt.
 
 Jede Karte geht für sich. Eine Karte mit Konflikt oder rotem Test hält keine andere auf. Nur während Git gerade schreibt, wartet die nächste kurz.
 
 Der Commit trägt deine Git-Identität. Ist keine eingerichtet, steht dort Branchloom.
+
+## Ohne automatischen Test
+
+Viele Projekte haben keinen Test, der sich auf Knopfdruck starten lässt, etwa Spiele ohne `package.json`. Ihre zusammengeführten Ergebnisse lassen sich trotzdem übernehmen. Die Leiste warnt dann, dass niemand geprüft hat, ob beide Stände zusammen laufen. **Ordner öffnen** führt zum fertigen Ergebnis, damit du es vorher ausprobieren kannst. **Ohne Test übernehmen** ist die eigene Bestätigung dafür. Sie gilt nur für diese Karte und diesen Stand.
+
+- Nennt die `package.json` nur andere Skripte, macht **Test eintragen** eines davon zum Test des Projekts.
+- Ist ein Test eingestellt oder für diesen Stand schon einer durchgefallen, gibt es diesen Weg nicht.
+- Von selbst übernimmt Branchloom nichts ohne Test. Für eingereichte Ergebnisse von Mitgliedern bleibt er Pflicht.
 
 ## Konflikt
 
@@ -30,6 +38,7 @@ Kein Agent startet von selbst, und Branchloom hält bei jeder Konfliktstelle an,
 
 - Bis zur Bestätigung bleibt das Projekt unverändert, bei jedem Abbruch und auch nach einem Absturz.
 - **Abbrechen** entfernt den Ordner samt Branch, wenn darin nur steht, was Git selbst aus beiden Commits macht. Hat dort jemand etwas geändert, bleibt beides liegen.
+- Bleibt ein solcher Ordner liegen, nach dem Abbrechen oder nach der Übernahme, steht er danach unter der Leiste der Karte. Sind darin nur Dateien, die Git ignoriert, etwa `node_modules` oder `.env`, nennt sie die Zeile und bietet **Ordner löschen** mit einer zweiten Bestätigung an. Verknüpfungen im Ordner verschwinden dabei, ihr Ziel bleibt. Hat jemand darin gearbeitet, lässt er sich dort nur öffnen.
 - Der Versuch steht in der lokalen SQLite-Datei. Nach einem Neustart macht derselbe Klick dort weiter, wo es stehen blieb. Ein zweiter Ordner für dieselbe Karte entsteht nicht.
 - Kommt vor der Bestätigung im Projekt oder an der Karte ein Commit dazu, gelten Bestätigung und Test nicht mehr. Der nächste Klick auf **Übernehmen** nimmt den neuen Stand dazu und behält, was du schon gelöst hast.
 - **Zusammenführen abbrechen** bringt den Ordner der Karte auf ihren letzten Commit zurück. Hat schon jemand darin gearbeitet, fragt die Leiste vorher. Das bis dahin Gelöste bleibt in Git unter `refs/branchloom/stopped-merges/<Karten-ID>` liegen, dort steht immer der letzte Abbruch. Hat ein Agent im Ordner der Karte einen anderen Ordner verknüpft, verschwindet beim Zusammenführen und beim Abbrechen nur die Verknüpfung. Die Dateien dahinter bleiben, wie sie sind.

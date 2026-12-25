@@ -14,6 +14,7 @@ import { queueAutoQaReceiptMatches } from './queue-auto-qa-proof';
 import { queueDeadlineMatchesActiveStart } from './queue-activations';
 import { queueAgentReviewMatches } from './queue-agent-review';
 import { coordinationForCard, teamCoordinationBlocker } from './team-coordination';
+import { untestedResult } from './untested-result';
 
 interface Row {
   id: number; project_id: string; card_id: string; repository_key: string; target_branch: string;
@@ -427,7 +428,7 @@ export function currentPreparedIntegration(store: StudioStore, cardId: string): 
   return { item: item(row), worktreePath: attempt?.path ?? review.path, repositoryKey: row.repository_key, previewToken: row.preview_token };
 }
 
-function requireBoundEvidence(store: StudioStore, row: Row, reviewRequired = true): void {
+function requireBoundEvidence(store: StudioStore, row: Row, reviewRequired = true, withoutTest = false): void {
   requireRoleChecks(store, row.project_id, row.card_id, row.source_head);
   const review = store.db.prepare('SELECT source_head, target_head, card_fingerprint, transfer_id, manifest_sha256 FROM integration_reviews WHERE item_id = ?')
     .get(row.id) as { source_head: string; target_head: string; card_fingerprint: string;
@@ -445,8 +446,10 @@ function requireBoundEvidence(store: StudioStore, row: Row, reviewRequired = tru
     if (row.source_kind === 'member-transfer') {
       throw new Error('Configure and pass an npm integration test for this member result before merging.');
     }
-    const divergent = store.db.prepare('SELECT item_id FROM divergent_integration_attempts WHERE item_id = ?').get(row.id);
-    if (divergent) throw new Error('Configure and run an npm integration test for this divergent result before merging.');
+    const untested = untestedResult(store, { itemId: row.id, projectId: row.project_id, path: store.project(row.project_id).path,
+      sourceHead: row.source_head, targetHead: row.target_head });
+    if (untested && (untested.script || !withoutTest))
+      throw new Error('Configure and run an npm integration test for this divergent result before merging.');
     return;
   }
   if (!test || test.state !== 'passed' || test.source_head !== row.source_head || test.target_head !== row.target_head
@@ -598,7 +601,7 @@ function requireAutomaticEvidence(store: StudioStore, row: Row): void {
 }
 
 /** Shared durable target slot and ff-only checks for both deliberate policies. */
-function integratePrepared(store: StudioStore, input: { cardId: string; mode: 'manual' | 'automatic';
+function integratePrepared(store: StudioStore, input: { cardId: string; mode: 'manual' | 'automatic'; withoutTest?: boolean;
   expectedMember?: ExpectedMemberIntegration }): IntegrationItem {
   const row = rowForCard(store, input.cardId);
   if (row) assertProjectCanStart(store, row.project_id);
@@ -622,7 +625,7 @@ function integratePrepared(store: StudioStore, input: { cardId: string; mode: 'm
   const attempt = divergentIntegration(store, input.cardId);
   if (!latestSuccessfulRun(store, input.cardId, review.path) || qaFailure(store, input.cardId))
     throw new Error('Card run or browser QA changed since preparation. Prepare again.');
-  requireBoundEvidence(store, row, input.mode !== 'automatic' || !unreviewedQueueIntegrationAuthorized(store, row));
+  requireBoundEvidence(store, row, input.mode !== 'automatic' || !unreviewedQueueIntegrationAuthorized(store, row), input.withoutTest);
   store.db.transaction(() => {
     assertProjectCanStart(store, row.project_id);
     const current = rowForCard(store, input.cardId);
@@ -631,7 +634,7 @@ function integratePrepared(store: StudioStore, input: { cardId: string; mode: 'm
     if (cardFingerprint(store, input.cardId) !== row.card_fingerprint) throw new Error('Card changed since preparation. Prepare again.');
     if (!latestSuccessfulRun(store, input.cardId, review.path) || qaFailure(store, input.cardId))
       throw new Error('Card run or browser QA changed since preparation. Prepare again.');
-    requireBoundEvidence(store, current, input.mode !== 'automatic' || !unreviewedQueueIntegrationAuthorized(store, current));
+    requireBoundEvidence(store, current, input.mode !== 'automatic' || !unreviewedQueueIntegrationAuthorized(store, current), input.withoutTest);
     if (input.mode === 'automatic') requireAutomaticEvidence(store, current);
     const reviewMode = input.mode === 'automatic' && unreviewedQueueIntegrationAuthorized(store, current)
       ? 'queue-unattended' : 'human';
@@ -649,7 +652,7 @@ function integratePrepared(store: StudioStore, input: { cardId: string; mode: 'm
       if (cardFingerprint(store, input.cardId) !== current.card_fingerprint
         || !latestSuccessfulRun(store, input.cardId, review.path) || qaFailure(store, input.cardId))
         throw new Error('Card run or browser QA changed during integration.');
-      requireBoundEvidence(store, current, input.mode !== 'automatic' || !unreviewedQueueIntegrationAuthorized(store, current));
+      requireBoundEvidence(store, current, input.mode !== 'automatic' || !unreviewedQueueIntegrationAuthorized(store, current), input.withoutTest);
       if (input.mode === 'automatic') requireAutomaticEvidence(store, current);
       if (attempt) mergeDivergentIntegration(store, input.cardId, row.source_head, row.target_head);
       else mergeCardWorktree(store, { cardId: input.cardId, previewToken, confirm: true });
@@ -667,10 +670,10 @@ function integratePrepared(store: StudioStore, input: { cardId: string; mode: 'm
 }
 
 /** The UI's explicit one-card merge remains available regardless of project policy. */
-export function approveIntegration(store: StudioStore, input: { cardId: string; confirm: boolean;
+export function approveIntegration(store: StudioStore, input: { cardId: string; confirm: boolean; withoutTest?: true;
   expectedMember?: ExpectedMemberIntegration }): IntegrationItem {
   if (input.confirm !== true) throw new Error('Explicit integration approval is required.');
-  return integratePrepared(store, { cardId: input.cardId, mode: 'manual', expectedMember: input.expectedMember });
+  return integratePrepared(store, { cardId: input.cardId, mode: 'manual', withoutTest: input.withoutTest === true, expectedMember: input.expectedMember });
 }
 
 /** The oldest released card of every target branch goes first. One that cannot go on holds up nobody. Never prepare, run tests, or resolve conflicts here. */

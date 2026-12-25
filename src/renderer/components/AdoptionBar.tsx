@@ -6,6 +6,7 @@ import type { CardMerge } from '../../shared/diff-review';
 import type { JoinedChange } from '../../shared/divergent-integration';
 import { adoptionText } from './adoption-language';
 import { useCheckText } from './check-phrases-language';
+import { LeftIntegrations, leftOf } from './LeftIntegrations';
 import './adoption-bar.css';
 
 type Adoption = ReturnType<typeof useAdoption>;
@@ -46,13 +47,19 @@ export function AdoptionBar({ adoption, language, branch, running, onShowAll, on
     const timer = window.setTimeout(() => setAnswerable(true), READING_TIME);
     return () => window.clearTimeout(timer);
   }, [step]);
+  /** The keyboard was at a button of the bar. The browser takes it away when the next step disables that button, also in one that begins by itself. */
+  const held = useRef(false);
   // The next answer is where the last one was, so the keyboard stays at it.
   useEffect(() => {
+    const active = document.activeElement;
+    // Someone may have gone on somewhere else while Git was at work.
+    const elsewhere = !!active && active !== document.body && !bar.current?.contains(active);
+    if (busy && held.current && !elsewhere) clicked.current = true;
+    held.current = false;
     if (busy || !clicked.current || (asks(step) && !answerable)) return;
     clicked.current = false;
-    // Someone may have gone on somewhere else while Git was at work.
-    const active = document.activeElement;
-    if (active && active !== document.body && !bar.current?.contains(active)) return;
+    if (elsewhere) return;
+    held.current = true;
     // Someone about to stop the test must not hit the confirmation instead.
     if (active?.matches('button:enabled')) return;
     (bar.current?.querySelector<HTMLElement>('button:not(:disabled)') ?? bar.current)?.focus({ preventScroll: true });
@@ -64,6 +71,7 @@ export function AdoptionBar({ adoption, language, branch, running, onShowAll, on
     onClick={() => { clicked.current = true; onClick(); }}>{label}</button>;
   const again = () => void adoption.check();
   const cardFolder = () => void window.studio.openCardWorktree({ projectId: adoption.projectId, cardId: adoption.cardId }).catch(adoption.fail);
+  const joinedFolder = () => void window.studio.openDivergentIntegration(adoption.cardId).catch(adoption.fail);
   const taken = ({ whole, branch: from }: CardMerge) => whole.map(file => t(file.from === 'card' ? 'fromCard' : 'fromBranch', file.path, from));
   /** Edits are all it takes. Many agents may not use Git, and Branchloom does that part itself. */
   const askAgent = (merge: CardMerge) => onDraft?.([t('joinDraft', merge.branch), merge.open.length > 0 && t('joinDraftMarks', merge.branch, merge.open.join(', ')),
@@ -120,12 +128,20 @@ export function AdoptionBar({ adoption, language, branch, running, onShowAll, on
       if (step.output) more = <details className="adoption-more" open><summary>{t('output')}</summary><pre>{step.output}</pre></details>;
       break;
     case 'script':
-      text = t('script'); more = <ScriptForm language={language} onSave={name => { clicked.current = true; void adoption.saveScript(name); }} />;
+      text = t('script'); more = <ScriptForm language={language} first={step.name ?? ''} onSave={name => { clicked.current = true; void adoption.saveScript(name); }} />;
       break;
     case 'confirm':
-      text = <strong>{t('confirm', step.branch)}</strong>;
       warning = adoption.secret && t('secrets', adoption.secret);
       note = [adoption.mergeDiff && t('joined', step.branch), step.script && t('passed', step.script)].filter(Boolean).join(' ');
+      if (step.untested) {
+        // Nothing but the person stands between a joined result and the project here.
+        text = <strong>{t('noTest')}</strong>; alert = true;
+        warning = <>{t('untested')}{warning && <><br />{warning}</>}</>;
+        buttons = <>{main(t('withoutTest'), () => void adoption.adopt(step.branch, true), <GitMerge size={16} aria-hidden />)}
+          {other(t('folder'), adoption.mergeDiff ? joinedFolder : cardFolder)}{step.untested.others && other(t('nameTest'), adoption.nameTest)}</>;
+        break;
+      }
+      text = <strong>{t('confirm', step.branch)}</strong>;
       buttons = main(t('now'), () => void adoption.adopt(step.branch), <GitMerge size={16} aria-hidden />);
       break;
     case 'released':
@@ -139,7 +155,7 @@ export function AdoptionBar({ adoption, language, branch, running, onShowAll, on
       break;
     case 'merge': {
       const { attempt, problem } = step;
-      const folder = attempt.state === 'missing' ? null : other(t('folder'), () => void window.studio.openDivergentIntegration(attempt.cardId).catch(adoption.fail));
+      const folder = attempt.state === 'missing' ? null : other(t('folder'), joinedFolder);
       alert = true;
       if (attempt.conflicts.length && !problem) {
         text = t('conflicts', target ?? '');
@@ -175,7 +191,8 @@ export function AdoptionBar({ adoption, language, branch, running, onShowAll, on
   }
   const leave = inLine || onCancel ? <button type="button" className="text-button" disabled={busy && !['loading', 'testing'].includes(step.kind)} onClick={() => {
     clicked.current = true;
-    if (inLine) void adoption.cancel().then(free => { if (free) onCancel?.(); }); else onCancel?.();
+    // Something may be left that the person has to see before this place closes.
+    if (inLine) void adoption.cancel().then(async free => { if (free && onCancel && !(await leftOf(adoption.cardId)).length) onCancel(); }); else onCancel?.();
   }}>{t(step.kind === 'open' && !onCancel ? 'release' : 'cancel')}</button> : null;
   return <>
     <div className="adoption-bar" ref={bar} role="group" aria-label={t('area')} tabIndex={-1} data-step={step.kind}
@@ -184,12 +201,13 @@ export function AdoptionBar({ adoption, language, branch, running, onShowAll, on
       {(buttons || leave) && <span className="adoption-buttons">{buttons}{step.kind !== 'done' && leave}</span>}
     </div>
     {more}
+    {['open', 'done'].includes(step.kind) && <LeftIntegrations cardId={adoption.cardId} at={step} language={language} onGone={() => bar.current?.focus({ preventScroll: true })} />}
     {adoption.mergeDiff && <MergeDiff change={adoption.mergeDiff} title={t('mergeDiff', target ?? '')} empty={t('noDifference')} large={t('tooLarge')} />}
   </>;
 }
 
-function ScriptForm({ language, onSave }: { language: LanguagePreference; onSave: (name: string) => void }) {
-  const [name, setName] = useState('');
+function ScriptForm({ language, first, onSave }: { language: LanguagePreference; first: string; onSave: (name: string) => void }) {
+  const [name, setName] = useState(first);
   const t = adoptionText(language);
   return <form className="adoption-more adoption-script" onSubmit={event => { event.preventDefault(); if (name.trim()) onSave(name.trim()); }}>
     <label><code>npm run</code><input value={name} maxLength={64} placeholder="test" aria-label={t('script')} onChange={event => setName(event.target.value)} /></label>

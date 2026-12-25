@@ -9,6 +9,7 @@ Im Reiter **Änderungen** steht oben eine Leiste mit genau einem nächsten Schri
 | Fertige Karte | **Übernehmen** merkt sie vor und lässt Git den Stand prüfen. Fehlt noch ein Commit, macht ihn Branchloom |
 | Der Vergleich zeigt nur einen Teil | **Alles zeigen** |
 | Das Projekt verlangt einen Test | Er startet nach **Übernehmen** von selbst. **Abbrechen** stoppt ihn |
+| Zusammengeführt, aber das Projekt hat keinen Test | [**Ohne Test übernehmen**](G02_DIVERGENT_INTEGRATION.md#ohne-automatischen-test) nach einer Warnung |
 | Test nicht bestanden | **Vom Agenten beheben lassen** oder **Test wiederholen** |
 | Alles belegt | **Geprüft, jetzt übernehmen** nennt den Zielbranch und schreibt |
 | Eine Datei lässt sich nicht mitnehmen | Die Leiste nennt sie, **Ordner öffnen** |

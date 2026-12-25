@@ -10,7 +10,7 @@ import { divergentIntegration, joinDivergentIntegration } from '../../src/main/d
 import { finishedWork } from '../../src/main/finished-work';
 import { writeSetting } from '../../src/main/git-defaults';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
-import { attestIntegrationReview } from '../../src/main/integration-evidence';
+import { attestIntegrationReview, integrationEvidence } from '../../src/main/integration-evidence';
 import { approveIntegration, enqueueIntegration, prepareIntegration } from '../../src/main/integration-queue';
 import { reserveCardSession } from '../../src/main/parallel-runs';
 import { setProjectRunPause } from '../../src/main/project-pause';
@@ -99,7 +99,10 @@ describe('merging the project into a card', () => {
     enqueueIntegration(store, cardId);
     expect(prepareIntegration(store, cardId).state).toBe('ready');
     attestIntegrationReview(store, { cardId, confirm: true });
-    expect(approveIntegration(store, { cardId, confirm: true }).state).toBe('integrated');
+    // Both states met in the folder of the card, so it needs the same answer as a result that Branchloom joined.
+    expect(integrationEvidence(store, cardId).untested).toEqual({ script: null, others: false });
+    expect(() => approveIntegration(store, { cardId, confirm: true })).toThrow('Configure and run');
+    expect(approveIntegration(store, { cardId, confirm: true, withoutTest: true }).state).toBe('integrated');
     expect(readFileSync(join(repo, 'prices.txt'), 'utf8')).toBe('a\nboat 50, crab 5\nc\n');
     expect(existsSync(join(repo, 'news.txt'))).toBe(true);
   });

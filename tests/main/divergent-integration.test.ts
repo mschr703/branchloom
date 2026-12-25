@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative } from 'node:path';
 import { StudioStore } from '../../src/main/store';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
 import { advanceAutomaticIntegrations, approveIntegration, enqueueIntegration, prepareIntegration, setIntegrationPolicy, withdrawIntegration } from '../../src/main/integration-queue';
 import { divergentIntegration, divergentIntegrationDiff, finishAttempts, joinDivergentIntegration, sweepAttempts } from '../../src/main/divergent-integration';
+import { leftIntegrationPath, leftIntegrations, removeLeftIntegration } from '../../src/main/left-integration';
 import { attestIntegrationReview, integrationEvidence, runIntegrationTest, setIntegrationTestScript, stopIntegrationTest } from '../../src/main/integration-evidence';
 import { createCardCriterion } from '../../src/main/card-acceptance';
 
@@ -40,13 +41,14 @@ function commit(cwd: string, file: string, body: string): string {
   git(cwd, ['-c', 'user.name=Branchloom Test', '-c', 'user.email=branchloom-test@example.invalid', 'commit', '-qm', 'Synthetic change']);
   return git(cwd, ['rev-parse', 'HEAD']);
 }
-function fixture() {
+const tested = JSON.stringify({ private: true, scripts: { test: 'node -e "process.exit(0)"' } });
+function fixture(packageJson: string | null = tested) {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-divergent-'));
   roots.push(root);
   const repo = join(root, 'repo'); const data = join(root, 'data');
   mkdirSync(repo); mkdirSync(data);
   git(repo, ['init', '-q']);
-  commit(repo, 'package.json', JSON.stringify({ private: true, scripts: { test: 'node -e "process.exit(0)"' } }));
+  if (packageJson !== null) commit(repo, 'package.json', packageJson);
   commit(repo, 'shared.txt', 'base');
   const dbPath = join(data, 'studio.sqlite');
   const store = new StudioStore(dbPath);
@@ -65,8 +67,8 @@ function fixture() {
 
 type World = ReturnType<typeof fixture>;
 /** Card by card, as a person would: both cards ran at the same time, and the first one is in the project already. */
-function diverged(files: { first?: [string, string]; second?: [string, string] } = {}) {
-  const world = fixture();
+function diverged(files: { first?: [string, string]; second?: [string, string]; packageJson?: string | null } = {}) {
+  const world = fixture(files.packageJson);
   const first = world.card('First'), second = world.card('Second');
   const a = world.finish(first.id, ...(files.first ?? ['first.txt', 'first'] as [string, string]));
   const b = world.finish(second.id, ...(files.second ?? ['second.txt', 'second'] as [string, string]));
@@ -419,4 +421,167 @@ describe('stepping back', () => {
       expect(readFileSync(join(repo, 'second.txt'), 'utf8')).toBe('second');
     } finally { open.close(); }
   }, 360_000);
+});
+
+describe('a folder that stays behind', () => {
+  /** Somebody tried the joined state out, which leaves files that Git ignores. */
+  function tried(world: World & { second: { id: string } }) {
+    const { repo, root, store, second } = world, { path, branch } = joinDivergentIntegration(store, second.id)!, elsewhere = join(root, 'elsewhere');
+    writeFileSync(join(repo, '.git', 'info', 'exclude'), 'node_modules\n.env\n');
+    mkdirSync(join(path, 'node_modules', 'some'), { recursive: true }); writeFileSync(join(path, 'node_modules', 'some', 'index.js'), 'x');
+    mkdirSync(elsewhere); writeFileSync(join(elsewhere, 'kept.txt'), 'kept');
+    symlinkSync(elsewhere, join(path, 'node_modules', 'link'), 'junction');
+    writeFileSync(join(path, '.env'), 'SYNTHETIC=1');
+    return { path, branch, name: path.split(/[\\/]/u).at(-1)!, elsewhere };
+  }
+
+  it('is shown after stepping back and goes with what the person saw, but never beyond a link', async () => {
+    for (const files of [{}, conflict]) {
+      const world = diverged(files), { repo, store, second, card, a } = world;
+      try {
+        const { path, branch, name, elsewhere } = tried(world);
+        // Still needed for the answer.
+        expect(leftIntegrations(store, second.id)).toEqual([]);
+        withdrawIntegration(store, second.id); await sweepAttempts(store);
+        expect(existsSync(path)).toBe(true);
+        const [left] = leftIntegrations(store, second.id);
+        expect(left).toMatchObject({ name, ownWork: false, files: ['.env', 'node_modules/'] });
+        expect(leftIntegrationPath(store, { cardId: second.id, name })).toBe(path);
+        expect(leftIntegrations(store, card('Other').id)).toEqual([]);
+        // A file that came later was not part of the answer.
+        writeFileSync(join(repo, '.git', 'info', 'exclude'), 'node_modules\n.env\nnotes.txt\n'); writeFileSync(join(path, 'notes.txt'), 'later');
+        expect(removeLeftIntegration(store, { cardId: second.id, name, seen: left!.seen })).toBe(false);
+        expect(existsSync(join(path, '.env'))).toBe(true);
+        const [now] = leftIntegrations(store, second.id);
+        expect(now!.files).toEqual(['.env', 'node_modules/', 'notes.txt']);
+        expect(removeLeftIntegration(store, { cardId: second.id, name, seen: now!.seen })).toBe(true);
+        await sweepAttempts(store);
+        expect([folders(world), leftIntegrations(store, second.id), git(repo, ['branch', '--list', branch])]).toEqual([[], [], '']);
+        expect(git(repo, ['worktree', 'list'])).not.toContain('integration-');
+        expect(readFileSync(join(elsewhere, 'kept.txt'), 'utf8')).toBe('kept');
+        expect([git(repo, ['rev-parse', 'HEAD']), git(repo, ['status', '--porcelain'])]).toEqual([a.head, '']);
+        for (const wrong of ['../repo', 'integration-1-other', '']) {
+          expect(removeLeftIntegration(store, { cardId: second.id, name: wrong, seen: now!.seen })).toBe(false);
+          expect(() => leftIntegrationPath(store, { cardId: second.id, name: wrong })).toThrow('unavailable');
+        }
+      } finally { store.close(); }
+    }
+  }, 480_000);
+
+  it('is shown after an adoption too, also after a restart, and its record goes with it', async () => {
+    const world = diverged({ packageJson: null }), { repo, dbPath, store, second } = world;
+    let open = store;
+    try {
+      const { path, name } = tried(world);
+      prepareIntegration(store, second.id);
+      attestIntegrationReview(store, { cardId: second.id, confirm: true });
+      expect(approveIntegration(store, { cardId: second.id, confirm: true, withoutTest: true }).state).toBe('integrated');
+      open.close(); open = new StudioStore(dbPath);
+      await finishAttempts(open);
+      const [left] = leftIntegrations(open, second.id);
+      expect(left).toMatchObject({ name, ownWork: false, files: ['.env', 'node_modules/'] });
+      expect(removeLeftIntegration(open, { cardId: second.id, name, seen: left!.seen })).toBe(true);
+      await finishAttempts(open);
+      expect([existsSync(path), folders(world), divergentIntegration(open, second.id)]).toEqual([false, [], null]);
+      expect(readFileSync(join(repo, 'second.txt'), 'utf8')).toBe('second');
+    } finally { open.close(); }
+  }, 360_000);
+
+  it('is only shown, never deleted, when somebody worked in it', () => {
+    const edits: ((path: string) => void)[] = [path => writeFileSync(join(path, 'shared.txt'), 'half of a solution'), path => writeFileSync(join(path, 'idea.txt'), 'new'),
+      path => { writeFileSync(join(path, 'shared.txt'), 'both'); git(path, ['add', '-A']); git(path, ['-c', 'user.name=T', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'Resolved']); },
+      path => rmSync(join(path, '.git'))];
+    for (const edit of edits) {
+      const world = diverged(conflict), { store, second } = world;
+      try {
+        const { path, name } = tried(world);
+        edit(path);
+        withdrawIntegration(store, second.id);
+        expect(leftIntegrations(store, second.id)).toEqual([{ name, files: [], ownWork: true, seen: '' }]);
+        expect(removeLeftIntegration(store, { cardId: second.id, name, seen: '' })).toBe(false);
+        expect(existsSync(join(path, '.env'))).toBe(true);
+      } finally { store.close(); }
+    }
+  }, 480_000);
+
+  it('goes by itself later when only a program kept it, and a link in its place is left alone', async () => {
+    const world = diverged(conflict), { root, store, second } = world;
+    try {
+      const { path } = joinDivergentIntegration(store, second.id)!, note = join(path, 'note.txt');
+      writeFileSync(note, 'open in an editor'); withdrawIntegration(store, second.id); rmSync(note);
+      expect(leftIntegrations(store, second.id)).toEqual([]);
+      await sweepAttempts(store);
+      expect(folders(world)).toEqual([]);
+      const other = join(root, 'other'); mkdirSync(other); writeFileSync(join(other, 'kept.txt'), 'kept');
+      symlinkSync(other, path, 'junction');
+      expect(leftIntegrations(store, second.id)).toEqual([]);
+      expect(readFileSync(join(other, 'kept.txt'), 'utf8')).toBe('kept');
+      rmSync(path);
+    } finally { store.close(); }
+  }, 240_000);
+});
+
+describe('a joined result in a project without a test', () => {
+  const ready = (world: ReturnType<typeof diverged>, store = world.store) => {
+    joinDivergentIntegration(store, world.second.id); prepareIntegration(store, world.second.id);
+    attestIntegrationReview(store, { cardId: world.second.id, confirm: true });
+    return integrationEvidence(store, world.second.id).untested;
+  };
+
+  it('goes in with the separate answer of a person, which is never kept for later', () => {
+    const world = diverged({ packageJson: null }), { repo, dbPath, second, a } = world, input = { cardId: second.id, confirm: true };
+    let { store } = world;
+    try {
+      expect(ready(world)).toEqual({ script: null, others: false });
+      expect(() => approveIntegration(store, input)).toThrow('Configure and run');
+      store.close(); store = new StudioStore(dbPath);
+      expect(integrationEvidence(store, second.id).untested).toEqual({ script: null, others: false });
+      expect(() => approveIntegration(store, input)).toThrow('Configure and run');
+      expect(git(repo, ['rev-parse', 'HEAD'])).toBe(a.head);
+      expect(approveIntegration(store, { ...input, withoutTest: true }).state).toBe('integrated');
+      expect(['first.txt', 'second.txt'].map(file => existsSync(join(repo, file)))).toEqual([true, true]);
+      expect(integrationEvidence(store, second.id)).toMatchObject({ test: null, review: expect.anything() });
+    } finally { store.close(); }
+  }, 240_000);
+
+  it.each([
+    ['what npm writes for a new project', JSON.stringify({ scripts: { test: 'echo "Error: no test specified" && exit 1' } }), { script: null, others: false }],
+    ['other scripts', JSON.stringify({ scripts: { build: 'rojo build' } }), { script: null, others: true }],
+    ['a file that npm cannot read', '{', { script: null, others: false }],
+    ['a test that nobody chose yet', tested, { script: 'test', others: false }],
+  ])('knows %s', (_name, packageJson, untested) => {
+    const world = diverged({ packageJson }), { store, second } = world;
+    try {
+      expect(ready(world)).toEqual(untested);
+      const approve = () => approveIntegration(store, { cardId: second.id, confirm: true, withoutTest: true });
+      // An existing test is not left out, only because nobody entered it.
+      if (untested.script) expect(approve).toThrow('Configure and run'); else expect(approve().state).toBe('integrated');
+    } finally { store.close(); }
+  }, 240_000);
+
+  it('stays closed after a failed test, also when somebody takes the test out of the project settings', async () => {
+    const world = diverged({ packageJson: JSON.stringify({ scripts: { check: 'node -e "process.exit(1)"' } }) }), { store, project, second } = world;
+    const approve = () => approveIntegration(store, { cardId: second.id, confirm: true, withoutTest: true });
+    try {
+      expect(ready(world)).toEqual({ script: null, others: true });
+      setIntegrationTestScript(store, { projectId: project.id, scriptName: 'check' });
+      expect(approve).toThrow('Run the configured test');
+      expect((await runIntegrationTest(store, second.id, 30_000)).state).toBe('failed');
+      expect(approve).toThrow('Run the configured test');
+      setIntegrationTestScript(store, { projectId: project.id, scriptName: '' });
+      expect(integrationEvidence(store, second.id).untested).toEqual({ script: 'check', others: true });
+      expect(approve).toThrow('Configure and run');
+    } finally { store.close(); }
+  }, 240_000);
+
+  it('asks nothing for a card that goes in as it is', () => {
+    const { store, card, finish } = fixture(null);
+    try {
+      const only = card('Only'); finish(only.id, 'only.txt', 'only');
+      enqueueIntegration(store, only.id); prepareIntegration(store, only.id);
+      expect(integrationEvidence(store, only.id)).toEqual({ configuredScript: null, test: null, review: null });
+      attestIntegrationReview(store, { cardId: only.id, confirm: true });
+      expect(approveIntegration(store, { cardId: only.id, confirm: true }).state).toBe('integrated');
+    } finally { store.close(); }
+  }, 240_000);
 });

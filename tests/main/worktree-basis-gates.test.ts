@@ -139,6 +139,8 @@ it('prevents an old integration, retaining its review as history after a fresh r
   expect(prepareIntegration(f.store, f.card.id).state).toBe('ready');
   expect(integrationEvidence(f.store, f.card.id).review?.current).toBe(false);
   expect(attestIntegrationReview(f.store, { cardId: f.card.id, confirm: true }).review?.current).toBe(true);
+  // This folder has no repository, so nothing says whether two states were joined. The approval stops at that.
+  expect(() => approveIntegration(f.store, { cardId: f.card.id, confirm: true })).toThrow('Git target could not be verified.');
 });
 
 it('does not release an ordinary card from a stale workflow result or its previous QA clearance', () => {

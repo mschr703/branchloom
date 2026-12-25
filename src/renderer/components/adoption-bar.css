@@ -38,6 +38,8 @@ details.adoption-more pre { padding-inline: 10px; }
 .adoption-merge span[data-kind=file]:not(:first-child) { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border); }
 .adoption-more ul { margin: 0 0 8px; padding-inline-start: 18px; }
 .adoption-more p { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0; color: var(--muted); }
+.adoption-left > p:first-child { margin-bottom: 6px; color: var(--text); }
+.adoption-left > p[role='alert'] { color: var(--danger); }
 .adoption-script { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .adoption-script label { display: flex; align-items: center; gap: 8px; }
 .adoption-script input { width: 160px; }

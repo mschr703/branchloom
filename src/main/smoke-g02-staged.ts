@@ -100,14 +100,15 @@ export async function runG02StagedSmoke(window: BrowserWindow, store: StudioStor
     await wait(() => bar()?.dataset.step === 'open', 'card without an open question');
     if ((await window.studio.divergentIntegration(${JSON.stringify(second.id)}))?.state !== 'merging') throw new Error('G02 went on without a click.');
     await click('Übernehmen');
-    // Merged states always need a test, and this project has none yet.
-    const outcome = await wait(() => bar()?.dataset.step === 'script' ? 'ready' : bar()?.querySelector('[role="alert"]')?.textContent || null, 'isolated result commit');
+    // This project has no test at all, so the person gets a warning and an answer of its own.
+    const outcome = await wait(() => bar()?.dataset.step === 'confirm' ? 'ready' : bar()?.querySelector('[role="alert"]')?.textContent || null, 'isolated result commit');
     if (outcome !== 'ready') throw new Error('G02 did not go on with the staged merge: ' + outcome);
     console.log('G02_STAGED_STAGE result committed');
     const preview = document.querySelector('.card-drawer .adoption-merge');
     if (!preview?.textContent?.includes('second.txt') || !preview.textContent.includes('second synthetic branch') || preview.textContent.includes('first.txt'))
       throw new Error('G02 UI did not display exactly what the card adds to the project.');
-    if (button('Geprüft, jetzt übernehmen')) throw new Error('G02 offered the target integration without a test.');
+    if (button('Geprüft, jetzt übernehmen') || !button('Ohne Test übernehmen') || !bar().textContent.includes('Dieses Projekt hat keinen automatischen Test.'))
+      throw new Error('G02 offered the target integration without a warning about the missing test.');
     return true;
   })()`);
 

@@ -163,6 +163,7 @@ import { approveCardScript, cardScripts, endCardScript, endCardScripts, removeCa
 import { fetchRemote, GitFetchSchedule } from './git-fetch';
 import { advanceAutomaticIntegrations, approveIntegration, enqueueIntegration, enqueueMemberIntegration, integrationPolicy, integrationQueue, memberIntegrationProject, prepareIntegration, releaseIntegration, setIntegrationPolicy, withdrawIntegration } from './integration-queue';
 import { divergentIntegration, divergentIntegrationDiff, finishAttempts, joinDivergentIntegration, sweepAttempts } from './divergent-integration';
+import { leftIntegrationPath, leftIntegrations, removeLeftIntegration } from './left-integration';
 import { integrationResultFolder } from './integration-results';
 import { LivePresentation } from './live-presentation';
 import { resultBatchHistory } from './result-batch';
@@ -2328,6 +2329,20 @@ function installIpc(): void {
     if (!attempt || attempt.state === 'missing') throw new Error('The assigned integration worktree is unavailable.');
     const error = await shell.openPath(attempt.path);
     if (error) throw new Error(error);
+  });
+  bind('leftIntegrations', (cardId: string) => {
+    const left = leftIntegrations(db, cardId);
+    void sweepAttempts(db).catch(() => undefined);
+    return left;
+  });
+  bind('openLeftIntegration', async (input: Parameters<StudioAPI['openLeftIntegration']>[0]) => {
+    const error = await shell.openPath(leftIntegrationPath(db, input));
+    if (error) throw new Error(error);
+  });
+  bind('removeLeftIntegration', (input: Parameters<StudioAPI['removeLeftIntegration']>[0]) => {
+    const removed = removeLeftIntegration(db, input);
+    if (removed) void sweepAttempts(db).catch(() => undefined);
+    return removed;
   });
   bind('approveIntegration', async (input: Parameters<StudioAPI['approveIntegration']>[0]) => {
     await requireMemberIntegrationOwner(input.cardId);

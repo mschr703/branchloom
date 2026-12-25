@@ -128,6 +128,7 @@ it('requires exact review and explicit passing npm test before a member fast-for
     expect(() => approveIntegration(f.store, { cardId: f.card.id, confirm: true, expectedMember })).toThrow('Review');
     attestIntegrationReview(f.store, { cardId: f.card.id, confirm: true, expectedMember });
     expect(() => approveIntegration(f.store, { cardId: f.card.id, confirm: true, expectedMember })).toThrow('Configure');
+    expect(() => approveIntegration(f.store, { cardId: f.card.id, confirm: true, withoutTest: true, expectedMember })).toThrow('Configure');
     setIntegrationTestScript(f.store, { projectId: f.project.id, scriptName: 'test:review' });
     const script = previewIntegrationTestScript(f.store, f.card.id);
     expect(script).toMatchObject({ scriptName: 'test:review', transferId: f.transferId,

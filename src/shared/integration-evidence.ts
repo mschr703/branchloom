@@ -26,8 +26,17 @@ export interface IntegrationReviewEvidence {
   current: boolean;
 }
 
+/** A result out of two joined states in a project without a chosen test. */
+export interface UntestedResult {
+  /** The test that is there all the same. It has to pass first. */
+  script: string | null;
+  /** There are other npm scripts, so one of them may be a test. */
+  others: boolean;
+}
+
 export interface IntegrationEvidence {
   configuredScript: string | null;
   test: IntegrationTestEvidence | null;
   review: IntegrationReviewEvidence | null;
+  untested?: UntestedResult;
 }

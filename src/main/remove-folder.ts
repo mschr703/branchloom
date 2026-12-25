@@ -1,4 +1,5 @@
 import { lstatSync, readdirSync, rmdirSync, unlinkSync } from 'node:fs';
+import { lstat, readdir, rmdir, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 
 const PAUSES_MS = [100, 200, 300];
@@ -32,4 +33,33 @@ export function removeFolder(path: string): void {
   const found = lstatSync(path, { throwIfNoEntry: false });
   if (found?.isDirectory()) clear(path);
   else if (found) patiently(() => unlinkSync(path));
+}
+
+async function patientlyLater(remove: () => Promise<void>): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try { return await remove(); }
+    catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? '', pause = PAUSES_MS[attempt];
+      if (code === 'ENOENT') return;
+      if (!pause || !mayPass.has(code)) throw error;
+      await new Promise(resolve => setTimeout(resolve, pause));
+    }
+  }
+}
+async function clearLater(folder: string): Promise<void> {
+  // Somebody else may be removing the same folder.
+  const entries = await readdir(folder, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return []; throw error; });
+  for (const entry of entries) {
+    const path = join(folder, entry.name);
+    if (entry.isDirectory()) await clearLater(path);
+    else await patientlyLater(() => unlink(path));
+  }
+  await patientlyLater(() => rmdir(folder));
+}
+
+/** The same without holding up the app, for folders that may contain very many files. */
+export async function removeFolderLater(path: string): Promise<void> {
+  const found = await lstat(path).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return null; throw error; });
+  if (found?.isDirectory()) await clearLater(path);
+  else if (found) await patientlyLater(() => unlink(path));
 }

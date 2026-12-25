@@ -3,10 +3,11 @@ import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, symlinkSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import type { IntegrationEvidence, IntegrationTestEvidence, IntegrationTestState } from '../shared/integration-evidence';
+import type { IntegrationEvidence, IntegrationTestEvidence, IntegrationTestState, UntestedResult } from '../shared/integration-evidence';
 import type { ExpectedMemberIntegration } from '../shared/integration-queue';
 import { assertExpectedMemberIntegration, cardFingerprint, currentPreparedIntegration, integrationPolicy } from './integration-queue';
 import type { StudioStore } from './store';
+import { untestedResult } from './untested-result';
 import { assertProjectCanStart } from './project-pause';
 import { removeFolder } from './remove-folder';
 
@@ -126,8 +127,15 @@ function evidenceCurrent(store: StudioStore, row: TestRow | ReviewRow, cardId: s
 function readIntegrationEvidence(store: StudioStore, cardId: string, verified?: PreparedSnapshot): IntegrationEvidence {
   const card = store.card(cardId);
   const config = configuredScript(store, card.projectId);
-  const item = store.db.prepare('SELECT id FROM integration_items WHERE card_id = ?').get(cardId) as { id: number } | undefined;
+  const item = store.db.prepare('SELECT id, state, source_kind, source_head, target_head FROM integration_items WHERE card_id = ?').get(cardId) as
+    { id: number; state: string; source_kind: string; source_head: string; target_head: string } | undefined;
   if (!item) return { configuredScript: config, test: null, review: null };
+  let untested: UntestedResult | null = null;
+  if (!config && item.state === 'ready' && item.source_kind === 'local-run') {
+    // What Git cannot tell right now must not hide the evidence. The approval asks Git again and stops there.
+    try { untested = untestedResult(store, { itemId: item.id, projectId: card.projectId, path: store.project(card.projectId).path, sourceHead: item.source_head, targetHead: item.target_head }); }
+    catch { /* Without an answer nothing is offered. */ }
+  }
   const row = latestTest(store, item.id);
   const review = store.db.prepare('SELECT * FROM integration_reviews WHERE item_id = ?').get(item.id) as ReviewRow | undefined;
   const test: IntegrationTestEvidence | null = row && {
@@ -137,7 +145,7 @@ function readIntegrationEvidence(store: StudioStore, cardId: string, verified?: 
     startedAt: row.started_at, endedAt: row.ended_at, queueActivationId: row.queue_activation_id,
     current: evidenceCurrent(store, row, cardId, config ?? undefined, verified),
   };
-  return { configuredScript: config, test,
+  return { configuredScript: config, test, ...(untested && { untested }),
     review: review ? { cardId, sourceHead: review.source_head, targetHead: review.target_head,
       cardFingerprint: review.card_fingerprint, reviewedAt: review.reviewed_at,
       current: evidenceCurrent(store, review, cardId, undefined, verified) } : null };

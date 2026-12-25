@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { removeFolder } from '../../src/main/remove-folder';
+import { removeFolder, removeFolderLater } from '../../src/main/remove-folder';
 
 const roots: string[] = [];
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true, maxRetries: 3 }); });
@@ -16,8 +16,8 @@ function installedElectron(): string {
 }
 const electron = installedElectron(), module = pathToFileURL(resolve('src/main/remove-folder.ts')).href;
 /** The app runs in Electron, whose own `rmSync` behaves differently from the one of Node under Windows. */
-function insideElectron(path: string): void {
-  const code = `import { removeFolder } from ${JSON.stringify(module)}; removeFolder(${JSON.stringify(path)});`;
+function insideElectron(path: string, name = 'removeFolder'): void {
+  const code = `import { ${name} } from ${JSON.stringify(module)}; await ${name}(${JSON.stringify(path)});`;
   const result = spawnSync(electron, ['--input-type=module', '-e', code], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, encoding: 'utf8', windowsHide: true });
   if (result.status !== 0) throw new Error(result.stderr);
 }
@@ -32,28 +32,29 @@ function fixture() {
 }
 const all = (path: string) => (readdirSync(path, { recursive: true }) as string[]).map(name => name.replaceAll('\\', '/')).sort();
 
-describe.each([['Node', removeFolder, true], ['Electron', insideElectron, existsSync(electron)]] as const)('removing a folder in %s', (_, remove, here) => {
-  it.skipIf(!here)('takes a link away and leaves everything behind it', () => {
+describe.each([['Node', removeFolder, true], ['Electron', (path: string) => insideElectron(path), existsSync(electron)], ['Node, later', removeFolderLater, true],
+  ['Electron, later', (path: string) => insideElectron(path, 'removeFolderLater'), existsSync(electron)]] as const)('removing a folder in %s', (_, remove, here) => {
+  it.skipIf(!here)('takes a link away and leaves everything behind it', async () => {
     const { place, elsewhere } = fixture();
     symlinkSync(elsewhere, join(place, 'one/link'), 'junction'); symlinkSync(place, join(place, 'one/round'), 'junction');
     symlinkSync(join(elsewhere, 'missing'), join(place, 'broken'), 'junction');
-    remove(place);
+    await remove(place);
     expect(existsSync(place)).toBe(false);
     expect(all(elsewhere)).toEqual(['inside', 'inside/kept.txt']);
   });
 
-  it.skipIf(!here)('takes only the link if the folder itself is one', () => {
+  it.skipIf(!here)('takes only the link if the folder itself is one', async () => {
     const { root, elsewhere } = fixture(), link = join(root, 'link');
     symlinkSync(elsewhere, link, 'junction');
-    remove(link);
+    await remove(link);
     expect(all(root)).not.toContain('link');
     expect(all(elsewhere)).toEqual(['inside', 'inside/kept.txt']);
   });
 
-  it.skipIf(!here)('removes protected files, empty folders and a single file, and accepts a missing one', () => {
+  it.skipIf(!here)('removes protected files, empty folders and a single file, and accepts a missing one', async () => {
     const { root, place } = fixture();
     mkdirSync(join(place, 'empty')); chmodSync(join(place, 'one/two/file.txt'), 0o444); writeFileSync(join(root, 'single.txt'), 'x');
-    for (const path of [place, join(root, 'single.txt'), join(root, 'missing')]) remove(path);
+    for (const path of [place, join(root, 'single.txt'), join(root, 'missing')]) await remove(path);
     expect(all(root)).toEqual(['elsewhere', 'elsewhere/inside', 'elsewhere/inside/kept.txt']);
   });
 });

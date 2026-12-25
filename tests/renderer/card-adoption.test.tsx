@@ -3,11 +3,13 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { CardChanges } from '../../src/renderer/components/CardChanges';
+import { ResultAdoption } from '../../src/renderer/components/ResultChanges';
 import { mergeLines } from '../../src/renderer/components/AdoptionBar';
 import { adoptionText } from '../../src/renderer/components/adoption-language';
 import { obstacleOf } from '../../src/renderer/use-adoption';
 import type { CardDiffPreview, CardMerge } from '../../src/shared/diff-review';
-import type { DivergentIntegration, JoinedChange } from '../../src/shared/divergent-integration';
+import type { DivergentIntegration, JoinedChange, LeftIntegration } from '../../src/shared/divergent-integration';
+import type { UntestedResult } from '../../src/shared/integration-evidence';
 import type { IntegrationItem, SaveCardWork, SavedCardWork } from '../../src/shared/integration-queue';
 import type { Card, ProjectSnapshot } from '../../src/shared/types';
 
@@ -26,7 +28,7 @@ const attempt = (more: Partial<DivergentIntegration> = {}): DivergentIntegration
 const diverged = 'Branches sind auseinander gelaufen; nur Fast-Forward ist erlaubt.';
 
 /** Stands in for the main process: the same order of steps, with a record of every one that writes. */
-async function mount(world: { queue?: IntegrationItem[]; shown?: CardDiffPreview | null; script?: string | null; tests?: ('passed' | 'failed')[]; blocked?: string | null;
+async function mount(world: { queue?: IntegrationItem[]; shown?: CardDiffPreview | null; script?: string | null; untested?: UntestedResult; tests?: ('passed' | 'failed')[]; blocked?: string | null;
   automatic?: boolean; merge?: DivergentIntegration | null; joined?: Partial<DivergentIntegration>; begun?: Partial<CardMerge>; api?: object; running?: boolean; goOn?: boolean } = {}) {
   let queue = world.queue ?? [], script = world.script ?? null, passed: string | null = null, merge = world.merge ?? null, id = 5, mode = world.automatic ? 'automatic' : 'manual';
   const state = { shown: world.shown === undefined ? diff() : world.shown, blocked: world.blocked ?? null, automatic: false, reviewed: false, head: undefined as string | undefined };
@@ -38,7 +40,7 @@ async function mount(world: { queue?: IntegrationItem[]; shown?: CardDiffPreview
     previewCardDiff: vi.fn(async () => state.shown), listReviewComments: vi.fn(async () => []),
     integrationQueue: vi.fn(async () => queue.map(item => ({ ...item }))),
     integrationPolicy: vi.fn(async () => ({ projectId: 'project', mode, updatedAt: null })),
-    integrationEvidence: vi.fn(async () => ({ configuredScript: script, review: state.reviewed ? { current: true } : null,
+    integrationEvidence: vi.fn(async () => ({ configuredScript: script, ...(!script && world.untested && { untested: world.untested }), review: state.reviewed ? { current: true } : null,
       test: passed ? { current: true, state: passed, outputTail: 'line of output' } : null })),
     divergentIntegration: vi.fn(async () => queue.length ? merge : null),
     divergentIntegrationDiff: vi.fn(async (): Promise<JoinedChange> => ({ files: 1, hidden: [], diff: 'diff --git a/src/beds.ts b/src/beds.ts\nindex 1..2\n--- a/src/beds.ts\n+++ b/src/beds.ts\n@@ -1 +1 @@\n--- old\n+merged beds' })),
@@ -127,6 +129,23 @@ describe('the way of a card into the project', () => {
     expect(view.studio.releaseIntegration).not.toHaveBeenCalled();
     act(() => view.unmount());
     expect(view.studio.releaseIntegration).toHaveBeenCalledExactlyOnceWith('card');
+  });
+
+  it('keeps the keyboard at the bar when everything up to the question runs by itself', async () => {
+    const { host, unmount } = await mount();
+    act(() => unmount());
+    // A browser takes the focus away from a button that is disabled. The page of the test does not do that by itself.
+    const browser = new MutationObserver(() => {
+      const active = document.activeElement;
+      if (!(active instanceof HTMLButtonElement) || !active.disabled) return;
+      const other = document.body.appendChild(document.createElement('input')); other.focus(); other.remove();
+    });
+    browser.observe(host, { subtree: true, attributes: true, childList: true });
+    const root = createRoot(host), slow = window.studio.prepareIntegration;
+    window.studio.prepareIntegration = async id => { await new Promise(resolve => setTimeout(resolve, 20)); return slow(id); };
+    onTestFinished(() => { browser.disconnect(); act(() => root.unmount()); });
+    await act(async () => root.render(<ResultAdoption projectId="project" cardId="card" language="de" onAdopted={() => undefined} onCancel={() => undefined} />));
+    await vi.waitFor(async () => { await act(async () => undefined); expect(document.activeElement?.textContent).toBe('Geprüft, jetzt übernehmen'); });
   });
 
   it('says at once what is still in the way when the adoption was begun on another page', async () => {
@@ -222,6 +241,56 @@ describe('the required test', () => {
     expect(view.calls).not.toContain('test');
     await view.press('Test wiederholen');
     expect(step(view)).toBe('confirm');
+  });
+});
+
+describe('a folder that stays behind', () => {
+  const left = (more: Partial<LeftIntegration> = {}): LeftIntegration => ({ name: 'integration-5-card', files: ['.env', 'node_modules/'], ownWork: false, seen: 's1', ...more });
+  const place = (view: { host: HTMLElement }) => view.host.querySelector('.adoption-left');
+
+  it('is shown after stepping back and goes with a second answer', async () => {
+    let folders: LeftIntegration[] = [];
+    const api = { leftIntegrations: vi.fn(async () => folders), removeLeftIntegration: vi.fn(async () => { folders = []; return true; }), openLeftIntegration: vi.fn(async () => undefined) };
+    const view = await mount({ api });
+    expect(place(view)).toBeNull();
+    await view.press('Übernehmen');
+    folders = [left()];
+    // The question comes first.
+    expect(place(view)).toBeNull();
+    await view.press('Abbrechen');
+    await vi.waitFor(async () => { await act(async () => undefined); expect(place(view)).not.toBeNull(); });
+    expect(place(view)!.textContent).toContain('Vom Zusammenführen liegt noch ein Ordner da. Darin sind Dateien, die Git nicht mitnimmt:.envnode_modules/');
+    await view.press('Ordner öffnen');
+    expect(api.openLeftIntegration).toHaveBeenCalledWith({ cardId: 'card', name: 'integration-5-card' });
+    await view.press('Ordner löschen');
+    expect(place(view)!.textContent).toContain('endgültig weg');
+    const now = [...place(view)!.querySelectorAll('button')];
+    expect(now.map(button => [button.textContent, button.disabled])).toEqual([['Endgültig löschen', true], ['Zurück', false]]);
+    expect(document.activeElement).toBe(now[1]);
+    await view.press('Zurück');
+    expect(api.removeLeftIntegration).not.toHaveBeenCalled();
+    await view.press('Ordner löschen'); await view.press('Endgültig löschen');
+    expect(api.removeLeftIntegration).toHaveBeenCalledExactlyOnceWith({ cardId: 'card', name: 'integration-5-card', seen: 's1' });
+    await vi.waitFor(async () => { await act(async () => undefined); expect(place(view)).toBeNull(); });
+    expect(document.activeElement).toBe(view.bar());
+  });
+
+  it('says what is in the way, asks again after a change and never offers to delete work', async () => {
+    let folders = [left()];
+    const removeLeftIntegration = vi.fn(async (): Promise<boolean> => { throw new Error('EPERM: operation not permitted, rename'); });
+    const view = await mount({ api: { leftIntegrations: vi.fn(async () => folders), removeLeftIntegration } });
+    await view.press('Ordner löschen'); await view.press('Endgültig löschen');
+    expect(place(view)!.querySelector('[role=alert]')!.textContent).toContain('Vielleicht benutzt ihn noch ein Programm');
+    expect(place(view)!.textContent).not.toContain('EPERM');
+    removeLeftIntegration.mockImplementationOnce(async () => { folders = [left({ files: ['.env', 'notes.txt'], seen: 's2' })]; return false; });
+    await view.press('Ordner löschen'); await view.press('Endgültig löschen');
+    expect(place(view)!.textContent).toContain('notes.txt');
+    expect(place(view)!.querySelector('[role=alert]')).toBeNull();
+    folders = [left({ files: [], ownWork: true, seen: '' })];
+    await view.press('Ordner löschen');
+    removeLeftIntegration.mockResolvedValueOnce(false);
+    await view.press('Endgültig löschen');
+    expect(place(view)!.textContent).toBe('Vom Zusammenführen liegt noch ein Ordner da, in dem jemand gearbeitet hat.Ordner öffnen');
   });
 });
 
@@ -364,16 +433,69 @@ describe('two states that moved apart', () => {
     expect(view.host.querySelector('.adoption-merge')).toBeNull();
   });
 
-  it('asks a project without a test for one, because a joined state needs it', async () => {
-    const view = await mount({ blocked: diverged });
-    await view.press('Übernehmen');
-    expect(step(view)).toBe('script');
-    expect(view.buttons()).not.toContain('Geprüft, jetzt übernehmen');
+  const enter = (view: { host: HTMLElement }, name: string) => act(async () => {
     const field = view.host.querySelector<HTMLInputElement>('.adoption-script input')!;
-    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'verify'); field.dispatchEvent(new Event('input', { bubbles: true })); });
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, name); field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+
+  it('warns where a project has no test, and names that in the one answer it takes', async () => {
+    const view = await mount({ blocked: diverged, untested: { script: null, others: false } });
+    await view.press('Übernehmen');
+    expect(view.bar()!.querySelector('[role=alert]')!.textContent).toContain('Dieses Projekt hat keinen automatischen Test.');
+    expect(view.bar()!.querySelector('[data-warning]')!.textContent).toBe('Ob beide Stände zusammen laufen, ist nicht geprüft. Probier es am besten vorher im Ordner aus.');
+    expect(view.buttons()).toEqual(['Ohne Test übernehmen', 'Ordner öffnen', 'Abbrechen']);
+    // It shows what comes out of both, and the result can be tried in its folder.
+    expect(view.host.querySelector('.adoption-merge')!.textContent).toContain('+merged beds');
+    await view.press('Ordner öffnen');
+    expect(view.studio.openDivergentIntegration).toHaveBeenCalledWith('card');
+    await view.press('Ohne Test übernehmen');
+    expect(view.studio.approveIntegration).toHaveBeenCalledExactlyOnceWith({ cardId: 'card', confirm: true, withoutTest: true });
+    expect(view.bar()!.textContent).toBe('In main übernommen');
+  });
+
+  it('does not take a double click for that answer, and nothing happens when the person steps back', async () => {
+    const view = await mount({ blocked: diverged, untested: { script: null, others: false } });
+    await view.press('Übernehmen');
+    expect([...view.bar()!.querySelectorAll('button')].find(button => button.textContent === 'Ohne Test übernehmen')!.disabled).toBe(true);
+    await view.press('Abbrechen');
+    expect([view.queue(), view.buttons(), view.calls.includes('adopt')]).toEqual([[], ['Übernehmen'], false]);
+  });
+
+  it('keeps the warning about credentials next to it', async () => {
+    const view = await mount({ blocked: diverged, untested: { script: null, others: false }, shown: diff({ files: [{ ...diff().files[0]!, path: '.env' }] }) });
+    await view.press('Übernehmen');
+    expect(view.bar()!.querySelector('[data-warning]')!.textContent).toContain('vorher im Ordner aus.„.env“ kann Zugangsdaten enthalten.');
+  });
+
+  it('warns the same way when both states met in the folder of the card', async () => {
+    const openCardWorktree = vi.fn(async () => undefined);
+    const view = await mount({ untested: { script: null, others: false }, api: { openCardWorktree } });
+    await view.press('Übernehmen');
+    expect(view.buttons()).toEqual(['Ohne Test übernehmen', 'Ordner öffnen', 'Abbrechen']);
+    await view.press('Ordner öffnen');
+    expect(openCardWorktree).toHaveBeenCalledWith({ projectId: 'project', cardId: 'card' });
+  });
+
+  it('lets a person say that one of the other scripts is the test', async () => {
+    const view = await mount({ blocked: diverged, untested: { script: null, others: true } });
+    await view.press('Übernehmen'); await view.press('Test eintragen');
+    expect([step(view), view.buttons()]).toEqual(['script', ['Abbrechen']]);
+    await enter(view, 'verify');
     await view.press('Speichern und testen');
-    expect(step(view)).toBe('confirm');
+    expect(view.bar()!.textContent).toContain('„npm run verify“ ist bestanden.');
+    await view.press('Geprüft, jetzt übernehmen');
+    expect(view.studio.approveIntegration).toHaveBeenCalledExactlyOnceWith({ cardId: 'card', confirm: true });
+  });
+
+  it('asks for the test a project already has, and offers no way around it', async () => {
+    const view = await mount({ blocked: diverged, untested: { script: 'test', others: false }, tests: ['failed'] });
+    await view.press('Übernehmen');
+    expect([step(view), view.buttons()]).toEqual(['script', ['Abbrechen']]);
+    expect(view.host.querySelector<HTMLInputElement>('.adoption-script input')!.value).toBe('test');
+    await view.press('Speichern und testen');
     expect(view.calls).toEqual(['enqueue', 'prepare', 'join', 'prepare', 'script', 'prepare', 'test']);
+    expect(step(view)).toBe('testFailed');
+    expect(view.buttons()).not.toContain('Ohne Test übernehmen');
   });
 
   it('goes on with one click after the app was closed in between, and shows nothing as finished before', async () => {
@@ -503,7 +625,7 @@ describe('two states that moved apart', () => {
     expect(view.buttons()).toEqual(['Gelöst, weiter', 'Ordner öffnen', 'Neu zusammenführen', 'Abbrechen']);
     await view.press('Neu zusammenführen');
     expect(view.calls).toEqual(['prepare', 'withdraw', 'enqueue', 'prepare', 'join', 'prepare']);
-    expect(step(view)).toBe('script');
+    expect(step(view)).toBe('confirm');
   });
 
   it('starts over when the older folder does not fit any more', async () => {

@@ -17,3 +17,14 @@ export interface JoinedChange {
   /** Files whose change is too large to show. Nothing in `diff` is cut off. */
   hidden: string[];
 }
+
+/** A folder from joining a card that nobody needs any more but that did not go by itself. */
+export interface LeftIntegration {
+  name: string;
+  /** Files that Git ignores. They are the only thing in it that cannot be made again. */
+  files: string[];
+  /** Somebody worked in it, so the app only shows it. */
+  ownWork: boolean;
+  /** Stands for exactly these files. */
+  seen: string;
+}

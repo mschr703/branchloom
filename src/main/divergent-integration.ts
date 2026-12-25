@@ -2,13 +2,13 @@ import { basisFingerprint, basisSessionBlocker } from './worktree-basis-receipts
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmdirSync, statSync } from 'node:fs';
-import { readdir, rm } from 'node:fs/promises';
+import { readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import type { DivergentIntegration, JoinedChange } from '../shared/divergent-integration';
 import { reviewCardWorktree, worktreeRepositoryKey } from './git-worktree';
 import { assertProjectCanStart } from './project-pause';
-import { removeFolder } from './remove-folder';
+import { removeFolder, removeFolderLater } from './remove-folder';
 import type { StudioStore } from './store';
 
 interface AttemptRow {
@@ -247,10 +247,19 @@ export function divergentIntegrationDiff(store: StudioStore, cardId: string): Jo
   return { files: files.length, diff, hidden };
 }
 
+/** What Git leaves alone in a folder, for example `node_modules` or `.env`. A whole folder is one name, and so is a link. */
+export const ignoredFiles = (path: string): string[] =>
+  git(path, ['status', '--porcelain=v1', '-z', '--no-renames', '--ignored=traditional', '--untracked-files=normal'], false, true).output
+    .split('\0').filter(line => line.startsWith('!! ')).map(line => line.slice(3));
+
 /** Whether a folder holds nothing but what Git alone makes of both commits, so that it can be made again at any time. */
 function untouched(path: string, own: { target: string; source: string }): boolean {
+  try { return !ignoredFiles(path).length && madeByGit(path, own); } catch { return false; }
+}
+
+/** The same for everything except the files that Git ignores. */
+export function madeByGit(path: string, own: { target: string; source: string }): boolean {
   try {
-    if (git(path, ['ls-files', '--others', '--ignored', '--exclude-standard', '-z'], false, true).output) return false;
     const merging = existsSync(git(path, ['rev-parse', '--path-format=absolute', '--git-path', 'MERGE_HEAD']).output);
     const head = git(path, ['rev-parse', 'HEAD']).output;
     const clean = !git(path, ['status', '--porcelain', '--untracked-files=all']).output;
@@ -342,7 +351,7 @@ export function joinDivergentIntegration(store: StudioStore, cardId: string): Di
 
 const removing = /^\.removing-integration-\d+-[\w-]+$/;
 /** The folder leaves its place in one step. If a program still uses it, Windows refuses that and nothing has changed. */
-function takeAway(store: StudioStore, row: AttemptRow): void {
+export function takeAway(store: StudioStore, row: Pick<AttemptRow, 'item_id' | 'card_id' | 'path' | 'branch'>): void {
   const project = store.project(store.card(row.card_id).projectId).path, head = git(row.path, ['rev-parse', 'HEAD']).output;
   const place = join(dirname(row.path), `.removing-integration-${row.item_id}-${row.card_id}`);
   if (existsSync(place)) throw new Error('An earlier integration folder is still being removed.');
@@ -378,14 +387,14 @@ export async function finishAttempts(store: StudioStore, cardIds?: string[]): Pr
   await sweepAttempts(store);
 }
 
-/** Deletes the folders that left their place, without holding up the app. */
+/** Deletes the folders that left their place, without holding up the app and without following a link out of them. */
 export async function sweepAttempts(store: StudioStore): Promise<void> {
   for (const project of await readdir(store.worktreeBase, { withFileTypes: true }).catch(() => [])) {
     if (!project.isDirectory()) continue;
     const parent = join(store.worktreeBase, project.name);
     for (const entry of await readdir(parent, { withFileTypes: true }).catch(() => []))
       if (entry.isDirectory() && removing.test(entry.name))
-        await rm(join(parent, entry.name), { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch(() => undefined);
+        await removeFolderLater(join(parent, entry.name)).catch(() => undefined);
   }
 }
 
