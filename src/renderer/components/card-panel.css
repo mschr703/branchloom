@@ -59,7 +59,8 @@
 .card-drawer .card-tab-panel[hidden] { display: none; }
 .card-drawer .card-part { display: grid; gap: 14px; min-width: 0; }
 .card-drawer .card-part > *, .card-drawer .card-tab-panel > * { min-width: 0; }
-.card-drawer .card-run, .card-drawer .card-start-content { display: grid; gap: 12px; min-width: 0; }
+.card-drawer .card-run, .card-drawer .card-start-content, .card-drawer .card-start-form { display: grid; gap: 12px; min-width: 0; }
+.card-drawer .card-start-form[hidden] { display: none; }
 .card-drawer .card-start > summary { padding: 10px 0; color: var(--text); font-size: 13px; font-weight: 600; cursor: pointer; }
 .card-drawer .card-start-options > summary > small { margin-left: 8px; color: var(--muted); font-size: 12px; font-weight: 400; }
 .card-drawer .card-text-editor { display: grid; gap: 12px; margin-bottom: 16px; }

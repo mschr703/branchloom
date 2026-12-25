@@ -210,6 +210,7 @@ import { advanceCardBasis, reviewCardBasis } from './worktree-basis-update';
 import { exportMemoryVaultToDirectory } from './memory-vault';
 import { scanMemoryVault } from './memory-vault-import';
 import { attachMemoryGitSource, memoryGitCandidates, memoryGitSource, removeMemoryGitSource } from './memory-git-source';
+import { endStartWait, startWhenFree, waitingStart } from './start-waits';
 import { StudioStore } from './store';
 import { apiContractOverview, bindCardApiContract, checkApiContractResponse, previewApiContract, saveApiContract } from './api-contract';
 import { ApiContractHttp } from './api-contract-http';
@@ -1917,7 +1918,7 @@ function installIpc(): void {
   bind('directReviewRoute', (projectId: string) => directReviewRoute(db, projectId));
   bind('setDirectReviewRoute', (input: Parameters<StudioAPI['setDirectReviewRoute']>[0]) => setDirectReviewRoute(db, input));
   bind('markDirectSessionForReview', (input: Parameters<StudioAPI['markDirectSessionForReview']>[0]) => markDirectSessionForReview(db, input));
-  bind('cardRunGate', (cardId: string) => cardRunGate(db, cardId));
+  bind('cardRunGate', (cardId: string) => ({ ...cardRunGate(db, cardId), startWaits: waitingStart(db, cardId) }));
   bind('setProjectRunCapacity', (input: Parameters<StudioAPI['setProjectRunCapacity']>[0]) => {
     const capacity = setProjectRunCapacity(db, input);
     queueEngine.resumeWaiting();
@@ -1973,13 +1974,17 @@ function installIpc(): void {
     const memoryGit = memory === undefined ? undefined : await inspectSelectedCardMemory(db, cardId, useWorktree === true, memory);
     return runner?.previewStart({ cardId, agentId, prompt, mode, useWorktree, memory, memoryGit, previewApproval, leaveOut, directCardStart: true });
   });
-  bind('startSession', async ({ cardId, agentId, model, effort, prompt, mode, useWorktree, memory, previewApproval, leaveOut, withoutCode }: Parameters<StudioAPI['startSession']>[0]) => {
+  const startCard = async ({ cardId, agentId, model, effort, prompt, mode, useWorktree, memory, previewApproval, leaveOut, withoutCode }: Parameters<StudioAPI['startSession']>[0]) => {
     await leftoverMonitor?.refresh(cardId);
     assertPredecessorCode(db, cardId, useWorktree === true, withoutCode);
     if (useWorktree === true) await prepareCardFolder(db, cardId);
     const memoryGit = memory === undefined ? undefined : await inspectSelectedCardMemory(db, cardId, useWorktree === true, memory);
     return runner?.start({ cardId, agentId, model, effort, prompt, mode, useWorktree, memory, memoryGit, previewApproval, leaveOut, directCardStart: true });
-  });
+  };
+  bind('startSession', startCard);
+  bind('startWhenFree', (input: Parameters<StudioAPI['startWhenFree']>[0]) => startWhenFree(db, input, () => startCard(input),
+    projectId => { placeFree(); queueEngine.onBoardChanged(projectId); }));
+  bind('endStartWait', (cardId: string) => endStartWait(db, cardId));
   bind('resumeCodexSession', async (input: { sessionId: string; picker?: boolean }) => {
     await leftoverMonitor?.assertGone(input.sessionId);
     // A one-shot run goes on as the next run of its workflow step and never in a terminal.

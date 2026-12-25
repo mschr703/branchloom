@@ -50,9 +50,21 @@ export function heldReviews(db: Database.Database): HeldReview[] {
   return [...reviewRuns.get(db) ?? []];
 }
 
+/** The start of a person that has its place already, while its folder is still being prepared. No session says so yet. */
+export interface HeldStart { projectId: string; cardId: string }
+const startRuns = new WeakMap<Database.Database, Set<HeldStart>>();
+
+export const heldStarts = (db: Database.Database): HeldStart[] => [...startRuns.get(db) ?? []];
+
+export function holdStart(db: Database.Database, start: HeldStart): () => void {
+  const starts = startRuns.get(db) ?? startRuns.set(db, new Set()).get(db)!;
+  starts.add(start);
+  return () => { starts.delete(start); };
+}
+
 export function deviceRunCount(db: Database.Database): number {
   const local = db.prepare(`SELECT count(*) FROM ${occupiedSessions}`).pluck().get(pendingExits(db)) as number;
-  return local + (memberRuns.get(db)?.size ?? 0) + (reviewRuns.get(db)?.size ?? 0);
+  return local + (memberRuns.get(db)?.size ?? 0) + (reviewRuns.get(db)?.size ?? 0) + (startRuns.get(db)?.size ?? 0);
 }
 
 /** The agents that end together with the app. A check that only runs the tests of a card takes a place, but is none. */

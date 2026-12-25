@@ -253,7 +253,7 @@ describe('stopping before a card folder is removed', () => {
 
 // main.ts only runs inside Electron. Without this line everything else stays green, and an approved script never starts.
 it('is asked for before the agent starts in an own folder, and after leftover processes were looked for', () => {
-  const main = readFileSync(new URL('../../src/main/main.ts', import.meta.url), 'utf8'), start = main.slice(main.indexOf("bind('startSession'"));
+  const main = readFileSync(new URL('../../src/main/main.ts', import.meta.url), 'utf8'), start = main.slice(main.indexOf('const startCard = async'));
   const order = ['leftoverMonitor?.refresh(cardId)', 'if (useWorktree === true) await prepareCardFolder(db, cardId)', 'inspectSelectedCardMemory(', 'runner?.start('].map(part => start.slice(0, start.indexOf("bind('", 5)).indexOf(part));
   expect(order).not.toContain(-1);
   expect(order).toEqual([...order].sort((left, right) => left - right));

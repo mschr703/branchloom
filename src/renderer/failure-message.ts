@@ -66,7 +66,7 @@ const known: [RegExp, Known][] = [
   [/\b(?:E2BIG|ENAMETOOLONG)\b|^Cannot create process, error code: 206$/u, 'long'],
   [/\b(?:EACCES|EPERM)\b|^Cannot create process, error code: (?:5|225|740|1260)$/u, 'refused'],
 ];
-const titles: Record<string, 'start' | 'resume'> = { startSession: 'start', startAgentHandoff: 'start', startManagerCard: 'start', resumeCodexSession: 'resume' };
+const titles: Record<string, 'start' | 'resume'> = { startSession: 'start', startWhenFree: 'start', startAgentHandoff: 'start', startManagerCard: 'start', resumeCodexSession: 'resume' };
 
 /** Why an agent did not start, in words that say what helps. */
 export function startReason(report: string, language: LanguagePreference): string {

@@ -77,6 +77,9 @@ export interface MemberStartRequest {
   leaveOut?: StartPartChoice[];
 }
 
+/** What a start that waits for a free place was asked for. */
+export type WaitingStart = Pick<CardStartRequest, 'agentId' | 'model' | 'effort' | 'prompt'>;
+
 export interface CardStartRequest {
   cardId: string;
   agentId?: string;

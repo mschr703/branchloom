@@ -1,3 +1,5 @@
+import type { WaitingStart } from './start-package';
+
 export interface RunDependency {
   prerequisiteCardId: string;
   prerequisiteTitle: string;
@@ -40,6 +42,8 @@ export interface CardRunGate {
   device?: { limit: number | null; running: number };
   /** Nothing but a free slot is missing. */
   waitsForSlot?: boolean;
+  /** A person already asked for the start. It begins with the next free place. */
+  startWaits?: WaitingStart;
   /** Nothing is missing but the end of the design review of a card before this one, and perhaps a free slot. */
   waitsForReview?: boolean;
 }

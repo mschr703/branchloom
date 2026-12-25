@@ -22,3 +22,10 @@
 .missing-code li + li { margin-top: 4px; }
 .missing-code .field-help { margin: 8px 0 0; }
 .missing-code .agent-actions { margin-top: 12px; }
+.card-start-wait { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-width: 0; color: var(--text); font-size: 13px; line-height: 1.45; }
+.card-start-wait p { margin: 0; }
+.card-start-wait [role=status] { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; }
+.card-start-wait [role=status] svg { flex: none; }
+.card-start-wait .field-help, .card-start-wait .agent-setup, .card-start-wait section { flex: 0 0 100%; min-width: 0; }
+.card-start-wait .agent-setup { margin-top: 8px; }
+.card-start-wait section { max-height: 160px; margin-top: 4px; padding: 10px; overflow: auto; background: var(--surface-2); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }

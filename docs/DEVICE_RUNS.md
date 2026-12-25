@@ -15,7 +15,7 @@
 
 Workflow-Schritte und Warteschlangen, denen nur ein freier Platz fehlt, warten in der Reihenfolge ihrer Anmeldung. Die Karte bleibt dabei in ihrer Spalte und es entsteht kein Fehler. Sobald ein Platz frei wird, startet der nächste passende Auftrag, auch aus einem anderen Projekt. Ist nur das eigene Projekt voll, hält das die anderen Projekte nicht auf. Das gilt auch für einen Schritt, der seine Karten nacheinander bearbeitet: Bei voller Projektgrenze endete er früher mit einem Startfehler und einer Pause, jetzt wartet er und startet von selbst. Einen Workflow, den du selbst angehalten oder dessen Lauf du gestoppt hast, startet ein freier Platz nicht wieder. Vor dem Start gelten alle Prüfungen erneut. Hat sich eine geprüfte Karte währenddessen geändert, pausiert der Schritt zur neuen Prüfung.
 
-Ein direkter Start durch dich wird bei voller Grenze mit dem Grund abgelehnt und nicht vorgemerkt. Das gilt auch für den Autostart eines Teams, das auf diesem Computer liegt.
+Startest du selbst einen Agenten an einer Karte, während alle Plätze belegt sind, kannst du [auf den nächsten freien Platz warten](PARALLEL_RUNS.md#starten-sobald-ein-platz-frei-ist). Dein Start kommt dann vor den wartenden Workflow-Schritten und Warteschlangen dran. Der Autostart eines Teams, das auf diesem Computer liegt, wird bei voller Grenze mit dem Grund abgelehnt und nicht vorgemerkt.
 
 Nach einem Neustart läuft nichts von selbst weiter. Wartende Routen sind dann pausiert und brauchen eine bewusste Fortsetzung. Die einzige Ausnahme sind Gespräche, die [am Nutzungslimit](#nach-dem-nutzungslimit-weiterarbeiten) warten.
 

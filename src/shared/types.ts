@@ -862,6 +862,9 @@ export interface StudioAPI {
   /** What this start would hand to the agent now. Reads only. */
   previewCardStart(input: CardStartRequest): Promise<StartPackagePreview>;
   startSession(input: CardStartRequest): Promise<Session>;
+  /** Starts with the next free place, before a queue takes it. Null when the wait was ended with `endStartWait`. */
+  startWhenFree(input: CardStartRequest): Promise<Session | null>;
+  endStartWait(cardId: string): Promise<void>;
   resumeCodexSession(input: { sessionId: string; picker?: boolean }): Promise<Session>;
   acknowledgeInterruptedSession(input: { projectId: string; sessionId: string }): Promise<void>;
   sendSession(input: { sessionId: string; text: string }): Promise<void>;

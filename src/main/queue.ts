@@ -2,6 +2,7 @@ import { basisWorkflowBlocker } from './worktree-basis-receipts';
 import type { AgentPreset, Card, ProjectQueue, QueueState, Session, Workflow } from '../shared/types';
 import { queueAtLimit, queueGoesOnAfterLimit, queueLimitPause, type LimitWait } from '../shared/usage-limit';
 import type { IntegrationTestEvidence } from '../shared/integration-evidence';
+import { advanceStarts, startAsked } from './start-waits';
 import { StudioStore } from './store';
 import { WorkflowEngine } from './workflows';
 import { detectQueueFailureLoop } from './loop-guard';
@@ -13,7 +14,7 @@ import { teamCoordinationBlocker } from './team-coordination';
 import { cardRunGate } from './parallel-runs';
 import type { DesignAutomation } from './design-automation';
 import { correctionsAfterReview } from './design-reviews';
-import { leaveSlotLine, passSlotTurn, SLOT_WAIT_TEXT, slotLine, waitForSlot } from './device-runs';
+import { heldStarts, leaveSlotLine, passSlotTurn, SLOT_WAIT_TEXT, slotLine, waitForSlot } from './device-runs';
 import { enqueueIntegration, prepareIntegration } from './integration-queue';
 import { integrationEvidence, runIntegrationTest } from './integration-evidence';
 import { IDLE_QUEUE_RESTART_PAUSE_REASON, IDLE_RECONNECT_PAUSE_REASON, queueDeadlineMatchesActiveStart } from './queue-activations';
@@ -327,6 +328,7 @@ export class ProjectQueueEngine {
   /** Call when a slot became free or a limit changed. Work goes on in the order in which it began to wait. */
   resumeWaiting(): void {
     if (this.disposed) return;
+    advanceStarts(this.store);
     this.design?.advance();
     for (const key of [...slotLine(this.store.db).keys()]) {
       if (this.disposed) return;
@@ -556,6 +558,8 @@ export class ProjectQueueEngine {
   }
 
   private pump(projectId: string): void {
+    // The start of a person comes before the next card of the queue.
+    if (!this.disposed) advanceStarts(this.store);
     if (this.disposed || this.pumping.has(projectId) || this.store.projectQueue(projectId).state !== 'running') return;
     this.pumping.add(projectId);
     let waiting = false;
@@ -749,7 +753,7 @@ export class ProjectQueueEngine {
     const own = new Set(flows.flatMap(flow => flow.cardIds)), open = flows.filter(flow => flow.state !== 'done');
     // A card at its usage limit lends its place to others until its time has come. New cards never overtake it then.
     const busy = open.filter(flow => !limited.has(flow.id) || waits.some(wait => over(wait.resumeAt) && flow.cardIds.includes(wait.cardId)));
-    const taken = busy.length + sessions.filter(session => !own.has(session.cardId)).length;
+    const taken = busy.length + sessions.filter(session => !own.has(session.cardId)).length + heldStarts(db).filter(start => start.projectId === projectId).length;
     // With one card at a time, a test or browser check still counts, also one from before the last pause.
     if (taken >= width || width === 1 && (flows.length || this.checking.has(projectId))) {
       const checking = width === 1 && this.checking.get(projectId)?.kind === 'qa';
@@ -763,6 +767,7 @@ export class ProjectQueueEngine {
     const waiting: string[] = [];
     for (const { card, waits: held } of this.store.queueLine(projectId)) {
       if (held) { waiting.push(card.id); continue; }
+      if (startAsked(this.store, card.id)) continue;
       const provider = stopped.size ? this.firstProvider(template, card.id) : null;
       if (provider && stopped.has(provider)) { limitReached = true; continue; }
       next = card;

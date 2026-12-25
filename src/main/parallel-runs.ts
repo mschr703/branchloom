@@ -11,7 +11,7 @@ import { checkPlanCardInputs } from './workflow-plan-inputs';
 import { teamCoordinationBlocker } from './team-coordination';
 import { knownLeftovers } from './leftover-processes';
 import { correctionRuns } from './manager-action-store';
-import { deviceFullMessage, deviceRunCount, deviceRunLimit, heldReviews } from './device-runs';
+import { deviceFullMessage, deviceRunCount, deviceRunLimit, heldReviews, heldStarts } from './device-runs';
 import { pendingReview, PENDING_REVIEW_TEXT } from './pending-reviews';
 import { workflowPrerequisites } from './team-workflow-progress';
 import { handFinish, installCardReleases } from './card-releases';
@@ -277,9 +277,10 @@ export function cardRunGate(store: StudioStore, cardId: string, proposedWorktree
   if (leftover) blockers.push(`Ein Agentenprozess des früheren Laufs ist noch aktiv (PID ${leftover.own[0]!.pid}). Beende ihn zuerst unter „Läufe auf diesem Gerät“.`);
   const slots: string[] = [];
   // A start on the reviewed card itself ends the review, so that one takes no place from it.
-  const runningCount = running.length + heldReviews(store.db).filter(item => item.projectId === card.projectId && item.cardId !== cardId).length;
+  const others = [...heldReviews(store.db), ...heldStarts(store.db)].filter(item => item.projectId === card.projectId && item.cardId !== cardId);
+  const runningCount = running.length + others.length;
   if (runningCount >= capacity) slots.push(`Projektkapazität erreicht: ${runningCount} von ${capacity} Plätzen belegt.`);
-  const device = { limit: deviceRunLimit(store.db), running: deviceRunCount(store.db) };
+  const device = { limit: deviceRunLimit(store.db), running: deviceRunCount(store.db) - heldStarts(store.db).filter(item => item.cardId === cardId).length };
   if (device.limit !== null && device.running >= device.limit) slots.push(deviceFullMessage(device.running, device.limit));
   blockers.push(...slots);
   if (proposedWorktreePath !== undefined && (running.some((row) => !row.worktree_path) || (running.length > 0 && !proposedWorktreePath))) blockers.push('Parallele Kartenläufe brauchen für jede laufende Karte einen eigenen Git-Worktree.');

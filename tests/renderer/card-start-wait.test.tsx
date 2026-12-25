@@ -1,0 +1,165 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { CardPanel } from '../../src/renderer/components/CardPanel';
+import { failureMessage } from '../../src/renderer/failure-message';
+import type { LanguagePreference } from '../../src/renderer/language';
+import { UiLanguageContext } from '../../src/renderer/ui-language';
+import type { CardRunGate } from '../../src/shared/parallel-runs';
+import type { CardStartRequest, MissingPredecessorCode } from '../../src/shared/start-package';
+import type { ProjectSnapshot } from '../../src/shared/types';
+
+vi.mock('../../src/renderer/components/SessionTerminal', () => ({ SessionTerminal: () => <textarea className="terminal" /> }));
+
+const at = '2026-01-01T00:00:00.000Z';
+const base = { projectId: 'garden', columnId: 'todo', description: '', priority: 'none' as const, labels: [], position: 0, createdAt: at, updatedAt: at, archivedAt: null };
+const harvest = { ...base, id: 'harvest', title: 'Erntetag anzeigen' }, beds = { ...base, id: 'beds', title: 'Beete anlegen' };
+const agent = { id: 'worker', kind: 'custom' as const, name: 'Beispielagent', command: 'sample', args: [], model: null, enabled: true };
+const full = 'Projektkapazität erreicht: 2 von 2 Plätzen belegt.';
+let host: HTMLElement, root: Root, gate: Partial<CardRunGate>, state: string, missing: MissingPredecessorCode[], errors: string[];
+let made: ProjectSnapshot['managerCards'];
+let free: { start: (value: unknown) => void; fail: (reason: Error) => void };
+const startSession = vi.fn(), endStartWait = vi.fn();
+const startWhenFree = vi.fn((_input: CardStartRequest) => new Promise((start, fail) => { free = { start, fail }; }));
+
+const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(600); });
+const show = async (card = harvest, language: LanguagePreference = 'de') => {
+  const snapshot = { project: { id: 'garden', name: 'Garten', path: '/synthetic', createdAt: at },
+    columns: [{ id: 'todo', projectId: 'garden', name: 'To Do', position: 0, autoStart: false, agentId: 'worker', model: null, effort: null }],
+    cards: [harvest, beds], managerCards: made, agents: [agent], sessions: [], workflows: [], notes: [],
+    queue: { projectId: 'garden', state, templateWorkflowId: null, activeWorkflowId: null, pauseReason: null, completedCount: 0, updatedAt: null } } as unknown as ProjectSnapshot;
+  const mutate = async <T,>(action: () => Promise<T>) => { try { return await action(); } catch (reason) { errors.push(failureMessage(reason, language)); return null; } };
+  await act(async () => root.render(<UiLanguageContext.Provider value={language}>
+    <CardPanel card={card} snapshot={snapshot} mutate={mutate} onClose={() => undefined} onOpenCard={() => undefined} onOpenWorktree={() => undefined} />
+  </UiLanguageContext.Provider>));
+  await settle();
+};
+const start = () => host.querySelector<HTMLElement>('.card-start-content')!;
+const button = (name: string) => [...host.querySelectorAll('button')].find((item) => item.textContent!.trim() === name);
+const form = () => host.querySelector<HTMLElement>('.card-start-form')!;
+const write = (text: string) => act(async () => { const field = form().querySelector('textarea')!;
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, text); field.dispatchEvent(new Event('input', { bubbles: true })); });
+const click = async (name: string) => { await act(async () => button(name)!.click()); await settle(); };
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  gate = { canStart: false, waitsForSlot: true, blockers: [full] }; state = 'running'; missing = []; errors = []; made = undefined;
+  for (const call of [startSession, startWhenFree, endStartWait]) call.mockClear();
+  endStartWait.mockImplementation(async () => { gate = { ...gate, startWaits: undefined }; free?.start(null); });
+  const known: Record<string, unknown> = { startSession, startWhenFree, endStartWait,
+    previewCardStart: async () => ({ text: 'Work on this card.', characters: 18, surplus: 0, attachments: 0, left: [], parts: [{ id: 'title', characters: 18 }], missingCode: missing }),
+    locateAgents: async () => [{ profileId: 'worker', kind: agent.kind, command: agent.command, available: true, status: 'found', version: null }],
+    cardWorkspace: async (cardId: string) => ({ cardId, repository: true, choice: { folder: null, baseRef: null }, own: true, standardOwn: true, ranBefore: false, standardBase: null, base: { name: 'main', commit: 'a'.repeat(40) }, baseMissing: null,
+      checkedOut: null, existing: false, branches: [], inTeam: false, repositoryBases: false }),
+    cardRunGate: async (cardId: string) => ({ cardId, projectId: 'garden', capacity: 2, runningCount: 2, running: [], dependency: null, dependencies: [], blockers: [], ...gate }) };
+  vi.stubGlobal('studio', new Proxy({}, { get: (_target, name) => known[String(name)] ?? (String(name).startsWith('on') ? () => () => undefined : () => new Promise(() => undefined)) }));
+  host = document.body.appendChild(document.createElement('div'));
+  root = createRoot(host);
+});
+afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+it('offers to start as soon as a place is free, and says who comes first', async () => {
+  await show();
+  expect(button('Agent starten')).toBeUndefined();
+  expect(button('Starten, sobald ein Platz frei ist')!.disabled).toBe(false);
+  expect(start().textContent).toContain('Gerade ist kein Platz frei. Dein Start kommt vor neuen Karten der Automatik dran.');
+  // Nothing has to be changed in the options for that.
+  expect(host.querySelector<HTMLDetailsElement>('.card-start-options')!.open).toBe(false);
+  await write('Nur den Kalender');
+  await settle();
+  await click('Starten, sobald ein Platz frei ist');
+  expect(startWhenFree).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ cardId: 'harvest', agentId: 'worker', prompt: 'Nur den Kalender' }));
+  expect(startSession).not.toHaveBeenCalled();
+  expect(start().querySelector('.card-start-wait [role="status"]')!.textContent).toContain('Wartet auf einen freien Platz');
+  expect(host.querySelector('.card-start-wait')!.textContent).toContain('Beispielagent');
+  expect(host.querySelector('.card-start-wait section')!.textContent).toBe('Nur den Kalender');
+  expect(form().hidden).toBe(true);
+});
+
+it('names Autopilot only while it runs', async () => {
+  state = 'paused';
+  await show();
+  expect(start().textContent).toContain('Gerade ist kein Platz frei.');
+  expect(start().textContent).not.toContain('Automatik');
+});
+
+it('stops waiting on a click and offers the start again', async () => {
+  await show();
+  button('Starten, sobald ein Platz frei ist')!.focus();
+  await click('Starten, sobald ein Platz frei ist');
+  expect(document.activeElement).toBe(button('Nicht mehr warten'));
+  await click('Nicht mehr warten');
+  // The card holds the keyboard, so that Escape still closes it.
+  expect(document.activeElement).toBe(host.querySelector('.card-drawer'));
+  expect(endStartWait).toHaveBeenCalledExactlyOnceWith('harvest');
+  expect(errors).toEqual([]);
+  expect(button('Starten, sobald ein Platz frei ist')!.disabled).toBe(false);
+  expect(form().hidden).toBe(false);
+  expect(form().querySelector('textarea')!.disabled).toBe(false);
+});
+
+it('still says what waits when the card is opened again, and gives the task back when the person stops', async () => {
+  gate = { ...gate, startWaits: { agentId: 'worker', prompt: 'Nur den Kalender' } };
+  await show();
+  expect(host.querySelector('.card-start-wait')!.textContent).toMatch(/Wartet auf einen freien Platz.*Beispielagent.*Nur den Kalender/su);
+  await click('Nicht mehr warten');
+  expect(endStartWait).toHaveBeenCalledExactlyOnceWith('harvest');
+  expect(host.querySelector('.card-start-wait')).toBeNull();
+  expect(form().hidden).toBe(false);
+  expect(form().querySelector('textarea')!.value).toBe('Nur den Kalender');
+});
+
+it('does not offer a second start on a card of the manager while the first one waits', async () => {
+  made = { harvest: { because: null, at, held: true, agentId: 'worker' } }; state = 'off';
+  await show();
+  expect(button('Mit Beispielagent starten')!.disabled).toBe(false);
+  await click('Starten, sobald ein Platz frei ist');
+  expect(button('Mit Beispielagent starten')!.disabled).toBe(true);
+  await click('Nicht mehr warten');
+  expect(button('Mit Beispielagent starten')!.disabled).toBe(false);
+});
+
+it('leaves the other cards alone, and names the card when its start fails later', async () => {
+  await show();
+  await click('Starten, sobald ein Platz frei ist');
+  await show(beds);
+  expect(start().textContent).not.toContain('Wartet auf einen freien Platz');
+  expect(button('Starten, sobald ein Platz frei ist')!.disabled).toBe(false);
+  await write('Eigener Text');
+  await act(async () => free.fail(new Error("Error invoking remote method 'studio:startWhenFree': Error: Beispielagent is disabled")));
+  await settle();
+  expect(errors).toEqual(['Erntetag anzeigen: Der Agent ist nicht gestartet. Das Agentenprofil „Beispielagent“ ist ausgeschaltet. Schalte es unter „Agenten“ wieder ein oder wähle ein anderes.']);
+  expect(form().querySelector('textarea')!.value).toBe('Eigener Text');
+});
+
+it('asks about missing code before it waits', async () => {
+  missing = [{ cardId: 'beds', title: 'Beete anlegen', reason: 'apart', accepted: false }];
+  await show();
+  await click('Trotzdem starten');
+  expect(startWhenFree).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ withoutCode: ['beds'] }));
+  expect(form().hidden).toBe(true);
+  expect(start().textContent).toContain('Wartet auf einen freien Platz');
+});
+
+it('stays blocked while more than a place is missing', async () => {
+  gate = { canStart: false, waitsForSlot: false, blockers: ['Eigener Grund', full] };
+  await show();
+  expect(button('Agent starten')!.disabled).toBe(true);
+  expect(host.querySelector<HTMLDetailsElement>('.card-start-options')!.open).toBe(true);
+});
+
+it.each([
+  ['en', 'Start as soon as a place is free', 'Waiting for a free place', 'Stop waiting'],
+  ['fr', 'Lancer dès qu’une place se libère', 'En attente d’une place libre', 'Ne plus attendre'],
+  ['zh-CN', '有空位时立即启动', '正在等待空位', '不再等待'],
+  ['ru', 'Запустить, как только освободится место', 'Ожидает свободного места', 'Больше не ждать'],
+] as const)('speaks %s', async (language, label, waits, stop) => {
+  await show(harvest, language);
+  await click(label);
+  expect(start().textContent).toContain(waits);
+  expect(button(stop)).toBeDefined();
+  expect(failureMessage(new Error('This card already waits for a free place.'), language)).not.toContain(language === 'en' ? 'Karte' : 'This card');
+});
