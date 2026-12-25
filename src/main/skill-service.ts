@@ -73,7 +73,11 @@ export class SkillService {
   }
 
   private refresh(): Promise<boolean> {
-    return this.refreshing ??= loadCatalogFile(this.load, this.catalogUrl).then(value => {
+    return this.refreshing ??= loadCatalogFile(this.load, this.catalogUrl).catch(error => {
+      // Nothing lies there. That is an answer as well: there is nothing new.
+      if (error instanceof SkillError && error.reason === 'not-found') return null;
+      throw error;
+    }).then(value => {
       rememberSkillCatalog(this.store.db, value, this.now());
       return true;
     }, () => { this.failedAt = this.now(); return false; }).finally(() => { this.refreshing = null; });

@@ -55,9 +55,9 @@ Vor einer Veröffentlichung übernimmt `node scripts/update-skill-catalog.mjs <l
 
 Plugins sind fest in der App eingebaut und haben feste Zugriffe. Fremde Plugins lassen sich nicht installieren.
 
-**Für alle im Projekt** macht ein Plugin zur Pflicht. Trotzdem erlaubt es jeder auf seinem eigenen Gerät selbst. Wer das noch nicht getan hat, ist in diesem Projekt pausiert: Lesen, Karten bearbeiten und chatten geht weiter, Agenten starten nicht. Zur Wahl stehen **Zulassen und installieren** oder **Team verlassen**.
+**Für alle im Projekt** macht ein Plugin zur Pflicht. Trotzdem erlaubt es jeder auf seinem eigenen Gerät selbst. Wer das noch nicht getan hat, kann hier keine Agenten starten. Lesen, Karten bearbeiten und chatten geht weiter. Zur Wahl stehen **Zulassen und installieren** oder **Team verlassen**.
 
-Owner und Admins sehen beim Plugin, wer noch fehlt. Mit **Pflicht zurücknehmen** arbeiten alle sofort weiter. Der Owner selbst wird nie pausiert. Verlangt ein Projekt eine neuere Version, müssen alle neu bestätigen.
+Owner und Admins sehen beim Plugin, wer noch fehlt. Mit **Pflicht zurücknehmen** arbeiten alle sofort weiter. Den Owner selbst betrifft das nie. Verlangt ein Projekt eine neuere Version, müssen alle neu bestätigen.
 
 ## Rollen und Prüffragen
 

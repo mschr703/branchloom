@@ -13,9 +13,9 @@ import type { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
 import { TeamRemoteClient } from '../../src/main/team-remote-client';
 import { claimTeamMemberRun, reserveTeamMemberRun } from '../../src/main/team-workspace';
 import type { PinnedSkill } from '../../src/shared/skill-library';
-import { pausedPlugins, pluginConsentMissing, pluginPaused, type TeamExtensionItem, type TeamExtensionResult } from '../../src/shared/team-extensions';
+import { pausedPlugins, pluginConsentMissing, pluginPaused, teamExtensionKey, type TeamExtensionItem, type TeamExtensionOperation, type TeamExtensionResult } from '../../src/shared/team-extensions';
 import { hostedProject } from './agent-context-fixture';
-import { CATALOG, github, guide as instructions } from './skill-github';
+import { CATALOG, github, guide as instructions, MIT } from './skill-github';
 
 type Project = Awaited<ReturnType<typeof hostedProject>>;
 type Member = Project['owner'];
@@ -158,17 +158,58 @@ it('passes the skills of the project on and waits for them only for a while', as
   await expect(dev.start()).resolves.toBeUndefined();
 });
 
+/** One device with the real skill library in front of an invented GitHub. */
+function shelf(f: Project, member: Member, web = github()) {
+  const root = mkdtempSync(join(tmpdir(), 'project-extensions-')), store = new StudioStore(join(root, 'studio.sqlite')), remote = f.client(member), scope = f.scope(member);
+  onTestFinished(() => { store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 5 }); });
+  const library = new SkillService(store, remote, async () => undefined, web.load, CATALOG), extensions = new ProjectExtensions(store, remote, library, new DeviceExtensions(store));
+  const own = { projectId: scope.projectId, team: { workspaceId: scope.workspaceId, expectedMemberId: scope.expectedMemberId } };
+  const run = async (operation: TeamExtensionOperation) => {
+    const result = await extensions.handle({ ...scope, operation });
+    if ('error' in result) throw Error(result.error);
+    return { entries: result.list.entries, states: result.skills!.map(({ title, state }) => [title, state]).sort() };
+  };
+  const look = async ({ repository, revision, path }: PinnedSkill) => {
+    const answer = await library.handle({ action: 'preview', scope: own, source: { from: 'repository', repository, revision, path } });
+    if (!('preview' in answer)) throw Error('Nothing to look at.');
+    return answer.preview.skill;
+  };
+  return { store, scope, extensions, run, look, states: () => projectSkills(store.db, own).map(({ title, state }) => [title, state]).sort() };
+}
+const underWindows = { LICENSE: MIT, 'skills/keyboard/SKILL.md': `\ufeff${instructions('keyboard', 'Use when building forms.')}`, 'skills/contrast/SKILL.md': instructions('contrast', 'Use for colours.') };
+
 it('starts with a skill that somebody wrote under Windows, and without one that has changed', async () => {
-  const f = await hostedProject(), web = github(), owner = device(f, f.owner);
-  web.publish('example/skills', { 'skills/keyboard/SKILL.md': `\ufeff${instructions('keyboard', 'Use when building forms.')}`, 'skills/contrast/SKILL.md': instructions('contrast', 'Use for colours.') });
+  const f = await hostedProject(), web = github(), owner = device(f, f.owner), dev = shelf(f, f.developer, web);
+  web.publish('example/skills', underWindows);
   await owner.put({ kind: 'agent-skill', ...web.pin('example/skills', 'skills/keyboard') });
   await owner.put({ kind: 'agent-skill', ...web.pin('example/skills', 'skills/contrast', { digest: 'c'.repeat(64) }) });
-  const root = mkdtempSync(join(tmpdir(), 'project-extensions-')), store = new StudioStore(join(root, 'studio.sqlite')), remote = f.client(f.developer);
-  onTestFinished(() => { store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 5 }); });
-  const extensions = new ProjectExtensions(store, remote, new SkillService(store, remote, async () => undefined, web.load, CATALOG), new DeviceExtensions(store));
-  await expect(extensions.beforeStart(f.scope(f.developer))).resolves.toBeUndefined();
-  const { projectId, workspaceId, expectedMemberId } = f.scope(f.developer);
-  expect(projectSkills(store.db, { projectId, team: { workspaceId, expectedMemberId } }).map(({ title, state }) => [title, state]).sort()).toEqual([['contrast', 'missing'], ['keyboard', 'ready']]);
+  await expect(dev.extensions.beforeStart(dev.scope)).resolves.toBeUndefined();
+  expect(dev.states()).toEqual([['contrast', 'missing'], ['keyboard', 'ready']]);
+});
+
+it('lets the owner add, see and remove a skill that somebody wrote under Windows', async () => {
+  const f = await hostedProject(), web = github(), owner = shelf(f, f.owner, web);
+  web.publish('example/skills', underWindows);
+  // The way of the window: look at it, add it for everybody, open the list again.
+  const skill = await owner.look(web.pin('example/skills', 'skills/keyboard'));
+  expect((await owner.run({ action: 'put', item: { kind: 'agent-skill', ...skill }, expected: null })).states).toEqual([['Keyboard', 'ready']]);
+  const { entries, states } = await owner.run({ action: 'read' });
+  expect(states).toEqual([['Keyboard', 'ready']]);
+  expect((await owner.run({ action: 'remove', kind: 'agent-skill', key: teamExtensionKey(entries[0]!.item), expected: entries[0]!.stamp })).entries).toEqual([]);
+  expect((await owner.run({ action: 'read' })).entries).toEqual([]);
+  expect(owner.states()).toEqual([]);
+});
+
+it('keeps the list of the owner open and lets them remove skills that do not get onto their device', async () => {
+  const f = await hostedProject(), web = github(), owner = shelf(f, f.owner, web);
+  web.publish('example/skills', underWindows);
+  const seen = await owner.look(web.pin('example/skills', 'skills/keyboard')), changed = web.pin('example/skills', 'skills/contrast', { digest: 'c'.repeat(64) });
+  owner.store.db.exec("CREATE TRIGGER full BEFORE INSERT ON agent_skill_texts BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+  for (const skill of [seen, changed]) await owner.run({ action: 'put', item: { kind: 'agent-skill', ...skill }, expected: null });
+  const { entries, states } = await owner.run({ action: 'read' });
+  expect(states).toEqual([['Keyboard', 'missing'], ['contrast', 'missing']]);
+  for (const { item, stamp } of entries) await owner.run({ action: 'remove', kind: 'agent-skill', key: teamExtensionKey(item), expected: stamp });
+  expect((await owner.run({ action: 'read' })).entries).toEqual([]);
 });
 
 it('works with a team server that knows neither skills nor duties', async () => {

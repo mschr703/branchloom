@@ -55,7 +55,9 @@ it('tells a member once by itself that the project pauses them and keeps a line 
   expect([...dialog()!.querySelectorAll('footer button')].map(item => item.textContent)).toEqual(['Zulassen und installieren', 'Team verlassen', 'Später']);
   await click('Später');
   expect(dialog()).toBeNull();
-  expect(line()!.textContent).toContain('Es verlangt ein Plugin: Repository Report.');
+  // Only starting agents is held back, and the line says so.
+  expect(line()!.querySelector('strong')!.textContent).toBe('Du kannst hier gerade keine Agenten starten');
+  expect(line()!.textContent).toContain('Das Projekt verlangt ein Plugin: Repository Report. Erlaube es, dann geht es wieder. Alles andere kannst du weiter nutzen.');
   await again();
   expect(host.querySelector('dialog')).toBeNull();
   await click('Ansehen');

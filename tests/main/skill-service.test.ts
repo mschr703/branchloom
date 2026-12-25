@@ -66,7 +66,9 @@ describe('the catalogue', () => {
 
   it('comes from the public collection, stays without a connection and never goes back', async () => {
     const f = setup(), entry = f.web.entry('example/skills', 'skills/keyboard');
+    f.web.fail('network');
     expect(await f.refresh()).toMatchObject({ source: 'built-in', failed: true, checkedAt: null });
+    f.web.fail(null);
     f.web.offer(catalogOf(5, [entry]));
     // Somebody who presses the button again gets an answer, a window that opens twice does not ask twice.
     expect(await f.refresh()).toMatchObject({ source: 'built-in', failed: true });
@@ -76,7 +78,7 @@ describe('the catalogue', () => {
     const asked = f.web.calls.mock.calls.length;
     await f.refresh(); await f.refresh();
     expect(f.web.calls.mock.calls.length).toBe(asked);
-    for (const [value, failed] of [[catalogOf(4, []), false], ['<html>', true], [null, true]] as const) {
+    for (const [value, failed] of [[catalogOf(4, []), false], ['<html>', true]] as const) {
       f.later(11 * 60_000);
       f.web.offer(value);
       expect(await f.refresh()).toMatchObject({ source: 'online', failed, catalog: { number: 5, skills: [entry] } });
@@ -98,6 +100,23 @@ describe('the catalogue', () => {
     const f = setup(), entry = f.web.entry('example/skills', 'skills/keyboard');
     f.web.offer(`\ufeff${JSON.stringify(catalogOf(5, [entry]))}`);
     expect(await f.refresh()).toMatchObject({ source: 'online', failed: false, catalog: { number: 5, skills: [entry] } });
+  });
+
+  it('has nothing new as long as none lies there, and comes as soon as there is one', async () => {
+    const f = setup();
+    expect(await f.refresh()).toMatchObject({ source: 'built-in', failed: false, catalog: { number: builtInSkillCatalog.number } });
+    f.later(11 * 60_000);
+    f.web.offer(catalogOf(5, []));
+    expect(await f.refresh()).toMatchObject({ source: 'online', failed: false, catalog: { number: 5 } });
+    // Taken away again, the last known one stays. Any other answer is still a failure.
+    f.later(11 * 60_000);
+    f.web.offer(null);
+    expect(await f.refresh()).toMatchObject({ source: 'online', failed: false, catalog: { number: 5 } });
+    for (const how of ['network', 500, 403] as const) {
+      f.later(11 * 60_000);
+      f.web.fail(how);
+      expect(await f.refresh()).toMatchObject({ source: 'online', failed: true, catalog: { number: 5 } });
+    }
   });
 
   it('is read once a day even if nobody opens the library', async () => {
