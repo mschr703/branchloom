@@ -45,6 +45,7 @@ import { checkedRunRepository, readRunRepository, repositoryChanged, repositoryR
   requireRunRepository, saveRunRepository, type RunRepository } from './project-repository-run';
 import { checkTeamFollowStart } from './team-follow-start';
 import { checkTeamRepair } from './team-repair';
+import { requirePluginConsent } from './team-plugin-consents';
 import { reserveMemberReview, settleMemberReview, withdrawMemberReview } from './team-member-auto-review';
 import { assertProjectCanStart } from './project-pause';
 import { codeAccess, installCodeAccess, setPlanningOnly } from './team-code-access';
@@ -769,6 +770,7 @@ export function reserveTeamMemberRun(store: StudioStore, input: { credential: st
       return { run: previous.state === 'reserved' ? withCardTask(store, withMemberDesign(store, memberRun(previous)), previous.task_digest, hosted) : memberRun(previous),
         repeated: true, ...context, ...(repository && { repository }) };
     }
+    requirePluginConsent(store.db, input.projectId, actor);
     assertProjectCanStart(store, input.projectId);
     const card = store.card(input.cardId);
     if (card.projectId !== input.projectId || card.archivedAt) throw new Error('Team card is unavailable.');
@@ -850,6 +852,7 @@ export function claimTeamMemberRun(store: StudioStore, input: { credential: stri
     checkTeamFollowStart(store, row.id, new Date());
     const gate = teamRunGate(store, input.projectId, row.card_id, hosted);
     if (!gate.canStart || (repository && gate.dependencies.length)) throw new Error(TEAM_RUN_BLOCKED);
+    requirePluginConsent(store.db, input.projectId, { id: row.actor_id, role: store.db.prepare('SELECT role FROM team_members WHERE id = ?').pluck().get(row.actor_id) as string });
     assertProjectCanStart(store, input.projectId);
     const current = store.db.prepare('SELECT content_revision AS revision FROM cards WHERE id = ?')
       .get(row.card_id) as { revision: number } | undefined;
@@ -1954,7 +1957,8 @@ export function claimTeamMemberInvite(db: Database.Database, input: {
 
 export function revokeTeamMember(db: Database.Database, actorCredential: string, memberId: string): void {
   const actor = authenticateTeamMember(db, actorCredential);
-  if (!allowed(actor.role, 'manage_members') || actor.id === memberId) throw new Error('Team member cannot be removed.');
+  // Everybody may leave. The owner stays, otherwise nobody could look after the team.
+  if (actor.id === memberId ? actor.role === 'owner' : !allowed(actor.role, 'manage_members')) throw new Error('Team member cannot be removed.');
   const changed = db.prepare("UPDATE team_members SET revoked_at = ? WHERE id = ? AND workspace_id = ? AND role != 'owner' AND revoked_at IS NULL")
     .run(new Date().toISOString(), memberId, actor.workspaceId);
   if (changed.changes !== 1) throw new Error('Team member is unavailable.');

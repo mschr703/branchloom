@@ -1,0 +1,20 @@
+dialog.plugin-pause {
+  width: min(560px, calc(100vw - 32px)); max-height: 88dvh; padding: 24px; overflow: auto; overscroll-behavior: contain;
+  background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 16px 48px #18161320;
+  font-size: 14px; line-height: 1.5;
+}
+.plugin-pause::backdrop { background: #1413114d; }
+.plugin-pause :is(h2, h3, p) { margin: 0; }
+.plugin-pause h2 { font-size: 21px; font-weight: 580; letter-spacing: -.02em; }
+.plugin-pause h2 + p { margin-top: 8px; }
+.plugin-pause p { color: var(--muted); }
+.plugin-pause p[role=alert] { margin-top: 16px; color: var(--danger); }
+.plugin-pause section { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border); }
+.plugin-pause h3 { font-size: 16px; font-weight: 580; }
+.plugin-pause dl { display: grid; gap: 8px; margin: 12px 0; }
+.plugin-pause dl > div { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 4px 16px; }
+.plugin-pause dt { color: var(--muted); font-size: 13px; }
+.plugin-pause dd { margin: 0; }
+.plugin-pause ul { margin: 6px 0 0; padding-inline-start: 18px; }
+.plugin-pause footer { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 24px; }
+.plugin-pause footer .text-button { margin-inline-start: auto; }

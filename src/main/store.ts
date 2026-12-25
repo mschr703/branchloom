@@ -145,6 +145,7 @@ import { installTeamAgentContext } from './team-agent-context';
 import { installTeamMovedRuns } from './team-moved-runs';
 import { installTeamProjectProfiles } from './team-project-profile';
 import { installTeamPrompts } from './team-prompts';
+import { installAgentSkills } from './agent-skills';
 import { installTeamExtensions } from './team-extensions';
 import { installHostedAccounts } from './team-hosted-accounts';
 import { installBugReplay, installDesignInspection } from './browser-schema';
@@ -381,6 +382,7 @@ export class StudioStore {
     installTeamMovedRuns(this.db);
     installTeamPrompts(this.db);
     installTeamExtensions(this.db);
+    installAgentSkills(this.db);
     installTeamCoordination(this.db);
     installTeamReviewBase(this.db);
     installHostedAccounts(this.db);

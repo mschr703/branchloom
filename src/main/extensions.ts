@@ -8,10 +8,10 @@ const key = (id: ExtensionId) => 'local.extension.' + id;
 /** Only an exact bundled descriptor can be activated. Changes need fresh permission. */
 export class DeviceExtensions {
   constructor(private store: Pick<StudioStore, 'db' | 'project'>,
-    private readonly withdrawn: readonly string[] = withdrawnReleases) {}
+    private readonly withdrawn: () => readonly string[] = () => withdrawnReleases) {}
 
   catalog(): ExtensionState[] {
-    const query = this.store.db.prepare('SELECT value_json FROM settings WHERE key = ?');
+    const query = this.store.db.prepare('SELECT value_json FROM settings WHERE key = ?'), withdrawn = this.withdrawn();
     return descriptors.map(descriptor => {
       const row = query.get(key(descriptor.id)) as { value_json: string } | undefined;
       let saved;
@@ -19,7 +19,7 @@ export class DeviceExtensions {
       const review = !!row && JSON.stringify(saved?.grant) !== JSON.stringify(descriptor);
       const version = saved?.grant?.version;
       const installedVersion = typeof version === 'string' && /^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(version) ? version : undefined;
-      const blocked = this.withdrawn.includes(descriptor.id + '@' + descriptor.version);
+      const blocked = withdrawn.includes(descriptor.id + '@' + descriptor.version);
       return { ...descriptor, installed: !!row, review, installedVersion, blocked,
         enabled: !!row && !blocked && !review && saved?.enabled === true };
     });

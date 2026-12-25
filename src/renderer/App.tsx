@@ -18,6 +18,7 @@ import { RemoteTeamBoardView } from './components/RemoteTeamBoardView';
 import { ConversationPlanProvider } from './components/ConversationPlan';
 import { SketchHandoff } from './sketch-handoff';
 import { ExtensionCatalog, MissingExtensions, type LibraryTarget } from './components/ExtensionCatalog';
+import { PluginPause } from './components/PluginPause';
 import { ProjectDetailsButton, ProjectDialog } from './components/TeamProjectProfile';
 import { projectScopeKey } from './project-marks';
 import { useCloudPlan } from './use-cloud-plan';
@@ -1474,6 +1475,8 @@ export function App() {
         sessions={localSnapshot.sessions} running={localSnapshot.runPause.running}
         onOpenCard={id => navigateToEntity('card', id)} />}
       <GithubDeadlineNotice teams={teamProjects.checked} />
+      <PluginPause key={pageKey ?? ''} language={language} scope={teamProfile} team={remoteBoard?.workspaceName ?? activeTeamProject?.workspaceName} shared={sharedExtensions}
+        onLeft={message => { if (chooseSharedProject(null)) setNotice(message); teamProjects.refresh(); void identity.reload(); }} />
       {identity.ended && !welcoming && !loading && !resuming &&
         <SignedOutNotice onSignIn={() => identity.open({ page: 'login' })} onHide={identity.hideEnded} />}
       <RequestedPlanning language={language} onApplied={refresh} />

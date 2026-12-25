@@ -1,0 +1,88 @@
+import type { SkillFailure, SkillTopic } from '../../shared/skill-library';
+import type { LanguagePreference } from '../language';
+
+const row = (de: string, en: string, fr: string, zh: string, ru: string) => ({ de, en, fr, 'zh-CN': zh, ru });
+const topicNames: Record<SkillTopic, ReturnType<typeof row>> = {
+  design: row('Design', 'Design', 'Design', '设计', 'Дизайн'),
+  security: row('Sicherheit', 'Security', 'Sécurité', '安全', 'Безопасность'),
+  quality: row('Qualität', 'Quality', 'Qualité', '质量', 'Качество'),
+  code: row('Code', 'Code', 'Code', '代码', 'Код'),
+  roblox: row('Roblox', 'Roblox', 'Roblox', 'Roblox', 'Roblox'),
+  other: row('Weiteres', 'More', 'Autres', '其他', 'Прочее'),
+};
+const failures: Record<SkillFailure, ReturnType<typeof row>> = {
+  address: row('Das ist keine Adresse eines öffentlichen GitHub-Repositorys. Beispiel: github.com/anthropics/skills', 'That is not the address of a public GitHub repository. Example: github.com/anthropics/skills', 'Ce n’est pas l’adresse d’un dépôt GitHub public. Exemple : github.com/anthropics/skills', '这不是公开 GitHub 仓库的地址。例如：github.com/anthropics/skills', 'Это не адрес публичного репозитория GitHub. Пример: github.com/anthropics/skills'),
+  network: row('GitHub ist gerade nicht erreichbar.', 'GitHub cannot be reached right now.', 'GitHub est injoignable pour le moment.', '目前无法连接 GitHub。', 'GitHub сейчас недоступен.'),
+  limit: row('GitHub lässt gerade keine weiteren Anfragen zu. Versuche es in einer Stunde noch einmal.', 'GitHub accepts no more requests right now. Try again in an hour.', 'GitHub refuse d’autres requêtes pour le moment. Réessayez dans une heure.', 'GitHub 暂时不接受更多请求，请一小时后重试。', 'GitHub пока не принимает запросы. Повторите через час.'),
+  'not-found': row('Dort liegt kein Skill, oder das Repository ist nicht öffentlich.', 'There is no skill there, or the repository is not public.', 'Aucune compétence à cet endroit, ou le dépôt n’est pas public.', '那里没有技能，或该仓库未公开。', 'Там нет навыка, или репозиторий не публичный.'),
+  changed: row('Der Text passt nicht zur geprüften Fassung. Es wurde nichts installiert.', 'The text does not match the checked version. Nothing was installed.', 'Le texte ne correspond pas à la version vérifiée. Rien n’a été installé.', '文本与已核对的版本不符，未安装任何内容。', 'Текст не совпадает с проверенной версией. Ничего не установлено.'),
+  unsafe: row('Der Text enthält unsichtbare Zeichen. Branchloom lädt ihn deshalb nicht.', 'The text contains invisible characters, so Branchloom does not load it.', 'Le texte contient des caractères invisibles. Branchloom ne le charge donc pas.', '文本包含不可见字符，因此 Branchloom 不会加载。', 'В тексте есть невидимые символы, поэтому Branchloom его не загружает.'),
+  'too-large': row('Dieser Skill ist zu groß.', 'This skill is too large.', 'Cette compétence est trop volumineuse.', '此技能过大。', 'Этот навык слишком большой.'),
+  withdrawn: row('Diese Fassung wurde zurückgezogen. Agenten bekommen sie nicht mehr.', 'This version was withdrawn. Agents no longer get it.', 'Cette version a été retirée. Les agents ne la reçoivent plus.', '此版本已撤回，智能体不再使用。', 'Эта версия отозвана. Агенты её больше не получают.'),
+  restricted: row('Die Lizenz verbietet das Kopieren. Branchloom lädt diesen Skill deshalb nicht.', 'The licence forbids copying, so Branchloom does not load this skill.', 'La licence interdit la copie. Branchloom ne charge donc pas cette compétence.', '许可证禁止复制，因此 Branchloom 不会加载此技能。', 'Лицензия запрещает копирование, поэтому Branchloom не загружает этот навык.'),
+  full: row('Mehr als 40 Skills gehen nicht in ein Projekt. Entferne zuerst einen.', 'A project holds at most 40 skills. Remove one first.', 'Un projet accepte 40 compétences au plus. Retirez-en une d’abord.', '一个项目最多 40 个技能，请先移除一个。', 'В проекте не больше 40 навыков. Сначала уберите один.'),
+  denied: row('Dafür fehlt dir im Projekt das Recht.', 'You do not have permission for this in the project.', 'Vous n’avez pas ce droit dans le projet.', '你在此项目中没有该权限。', 'У вас нет на это прав в проекте.'),
+  failed: row('Das hat nicht geklappt. Versuche es noch einmal.', 'That did not work. Try again.', 'Échec. Réessayez.', '操作失败，请重试。', 'Не получилось. Повторите.'),
+};
+const copy = {
+  all: row('Übersicht', 'Overview', 'Aperçu', '概览', 'Обзор'),
+  topics: row('Bereiche', 'Areas', 'Domaines', '领域', 'Области'),
+  packs: row('Pakete', 'Packs', 'Lots', '套装', 'Наборы'),
+  count: row('{n} Skills', '{n} skills', '{n} compétences', '{n} 个技能', 'Навыков: {n}'),
+  showAll: row('Alle {n} zeigen', 'Show all {n}', 'Tout afficher ({n})', '显示全部 {n} 个', 'Показать все: {n}'),
+  goesWith: row('Dazu passt das Plugin {name}', 'Goes with the plugin {name}', 'Se combine avec le plugin {name}', '可搭配插件 {name}', 'Подходит плагин {name}'),
+  needs: row('Braucht {name}', 'Needs {name}', 'Nécessite {name}', '需要 {name}', 'Нужна программа {name}'),
+  programs: row('Programme auf deinem Computer', 'Programs on your computer', 'Programmes sur votre ordinateur', '你电脑上的程序', 'Программы на вашем компьютере'),
+  programsInfo: row('Branchloom installiert sie nicht. Der Link führt zum Hersteller.', 'Branchloom does not install them. The link leads to the maker.', 'Branchloom ne les installe pas. Le lien mène à l’éditeur.', 'Branchloom 不会安装它们，链接指向官方网站。', 'Branchloom их не устанавливает. Ссылка ведёт к разработчику.'),
+  optional: row('kann fehlen', 'optional', 'facultatif', '可选', 'по желанию'),
+  forAll: row('Für alle', 'For everyone', 'Pour tous', '全体可用', 'Для всех'),
+  mine: row('Nur für dich', 'Only for you', 'Pour vous seul', '仅你可用', 'Только для вас'),
+  update: row('Neue Fassung', 'New version', 'Nouvelle version', '有新版本', 'Новая версия'),
+  more: row('Aus GitHub', 'From GitHub', 'Depuis GitHub', '来自 GitHub', 'С GitHub'),
+  moreInfo: row('Bekannte Sammlungen, oder jedes andere öffentliche Repository.', 'Well-known collections, or any other public repository.', 'Des collections connues, ou tout autre dépôt public.', '知名合集，或任何其他公开仓库。', 'Известные подборки или любой другой публичный репозиторий.'),
+  address: row('Adresse eines Repositorys', 'Address of a repository', 'Adresse d’un dépôt', '仓库地址', 'Адрес репозитория'),
+  search: row('Skills suchen', 'Find skills', 'Chercher', '查找技能', 'Найти навыки'),
+  searching: row('Sucht …', 'Searching …', 'Recherche …', '正在查找…', 'Поиск…'),
+  found: row('{n} Skills in {name}', '{n} skills in {name}', '{n} compétences dans {name}', '{name} 中有 {n} 个技能', 'Навыков в {name}: {n}'),
+  cut: row('Es sind noch mehr. Gib eine Adresse mit Unterordner an, um sie zu sehen.', 'There are more. Enter an address with a subfolder to see them.', 'Il y en a d’autres. Indiquez une adresse avec un sous-dossier.', '还有更多。请输入带子文件夹的地址查看。', 'Есть ещё. Укажите адрес с папкой, чтобы их увидеть.'),
+  back: row('Zurück', 'Back', 'Retour', '返回', 'Назад'),
+  offline: row('Neue Skills konnten gerade nicht geladen werden. Du siehst den letzten Stand.', 'New skills could not be loaded right now. This is the last known list.', 'Impossible de charger les nouveautés. Voici la dernière liste connue.', '暂时无法加载新技能，这里显示的是上次的列表。', 'Не удалось загрузить новое. Показан последний список.'),
+  empty: row('Kein Skill passt dazu.', 'No skill matches.', 'Aucune compétence ne correspond.', '没有匹配的技能。', 'Подходящих навыков нет.'),
+  loading: row('{n} von {m} geladen', '{n} of {m} loaded', '{n} sur {m} chargées', '已加载 {n}/{m}', 'Загружено {n} из {m}'),
+  retry: row('Noch einmal', 'Try again', 'Réessayer', '重试', 'Повторить'),
+  source: row('Quelle', 'Source', 'Source', '来源', 'Источник'),
+  open: row('Auf GitHub ansehen', 'View on GitHub', 'Voir sur GitHub', '在 GitHub 上查看', 'Открыть на GitHub'),
+  version: row('Fassung', 'Version', 'Version', '版本', 'Версия'),
+  fixed: row('fest, ändert sich nicht von selbst', 'fixed, never changes by itself', 'fixe, ne change pas d’elle-même', '固定，不会自行更改', 'закреплена, сама не меняется'),
+  license: row('Lizenz', 'Licence', 'Licence', '许可证', 'Лицензия'),
+  noLicense: row('Keine gefunden', 'None found', 'Aucune trouvée', '未找到', 'Не найдена'),
+  ownTerms: row('Eigene Bedingungen des Autors', 'The author’s own terms', 'Conditions propres à l’auteur', '作者自定条款', 'Собственные условия автора'),
+  files: row('Das lesen die Agenten', 'What the agents read', 'Ce que lisent les agents', '智能体会读取的内容', 'Что читают агенты'),
+  left: row('Bleibt weg, weil Branchloom nur Text lädt', 'Left out, because Branchloom only loads text', 'Écarté, car Branchloom ne charge que du texte', '未包含，因为 Branchloom 只加载文本', 'Не загружено: Branchloom берёт только текст'),
+  changes: row('Das ist neu', 'What changed', 'Ce qui change', '更改内容', 'Что изменилось'),
+  added: row('neu', 'new', 'nouveau', '新增', 'новый'),
+  removed: row('entfällt', 'removed', 'supprimé', '已删除', 'удалён'),
+  info: row('Skills sind Anleitungen. Claude Code und Codex lesen sie, wenn eine Aufgabe dazu passt. Programme daraus startet Branchloom nie.', 'Skills are guides. Claude Code and Codex read them when a task calls for it. Branchloom never runs programs from them.', 'Les compétences sont des guides. Claude Code et Codex les lisent quand une tâche s’y prête. Branchloom n’en exécute jamais de programme.', '技能是说明文档。Claude Code 和 Codex 会在任务需要时阅读。Branchloom 不会运行其中的程序。', 'Навыки — это инструкции. Claude Code и Codex читают их, когда это подходит к задаче. Программы из них Branchloom не запускает.'),
+  putAll: row('Für alle im Projekt', 'For everyone in the project', 'Pour tout le projet', '供项目全体使用', 'Для всех в проекте'),
+  putMine: row('Nur für mich', 'Only for me', 'Pour moi seulement', '仅供自己使用', 'Только для меня'),
+  put: row('Installieren', 'Install', 'Installer', '安装', 'Установить'),
+  allInfo: row('Für alle gilt sofort bei jedem Mitglied.', 'For everyone takes effect for every member right away.', 'Pour tous : valable aussitôt chez chaque membre.', '“全体使用”会立即对每位成员生效。', '«Для всех» действует сразу у каждого участника.'),
+  leads: row('Für alle legen es Owner und Admins fest.', 'Owners and admins decide what counts for everyone.', 'Les propriétaires et admins décident pour tous.', '全体可用的内容由所有者和管理员决定。', 'Для всех решают владелец и администраторы.'),
+  updateAll: row('Neue Fassung für alle', 'New version for everyone', 'Nouvelle version pour tous', '为全体更新', 'Новая версия для всех'),
+  updateMine: row('Neue Fassung nur für mich', 'New version only for me', 'Nouvelle version pour moi', '仅为自己更新', 'Новая версия только для меня'),
+  removeAll: row('Für alle entfernen', 'Remove for everyone', 'Retirer pour tous', '为全体移除', 'Убрать для всех'),
+  since: row('Für alle', 'For everyone', 'Pour tous', '全体可用', 'Для всех'),
+  onlyMine: row('Ohne freie Lizenz nur für dich: {names}', 'Without an open licence, only for you: {names}', 'Sans licence libre, pour vous seulement : {names}', '无开放许可证，仅供你使用：{names}', 'Без открытой лицензии только для вас: {names}'),
+  allUsed: row('Gilt schon für alle im Projekt.', 'Already counts for everyone in the project.', 'Déjà valable pour tout le projet.', '已供项目全体使用。', 'Уже действует для всех в проекте.'),
+  mineUsed: row('Schon nur für dich installiert.', 'Already installed for you.', 'Déjà installée pour vous.', '已为你安装。', 'Уже установлен для вас.'),
+  noProject: row('Öffne zuerst ein Projekt.', 'Open a project first.', 'Ouvrez d’abord un projet.', '请先打开一个项目。', 'Сначала откройте проект.'),
+  remove: row('Entfernen', 'Remove', 'Retirer', '移除', 'Удалить'),
+  missing: row('Wird noch geladen', 'Still loading', 'Chargement en cours', '仍在加载', 'Ещё загружается'),
+  withdrawn: row('Zurückgezogen', 'Withdrawn', 'Retirée', '已撤回', 'Отозван'),
+};
+export type SkillCopyKey = keyof typeof copy;
+export const skillLibraryCopy = (language: LanguagePreference) => {
+  const t = (key: SkillCopyKey, values: Record<string, string | number> = {}) =>
+    Object.entries(values).reduce((text, [name, value]) => text.replace(`{${name}}`, String(value)), copy[key][language]);
+  return Object.assign(t, { topic: (topic: SkillTopic) => topicNames[topic][language], failure: (reason: SkillFailure) => failures[reason][language] });
+};

@@ -3,14 +3,17 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, it, onTestFinished } from 'vitest';
+import { expect, it, onTestFinished, vi } from 'vitest';
+import * as launchers from '../../src/main/agent-launcher';
+import { saveSharedSkills, saveSkillText, startSkills } from '../../src/main/agent-skills';
 import { createCardCriterion } from '../../src/main/card-acceptance';
 import { MEMBER_COMMANDS_NOTE, setClaudeCommands } from '../../src/main/claude-commands';
 import { setProjectStudio, studioNote } from '../../src/main/roblox-studio';
 import { decideDesignGuide } from '../../src/main/design-guide';
+import { skillDigest } from '../../src/main/skill-source';
 import { StudioStore } from '../../src/main/store';
 import { previewMemberStart } from '../../src/main/team-start-preview';
-import { runTeamMemberWorker } from '../../src/main/team-member-worker';
+import { runTeamMemberWorker, type TeamMemberWorkerInput } from '../../src/main/team-member-worker';
 import { setTeamCapabilityGrant } from '../../src/main/team-workspace';
 import type { MemberStartRequest } from '../../src/shared/start-package';
 import { teamCardFixture } from './team-card-fixture';
@@ -29,6 +32,7 @@ async function fixture() {
   createCardCriterion(f.store, { cardId: f.card.id, text: 'Neben jedem Getränk steht der Preis.' });
   const received = join(root, 'received.txt'), script = join(root, 'synthetic-agent.cjs');
   writeFileSync(script, `require('node:fs').writeFileSync(${JSON.stringify(received)}, process.argv[2]);
+require('node:fs').writeFileSync(${JSON.stringify(`${received}.json`)}, JSON.stringify(process.argv.slice(2)));
 require('node:fs').writeFileSync('preise.txt', '1');`);
   const agent = device.saveAgent({ name: 'Synthetic', kind: 'custom', command: process.execPath, args: [script, '{prompt}'], model: null, enabled: true });
   const request = (more: Partial<MemberStartRequest> = {}): MemberStartRequest => ({ workspaceId: f.scope.workspaceId, projectId: f.projectId, cardId: f.card.id,
@@ -36,12 +40,12 @@ require('node:fs').writeFileSync('preise.txt', '1');`);
     expectedRevision: f.store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').pluck().get(f.card.id) as number });
   const remote = f.client(f.editor);
   const preview = (more?: Partial<MemberStartRequest>, who = remote) => previewMemberStart(device, who, request(more), async () => undefined, async () => checkoutPath);
-  const run = async (more?: Partial<MemberStartRequest>) => {
+  const run = async (more?: Partial<MemberStartRequest>, own: Partial<Pick<TeamMemberWorkerInput, 'agent' | 'skills'>> = {}) => {
     const { agentId: _agent, expectedMemberId: _member, knowledge: _knowledge, allowSupplements: _supplement, ...input } = request(more);
-    const result = await runTeamMemberWorker({ ...input, remote, deviceId: randomUUID(), mutationId: randomUUID(), checkoutPath, worktreeBase: join(root, 'worktrees'), agent });
-    return { result, text: readFileSync(received, 'utf8') };
+    const result = await runTeamMemberWorker({ ...input, remote, deviceId: randomUUID(), mutationId: randomUUID(), checkoutPath, worktreeBase: join(root, 'worktrees'), agent, ...own });
+    return { result, text: readFileSync(received, 'utf8'), args: JSON.parse(readFileSync(`${received}.json`, 'utf8')) as string[] };
   };
-  return { ...f, get store() { return f.store; }, device, request, preview, run };
+  return { ...f, get store() { return f.store; }, device, agent, request, preview, run };
 }
 
 it('shows exactly the text that the start hands over afterwards', async () => {
@@ -66,6 +70,21 @@ it('shows exactly the text that the start hands over afterwards', async () => {
   expect(next!.parts.map((part) => part.id)).toEqual(['title', 'area', 'description', 'criteria', 'previous', 'design']);
   expect(next!.text).toContain('preise.txt');
   expect((await f.run()).text).toBe(next!.text);
+}, 30_000);
+
+it('shows and hands over the skills of the project, for a program that can read them', async () => {
+  const f = await fixture(), files = [{ path: 'SKILL.md', text: '---\nname: contrast\ndescription: Use when choosing colours.\n---\n' }];
+  const digest = skillDigest(files.map(({ path, text }) => ({ path, bytes: Buffer.from(text) }))), scope = { projectId: f.projectId, team: { workspaceId: f.scope.workspaceId, expectedMemberId: f.editor.member.id } };
+  saveSkillText(f.device.db, digest, files);
+  saveSharedSkills(f.device.db, scope, [{ title: 'Contrast', repository: 'example/skills', revision: 'a'.repeat(40), path: 'contrast', files: ['SKILL.md'], license: 'MIT', digest }]);
+  expect((await f.preview())!.parts.map(part => part.id)).not.toContain('skills');
+  const claude = f.device.saveAgent({ ...f.agent, id: undefined, kind: 'claude' }), skills = startSkills(f.device, scope, claude, true);
+  vi.spyOn(launchers, 'resolveAgentLauncher').mockReturnValue({ executable: process.execPath, prefixArgs: f.agent.args.slice(0, 1) });
+  onTestFinished(() => { vi.restoreAllMocks(); });
+  const shown = await f.preview({ agentId: claude.id }), started = await f.run({ agentId: claude.id }, { agent: claude, skills });
+  expect(shown!.text).toContain('- Contrast: Use when choosing colours. →');
+  expect(started.args[started.args.indexOf('-p') + 1]).toBe(shown!.text);
+  expect(started.args).toEqual(expect.arrayContaining(skills.args));
 }, 30_000);
 
 it('refuses a preview for a member without the right to start agents and for an outdated card', async () => {

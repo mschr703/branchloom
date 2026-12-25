@@ -14,10 +14,10 @@ export function claudeConversationSaved(id: string, env: NodeJS.ProcessEnv = pro
 }
 
 /** What stays true for a card beyond one run. Everything else belongs to a single start. */
-const lasting: readonly StartPartId[] = ['area', 'criteria', 'next-step', 'split', 'predecessors', 'change', 'findings', 'answers', 'references', 'rules', 'role', 'design', 'wireframe',
+const lasting: readonly StartPartId[] = ['area', 'criteria', 'next-step', 'split', 'predecessors', 'change', 'findings', 'answers', 'references', 'rules', 'role', 'skills', 'design', 'wireframe',
   'api-contract', 'components', 'whiteboard', 'tools'];
 /** Without a word the agent would go on with these. The others end by themselves, like a finding that is done. */
-const revocable: readonly StartPartId[] = ['area', 'description', 'criteria', 'next-step', 'split', 'rules', 'role', 'design', 'wireframe', 'api-contract', 'components'];
+const revocable: readonly StartPartId[] = ['area', 'description', 'criteria', 'next-step', 'split', 'rules', 'role', 'skills', 'design', 'wireframe', 'api-contract', 'components'];
 
 type Told = Partial<Record<StartPartId, string>>;
 const print = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 24);

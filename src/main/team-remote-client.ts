@@ -22,8 +22,8 @@ import { checkedProfileChange, profileBodyLimit, profileChanged, profileInvalid,
   validProfileName, validProfilePicture, validProfileRevision, type MemberProfile, type ProfileChange, type ProfileScope } from '../shared/team-profile';
 import { checkedProjectProfile, checkedProjectProfileInput, projectProfileTaken, type ProjectProfileInput } from '../shared/team-project-profile';
 import { checkedTeamPromptLibrary, checkedTeamPromptRequest, teamPromptFull, type TeamPromptRequest } from '../shared/team-prompts';
-import { checkedTeamExtensionRequest, teamExtensionConflict, teamExtensionFull, teamExtensionUnsafe, teamExtensionUnsupported,
-  type TeamExtensionRequest } from '../shared/team-extensions';
+import { checkedPluginConsentRequest, checkedPluginConsents, checkedTeamExtensionRequest, pluginConsentMissing, pluginPaused, teamExtensionConflict, teamExtensionFull, teamExtensionUnsafe, teamExtensionUnsupported,
+  type PluginConsentList, type PluginConsentRequest, type TeamExtensionRequest } from '../shared/team-extensions';
 import { assertShareableExtension, readableTeamExtensions } from './team-extensions';
 import { assertShareablePrompt } from './team-prompts-safety';
 import type { TeamAgentBase, TeamAgentScope, PublishTeamAgentBase, TeamAgentStartGrant, TeamAgentStartResult } from '../shared/team-agent-setup';
@@ -3193,6 +3193,33 @@ export class TeamRemoteClient {
       operation.action === 'read' ? undefined : { ...request }), request);
   }
 
+  /** Nothing comes back from an older team server, which requires no plugins either. */
+  async pluginConsents(input: PluginConsentRequest): Promise<PluginConsentList | null> {
+    const request = checkedPluginConsentRequest(input);
+    try {
+      return checkedPluginConsents(await this.projectRead(request, '/v1/projects/' + request.projectId + '/extensions', { ...request }), request);
+    } catch (reason) {
+      if (reason instanceof Error && reason.message === teamExtensionUnsupported) return null;
+      throw reason;
+    }
+  }
+
+  /** The own membership ends for the whole team. The gateway of a hosted team answers "denied" as soon as it is over, so that counts as done if the account is refused as well. */
+  async leaveTeam(input: { workspaceId: string; expectedMemberId: string }): Promise<void> {
+    if (![input.workspaceId, input.expectedMemberId].every(id => UUID.test(id))) throw new Error('Invalid team member.');
+    try {
+      const value = record(await this.projectRead(input, `/v1/workspace/members/${input.expectedMemberId}/revoke`, {}));
+      if (value?.revoked !== true) throw new Error('Coordinator did not confirm member revocation.');
+    } catch (reason) {
+      if (!(reason instanceof TeamRemoteAccessDeniedError)) throw reason;
+      const still = await this.workspace(input.workspaceId).then(() => true, (error: unknown) => {
+        if (error instanceof Error && error.message === 'Team access was revoked or is unavailable.') return false;
+        throw error;
+      });
+      if (still) throw reason;
+    }
+  }
+
   async projectProfile(input: ProjectProfileInput) {
     const request = checkedProjectProfileInput(input);
     if (request.change && sharedTeamTitle(request.change.name) !== request.change.name) throw Error('Invalid request body');
@@ -3959,11 +3986,13 @@ export class TeamRemoteClient {
       if (response.status === 409) throw Error(questionChanged);
     }
     if (response.status === 422 && path.endsWith('/prompt-templates')) throw Error(teamPromptFull);
+    if (response.status === 409 && path.endsWith('/member-runs') && record(await limitedJson(response.clone(), 2_048).catch(() => null))?.error === pluginConsentMissing) throw Error(pluginPaused);
     if (!response.ok && path.endsWith('/extensions')) {
       if ([404, 405, 501].includes(response.status)) throw Error(teamExtensionUnsupported);
       if (response.status === 409) throw Error(teamExtensionConflict);
       if (response.status === 422) throw Error(teamExtensionFull);
-      if (response.status === 400) throw Error(teamExtensionUnsafe);
+      // An older team server refuses kinds of entries and requests it does not know with the same status.
+      if (response.status === 400) throw Error(record(await limitedJson(response, 2_048).catch(() => null))?.error === teamExtensionUnsafe ? teamExtensionUnsafe : teamExtensionUnsupported);
     }
     if (!response.ok && path.endsWith('/project-profile')) {
       if (response.status === 404) throw Error(profileUnavailable);

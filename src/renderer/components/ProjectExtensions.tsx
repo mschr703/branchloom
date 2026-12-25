@@ -1,17 +1,21 @@
-import { Box, ChartColumn, ChevronDown, Puzzle, UserRoundCheck } from 'lucide-react';
+import { BookOpen, Box, ChartColumn, ChevronDown, Puzzle, UserRoundCheck } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { RoleScope } from '../../shared/custom-roles';
 import type { ExtensionChange, ExtensionState } from '../../shared/extensions';
-import { sameTeamExtension, teamExtensionKey, type TeamExtensionEntry, type TeamExtensionItem } from '../../shared/team-extensions';
+import { skillKey, type ProjectSkill } from '../../shared/skill-library';
+import { sameTeamExtension, teamExtensionKey, type PluginDuty, type TeamExtensionEntry, type TeamExtensionItem } from '../../shared/team-extensions';
 import { languageLocale, type LanguagePreference } from '../language';
-import { adoptRole, adoptSkill, extensionStatus, ownRole, sharedPlugin, sharedRole, sharedSkill, type DeviceLibrary,
+import { adoptRole, adoptSkill, extensionStatus, newerVersion, ownRole, sharedPlugin, sharedRole, sharedSkill, type DeviceLibrary,
   type ExtensionFailure, type ExtensionStatus, type LibraryTarget, type SharedExtensions } from '../team-extensions';
+import type { SkillShelf } from '../use-skill-shelf';
 import { extensionCopy } from './extension-copy';
 import { roleCopy } from './role-copy';
+import { UsedSkills } from './SkillCells';
+import type { SkillReviewRequest } from './SkillReview';
 import { skillIcons } from './skill-icons';
 
 /** One step at a time. The catalog shows the reason when a step fails and reads this device again afterwards. */
-export type ExtensionTask = (task: () => Promise<ExtensionFailure | null | void>) => Promise<void>;
+export type ExtensionTask = (task: () => Promise<ExtensionFailure | null | void>) => Promise<boolean>;
 type Shared = { language: LanguagePreference; shared: SharedExtensions; busy: boolean; run: ExtensionTask };
 
 export const extensionId = (item: TeamExtensionItem) => item.kind + ':' + teamExtensionKey(item);
@@ -21,7 +25,7 @@ export function sharedEntry(shared: SharedExtensions | undefined, item: TeamExte
 }
 
 export function ExtensionIcon({ item }: { item: TeamExtensionItem }) {
-  const Icon = item.kind === 'role' ? UserRoundCheck : item.kind === 'skill' ? skillIcons[item.role]
+  const Icon = item.kind === 'agent-skill' ? BookOpen : item.kind === 'role' ? UserRoundCheck : item.kind === 'skill' ? skillIcons[item.role]
     : item.id === 'studio-models' ? Box : item.id === 'repository-report' ? ChartColumn : Puzzle;
   return <Icon size={22} aria-hidden />;
 }
@@ -42,19 +46,22 @@ export function PluginAccess({ entry, language }: { entry: ExtensionState; langu
 export function ShareExtension({ item, language, shared, busy, run }: Shared & { item: TeamExtensionItem }) {
   const t = extensionCopy(language);
   const entry = sharedEntry(shared, item);
-  if (shared.readOnly || !shared.list?.canAdd || entry && (!entry.canEdit || sameTeamExtension(entry.item, item))) return null;
+  // Whether a plugin of the list is required is decided there.
+  if (shared.readOnly || !shared.list?.canAdd || entry && (item.kind === 'plugin' || !entry.canEdit || sameTeamExtension(entry.item, item))) return null;
   return <div className="extension-share">
-    <p>{t('addInfo')}{item.kind === 'role' && ' ' + t('addRole')}</p>
+    <p>{t(item.kind === 'plugin' ? 'requireInfo' : item.kind === 'role' ? 'addRole' : 'addInfo')}</p>
     <button type="button" className={entry ? 'secondary-button' : 'primary-button'} disabled={busy}
       onClick={() => void run(() => shared.change({ action: 'put', item, expected: entry?.stamp ?? null }))}>{t(entry ? 'update' : 'add')}</button>
   </div>;
 }
 
-export function ProjectExtensions({ language, shared, busy, run, plugins, library, project, matches, onPlugin, onManage, onBrowse }: Shared & {
-  plugins: ExtensionState[]; library: DeviceLibrary; project?: RoleScope;
+const order = ['agent-skill', 'plugin', 'role', 'skill'] as const;
+
+export function ProjectExtensions({ language, shared, busy, run, plugins, library, shelf, project, matches, onPlugin, onManage, onReview, onBrowse }: Shared & {
+  plugins: ExtensionState[]; library: DeviceLibrary; shelf: SkillShelf; project?: RoleScope;
   matches: (item: TeamExtensionItem, text: string[]) => boolean;
   onPlugin: (entry: ExtensionState, action: ExtensionChange['action']) => Promise<void>;
-  onManage?: (target: LibraryTarget) => void;
+  onManage?: (target: LibraryTarget) => void; onReview: (review: SkillReviewRequest) => void;
   onBrowse: () => void;
 }) {
   const t = extensionCopy(language), role = roleCopy(language);
@@ -89,67 +96,80 @@ export function ProjectExtensions({ language, shared, busy, run, plugins, librar
   if (!list) return shared.state === 'loading' ? <div className="extension-note" aria-busy="true" />
     : <p className="extension-note" role="alert">{t(shared.state === 'denied' ? 'denied' : 'projectFailed')}{' '}
       <button type="button" className="text-button" disabled={busy} onClick={reload}>{t('reload')}</button></p>;
-  const title = (item: TeamExtensionItem) => item.kind === 'skill' ? role(item.role)
+  const title = (item: TeamExtensionItem) => item.kind === 'agent-skill' ? item.title : item.kind === 'skill' ? role(item.role)
     : item.kind === 'role' ? item.name : plugins.find(entry => entry.id === item.id)?.name ?? item.name;
-  const visible = (item: TeamExtensionItem) => matches(item, [title(item), ...(item.kind === 'role' ? [item.mission] : item.kind === 'skill' ? item.criteria : [])]);
+  const loadedSkill = (item: Extract<TeamExtensionItem, { kind: 'agent-skill' }>): ProjectSkill =>
+    shared.skills.find(skill => skillKey(skill) === skillKey(item) && skill.digest === item.digest) ?? { ...item, description: '', state: 'missing' };
+  const visible = (item: TeamExtensionItem) => matches(item, [title(item), ...(item.kind === 'role' ? [item.mission] : item.kind === 'skill' ? item.criteria
+    : item.kind === 'agent-skill' ? [item.repository, loadedSkill(item).description] : [])]);
   const about = (item: TeamExtensionItem) => item.kind === 'role' ? item.mission : item.kind === 'skill' ? item.criteria[0]
-    : item.id === 'studio-models' ? t('studio') : item.id === 'repository-report' ? t('report') : undefined;
-  const kind = (item: TeamExtensionItem) => t(item.kind === 'role' ? 'projectRoleKind' : item.kind === 'skill' ? 'skillKind' : 'pluginKind');
-  const own = shared.readOnly || !list.canAdd ? [] : [
-    ...plugins.filter(entry => entry.installed && !entry.review && !entry.blocked).map(sharedPlugin),
-    ...library.roles.map(sharedRole), ...library.skills.map(sharedSkill)].filter(item => !sharedEntry(shared, item));
+    : item.kind === 'agent-skill' ? undefined : item.id === 'studio-models' ? t('studio') : item.id === 'repository-report' ? t('report') : undefined;
   const toggle = (item: TeamExtensionItem) => setOpen(open === extensionId(item) ? undefined : extensionId(item));
   const date = new Intl.DateTimeFormat(languageLocale(language), { day: 'numeric', month: 'short' });
-  const entries = list.entries.filter(entry => visible(entry.item)), mine = own.filter(visible);
+  const entries = list.entries.filter(entry => visible(entry.item));
+  const from = (entry: TeamExtensionEntry) => [entry.addedBy && t('addedBy').replace('{name}', entry.addedBy), date.format(entry.updatedAt)].filter(Boolean).join(' · ');
+  const drop = (entry: TeamExtensionEntry) => entry.canEdit && !shared.readOnly && <Drop language={language} busy={busy} onDrop={() => step(() => shared.change({ action: 'remove', kind: entry.item.kind, key: teamExtensionKey(entry.item), expected: entry.stamp }))} />;
+  const row = (entry: TeamExtensionEntry) => {
+    const { item } = entry, key = extensionId(item), expanded = open === key;
+    if (item.kind === 'agent-skill') return null;
+    const status = extensionStatus(item, plugins, library);
+    const plugin = item.kind === 'plugin' ? plugins.find(known => known.id === item.id) : undefined;
+    const duty = item.kind === 'plugin' && item.required ? shared.duty?.plugins.find(known => known.id === item.id) : undefined;
+    // The owner decides about it and is never held up by it.
+    const must = !!duty && !shared.duty!.exempt && status !== 'active' && status !== 'outdated' && status !== 'blocked';
+    const skipped = status === 'missing' && !duty && shared.skipped(entry);
+    const set = !skipped && (status === 'missing' || status === 'differs' && (item.kind !== 'plugin' || !!plugin?.review));
+    return <ExtensionRow key={key} id={key} item={item} title={title(item)} open={expanded} busy={busy} onToggle={() => toggle(item)}
+      text={about(item)} meta={<>
+        <small className="extension-state" data-state={skipped ? 'skipped' : status}>{t(must ? 'mustAllow' : skipped ? 'skipped' : status === 'blocked' ? 'withdrawn'
+          : status === 'limited' ? item.kind === 'role' ? 'roleLimited' : 'skillLimited' : status)}</small>
+        <small>{[item.kind === 'plugin' && t(item.required ? 'required' : 'voluntary'), from(entry)].filter(Boolean).join(' · ')}</small>
+        {duty && list.canAdd && <small>{waitingText(duty, t)}</small>}</>}
+      actions={<>
+        {set && !expanded && <button type="button" className={must ? 'primary-button' : 'secondary-button'} disabled={busy} aria-label={title(item) + ' · ' + t(actionOf(item, status))}
+          onClick={() => toggle(item)}>{t(actionOf(item, status))}</button>}
+        {status === 'off' && plugin && <button type="button" className={must ? 'primary-button' : 'secondary-button'} disabled={busy}
+          onClick={() => void plug(plugin, 'enable')}>{t('enable')}</button>}
+        {status === 'missing' && !duty && <button type="button" className="text-button" disabled={busy}
+          aria-label={title(item) + ' · ' + t(skipped ? actionOf(item, status) : 'skip')}
+          onClick={() => { shared.skip(entry, !skipped); setOpen(skipped ? extensionId(item) : undefined); }}>{t(skipped ? actionOf(item, status) : 'skip')}</button>}
+      </>}>
+      {plugin ? <PluginAccess entry={plugin} language={language} /> : <Content item={item} language={language} />}
+      {status === 'differs' && item.kind !== 'plugin' && <Yours item={item} library={library} language={language} shared={shared} busy={busy} run={step} />}
+      {set && <Setup key={status} item={item} plugin={plugin} library={library} project={project} language={language} busy={busy} run={step}
+        onPlugin={plug} onManage={onManage} />}
+      {item.kind === 'plugin' && list.canAdd && entry.canEdit && !shared.readOnly && <Duty item={item} plugin={plugin} language={language} busy={busy}
+        onChange={next => void step(() => shared.change({ action: 'put', item: next, expected: entry.stamp }))} />}
+      {drop(entry)}
+    </ExtensionRow>;
+  };
+  const kinds = order.map(kind => ({ kind, entries: entries.filter(entry => entry.item.kind === kind) })).filter(group => group.entries.length);
   return <div ref={root}>
     {shared.state === 'failed' && <p className="extension-note" role="alert">{t('projectFailed')}{' '}
       <button type="button" className="text-button" disabled={busy} onClick={reload}>{t('reload')}</button></p>}
     {!entries.length && <div className="extension-note"><p role="status">{t(list.entries.length ? 'empty' : 'projectEmpty')}</p>
-      {/* With something of your own, the button to add it already stands below. */}
-      {!list.entries.length && !own.length && list.canAdd && !shared.readOnly && <><p>{t('projectFirst')}</p>
-        <button type="button" className="secondary-button" disabled={busy} onClick={onBrowse}>{t('browse')}</button></>}</div>}
-    {entries.map(entry => {
-      const { item } = entry;
-      const status = extensionStatus(item, plugins, library);
-      const skipped = status === 'missing' && shared.skipped(entry);
-      const plugin = item.kind === 'plugin' ? plugins.find(known => known.id === item.id) : undefined;
-      const expanded = open === extensionId(item);
-      const set = !skipped && (status === 'missing' || status === 'differs' && (item.kind !== 'plugin' || !!plugin?.review));
-      return <ExtensionRow key={extensionId(item)} id={extensionId(item)} item={item} title={title(item)} open={expanded} busy={busy} onToggle={() => toggle(item)}
-        text={about(item)} meta={<>
-          <small className="extension-state" data-state={skipped ? 'skipped' : status}>{t(skipped ? 'skipped' : status === 'blocked' ? 'withdrawn'
-            : status === 'limited' ? item.kind === 'role' ? 'roleLimited' : 'skillLimited' : status)}</small>
-          <small>{[kind(item), entry.addedBy && t('addedBy').replace('{name}', entry.addedBy), date.format(entry.updatedAt)].filter(Boolean).join(' · ')}</small></>}
-        actions={<>
-          {set && !expanded && <button type="button" className="secondary-button" disabled={busy} aria-label={title(item) + ' · ' + t(actionOf(item, status))}
-            onClick={() => toggle(item)}>{t(actionOf(item, status))}</button>}
-          {status === 'off' && plugin && <button type="button" className="secondary-button" disabled={busy}
-            onClick={() => void plug(plugin, 'enable')}>{t('enable')}</button>}
-          {status === 'missing' && <button type="button" className="text-button" disabled={busy}
-            aria-label={title(item) + ' · ' + t(skipped ? actionOf(item, status) : 'skip')}
-            onClick={() => { shared.skip(entry, !skipped); setOpen(skipped ? extensionId(item) : undefined); }}>{t(skipped ? actionOf(item, status) : 'skip')}</button>}
-        </>}>
-        {plugin ? <PluginAccess entry={plugin} language={language} /> : <Content item={item} language={language} />}
-        {status === 'differs' && item.kind !== 'plugin' && <Yours item={item} library={library} language={language} shared={shared} busy={busy} run={step} />}
-        {set && <Setup key={status} item={item} plugin={plugin} library={library} project={project} language={language} busy={busy} run={step}
-          onPlugin={plug} onManage={onManage} />}
-        {entry.canEdit && !shared.readOnly && <Drop language={language} busy={busy}
-          onDrop={() => step(() => shared.change({ action: 'remove', kind: item.kind, key: teamExtensionKey(item), expected: entry.stamp }))} />}
-      </ExtensionRow>;
-    })}
+      {!list.entries.length && (list.canAdd && !shared.readOnly ? <><p>{t('projectFirst')}</p>
+        <button type="button" className="secondary-button" disabled={busy} onClick={onBrowse}>{t('browse')}</button></> : <p>{t('projectLeads')}</p>)}</div>}
+    {kinds.map(group => <section key={group.kind} className="extension-kind" aria-label={t(kindTitle[group.kind])}>
+      <h3 className="extension-group">{t(kindTitle[group.kind])}</h3>{group.kind === 'agent-skill'
+        ? <UsedSkills language={language} shelf={shelf} busy={busy} mayUpdate={list.canAdd && !shared.readOnly} onReview={onReview}
+          skills={group.entries.flatMap(({ item }) => item.kind === 'agent-skill' ? [loadedSkill(item)] : [])} /> : group.entries.map(row)}</section>)}
     {shared.hidden > 0 && <p className="extension-note">{t('hidden').replace('{n}', String(shared.hidden))}</p>}
-    {mine.length > 0 && <h3 className="extension-group">{t('onlyYou')}</h3>}
-    {mine.map(item => {
-      const plugin = item.kind === 'plugin' ? plugins.find(known => known.id === item.id) : undefined;
-      const expanded = open === extensionId(item);
-      return <ExtensionRow key={extensionId(item)} id={extensionId(item)} item={item} title={title(item)} open={expanded} busy={busy} onToggle={() => toggle(item)}
-        text={about(item)} meta={<small>{kind(item)}</small>}
-        actions={!expanded && <button type="button" className="secondary-button" disabled={busy} aria-label={title(item) + ' · ' + t('add')}
-          onClick={() => toggle(item)}>{t('add')}</button>}>
-        {plugin ? <PluginAccess entry={plugin} language={language} /> : <Content item={item} language={language} />}
-        <ShareExtension item={item} language={language} shared={shared} busy={busy} run={step} />
-      </ExtensionRow>;
-    })}
+  </div>;
+}
+
+const kindTitle = { 'agent-skill': 'skills', plugin: 'plugins', role: 'roles', skill: 'checksTab' } as const;
+const waitingText = ({ waiting }: PluginDuty['plugins'][number], t: ReturnType<typeof extensionCopy>) => waiting.length
+  ? t('waitingFor').replace('{names}', waiting.slice(0, 6).join(', ') + (waiting.length > 6 ? ` +${waiting.length - 6}` : '')) : t('allAllowed');
+
+/** Owners and admins turn the duty on and off. A newer version of the app never raises it for the others on its own. */
+function Duty({ item, plugin, language, busy, onChange }: { item: Extract<TeamExtensionItem, { kind: 'plugin' }>; plugin?: ExtensionState; language: LanguagePreference; busy: boolean;
+  onChange: (item: TeamExtensionItem) => void }) {
+  const t = extensionCopy(language), { required, ...free } = item, newer = plugin && !plugin.blocked && newerVersion(plugin.version, item.version);
+  return <div className="extension-share">
+    <p>{t(required ? 'releaseInfo' : 'requireInfo')}</p>
+    <button type="button" className="secondary-button" disabled={busy} onClick={() => onChange(required ? free : { ...item, required: true })}>{t(required ? 'release' : 'makeRequired')}</button>
+    {required && newer && <button type="button" className="text-button" disabled={busy} onClick={() => onChange({ ...item, version: plugin.version })}>{t('requireNewer').replace('{version}', plugin.version)}</button>}
   </div>;
 }
 
@@ -173,7 +193,7 @@ function ExtensionRow({ id, item, title, text, open, busy, meta, actions, onTogg
   </article>;
 }
 
-function Content({ item, language }: { item: TeamExtensionItem; language: LanguagePreference }) {
+function Content({ item, language }: { item: Exclude<TeamExtensionItem, { kind: 'agent-skill' }>; language: LanguagePreference }) {
   const t = extensionCopy(language), role = roleCopy(language);
   if (item.kind === 'plugin') return <dl><div><dt>{t('version')}</dt><dd>{item.version}</dd></div></dl>;
   if (item.kind === 'role') return <dl>
@@ -189,7 +209,7 @@ function Content({ item, language }: { item: TeamExtensionItem; language: Langua
 }
 
 /** Aligning replaces the own text, so it stays readable until then. Whoever may change the entry can also go the other way. */
-function Yours({ item, library, ...props }: Shared & { item: Exclude<TeamExtensionItem, { kind: 'plugin' }>; library: DeviceLibrary }) {
+function Yours({ item, library, ...props }: Shared & { item: Extract<TeamExtensionItem, { kind: 'role' | 'skill' }>; library: DeviceLibrary }) {
   const own = item.kind === 'role' ? ownRole(item, library) : library.skills.find(skill => skill.role === item.role);
   if (!own) return null;
   const mine = 'mission' in own ? sharedRole(own) : sharedSkill(own);
@@ -198,7 +218,7 @@ function Yours({ item, library, ...props }: Shared & { item: Exclude<TeamExtensi
 }
 
 function Setup({ item, plugin, library, project, language, busy, run, onPlugin, onManage }: Omit<Shared, 'shared'> & {
-  item: TeamExtensionItem; plugin?: ExtensionState; library: DeviceLibrary; project?: RoleScope;
+  item: Exclude<TeamExtensionItem, { kind: 'agent-skill' }>; plugin?: ExtensionState; library: DeviceLibrary; project?: RoleScope;
   onPlugin: (entry: ExtensionState, action: ExtensionChange['action']) => Promise<void>; onManage?: (target: LibraryTarget) => void;
 }) {
   const t = extensionCopy(language), field = useId();
@@ -222,7 +242,7 @@ function Setup({ item, plugin, library, project, language, busy, run, onPlugin, 
   </div>;
 }
 
-function Drop({ language, busy, onDrop }: { language: LanguagePreference; busy: boolean; onDrop: () => Promise<void> }) {
+function Drop({ language, busy, onDrop }: { language: LanguagePreference; busy: boolean; onDrop: () => Promise<boolean> }) {
   const t = extensionCopy(language);
   const [asking, setAsking] = useState(false);
   if (!asking) return <button type="button" className="text-button extension-drop" disabled={busy} onClick={() => setAsking(true)}>{t('drop')}</button>;

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import * as launchers from '../../src/main/agent-launcher';
+import { saveOwnSkills, saveSkillText } from '../../src/main/agent-skills';
 import { cardCriteria, createCardCriterion, deleteCardCriterion } from '../../src/main/card-acceptance';
 import { cardConversation, sendCardMessage, sendWaitingMessage, takeBackCardMessage } from '../../src/main/card-conversation';
 import { setClaudeCommands } from '../../src/main/claude-commands';
@@ -15,6 +16,7 @@ import { phaseRules, setPhaseRules } from '../../src/main/phase-rules';
 import { recordQueueReviewLaunch } from '../../src/main/queue-agent-review';
 import { removeFolder } from '../../src/main/remove-folder';
 import { recordSessionLaunch, sessionRunEvidence } from '../../src/main/session-evidence';
+import { skillDigest } from '../../src/main/skill-source';
 import { StudioStore } from '../../src/main/store';
 import type { CardConversation, SendCardMessageInput } from '../../src/shared/card-conversation';
 import type { AgentPreset, ColumnEffort } from '../../src/shared/types';
@@ -160,6 +162,23 @@ describe('writing on a card after Claude Code has worked on it', () => {
     for (const { id } of cardCriteria(f.store, f.card.id)) deleteCardCriterion(f.store, { cardId: f.card.id, criterionId: id });
     await f.write('And without the criteria');
     expect(f.starts()[3]!.prompt).toContain('No longer part of the task: criteria.');
+  });
+
+  it('hears of a skill that was added or removed in between, once, and may read it in every turn', async () => {
+    const f = board(), files = [{ path: 'SKILL.md', text: '---\nname: contrast\ndescription: Use when choosing colours.\n---\n' }], scope = { projectId: f.project.id };
+    const digest = skillDigest(files.map(({ path, text }) => ({ path, bytes: Buffer.from(text) })));
+    await f.start();
+    saveSkillText(f.store.db, digest, files);
+    saveOwnSkills(f.store.db, scope, [{ title: 'Contrast', repository: 'example/skills', revision: 'a'.repeat(40), path: 'contrast', files: ['SKILL.md'], license: 'MIT', digest }]);
+    await f.write('Check the colours');
+    await f.write('Go on');
+    saveOwnSkills(f.store.db, scope, []);
+    await f.write('Finish it');
+    const [, second, third, last] = f.starts(), reads = (args: string[]) => args.some(arg => arg.startsWith('--add-dir='));
+    expect(second!.prompt).toContain('- Contrast: Use when choosing colours. →');
+    expect(third!.prompt).toBe('New message from the user on this card:\nGo on');
+    expect([second!, third!, last!].map(({ args }) => reads(args))).toEqual([true, true, false]);
+    expect(last!.prompt).toContain('No longer part of the task: skills.');
   });
 
   it('starts every run with the rights that hold then, and says so when they are others', async () => {

@@ -84,7 +84,9 @@ import { DeviceManagerService } from './device-manager';
 import { ProjectPlanningService } from './project-planning-service';
 import { PersonalPrompts } from './personal-prompts';
 import { desktopTeamPrompts } from './team-prompts-desktop';
-import { desktopTeamExtensions } from './team-extensions';
+import { savedSkillCatalog, startSkills } from './agent-skills';
+import { ProjectExtensions } from './project-extensions';
+import { SkillService } from './skill-service';
 import { projectChatSettings, requireProjectRecipient } from './project-chat-recipient';
 import { acceptTeamTrelloIdeas, previewTeamTrelloIdeas } from './team-trello-import';
 import { BoardReviewService } from './board-review-service';
@@ -97,6 +99,7 @@ import type { MemberRework } from './team-rework';
 import { TeamRunReviews } from './team-run-reviews';
 import type { DesignCheckRequest } from '../shared/design-check';
 import { CustomRoles, cardRoleContext } from './custom-roles';
+import { withdrawnReleases } from '../shared/extensions';
 import { DeviceExtensions } from './extensions';
 import { LocalProjectProfiles } from './local-project-profile';
 import { TeamRemoteClient } from './team-remote-client';
@@ -670,6 +673,15 @@ function installIpc(): void {
     if (!messageWaitsFor(db, session)) return;
     try { await askStudio(session.cardId); sendWaitingMessage(db, runner!, session); } catch { /* The person decides there. */ }
   };
+  const skillLibrary = new SkillService(db, teamRemoteClient, url => shell.openExternal(url));
+  const extensions = new DeviceExtensions(db, () => [...withdrawnReleases, ...savedSkillCatalog(db.db).catalog.withdrawn.plugins]);
+  const projectExtensions = new ProjectExtensions(db, teamRemoteClient, skillLibrary, extensions);
+  if (!smoke) {
+    const lookDaily = () => { void skillLibrary.daily().catch(() => undefined); };
+    const timer = setInterval(lookDaily, 6 * 60 * 60_000);
+    app.once('before-quit', () => clearInterval(timer));
+    lookDaily();
+  }
   runner = new SessionRunner(db, (event: SessionEvent) => {
     if (window && !window.isDestroyed()) window.webContents.send('studio:session-event', event);
     if (event.type === 'state') eventNotices.changed();
@@ -688,7 +700,8 @@ function installIpc(): void {
     queueEngine.onSessionFinished(session);
     if (waits) showLimitChange(session);
     else if (session.state === 'failed') eventNotices.changed();
-  }, agentCardMetadataBridge, agentBrowserBridge, undefined, teamAgentBridge, designProofCollector, () => placeFree(), studioBridge);
+  }, agentCardMetadataBridge, agentBrowserBridge, undefined, teamAgentBridge, designProofCollector, () => placeFree(), studioBridge,
+  projectId => { void skillLibrary.prepare({ projectId }).catch(() => undefined); });
   teamLocalService.setAgentStarter((cardId, agentId) => runner!.start({ cardId, agentId, useWorktree: true, ...ownWay(agentId) }));
   workflowEngine = new WorkflowEngine(db, runner, () => net.isOnline());
   app.prependOnceListener('before-quit', () => workflowEngine.rounds.dispose());
@@ -955,6 +968,14 @@ function installIpc(): void {
   bind('teamInvitations', (input: Parameters<StudioAPI['teamInvitations']>[0]) => teamRemoteClient.teamInvitations(input));
   bind('revokeTeamInvitation', (input: Parameters<StudioAPI['revokeTeamInvitation']>[0]) => teamRemoteClient.revokeTeamInvitation(input));
   bind('revokeHostedMember', (input: Parameters<StudioAPI['revokeHostedMember']>[0]) => teamRemoteClient.revokeHostedMember(input));
+  bind('leaveTeam', async (input: Parameters<StudioAPI['leaveTeam']>[0]) => {
+    if ([...memberWorkerControllers.keys()].some(key => key.startsWith(input.workspaceId + ':'))) throw new Error('Stoppe zuerst deine laufenden Agenten in diesem Team.');
+    await teamRemoteClient.leaveTeam(input);
+    clearTeamSessions();
+    deviceManager.cancel(input.workspaceId);
+    teamTerminal.cancel(input.workspaceId);
+    await teamConnections.remove(input.workspaceId);
+  });
   bind('resumeTeamJoin', () => teamRemoteClient.resumeJoin());
   bind('cancelTeamJoin', () => teamRemoteClient.cancelPendingJoin());
   bind('teamWorkspace', (workspaceId: string) => teamPages.watch(workspaceId, teamRemoteClient.workspace(workspaceId)));
@@ -1237,11 +1258,14 @@ function installIpc(): void {
       const roleContext = agent && !correction && !follow ? cardRoleContext(db, { projectId: input.projectId,
         team: { workspaceId: input.workspaceId, expectedMemberId: actor.memberId } }, agent.id, input.cardId,
         !input.workflowStep) : '';
+      const team = { workspaceId: input.workspaceId, expectedMemberId: actor.memberId };
+      if (agent) await projectExtensions.beforeStart({ ...team, projectId: input.projectId });
+      const skills = agent && !correction && !follow ? startSkills(db, { projectId: input.projectId, team }, agent, true) : undefined;
       const knowledge = input.knowledge && !correction && !follow
         ? await chosenRunKnowledge(teamRemoteClient, selectionScope, input.cardId, input.knowledge) : '';
       const chatTitle = own && agent && !input.workflowStep ? await teamChatAgent.concerns({ ...input, memberId: actor.memberId }, input.cardId) : null;
       let report: ChatReport | null = null;
-      const result = await runTeamMemberWorker({ remote: teamRemoteClient, correction, follow, rework, roleContext, ...(chatTitle && { chat: true as const, onReport: said => { report = said; } }), knowledge, knowledgeSources: input.knowledge, leaveOut: input.leaveOut,
+      const result = await runTeamMemberWorker({ remote: teamRemoteClient, correction, follow, rework, roleContext, skills, ...(chatTitle && { chat: true as const, onReport: said => { report = said; } }), knowledge, knowledgeSources: input.knowledge, leaveOut: input.leaveOut,
         onStartPackage: (run, receipt) => recordLocalTeamStart(db, run, receipt),
         ...(selected && { repository:selected.repo }),
         ...(!selected && input.allowSupplements === true && { allowSupplements: true, supplements }),
@@ -2378,9 +2402,9 @@ function installIpc(): void {
   });
   bind('teamCardCheck', (input: Parameters<StudioAPI['teamCardCheck']>[0]) => teamReviewAutomation.handle(input));
   bind('boardReviews', (input: Parameters<StudioAPI['boardReviews']>[0]) => boardReviewService.handle(input));
-  bind('teamExtensions', (input: Parameters<StudioAPI['teamExtensions']>[0]) => desktopTeamExtensions(teamRemoteClient, input));
+  bind('teamExtensions', (input: Parameters<StudioAPI['teamExtensions']>[0]) => projectExtensions.handle(input));
+  bind('skillLibrary', (request: Parameters<StudioAPI['skillLibrary']>[0]) => skillLibrary.handle(request));
   bind('customRoles', (request: Parameters<StudioAPI['customRoles']>[0]) => roles.handle(request));
-  const extensions = new DeviceExtensions(db);
   const resultModels = new ResultModelService(db, agentSetup, undefined, undefined,
     () => extensions.enabled('studio-models'), teamRemoteClient);
   bind('extensionCatalog', () => extensions.catalog());

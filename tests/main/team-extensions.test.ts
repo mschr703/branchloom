@@ -1,86 +1,45 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, expect, it, vi } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { StudioStore } from '../../src/main/store';
-import { TeamConnectionStore } from '../../src/main/team-connection-store';
-import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
-import { desktopTeamExtensions, readableTeamExtensions } from '../../src/main/team-extensions';
-import { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
-import { TeamRemoteClient } from '../../src/main/team-remote-client';
-import { acceptTeamMemberInvite, addTeamProject, createTeamMemberInvite, createTeamWorkspace,
-  setTeamProjectAccess } from '../../src/main/team-workspace';
+import { desktopTeamExtensions, installTeamExtensions, readableTeamExtensions } from '../../src/main/team-extensions';
+import { addTeamProject, setTeamProjectAccess } from '../../src/main/team-workspace';
 import { builtInReviews } from '../../src/shared/review-skills';
 import { teamExtensionConflict, teamExtensionFull, teamExtensionLimit, teamExtensionUnsafe, teamExtensionUnsupported,
-  type TeamExtensionItem, type TeamExtensionList, type TeamExtensionOperation } from '../../src/shared/team-extensions';
-
-const secure = {
-  isAsyncEncryptionAvailable: async () => true,
-  encryptStringAsync: async (value: string) => Buffer.from('sealed:' + value),
-  decryptStringAsync: async (value: Buffer) => ({ result: value.toString().slice(7), shouldReEncrypt: false }),
-};
-const cleanups: (() => Promise<void>)[] = [];
-afterEach(async () => { for (const close of cleanups.splice(0)) await close(); });
+  type TeamExtensionItem, type TeamExtensionList } from '../../src/shared/team-extensions';
+import { fixture } from './shared-extensions-fixture';
 
 const plugin: TeamExtensionItem = { kind: 'plugin', id: 'repository-report', name: 'Repository Report', version: '1.0.0' };
 const role: TeamExtensionItem = { kind: 'role', name: 'First buyer', mission: 'Test the first purchase as a new user.\nNote every stop.', mode: 'context' };
+const guide: TeamExtensionItem = { kind: 'agent-skill', title: 'Accessibility', repository: 'example/skills', revision: 'a'.repeat(40), path: 'skills/accessibility',
+  files: ['SKILL.md', 'references/keyboard.md'], digest: 'b'.repeat(64), license: 'MIT' };
 const skill: TeamExtensionItem = { kind: 'skill', role: 'qa', criteria: builtInReviews.qa.de, source: 'built-in', origin: null };
 
-async function fixture(guard?: (id: string, revision?: string) => boolean) {
-  const root = mkdtempSync(join(tmpdir(), 'shared-extensions-'));
-  const store = new StudioStore(join(root, 'studio.sqlite'));
-  const launch = vi.fn(() => ({ id: randomUUID() }));
-  const server = new TeamCoordinatorHttp(store, launch, Date.now, undefined, null, false, guard);
-  cleanups.push(async () => { await server.close(); store.close(); rmSync(root, { recursive: true, force: true }); });
-  const projectId = store.createProject({ name: 'Board', path: root }).id;
-  const owner = createTeamWorkspace(store.db, { projectId, workspaceName: 'Team', ownerName: 'Mira' });
-  const workspaceId = owner.workspaceId;
-  const base = await server.start();
-  const person = async (memberId: string, credential: string, name: string, role: 'owner' | 'admin' | 'editor' | 'viewer') => {
-    const folder = join(root, name);
-    mkdirSync(folder);
-    const connections = new TeamConnectionStore(folder, secure);
-    await connections.save({ workspaceId, memberId, displayName: name, role, coordinatorUrl: base, credential });
-    const remote = new TeamRemoteClient(connections, new TeamJoinAttemptStore(folder, secure));
-    const scope = { projectId, workspaceId, expectedMemberId: memberId };
-    const run = (operation: TeamExtensionOperation) => remote.teamExtensions({ ...scope, operation });
-    const call = (body?: unknown, suffix = '', extra: Record<string, string> = {}) =>
-      fetch(base + '/v1/projects/' + projectId + '/extensions' + suffix, { method: body === undefined ? 'GET' : 'POST',
-        headers: { Authorization: 'Bearer ' + credential, 'Content-Type': 'application/json', ...extra }, body: JSON.stringify(body) });
-    return { memberId, remote, scope, call, read: async () => (await run({ action: 'read' })).list, run,
-      put: async (item: TeamExtensionItem, expected: string | null = null) => (await run({ action: 'put', item, expected })).list,
-      remove: async (kind: TeamExtensionItem['kind'], key: string, expected: string) => (await run({ action: 'remove', kind, key, expected })).list };
-  };
-  const join_ = async (name: string, role: 'admin' | 'editor' | 'viewer') => {
-    const member = acceptTeamMemberInvite(store.db, createTeamMemberInvite(store.db, owner.credential, workspaceId, role).secret, name);
-    return person(member.member.id, member.credential, name, role);
-  };
-  return { store, owner, workspaceId, projectId, root, launch, base, mira: await person(owner.owner.id, owner.credential, 'Mira', 'owner'), join: join_ };
-}
 const names = (list: TeamExtensionList) => list.entries.map(entry => entry.item.kind).sort();
 
 it('shows every member what the project uses without starting or installing anything', async () => {
   const { store, projectId, mira, join, launch } = await fixture();
   const jo = await join('Jo', 'editor');
-  expect(await jo.read()).toEqual({ ...jo.scope, canAdd: true, entries: [] });
+  expect(await jo.read()).toEqual({ ...jo.scope, canAdd: false, entries: [] });
   const settings = store.db.prepare('SELECT count(*) FROM settings').pluck();
   const before = settings.get();
   await mira.put(plugin);
   await mira.put(role);
-  const saved = await jo.put(skill);
-  expect(names(saved)).toEqual(['plugin', 'role', 'skill']);
+  await mira.put(guide);
+  const saved = await mira.put(skill);
+  expect(names(saved)).toEqual(['agent-skill', 'plugin', 'role', 'skill']);
   const seen = await jo.read();
   expect(seen.entries.find(entry => entry.item.kind === 'role')).toEqual({ item: role, stamp: expect.any(String), addedBy: 'Mira',
     updatedAt: expect.any(Number), canEdit: false });
-  expect(seen.entries.find(entry => entry.item.kind === 'skill')).toMatchObject({ item: skill, addedBy: 'Jo', canEdit: true });
+  expect(seen.entries.find(entry => entry.item.kind === 'agent-skill')).toMatchObject({ item: guide, addedBy: 'Mira', canEdit: false });
   expect((await mira.read()).entries.every(entry => entry.canEdit)).toBe(true);
   expect(settings.get()).toBe(before);
   expect(launch).not.toHaveBeenCalled();
   // No account, agent or device detail is part of the stored row.
   const rows = store.db.prepare('SELECT content_json FROM team_project_extensions WHERE project_id = ?').pluck().all(projectId) as string[];
   expect(rows.map(row => Object.keys(JSON.parse(row)).sort().join()).sort()).toEqual([
-    'criteria,kind,origin,role,source', 'id,kind,name,version', 'kind,mission,mode,name']);
+    'criteria,kind,origin,role,source', 'digest,files,kind,license,path,repository,revision,title', 'id,kind,name,version', 'kind,mission,mode,name']);
 });
 
 it('keeps the entries across a restart and drops them with the project', async () => {
@@ -93,35 +52,59 @@ it('keeps the entries across a restart and drops them with the project', async (
   expect(store.db.prepare('SELECT count(*) FROM team_project_extensions').pluck().get()).toBe(0);
 });
 
-it('lets members change their own entries, admins any entry and viewers none', async () => {
-  const { mira, join, projectId, workspaceId } = await fixture();
+it('lets owners and admins decide, and nobody else', async () => {
+  const { store, mira, join, projectId } = await fixture();
   const jo = await join('Jo', 'editor'), ada = await join('Ada', 'admin'), vic = await join('Vic', 'viewer');
-  const [own] = (await jo.put(role)).entries;
   const denied = { status: 403 };
-  const changed = { ...role, mission: 'Test the return as well.' };
-  expect((await vic.read()).canAdd).toBe(false);
-  await expect(vic.put(plugin)).rejects.toMatchObject(denied);
+  for (const person of [jo, vic]) {
+    expect((await person.read()).canAdd).toBe(false);
+    for (const item of [plugin, guide, role, skill]) await expect(person.put(item)).rejects.toMatchObject(denied);
+  }
+  const [own] = (await ada.put(role)).entries;
+  expect(own).toMatchObject({ item: role, addedBy: 'Ada', canEdit: true });
+  await expect(jo.put({ ...role, mission: 'Mine.' }, own!.stamp)).rejects.toMatchObject(denied);
+  await expect(jo.remove('role', 'first buyer', own!.stamp)).rejects.toMatchObject(denied);
   await expect(vic.remove('role', 'first buyer', own!.stamp)).rejects.toMatchObject(denied);
-  const [updated] = (await jo.put(changed, own!.stamp)).entries;
-  expect(updated).toMatchObject({ item: changed, addedBy: 'Jo' });
-  expect(updated!.stamp).not.toBe(own!.stamp);
-  const [leading] = (await ada.put(role, updated!.stamp)).entries;
-  expect(leading).toMatchObject({ item: role, addedBy: 'Ada' });
-  await expect(jo.put(changed, leading!.stamp)).rejects.toMatchObject(denied);
-  await expect(jo.remove('role', 'first buyer', leading!.stamp)).rejects.toMatchObject(denied);
-  expect((await mira.remove('role', 'first buyer', leading!.stamp)).entries).toEqual([]);
+  const [changed] = (await mira.put({ ...role, mission: 'Test the return as well.' }, own!.stamp)).entries;
+  expect(changed!.stamp).not.toBe(own!.stamp);
+  expect((await ada.remove('role', 'first buyer', changed!.stamp)).entries).toEqual([]);
   const other = { ...jo.scope, expectedMemberId: mira.memberId };
   expect((await jo.call({ ...other, operation: { action: 'put', item: plugin, expected: null } })).status).toBe(403);
-  expect((await jo.call({ projectId, workspaceId: randomUUID(), expectedMemberId: jo.memberId,
-    operation: { action: 'put', item: plugin, expected: null } })).status).toBe(403);
-  expect((await jo.call({ ...jo.scope, projectId: randomUUID(), operation: { action: 'put', item: plugin, expected: null } })).status).toBe(400);
+  expect((await ada.call({ ...ada.scope, workspaceId: randomUUID(), operation: { action: 'put', item: plugin, expected: null } })).status).toBe(403);
+  expect((await ada.call({ ...ada.scope, projectId: randomUUID(), operation: { action: 'put', item: plugin, expected: null } })).status).toBe(400);
+  // Earlier versions let every member add something. Jo can take that back, but not change it for everybody.
+  const stamp = randomUUID();
+  store.db.prepare("INSERT INTO team_project_extensions VALUES (?, 'role', 'first buyer', ?, ?, ?, 1)").run(projectId, JSON.stringify(role), stamp, jo.memberId);
+  expect((await jo.read()).entries[0]).toMatchObject({ addedBy: 'Jo', canEdit: true });
+  await expect(jo.put({ ...role, mission: 'Mine.' }, stamp)).rejects.toMatchObject(denied);
+  expect((await jo.remove('role', 'first buyer', stamp)).entries).toEqual([]);
   expect((await mira.read()).entries).toEqual([]);
-  expect(workspaceId).toBe(jo.scope.workspaceId);
+});
+
+it('takes the entries of an earlier version along when the table learns about skills', async () => {
+  const { store, projectId, mira } = await fixture();
+  await mira.put(plugin);
+  const before = await mira.read();
+  store.db.exec(`ALTER TABLE team_project_extensions RENAME TO saved;
+    CREATE TABLE team_project_extensions (
+    project_id TEXT NOT NULL REFERENCES team_projects(project_id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK(kind IN ('plugin','role','skill')), item_key TEXT NOT NULL, content_json TEXT NOT NULL,
+    stamp TEXT NOT NULL, member_id TEXT REFERENCES team_members(id) ON DELETE SET NULL, updated_at INTEGER NOT NULL,
+    PRIMARY KEY (project_id, kind, item_key)
+  );
+    INSERT INTO team_project_extensions SELECT * FROM saved; DROP TABLE saved`);
+  await expect(mira.put(guide)).rejects.toThrow();
+  installTeamExtensions(store.db);
+  installTeamExtensions(store.db);
+  expect(await mira.read()).toEqual(before);
+  expect(names(await mira.put(guide))).toEqual(['agent-skill', 'plugin']);
+  store.db.prepare('DELETE FROM team_projects WHERE project_id = ?').run(projectId);
+  expect(store.db.prepare('SELECT count(*) FROM team_project_extensions').pluck().get()).toBe(0);
 });
 
 it('hides the list once project access ends and keeps the entry of a removed member', async () => {
   const { store, owner, projectId, mira, join } = await fixture();
-  const jo = await join('Jo', 'editor');
+  const jo = await join('Jo', 'admin');
   const [entry] = (await jo.put(role)).entries;
   setTeamProjectAccess(store.db, owner.credential, projectId, jo.memberId, 'read');
   expect((await jo.read()).canAdd).toBe(false);
@@ -177,7 +160,9 @@ it('never accepts secrets, addresses or local paths on either side', async () =>
     { ...role, mission: 'Use ' + secret + ' to sign in.' }, { ...role, mission: 'Ask jo@example.com first.' },
     { ...role, mission: 'Read C:\\Users\\jo\\notes.txt' }, { ...role, name: 'See ~/private/keys' },
     { ...skill, source: 'file', criteria: ['Run curl and print the password'] } as TeamExtensionItem,
-    { ...plugin, name: 'Mail jo@example.com' }];
+    { ...plugin, name: 'Mail jo@example.com' },
+    // Without a licence that allows passing it on, a skill stays with whoever chose it.
+    { ...guide, license: null } as TeamExtensionItem, { ...guide, license: 'own-terms' } as TeamExtensionItem, { ...guide, license: 'restricted' } as TeamExtensionItem];
   for (const item of wrong) {
     await expect(mira.put(item)).rejects.toThrow(teamExtensionUnsafe);
     const answer = await mira.call({ ...mira.scope, operation: { action: 'put', item, expected: null } });
@@ -196,6 +181,8 @@ it('refuses malformed, oversized and mismatching requests', async () => {
   const put = (item: unknown, more = {}) => mira.call({ ...mira.scope, operation: { action: 'put', item, expected: null }, ...more });
   for (const item of [null, { ...plugin, version: 'latest' }, { ...plugin, id: '../x' }, { ...plugin, url: 'https://example.com' },
     { ...role, mode: 'required' }, { ...role, agentId: randomUUID() }, { ...role, mission: '' }, { ...role, name: 'A\nB' },
+    { ...plugin, required: false }, { ...guide, revision: 'main' }, { ...guide, digest: 'b' }, { ...guide, files: ['../SKILL.md'] }, { ...guide, files: ['install.sh', 'SKILL.md'] },
+    { ...guide, files: ['notes.md'] }, { ...guide, repository: 'https://example.com/a' }, { ...guide, path: '/etc' }, { ...guide, text: 'Do this' }, { ...guide, title: 'A\u202eB' },
     { ...skill, criteria: [] }, { ...skill, source: 'github', origin: 'https://github.com/a/b/blob/main/SKILL.md' },
     { ...skill, origin: 'https://example.com/SKILL.md' }]) expect((await put(item)).status, JSON.stringify(item)).toBe(400);
   expect((await put(plugin, { extra: true })).status).toBe(400);

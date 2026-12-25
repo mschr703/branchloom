@@ -29,6 +29,10 @@ export interface StartPart {
   count?: number;
   /** Entries that exist but did not fit. */
   missing?: number;
+  /** Entries this device could not load yet. */
+  absent?: number;
+  /** A folder of Branchloom the text names. The agent sees such paths anyway, so this one alone does not count as private. */
+  folder?: string;
   /** What to check for credentials. Parts without it were checked by their own source. */
   check?: ModelContextField[];
   /** Only of `missing-code`: what the person decides about before a single start. */
@@ -62,7 +66,7 @@ export const PREVIOUS_LIMIT = 1_500;
 const LIMITS = { area: 200, split: 600, previous: PREVIOUS_LIMIT, change: 1_500, findings: 2_000, answers: 1_500, references: 2_000, rules: 2_000 } as const;
 const names: Record<OptionalStartPart, string> = { area: 'Area and labels', split: 'Parts of the larger card',
   predecessors: 'Results of earlier cards', previous: 'Earlier run on this card', findings: 'Open findings',
-  answers: 'Earlier answers', references: 'Files and links', rules: 'Project rules', whiteboard: 'Whiteboard notes', report: 'Request for a handoff' };
+  answers: 'Earlier answers', references: 'Files and links', rules: 'Project rules', skills: 'Skills', whiteboard: 'Whiteboard notes', report: 'Request for a handoff' };
 const isOptional = (id: string): id is OptionalStartPart => (optionalStartParts as readonly string[]).includes(id);
 const lines = (text: string) => text.replace(/\r\n?/g, '\n');
 const bullet = (text: string) => `- ${lines(text).trim().replace(/\n/g, '\n  ')}`;
@@ -311,8 +315,8 @@ export function cardStartParts(store: StudioStore, request: StartRequest, { find
 }
 
 /** Whole parts give way in this order until the text fits. What the task itself says never does, nor the newest message. */
-const shortening: ReadonlyArray<[StartPartId, number]> = [['tools', 0], ['report', 0], ['whiteboard', 0], ['predecessors', 1], ['rules', 5], ['references', 10], ['findings', 5],
-  ['rules', 0], ['references', 0], ['findings', 0], ['answers', 0], ['split', 0], ['predecessors', 0], ['previous', 0], ['area', 0], ['conversation', 3], ['conversation', 1]];
+const shortening: ReadonlyArray<[StartPartId, number]> = [['tools', 0], ['report', 0], ['whiteboard', 0], ['skills', 10], ['predecessors', 1], ['rules', 5], ['references', 10], ['findings', 5],
+  ['skills', 0], ['rules', 0], ['references', 0], ['findings', 0], ['answers', 0], ['split', 0], ['predecessors', 0], ['previous', 0], ['area', 0], ['conversation', 3], ['conversation', 1]];
 
 /** One text for the start and for its preview. */
 export function composeStart(drafts: readonly StartPart[], leaveOut: readonly StartPartChoice[] = []): Omit<StartPackagePreview, 'attachments'> {
@@ -328,8 +332,8 @@ export function composeStart(drafts: readonly StartPart[], leaveOut: readonly St
   for (const { id } of parts) if ((leaveOut as readonly string[]).includes(id) && (id !== 'description' || hasOwnTask)) drop(id, 'chosen');
 
   assertSafeModelContext(parts.filter((part) => !isOptional(part.id)).flatMap((part) => part.check ?? []));
-  for (const part of parts) if (isOptional(part.id) && scanModelContext([{ field: part.id, text: part.text }]).length) drop(part.id, 'sensitive');
-  for (const part of parts) if (!part.text) drop(part.id, 'size');
+  for (const part of parts) if (isOptional(part.id) && scanModelContext([{ field: part.id, text: part.folder ? part.text.replaceAll(part.folder, '') : part.text }]).length) drop(part.id, 'sensitive');
+  for (const part of parts) if (!part.text) drop(part.id, part.absent ? 'absent' : 'size');
 
   const write = () => {
     const gone = [...left.values()].filter((item) => item.reason === 'size' && isOptional(item.id)).map((item) => names[item.id as OptionalStartPart]);
@@ -347,7 +351,7 @@ export function composeStart(drafts: readonly StartPart[], leaveOut: readonly St
     else parts = parts.filter((item) => item.id !== id);
     text = write();
   }
-  for (const part of parts) if (part.missing) left.set(part.id, { id: part.id, reason: 'size', count: part.missing });
+  for (const part of parts) if (part.missing || part.absent) left.set(part.id, { id: part.id, reason: part.missing ? 'size' : 'absent', count: part.missing || part.absent });
   return { text, characters: text.length, surplus: Math.max(0, quotedLength(text) - START_TEXT_LIMIT),
     parts: parts.map(({ id, count, text: { length } }) => ({ id, characters: length, ...(count !== undefined && { count }) })),
     left: [...left.values()].sort((a, b) => order(a.id) - order(b.id)), missingCode: parts.find((part) => part.missingCode)?.missingCode ?? [] };

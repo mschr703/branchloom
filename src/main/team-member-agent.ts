@@ -24,8 +24,8 @@ export function requireReadableAgent(agent: AgentPreset | null): void {
   if (!agent || !canOnlyRead(agent.kind)) throw new Error('Branchloom cannot keep this program to reading. Choose a Codex or Claude agent for this column.');
 }
 
-export function memberLaunchArgs(agent: AgentPreset, launcher: AgentLauncher, prompt: string, effort: ColumnEffort | null, readOnly: boolean, cwd: string): string[] {
-  const own = [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent)], overrides = { model: agent.model, effort };
+export function memberLaunchArgs(agent: AgentPreset, launcher: AgentLauncher, prompt: string, effort: ColumnEffort | null, readOnly: boolean, cwd: string, skills: readonly string[] = []): string[] {
+  const own = [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent), ...skills], overrides = { model: agent.model, effort };
   if (!readOnly) return [...own, ...buildAgentArgs(agent, prompt, 'one-shot', undefined, overrides, 'workspace')];
   return agent.kind === 'codex' ? [...own, ...codexWithoutHelpers(launcher, null, cwd), ...buildAgentArgs(agent, prompt, 'one-shot', undefined, overrides, 'workspace', true)]
     : [...own, ...buildAgentArgs(readOnlyAgent(agent), prompt, 'one-shot', undefined, overrides)];

@@ -12,6 +12,7 @@ import type { CodexTokenUsage, LocalRunLaunch, RunContextCounts, RunReceipt } fr
 import type { ReferenceChoice } from '../shared/card-reference';
 import type { AgentPreset, ColumnEffort } from '../shared/types';
 import type { TeamAgentSetting } from '../shared/team-card-agent';
+import type { StartSkills } from './agent-skills';
 import { memberLaunchArgs, reportedRunAgent, requireReadableAgent } from './team-member-agent';
 import type { TeamCoordinationPost, TeamCoordinationRef, TeamCoordinationSnapshot,
   TeamCoordinationTarget, TeamRunCoordinationTarget } from '../shared/team-coordination';
@@ -95,6 +96,7 @@ export interface ChatReport { result: string | null; question: string | null }
 export interface TeamMemberWorkerInput {
   /** Device-selected guidance, never provided by the project coordinator. */
   roleContext?: string;
+  skills?: Pick<StartSkills, 'part' | 'args'>;
   /** Released project knowledge the person chose for this run, read again from the team right before the start. */
   knowledge?: string;
   /** The releases behind this text. The team server confirms them with the claim and names them in the evidence. */
@@ -497,7 +499,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
       throw new Error('Die Absprache für diese Korrektur hat sich geändert.');
     // Cards of an agreement ask their questions there.
     const talks = input.chat === true && !binding;
-    const partsOf = (from: TeamMemberRun) => memberStartParts({ title: run.cardTitle, ...memberCardText(from), planning: planningContext, ...(repo && { repository: repo }), roleContext: input.roleContext,
+    const partsOf = (from: TeamMemberRun) => memberStartParts({ title: run.cardTitle, ...memberCardText(from), planning: planningContext, ...(repo && { repository: repo }), roleContext: input.roleContext, skills: input.skills?.part,
       ...(input.knowledge && { knowledge: { text: input.knowledge, count: input.knowledgeSources?.length ?? 0 } }), ...(step && { step }), receive, readOnly: input.readOnly, commands, studio: studio?.place, chat: talks,
       ...(agent && { agentKind: agent.kind }), ...(!repo && { folder: { path: root, at: earlier?.head ?? run.baseCommit } }), ...(rework && { rework }) });
     let parts = partsOf(run), start = composeStart(parts, input.leaveOut);
@@ -519,7 +521,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     if (input.signal?.aborted) throw new Error('Member run was stopped before claim.');
     const launchArgs = (prompt: string) => {
       if (!agent || !launcher) throw new Error('Missing local CLI.');
-      return memberLaunchArgs(agent, launcher, prompt, input.effort ?? null, input.readOnly === true, path);
+      return memberLaunchArgs(agent, launcher, prompt, input.effort ?? null, input.readOnly === true, path, input.skills?.args);
     };
     const unlinkedArgs = binding ? null : launchArgs(start.text);
     if (unlinkedArgs && commandLineSurplus(launcher!.executable, unlinkedArgs)) throw new Error('Member task prompt is too long.');

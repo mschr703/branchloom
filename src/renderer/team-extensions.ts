@@ -3,7 +3,8 @@ import type { SpecialistRole } from '../shared/card-specialists';
 import type { ProjectRole, RoleLibrary, RoleScope } from '../shared/custom-roles';
 import type { ExtensionState } from '../shared/extensions';
 import { builtInReviews, type ReviewSkill, type SkillLanguage, type SkillRequest } from '../shared/review-skills';
-import { teamExtensionKey, validTeamExtensionItem, type TeamExtensionEntry, type TeamExtensionItem, type TeamExtensionList,
+import type { ProjectSkill } from '../shared/skill-library';
+import { pausedPlugins, teamExtensionKey, validTeamExtensionItem, type PluginDuty, type TeamExtensionEntry, type TeamExtensionItem, type TeamExtensionList,
   type TeamExtensionOperation, type TeamExtensionResult, type TeamExtensionScope } from '../shared/team-extensions';
 import { profileNameKey } from '../shared/team-profile';
 import type { RoleTemplate } from './components/role-copy';
@@ -32,18 +33,20 @@ export async function readLibrary(project: RoleScope, only?: Set<string>): Promi
 }
 
 /** What an entry of the project means for this device. Nothing here is guessed for other members. */
+/** Skills for agents need nothing from anybody. Every device loads them by itself. */
+export type DeviceItem = Exclude<TeamExtensionItem, { kind: 'agent-skill' }>;
 export type ExtensionStatus = 'active' | 'off' | 'missing' | 'differs' | 'outdated' | 'blocked' | 'limited' | 'unknown';
 
-function newer(a: string, b: string) {
+export function newerVersion(a: string, b: string): boolean {
   const [left, right] = [a, b].map(value => value.split('.').map(Number));
   const index = left!.findIndex((part, position) => part !== right![position]);
   return index >= 0 && left![index]! > right![index]!;
 }
 
-export function extensionStatus(item: TeamExtensionItem, plugins: ExtensionState[], library: DeviceLibrary): ExtensionStatus {
+export function extensionStatus(item: DeviceItem, plugins: ExtensionState[], library: DeviceLibrary): ExtensionStatus {
   if (item.kind === 'plugin') {
     const known = plugins.find(entry => entry.id === item.id);
-    if (!known || newer(item.version, known.version)) return 'outdated';
+    if (!known || newerVersion(item.version, known.version)) return 'outdated';
     if (known.blocked) return 'blocked';
     return !known.installed ? 'missing' : known.review ? 'differs' : known.enabled ? 'active' : 'off';
   }
@@ -63,10 +66,11 @@ export function ownRole(item: Extract<TeamExtensionItem, { kind: 'role' }>, libr
 }
 
 /** Exactly what the others would see. The agent, the checks and the consultation setting stay on this device. */
-export const sharedRole = ({ name, mission, mode }: ProjectRole): TeamExtensionItem =>
+export const sharedRole = ({ name, mission, mode }: ProjectRole): DeviceItem =>
   ({ kind: 'role', name, mission, mode: mode === 'required' ? 'context' : mode });
-export const sharedPlugin = ({ id, name, version }: ExtensionState): TeamExtensionItem => ({ kind: 'plugin', id, name, version });
-export function sharedSkill({ role, criteria, source, origin }: ReviewSkill): TeamExtensionItem {
+/** For everybody means that everybody has to allow it. The owner can take that back. */
+export const sharedPlugin = ({ id, name, version }: ExtensionState): DeviceItem => ({ kind: 'plugin', id, name, version, required: true });
+export function sharedSkill({ role, criteria, source, origin }: ReviewSkill): DeviceItem {
   const item = { kind: 'skill' as const, role, criteria, source, origin: origin ?? null };
   return validTeamExtensionItem(item) ? item : { kind: 'skill', role, criteria, source: 'file', origin: null };
 }
@@ -109,6 +113,8 @@ export type SharedExtensions = {
   readOnly: boolean;
   state: 'loading' | 'ready' | ExtensionFailure;
   list: TeamExtensionList | null; hidden: number;
+  /** Who has to allow which plugin. Empty with an older team server. */ duty?: PluginDuty;
+  /** How far this device is with the skills for everybody. */ skills: ProjectSkill[];
   /** Entries this device could set up now, without the skipped ones. */
   missing: number;
   reload: () => void;
@@ -122,8 +128,8 @@ export function useTeamExtensions(scope: TeamExtensionScope | undefined, library
   const key = scope && [scope.workspaceId, scope.projectId, scope.expectedMemberId].join('/');
   const current = useRef(key);
   current.current = key;
-  const [held, setHeld] = useState<{ key?: string; state: SharedExtensions['state']; list: TeamExtensionList | null; hidden: number }>(
-    { state: 'loading', list: null, hidden: 0 });
+  const [held, setHeld] = useState<{ key?: string; state: SharedExtensions['state']; list: TeamExtensionList | null; hidden: number; duty?: PluginDuty; skills: ProjectSkill[] }>(
+    { state: 'loading', list: null, hidden: 0, skills: [] });
   const [missing, setMissing] = useState<{ key?: string; entries: TeamExtensionEntry[] }>({ entries: [] });
   const [skips, setSkips] = useState(readSkips);
   const turn = useRef(0);
@@ -141,11 +147,15 @@ export function useTeamExtensions(scope: TeamExtensionScope | undefined, library
     if (current.current !== key || turn.current !== id) return 'error' in result ? result.error : null;
     if ('error' in result) {
       if (reading) setHeld(old => old.key === key && old.state === result.error ? old
-        : { ...(old.key === key ? old : { list: null, hidden: 0 }), key, state: result.error });
+        : { ...(old.key === key ? old : { list: null, hidden: 0, skills: [] }), key, state: result.error });
       return result.error;
     }
-    const next = { key, state: 'ready' as const, list: result.list, hidden: result.hidden };
-    setHeld(old => JSON.stringify(old) === JSON.stringify(next) ? old : next);
+    const { list, hidden, skills = [] } = result, demands = list.entries.some(({ item }) => item.kind === 'plugin' && item.required);
+    setHeld(old => {
+      // Without an answer about the plugins, the last one still holds.
+      const next = { key, state: 'ready' as const, list, hidden, skills, duty: result.duty ?? (demands && old.key === key ? old.duty : undefined) };
+      return JSON.stringify(old) === JSON.stringify(next) ? old : next;
+    });
     return null;
   }, [key]);
   const reload = useCallback(() => { void send({ action: 'read' }); }, [send]);
@@ -160,8 +170,17 @@ export function useTeamExtensions(scope: TeamExtensionScope | undefined, library
     };
     const timer = setInterval(refresh, minute);
     window.addEventListener('focus', refresh);
-    return () => { clearInterval(timer); window.removeEventListener('focus', refresh); };
+    // What was just allowed or taken back here reaches the team right away.
+    window.addEventListener('branchloom:extensions-changed', reload);
+    return () => { clearInterval(timer); window.removeEventListener('focus', refresh); window.removeEventListener('branchloom:extensions-changed', reload); };
   }, [key, reload]);
+  const paused = held.key === key && pausedPlugins(held.duty).length > 0;
+  useEffect(() => {
+    if (!paused) return;
+    // Whoever waits for the owner should not wait a whole minute more once the duty is gone.
+    const timer = setInterval(() => { if (!document.hidden) reload(); }, 10_000);
+    return () => clearInterval(timer);
+  }, [paused, reload]);
   const list = held.key === key ? held.list : null;
   useEffect(() => {
     if (!list || !library) return;
@@ -170,7 +189,7 @@ export function useTeamExtensions(scope: TeamExtensionScope | undefined, library
       const kinds = new Set<string>(list.entries.map(entry => entry.item.kind));
       if (!kinds.size) return setMissing({ key, entries: [] });
       void Promise.all([window.studio.extensionCatalog(), readLibrary(library, kinds)]).then(([plugins, own]) => {
-        if (live) setMissing({ key, entries: list.entries.filter(entry => extensionStatus(entry.item, plugins, own) === 'missing') });
+        if (live) setMissing({ key, entries: list.entries.filter(({ item }) => item.kind !== 'agent-skill' && extensionStatus(item, plugins, own) === 'missing') });
       }).catch(() => undefined);
     };
     count();
@@ -185,7 +204,7 @@ export function useTeamExtensions(scope: TeamExtensionScope | undefined, library
     try { localStorage.setItem(skipKey, JSON.stringify(next)); } catch { /* It still counts until the next start. */ }
     setSkips(next);
   }, [key]);
-  return useMemo(() => key ? { readOnly, state: held.key === key ? held.state : 'loading', list, hidden: held.key === key ? held.hidden : 0,
+  return useMemo(() => key ? { readOnly, state: held.key === key ? held.state : 'loading', list, hidden: held.key === key ? held.hidden : 0, skills: held.key === key ? held.skills : [], ...(held.key === key && held.duty && { duty: held.duty }),
     missing: missing.key === key && list ? missing.entries.filter(entry => list.entries.some(item => item.stamp === entry.stamp) && !skipped(entry)).length : 0,
     reload, change: send, skipped, skip } : undefined, [key, readOnly, held, list, missing, reload, send, skipped, skip]);
 }

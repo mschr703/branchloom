@@ -13,6 +13,7 @@ export const startPhrases = phraseBook({
   '{0} {0|Antwort|Antworten} von dir': ['{0} of your answers', '{0} de vos réponses', '你的 {0} 条回答', '{0} {0|ваш ответ|ваших ответа|ваших ответов}'],
   '{0} {0|Projektregel|Projektregeln}': ['{0} project {0|rule|rules}', '{0} {0|règle|règles} du projet', '{0} 条项目规则', '{0} {0|правило|правила|правил} проекта'],
   '{0} {0|Auszug|Auszüge} aus Memory': ['{0} {0|excerpt|excerpts} from Memory', '{0} {0|extrait|extraits} de la mémoire', '{0} 段记忆摘录', '{0} {0|фрагмент|фрагмента|фрагментов} из памяти'],
+  '{0} {0|Skill|Skills}': ['{0} {0|skill|skills}', '{0} {0|skill|skills}', '{0} 个技能', '{0} {0|навык|навыка|навыков}'],
   '{0} {0|weiterer Teil|weitere Teile}': ['{0} more {0|part|parts}', '{0} {0|autre partie|autres parties}', '另外 {0} 个部分', 'ещё {0} {0|часть|части|частей}'],
 
   Titel: ['Title', 'Titre', '标题', 'Название'],
@@ -37,6 +38,7 @@ export const startPhrases = phraseBook({
   Projektregeln: ['Project rules', 'Règles du projet', '项目规则', 'Правила проекта'],
   'Regeln des Repositorys': ['Rules of the repository', 'Règles du dépôt', '仓库规则', 'Правила репозитория'],
   'Rolle des Agenten': ['Role of the agent', 'Rôle de l’agent', '智能体的角色', 'Роль агента'],
+  Skills: ['Skills', 'Skills', '技能', 'Навыки'],
   Designregeln: ['Design rules', 'Règles de design', '设计规则', 'Правила дизайна'],
   'Freigegebener Entwurf': ['Approved draft', 'Maquette validée', '已批准的草图', 'Одобренный эскиз'],
   'API-Vertrag': ['API contract', 'Contrat d’API', 'API 约定', 'Контракт API'],
@@ -54,6 +56,8 @@ export const startPhrases = phraseBook({
   '{0} {0|weiterer passt|weitere passen} nicht hinein': ['{0} more {0|does|do} not fit', '{0} de plus ne {0|tient|tiennent} pas', '另有 {0} 项放不下', 'ещё {0} не {0|помещается|помещаются|помещаются}'],
   'passt nicht mehr hinein': ['no longer fits', 'ne tient plus', '已放不下', 'уже не помещается'],
   'bleibt weg, sieht nach Zugangsdaten aus': ['left out, looks like credentials', 'écarté, ressemble à des identifiants', '已省略，疑似凭据', 'не передаётся, похоже на учётные данные'],
+  'noch nicht auf diesem Gerät geladen': ['not loaded on this device yet', 'pas encore chargé sur cet appareil', '尚未加载到此设备', 'ещё не загружено на это устройство'],
+  '{0} noch nicht auf diesem Gerät geladen': ['{0} not loaded on this device yet', '{0} pas encore chargés sur cet appareil', '{0} 个尚未加载到此设备', 'ещё не загружено на это устройство: {0}'],
   'abgewählt': ['deselected', 'désélectionné', '已取消选择', 'не выбрано'],
   'Genauer Text': ['Exact text', 'Texte exact', '完整文本', 'Точный текст'],
   'Der Startauftrag ist um {0} Zeichen zu lang. Kürze Beschreibung, eigenen Auftrag, Kriterien oder ausgewähltes Wissen.': ['The task is {0} characters too long. Shorten the description, your own text, the criteria or the selected knowledge.', 'Les consignes dépassent la limite de {0} caractères. Raccourcissez la description, votre texte, les critères ou les extraits choisis.', '任务超出 {0} 个字符。请缩短描述、你自己的内容、验收标准或所选知识。', 'Задание длиннее допустимого на {0} символов. Сократите описание, свой текст, критерии или выбранные знания.'],
@@ -84,12 +88,13 @@ const names = { title: 'Titel', area: 'Bereich und Labels', description: 'Beschr
   criteria: 'Abnahmekriterien', stage: 'Schritt im Workflow', rework: 'Punkte der Prüfung', 'team-answer': 'Antwort aus dem Team-Chat', 'next-step': 'Geplanter Schritt', split: 'Teil einer größeren Karte',
   predecessors: 'Ergebnisse der Vorgängerkarten', 'missing-code': 'Fehlender Code', previous: 'Früherer Lauf dieser Karte', change: 'Grund der Änderung',
   handoff: 'Übergabe vom letzten Agenten', findings: 'Offene Befunde', answers: 'Deine Antworten', references: 'Dateien, Ordner und Links', rules: 'Projektregeln',
-  repository: 'Regeln des Repositorys', role: 'Rolle des Agenten', design: 'Designregeln', wireframe: 'Freigegebener Entwurf', 'api-contract': 'API-Vertrag', components: 'Komponenten',
+  repository: 'Regeln des Repositorys', role: 'Rolle des Agenten', skills: 'Skills', design: 'Designregeln', wireframe: 'Freigegebener Entwurf', 'api-contract': 'API-Vertrag', components: 'Komponenten',
   whiteboard: 'Notizen vom Whiteboard', memory: 'Auszüge aus Memory', team: 'Absprachen im Team', review: 'Änderungen zum Prüfen', tools: 'Hinweise zu Werkzeugen', report: 'Bitte um eine Übergabe',
 } as const satisfies Record<StartPartId, Key>;
 /** These say how much there is. Title, description and text of the person count as the task. */
 const counted = { criteria: '{0} {0|Kriterium|Kriterien}', predecessors: '{0} {0|Vorgängerkarte|Vorgängerkarten}', references: '{0} {0|Datei oder Link|Dateien oder Links}', findings: '{0} {0|offener Befund|offene Befunde}',
   answers: '{0} {0|Antwort|Antworten} von dir', rules: '{0} {0|Projektregel|Projektregeln}', memory: '{0} {0|Auszug|Auszüge} aus Memory',
+  skills: '{0} {0|Skill|Skills}',
 } as const satisfies Partial<Record<StartPartId, Key>>;
 const task: readonly StartPartId[] = ['title', 'description', 'conversation', 'own-task'];
 
@@ -113,8 +118,8 @@ export const startPreviewText = {
     return listed(language, items);
   },
   left: (language: LanguagePreference, { reason, count }: Pick<StartPackageReceipt['left'][number], 'reason' | 'count'>) =>
-    count ? startPhrases.text(language, '{0} {0|weiterer passt|weitere passen} nicht hinein', count)
-      : startPhrases.text(language, reason === 'size' ? 'passt nicht mehr hinein' : reason === 'sensitive' ? 'bleibt weg, sieht nach Zugangsdaten aus' : 'abgewählt'),
+    count ? startPhrases.text(language, reason === 'absent' ? '{0} noch nicht auf diesem Gerät geladen' : '{0} {0|weiterer passt|weitere passen} nicht hinein', count)
+      : startPhrases.text(language, reason === 'size' ? 'passt nicht mehr hinein' : reason === 'absent' ? 'noch nicht auf diesem Gerät geladen' : reason === 'sensitive' ? 'bleibt weg, sieht nach Zugangsdaten aus' : 'abgewählt'),
   given: (language: LanguagePreference) => startPhrases.text(language, 'Mitgegeben'),
   /** One sentence for the record of a run. */
   receipt: (language: LanguagePreference, { parts, left, characters }: StartPackageReceipt) => {

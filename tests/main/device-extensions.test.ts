@@ -42,7 +42,7 @@ it('keeps extension grants local and separates disable, enable, removal and perm
 it('blocks withdrawn releases immediately on client update and keeps removal available',async()=>{
   const {store,change,projectId}=setup();
   change('install');
-  const app = new DeviceExtensions(store,['repository-report@1.0.0']);
+  const app = new DeviceExtensions(store, () => ['repository-report@1.0.0']);
   expect(app.catalog().find(x=>x.id==='repository-report')).toMatchObject({
     installed:true, installedVersion:'1.0.0', enabled:false, blocked:true,
   });

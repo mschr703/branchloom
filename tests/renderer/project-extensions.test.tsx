@@ -5,10 +5,12 @@ import { beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import type { ProjectRole, RoleLibrary, RoleRequest } from '../../src/shared/custom-roles';
 import { descriptors, type ExtensionChange, type ExtensionState } from '../../src/shared/extensions';
 import { builtInReviews, type ReviewSkill, type SkillRequest } from '../../src/shared/review-skills';
-import { teamExtensionKey, type TeamExtensionEntry, type TeamExtensionItem, type TeamExtensionRequest,
+import { pinned, type SkillLibraryRequest } from '../../src/shared/skill-library';
+import { teamExtensionKey, type PluginDuty, type TeamExtensionEntry, type TeamExtensionItem, type TeamExtensionRequest,
   type TeamExtensionResult } from '../../src/shared/team-extensions';
 import { ExtensionCatalog, MissingExtensions } from '../../src/renderer/components/ExtensionCatalog';
 import { extensionStatus, noLibrary, useTeamExtensions } from '../../src/renderer/team-extensions';
+import { madeUpCatalog, madeUpSkill, skillDevice } from './skill-shelf-device';
 
 const uuid = (digit: string) => `${digit.repeat(8)}-${digit.repeat(4)}-4${digit.repeat(3)}-8${digit.repeat(3)}-${digit.repeat(12)}`;
 const scope = { workspaceId: uuid('1'), projectId: uuid('2'), expectedMemberId: uuid('3') };
@@ -22,7 +24,7 @@ beforeEach(() => localStorage.clear());
 /** A device with its own settings, connected to a list that behaves like the team server. */
 async function mount(options: { items?: TeamExtensionItem[]; roles?: ProjectRole[]; skills?: ReviewSkill[]; installed?: string[];
   canAdd?: boolean; mine?: boolean; readOnly?: boolean; answer?: (request: TeamExtensionRequest) => TeamExtensionResult | Promise<TeamExtensionResult> | undefined;
-  limited?: boolean; preview?: string[] } = {}) {
+  limited?: boolean; preview?: string[]; duty?: (items: TeamExtensionItem[]) => PluginDuty | undefined; library?: Parameters<typeof skillDevice>[0] } = {}) {
   let stamp = 10;
   const entries: TeamExtensionEntry[] = (options.items ?? []).map(item => ({ item, stamp: 'stamp-' + stamp++, addedBy: 'Mira',
     updatedAt: Date.UTC(2026, 11, 24, 12), canEdit: options.mine ?? false }));
@@ -31,8 +33,13 @@ async function mount(options: { items?: TeamExtensionItem[]; roles?: ProjectRole
   const library: RoleLibrary = { revision: 4, available: [], roles: options.roles ?? [], agents: [
     { id: 'claude', name: 'Claude Code', kind: 'claude', model: null }, { id: 'codex', name: 'Codex', kind: 'codex', model: 'model-x' }] };
   let active = options.skills ?? [];
-  const list = (): TeamExtensionResult => ({ hidden: 0, list: { ...scope, canAdd: options.canAdd ?? true, entries: entries.map(entry => ({ ...entry })) } });
+  const list = (): TeamExtensionResult => {
+    const items = entries.map(entry => entry.item), duty = options.duty?.(items);
+    return { hidden: 0, ...(duty && { duty }), list: { ...scope, canAdd: options.canAdd ?? true, entries: entries.map(entry => ({ ...entry })) },
+      skills: items.flatMap(item => item.kind === 'agent-skill' ? [{ ...item, description: 'What it says about itself', state: 'ready' as const }] : []) };
+  };
   const api = {
+    skillLibrary: skillDevice(options.library),
     extensionCatalog: vi.fn(async () => plugins),
     changeExtension: vi.fn(async (change: ExtensionChange) => plugins = plugins.map(entry => entry.id === change.id
       ? { ...entry, installed: change.action !== 'remove', enabled: change.action !== 'disable' } : entry)),
@@ -96,9 +103,9 @@ const changes = (api: { teamExtensions: ReturnType<typeof vi.fn> }) => api.teamE
 
 it('opens with what the project uses and only says what is missing here', async () => {
   const { api, host, tab, status, count, row } = await mount({ items: [plugin, role, skill] });
-  expect(tab()).toContain('Im Projekt');
+  expect(tab()).toContain('Für alle im Projekt');
   expect(status('plugin:repository-report')).toBe('Fehlt bei dir');
-  expect(row('plugin:repository-report').textContent).toContain('Plugin · von Mira · 24. Dez.');
+  expect(row('plugin:repository-report').textContent).toContain('Freiwillig · von Mira · 24. Dez.');
   expect(count()).toBe('3');
   expect(host.querySelector('output [role=img]')!.getAttribute('aria-label')).toBe('3 fehlen bei dir');
   expect(api.changeExtension).not.toHaveBeenCalled();
@@ -120,34 +127,39 @@ it('installs a plugin of the project only after the own confirmation', async () 
   expect(document.activeElement?.textContent).toBe('Repository Report');
   // Someone else's entry cannot be removed here.
   await click('Repository Report');
-  expect(button('Aus Projekt entfernen')).toBeUndefined();
+  expect(button('Für alle entfernen')).toBeUndefined();
 });
 
-it.each([true, false])('adds a newly installed plugin to the project when the box stays ticked: %s', async share => {
+it.each([['Für alle im Projekt', true], ['Nur für mich', false]])('installs a plugin of the library with one of two buttons: %s', async (name, share) => {
   const { api, host, click, row } = await mount();
-  expect(host.querySelector('.extension-note')!.textContent).toContain('Noch nichts aufgenommen');
+  expect(host.querySelector('.extension-note')!.textContent).toContain('Noch gilt nichts für alle.');
   await click('Plugins');
-  await click('Installieren', [...host.querySelectorAll('article')].find(item => item.textContent!.includes('Repository Report'))!);
-  const box = host.querySelector<HTMLInputElement>('.extension-also input')!;
-  expect(box.checked).toBe(true);
-  if (!share) await act(async () => box.click());
-  await click('Zulassen und installieren');
-  expect(changes(api)).toEqual(share ? [{ action: 'put', item: plugin, expected: null }] : []);
-  await click('Im Projekt');
-  expect(host.textContent!.includes('Nur bei dir')).toBe(!share);
-  expect(!!row('plugin:repository-report').querySelector('.extension-state')).toBe(share);
+  const report = [...host.querySelectorAll('article')].find(item => item.textContent!.includes('Repository Report'))!;
+  await click('Installieren', report);
+  expect(report.textContent).toContain('Jeder im Projekt muss es selbst erlauben.');
+  await click(name, report);
+  expect(api.changeExtension).toHaveBeenCalledExactlyOnceWith({ id: 'repository-report', version: '1.0.0', action: 'install' });
+  // For everybody means that everybody has to allow it.
+  expect(changes(api)).toEqual(share ? [{ action: 'put', item: { ...plugin, required: true }, expected: null }] : []);
+  await click('Für alle im Projekt', host.querySelector('nav')!);
+  expect(!!row('plugin:repository-report')).toBe(share);
+  await click('Nur für mich', host.querySelector('nav')!);
+  expect(host.querySelector('.extension-content')!.textContent!.includes('Repository Report')).toBe(!share);
 });
 
 it('shares the text of a role but neither its agent nor its checks', async () => {
-  const { api, click, row, status, host } = await mount({ roles: [own] });
-  expect(host.textContent).toContain('Nur bei dir');
-  await click('Ins Projekt aufnehmen', row('role:erster gast'));
+  const { api, host, click, row, status } = await mount({ roles: [own] });
+  await click('Nur für mich');
+  await click('Erster Gast');
+  const mine = [...host.querySelectorAll('article')].find(item => item.textContent!.includes('Erster Gast'))!;
+  expect(mine.textContent).toContain('Dein Agent und deine Zugänge bleiben bei dir.');
   expect(changes(api)).toEqual([]);
-  expect(row('role:erster gast').textContent).toContain('Dein Agent und deine Zugänge bleiben bei dir.');
-  await click('Ins Projekt aufnehmen', row('role:erster gast').querySelector('section')!);
+  await click('Für alle im Projekt', mine);
   expect(changes(api)).toEqual([{ action: 'put', expected: null, item: { kind: 'role', name: own.name, mission: own.mission, mode: 'context' } }]);
+  // What counts for everybody no longer stands under what is only here.
+  expect(host.querySelector('.extension-content')!.textContent).not.toContain('Erster Gast');
+  await click('Für alle im Projekt');
   expect(status('role:erster gast')).toBe('Aktiv bei dir');
-  expect(host.textContent).not.toContain('Nur bei dir');
 });
 
 it('sets up a role with a free agent of this device', async () => {
@@ -179,7 +191,7 @@ it('aligns a changed role in both directions and keeps the own agent', async () 
   expect(first.library.roles).toEqual([{ ...own, mission: role.mission }]);
   const second = await mount({ items: [role], roles: [own], mine: true });
   await second.click('Angleichen', second.row('role:erster gast'));
-  await second.click('Im Projekt ersetzen', second.row('role:erster gast'));
+  await second.click('Für alle ersetzen', second.row('role:erster gast'));
   expect(changes(second.api)).toEqual([{ action: 'put', expected: 'stamp-10', item: { ...role, mission: own.mission } }]);
   expect(second.library.roles).toEqual([own]);
 });
@@ -203,28 +215,29 @@ it('takes over questions only when their source still says the same', async () =
 it('removes an entry after a second step and leaves this device alone', async () => {
   const { api, click, row, host } = await mount({ items: [plugin], mine: true, installed: ['repository-report'] });
   await click('Repository Report');
-  await click('Aus Projekt entfernen');
+  await click('Für alle entfernen');
   expect(changes(api)).toEqual([]);
   expect(row('plugin:repository-report').textContent).toContain('Wer es schon nutzt, behält es.');
   await click('Abbrechen', row('plugin:repository-report'));
-  await click('Aus Projekt entfernen');
-  await click('Aus Projekt entfernen');
+  await click('Für alle entfernen');
+  await click('Für alle entfernen');
   expect(changes(api)).toEqual([{ action: 'remove', kind: 'plugin', key: 'repository-report', expected: 'stamp-10' }]);
   expect(api.changeExtension).not.toHaveBeenCalled();
-  expect(host.textContent).toContain('Nur bei dir');
+  await click('Nur für mich');
+  expect(host.querySelector('.extension-content')!.textContent).toContain('Repository Report');
 });
 
 it('keeps the entry and says why when a change fails', async () => {
   let error: 'failed' | 'unsafe' | 'changed' = 'failed';
   const { api, click, row, alert } = await mount({ items: [plugin], mine: true, answer: request => request.operation.action === 'read' ? undefined : { error } });
   await click('Repository Report');
-  await click('Aus Projekt entfernen');
-  await click('Aus Projekt entfernen');
+  await click('Für alle entfernen');
+  await click('Für alle entfernen');
   expect(alert()).toContain('Das hat nicht geklappt');
   expect(row('plugin:repository-report')).toBeTruthy();
   error = 'changed';
   const reads = api.teamExtensions.mock.calls.length;
-  await click('Aus Projekt entfernen');
+  await click('Für alle entfernen');
   expect(alert()).toContain('Jemand hat diesen Eintrag gerade geändert');
   expect(api.teamExtensions.mock.calls.length).toBe(reads + 2);
 });
@@ -244,10 +257,10 @@ it('skips an entry on this device until someone changes it', async () => {
 it.each([{ canAdd: false }, { readOnly: true }])('offers no changes to the list with %o', async rights => {
   const { host, click, button } = await mount({ items: [plugin], roles: [own], installed: ['repository-report'], mine: !!rights.readOnly, ...rights });
   await click('Repository Report');
-  expect(host.textContent).not.toContain('Nur bei dir');
+  for (const name of ['Für alle entfernen', 'Zur Pflicht machen']) expect(button(name)).toBeUndefined();
   await click('Rollen');
   await click('Erster Gast');
-  for (const name of ['Aus Projekt entfernen', 'Ins Projekt aufnehmen']) expect(button(name)).toBeUndefined();
+  expect(button('Für alle im Projekt', host.querySelector('.extension-content')!)).toBeUndefined();
 });
 
 it('names what a member cannot set up and does not count it', async () => {
@@ -263,10 +276,11 @@ it('names what a member cannot set up and does not count it', async () => {
 
 it('stays as before with an older team server and says so', async () => {
   const { tab, click, host, count } = await mount({ answer: () => ({ error: 'unsupported' }) });
-  expect(tab()).toBe('Alle');
+  expect(tab()).toBe('Skills');
+  await click('Plugins');
   await click('Installieren');
-  expect(host.querySelector('.extension-also')).toBeNull();
-  await click('Im Projekt');
+  expect(host.querySelector('.extension-steps')!.textContent).toBe('Zulassen und installierenAbbrechen');
+  await click('Für alle im Projekt');
   expect(host.querySelector('.extension-list')!.textContent).toContain('kommt mit dem nächsten Update des Teamservers');
   expect(count()).toBe('');
 });
@@ -280,31 +294,26 @@ it('offers a retry when the list cannot be loaded', async () => {
   expect(row('plugin:repository-report')).toBeTruthy();
 });
 
-it('shows the way to the first entry while the list is empty', async () => {
+it('shows the way to the library while nothing counts for everybody', async () => {
   const { host, button, click, tab } = await mount();
-  const note = host.querySelector('.extension-note')!;
-  expect(note.textContent).toContain('Installiere ein Plugin oder lege eine Rolle oder einen Skill an');
+  expect(host.querySelector('.extension-note')!.textContent).toContain('Such dir in der Bibliothek etwas aus');
   const search = host.querySelector<HTMLInputElement>('input[type=search]')!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'zzz');
     search.dispatchEvent(new Event('input', { bubbles: true }));
   });
-  await click('Erweiterungen ansehen');
-  expect(tab()).toBe('Alle');
-  expect(host.textContent).toContain('Repository Report');
+  await click('Bibliothek öffnen');
+  expect(tab()).toBe('Skills');
+  expect(search.value).toBe('');
+  expect(host.querySelectorAll('.skill-cell').length).toBeGreaterThan(0);
   expect(document.activeElement).toBe(search);
-  expect(button('Erweiterungen ansehen')).toBeUndefined();
+  expect(button('Bibliothek öffnen')).toBeUndefined();
 });
 
-it.each([
-  ['something of the own device can be added right away', { installed: ['repository-report'] }, 'Ins Projekt aufnehmen'],
-  ['the member may only read', { canAdd: false }, undefined],
-  ['the project is archived', { readOnly: true }, undefined],
-])('leaves that hint out when %s', async (_, options, action) => {
+it.each([['may only read', { canAdd: false }], ['looks at an archived project', { readOnly: true }]])('says who decides when somebody %s', async (_, options) => {
   const { host, button } = await mount(options);
-  expect(host.querySelector('.extension-note')!.textContent).toBe('Noch nichts aufgenommen. Hier steht, was alle im Projekt nutzen.');
-  expect(button('Erweiterungen ansehen')).toBeUndefined();
-  expect(!!button('Ins Projekt aufnehmen')).toBe(!!action);
+  expect(host.querySelector('.extension-note')!.textContent).toBe('Noch gilt nichts für alle.Owner und Admins legen hier fest, was alle nutzen.');
+  expect(button('Bibliothek öffnen')).toBeUndefined();
 });
 
 it('never shows a late answer for another account', async () => {
@@ -316,7 +325,7 @@ it('never shows a late answer for another account', async () => {
   await render({ member: other });
   await act(async () => release({ hidden: 0, list: { ...scope, canAdd: true, entries: [{ item: plugin, stamp: 's', addedBy: null, updatedAt: 1, canEdit: true }] } }));
   expect(host.textContent).not.toContain('Repository Report');
-  expect(host.textContent).toContain('Noch nichts aufgenommen');
+  expect(host.textContent).toContain('Noch gilt nichts für alle.');
 });
 
 it('judges an entry only by what this device really has', () => {
@@ -332,4 +341,120 @@ it('judges an entry only by what this device really has', () => {
   // A failed look at this device is neither missing rights nor a missing entry.
   expect(extensionStatus(role, [], { ...noLibrary, problems: { roles: 'limited' } })).toBe('limited');
   expect(extensionStatus(role, [], { ...noLibrary, problems: { roles: 'failed' } })).toBe('unknown');
+});
+
+const required = { ...plugin, required: true } as const satisfies TeamExtensionItem;
+const waitingFor = (...waiting: string[]) => (items: TeamExtensionItem[]): PluginDuty | undefined => items.some(item => item.kind === 'plugin' && item.required)
+  ? { exempt: true, plugins: [{ id: 'repository-report', version: '1.0.0', given: true, here: true, waiting }] } : undefined;
+
+it('shows the owner who still has to allow a plugin and takes the duty back', async () => {
+  const { api, click, row } = await mount({ items: [required], mine: true, installed: ['repository-report'], duty: waitingFor('Ben', 'Cem') });
+  const entry = () => row('plugin:repository-report');
+  expect(entry().textContent).toContain('Pflicht · von Mira');
+  expect(entry().textContent).toContain('Fehlt noch bei: Ben, Cem');
+  await click('Repository Report');
+  await click('Pflicht zurücknehmen');
+  expect(changes(api)).toEqual([{ action: 'put', item: plugin, expected: 'stamp-10' }]);
+  expect(entry().textContent).toContain('Freiwillig');
+  expect(entry().textContent).not.toContain('Fehlt noch bei');
+  await click('Repository Report');
+  await click('Zur Pflicht machen');
+  expect(changes(api).at(-1)).toEqual({ action: 'put', item: required, expected: 'stamp-11' });
+});
+
+it('asks a member to allow a required plugin and never offers to skip it', async () => {
+  const { host, row, status, button } = await mount({ items: [required], canAdd: false,
+    duty: () => ({ exempt: false, plugins: [{ id: 'repository-report', version: '1.0.0', given: false, here: false, waiting: [] }] }) });
+  expect(status('plugin:repository-report')).toBe('Du musst es noch erlauben');
+  expect(button('Installieren', row('plugin:repository-report'))!.className).toBe('primary-button');
+  expect(button('Überspringen')).toBeUndefined();
+  // Names of others are nobody's business but the owner's.
+  expect(host.textContent).not.toContain('Fehlt noch bei');
+});
+
+const [colour, copy] = madeUpCatalog().skills as [ReturnType<typeof madeUpSkill>, ReturnType<typeof madeUpSkill>];
+const shareable = (skill: Parameters<typeof pinned>[0]) => ({ kind: 'agent-skill' as const, ...pinned(skill) });
+const asked = (api: { skillLibrary: ReturnType<typeof skillDevice> }, action: SkillLibraryRequest['action']) => api.skillLibrary.mock.calls.map(([request]) => request).filter(request => request.action === action);
+
+it('puts a skill in for everybody after showing its text, source, version and licence', async () => {
+  const { api, host, click } = await mount();
+  await click('Skills');
+  await act(async () => host.querySelector<HTMLButtonElement>('.skill-cell')!.click());
+  const review = host.querySelector('.skill-review')!;
+  for (const text of ['Read this about Colour', 'example/skills/skills/colour', 'aaaaaaaa, fest', 'MIT', 'Für alle gilt sofort bei jedem Mitglied.']) expect(review.textContent).toContain(text);
+  expect(changes(api)).toEqual([]);
+  await click('Für alle im Projekt', review);
+  expect(changes(api)).toEqual([{ action: 'put', item: shareable(colour), expected: null }]);
+  expect(asked(api, 'install')).toEqual([]);
+  expect(host.querySelector('.skill-review')).toBeNull();
+  expect(host.querySelector('.skill-cell')!.textContent).toContain('Für alle');
+  await click('Für alle im Projekt');
+  expect(host.querySelector('.extension-kind')!.textContent).toBe('SkillsColourKurz: colour');
+});
+
+it('keeps a skill to oneself and removes it again', async () => {
+  const { api, host, click } = await mount({ canAdd: false });
+  await click('Skills');
+  const first = () => act(async () => host.querySelector<HTMLButtonElement>('.skill-cell')!.click());
+  await first();
+  const review = () => host.querySelector('.skill-review')!;
+  expect(review().querySelector('footer')!.textContent).toContain('Für alle legen es Owner und Admins fest.');
+  expect([...review().querySelectorAll('footer button')].map(item => item.textContent)).toEqual(['Nur für mich']);
+  await click('Nur für mich', review());
+  expect(asked(api, 'install')).toEqual([{ action: 'install', scope: team, tickets: ['ticket-1'] }]);
+  expect(changes(api)).toEqual([]);
+  await click('Nur für mich');
+  await first();
+  await click('Entfernen', review());
+  expect(asked(api, 'remove')).toEqual([{ action: 'remove', scope: team, key: 'example/skills/skills/colour' }]);
+  expect(host.querySelector('.extension-content')!.textContent).toContain('Noch nichts installiert.');
+});
+
+it('puts a whole pack in for everybody but leaves out what may not be passed on', async () => {
+  const closed = { ...copy, license: 'own-terms' };
+  const { api, host, click } = await mount({ items: [shareable(colour)], library: { catalog: madeUpCatalog({ skills: [colour, closed, madeUpSkill('layout', 'design')],
+    packs: [{ ...madeUpCatalog().packs[0]!, skills: ['colour', 'copy', 'layout'] }] }) } });
+  await click('Skills');
+  await act(async () => host.querySelector<HTMLButtonElement>('.skill-packs button')!.click());
+  const review = host.querySelector('.skill-review')!;
+  expect([...review.querySelectorAll('.skill-reviewed strong')].map(item => item.textContent)).toEqual(['Colour', 'Copy', 'Layout']);
+  expect(review.querySelector('footer')!.textContent).toContain('Ohne freie Lizenz nur für dich: Copy');
+  await click('Für alle im Projekt', review);
+  expect(changes(api).map(change => change.action === 'put' && change.item.kind === 'agent-skill' && change.item.title)).toEqual(['Layout']);
+});
+
+it('shows what is new before a newer version counts for everybody', async () => {
+  const older = { ...colour, revision: 'c'.repeat(40), digest: 'f'.repeat(64) };
+  const { api, host, click } = await mount({ items: [shareable(older)], mine: true,
+    library: { preview: () => ({ changed: [{ path: 'SKILL.md', before: 'Same\nOld rule\n', after: 'Same\nNew rule\n' }] }) } });
+  const cell = host.querySelector<HTMLButtonElement>('.skill-cell')!;
+  expect(cell.textContent).toContain('Neue Fassung');
+  // Nothing changes on its own.
+  expect(changes(api)).toEqual([]);
+  await act(async () => cell.click());
+  const review = host.querySelector('.skill-review')!;
+  expect([...review.querySelectorAll('.skill-changes [data-kind=added], .skill-changes [data-kind=removed]')].map(item => item.textContent)).toEqual(['−Old rule', '+New rule']);
+  await click('Neue Fassung für alle', review);
+  expect(changes(api)).toEqual([{ action: 'put', item: shareable(colour), expected: 'stamp-10' }]);
+});
+
+it('says why nothing was installed and only offers another try where it can help', async () => {
+  let error: 'network' | 'changed' | 'withdrawn' | undefined = 'network';
+  const { host, click, button } = await mount({ library: { answer: request => request.action === 'preview' && error ? { error } : undefined } });
+  await click('Skills');
+  const cell = host.querySelector<HTMLButtonElement>('.skill-cell')!;
+  cell.focus();
+  await act(async () => cell.click());
+  const review = () => host.querySelector('.skill-review')!;
+  expect(review().querySelector('[role=alert]')!.textContent).toContain('GitHub ist gerade nicht erreichbar.');
+  expect(review().querySelector('footer')).toBeNull();
+  error = 'changed';
+  await click('Noch einmal', review());
+  expect(review().querySelector('[role=alert]')!.textContent).toContain('Es wurde nichts installiert.');
+  error = 'withdrawn';
+  await click('Noch einmal', review());
+  expect(review().querySelector('[role=alert]')!.textContent).toContain('Diese Fassung wurde zurückgezogen.');
+  expect(button('Noch einmal')).toBeUndefined();
+  await click('Zurück', review());
+  expect(document.activeElement).toBe(cell);
 });

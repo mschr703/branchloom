@@ -1,6 +1,7 @@
 import { TEAM_BASE_OWN_FOLDER } from '../shared/team-card-base';
 import { cardWorkspace } from './card-workspace';
 import { queueKeepsAlone } from './queue-width';
+import { startSkills } from './agent-skills';
 import { cardRoleContext } from './custom-roles';
 import { resultModelHint } from './result-model-hint';
 import { spawn } from 'node:child_process';
@@ -262,6 +263,8 @@ export class SessionRunner {
     /** After the process and its Git capture have ended, also for a requested stop. */
     private readonly onReleased?: (sessionId: string) => void,
     private readonly studioBridge?: RobloxStudioBridge | null,
+    /** The project uses skills this device has not loaded yet. The next start has them. */
+    private readonly loadSkills?: (projectId: string) => void,
   ) {}
 
   private checkoutKey(path: string): string {
@@ -368,7 +371,7 @@ export class SessionRunner {
     if (!hasText) {
       // An empty task opens the program without a word. Its card still must not name credentials.
       assertSafeModelContext([{ field: 'Kartentitel', text: card.title }, { field: 'Kartenbeschreibung', text: card.description }]);
-      return { ...context, text: '', characters: 0, surplus: 0, parts: [], left: [], missingCode: [], drafts: [] };
+      return { ...context, skillArgs: [], text: '', characters: 0, surplus: 0, parts: [], left: [], missingCode: [], drafts: [] };
     }
     const proofInstructions = !input.previewApproval && browserInstructions && designContext.includes('BRANCHLOOM_DESIGN_SCREENSHOT')
       ? '\nFor a real screenshot of a visible change, use the approved browser GET with &proof=1 on the final route. The last capture is saved locally with this card.' : '';
@@ -383,6 +386,9 @@ export class SessionRunner {
       if (text?.trim()) parts.push({ id, text: text.trim(), ...(field && { check: [{ field, text }] }), ...(count !== undefined && { count }) });
     };
     add('role', roleContext);
+    const skills = input.readOnly || input.previewApproval ? null : startSkills(this.store, { projectId: card.projectId }, agent, !preview);
+    if (skills?.part) parts.push(skills.part);
+    if (skills?.absent) this.loadSkills?.(card.projectId);
     add('design', designContext);
     add('wireframe', wireframeContext, 'freigegebener Wireframe');
     add('api-contract', apiContractContext, 'API contract');
@@ -399,7 +405,7 @@ export class SessionRunner {
     // The hint belongs to the words of this one start.
     const drafts = [...parts, tools];
     if (tools.text || hint) parts.push(hint ? { ...tools, text: (tools.text + hint).trim(), shorter: () => tools } : tools);
-    return { ...context, ...composeStart(parts, input.leaveOut), drafts };
+    return { ...context, skillArgs: skills?.args ?? [], ...composeStart(parts, input.leaveOut), drafts };
   }
 
   start(input: CardStart): Session {
@@ -498,7 +504,7 @@ export class SessionRunner {
       browserEnv = withoutHelpers ? {} : this.browserBridge?.environment(row.id, input.previewApproval) ?? {};
       const codexAccess = input.mode === 'one-shot' && agent.kind === 'codex'
         ? projectCodexWorkflowAccess(this.store, project.id).mode : 'workspace';
-      args = [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent), ...codexNarrow,
+      args = [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent), ...codexNarrow, ...start.skillArgs,
         ...(teamEnv.BRANCHLOOM_TEAM_URL && agent.kind === 'codex' ? teamCodexArgs(teamEnv) : []),
         ...(onlyReads && !finalFile
           ? buildAgentArgs(readOnlyAgent(agent), prompt, input.mode ?? 'interactive', undefined, launchOverrides, undefined, false, conversation)

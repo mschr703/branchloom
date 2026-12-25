@@ -6,12 +6,13 @@ import { ExtensionCatalog } from '../../src/renderer/components/ExtensionCatalog
 import { descriptors } from '../../src/shared/extensions';
 import { SharedProjectNavigation, WorkspaceNavigation } from '../../src/renderer/components/WorkspaceNavigation';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { skillDevice } from './skill-shelf-device';
 
 it('requires a separate access decision before installing on a device', async () => {
   const list = descriptors.map(entry => ({ ...entry, installed:false, enabled:false, review:false }));
   const change = vi.fn(async () => list.map(e => e.id === 'studio-models' ? {...e,installed:true,enabled:true} : e));
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
-  vi.stubGlobal('studio',{extensionCatalog: async () => list,changeExtension:change});
+  vi.stubGlobal('studio',{extensionCatalog: async () => list,changeExtension:change,skillLibrary:skillDevice()});
   const proto = HTMLDialogElement.prototype;
   const restore = (['showModal','close'] as const).map(method => {
     const saved = Object.getOwnPropertyDescriptor(proto,method);
@@ -24,22 +25,12 @@ it('requires a separate access decision before installing on a device', async ()
   const manage = vi.fn();
   await act(async()=>root.render(<ExtensionCatalog language="en" onClose={vi.fn()} onManage={manage} />));
   const click=async (name:string)=>act(async()=>Array.from(el.querySelectorAll('button')).find(b=>b.textContent===name)!.click());
-  const filter = el.querySelector<HTMLSelectElement>('select[aria-label="Topic"]')!;
-  const topic = async (value: string) => act(async () => {
-    filter.value = value;
-    filter.dispatchEvent(new Event('change', { bubbles: true }));
-  });
-  await topic('design');
+  await click('Plugins');
   expect(el.textContent).toContain('Studio Models');
-  expect(el.textContent).not.toContain('Repository Report');
   await click('Studio Models');
   expect(el.textContent).toContain('Required access');
   expect(el.textContent).not.toContain('Allow and install');
-  await topic('reviewing');
-  expect(el.textContent).toContain('Repository Report');
-  expect(el.textContent).not.toContain('Studio Models');
-  await topic('');
-  await click('Skills');
+  await click('Review questions');
   expect(el.textContent).not.toContain('Studio Models');
   await click('Create');
   expect(manage).toHaveBeenLastCalledWith({ panel: 'skills', skill: 'design', start: 'own' });
@@ -50,16 +41,15 @@ it('requires a separate access decision before installing on a device', async ()
   await click('Install');
   expect(change).not.toHaveBeenCalled();
   expect(el.textContent).toContain('fixed read-only Luau');
-  await topic('planning');
-  expect(el.textContent).not.toContain('Allow and install');
-  await topic('');
+  await click('Skills');
+  await click('Plugins');
   expect(el.textContent).not.toContain('Allow and install');
   await click('Install');
   await click('Cancel');
   expect(change).not.toHaveBeenCalled();
   await click('Install');await click('Allow and install');
   expect(change).toHaveBeenCalledWith({id:'studio-models',action:'install',version:'1.0.0'});
-  await click('Installed');
+  await click('In this project');
   expect(el.textContent).toContain('Disable');
   expect(el.textContent).not.toContain('Repository Report');
 });
