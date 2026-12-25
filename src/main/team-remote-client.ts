@@ -101,7 +101,7 @@ import type { TeamManagerBrief } from './team-manager-brief';
 import type { TeamManagerReply, TeamManagerReplyResult, TeamManagerReplySource } from './team-manager-replies';
 import type { ColumnEffort, StudioAPI } from '../shared/types';
 import type { MemberTransferManifest, MemberTransferReceipt } from './team-member-transfer-store';
-import { RESULT_ADOPTED, RESULT_GONE, type CardResult, type MemberResult, type MemberResultDecision, type MemberResultDecisionReceipt } from './team-member-results';
+import { RESULT_ADOPTED, RESULT_GONE, type CardResult, type MemberResult, type MemberResultAnswer, type MemberResultDecisionReceipt } from './team-member-results';
 import type { TeamCardBrief, TeamCardBriefRequest } from '../shared/team-card-brief';
 import { checkedCardTask } from '../shared/team-card-task';
 import { checkedBriefRequest, checkedCardBrief, withheldCardDescription } from './team-card-brief';
@@ -2523,9 +2523,10 @@ export class TeamRemoteClient {
   }
 
   /** Tells the team what became of a result. The owner's device has done it by then. */
-  async decideMemberResult(scope: { workspaceId: string; projectId: string; expectedMemberId?: string; transferId: string }, decision: MemberResultDecision): Promise<MemberResultDecisionReceipt> {
+  async decideMemberResult(scope: { workspaceId: string; projectId: string; expectedMemberId?: string; transferId: string }, answer: MemberResultAnswer): Promise<MemberResultDecisionReceipt> {
     if (![scope.workspaceId, scope.projectId, scope.transferId].every(id => UUID.test(id))) throw new Error('Invalid member result receipt target.');
-    const value = record(await this.projectRead(scope, `/v1/projects/${scope.projectId}/member-results/${scope.transferId}/decision`, { decision }));
+    const value = record(await this.projectRead(scope, `/v1/projects/${scope.projectId}/member-results/${scope.transferId}/decision`, { decision: answer }));
+    const decision = answer === 'adopted' ? answer : 'declined';
     if (value?.transferId !== scope.transferId || value.decision !== decision || typeof value.decidedAt !== 'string' || !Number.isFinite(Date.parse(value.decidedAt))) throw new Error(INVALID_RESULTS);
     return { transferId: scope.transferId, decision, decidedAt: value.decidedAt };
   }

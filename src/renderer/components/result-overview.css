@@ -104,7 +104,7 @@
 .result-run-comparison summary:hover, .result-run-comparison[open] summary { color: var(--text); }
 .result-run-comparison summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
-.result-adoption { --adoption-surface: var(--bg); --adoption-top: -16px; --diff-top: 60px; }
+:is(.result-adoption, .result-detail > .take-back) { --adoption-surface: var(--bg); --adoption-top: -16px; --diff-top: 60px; }
 .result-adoption > .adoption-bar { margin-bottom: 14px; border-top: 1px solid var(--border); }
 
 .result-preview-bar + .project-result-content, .result-list, .result-detail { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) transparent; }

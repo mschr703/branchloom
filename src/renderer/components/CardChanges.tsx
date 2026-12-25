@@ -7,6 +7,7 @@ import { AdoptionBar } from './AdoptionBar';
 import { cardSectionCopy } from './card-sections-language';
 import { GitUpload } from './GitUpload';
 import { IntegrationQueuePanel } from './IntegrationQueuePanel';
+import { TakeBack } from './TakeBack';
 
 const ReviewDiffPanel = lazy(() => import('./ReviewDiffPanel').then(module => ({ default: module.ReviewDiffPanel })));
 
@@ -34,12 +35,18 @@ export function CardChanges({ card, snapshot, round, running, focusComment, area
     if (atWork.current && !running) setFinished(value => value + 1);
     atWork.current = running;
   }, [running]);
+  /** Out of the project again. Once an agent goes on with the card, only its new work counts. */
+  const [taking, setTaking] = useState<'asked' | 'taken'>(), [returned, setReturned] = useState(false);
+  useEffect(() => { if (running) setTaking(undefined); }, [running]);
   const nothing = !shown || (shown.scope === 'base' && !shown.files.length && !shown.untracked.count);
   const idle = nothing && !shown?.merge && !adoption.inLine && ['loading', 'open'].includes(adoption.step.kind);
   return <div className="card-changes" ref={areaRef} tabIndex={-1} role="group" aria-label={cardSectionCopy(language)('changes')}>
-    {!idle && <AdoptionBar adoption={adoption} language={language} branch={shown?.targetBranch ?? null} running={running} onShowAll={() => diff.current?.showAll()}
-      onDraft={onDraft} onOpenPart={onOpenPart} />}
-    {adoption.step.kind === 'done' && <GitUpload scope={{ projectId: card.projectId }} fresh={adopted} />}
+    {taking || (idle && !running && shown !== undefined && adoption.step.kind === 'open')
+      ? <TakeBack target={{ projectId: card.projectId, cardId: card.id }} offer={!taking} onOpenCard={onOpenCard} onClose={() => { setReturned(true); setTaking(undefined); }}
+        onDone={() => { setTaking('taken'); reread(); setLine(value => value + 1); setRules(value => value + 1); onAdopted(); }} />
+      : !idle && <AdoptionBar adoption={adoption} language={language} branch={shown?.targetBranch ?? null} running={running} onShowAll={() => diff.current?.showAll()}
+        onDraft={onDraft} onOpenPart={onOpenPart} onTakeBack={() => { setReturned(false); setTaking('asked'); }} returned={returned} />}
+    {(adoption.step.kind === 'done' || taking === 'taken') && <GitUpload scope={{ projectId: card.projectId }} fresh={adopted || taking === 'taken'} />}
     {notice}
     <Suspense fallback={<p role="status">{loading}</p>}>
       <ReviewDiffPanel ref={diff} key={`${round}-${again}`} cardId={card.id} projectId={card.projectId} round={finished} focusComment={focusComment} onShown={setShown} />

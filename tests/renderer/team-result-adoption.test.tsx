@@ -84,6 +84,45 @@ it('no longer says that the state is missing online once it has arrived there, a
   expect(studio.shareTeamProjectState).toHaveBeenCalledOnce();
 });
 
+const takeBack = { ...look(), way: 'back', branch: 'main', stop: null, earlier: false, test: null, untested: false, studio: false };
+it('takes an adopted result out of the project again and says who knows about it', async () => {
+  const onTakenBack = vi.fn();
+  studio.lookAtTakeBack = vi.fn(async () => takeBack); studio.takeBack = vi.fn(async () => ({ way: 'back', branch: 'main', commit: commit('d'), column: 'Prüfen', told: true }));
+  studio.openTeamResult = vi.fn(async () => look({ adopted: true }));
+  await show({ onTakenBack });
+  await press('Zurücknehmen');
+  expect(said()).toContain('Aus dem Projekt zurücknehmen?');
+  await press('Zurücknehmen');
+  expect(studio.takeBack).toHaveBeenCalledExactlyOnceWith({ ...target, token: 'one', confirm: true });
+  expect(said()).toBe('Nicht mehr im ProjektNino sieht das jetzt an der Karte. Die Karte steht wieder unter „Prüfen“. Neue Läufe starten noch vom alten Stand.');
+  expect(onTakenBack).toHaveBeenCalledOnce();
+  expect(host.querySelector('.review-diff')).toBeNull();
+  // The others get it the way they get everything.
+  await press('Für alle freigeben'); await press('Ja, für alle freigeben');
+  expect(studio.shareTeamProjectState).toHaveBeenCalledOnce();
+  expect(said()).toContain('Nicht mehr im Projekt'); expect(said()).toContain('Neue Läufe starten jetzt von diesem Stand.');
+  studio.openTeamResult.mockResolvedValue(look());
+  await press('Doch wieder übernehmen');
+  await vi.waitFor(() => expect(said()).toContain('Noch nicht im Projekt'));
+  await press('Übernehmen');
+  expect(studio.testTeamResult).toHaveBeenCalledOnce();
+});
+
+it('says so when the colleague cannot hear that it is out again', async () => {
+  studio.lookAtTakeBack = vi.fn(async () => takeBack); studio.takeBack = vi.fn(async () => ({ way: 'back', branch: 'main', commit: commit('d'), told: false }));
+  studio.openTeamResult = vi.fn(async () => look({ adopted: true }));
+  await show(); await press('Zurücknehmen'); await press('Zurücknehmen');
+  expect(said()).toContain('Nino sieht an der Karte weiter „übernommen“. Sag am besten kurz Bescheid.');
+});
+
+it('leaves an adopted result alone after stepping back', async () => {
+  studio.lookAtTakeBack = vi.fn(async () => takeBack); studio.takeBack = vi.fn();
+  studio.openTeamResult = vi.fn(async () => look({ adopted: true }));
+  await show(); await press('Zurücknehmen'); await press('Abbrechen');
+  await vi.waitFor(() => expect(said()).toContain('Ins Projekt übernommen'));
+  expect(studio.takeBack).not.toHaveBeenCalled();
+});
+
 it('offers no upload for a result that was adopted long ago', async () => {
   studio.gitUpload = vi.fn(async () => uploadView); studio.onGitUpload = vi.fn(() => () => undefined);
   studio.openTeamResult = vi.fn(async () => look({ adopted: true }));

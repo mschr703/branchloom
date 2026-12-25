@@ -418,6 +418,14 @@ export interface StudioAPI {
   setTeamResultTestScript(input: { target: import('./team-result-adoption').TeamResultTarget; script: string }): Promise<void>;
   adoptTeamResult(input: import('./team-result-adoption').TeamResultTarget & import('./team-result-adoption').AdoptTeamResult): Promise<import('./team-result-adoption').AdoptedTeamResult>;
   declineTeamResult(input: import('./team-result-adoption').TeamResultTarget & { transferId: string }): Promise<void>;
+  /** What taking an adopted result back would do now, or bringing it back again. `null` when nothing of it is in the project. */
+  lookAtTakeBack(input: import('./take-back').TakeBackTarget & { view?: CardDiffView }): Promise<import('./take-back').TakeBackLook | null>;
+  expandTakeBack(input: import('./take-back').TakeBackTarget & Omit<import('./diff-review').ExpandCardDiff, 'cardId'>): Promise<import('./diff-review').ExpandedCardDiff>;
+  picturesOfTakeBack(input: import('./take-back').TakeBackTarget & Omit<import('./diff-review').ExpandCardDiff, 'cardId'>): Promise<import('./diff-review').DiffPicture[]>;
+  testTakeBack(input: import('./take-back').TakeBackTarget & { token: string }): Promise<import('./take-back').TakeBackTest>;
+  stopTakeBackTest(input: { token: string }): Promise<void>;
+  /** One more commit on top of the project. The history stays as it is. */
+  takeBack(input: import('./take-back').TakeBackTarget & import('./take-back').TakeBackConsent): Promise<import('./take-back').TakenBack>;
   /** New runs of everybody start from the commit that the owner's project folder has now. */
   shareTeamProjectState(input: TeamAgentScope & { commit: string }): Promise<TeamAgentSetup>;
   prepareTeamMemberResultShare(input: { workspaceId: string; projectId: string; cardId: string; runId: string; confirmedHeadCommit: string; confirmedOpen?: string }): Promise<import('../main/team-member-transfer-store').MemberTransferManifest>;

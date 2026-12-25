@@ -259,6 +259,8 @@ import { deviceRunOverview, markWaitingWorkflows } from './device-run-overview';
 import { linkInterruptedConversations } from './interrupted-conversations';
 import { LeftoverMonitor } from './leftover-processes';
 import { agentForEntry } from './card-agent-choice';
+import { expandTakeBack, lookAtTakeBack, picturesOfTakeBack, recoverTakeBacks, takeBack, testTakeBack } from './take-back';
+import { folderOccupied, stopTakeBackTest } from './without-change';
 import { recoverCardMerges, startCardMerge, stopCardMerge } from './card-merge-steps';
 import { saveCardWork } from './card-work-commit';
 import { cardWorkspaceView } from './card-workspace-view';
@@ -492,12 +494,12 @@ function mustStore(): StudioStore {
   return store;
 }
 
-/** Results came into the project and finished their cards. Cards behind them may be free, and the window shows the board as it is now. */
-function boardFinished(db: StudioStore, projectId: string, cardIds: readonly string[]): void {
+/** Results came into the project and finished their cards, or left it again. That decides about the cards behind them, and the window shows the board as it is now. */
+function boardChanged(db: StudioStore, projectId: string, cardIds: readonly string[]): void {
   queueEngine.onBoardChanged(projectId);
   if (!window || window.isDestroyed()) return;
   for (const cardId of cardIds) window.webContents.send('studio:session-event',
-    { sessionId: db.latestSession(cardId)?.id ?? '', cardId, type: 'evidence', data: 'Card finished by its adoption' } satisfies SessionEvent);
+    { sessionId: db.latestSession(cardId)?.id ?? '', cardId, type: 'evidence', data: 'Card moved with its result' } satisfies SessionEvent);
 }
 
 function installIpc(): void {
@@ -599,12 +601,16 @@ function installIpc(): void {
     worktreeBase: db.worktreeBase, appDataDirectory: userDataDirectory });
   const gitUploads = new GitUploads(db, repositoryId => { if (window && !window.isDestroyed()) window.webContents.send('studio:git-upload', repositoryId); },
     { ask: async url => (await net.fetch(url, { credentials: 'omit', signal: AbortSignal.timeout(8_000) })).status });
+  // What Git had done already when the app closed belongs to the upload as well.
+  recoverTakeBacks(db, { moved: (root, before, after) => gitUploads.note(root, before, after) });
   gitUploads.start();
   app.once('before-quit', () => gitUploads.stop());
   const teamResults = new TeamResultAdoption({ remote: teamRemoteClient, device: teamMemberDevice, db: db.db,
     appDataDirectory: userDataDirectory, worktreeBase: db.worktreeBase,
     busy: key => !!db.db.prepare("SELECT 1 FROM integration_items WHERE repository_key = ? AND state = 'integrating'").get(key),
+    occupied: root => folderOccupied(db.db, root),
     adopted: (root, before, after) => gitUploads.note(root, before, after) });
+  teamResults.recoverTakeBacks();
   const memberTransferStore = new TeamMemberTransferStore(db.db, userDataDirectory);
   let memberReportRecoveryActive = false;
   const replayPendingMemberReports = async (): Promise<void> => {
@@ -2446,7 +2452,7 @@ function installIpc(): void {
   bind('integrateResultBatch', async (input: Parameters<StudioAPI['integrateResultBatch']>[0]) => {
     await localBatch(input.projectId);
     const receipt = await batchWorker(db, { action: 'apply', input });
-    boardFinished(db, input.projectId, input.cardIds);
+    boardChanged(db, input.projectId, input.cardIds);
     return receipt;
   });
   const presentation = new LivePresentation(teamLocalService!, teamRemoteClient, teamMemberDevice, jointResults,
@@ -2578,10 +2584,22 @@ function installIpc(): void {
     await requireMemberIntegrationOwner(input.cardId);
     const result = approveIntegration(db, input);
     if (result.state === 'integrated') {
-      boardFinished(db, result.projectId, [result.cardId]);
+      boardChanged(db, result.projectId, [result.cardId]);
       void finishAttempts(db, [result.cardId]).catch(() => undefined);
     } else queueEngine.onBoardChanged(result.projectId);
     return result;
+  });
+  bind('lookAtTakeBack', async (input: Parameters<StudioAPI['lookAtTakeBack']>[0]) => input.workspaceId === undefined ? lookAtTakeBack(db, input) : teamResults.lookAtTakeBack(input));
+  bind('expandTakeBack', async (input: Parameters<StudioAPI['expandTakeBack']>[0]) => input.workspaceId === undefined ? expandTakeBack(db, input) : teamResults.expandTakeBack(input));
+  bind('picturesOfTakeBack', async (input: Parameters<StudioAPI['picturesOfTakeBack']>[0]) => input.workspaceId === undefined ? picturesOfTakeBack(db, input) : teamResults.picturesOfTakeBack(input));
+  bind('testTakeBack', (input: Parameters<StudioAPI['testTakeBack']>[0]) => input.workspaceId === undefined ? testTakeBack(db, input) : teamResults.testTakeBack(input));
+  bind('stopTakeBackTest', async (input: Parameters<StudioAPI['stopTakeBackTest']>[0]) => stopTakeBackTest(input));
+  bind('takeBack', async (input: Parameters<StudioAPI['takeBack']>[0]) => {
+    if (input.workspaceId !== undefined) return teamResults.takeBack(input);
+    await requireMemberIntegrationOwner(input.cardId);
+    const done = takeBack(db, input, { moved: (root, before, after) => gitUploads.note(root, before, after) });
+    boardChanged(db, input.projectId, [input.cardId]);
+    return done;
   });
   bind('integrationEvidence', (cardId: string) => integrationEvidence(db, cardId));
   bind('setIntegrationTestScript', (input: Parameters<StudioAPI['setIntegrationTestScript']>[0]) => setIntegrationTestScript(db, input));
@@ -7595,7 +7613,7 @@ else if (ownsSharedProfile) app.whenReady().then(async () => {
     try {
       const adopted = advanceAutomaticIntegrations(store);
       if (adopted.length) void finishAttempts(store, adopted.map(item => item.cardId)).catch(() => undefined);
-      for (const item of adopted) boardFinished(store, item.projectId, [item.cardId]);
+      for (const item of adopted) boardChanged(store, item.projectId, [item.cardId]);
       queueEngine.checkWaiting();
     }
     catch (error) { console.error('[Branchloom] automatic integration scan failed', error); }

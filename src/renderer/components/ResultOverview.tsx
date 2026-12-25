@@ -196,6 +196,8 @@ export function ResultOverview(props: Props) {
       onWorktree: props.onWorktree ? draft => props.onWorktree!(item.cardId, draft) : undefined,
       onAdopted: () => { setPicked(item.cardId); source.adopted(); props.onAdopted?.(); },
       canAdopt: local && !remote && typeof window.studio.approveIntegration === 'function',
+      onTakeBack: current.facts.handedOver?.mine && current.facts.handedOver.decision === 'adopted' ? () => onOpenCard(item.cardId, current.facts.handedOver!.transferId) : undefined,
+      onOther: id => onOpenCard(id),
     }}>{test => (!local || item.qaReportId || earlier || test !== undefined) && <section>
         <h4>{t('checks')}</h4>
         <ResultCheck row={row} props={props} test={test} />

@@ -7,6 +7,7 @@ import { checkedDiffPaths, expandChanges, readCommit, readFittingChanges, reposi
 import { handoffNotes } from './run-handoff';
 import { RUN_SAVE } from './run-saves';
 import type { StudioStore } from './store';
+import { takenBackSpans } from './taken-back';
 
 /** Commits read in one go. Older runs keep their numbers and only lose the list of their commits. */
 const HISTORY = 4_000;
@@ -69,10 +70,12 @@ export async function runResults(store: StudioStore, input: { projectId: string;
   const runs = store.usageSessions({ projectId: project.id, since }).sessions.filter(run => ids.has(run.id));
   const git = runs.some(run => run.changes) ? await history(project.path, read) : null;
   const inHead = git && reachable(git.head, git.commits);
+  // Still in the history, but a later commit took them out of the project again.
+  const undone = new Set(git ? takenBackSpans(store.db, project.id).flatMap(([before, after]) => [...reachable(after, git.commits, reachable(before, git.commits).found).found]) : []);
   const inGit = (run: RunResult['run']): RunResult => {
     const { base, head } = run.changes ?? {};
     if (!git || !inHead || !base || !head || base === head) return { run, commits: run.changes && base === head ? [] : null, commitCount: 0, inProject: null };
-    const inProject = inHead.found.has(head) ? true : git.commits.has(head) && inHead.whole ? false : null;
+    const inProject = inHead.found.has(head) ? !undone.has(head) : git.commits.has(head) && inHead.whole ? false : null;
     // Without the start in reach the walk would list the whole project as work of this run.
     if (!git.commits.has(base) || !git.commits.has(head)) return { run, commits: null, commitCount: 0, inProject };
     const own = [...reachable(head, git.commits, reachable(base, git.commits).found).found]

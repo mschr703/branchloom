@@ -6,6 +6,7 @@ import { agentRunReports } from '../../src/renderer/agent-run-reports';
 import { ResultOverview } from '../../src/renderer/components/ResultOverview';
 import { countText, groupText, resultReviewText, stageText } from '../../src/renderer/components/result-review-language';
 import { resultStage, type ResultFacts, type ResultStage } from '../../src/renderer/result-review';
+import { UiLanguageContext } from '../../src/renderer/ui-language';
 import type { CardDiffPreview } from '../../src/shared/diff-review';
 import type { IntegrationItem } from '../../src/shared/integration-queue';
 import type { RunResult } from '../../src/shared/run-results';
@@ -102,8 +103,8 @@ async function mount(api: Partial<StudioApi> = {}, options: Partial<Props> = {})
   const root = createRoot(host);
   onTestFinished(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
   const handlers = { onOpenCard: vi.fn(), onAdopted: vi.fn(), onWorktree: vi.fn() };
-  await act(async () => root.render(<ResultOverview projectId={projectId} snapshot={snapshot} language="en"
-    items={agentRunReports(snapshot, 'en', evidence)} feed={{ evidence } as Props['feed']} {...handlers} {...options} />));
+  await act(async () => root.render(<UiLanguageContext value="en"><ResultOverview projectId={projectId} snapshot={snapshot} language="en"
+    items={agentRunReports(snapshot, 'en', evidence)} feed={{ evidence } as Props['feed']} {...handlers} {...options} /></UiLanguageContext>));
   const click = (label: string | RegExp) => act(async () => {
     const button = [...host.querySelectorAll('button')].filter(entry => !entry.closest('[hidden]')).find(entry => typeof label === 'string' ? entry.textContent === label : label.test(entry.textContent ?? ''));
     if (!button) throw Error('No button ' + label);
@@ -168,6 +169,35 @@ it.each([['part of the work', { scope: 'commit' as const }], ['hidden white spac
     expect(calls).toEqual([]);
     expect([...bar(host).querySelectorAll('button')].map(entry => entry.textContent)).toEqual(['Show everything', 'Cancel']);
   });
+
+it('takes adopted work out of the project again right on the page', async () => {
+  const { host, click, answer, studio, onAdopted } = await mount({ lookAtTakeBack: vi.fn(async () => ({ ...diff(), way: 'back' as const, token: 'one', branch: 'main', stop: null, earlier: false, test: null, untested: false, studio: false })),
+    takeBack: vi.fn(async () => ({ way: 'back' as const, branch: 'main', commit: target, column: 'Review' })) }, { queue: [item({ state: 'integrated' })] });
+  await click(asList);
+  expect(host.querySelector('.result-overview-actions')!.textContent).not.toContain('Adopt');
+  await click('Take back');
+  expect(host.textContent).toContain('Take it out of the project again?');
+  await answer('Cancel');
+  expect(host.querySelector('.take-back')).toBeNull();
+  // The page closes on Escape only while the keyboard is still in it.
+  expect(document.activeElement?.textContent).toBe('Take back');
+  await click('Take back');
+  expect(studio.takeBack).not.toHaveBeenCalled();
+  await answer('Take back');
+  expect(studio.takeBack).toHaveBeenCalledExactlyOnceWith({ projectId, cardId: 'Beds', token: 'one', confirm: true });
+  expect(bar(host).textContent).toContain('No longer in the projectThe card is back in “Review”.');
+  expect(onAdopted).toHaveBeenCalledOnce();
+  expect([...host.querySelectorAll('.result-detail button')].map(button => button.textContent)).not.toContain('Take back');
+});
+
+it('offers to take back only what was adopted here', async () => {
+  const { host, click } = await mount({}, { queue: [item({ state: 'integrated' })] });
+  await click(asList); await click(/^Pump/);
+  expect(host.textContent).not.toContain('Take back');
+  // It is in the history of Git, but this device did not bring it in.
+  await click(/^Fence/);
+  expect(host.textContent).not.toContain('Take back');
+});
 
 it('asks to look again when the work moved, and leaves no card in line after a cancel', async () => {
   const { host, calls, click } = await mount({ prepareIntegration: vi.fn(async () => item({ sourceHead: 'd'.repeat(40) })) });

@@ -66,6 +66,10 @@ Danach lädt Branchloom das Übernommene von selbst hoch, zum Beispiel zu GitHub
 
 Es ist dieselbe Leiste mit denselben Regeln wie [an der Karte](INTEGRATION_QUEUE.md). Bei einem Konflikt legt **Vom Agenten lösen lassen** den Auftrag als Entwurf auf die Karte und öffnet sie, auch im selbst gehosteten Teamprojekt. **Abbrechen** nimmt die Karte wieder aus der Reihe. Mehrere fertige Karten kannst du nacheinander übernehmen, ohne auf eine hängende zu warten.
 
+### Zurücknehmen
+
+Bei einer Karte, die du hier übernommen hast, steht **Zurücknehmen**. Branchloom zeigt, was verschwindet, und nimmt es mit einem Klick [wieder aus dem Projekt](INTEGRATION_QUEUE.md#zurücknehmen). Danach ist die Karte wieder offen, und **Doch wieder übernehmen** bringt die Änderung zurück. Im Cloud-Projekt öffnet der Knopf das Ergebnis an der Karte, dort geht es weiter.
+
 ## Projektstand, Agenten und Prüfungen
 
 - **Projektstand** zeigt den aktuellen Commit und, wenn es eine gibt, die statische Vorschau dazu.

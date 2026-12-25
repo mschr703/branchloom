@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, isAbsolute, join, resolve } from 'node:path';
 import type Database from 'better-sqlite3';
 import { FULL_CARD_DIFF, type CardDiffView, type DiffPicture, type ExpandCardDiff, type ExpandedCardDiff } from '../shared/diff-review';
+import type { TakeBackConsent, TakeBackLook, TakeBackTest, TakenBack } from '../shared/take-back';
 import type { AdoptedTeamResult, AdoptTeamResult, TeamResultLook, TeamResultTarget, TeamResultTest } from '../shared/team-result-adoption';
 import { checkedDiffPaths, checkedDiffView, DiffTooLarge, expandChanges, MAX_NEW_FILES, readCommit, readFittingChanges, withSizes, type DiffGit } from './diff-review';
 import { diffPictures, storedBytes } from './diff-pictures';
@@ -13,14 +13,19 @@ import { copyGitIndex } from './git-index-copy';
 import { worktreeRepositoryKey } from './git-worktree';
 import { integrationScriptDefinition, runNpm } from './integration-evidence';
 import { CHANGES, moveForward, OPEN_OVERLAP, openFiles, overlap, readChanges, undecided, type OpenFile } from './open-project-files';
+import { contains, gitBusy, gitIn, line, names, namedBy, NOT_GIT, objectsOf, treeOf, type Git } from './project-git';
 import { removeFolder } from './remove-folder';
+import { linkPackages, stateCopy } from './state-copy';
+import { subject } from './taken-back';
+import { TeamAdoptions, type TeamAdoption } from './team-adoptions';
 import { localMemberWorktreePath, type TeamMemberDevice } from './team-member-device';
 import { importTeamMemberResultForReview } from './team-member-review-import';
 import { RESULT_DENIED, RESULT_GONE, type MemberResult } from './team-member-results';
 import { BEFORE_FOLDER_SAVE } from './run-saves';
-import { finishAdoptedCard, releaseBehind, type AdoptionScope } from './team-adopted-card';
+import { finishAdoptedCard, releaseBehind, reopenCard, type AdoptionScope } from './team-adopted-card';
 import type { TeamRemoteClient } from './team-remote-client';
 import type { TeamMemberRunSummary } from './team-workspace';
+import { expandWithout, lookWithout, moveWithout, picturesWithout, stepWith, TAKE_BACK_MOVED, testWithout, without, type Change, type Span } from './without-change';
 
 export const RESULT_NO_FOLDER = 'Choose the project folder on this device first.';
 export const RESULT_OTHER_REPOSITORY = 'The run belongs to another project folder.';
@@ -31,7 +36,6 @@ export const RESULT_UNTESTED = 'The test of the project has to pass for exactly 
 export const RESULT_NO_TEST = 'This project has no test, so the adoption needs an explicit confirmation.';
 export const RESULT_NOT_THERE = 'Git did not leave the project at the adopted state.';
 const UNSAVED = 'Worktree hat nicht committete Änderungen.';
-const NOT_GIT = 'The project folder could not be read by Git.';
 const ATTRIBUTES = 'Member integration cannot apply changed Git attributes or module configuration in this preview.';
 const DRIVERS = 'Member result paths select a Git filter or merge driver.';
 /** Enough for the suite of a normal project. Whoever does not want to wait stops it. */
@@ -39,28 +43,9 @@ const TEST_TIMEOUT_MS = 10 * 60_000;
 const MAX_NAMED = 100;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const nothing = process.platform === 'win32' ? 'NUL' : '/dev/null';
 const sha = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
-const plainEnvironment = () => Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
 
-type Git = (args: string[], options?: { answers?: readonly number[]; max?: number }) => { output: string; status: number };
-/** Git with the normal settings of the person, because it works in their folder. Nothing in there is started by looking. */
-function gitIn(cwd: string, env: NodeJS.ProcessEnv = {}): Git {
-  return (args, { answers = [0], max = 16 * 1024 * 1024 } = {}) => {
-    const result = spawnSync('git', ['-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false', '-c', 'diff.suppressBlankEmpty=false', '-c', `core.hooksPath=${nothing}`, ...args], {
-      cwd, encoding: 'utf8', timeout: 120_000, maxBuffer: max, windowsHide: true,
-      env: { ...plainEnvironment(), GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_NO_REPLACE_OBJECTS: '1', ...env },
-    });
-    if ((result.error as NodeJS.ErrnoException | undefined)?.code === 'ENOBUFS') throw new DiffTooLarge();
-    if (result.error || !answers.includes(result.status ?? -1)) throw new Error(NOT_GIT);
-    return { output: result.stdout, status: result.status! };
-  };
-}
-const line = (git: Git, ...args: string[]) => git(args).output.trim();
-const names = (output: string) => output.split('\0').filter(Boolean);
-const objectsOf = (path: string) => line(gitIn(path), 'rev-parse', '--path-format=absolute', '--git-path', 'objects');
 const commitOf = (git: Git, name: string) => line(git, 'rev-parse', '--verify', `${name}^{commit}`);
-const contains = (git: Git, commit: string, head: string) => git(['merge-base', '--is-ancestor', commit, head], { answers: [0, 1] }).status === 0;
 
 /** Git in the project folder that also knows the objects of the result. What it makes with these settings only lives as long as `work`. */
 function withBoth<T>(root: string, source: string, work: (git: Git, settings: NodeJS.ProcessEnv) => T): T {
@@ -74,24 +59,29 @@ function withBoth<T>(root: string, source: string, work: (git: Git, settings: No
 }
 
 interface Source { path: string; head: string; base: string; foreign: boolean; /** The run on this device that made it. */ run?: TeamMemberRunSummary }
-interface Joined { tree: string; joined: boolean; conflicts: string[] }
+interface Joined { tree: string; conflicts: string[]; joined: boolean;
+  /** The commit that belongs to it goes on top of these. Without them it is the result itself. */
+  parents: string[];
+  /** Earlier results that were taken out of the project and are part of this one. They come back with it. */
+  back: TeamAdoption[] }
 /** Both states together, exactly as Git would join them. */
-function joinStates(git: Git, target: string, head: string): Joined {
-  if (contains(git, target, head)) return { tree: line(git, 'rev-parse', `${head}^{tree}`), joined: false, conflicts: [] };
-  const { output, status } = git(['merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', target, head], { answers: [0, 1] });
+function joinStates(git: Git, target: string, head: string, back: TeamAdoption[]): Joined {
+  if (!back.length && contains(git, target, head)) return { tree: treeOf(git, head), joined: false, conflicts: [], parents: [], back };
+  const known = contains(git, head, target), parts = { joined: !known, parents: known ? [target] : [target, head], back };
+  let from = target;
+  for (const { left_before, left_after } of back) {
+    const { tree, conflicts } = without(git, from, [left_before!, left_after!]);
+    if (conflicts.length) return { ...parts, tree, conflicts };
+    from = line(git, ...namedBy(git), 'commit-tree', tree, '-p', from, '-m', 'Bring back');
+  }
+  const { output, status } = git(['merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', from, head], { answers: [0, 1] });
   const [tree = '', ...conflicts] = names(output);
   if (!/^[0-9a-f]{40,64}$/.test(tree) || (status === 1) !== conflicts.length > 0) throw new Error(NOT_GIT);
-  return { tree, joined: true, conflicts: [...new Set(conflicts)] };
+  return { ...parts, tree, conflicts: [...new Set(conflicts)] };
 }
 /** The commit that belongs to it. Whoever has no name in Git gets one from Branchloom. */
-function commitJoined(git: Git, { tree, joined }: Joined, target: string, head: string): string {
-  if (!joined) return head;
-  return line(git, ...namedBy(git), 'commit-tree', tree, '-p', target, '-p', head, '-m', 'Merge card changes');
-}
-function namedBy(git: Git): string[] {
-  try { git(['var', 'GIT_AUTHOR_IDENT']); git(['var', 'GIT_COMMITTER_IDENT']); return []; }
-  catch { return ['-c', 'user.name=Branchloom', '-c', 'user.email=integration@branchloom.invalid']; }
-}
+const commitJoined = (git: Git, { tree, parents }: Joined, head: string): string => !parents.length ? head
+  : line(git, ...namedBy(git), 'commit-tree', tree, ...parents.flatMap(parent => ['-p', parent]), '-m', parents.length > 1 ? 'Merge card changes' : 'Bring card changes back');
 
 /**
  * Many agents may not commit and stop with open files. This makes one commit of them on top of the last one, without moving the branch
@@ -181,11 +171,6 @@ function blockerOf(root: string, open: OpenFile[], branch: string | null, git: G
   if (source.foreign) inTheWay.push(...changes.filter(({ path, added }) => added && !inTheWay.includes(path) && linked(root, path)).map(({ path }) => path));
   return inTheWay.length ? block(OPEN_OVERLAP, inTheWay) : null;
 }
-function gitBusy(git: Git): boolean {
-  const directory = line(git, 'rev-parse', '--path-format=absolute', '--git-dir');
-  return ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply', 'index.lock'].some(marker => existsSync(join(directory, marker)));
-}
-
 interface Evidence { state: 'running' | 'passed' | 'failed'; output: string; stopper?: AbortController }
 interface Dependencies {
   remote: Pick<TeamRemoteClient, 'checkoutSession' | 'workspace' | 'memberResults' | 'memberResultPackage' | 'decideMemberResult' | 'memberRunForCard' | 'board' | 'moveCard' | 'releaseTeamCards'>;
@@ -195,6 +180,8 @@ interface Dependencies {
   db: Database.Database;
   /** Git moves a branch for one result at a time. */
   busy: (repositoryKey: string) => boolean;
+  /** An agent works in the project folder itself. */
+  occupied: (root: string) => boolean;
   /** The branch went from one commit to the other. */
   adopted?: (root: string, before: string, after: string) => void;
 }
@@ -210,8 +197,10 @@ export class TeamResultAdoption {
   private readonly evidence = new Map<string, Evidence>();
   /** Adopted here, but new runs may still start from the state before. */
   private finished: { scope: AdoptionScope; cardId: string }[] = [];
+  private readonly adoptions: TeamAdoptions;
 
   constructor(private readonly given: Dependencies) {
+    this.adoptions = new TeamAdoptions(given.db, given.adopted);
     given.db.exec(`CREATE TABLE IF NOT EXISTS team_result_test_scripts (
       workspace_id TEXT NOT NULL, project_id TEXT NOT NULL, script_name TEXT NOT NULL, PRIMARY KEY(workspace_id, project_id)
     )`);
@@ -287,21 +276,24 @@ export class TeamResultAdoption {
     const result = withBoth(root, source.path, (git, settings) => {
       const { base, run } = source, open = run && openFiles(source.path).length ? openCommit(source, keep ? {} : settings) : undefined;
       const head = open?.head ?? source.head;
-      const adopted = !open?.blocker && head !== base && contains(git, head, target);
-      const joined: Joined = adopted ? { tree: line(git, 'rev-parse', `${target}^{tree}`), joined: false, conflicts: [] } : joinStates(git, target, head);
+      const out = this.adoptions.out(input, git, target).filter(row => contains(git, row.result_head, head));
+      const adopted = !open?.blocker && head !== base && contains(git, head, target) && !out.some(row => row.result_head === head);
+      const joined: Joined = adopted ? { tree: treeOf(git, target), joined: false, conflicts: [], parents: [], back: [] } : joinStates(git, target, head, out);
       const range = adopted || joined.conflicts.length ? [base, head] : [target, joined.tree];
       const diff: DiffGit = (args, max) => git(args, { max }).output;
       const { raw, files } = readFittingChanges(diff, range, view.ignoreWhitespace);
-      const token = sha(JSON.stringify([input.workspaceId, input.projectId, input.cardId, input.transferId ?? input.runId, root, branch, target, head, joined.tree, joined.conflicts]));
+      // The state of files with a conflict can name a commit that was only made for this look.
+      const token = sha(JSON.stringify([input.workspaceId, input.projectId, input.cardId, input.transferId ?? input.runId, root, branch, target, head, joined.conflicts.length ? joined.conflicts : joined.tree]));
       const test = adopted || joined.conflicts.length ? null : this.testOf(input, git, target, joined.tree, token);
       const kept = adopted ? [] : openFiles(root);
       const blocker = adopted ? null : open?.blocker ?? blockerOf(root, kept, branch, git, source, target, joined);
       const look: TeamResultLook = { ...view, from: range[0]!, head: readCommit(diff, head).head, fingerprint: sha(token + raw), files: withSizes(diff, range, files), token, adopted, branch,
         joined: joined.joined, conflicts: joined.conflicts, blocker, test, ...(!adopted && !test && otherScripts(git, joined.tree) && { others: true }), ...(kept.length > 0 && { openFiles: true }) };
-      return { look, answer: work(look, diff, range, place, { ...source, head }, joined, settings) };
+      return { look, out: out.some(row => row.result_head === head), answer: work(look, diff, range, place, { ...source, head }, joined, settings) };
     });
     // The server did not hear about it the last time.
     if (result.look.adopted && receipt && receipt.decision !== 'adopted') await this.tell(input);
+    else if (receipt?.decision === 'adopted' && result.out) await this.untell(input);
     return result.answer;
   }
 
@@ -366,7 +358,7 @@ export class TeamResultAdoption {
   /** The one place that moves the branch of the project, and only forwards. Everything is looked at again right before. */
   async adopt(input: TeamResultTarget & AdoptTeamResult): Promise<AdoptedTeamResult> {
     if (input?.confirm !== true) throw new Error(RESULT_MOVED);
-    let memberId = '';
+    let memberId = '', head = '';
     const done = await this.read(input, FULL_CARD_DIFF, (look, _git, _range, place, source, joined) => {
       const { root, target } = place;
       memberId = place.session.memberId;
@@ -378,14 +370,17 @@ export class TeamResultAdoption {
       if (this.given.busy(worktreeRepositoryKey(root))) throw new Error('Another card is going into this target branch right now.');
       const git = gitIn(root);
       if (source.path !== root && source.foreign) git(['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', '--no-auto-maintenance', source.path, source.head]);
-      const again = joinStates(git, target, source.head);
+      const again = joinStates(git, target, source.head, joined.back);
       if (again.tree !== joined.tree || again.conflicts.length) throw new Error(RESULT_MOVED);
-      const commit = commitJoined(git, again, target, source.head);
+      const commit = commitJoined(git, again, source.head);
       if (commitOf(git, 'HEAD') !== target) throw new Error(RESULT_MOVED);
-      withoutHooks(options => moveForward(root, target, commit, args => git([...options, ...args])));
+      const settled = joined.back.length ? this.adoptions.begin(joined.back, root, [target, commit]) : null;
+      try { withoutHooks(options => moveForward(root, target, commit, args => git([...options, ...args]))); } catch (error) { settled?.(); throw error; }
       if (commitOf(git, 'HEAD') !== commit) throw new Error(RESULT_NOT_THERE);
       // It is in the project now, whatever comes of this.
-      try { this.given.adopted?.(root, target, commit); } catch { /* The next adoption takes it along. */ }
+      if (settled) settled();
+      else try { this.given.adopted?.(root, target, commit); } catch { /* The next adoption takes it along. */ }
+      this.adoptions.entered(input, head = source.head, root, look.branch!, [target, commit]);
       if (source.run) {
         const before = commitOf(gitIn(source.path), 'HEAD');
         if (before !== source.head) settleFolder(source, before);
@@ -395,7 +390,7 @@ export class TeamResultAdoption {
     this.evidence.delete(input.token);
     const told = input.transferId === undefined || await this.tell(input);
     const { workspaceId, projectId, cardId } = input, scope = { workspaceId, projectId, expectedMemberId: memberId };
-    const column = told ? await finishAdoptedCard(this.given.remote, scope, cardId) : null;
+    const column = told ? await finishAdoptedCard(this.given.remote, scope, cardId, (from, to) => this.adoptions.finished(input, head, from, to)) : null;
     if (column) this.finished.push({ scope, cardId });
     return { ...done, told, ...(column && { column }) };
   }
@@ -404,6 +399,64 @@ export class TeamResultAdoption {
     const of = this.finished.filter(({ scope }) => scope.workspaceId === workspaceId && scope.projectId === projectId);
     this.finished = this.finished.filter(item => !of.includes(item));
     if (of.length) await releaseBehind(this.given.remote, of.at(-1)!.scope, new Set(of.map(item => item.cardId)));
+  }
+
+  /** What the project went through with one result, or `null` when it is not in there. */
+  private async change(input: TeamResultTarget): Promise<(Change & { head: string; row?: TeamAdoption; scope: AdoptionScope; title: string }) | null> {
+    const { remote, busy, occupied } = this.given, place = await this.place(input), { root } = place, git = gitIn(root), { workspaceId, projectId, cardId } = input;
+    const receipts = await remote.memberResults(input), own = input.transferId === undefined ? await this.own(input, place) : undefined;
+    const manifest = own ? undefined : (await this.receipt(input)).manifest, head = own?.head ?? manifest!.headCommit, base = own?.base ?? manifest!.baseCommit;
+    const scope = { workspaceId, projectId, expectedMemberId: place.session.memberId }, cards = await remote.board({ ...scope, cards: 'all' }).then(board => board.cards, () => []);
+    // The own state may have been left behind while the server answered.
+    await remote.checkoutSession(workspaceId, place.session);
+    const rows = this.adoptions.of(input), row = rows.find(item => item.card_id === cardId && item.result_head === head), branch = row?.branch ?? place.branch;
+    if (!branch || head === base) return null;
+    const target = commitOf(git, `refs/heads/${branch}`);
+    if (!contains(git, head, target) || (row?.state === 'out' && contains(git, row.left_after!, target))) return null;
+    const span: Span = row && contains(git, row.adopted_after, target) ? [row.adopted_before, row.adopted_after] : stepWith(git, head, base, target);
+    const titleOf = (id: string) => cards.find(card => card.id === id)?.title, arrived = [
+      ...rows.filter(item => item.state === 'in').map(item => ({ id: item.card_id, head: item.result_head, span: [item.adopted_before, item.adopted_after] as const })),
+      ...receipts.map(({ manifest: { cardId: id, headCommit, baseCommit } }) => ({ id, head: headCommit, span: [baseCommit, headCommit] as const })),
+    ].flatMap(({ id, ...item }) => id === cardId ? [] : [{ ...item, card: { id, title: titleOf(id) ?? '' } }]).filter(({ card }) => card.title);
+    const since = new Set(git(['rev-list', `${span[1]}..${target}`, '--']).output.split('\n')), inside = new Set(arrived.filter(item => since.has(item.head)).map(({ card }) => card.id));
+    return { root, branch, way: 'back', span, head, row, scope, title: subject(titleOf(cardId) ?? own?.run?.cardTitle ?? ''), name: [workspaceId, projectId, cardId, head], studio: false,
+      earlier: rows.some(item => item.card_id === cardId && item.result_head !== head && item.state === 'in' && contains(git, item.adopted_after, span[0])),
+      needed: cards.filter(card => inside.has(card.id) && card.runGate?.dependencies.some(link => link.prerequisiteCardId === cardId)).map(({ id, title }) => ({ id, title })),
+      later: (_git, commits) => [...rows.flatMap(({ state, adopted_before, adopted_after, left_before, left_after }) => left_after && commits.has(left_after)
+        ? [{ span: [left_before!, left_after] as const }, ...state === 'out' ? [{ span: [adopted_before, adopted_after] as const }] : []] : []), ...arrived.filter(item => commits.has(item.head))],
+      occupied: () => occupied(root), busy: () => busy(worktreeRepositoryKey(root)),
+      script: (own, tree) => {
+        const named = this.script(input), script = scriptIn(own, tree, named) ? named : 'test', found = scriptIn(own, tree, script);
+        return found && !placeholder(found.body) ? script : null;
+      } };
+  }
+  private async known(input: TeamResultTarget) {
+    const change = await this.change(input);
+    if (!change) throw new Error(TAKE_BACK_MOVED);
+    return change;
+  }
+  async lookAtTakeBack(input: TeamResultTarget & { view?: CardDiffView }): Promise<TakeBackLook | null> {
+    const change = await this.change(input);
+    return change && lookWithout(change, checkedDiffView(input.view ?? FULL_CARD_DIFF, ['base']), ({ look }) => look);
+  }
+  async expandTakeBack(input: TeamResultTarget & Omit<ExpandCardDiff, 'cardId'>): Promise<ExpandedCardDiff> { return expandWithout(await this.known(input), input); }
+  async picturesOfTakeBack(input: TeamResultTarget & Omit<ExpandCardDiff, 'cardId'>): Promise<DiffPicture[]> { return picturesWithout(await this.known(input), input); }
+  async testTakeBack(input: TeamResultTarget & { token: string }): Promise<TakeBackTest> { return testWithout(await this.known(input), input.token); }
+  recoverTakeBacks(): void { this.adoptions.recover(); }
+
+  /** The project goes on without this result. Afterwards it can be adopted like the first time. */
+  async takeBack(input: TeamResultTarget & TakeBackConsent, given: { beforeGit?: () => void; afterGit?: () => void } = {}): Promise<TakenBack> {
+    const change = await this.known(input), { root, branch, span, head, scope, title } = change;
+    const commit = moveWithout(change, input, title, (before, after) => {
+      if (change.row?.state !== 'in') this.adoptions.entered(input, head, root, branch, span);
+      const row = this.adoptions.of(input).find(item => item.card_id === input.cardId && item.result_head === head)!, settled = this.adoptions.begin([row], root, [before, after]);
+      given.beforeGit?.();
+      return () => { given.afterGit?.(); return settled(); };
+    });
+    this.finished = this.finished.filter(item => item.cardId !== input.cardId);
+    const told = input.transferId === undefined ? undefined : await this.untell(input);
+    const column = await reopenCard(this.given.remote, scope, input.cardId, change.row?.from_column_id && change.row.to_column_id ? { from: change.row.from_column_id, to: change.row.to_column_id } : null);
+    return { way: 'back', branch, commit, ...(told !== undefined && { told }), ...(column && { column }) };
   }
 
   /** The colleague reads that it did not go into the project. It can still be adopted later. */
@@ -420,6 +473,11 @@ export class TeamResultAdoption {
     try { await this.given.remote.decideMemberResult({ ...input, transferId: input.transferId! }, 'adopted'); return true; }
     catch { return false; }
   }
+  /** The colleague reads that it is not in the project any more. A team server from before that keeps the first answer. */
+  private async untell(input: TeamResultTarget): Promise<boolean> {
+    try { await this.given.remote.decideMemberResult({ ...input, transferId: input.transferId! }, 'taken-back'); return true; }
+    catch { return false; }
+  }
   /** The copies on this device. The server keeps the package. */
   private discard(transferId: string): void {
     for (const path of [this.package(transferId), join(this.given.appDataDirectory, 'team-member-reviews', transferId)])
@@ -432,33 +490,16 @@ const relativeTo = (root: string, other: string) => {
   return a !== b;
 };
 
-/** A repository of its own that borrows the objects of both sides, so a test sees normal Git and the project folder stays as it is. */
+/** The joined state in a copy, with the packages that belong to it. */
 function makeCopy({ root, target }: Place, source: Source, joined: Joined): { folder: string; checkout: string; install: boolean } {
-  const folder = mkdtempSync(join(tmpdir(), 'branchloom-team-result-test-')), checkout = join(folder, 'checkout');
-  try {
-    const own = gitIn(root), format = line(own, 'rev-parse', '--show-object-format');
-    mkdirSync(checkout);
-    gitIn(folder)(['init', '--quiet', '--template=', `--object-format=${format}`, checkout]);
-    const git = gitIn(checkout), directory = join(checkout, '.git');
-    // A new repository only knows the settings of the computer. The files get the line ends that they have in the project folder.
-    for (const name of ['core.autocrlf', 'core.eol']) {
-      const { output, status } = own(['config', '--get', name], { answers: [0, 1] });
-      if (status === 0) git(['config', name, output.trim()]);
-    }
-    // This folder may have a longer path than the project folder.
-    git(['config', 'core.longpaths', 'true']);
-    mkdirSync(join(directory, 'objects', 'info'), { recursive: true });
-    writeFileSync(join(directory, 'objects', 'info', 'alternates'), [...new Set([objectsOf(root), objectsOf(source.path)])].map(path => path + '\n').join(''));
-    const shallow = line(own, 'rev-parse', '--path-format=absolute', '--git-path', 'shallow');
-    if (isAbsolute(shallow) && existsSync(shallow)) writeFileSync(join(directory, 'shallow'), readFileSync(shallow));
-    const again = joinStates(git, target, source.head);
+  const { folder, checkout, git } = stateCopy(root, [objectsOf(root), objectsOf(source.path)], own => {
+    const again = joinStates(own, target, source.head, joined.back);
     if (again.tree !== joined.tree) throw new Error(RESULT_MOVED);
-    git(['checkout', '--quiet', '--detach', commitJoined(git, again, target, source.head)]);
-    const locks = ['npm-shrinkwrap.json', 'package-lock.json'], modules = join(root, 'node_modules');
-    const same = locks.every(name => fileIn(git, target, name) === fileIn(git, joined.tree, name));
-    const installed = existsSync(modules) && statSync(modules).isDirectory();
-    if (installed && same) symlinkSync(modules, join(checkout, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
-    // Other packages than the ones in the project folder. They come exactly as the lockfile names them.
-    return { folder, checkout, install: !(installed && same) && locks.some(name => existsSync(join(checkout, name))) };
+    return commitJoined(own, again, source.head);
+  });
+  try {
+    const locks = ['npm-shrinkwrap.json', 'package-lock.json'], same = locks.every(name => fileIn(git, target, name) === fileIn(git, joined.tree, name));
+    // Other packages than the ones in the project folder come exactly as the lockfile names them.
+    return { folder, checkout, install: !(same && linkPackages(root, checkout)) && locks.some(name => existsSync(join(checkout, name))) };
   } catch (error) { removeFolder(folder); throw error; }
 }

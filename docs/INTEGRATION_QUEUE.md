@@ -54,11 +54,31 @@ Mit dem Übernehmen ist die Karte fertig. Das gilt für jeden Weg, also auch fü
 - **Spalte:** Die Karte geht in die Spalte für fertige Arbeit. Branchloom erkennt sie am Namen, etwa **Done**, **Erledigt** oder **Abgeschlossen**, sonst am Symbol „Fertig“. Hat das Board keine, nimmt Branchloom die letzte Spalte, solange dort kein Agent eingestellt ist und ihr Name nicht nach Arbeit, Ideen oder Ablage klingt. Passt auch die nicht, bleibt die Karte liegen und ist als erledigt markiert. Eine Karte, die schon weiter rechts liegt, bleibt dort.
 - **Ablauf:** Ein offener oder pausierter Workflow der Karte ist beendet und sagt „Mit dem Übernehmen beendet“. Wartete er nur noch auf den Blick eines Menschen, gilt dieser Schritt als bestätigt. Nicht gelaufene Schritte bekommen keinen erfundenen Beleg. Arbeitet der Workflow an mehreren Karten, geht er mit den anderen weiter.
 - **Wartende Karten:** Karten, die auf diese gewartet haben, sind frei. Läuft die Automatik, beginnt die nächste von selbst.
-- **Zurückziehen:** Wer die Karte nach links zieht, öffnet sie wieder, und wartende Karten warten wieder. Der Code bleibt im Projekt, das ändert nur Git.
+- **Zurückziehen:** Wer die Karte nach links zieht, öffnet sie wieder, und wartende Karten warten wieder. Der Code bleibt im Projekt. Heraus nimmt ihn nur [**Zurücknehmen**](#zurücknehmen).
 
 Liegen bleibt eine Karte, an der gerade ein Agent arbeitet, die nach der Übernahme schon jemand verschoben oder neu gestartet hat, oder deren Spalte eine Pflichtprüfung verlangt, die noch fehlt. Die Übernahme selbst gilt trotzdem.
 
 Beim ersten Start mit dieser Fassung holt Branchloom das für früher übernommene Karten nach, solange ihr Commit noch im Projekt ist. Karten, die auf sie warten, gibt es dabei nicht frei. So setzt ein Update nichts in Gang.
+
+## Zurücknehmen
+
+Gefällt dir etwas Übernommenes nicht, nimmt **Zurücknehmen** es wieder aus dem Projekt. Der Knopf steht an der Karte neben **Ins Projekt übernommen** und unter [Ergebnisse](RESULTS.md#zurücknehmen).
+
+1. Branchloom zeigt kurz, welche Dateien verschwinden, wieder wie vorher werden oder zurückkommen. **Genaue Änderungen ansehen** zeigt jede Zeile.
+2. **Zurücknehmen** macht einen neuen Commit, der genau diese Änderung umkehrt. Der Verlauf von Git bleibt, wie er ist. Deshalb geht es auch, wenn das Ergebnis schon hochgeladen oder für alle freigegeben ist. Alle anderen bekommen den neuen Stand auf demselben Weg wie jede Übernahme.
+3. Die Karte ist wieder offen und steht in der Spalte, aus der sie kam. Eine Karte, die inzwischen jemand verschoben hat, bleibt liegen.
+
+**Doch wieder übernehmen** bringt die Änderung zurück, auch wenn der Ordner der Karte schon weg ist. Arbeitet der Agent an der Karte weiter, gehört das Zurückgenommene wieder zu ihrer Arbeit und geht mit der nächsten Übernahme zusammen ins Projekt.
+
+- **Test:** Kam seit der Übernahme Neues dazu und hat das Projekt einen Test, läuft er zuerst in einer eigenen Kopie ohne die Änderung. Besteht er nicht, bleibt alles, wie es ist, und du kannst dich mit **Trotzdem zurücknehmen** bewusst anders entscheiden. Ohne Test sagt Branchloom, dass niemand geprüft hat, ob danach noch alles läuft.
+- **Späteres baut darauf auf:** Hat eine spätere Karte dieselben Stellen geändert oder war sie als Folgekarte geplant, hält Branchloom an und nennt sie. Nimm zuerst die spätere zurück. Gehört die Änderung zu keiner Karte, steht der Titel ihres Commits da.
+- **Offene Dateien:** Eigene offene Dateien im Projektordner bleiben, wie sie sind. Müsste Git eine davon überschreiben, passiert nichts, und Branchloom nennt sie.
+- **Mehrere Übernahmen einer Karte:** Zurück geht die letzte. Was davor kam, bleibt im Projekt, und das steht dabei.
+- **Anderer Branch:** Es geht nur, solange im Projektordner der Branch offen ist, in den übernommen wurde.
+- **Roblox:** Eine gespeicherte Spieldatei (`.rbxl` oder `.rbxlx`) geht als ganze Datei auf den Stand davor. Was ein Agent [direkt in Roblox Studio](ROBLOX_STUDIO.md) geändert hat, steht nicht in Git und bleibt im Spiel.
+- **Abbruch:** Wird die App mittendrin beendet, sieht sie beim nächsten Start nach, ob Git fertig war, und trägt den Rest nach.
+
+Nach einer Zusammenführung von Hand, bei der Git die Änderung nicht mehr wiederfindet, gibt es nichts zurückzunehmen.
 
 ## Arbeit ohne Commit
 

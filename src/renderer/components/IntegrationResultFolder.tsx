@@ -85,7 +85,7 @@ export function IntegrationResultFolder({ projectId, queueRevision, onOpenCard }
             <strong title={t('Titel beim erneuten Vormerken')}>{entry.title}</strong>{onOpenCard ? <button type="button" className="changelog-event-source" onClick={() => onOpenCard(entry.cardId)}>{t('Karte öffnen')}</button> : null}
             <span>{t('Versuch {0}', entry.attemptId)} · {t('archiviert')} <time dateTime={entry.archivedAt}>{t.date(entry.archivedAt)}</time></span>
             <span>{t('Quelle')} <code title={entry.sourceHead}>{entry.sourceHead.slice(0, 12)}</code> · {t('Zielbasis')} <code title={entry.targetHead}>{entry.targetHead.slice(0, 12)}</code> · {entry.targetBranch}</span>
-            <span>{t('Kartenstand')} <code title={entry.cardFingerprint}>{entry.cardFingerprint.slice(0, 12)}</code> · {t(stateNames[entry.state])}</span>
+            <span>{t('Kartenstand')} <code title={entry.cardFingerprint}>{entry.cardFingerprint.slice(0, 12)}</code> · {t(entry.takenBackAt ? 'Zurückgenommen' : stateNames[entry.state])}</span>
             <small>{entry.gitPresence ? t(gitStatus[entry.gitPresence]) : t('Git nicht geprüft')} · {t('Review {0}', entry.review?.matchesSavedSnapshot ? t('belegt') : entry.review ? t('anderer Stand') : t('ohne Beleg'))} · {t('Test {0}', entry.test?.matchesSavedSnapshot && entry.test.state === 'passed' ? `${t('bestanden')} (${entry.test.scriptName})` : entry.test ? testName(t, entry.test.state) : t('ohne Beleg'))}</small>
             <details className="integration-results-test-history"><summary>{t('{0} gespeicherte Testläufe', entry.tests.length)}</summary>
               {entry.tests.length ? <ol>{entry.tests.map((test, index) => <li key={index}>

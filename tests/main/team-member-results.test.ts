@@ -61,9 +61,23 @@ it('tells the colleague what the owner decided, and an adopted result stays adop
   const adopted = await f.client().decideMemberResult(of(f, manifest), 'adopted');
   expect(await f.client().decideMemberResult(of(f, manifest), 'adopted')).toEqual(adopted);
   expect(await read()).toBe('adopted');
+  // Another device of the owner may still show it as open.
   await expect(f.client().decideMemberResult(of(f, manifest), 'declined')).rejects.toThrow('already in the project');
   expect((await f.client(f.viewer).board(f.scope(f.viewer))).cards.find(card => card.id === f.card)?.lastResult?.decision).toBe('adopted');
   expect((await f.raw(`/member-results/${manifest.transferId}/decision`, { decision: 'deleted' })).status).toBe(400);
+});
+
+it('tells the colleague when the owner took a result out of the project again, and it can go in once more', async () => {
+  const f = await hostedProject(), { manifest } = await handOver(f, f.developer), take = () => f.client().decideMemberResult(of(f, manifest), 'taken-back');
+  const read = async () => (await f.client(f.developer).memberResults(f.scope(f.developer)))[0]!.decision;
+  await f.client().decideMemberResult(of(f, manifest), 'adopted');
+  await expect(f.client(f.developer).decideMemberResult({ ...of(f, manifest), expectedMemberId: f.developer.id }, 'taken-back')).rejects.toThrow();
+  expect(await read()).toBe('adopted');
+  const out = await take();
+  expect(out).toMatchObject({ transferId: manifest.transferId, decision: 'declined' });
+  expect(await take()).toEqual(out);
+  expect(await read()).toBe('declined');
+  expect(await f.client().decideMemberResult(of(f, manifest), 'adopted')).toMatchObject({ decision: 'adopted' });
 });
 
 it('lists the open results first and keeps the list when one package is gone', async () => {

@@ -547,6 +547,7 @@ export const checkText = phraseBook({
   'Keine offenen Integrationen.': ['No open integrations.', 'Aucune intégration en attente.', '没有未处理的集成。', 'Открытых интеграций нет.'],
   'Frühere Integrationsversuche': ['Earlier integration attempts', 'Essais d’intégration précédents', '较早的集成尝试', 'Прежние попытки интеграции'],
   'Titel beim erneuten Vormerken': ['Title when queued again', 'Titre lors de la nouvelle mise en attente', '重新登记时的标题', 'Название при повторной постановке в очередь'],
+  'Zurückgenommen': ['Taken back', 'Annulé', '已撤回', 'Отменено'],
   'Versuch {0}': ['Attempt {0}', 'Essai {0}', '尝试 {0}', 'Попытка {0}'],
   Zielbasis: ['Target base', 'Base cible', '目标基础', 'Основа цели'],
   Kartenstand: ['Card state', 'État de la carte', '卡片状态', 'Состояние карточки'],

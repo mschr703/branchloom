@@ -14,6 +14,7 @@ import { memberIntegrationSource, memberReviewPath, mergeMemberIntegrationSource
 import { archiveIntegrationResult, installIntegrationResultHistory } from './integration-result-history';
 import { OPEN_OVERLAP, overlapReason } from './open-project-files';
 import type { StudioStore } from './store';
+import { rejoinCard } from './taken-back';
 import { requireRoleChecks } from './custom-roles';
 import { queueAutoQaReceiptMatches } from './queue-auto-qa-proof';
 import { queueDeadlineMatchesActiveStart } from './queue-activations';
@@ -139,8 +140,9 @@ function rowForCard(store: StudioStore, cardId: string): Row | undefined {
 }
 
 export function memberIntegrationProject(store: StudioStore, cardId: string): string | null {
-  const row = rowForCard(store, cardId);
-  return row?.source_kind === 'member-transfer' ? row.project_id : null;
+  const left = store.db.prepare("SELECT item_json FROM take_backs WHERE card_id = ? ORDER BY id DESC LIMIT 1").pluck().get(cardId) as string | undefined;
+  const row = rowForCard(store, cardId) ?? (left && JSON.parse(left) as Row);
+  return row && row.source_kind === 'member-transfer' ? row.project_id : null;
 }
 
 function commitIsAncestor(path: string, ancestor: string, descendant: string): boolean {
@@ -198,7 +200,7 @@ function ownerIsAlive(pid: number | null): boolean {
  * The result is in the project, so its card is finished. The review and the test of exactly this result keep counting,
  * because only the place of the card changed and not its work. Git has already moved, so nothing here may undo the adoption.
  */
-function finishCard(store: StudioStore, row: Row, earlier?: () => boolean): boolean {
+export function finishCard(store: StudioStore, row: Row, earlier?: () => boolean): boolean {
   try {
     return store.db.transaction(() => {
       const before = cardFingerprint(store, row.card_id);
@@ -301,6 +303,8 @@ export function enqueueIntegration(store: StudioStore, cardId: string): Integrat
   const card = store.card(cardId);
   if (card.archivedAt) throw new Error('Archived cards cannot be queued for integration.');
   const existing = rowForCard(store, cardId);
+  // What was taken back has to be part of the card again before Git compares it.
+  if (!existing) rejoinCard(store, cardId);
   const review = reviewCardWorktree(store, cardId);
   if (existing?.state === 'integrated' && review && review.sourceHead === existing.source_head
     && review.targetBranch === existing.target_branch && review.sourceStatus.length === 0

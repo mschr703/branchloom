@@ -7,6 +7,7 @@ import type { JoinedChange } from '../../shared/divergent-integration';
 import { adoptionText, ownFiles } from './adoption-language';
 import { useCheckText } from './check-phrases-language';
 import { LeftIntegrations, leftOf } from './LeftIntegrations';
+import { TakeBackButton } from './TakeBackButton';
 import './adoption-bar.css';
 
 type Adoption = ReturnType<typeof useAdoption>;
@@ -22,6 +23,10 @@ interface Props {
   /** Where the page itself has no agent and no check, the card has both. */
   onCard?: () => void;
   onCancel?: () => void;
+  /** Offered for work that is in the project. */
+  onTakeBack?: () => void;
+  /** Somebody just stepped back to this bar, so the keyboard goes on here. */
+  returned?: boolean;
 }
 
 /** A click right after the one before must not answer a question nobody could read yet. */
@@ -29,7 +34,7 @@ const READING_TIME = 400;
 const asks = (step: AdoptionStep) => ['testFailed', 'confirm', 'merge'].includes(step.kind);
 
 /** Says where the work of a card stands on its way into the project, and offers the one step that comes next. */
-export function AdoptionBar({ adoption, language, branch, running, onShowAll, onDraft, onOpenPart, onCard, onCancel }: Props) {
+export function AdoptionBar({ adoption, language, branch, running, onShowAll, onDraft, onOpenPart, onCard, onCancel, onTakeBack, returned }: Props) {
   const { step, item, inLine, complete, joining } = adoption;
   const t = adoptionText(language), checks = useCheckText();
   /** The person wants to stop a merge that somebody already worked on. */
@@ -41,7 +46,7 @@ export function AdoptionBar({ adoption, language, branch, running, onShowAll, on
   const bar = useRef<HTMLDivElement>(null);
   const [answerable, setAnswerable] = useState(false);
   // Where stepping back leads out again, a click opened it.
-  const clicked = useRef(!!onCancel);
+  const clicked = useRef(!!onCancel || !!returned);
   const target = item?.targetBranch ?? branch;
   const busy = adoptionBusy(step);
   useEffect(() => {
@@ -160,7 +165,7 @@ export function AdoptionBar({ adoption, language, branch, running, onShowAll, on
       text = t('released'); if (step.reason) note = checks.message(step.reason);
       break;
     case 'integrating': text = t('integrating'); break;
-    case 'done': text = <span className="adoption-done"><Check size={16} aria-hidden />{t('adopted', step.branch)}</span>; break;
+    case 'done': text = <span className="adoption-done"><Check size={16} aria-hidden />{t('adopted', step.branch)}</span>; buttons = onTakeBack && <TakeBackButton onClick={onTakeBack} />; break;
     case 'member':
       text = <>{checks('Diese Karte hat ein Ergebnis von einem Mitglied.')} {checks.rich('Prüfung, Test und bewusste Übernahme laufen über {0}.', <strong>{checks('Entscheidungen → Eingegangene Ergebnisse')}</strong>)}</>;
       if (step.item.reason) note = checks.message(step.item.reason);

@@ -4,6 +4,8 @@ import { daysLeft, type ResultRetention } from './team-member-result-cleaning';
 import { requireTeamProjectCapability } from './team-workspace';
 
 export type MemberResultDecision = 'adopted' | 'declined';
+/** `taken-back` says that an adopted result left the project again. Everybody then reads it as declined. */
+export type MemberResultAnswer = MemberResultDecision | 'taken-back';
 /** A result a member handed over, and what the owner made of it. */
 export interface MemberResult extends MemberTransferReceipt {
   decision: MemberResultDecision | null;
@@ -69,15 +71,16 @@ export function memberResultPackage(db: Database.Database, transfers: TeamMember
 const belongs = (db: Database.Database, projectId: string, transferId: string) =>
   !!db.prepare("SELECT 1 FROM team_member_result_transfers WHERE transfer_id = ? AND json_extract(manifest_json, '$.projectId') = ?").get(transferId, projectId);
 
-/** Says what the owner's device did with the result. Something in the project does not leave it through a word here. */
-export function decideMemberResult(db: Database.Database, credential: string, projectId: string, transferId: string, decision: unknown, at: string): MemberResultDecisionReceipt {
-  if (decision !== 'adopted' && decision !== 'declined') throw new Error('Invalid request body');
+/** Says what the owner's device did with the result. Another device may still show an adopted one as open, so declining it needs the word that it is out. */
+export function decideMemberResult(db: Database.Database, credential: string, projectId: string, transferId: string, answer: unknown, at: string): MemberResultDecisionReceipt {
+  if (answer !== 'adopted' && answer !== 'declined' && answer !== 'taken-back') throw new Error('Invalid request body');
+  const decision = answer === 'adopted' ? answer : 'declined';
   return db.transaction(() => {
     const owner = requireOwner(db, credential, projectId);
     if (!belongs(db, projectId, transferId)) throw new Error(RESULT_GONE);
     const saved = db.prepare('SELECT decision, decided_at AS decidedAt FROM team_member_result_decisions WHERE transfer_id = ?').get(transferId) as { decision: MemberResultDecision; decidedAt: string } | undefined;
     if (saved?.decision === decision) return { transferId, ...saved };
-    if (saved?.decision === 'adopted') throw new Error(RESULT_ADOPTED);
+    if (saved?.decision === 'adopted' && answer !== 'taken-back') throw new Error(RESULT_ADOPTED);
     db.prepare(`INSERT INTO team_member_result_decisions (transfer_id, decision, decided_at, decided_by) VALUES (?, ?, ?, ?)
       ON CONFLICT(transfer_id) DO UPDATE SET decision = excluded.decision, decided_at = excluded.decided_at, decided_by = excluded.decided_by`).run(transferId, decision, at, owner);
     return { transferId, decision, decidedAt: at } as const;

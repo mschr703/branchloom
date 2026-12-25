@@ -15,15 +15,31 @@ const held = (card: SharedCard) => !!(card.memberRun || card.runningSince || car
  * The result of a card in a cloud project is in the project now, so the card belongs to the finished ones. Returns the column it is in,
  * or `null` when it stays where it was. The project has the result already, so nothing here may make the adoption fail.
  */
-export async function finishAdoptedCard(remote: Remote, scope: AdoptionScope, cardId: string): Promise<string | null> {
+export async function finishAdoptedCard(remote: Remote, scope: AdoptionScope, cardId: string, moved?: (from: string, to: string) => void): Promise<string | null> {
   try {
     const { columns, cards } = await read(remote, scope), card = cards.find(item => item.id === cardId);
     if (!card || held(card)) return null;
     const target = adoptedColumn(columns.map((column, position) => ({ ...column, position, autoStart: column.startsAgent })), card.columnId);
     if (!target || target.startsAgent) return null;
-    if (target.id !== card.columnId) await remote.moveCard({ workspaceId: scope.workspaceId, projectId: scope.projectId, cardId, columnId: target.id,
+    const from = card.columnId;
+    if (target.id !== from) await remote.moveCard({ workspaceId: scope.workspaceId, projectId: scope.projectId, cardId, columnId: target.id,
       expectedRevision: card.revision, mutationId: randomUUID(), expectedAutoStart: false });
     else if (!card.completedAt && !finishedColumnName(target.name)) return null;
+    moved?.(from, target.id);
+    return target.name;
+  } catch { return null; }
+}
+
+/**
+ * The result is out of the project again, so the card goes back to where it was before it was finished. Returns that column, or `null` when
+ * the card stays: somebody moved it since, or an agent would start there by itself.
+ */
+export async function reopenCard(remote: Remote, scope: AdoptionScope, cardId: string, way: { from: string; to: string } | null): Promise<string | null> {
+  try {
+    if (!way || way.from === way.to) return null;
+    const { columns, cards } = await read(remote, scope), card = cards.find(item => item.id === cardId), target = columns.find(column => column.id === way.from);
+    if (!card || !target || target.startsAgent || held(card) || card.columnId !== way.to) return null;
+    await remote.moveCard({ workspaceId: scope.workspaceId, projectId: scope.projectId, cardId, columnId: target.id, expectedRevision: card.revision, mutationId: randomUUID(), expectedAutoStart: false });
     return target.name;
   } catch { return null; }
 }

@@ -11,6 +11,7 @@ import { memberRun } from './member-run-failures';
 import type { Phrases } from './phrase-book';
 import { resultHandover } from './result-handover-failures';
 import { startMessages } from './start-message-language';
+import { takeBackFailures } from './take-back-failures';
 import { taskTool } from './task-tool-failures';
 import { teamWhiteboardFailure } from './team-whiteboard-failures';
 import { teamWhiteboardMessages } from './team-whiteboard-message-language';
@@ -279,7 +280,7 @@ const revision = {
 } as const satisfies Failures;
 
 /** Every failure by its English wording. */
-export const coreFailures: Failures = { ...preview, ...integration, ...revision, ...memberResult, ...resultHandover, ...memberRun, ...taskTool, ...boardFailure, ...accessFailure, ...conversationFailure, ...whiteboardFailure, ...teamWhiteboardFailure, ...deviceFailure };
+export const coreFailures: Failures = { ...preview, ...integration, ...revision, ...memberResult, ...resultHandover, ...takeBackFailures, ...memberRun, ...taskTool, ...boardFailure, ...accessFailure, ...conversationFailure, ...whiteboardFailure, ...teamWhiteboardFailure, ...deviceFailure };
 
 /** Failures that come in German only and are not tied to one view, by their German wording. */
 export const coreMessages: Phrases = { ...cardMessages, ...queueMessages, ...boardMessages, ...startMessages, ...toolMessages, ...conversationMessages, ...whiteboardMessages, ...teamWhiteboardMessages, ...deviceMessages, ...studioMessages };

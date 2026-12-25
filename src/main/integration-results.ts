@@ -117,6 +117,7 @@ export function integrationResultFolder(store: StudioStore, projectId: string): 
     return publicEntry;
   });
   const saved = archivedIntegrationResults(store, projectId, MAX_ENTRIES);
+  const undone = new Set(store.db.prepare("SELECT item_id FROM take_backs WHERE project_id = ? AND state <> 'leaving'").pluck().all(projectId) as number[]);
   const history = saved.attempts.map((snapshot) => {
     const past = snapshot.item;
     const entry: InternalEntry = {
@@ -144,7 +145,7 @@ export function integrationResultFolder(store: StudioStore, projectId: string): 
     // History describes what was recorded then. Rechecking 200 old commits on
     // each open would stall the UI and still would not change the saved result.
     const { cardFingerprint: _cardFingerprint, manifestSha256: _manifestSha256, ...publicEntry } = entry;
-    return { ...publicEntry, attemptId: past.id, archivedAt: snapshot.archivedAt,
+    return { ...publicEntry, attemptId: past.id, archivedAt: snapshot.archivedAt, ...(undone.has(past.id) && { takenBackAt: snapshot.archivedAt }),
       cardFingerprint: past.cardFingerprint, tests };
   });
   return { projectId, projectName: project.name, generatedAt: new Date().toISOString(),

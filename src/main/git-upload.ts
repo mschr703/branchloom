@@ -167,9 +167,9 @@ export class GitUploads {
     return this.save(id, { spans: rows.reduce((spans, { before, after }) => joined(spans, [before, after]), state.spans), seen: [newest.at, newest.id], ...state.on && { nextAt: newest.at } });
   }
 
-  /** For an adoption that no queue knows, in the folder of a team project. */
+  /** For what no queue knows: an adoption in the folder of a team project, and one that was taken back. What the queue knows came before it. */
   note(path: string, before: string, after: string): void {
-    const repository = repositoryOf(path), state = this.read(repository.id);
+    const repository = repositoryOf(path), state = this.collect(repository);
     this.save(repository.id, { root: repository.root, spans: joined(state.spans, [before, after]), ...state.on && { nextAt: new Date().toISOString() } });
     if (state.on) this.begin(repository, { automatic: true });
   }

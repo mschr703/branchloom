@@ -30,5 +30,6 @@ Branchloom gibt eine feste Liste von Werkzeugen weiter. Nicht dabei sind Veröff
 
 - Nur Claude Code arbeitet in Studio, und nur in automatischen Läufen. Codex und Läufe im Terminal bekommen die Verbindung nicht.
 - Änderungen im Spiel stehen nicht im Git-Vergleich der Karte. Sie erscheinen in Studio und im Bericht des Laufs.
-- Einzelne Karten lassen sich nicht getrennt zurücknehmen, wenn nach ihnen schon andere im Spiel gearbeitet haben. Versionsverlauf und Kopie stellen immer das ganze Spiel wieder her.
+- [**Zurücknehmen**](INTEGRATION_QUEUE.md#zurücknehmen) an einer Karte ändert nur Dateien im Projektordner, nicht das Spiel in Studio.
+- Einzelne Karten lassen sich im Spiel nicht getrennt zurücknehmen, wenn nach ihnen schon andere im Spiel gearbeitet haben. Versionsverlauf und Kopie stellen immer das ganze Spiel wieder her.
 - Schließt jemand Studio während eines Laufs, sagt der Agent das im Abschlussbericht. Nach einem Neustart von Branchloom beginnt die Karte neu.

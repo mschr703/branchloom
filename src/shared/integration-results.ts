@@ -31,6 +31,8 @@ export interface IntegrationResultFolder {
   entries: IntegrationResultEntry[];
   omittedCount: number;
   history: Array<IntegrationResultEntry & { attemptId: number; archivedAt: string; cardFingerprint: string;
+    /** A person took it out of the project again. */
+    takenBackAt?: string;
     tests: Array<NonNullable<IntegrationResultEntry['test']> & { outputTail: string }> }>;
   omittedHistoryCount: number;
 }
@@ -67,6 +69,7 @@ export function integrationResultsMarkdown(folder: IntegrationResultFolder): str
     lines.push(`### Versuch ${entry.attemptId} · archiviert ${entry.archivedAt}`);
     lines.push(`Kartenstand: \`${short(entry.cardFingerprint)}\`; Zielbasis: \`${short(entry.targetHead)}\`.`);
     append(entry);
+    if (entry.takenBackAt) lines.push(`  - Zurückgenommen: ${entry.takenBackAt}.`);
     if (entry.tests.length) {
       lines.push(`  - Gespeicherte Testläufe (${entry.tests.length}, in Ausführungsreihenfolge):`);
       for (const test of entry.tests) lines.push(`    - ${md(test.scriptName)}: ${md(test.state)}; Exit ${test.exitCode ?? 'unbekannt'}; Ende ${test.endedAt ?? 'nicht belegt'}; ${test.matchesSavedSnapshot ? 'gespeicherter Stand' : 'anderer Stand'}.`);

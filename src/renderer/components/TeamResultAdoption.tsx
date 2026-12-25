@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Check, GitMerge } from 'lucide-react';
 import type { CardResult, MemberResult } from '../../main/team-member-results';
 import type { CardDiffView, ExpandCardDiff } from '../../shared/diff-review';
+import type { TakenBack } from '../../shared/take-back';
 import type { TeamResultLook, TeamResultTarget, TeamResultTest } from '../../shared/team-result-adoption';
 import { failureText } from '../failure-text';
 import { languageLocale } from '../language';
@@ -12,11 +13,14 @@ import { useCheckText } from './check-phrases-language';
 import { GitUpload } from './GitUpload';
 import { useOwnResultText } from './own-result-language';
 import { DiffComparison } from './ReviewDiffPanel';
+import { TakeBack } from './TakeBack';
+import { TakeBackButton } from './TakeBackButton';
+import { useTakeBackText } from './take-back-language';
 import { useTeamResultText } from './team-result-language';
 import './adoption-bar.css';
 import './team-member-result-preview.css';
 
-type Step = 'loading' | 'open' | 'testing' | 'confirm' | 'adopting' | 'moved' | 'declining' | 'declined' | 'done' | 'checking' | 'share' | 'sharing' | 'failed';
+type Step = 'loading' | 'open' | 'testing' | 'confirm' | 'adopting' | 'moved' | 'declining' | 'declined' | 'done' | 'taking' | 'out' | 'checking' | 'share' | 'sharing' | 'failed';
 const busySteps: Step[] = ['loading', 'testing', 'adopting', 'declining', 'checking', 'sharing'];
 /** A click right after the one before must not answer a question nobody could read yet. */
 const READING_TIME = 400;
@@ -41,15 +45,16 @@ export function TeamResultNotice({ name, decision, open, onOpen }: {
 }
 
 /** A finished result on its way into the project folder of the owner: look, one click that tests it, one click that adopts it. */
-export function TeamResultAdoption({ target, name, declined, active, offline, onDecided }: {
+export function TeamResultAdoption({ target, name, declined, active, offline, onDecided, onTakenBack, onOpenCard }: {
   target: TeamResultTarget;
   /** Who made it, or `null` for an own run. */
   name: string | null;
   declined: boolean;
   /** Nothing is fetched before somebody looks. */
   active: boolean; offline: boolean; onDecided?: () => void;
+  onTakenBack?: () => void; onOpenCard?: (cardId: string) => void;
 }) {
-  const t = useTeamResultText(), language = useUiLanguage(), a = adoptionText(language), checks = useCheckText();
+  const t = useTeamResultText(), language = useUiLanguage(), a = adoptionText(language), checks = useCheckText(), b = useTakeBackText();
   const [seen, setSeen] = useState(active);
   const [round, setRound] = useState(0);
   const [step, setStep] = useState<Step>(declined ? 'declined' : 'loading');
@@ -61,6 +66,8 @@ export function TeamResultAdoption({ target, name, declined, active, offline, on
   /** Whether the others can fetch it. `undefined` without a remote behind the folder. */
   const [uploaded, setUploaded] = useState<boolean>();
   const [told, setTold] = useState(true), [column, setColumn] = useState<string>(), [fresh, setFresh] = useState(false);
+  /** It is out of the project again, and this is where. */
+  const [out, setOut] = useState<TakenBack>(), rest = out ? 'out' : 'done';
   const [answerable, setAnswerable] = useState(false);
   const working = useRef(false), moved = useRef(false), testNext = useRef(false), bar = useRef<HTMLDivElement>(null), clicked = useRef(false);
   useEffect(() => { if (active) setSeen(true); }, [active]);
@@ -75,7 +82,7 @@ export function TeamResultAdoption({ target, name, declined, active, offline, on
     pictures: (input: Omit<ExpandCardDiff, 'cardId'>) => window.studio.picturesOfTeamResult({ ...target, ...input }),
   // Another round is another source, so the comparison reads again as well.
   }), [target, round]);
-  const again = () => { setStep('loading'); setLook(null); setRound(value => value + 1); };
+  const again = () => { setStep('loading'); setLook(null); setOut(undefined); setRound(value => value + 1); };
 
   function shown(next: TeamResultLook | null) {
     // Another view of the same state does not take back an answer.
@@ -88,7 +95,7 @@ export function TeamResultAdoption({ target, name, declined, active, offline, on
     if (next?.test && !next.blocker && testNext.current) void runTest(next);
     testNext.current = false;
   }
-  const sharing = step === 'share' || step === 'sharing', adopted = step === 'done' || step === 'checking' || sharing;
+  const sharing = step === 'share' || step === 'sharing', adopted = step === 'done' || step === 'out' || step === 'checking' || sharing;
   useEffect(() => {
     if (!adopted) return;
     let current = true;
@@ -147,7 +154,7 @@ export function TeamResultAdoption({ target, name, declined, active, offline, on
     await window.studio.declineTeamResult({ ...target, transferId, runId: undefined });
     setStep('declined'); onDecided?.();
   });
-  const share = (commit: string, sure = false) => run(step === 'done' ? 'checking' : 'sharing', async () => {
+  const share = (commit: string, sure = false) => run(step === rest ? 'checking' : 'sharing', async () => {
     if (!sure) {
       const now = (await window.studio.teamAgentSetup({ ...scope, upload: true })).uploaded;
       if (!now) {
@@ -156,7 +163,7 @@ export function TeamResultAdoption({ target, name, declined, active, offline, on
         return;
       }
     }
-    await window.studio.shareTeamProjectState({ ...scope, commit }); setShared({ done: true, commit }); setStep('done');
+    await window.studio.shareTeamProjectState({ ...scope, commit }); setShared({ done: true, commit }); setStep(rest);
   });
   const choose = () => run('failed', async () => { if (await window.studio.chooseTeamAgentFolder(scope)) again(); });
 
@@ -177,20 +184,23 @@ export function TeamResultAdoption({ target, name, declined, active, offline, on
       buttons = other(t('Doch übernehmen'), again);
     }
   }
-  else if (step === 'done' || step === 'checking') {
-    text = <span className="adoption-done"><Check size={16} aria-hidden />{a('adopted', branch)}</span>;
-    note = [name !== null && (told ? t('{0} sieht das jetzt an der Karte.', name) : t('{0} erfährt es, sobald der Teamserver wieder erreichbar ist.', name)),
-      column !== undefined && t('Die Karte steht jetzt unter „{0}“.', column),
+  else if (step === 'done' || step === 'out' || step === 'checking') {
+    text = out ? /^(?:main|master)$/.test(out.branch) ? b('Nicht mehr im Projekt') : b('Nicht mehr in {0}', out.branch)
+      : <span className="adoption-done"><Check size={16} aria-hidden />{a('adopted', branch)}</span>;
+    note = [name !== null && (out ? out.told ? t('{0} sieht das jetzt an der Karte.', name) : b('{0} sieht an der Karte weiter „übernommen“. Sag am besten kurz Bescheid.', name)
+      : told ? t('{0} sieht das jetzt an der Karte.', name) : t('{0} erfährt es, sobald der Teamserver wieder erreichbar ist.', name)),
+      out ? out.column !== undefined && b('Die Karte steht wieder unter „{0}“.', out.column) : column !== undefined && t('Die Karte steht jetzt unter „{0}“.', column),
       shared && (shared.done ? t('Neue Läufe starten jetzt von diesem Stand.') : t('Neue Läufe starten noch vom alten Stand.'))].filter(Boolean).join(' ');
     if (shared?.commit && !shared.done && !offline) {
       const { commit } = shared;
       buttons = main(t('Für alle freigeben'), () => void share(commit));
     }
+    buttons = <>{buttons}{out ? other(b('Doch wieder übernehmen'), () => { clicked.current = true; again(); }) : !offline && step === 'done' && <TakeBackButton onClick={() => { setError(''); setStep('taking'); }} />}</>;
   }
   // A member who cannot find the shared state on the own device cannot start anything from it.
   else if (sharing && shared?.commit) {
     const { commit } = shared;
-    const cancel = other(a('cancel'), () => { setError(''); setStep('done'); });
+    const cancel = other(a('cancel'), () => { setError(''); setStep(rest); });
     if (uploaded === undefined) {
       text = <strong>{t('Haben alle im Team diesen Stand schon, zum Beispiel über GitHub?')}</strong>;
       warning = t('Wer ihn nicht im eigenen Ordner hat, kann danach keinen Agenten mehr starten.');
@@ -236,6 +246,10 @@ export function TeamResultAdoption({ target, name, declined, active, offline, on
   const { transferId } = target;
   const refuse = refusable && transferId !== undefined && !offline && other(t('Nicht übernehmen'), () => void decline(transferId));
   const plain = !!look && (look.adopted || look.conflicts.length > 0);
+  if (step === 'taking') return <section className="card-changes own-result" aria-label={t('Ergebnis von {0}', name ?? '')}>
+    <TakeBack target={target} onOpenCard={onOpenCard} onClose={() => { clicked.current = true; setStep('done'); }}
+      onDone={done => { clicked.current = true; setOut(done); setShared(undefined); setFresh(true); setStep('out'); onTakenBack?.(); }} />
+  </section>;
   return <section className="card-changes own-result" aria-label={t('Ergebnis von {0}', name ?? '')}>
     <div className="adoption-bar" ref={bar} role="group" aria-label={a('area')} tabIndex={-1} data-step={step}
       onKeyDown={event => { if (event.repeat && event.key === 'Enter') event.preventDefault(); }}>
@@ -245,8 +259,8 @@ export function TeamResultAdoption({ target, name, declined, active, offline, on
     {error && !noFolder && <p className="inline-error" role="alert">{t.message(error)}</p>}
     {more}
     {adopted && target.expectedMemberId && <GitUpload scope={{ workspaceId: target.workspaceId, projectId: target.projectId, memberId: target.expectedMemberId }} fresh={fresh}
-      onUploaded={() => { if (step === 'share' && uploaded === false) { setError(''); setStep('done'); } }} />}
-    {step !== 'declined' && !noFolder && <DiffComparison title={plain && name !== null ? t('Was {0} geändert hat', name) : t('Das ändert sich in deinem Projekt')} hint="" source={source} scopes={[]} onShown={shown}
+      onUploaded={() => { if (step === 'share' && uploaded === false) { setError(''); setStep(rest); } }} />}
+    {step !== 'declined' && !out && !noFolder && <DiffComparison title={plain && name !== null ? t('Was {0} geändert hat', name) : t('Das ändert sich in deinem Projekt')} hint="" source={source} scopes={[]} onShown={shown}
       describe={() => ({ summary: '', warning: null, empty: t('Das Ergebnis ändert nichts an deinem Projekt.') })} explain={() => ''} />}
   </section>;
 }

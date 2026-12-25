@@ -112,7 +112,7 @@ import { TeamMemberStopControl } from './TeamMemberStopControl';
 import { OwnResultNotice, TeamMemberResultPreview, type HandoverRights } from './TeamMemberResultPreview';
 import { TeamResultAdoption, TeamResultNotice } from './TeamResultAdoption';
 import { useTeamResultText } from './team-result-language';
-import { adoptedRun, rememberAdoptedRun } from '../sent-results';
+import { adoptedRun, forgetAdoptedRun, rememberAdoptedRun } from '../sent-results';
 import { useOwnResultText } from './own-result-language';
 import { TeamStepStart } from './TeamStepStart';
 import { canOnlyRead } from '../../shared/phase-rules';
@@ -1359,7 +1359,8 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
         </> },
         ...ownResult || received ? [{ id: 'changes' as const, label: cardSectionCopy(language)('changes'), icon: GitBranch, content: adoptTarget
           ? <TeamResultAdoption key={adoptable} target={adoptTarget} name={maker} declined={adopted === 'declined'} active={part === 'changes'} offline={offline}
-            onDecided={() => { if (!received) rememberAdoptedRun(ownResult!.id, new Date().toISOString()); setSentRuns(value => value + 1); void reload().catch(() => undefined); }} />
+            onDecided={() => { if (!received) rememberAdoptedRun(ownResult!.id, new Date().toISOString()); setSentRuns(value => value + 1); void reload().catch(() => undefined); }}
+            onTakenBack={() => { if (!received) forgetAdoptedRun(ownResult!.id); setSentRuns(value => value + 1); void reload().catch(() => undefined); }} onOpenCard={switchDetail} />
           : <TeamMemberResultPreview key={ownResult!.id} workspaceId={workspaceId} projectId={projectId} cardId={selected.id} runId={ownResult!.id}
             rights={handover} received={delivered} active={part === 'changes'} onSent={() => setSentRuns(value => value + 1)} /> }] : [],
         { id: 'talk', label: detailText('talk'), icon: MessageCircle, count: selected.coordination?.openQuestions, news: news[selected.id], newsLabel: projectChatText[language].newTeamMessages + ' · ' + news[selected.id],

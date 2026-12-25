@@ -26,6 +26,7 @@ import { installProjectChatHistory } from './project-chat-history';
 import { installCardTrash, linkedInProjectChat, trashSummary } from './card-trash';
 import { installCardReferences, referenceIds } from './card-reference-lock';
 import { installAdoptedCards, reopenAdopted } from './adopted-card';
+import { installTakeBacks } from './taken-back';
 import { installCardStateSources, stateSources } from './card-state-source';
 import { installSessionRecovery } from './session-recovery';
 import { installLaunchObservations } from './local-launch-observations';
@@ -468,6 +469,7 @@ export class StudioStore {
     installTeamFollowStarts(this.db);
     installCardReferences(this.db);
     installAdoptedCards(this.db);
+    installTakeBacks(this.db);
     installCardStateSources(this.db);
     installVisualChecks(this.db);
     installDesignInvitations(this.db);

@@ -17,6 +17,8 @@ import { resultDayText } from './result-day-language';
 import { countText, resultReviewText } from './result-review-language';
 import { ResultStageIcon } from './ResultStageIcon';
 import { ReviewDiffPanel } from './ReviewDiffPanel';
+import { TakeBack } from './TakeBack';
+import { TakeBackButton } from './TakeBackButton';
 import { TeamRunReport } from './TeamRunReport';
 import { money } from './usage-format';
 import { useCardTest, type CardTestResult } from './use-card-test';
@@ -37,6 +39,9 @@ export interface ResultDetailActions {
   onWorktree?: (draft?: string) => void;
   onAdopted: () => void;
   canAdopt: boolean;
+  /** In a cloud project the card holds the result, and it is taken back there. */
+  onTakeBack?: () => void;
+  onOther?: (cardId: string) => void;
 }
 
 const DETAILS = 'branchloom:result-details';
@@ -61,9 +66,14 @@ export function ResultDetail({ card, projectId, language, actions, adopting = fa
   const { row: { item, provider, report, files, fileCount }, result, session, notes } = facts;
   const adoptable = actions.canAdopt && canAdopt(facts, stage);
   const [adoption, setAdoption] = useState<'open' | 'done' | null>(() => adopting && adoptable ? 'open' : null);
+  /** Out of the project again, right here. */
+  const [taking, setTaking] = useState<'asked' | 'taken'>();
+  const inProject = actions.canAdopt && item.source === 'local' && facts.integration?.state === 'integrated' && stage === 'adopted';
+  // Without its folder a card cannot be adopted the usual way, but what was taken back can still come back.
+  const offered = actions.canAdopt && item.source === 'local' && !session?.worktreePath && (stage === 'local' || stage === 'closed');
   const [comparing, setComparing] = useState(false);
   const [details, setDetails] = useState(detailsOpen);
-  const title = useId(), adoptButton = useRef<HTMLButtonElement>(null);
+  const title = useId(), adoptButton = useRef<HTMLButtonElement>(null), takeBackButton = useRef<HTMLButtonElement>(null);
   const t = resultReviewText(language), d = resultDayText(language), f = feedCopy(language);
   const pictures = useRunPictures(card), test = useCardTest(card, projectId), outcome = cardOutcome(facts, stage);
   const missing = outcome.question ? [...outcome.open, outcome.question] : outcome.open;
@@ -95,17 +105,20 @@ export function ResultDetail({ card, projectId, language, actions, adopting = fa
       </p>
     </header>
     <div className="result-overview-actions">
-      {adoptable && !adoption && <button type="button" className="primary-button" ref={adoptButton} onClick={() => setAdoption('open')}><GitMerge size={16} aria-hidden />{t('adopt')}</button>}
+      {adoptable && !adoption && !taking && <button type="button" className="primary-button" ref={adoptButton} onClick={() => setAdoption('open')}><GitMerge size={16} aria-hidden />{t('adopt')}</button>}
       {actions.onPreview && <button type="button" className="secondary-button" onClick={actions.onPreview}>
         <PanelsTopLeft size={16} aria-hidden />{t('preview')}</button>}
       {actions.onCheck && <button className="text-button result-check" type="button" onClick={actions.onCheck} aria-description={item.cardTitle}>
         <FileText size={16} aria-hidden />{f('checks')}</button>}
       {actions.onRevise && <button type="button" className="text-button result-revise" aria-description={item.cardTitle} onClick={actions.onRevise}>
         <MessageCircle size={16} aria-hidden />{d(['failed', 'stopped', 'unchanged'].includes(stage) ? 'message' : 'revise')}</button>}
+      {!taking && (inProject || actions.onTakeBack) && <TakeBackButton buttonRef={takeBackButton} onClick={actions.onTakeBack ?? (() => { setAdoption(null); setTaking('asked'); })} />}
     </div>
+    {(taking || offered) && <TakeBack target={{ projectId, cardId: item.cardId }} offer={!taking} onOpenCard={actions.onOther} onClose={() => { flushSync(() => setTaking(undefined)); takeBackButton.current?.focus(); }}
+      onDone={() => { setTaking('taken'); actions.onAdopted(); }} />}
     {adoption && <ResultAdoption projectId={projectId} cardId={item.cardId} language={language} showCode={details} onCard={actions.onWorktree && (() => actions.onWorktree!())} onDraft={actions.onWorktree}
       onCancel={() => { flushSync(() => setAdoption(null)); adoptButton.current?.focus(); }} onAdopted={() => { setAdoption('done'); actions.onAdopted(); }} />}
-    {adoption === 'done' && <GitUpload scope={{ projectId }} fresh />}
+    {(adoption === 'done' || taking === 'taken') && <GitUpload scope={{ projectId }} fresh />}
     {pictures && <RunPictures pictures={pictures} language={language} />}
     {outcome.points.length > 0 && <section>
       <h4>{d('news')}<span>{d('according', item.agentName)}</span></h4>

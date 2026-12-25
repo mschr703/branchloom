@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { MemberResult, MemberResultDecision } from '../../src/main/team-member-results';
+import type { MemberResult, MemberResultAnswer } from '../../src/main/team-member-results';
 import { prepareTeamMemberBundle } from '../../src/main/team-member-bundle';
 import { TeamMemberDevice } from '../../src/main/team-member-device';
 import { OPEN_OVERLAP } from '../../src/main/open-project-files';
@@ -48,34 +48,38 @@ async function team(start: Files = {}) {
   const clone = join(root, 'nino'); git(root, 'clone', '-q', '-c', 'core.autocrlf=false', project, clone);
 
   const results: MemberResult[] = [], bundles = new Map<string, Buffer>(), runs = new Map<string, TeamMemberRun>();
-  const session = { memberId: mara, fingerprint: 'a' }, state = { role: 'owner', offline: false };
+  const session = { memberId: mara, fingerprint: 'a' }, state = { role: 'owner', offline: false, occupied: false };
   const remote = {
     checkoutSession: vi.fn(async () => session),
     workspace: vi.fn(async () => ({ member: { id: mara, role: state.role }, projects: [{ id: projectId, canStartAgent: true }] })),
     memberResults: vi.fn(async () => results),
+    board: async () => { throw new Error('The team server does not answer.'); },
     memberResultPackage: vi.fn(async (_: unknown, receipt: MemberResult) => bundles.get(receipt.manifest.transferId)!),
-    decideMemberResult: vi.fn(async ({ transferId }: { transferId: string }, decision: MemberResultDecision) => {
+    decideMemberResult: vi.fn(async ({ transferId }: { transferId: string }, answer: MemberResultAnswer) => {
+      const result = results.find(result => result.manifest.transferId === transferId)!, decision = answer === 'adopted' ? answer : 'declined';
       if (state.offline) throw new Error('The team server does not answer.');
-      results.find(result => result.manifest.transferId === transferId)!.decision = decision;
+      if (result.decision === 'adopted' && answer === 'declined') throw new Error('This result is already in the project.');
+      result.decision = decision;
       return { transferId, decision, decidedAt: new Date().toISOString() };
     }),
     memberRunForCard: vi.fn(async ({ cardId: id }: { cardId: string }) => [...runs.values()].find(run => run.cardId === id) ?? null),
   };
-  const adopted = vi.fn(), adoption = new TeamResultAdoption({ remote: remote as never, device, appDataDirectory: data, worktreeBase: worktrees, db, busy: () => false, adopted });
+  const adopted = vi.fn(), adoption = new TeamResultAdoption({ remote: remote as never, device, appDataDirectory: data, worktreeBase: worktrees, db, busy: () => false, occupied: () => state.occupied, adopted });
 
   const run = (actorId: string, deviceId: string, at = base): TeamMemberRun => ({ id: randomUUID(), workspaceId, projectId, cardId, actorId, deviceId, mutationId: randomUUID(), cardRevision: 0, baseCommit: at,
     cardTitle: 'Card', cardBrief: '', state: 'succeeded', createdAt: new Date().toISOString(), expiresAt: new Date().toISOString(), updatedAt: new Date().toISOString(), exitCode: 0, changedPaths: [] });
   /** Nino hands over what the agent made. */
-  async function handOver(files: Files, message = 'Nino', remove: string[] = []) {
-    const done = run(nino, randomUUID()), folder = join(ninoData, 'worktrees', projectId, done.id);
+  async function handOver(files: Files, message = 'Nino', remove: string[] = [], { cardId: of = cardId, from = base } = {}) {
+    if (from !== base) git(clone, 'fetch', '-q', 'origin');
+    const done = { ...run(nino, randomUUID(), from), cardId: of }, folder = join(ninoData, 'worktrees', projectId, done.id);
     mkdirSync(join(folder, '..'), { recursive: true });
-    git(clone, 'worktree', 'add', '-q', '-b', `branchloom/member-${done.id}`, folder, base);
+    git(clone, 'worktree', 'add', '-q', '-b', `branchloom/member-${done.id}`, folder, from);
     for (const path of remove) rmSync(join(folder, path));
     const head = commit(folder, files, message);
     const { manifest, bundlePath } = await prepareTeamMemberBundle({ run: done, worktreeBase: join(ninoData, 'worktrees'), appDataDirectory: ninoData, confirmedHeadCommit: head });
     results.push({ manifest, receivedAt: new Date().toISOString(), state: 'quarantined', decision: null, decidedAt: null } as MemberResult);
     bundles.set(manifest.transferId, readFileSync(bundlePath));
-    return { head, target: { workspaceId, projectId, cardId, expectedMemberId: mara, transferId: manifest.transferId } };
+    return { head, target: { workspaceId, projectId, cardId: of, expectedMemberId: mara, transferId: manifest.transferId } };
   }
   /** A run of Mara on this device, in a folder of the same repository. */
   function ownRun(files: Record<string, string>) {
@@ -438,4 +442,200 @@ it('names pictures, sounds and models with their size, shows the pictures and br
   await f.adoption.adopt({ ...target, token: look.token, confirm: true, untested: true });
   expect(readFileSync(join(f.project, 'assets/train.png')).equals(train)).toBe(true); expect(readFileSync(join(f.project, 'assets/bell.ogg')).equals(bell)).toBe(true);
   expect(existsSync(join(f.project, 'assets/gone.png'))).toBe(false);
+});
+
+/** The board of the team server with three columns, where „Done“ is the last one. */
+function withBoard(f: Awaited<ReturnType<typeof team>>, cards: Record<string, unknown>[] = []) {
+  const all = [{ id: f.cardId, title: 'Shed', columnId: 'doing', revision: 3, completedAt: null as string | null }, ...cards];
+  const moveCard = vi.fn(async ({ cardId, columnId }: { cardId: string; columnId: string }) => { all.find(card => card.id === cardId)!.columnId = columnId; });
+  Object.assign(f.remote, { board: async () => ({ columns: [['todo', 'To Do'], ['doing', 'Executing'], ['done', 'Done']].map(([id, title]) => ({ id, name: title, startsAgent: false })), cards: all }), moveCard, releaseTeamCards: vi.fn() });
+  return { moveCard, stage: (id = f.cardId) => all.find(card => card.id === id)!.columnId };
+}
+type Team = Awaited<ReturnType<typeof team>>;
+type Target = Awaited<ReturnType<Team['handOver']>>['target'] | ReturnType<Team['ownRun']>['target'];
+const adoptNow = async (f: Team, target: Target) => { const { token, test } = await f.adoption.look(target); return f.adoption.adopt({ ...target, token, confirm: true, ...(!test && { untested: true }) }); };
+const takeBackNow = async (f: Team, target: Target) => f.adoption.takeBack({ ...target, token: (await f.adoption.lookAtTakeBack(target))!.token, confirm: true });
+const inProject = (f: Team, path: string) => existsSync(join(f.project, path)) ? f.text(path) : null;
+
+it('takes an adopted result out again with a new commit that the colleague can fetch, and offers it once more', async () => {
+  const f = await team(), { target, head } = await f.handOver({ 'game.txt': lines({ 3: 'jump' }), 'new.txt': 'new\n' });
+  expect(await f.adoption.lookAtTakeBack(target)).toBeNull();
+  await adoptNow(f, target);
+  git(f.root, 'clone', '-q', '-c', 'core.autocrlf=false', f.project, join(f.root, 'fetched'));
+  const before = snapshot(f.project), look = (await f.adoption.lookAtTakeBack(target))!;
+  expect(look).toMatchObject({ way: 'back', branch: 'main', stop: null, test: null, untested: false });
+  expect(look.files.map(file => [file.path, file.status])).toEqual([['game.txt', 'modified'], ['new.txt', 'deleted']]);
+  expect(snapshot(f.project)).toBe(before);
+
+  f.adopted.mockClear();
+  const done = await f.adoption.takeBack({ ...target, token: look.token, confirm: true });
+  expect(done).toMatchObject({ way: 'back', branch: 'main', commit: f.head(), told: true });
+  expect(git(f.project, 'rev-parse', 'HEAD^')).toBe(head);
+  expect([f.text('game.txt'), inProject(f, 'new.txt'), git(f.project, 'status', '--porcelain')]).toEqual([lines(), null, '']);
+  expect(f.adopted).toHaveBeenCalledExactlyOnceWith(realpathSync.native(f.project), head, done.commit);
+  expect(f.results[0]!.decision).toBe('declined');
+  git(join(f.root, 'fetched'), 'pull', '-q', '--ff-only');
+  expect(existsSync(join(f.root, 'fetched', 'new.txt'))).toBe(false);
+
+  // Git still counts it as known, but it is not there. So it is shown and adopted like the first time.
+  expect(await f.adoption.lookAtTakeBack(target)).toBeNull();
+  const again = await f.adoption.look(target);
+  expect(again).toMatchObject({ adopted: false, conflicts: [], blocker: null });
+  expect(again.files.map(file => [file.path, file.status])).toEqual([['game.txt', 'modified'], ['new.txt', 'added']]);
+  await adoptNow(f, target);
+  expect([f.text('game.txt'), f.text('new.txt')]).toEqual([lines({ 3: 'jump' }), 'new\n']);
+  expect(await f.adoption.look(target)).toMatchObject({ adopted: true });
+  await takeBackNow(f, target);
+  expect([f.text('game.txt'), inProject(f, 'new.txt')]).toEqual([lines(), null]);
+});
+
+it('keeps what the project had besides the result, before and after it', async () => {
+  const f = await team(), { target } = await f.handOver({ 'game.txt': lines({ 3: 'jump' }) });
+  commit(f.project, { 'game.txt': lines({ 25: 'mine' }), 'own.txt': 'own\n' });
+  await adoptNow(f, target);
+  commit(f.project, { 'later.txt': 'later\n' });
+  expect(await f.adoption.lookAtTakeBack(target)).toMatchObject({ stop: null, untested: true });
+  await takeBackNow(f, target);
+  expect([f.text('game.txt'), f.text('own.txt'), f.text('later.txt')]).toEqual([lines({ 25: 'mine' }), 'own\n', 'later\n']);
+});
+
+it('stops when something later stands on it, and names the card or the commit', async () => {
+  const f = await team(), { target } = await f.handOver({ 'game.txt': lines({ 3: 'jump' }) }), other = randomUUID();
+  withBoard(f, [{ id: other, title: 'Double jump', columnId: 'doing', revision: 1, completedAt: null }]);
+  const session = await adoptNow(f, target);
+  const second = await f.handOver({ 'game.txt': lines({ 3: 'jump twice' }) }, 'Nino again', [], { cardId: other, from: session.commit });
+  await adoptNow(f, second.target);
+  const head = f.head(), look = (await f.adoption.lookAtTakeBack(target))!;
+  expect(look.stop).toEqual({ kind: 'later', cards: [{ id: other, title: 'Double jump' }], others: [], files: ['game.txt'] });
+  await expect(f.adoption.takeBack({ ...target, token: look.token, confirm: true })).rejects.toThrow('Nothing was changed');
+  expect(f.head()).toBe(head);
+  await takeBackNow(f, second.target);
+  commit(f.project, { 'game.txt': lines({ 3: 'jump high' }) }, 'Higher');
+  expect((await f.adoption.lookAtTakeBack(target))!.stop).toEqual({ kind: 'later', cards: [], others: ['Higher'], files: ['game.txt'] });
+});
+
+it('stops when a card that waited for this one is in the project', async () => {
+  const f = await team(), { target } = await f.handOver({ 'new.txt': 'new\n' }), other = randomUUID();
+  withBoard(f, [{ id: other, title: 'Roof', columnId: 'doing', revision: 1, completedAt: null, runGate: { cardId: other, canStart: true, dependencies: [{ prerequisiteCardId: f.cardId, status: 'released' }] } }]);
+  const { commit: from } = await adoptNow(f, target);
+  expect((await f.adoption.lookAtTakeBack(target))!.stop).toBeNull();
+  await adoptNow(f, (await f.handOver({ 'roof.txt': 'roof\n' }, 'Roof', [], { cardId: other, from })).target);
+  expect((await f.adoption.lookAtTakeBack(target))!.stop).toEqual({ kind: 'needed', cards: [{ id: other, title: 'Roof' }] });
+});
+
+it('does not lose the first part when a run goes on from a result that was taken back', async () => {
+  const f = await team(), first = await f.handOver({ 'new.txt': 'new\n' });
+  await adoptNow(f, first.target);
+  await takeBackNow(f, first.target);
+  const next = await f.handOver({ 'more.txt': 'more\n' }, 'Nino again', [], { from: first.head }), look = await f.adoption.look(next.target);
+  expect(look.files.map(file => file.path)).toEqual(['more.txt', 'new.txt']);
+  await adoptNow(f, next.target);
+  expect([f.text('new.txt'), f.text('more.txt')]).toEqual(['new\n', 'more\n']);
+  await takeBackNow(f, next.target);
+  expect([inProject(f, 'new.txt'), inProject(f, 'more.txt')]).toEqual([null, null]);
+});
+
+it('gives the same answer in the next second when a result that was taken back no longer fits', async () => {
+  const f = await team(), first = await f.handOver({ 'game.txt': lines({ 3: 'jump' }) });
+  await adoptNow(f, first.target);
+  await takeBackNow(f, first.target);
+  commit(f.project, { 'game.txt': lines({ 3: 'jump high' }) }, 'Higher');
+  const next = await f.handOver({ 'more.txt': 'more\n' }, 'Nino again', [], { from: first.head }), second = () => Math.floor(Date.now() / 1000);
+  const look = await f.adoption.look(next.target), then = second();
+  expect(look.conflicts).toEqual(['game.txt']);
+  await vi.waitFor(() => expect(second()).toBeGreaterThan(then));
+  expect(await f.adoption.look(next.target)).toEqual(look);
+});
+
+it('tests the project without the result when something came later, and a failed test holds it', async () => {
+  const f = await team({ 'package.json': script('node check.cjs'), 'check.cjs': "const { existsSync } = require('node:fs'); process.exit(existsSync('uses.txt') && !existsSync('new.txt') ? 1 : 0);" });
+  const { target } = await f.handOver({ 'new.txt': 'new\n' }), look = await f.adoption.look(target);
+  await f.adoption.test({ ...target, token: look.token }); await adoptNow(f, target);
+  commit(f.project, { 'uses.txt': 'new.txt\n' });
+  const back = (await f.adoption.lookAtTakeBack(target))!;
+  expect(back).toMatchObject({ stop: null, test: 'test', untested: false });
+  await expect(f.adoption.takeBack({ ...target, token: back.token, confirm: true })).rejects.toThrow('has to pass');
+  expect(await f.adoption.testTakeBack({ ...target, token: back.token })).toMatchObject({ passed: false });
+  await expect(f.adoption.takeBack({ ...target, token: back.token, confirm: true })).rejects.toThrow('has to pass');
+  expect(f.text('new.txt')).toBe('new\n');
+  await f.adoption.takeBack({ ...target, token: back.token, confirm: true, despiteTest: true });
+  expect([inProject(f, 'new.txt'), f.text('uses.txt')]).toEqual([null, 'new.txt\n']);
+});
+
+it('opens the card again where it was, and releases nothing behind it any more', async () => {
+  const f = await team(), board = withBoard(f), { target } = await f.handOver({ 'new.txt': 'new\n' });
+  expect(await adoptNow(f, target)).toMatchObject({ column: 'Done' });
+  expect(await takeBackNow(f, target)).toMatchObject({ column: 'Executing', told: true });
+  expect(board.stage()).toBe('doing');
+  await f.adoption.shared(target);
+  expect((f.remote as unknown as { releaseTeamCards: ReturnType<typeof vi.fn> }).releaseTeamCards).not.toHaveBeenCalled();
+
+  // Whoever moved it since decides where it stands.
+  await adoptNow(f, target);
+  await board.moveCard({ cardId: f.cardId, columnId: 'todo' });
+  expect((await takeBackNow(f, target)).column).toBeUndefined();
+  expect(board.stage()).toBe('todo');
+});
+
+it('says when the colleague does not hear about it, and tells them with the next look', async () => {
+  const f = await team(), { target } = await f.handOver({ 'new.txt': 'new\n' });
+  await adoptNow(f, target);
+  f.state.offline = true;
+  expect(await takeBackNow(f, target)).toMatchObject({ told: false });
+  expect([inProject(f, 'new.txt'), f.results[0]!.decision]).toEqual([null, 'adopted']);
+  f.state.offline = false;
+  await f.adoption.look(target);
+  expect(f.results[0]!.decision).toBe('declined');
+});
+
+it('takes the result of an own run back as well', async () => {
+  const f = await team(), own = f.ownRun({ 'new.txt': 'new\n' });
+  await adoptNow(f, own.target);
+  expect(await takeBackNow(f, own.target)).not.toHaveProperty('told');
+  expect(inProject(f, 'new.txt')).toBeNull();
+  expect(await f.adoption.look(own.target)).toMatchObject({ adopted: false, files: [{ path: 'new.txt', status: 'added' }] });
+  await adoptNow(f, own.target);
+  expect(f.text('new.txt')).toBe('new\n');
+});
+
+it('leaves open files of the owner alone and stops at the ones it would overwrite', async () => {
+  const f = await team({ 'mine.txt': 'base\n' }), { target } = await f.handOver({ 'new.txt': 'new\n' });
+  await adoptNow(f, target);
+  writeFileSync(join(f.project, 'new.txt'), 'new and mine\n');
+  const look = (await f.adoption.lookAtTakeBack(target))!;
+  expect(look.stop).toEqual({ kind: 'open-files', files: ['new.txt'] });
+  await expect(f.adoption.takeBack({ ...target, token: look.token, confirm: true })).rejects.toThrow('Nothing was changed');
+  expect(f.text('new.txt')).toBe('new and mine\n');
+  git(f.project, 'checkout', '-q', '--', 'new.txt');
+  const work = openWork(f.project, 'mine.txt'), before = work();
+  f.state.occupied = true;
+  expect((await f.adoption.lookAtTakeBack(target))!.stop).toEqual({ kind: 'agent' });
+  f.state.occupied = false;
+  await takeBackNow(f, target);
+  expect(work()).toEqual(before);
+});
+
+it('is only for the owner', async () => {
+  const f = await team(), { target } = await f.handOver({ 'new.txt': 'new\n' });
+  await adoptNow(f, target);
+  const { token } = (await f.adoption.lookAtTakeBack(target))!, head = f.head();
+  f.state.role = 'developer';
+  await expect(f.adoption.lookAtTakeBack(target)).rejects.toThrow();
+  await expect(f.adoption.takeBack({ ...target, token, confirm: true })).rejects.toThrow();
+  expect(f.head()).toBe(head);
+});
+
+it('knows after a crash whether the project had moved', async () => {
+  const f = await team(), { target } = await f.handOver({ 'new.txt': 'new\n' });
+  await adoptNow(f, target);
+  const { token } = (await f.adoption.lookAtTakeBack(target))!;
+  await expect(f.adoption.takeBack({ ...target, token, confirm: true }, { beforeGit: () => { throw new Error('closed'); } })).rejects.toThrow('closed');
+  expect(await f.adoption.look(target)).toMatchObject({ adopted: true });
+  f.adopted.mockClear();
+  await expect(f.adoption.takeBack({ ...target, token, confirm: true }, { afterGit: () => { throw new Error('closed'); } })).rejects.toThrow('closed');
+  expect(inProject(f, 'new.txt')).toBeNull();
+  f.adoption.recoverTakeBacks();
+  expect(f.adopted).toHaveBeenCalledOnce();
+  expect(await f.adoption.look(target)).toMatchObject({ adopted: false });
+  expect(await f.adoption.lookAtTakeBack(target)).toBeNull();
 });

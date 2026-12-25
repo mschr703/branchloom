@@ -13,6 +13,7 @@ import type { CardDiffPreview, CardMerge } from '../../src/shared/diff-review';
 import type { DivergentIntegration, JoinedChange, LeftIntegration } from '../../src/shared/divergent-integration';
 import type { LastRunDoubt, UntestedResult } from '../../src/shared/integration-evidence';
 import type { IntegrationItem, SaveCardWork, SavedCardWork } from '../../src/shared/integration-queue';
+import type { TakeBackLook } from '../../src/shared/take-back';
 import type { Card, ProjectSnapshot } from '../../src/shared/types';
 
 const source = 'a'.repeat(40), target = 'b'.repeat(40), merged = 'c'.repeat(40);
@@ -103,7 +104,7 @@ describe('the way of a card into the project', () => {
     await view.press('Geprüft, jetzt übernehmen');
     expect(view.calls).toEqual(['enqueue', 'prepare', 'review', 'adopt']);
     expect(view.studio.approveIntegration).toHaveBeenCalledWith({ cardId: 'card', confirm: true });
-    expect(view.bar()!.textContent).toBe('Ins Projekt übernommen');
+    expect(view.bar()!.textContent).toBe('Ins Projekt übernommenZurücknehmen');
     expect(view.onAdopted).toHaveBeenCalledOnce();
   });
 
@@ -115,7 +116,7 @@ describe('the way of a card into the project', () => {
     await view.press('Geprüft, jetzt übernehmen');
     await vi.waitFor(async () => { await act(async () => undefined); expect(view.host.querySelector('.git-upload')?.textContent).toContain('github.com/mara/shop'); });
     expect(api.gitUpload).toHaveBeenCalledWith({ projectId: 'project', look: true });
-    expect(view.bar()!.textContent).toBe('Ins Projekt übernommen');
+    expect(view.bar()!.textContent).toBe('Ins Projekt übernommenZurücknehmen');
     const later = await mount({ api, shown: diff({ files: [] }), queue: [row({ state: 'integrated' })] });
     await vi.waitFor(() => expect(later.bar()?.textContent).toContain('Ins Projekt übernommen'));
     expect(later.host.querySelector('.git-upload')).toBeNull();
@@ -214,6 +215,47 @@ describe('the way of a card into the project', () => {
   });
 });
 
+describe('out of the project again', () => {
+  const look = (more: Partial<TakeBackLook> = {}): TakeBackLook => ({ ...diff(), files: [{ ...diff().files[0]!, status: 'deleted' }], way: 'back', token: 'one', branch: 'main', stop: null, earlier: false, test: null, untested: false, studio: false, ...more });
+  const upload = { repositoryId: 'r1', on: true, target: { place: 'here', address: 'github.com/mara/shop', branch: 'main' }, open: false, busy: false, problem: null, own: 0, waiting: true, lastSuccessAt: null, nextAt: null };
+
+  it('goes with one click after a short look, and the card is open again', async () => {
+    const queue = [row({ state: 'integrated' })], api = { lookAtTakeBack: vi.fn(async () => look()), gitUpload: vi.fn(async () => upload), onGitUpload: () => () => undefined,
+      takeBack: vi.fn(async () => { queue.length = 0; view.state.shown = diff(); return { way: 'back', branch: 'main', commit: merged, column: 'Prüfen' }; }), integrationQueue: vi.fn(async () => [...queue]) };
+    const view = await mount({ api, shown: diff({ files: [] }) });
+    await vi.waitFor(() => expect(view.buttons()).toEqual(['Zurücknehmen']));
+    expect(api.lookAtTakeBack).not.toHaveBeenCalled();
+    await view.press('Zurücknehmen');
+    await vi.waitFor(async () => { await act(async () => undefined); expect(view.bar()!.textContent).toContain('Aus dem Projekt zurücknehmen?'); });
+    expect(api.takeBack).not.toHaveBeenCalled();
+    await view.press('Zurücknehmen');
+    expect(api.takeBack).toHaveBeenCalledExactlyOnceWith({ projectId: 'project', cardId: 'card', token: 'one', confirm: true });
+    expect(view.bar()!.textContent).toContain('Nicht mehr im ProjektDie Karte steht wieder unter „Prüfen“.');
+    expect(view.host.querySelectorAll('.adoption-bar')).toHaveLength(1);
+    expect(view.onAdopted).toHaveBeenCalledOnce();
+    // It goes up like every adoption, and the page says so.
+    await vi.waitFor(async () => { await act(async () => undefined); expect(view.host.querySelector('.git-upload')?.textContent).toContain('github.com/mara/shop'); });
+    // What an agent does next goes in the usual way.
+    await view.render(true); await view.render(false);
+    await vi.waitFor(async () => { await act(async () => undefined); expect(view.bar()!.textContent).toContain('Noch nicht im Projekt'); });
+    expect(view.buttons()).toEqual(['Übernehmen']);
+  });
+
+  it('leaves everything as it is after stepping back', async () => {
+    const api = { lookAtTakeBack: vi.fn(async () => look()), takeBack: vi.fn() }, view = await mount({ api, shown: diff({ files: [] }), queue: [row({ state: 'integrated' })] });
+    await view.press('Zurücknehmen'); await view.press('Abbrechen');
+    expect(view.bar()!.textContent).toBe('Ins Projekt übernommenZurücknehmen');
+    expect(api.takeBack).not.toHaveBeenCalled(); expect(view.onAdopted).not.toHaveBeenCalled();
+    // The page closes on Escape only while the keyboard is still in it.
+    await vi.waitFor(async () => { await act(async () => undefined); expect(document.activeElement?.textContent).toBe('Zurücknehmen'); });
+  });
+
+  it('can come back later, also after the folder of the card is gone', async () => {
+    const api = { lookAtTakeBack: vi.fn(async () => look({ way: 'again' })) }, view = await mount({ api, shown: null });
+    await vi.waitFor(async () => { await act(async () => undefined); expect(view.bar()?.textContent).toBe('Nicht mehr im ProjektDoch wieder übernehmen'); });
+  });
+});
+
 describe('a last run that proves nothing', () => {
   it('says so instead of the usual question, and takes the answer along', async () => {
     const view = await mount({ lastRun: 'stopped' });
@@ -226,7 +268,7 @@ describe('a last run that proves nothing', () => {
     expect(view.calls).toEqual(['enqueue', 'prepare']);
     await view.press('Trotzdem übernehmen');
     expect(view.studio.approveIntegration).toHaveBeenCalledExactlyOnceWith({ cardId: 'card', confirm: true, lastRun: 'stopped' });
-    expect(view.bar()!.textContent).toBe('Ins Projekt übernommen');
+    expect(view.bar()!.textContent).toBe('Ins Projekt übernommenZurücknehmen');
   });
 
   it('tells a run in the project folder apart from a stopped one', async () => {
@@ -385,7 +427,7 @@ describe('work without a commit', () => {
     expect(view.studio.previewCardDiff).toHaveBeenCalledOnce();
     await view.press('Geprüft, jetzt übernehmen');
     expect(view.calls).toEqual(['save', 'enqueue', 'prepare', 'review', 'adopt']);
-    expect(view.bar()!.textContent).toBe('Ins Projekt übernommen');
+    expect(view.bar()!.textContent).toBe('Ins Projekt übernommenZurücknehmen');
   });
 
   it.each([['does not take its own commit for news', false, 'confirm'], ['notices what came on top of it', true, 'moved']] as const)('%s', async (_name, onTop, next) => {
@@ -592,7 +634,7 @@ describe('two states that moved apart', () => {
     expect(view.studio.openDivergentIntegration).toHaveBeenCalledWith('card');
     await view.press('Ohne Test übernehmen');
     expect(view.studio.approveIntegration).toHaveBeenCalledExactlyOnceWith({ cardId: 'card', confirm: true, withoutTest: true });
-    expect(view.bar()!.textContent).toBe('Ins Projekt übernommen');
+    expect(view.bar()!.textContent).toBe('Ins Projekt übernommenZurücknehmen');
   });
 
   it('does not take a double click for that answer, and nothing happens when the person steps back', async () => {

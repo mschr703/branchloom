@@ -1,0 +1,12 @@
+.take-back [data-warning] > span { display: block; }
+.take-back [data-warning] > span + span { margin-top: 2px; }
+.take-back .adoption-more ul { padding: 0; list-style: none; }
+.take-back .adoption-more li { padding: 3px 0; overflow-wrap: anywhere; }
+.take-back-files li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; }
+.take-back-files li > span { color: var(--muted); font-size: 12px; }
+.take-back-files summary { width: fit-content; color: var(--muted); cursor: pointer; }
+.take-back-files details[open] > summary { margin-bottom: 14px; }
+.take-back .adoption-more .take-back-card { padding-inline: 0; color: var(--text); text-align: start; text-decoration: underline; text-underline-offset: 3px; }
+@media (max-width: 650px) {
+  .take-back .adoption-buttons > .text-button:first-child { padding-inline-start: 0; }
+}
