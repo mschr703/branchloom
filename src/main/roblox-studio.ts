@@ -1,0 +1,388 @@
+import { copyFileSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { extname, join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import type Database from 'better-sqlite3';
+import { runRights } from '../shared/agent-run-rights';
+import type { CardStudio, OpenStudioPlace, ProjectStudio, SetCardStudioInput, SetProjectStudioInput, StudioCard, StudioPlace, StudioState } from '../shared/roblox-studio';
+import type { AgentPreset } from '../shared/types';
+import { claudeCommands } from './claude-commands';
+import { phaseRules } from './phase-rules';
+import { findStudio, StudioClient, type StudioAnswer, type StudioTool } from './roblox-studio-client';
+import type { StudioStore } from './store';
+
+export function installRobloxStudio(db: Database.Database): void {
+  db.exec(`CREATE TABLE IF NOT EXISTS roblox_studio_places (
+    project_id TEXT NOT NULL,
+    shared INTEGER NOT NULL CHECK (shared IN (0, 1)),
+    place_key TEXT NOT NULL,
+    place_name TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (project_id, shared)
+  );
+  CREATE TABLE IF NOT EXISTS cards_without_studio (card_id TEXT PRIMARY KEY);`);
+}
+
+/** The game that cards of this project work in on this computer. In a team everybody chooses it for the own computer. */
+export function studioPlace(db: Database.Database, projectId: string): StudioPlace | null {
+  return db.prepare('SELECT place_key AS "key", place_name AS name FROM roblox_studio_places WHERE project_id = ? AND shared = ?')
+    .get(projectId, Number(claudeCommands(db, projectId).shared)) as StudioPlace | undefined ?? null;
+}
+
+const words = (value: unknown, limit: number): value is string => typeof value === 'string' && value.trim() !== '' && value.length <= limit;
+
+export function setProjectStudio(db: Database.Database, input: SetProjectStudioInput): void {
+  if (!input || !words(input.projectId, 100) || typeof input.shared !== 'boolean' || input.place === undefined
+    || input.place !== null && (!words(input.place.key, 2_000) || !words(input.place.name, 500))) throw new Error('Invalid choice for Roblox Studio.');
+  const { projectId, shared, place } = input;
+  db.transaction(() => {
+    if (claudeCommands(db, projectId).shared !== shared) throw new Error('Das Projekt gehört inzwischen zu einem Team oder nicht mehr dazu. Bitte neu öffnen und noch einmal wählen.');
+    if (!place) db.prepare('DELETE FROM roblox_studio_places WHERE project_id = ? AND shared = ?').run(projectId, Number(shared));
+    else db.prepare(`INSERT INTO roblox_studio_places (project_id, shared, place_key, place_name, updated_at) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(project_id, shared) DO UPDATE SET place_key = excluded.place_key, place_name = excluded.place_name, updated_at = excluded.updated_at`)
+      .run(projectId, Number(shared), place.key, place.name, new Date().toISOString());
+  }).immediate();
+}
+
+const without = (db: Database.Database, cardId: string) => Boolean(db.prepare('SELECT 1 FROM cards_without_studio WHERE card_id = ?').get(cardId));
+
+export function cardStudio(db: Database.Database, { projectId, cardId }: StudioCard): CardStudio {
+  if (!words(projectId, 100) || !words(cardId, 100)) throw new Error('Invalid choice for Roblox Studio.');
+  return { projectId, cardId, uses: studioPlace(db, projectId) ? !without(db, cardId) : null };
+}
+
+/** A card that does not need Studio runs beside the one that works there. */
+export function setCardStudio(db: Database.Database, input: SetCardStudioInput): CardStudio {
+  if (!input || !words(input.cardId, 100) || typeof input.uses !== 'boolean') throw new Error('Invalid choice for Roblox Studio.');
+  if (input.uses) db.prepare('DELETE FROM cards_without_studio WHERE card_id = ?').run(input.cardId);
+  else db.prepare('INSERT OR IGNORE INTO cards_without_studio (card_id) VALUES (?)').run(input.cardId);
+  return cardStudio(db, input);
+}
+
+type Profile = Pick<AgentPreset, 'args' | 'kind'>;
+
+/** Whether an automatic run of this agent on this card works in Studio. It has to be allowed to run commands and to change something. */
+export function usesStudio(store: StudioStore, cardId: string, agent: Profile, columnId?: string): boolean {
+  const card = store.card(cardId);
+  return memberUsesStudio(store.db, { projectId: card.projectId, cardId }, agent, phaseRules(store, columnId ?? card.columnId).access === 'read-only');
+}
+
+/** The same for a card that maybe only the team server knows. The start says there whether the column only allows reading. */
+export function memberUsesStudio(db: Database.Database, { projectId, cardId }: StudioCard, agent: Profile, readOnly = false): boolean {
+  return !readOnly && studioPlace(db, projectId) !== null && !without(db, cardId) && runRights(agent as AgentPreset, claudeCommands(db, projectId).allowed).type === 'commands';
+}
+
+/** What the start tells the agent about it. */
+export const studioNote = (place: string) => `The game “${place}” is open in Roblox Studio, and the tools of branchloom_studio work in it directly. Use them for everything that belongs into the game, `
+  + 'not files in this folder. Branchloom saves a version before your first change. Read a script before you edit it. Test what you built yourself: start the play test, read the console output, '
+  + 'look at the screen where it matters, fix what fails, and stop the play test before you finish. Check scripts that come with inserted models and remove what loads code from outside. '
+  + 'Never publish. Say in your final message which scripts and objects you changed in the game and what the test showed. If Studio does not answer, say so and do not describe work as done.';
+
+/** What a run did there, as the last lines of its history. */
+export function studioReport({ place, scripts, plays, backup, saved, playing }: StudioSummary): string {
+  return [`Roblox Studio, „${place}“: ${scripts.length ? `${scripts.length === 1 ? 'ein Skript' : `${scripts.length} Skripte`} geändert (${scripts.slice(0, 12).join(', ')}${scripts.length > 12 ? ', …' : ''})` : 'keine Skripte über den Editor geändert'}`
+    + `, ${plays ? `${plays}-mal getestet` : 'nicht im Spiel getestet'}.`,
+  backup ? `Kopie von vorher: ${backup}` : 'Die Fassung von vorher steht im Versionsverlauf des Spiels.',
+  ...(playing ? ['Das Testspiel läuft noch. Beende es in Studio.'] : []),
+  ...(saved ? [] : ['Der Stand danach ist noch nicht gespeichert. Speichere das Spiel in Studio.'])].join('\n');
+}
+
+/** Tools that only look at the game. Other names of the same tools come from other versions of Studio. */
+const reads = new Set(['script_read', 'script_search', 'script_grep', 'search_game_tree', 'inspect_instance', 'get_studio_state', 'get_console_output', 'screen_capture', 'video_capture',
+  'get_best_practices', 'list_roblox_skills', 'get_roblox_skill', 'list_skills', 'skill', 'http_get', 'search_asset', 'wait_job_finished']);
+/**
+ * Tools that change or play it. Everything else stays closed: opening and closing games, uploads, publishing, permissions of the account,
+ * messages to Roblox, and whatever a later version of Studio brings.
+ */
+const changes = new Set(['multi_edit', 'execute_luau', 'start_stop_play', 'character_navigation', 'user_keyboard_input', 'user_mouse_input', 'subagent',
+  'insert_asset', 'generate_mesh', 'generate_material', 'generate_procedural_model', 'generate_texture', 'generate_scene', 'segment_mesh']);
+
+/** Claude Code loads the rest only when it needs them. These it needs on every card, and Studio itself marks its guides like this. */
+const AT_ONCE = 'anthropic/alwaysLoad';
+const always = new Set(['script_read', 'multi_edit', 'execute_luau', 'search_game_tree', 'start_stop_play', 'get_console_output', 'screen_capture']);
+
+/** `twice`: two windows show the same game, and nothing tells which one is meant. */
+interface FoundPlace extends OpenStudioPlace { id: string; edits: boolean; twice: boolean }
+
+type Fields = Record<string, unknown>;
+const first = (fields: Fields, ...names: string[]) => names.map(name => fields[name]).find(value => typeof value === 'string' && value !== '' || typeof value === 'number' && value !== 0);
+
+/** The fields differ between versions of Studio. What cannot be read is no open game. */
+function openPlaces(answer: StudioAnswer): FoundPlace[] {
+  let data: unknown;
+  try { data = JSON.parse(answer.content.map(part => part.text ?? '').join('')); } catch { return []; }
+  const list = Array.isArray(data) ? data : (data as { studios?: unknown } | null)?.studios;
+  if (!Array.isArray(list)) return [];
+  const places = new Map<string, FoundPlace>();
+  for (const item of list as Fields[]) {
+    const id = item && first(item, 'id', 'studio_id'), place = item && first(item, 'placeId', 'place_id'), file = item && first(item, 'file', 'filePath');
+    const name = item && (first(item, 'name') ?? file ?? place), mode = item && first(item, 'mode');
+    if (id === undefined || name === undefined) continue;
+    const key = place !== undefined ? `place:${place}` : file !== undefined ? `file:${file}` : `name:${name}`;
+    places.set(key, { id: String(id), key, name: String(name), edits: mode === undefined || /^edit$/i.test(String(mode)), twice: places.has(key),
+      saved: place !== undefined || item.persistedToCloud === true || file !== undefined });
+  }
+  return [...places.values()];
+}
+
+/** What a run did in Studio, for its report. Null when it changed nothing. */
+export interface StudioSummary { place: string; scripts: string[]; plays: number; backup: string | null; saved: boolean; playing: boolean }
+
+interface Run {
+  id: string; projectId: string; title: string; place: StudioPlace;
+  over: AbortController; before: Promise<void> | null; summary: StudioSummary;
+}
+
+interface Options {
+  find?: typeof findStudio;
+  /** Studio or its free place changed, so waiting cards should be looked at again. */
+  onChange: () => void;
+  /** Whether a card still waits for Studio. */
+  wanted: () => boolean;
+  /** For copies of games that lie in a file. Games at Roblox have their own versions. */
+  backups: string;
+  pause?: number;
+  /** How long an answer of Studio counts. */
+  fresh?: number;
+  /** A fresh connection hears of the open windows one by one. Until the list stays the same it asks again, at most this long. */
+  settle?: number;
+}
+
+const services = new WeakMap<Database.Database, RobloxStudio>();
+/** Why a card of this project cannot work in Studio now. Null when it can, or when the project does not use Studio. */
+export function studioWait(db: Database.Database, projectId: string): string | null {
+  return studioPlace(db, projectId) ? (services.get(db)?.wait(projectId) ?? null) : null;
+}
+
+const refuse = (text: string): StudioAnswer => ({ content: [{ type: 'text', text }], isError: true });
+const said = (error: unknown) => error instanceof Error ? error.message : String(error);
+const KEPT_COPIES = 20, CALL_LIMIT = 10 * 60_000;
+
+/** The one connection of this computer to Roblox Studio. One run at a time works in it, in the game that was chosen for its project. */
+export class RobloxStudio {
+  private client: StudioClient | null = null;
+  private looking: Promise<void> | null = null;
+  private seen: { at: number; found: 'missing' | 'unsupported' | null; places: FoundPlace[] } | null = null;
+  private run: Run | null = null;
+  private watching: NodeJS.Timeout | null = null;
+  private idle: NodeJS.Timeout | null = null;
+  /** A card was told to wait for the next look. */
+  private asked = false;
+  private disposed = false;
+
+  constructor(private readonly db: Database.Database, private readonly options: Options) { services.set(db, this); }
+
+  /** Asks Studio which games are open, unless it did so within `maxAge` milliseconds. */
+  look(maxAge = 0): Promise<void> {
+    if (this.seen && Date.now() - this.seen.at < maxAge) return Promise.resolve();
+    return this.looking ??= this.ask().finally(() => { this.looking = null; });
+  }
+
+  private async ask(): Promise<void> {
+    const found = (this.options.find ?? findStudio)(), before = JSON.stringify([this.seen?.found, this.seen?.places]);
+    let places: FoundPlace[] = [];
+    if (typeof found === 'object') try {
+      const until = Date.now() + (this.client?.open ? 0 : this.options.settle ?? 6_000), names = () => places.map(({ id, key }) => id + key).join();
+      for (;;) {
+        const before = names();
+        places = openPlaces(await this.connection(found).call('list_roblox_studios', {}));
+        if (places.length && names() === before || Date.now() >= until || this.disposed) break;
+        await sleep(500);
+      }
+    } catch { places = []; }
+    if (this.disposed) return;
+    // A connection without a Studio starts anew next time. That also helps when Studio was opened later.
+    if (!places.length) this.disconnect();
+    this.seen = { at: Date.now(), found: typeof found === 'string' ? found : null, places };
+    this.rest();
+    if (this.asked || JSON.stringify([this.seen.found, places]) !== before) this.options.onChange();
+    this.asked = false;
+  }
+
+  private connection(command?: ReturnType<typeof findStudio>): StudioClient {
+    if (this.client?.open) return this.client;
+    const found = command ?? (this.options.find ?? findStudio)();
+    if (typeof found === 'string' || this.disposed) throw new Error('Roblox Studio is not available.');
+    return this.client = new StudioClient(found);
+  }
+
+  private disconnect(): void { this.client?.close(); this.client = null; }
+
+  /** Nobody needs the helper program while no card works or waits. */
+  private rest(): void {
+    if (this.idle) clearTimeout(this.idle);
+    this.idle = setTimeout(() => { if (!this.run && !this.watching) this.disconnect(); }, 60_000);
+    this.idle.unref();
+  }
+
+  private state(place: StudioPlace | null): StudioState {
+    // Studio may have been closed since. Only a run that works in it keeps asking.
+    if (!this.seen || !this.run && Date.now() - this.seen.at > (this.options.fresh ?? 30_000)) {
+      const found = (this.options.find ?? findStudio)();
+      return typeof found === 'string' ? found : 'checking';
+    }
+    if (this.seen.found) return this.seen.found;
+    if (this.run) return 'busy';
+    if (!this.seen.places.length) return 'closed';
+    const open = this.seen.places.find(item => item.key === place?.key);
+    return !open ? 'elsewhere' : open.twice ? 'twice' : open.edits ? 'ready' : 'playing';
+  }
+
+  project(projectId: string): ProjectStudio {
+    const place = studioPlace(this.db, projectId);
+    return { projectId, shared: claudeCommands(this.db, projectId).shared, place, state: this.state(place),
+      open: (this.seen?.places ?? []).map(({ key, name, saved }) => ({ key, name, saved })) };
+  }
+
+  wait(projectId: string): string | null {
+    const place = studioPlace(this.db, projectId);
+    if (!place) return null;
+    const state = this.state(place);
+    if (state === 'ready') return null;
+    if (state === 'checking') this.asked = true;
+    if (state !== 'busy') this.watch(state === 'checking' ? 0 : this.options.pause ?? 15_000);
+    return {
+      busy: `In Roblox Studio arbeitet gerade ${this.run?.title ? `„${this.run.title}“` : 'eine andere Karte'}.`,
+      checking: 'Die Verbindung zu Roblox Studio wird geprüft.',
+      unsupported: 'Roblox Studio gibt es nur für Windows und macOS.',
+      missing: 'Roblox Studio ist auf diesem Computer nicht installiert.',
+      closed: `Öffne „${place.name}“ in Roblox Studio und schalte dort die MCP-Verbindung ein.`,
+      elsewhere: `„${place.name}“ ist in Roblox Studio nicht offen.`,
+      twice: `„${place.name}“ ist in Roblox Studio zweimal offen. Schließe eines der Fenster.`,
+      playing: 'In Roblox Studio läuft gerade das Spiel. Beende es, damit die Karte starten kann.',
+    }[state];
+  }
+
+  /** While a card waits, nothing else tells that Studio was opened. */
+  private watch(delay: number): void {
+    if (this.watching || this.disposed) return;
+    this.watching = setTimeout(() => {
+      void this.look().finally(() => {
+        this.watching = null;
+        if (this.options.wanted()) this.watch(this.options.pause ?? 15_000);
+      });
+    }, delay);
+    this.watching.unref();
+  }
+
+  /** Takes Studio for one run. Nothing is touched before the run calls a tool. */
+  begin({ id, projectId, title }: { id: string; projectId: string; title: string }): void {
+    const place = studioPlace(this.db, projectId);
+    if (!place) throw new Error('Für dieses Projekt ist kein Spiel in Roblox Studio gewählt.');
+    const reason = this.wait(projectId);
+    if (reason) throw new Error(reason);
+    this.run = { id, projectId, title, place, over: new AbortController(), before: null,
+      summary: { place: place.name, scripts: [], plays: 0, backup: null, saved: false, playing: false } };
+  }
+
+  /** The title of a team card is only known after the team server answered. */
+  named(id: string, title: string): void { if (this.run?.id === id) this.run.title = title; }
+
+  private current(id: string): Run {
+    if (this.run?.id !== id || this.run.over.signal.aborted) throw new Error('The run has ended.');
+    return this.run;
+  }
+
+  /** The agent never names a window itself, so it cannot reach another game by mistake. */
+  async tools(id: string): Promise<StudioTool[]> {
+    this.current(id);
+    const all = await this.connection().tools();
+    return all.filter(tool => reads.has(tool.name) || changes.has(tool.name)).map(({ name, description, inputSchema, annotations, _meta }) => {
+      const { studio_id: _window, ...properties } = inputSchema.properties ?? {};
+      return { name, description, annotations, ...((always.has(name) || _meta?.[AT_ONCE] === true) && { _meta: { [AT_ONCE]: true } }), inputSchema: { ...inputSchema, properties, required: (inputSchema.required ?? []).filter(key => key !== 'studio_id') } };
+    });
+  }
+
+  async call(id: string, name: string, args: Record<string, unknown>): Promise<StudioAnswer> {
+    const run = this.current(id);
+    if (!reads.has(name) && !changes.has(name)) return refuse(`${name} is not released for card runs. Say in your final message what you would have needed it for.`);
+    try {
+      if (changes.has(name)) await (run.before ??= this.saveBefore(run).catch(error => { run.before = null; throw error; }));
+      const { id: studio } = await this.window(run);
+      const answer = await this.connection().call(name, { ...args, studio_id: studio }, CALL_LIMIT, run.over.signal);
+      if (!answer.isError) this.note(run, name, args);
+      return answer;
+    } catch (error) { return refuse(said(error)); }
+  }
+
+  private async window(run: Run): Promise<FoundPlace> {
+    await this.look(1_000);
+    const place = this.seen?.places.find(item => item.key === run.place.key);
+    if (!place) throw new Error(`The game „${run.place.name}“ is not open in Roblox Studio any more. Do not wait for it. Say in your final message what is missing.`);
+    if (place.twice) throw new Error(`The game „${run.place.name}“ is open twice in Roblox Studio, so nothing was done. Say in your final message that the person has to close one of the windows.`);
+    return place;
+  }
+
+  private note({ summary }: Run, name: string, args: Record<string, unknown>): void {
+    if (name === 'multi_edit' && typeof args.file_path === 'string' && !summary.scripts.includes(args.file_path)) summary.scripts.push(args.file_path.slice(0, 300));
+    if (name === 'start_stop_play' && Object.values(args).includes(true)) summary.plays += 1;
+  }
+
+  /** Saves like Ctrl+S in Studio. A game from a file is written back there, and only this answer tells where the file lies. */
+  private async save(place: FoundPlace, notes: string, timeout: number): Promise<{ file: string | null; local: boolean }> {
+    const answer = await this.connection().call('save_place', { studio_id: place.id, notes }, timeout);
+    const parts = answer.content.map(part => part.text ?? ''), text = parts.join(' ');
+    const status = /\b(Saved|NotNeeded|NeedsUserAction|Busy|Failed)\b/.exec(text)?.[1];
+    if (answer.isError || status !== 'Saved' && status !== 'NotNeeded') throw new Error(parts[0]?.slice(0, 300) || 'unknown');
+    const details = parts.map(part => { try { return JSON.parse(part) as Fields | null; } catch { return null; } }).find(value => value && typeof value === 'object') ?? {};
+    return { file: typeof details.filePath === 'string' && details.filePath ? details.filePath : null, local: details.location === 'LocalFile' || place.key.startsWith('file:') };
+  }
+
+  private async saveBefore(run: Run): Promise<void> {
+    const place = await this.window(run);
+    if (!place.saved) throw new Error('This game has never been saved, so nothing was changed. Say in your final message that the person has to save it once in Roblox Studio, at Roblox or as a file.');
+    try {
+      const { file, local } = await this.save(place, `Branchloom: vor „${run.title}“`, 60_000);
+      if (file) run.summary.backup = this.copy(run.projectId, file);
+      else if (local) throw new Error('Studio did not say where the file of the game lies');
+    } catch (error) {
+      throw new Error(`Branchloom could not save the game before the first change (${said(error)}), so nothing was changed. Try again once. If it fails again, say in your final message that the person has to save the game in Roblox Studio.`);
+    }
+  }
+
+  private copy(projectId: string, file: string): string {
+    const folder = join(this.options.backups, projectId);
+    mkdirSync(folder, { recursive: true });
+    const path = join(folder, `${new Date().toISOString().replaceAll(/[:.]/g, '-')}${extname(file) || '.rbxl'}`);
+    copyFileSync(file, path);
+    for (const old of readdirSync(folder).sort().slice(0, -KEPT_COPIES)) rmSync(join(folder, old), { force: true });
+    return path;
+  }
+
+  /** Ends a forgotten play test and saves what the run did. Studio is free afterwards in any case. */
+  async finish(id: string, limit = 60_000): Promise<StudioSummary | null> {
+    const run = this.run;
+    if (run?.id !== id || run.over.signal.aborted) return null;
+    run.over.abort();
+    try {
+      if (!await run.before?.then(() => true, () => false)) return null;
+      try {
+        await this.look();
+        const place = await this.window(run);
+        if (!place.edits) {
+          run.summary.playing = true;
+          const stop = (await this.connection().tools()).find(tool => tool.name === 'start_stop_play');
+          if (stop?.inputSchema.properties && 'is_start' in stop.inputSchema.properties) {
+            await this.connection().call('start_stop_play', { studio_id: place.id, is_start: false }, limit);
+            await this.look();
+            run.summary.playing = !(await this.window(run)).edits;
+          }
+        }
+        await this.save(place, `Branchloom: nach „${run.title}“`, limit);
+        run.summary.saved = true;
+      } catch { /* The report says that the last state is not saved. */ }
+      return run.summary;
+    } finally {
+      this.run = null;
+      this.rest();
+      if (!this.disposed) this.options.onChange();
+    }
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.run?.over.abort();
+    for (const timer of [this.watching, this.idle]) if (timer) clearTimeout(timer);
+    this.disconnect();
+    if (services.get(this.db) === this) services.delete(this.db);
+  }
+}

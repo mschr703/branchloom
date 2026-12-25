@@ -69,12 +69,13 @@ it('previews and starts with the same request, allows opting out and never saves
   const previewCardStart = vi.fn(async ({ prompt = '' }: CardStartRequest): Promise<StartPackagePreview> => ({
     text: `Task: ${card.title}\n\n${prompt}`, characters: prompt.length, surplus: Math.max(0, prompt.length - 30_000), attachments: 0, missingCode: [], left: [],
     parts: [{ id: 'title', characters: 20 }, { id: 'references', characters: 20, count: 1 }] }));
-  const empty = async () => [];
+  const empty = async () => [], setCardStudio = vi.fn(async (input: object) => input);
   // The prompt must be usable while unrelated card inspectors are still loading.
   const loading = () => new Promise<never>(() => {});
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('studio', {
     startSession, previewCardStart, updateCard, cardWorkspace: async (cardId: string) => ({ cardId, repository: false, choice: { folder: null, baseRef: null }, own: false, standardOwn: false, ranBefore: false, standardBase: null, base: null, baseMissing: null, checkedOut: null, existing: false, branches: [] }), cardAttachments: empty, cardContextReferences: empty, cardQaReports: empty, runHandoffs: empty, onSessionEvent: () => () => {},
+    cardStudio: async (input: object) => ({ ...input, uses: true }), setCardStudio,
     teamBoardCardComments: empty, teamProjectLink: async () => null, hostedTeamMemberRunForCard: async () => null,
     cardComponentChoiceState: loading, cardCriteria: loading, requirementConflictBoard: loading,
     cardSplitLinks: loading, devEnvironmentProfile: loading, bugScenarios: empty,
@@ -125,8 +126,15 @@ it('previews and starts with the same request, allows opting out and never saves
     await act(async () => start().click());
     expect(startSession.mock.lastCall![0]).toMatchObject({ effort: 'high' });
     expect(startSession.mock.lastCall![0]).not.toHaveProperty('model');
+    // What the agent is told about Roblox Studio depends on this choice, so the preview is read anew.
+    const seen = previewCardStart.mock.calls.length;
+    await act(async () => host.querySelector<HTMLInputElement>('.card-studio-choice input')!.click());
+    await settled();
+    expect(setCardStudio).toHaveBeenCalledWith({ projectId: 'p', cardId: 'card', uses: false });
+    expect(previewCardStart.mock.calls.length).toBeGreaterThan(seen);
     const mode = host.querySelector<HTMLSelectElement>('select[name=start-mode]')!;
     await act(async () => { mode.value = 'interactive'; mode.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(host.querySelector('.card-studio-choice')).toBeNull();
     await act(async () => start().click());
     expect(startSession.mock.lastCall![0]).toMatchObject({ mode: 'interactive' });
     await edit(input, 'X'.repeat(30_001));

@@ -1,6 +1,6 @@
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { cardCriteria, createCardCriterion } from '../../src/main/card-acceptance';
 import { CardTests } from '../../src/main/card-tests';
 import type { CardStart } from '../../src/main/cli';
@@ -13,10 +13,12 @@ import { sharedBoard, watchOverview } from '../../src/main/manager-watch-store';
 import { NEEDS } from '../../src/main/project-card-states';
 import { projectChatSettings } from '../../src/main/project-chat-recipient';
 import { setProjectRunPause } from '../../src/main/project-pause';
+import { RobloxStudio, setProjectStudio } from '../../src/main/roblox-studio';
 import { repeatedError } from '../../src/main/stuck-runs';
 import { WATCH_LEVELS, type WatchRequest } from '../../src/shared/manager-watch';
 import { setProjectRunCapacity } from '../../src/main/parallel-runs';
 import { finishedCard, put } from './finished-card';
+import { studioStandIn } from './roblox-studio-stand-in';
 
 const HOUR = 3_600_000;
 type Draft = { because?: string; title: string; description?: string; points?: string[] };
@@ -116,6 +118,25 @@ describe('what the manager may do', () => {
 });
 
 describe('work that misses something', () => {
+  it('waits until Roblox Studio is free instead of giving up', async () => {
+    const { db } = card.store, game = { id: 'studio-1', name: 'Synthetic Garden', placeId: 4711, mode: 'Edit' }, outside = studioStandIn([game]);
+    const studio = new RobloxStudio(db, { find: () => outside.command, onChange: () => {}, wanted: () => false, backups: '', settle: 0, pause: 20 });
+    onTestFinished(() => studio.dispose());
+    card.store.saveAgent({ ...card.store.agents()[0]!, kind: 'claude', args: [] });
+    setProjectStudio(db, { projectId: card.projectId, shared: false, place: { key: 'place:4711', name: 'Synthetic Garden' } });
+    outside.change({ studios: [] });
+    await card.run(page);
+    answers = [{ gaps: ['Der Knopf ist grün.'] }];
+    await order('click');
+    await studio.look(); watch.work();
+    expect(starts).toEqual([]);
+    expect(latest().actions).toMatchObject([{ kind: 'rework', state: 'waiting' }]);
+    outside.change({ studios: [game] });
+    await studio.look(); watch.work();
+    expect(starts).toHaveLength(1);
+    expect(latest().actions).toMatchObject([{ kind: 'rework', state: 'running' }]);
+  });
+
   it('goes back to its agent once, with the points and in the same folder', async () => {
     createCardCriterion(card.store, { cardId: card.cardId, text: 'Der Knopf ist grün.' }); createCardCriterion(card.store, { cardId: card.cardId, text: 'Er steht unten.' });
     await card.run(page);

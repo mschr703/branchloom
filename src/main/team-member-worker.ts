@@ -6,6 +6,8 @@ import { endRun, markRun } from './git-bash-processes';
 import { StringDecoder } from 'node:string_decoder';
 import { claudeRunArgs, runRights } from '../shared/agent-run-rights';
 import { commandAgent, withoutPush } from './claude-commands';
+import { studioReport } from './roblox-studio';
+import { NO_STUDIO_ACCESS, type MemberStudio } from './roblox-studio-bridge';
 import type { CodexTokenUsage, LocalRunLaunch, RunContextCounts, RunReceipt } from '../shared/usage';
 import type { ReferenceChoice } from '../shared/card-reference';
 import type { AgentPreset, ColumnEffort } from '../shared/types';
@@ -137,6 +139,8 @@ export interface TeamMemberWorkerInput {
   readOnly?: true;
   /** The person at this computer lets Claude Code run commands in this project. */
   commands?: boolean;
+  /** Roblox Studio, held for this run. Only for a run that may run commands. */
+  studio?: MemberStudio;
   onEvent?: (event: { type: 'state' | 'output' | 'raw'; data: string; actorId: string; runId: string }) => void;
   signal?: AbortSignal;
 }
@@ -284,6 +288,7 @@ export function runLocalMemberProcess(input: { executable: string; args: string[
   protectSupplement?: boolean;
   /** The agent runs commands of its own, so Git keeps it from pushing. */
   commands?: boolean;
+  studioEnvironment?: typeof NO_STUDIO_ACCESS;
   onIncompleteFileChange?: () => void;
   onUsage?: (usage: CodexTokenUsage | null, receipt?: RunReceipt) => void;
   /** The last words of the agent: from its event stream, otherwise what a one-shot program printed. */
@@ -294,7 +299,7 @@ export function runLocalMemberProcess(input: { executable: string; args: string[
   signal?: AbortSignal }): Promise<number | null> {
   return new Promise((resolveResult, reject) => {
     if (input.signal?.aborted) { reject(new Error('Member run was stopped before launch.')); return; }
-    const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', ...NO_TEAM_AGENT_ACCESS, ...input.teamEnvironment,
+    const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', ...NO_TEAM_AGENT_ACCESS, ...input.teamEnvironment, ...NO_STUDIO_ACCESS, ...input.studioEnvironment,
       BRANCHLOOM_DESIGN_SCREENSHOT: input.designProofPath ?? '',
       BRANCHLOOM_CARD_METADATA_URL: '', BRANCHLOOM_CARD_METADATA_TOKEN: '',
       BRANCHLOOM_AGENT_QUESTION_URL: '', BRANCHLOOM_AGENT_QUESTION_TOKEN: '',
@@ -412,7 +417,8 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
   if (step) assertSafeModelContext([{ field: 'Workflow step', text: step.instruction }]);
   const stepDigest = step && workflowStepDigest(step);
   const commands = input.commands === true && !input.readOnly && input.agent !== null && runRights(input.agent, true).type === 'commands';
-  const agent = commands ? commandAgent(input.agent!, { allowed: true, shared: true }, input.worktreeBase) : input.agent;
+  const studio = commands ? input.studio : undefined;
+  const agent = commands ? commandAgent(input.agent!, { allowed: true, shared: true }, input.worktreeBase, { studio: studio !== undefined }) : input.agent;
   const receive = input.allowSupplements === true;
   if (receive && (input.correction || input.follow || !input.checkoutSession || !input.supplements ||
     !input.remote.teamRunSupplementWorker || !agent || !isVisualReviewer(agent)))
@@ -439,6 +445,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     ...(stepDigest && { stepDigest }), ...(canCoordinate ? { coordinationVersion: 1 } : {}) });
   confirmedRun(reserve.run, input);
   const run = reserve.run;
+  studio?.named(run.cardTitle);
   const target = { workspaceId: input.workspaceId, projectId: input.projectId,
     runId: run.id, deviceId: input.deviceId };
   const reportTarget = { ...target, expectedMemberId: run.actorId };
@@ -486,7 +493,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     // Cards of an agreement ask their questions there.
     const talks = input.chat === true && !binding;
     const partsOf = (from: TeamMemberRun) => memberStartParts({ title: run.cardTitle, ...memberCardText(from), planning: planningContext, ...(repo && { repository: repo }), roleContext: input.roleContext,
-      ...(input.knowledge && { knowledge: { text: input.knowledge, count: input.knowledgeSources?.length ?? 0 } }), ...(step && { step }), receive, readOnly: input.readOnly, commands, chat: talks,
+      ...(input.knowledge && { knowledge: { text: input.knowledge, count: input.knowledgeSources?.length ?? 0 } }), ...(step && { step }), receive, readOnly: input.readOnly, commands, studio: studio?.place, chat: talks,
       ...(agent && { agentKind: agent.kind }), ...(!repo && { folder: { path: root, at: earlier?.head ?? run.baseCommit } }), ...(rework && { rework }) });
     let parts = partsOf(run), start = composeStart(parts, input.leaveOut);
     if (start.surplus) throw new Error('Member task prompt is too long.');
@@ -677,7 +684,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
           } catch { emit('state', 'Lokale Screenshot-Ablage nicht verfügbar.'); }
         }
         processResult = !args || !launcher || startError ? null : await runLocalMemberProcess({ executable: launcher.executable, args, cwd: path, teamEnvironment,
-          designProofPath, protectSupplement: receive, commands, trace: input.trace, onIncompleteFileChange: () => { patchIncomplete = true; },
+          designProofPath, protectSupplement: receive, commands, studioEnvironment: studio?.environment, trace: input.trace, onIncompleteFileChange: () => { patchIncomplete = true; },
           codexJson: agent?.kind === 'codex', claudeJson: agent?.kind === 'claude' && streamsClaude(args), onEvent: (event) => emit(event.type, event.data), signal: localSignal,
           ...(start.parts.some(({ id }) => id === 'report') && { onFinalMessage: (text: string) => {
             left = requestedHandoff(text);
@@ -707,6 +714,9 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
       processResult = null;
     } finally {
       revoke();
+      // The team still counts the run as alive while its last changes in the game are saved.
+      const inStudio = await studio?.finish().catch(() => null);
+      if (inStudio) emit('output', `\n[${studioReport(inStudio)}]\n`);
       if (designProofPath) {
         try { input.designProofCollector?.finish(run.id, processResult === 0 && !patchIncomplete && !localSignal.aborted && !reportRejected); }
         catch { emit('state', 'Kein Screenshot gespeichert.'); }

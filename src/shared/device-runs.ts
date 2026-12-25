@@ -16,8 +16,8 @@ export interface AnswerWait {
   kept: KeptRunningReason | null;
 }
 
-/** 'review': a card before this one is still being tested or reviewed. */
-export type SlotWaitReason = 'device' | 'project' | 'review';
+/** 'review': a card before this one is still being tested or reviewed. 'studio': Roblox Studio is taken or its game is not open. */
+export type SlotWaitReason = 'device' | 'project' | 'review' | 'studio';
 
 export interface DeviceRunning {
   /** The local session, the check of a finished card, or the shared card for a team run of this device. */

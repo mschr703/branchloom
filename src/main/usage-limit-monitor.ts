@@ -5,6 +5,7 @@ import type { SessionRunner } from './cli';
 import { recordedCodexConversation, type CodexRun } from './codex-conversation-record';
 import { codexUsageLimit, type CodexUsageLimit } from './codex-usage-limit';
 import { cardRunGate } from './parallel-runs';
+import { usesStudio } from './roblox-studio';
 import { sessionProcess } from './session-processes';
 import { continueLimitedRun, limitedStep, type LimitRoutes } from './usage-limit-route';
 import type { StudioStore } from './store';
@@ -171,7 +172,7 @@ export class UsageLimitMonitor {
       const wait = this.due(sessionId);
       if (!wait) return;
       if (wait.changed) { this.ask(session, 'changed'); return; }
-      if (cardRunGate(this.store, session.cardId, session.worktreePath ?? null).waitsForSlot) {
+      if (cardRunGate(this.store, session.cardId, session.worktreePath ?? null, usesStudio(this.store, session.cardId, this.store.agent(session.agentId))).waitsForSlot) {
         if (holdForSlot(this.store.db, sessionId)) this.options.onChange?.(session);
         return;
       }

@@ -91,6 +91,20 @@ describe('the profile of such a run', () => {
     expect(own.autoMode.environment.join()).not.toContain('other members of a team');
   });
 
+  it('opens nothing but the connection to Roblox Studio when a run works there', () => {
+    const base = join(folder(), 'worktrees');
+    const [own, team] = [false, true].map(shared => commandAgent(claude(), { allowed: true, shared }, base, { studio: true }));
+    const servers = join(dirname(base), 'agent-settings', 'roblox-studio.json');
+    expect(own!.args.slice(-3)).toEqual(['--mcp-config', servers, '--strict-mcp-config']);
+    expect(Object.keys(JSON.parse(readFileSync(servers, 'utf8')).mcpServers)).toEqual(['branchloom_studio']);
+    const without = rules(commandAgent(claude(), { allowed: true, shared: false }, base));
+    expect(rules(own!).permissions.allow).toEqual([...without.permissions.allow, 'mcp__branchloom_studio']);
+    // Cards of other people: the safety check looks at every call.
+    expect(rules(team!).permissions.allow).toEqual(without.permissions.allow);
+    for (const agent of [own!, team!]) expect(rules(agent).autoMode.hard_deny.join('\n')).toContain('except those that start with mcp__branchloom_studio__');
+    expect(without.autoMode.hard_deny.join('\n')).not.toContain('branchloom_studio');
+  });
+
   it('repairs its rules when somebody changed them and leaves nothing half written', () => {
     const base = join(folder(), 'worktrees'), write = () => commandAgent(claude(), { allowed: true, shared: false }, base), path = write().args.at(-1)!, text = readFileSync(path, 'utf8');
     writeFileSync(path, '{}');

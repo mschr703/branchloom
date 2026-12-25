@@ -23,6 +23,7 @@ import { limitedWorkflows } from './usage-limit-route';
 import { askAboutLimitWait, limitWaits } from './usage-limit-wait';
 import { branchHeads, queueCanWaitForAutomaticIntegration, WAITING_GIT_INTEGRATION } from './queue-git-dependencies';
 import { agentForStep } from './card-agent-choice';
+import { studioWait, usesStudio } from './roblox-studio';
 import { saveCardWork } from './card-work-commit';
 import { goesOnWithQueue, keepsQueuePlace, needsPerson, queueTakesSeveral } from './queue-outlook';
 import { PROJECT_FOLDER_BUSY, PROJECT_FOLDER_NEXT, queueWorkflowIds, triesAgain, type QueueRetry, WAITING_FOR_APPROVAL, WAITING_FOR_CARDS, WAITING_FOR_LIMIT } from '../shared/queue-cards';
@@ -579,7 +580,7 @@ export class ProjectQueueEngine {
         const next = this.claim(projectId, width);
         if (next === 'claimed') continue;
         if (this.store.projectQueue(projectId).state !== 'running') return;
-        waiting = Object.values(SLOT_WAIT_TEXT).includes(next.waitsFor ?? '');
+        waiting = next.inLine === true;
         const flows = queueWorkflowIds(this.store.projectQueue(projectId)), limited = this.limited();
         // Only waiting cards are left. They and the queue go on together, also after a restart of the app.
         if (!waiting && flows.length && flows.every(id => limited.has(id))) this.pauseForLimit(projectId);
@@ -744,7 +745,7 @@ export class ProjectQueueEngine {
   }
 
   /** Takes the next free card while a place is left. Otherwise says what the queue waits for. */
-  private claim(projectId: string, width: number): 'claimed' | { waitsFor: string | null } {
+  private claim(projectId: string, width: number): 'claimed' | { waitsFor: string | null; inLine?: boolean } {
     const queue = this.store.projectQueue(projectId), { db } = this.store;
     const flows = queueWorkflowIds(queue).map(id => this.store.workflow(id));
     const sessions = this.store.runningSessionsForProject(projectId);
@@ -763,17 +764,21 @@ export class ProjectQueueEngine {
     if (width > 1 && (sessions.some(session => !session.worktreePath) || open.some(flow => usesProjectFolder(this.store, flow)))) return { waitsFor: PROJECT_FOLDER_BUSY };
     const template = this.store.workflow(queue.templateWorkflowId!);
     const stopped = new Set(waits.filter(stopsNewCards).map(wait => this.store.agent(this.store.session(wait.sessionId).agentId).kind));
-    let next: Card | undefined, limitReached = false;
+    let next: Card | undefined, limitReached = false, forStudio: Card | undefined;
+    const studio = studioWait(db, projectId);
     const waiting: string[] = [];
     for (const { card, waits: held } of this.store.queueLine(projectId)) {
       if (held) { waiting.push(card.id); continue; }
       if (startAsked(this.store, card.id)) continue;
-      const provider = stopped.size ? this.firstProvider(template, card.id) : null;
-      if (provider && stopped.has(provider)) { limitReached = true; continue; }
+      const agent = stopped.size || studio ? this.firstAgent(template, card.id) : null;
+      if (agent && stopped.has(agent.preset.kind)) { limitReached = true; continue; }
+      // Cards that do not need Studio go on in the meantime.
+      if (studio && agent && usesStudio(this.store, card.id, agent.preset, agent.columnId)) { forStudio ??= card; continue; }
       next = card;
       break;
     }
     if (!next) {
+      if (forStudio && waitForSlot(db, { projectId }, cardRunGate(this.store, forStudio.id, undefined, true))) return { waitsFor: studio, inLine: true };
       if (limitReached) return { waitsFor: WAITING_FOR_LIMIT };
       if (waiting.some(id => queueCanWaitForAutomaticIntegration(this.store, projectId, id))) return { waitsFor: WAITING_GIT_INTEGRATION };
       // Running but idle: newly created To-Do cards can be picked up.
@@ -782,7 +787,7 @@ export class ProjectQueueEngine {
     const inProject = wantsProjectFolder(this.store, next.id, template.steps);
     if (width > 1 && inProject && (open.length || sessions.length)) return { waitsFor: PROJECT_FOLDER_NEXT };
     const slot = template.steps[0]?.agentId ? waitForSlot(db, { projectId }, cardRunGate(this.store, next.id)) : null;
-    if (slot) return { waitsFor: SLOT_WAIT_TEXT[slot] };
+    if (slot) return { waitsFor: SLOT_WAIT_TEXT[slot], inLine: true };
     const flow = this.store.claimQueueCard(projectId, next.id, template.id, { together: width > 1, ownFolder: !inProject && queueGivesOwnFolder(this.store, projectId, template.id, width) });
     passSlotTurn(db, projectId, flow.id);
     const grant = currentDeadlineStop(this.store, projectId);
@@ -791,12 +796,12 @@ export class ProjectQueueEngine {
     return 'claimed';
   }
 
-  /** The program that would work on this card first. A choice that cannot start says so when it is its turn. */
-  private firstProvider(template: Workflow, cardId: string): AgentPreset['kind'] | null {
+  /** The program that would work on this card first, and where. A choice that cannot start says so when it is its turn. */
+  private firstAgent(template: Workflow, cardId: string): { preset: AgentPreset; columnId: string } | null {
     const index = template.steps.findIndex(step => step.agentId);
     try {
       const agentId = index < 0 ? null : agentForStep(this.store, template, index, cardId).agentId;
-      return agentId ? this.store.agent(agentId).kind : null;
+      return agentId ? { preset: this.store.agent(agentId), columnId: template.steps[index]!.columnId } : null;
     } catch { return null; }
   }
 }

@@ -1,11 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, it, vi } from 'vitest';
+import { expect, it, onTestFinished, vi } from 'vitest';
 import { chooseBoardReviewer } from '../../src/main/board-review-service';
+import { setClaudeCommands } from '../../src/main/claude-commands';
 import { holdMemberRun, setDeviceRunLimit } from '../../src/main/device-runs';
+import { RobloxStudio, setProjectStudio } from '../../src/main/roblox-studio';
 import type { ReviewAnswer } from '../../src/shared/design-review';
 import { commit, git, lines, put } from './finished-card';
+import { studioStandIn } from './roblox-studio-stand-in';
 import { teamReviewFixture } from './team-review-fixture';
 import type { TeamWho } from './team-run-fixture';
 
@@ -281,6 +284,26 @@ it('does not try the corrections before a place is free', async () => {
   await new Promise(resolve => setTimeout(resolve, 60));
   expect(f.launches).toEqual([]);
   release();
+  await launched(f);
+  (await asked(f, 2)).answer(fits);
+  await quiet(f);
+});
+
+it('waits with the corrections until Roblox Studio is free', async () => {
+  const f = await fixture(), run = await f.work(larger), { db } = f.own(), outside = studioStandIn([{ id: 'studio-1', name: 'Synthetic Garden', placeId: 4711, mode: 'Edit' }]);
+  const studio = new RobloxStudio(db, { find: () => outside.command, onChange: () => f.automation().advance(), wanted: () => false, backups: '', settle: 0 });
+  onTestFinished(() => studio.dispose());
+  f.own().saveAgent({ ...f.own().agent(f.builder.id), kind: 'claude', args: f.builder.args.slice(0, 1) });
+  setClaudeCommands(db, { projectId: f.projectId, shared: true, allowed: true });
+  setProjectStudio(db, { projectId: f.projectId, shared: true, place: { key: 'place:4711', name: 'Synthetic Garden' } });
+  await studio.look();
+  studio.begin({ id: 'other', projectId: f.projectId, title: 'Tische' });
+  f.ended(run);
+  (await asked(f, 1)).answer(improve);
+  await vi.waitFor(async () => expect(await f.read()).toMatchObject({ next: 'rework' }), { interval: 20 });
+  await new Promise(resolve => setTimeout(resolve, 60));
+  expect(f.launches).toEqual([]);
+  await studio.finish('other');
   await launched(f);
   (await asked(f, 2)).answer(fits);
   await quiet(f);

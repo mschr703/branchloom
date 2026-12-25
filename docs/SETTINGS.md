@@ -30,7 +30,7 @@ Eine Auswahl und ein Schalter gelten sofort. **Speichern** steht nur dort, wo du
 
 ## Rechte
 
-**Codex in Workflows** legt fest, was neue Codex-Schritte in Workflows und der Warteschlange dürfen. Im **Projektmodus** prüft Codex jede Aktion selbst und bleibt in seiner Sandbox. **Voller Zugriff** beginnt erst, wenn du die Warnung gelesen und zugestimmt hast. Der Weg zurück ist ein Klick. Eine laufende Warteschlange muss vorher pausiert sein. **Claude Code in automatischen Läufen** legt fest, ob es dort nur Dateien ändert oder auch Befehle ausführt, zum Beispiel Tests. In eigenen Projekten sind Befehle erlaubt, in Teamprojekten erst nach deiner Wahl, und nur auf diesem Computer. In einem gemeinsamen Projekt steht das unter **Agenten**. Was andere Agenten dürfen, steht in ihrem Profil. Einzelheiten beschreibt [Workflow-Schritte](WORKFLOW_STEPS.md).
+**Codex in Workflows** legt fest, was neue Codex-Schritte in Workflows und der Warteschlange dürfen. Im **Projektmodus** prüft Codex jede Aktion selbst und bleibt in seiner Sandbox. **Voller Zugriff** beginnt erst, wenn du die Warnung gelesen und zugestimmt hast. Der Weg zurück ist ein Klick. Eine laufende Warteschlange muss vorher pausiert sein. **Claude Code in automatischen Läufen** legt fest, ob es dort nur Dateien ändert oder auch Befehle ausführt, zum Beispiel Tests. In eigenen Projekten sind Befehle erlaubt, in Teamprojekten erst nach deiner Wahl, und nur auf diesem Computer. In einem gemeinsamen Projekt steht das unter **Agenten**. Was andere Agenten dürfen, steht in ihrem Profil. Einzelheiten beschreibt [Workflow-Schritte](WORKFLOW_STEPS.md). **Roblox Studio** erscheint darunter, wenn es installiert ist, und wählt das [Spiel, in dem Karten arbeiten](ROBLOX_STUDIO.md).
 
 ## Prüfungen
 

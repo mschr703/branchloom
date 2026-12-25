@@ -7,6 +7,7 @@ export const SLOT_WAIT_TEXT: Record<SlotWaitReason, string> = {
   device: 'Wartet auf einen freien Platz auf diesem Gerät.',
   project: 'Wartet auf einen freien Platz in diesem Projekt.',
   review: 'Wartet, bis die Vorgängerkarte geprüft ist.',
+  studio: 'Wartet auf Roblox Studio.',
 };
 
 export interface MemberRun { workspaceId: string; projectId: string; cardId: string }
@@ -112,13 +113,14 @@ export function slotLine(db: Database.Database): Map<string, SlotWait> {
 
 /** Null means that this work may start now. Otherwise it keeps its place and the reason is returned. */
 export function waitForSlot(db: Database.Database, work: { workflowId: string } | { projectId: string },
-  gate: { capacity: number; runningCount: number; waitsForReview?: boolean }): SlotWaitReason | null {
+  gate: { capacity: number; runningCount: number; waitsForReview?: boolean; studio?: string | null }): SlotWaitReason | null {
   const key = 'workflowId' in work ? work.workflowId : queueKey(work.projectId);
   const line = slotLine(db);
   const limit = deviceRunLimit(db);
   let reason: SlotWaitReason | null = null;
   if (gate.waitsForReview) reason = 'review';
   else if (gate.runningCount >= gate.capacity) reason = 'project';
+  else if (gate.studio) reason = 'studio';
   else if (limit !== null) {
     let ahead = 0;
     for (const [other, wait] of line) {

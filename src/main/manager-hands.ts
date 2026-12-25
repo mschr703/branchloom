@@ -13,6 +13,7 @@ import { managerCardAgent } from './manager-card-agent';
 import type { CardDraft } from './manager-watch-look';
 import type { Judged, WatchResult } from './manager-watch-store';
 import { hasCommit, queueUsesOwnFolder, queueWidth } from './queue-width';
+import { studioWait, usesStudio } from './roblox-studio';
 import type { StudioStore } from './store';
 import { oneShotRuns, stuckRuns } from './stuck-runs';
 import { limitWait, programLimitedUntil } from './usage-limit-wait';
@@ -131,7 +132,8 @@ export class ManagerHands {
     if (kind === 'card' && this.queueTakes(cardId)) { this.start(cardId); return { run: null }; }
     const retry = kind === 'restart' && !points ? this.queueRetry(this.store.session(sessionId!)) : null, before = this.store.latestSession(cardId);
     const own = before ? before.worktreePath !== null : this.ownFolder(cardId);
-    if (!this.room(projectId, own) || this.limited(before?.agentId ?? managerCardAgent(this.store, cardId))) return null;
+    const agentId = before?.agentId ?? managerCardAgent(this.store, cardId);
+    if (!this.room(projectId, own) || this.limited(agentId) || this.studioTaken(cardId, agentId)) return null;
     if (kind === 'card') return { run: this.start(cardId) };
     if (points) return { run: this.access.complete(cardId, points).id };
     if (retry) {
@@ -148,6 +150,9 @@ export class ManagerHands {
     return placeFree(this.store, projectId) && !(busy && (!own || this.store.projectQueue(projectId).state === 'running' && queueWidth(this.store, projectId).cards === 1));
   }
   private limited(agentId: string | null): boolean { return agentId !== null && programLimitedUntil(this.store.db, this.store.agent(agentId).kind, this.now()) !== null; }
+  private studioTaken(cardId: string, agentId: string | null): boolean {
+    return agentId !== null && usesStudio(this.store, cardId, this.store.agent(agentId)) && studioWait(this.store.db, this.store.card(cardId).projectId) !== null;
+  }
   private queueTakes(cardId: string): boolean {
     const card = this.store.card(cardId);
     return this.store.projectQueue(card.projectId).state === 'running' && isTodoColumn(this.store.column(card.columnId));

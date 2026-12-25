@@ -1,0 +1,32 @@
+# Roblox Studio
+
+Karten mit Claude Code können direkt in dem Spiel arbeiten, das in Roblox Studio offen ist: Skripte lesen und ändern, Teile bauen, das Testspiel starten, die Ausgabe lesen und den Bildschirm ansehen. Es braucht kein Rojo und keine Dateien im Projektordner. Branchloom nutzt dafür den MCP-Server, den [Roblox Studio mitbringt](https://create.roblox.com/docs/studio/mcp).
+
+## Einrichten
+
+1. Öffne dein Spiel in Roblox Studio. Es muss schon einmal gespeichert sein, bei Roblox oder als Datei auf dem Computer. Sonst gibt es keine Fassung zum Zurückholen.
+2. Schalte in Studio unter **Assistent → „…“ → Einstellungen → MCP-Server** den Punkt **Studio als MCP-Server aktivieren** ein. Auf Englisch heißt er **Enable Studio as MCP server**.
+3. Wähle in Branchloom unter **Einstellungen → Rechte → Roblox Studio** das Spiel für dieses Projekt. In einem Teamprojekt steht die Auswahl unter **Agenten**.
+
+Die Einstellung erscheint nur, wenn Roblox Studio auf dem Computer installiert ist. Sie braucht darüber **Dateien und Befehle** bei [Claude Code in automatischen Läufen](WORKFLOW_STEPS.md#rechte-von-claude-code). Beides gilt je Projekt und nur auf diesem Computer. Im Team wählt jedes Mitglied selbst.
+
+## Was beim Start passiert
+
+- **Nacheinander.** Es gibt ein Studio, also arbeitet immer nur eine Karte darin. Die anderen zeigen **Wartet auf Roblox Studio**. An der Karte lässt sich unter den Startoptionen **In Roblox Studio arbeiten** ausschalten, dann läuft sie neben anderen und ändert nichts im Spiel.
+- **Nur dieses Spiel.** Branchloom legt das Spiel fest, der Agent kann kein anderes ansprechen. Ist es nicht offen, zweimal offen oder läuft gerade das Testspiel, wartet die Karte in der Warteschlange. Ein direkter Start nennt den Grund.
+- **Vorher speichern.** Vor der ersten Änderung speichert Branchloom eine Fassung mit dem Titel der Karte und danach noch eine. Liegt das Spiel bei Roblox, geht es in Studio über den Versionsverlauf zurück. Liegt es als Datei auf dem Computer, schreibt Studio in diese Datei, und Branchloom legt von der Fassung vor der Karte eine Kopie an, höchstens 20 je Projekt. Wo sie liegt, steht im Bericht. Gelingt das Speichern nicht, ändert der Agent nichts.
+- **Selbst testen.** Der Startauftrag bittet den Agenten, das Testspiel zu starten, die Ausgabe zu lesen, Fehler zu beheben und das Testspiel zu beenden.
+- **Bericht.** Am Ende des Verlaufs steht, welche Skripte geändert wurden, wie oft getestet wurde und ob der Stand danach gespeichert ist.
+
+## Was gesperrt bleibt
+
+Branchloom gibt eine feste Liste von Werkzeugen weiter. Nicht dabei sind Veröffentlichen, Hochladen, das Öffnen und Schließen von Spielen und Rechte des Roblox-Kontos. Neue Werkzeuge einer späteren Studio-Version bleiben zu, bis Branchloom sie kennt. Andere MCP-Server aus der eigenen Claude-Konfiguration sind in diesem Lauf nicht verbunden.
+
+`execute_luau` führt Code mit den Rechten eines Studio-Plugins aus. Auf Teamkarten prüft Claude Code deshalb jeden Aufruf einzeln. Diese Prüfung ist ein Modell und keine Sandbox.
+
+## Grenzen
+
+- Nur Claude Code arbeitet in Studio, und nur in automatischen Läufen. Codex und Läufe im Terminal bekommen die Verbindung nicht.
+- Änderungen im Spiel stehen nicht im Git-Vergleich der Karte. Sie erscheinen in Studio und im Bericht des Laufs.
+- Einzelne Karten lassen sich nicht getrennt zurücknehmen, wenn nach ihnen schon andere im Spiel gearbeitet haben. Versionsverlauf und Kopie stellen immer das ganze Spiel wieder her.
+- Schließt jemand Studio während eines Laufs, sagt der Agent das im Abschlussbericht. Nach einem Neustart von Branchloom beginnt die Karte neu.

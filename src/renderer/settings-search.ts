@@ -71,6 +71,7 @@ function entries(source: SettingsSource): Entry[] {
     ...local ? [
       add('codexRights', project('codexRights'), w.codexRights, 'project', { section: 'rights', target: '.project-agent-rights' }),
       add('claudeCommands', language => claudeCommandPhrases.speak(language)('Claude Code in automatischen Läufen'), w.claudeCommands, 'project', { section: 'rights', target: '.claude-command-settings' }),
+      add('robloxStudio', () => 'Roblox Studio', w.robloxStudio, 'device', { section: 'rights', target: '.roblox-studio-settings' }),
       add('reviewRoute', language => `${projectSettingsCopy[language].directRuns}: ${projectSettingsCopy[language].reviewTarget}`, w.reviewRoute, 'project', { section: 'checks', target: '.project-direct-review-route' }),
       add('cardTest', language => `${cardTestText.text(language, 'Test nach der Arbeit')}: ${cardTestText.text(language, 'Testbefehl')}`, w.cardTest, 'project', { section: 'checks', target: '.card-test-settings' }),
       add('designCheck', language => designCheckText.text(language, 'Designprüfung'), w.designCheck, 'project', { section: 'checks', target: '.project-design-check' }),
@@ -87,6 +88,7 @@ function entries(source: SettingsSource): Entry[] {
       add('members', general('teamTitle'), w.members, 'team', { section: 'team' }),
       add('teamManager', general('agentsTitle'), w.teamManager, 'team', { section: 'agents' }),
       add('claudeCommands', language => claudeCommandPhrases.speak(language)('Claude Code in automatischen Läufen'), w.claudeCommands, 'device', { section: 'agents', target: '.claude-command-settings' }),
+      add('robloxStudio', () => 'Roblox Studio', w.robloxStudio, 'device', { section: 'agents', target: '.roblox-studio-settings' }),
       add('managerEffort', own('managerEffort'), w.effort, 'project', { view: 'agents' }),
       add('teamWorkflows', general('workflowsTitle'), w.teamWorkflows, 'team', { section: 'workflows' }),
       add('columns', own('columns'), w.columns, 'team', { view: 'board' }),

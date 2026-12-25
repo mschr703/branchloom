@@ -7,6 +7,7 @@ import type { CardStart } from './cli';
 import { cardDesignCase, designCheckSettings, designDecisionFor } from './design-check';
 import { correctionsAfterReview, latestReview, reviewRoles, type DesignReviews, type ReviewFacts } from './design-reviews';
 import { deviceRunCount, deviceRunLimit, heldReviews } from './device-runs';
+import { studioWait, usesStudio } from './roblox-studio';
 import type { FinishedWork } from './finished-work';
 import { integrationEvidence } from './integration-evidence';
 import { projectRunCapacity } from './parallel-runs';
@@ -277,9 +278,20 @@ export class DesignAutomation {
     return points.filter(({ kind }) => kind === 'test' ? settings.testReview !== 'off' : mode !== 'off' && !declined);
   }
 
+  /** Whether corrections of a card would go on if Roblox Studio were free. */
+  waitsForStudio(): boolean {
+    return [...this.open].some(([cardId, stage]) => !stage.running && this.studioTaken(cardId, stage));
+  }
+
+  /** Only corrections work in Roblox Studio. */
+  private studioTaken(cardId: string, stage: Stage): boolean {
+    const session = stage.kind === 'rework' ? this.builder(cardId)?.session : null;
+    return Boolean(session) && usesStudio(this.store, cardId, this.store.agent(session!.agentId)) && studioWait(this.store.db, session!.projectId) !== null;
+  }
+
   private begin(cardId: string, stage: Stage): void {
     const { projectId } = this.store.card(cardId);
-    if (!placeFree(this.store, projectId)) return;
+    if (!placeFree(this.store, projectId) || this.studioTaken(cardId, stage)) return;
     stage.running = true;
     if (stage.kind === 'rework') {
       // The points stay on the card with their button. Nobody is waiting for an error message here.

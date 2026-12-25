@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { expect, it, onTestFinished } from 'vitest';
 import { createCardCriterion } from '../../src/main/card-acceptance';
 import { MEMBER_COMMANDS_NOTE, setClaudeCommands } from '../../src/main/claude-commands';
+import { setProjectStudio, studioNote } from '../../src/main/roblox-studio';
 import { decideDesignGuide } from '../../src/main/design-guide';
 import { StudioStore } from '../../src/main/store';
 import { previewMemberStart } from '../../src/main/team-start-preview';
@@ -99,4 +100,10 @@ it('shows the words about commands only when this computer allows them for the p
   expect(await text({ readOnly: true })).not.toContain(MEMBER_COMMANDS_NOTE);
   // It is only about Claude Code.
   expect((await f.preview())!.text).not.toContain(MEMBER_COMMANDS_NOTE);
+  // The game that the person at this computer chose is named in the same way.
+  expect(await text()).not.toContain('Roblox');
+  setProjectStudio(f.device.db, { projectId: f.projectId, shared: true, place: { key: 'place:4711', name: 'Synthetic Garden' } });
+  expect(await text()).toContain(studioNote('Synthetic Garden'));
+  expect(await text({ readOnly: true })).not.toContain('Roblox');
+  expect((await f.preview())!.text).not.toContain('Roblox');
 });

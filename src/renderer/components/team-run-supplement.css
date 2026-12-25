@@ -35,4 +35,4 @@
   line-height: 1.45;
 }
 label.run-supplement-choice input[type=checkbox] { width: 16px; height: 16px; margin: 2px 0; flex: none; }
-.claude-command-choice small { display: block; margin-top: 2px; color: var(--muted); }
+:is(.claude-command-choice, .card-studio-choice) small { display: block; margin-top: 2px; color: var(--muted); }

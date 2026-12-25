@@ -242,7 +242,7 @@ import { reviewedWorkflows } from './workflow-card-review';
 import { directWorkflowLinks, linkWorkflowCards } from './workflow-card-link';
 import { approveCardDependency, cardRunGate, setCardRunDependencies, setProjectRunCapacity } from './parallel-runs';
 import { cardWaits, changeCardWait } from './card-waits';
-import { holdMemberRun, setDeviceRunLimit, workingAgentCount } from './device-runs';
+import { holdMemberRun, setDeviceRunLimit, slotLine, workingAgentCount } from './device-runs';
 import { removeAgent, restoreAgent } from './agent-removal';
 import { KeepAwake, setKeepAwake } from './keep-awake';
 import { keptAgents } from '../shared/agent-removal';
@@ -281,6 +281,9 @@ import { agentBrowserSteps } from './agent-browser-steps';
 import { projectCodexWorkflowAccess, setProjectCodexWorkflowAccess } from './project-agent-rights';
 import { claudeCommands, setClaudeCommands } from './claude-commands';
 import { worksAlone } from '../shared/agent-run-rights';
+import { cardStudio, memberUsesStudio, RobloxStudio, setCardStudio, setProjectStudio } from './roblox-studio';
+import { type MemberStudio, RobloxStudioBridge } from './roblox-studio-bridge';
+import { chosenStudio } from './roblox-studio-client';
 import { queueOutlook } from './queue-outlook';
 import { queueStartPreview, startReviewedProjectQueue } from './queue-start-review';
 import { AgentBrowserBridge } from './agent-browser-bridge';
@@ -635,8 +638,17 @@ function installIpc(): void {
     if (window && !window.isDestroyed()) window.webContents.send('studio:session-event', event);
     eventNotices.changed();
   };
+  const robloxStudio = new RobloxStudio(db.db, { find: () => chosenStudio(app.isPackaged ? undefined : process.env.BRANCHLOOM_DEV_ROBLOX_STUDIO), onChange: () => placeFree(),
+    wanted: () => designAutomation.waitsForStudio() || [...slotLine(db.db).values()].some(wait => wait.reason === 'studio'), backups: join(userDataDirectory, 'roblox-copies') });
+  const studioBridge = new RobloxStudioBridge(robloxStudio);
+  void studioBridge.start().catch(error => console.error('[Branchloom] optional bridge to Roblox Studio unavailable', error));
+  app.once('before-quit', () => { studioBridge.close(); robloxStudio.dispose(); });
   /** Nobody sits at the terminal when a column starts the agent. */
   const ownWay = (agentId: string) => worksAlone(db.agent(agentId)) ? { mode: 'one-shot' as const } : {};
+  /** A person starts this card now, so it does not wait in a line until Studio has answered. */
+  const askStudio = async (cardId: string) => {
+    if (cardStudio(db.db, { projectId: db.card(cardId).projectId, cardId }).uses) await robloxStudio.look(10_000);
+  };
   runner = new SessionRunner(db, (event: SessionEvent) => {
     if (window && !window.isDestroyed()) window.webContents.send('studio:session-event', event);
     if (event.type === 'state') eventNotices.changed();
@@ -652,7 +664,7 @@ function installIpc(): void {
     queueEngine.onSessionFinished(session);
     if (waits) showLimitChange(session);
     else if (session.state === 'failed') eventNotices.changed();
-  }, agentCardMetadataBridge, agentBrowserBridge, undefined, teamAgentBridge, designProofCollector, () => placeFree());
+  }, agentCardMetadataBridge, agentBrowserBridge, undefined, teamAgentBridge, designProofCollector, () => placeFree(), studioBridge);
   teamLocalService.setAgentStarter((cardId, agentId) => runner!.start({ cardId, agentId, useWorktree: true, ...ownWay(agentId) }));
   workflowEngine = new WorkflowEngine(db, runner, () => net.isOnline());
   app.prependOnceListener('before-quit', () => workflowEngine.rounds.dispose());
@@ -1165,8 +1177,15 @@ function installIpc(): void {
     const key = `${input.workspaceId}:${input.projectId}:${input.cardId}`;
     if (memberWorkerControllers.has(key)) throw new Error('A local team worker is already running on this card.');
     const { agent, effort } = memberRunAgent(correction?.localOnly ? null : db.agent(input.agentId), input);
+    const inStudio = agent !== null && !correction && memberUsesStudio(db.db, input, agent, input.readOnly);
+    if (inStudio) {
+      await robloxStudio.look(10_000);
+      if (memberWorkerControllers.has(key)) throw new Error('A local team worker is already running on this card.');
+    }
     if (cloudAccounts.changingSession) throw new Error('Das Konto wird gerade aktualisiert. Bitte versuche es erneut.');
     const release = holdMemberRun(db.db, { workspaceId: input.workspaceId, projectId: input.projectId, cardId: input.cardId }, agent !== null);
+    let studio: MemberStudio | undefined;
+    try { studio = inStudio ? studioBridge.member(input.projectId) : undefined; } catch (error) { release(); throw error; }
     memberWorkerControllers.set(key, controller);
     // Whoever corrects points of a review goes on with a result the chat already knows.
     const own = !correction && !follow && (!rework || rework.answer !== undefined);
@@ -1192,7 +1211,7 @@ function installIpc(): void {
         onStartPackage: (run, receipt) => recordLocalTeamStart(db, run, receipt),
         ...(selected && { repository:selected.repo }),
         ...(!selected && input.allowSupplements === true && { allowSupplements: true, supplements }),
-        ...(input.readOnly === true && { readOnly: true as const }), commands: claudeCommands(db.db, input.projectId).allowed,
+        ...(input.readOnly === true && { readOnly: true as const }), commands: claudeCommands(db.db, input.projectId).allowed, studio,
         workflowStep: input.workflowStep,
         designProofCollector: selected ? undefined : designProofCollector,
         checkoutSession: { memberId: actor.memberId, assertCurrent },
@@ -1217,6 +1236,8 @@ function installIpc(): void {
       if (own && !input.readOnly && said !== 'question') ended = result;
       return result;
     } finally {
+      // The run gives it back itself. This is for one that never came that far.
+      await studio?.finish().catch(() => null);
       memberWorkerControllers.delete(key); release();
       if (ended) teamReviewAutomation.finished(input, ended);
       placeFree();
@@ -1702,7 +1723,8 @@ function installIpc(): void {
   bind('taskRevisionHistory', (input: Parameters<StudioAPI['taskRevisionHistory']>[0]) => taskRevisionHistory(db, input));
   bind('cardConversation', (input: Parameters<StudioAPI['cardConversation']>[0]) => cardConversation(db, runner, input));
   bind('createConversationCard', (input: Parameters<StudioAPI['createConversationCard']>[0]) => createConversationCard(db, input));
-  bind('sendCardMessage', (input: Parameters<StudioAPI['sendCardMessage']>[0]) => {
+  bind('sendCardMessage', async (input: Parameters<StudioAPI['sendCardMessage']>[0]) => {
+    await askStudio(input.cardId);
     if (!runner) throw new Error('Agent runner is unavailable');
     return sendCardMessage(db, runner, input);
   });
@@ -1726,6 +1748,22 @@ function installIpc(): void {
   bind('setProjectCodexWorkflowAccess', (input: Parameters<StudioAPI['setProjectCodexWorkflowAccess']>[0]) => setProjectCodexWorkflowAccess(db, input));
   bind('claudeCommands', (projectId: string) => claudeCommands(db.db, projectId));
   bind('setClaudeCommands', (input: Parameters<StudioAPI['setClaudeCommands']>[0]) => setClaudeCommands(db.db, input));
+  bind('projectStudio', async ({ projectId, look }: Parameters<StudioAPI['projectStudio']>[0]) => {
+    if (look === true) await robloxStudio.look();
+    return robloxStudio.project(projectId);
+  });
+  bind('setProjectStudio', (input: Parameters<StudioAPI['setProjectStudio']>[0]) => {
+    setProjectStudio(db.db, input);
+    // Cards that waited for the other game, or for Studio at all, may start now.
+    placeFree();
+    return robloxStudio.project(input.projectId);
+  });
+  bind('cardStudio', (input: Parameters<StudioAPI['cardStudio']>[0]) => cardStudio(db.db, input));
+  bind('setCardStudio', (input: Parameters<StudioAPI['setCardStudio']>[0]) => {
+    const saved = setCardStudio(db.db, input);
+    placeFree();
+    return saved;
+  });
   bind('agentBrowserAvailable', () => agentBrowserBridge?.available === true);
   bind('agentPreviewLaunch', ({ cardId, agentId }: Parameters<StudioAPI['agentPreviewLaunch']>[0]) =>
     agentBrowserBridge?.reviewPreview(cardId, agentId) ?? null);
@@ -1805,7 +1843,7 @@ function installIpc(): void {
   bind('saveManagerWatch', (input: Parameters<StudioAPI['saveManagerWatch']>[0]) => managerWatch.save(input));
   bind('stopManagerWatch', (projectId: string) => managerWatch.stop(projectId));
   bind('lookManagerWatch', (input: Parameters<StudioAPI['lookManagerWatch']>[0]) => { void managerWatch.look(input); return managerWatch.overview(input.projectId); });
-  bind('startManagerCard', (cardId: string) => managerWatch.startCard(cardId));
+  bind('startManagerCard', async (cardId: string) => { await askStudio(cardId); managerWatch.startCard(cardId); });
   bind('readManagerWatch', (input: Parameters<StudioAPI['readManagerWatch']>[0]) => managerWatch.read(input));
   bind('cardWatchCheck', (cardId: string) => cardWatchCheck(db, cardId));
   bind('createCardCriterion', (input: Parameters<StudioAPI['createCardCriterion']>[0]) => createCardCriterion(db, input));
@@ -1871,9 +1909,10 @@ function installIpc(): void {
   bind('addCardContextReference', (input: Parameters<StudioAPI['addCardContextReference']>[0]) => addCardContextReference(db, input));
   bind('previewCardContextReference', (input: Parameters<StudioAPI['previewCardContextReference']>[0]) => previewCardContextReference(db, input));
   bind('removeCardContextReference', (input: Parameters<StudioAPI['removeCardContextReference']>[0]) => removeCardContextReference(db, input));
-  bind('moveCard', (input: Parameters<StudioAPI['moveCard']>[0]) => {
-    const before = db.card(input.id);
+  bind('moveCard', async (input: Parameters<StudioAPI['moveCard']>[0]) => {
     const column = db.column(input.columnId);
+    if (agentForEntry(db, input.id, column)) await askStudio(input.id);
+    const before = db.card(input.id);
     const autoAgentId = agentForEntry(db, before.id, column);
     const useWorktree = Boolean(autoAgentId) && startsInOwnFolder(db, before.id);
     if (autoAgentId) {
@@ -1985,6 +2024,7 @@ function installIpc(): void {
   });
   const startCard = async ({ cardId, agentId, model, effort, prompt, mode, useWorktree, memory, previewApproval, leaveOut, withoutCode }: Parameters<StudioAPI['startSession']>[0]) => {
     await leftoverMonitor?.refresh(cardId);
+    if (mode === 'one-shot') await askStudio(cardId);
     assertPredecessorCode(db, cardId, useWorktree === true, withoutCode);
     if (useWorktree === true) await prepareCardFolder(db, cardId);
     const memoryGit = memory === undefined ? undefined : await inspectSelectedCardMemory(db, cardId, useWorktree === true, memory);
@@ -1997,8 +2037,10 @@ function installIpc(): void {
   bind('resumeCodexSession', async (input: { sessionId: string; picker?: boolean }) => {
     await leftoverMonitor?.assertGone(input.sessionId);
     // A one-shot run goes on as the next run of its workflow step and never in a terminal.
-    if (db.session(input.sessionId).codexEphemeral && limitWait(db.db, input.sessionId))
+    if (db.session(input.sessionId).codexEphemeral && limitWait(db.db, input.sessionId)) {
+      await askStudio(db.session(input.sessionId).cardId);
       return continueLimitedRun(db, { workflows: workflowEngine, queue: queueEngine }, input.sessionId, 'person');
+    }
     return runner && continueCodexSession(db, runner, input);
   });
   bind('endLeftoverProcess', async (input: Parameters<StudioAPI['endLeftoverProcess']>[0]) => {
@@ -2264,7 +2306,10 @@ function installIpc(): void {
   app.once('before-quit', () => { projectPlanningService.dispose(); boardReviewService.dispose(); });
   const roles = new CustomRoles(db, teamRemoteClient);
   const designChecks = new DesignChecks(db, designReviews, designAutomation, cardTests);
-  bind('designCheck', (input: DesignCheckRequest) => designChecks.handle(input));
+  bind('designCheck', async (input: DesignCheckRequest) => {
+    if (input.action === 'rework') await askStudio(input.cardId);
+    return designChecks.handle(input);
+  });
   bind('teamCardCheck', (input: Parameters<StudioAPI['teamCardCheck']>[0]) => teamReviewAutomation.handle(input));
   bind('boardReviews', (input: Parameters<StudioAPI['boardReviews']>[0]) => boardReviewService.handle(input));
   bind('teamExtensions', (input: Parameters<StudioAPI['teamExtensions']>[0]) => desktopTeamExtensions(teamRemoteClient, input));

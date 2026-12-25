@@ -1,3 +1,4 @@
+import { STUDIO_SERVER } from '../shared/roblox-studio';
 import { codexTokenUsage, type CodexTokenUsage, type RunReceipt, type RunWorkCounts } from '../shared/usage';
 import type { CodexEventBatch } from './codex-observed-events';
 import type { CodexUsageLimit } from './codex-usage-limit';
@@ -36,6 +37,15 @@ function resultText(content: unknown): string {
   if (typeof content === 'string') return content;
   return Array.isArray(content) ? content.map(part => fields(part)?.type === 'text' && typeof part.text === 'string' ? part.text : '').join('') : '';
 }
+
+const studioTool = (name: string) => name.startsWith(`mcp__${STUDIO_SERVER}__`) ? name.slice(STUDIO_SERVER.length + 7) : null;
+const studioWords: Partial<Record<string, string>> = { script_read: 'Skript lesen', multi_edit: 'Skript ändern', script_search: 'Skripte suchen', script_grep: 'Skripte durchsuchen',
+  search_game_tree: 'Spiel durchsuchen', inspect_instance: 'Objekt ansehen', execute_luau: 'Luau ausführen', get_console_output: 'Ausgabe lesen', screen_capture: 'Bild ansehen',
+  video_capture: 'Video aufnehmen', character_navigation: 'Figur bewegen', user_keyboard_input: 'Tasten drücken', user_mouse_input: 'Maus bewegen', start_stop_play: 'Testspiel',
+  get_studio_state: 'Zustand ansehen', get_best_practices: 'Anleitung lesen', list_roblox_skills: 'Anleitungen suchen', get_roblox_skill: 'Anleitung lesen', http_get: 'Anleitung lesen',
+  search_asset: 'Modelle suchen', insert_asset: 'Modell einfügen', generate_mesh: 'Modell erzeugen', generate_procedural_model: 'Modell erzeugen', generate_material: 'Material erzeugen',
+  generate_texture: 'Textur erzeugen', generate_scene: 'Szene erzeugen', segment_mesh: 'Modell zerlegen', wait_job_finished: 'Auf das Ergebnis warten' };
+const named = (name: string) => { const tool = studioTool(name); return tool === null ? name : `Roblox Studio, ${studioWords[tool] ?? tool}`; };
 
 /** Decodes the event stream of one `claude -p`. Lines that are no events stay readable, as from a version without the stream. */
 export class ClaudeJsonlOutput {
@@ -193,6 +203,8 @@ export class ClaudeJsonlOutput {
       this.calls.set(part.id, name);
     }
     this.changed = true;
+    // Claude Code only looks up its own tools here.
+    if (name === 'ToolSearch') return '';
     if (COMMANDS.has(name)) {
       this.work.commands++;
       return `> ${lines(String(input.command ?? '').slice(0, 2_000))}\r\n`;
@@ -207,6 +219,11 @@ export class ClaudeJsonlOutput {
     }
     this.work.tools++;
     if (name === 'WebSearch') return `Websuche gestartet: ${label(input.query, 'Suchanfrage')}\r\n`;
+    const inStudio = studioTool(name);
+    if (inStudio) {
+      const about = input.file_path ?? input.target_file, act = inStudio === 'start_stop_play' ? `Testspiel ${Object.values(input).includes(true) ? 'starten' : 'beenden'}` : studioWords[inStudio] ?? inStudio;
+      return `Roblox Studio, ${act}${about === undefined ? '' : `: ${label(about, '')}`}\r\n`;
+    }
     const server = /^mcp__(.+?)__(.+)$/.exec(name);
     if (server) return `MCP-Aufruf gestartet: ${server[1]}/${server[2]}\r\n`;
     const about = input.file_path ?? input.pattern ?? input.path ?? input.url;
@@ -225,7 +242,7 @@ export class ClaudeJsonlOutput {
       if (text) display += lines(text) + '\r\n';
       const failed = this.refused.has(String(part.tool_use_id)) ? 'abgelehnt' : 'fehlgeschlagen';
       if (command) display += part.is_error === true ? `Befehl ${failed}.\r\n` : 'Befehl beendet.\r\n';
-      else if (part.is_error === true) display += `${name ?? 'Werkzeug'} ${failed}.\r\n`;
+      else if (part.is_error === true) display += `${name === undefined ? 'Werkzeug' : named(name)} ${failed}.\r\n`;
     }
     return display;
   }

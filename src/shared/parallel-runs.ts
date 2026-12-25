@@ -40,6 +40,8 @@ export interface CardRunGate {
   canStart: boolean;
   /** Runs on this computer across all projects. A null limit means that none was set. */
   device?: { limit: number | null; running: number };
+  /** Why a start in Roblox Studio has to wait. Only set when it was asked for such a start. */
+  studio?: string | null;
   /** Nothing but a free slot is missing. */
   waitsForSlot?: boolean;
   /** A person already asked for the start. It begins with the next free place. */
@@ -55,4 +57,6 @@ export interface ReserveCardSessionInput {
   codexThreadId?: string | null;
   /** One run of codex exec. Branchloom keeps its result, and nobody opens its conversation by hand. */
   codexEphemeral?: boolean;
+  /** The run works in Roblox Studio. */
+  studio?: boolean;
 }

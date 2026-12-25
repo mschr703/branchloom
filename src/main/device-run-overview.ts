@@ -8,6 +8,7 @@ import { wireframeStartBlockReason } from './card-wireframe-gate';
 import { knownLeftovers, programName } from './leftover-processes';
 import { occupiedSessions, pendingExits } from './local-session-occupancy';
 import { cardRunGate, projectRunCapacity } from './parallel-runs';
+import { studioWait } from './roblox-studio';
 import { queueMissingCode, queueMissingCodeText, WAITING_GIT_INTEGRATION } from './queue-git-dependencies';
 import { queueWidth } from './queue-width';
 import type { StudioStore } from './store';
@@ -70,7 +71,7 @@ function waitingCards(store: StudioStore, flow: Workflow, projectName: string): 
       cardId: card.id, title: card.title, detail: null, position: null, since: wait?.since ?? null, behind: 0 };
     const serial = !step?.parallel && (index > 0 || progress.some(item => item.state === 'running'));
     if (serial) return [{ ...entry, reason: 'step', since: null }];
-    if (wait) return [{ ...entry, reason: wait.reason }];
+    if (wait) return [{ ...entry, reason: wait.reason, detail: wait.reason === 'studio' ? studioWait(store.db, flow.projectId) : null }];
     const detail = wireframeStartBlockReason(store, card.id) ?? cardRunGate(store, card.id).blockers.join(' ');
     // Between two steps nothing is missing. The next start follows by itself.
     return detail ? [{ ...entry, reason: 'prerequisite', detail }] : [];
@@ -88,7 +89,7 @@ function waitingQueue(store: StudioStore, projectId: string, projectName: string
   const retry = store.queueLaunchRetry(projectId);
   const entry = { id: `queue:${projectId}`, kind: 'queue' as const, projectId, projectName, workflowId: null, cardId: next.id, title: next.title,
     detail: null, position: null, since: wait?.since ?? null, behind: Math.max(0, store.queueCandidates(projectId, 20).length - 1) };
-  if (wait) return { ...entry, reason: wait.reason };
+  if (wait) return { ...entry, reason: wait.reason, detail: wait.reason === 'studio' ? studioWait(store.db, projectId) : null };
   if (retry) return { ...entry, reason: 'retry', detail: queue.pauseReason };
   if (!free) return queue.pauseReason === WAITING_GIT_INTEGRATION ? { ...entry, reason: 'integration', detail: queue.pauseReason }
     : { ...entry, reason: 'prerequisite', detail: cardRunGate(store, next.id).blockers.join(' ') || queueMissingCode(store, next.id, queue.templateWorkflowId).map(queueMissingCodeText).join(' ') };

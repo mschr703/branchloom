@@ -59,7 +59,7 @@ describe('activity data', () => {
   });
 
   it.each([['device', 'Wartet auf Platz', 'Wartet auf einen freien Platz auf diesem Gerät'],
-    ['review', 'Wartet', 'Wartet auf die Prüfung der Vorgängerkarte']] as const)('does not call a route running while it waits: %s', (slotWait, statusLabel, detail) => {
+    ['studio', 'Wartet auf Platz', 'Wartet auf Roblox Studio'], ['review', 'Wartet', 'Wartet auf die Prüfung der Vorgängerkarte']] as const)('does not call a route running while it waits: %s', (slotWait, statusLabel, detail) => {
     const waiting = { ...snapshot.workflows[0]!, state: 'running' as const, pauseReason: undefined, slotWait };
     const item = activityItems({ ...snapshot, workflows: [waiting] }, Date.parse(t1)).find((row) => row.id === waiting.id)!;
     expect(item).toMatchObject({ status: 'idle', statusLabel, detail });

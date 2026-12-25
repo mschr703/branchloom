@@ -1,0 +1,261 @@
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, it, onTestFinished, vi } from 'vitest';
+import { removeFolder } from '../../src/main/remove-folder';
+import { RobloxStudio, setProjectStudio, studioPlace } from '../../src/main/roblox-studio';
+import { StudioStore } from '../../src/main/store';
+import { studioStandIn, type StandInPlace } from './roblox-studio-stand-in';
+
+const garden = { key: 'place:4711', name: 'Synthetic Garden' }, harbor = { key: 'file:Harbor.rbxlx', name: 'Harbor.rbxlx' };
+
+function fixture(studios?: StandInPlace[], more: Partial<ConstructorParameters<typeof RobloxStudio>[1]> = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-roblox-studio-'));
+  onTestFinished(() => removeFolder(root));
+  const path = join(root, 'garden');
+  mkdirSync(path);
+  const store = new StudioStore(join(root, 'studio.sqlite'));
+  onTestFinished(() => store.close());
+  const project = store.createProject({ name: 'Garden', path }), other = store.createProject({ name: 'Other', path: root });
+  const outside = studioStandIn(studios), onChange = vi.fn();
+  let wanted = false;
+  const studio = new RobloxStudio(store.db, { find: () => outside.command, onChange, wanted: () => wanted, backups: join(root, 'backups'), pause: 40, settle: 0, ...more });
+  onTestFinished(() => studio.dispose());
+  return { root, store, project, other, outside, studio, onChange, want: (next: boolean) => { wanted = next; } };
+}
+const choose = (f: ReturnType<typeof fixture>, place: { key: string; name: string } | null = garden) => setProjectStudio(f.store.db, { projectId: f.project.id, shared: false, place });
+const text = (answer: { content: Array<{ text?: string }> }) => answer.content.map(part => part.text).join('\n');
+
+it('remembers the game of a project, for the team apart from the own one', () => {
+  const f = fixture();
+  expect(studioPlace(f.store.db, f.project.id)).toBeNull();
+  choose(f);
+  expect(studioPlace(f.store.db, f.project.id)).toEqual(garden);
+  expect(studioPlace(f.store.db, f.other.id)).toBeNull();
+  for (const wrong of [null, {}, { projectId: f.project.id, shared: false, place: { key: '', name: 'x' } }, { projectId: f.project.id, shared: false, place: { key: 'place:1' } }, { projectId: f.project.id, place: null }])
+    expect(() => setProjectStudio(f.store.db, wrong as never)).toThrow('Invalid');
+  expect(() => setProjectStudio(f.store.db, { projectId: f.project.id, shared: true, place: garden })).toThrow('gehört inzwischen');
+  f.store.db.pragma('foreign_keys = OFF');
+  f.store.db.prepare("INSERT INTO team_projects (project_id, workspace_id, added_at) VALUES (?, 'w', '2026-01-01')").run(f.project.id);
+  expect(studioPlace(f.store.db, f.project.id)).toBeNull();
+});
+
+it('names the open games and says what a card waits for', async () => {
+  const f = fixture();
+  f.outside.change({ studios: [{ id: 'a', name: 'Synthetic Garden', placeId: 4711, mode: 'Edit' }, { id: 'b', name: 'Place1', placeId: 0, persistedToCloud: false },
+    // A moment after opening, Studio only knows the file.
+    { id: 'c', name: null, file: 'Harbor.rbxlx', mode: 'Edit', persistedToCloud: false }] });
+  choose(f);
+  expect(f.studio.project(f.project.id).state).toBe('checking');
+  await f.studio.look();
+  expect(f.studio.project(f.project.id)).toEqual({ projectId: f.project.id, shared: false, place: garden, state: 'ready',
+    open: [{ ...garden, saved: true }, { key: 'name:Place1', name: 'Place1', saved: false }, { key: 'file:Harbor.rbxlx', name: 'Harbor.rbxlx', saved: true }] });
+  expect(f.studio.wait(f.project.id)).toBeNull();
+  // Without a game the project does not use Studio at all.
+  expect(f.studio.wait(f.other.id)).toBeNull();
+  f.outside.change({ studios: [{ id: 'a', name: 'Synthetic Garden', placeId: 4711, mode: 'Play' }] });
+  await f.studio.look();
+  expect(f.studio.wait(f.project.id)).toContain('läuft gerade das Spiel');
+  f.outside.change({ studios: [{ id: 'b', name: 'Another game', placeId: 12, mode: 'Edit' }] });
+  await f.studio.look();
+  expect(f.studio.wait(f.project.id)).toContain('„Synthetic Garden“ ist in Roblox Studio nicht offen');
+  f.outside.change({ studios: [] });
+  await f.studio.look();
+  expect(f.studio.wait(f.project.id)).toContain('Öffne „Synthetic Garden“ in Roblox Studio');
+});
+
+it('waits until a fresh connection names every open game', async () => {
+  const f = fixture([{ id: 'other', name: 'Private game', placeId: 12, mode: 'Edit' }, { id: 'right', name: 'Synthetic Garden', placeId: 4711, mode: 'Edit' }], { settle: 10_000 });
+  choose(f);
+  f.outside.change({ shows: [0, 1, 2] });
+  await f.studio.look();
+  expect(f.studio.project(f.project.id)).toMatchObject({ state: 'ready', open: [{ name: 'Private game' }, { name: 'Synthetic Garden' }] });
+});
+
+it.each([['a list without the frame', [{ id: 'x', name: 'Old', placeId: '4711' }], 'ready'], ['only names, as older versions say it', { studios: [{ id: 'x', name: 'Synthetic Garden' }] }, 'elsewhere'], ['nothing readable', 'No studios', 'closed']])(
+  'reads %s', async (_name, raw, state) => {
+    const f = fixture();
+    choose(f);
+    f.outside.change({ raw });
+    await f.studio.look();
+    expect(f.studio.project(f.project.id).state).toBe(state);
+  });
+
+it('says so when Studio is not there', async () => {
+  const f = fixture();
+  choose(f);
+  for (const [found, words] of [['missing', 'nicht installiert'], ['unsupported', 'nur für Windows und macOS']] as const) {
+    const studio = new RobloxStudio(f.store.db, { find: () => found, onChange: () => {}, wanted: () => false, backups: f.root, settle: 0 });
+    await studio.look();
+    expect(studio.project(f.project.id).state).toBe(found);
+    expect(studio.wait(f.project.id)).toContain(words);
+  }
+});
+
+it('looks again while a card waits, wakes it once the game is open and then stops looking', async () => {
+  const f = fixture([]);
+  choose(f);
+  f.want(true);
+  expect(f.studio.wait(f.project.id)).toContain('wird geprüft');
+  await vi.waitFor(() => expect(f.studio.project(f.project.id).state).toBe('closed'), { interval: 10 });
+  const before = f.onChange.mock.calls.length;
+  f.outside.change({ studios: [{ id: 'a', name: 'Synthetic Garden', placeId: 4711, mode: 'Edit' }] });
+  await vi.waitFor(() => expect(f.onChange.mock.calls.length).toBeGreaterThan(before), { interval: 10 });
+  expect(f.studio.wait(f.project.id)).toBeNull();
+});
+
+it('gives Studio to one run at a time', async () => {
+  const f = fixture();
+  choose(f);
+  await f.studio.look();
+  f.studio.begin({ id: 'run-1', projectId: f.project.id, title: 'Tische' });
+  expect(f.studio.wait(f.project.id)).toContain('arbeitet gerade „Tische“');
+  expect(() => f.studio.begin({ id: 'run-2', projectId: f.project.id, title: 'Theke' })).toThrow('arbeitet gerade „Tische“');
+  await expect(f.studio.call('run-2', 'execute_luau', {})).rejects.toThrow('has ended');
+  f.onChange.mockClear();
+  await f.studio.finish('run-1');
+  expect(f.onChange).toHaveBeenCalled();
+  f.studio.begin({ id: 'run-2', projectId: f.project.id, title: 'Theke' });
+  await expect(f.studio.call('run-1', 'execute_luau', {})).rejects.toThrow('has ended');
+});
+
+it('offers only tools that work in this game and takes the choice of the window away from the agent', async () => {
+  const f = fixture([{ id: 'other', name: 'Private game', placeId: 12, mode: 'Edit' }, { id: 'right', name: 'Synthetic Garden', placeId: 4711, mode: 'Edit' }]);
+  choose(f);
+  await f.studio.look();
+  f.studio.begin({ id: 'run-1', projectId: f.project.id, title: 'Tische' });
+  const tools = await f.studio.tools('run-1');
+  expect(tools.map(tool => tool.name)).toEqual(['script_read', 'multi_edit', 'execute_luau', 'start_stop_play', 'get_console_output']);
+  expect(JSON.stringify(tools)).not.toContain('studio_id');
+  // Without this mark the agent sees only names and spends its first round on loading them.
+  expect(tools.filter(tool => tool._meta?.['anthropic/alwaysLoad'] !== true).map(tool => tool.name)).toEqual([]);
+  expect(text(await f.studio.call('run-1', 'multi_edit', { file_path: 'game.ServerScriptService.Main', studio_id: 'other' }))).toContain('Synthetic Garden');
+  expect(f.outside.read().calls.every(call => call.arguments.studio_id === 'right')).toBe(true);
+  for (const name of ['close_place', 'open_place', 'upload_image', 'something_new', 'save_place', 'list_roblox_studios'])
+    expect(await f.studio.call('run-1', name, {})).toMatchObject({ isError: true });
+  expect(f.outside.calls()).toEqual(['save_place', 'multi_edit']);
+});
+
+it('saves a version before the first change and after the last one, but not for reading', async () => {
+  const f = fixture();
+  choose(f);
+  await f.studio.look();
+  f.studio.begin({ id: 'reads', projectId: f.project.id, title: 'Lesen' });
+  await f.studio.call('reads', 'script_read', { target_file: 'game.X' });
+  expect(await f.studio.finish('reads')).toBeNull();
+  expect(f.outside.calls()).toEqual(['script_read']);
+  f.outside.change({ calls: [] });
+  f.studio.begin({ id: 'writes', projectId: f.project.id, title: 'Tische' });
+  await Promise.all([f.studio.call('writes', 'multi_edit', { file_path: 'game.ServerScriptService.Main' }), f.studio.call('writes', 'multi_edit', { file_path: 'game.ServerScriptService.Seats' })]);
+  await f.studio.call('writes', 'execute_luau', { code: 'x' });
+  await f.studio.call('writes', 'start_stop_play', { is_start: true });
+  // The agent forgot to stop the game.
+  const summary = await f.studio.finish('writes');
+  expect(f.outside.calls()).toEqual(['save_place', 'multi_edit', 'multi_edit', 'execute_luau', 'start_stop_play', 'start_stop_play', 'save_place']);
+  const saves = f.outside.read().calls.filter(call => call.name === 'save_place').map(call => call.arguments.notes);
+  expect(saves).toEqual(['Branchloom: vor „Tische“', 'Branchloom: nach „Tische“']);
+  expect(f.outside.read().studios[0]!.mode).toBe('Edit');
+  expect(summary).toEqual({ place: 'Synthetic Garden', scripts: ['game.ServerScriptService.Main', 'game.ServerScriptService.Seats'], plays: 1, backup: null, saved: true, playing: false });
+});
+
+it('changes nothing when the version before could not be saved', async () => {
+  const f = fixture();
+  choose(f);
+  await f.studio.look();
+  f.outside.change({ save: 'NeedsUserAction' });
+  f.studio.begin({ id: 'run', projectId: f.project.id, title: 'Tische' });
+  const refused = await f.studio.call('run', 'multi_edit', { file_path: 'game.X' });
+  expect(refused.isError).toBe(true);
+  expect(text(refused)).toContain('NeedsUserAction: This place was never saved.');
+  expect(f.outside.calls()).toEqual(['save_place']);
+  // The person saved it in between.
+  f.outside.change({ save: 'NotNeeded' });
+  expect((await f.studio.call('run', 'multi_edit', { file_path: 'game.X' })).isError).toBe(false);
+});
+
+it('leaves a game alone that nothing could bring back', async () => {
+  const f = fixture([{ id: 'a', name: 'Place1', mode: 'Edit', persistedToCloud: false }]);
+  choose(f, { key: 'name:Place1', name: 'Place1' });
+  await f.studio.look();
+  f.studio.begin({ id: 'run', projectId: f.project.id, title: 'Tische' });
+  const refused = await f.studio.call('run', 'multi_edit', { file_path: 'game.X' });
+  expect(refused.isError).toBe(true);
+  expect(text(refused)).toContain('never been saved');
+  expect(f.outside.calls()).toEqual([]);
+  expect(await f.studio.finish('run')).toBeNull();
+});
+
+it('never guesses between two windows with the same game', async () => {
+  const f = fixture([{ id: 'a', name: 'Synthetic Garden', placeId: 4711, mode: 'Edit' }]);
+  choose(f);
+  await f.studio.look();
+  f.studio.begin({ id: 'run', projectId: f.project.id, title: 'Tische' });
+  f.outside.change({ studios: ['a', 'b'].map(id => ({ id, name: 'Synthetic Garden', placeId: 4711, mode: 'Edit' })) });
+  await f.studio.look();
+  const refused = await f.studio.call('run', 'multi_edit', { file_path: 'game.X' });
+  expect(text(refused)).toContain('open twice');
+  expect(f.outside.calls()).toEqual([]);
+  await f.studio.finish('run');
+  expect(f.studio.project(f.project.id)).toMatchObject({ state: 'twice', open: [{ name: 'Synthetic Garden' }] });
+  expect(f.studio.wait(f.project.id)).toBe('„Synthetic Garden“ ist in Roblox Studio zweimal offen. Schließe eines der Fenster.');
+});
+
+it('knows without asking anybody that there is no Studio on this computer', () => {
+  const f = fixture([], { find: () => 'missing' });
+  expect(f.studio.project(f.project.id).state).toBe('missing');
+  choose(f);
+  expect(f.studio.wait(f.project.id)).toBe('Roblox Studio ist auf diesem Computer nicht installiert.');
+});
+
+it.each(['Saved', 'NotNeeded'])('keeps a copy of a game that lies in a file (%s)', async save => {
+  const f = fixture(), path = join(f.root, 'Harbor.rbxlx');
+  writeFileSync(path, 'before');
+  f.outside.change({ studios: [{ id: 'a', name: 'Harbor.rbxlx', file: 'Harbor.rbxlx', path, mode: 'Edit', persistedToCloud: false }], save });
+  choose(f, harbor);
+  await f.studio.look();
+  f.studio.begin({ id: 'run', projectId: f.project.id, title: 'Tische' });
+  await f.studio.call('run', 'multi_edit', { file_path: 'game.X' });
+  writeFileSync(path, 'after');
+  const summary = await f.studio.finish('run');
+  expect(summary).toMatchObject({ saved: true, backup: expect.stringMatching(/\.rbxlx$/) });
+  expect(readFileSync(summary!.backup!, 'utf8')).toBe('before');
+  expect(readdirSync(join(f.root, 'backups', f.project.id))).toHaveLength(1);
+});
+
+it.each([['Studio does not say where it lies', undefined], ['it is gone', 'gone']])('changes nothing in a file it could not copy because %s', async (_name, path) => {
+  const f = fixture([{ id: 'a', name: 'Harbor.rbxlx', file: 'Harbor.rbxlx', path: path && join(tmpdir(), 'branchloom-no-such-folder', path), mode: 'Edit', persistedToCloud: false }]);
+  choose(f, harbor);
+  await f.studio.look();
+  f.studio.begin({ id: 'run', projectId: f.project.id, title: 'Tische' });
+  const refused = await f.studio.call('run', 'multi_edit', { file_path: 'game.X' });
+  expect(refused.isError).toBe(true);
+  expect(text(refused)).toContain('nothing was changed');
+  expect(f.outside.calls()).toEqual(['save_place']);
+});
+
+it('stops as soon as another game is open in that window', async () => {
+  const f = fixture();
+  choose(f);
+  await f.studio.look();
+  f.studio.begin({ id: 'run', projectId: f.project.id, title: 'Tische' });
+  await f.studio.call('run', 'multi_edit', { file_path: 'game.X' });
+  f.outside.change({ studios: [{ id: 'studio-1', name: 'Private game', placeId: 12, mode: 'Edit' }], calls: [] });
+  await vi.waitFor(async () => expect(text(await f.studio.call('run', 'multi_edit', { file_path: 'game.X' }))).toContain('is not open'), { interval: 100 });
+  f.outside.change({ calls: [] });
+  expect(await f.studio.finish('run')).toMatchObject({ saved: false });
+  expect(f.outside.calls()).toEqual([]);
+});
+
+it('frees Studio even when it no longer answers', async () => {
+  const f = fixture();
+  choose(f);
+  await f.studio.look();
+  f.studio.begin({ id: 'run', projectId: f.project.id, title: 'Tische' });
+  await f.studio.call('run', 'multi_edit', { file_path: 'game.X' });
+  f.outside.change({ silent: ['get_console_output', 'save_place'] });
+  const hanging = f.studio.call('run', 'get_console_output', {});
+  const ended = f.studio.finish('run', 100);
+  await expect(hanging).resolves.toMatchObject({ isError: true });
+  expect(await ended).toMatchObject({ saved: false });
+  expect(f.studio.wait(f.project.id)).toBeNull();
+});

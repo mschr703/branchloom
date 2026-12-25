@@ -28,6 +28,8 @@ import type { CodexWorkflowAccessMode } from '../shared/project-agent-rights';
 import { claudeRunArgs, runRights } from '../shared/agent-run-rights';
 import { refuseDuringSetup } from '../shared/claude-setup';
 import { claudeCommands, commandAgent, COMMANDS_NOTE, SHARED_COMMANDS_NOTE, sharedFoldersNote, withoutPush } from './claude-commands';
+import { studioNote, studioPlace, studioReport, usesStudio } from './roblox-studio';
+import { NO_STUDIO_ACCESS, type RobloxStudioBridge } from './roblox-studio-bridge';
 import type { CodexUsageLimit } from './codex-usage-limit';
 import { ClaudeJsonlOutput, claudeStreamArgs, streamsClaude } from './claude-jsonl';
 import { CODEX_PATCH_INCOMPLETE, CodexJsonlOutput } from './codex-jsonl';
@@ -254,6 +256,7 @@ export class SessionRunner {
     private readonly proofs?: DesignProofCollector,
     /** After the process and its Git capture have ended, also for a requested stop. */
     private readonly onReleased?: (sessionId: string) => void,
+    private readonly studioBridge?: RobloxStudioBridge | null,
   ) {}
 
   private checkoutKey(path: string): string {
@@ -354,7 +357,8 @@ export class SessionRunner {
     const browserInstructions = input.previewApproval !== undefined
       ? this.browserBridge!.requirePreview(card.id, agent.id, input.previewApproval)
       : withoutHelpers ? '' : this.browserBridge?.instructions(card.projectId) ?? '';
-    const context = { memory, shared, sharedLaunch, directTask, designContext, componentContext, commands };
+    const studio = commands && usesStudio(this.store, card.id, agent) ? studioPlace(this.store.db, card.projectId) : null;
+    const context = { memory, shared, sharedLaunch, directTask, designContext, componentContext, commands, studio };
     if (!hasText) {
       // An empty task opens the program without a word. Its card still must not name credentials.
       assertSafeModelContext([{ field: 'Kartentitel', text: card.title }, { field: 'Kartenbeschreibung', text: card.description }]);
@@ -382,7 +386,7 @@ export class SessionRunner {
     // Cards of a team agreement already pass their notes on through it.
     const request = shared || input.readOnly ? '' : leavesFinalMessage(agent.kind, input.mode) ? handoffRequests.message
       : metadataInstructions ? handoffRequests.tool : '';
-    const tools: StartPart = { id: 'tools', text: (metadataInstructions + browserInstructions + proofInstructions + (onlyReads ? `\n\n${readOnlyNote}` : commands ? `\n\n${commands.shared ? SHARED_COMMANDS_NOTE : COMMANDS_NOTE}${sharedFoldersNote(input.useWorktree === true ? sharedFolders(this.store, card.id, project.path) : [])}` : '')
+    const tools: StartPart = { id: 'tools', text: (metadataInstructions + browserInstructions + proofInstructions + (onlyReads ? `\n\n${readOnlyNote}` : commands ? `\n\n${commands.shared ? SHARED_COMMANDS_NOTE : COMMANDS_NOTE}${sharedFoldersNote(input.useWorktree === true ? sharedFolders(this.store, card.id, project.path) : [])}` : '') + (studio ? `\n\n${studioNote(studio.name)}` : '')
       + (request && `\n\n${request}`)).trim() };
     // A hint for new 3D files is worth less than anything else in the text.
     const hint = input.readOnly || input.previewApproval ? '' : resultModelHint([card.title, card.description, ownTask, input.stage?.instruction].join('\n'));
@@ -421,13 +425,13 @@ export class SessionRunner {
     if (!launcher) throw new Error(`Agent executable or supported Node shim not found: ${agent.command}`);
     if (input.conversation && (!['codex', 'claude'].includes(agent.kind) || input.mode !== 'one-shot' || input.readOnly)) throw new Error('Only a one-shot run of Codex or Claude Code keeps its conversation.');
     const start = this.compose(input, card, agent, onlyReads);
-    const { memory, shared, sharedLaunch, directTask, designContext, componentContext, commands } = start;
+    const { memory, shared, sharedLaunch, directTask, designContext, componentContext, commands, studio } = start;
     const goesOn = Boolean(input.conversation?.id) && !input.conversation!.changed;
     const { characters, parts, left, surplus } = goesOn ? { characters: 0, parts: [], left: [], surplus: 0 } : start;
     refuseSurplus(surplus);
     const prompt = goesOn ? CONTINUE_MESSAGE : input.conversation?.id ? CHANGED_TASK + start.text : start.text;
     const taskRevision = prompt && !goesOn && !input.readOnly && !left.some((part) => part.id === 'description') ? currentTaskRevision(this.store, card.id) : null;
-    const preflight = cardRunGate(this.store, card.id, input.useWorktree === true ? undefined : null);
+    const preflight = cardRunGate(this.store, card.id, input.useWorktree === true ? undefined : null, studio !== null);
     if (!preflight.canStart) throw new Error(preflight.blockers[0]!);
     if (input.useWorktree === true && preflight.running.some((row) => !row.worktreePath)) {
       throw new Error('Parallele Kartenläufe brauchen für jede laufende Karte einen eigenen Git-Worktree.');
@@ -440,7 +444,7 @@ export class SessionRunner {
     if (memory?.target) assertMemoryCheckout(memory.target, worktree?.cwd ?? project.path, runGit.head);
     const codexNarrow = onlyReads && agent.kind === 'codex' ? codexWithoutHelpers(launcher, input.mode === 'one-shot' ? null : agent.args, worktree?.cwd ?? project.path) : [];
     const row = reserveCardSession(this.store, { cardId: card.id, agentId, worktreePath: worktree?.path,
-      codexEphemeral: input.mode === 'one-shot' && (agent.kind === 'codex' || Boolean(input.conversation)) });
+      codexEphemeral: input.mode === 'one-shot' && (agent.kind === 'codex' || Boolean(input.conversation)), studio: studio !== null });
     let finalFile: { directory: string; path: string } | null = null;
     try {
       if (prompt) {
@@ -461,6 +465,7 @@ export class SessionRunner {
     let metadataEnv: Record<string, string> = {};
     let browserEnv: Record<string, string> = {};
     let teamEnv = NO_TEAM_AGENT_ACCESS;
+    let studioEnv = NO_STUDIO_ACCESS;
     try {
       if (shared && this.teamBridge && !input.readOnly) {
         const link = this.store.db.prepare('SELECT workspace_id AS workspaceId FROM team_projects WHERE project_id = ?')
@@ -473,6 +478,10 @@ export class SessionRunner {
           read: async () => readLocalCoordination(this.store, scope),
           post: async (message) => postLocalCoordination(this.store, { ...scope, ...message }) });
       }
+      if (studio) {
+        if (!this.studioBridge) throw new Error('Die Verbindung zu Roblox Studio ist nicht verfügbar. Starte Branchloom neu.');
+        studioEnv = this.studioBridge.begin({ id: row.id, projectId: project.id, title: card.title });
+      }
       metadataEnv = withoutHelpers ? {} : this.metadataBridge?.environment(row.id, directTask) ?? {};
       browserEnv = withoutHelpers ? {} : this.browserBridge?.environment(row.id, input.previewApproval) ?? {};
       const codexAccess = input.mode === 'one-shot' && agent.kind === 'codex'
@@ -481,13 +490,14 @@ export class SessionRunner {
         ...(teamEnv.BRANCHLOOM_TEAM_URL && agent.kind === 'codex' ? teamCodexArgs(teamEnv) : []),
         ...(onlyReads && !finalFile
           ? buildAgentArgs(readOnlyAgent(agent), prompt, input.mode ?? 'interactive', undefined, launchOverrides, undefined, false, input.conversation)
-          : buildAgentArgs(commands ? commandAgent(agent, commands, this.store.worktreeBase, { links: worktree ? sharedFolders(this.store, card.id, project.path) : [] }) : agent, prompt, input.mode ?? 'interactive', finalFile?.path, launchOverrides, codexAccess, withoutHelpers, input.conversation))];
+          : buildAgentArgs(commands ? commandAgent(agent, commands, this.store.worktreeBase, { studio: studio !== null, links: worktree ? sharedFolders(this.store, card.id, project.path) : [] }) : agent, prompt, input.mode ?? 'interactive', finalFile?.path, launchOverrides, codexAccess, withoutHelpers, input.conversation))];
       // A terminal on Windows would only end with the number 206.
       refuseSurplus(commandLineSurplus(launcher.executable, args));
     } catch (error) {
       this.metadataBridge?.revoke(row.id);
       this.browserBridge?.revoke(row.id);
       this.teamBridge?.revoke(row.id);
+      void this.studioBridge?.finish(row.id);
       this.readAndClearFinalMessage(row.id);
       recordUnstartedSession(this.store, row.id);
       throw error;
@@ -502,7 +512,7 @@ export class SessionRunner {
     try {
       const options = {
         cwd: worktree?.cwd ?? project.path,
-        env: { ...process.env, BRANCHLOOM_DESIGN_SCREENSHOT: proofPath, BRANCHLOOM_CARD_METADATA_URL: '', BRANCHLOOM_CARD_METADATA_TOKEN: '', BRANCHLOOM_AGENT_QUESTION_URL: '', BRANCHLOOM_AGENT_QUESTION_TOKEN: '', BRANCHLOOM_AGENT_BROWSER_URL: '', BRANCHLOOM_AGENT_BROWSER_TOKEN: '', ...metadataEnv, ...browserEnv, ...teamEnv, ...(commands && withoutPush(process.env, worktree?.cwd ?? project.path)), TERM: 'xterm-256color' } as Record<string, string>,
+        env: { ...process.env, BRANCHLOOM_DESIGN_SCREENSHOT: proofPath, BRANCHLOOM_CARD_METADATA_URL: '', BRANCHLOOM_CARD_METADATA_TOKEN: '', BRANCHLOOM_AGENT_QUESTION_URL: '', BRANCHLOOM_AGENT_QUESTION_TOKEN: '', BRANCHLOOM_AGENT_BROWSER_URL: '', BRANCHLOOM_AGENT_BROWSER_TOKEN: '', ...metadataEnv, ...browserEnv, ...teamEnv, ...studioEnv, ...(commands && withoutPush(process.env, worktree?.cwd ?? project.path)), TERM: 'xterm-256color' } as Record<string, string>,
         cols: 100, rows: 30,
         name: 'xterm-256color',
       };
@@ -517,6 +527,7 @@ export class SessionRunner {
       this.metadataBridge?.revoke(row.id);
       this.browserBridge?.revoke(row.id);
       this.teamBridge?.revoke(row.id);
+      void this.studioBridge?.finish(row.id);
       this.readAndClearFinalMessage(row.id);
       this.proofs?.finish(row.id, false);
       const failed = !attempted || rejectedBeforeLaunch(error)
@@ -792,6 +803,8 @@ export class SessionRunner {
       // checkout, so its next agent cannot contaminate the exiting run's Git snapshot.
       const finalize = async () => {
         let captured = false;
+        // Its last changes are saved while Git looks at the folder. The next card gets Studio only after that.
+        const studio = this.studioBridge?.finish(row.id).catch(() => null);
         try {
           captured = await this.recordGitResult(this.store, row.id, checkoutPath);
           if (captured && !this.disposed) this.emit({ sessionId: row.id, cardId: row.cardId, type: 'evidence', data: 'Git result recorded' });
@@ -800,6 +813,12 @@ export class SessionRunner {
           try { recordGitCaptureSettled(this.store, row.id, captured); }
           catch { /* Leave the receipt pending and the manual Review gate closed if persistence fails. */ }
           finally { this.endCheckoutCapture(captureKey); this.sessionCheckoutKeys.delete(row.id); }
+        }
+        const inStudio = await studio;
+        if (inStudio && !this.disposed) {
+          const data = `\n[${studioReport(inStudio)}]\n`.replaceAll('\n', '\r\n');
+          this.store.appendOutput(row.id, data);
+          this.emit({ sessionId: row.id, cardId: row.cardId, type: 'output', data });
         }
         if (!this.disposed) {
           const moved = settleDirectAutoReview(this.store, row.id);

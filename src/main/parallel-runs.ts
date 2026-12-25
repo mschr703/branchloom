@@ -10,6 +10,7 @@ import { planInputBlocker } from './workflow-manual-review';
 import { checkPlanCardInputs } from './workflow-plan-inputs';
 import { teamCoordinationBlocker } from './team-coordination';
 import { knownLeftovers } from './leftover-processes';
+import { studioWait } from './roblox-studio';
 import { correctionRuns } from './manager-action-store';
 import { deviceFullMessage, deviceRunCount, deviceRunLimit, heldReviews, heldStarts } from './device-runs';
 import { pendingReview, PENDING_REVIEW_TEXT } from './pending-reviews';
@@ -234,7 +235,8 @@ export function validateCardRunDependencyAddition(store: StudioStore, childCardI
   }
 }
 
-export function cardRunGate(store: StudioStore, cardId: string, proposedWorktreePath?: string | null): CardRunGate {
+/** `studio`: the start would work in Roblox Studio, which only one run can do at a time. */
+export function cardRunGate(store: StudioStore, cardId: string, proposedWorktreePath?: string | null, studio = false): CardRunGate {
   const card = store.card(cardId);
   const running = store.db.prepare(`SELECT session.id AS session_id, session.card_id, card.title, session.worktree_path, session.state
     FROM ${occupiedSessions} session JOIN cards card ON card.id = session.card_id
@@ -282,6 +284,8 @@ export function cardRunGate(store: StudioStore, cardId: string, proposedWorktree
   if (runningCount >= capacity) slots.push(`Projektkapazität erreicht: ${runningCount} von ${capacity} Plätzen belegt.`);
   const device = { limit: deviceRunLimit(store.db), running: deviceRunCount(store.db) - heldStarts(store.db).filter(item => item.cardId === cardId).length };
   if (device.limit !== null && device.running >= device.limit) slots.push(deviceFullMessage(device.running, device.limit));
+  const studioReason = studio ? studioWait(store.db, card.projectId) : null;
+  if (studioReason) slots.push(studioReason);
   blockers.push(...slots);
   if (proposedWorktreePath !== undefined && (running.some((row) => !row.worktree_path) || (running.length > 0 && !proposedWorktreePath))) blockers.push('Parallele Kartenläufe brauchen für jede laufende Karte einen eigenen Git-Worktree.');
   if (proposedWorktreePath && running.some((row) => row.worktree_path?.toLocaleLowerCase() === proposedWorktreePath.toLocaleLowerCase())) blockers.push('Ein anderer Agent benutzt denselben Worktree.');
@@ -301,7 +305,7 @@ export function cardRunGate(store: StudioStore, cardId: string, proposedWorktree
   return { cardId, projectId: card.projectId, capacity, runningCount,
     running: running.map((row) => ({ cardId: row.card_id, title: row.title, sessionId: row.session_id, worktreePath: row.worktree_path })),
     dependency: depends[0] ?? null, dependencies: depends, blockers, canStart: blockers.length === 0,
-    device, waitsForSlot: slots.length > 0 && blockers.length === slots.length,
+    device, studio: studioReason, waitsForSlot: slots.length > 0 && blockers.length === slots.length,
     waitsForReview: reviews > 0 && blockers.length === slots.length + reviews };
 }
 
@@ -408,7 +412,7 @@ export function approveCardDependency(store: StudioStore, input: { cardId: strin
 /** Last-line reservation for all real CLI launch paths. No PTY is spawned on rejection. */
 export function reserveCardSession(store: StudioStore, input: ReserveCardSessionInput): Session {
   return store.db.transaction(() => {
-    const gate = cardRunGate(store, input.cardId, input.worktreePath ?? null);
+    const gate = cardRunGate(store, input.cardId, input.worktreePath ?? null, input.studio);
     if (!gate.canStart) throw new Error(gate.blockers[0]!);
     // Both direct card starts and resumes use this final reservation, including after a stopped round.
     checkPlanCardInputs(store, input.cardId, !!input.worktreePath);

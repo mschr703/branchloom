@@ -45,9 +45,9 @@ export function sessionStatus(session: Session, interrupted = false): { status: 
 }
 
 function workflowStatus(workflow: Workflow): { status: ActivityStatus; label: string; detail: string } {
-  if (workflow.state === 'running' && workflow.slotWait === 'review') return { status: 'idle', label: 'Wartet', detail: 'Wartet auf die Prüfung der Vorgängerkarte' };
-  if (workflow.state === 'running' && workflow.slotWait) return { status: 'idle', label: 'Wartet auf Platz',
-    detail: workflow.slotWait === 'device' ? 'Wartet auf einen freien Platz auf diesem Gerät' : 'Alle Plätze dieses Projekts sind belegt' };
+  if (workflow.state === 'running' && workflow.slotWait) return { status: 'idle', label: workflow.slotWait === 'review' ? 'Wartet' : 'Wartet auf Platz',
+    detail: { device: 'Wartet auf einen freien Platz auf diesem Gerät', project: 'Alle Plätze dieses Projekts sind belegt', review: 'Wartet auf die Prüfung der Vorgängerkarte',
+      studio: 'Wartet auf Roblox Studio' }[workflow.slotWait] };
   if (workflow.state === 'running') return { status: 'running', label: 'Läuft', detail: `Schritt ${Math.min(workflow.currentStep + 1, workflow.steps.length)} von ${workflow.steps.length}` };
   if (workflow.adoptedAt) return { status: 'finished', label: 'Fertig', detail: 'Mit dem Übernehmen beendet' };
   if (workflow.state === 'done') return { status: 'finished', label: 'Fertig', detail: `${workflow.steps.length} ${workflow.steps.length === 1 ? 'Schritt' : 'Schritte'} abgeschlossen` };

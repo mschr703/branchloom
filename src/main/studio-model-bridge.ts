@@ -1,8 +1,8 @@
 import { spawn } from 'node:child_process';
-import { readFile, realpath, stat } from 'node:fs/promises';
-import { dirname, join, relative } from 'node:path';
+import { dirname } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import type { ModelResults, StudioBinding, StudioTarget } from '../shared/result-models';
+import { findStudio } from './roblox-studio-client';
 import { studioPreviewScript } from './studio-preview-script';
 import { parseStudioModels } from './studio-models';
 
@@ -10,22 +10,11 @@ type Tool = 'list_roblox_studios' | 'get_studio_state' | 'execute_luau';
 type Call = (tool: Tool, args: Record<string, string>) => Promise<string>;
 const offline = () => new Error('Studio unavailable');
 
-// Studio updates this launcher. Read only the version token, never run a shell or use a project path.
-async function executable() {
-  if (process.platform !== 'win32' || !process.env.LOCALAPPDATA) throw offline();
-  const root = join(process.env.LOCALAPPDATA, 'Roblox');
-  const launcher = join(root, 'mcp.bat');
-  if ((await stat(launcher)).size > 8192) throw offline();
-  const version = (await readFile(launcher, 'utf8')).match(/\\Versions\\(version-[0-9a-f]{12,32})\\StudioMCP\.exe"/i)?.[1];
-  if (!version) throw offline();
-  const path = join(root, 'Versions', version, 'StudioMCP.exe');
-  if (relative(await realpath(root), await realpath(path)) !== join('Versions', version, 'StudioMCP.exe')) throw offline();
-  return path;
-}
-
 /** One bounded stdio exchange per discovery or snapshot. No agent prompts, shell, or credentials. */
 async function session<T>(run: (call: Call) => Promise<T>, signal?: AbortSignal): Promise<T> {
-  const command = await executable();
+  const found = process.platform === 'win32' && findStudio();
+  if (typeof found !== 'object') throw offline();
+  const command = found.executable;
   signal?.throwIfAborted();
   const env = Object.fromEntries(['LOCALAPPDATA', 'APPDATA', 'USERPROFILE', 'SystemRoot', 'TEMP', 'TMP']
     .map(key => [key, process.env[key]]));

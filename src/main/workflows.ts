@@ -22,6 +22,7 @@ import { reviewCardWorktree } from './git-worktree';
 import { requireReviewableLaunch } from './board-reviews';
 import { leaveSlotLine, waitForSlot } from './device-runs';
 import { agentForStep, recordStepAgentReplacement } from './card-agent-choice';
+import { usesStudio } from './roblox-studio';
 import { saveCardWork } from './card-work-commit';
 import { cardWorkspace } from './card-workspace';
 import { stepUsesOwnFolder } from '../shared/card-workspace';
@@ -277,6 +278,13 @@ export class WorkflowEngine {
     this.pump(id);
   }
 
+  private startsInStudio(workflow: Workflow, cardId: string): boolean {
+    try {
+      const { agentId } = agentForStep(this.store, workflow, workflow.currentStep, cardId);
+      return agentId !== null && usesStudio(this.store, cardId, this.store.agent(agentId), workflow.steps[workflow.currentStep]!.columnId);
+    } catch { return false; /* The start itself says what is wrong with this agent. */ }
+  }
+
   private pauseAfterError(id: string, error: unknown): void {
     if (error instanceof Error && error.message === staleCardReview) {
       // A late refusal cannot leave a durable approval behind for the revised task.
@@ -349,14 +357,16 @@ export class WorkflowEngine {
         const blocked: string[] = [];
         let launched = false;
         let waitingForPrerequisite = false;
-        for (const next of step.parallel ? pending : pending.slice(0, 1)) {
+        // Only one card at a time gets into Studio. The others of this step do not wait for it.
+        const line = step.parallel ? [false, true].flatMap(studio => pending.filter(row => this.startsInStudio(workflow, row.cardId) === studio)) : pending.slice(0, 1);
+        for (const next of line) {
           const card = this.store.card(next.cardId);
           if (step.agentId && wireframeStartBlockReason(this.store, card.id)) {
             blocked.push(`Karte „${card.title}“ wartet auf die aktuelle Wireframe-Freigabe.`);
             continue;
           }
           const gate = step.agentId || step.parallel
-            ? cardRunGate(this.store, card.id, step.parallel || this.inOwnFolder(workflow, card.id) ? undefined : null) : null;
+            ? cardRunGate(this.store, card.id, step.parallel || this.inOwnFolder(workflow, card.id) ? undefined : null, this.startsInStudio(workflow, card.id)) : null;
           // A missing slot is no error. The route stays on and begins before the card moves.
           if (gate && (gate.canStart || gate.waitsForSlot || gate.waitsForReview || step.parallel)
             && (step.agentId || gate.waitsForReview || gate.runningCount >= gate.capacity) && waitForSlot(this.store.db, { workflowId: id }, gate)) {

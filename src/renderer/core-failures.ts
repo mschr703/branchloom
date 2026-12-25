@@ -3,6 +3,7 @@ import { boardFailure } from './board-failures';
 import { boardMessages } from './board-message-language';
 import { cardMessages } from './components/card-message-language';
 import { queueMessages } from './components/queue-message-language';
+import { studioMessages } from './components/studio-message-language';
 import { conversationFailure, conversationMessages } from './conversation-failures';
 import { deviceFailure, deviceMessages } from './device-failures';
 import { memberResult } from './member-result-failures';
@@ -280,4 +281,4 @@ const revision = {
 export const coreFailures: Failures = { ...preview, ...integration, ...revision, ...memberResult, ...resultHandover, ...memberRun, ...taskTool, ...boardFailure, ...accessFailure, ...conversationFailure, ...whiteboardFailure, ...teamWhiteboardFailure, ...deviceFailure };
 
 /** Failures that come in German only and are not tied to one view, by their German wording. */
-export const coreMessages: Phrases = { ...cardMessages, ...queueMessages, ...boardMessages, ...startMessages, ...toolMessages, ...conversationMessages, ...whiteboardMessages, ...teamWhiteboardMessages, ...deviceMessages };
+export const coreMessages: Phrases = { ...cardMessages, ...queueMessages, ...boardMessages, ...startMessages, ...toolMessages, ...conversationMessages, ...whiteboardMessages, ...teamWhiteboardMessages, ...deviceMessages, ...studioMessages };

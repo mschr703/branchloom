@@ -1,6 +1,7 @@
 import { CardAgentSettings } from './CardAgentChoice';
 import { RunAgentChoice, useRunSettings } from './RunAgentChoice';
 import { claudeSetup } from '../../shared/claude-setup';
+import { CardStudioChoice } from './RobloxStudio';
 import { worksAlone } from '../../shared/agent-run-rights';
 import { PhaseNotice } from './PhaseRules';
 import { failureMessage } from '../failure-message';
@@ -227,6 +228,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
   const [starting, setStarting] = useState(false);
   const [askedToWait, setAskedToWait] = useState<{ cardId: string } & WaitingStart>();
   const [modeChoice, setModeChoice] = useState<{ agentId: string; mode: 'one-shot' | 'interactive' } | null>(null);
+  const [studioChoices, countStudioChoice] = useReducer((count: number) => count + 1, 0);
   const workspace = useCardWorkspace(card, JSON.stringify([snapshot.cardWorkspaces?.[card.id], ...snapshot.sessions.flatMap(item => item.cardId === card.id ? [item.id] : [])]));
   const useWorktree = workspace.own;
   /** Work that is not in the project yet lies in the folder of the card. A run that has to change it must not start anywhere else. */
@@ -407,7 +409,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
     ...(choosesMode ? { mode: startMode } : {}),
     ...(memory ? { memory } : {}),
     ...(ownText && !includeDescription ? { leaveOut: ['description'] } : {}),
-  }, JSON.stringify([card.updatedAt, session?.id, session?.state, contextRevision, snapshot.cardWaits?.[card.id]]), asked);
+  }, JSON.stringify([card.updatedAt, session?.id, session?.state, contextRevision, snapshot.cardWaits?.[card.id], studioChoices]), asked);
   const chooseMemory = useCallback((selection: CardMemorySelection | null) => {
     setMemoryChoice(selection ? { key: memoryKey, selection } : null);
     setMemoryNotice('');
@@ -614,6 +616,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
           onChange={(event) => setModeChoice({ agentId: chosenAgent.id, mode: event.target.value as 'one-shot' | 'interactive' })}>
           <option value="one-shot">{chosenAgent.kind === 'claude' ? t.claudeAlone : t.oneShot}</option><option value="interactive">{chosenAgent.kind === 'claude' ? t.claudeTerminal : t.interactive}</option></select></label>
           <p className="field-help">{startMode === 'one-shot' ? chosenAgent.kind === 'claude' ? t.claudeAloneHint : t.oneShotHint : chosenAgent.kind === 'claude' ? t.claudeTerminalHint : t.interactiveHint}</p></> : null}
+        {alone && startMode === 'one-shot' && <CardStudioChoice projectId={card.projectId} cardId={card.id} language={language} disabled={starting || hasRunningSession || Boolean(card.archivedAt)} onChange={countStudioChoice} />}
         {previewChoice.option}
         <ParallelRunPanel key={`parallel-${card.id}`} card={card} waits={snapshot.cardWaits?.[card.id]} mutate={mutate} onGate={acceptRunGate} />
         {parallelWarning ? <p className="inline-note">{diagnostic(parallelWarning)}</p> : null}

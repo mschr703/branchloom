@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { DesignCheckSettings } from '../../src/shared/design-check';
 import type { PageProblem, ReviewAnswer } from '../../src/shared/design-review';
 import { CardTests } from '../../src/main/card-tests';
@@ -14,7 +14,9 @@ import { ReviewFailure } from '../../src/main/isolated-claude-review';
 import { setProjectRunCapacity } from '../../src/main/parallel-runs';
 import { pendingReview } from '../../src/main/pending-reviews';
 import { phaseRules, setPhaseRules } from '../../src/main/phase-rules';
+import { RobloxStudio, setProjectStudio } from '../../src/main/roblox-studio';
 import { finishedCard, lines, put } from './finished-card';
+import { studioStandIn } from './roblox-studio-stand-in';
 
 vi.mock('../../src/main/cli', () => ({ resolveExecutable: (name: string) => '/trusted/bin/' + name, resolveAgentLauncher: () => null }));
 
@@ -395,6 +397,23 @@ describe('one round of corrections', () => {
     card.store.finishSession(other.id, 'exited', 0);
     automation.advance();
     expect(starts).toHaveLength(1);
+  });
+
+  it('waits with the corrections until Roblox Studio is free', async () => {
+    const { db } = card.store, outside = studioStandIn([{ id: 'studio-1', name: 'Synthetic Garden', placeId: 4711, mode: 'Edit' }]);
+    const studio = new RobloxStudio(db, { find: () => outside.command, onChange: () => automation.advance(), wanted: () => automation.waitsForStudio(), backups: '', settle: 0, pause: 20 });
+    onTestFinished(() => studio.dispose());
+    card.store.saveAgent({ ...card.store.agents()[0]!, kind: 'claude', command: 'claude', args: [] });
+    setProjectStudio(db, { projectId: card.projectId, shared: false, place: { key: 'place:4711', name: 'Synthetic Garden' } });
+    outside.change({ studios: [] });
+    await work(larger()); await started(1);
+    expect(automation.waitsForStudio()).toBe(false);
+    await answered(improve);
+    expect(starts).toEqual([]);
+    expect(await view()).toMatchObject({ next: 'rework', review: { rework: null } });
+    expect(automation.waitsForStudio()).toBe(true);
+    outside.change({ studios: [{ id: 'studio-1', name: 'Synthetic Garden', placeId: 4711, mode: 'Edit' }] });
+    await vi.waitFor(() => expect(starts).toHaveLength(1), { interval: 20 });
   });
 
   it('skips a run that only judged the code and starts like the step of the route did', async () => {

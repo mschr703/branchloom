@@ -51,6 +51,16 @@ describe('the event stream of Claude Code', () => {
       'The beds know their day.', 'Claude Code ist fertig.']);
   });
 
+  it('says in words what the agent does in Roblox Studio', () => {
+    const studio = (id: string, name: string, input: object) => tool(id, `mcp__branchloom_studio__${name}`, input);
+    const { shown } = run(start, says([tool('0', 'ToolSearch', { query: 'select:mcp__branchloom_studio__script_read' }), studio('1', 'script_read', { target_file: 'game.ServerScriptService.Tische' }), studio('2', 'multi_edit', { file_path: 'game.ServerScriptService.Tische' }),
+      studio('3', 'start_stop_play', { is_start: true }), studio('4', 'get_console_output', {}), studio('5', 'screen_capture', {}), studio('6', 'start_stop_play', { is_start: false }),
+      studio('7', 'execute_luau', { code: 'print(1)' }), studio('8', 'insert_asset', {})]), gives('8', 'Not found', true), done());
+    expect(shown.slice(1, -2)).toEqual(['Roblox Studio, Skript lesen: game.ServerScriptService.Tische', 'Roblox Studio, Skript ändern: game.ServerScriptService.Tische',
+      'Roblox Studio, Testspiel starten', 'Roblox Studio, Ausgabe lesen', 'Roblox Studio, Bild ansehen', 'Roblox Studio, Testspiel beenden', 'Roblox Studio, Luau ausführen',
+      'Roblox Studio, Modell einfügen', 'Not found', 'Roblox Studio, Modell einfügen fehlgeschlagen.']);
+  });
+
   it('says when Claude Code refused a command, which is no failure of the command', () => {
     const refused = (id: string, name: string) => ({ type: 'system', subtype: 'permission_denied', tool_name: name, tool_use_id: id, message: 'Reason: Branchloom Push' });
     const { shown } = run(start, says([tool('1', 'Bash', { command: 'git push' })]), refused('1', 'Bash'), gives('1', 'Permission denied. Reason: Branchloom Push', true),

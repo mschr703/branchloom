@@ -259,6 +259,7 @@ const labels = {
   slotDevice: { de: 'Wartet auf einen freien Platz auf diesem Gerät', en: 'Waiting for a free slot on this device', fr: 'Attend une place libre sur cet appareil', 'zh-CN': '等待此设备上的空闲位置', ru: 'Ждёт свободного места на этом устройстве' },
   slotProject: { de: 'Alle Plätze dieses Projekts sind belegt', en: 'All slots of this project are in use', fr: 'Toutes les places de ce projet sont occupées', 'zh-CN': '该项目的位置已全部占用', ru: 'Все места этого проекта заняты' },
   slotReview: { de: 'Wartet auf die Prüfung der Vorgängerkarte', en: 'Waiting for the check of the prerequisite card', fr: 'Attend la vérification de la carte prérequise', 'zh-CN': '等待前置卡片的检查', ru: 'Ждёт проверки предшествующей карточки' },
+  slotStudio: { de: 'Wartet auf Roblox Studio', en: 'Waiting for Roblox Studio', fr: 'Attend Roblox Studio', 'zh-CN': '等待 Roblox Studio', ru: 'Ждёт Roblox Studio' },
   userPause: { de: 'Vom Nutzer pausiert', en: 'Paused by user', fr: 'Mis en pause par l’utilisateur', 'zh-CN': '用户已暂停', ru: 'Приостановлено пользователем' },
   review: { de: 'Prüfung nötig', en: 'Review required', fr: 'Vérification requise', 'zh-CN': '需要检查', ru: 'Нужна проверка' },
   reviewRun: { de: 'Agentenlauf prüfen', en: 'Review agent run', fr: 'Vérifier l’exécution de l’agent', 'zh-CN': '检查智能体运行', ru: 'Проверить запуск агента' },
@@ -327,7 +328,7 @@ const activityLabels = [
   'running', 'waitsForYou', 'interrupted', 'failed', 'stopped', 'finished', 'done', 'startFailed', 'draft', 'design', 'haltpoint',
   'paused', 'review', 'confirm', 'approval', 'noneVisible', 'checkStart', 'notStarted', 'wireframe', 'waiting',
   'userPause', 'reviewRun', 'manual', 'nextStep', 'pauseReason', 'lastRun', 'agentRun', 'card', 'archived',
-  'live', 'withoutRun', 'unknownTime', 'today', 'yesterday', 'slotWait', 'slotDevice', 'slotProject', 'slotReview',
+  'live', 'withoutRun', 'unknownTime', 'today', 'yesterday', 'slotWait', 'slotDevice', 'slotProject', 'slotReview', 'slotStudio',
   'held', 'usageLimit', 'adoptedEnd',
 ] as const;
 const generatedLabels = new Map(activityLabels.map(key => [labels[key].de, key]));

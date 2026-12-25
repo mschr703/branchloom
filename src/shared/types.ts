@@ -589,6 +589,11 @@ export interface StudioAPI {
   setProjectCodexWorkflowAccess(input: import('./project-agent-rights').SetProjectCodexWorkflowAccessInput): Promise<import('./project-agent-rights').ProjectCodexWorkflowAccess>;
   claudeCommands(projectId: string): Promise<import('./project-agent-rights').ClaudeCommands>;
   setClaudeCommands(input: import('./project-agent-rights').SetClaudeCommandsInput): Promise<import('./project-agent-rights').ClaudeCommands>;
+  /** With `look` Roblox Studio is asked first which games are open. That takes a few seconds. */
+  projectStudio(input: { projectId: string; look: boolean }): Promise<import('./roblox-studio').ProjectStudio>;
+  setProjectStudio(input: import('./roblox-studio').SetProjectStudioInput): Promise<import('./roblox-studio').ProjectStudio>;
+  cardStudio(input: import('./roblox-studio').StudioCard): Promise<import('./roblox-studio').CardStudio>;
+  setCardStudio(input: import('./roblox-studio').SetCardStudioInput): Promise<import('./roblox-studio').CardStudio>;
   agentBrowserAvailable(): Promise<boolean>;
   agentPreviewLaunch(input: { cardId: string; agentId: string }): Promise<import('./agent-preview').PreviewLaunch | null>;
   agentPreviewCommand(input: import('./agent-preview').PreviewCommand): Promise<import('./agent-preview').PreviewStatus>;

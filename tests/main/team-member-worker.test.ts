@@ -8,7 +8,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import Database from 'better-sqlite3';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
+import { RobloxStudio, setProjectStudio, studioNote } from '../../src/main/roblox-studio';
+import { RobloxStudioBridge } from '../../src/main/roblox-studio-bridge';
+import { StudioStore } from '../../src/main/store';
 import type { TeamMemberRun } from '../../src/main/team-workspace';
 import type { TeamCardTask } from '../../src/shared/team-card-task';
 import type { TeamCoordinationGroup, TeamRunCoordinationTarget } from '../../src/shared/team-coordination';
@@ -16,6 +19,7 @@ import { interruptedWork, runLocalMemberProcess, runTeamMemberWorker, type TeamM
 import { MemberRunNotes } from '../../src/main/team-member-run-notes';
 import { TeamRemoteAccessDeniedError } from '../../src/main/team-remote-client';
 import { TeamMemberReportOutboxStore } from '../../src/main/team-member-report-outbox';
+import { studioStandIn } from './roblox-studio-stand-in';
 
 // The real count of a Windows command line, also where these tests run on another system.
 const system = vi.hoisted(() => ({ windows: false }));
@@ -156,6 +160,38 @@ it('lets Claude Code run commands only after the person at this computer allowed
     expect(other.prompt).not.toContain(MEMBER_COMMANDS_NOTE);
     expect(other.pushes).toBe(true);
   }
+}, 30_000);
+
+it('lets the run work in Roblox Studio, tells what it changed there and gives Studio back before the team hears of the end', async () => {
+  const f = fixture(), outside = studioStandIn([{ id: 'studio-1', name: 'Synthetic Garden', placeId: 4711, mode: 'Edit' }]), store = new StudioStore(join(f.root, 'studio.sqlite')), { db } = store;
+  const studio = new RobloxStudio(db, { find: () => outside.command, onChange: () => {}, wanted: () => false, backups: f.root, settle: 0 }), bridge = new RobloxStudioBridge(studio);
+  onTestFinished(() => { bridge.close(); studio.dispose(); store.close(); });
+  setProjectStudio(db, { projectId: f.input.projectId, shared: true, place: { key: 'place:4711', name: 'Synthetic Garden' } });
+  await bridge.start();
+  const received = join(f.root, 'received.json'), script = join(f.root, 'synthetic-agent.cjs');
+  writeFileSync(script, `const { BRANCHLOOM_STUDIO_URL: url, BRANCHLOOM_STUDIO_TOKEN: token } = process.env;
+    require('node:fs').writeFileSync(${JSON.stringify(received)}, JSON.stringify({ args: process.argv.slice(2), url }));
+    if (url) void fetch(url, { method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'multi_edit', arguments: { file_path: 'game.ServerScriptService.Seats' } } }) });`);
+  const input = { ...f.input, agent: { ...f.input.agent, kind: 'claude' as const, args: [script] }, remote: f.remote, commands: true }, shown: string[] = [];
+  const work = () => JSON.parse(readFileSync(received, 'utf8')) as { args: string[]; url: string };
+  await studio.look();
+  const held = bridge.member(f.input.projectId);
+  expect(() => bridge.member(f.input.projectId)).toThrow('In Roblox Studio arbeitet gerade eine andere Karte.');
+  const claim = f.remote.claimMemberRun.bind(f.remote), report = f.remote.reportMemberRun.bind(f.remote);
+  f.remote.claimMemberRun = async target => { expect(studio.wait(f.input.projectId)).toBe('In Roblox Studio arbeitet gerade „Build a view“.'); return claim(target); };
+  f.remote.reportMemberRun = async target => { if (target.state !== 'running') expect(studio.wait(f.input.projectId)).toBeNull(); return report(target); };
+  expect(await runTeamMemberWorker({ ...input, studio: held, onEvent: event => { shown.push(event.data); } })).toMatchObject({ state: 'succeeded', reportConfirmed: true });
+  expect(work().args).toContain('--strict-mcp-config');
+  expect(work().args).toContain(join(dirname(f.input.worktreeBase), 'agent-settings', 'claude-commands-team-studio.json'));
+  expect(work().args.at(-1)).toContain(studioNote('Synthetic Garden'));
+  expect(shown.join('')).toContain('Roblox Studio, „Synthetic Garden“: ein Skript geändert (game.ServerScriptService.Seats), nicht im Spiel getestet.');
+  expect(outside.calls()).toEqual(['save_place', 'multi_edit', 'save_place']);
+  // Without it the run knows nothing about Studio.
+  const plain = fixture();
+  expect((await runTeamMemberWorker({ ...input, ...plain.input, agent: input.agent, remote: plain.remote })).state).toBe('succeeded');
+  expect(work().url).toBe('');
+  expect(work().args.join(' ')).not.toMatch(/mcp-config|Roblox/);
 }, 30_000);
 
 it('keeps a run to reading where the column only allows that, and does not believe a changed file', async () => {

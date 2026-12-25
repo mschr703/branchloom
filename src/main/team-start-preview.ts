@@ -4,6 +4,7 @@ import { cardRoleContext } from './custom-roles';
 import { composeStart } from './start-package';
 import { runRights } from '../shared/agent-run-rights';
 import { claudeCommands } from './claude-commands';
+import { memberUsesStudio, studioPlace } from './roblox-studio';
 import type { StudioStore } from './store';
 import type { TeamRemoteClient } from './team-remote-client';
 import { chosenRunKnowledge } from './team-run-knowledge';
@@ -25,9 +26,9 @@ export async function previewMemberStart(store: StudioStore, remote: Pick<TeamRe
   const repository = step ? undefined : await selectedRepository(scope);
   const path = repository ? null : await checkout(scope);
   const text = await chosenRunKnowledge(remote, scope, cardId, knowledge);
-  const agent = store.agent(input.agentId);
+  const agent = store.agent(input.agentId), studio = memberUsesStudio(store.db, input, agent, input.readOnly) ? studioPlace(store.db, projectId)?.name : undefined;
   return { ...composeStart(memberStartParts({ title, description: brief.description, task, ...(repository ? { repository } : { receive: input.allowSupplements }),
     roleContext: cardRoleContext(store, { projectId, team: { workspaceId, expectedMemberId } }, input.agentId, cardId, !step),
     ...(text && { knowledge: { text, count: knowledge.length } }), step, readOnly: input.readOnly, chat: !step && await fromChat(scope),
-    commands: runRights(agent, claudeCommands(store.db, projectId).allowed).type === 'commands', agentKind: agent.kind, ...(path && { folder: { path, ...(brief.base && { at: brief.base }) } }) }), input.leaveOut), attachments: 0 };
+    commands: runRights(agent, claudeCommands(store.db, projectId).allowed).type === 'commands', studio, agentKind: agent.kind, ...(path && { folder: { path, ...(brief.base && { at: brief.base }) } }) }), input.leaveOut), attachments: 0 };
 }

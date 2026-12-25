@@ -1,0 +1,122 @@
+import { useEffect, useId, useState } from 'react';
+import type { CardStudio, ProjectStudio } from '../../shared/roblox-studio';
+import { failureText } from '../failure-text';
+import type { LanguagePreference } from '../language';
+import { shownFailure } from '../phrase-book';
+import { robloxStudioPhrases } from './roblox-studio-language';
+import { SettingGroup, SettingRow, SettingSaved } from './SettingRows';
+
+type Speak = ReturnType<typeof robloxStudioPhrases.speak>;
+
+function situation(t: Speak, { place, state, open }: ProjectStudio): string {
+  if (state === 'missing') return t('Roblox Studio ist auf diesem Computer nicht installiert.');
+  if (state === 'unsupported') return t('Roblox Studio gibt es nur für Windows und macOS.');
+  if (state === 'checking') return t('Die Verbindung wird geprüft …');
+  if (!open.length) return t('Öffne dein Spiel in Roblox Studio. Schalte dort unter Assistent, „…“, Einstellungen, MCP-Server „Studio als MCP-Server aktivieren“ ein.');
+  if (!place) return open.some(({ saved }) => saved) ? t('Wähle das Spiel, in dem die Karten arbeiten.')
+    : t('Speichere dein Spiel in Studio zuerst, bei Roblox oder als Datei. Nur dann gibt es eine Fassung zum Zurückholen.');
+  if (state === 'busy') return t('Gerade arbeitet eine Karte in Studio.');
+  if (state === 'twice') return t('Dieses Spiel ist in Studio zweimal offen. Schließe eines der Fenster.');
+  if (state === 'playing') return t('In Studio läuft gerade das Testspiel. Karten warten, bis es beendet ist.');
+  if (state === 'ready') return t('Verbunden. Du siehst in Studio live, was der Agent baut.');
+  return t('Dieses Spiel ist in Studio nicht offen. Karten warten, bis du es öffnest.');
+}
+
+/** Which open game the cards of a project work in. It stays away where Roblox Studio is not installed. */
+export function RobloxStudioSettings({ projectId, language, allowed }: {
+  projectId: string; language: LanguagePreference;
+  /** Without commands an automatic run gets no tools either. */
+  allowed: boolean;
+}) {
+  const t = robloxStudioPhrases.speak(language), row = useId();
+  const [current, setCurrent] = useState<ProjectStudio | null>(null);
+  const [looking, setLooking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState('');
+  const [again, setAgain] = useState(0);
+
+  useEffect(() => { setCurrent(null); setSaved(false); setError(''); }, [projectId]);
+  useEffect(() => {
+    if (typeof window.studio?.projectStudio !== 'function') return;
+    let active = true;
+    const read = async () => {
+      const known = await window.studio.projectStudio({ projectId, look: false });
+      if (!active) return;
+      setCurrent(known);
+      if (known.state === 'missing' || known.state === 'unsupported') return;
+      setLooking(true);
+      const seen = await window.studio.projectStudio({ projectId, look: true });
+      if (active) setCurrent(seen);
+    };
+    void read().catch((reason: unknown) => { if (active) setError(failureText(reason)); }).finally(() => { if (active) setLooking(false); });
+    return () => { active = false; };
+  }, [projectId, again]);
+  // Somebody comes back from Studio, where a game was opened or the connection turned on.
+  useEffect(() => {
+    const back = () => setAgain(count => count + 1);
+    window.addEventListener('focus', back);
+    return () => window.removeEventListener('focus', back);
+  }, []);
+
+  const { place = null, open = [] } = current ?? {};
+  // A chosen game stays in the list while it is closed.
+  const games = place && !open.some(({ key }) => key === place.key) ? [{ ...place, saved: true }, ...open] : open;
+
+  async function choose(key: string) {
+    const game = games.find(item => item.key === key);
+    if (!current || busy) return;
+    setBusy(true); setSaved(false); setError('');
+    try { setCurrent(await window.studio.setProjectStudio({ projectId, shared: current.shared, place: game ? { key: game.key, name: game.name } : null })); setSaved(true); }
+    catch (reason) { setError(failureText(reason)); }
+    finally { setBusy(false); }
+  }
+
+  if (!current && !error || current && !current.place && (current.state === 'missing' || current.state === 'unsupported')) return null;
+  return <SettingGroup title="Roblox Studio" className="roblox-studio-settings" hint={t('Karten mit Claude Code bauen direkt in deinem offenen Spiel, eine nach der anderen.')}
+    action={<SettingSaved>{saved ? t('Gespeichert') : ''}</SettingSaved>}>
+    {current && <SettingRow label={t('Spiel')} id={row} hint={allowed ? situation(t, current) : t('Dafür braucht Claude Code oben „Dateien und Befehle“.')}>
+      <select aria-labelledby={row} value={place?.key ?? ''} disabled={busy || !allowed} onChange={event => void choose(event.target.value)}>
+        <option value="">{t('Nicht verwenden')}</option>
+        {games.map(({ key, name, saved: kept }) => <option key={key} value={key} disabled={!kept}>{kept ? name : t('{0} (erst speichern)', name)}</option>)}
+      </select>
+    </SettingRow>}
+    {current && allowed && <div className="setting-actions"><button type="button" className="text-button" disabled={looking} onClick={() => setAgain(count => count + 1)}>{t('Erneut suchen')}</button></div>}
+    {error && <p role="alert">{shownFailure(language, error)}</p>}
+  </SettingGroup>;
+}
+
+/** Whether this card works in Studio, right where its agent starts. It only shows where the project uses Studio. `onChange` comes after another choice was kept. */
+export function CardStudioChoice({ projectId, cardId, language, disabled, onChange }: {
+  projectId: string; cardId: string; language: LanguagePreference; disabled: boolean; onChange: (uses: boolean) => void;
+}) {
+  const t = robloxStudioPhrases.speak(language);
+  const [current, setCurrent] = useState<CardStudio | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    setCurrent(null); setError('');
+    if (typeof window.studio?.cardStudio !== 'function') return;
+    void window.studio.cardStudio({ projectId, cardId }).then(value => { if (active) setCurrent(value); })
+      .catch((reason: unknown) => { if (active) setError(failureText(reason)); });
+    return () => { active = false; };
+  }, [projectId, cardId]);
+
+  async function choose(uses: boolean) {
+    if (busy) return;
+    setBusy(true); setError('');
+    try { setCurrent(await window.studio.setCardStudio({ projectId, cardId, uses })); onChange(uses); }
+    catch (reason) { setError(failureText(reason)); }
+    finally { setBusy(false); }
+  }
+
+  return <>
+    {current && current.uses !== null && <label className="run-supplement-choice card-studio-choice">
+      <input type="checkbox" checked={current.uses} disabled={disabled || busy} onChange={event => void choose(event.currentTarget.checked)} />
+      <span>{t('In Roblox Studio arbeiten')}<small>{t('Ohne Haken läuft die Karte neben anderen und ändert nichts im Spiel.')}</small></span>
+    </label>}
+    {error && <p className="inline-error" role="alert">{shownFailure(language, error)}</p>}
+  </>;
+}

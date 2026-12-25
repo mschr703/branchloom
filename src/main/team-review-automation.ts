@@ -7,6 +7,7 @@ import type { ColumnEffort } from '../shared/types';
 import { POINTS_GONE } from './design-automation';
 import { saysDesign } from './design-check';
 import { DEVICE_FULL, deviceRunCount, deviceRunLimit } from './device-runs';
+import { memberUsesStudio, studioWait } from './roblox-studio';
 import type { StudioStore } from './store';
 import type { TeamMemberWorkerResult } from './team-member-worker';
 import type { MemberRework } from './team-rework';
@@ -216,7 +217,7 @@ export class TeamReviewAutomation {
 
   private begin(stage: Stage): void {
     const { db } = this.store, limit = deviceRunLimit(db);
-    if (limit !== null && deviceRunCount(db) >= limit) return;
+    if (limit !== null && deviceRunCount(db) >= limit || this.waitsForStudio(stage)) return;
     stage.running = true;
     const { kind, scope } = stage;
     if (!looks(kind)) { void this.correct(stage).catch(error => this.refused(stage, error)); return; }
@@ -225,6 +226,12 @@ export class TeamReviewAutomation {
       wanted: facts => this.open.get(scope.cardId) === stage && this.wanted(stage, facts), ended: id => this.ended(stage, id) } })
       // Another review of this card is just ending.
       .then(own => { if (!own) this.wait(stage); }, error => this.refused(stage, error));
+  }
+
+  /** Only corrections work in Roblox Studio. */
+  private waitsForStudio({ kind, scope, run }: Stage): boolean {
+    const agent = kind === 'rework' ? this.builder(run) : null;
+    return agent !== null && memberUsesStudio(this.store.db, scope, this.store.agent(agent.agentId)) && studioWait(this.store.db, scope.projectId) !== null;
   }
 
   private wait(stage: Stage, later = 0): void {
