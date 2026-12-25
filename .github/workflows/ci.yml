@@ -4,6 +4,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   # Public-content checks run even for documentation-only changes. Downstream
   # code jobs use this single, fail-closed change-scope decision.
