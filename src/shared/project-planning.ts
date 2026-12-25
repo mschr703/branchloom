@@ -5,21 +5,42 @@ import type { DeviceManagerEffort } from './device-manager';
 import type { IdeaPassage } from './idea-split';
 import type { CardPriority, ColumnEffort } from './types';
 
+/** One call takes at most this many entries and about this much of their text, counted in UTF-8 so that every script weighs alike. */
 export const planningBatchSize = 80;
+export const planningBatchBytes = 240_000;
 export const planningFanIn = 8;
+/** Trello itself accepts 16,384 characters. Of a longer text, only the beginning and the end go along. */
+export const planningTextLimit = 20_000;
+/** What a team server without `planningTexts` sends of each text. */
+export const planningExcerptLimit = 1_600;
 export const planningAreaLimit = 80;
 export const validPlanningArea = (area: unknown): area is string => typeof area === 'string' && !!area &&
   area === area.trim() && area.length <= planningAreaLimit && !/[\x00-\x1f\x7f]/.test(area);
-export const planningBatches = (count: number) => Math.ceil(count / planningBatchSize);
 
-export function planningCallCount(count: number) {
-  let n = planningBatches(count), calls = n;
+const names = new Intl.Collator('en');
+/** The portions of a plan in the order of their calls. Related titles stay together even across distant lists.
+ *  Fewer entries or smaller texts never need more portions, so a number announced from upper sizes holds. */
+export function planningPortions<T extends Pick<PlanningCard, 'title' | 'size'>>(entries: T[]): T[][] {
+  const portions: T[][] = [];
+  let bytes = 0;
+  const sorted = entries.map((entry, at) => ({ entry, at, key: entry.title.normalize('NFKC').toLowerCase().replace(/\s+/gu, ' ').trim() }))
+    .sort((a, b) => names.compare(a.key, b.key) || a.at - b.at);
+  for (const { entry } of sorted) {
+    const size = entry.size ?? 0, last = portions.at(-1);
+    if (last && last.length < planningBatchSize && bytes + size <= planningBatchBytes) { last.push(entry); bytes += size; }
+    else { portions.push([entry]); bytes = size; }
+  }
+  return portions;
+}
+
+export function planningCallCount(portions: number) {
+  let n = portions, calls = n;
   while (n > 1) { n = Math.ceil(n / planningFanIn); calls += n; }
   return calls;
 }
 
 /** One broken or late answer may be asked for again. The person confirms this maximum. */
-export const planningCallLimit = (count: number) => count ? planningCallCount(count) + 1 : 0;
+export const planningCallLimit = (portions: number) => portions ? planningCallCount(portions) + 1 : 0;
 
 export type PlanningScope = RoleScope & { source?: 'ideas' };
 export type PlanningCard = {
@@ -27,6 +48,8 @@ export type PlanningCard = {
   title: string;
   description?: string;
   descriptionTruncated?: boolean;
+  /** The most bytes that the text of this entry can add to a call. Known without the text itself. */
+  size?: number;
   columnId: string;
   column: string;
   priority: CardPriority;
@@ -48,6 +71,8 @@ export type PlanningInventory = {
   canApply: boolean;
   /** Present only for drafts. The user must choose a safe destination before creating cards. */
   ideaColumns?: { id: string; name: string }[];
+  /** Up to this many characters, each text goes along completely. Missing with an older coordinator, which sends an excerpt. */
+  textLimit?: number;
   /** A confirmed area is stored with the card. Missing with an older coordinator. */
   areas?: true;
   /** Columns that never start an agent. Cards may move between them, and a single idea may go to one. Missing with an older coordinator. */
@@ -88,7 +113,8 @@ export type PlanningEdit = {
   division?: PlanningDivision;
 };
 export type PlanningChange = { action:'read'; source?:'ideas'; includeDescriptions?:true;
-  /** A team server adds open columns, on a board also areas. An older app does not expect them in the answer. */ sorting?:true } | ({
+  /** A team server adds open columns, on a board also areas. An older app does not expect them in the answer. */ sorting?:true;
+  /** Texts up to `planningTextLimit` stay whole, and each card names its size. An older app or team server knows neither. */ whole?:true } | ({
   action:'apply'; digest:string; confirmed:true;
   /** Proposed relative order. Only selected slots move, within their own column. */
   edits: PlanningEdit[]; reorder:boolean;
@@ -154,6 +180,8 @@ export type ProjectPlanningState = PlanningInventory & {
   status:'idle' | 'running' | 'ready' | 'stopped' | 'failed' | 'applied' | 'stale';
   /** Actual completed batches and maximum CLI calls, including synthesis. */
   batches?:number;
+  /** Batches that the running job has behind it. */
+  sorted?:number;
   descriptions?: { used: number; shortened: number; hidden: number };
   completed:number;
   total:number;

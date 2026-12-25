@@ -6,7 +6,7 @@ import { ideaDestinations, ideaPlaces, settleIdeaCards } from './idea-columns';
 import type { TransferredCard } from './idea-transfer';
 import { insertManualRunDependency } from './parallel-runs';
 import { withPurpose } from './planning-board-columns';
-import { planningDescription } from './planning-description';
+import { planningDescription, planningTexts } from './planning-description';
 import { projectPauseRequested } from './project-pause';
 import { sharedTeamTitle } from './sensitive-content';
 import type { StudioStore } from './store';
@@ -20,7 +20,7 @@ const changed = 'Team data changed. Reload before retrying.';
 type TrelloIdea = { id: string; source_id: string; title: string; description: string; list_name: string | null;
   promoted_at: string | null; card_id: string | null; imported: string | null };
 
-function inventory(store: StudioStore, projectId: string, credential: string, includeDescriptions = false) {
+function inventory(store: StudioStore, projectId: string, credential: string, includeDescriptions = false, whole = false) {
   const { db } = store;
   const actor = requireTeamProjectCapability(db, credential, projectId, 'accept_plan');
   if ((actor.role !== 'owner' && actor.role !== 'admin') ||
@@ -45,7 +45,8 @@ function inventory(store: StudioStore, projectId: string, credential: string, in
   const pending = new Set(claims.filter(c => c.status === 'pending').map(c => c.id));
   const accepted = new Set(claims.filter(c => c.status === 'approved').map(c => c.id));
   const excluded = { archived: 0, completed: 0, locked: 0 };
-  const cards: PlanningInventory['cards'] = [];
+  const cards: PlanningInventory['cards'] = [], bytes = new Map<string, number>(), texts = new Map<string, string>();
+  const describe = (id: string, text: string) => { bytes.set(id, Buffer.byteLength(text)); if (includeDescriptions) texts.set(id, text); };
   for (const node of board.nodes) {
     // A place for ideas, not one of them.
     if (node.subBoard) continue;
@@ -57,13 +58,14 @@ function inventory(store: StudioStore, projectId: string, credential: string, in
       excluded.locked++;
     } else {
       cards.push({ id: node.id, title: sharedTeamTitle(node.title), columnId: 'ideas', column: 'Whiteboard',
-        priority: 'none', after: [], ...(includeDescriptions && planningDescription(node.description)) });
+        priority: 'none', after: [] });
+      describe(node.id, node.description);
     }
   }
   const paused = projectPauseRequested(store, projectId);
   const queue = store.projectQueue(projectId);
   const canApply = !paused && queue.state !== 'running' && ideaColumns.length > 0;
-  const canPlan = canApply && teamMemberHasProjectCapability(db, actor.id, projectId, 'start_agent');
+  const reads = teamMemberHasProjectCapability(db, actor.id, projectId, 'start_agent'), canPlan = canApply && reads;
   const hash = createHash('sha256').update(JSON.stringify(['team-ideas', actor.workspaceId, actor.id, actor.role,
     projectId, board.revision, board.nodes, claims, columns, destinations, paused, queue.state, queue.updatedAt, canPlan]));
   const sources = db.prepare(`SELECT t.id, t.source_id, t.title, t.description, t.list_name, t.actor_id, t.created_at,
@@ -84,10 +86,14 @@ function inventory(store: StudioStore, projectId: string, credential: string, in
     }
     trello.set(row.id, row);
     cards.push({ id: row.id, title: sharedTeamTitle(row.title), columnId: 'ideas',
-      column: row.list_name ? sharedTeamTitle(row.list_name) : 'Trello', priority: 'none', after: [],
-      ...(includeDescriptions && planningDescription(row.description)) });
+      column: row.list_name ? sharedTeamTitle(row.list_name) : 'Trello', priority: 'none', after: [] });
+    describe(row.id, row.description);
   }
-  const result = { cards: arrangeTeamIdeas(db, projectId, cards), ideaColumns, digest: hash.digest('hex'), excluded, canPlan, canApply };
+  const { textLimit, sizeOf } = planningTexts(bytes);
+  // Whoever may not read the texts learns nothing about them, not even their size.
+  for (const card of cards) Object.assign(card, whole && { size: reads ? sizeOf(card.id) : 0 },
+    includeDescriptions && planningDescription(texts.get(card.id)!, whole ? textLimit : undefined));
+  const result = { cards: arrangeTeamIdeas(db, projectId, cards), ...(whole && { textLimit }), ideaColumns, digest: hash.digest('hex'), excluded, canPlan, canApply };
   if (includeDescriptions && Buffer.byteLength(JSON.stringify(result)) > 32 * 1024 * 1024)
     throw Error(TEAM_ORDER_INVALID);
   return { trello, actorId: actor.id, boardColumns, result };
@@ -97,8 +103,9 @@ function inventory(store: StudioStore, projectId: string, credential: string, in
 export function teamIdeaPlanning(store: StudioStore, projectId: string, change: PlanningChange,
   credential: string): PlanningInventory {
   if (change.source !== 'ideas') throw Error(TEAM_ORDER_INVALID);
-  const { result: before, trello, actorId, boardColumns } = inventory(store, projectId, credential,
-    change.action === 'read' ? change.includeDescriptions : change.edits.some(edit => edit.passage));
+  const quoted = change.action === 'apply' && change.edits.some(edit => edit.passage);
+  const { result: before, trello, actorId, boardColumns } = change.action === 'read' ?
+    inventory(store, projectId, credential, change.includeDescriptions, change.whole) : inventory(store, projectId, credential, quoted, quoted);
   // An older app expects exactly the fields it knows.
   if (change.action === 'read') return { ...before, ...(change.sorting && { boardColumns: withPurpose(store.db, projectId, boardColumns) }) };
   if (!before.canApply) throw Error(TEAM_ORDER_LOCKED);
@@ -108,7 +115,7 @@ export function teamIdeaPlanning(store: StudioStore, projectId: string, change: 
       !before.ideaColumns.some(c => c.id === change.columnId) || change.edits.some(e => !eligible.has(e.id) ||
         e.area && suspiciousTeamPlanText(e.area)))
     throw Error(TEAM_ORDER_INVALID);
-  const placeOf = ideaPlaces(change, boardColumns, before.cards);
+  const placeOf = ideaPlaces(change, boardColumns, before.cards, quoted ? inventory(store, projectId, credential, true).result.cards : []);
   const ids = new Map<string, string>();
   const mark = store.db.prepare(`UPDATE team_trello_ideas SET card_id=?, promoted_by=?, promoted_at=?
     WHERE project_id=? AND id=? AND source_id=? AND card_id IS NULL AND promoted_at IS NULL`);

@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowUpRight, Check, ListTree, Square, X } from 'lucide-react';
-import { planningBatches, planningBatchSize, planningCallLimit, type PlanningScope, type ProjectPlanningRequest, type ProjectPlanningState } from '../../shared/project-planning';
+import { planningCallLimit, planningExcerptLimit, planningPortions, type PlanningScope, type ProjectPlanningRequest, type ProjectPlanningState } from '../../shared/project-planning';
 import type { LanguagePreference } from '../language';
 import { useRequestedPlanning, useUnclaimedPlanning } from '../requested-planning';
 import { UiLanguageContext, useUiLanguage } from '../ui-language';
@@ -10,7 +10,7 @@ import { shownFailure } from '../phrase-book';
 import { agentKindName, withProgram } from './AgentIdentity';
 import { boardLabels, boardCount } from '../board-language';
 import { reviewCopy } from './board-review-language';
-import { planningText } from './project-planning-language';
+import { planningText, planningTextNote } from './project-planning-language';
 import { teamManagerText } from './team-manager-language';
 import { levelName } from './AgentSetup';
 import { ManagerGap } from './ManagerGap';
@@ -244,7 +244,12 @@ function PlanningDialog({ scope, language, onApplied, onOpenCard, limitation: ac
   const reset = () => void request(jobId ? { action: 'discard', jobId } : { action: 'read' });
   const choosing = ideas && state?.status === 'idle';
   const onlyTransfer = choosing && (manualOnly || !state.canPlan);
-  const total = choosing ? planningCallLimit(sources.size) : state?.total ?? 0;
+  /** The person decides about the selection and the texts before the start, so the number of calls follows both. */
+  const counted = useMemo(() => state?.status !== 'idle' || !choosing && includeDescriptions ? undefined :
+    planningPortions(state.cards.filter(card => !choosing || sources.has(card.id)).map(({ title, size }) => ({ title, size: includeDescriptions ? size : 0 }))).length,
+    [state, choosing, sources, includeDescriptions]);
+  const batches = counted ?? state?.batches ?? 0;
+  const total = counted === undefined ? state?.total ?? 0 : planningCallLimit(counted);
   const start = () => {
     if (!manual && !manualOnly && agent && state && state.canPlan && state.status === 'idle' && state.cards.length && total > 0 && !tooLong) {
       void request({ action: 'start', agentId: agent.id, goal: goal.trim(), digest: state.digest, confirmed: true, includeDescriptions,
@@ -255,7 +260,6 @@ function PlanningDialog({ scope, language, onApplied, onOpenCard, limitation: ac
   const message = state?.status === 'applied' ? t('applied') : state?.status === 'stopped' ? t('stopped') :
     state?.status === 'stale' || state?.error === 'changed' ? t('stale') : state?.cause ? shownFailure(language, claudeFailures[state.cause]) : t(state?.error ?? 'unavailable');
 
-  const batches = choosing ? planningBatches(sources.size) : state?.batches ?? 0;
   // The maximum includes one repeated call.
   const synthesis = Math.max(0, total - batches - 1);
   const earlier = !!jobId && jobId === earlierJob && (running || state?.status === 'ready');
@@ -362,7 +366,7 @@ function PlanningDialog({ scope, language, onApplied, onOpenCard, limitation: ac
               <progress max={state.total} value={state.completed} /></label>
             <div aria-live="polite" className="pp-counts">
               <span>{t('covered')} · {state.covered} / {state.cards.length}</span>
-              {batches > 1 && <span>{t('batches')} · {Math.min(Math.ceil(state.covered / planningBatchSize), batches)} / {batches}</span>}
+              {batches > 1 && <span>{t('batches')} · {Math.min(state.sorted ?? 0, batches)} / {batches}</span>}
               {synthesis > 0 && <span>{t('synthesis')} · {Math.min(synthesis, Math.max(0, state.completed - batches))} / {synthesis}</span>}
             </div>
             <p>{t('runningHint')}</p>
@@ -412,7 +416,7 @@ function PlanningDialog({ scope, language, onApplied, onOpenCard, limitation: ac
             <div className="pp-advice">
               <label className="pp-choice"><input type="checkbox" checked={includeDescriptions} disabled={busy}
                 onChange={event => setDescriptions(event.target.checked)} />{t('includeDescriptions')}</label>
-              {includeDescriptions && <small>{t('descriptionLimit')}</small>}
+              {includeDescriptions && <small>{planningTextNote(language, state.textLimit ?? planningExcerptLimit)}</small>}
             </div>
             <details className="pp-advice"><summary>{t('data')}</summary>
               {ideas && scope.team && <p>{t('sharedSource')}</p>}

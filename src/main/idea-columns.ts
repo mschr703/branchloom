@@ -17,11 +17,14 @@ export const ideaTexts = (entry: PlanningCard) => [ideaList(entry), entry.title,
 /** Neither kind of destination starts an agent. A finished column only takes single cards that a person picked. */
 export const ideaDestinations = (columns: Columns) => ({ ideaColumns: columns.filter(column => !finishesWork(column.name)), boardColumns: columns });
 
-/** Checks every own column and passage against the current entries, then tells where each new card goes. */
-export function ideaPlaces(change: Transfer, columns: Columns, entries: PlanningCard[]) {
-  const open = new Set(columns.map(column => column.id)), shown = new Map(entries.map(entry => [entry.id, entry]));
-  if (change.edits.some(({ id, columnId, passage }) => !shown.has(id) || columnId && !open.has(columnId) ||
-    passage && !holdsPassage(ideaTexts(shown.get(id)!), passage))) throw Error(TEAM_ORDER_INVALID);
+/** Checks every own column and passage against the current entries, then tells where each new card goes.
+ *  `excerpts` are the same entries as an older app shows them. */
+export function ideaPlaces(change: Transfer, columns: Columns, entries: PlanningCard[], excerpts: PlanningCard[] = []) {
+  const open = new Set(columns.map(column => column.id));
+  const [shown, shorter] = [entries, excerpts].map(cards => new Map(cards.map(card => [card.id, card])));
+  const says = (entry: PlanningCard | undefined, passage: string) => !!entry && holdsPassage(ideaTexts(entry), passage);
+  if (change.edits.some(({ id, columnId, passage }) => !shown!.has(id) || columnId && !open.has(columnId) ||
+    passage && !says(shown!.get(id), passage) && !says(shorter!.get(id), passage))) throw Error(TEAM_ORDER_INVALID);
   return ({ columnId = change.columnId }: PlanningEdit) => columnId;
 }
 

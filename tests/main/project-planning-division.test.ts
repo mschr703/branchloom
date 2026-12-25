@@ -132,7 +132,7 @@ it('proposes which sentences of a mixed note are the task and leaves the decisio
 
 it('offers no division where the text does not carry one', async () => {
   const f = fixture();
-  const titles = { Erfunden: text, Alles: 'Zeige den Preis an. Baue eine Kasse.', Einzeln: 'Zeige den Preis an', Lang: text + ' ' + 'Noch ein Satz. '.repeat(200), Steg: text };
+  const titles = { Erfunden: text, Alles: 'Zeige den Preis an. Baue eine Kasse.', Einzeln: 'Zeige den Preis an', Lang: text + ' ' + 'Noch ein Satz. '.repeat(1_400), Steg: text };
   const ids = Object.fromEntries(Object.entries(titles).map(([title, body]) => [title, f.add(title, body)]));
   createWhiteboardNode(f.store, { projectId: f.projectId, title: 'Steg', x: 0, y: 0, planState: 'draft', reference: { kind: 'idea', ideaId: ids.Steg! } });
   const quotes = { Erfunden: ['Baue einen Turm'], Alles: ['Zeige den Preis an', 'Baue eine Kasse'], Einzeln: ['Zeige den Preis an'], Lang: ['Zeige den Preis vor dem Kauf an'], Steg: ['Zeige den Preis vor dem Kauf an'] };

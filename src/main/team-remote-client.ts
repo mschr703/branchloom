@@ -8,7 +8,7 @@ import { checkedReturnedIdeas, checkedTeamTransfer, TEAM_TRANSFER_ANSWER_BYTES }
 import type { IdeaTransfer, ReturnedIdea } from '../shared/idea-transfer';
 import { checkedBoardReviewData, type BoardReviewChange } from '../shared/board-reviews';
 import { checkedPlanningChange, planningDigest, PLANNING_CHANGED, PLANNING_LIMIT } from './project-planning-store';
-import type { PlanningChange, PlanningInventory } from '../shared/project-planning';
+import { planningExcerptLimit, planningTextLimit, type PlanningChange, type PlanningInventory } from '../shared/project-planning';
 import { checkedCardKnowledge, checkedKnowledgeRequest, type CardKnowledge, type KnowledgeRequest } from '../shared/card-knowledge';
 import { checkedRunChoice, checkedRunEvidence, checkedRunKnowledge, checkedRunKnowledgeRequest, RUN_KNOWLEDGE_STALE, type RunKnowledge, type RunKnowledgeRequest } from '../shared/run-knowledge';
 import { AGENT_CONTEXT_ANSWERS, AGENT_CONTEXT_UNSUPPORTED, AGENT_RULES_BYTES, CARD_PATHS_BYTES, checkedAgentContext, checkedAgentContextReceipt, checkedPathsChange, checkedPathsReceipt, checkedRulesAnswer, checkedRulesInput,
@@ -402,8 +402,10 @@ function checkedPlanningInventory(value: unknown, command: PlanningChange): Plan
   const ideas = command.source === 'ideas';
   const creating = ideas && command.action === 'apply';
   const placed = creating && !!command.place;
-  const sorting = command.action === 'read' && !!command.sorting;
-  if (!data || Object.keys(data).length !== 5 + Number(ideas) + Number(creating) + Number(placed) + Number(sorting) || !planningDigest(data.digest) ||
+  const sorting = command.action === 'read' && !!command.sorting, whole = command.action === 'read' && !!command.whole;
+  const limit = whole ? data?.textLimit : planningExcerptLimit;
+  if (!data || Object.keys(data).length !== 5 + Number(ideas) + Number(creating) + Number(placed) + Number(sorting) + Number(whole) ||
+      typeof limit !== 'number' || !Number.isInteger(limit) || limit < planningExcerptLimit || limit > planningTextLimit || !planningDigest(data.digest) ||
       typeof data.canPlan !== 'boolean' || typeof data.canApply !== 'boolean' || (data.canPlan && !data.canApply) ||
       !excluded || Object.keys(excluded).length !== 3 ||
       ![excluded.archived, excluded.completed, excluded.locked].every(n => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0) ||
@@ -431,9 +433,11 @@ function checkedPlanningInventory(value: unknown, command: PlanningChange): Plan
     const excerpt = !!(details && card && 'description' in card);
     const limited = !!(details && card && 'descriptionTruncated' in card);
     const area = !!(sorting && !ideas && card && 'area' in card);
-    if (!card || Object.keys(card).length !== 6 + Number(excerpt) + Number(limited) + Number(area) ||
+    if (!card || Object.keys(card).length !== 6 + Number(excerpt) + Number(limited) + Number(area) + Number(whole) ||
+        (whole && !(typeof card.size === 'number' && Number.isInteger(card.size) && card.size >= 0 && card.size <= 3 * limit)) ||
         (area && !validPlanningText(card.area, 200, true)) ||
-        (excerpt && (typeof card.description !== 'string' || card.description.length > 1600 ||
+        (excerpt && (typeof card.description !== 'string' || card.description.length > limit ||
+          whole && Buffer.byteLength(card.description) > (card.size as number) ||
           /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(card.description))) ||
         (limited && card.descriptionTruncated !== true) || !coordinationId(card.id) || ids.has(card.id) ||
         (ideas ? card.columnId !== 'ideas' : !coordinationId(card.columnId)) || !validPlanningText(card.column, 200, true) ||
@@ -2642,9 +2646,14 @@ export class TeamRemoteClient {
     if (command.action === 'apply' && !sorting && command.edits.some(edit => edit.columnId)) throw Error(PLANNING_CHANGED);
     if (named && !areas || command.source === 'ideas' && command.action === 'apply' && command.place && !placement) throw Error(PLANNING_CHANGED);
     // Independent of the paged team board. Bound the full inventory, including multilingual labels.
-    const request: PlanningChange = command.action === 'read' && sorting ? { ...command, sorting } : command;
+    let request: PlanningChange = command;
+    if (command.action === 'read') {
+      const { whole, ...read } = command;
+      // An older team server sends excerpts and no sizes. The number of calls then follows the number of cards.
+      request = { ...read, ...(sorting && { sorting }), ...(whole && capabilities?.planningTexts === 1 && { whole }) };
+    }
     const data = await this.projectRead(input, projectPlanningPath(input),
-      request.action === 'read' && !request.source && !request.includeDescriptions && !request.sorting ? undefined : request, 30_000, 32 * 1024 * 1024);
+      request.action === 'read' && !request.source && !request.includeDescriptions && !request.sorting && !request.whole ? undefined : request, 30_000, 32 * 1024 * 1024);
     const inventory = checkedPlanningInventory(data, request);
     return { ...inventory, ...(areas && { areas }), ...(placement && { placement }), ...(cardReferences && { cardReferences }) };
   }

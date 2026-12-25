@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { PlanningCard, PlanningChange, PlanningChoice, PlanningEdit, PlanningInventory } from '../shared/project-planning';
+import { planningTextLimit } from '../shared/project-planning';
 import { TEAM_ORDER_INVALID, TEAM_ORDER_LOCKED } from '../shared/team-run-order';
 import { markCardReferences } from './card-reference';
 import { planningDescription } from './planning-description';
@@ -22,7 +23,7 @@ type Source = {
 };
 type Import = { idea_id: string; source_body: string | null; card_id: string | null };
 
-function inventory(store: StudioStore, projectId: string, includeDescriptions = false) {
+function inventory(store: StudioStore, projectId: string, includeDescriptions = false, whole = true) {
   const { db } = store;
   const queue = store.projectQueue(projectId);
   const paused = projectPauseRequested(store, projectId);
@@ -56,7 +57,7 @@ function inventory(store: StudioStore, projectId: string, includeDescriptions = 
   const collecting = new Set(db.prepare('SELECT idea_id FROM idea_match_links WHERE project_id=?').pluck().all(projectId));
   const excluded = { archived: 0, completed: 0, locked: 0 };
   const open = new Map<string, Source>();
-  const cards: PlanningInventory['cards'] = [];
+  const cards: PlanningInventory['cards'] = [], bytes = new Map<string, number>();
   for (const row of rows.iterate(projectId) as Iterable<Source>) {
     digest.update(JSON.stringify(row));
     if (row.card_id || row.placed_card || row.reference_kind === 'idea' && row.plan_state === 'accepted') {
@@ -76,14 +77,17 @@ function inventory(store: StudioStore, projectId: string, includeDescriptions = 
     open.set(row.id, row);
     const card: PlanningCard = { id: row.id, title: row.title, columnId: 'ideas', column: list || 'Ideenraum', priority: 'none', after: [],
       ...(includeDescriptions && planningDescription(list && source?.source_body === row.body ?
-        row.body.replace(/(?:^|\n\n)Trello-Liste: [^\r\n]+(?:\nTrello-Labels: [^\r\n]*)?$/u,'') : row.body)) };
+        row.body.replace(/(?:^|\n\n)Trello-Liste: [^\r\n]+(?:\nTrello-Labels: [^\r\n]*)?$/u,'') : row.body, whole ? planningTextLimit : undefined)) };
+    bytes.set(row.id, Buffer.byteLength(row.body));
     const passages = row.placed || split || collecting.has(row.id) ? undefined : divisiblePassages(card);
     cards.push({ ...card, ...(passages && { passages }) });
   }
+  // These texts never travel, so no sum shortens them.
+  for (const card of whole ? cards : []) card.size = Math.min(bytes.get(card.id)!, 3 * planningTextLimit);
   // The digest above ignores the place. Arranging the list must not void a reviewed proposal.
   const places = new Map(arrangedIdeas(db, projectId).map((row, index) => [row.id, index]));
   if (places.size) cards.sort((a, b) => places.get(a.id)! - places.get(b.id)!);
-  return { open, result: { cards, ideaColumns, boardColumns: withPurpose(db, projectId, boardColumns), areas: true as const, placement: true as const, cardReferences: true as const,
+  return { open, result: { cards, ...(whole && { textLimit: planningTextLimit }), ideaColumns, boardColumns: withPurpose(db, projectId, boardColumns), areas: true as const, placement: true as const, cardReferences: true as const,
     digest: digest.digest('hex'), excluded, canPlan: canApply, canApply } };
 }
 
@@ -108,7 +112,8 @@ function rememberLast(store: StudioStore, projectId: string, edits: PlanningEdit
 export function localIdeaPlanning(store: StudioStore, projectId: string, change: PlanningChange): PlanningInventory {
   if (change.source !== 'ideas') throw Error(TEAM_ORDER_INVALID);
   const { open, result } = inventory(store, projectId,
-    change.action === 'read' ? change.includeDescriptions : change.edits.some(edit => edit.passage || edit.division));
+    change.action === 'read' ? change.includeDescriptions : change.edits.some(edit => edit.passage || edit.division),
+    change.action !== 'read' || change.whole);
   if (change.action === 'read') return result;
   if (!result.canApply) throw Error(TEAM_ORDER_LOCKED);
   if (result.digest !== change.digest) throw Error(changed);

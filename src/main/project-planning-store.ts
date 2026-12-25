@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { planningDescription } from './planning-description';
+import { planningDescription, planningTexts, shownDescriptions } from './planning-description';
 import { localIdeaPlanning } from './project-planning-ideas';
 import { teamIdeaPlanning } from './project-planning-team-ideas';
 import { CARD_PRIORITIES } from '../shared/card-metadata';
@@ -33,10 +33,10 @@ export function checkedPlanningChange(change: PlanningChange): PlanningChange {
   if (!change || typeof change !== 'object' || Array.isArray(change)) throw Error(TEAM_ORDER_INVALID);
   const ideas = change.source === 'ideas';
   if (change.action === 'read') {
-    const include = change.includeDescriptions === true, sorting = change.sorting === true;
-    if (Object.keys(change).length !== 1 + Number(ideas) + Number(include) + Number(sorting)) throw Error(TEAM_ORDER_INVALID);
+    const include = change.includeDescriptions === true, sorting = change.sorting === true, whole = change.whole === true;
+    if (Object.keys(change).length !== 1 + Number(ideas) + Number(include) + Number(sorting) + Number(whole)) throw Error(TEAM_ORDER_INVALID);
     return {action:'read', ...(ideas && {source:'ideas' as const}), ...(include && {includeDescriptions:true as const}),
-      ...(sorting && {sorting:true as const})};
+      ...(sorting && {sorting:true as const}), ...(whole && {whole:true as const})};
   }
   const placed = change.action === 'apply' && ideas && 'place' in change;
   if (change.action !== 'apply' || Object.keys(change).length !== (ideas ? 7 + Number(placed) : 5) || change.confirmed !== true ||
@@ -267,15 +267,23 @@ export function projectPlanningData(store: StudioStore, projectId: string, chang
     }
     const before = snapshot(store, projectId, actor, !actor || input.action === 'read' && input.sorting);
     if (input.action === 'read') {
-      if (!input.includeDescriptions) return before.inventory;
-      if (!before.inventory.canPlan) throw Error(TEAM_ORDER_LOCKED);
-      const cards = new Map(before.inventory.cards.map(c=>[c.id,c]));
+      const inventory: PlanningInventory = before.inventory, cards = new Map(inventory.cards.map(c=>[c.id,c]));
+      if (input.whole) {
+        const bytes = db.prepare('SELECT id, LENGTH(CAST(description AS BLOB)) FROM cards WHERE project_id=? AND archived_at IS NULL')
+          .raw().all(projectId) as [string, number][];
+        const { textLimit, sizeOf } = planningTexts(new Map(bytes.filter(([id]) => cards.has(id))));
+        inventory.textLimit = textLimit;
+        // Whoever may not read the texts learns nothing about them, not even their size.
+        for (const [id, card] of cards) card.size = !actor || actor.start ? sizeOf(id) : 0;
+      }
+      if (!input.includeDescriptions) return inventory;
+      if (!inventory.canPlan) throw Error(TEAM_ORDER_LOCKED);
       const notes = db.prepare('SELECT id,description FROM cards WHERE project_id=? AND archived_at IS NULL');
       for (const row of notes.iterate(projectId) as Iterable<{id:string;description:string}>) {
         const card = cards.get(row.id);
-        if (card) Object.assign(card,planningDescription(row.description));
+        if (card) Object.assign(card,planningDescription(row.description,inventory.textLimit));
       }
-      return before.inventory;
+      return inventory;
     }
     if (!before.inventory.canApply) throw Error(TEAM_ORDER_LOCKED);
     if (input.digest !== before.inventory.digest) throw Error(PLANNING_CHANGED);
@@ -286,7 +294,7 @@ export function projectPlanningData(store: StudioStore, projectId: string, chang
     const text = db.prepare('SELECT title, description FROM cards WHERE project_id=? AND id=?');
     for (const { id, passage } of input.edits) if (passage !== undefined) {
       const { title, description } = text.get(projectId, id) as { title: string; description: string };
-      if (!holdsPassage([teamLabel(title), planningDescription(description).description ?? ''], passage)) throw Error(TEAM_ORDER_INVALID);
+      if (!shownDescriptions(description).some(text => holdsPassage([teamLabel(title), text], passage))) throw Error(TEAM_ORDER_INVALID);
     }
     const target = (edit: PlanningEdit) => edit.columnId === before.active.get(edit.id)!.columnId ? undefined : edit.columnId;
     // A reference keeps its priority and never takes part in the new order.

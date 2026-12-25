@@ -10,8 +10,8 @@ import { runIsolatedTextReview } from './device-manager-cli';
 import { ideaList, ideaTexts } from './idea-columns';
 import { assertSafeModelContext, scanModelContext, sharedTeamTitle } from './sensitive-content';
 
-import { planningBatchSize as batchSize, planningFanIn as fanIn } from '../shared/project-planning';
-export { planningBatches, planningCallCount, planningCallLimit } from '../shared/project-planning';
+import { planningBatchSize as batchSize, planningFanIn as fanIn, planningPortions } from '../shared/project-planning';
+export { planningCallCount, planningCallLimit } from '../shared/project-planning';
 const priorities: CardPriority[] = ['none','low','medium','high','urgent'];
 const roles: PlanningRole[] = ['planning','design','code','test','general'];
 const reviewers: PlanningReview[] = ['design','ux','qa','security'];
@@ -57,7 +57,7 @@ const splitSchema = { splits: list(object({ item: index, title: {type:'string',m
 /** `problem` tells the agent what to repair. It never contains card text. */
 class InvalidPlan extends Error { constructor(readonly problem = 'nicht dem Schema entspricht') { super('Invalid project plan'); } }
 function invalid(problem?: string): never { throw new InvalidPlan(problem); }
-/** A thorough profile needs longer for 80 descriptions than for one chat answer. */
+/** A thorough profile needs longer for a full portion of descriptions than for one chat answer. */
 const callTimeout = 5 * 60_000;
 function safeText(value: unknown, limit: number) {
   if (typeof value !== 'string' || value.length > limit || !value.trim() || /[\x00-\x1f\x7f]/.test(value)) invalid();
@@ -152,6 +152,12 @@ export function planningRows(cards: PlanningCard[]): Row[] {
   return rows;
 }
 
+/** What each call gets. A card that names no size is an excerpt of an older team server, so only the number of cards counts. */
+export const plannedPortions = (cards: PlanningCard[], rows: Row[]) => planningPortions(rows.filter(row => !row.withheld).map(row => {
+  const { title, size, description = '' } = cards[row.n - 1]!;
+  return { title, size: size === undefined ? 0 : Buffer.byteLength(description), row };
+})).map(portion => portion.map(({ row }) => row));
+
 function chunks<T>(rows: T[], size: number) {
   const out:T[][]=[];
   for (let i=0;i<rows.length;i+=size) out.push(rows.slice(i,i+size));
@@ -196,7 +202,7 @@ export async function designProjectPlan(input: {
   columns?: PlanningColumn[];
   /** The entries are not on the board yet. Their work packages already name the area. */ ideas?: boolean;
   run:PlannerRunner; before:()=>Promise<void>;
-  /** After every finished call, also a failed one. */ progress:(covered:number)=>void;
+  /** After every finished call, also a failed one. `sorted` counts the portions that need no further call. */ progress:(covered:number,sorted:number)=>void;
 }) {
   const {agent,goal,cards,rows,signal,run,ideas} = input;
   const byNo = new Map(rows.map(row=>[row.n,row]));
@@ -230,7 +236,7 @@ export async function designProjectPlan(input: {
   // One spelling per area. The first one wins, and names that the board already uses come first.
   const areaNames=new Map<string,string>();
   if (input.columns) for (const {area} of rows) if (area && !areaNames.has(fold(area))) areaNames.set(fold(area),area);
-  let covered=0, repeats=1;
+  let covered=0, settled=0, repeats=1;
   let failure:unknown;
   /** Undefined after a call that could not be repaired. A changed board or a stop still ends the whole plan. */
   async function ask(data:{n:number}[], synthesis:boolean, problem=''): Promise<Group[]|undefined> {
@@ -259,7 +265,7 @@ export async function designProjectPlan(input: {
       },undefined,undefined,input.effort === undefined ? 'low' : input.effort,callTimeout);
     } catch (reason) {
       signal.throwIfAborted();
-      input.progress(covered);
+      input.progress(covered,settled);
       failure=reason;
       // Signing in, a limit or a missing program does not change within a second.
       if (!repeats || reason instanceof Error && claudeCause(reason.message)) return;
@@ -290,15 +296,14 @@ export async function designProjectPlan(input: {
     for(const {item,after} of reply.duplicates) if (!duplicates.has(item)) duplicates.set(item,after);
     return reply.groups;
   }
-  // Bring exact matches and related prefixes together even across distant Trello lists.
-  const sorted=rows.filter(row=>!row.withheld).sort((a,b)=>fold(a.title).localeCompare(fold(b.title)) || a.n-b.n);
   let layer: Topic[][]=[];
-  const batches=chunks(sorted,batchSize);
+  const batches=plannedPortions(cards,rows);
   let failed=0;
   for (const batch of batches) {
     const inside=new Set(batch.map(row=>row.n));
     // Only offer numbers that the answer may use.
     const groups = await ask(batch.map(row=>({...row,after:row.after.filter(n=>inside.has(n))})),false);
+    settled++;
     if (!groups) {
       // The other portions are paid for and still useful. Give up only if this is not a single incident.
       if (!layer.length || ++failed>Math.max(1,batches.length/8)) throw failure;
@@ -307,7 +312,7 @@ export async function designProjectPlan(input: {
     for (const g of groups) for (const n of g.items) labels.set(n,g);
     layer.push(groups.map(({name,items})=>({name,items})));
     covered+=batch.length;
-    input.progress(covered);
+    input.progress(covered,settled);
   }
   // Bound both input and output for the full import limit. Every topic reaches the next level.
   synthesis: while (layer.length > 1) {
@@ -333,7 +338,7 @@ export async function designProjectPlan(input: {
         merged[merged.length-1]!.items.push(...t.items);
       }
       next.push(merged);
-      input.progress(covered);
+      input.progress(covered,settled);
     }
     layer=next;
   }

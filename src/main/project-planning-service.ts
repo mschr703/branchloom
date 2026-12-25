@@ -4,7 +4,7 @@ import { checkedChoices, finishTransfer, forgetTransfer, heldIdeas, pendingTrans
   type PendingTransfer } from './project-planning-held';
 import { claudeCause } from '../shared/claude-failures';
 import { effectiveKind, needsManualReview, transferPriority } from '../shared/planning-triage';
-import { validPlanningArea, validPlanningDivision, type PlanningChange, type PlanningChoice, type PlanningPlace, type PlanningProfile, type PlanningScope } from '../shared/project-planning';
+import { planningPortions, validPlanningArea, validPlanningDivision, type PlanningChange, type PlanningChoice, type PlanningPlace, type PlanningProfile, type PlanningScope } from '../shared/project-planning';
 import type { PlanningEdit, PlanningInventory, PlanningSuggestion, ProjectPlanningRequest, ProjectPlanningState } from '../shared/project-planning';
 import type { AgentPreset, CardPriority } from '../shared/types';
 import type { StudioStore } from './store';
@@ -20,7 +20,7 @@ import { runIsolatedTextReview } from './device-manager-cli';
 import { projectPauseRequested } from './project-pause';
 import { assertSafeModelContext } from './sensitive-content';
 import { TEAM_ORDER_CYCLE, TEAM_ORDER_LOCKED } from '../shared/team-run-order';
-import { designProjectPlan, planningBatches, planningCallLimit, planningRows, type PlannerRunner } from './project-planning-model';
+import { designProjectPlan, planningCallLimit, planningRows, plannedPortions, type PlannerRunner } from './project-planning-model';
 
 type Remote = Pick<TeamRemoteClient, 'projectPlanning' | 'checkProjectPlanning'> & Partial<Pick<TeamRemoteClient, 'checkoutSession' | 'cardReferences' | 'workspace'>>;
 type Manager = Pick<DeviceManagerService,'settings'>;
@@ -28,7 +28,7 @@ type Manager = Pick<DeviceManagerService,'settings'>;
 export type FinishedProposal = PlanningScope & { id:string; projectName?:string; agentId:string; at:string };
 type Job = {
   id:string; scope:PlanningScope; data:PlanningInventory; digest:string; created:number; agent:AgentPreset; goal:string;
-  controller:AbortController; completed:number; covered:number;
+  controller:AbortController; completed:number; covered:number; batches:number; sorted:number;
   descriptions?:ProjectPlanningState['descriptions'];
   profile?:PlanningProfile;
   status: ProjectPlanningState['status']; error?: ProjectPlanningState['error']; cause?: ProjectPlanningState['cause'];
@@ -125,7 +125,7 @@ export class ProjectPlanningService {
 
   private async inventory(scope:PlanningScope, includeDescriptions=false):Promise<PlanningInventory> {
     const {projectId,team,source}=scope;
-    const change:PlanningChange = {action:'read', ...(source && {source}), ...(includeDescriptions && {includeDescriptions:true})};
+    const change:PlanningChange = {action:'read', ...(source && {source}), ...(includeDescriptions && {includeDescriptions:true}), whole:true};
     if (this.closed) throw Error(unavailable);
     const data=team ? await this.remote.projectPlanning({projectId,...team},change) :
       projectPlanningData(this.store,projectId,change);
@@ -143,11 +143,12 @@ export class ProjectPlanningService {
     const profile=job?.profile ?? preferred?.profile;
     // Keep excerpts in the planning process. Renderer polling returns only the summary counts.
     const cards = data.cards.map(({description,descriptionTruncated,passages,...card})=>card);
+    const batches=job?.batches ?? planningPortions(data.cards).length;
     return {...data,cards,cardReferences:(job?.data ?? data).cardReferences,descriptions:job?.descriptions,agents,profile,profileUnavailable:preferred?.profileUnavailable,
       profileGap:preferred?.profileGap,
       preferredAgentId:profile?.agentId ?? job?.agent.id,
       status:job?.status??'idle', jobId:job?.id, jobAgentId:job?.agent.id, jobGoal:job?.goal,
-      batches:planningBatches(data.cards.length),completed:job?.completed??0,total:planningCallLimit(data.cards.length),covered:job?.covered??0,
+      batches,completed:job?.completed??0,total:planningCallLimit(batches),covered:job?.covered??0,...(job && {sorted:job.sorted}),
       suggestions:job?.suggestions??[],unclassified:job?.unclassified??[],error:job?.error,...(job?.cause && {cause:job.cause})};
   }
 
@@ -204,7 +205,7 @@ export class ProjectPlanningService {
       const answer=await designProjectPlan({cards:data.cards,rows,goal:job.goal,
         agent:job.profile ? {...job.agent,model:job.profile.model} : job.agent,effort:job.profile?.effort,columns:data.boardColumns,ideas:!!job.scope.source,
         signal:job.controller.signal,run:this.run,before:()=>this.current(job),
-        progress:covered=>{ job.completed++; job.covered=covered; }});
+        progress:(covered,sorted)=>{ job.completed++; job.covered=covered; job.sorted=sorted; }});
       const [protections,projectName]=await Promise.all([this.protections(job),this.projectName(job.scope)]);
       await this.current(job);
       job.controller.signal.throwIfAborted();
@@ -252,6 +253,7 @@ export class ProjectPlanningService {
     const pending:PendingTransfer={digest:before.digest,completed:before.excluded.completed,
       ids:change.edits.map(edit=>edit.id),...(choices && {choices})};
     rememberTransfer(this.store,scope,pending);
+    const sizes=new Map(before.cards.map(card=>[card.id,card.size]));
     let result:PlanningInventory;
     try {
       result=team ? await this.remote.projectPlanning({projectId,...team},change) :
@@ -271,6 +273,9 @@ export class ProjectPlanningService {
       forgetTransfer(this.store,scope);
       throw reason;
     }
+    // The answer of a team server to a transfer names no sizes. Whatever is still open was there before.
+    if (before.textLimit && !result.textLimit) result={...result,textLimit:before.textLimit,
+      cards:result.cards.map(card=>({...card,size:sizes.get(card.id)}))};
     return this.promoted(scope,result,pending);
   }
 
@@ -386,7 +391,7 @@ export class ProjectPlanningService {
       const agent=this.store.agents().find(a=>a.id===request.agentId);
       if (!agent || !isTextAdvisor(agent)) throw Error(invalid);
       const next:Job={ id:randomUUID(), scope, data, digest:data.digest,created:Date.now(),agent,profile,goal:request.goal.trim(),
-        status:'running',controller:new AbortController(),completed:0,covered:0,suggestions:[],unclassified:[] };
+        status:'running',controller:new AbortController(),completed:0,covered:0,batches:0,sorted:0,suggestions:[],unclassified:[] };
       if (details) next.descriptions = {
         used:data.cards.filter(c=>c.description).length,
         shortened:data.cards.filter(c=>c.description && c.descriptionTruncated).length,
@@ -396,6 +401,7 @@ export class ProjectPlanningService {
       try {
         assertSafeModelContext([{field:'Goal',text:next.goal}]);
         rows=planningRows(data.cards);
+        next.batches=plannedPortions(data.cards,rows).length;
       } catch {
         return {...this.state(data),status:'failed',error:'unsafe'};
       }

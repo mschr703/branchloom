@@ -226,12 +226,12 @@ it('previews the complete source, profile, exclusions and call limit before auth
   expect(api).toHaveBeenCalledTimes(1);
   await click('footer .primary-button');
   expect(api).toHaveBeenLastCalledWith({ ...team, action: 'start', digest: 'first', goal: 'Release', confirmed: true, includeDescriptions: true, agentId: 'B' });
-  state = { ...running, completed: 1, covered: 2 };
+  state = { ...running, completed: 1, covered: 2, sorted: 1 };
   await tick();
   expect(api).toHaveBeenLastCalledWith({ ...team, action: 'status', jobId: 'job' });
   expect(get('.pp-inspector').textContent).toContain('Bearbeitete Karten · 2 / 4');
   expect(get('.pp-counts').textContent).toContain('Kartenabschnitte · 1 / 2');
-  state = { ...running, completed: 2, covered: 4 };
+  state = { ...running, completed: 2, covered: 4, sorted: 2 };
   await tick();
   expect(get('.pp-counts').textContent).toContain('Abgleiche · 0 / 1');
   await click('footer .primary-button');
@@ -1152,6 +1152,30 @@ it('budgets and sends only deliberately selected idea sources including entire i
     confirmed: true, includeDescriptions: true, ideaIds: sources.slice(1, 81).map(row => row.id) });
   expect(get('.pp-caption').textContent).toContain('Offene Ideen · 80');
   expect(document.querySelector('.pp-actions')).toBeNull();
+});
+
+it('counts the calls by the length of the chosen texts and says how much of each text is read', async () => {
+  const sources = Array.from({ length: 90 }, (_, index) => ({ ...cards[0]!, id: 'note' + index, title: 'Source ' + index, columnId: 'ideas', column: 'Inbox', size: 6_000 }));
+  state = { ...initial, ideaColumns, cards: sources, textLimit: 20_000 };
+  await open(ideaScope);
+  await click('.pp-actions input');
+  // 40 of these texts fill one call. Without them, 80 titles do.
+  expect(get('.pp-budget').textContent).toContain('Ausgewählt · 90 / Maximale Aufrufe · 5');
+  expect(get('.pp-inspector').textContent).toContain('Texte bis 20.000 Zeichen werden ganz gelesen. Bei längeren werden Anfang und Ende verwendet.');
+  await click('.pp-advice .pp-choice input');
+  expect(get('.pp-budget').textContent).toContain('Ausgewählt · 90 / Maximale Aufrufe · 4');
+  await click('.pp-row input');
+  await click('.pp-advice .pp-choice input');
+  expect(get('.pp-budget').textContent).toContain('Ausgewählt · 89 / Maximale Aufrufe · 5');
+});
+
+it('names the smaller limit of a team server that was not updated yet, and follows the choice on a board', async () => {
+  state = { ...initial, cards: Array.from({ length: 41 }, (_, index) => ({ ...cards[0]!, id: 'card' + index, size: 6_000 })), batches: 2, total: 4 };
+  await open(team);
+  expect(get('.pp-inspector').textContent).toContain('Texte bis 1.600 Zeichen werden ganz gelesen.');
+  expect(get('.pp-budget').textContent).toContain('Maximale Aufrufe · 4');
+  await click('.pp-advice .pp-choice input');
+  expect(get('.pp-budget').textContent).toContain('Maximale Aufrufe · 2');
 });
 
 it.each([true, false])('lets the manager plan again without adding new sources or opting back into notes (same inventory %s)', async unchanged => {

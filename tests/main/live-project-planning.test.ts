@@ -104,9 +104,10 @@ it('covers 275 cards with long descriptions in one proposal with a simulated age
   expect(broken.filter(row => row.target)).toEqual(broken.filter(row => row.card.home === 'Ideen'));
   expect(rows.filter(row => row.target && row.card.kind !== 'bug')).toEqual([]);
   expect(areas).toMatchObject({ count: 11, matching: 1 });
-  expect(state.descriptions!.shortened).toBeGreaterThan(20);
-  expect(rows.filter(row => row.incomplete)).toHaveLength(state.descriptions!.shortened);
-  expect(Math.max(...sizes)).toBeLessThan(150_000);
+  // Every text arrives whole, so no card is marked as incomplete.
+  expect(state.descriptions).toMatchObject({ shortened: 0, hidden: 0 });
+  expect(rows.filter(row => row.incomplete)).toEqual([]);
+  expect(Math.max(...sizes)).toBeLessThan(270_000);
 });
 
 it.runIf(!!live).each([25, 275])('orders %i cards of an invented game with a real agent', async count => {

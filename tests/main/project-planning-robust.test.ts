@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { designProjectPlan, planningCallCount, planningRows, type PlannerRunner } from '../../src/main/project-planning-model';
 import { claudeFailures } from '../../src/shared/claude-failures';
-import { planningCallLimit, type PlanningCard } from '../../src/shared/project-planning';
+import { planningCallLimit, planningPortions, type PlanningCard } from '../../src/shared/project-planning';
 
 type Item = { n: number; title: string; topic?: string; after?: number[] };
 const items = (prompt: string): Item[] => JSON.parse(prompt.split('\n').find(line => line.startsWith('{"goal"'))!).items;
@@ -17,14 +17,14 @@ const reply = (rows: Item[], more: Record<string, unknown> = {}) => {
 };
 /** Every call is counted. A thrown error stands for a timeout or a broken answer of the CLI. */
 async function plan(source: PlanningCard[], answer: (rows: Item[], call: number, prompt: string) => unknown, signal = new AbortController().signal) {
-  const prompts: string[] = [], covered: number[] = [];
+  const prompts: string[] = [], covered: number[] = [], sorted: number[] = [];
   const run: PlannerRunner = async (_agent, _signal, _schema, prompt, parse) => {
     prompts.push(prompt);
     return parse(answer(items(prompt), prompts.length, prompt));
   };
   const result = await designProjectPlan({ cards: source, rows: planningRows(source), goal: '', signal, agent: {} as never, run,
-    before: async () => {}, progress: count => { covered.push(count); } }).catch((error: Error) => error);
-  return { result, prompts, covered };
+    before: async () => {}, progress: (count, portions) => { covered.push(count); sorted.push(portions); } }).catch((error: Error) => error);
+  return { result, prompts, covered, sorted };
 }
 const done = (result: Awaited<ReturnType<typeof plan>>['result']) => { if (result instanceof Error) throw result; return result; };
 
@@ -77,13 +77,16 @@ it('asks no second time when Claude Code itself says why it cannot answer', asyn
 
 it('repeats one broken call with the reason and stays within the announced maximum', async () => {
   const source = cards(275);
-  const { result, prompts, covered } = await plan(source, (rows, call) => call === 2 ? reply(rows, { duplicates: [{ item: rows[0]!.n, after: 999 }] }) : reply(rows));
+  const { result, prompts, covered, sorted } = await plan(source, (rows, call) => call === 2 ? reply(rows, { duplicates: [{ item: rows[0]!.n, after: 999 }] }) : reply(rows));
   expect(done(result).unclassified).toEqual([]);
   expect(prompts[2]).toContain('999');
   expect(items(prompts[2]!)).toEqual(items(prompts[1]!));
-  expect(prompts).toHaveLength(planningCallCount(275) + 1);
-  expect(prompts.length).toBe(planningCallLimit(275));
+  const portions = planningPortions(source).length;
+  expect(prompts).toHaveLength(planningCallCount(portions) + 1);
+  expect(prompts.length).toBe(planningCallLimit(portions));
   expect(covered).toEqual([80, 80, 160, 240, 275, 275]);
+  // A failed call is no finished portion.
+  expect(sorted).toEqual([1, 1, 2, 3, 4, 4]);
 });
 
 it('keeps the finished portions when one of them fails twice and names the cards without a proposal', async () => {
@@ -92,7 +95,7 @@ it('keeps the finished portions when one of them fails twice and names the cards
   expect(suggestions).toHaveLength(275);
   expect(unclassified).toHaveLength(80);
   expect(suggestions.filter(row => row.kind === 'task')).toHaveLength(195);
-  expect(prompts.length).toBeLessThanOrEqual(planningCallLimit(275));
+  expect(prompts.length).toBeLessThanOrEqual(planningCallLimit(4));
 });
 
 it('keeps types and topics if only the final comparison fails, without a common first selection', async () => {

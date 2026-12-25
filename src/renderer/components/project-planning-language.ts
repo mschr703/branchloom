@@ -1,4 +1,4 @@
-import type { LanguagePreference } from '../language';
+import { languageLocale, type LanguagePreference } from '../language';
 
 function line(de: string, en: string, fr: string, zh: string, ru: string) {
   return { de, en, fr, 'zh-CN': zh, ru };
@@ -123,10 +123,10 @@ const labels = {
     '另一个计划仍处于打开状态。你的消息尚未发送。', 'Другой план ещё открыт. Ваше сообщение не отправлено.'),
   viewPlan: line('Vorhandenen Plan ansehen', 'View existing plan', 'Voir le plan existant', '查看已有计划', 'Открыть имеющийся план'),
   includeDescriptions: line('Beschreibungen mitsenden', 'Include descriptions', 'Inclure les descriptions', '包含描述', 'Включить описания'),
-  descriptionLimit: line('Bis zu 1.600 Zeichen je Eintrag. Bei längeren Texten werden Anfang und Ende verwendet.',
-    'Up to 1,600 characters each. Longer texts use the beginning and the end.',
-    '1 600 caractères par entrée. Pour les textes plus longs, seuls le début et la fin sont utilisés.',
-    '每项最多 1,600 个字符。长文本仅采用开头和结尾。', 'До 1600 символов. В длинных текстах берутся начало и конец.'),
+  descriptionLimit: line('Texte bis {0} Zeichen werden ganz gelesen. Bei längeren werden Anfang und Ende verwendet.',
+    'Texts up to {0} characters are read in full. Longer ones use the beginning and the end.',
+    'Les textes de {0} caractères au plus sont lus en entier. Pour les plus longs, seuls le début et la fin sont utilisés.',
+    '不超过 {0} 个字符的文本会完整读取。更长的文本仅采用开头和结尾。', 'Тексты до {0} символов читаются целиком. В более длинных берутся начало и конец.'),
   descriptions: line('Mit Beschreibung','With text','Avec description','含描述','С описанием'),
   shortened: line('Gekürzt','Shortened','Abrégées','已截短','Сокращено'),
   hidden: line('Ausgeblendet','Hidden','Masquées','已隐藏','Скрыто'),
@@ -390,3 +390,7 @@ const ideaLabels = {
 
 export const planningText = (language: LanguagePreference, ideas = false) =>
   (key: keyof typeof labels) => (ideas ? ideaLabels : labels)[key][language];
+
+/** A team server that was not updated yet still sends excerpts, so the sentence names the limit that really applies. */
+export const planningTextNote = (language: LanguagePreference, limit: number) =>
+  labels.descriptionLimit[language].replace('{0}', limit.toLocaleString(languageLocale(language)));

@@ -8,7 +8,7 @@ import { designProjectPlan, planningCallCount, planningRows, type PlannerRunner 
 import { ProjectPlanningService } from '../../src/main/project-planning-service';
 import { setProjectRunPause } from '../../src/main/project-pause';
 import { StudioStore } from '../../src/main/store';
-import type { PlanningCard, ProjectPlanningState } from '../../src/shared/project-planning';
+import { planningPortions, type PlanningCard, type ProjectPlanningState } from '../../src/shared/project-planning';
 
 function fake(handler:(prompt:string,signal:AbortSignal)=>unknown):PlannerRunner {
   return async (_agent,signal,_schema,prompt,parse)=>parse(await handler(prompt,signal));
@@ -77,7 +77,7 @@ it('keeps advice separate, uses ordinal input, preserves exact duplicate cards a
   const result=await f.service.handle(apply);
   expect(result.status).toBe('applied');
   expect(result.cards.find(c=>c.id===f.b)).toMatchObject({priority:'medium',after:[f.a]});
-  expect(result.cards.find(c=>c.id===f.c)).toEqual(original.cards.find(c=>c.id===f.c));
+  expect(result.cards.find(c=>c.id===f.c)).toEqual({...original.cards.find(c=>c.id===f.c),size:undefined});
   await expect(f.service.handle(apply)).rejects.toThrow();
   expect(f.store.snapshot(f.projectId).sessions).toHaveLength(0);
 });
@@ -133,7 +133,7 @@ it('checks all 5,000 inputs, synthesizes bounded groups, catches distant duplica
   });
   const result=await designProjectPlan({cards,rows:planningRows(cards),goal:'',signal:new AbortController().signal,
     agent:{} as never,run,before:async()=>{},progress:()=>{}});
-  expect(calls).toBe(planningCallCount(cards.length));
+  expect(calls).toBe(planningCallCount(planningPortions(cards).length));
   expect(seen.size).toBe(5000);
   const ids=result.suggestions.map(s=>s.id);
   expect(new Set(ids).size).toBe(5000);

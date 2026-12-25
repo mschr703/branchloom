@@ -100,7 +100,7 @@ it('plans 400 Trello ideas before Kanban and persists the exact order, prerequis
   expect(before.cards).toHaveLength(400);
   expect(new Set(before.cards.map(c => c.id))).toEqual(new Set(created.map(i => i.id)));
   expect(before.cards.find(c => c.id === first.id)).toEqual({ id: first.id, title: first.title, columnId: 'ideas',
-    column: 'Rückgabe', priority: 'none', after: [] });
+    column: 'Rückgabe', priority: 'none', after: [], size: Buffer.byteLength(first.body) });
   expect(JSON.stringify(before)).not.toContain('Private Hinweise');
   expect(read().digest).toBe(before.digest);
   expect(store.snapshot(projectId).cards).toEqual([]);

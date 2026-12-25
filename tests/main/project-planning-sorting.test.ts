@@ -395,7 +395,7 @@ it('names an unknown state in the repeat and leaves a card alone that is put int
 
 it('reads the list of an imported card as a passage, also in a shortened text', async () => {
   const f = fixture();
-  const card = f.card('Boje am kai', 'Ideen', undefined, 'Viel Text. '.repeat(300) + '\n\nTrello-Liste: Abnahme');
+  const card = f.card('Boje am kai', 'Ideen', undefined, 'Viel Text. '.repeat(2_000) + '\n\nTrello-Liste: Abnahme');
   const { row, confirm } = await propose(f, reporter([], [['Boje', 'Review', 'Trello-Liste: Abnahme']]), {}, undefined, true);
   expect(row(card)).toMatchObject({ kind: 'task', incomplete: true, columnId: f.columns.Review, passage: 'Trello-Liste: Abnahme' });
   await confirm([edit(card, { columnId: f.columns.Review, passage: 'Trello-Liste: Abnahme' })]);

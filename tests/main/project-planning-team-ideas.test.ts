@@ -75,7 +75,7 @@ it('rechecks the team member on manual transfer and sends only identifiers and c
   setTeamProjectAccess(db, owner.credential, projectId, admin.member.id, 'edit');
   const digest = data(read, admin.credential).digest;
   await expect(service.handle({ ...request, digest })).resolves.toMatchObject({ status: 'applied', applied: 2, created: 2 });
-  expect(calls.slice(-2)).toEqual([read, apply(digest, todo,
+  expect(calls.slice(-2)).toEqual([{ ...read, whole: true }, apply(digest, todo,
     [second, first].map(id => ({ id, priority: 'none', after: [] })))]);
   expect(store.snapshot(projectId).cards.map(c => c.title)).toEqual(['Pilot B', 'Pilot A']);
   expect(store.snapshot(projectId).sessions).toEqual([]);
