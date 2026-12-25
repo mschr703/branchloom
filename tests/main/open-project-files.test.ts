@@ -37,9 +37,9 @@ const base = {
   'verify.cjs': "const { existsSync } = require('node:fs'); if (!existsSync('result.txt') || existsSync('Entwürfe')) process.exit(1);\n",
   'game.txt': 'base\n', 'mine.txt': 'base\n', '.gitignore': 'local/\n*.secret\n',
 };
-function world(result: Files, more: Files = {}) {
+function world(result: Files, more: Files = {}, lineEnds = 'false') {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-open-files-')), repo = join(root, 'project');
-  mkdirSync(repo); git(repo, 'init', '-q', '--initial-branch=main');
+  mkdirSync(repo); git(repo, 'init', '-q', '--initial-branch=main'); git(repo, 'config', 'core.autocrlf', lineEnds);
   const start = commit(repo, { ...base, ...more });
   const store = new StudioStore(join(root, 'studio.sqlite'));
   worlds.push({ root, store });
@@ -209,6 +209,18 @@ describe('a step that Git cannot finish', () => {
     expect([existsSync(join(repo, 'fresh/deep')), readFileSync(join(repo, 'fresh/own.txt'), 'utf8')]).toEqual([false, 'mine\n']);
     write(repo, { 'fresh/own.txt': null, 'result.txt': null });
     expect(work()).toEqual(before);
+  }, 240_000);
+
+  it('leaves nothing marked as changed where Git turns line ends around, as Git for Windows does', () => {
+    const w = world({ 'game.txt': 'played\n', 'mine.txt': null, 'zz.tool': 'tool\n' }, { '.gitattributes': '*.tool filter=synthetic\n' }, 'true'), { repo, store, cardId } = w;
+    expect(prepare(w).state).toBe('ready');
+    for (const [key, value] of [['clean', 'cat'], ['smudge', 'exit 1'], ['required', 'true']]) git(repo, 'config', `filter.synthetic.${key}`, value!);
+    // The files were saved with plain line ends. Git writes them back with its own.
+    expect(() => adopt(w)).toThrow(NOT_WRITTEN);
+    expect([git(repo, 'rev-parse', 'HEAD'), git(repo, 'status', '--porcelain')]).toEqual([w.start, '']);
+    git(repo, 'config', 'filter.synthetic.smudge', 'cat');
+    expect(prepareIntegration(store, cardId)).toMatchObject({ state: 'ready', reason: null });
+    expect(adopt(w).state).toBe('integrated');
   }, 240_000);
 
   it('touches nothing when something is in the way at the last moment, or when Git moved the branch after all', () => {

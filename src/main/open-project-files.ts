@@ -64,7 +64,9 @@ export function overlap(root: string, open: OpenFile[], changes: Change[]): stri
     const own = alike(path);
     return touched.has(own) || above.has(own) || foldersOf(own).some(folder => touched.has(folder));
   });
-  return [...new Set([...files, ...overlooked(root, changes), ...unseen(root, changes)])].slice(0, MAX_NAMED);
+  const named = [...new Set([...files, ...overlooked(root, changes), ...unseen(root, changes)])];
+  // Where upper and lower case mean the same, a folder in the way also turns up on its own, next to the files in it.
+  return named.filter(path => !path.endsWith('/') || !named.some(other => foldersOf(alike(other)).includes(alike(path)))).slice(0, MAX_NAMED);
 }
 
 function at(root: string, path: string): Stats | undefined {
@@ -139,6 +141,7 @@ function putBack(root: string, step: Change[]): void {
       } catch { /* It is in use, or something else is in the folder. */ }
     }
     const back = changes.filter(change => !change.added && (written.includes(change) || !at(root, change.path))).map(({ path }) => `${path}\0`).join('');
-    if (back) git(root, ['checkout-index', '--force', '-z', '--stdin'], { input: back, answers: [0, 1, 128] });
+    // Git may write other line ends than the file had. Without a note of its new size (-u) it would count as changed.
+    if (back) git(root, ['checkout-index', '--force', '-u', '-z', '--stdin'], { input: back, answers: [0, 1, 128] });
   } catch { /* Whoever called this looks at what is left and names it. */ } finally { removeFolder(folder); }
 }
