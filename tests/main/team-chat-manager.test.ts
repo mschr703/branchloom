@@ -199,6 +199,19 @@ it('asks a silent server only once at a time and answers soon after it is back',
   expect(await f.status()).toMatchObject({ state: 'reading' });
 });
 
+it.each(['', ' after a restart'])('takes back that the server is silent once it answers again, also when nobody wrote anything%s', async restart => {
+  const f = fixture();
+  await f.on();
+  f.remote.discussionPage.mockRejectedValueOnce(new TypeError('fetch failed'));
+  await f.look(1);
+  expect(await f.status()).toMatchObject({ state: 'waiting', failure: errors.unavailable });
+  if (restart) f.restart();
+  await f.look(5);
+  const now = await f.status();
+  expect(now.state).toBe('reading'); expect(now).not.toHaveProperty('failure');
+  expect(f.model).not.toHaveBeenCalled(); expect(f.posts()).toEqual([]);
+});
+
 it('gives way to a second device of the same person', async () => {
   const f = fixture();
   await f.on();

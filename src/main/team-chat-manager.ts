@@ -214,6 +214,8 @@ export class TeamChatManager {
         // Nobody who waits for an answer hears something else first. A look asks no model, so it also comes while the model gives no answer.
         if (!this.seen.has(row.scope) && this.watch.due(row.scope)) await this.lookAround(scope, row);
         if (silent) throw silent;
+        // The server answers again. Without news no answer would take the note away.
+        if (row.failure === errors.unavailable) this.settled(row.scope);
       }
     } catch (reason) { this.failed(row, deviceManagerFailure(reason).message, open?.id); }
   }
