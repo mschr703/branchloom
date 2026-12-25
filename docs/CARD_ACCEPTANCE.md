@@ -1,8 +1,6 @@
 # Abnahmekriterien an Karten
 
-Öffne eine Karte im Board. Unter **Abnahmekriterien** kannst du bis zu 30 konkrete Ergebnisse formulieren, ändern oder entfernen. Die Kriterien stehen im lokalen Branchloom-Datenordner und bleiben nach einem App-Neustart erhalten. Archivierte Karten zeigen sie weiterhin, lassen aber keine Änderung zu.
-
-Ein Kriterium zeigt **Prüfverweis fehlt**, bis du eine gespeicherte Quelle derselben Karte zuordnest. Erstelle dazu bei Bedarf unter **Testen → Seite prüfen** einen Bericht oder unter **Diff und Kommentare** einen Review-Kommentar. Klicke danach bei den Kriterien **Quellen aktualisieren**, öffne **Kriterium und Verweise bearbeiten**, wähle die Quelle und beschreibe, welcher Teil des Ergebnisses dort geprüft oder besprochen wurde. Ein Kriterium kann bis zu zehn Verweise haben. Die Übersicht zählt Kriterien ohne noch verfügbare Prüfquelle.
+Öffne eine Karte im Board. Unter **Fertig, wenn …** steht, woran man erkennt, dass sie fertig ist. Du kannst bis zu 30 konkrete Ergebnisse eintragen, mit dem Stift ändern oder entfernen. Die Zahl steht in der Überschrift und mit einem Listenzeichen auf der Karte im Board. Hat eine Karte Kriterien, ist der Abschnitt gleich aufgeklappt. Die Kriterien stehen im lokalen Branchloom-Datenordner und bleiben nach einem App-Neustart erhalten. Archivierte Karten zeigen sie weiterhin, lassen aber keine Änderung zu.
 
 ## Kriterien vorschlagen lassen
 
@@ -14,14 +12,16 @@ Eine Karte, deren Text nach Zugangsdaten aussieht, bekommt der Agent nicht, und 
 
 ## Was der Manager gefunden hat
 
-Schaut der Manager [regelmäßig nach](MANAGER_WATCH.md), steht an jedem Kriterium, was er zuletzt gefunden hat, mit Uhrzeit und wörtlicher Stelle. Hat seitdem ein Agent an der Karte gearbeitet oder ist das Kriterium neu formuliert, ist das gekennzeichnet oder fällt weg. Ein Prüfverweis entsteht dadurch nicht.
+Schaut der Manager [regelmäßig nach](MANAGER_WATCH.md), steht an jedem Kriterium, was er zuletzt gefunden hat, mit Uhrzeit und wörtlicher Stelle. Ein Haken steht nur an einem Kriterium, das er belegen konnte. Hat seitdem ein Agent an der Karte gearbeitet, fällt der Haken weg und der Hinweis nennt es. Ist das Kriterium neu formuliert, verschwindet beides. Ein eigener Beleg entsteht dadurch nicht.
 
 ## Belege
 
-Die Zuordnung ist bewusst manuell. Ein QA-Bericht mit dem Status „ohne erfasste Fehler“ prüft nur seinen Seitenaufruf und die begrenzten DOM-Hinweise; er bestätigt keine beliebige Interaktion. Ein Diff-Kommentar ist eine Review-Notiz, keine Testbestätigung. Branchloom markiert deshalb **kein** Kriterium allein wegen eines Verweises als erfüllt und gibt keinen Agentenlauf oder Merge frei. Fehlgeschlagene QA-Berichte bleiben als solche sichtbar. Wird ein älterer Bericht durch die begrenzte Berichtshistorie entfernt, zeigt die Karte den Verweis als fehlende Quelle und zählt das Kriterium wieder als Lücke.
+Belege sind freiwillig. Als Beleg zählt ein gespeicherter Bericht unter **Testen → Seite prüfen** oder ein Kommentar an einer Änderung, beide von derselben Karte. Öffne am Kriterium den Stift, wähle unter **Beleg** die Quelle und schreibe dazu, was sie zeigt. Neue Berichte und Kommentare stehen dort von selbst zur Wahl. Ein Kriterium kann bis zu zehn Belege haben.
 
-Änderst du die Formulierung eines Kriteriums, bleiben frühere Verweise lesbar, zählen aber nicht mehr für die aktuelle Formulierung. Du kannst sie lösen und eine Quelle bewusst erneut zuordnen.
+Die Zuordnung ist bewusst manuell. „Seite geprüft, keine Fehler erfasst“ prüft nur den Seitenaufruf und die begrenzten DOM-Hinweise, es bestätigt keine beliebige Interaktion. Ein Kommentar ist eine Notiz, keine Testbestätigung. Branchloom hakt deshalb **kein** Kriterium allein wegen eines Belegs ab und gibt keinen Agentenlauf oder Merge frei. Berichte mit Fehlern bleiben als solche sichtbar. Wird ein älterer Bericht durch die begrenzte Berichtshistorie entfernt, steht am Kriterium „Beleg nicht mehr gespeichert“.
+
+Änderst du die Formulierung eines Kriteriums, bleiben frühere Belege lesbar und tragen den Hinweis „Gehört zur früheren Formulierung“. Du kannst sie entfernen und eine Quelle bewusst erneut zuordnen.
 
 Beim [Kartenstart](CARD_CONTEXT.md#was-der-agent-beim-start-bekommt) bekommt der Agent alle Kriterien ungekürzt als „Done when“ und soll jeden Punkt vor dem Ende selbst prüfen und offene nennen. Auch der unabhängige Review-Schritt erhält sie. Seine Antwort ändert kein Kriterium. Ohne Kriterien startet die Karte trotzdem, das Kartenfenster zeigt nur einen Hinweis. Bei [Teamkarten](CARD_CONTEXT.md#teamkarten-auf-dem-gerät-eines-mitglieds) bekommt sie auch der Agent eines Mitglieds, das im Projekt Agenten starten darf.
 
-Die Hauptprozessprüfung akzeptiert nur vorhandene QA-Berichte und Review-Kommentare derselben Karte. Textlängen, Anzahl, Archivstatus und doppelte Verweise werden geprüft. Der [Projektpaket-Export](PROJECT_PACKAGE.md) übernimmt die Kriterientexte; beim Import erhalten sie neue IDs und stehen wieder ohne Prüfverweise da, weil QA-Berichte und Review-Kommentare nicht im Paket liegen. Es gibt noch keine automatische Kriterienerkennung aus Agententext, keine Zuordnung zu Testbefehlen und keine Abnahmeentscheidung.
+Die Hauptprozessprüfung akzeptiert nur vorhandene QA-Berichte und Review-Kommentare derselben Karte. Textlängen, Anzahl, Archivstatus und doppelte Belege werden geprüft. Der [Projektpaket-Export](PROJECT_PACKAGE.md) übernimmt die Kriterientexte; beim Import erhalten sie neue IDs und stehen wieder ohne Belege da, weil QA-Berichte und Review-Kommentare nicht im Paket liegen. Es gibt noch keine automatische Kriterienerkennung aus Agententext, keine Zuordnung zu Testbefehlen und keine Abnahmeentscheidung.

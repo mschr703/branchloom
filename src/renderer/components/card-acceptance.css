@@ -1,29 +1,33 @@
-.card-acceptance { display: grid; gap: 10px; }
-.card-acceptance .section-heading, .card-acceptance .section-copy { margin: 0; }
-.card-acceptance-status { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 12px; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); padding: 7px 0; color: var(--muted); font-size: 11px; }
-.card-acceptance-status strong { color: var(--text); font-weight: 600; }
-.card-acceptance-status button { margin-left: auto; }
-.card-acceptance-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-.card-acceptance-item { border: 1px solid var(--border); border-radius: 6px; background: var(--surface-2); padding: 10px; min-width: 0; }
-.card-acceptance-item-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
-.card-acceptance-item-head strong { font-weight: 600; }
-.card-acceptance-item-head span { flex: none; font-size: 11px; }
-.card-acceptance-linked { color: var(--accent); }
-.card-acceptance-gap { color: var(--danger); }
-.card-acceptance-evidence { list-style: none; margin: 9px 0 0; padding: 0; display: grid; gap: 5px; }
-.card-acceptance-evidence li { border-left: 2px solid var(--border); padding-left: 9px; font-size: 11px; line-height: 1.45; }
-.card-acceptance-evidence li > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 9px; }
-.card-acceptance-evidence li strong { font-weight: 600; overflow-wrap: anywhere; }
-.card-acceptance-evidence li span { color: var(--muted); }
-.card-acceptance-evidence p { margin: 3px 0; overflow-wrap: anywhere; }
-.card-acceptance-evidence-actions { display: flex; flex-wrap: wrap; gap: 4px 12px; }
-.card-acceptance-edit { margin-top: 9px; padding-top: 8px; border-top: 1px solid var(--border); }
-.card-acceptance-edit summary { cursor: pointer; font-size: 11px; color: var(--soft); }
-.card-acceptance-edit summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
-.card-acceptance-edit form, .card-acceptance-create { display: grid; gap: 7px; margin-top: 9px; }
-.card-acceptance-edit form + form { border-top: 1px solid var(--border); padding-top: 9px; }
-.card-acceptance-edit label, .card-acceptance-create label { display: grid; gap: 5px; color: var(--soft); font-size: 11px; font-weight: 600; }
-.card-acceptance-edit input, .card-acceptance-edit select, .card-acceptance-create input { min-width: 0; width: 100%; }
-.card-acceptance-edit button, .card-acceptance-create button { justify-self: start; }
-.card-acceptance-edit small { color: var(--muted); font-size: 11px; line-height: 1.45; }
-.card-acceptance-delete { margin-top: 9px; color: var(--danger); }
+.card-acceptance :is(.section-copy, .inline-note, .inline-error) { margin: 0; }
+.card-acceptance-list, .card-acceptance-evidence { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.card-acceptance-item { display: grid; grid-template-columns: 15px minmax(0, 1fr); gap: 9px; min-width: 0; font-size: 13px; line-height: 1.5; }
+.card-acceptance-item > svg { margin-top: 2px; color: var(--muted); }
+.card-acceptance-item[data-state='met'] > svg { color: var(--accent); }
+.card-acceptance-item[data-state='open'] > svg { color: var(--warning); }
+.card-acceptance-item > div { position: relative; min-width: 0; }
+.card-acceptance-item > div > strong { display: block; padding-right: 36px; font-weight: 500; overflow-wrap: anywhere; }
+.card-acceptance-evidence { gap: 8px; margin-top: 8px; padding-left: 10px; border-left: 1px solid var(--border); }
+.card-acceptance-evidence p { margin: 0; overflow-wrap: anywhere; }
+.card-acceptance-evidence span { color: var(--muted); font-size: 12px; }
+.card-acceptance-evidence-actions { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 2px; }
+/* The pencil sits next to its point, the fields open below. */
+.card-acceptance-edit > summary { position: absolute; top: -5px; right: 0; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 6px; color: var(--muted); cursor: pointer; list-style: none; }
+.card-acceptance-edit > summary::-webkit-details-marker { display: none; }
+.card-acceptance-edit > summary:hover, .card-acceptance-edit[open] > summary { background: var(--surface-2); color: var(--text); }
+.card-acceptance-edit > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.card-acceptance-edit[open] { margin-top: 10px; padding-bottom: 6px; }
+.card-acceptance-edit > form { display: grid; gap: 9px; }
+.card-acceptance-edit > form + form { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
+.card-acceptance-edit > p { margin: 12px 0 0; color: var(--muted); font-size: 12px; }
+.card-acceptance-edit label { display: grid; gap: 5px; color: var(--soft); font-size: 12px; font-weight: 600; }
+.card-acceptance-edit :is(input, select) { min-width: 0; width: 100%; }
+.card-acceptance-edit button { justify-self: start; }
+.card-acceptance-create { display: flex; gap: 8px; }
+.card-acceptance-create > input { flex: 1; min-width: 0; font-size: 13px; }
+.card-acceptance-create > button { flex: none; }
+:root[data-theme] .card-acceptance-delete { margin: 8px 0 0 -8px; color: var(--danger); }
+:root[data-theme] .task-card-kicker > .task-card-points { display: inline-flex; align-items: center; gap: 3px; margin-left: auto; white-space: nowrap; }
+@media (pointer: coarse), (max-width: 480px) {
+  .card-acceptance-edit > summary { top: -12px; width: 44px; height: 44px; }
+  .card-acceptance-item > div > strong { padding-right: 48px; }
+}

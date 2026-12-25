@@ -691,6 +691,9 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
           </ReviewCardLink>}
           whiteboardContent={onOpenWhiteboard ? <CardWhiteboardLinks cardId={card.id} onOpenWhiteboard={onOpenWhiteboard} /> : null}
           sourceContent={onOpenIdea ? <CardIdeaSources projectId={card.projectId} cardId={card.id} onOpenIdea={onOpenIdea} /> : null} />
+        <CardAcceptancePanel key={`acceptance-${card.id}`} card={card} agents={snapshot.agents} count={snapshot.criteriaCounts?.[card.id]} onOpenEvidence={openAcceptanceEvidence} onChanged={contextChanged} onSaved={() => mutate(async () => null)}>
+          <CardRequirementStatus projectId={card.projectId} cardId={card.id} onOpenCard={onOpenCard} />
+        </CardAcceptancePanel>
         <div className="card-metadata-group" data-team-revision={workspaceId ? revision : undefined}><fieldset className="archive-fieldset" disabled={Boolean(card.archivedAt)}>
               {workspaceId && revision !== null ? <><div className="card-metadata-fields">
                 <TeamCardPriorityControl workspaceId={workspaceId} projectId={card.projectId}
@@ -734,9 +737,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
         <CardContextPanel key={`context-${card.id}`} card={card} attachmentRequest={contextAttachmentRequest?.cardId === card.id ? contextAttachmentRequest : null} onChanged={contextChanged} />
         <CardComponentChoicePanel key={`components-${card.id}`} cardId={card.id} projectId={card.projectId} archived={Boolean(card.archivedAt)} onChanged={contextChanged} />
         </div></details>
-        <details className="card-detail-group"><summary>{s('acceptance')}</summary><div className="card-detail-group-content">
-        <CardAcceptancePanel key={`acceptance-${card.id}`} card={card} agents={snapshot.agents} onOpenEvidence={openAcceptanceEvidence} onChanged={contextChanged} />
-        <CardRequirementStatus projectId={card.projectId} cardId={card.id} onOpenCard={onOpenCard} />
+        <details className="card-detail-group"><summary>{s('wireframe')}</summary><div className="card-detail-group-content">
         <label className="field-label"><span style={{ display: 'flex', alignItems: 'center', gap: 8 }}><input type="checkbox" style={{ width: 'auto' }} checked={card.wireframeRequired} disabled={Boolean(card.archivedAt) || session?.state === 'running'} onChange={(event) => void mutate(() => window.studio.updateCard({ id: card.id, wireframeRequired: event.target.checked }))} /> {t.wireframe}</span></label>
         <p className="field-help">{t.wireframeHint}</p>
         {onOpenDesign ? <button type="button" className="secondary-button" onClick={() => { if (closePanel()) onOpenDesign(card.id); }}>{t.openWireframe}</button> : null}

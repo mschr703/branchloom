@@ -35,7 +35,8 @@ describe('card dialog accessibility', () => {
     expect(html).toContain('In den Papierkorb');
     expect(html).not.toContain('Karte löschen');
     expect(html).toContain('<summary>Anhänge und Kontext</summary>');
-    expect(html).toContain('<summary>Abnahme und Wireframe</summary>');
+    expect(html).toContain('<summary>Fertig, wenn …</summary>');
+    expect(html).toContain('<summary>Wireframe</summary>');
     expect(html).toContain('Für diese Spalte ist kein Agent eingestellt');
     expect(html).toContain('aria-label="Gespeicherte Fehlerabläufe" tabindex="-1"');
     // Git is only read for someone who looks at the changes.

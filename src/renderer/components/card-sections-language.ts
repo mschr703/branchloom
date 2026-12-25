@@ -7,7 +7,7 @@ const copy = {
   cancel: ['Abbrechen', 'Cancel', 'Annuler', '取消', 'Отмена'],
   planning: ['Planungsbereich und nächster Schritt', 'Planning area and next step', 'Domaine et prochaine étape', '规划领域和下一步', 'Область планирования и следующий шаг'],
   context: ['Anhänge und Kontext', 'Attachments and context', 'Pièces jointes et contexte', '附件和背景', 'Вложения и контекст'],
-  acceptance: ['Abnahme und Wireframe', 'Acceptance and wireframe', 'Validation et wireframe', '验收和线框图', 'Приёмка и макет'],
+  wireframe: ['Wireframe', 'Wireframe', 'Wireframe', '线框图', 'Макет'],
   split: ['Karte aufteilen', 'Split card', 'Diviser la carte', '拆分卡片', 'Разделить карточку'],
   options: ['Startoptionen', 'Start options', 'Options de démarrage', '启动选项', 'Параметры запуска'],
   nextRun: ['Nächsten Lauf vorbereiten', 'Prepare the next run', 'Préparer la prochaine exécution', '准备下一次运行', 'Подготовить следующий запуск'],

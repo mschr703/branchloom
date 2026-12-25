@@ -128,7 +128,7 @@ it.each(['en', 'fr', 'zh-CN', 'ru'] as const)('shows the card in %s without chan
 
 it('keeps the German wording', async () => {
   const text = (await show('de', everything)).textContent!;
-  for (const words of ['Ergebnis, Änderungen und Nachweise prüfen.', '12.345 Bytes', '2 Kriterien', '1 ohne gültigen Prüfverweis', 'Nach „Child“', '1 von 2 Plätzen belegt.',
+  for (const words of ['Ergebnis, Änderungen und Nachweise prüfen.', '12.345 Bytes', 'Fertig, wenn … (2)', 'Nach „Child“', '1 von 2 Plätzen belegt.',
     'Auftrag ändern · 9 Revisionen', 'Karten-Worktree: aaaaaaaaaa · Ziel bbbbbbbbbb · gemeinsame Basis cccccccccc · 2 geänderte Pfade, 1 lesbare Quelldateien geprüft · nicht committierte',
     'Übergabe am 4.3.2026', '4 Dateien geprüft · Inventur unvollständig. Zeit-, Byte- oder Kandidatenlimit erreicht.', 'Titel „Knopf“ → Export „Button“ (feste UI-Wortregel)']) expect(text).toContain(words);
 });

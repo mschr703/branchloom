@@ -31,7 +31,7 @@ import { CardPriorityMark } from './CardPriorityMark';
 import { agentOfCard } from '../../shared/card-agent-choice';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Archive, ArrowDown, ArrowRight, ArrowUp, Columns3, FileJson2, GripVertical, MessageCircle, Pause, Pencil, Play, Plus, Search, Tag, X } from 'lucide-react';
+import { Archive, ArrowDown, ArrowRight, ArrowUp, Columns3, FileJson2, GripVertical, ListChecks, MessageCircle, Pause, Pencil, Play, Plus, Search, Tag, X } from 'lucide-react';
 import { columnNameKey, type ColumnPlanEntry } from '../../shared/column-plan';
 import { LocalCardMenu, type LocalCardCommands } from './LocalCardMenu';
 import type { Card, CardPriority, Column, ColumnEffort, ProjectSnapshot } from '../../shared/types';
@@ -97,6 +97,7 @@ import { ProjectLabelManager } from './ProjectLabelManager';
 import { BoardLayoutSwitch } from './BoardLayoutSwitch';
 import { ariaShortcut, isShortcut } from '../shortcuts';
 import { ShortcutKeys } from './ShortcutKeys';
+import { useCardText } from './card-phrases-language';
 import { managerWatchText } from './manager-watch-language';
 
 interface Props {
@@ -860,7 +861,7 @@ function BoardCard({ reportedRun, coordination, language, card, column, columns,
   const cardAgent = agentOfCard(snapshot, card);
   const assignedAgent = snapshot.agents.find((item) => item.id === (runningSession?.agentId ?? (card.archivedAt ? null : cardAgent?.agentId)));
   // An empty card stays quiet. Its last line is there for an agent, a run or something in their way.
-  const manager = snapshot.managerCards?.[card.id], watchText = managerWatchText.useText();
+  const manager = snapshot.managerCards?.[card.id], watchText = managerWatchText.useText(), points = snapshot.criteriaCounts?.[card.id], cardWords = useCardText();
   const hasRunLine = sessions.length > 0 || Boolean(assignedAgent || reference || reportedRun || snapshot.phaseWaits?.[card.id] || manager?.held)
     || cardAgent?.problem === 'unreleased';
   const destination = destinations.find((item) => item.id === destinationId);
@@ -919,7 +920,7 @@ function BoardCard({ reportedRun, coordination, language, card, column, columns,
       {review.check}
       <span className="task-card-grip" aria-hidden="true">{card.archivedAt ? <Archive size={15} /> : <GripVertical size={15} />}</span>
       {workflowSignal ? <BoardWorkflowMarkers language={language} cardId={card.id} signal={workflowSignal} /> : null}
-      <span className="task-card-kicker"><span title={t('cardId', card.id)}>#{card.id.slice(0, 6)}</span>{manager && <span className="task-card-manager">{watchText('Vom Manager')}</span>}<CardPriorityMark priority={card.priority} label={t(card.priority)} /></span>
+      <span className="task-card-kicker"><span title={t('cardId', card.id)}>#{card.id.slice(0, 6)}</span>{manager && <span className="task-card-manager">{watchText('Vom Manager')}</span>}{points ? <span className="task-card-points" title={cardWords('Fertig, wenn … ({0})', points)}><ListChecks size={13} aria-hidden="true" />{points}</span> : null}<CardPriorityMark priority={card.priority} label={t(card.priority)} /></span>
       <strong>{card.title}</strong>
       <TeamQuestionHint cardId={card.id} link={coordination} language={language} />
       <CardWaitsLine language={language} snapshot={snapshot} card={card} />

@@ -194,7 +194,7 @@ export function QueueSwitchDialog({ snapshot, mutate, language, onOpenCard, onOp
       <QueueTakenCards snapshot={snapshot} language={language} mutate={mutate} beforeRetry={off && !routeId ? async () => !complete || Boolean(await saveRoute()) : undefined}
         onOpenCard={onOpenCard && (id => { onClose(); onOpenCard(id); })} />
       {next}
-      <CriteriaProposals projectId={project.id} agents={snapshot.agents} onOpenCard={onOpenCard && (id => { onClose(); onOpenCard(id); })} />
+      <CriteriaProposals projectId={project.id} agents={snapshot.agents} onOpenCard={onOpenCard && (id => { onClose(); onOpenCard(id); })} onTaken={() => void mutate(async () => null)} />
       <footer>
         {onOpenRules ? <button type="button" className="text-button" onClick={() => { onClose(); onOpenRules(); }}>{t('Tests und weitere Regeln')}</button> : null}
         <span />

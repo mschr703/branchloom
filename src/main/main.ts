@@ -4444,14 +4444,10 @@ function createWindow(): void {
               let acceptanceCriterion;
               for (let attempt = 0; attempt < 100; attempt++) {
                 acceptanceCriterion = (await window.studio.cardCriteria(qaCard.id))[0];
-                if (acceptanceCriterion && acceptance?.textContent?.includes('1 ohne gültigen Prüfverweis')) break;
+                if (acceptanceCriterion && acceptance?.querySelector('summary')?.textContent === 'Fertig, wenn … (1)') break;
                 await new Promise((resolve) => setTimeout(resolve, 50));
               }
-              if (!acceptanceCriterion || !acceptance?.textContent?.includes('1 ohne gültigen Prüfverweis')) throw new Error('Abnahmekriterium oder sichtbare Prüflücke fehlt.');
-              const acceptanceRefresh = acceptance.querySelector('.card-acceptance-status button');
-              for (let attempt = 0; attempt < 100 && acceptanceRefresh?.disabled; attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
-              if (!acceptanceRefresh || acceptanceRefresh.disabled) throw new Error('Prüfquellen-Aktualisierung blieb gesperrt.');
-              acceptanceRefresh?.click();
+              if (!acceptanceCriterion || acceptance?.querySelector('summary')?.textContent !== 'Fertig, wenn … (1)') throw new Error('Abnahmekriterium oder seine Zahl in der Überschrift fehlt.');
               let linkForm;
               let linkSelect;
               let linkNote;
@@ -4473,8 +4469,8 @@ function createWindow(): void {
               linkForm.querySelector('button[type="submit"]')?.click();
               for (let attempt = 0; attempt < 100 && !(await window.studio.cardCriteria(qaCard.id))[0]?.evidence.length; attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               const linkedAcceptance = (await window.studio.cardCriteria(qaCard.id))[0];
-              if (linkedAcceptance?.evidence[0]?.sourceId !== qaReport.id || linkedAcceptance.evidence[0]?.sourceStatus !== 'failed' || !acceptance.textContent?.includes('QA mit Fehlern') || !(await sessionsUnchanged())) throw new Error('QA-Verweis am Abnahmekriterium oder Agentenruhe fehlt.');
-              const acceptanceSource = [...acceptance.querySelectorAll('.card-acceptance-evidence-actions button')].find((item) => item.textContent?.includes('Quelle öffnen'));
+              if (linkedAcceptance?.evidence[0]?.sourceId !== qaReport.id || linkedAcceptance.evidence[0]?.sourceStatus !== 'failed' || !acceptance.textContent?.includes('Seite geprüft, Fehler gefunden') || !(await sessionsUnchanged())) throw new Error('QA-Verweis am Abnahmekriterium oder Agentenruhe fehlt.');
+              const acceptanceSource = [...acceptance.querySelectorAll('.card-acceptance-evidence-actions button')].find((item) => item.textContent?.includes('Beleg ansehen'));
               if (!acceptanceSource) throw new Error('Verknüpfter QA-Bericht lässt sich nicht öffnen.');
               acceptanceSource.click();
               for (let attempt = 0; attempt < 100 && document.activeElement?.id !== 'card-qa-report-' + qaReport.id; attempt++) await new Promise((resolve) => setTimeout(resolve, 50));

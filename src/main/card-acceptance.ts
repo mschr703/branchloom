@@ -24,6 +24,10 @@ export function installCardAcceptance(db: Database.Database): void {
   if (!columns.some((column) => column.name === 'criterion_text')) db.exec("ALTER TABLE card_acceptance_evidence ADD COLUMN criterion_text TEXT NOT NULL DEFAULT ''");
 }
 
+/** How many points each card of a project has. Cards without any are left out. */
+export const criteriaCounts = (db: Database.Database, projectId: string): Record<string, number> =>
+  Object.fromEntries((db.prepare('SELECT p.card_id AS id, COUNT(*) AS n FROM card_acceptance_criteria p JOIN cards c ON c.id = p.card_id WHERE c.project_id = ? GROUP BY p.card_id').all(projectId) as { id: string; n: number }[]).map(({ id, n }) => [id, n]));
+
 function checkedCard(store: StudioStore, cardId: string, write = false): void {
   const card = store.card(cardId);
   if (write && card.archivedAt) throw new Error('Archivierte Karte zuerst wiederherstellen.');

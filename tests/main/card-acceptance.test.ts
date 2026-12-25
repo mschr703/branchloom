@@ -71,6 +71,7 @@ describe('card acceptance criteria', () => {
     expect(() => updateCardCriterion(store, { cardId: other.id, criterionId, text: 'Wrong' })).toThrow('nicht auf dieser Karte');
     expect(() => createCardCriterion(store, { cardId: card.id, text: ' '.repeat(5) })).toThrow('Abnahmekriterium');
     expect(() => updateCardCriterion(store, { cardId: card.id, criterionId, text: 'x'.repeat(501) })).toThrow('500');
+    expect(store.snapshot(project.id).criteriaCounts).toEqual({ [card.id]: 1 });
     const revised = updateCardCriterion(store, { cardId: card.id, criterionId, text: 'Mobile menu closes with Escape' })[0];
     expect(revised?.text).toBe('Mobile menu closes with Escape');
     expect(revised?.evidence[0]).toMatchObject({ sourceAvailable: true, currentForCriterion: false });
