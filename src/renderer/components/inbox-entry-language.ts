@@ -14,6 +14,8 @@ const entryText = phraseBook({
   'Wartet in „{0}“ auf deine Freigabe zum Start.': ['Waiting in “{0}” for your approval to start.', 'Attend votre accord dans « {0} » pour démarrer.', '正在“{0}”中等待你批准启动。', 'Ждёт в «{0}» вашего одобрения для запуска.'],
   'Wartet in „{0}“ auf deine Freigabe zum Weitergehen.': ['Waiting in “{0}” for your approval to go on.', 'Attend votre accord dans « {0} » pour avancer.', '正在“{0}”中等待你批准继续。', 'Ждёт в «{0}» вашего одобрения для перехода дальше.'],
   'Nutzungslimit erreicht. Entscheide auf der Karte, ob und wann es weitergeht.': ['Usage limit reached. Decide on the card whether and when it continues.', 'Limite d’utilisation atteinte. Décidez sur la carte si et quand cela continue.', '已达到使用上限。请在卡片上决定是否以及何时继续。', 'Лимит использования достигнут. Решите на карточке, продолжать ли и когда.'],
+  'Vom Manager angelegt. Starte einen Agenten oder archiviere die Karte.': ['Created by the manager. Start an agent or archive the card.', 'Créée par le manager. Lancez un agent ou archivez la carte.', '由项目经理创建。请启动智能体或归档卡片。', 'Создана менеджером. Запустите агента или отправьте карточку в архив.'],
+  'Der Manager vermisst noch etwas: {0}': ['The manager still misses something: {0}', 'Le manager trouve qu’il manque encore quelque chose : {0}', '项目经理认为仍有缺失：{0}', 'Менеджеру ещё чего-то не хватает: {0}'],
   // A check in the browser
   'Browser-QA · Fehler: {0}': ['Browser QA · Error: {0}', 'Test du navigateur · Erreur : {0}', '浏览器测试 · 错误：{0}', 'Проверка в браузере · Ошибка: {0}'],
   'Browser-QA · Abbruch: {0}': ['Browser QA · Stopped: {0}', 'Test du navigateur · Interrompu : {0}', '浏览器测试 · 已中止：{0}', 'Проверка в браузере · Прервана: {0}'],
@@ -65,6 +67,7 @@ export function inboxEntry(language: LanguagePreference, { kind, title, detail }
     case 'plan': return { title, detail: retold(language, detail, ['Planzeile {0}: {1}']) ?? detail };
     case 'guest': return { title, detail: retold(language, detail, ['Gastfeedback von {0}: {1}']) ?? detail };
     case 'card': return { title, detail: retold(language, detail, ['Wartet in „{0}“ auf deine Freigabe zum Start.', 'Wartet in „{0}“ auf deine Freigabe zum Weitergehen.']) ?? detail };
+    case 'managerCard': return { title, detail: retold(language, detail, ['Vom Manager angelegt. Starte einen Agenten oder archiviere die Karte.', 'Der Manager vermisst noch etwas: {0}']) ?? detail };
     case 'qa': return { title, detail: retold(language, detail, ['Browser-QA · Fehler: {0}', 'Browser-QA · Abbruch: {0}'], report) ?? detail };
     case 'diff': return { title, detail };
   }

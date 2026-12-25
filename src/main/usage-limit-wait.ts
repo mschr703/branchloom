@@ -92,6 +92,12 @@ export function limitWait(db: Database.Database, sessionId: string): SessionLimi
   return limitWaits(db).find(item => item.sessionId === sessionId) ?? null;
 }
 
+/** A card already waits for the limit of this program. Whoever starts it before that only runs into it as well. */
+export function programLimitedUntil(db: Database.Database, kind: AgentPreset['kind'], now: number): number | null {
+  const ends = limitWaits(db).filter(wait => wait.program === limitProgram(kind) && wait.resetsAt).map(wait => Date.parse(wait.resetsAt!)).filter(at => at > now);
+  return ends.length ? Math.max(...ends) : null;
+}
+
 /** What views need. The run is neither finished nor failed while it waits. */
 export function shownLimitWait({ program, reachedAt, resetsAt, resumeAt, ask, detail, waitsForSlot }: LimitWait): LimitWait {
   return { program, reachedAt, resetsAt, resumeAt, ask, detail, waitsForSlot };

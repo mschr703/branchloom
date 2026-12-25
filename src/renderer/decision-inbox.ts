@@ -1,5 +1,6 @@
 import { agentCaption, type AgentCaption } from './agent-caption';
 import { decisionCopy } from './components/decision-language';
+import { managerWatchText } from './components/manager-watch-language';
 import { limitReason } from './components/UsageLimit';
 import { phaseRulesCopy } from './components/phase-rules-language';
 import { usageLimitCopy } from './components/usage-limit-language';
@@ -14,8 +15,8 @@ import { queueStoppedAtLimit } from '../shared/usage-limit';
 
 export interface DecisionItem {
   id: string;
-  /** `look`: the agents of the card are done and a person should look at it. */
-  kind: 'workflow' | 'queue' | 'session' | 'card' | 'look';
+  /** `look`: the agents of the card are done and a person should look at it. `managerCard`: the manager created it or still misses something. */
+  kind: 'workflow' | 'queue' | 'session' | 'card' | 'look' | 'managerCard';
   category: 'approval' | 'manual' | 'review' | 'paused';
   title: string;
   reason: string;
@@ -119,13 +120,24 @@ export function decisionItems(snapshot: ProjectSnapshot, language: LanguagePrefe
       nextAction: phaseRulesCopy(language)(wait.kind === 'start' ? 'decisionStart' : 'decisionLeave'),
       updatedAt: wait.since, workflowId: null, sessionId: null, cardId }] : [];
   });
+  const byManager = Object.entries(snapshot.managerCards ?? {}).filter(([, mark]) => mark.held).sort(([, a], [, b]) => b.at.localeCompare(a.at)).flatMap(([cardId, mark]): DecisionItem[] => {
+    const card = cards.get(cardId);
+    return card && !card.archivedAt && !card.completedAt ? [{ id: `manager:${cardId}`, kind: 'managerCard', category: 'approval', title: card.title, reason: '',
+      context: mark.because ? managerWatchText.text(language, 'Vom Manager angelegt, aufgefallen bei „{0}“.', mark.because) : managerWatchText.text(language, 'Vom Manager angelegt.'),
+      nextAction: managerWatchText.text(language, 'Starte einen Agenten oder archiviere die Karte.'), updatedAt: mark.at, workflowId: null, sessionId: null, cardId }] : [];
+  });
+  const gaps = Object.entries(snapshot.managerGaps ?? {}).sort(([, a], [, b]) => b.at.localeCompare(a.at)).flatMap(([cardId, { reason, at }]): DecisionItem[] => {
+    const card = cards.get(cardId);
+    return card ? [{ id: `manager:${cardId}:${at}`, kind: 'managerCard', category: 'review', title: card.title, reason: '',
+      context: columns.get(card.columnId)?.name ?? null, nextAction: `${managerWatchText.text(language, 'Der Manager vermisst noch etwas.')} ${reason}`, updatedAt: at, workflowId: null, sessionId: null, cardId }] : [];
+  });
   const limits = snapshot.sessions.flatMap((session): DecisionItem[] => {
     const card = cards.get(session.cardId), wait = session.limitWait;
     return card && wait?.ask ? [{ id: `card:${card.id}:${session.id}`, kind: 'card', category: 'approval', title: card.title, reason: '',
       context: [usageLimitCopy(language).reached, agents.get(session.agentId)?.name].filter(Boolean).join(' · '),
       nextAction: limitReason(language, wait), updatedAt: wait.reachedAt, workflowId: null, sessionId: session.id, cardId: card.id }] : [];
   });
-  const others = [...interruptions, ...limits, ...waiting, ...workflows, ...finished];
+  const others = [...interruptions, ...limits, ...waiting, ...byManager, ...gaps, ...workflows, ...finished.filter(item => !snapshot.managerGaps?.[item.cardId!])];
   if (snapshot.queue.state !== 'paused') return others;
   const taken = queueWorkflowIds(snapshot.queue).flatMap((id) => snapshot.workflows.find((workflow) => workflow.id === id) ?? []);
   if (taken.some((workflow) => workflow.limitWait) && queueStoppedAtLimit(snapshot.queue.pauseReason)) return others;

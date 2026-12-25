@@ -575,6 +575,7 @@ const studio: StudioAPI = {
   saveManagerWatch: (input) => invoke('saveManagerWatch', input),
   stopManagerWatch: (projectId) => invoke('stopManagerWatch', projectId),
   lookManagerWatch: (input) => invoke('lookManagerWatch', input),
+  startManagerCard: (cardId) => invoke('startManagerCard', cardId),
   readManagerWatch: (input) => invoke('readManagerWatch', input),
   cardWatchCheck: (cardId) => invoke('cardWatchCheck', cardId),
   createCardCriterion: (input) => invoke('createCardCriterion', input),

@@ -657,7 +657,20 @@ function installIpc(): void {
   usageLimitMonitor = new UsageLimitMonitor(db, runner, { beforeResume: async sessionId => { await leftoverMonitor?.assertGone(sessionId); },
     routes: { workflows: workflowEngine, queue: queueEngine, online: () => net.isOnline() }, onChange: showLimitChange });
   usageLimitMonitor.start();
-  const managerWatch = new ManagerWatch(db, { online: () => net.isOnline(), onReport: () => eventNotices.changed() });
+  const stopSession = (sessionId: string) => {
+    runner?.stop(sessionId);
+    const stopped = db.session(sessionId);
+    workflowEngine.onSessionFinished(stopped);
+    queueEngine.onSessionFinished(stopped);
+  };
+  const managerWatch = new ManagerWatch(db, { takesPoints: cardId => designAutomation.takesPoints(cardId), complete: (cardId, missing) => designAutomation.complete(cardId, missing),
+    launch: input => runner!.start(input), retry: input => { queueEngine.retryCard(input); }, stop: stopSession, boardChanged: projectId => queueEngine.onBoardChanged(projectId) },
+  { online: () => net.isOnline(), onReport: () => {
+    // The board shows new cards and what is missing at once, not only with its next look.
+    const event: SessionEvent = { sessionId: '', cardId: '', type: 'evidence', data: 'Manager report saved' };
+    if (window && !window.isDestroyed()) window.webContents.send('studio:session-event', event);
+    eventNotices.changed();
+  } });
   app.once('before-quit', () => managerWatch.dispose());
   managerWatch.start();
   leftoverMonitor = new LeftoverMonitor(db, sessionId => runner?.hasLiveProcess(sessionId) ?? false);
@@ -1742,6 +1755,7 @@ function installIpc(): void {
   bind('saveManagerWatch', (input: Parameters<StudioAPI['saveManagerWatch']>[0]) => managerWatch.save(input));
   bind('stopManagerWatch', (projectId: string) => managerWatch.stop(projectId));
   bind('lookManagerWatch', (input: Parameters<StudioAPI['lookManagerWatch']>[0]) => { void managerWatch.look(input); return managerWatch.overview(input.projectId); });
+  bind('startManagerCard', (cardId: string) => managerWatch.startCard(cardId));
   bind('readManagerWatch', (input: Parameters<StudioAPI['readManagerWatch']>[0]) => managerWatch.read(input));
   bind('cardWatchCheck', (cardId: string) => cardWatchCheck(db, cardId));
   bind('createCardCriterion', (input: Parameters<StudioAPI['createCardCriterion']>[0]) => createCardCriterion(db, input));
@@ -1955,12 +1969,7 @@ function installIpc(): void {
   bind('sendSession', (input: { sessionId: string; text: string }) => runner?.send(input));
   bind('writeSessionInput', (input: { sessionId: string; data: string }) => runner?.writeRaw(input));
   bind('resizeSession', (input: { sessionId: string; cols: number; rows: number }) => runner?.resize(input));
-  bind('stopSession', (sessionId: string) => {
-    runner?.stop(sessionId);
-    const stopped = db.session(sessionId);
-    workflowEngine.onSessionFinished(stopped);
-    queueEngine.onSessionFinished(stopped);
-  });
+  bind('stopSession', stopSession);
   bind('commandTerminals', (projectId: string) => db.commandTerminals(projectId));
   bind('commandTerminalTargets', (projectId: string) => db.cardWorktreesForProject(projectId).slice(-100).map((item) => ({ cardId: item.cardId, cardTitle: db.card(item.cardId).title, branch: item.branch, path: item.path })));
   bind('startCommandTerminal', (input: Parameters<StudioAPI['startCommandTerminal']>[0]) => commandRunner?.start(input));

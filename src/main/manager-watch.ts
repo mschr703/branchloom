@@ -1,13 +1,15 @@
 import { answerLanguage } from '../shared/answer-language';
 import type { WatchLook, WatchOverview, WatchReport, WatchRequest } from '../shared/manager-watch';
 import { recipientChanged } from '../shared/project-chat';
-import { limitProgram, limitWaits } from './usage-limit-wait';
+import { openProjects } from './manager-action-store';
+import { ManagerHands, type ManagerAccess } from './manager-hands';
 import { lookAtProject, type LookInput } from './manager-watch-look';
-import { beginReport, closeInterrupted, countFailure, dropRunning, dueOrders, endOrder, endReport, readReports, saveOrder, scheduleNext, watchOrder, watchOverview } from './manager-watch-store';
+import { beginReport, closeInterrupted, countFailure, dropRunning, dueOrders, endOrder, endReport, nothing, readReports, runningOrders, saveOrder, scheduleNext, watchLevel, watchOrder, watchOverview } from './manager-watch-store';
 import { withModelCalls } from './model-calls';
 import { requireProjectRecipient } from './project-chat-recipient';
 import { assertProjectCanStart, projectPauseRequested } from './project-pause';
 import type { StudioStore } from './store';
+import { programLimitedUntil } from './usage-limit-wait';
 import type { PlannerExecutor } from './workflow-planner';
 
 const EVERY = 30_000;
@@ -18,8 +20,8 @@ const MAX_FAILURES = 3;
 const WITHOUT_ORDER = 'Look whether the finished cards are what they ask for.';
 
 /**
- * The manager looks at a project in the rhythm that a person ordered, and only while the app runs. It reads and reports. The board
- * stays as it is.
+ * The manager looks at a project in the rhythm that a person ordered, and only while the app runs. What it may do about it
+ * depends on the level of the order.
  */
 export class ManagerWatch {
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -28,8 +30,10 @@ export class ManagerWatch {
   /** The look that counts for each project. One that was ended finds another number here and is thrown away. */
   private readonly looking = new Map<string, number>();
   private readonly begun: number;
+  private readonly hands: ManagerHands;
 
-  constructor(private readonly store: StudioStore, private readonly options: { now?: () => number; online?: () => boolean; execute?: PlannerExecutor; onReport?: (projectId: string) => void } = {}) {
+  constructor(private readonly store: StudioStore, access: ManagerAccess, private readonly options: { now?: () => number; online?: () => boolean; execute?: PlannerExecutor; onReport?: (projectId: string) => void } = {}) {
+    this.hands = new ManagerHands(store, access, () => this.now());
     this.begun = this.now();
     closeInterrupted(store.db, this.begun);
   }
@@ -47,7 +51,7 @@ export class ManagerWatch {
   save(input: WatchRequest): WatchOverview {
     saveOrder(this.store, input, this.now());
     const order = watchOrder(this.store.db, input.projectId)!;
-    if (Date.parse(order.nextAt) <= this.now() && !projectPauseRequested(this.store, input.projectId)) void this.run(order, 'plan');
+    if (Date.parse(order.nextAt) <= this.now() && !projectPauseRequested(this.store, input.projectId)) void this.run({ ...order, level: watchLevel(this.store.db, input.projectId) }, 'plan');
     return this.overview(input.projectId);
   }
 
@@ -65,10 +69,29 @@ export class ManagerWatch {
   look({ projectId, recipientKey, language }: WatchLook): Promise<WatchOverview> {
     requireProjectRecipient(this.store, recipientKey);
     assertProjectCanStart(this.store, projectId);
-    return this.run({ projectId, recipientKey, language: answerLanguage(language), goal: watchOrder(this.store.db, projectId)?.goal ?? WITHOUT_ORDER }, 'person').then(() => this.overview(projectId));
+    return this.run({ projectId, recipientKey, language: answerLanguage(language), goal: watchOrder(this.store.db, projectId)?.goal ?? WITHOUT_ORDER, level: watchLevel(this.store.db, projectId) }, 'person').then(() => this.overview(projectId));
+  }
+
+  /** A person lets an agent work on a card that the manager created. */
+  startCard(cardId: string): void { this.hands.start(cardId); }
+
+  /** What does not wait for the next look: open tasks for agents, and agents that run in circles. */
+  work(): void {
+    if (this.closed || !this.store.db.open || this.now() - this.begun < SETTLE) return;
+    const { db } = this.store, acting = runningOrders(db).map(({ projectId }) => projectId).filter(projectId => watchLevel(db, projectId) !== 'report');
+    for (const projectId of acting) {
+      if (projectPauseRequested(this.store, projectId)) continue;
+      const stopped = this.hands.stopStuck(projectId), now = this.now();
+      if (stopped.length) {
+        endReport(db, projectId, beginReport(db, projectId, 'stuck', now), now, { result: nothing, judged: [], quiet: false, actions: stopped });
+        this.options.onReport?.(projectId);
+      }
+      if (openProjects(db).includes(projectId) && this.options.online?.() !== false) this.hands.act(projectId);
+    }
   }
 
   async poll(): Promise<void> {
+    this.work();
     if (this.polling || this.closed || !this.store.db.open) return;
     this.polling = true;
     try {
@@ -78,7 +101,7 @@ export class ManagerWatch {
         if (now - this.begun < SETTLE || projectPauseRequested(this.store, projectId) || this.options.online?.() === false) continue;
         const limited = this.limitedUntil();
         if (limited) { scheduleNext(this.store.db, projectId, limited); continue; }
-        await this.run(order, 'plan');
+        await this.run({ ...order, level: watchLevel(this.store.db, projectId) }, 'plan');
         if (this.closed || !this.store.db.open) return;
       }
     } finally { this.polling = false; }
@@ -87,8 +110,7 @@ export class ManagerWatch {
   /** A card waits for the usage limit of the same program, so the manager would only run into it as well. */
   private limitedUntil(): number | null {
     const { agentId } = this.store.workflowAgentSettings(), kind = this.store.agents().find(agent => agent.id === agentId)?.kind;
-    const ends = kind ? limitWaits(this.store.db).filter(wait => wait.program === limitProgram(kind) && wait.resetsAt).map(wait => Date.parse(wait.resetsAt!)).filter(at => at > this.now()) : [];
-    return ends.length ? Math.max(...ends) : null;
+    return kind ? programLimitedUntil(this.store.db, kind, this.now()) : null;
   }
 
   private async run(input: LookInput, by: WatchReport['by']): Promise<void> {
@@ -101,10 +123,15 @@ export class ManagerWatch {
     const counts = () => !this.closed && db.open && this.looking.get(projectId) === id;
     try {
       requireProjectRecipient(this.store, input.recipientKey);
-      const outcome = await withModelCalls(db, 'managerWatch', { projectId }, () => lookAtProject(this.store, input, start, this.options.execute));
+      const { drafts, result, judged, quiet } = await withModelCalls(db, 'managerWatch', { projectId }, () => lookAtProject(this.store, input, start, this.options.execute));
       if (!counts()) return;
-      endReport(db, projectId, id, this.now(), outcome);
+      db.transaction(() => {
+        // The person may have changed what it is allowed to do while it was looking.
+        const { actions, kept } = this.hands.plan(projectId, watchLevel(db, projectId), judged, result.hints, drafts);
+        endReport(db, projectId, id, this.now(), { result: { ...result, kept }, judged, quiet: quiet && !actions.length, actions });
+      })();
       countFailure(db, projectId, false);
+      this.work();
     } catch (reason) {
       if (!counts()) return;
       const problem = reason instanceof Error ? reason.message : String(reason);

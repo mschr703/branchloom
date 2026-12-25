@@ -94,6 +94,7 @@ import { CardTabs } from './CardTabs';
 import { cardSectionCopy } from './card-sections-language';
 import { cardDetailLabels } from './card-detail-language';
 import { CardWidthHandle } from './PanelSizeHandle';
+import { ManagerCardNotice } from './ManagerCardNotice';
 import './card-panel.css';
 
 interface Props {
@@ -669,6 +670,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
         <CardReferenceNotice key={'reference-' + card.id} card={card} snapshot={snapshot} language={language} mutate={mutate}
           ownerMemberId={ownerMemberId} onTeamChange={() => { void onTeamCardChanged?.().catch(() => undefined); }} />
         <CardStateSource cardId={card.id} sources={snapshot.stateSources} language={language} />
+        <ManagerCardNotice key={'manager-' + card.id} snapshot={snapshot} card={card} blocked={starting || hasRunningSession} onStarted={() => mutate(async () => null)} />
         <CardOverview card={card} onEdit={card.archivedAt || textOpen ? undefined : editText} editor={textEditor} editing={textOpen} column={cardColumn} columnAgent={defaultAgent ?? undefined} agentFixed={cardAgent?.source === 'card'} latestSession={overviewSession} onResumed={async () => { await mutate(async () => null); }}
           assigneeContent={<HostedCardAssigneeControl key={card.id} projectId={card.projectId} cardId={card.id} assigneeMemberId={card.assigneeMemberId}
             updatedAt={card.updatedAt} onRevision={recordRevision} />}

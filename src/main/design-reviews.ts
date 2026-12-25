@@ -12,6 +12,7 @@ import { holdReview } from './device-runs';
 import { finishedWork, type FinishedWork } from './finished-work';
 import { assertAtRest, endsLook, missingWork } from './finished-work-guard';
 import { ReviewFailure } from './isolated-claude-review';
+import { correctionRuns } from './manager-action-store';
 import { assertSafeModelContext } from './sensitive-content';
 import type { StudioStore } from './store';
 import { surfaceState } from './surface-state';
@@ -39,7 +40,7 @@ export function latestReview(db: Database.Database, cardId: string, kind: Review
 
 /** How the latest run of this card ended, if it worked on the points of a review. */
 export function correctionsAfterReview(db: Database.Database, cardId: string): 'running' | 'done' | 'failed' | null {
-  const run = db.prepare(`SELECT s.state, s.exit_code exitCode, EXISTS (SELECT 1 FROM design_reviews r WHERE r.rework_session = s.id) corrects
+  const run = db.prepare(`SELECT s.state, s.exit_code exitCode, EXISTS (SELECT 1 FROM (${correctionRuns}) r WHERE r.run = s.id) corrects
     FROM sessions s WHERE s.card_id = ? ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1`).get(cardId) as { state: string; exitCode: number | null; corrects: number } | undefined;
   return !run?.corrects ? null : run.state === 'running' ? 'running' : run.state === 'exited' && run.exitCode === 0 ? 'done' : 'failed';
 }

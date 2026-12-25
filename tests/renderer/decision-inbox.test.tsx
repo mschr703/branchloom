@@ -44,6 +44,20 @@ describe('decision inbox', () => {
     expect(html).toContain('Freigabe an der Karte');
     expect(html).toContain('Karte öffnen');
   });
+  it('lists new cards of the manager and what it still misses, each once', () => {
+    const quiet = { ...snapshot, queue: { ...snapshot.queue, state: 'off' as const } };
+    const made = decisionItems({ ...quiet, workflows: [], managerCards: { card: { because: 'Kasse', at: date, held: true } } });
+    expect(made).toEqual([expect.objectContaining({ kind: 'managerCard', category: 'approval', title: 'Karte prüfen', cardId: 'card', context: 'Vom Manager angelegt, aufgefallen bei „Kasse“.', updatedAt: date })]);
+    expect(decisionItems({ ...quiet, workflows: [], managerCards: { card: { because: null, at: date, held: false } } })).toEqual([]);
+    // The queue also asks to look at this card. What is missing says more.
+    const done: Workflow = { ...approval, id: 'done', pauseReason: 'manual', currentStep: 1, steps: [approval.steps[0]!, { id: 'last', columnId: 'planning', agentId: null }] };
+    expect(decisionItems({ ...quiet, workflows: [done] })).toMatchObject([{ kind: 'look' }]);
+    const missing = { ...quiet, workflows: [done], managerGaps: { card: { reason: 'Der Knopf fehlt.', at: date } } };
+    expect(decisionItems(missing)).toEqual([expect.objectContaining({ kind: 'managerCard', category: 'review', nextAction: 'Der Manager vermisst noch etwas. Der Knopf fehlt.' })]);
+    const html = renderToStaticMarkup(createElement(DecisionInbox, { snapshot: missing, onOpenWorkflow: () => undefined, onOpenQueue: () => undefined } as never));
+    expect(html).toContain('Vom Manager');
+    expect(html).toContain('Karte öffnen');
+  });
   it('lists a run at its usage limit only while it needs a decision', () => {
     const at = (ask: 'weekly' | null) => decisionItems({ ...snapshot, workflows: [], queue: { ...snapshot.queue, state: 'off' }, sessions: [{ id: 'run', projectId: 'project', cardId: 'card', agentId: 'agent',
       state: 'stopped', startedAt: date, endedAt: date, exitCode: null, output: '', limitWait: { program: 'Codex', reachedAt: date, resetsAt: null, resumeAt: ask ? null : date, ask, detail: null, waitsForSlot: false } }] });

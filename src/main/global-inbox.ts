@@ -1,6 +1,7 @@
 import type { GlobalInboxItem, GlobalInboxPage, GlobalInboxQuery } from '../shared/global-inbox';
 import type { StudioStore } from './store';
 import { designInvitationSources } from './design-invitations';
+import { heldManagerCards, leftManagerCards } from './manager-action-store';
 import { waitingCards, workflowLeaves } from './phase-rules';
 import { openQueueHolds, returnedQueueRuns } from './queue-holds';
 import { limitedQueues, limitedWorkflows } from './usage-limit-route';
@@ -58,7 +59,8 @@ export function globalInboxItems(store: StudioStore, input: GlobalInboxQuery = {
     UNION ALL
     SELECT 'look:' || f.source_id, 'look', 'review', f.project_id, f.project_name, c.id, substr(c.title, 1, 160),
       'Sieh dir das Ergebnis an und schieb die Karte weiter.', f.recorded_at, NULL
-    FROM flows f JOIN cards c ON c.id = f.finished_card AND c.archived_at IS NULL WHERE f.category = 'manual'
+    FROM flows f JOIN cards c ON c.id = f.finished_card AND c.archived_at IS NULL
+    WHERE f.category = 'manual' AND c.id NOT IN (SELECT card_id FROM (${leftManagerCards}))
     UNION ALL
     SELECT 'workflow:' || w.id, 'workflow', 'review', p.id, p.name, w.id, substr(w.name, 1, 160), substr(hold.reason, 1, 300), hold.held_at, NULL
     FROM (${openQueueHolds}) hold JOIN workflows w ON w.id = hold.workflow_id AND w.state = 'done' JOIN projects p ON p.id = w.project_id
@@ -132,6 +134,14 @@ export function globalInboxItems(store: StudioStore, input: GlobalInboxQuery = {
     SELECT 'card:' || q.card_id || ':' || q.session_id, 'card', 'approval', p.id, p.name, q.card_id, substr(q.title, 1, 160),
       'Nutzungslimit erreicht. Entscheide auf der Karte, ob und wann es weitergeht.', q.reached_at, q.agent_id
     FROM (${undecidedLimits}) q JOIN projects p ON p.id = q.project_id
+    UNION ALL
+    SELECT 'manager:' || c.id, 'managerCard', 'approval', p.id, p.name, c.id, substr(c.title, 1, 160),
+      'Vom Manager angelegt. Starte einen Agenten oder archiviere die Karte.', c.created_at, NULL
+    FROM cards c JOIN projects p ON p.id = c.project_id WHERE c.archived_at IS NULL AND c.completed_at IS NULL AND c.id IN (${heldManagerCards})
+    UNION ALL
+    SELECT 'manager:' || q.card_id || ':' || q.since, 'managerCard', 'review', p.id, p.name, q.card_id, substr(q.title, 1, 160),
+      'Der Manager vermisst noch etwas: ' || q.reason, q.since, NULL
+    FROM (${leftManagerCards}) q JOIN projects p ON p.id = q.project_id
   )
   SELECT * FROM all_items
   WHERE (? = '' OR instr(review_search_fold(project_name), ?) > 0 OR instr(review_search_fold(title), ?) > 0 OR instr(review_search_fold(detail), ?) > 0)

@@ -110,6 +110,8 @@ import { installHiddenWhiteboardCards } from './whiteboard-hidden-cards';
 import { installReviewComments } from './diff-review';
 import { installCardAcceptance } from './card-acceptance';
 import { installCriteriaProposals } from './criteria-proposals';
+import { heldManagerCards, installManagerActions, managerCards, managerGaps } from './manager-action-store';
+import { shownManagerCardAgent } from './manager-card-agent';
 import { installManagerWatch } from './manager-watch-store';
 import { installCardSplits } from './card-split';
 import { installIdeas } from './ideas';
@@ -395,6 +397,7 @@ export class StudioStore {
     installCardAcceptance(this.db);
     installCriteriaProposals(this.db);
     installManagerWatch(this.db);
+    installManagerActions(this.db);
     installBoardReviews(this.db);
     installDesignChecks(this.db);
     installTeamCardReviews(this.db);
@@ -666,7 +669,7 @@ export class StudioStore {
     const columns = (this.db.prepare('SELECT * FROM columns WHERE project_id = ? ORDER BY position, id').all(projectId) as ColumnRow[]).map(column);
     const rules = projectPhaseRules(this.db, projectId, columns), waits = phaseWaits(this, projectId);
     const shared = Object.entries(phaseRuns(this, projectId)).flatMap(([id, run]) => run?.shared ? [{ id, run }] : []), busy = shared.filter(item => item.run.running).map(item => item.id);
-    const confirmed = stateSources(this.db, projectId);
+    const confirmed = stateSources(this.db, projectId), fromManager = managerCards(this.db, projectId), gaps = managerGaps(this.db, projectId);
     return {
       project: this.project(projectId),
       ...(trash ? { trash } : {}),
@@ -679,6 +682,8 @@ export class StudioStore {
       ...(shared.length ? { phaseRuns: Object.fromEntries(shared.map(({ id, run }) => [id, run.id])) } : {}),
       ...(busy.length ? { phaseBusy: busy } : {}),
       ...(Object.keys(confirmed).length ? { stateSources: confirmed } : {}),
+      ...(Object.keys(fromManager).length ? { managerCards: Object.fromEntries(Object.entries(fromManager).map(([id, item]) => [id, item.held ? { ...item, agentId: shownManagerCardAgent(this, id) } : item])) } : {}),
+      ...(Object.keys(gaps).length ? { managerGaps: gaps } : {}),
       columnOrderRevision: columnOrderRevision(this.db, projectId),
       columns,
       cards: rows.map(card),
@@ -875,6 +880,8 @@ export class StudioStore {
       JOIN team_workflow_plans p ON p.id = b.plan_id WHERE p.project_id = ?`).all(projectId) as { card_id: string }[];
     for (const item of shared) linked.add(item.card_id);
     for (const id of snapshot.references ?? []) linked.add(id);
+    // A new card of the manager waits until a person lets it go.
+    for (const id of this.db.prepare(heldManagerCards).pluck().all() as string[]) linked.add(id);
     const claimed = new Set(this.db.prepare(`SELECT card_id FROM queue_runs WHERE project_id = ? AND workflow_id NOT IN (${returnedQueueRuns})`).pluck().all(projectId) as string[]);
     return waiting.filter((item) => !linked.has(item.id) && !claimed.has(item.id)).sort((a, b) => a.position - b.position || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
   }
@@ -890,7 +897,7 @@ export class StudioStore {
   }
   /** Cards in To Do that belong to a route of their own, or that a person has put away for good. */
   queueLeavesOut(projectId: string): number {
-    const free = new Set(this.eligibleQueueCards(projectId).map(card => card.id)), snapshot = this.snapshot(projectId), infos = new Set(snapshot.references ?? []);
+    const free = new Set(this.eligibleQueueCards(projectId).map(card => card.id)), snapshot = this.snapshot(projectId), infos = new Set([...snapshot.references ?? [], ...this.db.prepare(heldManagerCards).pluck().all() as string[]]);
     const todo = snapshot.columns.find(isTodoColumn)!.id;
     const taken = new Set(this.db.prepare(`SELECT card_id FROM queue_runs WHERE project_id = ? AND workflow_id NOT IN (SELECT workflow_id FROM queue_run_skips)`).pluck().all(projectId) as string[]);
     return snapshot.cards.filter(card => card.columnId === todo && !card.archivedAt && !infos.has(card.id) && !free.has(card.id) && !taken.has(card.id)).length;

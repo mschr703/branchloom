@@ -36,11 +36,20 @@ interface Stage {
   mixed?: boolean;
   /** A person handed the points over. */
   asked?: true;
+  /** What the manager found missing. No review stands behind it. */
+  missing?: ReworkPoints[];
 }
 type Waiting = Omit<Stage, 'kind' | 'running'>;
 const inOrder: Stage['kind'][] = ['test', 'test-review', 'review'];
 const lookAt = { 'test-review': 'test', review: 'design' } as const satisfies Partial<Record<Stage['kind'], ReviewKind>>;
 const looks = (kind: Stage['kind']): kind is keyof typeof lookAt => kind in lookAt;
+
+/** Everything that works on its own waits for the places that the project and this device have. A review counts like any other agent. */
+export function placeFree(store: StudioStore, projectId: string): boolean {
+  const { db } = store, limit = deviceRunLimit(db);
+  return store.runningSessionsForProject(projectId).length + heldReviews(db).filter(item => item.projectId === projectId).length < projectRunCapacity(store, projectId)
+    && (limit === null || deviceRunCount(db) < limit);
+}
 
 /** No agent of this route is going to work on its cards any more. A step for a person may still be open. */
 function agentsDone(flow: Workflow): boolean {
@@ -160,14 +169,29 @@ export class DesignAutomation {
 
   /** The latest reviews whose points still fit the card, as long as an agent can work on them. */
   correctable(cardId: string, latest = (['test', 'design'] as const).map(kind => latestReview(this.store.db, cardId, kind))): DesignReview[] {
-    const card = this.store.card(cardId), { db } = this.store, last = this.store.latestSession(cardId)?.id;
-    if (this.live(cardId) || card.archivedAt || phaseRules(this.store, card.columnId).access === 'read-only'
-      || db.prepare("SELECT 1 FROM integration_items WHERE card_id = ? AND state IN ('integrating', 'integrated')").get(cardId) || !this.builder(cardId)) return [];
+    const { db } = this.store, last = this.store.latestSession(cardId)?.id;
+    if (!this.takesPoints(cardId)) return [];
     return latest.flatMap(review => {
       if (review?.answer?.verdict !== 'improve' || review.current === false) return [];
       const { reviewed, corrected } = db.prepare('SELECT session_id reviewed, rework_session corrected FROM design_reviews WHERE id = ?').get(review.id) as { reviewed: string | null; corrected: string | null };
       return last === (review.rework === 'failed' ? corrected : reviewed) ? [review] : [];
     });
+  }
+
+  /** An agent can still work on this card, and nothing else is about to happen to it. */
+  takesPoints(cardId: string): boolean {
+    const card = this.store.card(cardId);
+    return !this.live(cardId) && !card.archivedAt && phaseRules(this.store, card.columnId).access !== 'read-only'
+      && !this.store.db.prepare("SELECT 1 FROM integration_items WHERE card_id = ? AND state IN ('integrating', 'integrated')").get(cardId) && this.builder(cardId) !== null;
+  }
+
+  /** The manager found points that are missing. They go the way of a review, with the test and a second look at the design after it. */
+  complete(cardId: string, missing: ReworkPoints[]): Session {
+    // Taking over by itself relies on the independent review of the code. Corrections after it would not be covered.
+    if (!this.takesPoints(cardId) || (this.queueRoute(cardId) && this.store.projectQueue(this.store.card(cardId).projectId).autoIntegrateUnreviewed)) throw new Error(POINTS_GONE);
+    const stage: Stage = { kind: 'rework', session: this.store.latestSession(cardId)!.id, running: true, missing };
+    this.open.set(cardId, stage);
+    return this.correct(cardId, stage);
   }
 
   /** A person hands all open points over. What follows then happens by itself. */
@@ -253,16 +277,9 @@ export class DesignAutomation {
     return points.filter(({ kind }) => kind === 'test' ? settings.testReview !== 'off' : mode !== 'off' && !declined);
   }
 
-  /** A review counts like any other agent, in the project and on this device. */
-  private placeFree(projectId: string): boolean {
-    const { db } = this.store, limit = deviceRunLimit(db);
-    return this.store.runningSessionsForProject(projectId).length + heldReviews(db).filter(item => item.projectId === projectId).length < projectRunCapacity(this.store, projectId)
-      && (limit === null || deviceRunCount(db) < limit);
-  }
-
   private begin(cardId: string, stage: Stage): void {
     const { projectId } = this.store.card(cardId);
-    if (!this.placeFree(projectId)) return;
+    if (!placeFree(this.store, projectId)) return;
     stage.running = true;
     if (stage.kind === 'rework') {
       // The points stay on the card with their button. Nobody is waiting for an error message here.
@@ -341,15 +358,16 @@ export class DesignAutomation {
     return null;
   }
 
-  private correct(cardId: string, stage: Stage): void {
+  private correct(cardId: string, stage: Stage): Session {
     try {
       const { session, step } = this.builder(cardId)!, reviews = stage.asked ? stage.points! : this.wantedPoints(cardId, stage);
-      const rework = reviews.map(({ answer, test }): ReworkPoints => ({ about: test?.cause ?? 'design', command: test?.script ? `npm run ${test.script}` : null, reason: answer!.reason, points: answer!.points }));
+      const rework = stage.missing ?? reviews.map(({ answer, test }): ReworkPoints => ({ about: test?.cause ?? 'design', command: test?.script ? `npm run ${test.script}` : null, reason: answer!.reason, points: answer!.points }));
       const run = this.launch({ cardId, agentId: session.agentId, mode: 'one-shot', useWorktree: session.worktreePath !== null,
         ...(step && step.agentId === session.agentId && { overrides: { model: step.model ?? null, effort: step.effort ?? null } }), rework });
       stage.run = run.id;
       stage.points = reviews;
       for (const { id } of reviews) this.store.db.prepare('UPDATE design_reviews SET rework_session = ? WHERE id = ?').run(run.id, id);
+      return run;
     } catch (error) {
       if (this.open.get(cardId) === stage) this.open.delete(cardId);
       throw error;

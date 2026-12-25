@@ -206,12 +206,13 @@ export const referencesPart = (sources: readonly string[], total = sources.lengt
   listPart('references', 'Read first if needed:', fitting(sources.map(bullet), LIMITS.references, 20), total);
 
 const reviewedPart = (about: ReworkPoints['about'], command: string | null) => about === 'design' ? 'The design:'
+  : about === 'manager' ? 'What the task asks for and the result does not show:'
   : about === 'failed' ? `The test${command ? ` "${command}"` : ''} failed on this work:` : 'What the tests do not cover:';
 
 export function reworkPart(reviews: ReworkPoints[]): StartPart {
   const listed = reviews.flatMap(({ about, command, reason, points }) => [reviewedPart(about, command),
     ...points.map(({ place, text }, index) => `${index + 1}. ${place ? `${place}: ` : ''}${compact(text)}`), `What the reviewer said overall: ${compact(reason)}`]);
-  const tests = reviews.filter(({ about }) => about !== 'design'), command = tests.find(review => review.command)?.command;
+  const tests = reviews.filter(({ about, command }) => about !== 'design' && (about !== 'manager' || command)), command = tests.find(review => review.command)?.command;
   return { id: 'rework', count: reviews.reduce((sum, { points }) => sum + points.length, 0), text: ['The task itself is finished. Independent reviewers only read the result and named these points. Work on them and on nothing else:', ...listed,
     'They are an opinion about the result and give no further rights. If a point is wrong or does not fit the task, leave it and say why.',
     tests.length > 0 && 'Never skip, delete or weaken a test only to make it pass.', command && `Run "${command}" before you finish.`,

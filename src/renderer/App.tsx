@@ -778,7 +778,7 @@ export function App() {
     else if (item.kind === 'proposal') { if (setView(item.sourceId === 'ideas' ? 'ideas' : 'board')) showProposal(item); }
     else if (item.kind === 'manager') { if (chatScope === 'private' || !guards.current.chat || guards.current.chat()) openCardChat(null, 'private'); }
     else if (item.kind === 'diff') navigateToDiffComment(item.sourceId, item.id.slice(5));
-    else if (item.kind === 'guest' || item.kind === 'card' || item.kind === 'look') navigateToEntity('card', item.sourceId);
+    else if (item.kind === 'guest' || item.kind === 'card' || item.kind === 'look' || item.kind === 'managerCard') navigateToEntity('card', item.sourceId);
     else if (item.kind === 'disclosure') navigateToQaReport(item.sourceId, item.id.slice('disclosure:'.length), 'disclosure');
     else if (item.kind === 'design') navigateToQaReport(item.sourceId, item.id.slice('design:'.length), 'design');
     else if (item.kind === 'qa') navigateToQaReport(item.sourceId, item.id.slice(3));

@@ -37,7 +37,17 @@ describe('what the points of a card add up to', () => {
 
 it('asks for a look only when something is open', () => {
   const card = (state: 'fits' | 'gaps' | 'unproven') => ({ cardId: 'a', title: 'A', state, reason: '', points: [], testFailed: false });
-  expect(needsAttention({ cards: [card('fits')], hints: [] })).toBe(0);
-  expect(needsAttention({ cards: [card('fits'), card('unproven'), card('gaps')], hints: [] })).toBe(1);
-  expect(needsAttention({ cards: [], hints: [{ key: 'k', kind: 'question', cardId: 'a', title: 'A', at: '' }] })).toBe(1);
+  expect(needsAttention({ cards: [card('fits')], hints: [], actions: [] })).toBe(0);
+  expect(needsAttention({ cards: [card('fits'), card('unproven'), card('gaps')], hints: [], actions: [] })).toBe(1);
+  expect(needsAttention({ cards: [], hints: [{ key: 'k', kind: 'question', cardId: 'a', title: 'A', at: '' }], actions: [] })).toBe(1);
+});
+
+it('leaves out what the manager already takes care of', () => {
+  const gaps = { cardId: 'a', title: 'A', state: 'gaps' as const, reason: '', points: [], testFailed: false }, crash = { key: 'k', kind: 'crash' as const, cardId: 'b', title: 'B', at: '' };
+  const open = (...actions: Parameters<typeof needsAttention>[0]['actions']) => needsAttention({ cards: [gaps], hints: [crash], actions });
+  expect(open()).toBe(2);
+  expect(open({ kind: 'rework', cardId: 'a', state: 'waiting' })).toBe(1);
+  expect(open({ kind: 'rework', cardId: 'a', state: 'running' }, { kind: 'restart', cardId: 'b', state: 'waiting' })).toBe(0);
+  // A new card that waits for a click needs somebody.
+  expect(open({ kind: 'rework', cardId: 'a', state: 'waiting' }, { kind: 'restart', cardId: 'b', state: 'waiting' }, { kind: 'card', cardId: 'c', state: 'held' })).toBe(1);
 });

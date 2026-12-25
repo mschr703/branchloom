@@ -10,6 +10,16 @@ export const MAX_WATCH_GOAL = 1_000;
 /** Cards that one look can judge. The others follow in the next one. */
 export const MAX_WATCH_CARDS = 20;
 
+/** What the manager may do by itself. 'report': nothing. 'click': it lets work be corrected and creates cards, but nobody works on
+    those before a person has said so. 'auto': its own cards start as well. No level deletes, takes over or uploads anything. */
+export const WATCH_LEVELS = ['report', 'click', 'auto'] as const;
+export type WatchLevel = typeof WATCH_LEVELS[number];
+/** How often in a row one card is corrected. What a reviewer handed over counts too. */
+export const WATCH_ROUNDS: Record<WatchLevel, number> = { report: 0, click: 1, auto: 3 };
+export const MAX_NEW_CARDS = 3;
+export const MAX_NEW_CARDS_A_DAY = 5;
+export const MAX_REWORKS_A_DAY = 5;
+
 /** Where a statement can be read. The report of the agent is only what it says about itself. */
 export type WatchSource = 'test' | 'review' | 'files' | 'report';
 export interface WatchPoint {
@@ -26,19 +36,49 @@ export type CardWatchCheck = WatchCard & { checkedAt: string; /** An agent has w
 /** What this device saved about a run, without a model. */
 export interface WatchHint { key: string; kind: EventKind; cardId: string | null; title: string; at: string }
 
+/** What the manager did after a look. */
+export interface WatchAction {
+  kind: 'card' | 'rework' | 'restart' | 'stop'; cardId: string; title: string;
+  /** 'held': a new card that no agent touches yet. 'waiting': an agent begins as soon as there is room. 'dropped': the card has changed since. */
+  state: 'held' | 'waiting' | 'running' | 'done' | 'failed' | 'dropped';
+  /** The error that kept coming back, or what went wrong. */
+  text: string;
+  /** What a new card is about. */
+  description?: string;
+  /** Who would work on a card that waits for the person. */
+  agent?: string;
+}
+/** Why a card with gaps stays with the person. 'rounds': it was corrected already. 'taken': it is part of the project. 'agent': nobody is left who could do it.
+    'mixed': the folder also holds work of others. */
+export type WatchLeft = 'rounds' | 'taken' | 'agent' | 'mixed';
+/** A card that the manager created. */
+export interface ManagerCard {
+  /** The card it noticed this on. */
+  because: string | null; at: string;
+  /** No agent touches it before a person says so. */
+  held: boolean;
+  /** Who would work on it then. Null: nobody is chosen yet. */
+  agentId?: string | null;
+}
+/** A finished card that misses something and that is up to a person now. */
+export interface ManagerGap { /** The manager's own words. */ reason: string; at: string }
+
 /** Why no look follows by itself any more. */
 export type WatchQuestion = 'expired' | 'failed' | 'recipient';
 export interface WatchOrder {
-  goal: string; everyHours: number;
+  goal: string; everyHours: number; level: WatchLevel;
   /** 'asks': it stopped and waits for an answer. */
   state: 'on' | 'off' | 'asks'; question: WatchQuestion | null;
   until: string; nextAt: string;
 }
 export interface WatchReport {
-  id: number; by: 'plan' | 'person'; startedAt: string; endedAt: string | null;
+  /** 'stuck': it stopped an agent between two looks. */
+  id: number; by: 'plan' | 'person' | 'stuck'; startedAt: string; endedAt: string | null;
   /** 'quiet': nothing had happened, so nobody was asked. */
   state: 'running' | 'done' | 'quiet' | 'failed';
-  cards: WatchCard[]; hints: WatchHint[];
+  cards: WatchCard[]; hints: WatchHint[]; actions: WatchAction[];
+  /** By card. */
+  kept: Record<string, WatchLeft>;
   /** What the order asked for beyond the single cards. */
   note: string;
   /** Finished cards that did not fit into this look. */
@@ -54,12 +94,18 @@ export interface WatchOverview {
   reports: WatchReport[];
   /** The whole project is paused, so nobody looks. */
   paused: boolean;
+  /** Others work on this board as well, so the manager only reports. */
+  shared: boolean;
 }
-export interface WatchRequest { projectId: string; goal: string; everyHours: number; recipientKey: string; language: AnswerLanguage }
+export interface WatchRequest { projectId: string; goal: string; everyHours: number; level: WatchLevel; recipientKey: string; language: AnswerLanguage }
 export interface WatchLook { projectId: string; recipientKey: string; language: AnswerLanguage }
 
-/** Counts what a person should know about. Without evidence nothing is claimed, so that alone is no alarm. */
-export const needsAttention = ({ cards, hints }: Pick<WatchReport, 'cards' | 'hints'>): number => cards.filter(card => card.state === 'gaps').length + hints.length;
+/** Counts what a person should know about. Without evidence nothing is claimed, so that alone is no alarm, and neither is what the manager takes care of. */
+export function needsAttention({ cards, hints, actions }: Pick<WatchReport, 'cards' | 'hints'> & { actions: Pick<WatchAction, 'kind' | 'cardId' | 'state'>[] }): number {
+  const cared = (kind: WatchAction['kind'], cardId: string | null) => actions.some(action => action.kind === kind && action.cardId === cardId);
+  return cards.filter(card => card.state === 'gaps' && !cared('rework', card.cardId)).length + hints.filter(hint => !cared('restart', hint.cardId)).length
+    + actions.filter(action => action.state === 'held' || action.kind === 'stop').length;
+}
 
 /** The model judges single points. What they add up to follows from fixed rules. */
 export function cardVerdict(points: readonly Pick<WatchPoint, 'state' | 'source'>[], testFailed: boolean): WatchVerdict {

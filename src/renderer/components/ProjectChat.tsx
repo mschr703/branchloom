@@ -509,7 +509,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
       <div className="project-chat-main">
         <div className="project-chat-feed" ref={transcript}>
         <div className={`project-chat-transcript${turns.length ? '' : ' is-empty'}`} aria-live="polite">
-          {turns.length ? turns.map((turn, index) => <Fragment key={index}><ManagerNews reports={watch.newsAt(index)} label={t.projectAgent} onOpenCard={onOpenCard} /><article
+          {turns.length ? turns.map((turn, index) => <Fragment key={index}><ManagerNews watch={watch} turn={index} label={t.projectAgent} onOpenCard={onOpenCard} /><article
             className={turn.role === 'user' ? 'project-chat-turn user' : 'project-chat-turn assistant'}
             aria-label={turn.role === 'user' ? t.you : t.projectAgent}>
             {turn.role === 'assistant' && <span className="project-chat-avatar" title={t.projectAgent} aria-hidden="true">
@@ -537,7 +537,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
             </div>
             {!runScope && !snapshot.team && <ProjectPlanningButton scope={{ projectId }} disabled={busy} onApplied={onPlanApplied} />}
           </div> : null}
-          <ManagerNews reports={watch.newsAt(turns.length)} label={t.projectAgent} onOpenCard={onOpenCard} />
+          <ManagerNews watch={watch} turn={turns.length} label={t.projectAgent} onOpenCard={onOpenCard} />
         </div>
         {!runScope && !queueRequest && <ConversationPlanButton scope={{ projectId }} disabled={busy}
           goal={ideaDraft ? [ideaDraft.title, ideaDraft.body].join('\n\n') : !turns.length ? '' : message.trim() ||

@@ -1,6 +1,8 @@
-import { Check, CircleAlert, CircleHelp } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { Check, CircleAlert, CircleHelp, OctagonX, SquarePlus } from 'lucide-react';
 import { eventNoticeText } from '../../shared/event-notice-text';
-import type { WatchCard, WatchPoint, WatchReport } from '../../shared/manager-watch';
+import type { WatchAction, WatchCard, WatchLeft, WatchPoint, WatchReport } from '../../shared/manager-watch';
+import { failureMessage, startReason } from '../failure-message';
 import { managerWatchText } from './manager-watch-language';
 
 type Text = ReturnType<typeof managerWatchText.useText>;
@@ -17,8 +19,9 @@ const cardsIn = (report: WatchReport, state: WatchCard['state']) => report.cards
 export function watchCounts(t: Text, report: WatchReport): string {
   if (report.state === 'failed') return t('Das Nachschauen hat nicht geklappt.');
   const [gaps, unproven, fits] = (['gaps', 'unproven', 'fits'] as const).map(state => cardsIn(report, state).length) as [number, number, number];
-  return [gaps && t('{0} noch offen', gaps), unproven && t('{0} nicht belegt', unproven), fits && t('{0} {0|passt|passen}', fits),
-    report.hints.length && t('{0} {0|Hinweis|Hinweise}', report.hints.length)].filter(Boolean).join(' · ');
+  const did = (kind: WatchAction['kind']) => report.actions.filter(action => action.kind === kind).length, stopped = did('stop'), created = did('card');
+  return [stopped && t('{0} {0|Agent|Agenten} angehalten', stopped), gaps && t('{0} noch offen', gaps), unproven && t('{0} nicht belegt', unproven), fits && t('{0} {0|passt|passen}', fits),
+    report.hints.length && t('{0} {0|Hinweis|Hinweise}', report.hints.length), created && t('{0} neue {0|Karte|Karten}', created)].filter(Boolean).join(' · ');
 }
 
 const rank = (point: WatchPoint) => point.state === 'open' ? 0 : point.state === 'unproven' ? 1 : point.source === 'report' ? 2 : 3;
@@ -32,25 +35,69 @@ function problemText(t: Text, problem: string | null): string {
   return problem?.startsWith('The project agent returned') ? t('Die Antwort des Agenten war nicht verwertbar.') : problem ? t.message(problem) : '';
 }
 
+const ends = {
+  rework: { waiting: 'Wird nachgebessert, sobald ein Platz frei ist.', running: 'Der Agent bessert gerade nach.', done: 'Nachgebessert. Beim nächsten Mal schaut der Manager es sich wieder an.', failed: 'Das Nachbessern hat nicht geklappt.' },
+  restart: { waiting: 'Startet noch einmal, sobald ein Platz frei ist.', running: 'Läuft noch einmal.', done: 'Beim zweiten Mal hat es geklappt.', failed: 'Auch beim zweiten Mal gescheitert.' },
+  card: { waiting: 'Startet, sobald ein Platz frei ist.', running: 'Ein Agent arbeitet daran.', done: 'Der Agent ist fertig.', failed: 'Der Agent ist gescheitert.' },
+} as const;
+const leaves = { rounds: 'Schon nachgebessert, jetzt entscheidest du.', taken: 'Das Ergebnis ist schon im Projekt.', agent: 'Nachbessern geht hier gerade nicht.',
+  mixed: 'Im Ordner liegt auch andere Arbeit, deshalb bessert hier niemand von selbst nach.' } as const satisfies Record<WatchLeft, string>;
+/** What became of it by now. A card that waits for the person has a button instead. */
+function outcome(t: Text, { kind, state, text }: WatchAction): string {
+  if (kind === 'stop') return t('Derselbe Fehler kam sechsmal hintereinander.');
+  if (state === 'held') return text && text !== 'changed' ? t('Der Start ging nicht: {0}', startReason(text, t.language)) : '';
+  if (state !== 'dropped') return t(ends[kind][state]);
+  return !text ? t('Archiviert.') : text === 'changed' ? t('Die Karte hat sich inzwischen geändert, deshalb ist nichts gestartet.') : t('Der Start ging nicht: {0}', startReason(text, t.language));
+}
+
+/** Lets an agent begin on a card that the manager created. */
+export function StartManagerCard({ cardId, title, label, primary, disabled, onStarted }: { cardId: string; title: string; label?: string; primary?: boolean; disabled?: boolean; onStarted: () => unknown }) {
+  const t = managerWatchText.useText(), sent = useRef(false), [busy, setBusy] = useState(false), [error, setError] = useState('');
+  async function start() {
+    if (sent.current) return;
+    sent.current = true; setBusy(true); setError('');
+    try { await window.studio.startManagerCard(cardId); await onStarted(); }
+    catch (reason) { setError(failureMessage(reason, t.language)); }
+    finally { sent.current = false; setBusy(false); }
+  }
+  return <><button type="button" className={`${primary ? 'primary' : 'secondary'}-button small`} disabled={busy || disabled} title={t('„{0}“ starten', title)} onClick={() => void start()}>{busy ? t('Startet …') : label ?? t('Starten')}</button>
+    {error ? <p className="inline-error" role="alert">{error}</p> : null}</>;
+}
+
 /** What one look has found. What a person has to know comes first. */
-export function ManagerReport({ report, heading = true, onOpenCard }: { report: WatchReport; heading?: boolean; onOpenCard?: (cardId: string) => void }) {
+export function ManagerReport({ report, heading = true, onOpenCard, onStarted = () => undefined }: { report: WatchReport; heading?: boolean; onOpenCard?: (cardId: string) => void; onStarted?: () => unknown }) {
   const t = managerWatchText.useText();
   const name = (cardId: string | null, title: string) => cardId && onOpenCard
     ? <button type="button" className="manager-report-card" onClick={() => onOpenCard(cardId)}>{title}</button> : <strong>{title}</strong>;
-  const fits = cardsIn(report, 'fits'), counts = watchCounts(t, report);
+  const fits = cardsIn(report, 'fits'), counts = watchCounts(t, report), at = watchTime(t, report.endedAt ?? report.startedAt);
+  const about = (kind: WatchAction['kind'], cardId: string | null) => report.actions.find(action => action.kind === kind && action.cardId === cardId);
+  /** Says what the manager did about it, or why it leaves this to the person. */
+  const care = (kind: 'rework' | 'restart', cardId: string | null) => {
+    const action = about(kind, cardId), left = cardId && report.kept[cardId];
+    return action || left ? <p className="manager-care" data-state={action?.state ?? 'left'}>{action ? outcome(t, action) : t(leaves[left as WatchLeft])}</p> : null;
+  };
+  const stopped = report.actions.filter(({ kind }) => kind === 'stop'), created = report.actions.filter(({ kind }) => kind === 'card');
   return <div className="manager-report">
-    {heading ? <p className="manager-report-head">{counts ? <strong>{counts}</strong> : null}<time dateTime={report.endedAt ?? report.startedAt}>{t('Nachgeschaut {0}', watchTime(t, report.endedAt ?? report.startedAt))}</time></p> : null}
+    {heading ? <p className="manager-report-head">{counts ? <strong>{counts}</strong> : null}<time dateTime={report.endedAt ?? report.startedAt}>{report.by === 'stuck' ? at : t('Nachgeschaut {0}', at)}</time></p> : null}
     {report.state === 'failed' ? <p>{problemText(t, report.problem)}</p> : null}
-    {report.hints.length || report.cards.length > fits.length ? <ul className="manager-report-list">
-      {report.hints.map(hint => <li key={hint.key} data-state="gaps"><CircleAlert size={15} aria-hidden="true" /><div>{name(hint.cardId, hint.title)}<span>{eventNoticeText[t.language][hint.kind]}</span></div></li>)}
+    {report.hints.length || report.cards.length > fits.length || stopped.length || created.length ? <ul className="manager-report-list">
+      {stopped.map(action => <li key={`stop-${action.cardId}`} data-state="gaps"><OctagonX size={15} aria-hidden="true" /><div>{name(action.cardId, action.title)}<p>{outcome(t, action)}</p><code className="manager-error">{action.text}</code></div></li>)}
+      {report.hints.map(hint => <li key={hint.key} data-state="gaps"><CircleAlert size={15} aria-hidden="true" /><div>{name(hint.cardId, hint.title)}<span>{eventNoticeText[t.language][hint.kind]}</span>{hint.kind === 'crash' ? care('restart', hint.cardId) : null}</div></li>)}
       {[...cardsIn(report, 'gaps'), ...cardsIn(report, 'unproven')].map(card => <li key={card.cardId} data-state={card.state}>
         {card.state === 'gaps' ? <CircleAlert size={15} aria-hidden="true" /> : <CircleHelp size={15} aria-hidden="true" />}
         <div>{name(card.cardId, card.title)}<span>{card.state === 'gaps' ? t('Noch offen') : t('Nicht belegt')}</span>
           {card.testFailed ? <p>{t('Der Test ist fehlgeschlagen.')}</p> : null}
           {card.reason ? <p>{card.reason}</p> : null}
+          {card.state === 'gaps' ? care('rework', card.cardId) : null}
           {card.points.length ? <details><summary>{t('{0} {0|Punkt|Punkte} ansehen', card.points.length)}</summary><ul>{[...card.points].sort((a, b) => rank(a) - rank(b)).map((point, index) =>
             <li key={index} className="manager-point" data-state={point.state}><span>{pointLabel(t, point)}</span><p>{point.text}</p>{point.quote ? <code>{point.quote}</code> : null}</li>)}</ul></details> : null}
         </div></li>)}
+      {created.map(action => { const became = outcome(t, action); return <li key={`card-${action.cardId}`} data-state={action.state === 'held' ? 'gaps' : 'new'}><SquarePlus size={15} aria-hidden="true" />
+        <div>{name(action.cardId, action.title)}<span>{t('Neue Karte')}</span>
+          {action.description ? <p className="manager-new-card">{action.description}</p> : null}
+          {became ? <p className="manager-care" data-state={action.state}>{became}</p> : null}
+          {action.state === 'held' ? <StartManagerCard cardId={action.cardId} title={action.title} label={action.agent && t('Mit {0} starten', action.agent)} onStarted={onStarted} /> : null}
+        </div></li>; })}
     </ul> : null}
     {fits.length ? <p className="manager-report-fits"><Check size={15} aria-hidden="true" /><span>{t.rich('Passt: {0}', fits.map((card, index) => <span key={card.cardId}>{index ? ', ' : ''}{name(card.cardId, card.title)}</span>))}</span></p> : null}
     {report.note ? <p>{report.note}</p> : null}

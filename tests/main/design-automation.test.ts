@@ -239,6 +239,32 @@ describe('a design review that starts by itself', () => {
   });
 });
 
+describe('points that the manager found', () => {
+  const missing = [{ about: 'manager' as const, command: null, reason: 'Der Filter fehlt.', points: [{ place: null, text: 'Es gibt einen Filter.' }] }];
+  it('go to the agent that built the card, and the design is looked at afterwards', async () => {
+    await work(small);
+    await quiet();
+    expect(automation.takesPoints(card.cardId)).toBe(true);
+    const run = automation.complete(card.cardId, missing);
+    expect(starts).toEqual([{ cardId: card.cardId, agentId: run.agentId, mode: 'one-shot', useWorktree: true, rework: missing }]);
+    expect(pending()).toBe('rework');
+    expect(automation.takesPoints(card.cardId)).toBe(false);
+    ended(await card.finish(run, larger(), 0)); await started(1);
+    expect(pending()).toBe('review');
+  });
+
+  it('are refused while something else is due on the card or the queue takes results over unseen', async () => {
+    await work(larger()); await started(1);
+    expect(() => automation.complete(card.cardId, missing)).toThrow(POINTS_GONE);
+    await answered(fits);
+    refuses = 'Agent executable not found';
+    expect(() => automation.complete(card.cardId, missing)).toThrow(refuses);
+    // Nothing stays behind that would keep others waiting.
+    expect(pending()).toBeNull();
+    expect(automation.takesPoints(card.cardId)).toBe(true);
+  });
+});
+
 describe('one round of corrections', () => {
   const checked = async (value: ReviewAnswer) => { await work(larger()); await started(1); await answered(value); };
   const corrected = async (change: (cwd: string) => void = larger('better'), exit = 0) => ended(await card.finish(card.store.latestSession(card.cardId)!, change, exit));

@@ -55,6 +55,7 @@ Dafür gibt es zwei Wege. Beide gehen, während die Warteschlange läuft, pausie
 
 - **Noch einmal versuchen** steht im Fenster **Automatik**, auf der Workflow-Seite und unter **Entscheidungen** an der Karte. Der gescheiterte oder unterbrochene Schritt beginnt von vorn, die Karte bleibt in ihrer Spalte. Ist kein Platz frei, wartet sie auf den nächsten. Bei mehreren Karten gibt es dazu **Alle noch einmal versuchen**. Bei ausgeschalteter Warteschlange laufen nur diese Karten, neue holt sie nicht.
 - **Zurück in To Do:** Ziehst du eine begonnene oder fertige Karte zurück in **To Do**, ist sie wieder frei. Die Warteschlange beginnt sie von vorn, wenn sie an der Reihe ist. Der alte Ablauf endet dabei und bleibt mit seinen Läufen im Verlauf. Arbeitet gerade noch ein Agent an der Karte oder wartet sie auf das Nutzungslimit, gilt das erst danach.
+- **Karten vom Manager:** Hat der Manager eine Karte [selbst angelegt](MANAGER_WATCH.md#what-it-may-do), lässt die Warteschlange sie liegen, bis du sie freigibst. Danach kommt sie an die Reihe wie jede andere.
 
 Hast du im Fenster **Automatik** inzwischen einen anderen Agenten, ein anderes Modell oder eine andere Denkstufe gewählt, nimmt der neue Versuch diese Wahl. Seine Spalten behält er. Ein eigener gespeicherter Ablauf behält auch seine Agenten. Ein eigener Agent der Karte geht immer vor.
 

@@ -1,6 +1,8 @@
 import type Database from 'better-sqlite3';
 import { answerLanguage, type AnswerLanguage } from '../shared/answer-language';
-import { MAX_WATCH_GOAL, needsAttention, WATCH_DAYS, WATCH_HOURS, type CardWatchCheck, type WatchCard, type WatchOrder, type WatchOverview, type WatchQuestion, type WatchReport, type WatchRequest } from '../shared/manager-watch';
+import { MAX_WATCH_GOAL, needsAttention, WATCH_DAYS, WATCH_HOURS, WATCH_LEVELS, type CardWatchCheck, type WatchAction, type WatchCard, type WatchLevel, type WatchOrder, type WatchOverview, type WatchQuestion, type WatchReport, type WatchRequest } from '../shared/manager-watch';
+import { addAction, dropOpenActions, heldTitles, reportActions, type NewAction } from './manager-action-store';
+import { shownManagerCardAgent } from './manager-card-agent';
 import { projectPauseRequested } from './project-pause';
 import { localDay, modelText } from './project-board-context';
 import { requireProjectRecipient } from './project-chat-recipient';
@@ -27,11 +29,18 @@ export function installManagerWatch(db: Database.Database): void {
     card_id TEXT PRIMARY KEY REFERENCES cards(id) ON DELETE CASCADE,
     evidence TEXT NOT NULL, check_json TEXT NOT NULL, checked_at TEXT NOT NULL
   )`);
+  // Whoever ordered a look before the manager could do anything was told that the board stays as it is.
+  const known = (table: string, name: string) => (db.pragma(`table_info(${table})`) as { name: string }[]).some(column => column.name === name);
+  if (!known('manager_watch', 'level')) db.exec("ALTER TABLE manager_watch ADD COLUMN level TEXT NOT NULL DEFAULT 'report'");
+  if (!known('manager_watch_cards', 'kept')) db.exec('ALTER TABLE manager_watch_cards ADD COLUMN kept TEXT');
 }
 
-interface OrderRow { project_id: string; goal: string; every_hours: number; state: WatchOrder['state']; question: WatchQuestion | null; language: string; recipient_key: string; until: string; next_at: string; failures: number }
+/** Others work on this board too. There the manager reports to its owner and changes nothing. */
+export const sharedBoard = (db: Database.Database, projectId: string): boolean => db.prepare('SELECT 1 FROM team_projects WHERE project_id = ?').get(projectId) !== undefined;
+
+interface OrderRow { project_id: string; goal: string; every_hours: number; state: WatchOrder['state']; question: WatchQuestion | null; language: string; recipient_key: string; until: string; next_at: string; failures: number; level: WatchLevel }
 export interface SavedOrder extends WatchOrder { projectId: string; language: AnswerLanguage; recipientKey: string }
-const savedOrder = (row: OrderRow): SavedOrder => ({ projectId: row.project_id, goal: row.goal, everyHours: row.every_hours, state: row.state, question: row.question,
+const savedOrder = (row: OrderRow): SavedOrder => ({ projectId: row.project_id, goal: row.goal, everyHours: row.every_hours, level: row.level, state: row.state, question: row.question,
   until: row.until, nextAt: row.next_at, language: answerLanguage(row.language), recipientKey: row.recipient_key });
 
 export function watchOrder(db: Database.Database, projectId: string): SavedOrder | null {
@@ -41,21 +50,35 @@ export function watchOrder(db: Database.Database, projectId: string): SavedOrder
 export const dueOrders = (db: Database.Database, now: number): SavedOrder[] =>
   (db.prepare("SELECT * FROM manager_watch WHERE state = 'on' AND next_at <= ? ORDER BY next_at").all(iso(now)) as OrderRow[]).map(savedOrder);
 
+/** What the manager may do on this board right now. */
+export function watchLevel(db: Database.Database, projectId: string): WatchLevel {
+  const order = watchOrder(db, projectId);
+  return order?.state === 'on' && !sharedBoard(db, projectId) ? order.level : 'report';
+}
+export const runningOrders = (db: Database.Database): SavedOrder[] => (db.prepare("SELECT * FROM manager_watch WHERE state = 'on' ORDER BY project_id").all() as OrderRow[]).map(savedOrder);
+
 /** A new order and one that had stopped begin with a look right away. A running one keeps its rhythm. */
-export function saveOrder(store: StudioStore, { projectId, goal, everyHours, language, recipientKey }: WatchRequest, now: number): void {
+export function saveOrder(store: StudioStore, { projectId, goal, everyHours, level, language, recipientKey }: WatchRequest, now: number): void {
   store.project(projectId);
   requireProjectRecipient(store, recipientKey);
   const text = typeof goal === 'string' ? goal.trim() : '';
   if (!text || text.length > MAX_WATCH_GOAL || text.includes('\0')) throw new Error('Say what the manager should look for.');
   if (!WATCH_HOURS.includes(everyHours as never)) throw new Error('Choose how often the manager looks.');
+  if (!WATCH_LEVELS.includes(level) || (level !== 'report' && sharedBoard(store.db, projectId))) throw new Error('Choose what the manager may do.');
   assertSafeModelContext([{ field: 'Auftrag', text }]);
   const old = watchOrder(store.db, projectId);
-  const last = old?.state === 'on' ? store.db.prepare('SELECT MAX(started_at) FROM manager_watch_reports WHERE project_id = ?').pluck().get(projectId) as string | null : null;
-  store.db.prepare(`INSERT INTO manager_watch VALUES (@projectId, @text, @everyHours, 'on', NULL, @language, @recipientKey, @until, @next, 0)
-    ON CONFLICT(project_id) DO UPDATE SET goal = @text, every_hours = @everyHours, state = 'on', question = NULL, language = @language, recipient_key = @recipientKey, until = @until, next_at = @next, failures = 0`)
-    .run({ projectId, text, everyHours, language: answerLanguage(language), recipientKey, until: iso(now + WATCH_DAYS * 24 * HOUR), next: iso(last ? Math.max(now, Date.parse(last) + everyHours * HOUR) : now) });
+  const last = old?.state === 'on' ? store.db.prepare("SELECT MAX(started_at) FROM manager_watch_reports WHERE project_id = ? AND origin <> 'stuck'").pluck().get(projectId) as string | null : null;
+  if (level === 'report') dropOpenActions(store.db, projectId);
+  // What it only reported so far is looked at once more, so that it can take care of it.
+  else if (old?.level === 'report') store.db.prepare("UPDATE manager_watch_cards SET evidence = '' WHERE json_extract(check_json, '$.state') = 'gaps' AND card_id IN (SELECT id FROM cards WHERE project_id = ?)").run(projectId);
+  store.db.prepare(`INSERT INTO manager_watch (project_id, goal, every_hours, level, state, question, language, recipient_key, until, next_at, failures)
+    VALUES (@projectId, @text, @everyHours, @level, 'on', NULL, @language, @recipientKey, @until, @next, 0)
+    ON CONFLICT(project_id) DO UPDATE SET goal = @text, every_hours = @everyHours, level = @level, state = 'on', question = NULL, language = @language, recipient_key = @recipientKey, until = @until, next_at = @next, failures = 0`)
+    .run({ projectId, text, everyHours, level, language: answerLanguage(language), recipientKey, until: iso(now + WATCH_DAYS * 24 * HOUR), next: iso(last ? Math.max(now, Date.parse(last) + everyHours * HOUR) : now) });
 }
+/** What it had planned ends with it. An agent that already works goes on like any other. */
 export function endOrder(db: Database.Database, projectId: string, question: WatchQuestion | null = null): void {
+  dropOpenActions(db, projectId);
   db.prepare('UPDATE manager_watch SET state = ?, question = ? WHERE project_id = ?').run(question ? 'asks' : 'off', question, projectId);
 }
 export function scheduleNext(db: Database.Database, projectId: string, at: number): void {
@@ -67,44 +90,49 @@ export function countFailure(db: Database.Database, projectId: string, failed: b
   return db.prepare('SELECT failures FROM manager_watch WHERE project_id = ?').pluck().get(projectId) as number | undefined ?? 0;
 }
 
-export type WatchResult = Pick<WatchReport, 'cards' | 'hints' | 'note' | 'left' | 'withheld'>;
-const nothing: WatchResult = { cards: [], hints: [], note: '', left: 0, withheld: [] };
+export type WatchResult = Pick<WatchReport, 'cards' | 'hints' | 'kept' | 'note' | 'left' | 'withheld'>;
+export const nothing: WatchResult = { cards: [], hints: [], kept: {}, note: '', left: 0, withheld: [] };
 type ReportRow = { id: number; origin: WatchReport['by']; started_at: string; ended_at: string | null; state: WatchReport['state']; result_json: string | null; problem: string | null; seen: number };
 
 /** What was said about a card disappears with the card. */
-function report(row: ReportRow, titles: ReadonlyMap<string, string>): WatchReport {
+function report(row: ReportRow, titles: ReadonlyMap<string, string>, actions: WatchAction[] = []): WatchReport {
   const { cards, hints, withheld, ...rest } = { ...nothing, ...JSON.parse(row.result_json ?? '{}') } as WatchResult;
   const current = <T extends { cardId: string | null; title: string }>(items: T[]) => items.flatMap(item => !item.cardId ? [item] : titles.has(item.cardId) ? [{ ...item, title: titles.get(item.cardId)! }] : []);
-  return { id: row.id, by: row.origin, startedAt: row.started_at, endedAt: row.ended_at, state: row.state, problem: row.problem, seen: row.seen === 1, ...rest,
+  return { id: row.id, by: row.origin, startedAt: row.started_at, endedAt: row.ended_at, state: row.state, problem: row.problem, seen: row.seen === 1, ...rest, actions,
     cards: current(cards), hints: current(hints), withheld: withheld.flatMap(({ id }) => titles.has(id) ? [{ id, title: titles.get(id)! }] : []) };
 }
 export function watchReports(db: Database.Database, projectId: string, limit = SHOWN): WatchReport[] {
   const titles = new Map((db.prepare('SELECT id, title FROM cards WHERE project_id = ?').all(projectId) as { id: string; title: string }[]).map(card => [card.id, card.title]));
-  return (db.prepare('SELECT * FROM manager_watch_reports WHERE project_id = ? ORDER BY id DESC LIMIT ?').all(projectId, limit) as ReportRow[]).map(row => report(row, titles));
+  const actions = reportActions(db, projectId);
+  return (db.prepare('SELECT * FROM manager_watch_reports WHERE project_id = ? ORDER BY id DESC LIMIT ?').all(projectId, limit) as ReportRow[]).map(row => report(row, titles, actions.get(row.id)));
 }
 export function watchOverview(store: StudioStore, projectId: string): WatchOverview {
   store.project(projectId);
   const saved = watchOrder(store.db, projectId);
-  const order: WatchOrder | null = saved && { goal: saved.goal, everyHours: saved.everyHours, state: saved.state, question: saved.question, until: saved.until, nextAt: saved.nextAt };
-  return { order, reports: watchReports(store.db, projectId), paused: projectPauseRequested(store, projectId) };
+  const order: WatchOrder | null = saved && { goal: saved.goal, everyHours: saved.everyHours, level: saved.level, state: saved.state, question: saved.question, until: saved.until, nextAt: saved.nextAt };
+  const agent = (cardId: string) => { const id = shownManagerCardAgent(store, cardId); return id ? { agent: store.agent(id).name } : {}; };
+  const reports = watchReports(store.db, projectId).map(report => ({ ...report, actions: report.actions.map(action => action.state === 'held' ? { ...action, ...agent(action.cardId) } : action) }));
+  return { order, reports, paused: projectPauseRequested(store, projectId), shared: sharedBoard(store.db, projectId) };
 }
 
 export const beginReport = (db: Database.Database, projectId: string, by: WatchReport['by'], now: number): number =>
   Number(db.prepare("INSERT INTO manager_watch_reports (project_id, origin, started_at, state) VALUES (?, ?, ?, 'running')").run(projectId, by, iso(now)).lastInsertRowid);
 
-/** Every judged card with what its evidence looked like. */
-export interface Judged { card: WatchCard; evidence: string }
+/** Every judged card with what its evidence looked like. 'mixed': its folder also holds work of others. */
+export interface Judged { card: WatchCard; evidence: string; mixed: boolean }
 /** Nothing is kept when the look was ended meanwhile. */
-export function endReport(db: Database.Database, projectId: string, id: number, now: number, outcome: { result: WatchResult; judged: Judged[]; quiet: boolean } | { problem: string }): void {
+export function endReport(db: Database.Database, projectId: string, id: number, now: number, outcome: { result: WatchResult; judged: Judged[]; quiet: boolean; actions: NewAction[] } | { problem: string }): void {
   db.transaction(() => {
     const done = 'result' in outcome;
-    const { changes } = db.prepare("UPDATE manager_watch_reports SET state = ?, ended_at = ?, result_json = ?, problem = ?, attention = ? WHERE id = ? AND state = 'running'")
-      .run(!done ? 'failed' : outcome.quiet ? 'quiet' : 'done', iso(now), done ? JSON.stringify(outcome.result) : null, done ? null : outcome.problem, done && !outcome.quiet ? needsAttention(outcome.result) : 0, id);
-    if (!changes) return;
+    if (!db.prepare("SELECT 1 FROM manager_watch_reports WHERE id = ? AND state = 'running'").get(id)) return;
+    const actions = done ? outcome.actions : [], shown = actions.map(({ kind, cardId, state }) => ({ kind, cardId, state: kind === 'card' && state === 'done' ? 'held' as const : 'waiting' as const }));
+    for (const action of actions) addAction(db, projectId, id, action, iso(now));
+    db.prepare("UPDATE manager_watch_reports SET state = ?, ended_at = ?, result_json = ?, problem = ?, attention = ? WHERE id = ? AND state = 'running'")
+      .run(!done ? 'failed' : outcome.quiet ? 'quiet' : 'done', iso(now), done ? JSON.stringify(outcome.result) : null, done ? null : outcome.problem, done && !outcome.quiet ? needsAttention({ ...outcome.result, actions: shown }) : 0, id);
     if (done) {
-      const save = db.prepare(`INSERT INTO manager_watch_cards SELECT id, ?, ?, ? FROM cards WHERE id = ?
-        ON CONFLICT(card_id) DO UPDATE SET evidence = excluded.evidence, check_json = excluded.check_json, checked_at = excluded.checked_at`);
-      for (const { card, evidence } of outcome.judged) save.run(evidence, JSON.stringify(card), iso(now), card.cardId);
+      const save = db.prepare(`INSERT INTO manager_watch_cards (card_id, evidence, check_json, checked_at, kept) SELECT id, ?, ?, ?, ? FROM cards WHERE id = ?
+        ON CONFLICT(card_id) DO UPDATE SET evidence = excluded.evidence, check_json = excluded.check_json, checked_at = excluded.checked_at, kept = excluded.kept`);
+      for (const { card, evidence } of outcome.judged) save.run(evidence, JSON.stringify(card), iso(now), outcome.result.kept[card.cardId] ?? null, card.cardId);
     }
     // Only the last quiet look says something: when the manager looked for the last time.
     db.prepare("DELETE FROM manager_watch_reports WHERE project_id = ? AND id < ? AND state = 'quiet'").run(projectId, id);
@@ -136,25 +164,32 @@ export function cardWatchCheck(store: StudioStore, cardId: string): CardWatchChe
 export const secretKey = (cardId: string) => 'secret:' + cardId;
 /** What the last look already told. The same again is no news. */
 export const lastKnown = (db: Database.Database, projectId: string): Set<string> => {
-  const row = db.prepare("SELECT result_json FROM manager_watch_reports WHERE project_id = ? AND state IN ('done','quiet') ORDER BY id DESC LIMIT 1").pluck().get(projectId) as string | undefined;
+  const row = db.prepare("SELECT result_json FROM manager_watch_reports WHERE project_id = ? AND origin <> 'stuck' AND state IN ('done','quiet') ORDER BY id DESC LIMIT 1").pluck().get(projectId) as string | undefined;
   const { hints = [], withheld = [] } = JSON.parse(row ?? '{}') as Partial<WatchResult>;
   return new Set([...hints.map(hint => hint.key), ...withheld.map(({ id }) => secretKey(id))]);
 };
 /** Finished work before the last complete look is known. A day back catches what happened before the first one. */
 export function watchSince(db: Database.Database, projectId: string, now: number): string {
   const day = iso(now - 24 * HOUR);
-  const rows = db.prepare("SELECT started_at, result_json FROM manager_watch_reports WHERE project_id = ? AND state IN ('done','quiet') ORDER BY id DESC").all(projectId) as { started_at: string; result_json: string }[];
+  const rows = db.prepare("SELECT started_at, result_json FROM manager_watch_reports WHERE project_id = ? AND origin <> 'stuck' AND state IN ('done','quiet') ORDER BY id DESC").all(projectId) as { started_at: string; result_json: string }[];
   const last = (rows.find(row => !(JSON.parse(row.result_json) as WatchResult).left) ?? rows.at(-1))?.started_at;
   return last && last < day ? last : day;
 }
 
 const minute = (value: string) => { const at = new Date(value); return `${localDay(at)} ${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`; };
 /** What the manager can say about its own looks when somebody asks in the chat. */
+const allowed: Record<WatchLevel, string> = {
+  report: 'It may only report. The board stays as it is.',
+  click: 'You may create cards for what is missing, start a failed card again and let a finished card be corrected once. An agent on a new card begins only when a person starts it.',
+  auto: 'You may create cards for what is missing, start your own new cards, start a failed card again and let a finished card be corrected up to three times.',
+};
 export function watchPrompt(store: StudioStore, projectId: string): string[] {
-  const order = watchOrder(store.db, projectId), last = watchReports(store.db, projectId).find(report => report.state === 'done');
+  const order = watchOrder(store.db, projectId), last = watchReports(store.db, projectId).find(report => report.state === 'done' && report.by !== 'stuck');
   const found = last && { at: minute(last.startedAt), cards: last.cards.map(({ title, state, reason, points }) => ({ title: modelText(title), state, reason, open: points.filter(point => point.state === 'open').map(point => point.text) })),
     waiting: last.hints.map(({ kind, title }) => ({ what: kind, title: modelText(title) })), ...(last.note && { note: last.note }) };
-  return ['You can look at this project by yourself every few hours, check finished cards against what they ask for and report. A person turns that on above this chat with “Regelmäßig nachschauen” or with a sentence such as “Schau alle 3 Stunden, ob alles passt”. You cannot turn it on yourself, and you only do it while the app runs. ' +
-    (order?.state === 'on' ? `It is on, every ${order.everyHours} ${order.everyHours === 1 ? 'hour' : 'hours'}, next at ${minute(order.nextAt)}.` : order?.state === 'asks' ? 'It has stopped and waits for an answer above this chat.' : 'Nobody has ordered it at the moment. Mention it only when it fits the question.'),
+  const waiting = heldTitles(store.db, projectId);
+  return ['You can look at this project by yourself every few hours, check finished cards against what they ask for and report. A person turns that on above this chat with “Regelmäßig nachschauen” or with a sentence such as “Schau alle 3 Stunden, ob alles passt”. There a person also chooses what you may do by yourself. You cannot turn it on or change it yourself, and it only runs while the app is open. Deleting cards, taking results into the project and uploading always stay with a person. ' +
+    (order?.state === 'on' ? `It is on, every ${order.everyHours} ${order.everyHours === 1 ? 'hour' : 'hours'}, next at ${minute(order.nextAt)}. ${allowed[watchLevel(store.db, projectId)]}` : order?.state === 'asks' ? 'It has stopped and waits for an answer above this chat.' : 'Nobody has ordered it at the moment. Mention it only when it fits the question.'),
+  ...(waiting.length ? [`These cards are yours and wait for a person to start them: ${JSON.stringify(waiting.slice(0, SHOWN).map(modelText))}`] : []),
   ...(found ? [`LastLook is what you found the last time. gaps means that something is missing or wrong, unproven that the material did not show it. A card may have changed since. Cite the cards it names. LastLook: ${JSON.stringify(found)}`] : [])];
 }

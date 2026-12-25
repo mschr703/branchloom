@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createCardCriterion } from '../../src/main/card-acceptance';
 import { localCardTrash } from '../../src/main/card-trash';
 import { noticeSources } from '../../src/main/event-notice-source';
+import { saveManagerCard } from '../../src/main/manager-action-store';
 import { ManagerWatch } from '../../src/main/manager-watch';
 import { cardWatchCheck, watchOverview, watchPrompt } from '../../src/main/manager-watch-store';
 import { projectChatSettings } from '../../src/main/project-chat-recipient';
@@ -18,7 +19,9 @@ type Answer = { cards: { id: string; reason?: string; points: Point[] }[]; note?
 let card: ReturnType<typeof finishedCard>;
 let prompts: string[], answers: Answer[], now: number, online: boolean, watch: ManagerWatch, hold: Promise<void> | undefined, counted = false;
 
-const build = () => new ManagerWatch(card.store, { now: () => now, online: () => online, execute: async call => {
+/** With this level the manager only reads. What it does otherwise is in manager-hands.test.ts. */
+const never = () => { throw new Error('The manager only reports here'); };
+const build = () => new ManagerWatch(card.store, { takesPoints: never, complete: never, launch: never, retry: never, stop: never, boardChanged: never }, { now: () => now, online: () => online, execute: async call => {
   const next = answers[prompts.push(call.stdin!) - 1];
   if (counted) beginModelCall().end(true, null);
   await hold;
@@ -28,7 +31,7 @@ const build = () => new ManagerWatch(card.store, { now: () => now, online: () =>
     ({ id, reason, points: points.map(point => ({ id: '', text: '', source: 'none', quote: '', ...point })) })) }));
 } });
 const recipientKey = () => projectChatSettings(card.store).recipient!.key;
-const order = (change: Partial<WatchRequest> = {}) => watch.save({ projectId: card.projectId, goal: 'Schau alle 3 Stunden, ob alles passt', everyHours: 3, language: 'de', recipientKey: recipientKey(), ...change });
+const order = (change: Partial<WatchRequest> = {}) => watch.save({ projectId: card.projectId, goal: 'Schau alle 3 Stunden, ob alles passt', everyHours: 3, level: 'report', language: 'de', recipientKey: recipientKey(), ...change });
 const look = async () => watch.look({ projectId: card.projectId, language: 'de', recipientKey: recipientKey() });
 const view = () => watchOverview(card.store, card.projectId);
 const settled = () => vi.waitFor(() => expect(view().reports[0]?.state ?? 'running').not.toBe('running'));
@@ -146,7 +149,7 @@ describe('a look of the manager', () => {
     expect(readModelCalls(card.store.db, card.projectId, '2000').map(call => call.purpose)).toEqual(['manager']);
     // A card without a run can be deleted for good. What was said about it goes with it.
     const other = card.store.createCard({ projectId: card.projectId, columnId: card.columnId, title: 'Leer' });
-    card.store.db.prepare("INSERT INTO manager_watch_cards SELECT ?, evidence, check_json, checked_at FROM manager_watch_cards").run(other.id);
+    card.store.db.prepare("INSERT INTO manager_watch_cards SELECT ?, evidence, check_json, checked_at, kept FROM manager_watch_cards").run(other.id);
     localCardTrash(card.store, trashRequest(other));
     const { stamp } = localCardTrash(card.store, { projectId: card.projectId, action: 'list' }).items[0]!;
     localCardTrash(card.store, { projectId: card.projectId, action: 'purge', confirmed: true, permanent: true, cardId: other.id, stamp });
@@ -252,7 +255,7 @@ describe('looking on order', () => {
     expect(() => order({ goal: ' ' })).toThrow('Say what the manager should look for.');
     expect(() => order({ everyHours: 0.5 })).toThrow('Choose how often the manager looks.');
     expect(() => order({ goal: 'ghp_' + 'X'.repeat(30) })).toThrow('Modellübergabe gesperrt');
-    expect(view()).toEqual({ order: null, reports: [], paused: false });
+    expect(view()).toEqual({ order: null, reports: [], paused: false, shared: false });
   });
 
   it('announces a report until somebody has read it, but not that all is well', async () => {
@@ -280,5 +283,14 @@ describe('looking on order', () => {
     const text = watchPrompt(card.store, card.projectId).join('\n');
     expect(text).toContain('Auf dem Handy fehlt der Knopf.');
     expect(text).toContain('every 3 hours');
+    expect(text).toContain('It may only report');
+    order({ level: 'auto' });
+    expect(watchPrompt(card.store, card.projectId)[0]).toContain('start your own new cards');
+    order({ level: 'click' });
+    const created = card.store.createCard({ projectId: card.projectId, columnId: card.columnId, title: 'Impressum' });
+    saveManagerCard(card.store.db, { cardId: created.id, because: card.cardId, at: new Date(now).toISOString() });
+    const waits = watchPrompt(card.store, card.projectId);
+    expect(waits[0]).toContain('begins only when a person starts it');
+    expect(waits.join('\n')).toMatch(/wait for a person to start them.*Impressum/s);
   });
 });

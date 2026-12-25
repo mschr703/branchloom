@@ -517,6 +517,16 @@ describe('board filters and archive visibility', () => {
     expect(panel).toContain('tabindex="-1"');
   });
 
+  it('marks a card of the manager and says that it waits for its start', () => {
+    const board = (held: boolean) => renderToStaticMarkup(createElement(BoardView, { mutate: async <T,>(action: () => Promise<T>) => action(), snapshot: {
+      project: { id: 'p', name: 'Sample', path: 'C:\\test', createdAt: stamp }, columns: [{ id: 'todo', projectId: 'p', name: 'To Do', position: 0, autoStart: false, agentId: null, model: null, effort: null }],
+      cards: [cards[0]!], agents: [], sessions: [], workflows: [], notes: [], managerCards: { active: { because: null, at: stamp, held } } } as unknown as ProjectSnapshot }));
+    expect(board(true)).toContain('Vom Manager');
+    expect(board(true)).toContain('wartet auf deinen Start');
+    expect(board(false)).toContain('Vom Manager');
+    expect(board(false)).not.toContain('wartet auf deinen Start');
+  });
+
   it('keeps QA reachable in the toolbar and hides empty bulk controls', () => {
     const snapshot: ProjectSnapshot = {
       project: { id: 'p', name: 'Empty', path: 'C:\\test', createdAt: stamp },

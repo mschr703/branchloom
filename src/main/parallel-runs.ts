@@ -10,6 +10,7 @@ import { planInputBlocker } from './workflow-manual-review';
 import { checkPlanCardInputs } from './workflow-plan-inputs';
 import { teamCoordinationBlocker } from './team-coordination';
 import { knownLeftovers } from './leftover-processes';
+import { correctionRuns } from './manager-action-store';
 import { deviceFullMessage, deviceRunCount, deviceRunLimit, heldReviews } from './device-runs';
 import { pendingReview, PENDING_REVIEW_TEXT } from './pending-reviews';
 import { workflowPrerequisites } from './team-workflow-progress';
@@ -94,10 +95,10 @@ export function setProjectRunCapacity(store: StudioStore, input: { projectId: st
 
 function verifiedWorkflowResult(store: StudioStore, prerequisiteCardId: string, contentRevision: number, latestSessionId: string | null): boolean {
   if (!latestSessionId) return false;
-  // Corrections after a design review belong to the work that was reviewed, as long as they ended well.
-  const reviewed = store.db.prepare(`SELECT review.session_id FROM design_reviews review JOIN sessions session ON session.id = review.rework_session
+  // Corrections belong to the work that was reviewed, as long as they ended well.
+  const reviewed = store.db.prepare(`SELECT correction.earlier FROM (${correctionRuns}) correction JOIN sessions session ON session.id = correction.run
     JOIN session_card_revisions revision ON revision.session_id = session.id
-    WHERE review.card_id = ? AND review.rework_session = ? AND session.state = 'exited' AND session.exit_code = 0 AND revision.content_revision = ?`)
+    WHERE correction.card_id = ? AND correction.run = ? AND session.state = 'exited' AND session.exit_code = 0 AND revision.content_revision = ?`)
     .pluck().get(prerequisiteCardId, latestSessionId, contentRevision) as string | null | undefined;
   if (reviewed) return verifiedWorkflowResult(store, prerequisiteCardId, contentRevision, reviewed);
   return Boolean(store.db.prepare(`SELECT 1 FROM workflow_progress progress

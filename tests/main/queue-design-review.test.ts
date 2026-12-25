@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ReviewAnswer } from '../../src/shared/design-review';
+import { addAction, closeAction, openActions } from '../../src/main/manager-action-store';
+import { beginReport } from '../../src/main/manager-watch-store';
 import { mergeCardWorktree, reviewCardWorktree } from '../../src/main/git-worktree';
 import { advanceAutomaticIntegrations, integrationQueue, setIntegrationPolicy } from '../../src/main/integration-queue';
 import { markWaitingWorkflows } from '../../src/main/device-run-overview';
@@ -254,6 +256,28 @@ describe('cards that build on a reviewed one', () => {
     await answer(f, fits);
     expect(f.running()).toEqual(names(2));
     expect(second.now().slotWait).toBeUndefined();
+  }, TIME);
+
+  it('trust a correction that the manager asked for in the same way', async () => {
+    const f = board({ cards: 2, capacity: 2 });
+    setCardRunDependencies(f.store, { cardId: f.id('Karte 2'), prerequisiteCardIds: [f.id('Karte 1')] });
+    const gate = () => cardRunGate(f.store, f.id('Karte 2')), missing = [{ about: 'manager' as const, command: null, reason: 'Der Filter fehlt.', points: [{ place: null, text: 'Es gibt einen Filter.' }] }];
+    f.start(); await f.succeed('Karte 1');
+    expect(gate()).toMatchObject({ canStart: true, dependencies: [{ status: 'workflow' }] });
+    f.queue.setState({ projectId: f.project.id, state: 'off' });
+    const reportId = beginReport(f.store.db, f.project.id, 'plan', Date.now()), run = (points: typeof missing | null) => {
+      const earlier = f.store.latestSession(f.id('Karte 1'))!;
+      addAction(f.store.db, f.project.id, reportId, { kind: 'rework', cardId: earlier.cardId, sessionId: earlier.id, points }, new Date().toISOString());
+      const started = f.runner.start({ cardId: earlier.cardId, agentId: earlier.agentId, mode: 'one-shot', useWorktree: true, ...(points && { rework: points }) });
+      closeAction(f.store.db, openActions(f.store.db, f.project.id)[0]!.id, new Date().toISOString(), { run: started.id });
+    };
+    run(missing);
+    expect(gate()).toMatchObject({ canStart: false, runningCount: 1 });
+    await f.succeed('Karte 1');
+    expect(gate()).toMatchObject({ canStart: true, dependencies: [{ status: 'workflow' }] });
+    // A run without points is work of its own.
+    run(null); await f.succeed('Karte 1');
+    expect(gate()).toMatchObject({ canStart: false });
   }, TIME);
 
   it('do not trust corrections that failed, or that a later run replaced', async () => {

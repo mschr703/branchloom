@@ -11,7 +11,7 @@ export type ReviewKind = 'design' | 'test';
 /** Why somebody looks at the tests: one failed, much new code came without any, or a person asked. */
 export type TestCause = 'failed' | 'missing' | 'asked';
 /** What the agent that built a card gets to correct. `command` runs the test. */
-export interface ReworkPoints extends Pick<ReviewAnswer, 'reason' | 'points'> { about: 'design' | TestCause; command: string | null }
+export interface ReworkPoints extends Pick<ReviewAnswer, 'reason' | 'points'> { about: 'design' | 'manager' | TestCause; command: string | null }
 
 /** How much of a changed design file went to the reviewer. A withheld file looks like it holds a key or a private path. */
 export interface ReviewedFile { path: string; seen: 'whole' | 'part' | 'name' | 'withheld' }

@@ -97,6 +97,7 @@ import { ProjectLabelManager } from './ProjectLabelManager';
 import { BoardLayoutSwitch } from './BoardLayoutSwitch';
 import { ariaShortcut, isShortcut } from '../shortcuts';
 import { ShortcutKeys } from './ShortcutKeys';
+import { managerWatchText } from './manager-watch-language';
 
 interface Props {
   onOpenHistory?: (cardId: string) => void;
@@ -859,7 +860,8 @@ function BoardCard({ reportedRun, coordination, language, card, column, columns,
   const cardAgent = agentOfCard(snapshot, card);
   const assignedAgent = snapshot.agents.find((item) => item.id === (runningSession?.agentId ?? (card.archivedAt ? null : cardAgent?.agentId)));
   // An empty card stays quiet. Its last line is there for an agent, a run or something in their way.
-  const hasRunLine = sessions.length > 0 || Boolean(assignedAgent || reference || reportedRun || snapshot.phaseWaits?.[card.id])
+  const manager = snapshot.managerCards?.[card.id], watchText = managerWatchText.useText();
+  const hasRunLine = sessions.length > 0 || Boolean(assignedAgent || reference || reportedRun || snapshot.phaseWaits?.[card.id] || manager?.held)
     || cardAgent?.problem === 'unreleased';
   const destination = destinations.find((item) => item.id === destinationId);
   const onEntry = destination ? agentOfCard(snapshot, card, destination.id) : null;
@@ -913,11 +915,11 @@ function BoardCard({ reportedRun, coordination, language, card, column, columns,
 
   return <div className={`board-card-wrap${bulkMode ? ' is-selecting' : ''}${isDragOrigin ? ' is-drag-origin' : ''}`} data-card-id={card.id} {...review.target}>
     {!card.archivedAt && bulkMode ? <label className="board-bulk-card-select"><input type="checkbox" checked={bulkSelected} onChange={() => onToggleBulk(card.id)} aria-label={t('selectBulk', card.title)} /><span className="sr-only">{t('select')}</span></label> : null}
-    <button ref={cardButton} id={`board-card-${card.id}`} type="button" draggable={!card.archivedAt} onDragStart={(event) => onCardDragStart(event, card)} onDragEnd={onCardDragEnd} onPointerDown={(event) => onCardPointerDown(event, card)} onPointerMove={(event) => onCardPointerMove(event, card)} onPointerUp={(event) => void onCardPointerUp(event, card)} onPointerCancel={(event) => onCardPointerCancel(event, card)} onLostPointerCapture={(event) => onCardPointerCancel(event, card)} className={`task-card${card.archivedAt ? ' archived' : ''}${active ? ' is-running' : ''}`} data-priority={card.priority} data-run-state={latestSession?.state ?? 'none'} aria-label={t('openCard', card.title, column.name) + (card.archivedAt ? t('archivedSuffix') : '') + (active ? t('runningSuffix') : '')} aria-describedby={[coordination?.openQuestions ? `team-question-${card.id}` : null, card.description ? `board-card-description-${card.id}` : null, workflowSignal ? `board-card-workflow-${card.id}` : null, shownWaitStage(snapshot, card) ? `board-card-waits-${card.id}` : null, card.assigneeMemberId ? `board-card-assignee-${card.id}` : null, reference || reportedRun || assignedAgent || latestAgent ? `board-card-agent-${card.id}` : null].filter(Boolean).join(' ') || undefined} aria-keyshortcuts={destinations.length ? ariaShortcut('moveCard') : undefined} onKeyDown={(event) => { if (destinations.length && isMoveShortcut(event)) { event.preventDefault(); openMove(); } }} onClick={(event) => { if (cardClickAllowed(card.id)) onSelect(card.id); else event.preventDefault(); }} {...review.button}>
+    <button ref={cardButton} id={`board-card-${card.id}`} type="button" draggable={!card.archivedAt} onDragStart={(event) => onCardDragStart(event, card)} onDragEnd={onCardDragEnd} onPointerDown={(event) => onCardPointerDown(event, card)} onPointerMove={(event) => onCardPointerMove(event, card)} onPointerUp={(event) => void onCardPointerUp(event, card)} onPointerCancel={(event) => onCardPointerCancel(event, card)} onLostPointerCapture={(event) => onCardPointerCancel(event, card)} className={`task-card${card.archivedAt ? ' archived' : ''}${active ? ' is-running' : ''}`} data-priority={card.priority} data-run-state={latestSession?.state ?? 'none'} aria-label={t('openCard', card.title, column.name) + (card.archivedAt ? t('archivedSuffix') : '') + (active ? t('runningSuffix') : '')} aria-describedby={[coordination?.openQuestions ? `team-question-${card.id}` : null, card.description ? `board-card-description-${card.id}` : null, workflowSignal ? `board-card-workflow-${card.id}` : null, shownWaitStage(snapshot, card) ? `board-card-waits-${card.id}` : null, card.assigneeMemberId ? `board-card-assignee-${card.id}` : null, reference || reportedRun || assignedAgent || latestAgent || manager?.held ? `board-card-agent-${card.id}` : null].filter(Boolean).join(' ') || undefined} aria-keyshortcuts={destinations.length ? ariaShortcut('moveCard') : undefined} onKeyDown={(event) => { if (destinations.length && isMoveShortcut(event)) { event.preventDefault(); openMove(); } }} onClick={(event) => { if (cardClickAllowed(card.id)) onSelect(card.id); else event.preventDefault(); }} {...review.button}>
       {review.check}
       <span className="task-card-grip" aria-hidden="true">{card.archivedAt ? <Archive size={15} /> : <GripVertical size={15} />}</span>
       {workflowSignal ? <BoardWorkflowMarkers language={language} cardId={card.id} signal={workflowSignal} /> : null}
-      <span className="task-card-kicker"><span title={t('cardId', card.id)}>#{card.id.slice(0, 6)}</span><CardPriorityMark priority={card.priority} label={t(card.priority)} /></span>
+      <span className="task-card-kicker"><span title={t('cardId', card.id)}>#{card.id.slice(0, 6)}</span>{manager && <span className="task-card-manager">{watchText('Vom Manager')}</span>}<CardPriorityMark priority={card.priority} label={t(card.priority)} /></span>
       <strong>{card.title}</strong>
       <TeamQuestionHint cardId={card.id} link={coordination} language={language} />
       <CardWaitsLine language={language} snapshot={snapshot} card={card} />
@@ -933,6 +935,7 @@ function BoardCard({ reportedRun, coordination, language, card, column, columns,
           : limit ? <span className="task-card-limit">{limitSummary(language, limit)}</span>
           : pause ? <>{latestAgent ? <AgentIdentity agent={latestAgent} /> : t('agent')} · {pause.paused} · {pause.openQuestion}</>
           : snapshot.phaseWaits?.[card.id] ? <>{assignedAgent && <><AgentIdentity agent={assignedAgent} /> </>}{phaseRulesCopy(language)('tileWaits')}</>
+          : manager?.held ? watchText('wartet auf deinen Start')
           : latestSession?.state === 'failed' || latestSession?.state === 'stopped'
             ? <>{latestAgent ? <AgentIdentity agent={latestAgent} /> : t('agent')} · {latestSession.state === 'failed' ? t('failed') : t('stopped')}</>
             : cardAgent?.problem === 'unreleased' ? `${agentKindName(cardAgent.kind!, language)} · ${cardAgentCopy(language)('unreleasedShort')}`

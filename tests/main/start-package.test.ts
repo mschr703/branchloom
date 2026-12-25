@@ -312,6 +312,14 @@ describe('steps and reviews', () => {
     expect(both.parts.find(part => part.id === 'rework')).toMatchObject({ count: 2 });
   });
 
+  it('hands over what the manager found missing', () => {
+    const f = fixture(), found = { about: 'manager' as const, command: null, reason: 'Der Zähler fehlt noch.', points: [{ place: null, text: 'Die Seite zeigt die Zahl der Beete.' }] };
+    const { text } = f.start({ rework: [found] });
+    expect(text).toContain('What the task asks for and the result does not show:\n1. Die Seite zeigt die Zahl der Beete.\nWhat the reviewer said overall: Der Zähler fehlt noch.');
+    expect(text).not.toMatch(/npm run|a test/);
+    expect(f.start({ rework: [{ ...found, command: 'npm run test' }] }).text).toContain('Run "npm run test" before you finish.');
+  });
+
   it('lets an independent review know the criteria, rules and answers, but no plans or notes of others', () => {
     const f = fixture();
     f.store.updateCard({ id: f.card.id, planningArea: 'Übersicht', nextStep: 'Beet 4 prüfen' });

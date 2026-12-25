@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Eye } from 'lucide-react';
-import { DEFAULT_WATCH_HOURS, MAX_WATCH_GOAL, WATCH_HOURS, type WatchOrder, type WatchOverview, type WatchReport } from '../../shared/manager-watch';
+import { DEFAULT_WATCH_HOURS, MAX_WATCH_GOAL, WATCH_HOURS, WATCH_LEVELS, type WatchLevel, type WatchOrder, type WatchOverview, type WatchReport } from '../../shared/manager-watch';
 import { recipientChanged } from '../../shared/project-chat';
 import { BranchloomMark } from './BranchloomMark';
 import { ManagerReport, watchCounts, watchTime } from './ManagerReport';
@@ -10,6 +10,7 @@ import './manager-watch.css';
 interface News { projectId: string; at: number; report: WatchReport }
 /** An order that began as a sentence in the chat. */
 export interface WatchDraft { goal: string; everyHours: number }
+type OrderDraft = WatchDraft & { level: WatchLevel };
 
 /** A look that nobody asked for and that failed is made up for by the next one. After three it asks. */
 const isNews = (report: WatchReport) => !report.seen && (report.state === 'done' || (report.state === 'failed' && report.by === 'person'));
@@ -66,19 +67,22 @@ export function useManagerWatch({ projectId, enabled, active, settled, turns }: 
   }, [unread, active]);
 
   const here = news.filter(item => item.projectId === projectId);
-  return { projectId, overview, running, receive, count: here.length, inChat: (id: number) => here.some(item => item.report.id === id),
+  // What the manager began after a report goes on, so the chat shows how it stands now.
+  const current = (report: WatchReport) => overview?.reports.find(item => item.id === report.id) ?? report;
+  const reload = () => window.studio.managerWatch(projectId).then(receive, () => undefined);
+  return { projectId, overview, running, receive, reload, count: here.length, inChat: (id: number) => here.some(item => item.report.id === id),
     /** Reports that arrived after this many turns. The last place also takes everything behind it. */
-    newsAt: (turn: number) => here.filter(item => Math.min(item.at, turns.length) === turn).map(item => item.report) };
+    newsAt: (turn: number) => here.filter(item => Math.min(item.at, turns.length) === turn).map(item => current(item.report)) };
 }
 type Watch = ReturnType<typeof useManagerWatch>;
 type Text = ReturnType<typeof managerWatchText.useText>;
 
 const rhythm = (t: Text, hours: number) => hours === 1 ? t('Stündlich') : hours === 24 ? t('Einmal am Tag') : t('Alle {0} Stunden', hours);
 
-export function ManagerNews({ reports, label, onOpenCard }: { reports: WatchReport[]; label: string; onOpenCard?: (cardId: string) => void }) {
-  return reports.map(report => <article key={`watch-${report.id}`} className="project-chat-turn assistant manager-news" aria-label={label}>
+export function ManagerNews({ watch, turn, label, onOpenCard }: { watch: Watch; turn: number; label: string; onOpenCard?: (cardId: string) => void }) {
+  return watch.newsAt(turn).map(report => <article key={`watch-${report.id}`} className="project-chat-turn assistant manager-news" aria-label={label}>
     <span className="project-chat-avatar" title={label} aria-hidden="true"><BranchloomMark /></span>
-    <ManagerReport report={report} onOpenCard={onOpenCard} />
+    <ManagerReport report={report} onOpenCard={onOpenCard} onStarted={watch.reload} />
   </article>);
 }
 
@@ -110,7 +114,7 @@ export function ManagerWatchPanel({ id, watch, draft, agent, receiver, onRecipie
   const [editing, setEditing] = useState(!!draft);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const overview = watch.overview!, { order, reports, paused } = overview, { projectId, running } = watch;
+  const overview = watch.overview!, { order, reports, paused, shared } = overview, { projectId, running } = watch;
 
   async function run(action: () => Promise<WatchOverview>) {
     if (busy) return;
@@ -121,8 +125,8 @@ export function ManagerWatchPanel({ id, watch, draft, agent, receiver, onRecipie
       else setError(t.message(reason));
     } finally { setBusy(false); }
   }
-  const save = ({ goal, everyHours }: WatchDraft, notify?: boolean) => run(async () => {
-    const next = await window.studio.saveManagerWatch({ projectId, goal, everyHours, recipientKey: await receiver(), language: t.language });
+  const save = ({ goal, everyHours, level }: OrderDraft, notify?: boolean) => run(async () => {
+    const next = await window.studio.saveManagerWatch({ projectId, goal, everyHours, level: shared ? 'report' : level, recipientKey: await receiver(), language: t.language });
     watch.receive(next);
     if (notify !== undefined) await chooseNotice(notify, t.language);
     if (draft) onOrdered();
@@ -136,10 +140,10 @@ export function ManagerWatchPanel({ id, watch, draft, agent, receiver, onRecipie
     finished = reports.filter(report => report.state !== 'running' && !watch.inChat(report.id));
   const form = editing || (!ordered && !running);
   return <section id={id} className="manager-watch" aria-label={t('Regelmäßig nachschauen')}>
-    {form ? <WatchForm key={draft?.goal} start={draft ?? order} known={!!ordered} agent={agent} busy={busy} onSave={save} onLook={ordered ? undefined : look}
+    {form ? <WatchForm key={draft?.goal} start={draft ?? order} level={order?.level ?? 'click'} shared={shared} known={!!ordered} agent={agent} busy={busy} onSave={save} onLook={ordered ? undefined : look}
       onLeave={() => { setEditing(false); if (!ordered || draft) onLeave(); }} /> : <>
       <p role="status">{stateText(t, { order: ordered, running, paused, agent })}</p>
-      {ordered ? <p className="manager-watch-goal">{ordered.goal}</p> : null}
+      {ordered ? <p className="manager-watch-goal">{t(levels[shared ? 'report' : ordered.level])} · {ordered.goal}</p> : null}
       <div className="manager-watch-actions">
         {ordered?.state === 'asks' ? <button type="button" className="secondary-button small" disabled={busy || !agent} onClick={() => void save(ordered)}>{t('Weiter nachschauen')}</button>
           : ordered ? <button type="button" className="secondary-button small" disabled={busy || running || paused || !agent} onClick={() => void look()}>{t('Jetzt nachschauen')}</button> : null}
@@ -151,7 +155,7 @@ export function ManagerWatchPanel({ id, watch, draft, agent, receiver, onRecipie
     {!draft && finished.length ? <div className="manager-watch-reports" role="group" aria-label={t('Berichte')}>{finished.map((report, index) => report.state === 'quiet'
       ? <p key={report.id}>{t('Zuletzt {0}: nichts Neues.', watchTime(t, report.endedAt ?? report.startedAt))}</p>
       : <details key={report.id} open={index === 0}><summary><time dateTime={report.endedAt ?? report.startedAt}>{watchTime(t, report.endedAt ?? report.startedAt)}</time><span>{watchCounts(t, report) || report.note}</span></summary>
-        <ManagerReport report={report} heading={false} onOpenCard={onOpenCard} /></details>)}</div> : null}
+        <ManagerReport report={report} heading={false} onOpenCard={onOpenCard} onStarted={watch.reload} /></details>)}</div> : null}
   </section>;
 }
 
@@ -173,13 +177,19 @@ async function chooseNotice(notify: boolean, language: Text['language']): Promis
   if (choice.notify !== notify) await window.studio.saveEventNotices({ language, events: { report: { ...choice, notify } } });
 }
 
-function WatchForm({ start, known, agent, busy, onSave, onLook, onLeave }: {
-  start: WatchDraft | null; known: boolean; agent?: string; busy: boolean;
-  onSave: (draft: WatchDraft, notify: boolean) => void; onLook?: () => void; onLeave: () => void;
+const levels = { report: 'Nur berichten', click: 'Karten anlegen, Start nach Klick', auto: 'Völlig autonom' } as const satisfies Record<WatchLevel, string>;
+const levelMeans = { report: ['Am Board ändert sich nichts.'],
+  click: ['Fehlt etwas, lässt er den Agenten der Karte einmal nachbessern. Fällt ihm mehr auf, legt er neue Karten an. Dort startet ein Agent erst nach deinem Klick.', 'Löschen, ins Projekt übernehmen und hochladen bleibt bei dir.'],
+  auto: ['Er startet auch seine neuen Karten selbst und lässt bis zu dreimal nachbessern.', 'Löschen, ins Projekt übernehmen und hochladen bleibt bei dir.'] } as const satisfies Record<WatchLevel, readonly string[]>;
+
+function WatchForm({ start, level: chosen, shared, known, agent, busy, onSave, onLook, onLeave }: {
+  start: WatchDraft | null; level: WatchLevel; /** Others work on this board, so the manager only reports. */ shared: boolean; known: boolean; agent?: string; busy: boolean;
+  onSave: (draft: OrderDraft, notify: boolean) => void; onLook?: () => void; onLeave: () => void;
 }) {
   const t = managerWatchText.useText(), id = useId(), field = useRef<HTMLTextAreaElement>(null);
   const [goal, setGoal] = useState(start?.goal ?? t('Prüfe, ob die fertigen Karten wirklich passen, und sag mir, wenn etwas hängt.'));
   const [everyHours, setEveryHours] = useState(start?.everyHours ?? DEFAULT_WATCH_HOURS);
+  const [level, setLevel] = useState(chosen);
   // Whoever turns it on wants to hear about it. Afterwards the choice in the settings counts.
   const [notify, setNotify] = useState(true);
   useEffect(() => { field.current?.focus({ preventScroll: true }); }, []);
@@ -189,16 +199,19 @@ function WatchForm({ start, known, agent, busy, onSave, onLook, onLeave }: {
     noticeChoice().then(choice => { if (live) setNotify(choice.notify); }, () => undefined);
     return () => { live = false; };
   }, [known]);
-  const submit = (event: FormEvent) => { event.preventDefault(); if (agent) onSave({ goal, everyHours }, notify); };
+  const submit = (event: FormEvent) => { event.preventDefault(); if (agent) onSave({ goal, everyHours, level }, notify); };
   return <form onSubmit={submit}>
     <label htmlFor={id + 'goal'}>{t('Worauf soll er achten?')}</label>
     <textarea ref={field} id={id + 'goal'} rows={2} maxLength={MAX_WATCH_GOAL} value={goal} disabled={busy} onChange={event => setGoal(event.target.value)} />
     <div className="manager-watch-choices">
       <label>{t('Wie oft?')}<select value={everyHours} disabled={busy} onChange={event => setEveryHours(Number(event.target.value))}>
         {WATCH_HOURS.map(hours => <option key={hours} value={hours}>{rhythm(t, hours)}</option>)}</select></label>
+      {shared ? null : <label>{t('Was darf er selbst?')}<select value={level} disabled={busy} aria-describedby={id + 'level'} onChange={event => setLevel(event.target.value as WatchLevel)}>
+        {WATCH_LEVELS.map(item => <option key={item} value={item}>{t(levels[item])}</option>)}</select></label>}
       <label className="manager-watch-notify"><input type="checkbox" checked={notify} disabled={busy} onChange={event => setNotify(event.target.checked)} />{t('Benachrichtigen, wenn etwas nicht passt')}</label>
     </div>
-    <p>{agent ? t('{0} liest dafür fertige Karten, ihre Änderungen, Tests und Berichte. Am Board ändert sich dabei nichts. Nachgeschaut wird nur, solange die App läuft. Nach sieben Tagen kommt die Frage, ob es weitergehen soll.', agent)
+    <p id={id + 'level'} role="status">{shared ? t('Hier arbeiten mehrere mit. Deshalb berichtet er nur, am Board ändert sich nichts.') : levelMeans[level].map(text => t(text)).join(' ')}</p>
+    <p>{agent ? t('{0} liest dafür fertige Karten, ihre Änderungen, Tests und Berichte. Nachgeschaut wird nur, solange die App läuft. Nach sieben Tagen kommt die Frage, ob es weitergehen soll.', agent)
       : t('Wähle unten im Chat zuerst einen Agenten.')}</p>
     <div className="manager-watch-actions">
       <button type="submit" className="primary-button small" disabled={busy || !agent}>{known ? t('Speichern') : t('Einschalten')}</button>

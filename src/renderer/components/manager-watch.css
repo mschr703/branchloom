@@ -1,7 +1,7 @@
 .manager-watch-open { position: relative; }
 .manager-watch-open[data-state='on'], .manager-watch-open[data-state='asks'] { color: var(--text); }
 .manager-watch {
-  flex: none; display: grid; gap: 10px; min-width: 0; max-height: max(140px, min(440px, 100% - 320px)); overflow: auto; overscroll-behavior: contain;
+  flex: none; display: grid; grid-auto-rows: max-content; gap: 10px; min-width: 0; max-height: max(140px, min(440px, 100% - 320px)); overflow: auto; overscroll-behavior: contain;
   margin: 6px 16px 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; font-size: 13px; line-height: 1.5;
 }
 .manager-watch p { margin: 0; overflow-wrap: anywhere; }
@@ -49,6 +49,14 @@
 .manager-point > code, .manager-check > code {
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; margin-top: 2px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; white-space: pre-wrap;
 }
+.manager-report-list > [data-state='new'] > svg { color: var(--muted); }
+.manager-report .manager-care { margin-top: 2px; color: var(--muted); font-size: 12px; }
+.manager-report .manager-care:is([data-state='failed'], [data-state='left']) { color: var(--warning); }
+.manager-report .manager-new-card { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.manager-report .manager-error { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.manager-report-list .secondary-button { margin-top: 8px; }
+.manager-report [role='alert'] { color: var(--danger); }
+:root[data-theme] .task-card-kicker > .task-card-manager { margin-right: auto; white-space: nowrap; }
 .manager-check { margin-top: 6px; font-size: 12px; line-height: 1.45; }
 .manager-check > p { margin: 0; color: var(--muted); }
 .manager-check strong { color: var(--text); font-weight: 600; }

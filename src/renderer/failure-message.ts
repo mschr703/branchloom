@@ -66,21 +66,25 @@ const known: [RegExp, Known][] = [
   [/\b(?:E2BIG|ENAMETOOLONG)\b|^Cannot create process, error code: 206$/u, 'long'],
   [/\b(?:EACCES|EPERM)\b|^Cannot create process, error code: (?:5|225|740|1260)$/u, 'refused'],
 ];
-const titles: Record<string, 'start' | 'resume'> = { startSession: 'start', startAgentHandoff: 'start', resumeCodexSession: 'resume' };
+const titles: Record<string, 'start' | 'resume'> = { startSession: 'start', startAgentHandoff: 'start', startManagerCard: 'start', resumeCodexSession: 'resume' };
 
-/** Says what did not work and what helps. Only the three calls that start an agent get a sentence in
+/** Why an agent did not start, in words that say what helps. */
+export function startReason(report: string, language: LanguagePreference): string {
+  for (const [pattern, key] of known) {
+    const match = pattern.exec(report);
+    if (match) return texts[language][key].replace('{0}', () => match[1] ?? '');
+  }
+  return coreFailure(language, report) ?? report;
+}
+
+/** Says what did not work and what helps. Only the calls that start an agent get a sentence in
  * front and known reasons replaced. Everything else keeps its own words without the technical wrapper,
  * translated where the main process only knows them in English. */
 export function failureMessage(reason: unknown, language: LanguagePreference): string {
   const report = failureText(reason);
-  const own = coreFailure(language, report) ?? report;
   const action = /^Error invoking remote method 'studio:(\w+)'/u.exec(reason instanceof Error ? reason.message : '')?.[1];
   const title = action && Object.hasOwn(titles, action) ? titles[action] : undefined;
-  if (!title) return own;
+  if (!title) return coreFailure(language, report) ?? report;
   const text = texts[language];
-  for (const [pattern, key] of known) {
-    const match = pattern.exec(report);
-    if (match) return `${text[title]}${text.join}${text[key].replace('{0}', () => match[1] ?? '')}`;
-  }
-  return `${text[title]}${text.join}${own}`;
+  return `${text[title]}${text.join}${startReason(report, language)}`;
 }

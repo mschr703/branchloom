@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ManagerCardNotice } from '../../src/renderer/components/ManagerCardNotice';
 import { CardAcceptancePanel } from '../../src/renderer/components/CardAcceptancePanel';
 import { ProjectChat } from '../../src/renderer/components/ProjectChat';
 import { managerWatchText } from '../../src/renderer/components/manager-watch-language';
 import type { LanguagePreference } from '../../src/renderer/language';
-import type { WatchCard, WatchOrder, WatchOverview, WatchReport } from '../../src/shared/manager-watch';
+import type { WatchAction, WatchCard, WatchOrder, WatchOverview, WatchReport, WatchRequest } from '../../src/shared/manager-watch';
 import type { AgentPreset, Card, ProjectSnapshot } from '../../src/shared/types';
 import { clearShown, leftInGerman, press, show } from './shown-language';
 
@@ -16,8 +17,8 @@ const agents: AgentPreset[] = [{ id: 'agent', name: 'Nora', kind: 'codex', comma
 const recipient = { key: 'key-1', name: 'Nora', kind: 'codex', model: null, effort: null };
 const snapshot = { project: { id: 'project', name: 'Synthetic', path: '/synthetic', createdAt: '' }, columns: [], cards: [], agents, sessions: [], workflows: [], notes: [], queue: { state: 'off' } } as unknown as ProjectSnapshot;
 const card = (cardId: string, title: string, state: WatchCard['state'], more: Partial<WatchCard> = {}): WatchCard => ({ cardId, title, state, reason: '', points: [], testFailed: false, ...more });
-const report = (more: Partial<WatchReport> = {}): WatchReport => ({ id: 1, by: 'plan', startedAt: '2028-01-01T10:00:00.000Z', endedAt: '2028-01-01T10:01:00.000Z', state: 'done', cards: [], hints: [], note: '', left: 0, withheld: [], problem: null, seen: false, ...more });
-const order = (more: Partial<WatchOrder> = {}): WatchOrder => ({ goal: 'Schau, ob alles passt', everyHours: 3, state: 'on', question: null, until: '2028-01-08T10:00:00.000Z', nextAt: '2028-01-01T13:00:00.000Z', ...more });
+const report = (more: Partial<WatchReport> = {}): WatchReport => ({ id: 1, by: 'plan', startedAt: '2028-01-01T10:00:00.000Z', endedAt: '2028-01-01T10:01:00.000Z', state: 'done', cards: [], hints: [], actions: [], kept: {}, note: '', left: 0, withheld: [], problem: null, seen: false, ...more });
+const order = (more: Partial<WatchOrder> = {}): WatchOrder => ({ goal: 'Schau, ob alles passt', everyHours: 3, level: 'click', state: 'on', question: null, until: '2028-01-08T10:00:00.000Z', nextAt: '2028-01-01T13:00:00.000Z', ...more });
 const gaps = card('till', 'Till', 'gaps', { reason: 'No button on the phone.', points: [
   { criterionId: 'a', text: 'Button is green.', state: 'met', source: 'files', quote: 'color: green' },
   { criterionId: 'b', text: 'Works on the phone.', state: 'open', source: null, quote: '' },
@@ -25,12 +26,13 @@ const gaps = card('till', 'Till', 'gaps', { reason: 'No button on the phone.', p
   { criterionId: 'd', text: 'Is loud.', state: 'unproven', source: null, quote: '' }] });
 
 async function shown(first: Partial<WatchOverview> = {}, { language = 'de' as LanguagePreference, team = false, more = {} }: { language?: LanguagePreference; team?: boolean; more?: object } = {}) {
-  let current: WatchOverview = { order: null, reports: [], paused: false, ...first };
+  let current: WatchOverview = { order: null, reports: [], paused: false, shared: false, ...first };
   const api = {
     workflowAgentSettings: vi.fn(async () => ({ agentId: 'agent', model: null, effort: null, recipient, codexStatus: 'found', claudeStatus: 'found' })), codexModels: vi.fn(async () => []),
     discussProject: vi.fn(async () => ({ answer: 'Aha.', sources: [], index: { projectId: 'project', indexedAt: null } })),
     managerWatch: vi.fn(async () => current),
-    saveManagerWatch: vi.fn(async (input: { goal: string; everyHours: number }) => current = { ...current, order: order({ goal: input.goal, everyHours: input.everyHours }) }),
+    saveManagerWatch: vi.fn(async ({ goal, everyHours, level }: WatchRequest) => current = { ...current, order: order({ goal, everyHours, level }) }),
+    startManagerCard: vi.fn(async () => { current = { ...current, reports: current.reports.map(item => ({ ...item, actions: item.actions.map(action => ({ ...action, state: 'running' as const })) })) }; }),
     stopManagerWatch: vi.fn(async () => current = { ...current, order: order({ state: 'off' }) }),
     lookManagerWatch: vi.fn(async () => current = { ...current, reports: [report({ id: 9, state: 'running', endedAt: null }), ...current.reports] }),
     readManagerWatch: vi.fn(async () => {}), eventNotices: vi.fn(async () => ({ preferences: { events: { report: { notify: false, sound: 'off' } } } })), saveEventNotices: vi.fn(async () => ({})), ...more,
@@ -59,7 +61,7 @@ describe('ordering the manager to look', () => {
     expect(host.querySelector<HTMLTextAreaElement>('#project-chat-message')!.value).toBe('');
     expect(host.querySelector('.manager-watch')!.textContent).toContain('Nora');
     await act(async () => { button(host, 'Einschalten').click(); });
-    expect(api.saveManagerWatch).toHaveBeenCalledWith({ projectId: 'project', goal: 'Schau alle 2 Stunden, ob die Kasse läuft', everyHours: 2, recipientKey: 'key-1', language: 'de' });
+    expect(api.saveManagerWatch).toHaveBeenCalledWith({ projectId: 'project', goal: 'Schau alle 2 Stunden, ob die Kasse läuft', everyHours: 2, level: 'click', recipientKey: 'key-1', language: 'de' });
     expect(api.saveEventNotices).toHaveBeenCalledWith({ language: 'de', events: { report: { notify: true, sound: 'off' } } });
     expect(host.querySelector('.manager-watch')!.textContent).toContain('Schaut alle 2 Stunden nach');
   });
@@ -85,6 +87,39 @@ describe('ordering the manager to look', () => {
     await act(async () => { button(on.host, 'Ausschalten').click(); });
     expect(on.api.stopManagerWatch).toHaveBeenCalledWith('project');
     expect(on.host.querySelector('.manager-watch-open')!.textContent).toBe('Regelmäßig nachschauen');
+  });
+
+  it('starts with a click for every new card, and says what changes when it may do more or less', async () => {
+    const { host, api } = await shown();
+    await press(host, '.manager-watch-open');
+    const [, level] = host.querySelectorAll<HTMLSelectElement>('.manager-watch select');
+    const choose = (value: string) => act(async () => { level!.value = value; level!.dispatchEvent(new Event('change', { bubbles: true })); });
+    const means = () => host.querySelector('.manager-watch form [role="status"]')!.textContent!;
+    expect([...level!.options].map(option => option.textContent)).toEqual(['Nur berichten', 'Karten anlegen, Start nach Klick', 'Völlig autonom']);
+    expect(level!.value).toBe('click');
+    expect(means()).toContain('Dort startet ein Agent erst nach deinem Klick.');
+    await choose('report');
+    expect(means()).toBe('Am Board ändert sich nichts.');
+    await choose('auto');
+    expect(means()).toBe('Er startet auch seine neuen Karten selbst und lässt bis zu dreimal nachbessern. Löschen, ins Projekt übernehmen und hochladen bleibt bei dir.');
+    await act(async () => { button(host, 'Einschalten').click(); });
+    expect(api.saveManagerWatch).toHaveBeenCalledWith(expect.objectContaining({ level: 'auto' }));
+    expect(host.querySelector('.manager-watch-goal')!.textContent).toContain('Völlig autonom');
+  });
+
+  it('keeps an order from before to reports, and offers nothing else on a shared board', async () => {
+    const { host, api } = await shown({ order: order({ level: 'report' }) });
+    await press(host, '.manager-watch-open');
+    await act(async () => { button(host, 'Ändern').click(); });
+    expect(host.querySelectorAll<HTMLSelectElement>('.manager-watch select')[1]!.value).toBe('report');
+    await clearShown();
+    const both = await shown({ shared: true });
+    await press(both.host, '.manager-watch-open');
+    expect(both.host.querySelectorAll('.manager-watch select')).toHaveLength(1);
+    expect(both.host.querySelector('.manager-watch')!.textContent).toContain('Hier arbeiten mehrere mit.');
+    await act(async () => { button(both.host, 'Einschalten').click(); });
+    expect(both.api.saveManagerWatch).toHaveBeenCalledWith(expect.objectContaining({ level: 'report' }));
+    expect(api.saveManagerWatch).not.toHaveBeenCalled();
   });
 
   it('asks whether to go on after it has stopped', async () => {
@@ -127,6 +162,51 @@ describe('what the manager reports', () => {
     expect(api.readManagerWatch).toHaveBeenCalledWith({ projectId: 'project', upTo: 1 });
     await act(async () => { button(news as HTMLElement, 'Till').click(); });
     expect(opened).toHaveBeenCalledWith('till');
+  });
+
+  const did = (kind: WatchAction['kind'], state: WatchAction['state'], more: Partial<WatchAction> = {}): WatchAction => ({ kind, state, cardId: 'till', title: 'Till', text: '', ...more });
+  it('says what became of the work it sent back, and why it leaves the rest to the person', async () => {
+    const said = async (more: Partial<WatchReport>) => {
+      await clearShown();
+      const { host } = await shown({ reports: [report({ cards: [gaps], ...more })] });
+      return host.querySelector('.manager-care')?.textContent;
+    };
+    expect(await said({ actions: [did('rework', 'waiting')] })).toBe('Wird nachgebessert, sobald ein Platz frei ist.');
+    expect(await said({ actions: [did('rework', 'running')] })).toBe('Der Agent bessert gerade nach.');
+    expect(await said({ actions: [did('rework', 'dropped', { text: 'changed' })] })).toBe('Die Karte hat sich inzwischen geändert, deshalb ist nichts gestartet.');
+    expect(await said({ actions: [did('rework', 'dropped', { text: 'An agent is already running for this card' })] })).toMatch(/^Der Start ging nicht: An dieser Karte läuft schon ein Agent\./);
+    expect(await said({ kept: { till: 'rounds' } })).toBe('Schon nachgebessert, jetzt entscheidest du.');
+    expect(await said({ kept: { till: 'mixed' } })).toContain('andere Arbeit');
+    expect(await said({})).toBeUndefined();
+    expect(await said({ cards: [], hints: [{ key: 'k', kind: 'crash', cardId: 'till', title: 'Till', at: '' }], actions: [did('restart', 'running')] })).toBe('Läuft noch einmal.');
+  });
+
+  it('shows a new card with its reason and starts it on a click, also in the chat', async () => {
+    const { host, api } = await shown({ reports: [report({ actions: [did('card', 'held', { cardId: 'new', title: 'Imprint', description: 'The page has no imprint.', agent: 'Nora' })] })] });
+    const news = host.querySelector<HTMLElement>('.manager-news')!;
+    expect(news.textContent).toContain('1 neue Karte');
+    expect(news.textContent).toContain('The page has no imprint.');
+    await act(async () => { button(news, 'Mit Nora starten').click(); });
+    expect(api.startManagerCard).toHaveBeenCalledWith('new');
+    expect(news.textContent).toContain('Ein Agent arbeitet daran.');
+    expect(button(news, 'Mit Nora starten')).toBeUndefined();
+  });
+
+  it('says why a new card could not start and keeps the button', async () => {
+    const { host } = await shown({ reports: [report({ actions: [did('card', 'held', { cardId: 'new', title: 'Imprint' })] })] }, { more: { startManagerCard: vi.fn(async () => { throw new Error("Error invoking remote method 'studio:startManagerCard': Error: Choose an agent for this card or column"); }) } });
+    const news = host.querySelector<HTMLElement>('.manager-news')!;
+    await act(async () => { button(news, 'Starten').click(); });
+    expect(news.querySelector('[role="alert"]')!.textContent).toMatch(/^Der Agent ist nicht gestartet\. .*Agenten/);
+    expect(button(news, 'Starten').disabled).toBe(false);
+  });
+
+  it('names the error for which it stopped an agent', async () => {
+    const { host } = await shown({ reports: [report({ by: 'stuck', actions: [did('stop', 'done', { text: 'Error: Cannot find module' })] })] });
+    const news = host.querySelector('.manager-news')!;
+    expect(news.textContent).toContain('1 Agent angehalten');
+    expect(news.textContent).toContain('Derselbe Fehler kam sechsmal hintereinander.');
+    expect(news.textContent).toContain('Error: Cannot find module');
+    expect(news.textContent).not.toContain('Nachgeschaut');
   });
 
   it('stays where it was said when the person answers', async () => {
@@ -176,7 +256,7 @@ describe('what the manager reports', () => {
 
   it.each(['en', 'fr', 'zh-CN', 'ru'] as const)('leaves nothing in German for %s', async language => {
     const { host } = await shown({ order: order({ state: 'asks', question: 'failed' }), reports: [report({ cards: [gaps, card('oven', 'Oven', 'fits'), card('door', 'Door', 'unproven', { testFailed: true })], left: 2, withheld: [{ id: 's', title: 'Secret' }],
-      hints: [{ key: 'k', kind: 'crash', cardId: 'dough', title: 'Dough', at: '' }] }), report({ id: 0, state: 'failed', problem: 'interrupted' })] }, { language });
+      hints: [{ key: 'k', kind: 'crash', cardId: 'dough', title: 'Dough', at: '' }], kept: { till: 'rounds' }, actions: [did('stop', 'done', { text: 'Error' }), did('restart', 'failed', { cardId: 'dough' }), did('card', 'held', { cardId: 'n1', agent: 'Nora' }), did('card', 'held', { cardId: 'n2' }), did('card', 'waiting', { cardId: 'n3' }), did('card', 'dropped', { cardId: 'n4' })] }), report({ id: 0, state: 'failed', problem: 'interrupted' })] }, { language });
     expect(leftInGerman(host.querySelector('.manager-news')!, language, managerWatchText, ['Nora', 'Schau, ob alles passt'])).toEqual([]);
     expect(leftInGerman(host.querySelector('.manager-watch')!, language, managerWatchText, ['Nora', 'Schau, ob alles passt'])).toEqual([]);
   });
@@ -201,5 +281,37 @@ describe('on the card', () => {
     expect((await panel({ ...gaps, checkedAt: '2028-01-01T10:01:00.000Z', outdated: true })).querySelector('.manager-check')!.textContent).toContain('vor der letzten Arbeit');
     await clearShown();
     expect((await panel(null)).querySelector('.manager-check')).toBeNull();
+  });
+
+  const started = vi.fn();
+  const notice = (mark: object | null, more: object = {}, language: LanguagePreference = 'de', blocked = false, api: object = { startManagerCard: vi.fn(async () => undefined) }) => show(language, api,
+    <ManagerCardNotice snapshot={{ agents: [{ id: 'nora', name: 'Nora' }], queue: { state: 'off' }, ...(mark && { managerCards: { till: { because: 'Oven', at: '', held: true, agentId: 'nora', ...mark } } }), ...more } as unknown as ProjectSnapshot} card={row} blocked={blocked} onStarted={started} />);
+
+  it('says on a card of the manager where it came from and lets the person start it', async () => {
+    const host = await notice({});
+    expect(host.querySelector('[role="status"]')!.textContent).toContain('Vom Manager angelegt, aufgefallen bei „Oven“.');
+    await act(async () => { button(host, 'Mit Nora starten').click(); });
+    expect(window.studio.startManagerCard).toHaveBeenCalledWith('till');
+    expect(started).toHaveBeenCalled();
+    await clearShown();
+    const later = await notice({ held: false });
+    expect(later.textContent).toBe('Vom Manager angelegt, aufgefallen bei „Oven“.');
+    expect(later.querySelector('button')).toBeNull();
+    await clearShown();
+    expect((await notice(null)).textContent).toBe('');
+  });
+
+  it('only releases it while the queue is running, and needs an agent otherwise', async () => {
+    const queued = await notice({ agentId: undefined, because: null }, { queue: { state: 'running' } });
+    expect(queued.textContent).toContain('Danach nimmt die Automatik sie in ihrer Reihenfolge.');
+    expect(button(queued, 'Freigeben').disabled).toBe(false);
+    await clearShown();
+    expect(button(await notice({ agentId: undefined }), 'Starten').disabled).toBe(true);
+    await clearShown();
+    expect(button(await notice({}, {}, 'de', true), 'Mit Nora starten').disabled).toBe(true);
+  });
+
+  it.each(['en', 'fr', 'zh-CN', 'ru'] as const)('shows where a card came from in %s', async language => {
+    expect(leftInGerman(await notice({}, { queue: { state: 'running' } }, language), language, managerWatchText, ['Oven'])).toEqual([]);
   });
 });

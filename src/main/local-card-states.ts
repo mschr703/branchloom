@@ -1,6 +1,7 @@
 import type { ProjectSnapshot, Session, SessionState } from '../shared/types';
 import { waitingQuestionCards } from './agent-questions';
 import { cardWaits } from './card-waits';
+import { managerCards, managerGaps } from './manager-action-store';
 import { runEnd } from './project-agent-context';
 import { modelText } from './project-board-context';
 import { memberRunState, NEEDS, runsPausedPrompt, type CardState, type CardStates } from './project-card-states';
@@ -34,6 +35,8 @@ export function localCardStates(store: StudioStore, { project, phaseWaits = {}, 
 
   for (const [id, { kind }] of Object.entries(phaseWaits)) need(id, NEEDS[kind]);
   for (const id of waitingQuestionCards(store, project.id)) need(id, NEEDS.answer);
+  for (const [id, { held }] of Object.entries(managerCards(db, project.id))) if (held) need(id, NEEDS.start);
+  for (const id of Object.keys(managerGaps(db, project.id))) need(id, NEEDS.look);
   const limited = new Set(db.prepare(limitedWorkflows).pluck().all());
   for (const flow of workflows) if (needsPerson(flow) && !flow.queueReturned && !limited.has(flow.id)) for (const id of flow.cardIds) need(id, STEPS[flow.pauseReason as keyof typeof STEPS]);
   for (const id of db.prepare(`SELECT q.card_id FROM card_qa_reports q WHERE q.project_id = ? AND q.status IN ('failed','error')

@@ -15,12 +15,12 @@ it('leads from the notification to what the manager says in the chat of that pro
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   Element.prototype.scrollIntoView = vi.fn();
   const project = (id: string) => ({ id, name: id, path: `/synthetic/${id}`, createdAt: '' });
-  const report = { id: 4, by: 'plan', startedAt: '2028-01-01T10:00:00.000Z', endedAt: '2028-01-01T10:01:00.000Z', state: 'done', hints: [], note: '', left: 0, withheld: [], problem: null, seen: false,
+  const report = { id: 4, by: 'plan', startedAt: '2028-01-01T10:00:00.000Z', endedAt: '2028-01-01T10:01:00.000Z', state: 'done', hints: [], actions: [], kept: {}, note: '', left: 0, withheld: [], problem: null, seen: false,
     cards: [{ cardId: 'till', title: 'Till', state: 'gaps', reason: 'No button on the phone.', points: [], testFailed: false }] };
   vi.stubGlobal('studio', {
     projects: async () => [project('project-a'), project('project-b')], projectOrganization: async () => ({ groups: [], assignments: {}, sort: 'name' }),
     snapshot: async (id: string) => ({ project: project(id), columns: [], cards: [], agents: [], sessions: [], notes: [], workflows: [], queue: { projectId: id, state: 'off' }, runPause: { state: 'active', running: [] } }) as unknown as ProjectSnapshot,
-    managerWatch: async (id: string) => ({ order: null, paused: false, reports: id === 'project-b' ? [report] : [] }), readManagerWatch: async () => undefined,
+    managerWatch: async (id: string) => ({ order: null, paused: false, shared: false, reports: id === 'project-b' ? [report] : [] }), readManagerWatch: async () => undefined,
     reviewInboxItems: async () => ({ items: [], hasMore: false }), agentQuestionDecisionCount: async () => 0,
     hostedTeamProject: async () => null, onSessionEvent: () => () => undefined, onBrowserSearchShortcut: () => () => undefined,
   });

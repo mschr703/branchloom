@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { AnswerLanguage } from '../shared/answer-language';
 import { EVENT_KINDS } from '../shared/event-notices';
-import { cardVerdict, MAX_WATCH_CARDS, type WatchCard, type WatchHint, type WatchPoint, type WatchSource } from '../shared/manager-watch';
+import { cardVerdict, MAX_NEW_CARDS, MAX_WATCH_CARDS, type WatchCard, type WatchLevel, type WatchHint, type WatchPoint, type WatchSource } from '../shared/manager-watch';
 import { waitsForALook } from '../shared/queue-cards';
 import { cardCriteria } from './card-acceptance';
 import { endedTest, latestTest } from './card-tests';
@@ -11,6 +11,7 @@ import { finishedWork } from './finished-work';
 import { localRunEvidence } from './local-session-report';
 import { cardSessionOccupied } from './local-session-occupancy';
 import { askChecked, askManager } from './manager-call';
+import { isManagerCard } from './manager-action-store';
 import { NO_ACTION } from './manager-prompt';
 import { checkedEvidence, lastKnown, secretKey, watchSince, type Judged, type WatchResult } from './manager-watch-store';
 import { pendingReview } from './pending-reviews';
@@ -26,15 +27,20 @@ const MAX_READ = 60;
 const MAX_POINTS = 60, MAX_ANSWER = 60_000;
 const MAX_REASON = 400, MAX_QUOTE = 240, MAX_OWN_POINTS = 4, MIN_QUOTE = 4;
 const QUIET_RUN = 30 * 60_000;
+const MAX_TITLES = 200, MAX_TITLE = 120, MAX_DESCRIPTION = 2_000, MAX_NEW_POINTS = 5, MAX_POINT = 300;
 
 const sources = ['test', 'review', 'files', 'report', 'none'] as const, states = ['met', 'open', 'unproven'] as const;
 const text = { type: 'string' };
 const object = (properties: Record<string, object>) => ({ type: 'object', additionalProperties: false, required: Object.keys(properties), properties });
-const schema = object({ cards: { type: 'array', items: object({ id: text, reason: text, points: { type: 'array', items:
-  object({ id: text, text, state: { type: 'string', enum: states }, source: { type: 'string', enum: sources }, quote: text }) } }) }, note: text });
+const judgement = { cards: { type: 'array', items: object({ id: text, reason: text, points: { type: 'array', items:
+  object({ id: text, text, state: { type: 'string', enum: states }, source: { type: 'string', enum: sources }, quote: text }) } }) }, note: text };
+const schema = object(judgement);
+const withNewCards = object({ ...judgement, newCards: { type: 'array', items: object({ because: text, title: text, description: text, points: { type: 'array', items: text } }) } });
 
-export interface LookInput { projectId: string; goal: string; language: AnswerLanguage; recipientKey: string }
-interface Material extends ReviewTask { cardId: string; title: string; criteria: { id: string; text: string }[]; evidence: string; tests: string; testFailed: boolean; reviews: string; change: ShownFile[] }
+export interface LookInput { projectId: string; goal: string; level: WatchLevel; language: AnswerLanguage; recipientKey: string }
+/** A card that the manager wants to create. `because` is the card it noticed this on. */
+export interface CardDraft { because: string; title: string; description: string; points: string[] }
+interface Material extends ReviewTask { mixed: boolean; /** The result is part of the project, so nobody works on this card again. */ taken: boolean; cardId: string; title: string; criteria: { id: string; text: string }[]; evidence: string; tests: string; testFailed: boolean; reviews: string; change: ShownFile[] }
 
 /** Open questions, failures and standstill, as they are saved. A card is named once, with what is most urgent. */
 function hintsOf(store: StudioStore, projectId: string, since: string, now: number): WatchHint[] {
@@ -94,10 +100,18 @@ async function materialOf(store: StudioStore, projectId: string, cardId: string,
     ...pages.map(page => `The page was opened at ${page.width}x${page.height}: ${page.status === 'clean' || page.status === 'passed' ? 'no errors' : 'errors were reported'}.`)].filter(Boolean).join('\n');
   if (scanModelContext([{ field: 'Bericht', text: report }, { field: 'Prüfung', text: tests }, { field: 'Review', text: reviews }]).length) return 'secret';
   const change = read ? await shownFiles(read, [...read.files].sort(largestFirst), isLockFile, room) : [];
-  return { cardId, title: card.title, criteria, evidence, tests, testFailed: test?.state === 'failed', reviews, change, task: { ...task.task, criteria: [] }, report };
+  const taken = store.db.prepare("SELECT 1 FROM integration_items WHERE card_id = ? AND state = 'integrated'").get(cardId) !== undefined;
+  return { taken, mixed: read?.mixed ?? false, cardId, title: card.title, criteria, evidence, tests, testFailed: test?.state === 'failed', reviews, change, task: { ...task.task, criteria: [] }, report };
 }
 
-function prompt({ goal, language }: LookInput, cards: ReadonlyMap<string, Material>): string {
+/** What stands on the board, and what the manager suggested before and a person put away. */
+function knownTitles(store: StudioStore, projectId: string): string[] {
+  const titles = store.db.prepare(`SELECT title FROM cards WHERE project_id = ? AND (archived_at IS NULL AND completed_at IS NULL OR id IN (SELECT card_id FROM manager_cards)) ORDER BY updated_at DESC LIMIT ?`)
+    .pluck().all(projectId, MAX_TITLES) as string[];
+  return titles.map(title => flat(title).slice(0, MAX_TITLE)).filter(title => !scanModelContext([{ field: 'Kartentitel', text: title }]).length);
+}
+
+function prompt({ goal, language, level }: LookInput, cards: ReadonlyMap<string, Material>, titles: string[]): string {
   const block = markedBlocks();
   return [
     'You are the project manager in Branchloom. Coding agents say that they have finished these cards. Look whether the result is what each card asks for. You have no tools, you change nothing, and you see only what follows.',
@@ -108,12 +122,15 @@ function prompt({ goal, language }: LookInput, cards: ReadonlyMap<string, Materi
     `source and quote belong to "met": source says where you found it, and quote is copied from there character by character, one line or a part of it, at most ${MAX_QUOTE} characters. files is the change itself without the plus sign, test the tests and page calls, review what a reviewer wrote. Take report only when nothing else shows it, because the agent wrote it about itself. For the other states use "none" and an empty quote where nothing fits.`,
     `reason: one or two short sentences in everyday words for a person who does not program. Say what works or what is missing, without file names, ids or praise.`,
     'note: only when the standing order asks for something that the single cards do not answer, one or two sentences about what this material shows. Otherwise empty.',
-    `${answerIn(language)} The same goes for note.`, NO_ACTION,
+    ...(level === 'report' ? [] : [
+      `newCards: usually empty. What is missing on a card goes back to its agent, so never write a card for that. Suggest one only when this material shows another problem that nobody has a card for, or when a card that is already part of the project has an open point. At most ${MAX_NEW_CARDS}, each about one result. because is the id of the card where you saw it. title says in a few words what has to be done. description tells an agent who knows nothing else what is wrong and where, in at most six sentences. points are one to ${MAX_NEW_POINTS} short sentences that can be checked and are true once it is done. Never suggest something that is on the board already, not even in other words.`,
+      `On the board already:\n${block('titles', titles.join('\n'))}`]),
+    `${answerIn(language)} The same goes for note${level === 'report' ? '' : ' and for newCards'}.`, NO_ACTION,
     ...[...cards].map(([id, card]) => {
       const { task, report } = taskPart(block, card);
       return [`# Card ${id}`, task, card.criteria.length ? `Points:\n${block('points', card.criteria.map((point, index) => `P${index + 1}: ${point.text}`).join('\n'))}` : 'No points are listed for this card.',
         card.tests ? `Tests:\n${block('test', card.tests)}` : 'No test has run on this work.', card.reviews && `Reviews:\n${block('review', card.reviews)}`, report,
-        ...changeParts(block, 'Change', card.change), !card.change.length && 'The change itself could not be read.'].filter(Boolean).join('\n\n');
+        card.taken && 'This result is already part of the project.', ...changeParts(block, 'Change', card.change), !card.change.length && 'The change itself could not be read.'].filter(Boolean).join('\n\n');
     }),
   ].join('\n\n');
 }
@@ -155,8 +172,27 @@ function read(raw: string, cards: ReadonlyMap<string, Material>): { cards: Watch
   return { cards: [...answered.values()], note: flat(value.note).slice(0, MAX_REASON) };
 }
 
+const plain = (title: string) => title.toLocaleLowerCase('de-DE').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+/** Drafts that a person can read and an agent can work on. One that exists already, that came from a card of the manager or that seems to hold a secret is left out. */
+function readDrafts(store: StudioStore, projectId: string, raw: string, cards: ReadonlyMap<string, Material>): CardDraft[] {
+  const { newCards } = JSON.parse(raw) as { newCards?: unknown };
+  if (!Array.isArray(newCards) || newCards.length > MAX_NEW_CARDS) throw new Error(`did not give newCards as a list of at most ${MAX_NEW_CARDS}`);
+  const known = new Set((store.db.prepare('SELECT title FROM cards WHERE project_id = ?').pluck().all(projectId) as string[]).map(plain));
+  return newCards.flatMap(({ because, title, description, points }: Record<string, unknown>) => {
+    const card = cards.get(String(because));
+    if (!card) throw new Error('named a card in newCards that was not supplied');
+    const name = typeof title === 'string' ? flat(title) : '', words = typeof description === 'string' ? description.trim() : '';
+    const wanted = Array.isArray(points) ? points.map(point => typeof point === 'string' ? flat(point) : '') : [];
+    if (!plain(name) || name.length > MAX_TITLE || !words || words.length > MAX_DESCRIPTION || !wanted.length || wanted.length > MAX_NEW_POINTS || wanted.some(point => !point || point.length > MAX_POINT))
+      throw new Error('gave a new card without a short title, a description or its points');
+    if (known.has(plain(name)) || isManagerCard(store.db, card.cardId) || scanModelContext([{ field: 'Neue Karte', text: [name, words, ...wanted].join('\n') }]).length) return [];
+    known.add(plain(name));
+    return [{ because: card.cardId, title: name, description: words, points: wanted }];
+  });
+}
+
 /** One look at everything that has come to rest since the last one. A model is only asked about cards whose evidence is new. */
-export async function lookAtProject(store: StudioStore, input: LookInput, now: number, execute?: PlannerExecutor): Promise<{ result: WatchResult; judged: Judged[]; quiet: boolean }> {
+export async function lookAtProject(store: StudioStore, input: LookInput, now: number, execute?: PlannerExecutor): Promise<{ result: WatchResult; judged: Judged[]; drafts: CardDraft[]; quiet: boolean }> {
   const { projectId } = input, since = watchSince(store.db, projectId, now), earlier = lastKnown(store.db, projectId);
   const hints = hintsOf(store, projectId, since, now), withheld: WatchResult['withheld'] = [];
   const cards = new Map<string, Material>(), resting = restingCards(store, projectId, since);
@@ -172,9 +208,11 @@ export async function lookAtProject(store: StudioStore, input: LookInput, now: n
     points += size;
     cards.set(`C${cards.size + 1}`, material);
   }
-  let answer: ReturnType<typeof read> = { cards: [], note: '' };
-  if (cards.size) answer = await askChecked(text => askManager(store, input.recipientKey, schema, text, execute, MAX_ANSWER), prompt(input, cards), raw => read(raw, cards));
-  const evidence = new Map([...cards.values()].map(card => [card.cardId, card.evidence]));
-  return { result: { ...answer, hints, left, withheld }, judged: answer.cards.map(card => ({ card, evidence: evidence.get(card.cardId)! })),
+  const acts = input.level !== 'report';
+  let answer: ReturnType<typeof read> & { drafts: CardDraft[] } = { cards: [], note: '', drafts: [] };
+  if (cards.size) answer = await askChecked(text => askManager(store, input.recipientKey, acts ? withNewCards : schema, text, execute, MAX_ANSWER), prompt(input, cards, acts ? knownTitles(store, projectId) : []),
+    raw => ({ ...read(raw, cards), drafts: acts ? readDrafts(store, projectId, raw, cards) : [] }));
+  const materials = new Map([...cards.values()].map(card => [card.cardId, card]));
+  return { result: { cards: answer.cards, note: answer.note, hints, kept: {}, left, withheld }, drafts: answer.drafts, judged: answer.cards.map(card => { const { evidence, mixed } = materials.get(card.cardId)!; return { card, evidence, mixed }; }),
     quiet: !answer.cards.length && withheld.every(({ id }) => earlier.has(secretKey(id))) && hints.every(hint => earlier.has(hint.key)) };
 }
