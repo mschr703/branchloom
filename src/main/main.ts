@@ -143,6 +143,7 @@ import { joinCardPages, TeamCardPages } from './team-card-page';
 import { teamCardOf } from '../shared/browser-space';
 import { PageWindows } from './page-window';
 import { AppClosing, askToClose } from './app-closing';
+import { addZoomKeys } from './zoom-keys';
 import { answerQuestions } from './question-window';
 import { qaGitPoint } from './qa-git-evidence';
 import { detectAgents, SessionRunner } from './cli';
@@ -7506,6 +7507,7 @@ else if (ownsSharedProfile) app.whenReady().then(async () => {
     console.error('[Branchloom] saved local team coordinator could not restart', error));
   try { finishEarlierAdoptions(store); }
   catch (error) { console.error('[Branchloom] cards adopted earlier could not be finished', error); }
+  if (process.platform !== 'darwin') addZoomKeys();
   createWindow();
   queueEngine.resumeIdleAfterRestart();
   // Folders of earlier adoptions, for example after the app was closed in between.
