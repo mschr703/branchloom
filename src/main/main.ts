@@ -142,6 +142,7 @@ import { markCardPage } from './page-mark';
 import { joinCardPages, TeamCardPages } from './team-card-page';
 import { teamCardOf } from '../shared/browser-space';
 import { PageWindows } from './page-window';
+import { AppClosing, askToClose } from './app-closing';
 import { answerQuestions } from './question-window';
 import { qaGitPoint } from './qa-git-evidence';
 import { detectAgents, SessionRunner } from './cli';
@@ -240,7 +241,7 @@ import { reviewedWorkflows } from './workflow-card-review';
 import { directWorkflowLinks, linkWorkflowCards } from './workflow-card-link';
 import { approveCardDependency, cardRunGate, setCardRunDependencies, setProjectRunCapacity } from './parallel-runs';
 import { cardWaits, changeCardWait } from './card-waits';
-import { holdMemberRun, setDeviceRunLimit } from './device-runs';
+import { holdMemberRun, setDeviceRunLimit, workingAgentCount } from './device-runs';
 import { removeAgent, restoreAgent } from './agent-removal';
 import { KeepAwake, setKeepAwake } from './keep-awake';
 import { keptAgents } from '../shared/agent-removal';
@@ -347,6 +348,16 @@ function closeProjectStaticPreviewWindow(projectId: string, expectedId?: string)
 let devAccountBrowser: DevAccountBrowser | null = null;
 let apiContractHttp: ApiContractHttp | null = null;
 let queueEngine: ProjectQueueEngine;
+let questionOpen = () => false;
+let endMemberRuns = async () => { /* Nothing runs before the app is ready. */ };
+let reopening = false;
+const appClosing = new AppClosing({
+  agents: () => store ? workingAgentCount(store.db) : 0,
+  ask: agents => window ? askToClose(window, agents, questionOpen) : Promise.resolve(true),
+  // The team should know at once that its cards are free. The other agents end while the app quits.
+  end: async () => { window?.hide(); queueEngine.dispose(); await endMemberRuns(); },
+  quit: () => app.quit(),
+});
 let recoveryMonitor: SessionRecoveryMonitor | null = null;
 let answerPauseMonitor: AnswerPauseMonitor | null = null;
 let usageLimitMonitor: UsageLimitMonitor | null = null;
@@ -448,6 +459,8 @@ let pendingJoinLink = !smoke && isTeamJoinLaunch(process.argv);
 if (sharedProfileInstance && ownsSharedProfile && !reminderCheck) {
   app.on('second-instance', (_event, argv) => {
     if (isReminderCheck(argv)) { void reminderDesktop?.startedByWindows().catch(() => undefined); return; }
+    // The window is gone already. Whoever opens the app again gets a new one as soon as this one has ended.
+    if (appClosing.decided) { if (!reopening) { reopening = true; app.relaunch({ args: argv.slice(1) }); } return; }
     if (isTeamJoinLaunch(argv)) {
       if (!window || window.isDestroyed() || window.webContents.isLoadingMainFrame()) pendingJoinLink = true;
       else window.webContents.send('studio:open-team-invitation');
@@ -519,6 +532,13 @@ function installIpc(): void {
   const teamConnections = new TeamConnectionStore(userDataDirectory,
     new TeamSecretStorage(userDataDirectory, safeStorage, 'team-connections'));
   const memberWorkerControllers = new Map<string, AbortController>();
+  endMemberRuns = async () => {
+    // One that is just starting is stopped in the next round.
+    for (const until = Date.now() + 10_000; memberWorkerControllers.size && Date.now() < until;) {
+      for (const controller of memberWorkerControllers.values()) controller.abort();
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+  };
   const cloudAccounts = new CloudAccountClient(teamConnections, cloudOrigin, fetch, workspaceId =>
     [...memberWorkerControllers.keys()].some(key => key.startsWith(workspaceId + ':')));
   const identity = new PersonalAccountClient(userDataDirectory,
@@ -698,7 +718,7 @@ function installIpc(): void {
       return updateActivity.invoke(name, args[0], () => withModelCalls(db.db, name, args[0], () => (handler as (...values: unknown[]) => unknown)(...args)));
     });
   };
-  answerQuestions(() => window);
+  questionOpen = answerQuestions(() => window);
   bind('releaseUpdateState', () => releaseUpdater.snapshot());
   bind('hostedTeamProject', (projectId: string) => teamLocalService!.hostedProject(projectId));
   // A final board poll can race service disposal during shutdown.
@@ -3456,6 +3476,12 @@ function createWindow(): void {
   });
   // Smoke runs measure fixed sizes and must not depend on an earlier run.
   if (!smoke) place.follow(window);
+  // The bar only has the English menu that Electron brings along, with an exit that asks nobody. Its shortcuts keep working.
+  if (process.platform !== 'darwin') window.setMenuBarVisibility(false);
+  // On macOS the app and its agents go on without a window.
+  if (!smoke && process.platform !== 'darwin') window.on('close', event => { if (!appClosing.mayClose()) event.preventDefault(); });
+  // Windows is shutting down and waits for nobody.
+  window.on('session-end', () => appClosing.allow());
   // The page sets its own title. The window of a test profile must stay recognizable beside the usual one.
   if (testProfile) window.on('page-title-updated', event => event.preventDefault());
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -7362,7 +7388,7 @@ function configureReleaseUpdater(deviceIdle: () => boolean): void {
     install: () => {
       // Windows must not start a reminder check from files that the installer is replacing.
       void Promise.resolve(reminderDesktop?.pause(new Date(Date.now() + 10 * 60_000))).catch(() => undefined)
-        .then(() => autoUpdater.quitAndInstall(true, true));
+        .then(() => { appClosing.allow(); autoUpdater.quitAndInstall(true, true); });
     },
     onAvailable: (callback) => { autoUpdater.on('update-available', (info) => callback(info.version)); },
     onCurrent: (callback) => { autoUpdater.on('update-not-available', callback); },

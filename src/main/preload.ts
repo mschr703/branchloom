@@ -1028,6 +1028,7 @@ const studio: StudioAPI = {
   },
   setSearchShortcuts: (combos) => invoke('setSearchShortcuts', combos),
   askQuestion: (question) => ipcRenderer.sendSync('studio:question', question),
+  onCloseAsked: (callback) => { ipcRenderer.on('studio:close-asked', (_event, agents: number) => ipcRenderer.send('studio:close-answer', callback(agents))); },
   onBrowserSearchShortcut: (callback) => {
     const listener = (): void => callback();
     ipcRenderer.on('studio:browser-search-shortcut', listener);

@@ -55,6 +55,11 @@ export function deviceRunCount(db: Database.Database): number {
   return local + (memberRuns.get(db)?.size ?? 0) + (reviewRuns.get(db)?.size ?? 0);
 }
 
+/** The agents that end together with the app. A check that only runs the tests of a card takes a place, but is none. */
+export function workingAgentCount(db: Database.Database): number {
+  return deviceRunCount(db) - heldReviews(db).filter(review => review.look === 'npm').length;
+}
+
 export function deviceFullMessage(running: number, limit: number): string {
   return `${DEVICE_FULL}: ${running} von ${limit} Plätzen belegt.`;
 }

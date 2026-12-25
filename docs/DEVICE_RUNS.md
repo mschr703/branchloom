@@ -19,6 +19,12 @@ Ein direkter Start durch dich wird bei voller Grenze mit dem Grund abgelehnt und
 
 Nach einem Neustart läuft nichts von selbst weiter. Wartende Routen sind dann pausiert und brauchen eine bewusste Fortsetzung. Die einzige Ausnahme sind Gespräche, die [am Nutzungslimit](#nach-dem-nutzungslimit-weiterarbeiten) warten.
 
+## Branchloom schließen
+
+Agenten enden zusammen mit Branchloom. Läuft beim Schließen des Fensters noch einer, fragt Branchloom deshalb nach und nennt ihre Zahl. Teamläufe und Prüfer zählen mit, ein Testlauf ohne Agenten nicht. **Beenden und schließen** beendet zuerst die Teamläufe und gibt ihre Karten im Team frei. Das dauert höchstens zehn Sekunden, was bis dahin nicht gemeldet ist, holt der nächste Start nach. Was die Agenten schon geändert haben, bleibt in ihren Ordnern. Ohne laufenden Agenten schließt Branchloom ohne Frage.
+
+Antwortet die Oberfläche nicht, fragt nach drei Sekunden ein Fenster des Betriebssystems. Beim Herunterfahren und Abmelden fragt Branchloom nicht.
+
 ## Computer wach halten
 
 **Computer wach halten, solange Agenten arbeiten** ist ausgeschaltet, bis du es unter **Einstellungen → Agentenläufe** wählst. Solange auf diesem Gerät ein Agent läuft, geht der Computer dann nicht von selbst in den Ruhezustand. Der Bildschirm darf ausgehen. Endet der letzte Lauf, gilt wieder das Verhalten des Betriebssystems. Zuklappen, der Netzschalter und ein leerer Akku lassen sich damit nicht verhindern.

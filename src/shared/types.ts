@@ -1247,5 +1247,7 @@ export interface StudioAPI {
   setSearchShortcuts(combos: string[]): Promise<void>;
   /** Holds the page until the person has answered. Null: nobody could be asked. */
   askQuestion(question: import('./question').Question): boolean | null;
+  /** The window should close while agents run. The page asks and gives the answer. Null: it could not ask. */
+  onCloseAsked(callback: (agents: number) => boolean | null): void;
   onOpenTeamInvitation(callback: () => void): () => void;
 }

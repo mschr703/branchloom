@@ -1,4 +1,5 @@
 import { LOOK, type QuestionLook } from '../shared/question';
+import { closeQuestion } from '../shared/close-question';
 import { currentLanguage } from './language';
 import { questionText } from './question-text';
 
@@ -16,4 +17,8 @@ export function installQuestions(): void {
     // Without a clear answer the system asks. Nothing goes on unasked.
     return typeof answer === 'boolean' ? answer : plain(message);
   };
+  window.studio?.onCloseAsked?.(agents => {
+    const language = currentLanguage();
+    return window.studio.askQuestion({ ...closeQuestion(agents, language), danger: true, language, look: look() });
+  });
 }

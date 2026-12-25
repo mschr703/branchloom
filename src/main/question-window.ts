@@ -52,8 +52,8 @@ function show(parent: BrowserWindow, question: Question): Promise<boolean | null
   });
 }
 
-/** The page waits for the answer, so every way out of here has to give one. */
-export function answerQuestions(asking: () => BrowserWindow | null): void {
+/** The page waits for the answer, so every way out of here has to give one. Returns whether a question is open right now. */
+export function answerQuestions(asking: () => BrowserWindow | null): () => boolean {
   let open = false;
   ipcMain.on('studio:question', (event, input: unknown) => {
     const parent = asking();
@@ -70,4 +70,5 @@ export function answerQuestions(asking: () => BrowserWindow | null): void {
       return response === 0;
     })().catch(() => null).then(answer => { open = false; if (!event.sender.isDestroyed()) event.returnValue = answer; });
   });
+  return () => open;
 }
