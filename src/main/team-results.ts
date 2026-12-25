@@ -130,7 +130,7 @@ export class TeamResults {
   /** The line of cards for a result of a colleague: what it asks for, and what the rest of the app reads there afterwards. */
   private books(): ResultBooks {
     const { store, changed } = this.parts, { db } = store;
-    const blocker = ({ projectId, cardId }: TeamResultTarget, head: string): string | null => {
+    const blocker = ({ projectId, cardId }: TeamResultTarget, { manifest }: MemberResult): string | null => {
       try {
         assertProjectCanStart(store, projectId);
         const card = store.card(cardId);
@@ -140,7 +140,7 @@ export class TeamResults {
         // The own work of the owner on this card waits there. It would lose its place.
         if (db.prepare("SELECT 1 FROM integration_items WHERE card_id = ? AND source_kind = 'local-run' AND state <> 'integrated'").get(cardId)) return 'This card is already in the integration queue.';
         // Whether a required test passed is only known once somebody ran it.
-        requireRoleChecks(store, projectId, cardId, head, true);
+        requireRoleChecks(store, projectId, cardId, manifest.headCommit, true, manifest);
         return null;
       } catch (error) { return (error as Error).message; }
     };
@@ -155,13 +155,13 @@ export class TeamResults {
           // Joined with the project the result has another commit there than the colleague handed over.
           result_head: db.prepare("SELECT json_extract(manifest_json, '$.headCommit') FROM team_member_result_transfers WHERE transfer_id = ?").pluck().get((JSON.parse(item_json) as { transfer_id: string | null }).transfer_id) as string | undefined ?? undone_after })),
       adopt: (input, step, move) => {
-        const { cardId, projectId } = input, { head, root, span: [before, after], back, test } = step;
+        const { cardId, projectId } = input, { receipt, root, span: [before, after], back, test } = step;
         // The write lock spans the last look, Git and the records, so another window of the app cannot change the card in between.
         const finished = db.transaction(() => {
-          const reason = blocker(input, head);
+          const reason = blocker(input, receipt);
           if (reason) throw new Error(reason);
           if (db.prepare("SELECT 1 FROM integration_items WHERE repository_key = ? AND state = 'integrating'").get(step.repositoryKey)) throw new Error('Another card is going into this target branch right now.');
-          requireRoleChecks(store, projectId, cardId, head, !!test);
+          requireRoleChecks(store, projectId, cardId, receipt.manifest.headCommit, !!test, receipt.manifest);
           const row = enter(input, step), bound = [row.id, cardId, after, before, row.card_fingerprint, row.transfer_id, row.manifest_sha256];
           db.prepare('INSERT INTO integration_reviews (item_id, card_id, source_head, target_head, card_fingerprint, transfer_id, manifest_sha256, reviewed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(...bound, row.updated_at);
           for (const { id } of back) db.prepare("UPDATE take_backs SET state = 'again', next_before = ?, next_after = ?, owner_pid = NULL WHERE id = ?").run(before, after, id);

@@ -3,12 +3,14 @@ import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { boardReviewData, pendingReview } from '../../src/main/board-reviews';
 import { saveCardWork } from '../../src/main/card-work-commit';
 import { previewCardDiff } from '../../src/main/diff-review';
+import { joinDivergentIntegration, reviewedCommit } from '../../src/main/divergent-integration';
 import { finishedWork } from '../../src/main/finished-work';
 import { writeSetting } from '../../src/main/git-defaults';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
-import { attestIntegrationReview } from '../../src/main/integration-evidence';
+import { attestIntegrationReview, runIntegrationTest, setIntegrationTestScript } from '../../src/main/integration-evidence';
 import { approveIntegration, enqueueIntegration, prepareIntegration } from '../../src/main/integration-queue';
 import { reserveCardSession } from '../../src/main/parallel-runs';
 import { setProjectRunPause } from '../../src/main/project-pause';
@@ -88,6 +90,58 @@ describe('saving the open work of a card', () => {
     attestIntegrationReview(store, { cardId, confirm: true });
     expect(approveIntegration(store, { cardId, confirm: true })).toMatchObject({ state: 'integrated', integratedHead: result.head });
     expect(git(repo, 'show', 'HEAD:src/price list.ts')).toBe('export {};');
+  });
+
+  /** A review that has to be done before the card goes on. */
+  const required = () => {
+    const change = (input: Parameters<typeof boardReviewData>[2]) => boardReviewData(store.db, projectId, input, true, 'person');
+    const all = () => change({ action: 'list' }), status = () => all().reviews[0]!.status;
+    change({ action: 'assign', role: 'design', cardIds: [cardId], required: true, revision: all().revision });
+    return { status, approve: () => { const { id, version } = all().reviews[0]!; change({ action: 'sign', id, version, confirmed: true, revision: all().revision }); } };
+  };
+  const integrate = () => { attestIntegrationReview(store, { cardId, confirm: true }); return approveIntegration(store, { cardId, confirm: true, withoutTest: true }); };
+  const unclear = 'Für die Übernahme fehlt ein geprüfter, sauberer Stand der Karten-Arbeitskopie.';
+
+  it('takes a card with a required review once somebody approved the commit that Branchloom made', async () => {
+    const review = required(), { path } = await run(cardId, { 'page.css': 'one\nthree\n' });
+    review.approve();
+    expect(review.status()).toBe('approved');
+    // Nobody knows what lay in the folder back then. From now on there is a commit to approve.
+    const { head } = saveCardWork(store, { cardId });
+    expect(review.status()).toBe('stale');
+    enqueueIntegration(store, cardId); prepareIntegration(store, cardId);
+    expect(integrate).toThrow(pendingReview);
+    // Older versions of the app did not note the commit. What somebody approved after it was made stays approved.
+    store.db.prepare('UPDATE board_reviews SET signed_at = ?').run(new Date(Date.now() + 60_000).toISOString());
+    expect(review.status()).toBe('approved');
+    store.db.prepare("UPDATE board_reviews SET signed_at = '2020-01-01T00:00:00.000Z'").run();
+    review.approve();
+    // Work that somebody commits later is not what was approved.
+    git(path, 'commit', '-q', '--allow-empty', '-m', 'later'); prepareIntegration(store, cardId);
+    expect(integrate).toThrow(unclear);
+    git(path, 'reset', '-q', '--hard', head); prepareIntegration(store, cardId);
+    expect(integrate()).toMatchObject({ state: 'integrated', integratedHead: head });
+  });
+
+  it('takes an approved card after the project moved on, as long as Git alone joins both', async () => {
+    const review = required(); await run(cardId, { 'page.css': 'one\nthree\n' });
+    saveCardWork(store, { cardId }); review.approve();
+    put(repo, 'other.css', 'mine\n'); git(repo, 'add', '-A'); git(repo, 'commit', '-qm', 'more');
+    enqueueIntegration(store, cardId); prepareIntegration(store, cardId);
+    const joined = joinDivergentIntegration(store, cardId)!;
+    expect(joined.state).toBe('ready');
+    // Somebody changed the joined result. The approval does not know that.
+    const { resultHead, path, originalSourceHead } = joined;
+    expect([resultHead!, joined.targetHead].map(head => reviewedCommit(store.db, cardId, head))).toEqual([originalSourceHead, joined.targetHead]);
+    put(path, 'page.css', 'one\nfour\n'); git(path, 'commit', '-qam', 'more', '--amend'); prepareIntegration(store, cardId);
+    expect(integrate).toThrow(unclear);
+    git(path, 'reset', '-q', '--hard', resultHead!); prepareIntegration(store, cardId);
+    // The approval does not stand in for the test of the joined result.
+    expect(integrate).toThrow('Configure and run an npm integration test');
+    setIntegrationTestScript(store, { projectId, scriptName: 'test' }); prepareIntegration(store, cardId);
+    await runIntegrationTest(store, cardId);
+    expect(integrate()).toMatchObject({ state: 'integrated', integratedHead: resultHead });
+    expect(git(repo, 'show', 'HEAD:page.css')).toBe('one\nthree');
   });
 
   it('saves nothing else than what somebody looked at', async () => {

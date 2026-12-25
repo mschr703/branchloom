@@ -17,6 +17,7 @@ import { TakeBack } from './TakeBack';
 import { TakeBackButton } from './TakeBackButton';
 import { useTakeBackText } from './take-back-language';
 import { useTeamResultText } from './team-result-language';
+import { useReviewWay } from './useReviewWay';
 import './adoption-bar.css';
 import './team-member-result-preview.css';
 
@@ -83,6 +84,7 @@ export function TeamResultAdoption({ target, name, declined, active, offline, on
   // Another round is another source, so the comparison reads again as well.
   }), [target, round]);
   const again = () => { setStep('loading'); setLook(null); setOut(undefined); setRound(value => value + 1); };
+  const reviews = useReviewWay(target.cardId, !!look?.blocker && obstacleOf(look.blocker.reason) === 'review', () => { clicked.current = true; again(); });
 
   function shown(next: TeamResultLook | null) {
     // Another view of the same state does not take back an answer.
@@ -222,8 +224,8 @@ export function TeamResultAdoption({ target, name, declined, active, offline, on
   } else if (look.blocker) {
     const { reason, files: paths } = look.blocker;
     const own = obstacleOf(reason) === 'target';
-    text = own ? a('openProjectFiles') : obstacleOf(reason) === 'commit' ? a('uncommitted') : checks.message(reason); note = own && a('keepOwn');
-    alert = refusable = true; more = paths.length > 0 && files(paths); buttons = main(a('again'), again);
+    text = own ? a('openProjectFiles') : obstacleOf(reason) === 'commit' ? a('uncommitted') : reviews?.text ?? checks.message(reason); note = own ? a('keepOwn') : reviews?.note;
+    alert = refusable = true; more = paths.length > 0 && files(paths); buttons = reviews ? main(reviews.label, reviews.open) : main(a('again'), again);
   } else if (step === 'moved') { text = a('moved'); alert = refusable = true; buttons = main(a('look'), () => begin(look)); }
   else if (step === 'confirm') {
     text = <strong>{a('confirm', branch)}</strong>;

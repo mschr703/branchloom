@@ -855,10 +855,9 @@ export function NotificationCenter({ onOpenSettings, onOpenItem, onOpenInbox, on
                 setRunError('accessError');
               }).finally(() => setRunOpening(''));
             }}>
-            <span className="notification-item-meta"><span>{t.currentCoordinator}</span><span className="notification-new">{t.fresh}</span></span>
+            <span className="notification-item-meta"><bdi>{item.event.cardTitle}</bdi><span className="notification-new">{t.fresh}</span></span>
             <strong>{t[item.event.kind]}</strong>
-            <span className="notification-item-detail">{item.event.cardTitle} · {noticeTime(item.event.occurredAt, language)} ·
-              {' '}{t.openRun}</span><ArrowRight size={14} aria-hidden="true" />
+            <span className="notification-item-detail"><bdi>{item.event.actorName}</bdi> · {noticeTime(item.event.occurredAt, language)}</span><ArrowRight size={14} aria-hidden="true" />
           </button>;
         })}
         {unreadRuns.length > 5 || runLimited || (runTruncated && unreadRuns.length > 0) ?

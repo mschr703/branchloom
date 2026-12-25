@@ -8,7 +8,7 @@ import type { ExpectedMemberIntegration, IntegrationItem, IntegrationPolicy, Int
 import { queueWorkflowIds } from '../shared/queue-cards';
 import { assertProjectCanStart } from './project-pause';
 import { lookAtCard, mergeCardWorktree, repositoryKey, worktreeRepositoryKey } from './git-worktree';
-import { assertTargetFree, discardAttempt, divergentIntegration, divergentPreviewToken, installDivergentIntegration, mergeDivergentIntegration } from './divergent-integration';
+import { assertTargetFree, discardAttempt, divergentIntegration, divergentPreviewToken, installDivergentIntegration, mergeDivergentIntegration, reviewedCommit } from './divergent-integration';
 import { latestRunEnd } from './latest-run';
 import { memberIntegrationSource, memberReviewPath, mergeMemberIntegrationSource } from './member-integration-source';
 import { archiveIntegrationResult, installIntegrationResultHistory } from './integration-result-history';
@@ -506,7 +506,8 @@ export function currentPreparedIntegration(store: StudioStore, cardId: string): 
 }
 
 function requireBoundEvidence(store: StudioStore, row: Row, reviewRequired = true, withoutTest = false, commonDir?: string): void {
-  requireRoleChecks(store, row.project_id, row.card_id, row.source_head);
+  requireRoleChecks(store, row.project_id, row.card_id, row.source_head, false,
+    row.source_kind === 'member-transfer' ? row.source_head : reviewedCommit(store.db, row.card_id, row.source_head));
   const review = store.db.prepare('SELECT source_head, target_head, card_fingerprint, transfer_id, manifest_sha256 FROM integration_reviews WHERE item_id = ?')
     .get(row.id) as { source_head: string; target_head: string; card_fingerprint: string;
       transfer_id: string | null; manifest_sha256: string | null } | undefined;

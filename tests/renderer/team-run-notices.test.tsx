@@ -121,6 +121,9 @@ describe('team run notices', () => {
       const source = [...host.querySelectorAll<HTMLButtonElement>('.notification-item')]
         .find((button) => button.textContent?.includes('Agent fehlgeschlagen'));
       expect(source).toBeTruthy();
+      // The card, what happened and who it was, in words that everybody knows.
+      expect([...source!.children].slice(0, 3).map(part => part.textContent)).toEqual(['Synthetic cardNeu', 'Agent fehlgeschlagen', expect.stringMatching(/^Member · /)]);
+      expect(host.querySelector('.notification-panel, [role=dialog]')?.textContent ?? host.textContent).not.toMatch(/Koordinator|Laufquelle|Teamläufe/);
       await act(async () => { source!.click(); });
       expect(open).toHaveBeenCalledWith({ workspaceId, projectId, topicCardId: cardId, runId });
       expect(window.studio.teamCardRunEvents).toHaveBeenCalledWith({ workspaceId, projectId, expectedMemberId: memberId, cardId, runId,

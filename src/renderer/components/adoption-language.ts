@@ -135,6 +135,17 @@ const labels = {
   leftBusy: line('Der Ordner lässt sich gerade nicht löschen. Vielleicht benutzt ihn noch ein Programm.', 'The folder cannot be deleted right now. A program may still be using it.', 'Le dossier ne peut pas être supprimé pour l’instant. Un programme l’utilise peut-être encore.',
     '暂时无法删除该文件夹，可能仍有程序在使用它。', 'Папку сейчас нельзя удалить. Возможно, её ещё использует программа.'),
   released: line('Freigegeben. Branchloom übernimmt es von selbst.', 'Released. Branchloom adopts it by itself.', 'Validé. Branchloom l’intègre tout seul.', '已放行。Branchloom 会自动集成。', 'Разрешено. Branchloom перенесёт сам.'),
+  reviewsLeft: line('Vorher noch zu prüfen: {0}.', 'Still to review first: {0}.', 'À vérifier d’abord : {0}.', '还需先审核：{0}。', 'Сначала нужно проверить: {0}.'),
+  reviewByPerson: line('Das macht ein Mensch: Sieh dir das Ergebnis an und gib es bei den Prüfern frei.', 'A person does this: look at the result and approve it under Reviewers.',
+    'C’est à une personne de le faire : regardez le résultat et validez-le sous « Vérificateurs ».', '这一步由人来完成：查看结果，然后在“审核员”中确认。', 'Это делает человек: посмотрите результат и одобрите его в разделе «Проверяющие».'),
+  reviewRunning: line('Ein Agent prüft gerade. Freigeben musst danach du.', 'An agent is reviewing it right now. Approving it afterwards is up to you.', 'Un agent vérifie en ce moment. La validation vous revient ensuite.',
+    '智能体正在审核，之后由你来确认。', 'Сейчас проверяет агент. Одобрить потом должны вы.'),
+  reviewSaid: line('Der Agent sagt zu {0}: „{1}“. Freigeben musst du selbst.', 'The agent says about {0}: “{1}”. Approving it is up to you.', 'L’agent dit pour {0} : « {1} ». La validation vous revient.',
+    '智能体对“{0}”的意见：“{1}”。需要由你来确认。', 'Агент о проверке «{0}»: «{1}». Одобрить должны вы сами.'),
+  reviewLater: line('Freigeben geht erst, wenn der letzte Lauf an dieser Karte erfolgreich beendet ist.', 'It can only be approved once the latest run on this card has finished successfully.',
+    'La validation n’est possible qu’une fois la dernière exécution de cette carte terminée avec succès.', '只有此卡片的最近一次运行成功结束后才能确认。', 'Одобрить можно только после успешного завершения последнего запуска этой карточки.'),
+  reviewsDone: line('Alles ist freigegeben.', 'Everything is approved.', 'Tout est validé.', '已全部确认。', 'Всё одобрено.'),
+  openReviews: line('Prüfung öffnen', 'Open the review', 'Ouvrir la vérification', '打开审核', 'Открыть проверку'),
   onCard: line('Auf der Karte weitermachen', 'Continue on the card', 'Continuer sur la carte', '在卡片上继续', 'Продолжить в карточке'),
 } satisfies Record<string, ReturnType<typeof line>>;
 

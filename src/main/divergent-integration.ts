@@ -268,6 +268,17 @@ function untouched(path: string, own: { target: string; source: string }): boole
   try { return !ignoredFiles(path).length && madeByGit(path, own); } catch { return false; }
 }
 
+/**
+ * What the reviewers of a card approve is its own commit. Where the project moved on, `head` holds both, and the approval still counts
+ * as long as Git alone joined them. After a conflict or a change by hand it is other work.
+ */
+export function reviewedCommit(db: StudioStore['db'], cardId: string, head: string): string {
+  const row = db.prepare(`SELECT path, original_source_head AS source, target_head AS target FROM divergent_integration_attempts
+    WHERE card_id = ? AND EXISTS (SELECT 1 FROM board_reviews WHERE card_id = divergent_integration_attempts.card_id AND required = 1)`)
+    .get(cardId) as { path: string; source: string; target: string } | undefined;
+  return row && existsSync(row.path) && head !== row.source && madeByGit(row.path, row) && git(row.path, ['rev-parse', 'HEAD']).output === head ? row.source : head;
+}
+
 /** The same for everything except the files that Git ignores. */
 export function madeByGit(path: string, own: { target: string; source: string }): boolean {
   try {

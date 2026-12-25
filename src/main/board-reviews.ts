@@ -4,6 +4,7 @@ import type { BoardReview, BoardReviewChange, BoardReviewData } from '../shared/
 import { finishedStage as closed } from '../shared/review-destination';
 import { specialistSignals } from '../shared/specialist-signals';
 import { assertSafeModelContext } from './sensitive-content';
+import { newestHandovers } from './team-member-transfer-store';
 
 export const boardRoles = ['design', 'ux', 'qa', 'security'] as const;
 const changed = 'Card changed. Reload before applying this team action.';
@@ -51,22 +52,37 @@ interface CardFact {
   session: string | null; state: string | null; exit: number | null;
   started: string | null; memberStarted: string | null; memberExit: number | null; stopped: string | null;
   memberRun: string | null; memberState: string | null;
+  /** The commit that Branchloom made last of what the run left in its folder. */
+  savedHead: string | null; savedAt: string | null;
+  /** The package that the member handed over last from this run. */
+  handed?: { transferId: string; receivedAt: string };
 }
 type Entry = { id: string; card_id: string; role: string; required: number; instruction: string;
   content_token: string | null; approved: string | null; signed_at: string | null };
 const facts = `SELECT c.id,c.title,c.description,c.labels_json labels,c.completed_at completed,
-  c.next_step AS next,g.git_head gitHead,g.git_dirty dirty,g.git_scope gitScope,b.name stage,
+  c.next_step AS next,g.git_head gitHead,g.git_dirty dirty,g.git_scope gitScope,b.name stage,v.head savedHead,v.saved_at savedAt,
   s.id session,s.state,s.exit_code AS exit,s.started_at started,m.id memberRun,m.state memberState,
   m.created_at memberStarted,m.exit_code memberExit,m.stop_requested_at stopped
   FROM cards c JOIN columns b ON c.column_id=b.id
   LEFT JOIN sessions s ON s.rowid=(SELECT max(rowid) FROM sessions WHERE card_id=c.id AND project_id=c.project_id)
   LEFT JOIN session_run_git_result g ON g.session_id=s.id
+  LEFT JOIN session_run_saves v ON v.rowid=(SELECT max(rowid) FROM session_run_saves WHERE session_id=s.id)
   LEFT JOIN team_member_runs m ON m.rowid=(SELECT max(rowid) FROM team_member_runs WHERE card_id=c.id AND project_id=c.project_id)
   WHERE c.archived_at IS NULL AND c.project_id=?`;
+const handedOver = (card: CardFact, packages: ReturnType<typeof newestHandovers>): CardFact =>
+  ({ ...card, handed: card.memberRun ? packages.get(card.memberRun) : undefined });
+function cardFact(db: Database.Database, projectId: string, cardId: string): CardFact | undefined {
+  const card = db.prepare(facts + ' AND c.id=?').get(projectId, cardId) as CardFact | undefined;
+  return card && handedOver(card, newestHandovers(db, projectId, cardId));
+}
 
 function summarize(row: Entry, card: CardFact): BoardReview {
-  const version = hash([row.id, row.role, row.instruction, row.required, row.content_token, card.id, card.gitHead, card.gitScope, card.dirty, card.title,
-    card.description, card.next, card.session, card.state, card.exit, card.memberRun, card.memberState, card.memberExit, card.stopped]);
+  const state = [row.id, row.role, row.instruction, row.required, row.content_token, card.id, card.gitHead, card.gitScope, card.dirty, card.title,
+    card.description, card.next, card.session, card.state, card.exit, card.memberRun, card.memberState, card.memberExit, card.stopped];
+  // An approval is for the commit or the package that lay there. Older versions did not note which one, so the time has to tell.
+  const made = [[card.savedHead, card.savedAt], [card.handed?.transferId, card.handed?.receivedAt]].filter(([id]) => id);
+  const version = hash([...state, ...made.map(([id]) => id)]);
+  const approved = row.approved === version || row.approved === hash(state) && made.every(([, at]) => row.signed_at! > at!);
   const active = card.state === 'running' || ['running','reserved','dispatching'].includes(card.memberState ?? '');
   // A move into Review cannot turn a failed or stopped agent run into completion evidence.
   const hasRun = !!(card.memberRun || card.session);
@@ -76,7 +92,7 @@ function summarize(row: Entry, card: CardFact): BoardReview {
     card.started === card.memberStarted ? localOK && memberOK : card.started > card.memberStarted ? localOK : memberOK;
   const canSign = !active && (hasRun ? latestOK :
     review.test(card.stage.trim()) || closed.test(card.stage.trim()) || !!card.completed);
-  const status = row.approved === version ? 'approved' : row.approved ? 'stale' : canSign ? 'ready' : 'planned';
+  const status = approved ? 'approved' : row.approved ? 'stale' : canSign ? 'ready' : 'planned';
   return { id: row.id, role: row.role, cardId: card.id, required: !!row.required, instruction: row.instruction,
     version, canSign: canSign && status !== 'approved', canRequire:!card.completed && !closed.test(card.stage.trim()), status,
     ...(status === 'approved' && row.signed_at ? { approvedAt:row.signed_at } : {}) };
@@ -91,20 +107,25 @@ export function reviewContext(db: Database.Database, projectId: string, input: u
     JOIN board_review_revisions r ON b.project_id=r.project_id
     WHERE b.id=? AND b.project_id=? AND r.revision=?`).get(x.id,projectId,x.revision) as Entry | undefined;
   if (!row || !boardRoles.some(k=>k===row.role)) throw Error(changed);
-  const card = db.prepare(facts + ' AND c.id=?').get(projectId,row.card_id) as CardFact | undefined;
+  const card = cardFact(db, projectId, row.card_id);
   if (!card || x.version !== summarize(row,card).version || row.approved === x.version) throw Error(changed);
   return {title:card.title, version:x.version};
 }
 
-export const pendingReview = 'Eine Pflichtprüfung ist noch offen. Öffne die Prüfer der Karte und bestätige den aktuellen Stand.';
+export const pendingReview = 'Eine Pflichtprüfung ist noch offen. Öffne die Prüfer der Karte und gib den aktuellen Stand frei.';
 
-export function requireMemberResultReviews(db: Database.Database, projectId: string, cardId: string, runId: string) {
+/** The approval is there, but somebody gave it for something else that was made on this card. */
+export const otherReviewed = 'Eine Pflichtprüfung ist noch offen. Freigegeben ist eine neuere Arbeit an dieser Karte, nicht dieses Ergebnis.';
+
+/** `transferId`: the package that goes into the project. Without it the run itself is meant. */
+export function requireMemberResultReviews(db: Database.Database, projectId: string, cardId: string, runId: string, transferId?: string) {
   requireBoardReviews(db, projectId, cardId);
   if (!db.prepare('SELECT 1 FROM board_reviews WHERE project_id=? AND card_id=? AND required=1')
     .get(projectId,cardId)) return;
-  const card = db.prepare(facts + ' AND c.id=?').get(projectId,cardId) as CardFact | undefined;
+  const card = cardFact(db, projectId, cardId);
   if (!card || card.memberRun !== runId || card.memberState !== 'succeeded' || card.memberExit !== 0 ||
-    card.stopped || (card.started && card.memberStarted && card.started >= card.memberStarted)) throw Error(pendingReview);
+    card.stopped || (card.started && card.memberStarted && card.started >= card.memberStarted) ||
+    (transferId !== undefined && card.handed?.transferId !== transferId)) throw Error(otherReviewed);
 }
 
 export function requireReviewableLaunch(db: Database.Database, cardId: string, destination: string) {
@@ -124,7 +145,7 @@ export function requireReviewedColumn(db: Database.Database, projectId:string, c
 /** Required reviews of this card that are not approved for its current state. */
 export function pendingBoardReviews(db: Database.Database, projectId: string, cardId: string): number {
   const rows = db.prepare('SELECT * FROM board_reviews WHERE project_id=? AND card_id=? AND required=1').all(projectId, cardId) as Entry[];
-  const card = rows.length ? db.prepare(facts + ' AND c.id=?').get(projectId, cardId) as CardFact | undefined : undefined;
+  const card = rows.length ? cardFact(db, projectId, cardId) : undefined;
   return rows.filter(row => !card || summarize(row, card).status !== 'approved').length;
 }
 
@@ -134,11 +155,11 @@ export function requireBoardReviews(db: Database.Database, projectId: string, ca
   const rows = db.prepare('SELECT * FROM board_reviews WHERE project_id=? AND card_id=? AND required=1')
     .all(projectId,cardId) as Entry[];
   if (!rows.length) return;
-  const card = db.prepare(facts + ' AND c.id=?').get(projectId,cardId) as CardFact | undefined;
+  const card = cardFact(db, projectId, cardId);
   if (!card || rows.some(row => summarize(row, card).status !== 'approved')) throw Error(pendingReview);
   // A manual board decision alone must not release an arbitrary source commit.
-  if (source !== undefined && (!source || card.gitScope !== 'card-worktree' || card.gitHead !== source ||
-    card.dirty !== 0 || card.state !== 'exited' || card.exit !== 0 ||
+  if (source !== undefined && (!source || card.gitScope !== 'card-worktree' || (card.savedHead ?? card.gitHead) !== source ||
+    (!card.savedHead && card.dirty !== 0) || card.state !== 'exited' || card.exit !== 0 ||
     (card.memberStarted && (!card.started || card.started <= card.memberStarted)))) {
     throw Error('Eine Pflichtprüfung ist noch offen. Für die Übernahme fehlt ein geprüfter, sauberer Stand der Karten-Arbeitskopie.');
   }
@@ -223,7 +244,8 @@ export function boardReviewData(db: Database.Database, projectId: string, change
   const transaction = db.transaction(() => {
     const list = db.prepare(facts + ' AND c.id IN (SELECT card_id FROM board_reviews WHERE project_id=?)')
       .all(projectId,projectId) as CardFact[];
-    const cards = new Map(list.map(c => [c.id,c]));
+    const packages = newestHandovers(db, projectId);
+    const cards = new Map(list.map(c => [c.id,handedOver(c,packages)]));
     const all = db.prepare('SELECT * FROM board_reviews WHERE project_id=? ORDER BY rowid');
     const read = () => (all.all(projectId) as Entry[]).filter(row => cards.has(row.card_id));
     let revision = Number(db.prepare('SELECT revision FROM board_review_revisions WHERE project_id=?').pluck().get(projectId) ?? 0);
@@ -251,7 +273,7 @@ export function boardReviewData(db: Database.Database, projectId: string, change
         if (change.required && privateInTeam(change.role)) throw Error(privateRoleMessage);
         const insert = db.prepare('INSERT INTO board_reviews(id,project_id,card_id,role,required,instruction) VALUES(?,?,?,?,?,?)');
         for (const id of change.cardIds) {
-          const card = db.prepare(facts + ' AND c.id=?').get(projectId,id) as CardFact | undefined;
+          const card = cardFact(db, projectId, id);
           if (card) cards.set(id,card);
           if (!card || current.some(row => row.card_id === id && row.role === change.role)) throw Error(changed);
           insert.run(randomUUID(),projectId,id,change.role,

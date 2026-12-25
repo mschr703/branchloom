@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFi
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
+import { boardReviewData, otherReviewed, pendingReview, requireMemberResultReviews } from '../../src/main/board-reviews';
 import { integrationQueue } from '../../src/main/integration-queue';
 import { setProjectRunPause } from '../../src/main/project-pause';
 import { removeFolder } from '../../src/main/remove-folder';
@@ -59,17 +60,20 @@ async function team(start: Files = {}) {
     hostedOwner: async id => id === projectId && state.owner ? { workspaceId } : null, changed, adopted: moved });
 
   /** Nino hands over what the agent made. */
-  async function handOver(files: Files, { from = base, cardId = card.id, again = false } = {}) {
+  async function handOver(files: Files, { from = base, cardId = card.id, again = false, runId = randomUUID() as string } = {}) {
     if (from !== base) git(clone, 'fetch', '-q', 'origin');
-    const at = new Date().toISOString(), run = { id: randomUUID(), workspaceId, projectId, cardId, actorId: nino.id, deviceId: randomUUID(), mutationId: randomUUID(), cardRevision: 0, baseCommit: from, cardTitle: 'Jump', cardBrief: '',
+    const at = new Date().toISOString(), run = { id: runId, workspaceId, projectId, cardId, actorId: nino.id, deviceId: randomUUID(), mutationId: randomUUID(), cardRevision: 0, baseCommit: from, cardTitle: 'Jump', cardBrief: '',
       state: 'succeeded', createdAt: at, expiresAt: at, updatedAt: at, exitCode: 0, changedPaths: [] } as TeamMemberRun;
     const folder = join(ninoData, 'worktrees', projectId, run.id);
     mkdirSync(join(folder, '..'), { recursive: true });
     git(clone, 'worktree', 'add', '-q', '-b', `branchloom/member-${run.id}`, folder, from);
     const head = commit(folder, files, again ? 'Nino again' : 'Nino');
-    const { manifest, bundlePath } = await prepareTeamMemberBundle({ run, worktreeBase: join(ninoData, 'worktrees'), appDataDirectory: ninoData, confirmedHeadCommit: head });
-    transfers.receive(manifest, readFileSync(bundlePath));
-    return { head, runId: run.id, target: { workspaceId, projectId, cardId, expectedMemberId: owner.id, transferId: manifest.transferId } };
+    const send = async (confirmedHeadCommit: string) => {
+      const { manifest, bundlePath } = await prepareTeamMemberBundle({ run, worktreeBase: join(ninoData, 'worktrees'), appDataDirectory: ninoData, confirmedHeadCommit });
+      transfers.receive(manifest, readFileSync(bundlePath));
+      return { workspaceId, projectId, cardId, expectedMemberId: owner.id, transferId: manifest.transferId };
+    };
+    return { head, runId: run.id, target: await send(head), /** The same run once more, after Nino changed something by hand. */ more: (next: Files) => send(commit(folder, next, 'By hand')) };
   }
   const adopt = async (target: TeamResultTarget, untested = true) => results.adopt({ ...target, token: (await results.look(target)).token, confirm: true, ...(untested && { untested }) });
   /** The bell and the page about all projects name what still waits, whatever happened to it in between. */
@@ -145,6 +149,94 @@ it('takes nobody at their word where a role of the project demands a passed test
   f.store.db.prepare('INSERT INTO settings (key, value_json) VALUES (?, ?)').run('device.roles/' + JSON.stringify([f.projectId]), JSON.stringify({ revision: 1, roles: [{ id: randomUUID(), name: 'Tester', mission: '', mode: 'required', advisor: null, agentId: null, tools: [], skills: [] }] }));
   await expect(f.adopt(target)).rejects.toThrow('Required role check');
   expect(f.head()).toBe(f.base); expect(f.item()).toBeUndefined(); expect(await f.decision(target.transferId)).toBeNull();
+});
+
+/** The owner plans a required review on the board and approves what is there, like in the window of the reviewers. */
+function reviewers(f: Awaited<ReturnType<typeof team>>, role = 'design') {
+  const { db } = f.store, change = (input: Parameters<typeof boardReviewData>[2]) => boardReviewData(db, f.projectId, input, true, f.owner.id);
+  change({ action: 'assign', role, cardIds: [f.card.id], required: true, revision: change({ action: 'list' }).revision });
+  const now = () => change({ action: 'list' }).reviews.find(review => review.role === role)!;
+  return { now, approve: () => { const { id, version } = now(); change({ action: 'sign', id, version, confirmed: true, revision: change({ action: 'list' }).revision }); },
+    /** The team server knows the run of Nino. */
+    ran: (runId: string, state = 'succeeded') => { const at = new Date().toISOString(); db.prepare(`INSERT INTO team_member_runs (id, workspace_id, project_id, card_id, actor_id, device_id, mutation_id, card_revision, base_commit, card_title, card_brief, state, created_at, expires_at, updated_at, exit_code)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, 'Jump', '', ?, ?, ?, ?, ?)`).run(runId, f.workspaceId, f.projectId, f.card.id, f.nino.id, randomUUID(), randomUUID(), f.base, state, at, at, at, state === 'succeeded' ? 0 : 1); } };
+}
+
+it('takes a result with a required review once a person has approved exactly this result', async () => {
+  const f = await team(), review = reviewers(f), { target, runId, head } = await f.handOver({ 'game.txt': lines({ 3: 'jump' }) });
+  review.ran(runId);
+  const refused = await f.results.look(target);
+  expect(refused.blocker).toEqual({ reason: pendingReview, files: [] });
+  await expect(f.results.adopt({ ...target, token: refused.token, confirm: true, untested: true })).rejects.toThrow(pendingReview);
+  expect(f.head()).toBe(f.base); expect(f.item()).toBeUndefined();
+
+  expect(review.now()).toMatchObject({ status: 'ready', canSign: true });
+  review.approve();
+  expect((await f.results.look(target)).blocker).toBeNull();
+  await f.adopt(target);
+  expect(f.head()).toBe(head); expect(await f.decision(target.transferId)).toBe('adopted');
+  // The card may go to the finished work as well, because the approval still counts there.
+  expect(f.column()).toBe(f.store.snapshot(f.projectId).columns.at(-1)!.name); expect(review.now()).toMatchObject({ status: 'approved' });
+});
+
+it('asks for the review again when the member hands over something else', async () => {
+  const f = await team(), review = reviewers(f), first = await f.handOver({ 'game.txt': lines({ 3: 'jump' }) });
+  review.ran(first.runId); review.approve();
+  const token = (await f.results.look(first.target)).token, second = await first.more({ 'game.txt': lines({ 3: 'jump', 9: 'slipped in' }) });
+  expect(review.now()).toMatchObject({ status: 'stale', canSign: true });
+  for (const target of [first.target, second]) expect((await f.results.look(target)).blocker?.reason).toBe(pendingReview);
+  await expect(f.results.adopt({ ...first.target, token, confirm: true, untested: true })).rejects.toThrow(pendingReview);
+
+  // The approval is for what came last, so the package from before does not get in with it.
+  review.approve();
+  expect((await f.results.look(first.target)).blocker?.reason).toMatch(/^Eine Pflichtprüfung ist noch offen\. .*neuere Arbeit/);
+  await expect(f.adopt(first.target)).rejects.toThrow('neuere Arbeit');
+  expect(f.head()).toBe(f.base);
+  await f.adopt(second);
+  expect(f.text('game.txt')).toBe(lines({ 3: 'jump', 9: 'slipped in' }));
+});
+
+it('wants a look at the package itself when the approval came before it', async () => {
+  const f = await team(), review = reviewers(f), runId = randomUUID();
+  review.ran(runId); review.approve();
+  expect(review.now()).toMatchObject({ status: 'approved' });
+  // What another card gets does not matter here.
+  const other = f.store.createCard({ projectId: f.projectId, columnId: f.card.columnId, title: 'Run' });
+  await f.handOver({ 'run.txt': 'run\n' }, { cardId: other.id });
+  expect(review.now()).toMatchObject({ status: 'approved' });
+  const { target } = await f.handOver({ 'new.txt': 'new\n' }, { runId });
+  expect(review.now()).toMatchObject({ status: 'stale' });
+  expect((await f.results.look(target)).blocker?.reason).toBe(pendingReview);
+  // Older versions of the app did not note the package. What somebody approved after it had arrived stays approved.
+  f.store.db.prepare('UPDATE board_reviews SET signed_at = ?').run(new Date(Date.now() + 60_000).toISOString());
+  expect(review.now()).toMatchObject({ status: 'approved' });
+  expect((await f.results.look(target)).blocker).toBeNull();
+});
+
+it('never lets an approval of other work on the card count for this result', async () => {
+  const f = await team(), review = reviewers(f), { target, runId } = await f.handOver({ 'new.txt': 'new\n' });
+  review.ran(runId); review.approve();
+  const asked = (run: string) => () => requireMemberResultReviews(f.store.db, f.projectId, f.card.id, run);
+  expect(asked(runId)).not.toThrow(); expect(asked(randomUUID())).toThrow(otherReviewed);
+  // The owner let the own agent work on the card afterwards and approved that.
+  await new Promise(resolve => setTimeout(resolve, 5));
+  const agentId = f.store.saveAgent({ kind: 'codex', enabled: true, name: 'Own', command: 'codex', args: [], model: null }).id, session = f.store.createSession({ cardId: f.card.id, agentId });
+  f.store.finishSession(session.id, 'exited', 0);
+  review.approve();
+  expect((await f.results.look(target)).blocker?.reason).toContain('neuere Arbeit');
+  await expect(f.adopt(target)).rejects.toThrow('neuere Arbeit');
+  expect(f.head()).toBe(f.base);
+});
+
+it('does not take the approval for a required test', async () => {
+  const f = await team({ 'package.json': packageJson({ test: fails }) }), review = reviewers(f), { target, runId } = await f.handOver({ 'new.txt': 'new\n' });
+  review.ran(runId);
+  await expect(f.results.test({ ...target, token: (await f.results.look(target)).token })).rejects.toThrow(pendingReview);
+  review.approve();
+  const { token } = await f.results.look(target);
+  expect(await f.results.test({ ...target, token })).toMatchObject({ state: 'failed' });
+  await expect(f.results.adopt({ ...target, token, confirm: true, untested: true })).rejects.toThrow('has to pass for exactly this state first');
+  expect(f.head()).toBe(f.base);
 });
 
 it('takes the test that the project already uses, and keeps another choice for the whole project', async () => {

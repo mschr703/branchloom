@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { requireBoardReviews } from './board-reviews';
+import { requireBoardReviews, requireMemberResultReviews } from './board-reviews';
 import type { StudioStore } from './store';
 import type { TeamRemoteClient } from './team-remote-client';
 import { specialistRoles } from '../shared/card-specialists';
@@ -137,8 +137,10 @@ export function managerRoleContext(store: StudioStore, scope: { workspaceId:stri
 /** A local project can require an actual passing test before adopting any changes.
  * A natural-language opinion can never substitute for this evidence. */
 export function requireRoleChecks(store: StudioStore, projectId: string, cardId: string, source: string | null,
-  batchTested = false) {
-  requireBoardReviews(store.db, projectId, cardId, undefined, source);
+  batchTested = false, reviewed: string | null | { runId: string; transferId: string } = source) {
+  // The work of a member never lay in the folder of the card on this device. What was approved is the package.
+  if (reviewed && typeof reviewed === 'object') requireMemberResultReviews(store.db, projectId, cardId, reviewed.runId, reviewed.transferId);
+  else requireBoardReviews(store.db, projectId, cardId, undefined, reviewed);
   const required = stored(store,{projectId}).roles.filter(r=>r.mode==='required');
   if (!required.length) return;
   if (!source || store.card(cardId).projectId !== projectId) throw Error('Missing source revision');

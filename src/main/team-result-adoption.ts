@@ -203,7 +203,7 @@ export interface ResultBooks {
   /** Changes with everything about the card that somebody looked at a result for. */
   stamp: (input: TeamResultTarget) => string;
   /** What keeps the result out apart from Git, or `null`. */
-  blocker: (input: TeamResultTarget, head: string) => string | null;
+  blocker: (input: TeamResultTarget, receipt: MemberResult) => string | null;
   script: (projectId: string) => string | null;
   setScript: (projectId: string, script: string) => void;
   /** Results that are in the history of this state, but not in its files. */
@@ -338,7 +338,7 @@ export class TeamResultAdoption {
       const test = !scripts || joined.conflicts.length ? null : this.testOf(input, scripts(target, PACKAGE), scripts(joined.tree, PACKAGE), token);
       const kept = adopted ? [] : openFiles(root);
       // First, because what an agent has open there would look like changes of the owner.
-      const reason = adopted ? null : this.given.occupied(root) ? AGENT_THERE : books?.blocker(input, head);
+      const reason = adopted ? null : this.given.occupied(root) ? AGENT_THERE : receipt && books?.blocker(input, receipt);
       const blocker = adopted ? null : reason ? { reason, files: [] } : open?.blocker ?? blockerOf(place, kept, git, source, joined);
       const state: State = { token, adopted, branch, joined: joined.joined, conflicts: joined.conflicts, blocker, test,
         ...(scripts && !test && otherScripts(scripts(joined.tree, PACKAGE)) && { others: true }), ...(kept.length > 0 && { openFiles: true }) };

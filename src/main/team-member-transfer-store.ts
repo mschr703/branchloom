@@ -107,6 +107,15 @@ export function confirmedMemberTransfers(db: Database.Database): Array<{ file: s
   });
 }
 
+/** The newest package of every run in this project, by the run. A member can hand over more than one state of the same run. */
+export function newestHandovers(db: Database.Database, projectId: string, cardId?: string): Map<string, { transferId: string; receivedAt: string }> {
+  if (!has(db, 'team_member_result_transfers')) return new Map();
+  const rows = db.prepare(`SELECT transfer_id AS transferId, received_at AS receivedAt, json_extract(manifest_json, '$.runId') AS runId FROM team_member_result_transfers
+    WHERE json_extract(manifest_json, '$.projectId') = ? AND (? IS NULL OR json_extract(manifest_json, '$.cardId') = ?) ORDER BY received_at, transfer_id`)
+    .all(projectId, cardId ?? null, cardId ?? null) as { transferId: string; receivedAt: string; runId: string }[];
+  return new Map(rows.map(({ runId, ...handover }) => [runId, handover]));
+}
+
 /** An upload that stopped before its receipt. The member's device keeps the package and sends it again. */
 export function unconfirmedMemberTransfer(name: string): boolean {
   const match = /^(?:([0-9a-f-]{36})\.bundle|\.([0-9a-f-]{36})\.[0-9a-f-]{36}\.partial)$/i.exec(name);

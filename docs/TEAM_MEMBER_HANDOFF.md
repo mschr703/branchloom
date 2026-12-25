@@ -83,6 +83,7 @@ Where the team server runs on the device of the owner, these points differ from 
 
 - **Alle Projekte** and the bell name waiting results as well, and **Ansehen** opens the card at the comparison.
 - The adoption keeps its records with those of the [own cards](INTEGRATION_QUEUE.md): a `member-transfer` entry for the exact receipt, with the test that ran and the state before and after. It does not invent an agent session on this device. The test chosen for the project under integration is the one that runs.
+- If the card asks for a review on the board first, the place of **Übernehmen** names the missing ones and leads to them. An approval counts for the package that lay there, so a newer one from the same run needs its own.
 - The project must not be paused, and a result waits while an own card is being adopted.
 - New runs of members start from the state of the project folder at once, so there is no **Für alle freigeben**.
 - If the owner later works on the same card, that work is adopted as usual. A result that the older version of this page had only noted for adoption does not stand in its way.

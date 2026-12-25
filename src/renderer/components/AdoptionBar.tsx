@@ -8,6 +8,7 @@ import { adoptionText, ownFiles } from './adoption-language';
 import { useCheckText } from './check-phrases-language';
 import { LeftIntegrations, leftOf } from './LeftIntegrations';
 import { TakeBackButton } from './TakeBackButton';
+import { useReviewWay } from './useReviewWay';
 import './adoption-bar.css';
 
 type Adoption = ReturnType<typeof useAdoption>;
@@ -78,6 +79,7 @@ export function AdoptionBar({ adoption, language, branch, running, onShowAll, on
   const other = (label: string, onClick: () => void) => <button type="button" className="text-button" disabled={busy}
     onClick={() => { clicked.current = true; onClick(); }}>{label}</button>;
   const again = () => void adoption.check();
+  const reviews = useReviewWay(adoption.cardId, step.kind === 'confirm' || step.kind === 'stuck' && step.obstacle === 'review', () => { clicked.current = true; again(); });
   const cardFolder = () => void window.studio.openCardWorktree({ projectId: adoption.projectId, cardId: adoption.cardId }).catch(adoption.fail);
   const joinedFolder = () => void window.studio.openDivergentIntegration(adoption.cardId).catch(adoption.fail);
   const taken = ({ whole, branch: from }: CardMerge) => whole.map(file => t(file.from === 'card' ? 'fromCard' : 'fromBranch', file.path, from));
@@ -139,6 +141,7 @@ export function AdoptionBar({ adoption, language, branch, running, onShowAll, on
       text = t('script'); more = <ScriptForm language={language} first={step.name ?? ''} onSave={name => { clicked.current = true; void adoption.saveScript(name); }} />;
       break;
     case 'confirm': {
+      if (reviews) { text = reviews.text; note = reviews.note; buttons = main(reviews.label, reviews.open); break; }
       warning = adoption.secret && t('secrets', adoption.secret);
       note = [adoption.mergeDiff && t('joined', step.branch), step.script && t('passed', step.script), step.openFiles && ownFiles(t, !!step.script)].filter(Boolean).join(' ');
       const doubt = step.lastRun && ({ stopped: ['stoppedRun', 'halfDone'], elsewhere: ['otherRun', 'onlyHere'] } as const)[step.lastRun];
@@ -193,13 +196,14 @@ export function AdoptionBar({ adoption, language, branch, running, onShowAll, on
       if (files?.length) more = <div className="adoption-more"><ul>{files.slice(0, 8).map(file => <li key={file}><code>{file}</code></li>)}{files.length > 8 && <li>+{files.length - 8}</li>}</ul></div>;
       alert = true; wrong = ['other', 'files', 'qa', 'rerun'].includes(obstacle);
       text = obstacle === 'order' ? t('order', target ?? '') : obstacle === 'agent' ? t('running') : obstacle === 'commit' ? t('uncommitted')
-        : obstacle === 'target' && files?.length ? t('openProjectFiles') : reasonText(reason) ? checks.message(reason) : t('stopped');
-      if (obstacle === 'target') note = t('keepOwn');
+        : obstacle === 'target' && files?.length ? t('openProjectFiles') : reviews ? reviews.text : reasonText(reason) ? checks.message(reason) : t('stopped');
+      note = obstacle === 'target' ? t('keepOwn') : reviews?.note;
+      if (reviews) { buttons = main(reviews.label, reviews.open); break; }
       const solve = obstacle === 'target' && item ? main(t('projectFolder'), () => void window.studio.openResultDirectory(item.projectId).catch(adoption.fail))
         : obstacle === 'files' ? main(t('folder'), cardFolder)
           : obstacle === 'rerun' && onOpenPart ? main(t('rerun'), () => onOpenPart('agent'))
             : obstacle === 'qa' && onOpenPart ? main(t('checks'), () => onOpenPart('test'))
-              : ['rerun', 'qa'].includes(obstacle) && onCard ? main(t('onCard'), () => { adoption.keep(); onCard(); }) : null;
+              : ['rerun', 'qa', 'review'].includes(obstacle) && onCard ? main(t('onCard'), () => { adoption.keep(); onCard(); }) : null;
       buttons = solve ? <>{solve}{other(t('again'), again)}</> : main(t('again'), again);
     }
   }

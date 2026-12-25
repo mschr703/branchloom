@@ -23,9 +23,12 @@ type Props = {
 type Controls = {
   model: ReviewData; toggle: ReactNode; rail: ReactNode;
   open: (id: string) => void; choose: (id: string) => void;
+  /** The card whose reviewers are on screen. */
+  shown?: string;
   role?: string; selected: string[]; taken: (id: string) => boolean;
 };
 const Reviews = createContext<Controls | null>(null);
+export const useReviews = () => useContext(Reviews);
 export const ReviewToggle = () => useContext(Reviews)?.toggle ?? null;
 export const ReviewRail = () => useContext(Reviews)?.rail ?? null;
 
@@ -234,7 +237,7 @@ export function BoardReviews({ model, cards, visible, columns, preferenceId, blo
     {error && !panel && <ReviewError model={model} />}
   </div>;
   const controls = { model, toggle: toggleControl, rail, role: role?.id, selected, taken, choose,
-    open: (cardId: string) => show({ cardId }) };
+    open: (cardId: string) => show({ cardId }), shown: typeof panel === 'object' ? panel.cardId : undefined };
   return <Reviews.Provider value={ready ? controls : null}>
     {children}
     {ready && panel && data && (typeof panel === 'string' || availableCards.has(panel.cardId)) ?

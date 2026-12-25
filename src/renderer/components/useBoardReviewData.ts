@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { BoardReview, BoardReviewer, BoardReviewRequest, BoardReviewState, ReviewDiscipline } from '../../shared/board-reviews';
 import type { RoleScope } from '../../shared/custom-roles';
 import type { DesignReviewMark, ReviewKind } from '../../shared/design-review';
+import type { ProjectSnapshot } from '../../shared/types';
 import type { LanguagePreference } from '../language';
 import { reviewCopy } from './board-review-language';
 import { agentKindName } from './AgentIdentity';
@@ -10,6 +11,8 @@ export type ReviewCard = {
   id: string; title: string; columnId: string; description?: string;
   completedAt?: string | null; archivedAt?: string | null;
   updatedAt?: string; revision?: number;
+  /** What a member handed over last. It needs an approval of its own. */
+  lastResult?: { transferId: string } | null;
 };
 
 type WithoutScope<T> = T extends RoleScope ? Omit<T, keyof RoleScope> : never;
@@ -43,7 +46,9 @@ function useDesignMarks(projectId: string | null, stamp: string) {
 
 export type ReviewData = ReturnType<typeof useBoardReviewData>;
 
-export function useBoardReviewData(scope: RoleScope | null, cards: ReviewCard[], language: LanguagePreference, paused: boolean, editable = true, startsAgents = false) {
+export function useBoardReviewData(scope: RoleScope | null, cards: ReviewCard[], language: LanguagePreference, paused: boolean, editable = true, startsAgents = false,
+  /** The same as `lastResult` for the cards of this device. */
+  results?: ProjectSnapshot['teamResults']) {
   const [snapshot, setSnapshot] = useState<{ scope: RoleScope; state: BoardReviewState }>();
   const [error, setError] = useState(false);
   const [pending, setPending] = useState<Action>();
@@ -55,7 +60,7 @@ export function useBoardReviewData(scope: RoleScope | null, cards: ReviewCard[],
     ? { projectId, ...(team && { team }) } : null, [projectId, team?.workspaceId, team?.expectedMemberId]);
   const stored = snapshot?.scope === identity ? snapshot.state : undefined;
   const data = stored?.canEdit && !editable ? { ...stored, canEdit: false } : stored;
-  const marker = JSON.stringify(cards.map(c => [c.id, c.completedAt, c.archivedAt, c.updatedAt, c.revision]));
+  const marker = JSON.stringify(cards.map(c => [c.id, c.completedAt, c.archivedAt, c.updatedAt, c.revision, (c.lastResult ?? results?.[c.id])?.transferId]));
 
   // Ignore a slow read after a write, and scope every response to the authenticated board.
   const request = useCallback(async (action: Action) => {

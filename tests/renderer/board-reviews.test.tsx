@@ -531,6 +531,31 @@ it('shows every member what the reviewer of a member said, also when nobody plan
   expect(api.mock.calls.filter(([request]) => request.action === 'list').length).toBeGreaterThan(1);
 });
 
+it.each([false, true])('reads the reviews again as soon as a member has handed over something, because that needs its own approval (team=%s)', async team => {
+  const result = (transferId: string) => ({ transferId, runId: 'run', memberId, receivedAt: stamp, decision: null });
+  const Host = ({ transferId }: { transferId?: string }) => {
+    const handedOver = transferId ? result(transferId) : undefined, shown = team ? cards.map(card => ({ ...card, lastResult: handedOver })) : cards;
+    const model = useBoardReviewData(team ? { projectId, team: { workspaceId, expectedMemberId: memberId } } : { projectId }, shown, 'de', false, true, false, handedOver && !team ? { 'card-2': { ...handedOver, memberName: 'Alex' } } : undefined);
+    return <p>{model.data?.reviews.map(item => item.status).join()}</p>;
+  };
+  Object.defineProperty(window, 'studio', { configurable: true, value: { boardReviews: api, designCheck: vi.fn().mockResolvedValue([]) } });
+  const read = () => api.mock.calls.length;
+  await act(async () => root.render(<Host />)); expect(read()).toBe(1);
+  state = { ...state, reviews: [{ ...review('card-2'), status: 'stale' }] };
+  await act(async () => root.render(<Host transferId="first" />)); expect(read()).toBe(2);
+  expect(element('p').textContent).toBe('stale');
+  await act(async () => root.render(<Host transferId="first" />)); expect(read()).toBe(2);
+  await act(async () => root.render(<Host transferId="second" />)); expect(read()).toBe(3);
+});
+
+it('does so on the board of an own team', async () => {
+  await mount();
+  const read = () => api.mock.calls.length, before = read(), shown = (transferId: string) => act(async () => root.render(<BoardView mutate={vi.fn()} snapshot={{ ...snapshot,
+    teamResults: { 'card-2': { transferId, runId: 'run', memberId, memberName: 'Alex', receivedAt: stamp, decision: null } } } as ProjectSnapshot} />));
+  await shown('first'); expect(read()).toBe(before + 1);
+  await shown('first'); expect(read()).toBe(before + 1);
+});
+
 it('starts no review from a paused team project', async () => {
   state.marks = [{ cardId: 'card-0', kind: 'design', state: 'done', verdict: 'fits', points: 0, member: true }];
   await mount(true, false, 'paused');

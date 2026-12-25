@@ -217,7 +217,7 @@ export function BoardView({ snapshot, prompts, onStarterPack, mutate, language =
   const workflowEvidenceKey = JSON.stringify([activeWorkflows.map((item) => [item.id, item.state, item.updatedAt, item.currentStep]), snapshot.sessions.map((item) => [item.id, item.state])]);
   const columns = useMemo(() => [...snapshot.columns].sort((a, b) => a.position - b.position), [snapshot.columns]);
   const reviews = useBoardReviewData({ projectId: snapshot.project.id }, snapshot.cards, language,
-    (snapshot.runPause?.state ?? 'active') !== 'active');
+    (snapshot.runPause?.state ?? 'active') !== 'active', true, false, snapshot.teamResults);
   const references = useMemo(() => new Set(snapshot.references), [snapshot.references]);
   const area = useBoardAreaFilter(snapshot.cards, cardPlanningArea, language);
   const visibleCards = filterBoardCards(snapshot.cards, {

@@ -6,7 +6,7 @@ import type { IntegrationItem } from '../shared/integration-queue';
 import { mayHoldSecrets } from '../shared/worktree-extras';
 
 /** What has to happen before the work of a card can go into the project. */
-export type Obstacle = 'agent' | 'commit' | 'files' | 'target' | 'rerun' | 'qa' | 'order' | 'merge' | 'other';
+export type Obstacle = 'agent' | 'commit' | 'files' | 'target' | 'rerun' | 'qa' | 'review' | 'order' | 'merge' | 'other';
 
 const obstacles: [Obstacle, RegExp][] = [
   ['agent', /läuft noch ein Agent/],
@@ -15,6 +15,7 @@ const obstacles: [Obstacle, RegExp][] = [
   ['target', /eigene Änderungen im Projektordner überschreiben/],
   ['rerun', /latest card run (must finish|is no longer)/],
   ['qa', /browser QA report failed/],
+  ['review', /Öffne die Prüfer der Karte/],
   ['order', /Another card is going into/],
 ];
 export const reasonText = (reason: unknown) => (reason instanceof Error ? reason.message : String(reason ?? ''))

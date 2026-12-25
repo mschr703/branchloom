@@ -93,6 +93,12 @@ Claude Code committet in einem automatischen Lauf meist nicht: Mit [Nur Dateien]
 
 **Reihenfolge und Regeln** darunter gilt für das ganze Projekt: die Liste der vorgemerkten Karten, das Testskript, die Automatik und die Ergebnismappe.
 
+## Wenn die Karte eine Prüfung verlangt
+
+Steht bei den Prüfern der Karte **Vor Abschluss erforderlich**, sagt die Zeile in **Änderungen** vor dem Übernehmen, welche Prüfung fehlt und wer sie macht. **Prüfung öffnen** führt zu den Prüfern dieser Karte. Der Agent kann prüfen und etwas dazu sagen, freigeben muss ein Mensch. Ist alles freigegeben und das Fenster zu, geht das Übernehmen von selbst bis zur letzten Frage weiter.
+
+Eine Freigabe gilt für genau die Arbeit, die dabei vorlag. Macht der Agent danach weiter, schickt ein Mitglied ein neueres Ergebnis oder legt Branchloom offene Dateien erst beim Übernehmen als Commit ab, braucht es eine neue. Ist das Projekt inzwischen weiter, gilt die Freigabe auch für den zusammengeführten Stand, solange Git beides allein zusammenbringt. Nach einem gelösten Konflikt oder einer Änderung von Hand gilt sie dort nicht mehr. Der Test des Projekts bleibt in jedem Fall nötig.
+
 ## Was geprüft wird
 
 Eine Karte mit erfolgreich beendetem oder gestopptem letztem Agentenlauf in ihrem gespeicherten Git-Worktree und Änderungen gegenüber dem Projekt lässt sich vormerken. Offene Dateien werden dabei zum Commit. Die Liste speichert die Reihenfolge, den Zielbranch, Karteninhaltsrevision, Quell- und Ziel-Commit und den aktuellen Zustand in der lokalen SQLite-Datei. Sie gilt projektübergreifend für dasselbe Git-Repository und denselben Zielbranch. Unabhängige Agenten in anderen Karten-Worktrees dürfen weiterarbeiten; ein Agent auf der betroffenen Karte oder im Ziel-Checkout sperrt die Übernahme.
