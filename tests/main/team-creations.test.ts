@@ -70,3 +70,9 @@ it('shares what cards still need, and what a run found out about it', async () =
   await expect(f.ask(f.editor, { action: 'removeNeed', needId })).rejects.toThrow('Das fehlt an der Karte nicht mehr.');
   await expect(f.ask(f.editor, { action: 'reportNeeds', cardId, found: 'all', built: [] })).rejects.toThrow('Der Teamserver hat den Eintrag abgelehnt.');
 });
+
+it('shares a sound of Roblox by its number, so that every device has it', async () => {
+  const f = await fixture(), creationId = randomUUID();
+  await f.ask(f.editor, { action: 'keepCreation', creationId, kind: 'sound', name: 'Explosion', roblox: '9112854440' });
+  expect((await f.ask(f.viewer)).items).toEqual([{ id: creationId, kind: 'sound', name: 'Explosion', roblox: '9112854440', cards: [], by: f.editor.member.displayName, mine: false }]);
+});

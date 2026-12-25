@@ -2,14 +2,14 @@
 
 Manche Dinge macht kein Agent so, wie du sie haben willst: ein Icon, ein Bild, einen Sound, ein 3D-Modell. An der Karte sagst du, was fehlt und wer es macht. Der Agent arbeitet solange mit einem Platzhalter weiter und setzt das Echte ein, sobald es da ist.
 
-Icons kann ein Agent für dich zeichnen, vier Vorschläge auf einmal. Das geht mit Codex und Claude Code. Bilder malt Codex, zwei Vorschläge auf einmal. Beides kostet nur den Verbrauch deines eigenen Kontos. Sounds und 3D-Modelle machst du selbst und wählst die fertige Datei.
+Icons kann ein Agent für dich zeichnen, vier Vorschläge auf einmal. Das geht mit Codex und Claude Code. Bilder malt Codex, zwei Vorschläge auf einmal. Beides kostet nur den Verbrauch deines eigenen Kontos. Sounds für Roblox-Spiele suchst du in der freien Sammlung von Roblox. Andere Sounds und 3D-Modelle machst du selbst und wählst die fertige Datei.
 
 ## Was an einer Karte fehlt
 
 An der Karte steht die Zeile **Material**. Mit dem Plus sagst du, was gebraucht wird, zum Beispiel ein Sound „Explosion“:
 
 - **Mache ich selbst** merkt es unter **Fehlt noch** vor.
-- **Zeichnen lassen** bei Icons und **Malen lassen** bei Bildern führen zu **Design**, **Erstellen**. Was du dort auswählst, hängst du mit einem Klick an die Karte.
+- **Zeichnen lassen** bei Icons, **Malen lassen** bei Bildern und **Bei Roblox suchen** bei Sounds führen zu **Design**, **Erstellen**. Was du dort auswählst, hängst du mit einem Klick an die Karte.
 - **Datei wählen** nimmt eine Datei von deinem Computer.
 
 Der Agent darf trotzdem anfangen. Er baut einen einfachen Platzhalter ein und nennt am Ende die Stelle. Sie steht dann an der Karte. Soll er lieber warten, wähle **Agent wartet, bis es da ist** oder klicke später auf die Sanduhr. Solange startet die Karte nicht, auch nicht aus der Warteschlange.
@@ -47,6 +47,18 @@ Ein Bild verbraucht dein Codex-Limit deutlich schneller als Text, laut OpenAI im
 Codex bekommt dasselbe wie beim Zeichnen von Icons, beim Nachbessern das Bild dazu. Es kann dabei keine Dateien deines Projekts lesen. Auch hier gilt: Es soll nichts von anderen nachmalen, das ist eine Anweisung und kein Filter. Prüfe das Ergebnis.
 
 Vorschläge liegen auf deinem Computer, bis ihre Runde aus den letzten 20 herausfällt oder du sie löschst.
+
+## Einen Sound bei Roblox finden
+
+Der Creator Store von Roblox hat viele freie Geräusche und Musikstücke. Sie sind für Roblox-Spiele gedacht. Für alles andere nimm eine eigene Datei.
+
+1. Wähle unter **Erstellen** die Art **Sound**, schreib zum Beispiel „Explosion“ und klicke auf **Bei Roblox suchen**. Dein Browser öffnet die Suche mit diesen Worten.
+2. Hör dir dort Sounds an und kopiere die Adresse von dem, der passt.
+3. Füge sie in Branchloom ein und klicke auf **In die Sammlung**. Kommst du von einer Karte, hängt der Sound gleich dort. Er heißt so, wie du ihn gesucht hast.
+
+Der Sound bleibt bei Roblox, Branchloom merkt sich nur seine Nummer und lädt nichts herunter. Der Agent bekommt sie als `rbxassetid://…` und baut sie im Spiel ein. Zum Anhören öffnet Branchloom die Seite bei Roblox. Im Team hat jeder denselben Sound, ohne eine Datei zu wählen. Dafür brauchen alle eine App, die das schon kennt.
+
+Branchloom prüft nicht, ob dein Spiel den Sound verwenden darf. Das siehst du auf der Seite bei Roblox und beim Testen in Studio.
 
 ## Die Sammlung
 

@@ -13,6 +13,7 @@ vi.mock('../../src/renderer/team-project-news', async original => { const real =
 const svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9'><circle cx='4' cy='4' r='3'/></svg>";
 const kept = (id: string, more: Partial<Creation> = {}): Creation => ({ id, name: `Münze ${id}`, kind: 'icon', svg, cards: [], mine: true, ...more });
 const file = (id: string, kind: 'picture' | 'sound' | 'model', more: Partial<Creation> = {}): Creation => ({ id, kind, name: `${kind} ${id}`, file: { file: `${id}.bin`, size: 2_400_000, sha256: id }, here: true, cards: [], mine: true, ...more });
+const roblox = (id: string, name: string, more: Partial<Creation> = {}): Creation => ({ id, kind: 'sound', name, roblox: '9112854440', cards: [], mine: true, ...more });
 const need = (id: string, more: Partial<CardNeed> = {}): CardNeed => ({ id, cardId: 'c1', kind: 'icon', name: `Ding ${id}`, wait: false, ...more });
 
 let node: HTMLElement, root: ReturnType<typeof createRoot>, view: CreationsView, unsupported: boolean, refuse: string | undefined, picks: Creation | null, played: string[], stopped: number, bytes: Uint8Array | null;
@@ -36,6 +37,7 @@ const creations = vi.fn(async (call: CreationCall) => {
   if (call.action !== 'read') fails();
   if (call.action === 'keep') view.collection.push(all().find(({ id }) => id === call.creationId)!);
   if (call.action === 'hangCreation') hang(call.creationId, call.cardId, call.on, call.needId);
+  if (call.action === 'addSound') { view.collection.push(roblox('r1', call.name || 'Big Explosion')); if (call.cardId) hang('r1', call.cardId, true, call.needId); }
   return structuredClone(view);
 });
 const addCreationFile = vi.fn(async ({ cardId, needId, creationId }: AddCreationFileCall) => {
@@ -94,17 +96,16 @@ it('notes what somebody makes themselves, with a placeholder unless the agent sh
   const field = node.querySelector<HTMLInputElement>('.card-need-form > input')!;
   expect(document.activeElement).toBe(field);
   expect(button('Mache ich selbst').disabled).toBe(true);
+  await choose('3D-Modell');
+  // Nothing makes or finds a model yet.
+  expect(node.querySelectorAll('.card-need-ways button')).toHaveLength(2);
   await choose('Sound');
-  // An agent only makes icons and pictures.
-  expect([button('Zeichnen lassen'), button('Malen lassen')]).toEqual([undefined, undefined]);
   await type('  Explosion  ');
   await act(async () => { node.querySelector('form')!.requestSubmit(); });
   expect(changes()).toEqual([{ action: 'addNeed', kind: 'sound', name: 'Explosion', wait: false }]);
   expect(node.querySelector('form')).toBeNull();
   expect(document.activeElement).toBe(button('Material hinzufügen'));
   expect(rows()).toEqual(['ExplosionFehlt noch']);
-  expect([button('Erstellen'), button('Datei für „Explosion“ wählen')]).toEqual([undefined, undefined]);
-  expect(button('Datei wählen')).toBeDefined();
   const wait = 'Explosion: Agent warten lassen, bis es da ist';
   expect(button(wait).getAttribute('aria-pressed')).toBe('false');
   await press(wait);
@@ -290,6 +291,86 @@ it('leads to a picture the same way, now or later', async () => {
   expect(button('Datei für „Hafen am Abend“ wählen')).toBeDefined();
 });
 
+it('lets a model only come as a file', async () => {
+  view.needs = [need('n1', { kind: 'model', name: 'Truhe' })];
+  await card({ onCreate: vi.fn() });
+  expect([button('Erstellen'), button('Suchen'), button('Datei für „Truhe“ wählen')]).toEqual([undefined, undefined, undefined]);
+  expect(button('Datei wählen')).toBeDefined();
+});
+
+it('looks for a sound at Roblox and brings it to the card by its address', async () => {
+  const onCreate = vi.fn((aim: CreationAim) => aimCreation(aim)), steps = () => creations.mock.calls.map(([call]) => call).filter(({ action }) => action !== 'read'), link = () => node.querySelector<HTMLInputElement>('.creation-link input')!;
+  await card({ onCreate });
+  await press('Material hinzufügen');
+  await choose('Sound');
+  await type('Explosion');
+  await press('Bei Roblox suchen');
+  expect(changes()).toEqual([{ action: 'addNeed', kind: 'sound', name: 'Explosion', wait: false }]);
+  await press('Suchen');
+  expect(onCreate).toHaveBeenCalledTimes(2);
+
+  // Earlier suggestions are something else.
+  view.rounds = [{ id: 'r', wish: 'Münze', icons: [{ id: 'a', name: 'Münze a', svg }] }]; view.failure = 'Der Agent hat nichts gezeichnet.'; view.paused = true;
+  await studio();
+  expect(node.textContent).not.toContain('angehalten');
+  expect([node.querySelector('.creation-tiles'), node.querySelector('[role="alert"]')]).toEqual([null, null]);
+  expect(node.querySelector('.ideas-ask-tools')!.textContent).not.toContain('Nora');
+  expect(node.querySelector<HTMLTextAreaElement>('.creation-ask textarea')!.value).toBe('Explosion');
+  expect(node.textContent).toContain('Diese Sounds sind nur für Roblox-Spiele gedacht.');
+  expect(named('An die Karte hängen')[0]!.disabled).toBe(true);
+  await press('Bei Roblox suchen');
+  expect(steps()).toEqual([{ projectId: 'p', action: 'searchSounds', words: 'Explosion' }]);
+  expect(document.activeElement).toBe(link());
+
+  picks = null;
+  await press('Datei wählen');
+  expect(addCreationFile).toHaveBeenLastCalledWith({ projectId: 'p', kind: 'sound', cardId: 'c1', needId: 'n1' });
+  await type('https://example.org', link());
+  refuse = 'Das ist kein Link zu einem Sound bei Roblox. Öffne ihn dort und kopiere die Adresse.';
+  await press('An die Karte hängen');
+  expect([node.querySelector('[role="alert"]')!.textContent, link().value]).toEqual(['Das ist kein Link zu einem Sound bei Roblox. Öffne ihn dort und kopiere die Adresse.', 'https://example.org']);
+  await type('https://create.roblox.com/store/asset/9112854440', link());
+  await press('An die Karte hängen');
+  expect(steps().at(-1)).toEqual({ projectId: 'p', action: 'addSound', link: 'https://create.roblox.com/store/asset/9112854440', name: 'Explosion', cardId: 'c1', needId: 'n1' });
+  expect(node.querySelector('.creation-aim')!.textContent).toContain('„Explosion“ hängt jetzt an „Laden bauen“.');
+  expect([link().value, node.querySelector<HTMLTextAreaElement>('.creation-ask textarea')!.value]).toEqual(['', '']);
+  // The next one is no longer for that card.
+  expect(named('In die Sammlung')).toHaveLength(1);
+
+  // It lies at Roblox, so it is there on every device and nobody saves it.
+  await press('„Explosion“ bei Roblox anhören');
+  expect(steps().at(-1)).toEqual({ projectId: 'p', action: 'openSound', creationId: 'r1' });
+  expect(node.querySelector('[data-away]')).toBeNull();
+  await act(async () => { node.querySelector<HTMLButtonElement>('[data-creation="r1"] button')!.click(); });
+  const dialog = node.querySelector('dialog')!;
+  expect(dialog.textContent).toContain('Roblox 9112854440');
+  expect(dialog.querySelector('.creation-play')).toBeNull();
+  expect(dialog.textContent).toContain('Der Agent dieser Karte bekommt die Nummer bei Roblox.');
+  expect([...dialog.querySelectorAll('footer button')].map(item => item.getAttribute('aria-label') ?? item.textContent)).toEqual(['Bei Roblox anhören', 'Aus der Sammlung entfernen']);
+
+  await card();
+  expect(rows()).toEqual(['ExplosionIst da und kommt beim nächsten Lauf ins Projekt']);
+  await press('„Explosion“ bei Roblox anhören');
+  expect(steps().at(-1)).toEqual({ projectId: 'p', action: 'openSound', creationId: 'r1' });
+});
+
+it('takes a sound without a card, or a file instead', async () => {
+  await studio();
+  await choose('Sound');
+  const link = node.querySelector<HTMLInputElement>('.creation-link input')!;
+  await type('9112854440', link);
+  await press('In die Sammlung');
+  expect(creations).toHaveBeenLastCalledWith({ projectId: 'p', action: 'addSound', link: '9112854440' });
+  picks = file('s1', 'sound');
+  await press('Datei wählen');
+  expect(addCreationFile).toHaveBeenLastCalledWith({ projectId: 'p', kind: 'sound' });
+  // Whoever may only look can still listen around.
+  view.may = false;
+  await studio({ key: 'x' });
+  await choose('Sound');
+  expect([node.querySelector('.creation-link'), button('Bei Roblox suchen')]).toEqual([null, expect.anything()]);
+});
+
 it('lists what the project still misses, and serves it from there', async () => {
   view.needs = [need('n1', { cardId: 'c2', name: 'Laterne' }), need('n2', { kind: 'sound', name: 'Wellen' }), need('n3', { creationId: 'k9' }), ...['4', '5', '6', '7'].map(id => need(id))];
   const onOpenCard = vi.fn();
@@ -301,6 +382,8 @@ it('lists what the project still misses, and serves it from there', async () => 
   await act(async () => { node.querySelector<HTMLButtonElement>('.creation-missing li > button')!.click(); });
   expect(onOpenCard).toHaveBeenCalledWith('c2');
   expect(button('„Wellen“ zeichnen lassen')).toBeUndefined();
+  await press('„Wellen“ bei Roblox suchen');
+  expect(node.querySelector<HTMLInputElement>('.creation-kinds :checked')!.getAttribute('aria-label')).toBe('Sound');
   await press('„Laterne“ zeichnen lassen');
   expect(node.querySelector('.creation-aim')!.textContent).toContain('Für „Hafen beleuchten“: Laterne');
   expect(document.activeElement).toBe(node.querySelector('.creation-ask textarea'));

@@ -5,7 +5,7 @@ import { aimCreation, useCreationAim } from '../creation-aim';
 import { creationPhrases } from '../creations-language';
 import { useModalDialog } from '../use-modal-dialog';
 import type { useCreations } from '../use-creations';
-import { CreationThing, SoundButton } from './CreationThing';
+import { CreationThing, ListenButton } from './CreationThing';
 
 const size = (bytes: number) => bytes < 1_000_000 ? `${Math.max(1, Math.round(bytes / 1_000))} KB` : `${(bytes / 1_000_000).toFixed(1)} MB`;
 export interface CardChoice { id: string; title: string; completedAt?: string | null; archivedAt?: string | null }
@@ -39,6 +39,7 @@ export function CreationDetail({ scope, item, may, cards: known, needs, creation
     if (needId && needId === aim?.needId) aimCreation(undefined);
     setQuery(''); search.current?.focus();
   };
+  const listen = () => void run({ action: 'openSound', creationId: item.id });
   const rename = async () => {
     const next = name.replace(/\s+/gu, ' ').trim();
     if (!next || next === item.name || !await run({ action: 'renameCreation', creationId: item.id, name: next })) setName(item.name);
@@ -51,12 +52,12 @@ export function CreationDetail({ scope, item, may, cards: known, needs, creation
 
   return <dialog ref={dialog} className="creation-detail" aria-label={item.name} onCancel={event => { event.preventDefault(); onClose(); }} onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
     <div className="creation-detail-body">
-      <div className="creation-field"><CreationThing scope={scope} item={item} name={item.name} />{item.kind === 'sound' && item.here && <SoundButton scope={scope} item={item} onError={setPlayError} />}</div>
+      <div className="creation-field"><CreationThing scope={scope} item={item} name={item.name} />{!item.roblox && <ListenButton scope={scope} item={item} onOpen={listen} onError={setPlayError} />}</div>
       <div className="creation-about">
         <header>{item.mine ? <input className="creation-name" aria-label={t('Name')} maxLength={CREATION_NAME} value={name} onChange={event => setName(event.target.value)} onBlur={() => void rename()}
           onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) event.currentTarget.blur(); }} /> : <h2 className="creation-name">{item.name}</h2>}
           <button type="button" className="icon-button" aria-label={t('Schließen')} title={t('Schließen')} onClick={onClose}><X size={18} aria-hidden /></button></header>
-        {(item.by || item.file) && <p className="creation-note">{[item.by && t('Von {0}', item.by), item.file && `${item.file.file}, ${size(item.file.size)}`].filter(Boolean).join(' · ')}</p>}
+        {(item.by || item.file || item.roblox) && <p className="creation-note">{[item.by && t('Von {0}', item.by), item.file && `${item.file.file}, ${size(item.file.size)}`, item.roblox && `Roblox ${item.roblox}`].filter(Boolean).join(' · ')}</p>}
         {item.file && !item.here && <p className="creation-note">{item.by ? t('Die Datei liegt auf dem Computer von {0}.', item.by) : t.message('Die Datei liegt auf einem anderen Computer.')} <button type="button" className="text-button" disabled={busy} onClick={() => void add({ creationId: item.id })}>{t('Dieselbe Datei hier wählen')}</button></p>}
         {item.cards.length > 0 && <section aria-label={t('Hängt an')}><h3>{t('Hängt an')}</h3>
           <ul className="creation-cards">{item.cards.map(cardId => { const title = titles.get(cardId) ?? t('Karte {0}', `#${cardId.slice(0, 6)}`); return <li key={cardId}>
@@ -69,10 +70,11 @@ export function CreationDetail({ scope, item, may, cards: known, needs, creation
             onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing && wanted && found[0]) { event.preventDefault(); void hang(found[0].id, true); } }} /></label>
           {found.length ? <ul className="creation-cards-found">{found.map(card => <li key={card.id}><button type="button" disabled={busy} onClick={() => void hang(card.id, true)}>{card.title}</button></li>)}</ul>
             : known && (wanted || !item.cards.length) && <p className="creation-note">{t('Keine offene Karte gefunden.')}</p>}
-          <p className="creation-note">{t('Der Agent dieser Karte bekommt es als Datei.')}</p></section>}
+          <p className="creation-note">{t(item.roblox ? 'Der Agent dieser Karte bekommt die Nummer bei Roblox.' : 'Der Agent dieser Karte bekommt es als Datei.')}</p></section>}
         {(error ?? playError) !== undefined && <p role="alert" className="inline-error">{t.message(error ?? playError)}</p>}
         <footer>
           {onImprove && <button type="button" className="secondary-button" onClick={onImprove}>{t('Nachbessern')}</button>}
+          {item.roblox && <button type="button" className="secondary-button" disabled={busy} onClick={listen}>{t('Bei Roblox anhören')}</button>}
           {item.svg && <span className="creation-files" role="group" aria-label={t('Als Datei speichern')} title={t('Als Datei speichern')}><Download size={15} aria-hidden />
             {(['png', 'svg'] as const).map(format => <button key={format} type="button" className="text-button" disabled={busy} onClick={() => void save(item.id, format)}>{format.toUpperCase()}</button>)}</span>}
           {item.file && item.here && <button type="button" className="secondary-button" disabled={busy} onClick={() => void save(item.id, 'file')}>{t('Als Datei speichern')}</button>}

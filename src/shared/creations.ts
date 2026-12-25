@@ -1,5 +1,6 @@
 import { readIcon } from './icon-svg';
 import type { StyleScope } from './project-style';
+import { isRobloxSound } from './roblox-sound';
 import type { AdvisoryUsage } from './usage';
 
 /** Icons are drawings that an agent can make. The others are files that somebody made. */
@@ -39,6 +40,9 @@ export type Suggestion = Drawing | Painting;
 /** What an agent can make from a few words. */
 export type MadeKind = 'icon' | 'picture';
 export const isMade = (kind: unknown): kind is MadeKind => kind === 'icon' || kind === 'picture';
+/** What „Erstellen“ helps with. A sound is found, not made. */
+export type OfferedKind = MadeKind | 'sound';
+export const isOffered = (kind: unknown): kind is OfferedKind => isMade(kind) || kind === 'sound';
 /** One answer of the agent. It stays on the device of the person who asked. */
 export interface CreationRound {
   id: string;
@@ -59,6 +63,8 @@ export interface Creation {
   /** The drawing of an icon. Missing while the team server could not send it. */
   svg?: string;
   file?: CreationFile;
+  /** The number of a sound that stays at Roblox, instead of a file. */
+  roblox?: string;
   /** The file lies on this device. */
   here?: true;
   /** Cards whose agents get it. */
@@ -104,7 +110,8 @@ export interface CreationsView {
 }
 export type CreationChange =
   | { action: 'keepCreation'; creationId: string; kind: 'icon'; name: string; svg: string }
-  | { action: 'keepCreation'; creationId: string; kind: FileKind; name: string; file: CreationFile }
+  | { action: 'keepCreation'; creationId: string; kind: FileKind; name: string; file: CreationFile; roblox?: undefined }
+  | { action: 'keepCreation'; creationId: string; kind: 'sound'; name: string; roblox: string }
   | { action: 'renameCreation'; creationId: string; name: string }
   | { action: 'removeCreation'; creationId: string }
   /** With `needId` it is what that card was waiting for. */
@@ -122,6 +129,11 @@ export type CreationCall = CreationScope & (
   | { action: 'cancel' }
   | { action: 'forget'; roundId: string }
   | { action: 'keep'; creationId: string }
+  /** Both open a page of Roblox in the browser. */
+  | { action: 'searchSounds'; words: string }
+  | { action: 'openSound'; creationId: string }
+  /** With a card it hangs there right away, with a need it is what was missing. */
+  | { action: 'addSound'; link: string; name?: string; cardId?: string; needId?: string }
   | Exclude<CreationChange, { action: 'keepCreation' }>);
 export type CardMaterialChange = { action: 'hangCreation'; creationId: string; on: boolean; needId?: string } | { action: 'addNeed'; kind: CreationKind; name: string; wait: boolean }
   | Extract<NeedChange, { action: 'changeNeed' | 'removeNeed' }>;
@@ -192,6 +204,13 @@ export function checkedFile(value: unknown, kind: FileKind): CreationFile {
   return { file, size: size!, sha256 };
 }
 
+/** What the project keeps about something that is no drawing. */
+export function checkedSource({ kind, file, roblox }: { kind: FileKind; file?: unknown; roblox?: unknown }): Pick<Creation, 'file' | 'roblox'> {
+  if (roblox === undefined) return { file: checkedFile(file, kind) };
+  if (kind !== 'sound' || !isRobloxSound(roblox)) throw wrong();
+  return { roblox };
+}
+
 function checkedNeed(value: unknown): CardNeed {
   const need = (value ?? {}) as Partial<CardNeed>;
   if (!isCreationId(need.id) || !isCreationId(need.cardId) || !isCreationKind(need.kind) || typeof need.wait !== 'boolean' || need.creationId !== undefined && !isCreationId(need.creationId)
@@ -207,7 +226,7 @@ export function checkedCreations(value: unknown): SharedCreations {
   return { may, items: items.map(item => {
     if (!item || !isCreationId(item.id) || !isCreationKind(item.kind) || typeof item.mine !== 'boolean' || !Array.isArray(item.cards) || item.cards.length > CREATION_LINKS || !item.cards.every(isCreationId)
       || item.by !== undefined && (typeof item.by !== 'string' || item.by.length > 200)) throw wrong();
-    return { id: item.id, kind: item.kind, name: creationLine(item.name, CREATION_NAME), cards: item.cards, ...(item.kind !== 'icon' && { file: checkedFile(item.file, item.kind) }), ...(item.by && { by: item.by }), mine: item.mine };
+    return { id: item.id, kind: item.kind, name: creationLine(item.name, CREATION_NAME), cards: item.cards, ...(item.kind !== 'icon' && checkedSource(item as Creation & { kind: FileKind })), ...(item.by && { by: item.by }), mine: item.mine };
   }), pictures: pictures.map(picture => {
     if (!isCreationId(picture?.id)) throw wrong();
     try { return { id: picture.id, svg: readIcon(picture.svg) }; } catch { throw wrong(); }

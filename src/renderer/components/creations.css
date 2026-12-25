@@ -24,6 +24,10 @@
 }
 .creation-basis button::after { content: ''; position: absolute; inset: -6px; }
 
+.creation-link { display: flex; gap: 8px; margin: 0; }
+:root[data-theme] .creation-link input { flex: 1; min-width: 0; min-height: 36px; margin: 0; padding: 6px 12px; box-sizing: border-box; font-size: 14px; }
+.creation-link button { flex: none; }
+
 .creation-stage { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .creation-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
 .creation-tile {

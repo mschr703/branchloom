@@ -1,15 +1,17 @@
 import type Database from 'better-sqlite3';
-import { checkedFile, CREATION_CARD_GONE, CREATION_GONE, CREATION_LINKS, CREATION_LINKS_FULL, CREATION_NAME, creationLine, CREATIONS_FULL, CREATIONS_MOST, isCreationId, isCreationKind, type Creation, type CreationChange } from '../shared/creations';
+import { checkedSource, CREATION_CARD_GONE, CREATION_GONE, CREATION_LINKS, CREATION_LINKS_FULL, CREATION_NAME, creationLine, CREATIONS_FULL, CREATIONS_MOST, isCreationId, isCreationKind, type Creation, type CreationChange } from '../shared/creations';
 import { readIcon } from '../shared/icon-svg';
 import { fillNeed, openNeedAgain } from './card-needs';
 import type { StudioStore } from './store';
 import { containsKnownCredential } from './team-member-content-scan';
 
 type Store = Pick<StudioStore, 'db'>;
-export type StoredCreation = Pick<Creation, 'id' | 'kind' | 'name' | 'file' | 'cards'> & { memberId: string | null };
-export type CardCreation = Pick<Creation, 'id' | 'kind' | 'name' | 'svg' | 'file'>;
+export type StoredCreation = Pick<Creation, 'id' | 'kind' | 'name' | 'file' | 'roblox' | 'cards'> & { memberId: string | null };
+export type CardCreation = Pick<Creation, 'id' | 'kind' | 'name' | 'svg' | 'file' | 'roblox'>;
 type Row = Pick<Creation, 'id' | 'kind' | 'name'> & { content: string };
 const wrong = () => new Error('Ungültige Sammlung.');
+/** Next to files there is only the number of a sound. */
+const source = (content: string): Pick<Creation, 'file' | 'roblox'> => { const value = JSON.parse(content); return 'roblox' in value ? { roblox: value.roblox } : { file: value }; };
 
 /** The collection belongs to the project. In a team its server keeps it, otherwise this device. */
 export function installCreations(db: Database.Database): void {
@@ -30,7 +32,7 @@ export function projectCreations({ db }: Store, projectId: string): StoredCreati
   for (const { creation_id: id, card_id: cardId } of db.prepare(`SELECT l.creation_id, l.card_id FROM creation_cards l JOIN project_creations p ON p.id = l.creation_id WHERE p.project_id = ? ORDER BY l.rowid`).all(projectId) as { creation_id: string; card_id: string }[])
     cards.set(id, [...cards.get(id) ?? [], cardId]);
   return (db.prepare("SELECT id, kind, name, CASE kind WHEN 'icon' THEN '' ELSE content END AS content, member_id AS memberId FROM project_creations WHERE project_id = ? ORDER BY rowid").all(projectId) as (Row & { memberId: string | null })[])
-    .map(({ id, kind, name, content, memberId }) => ({ id, kind, name, ...(content && { file: JSON.parse(content) }), cards: cards.get(id) ?? [], memberId }));
+    .map(({ id, kind, name, content, memberId }) => ({ id, kind, name, ...(content && source(content)), cards: cards.get(id) ?? [], memberId }));
 }
 
 /** In the order they were asked for. What is no longer there is left out. */
@@ -42,7 +44,7 @@ export function creationPictures({ db }: Store, projectId: string, ids: readonly
 /** What the agent of this card gets. */
 export const cardCreations = ({ db }: Store, cardId: string): CardCreation[] =>
   (db.prepare(`SELECT p.id, p.kind, p.name, p.content FROM creation_cards l JOIN project_creations p ON p.id = l.creation_id JOIN cards c ON c.id = l.card_id AND c.project_id = p.project_id
-    WHERE l.card_id = ? ORDER BY l.rowid`).all(cardId) as Row[]).map(({ content, ...item }) => ({ ...item, ...(item.kind === 'icon' ? { svg: content } : { file: JSON.parse(content) }) }));
+    WHERE l.card_id = ? ORDER BY l.rowid`).all(cardId) as Row[]).map(({ content, ...item }) => ({ ...item, ...(item.kind === 'icon' ? { svg: content } : source(content)) }));
 
 /** Only a click of a person gets here. An agent can draw, never put something into the collection. */
 export function changeCreations({ db }: Store, projectId: string, change: CreationChange, memberId: string | null = null): void {
@@ -51,7 +53,7 @@ export function changeCreations({ db }: Store, projectId: string, change: Creati
     const { creationId } = change, saved = db.prepare('SELECT id, kind, name, content FROM project_creations WHERE id = ? AND project_id = ?').get(creationId, projectId) as Row | undefined;
     if (change.action === 'keepCreation') {
       if (!isCreationKind(change.kind)) throw wrong();
-      const name = safeName(change.name), content = change.kind === 'icon' ? readIcon(change.svg) : JSON.stringify(checkedFile(change.file, change.kind));
+      const name = safeName(change.name), about = change.kind === 'icon' ? undefined : checkedSource(change), content = change.kind === 'icon' ? readIcon(change.svg) : JSON.stringify(about!.file ?? about);
       // An answer that got lost is asked for once more.
       if (saved?.content === content) return;
       if (db.prepare('SELECT 1 FROM project_creations WHERE id = ?').get(creationId)) throw wrong();

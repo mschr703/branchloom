@@ -37,16 +37,17 @@ const cardsFolder = ({ worktreeBase }: Store) => join(dirname(resolve(worktreeBa
 export function startCreations(store: Store, cardId: string, { items, needs = [], used = false }: CardMaterial, kind: AgentPreset['kind'], { look = false, report = null }: { look?: boolean; report?: ReportWay } = {}): StartMaterial {
   if (!items.length && !needs.length && !used) return { part: null, args: [], built: [] };
   if (!UUID.test(cardId)) throw new Error('Diese Karte gibt es nicht.');
-  const here = items.filter(({ svg, path }) => svg !== undefined || Boolean(path)), absent = items.length - here.length;
-  const folder = join(cardsFolder(store), cardId), names = new Set<string>(), files = here.map(({ id, kind: sort, name, svg, png, file, path }) => {
+  const here = items.filter(({ svg, path, roblox }) => svg !== undefined || Boolean(path) || roblox !== undefined), absent = items.length - here.length;
+  const folder = join(cardsFolder(store), cardId), names = new Set<string>(), pieces = here.map(({ id, kind: sort, name, svg, png, file, path, roblox }) => {
+    const place = needs.find(({ creationId }) => creationId === id)?.place;
+    if (roblox) return { name, sort, place, roblox, written: [] };
     const plain = fileName(name, sort);
     let own = plain;
     for (let number = 2; names.has(own); number++) own = `${plain}-${number}`;
     names.add(own);
-    const need = needs.find(({ creationId }) => creationId === id);
     const written: Written[] = svg !== undefined ? [{ file: `${own}.svg`, content: svg }, ...(png ? [{ file: `${own}.png`, content: png }] : [])] : [{ file: `${own}.${fileEnding(file!.file)}`, from: path! }];
-    return { name, sort, place: need?.place, written };
-  });
+    return { name, sort, place, written };
+  }), files = pieces.filter(({ written }) => written.length > 0), sounds = pieces.length > files.length;
   if (!look && files.length) {
     const wanted = files.flatMap(({ written }) => written), kept = new Set(wanted.map(({ file }) => file));
     mkdirSync(folder, { recursive: true });
@@ -57,17 +58,18 @@ export function startCreations(store: Store, cardId: string, { items, needs = []
   const arrived = new Set(here.map(({ id }) => id)), open = needs.filter(({ creationId }) => !creationId || !arrived.has(creationId)), named = new Set(open.map(({ creationId }) => creationId));
   const missing = [...open, ...items.filter(({ id }) => !arrived.has(id) && !named.has(id))].map(item => `- ${kindWords[item.kind]} “${item.name}”${'place' in item && item.place ? `, placeholder so far: ${item.place}` : ''}`);
   const drawn = files.some(({ sort }) => sort === 'icon'), pictures = files.some(({ written }) => written.length > 1);
-  const shown = (count: number): StartPart => ({ id: 'creations', ...(items.length && { count }), ...(files.length && { folder }), ...(files.length > count && { missing: files.length - count }), ...(absent && { absent }), shorter: fewer => shown(Math.min(fewer, count)),
+  const shown = (count: number): StartPart => ({ id: 'creations', ...(items.length && { count }), ...(files.length && { folder }), ...(pieces.length > count && { missing: pieces.length - count }), ...(absent && { absent }), shorter: fewer => shown(Math.min(fewer, count)),
     text: [count > 0 && ['The user chose these for this task:',
-      ...files.slice(0, count).map(({ name, sort, place, written }) => `- ${kindWords[sort]} “${name}”: ${written.map(({ file }) => join(folder, file)).join(' and ')}${place ? `. It takes the place of the placeholder in: ${place}` : ''}`),
-      files.length > count && `(${files.length - count} more are in the same folder.)`,
-      `Copy the ones you need to where this project keeps such files, and use them as they are. Do not redraw, change or replace them, and do not leave a path to that folder in the project.${drawn && pictures ? ` The PNG of an icon has ${ICON_SIDE} × ${ICON_SIDE} pixels and no background.` : ''}`
-      + ' If one cannot be put to use from here, for example because the engine wants an upload first, leave a placeholder and say so at the end.'],
+      ...pieces.slice(0, count).map(({ name, sort, place, roblox, written }) => `- ${kindWords[sort]} “${name}”: ${roblox ? `rbxassetid://${roblox}` : written.map(({ file }) => join(folder, file)).join(' and ')}${place ? `. It takes the place of the placeholder in: ${place}` : ''}`),
+      pieces.length > count && (sounds ? `(${pieces.length - count} more did not fit here. Say so at the end.)` : `(${pieces.length - count} more are in the same folder.)`),
+      files.length > 0 && `Copy the ones you need to where this project keeps such files, and use them as they are. Do not redraw, change or replace them, and do not leave a path to that folder in the project.${drawn && pictures ? ` The PNG of an icon has ${ICON_SIDE} × ${ICON_SIDE} pixels and no background.` : ''}`
+      + ' If one cannot be put to use from here, for example because the engine wants an upload first, leave a placeholder and say so at the end.',
+      sounds && 'A sound with rbxassetid:// stays at Roblox. Use that ID in the game, for example as the SoundId of a Sound. Do not download it or replace it with another one. If this is not a Roblox game, leave a placeholder and say so at the end.'],
     missing.length > 0 && ['Not there yet, a person takes care of it:', ...missing],
     (missing.length > 0 || report) && [`${missing.length ? '' : 'If this task needs an icon, picture, sound or 3D model that nobody has made yet: '}${missing.length ? 'U' : 'u'}se one simple placeholder of your own for each, in one place only and with “placeholder” in its name, so that the real one can take its place later. `
       + `A 3D model gets a plain block in its final size with the front marked. Do not wait for the real one and do not try hard to make it yourself.${missing.length && report ? ' Do the same for anything else of this kind that this task needs.' : ''}`, report && NEED_REPORT[report]]]
       .flatMap(part => part ? [part.filter(Boolean).join('\n')] : []).join('\n\n') });
-  return { part: shown(files.length), args: kind === 'claude' && files.length ? [`--add-dir=${folder}`, `--disallowedTools=Edit(${rulePath(folder)}/**)`] : [],
+  return { part: shown(pieces.length), args: kind === 'claude' && files.length ? [`--add-dir=${folder}`, `--disallowedTools=Edit(${rulePath(folder)}/**)`] : [],
     built: needs.flatMap(({ id, creationId }) => creationId && arrived.has(creationId) ? [{ needId: id, creationId }] : []) };
 }
 

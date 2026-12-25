@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { CREATION_GONE, CREATION_NAME, CREATION_WORDS, creationLine, CREATIONS_AT_ONCE, fileEnding, fitsNeed, NEED_OTHER, needActions, type AddCreationFileCall, type BuiltNeed, type CardCreations, type CardCreationsCall, type CardNeed, type Creation, type CreationCall,
   type CreationChange, type CreationFile, type CreationFileCall, type CreationScope, type CreationsView, type FoundNeed, type MadeKind, type NeedChange, type Suggestion } from '../shared/creations';
+import { robloxPage, robloxSearch, soundInLink } from '../shared/roblox-sound';
 import { ICON_SIDE, readIcon } from '../shared/icon-svg';
 import { styleBrief } from '../shared/project-style';
 import type { AgentPreset } from '../shared/types';
@@ -34,6 +35,8 @@ export interface CreationParts {
   raster(svg: string, side: number): Promise<Buffer>;
   execute?: PlannerExecutor;
   paint?: PictureExecutor;
+  /** Opens a page in the browser of the person. */
+  browse?(url: string): Promise<void>;
   /** A card of this device may be free to start now. */
   changed?(projectId: string): void;
 }
@@ -42,7 +45,7 @@ type Change = CreationChange | NeedChange;
 type Asking = { stop: AbortController; kind: MadeKind; wish: string; change?: string };
 
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
-const DRAWING = 'Der Agent zeichnet gerade.', OLDER = 'Der Teamserver kennt diese Sammlung noch nicht. Speichere es so lange als Datei.', ELSEWHERE = 'Die Datei liegt auf einem anderen Computer.', DENIED = 'Dafür fehlt dir das Recht in diesem Projekt.';
+const DRAWING = 'Der Agent zeichnet gerade.', OLDER = 'Der Teamserver kennt diese Sammlung noch nicht. Speichere es so lange als Datei.', NO_SOUND = 'Das ist kein Link zu einem Sound bei Roblox. Öffne ihn dort und kopiere die Adresse.', ELSEWHERE = 'Die Datei liegt auf einem anderen Computer.', DENIED = 'Dafür fehlt dir das Recht in diesem Projekt.';
 /** So many of the newest icons show the agent what a new one has to go with, as long as they are short. */
 const SET = 2, SET_LENGTH = 5_000;
 const isNeed = (change: Change): change is NeedChange => (needActions as readonly string[]).includes(change.action);
@@ -165,6 +168,14 @@ export class CreationService {
         if (!shared.collection.some(item => item.id === id)) await this.take(scope, shared, id, name, { kind: 'picture', file, bytes: await readFile(this.lies(scope, id, file)) });
         return this.view(scope, await this.shared(scope));
       }
+      case 'searchSounds': await this.parts.browse?.(robloxSearch(this.said(call.words))); return this.view(scope, shared);
+      case 'openSound': {
+        const sound = shared.collection.find(({ id }) => id === call.creationId)?.roblox;
+        if (!sound) throw new Error(CREATION_GONE);
+        await this.parts.browse?.(robloxPage(sound));
+        return this.view(scope, shared);
+      }
+      case 'addSound': return this.view(scope, await this.addSound(scope, shared, call));
       case 'renameCreation': return this.view(scope, await this.change(scope, shared, { action: call.action, creationId: call.creationId, name: call.name }));
       case 'removeCreation': return this.view(scope, await this.change(scope, shared, { action: call.action, creationId: call.creationId }));
       case 'hangCreation': return this.view(scope, await this.change(scope, shared, { action: call.action, creationId: call.creationId, cardId: call.cardId, on: call.on, ...(call.needId !== undefined && { needId: call.needId }) }));
@@ -190,11 +201,16 @@ export class CreationService {
     return making;
   }
 
+  private said(words: unknown): string {
+    const said = (() => { try { return creationLine(words, CREATION_WORDS); } catch { throw new Error('Schreib zuerst, was du brauchst.'); } })();
+    assertSafeModelContext([{ field: 'Wunsch', text: said }]);
+    return said;
+  }
+
   private draw(scope: CreationScope, shared: Shared, { kind: wanted = 'icon', words, basis, language }: { kind?: MadeKind; words: string; basis?: string; language: string }): void {
     const { store, execute, paint } = this.parts, key = keyOf(scope);
     if (this.asking.has(key)) throw new Error(DRAWING);
-    const said = (() => { try { return creationLine(words, CREATION_WORDS); } catch { throw new Error('Schreib zuerst, was du brauchst.'); } })();
-    assertSafeModelContext([{ field: 'Wunsch', text: said }]);
+    const said = this.said(words);
     if (shared.paused) throw new Error(PROJECT_PAUSE_MESSAGE);
     const from = basis === undefined ? undefined : this.drawing(scope, shared, String(basis)), kind = from ? from.file ? 'picture' : 'icon' : wanted === 'picture' ? wanted : 'icon', path = from?.file && this.lies(scope, from.id, from.file);
     const { settings } = conversationProfile(store, { role: kind === 'picture' ? kind : 'create', projectId: scope.projectId, team: scope.team }), agent = settings.agentId ? store.agent(settings.agentId) : null;
@@ -240,7 +256,7 @@ export class CreationService {
     // An older team server has no collection, so nothing can hang on the card.
     const shared = await this.parts.remote.teamCreations(place, { ...place, action: 'creations', pictures: [] }).catch(() => null);
     const hung = shared ? (await this.withPictures(scope, shared.items)).filter(({ cards }) => cards.includes(cardId)) : [], items = [], needs = (shared?.needs ?? []).filter(need => need.cardId === cardId);
-    for (const { id, kind: sort, name, svg, file } of hung) items.push({ id, kind: sort, name, ...(file ? { file, path: this.files.path(scope, id, file) } : svg && { svg, png: await this.picture(scope, id, svg) }) });
+    for (const { id, kind: sort, name, svg, file, roblox } of hung) items.push({ id, kind: sort, name, ...(roblox ? { roblox } : file ? { file, path: this.files.path(scope, id, file) } : svg && { svg, png: await this.picture(scope, id, svg) }) });
     const report = asks && shared?.needs && leavesFinalMessage(kind, 'one-shot') ? 'message' as const : null;
     return { ...startCreations(this.parts.store, cardId, { items, needs, used: Boolean(report && (shared!.items.length || shared!.needs!.length)) }, kind, { look, report }), waits: needs.filter(({ wait, creationId }) => wait && !creationId).map(({ name }) => name) };
   }
@@ -270,6 +286,19 @@ export class CreationService {
     const item = (this.known.get(keyOf(scope)) ?? await this.shared(scope)).collection.find(({ id }) => id === call.creationId) ?? (await this.shared(scope)).collection.find(({ id }) => id === call.creationId);
     const path = item?.file && this.files.path(scope, item.id, item.file), type = item?.file && types[fileEnding(item.file.file)];
     return path && type ? { type, bytes: await readFile(path) } : null;
+  }
+
+  /** The same sound is there only once, however often it is wanted. */
+  private async addSound(scope: CreationScope, shared: Shared, { link, name, cardId, needId }: { link: string; name?: string; cardId?: string; needId?: string }): Promise<Shared> {
+    const sound = soundInLink(String(link));
+    if (!sound) throw new Error(NO_SOUND);
+    const kept = shared.collection.find(({ roblox }) => roblox === sound.id), creationId = kept?.id ?? randomUUID();
+    if (!kept) shared = await this.change(scope, shared, { action: 'keepCreation', creationId, kind: 'sound', name: clip(name?.trim() || sound.name || `Sound ${sound.id}`, CREATION_NAME), roblox: sound.id });
+    if (cardId === undefined) return shared;
+    try { return await this.change(scope, shared, { action: 'hangCreation', creationId, cardId, on: true, ...(needId !== undefined && { needId }) }); } catch (reason) {
+      if (!kept) await this.change(scope, shared, { action: 'removeCreation', creationId }).catch(() => {});
+      throw reason;
+    }
   }
 
   /** The project learns what it is, the file itself stays on this device. */
