@@ -1,0 +1,11 @@
+/* The one text on the page that is meant to be read as a whole, so it is a little larger than what surrounds it. */
+.run-explanation { max-width: 68ch; }
+.project-result-content .run-explanation p { margin: 0; color: var(--text); font-size: 15.5px; line-height: 1.6; overflow-wrap: anywhere; text-wrap: pretty; }
+.run-explanation h5 { margin: 14px 0 2px; color: var(--muted); font-size: 13px; font-weight: 560; }
+.project-result-content .run-explanation .result-quiet { margin-top: 14px; color: var(--muted); font-size: 13px; }
+.project-result-content .run-explanation .run-explanation-waits { display: flex; gap: 10px; color: var(--soft); font-size: 14px; }
+.run-explanation-waits > .result-agent-working { margin-top: 4px; }
+.run-explanation > .text-button { margin: 4px 0 0 -8px; }
+.run-explanation-again { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.run-explanation-again select { min-height: 36px; max-width: 220px; font-size: 13px; }
+@media (prefers-reduced-motion: reduce) { .run-explanation .result-agent-working { animation: none; } }

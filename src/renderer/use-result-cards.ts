@@ -9,6 +9,7 @@ import { historyAccessDenied, type TeamHistory } from './team-changelog';
 import { useDeviceRuns } from './useDeviceRuns';
 import { useResultPictures, type RunPictures } from './use-result-pictures';
 import { useRunResults } from './use-run-results';
+import type { ExplanationTarget } from './use-run-explanation';
 
 export interface ResultCardSource extends ActivitySource {
   /** Changes with every refresh of the page. */
@@ -26,6 +27,8 @@ export interface ResultCard {
   teamRecord?: TeamRunRecord;
   /** Only on the computer where the run worked, and only what was really photographed. */
   pictures?: RunPictures;
+  /** What an agent can put into plain words. Missing where this person may not read the report of a member. */
+  explains?: ExplanationTarget;
 }
 
 /** A card that a person marked as done without any run. */
@@ -112,7 +115,10 @@ export function useResultCards(props: ResultCardSource, picked: string | null) {
       integration: item.source === 'local' ? queue?.find(entry => entry.cardId === item.cardId) : undefined,
       teamAdopted: shared?.some(entry => entry.revision), teamCheckFailed: shared?.find(entry => !entry.revision)?.tone === 'failed',
       ...(received && received.runId === item.runId && { handedOver: { ...received, mine: !!teamHistory?.decidesResults } }) };
-    return { row, facts, stage: resultStage(facts), teamRecord, pictures: pictures.get(item.cardId), completedAt: (remote ? visible : cards).get(item.cardId)?.completedAt };
+    const runId = remote ? item.runId : item.sessionId ?? item.runId, team = remote?.expectedMemberId ? { workspaceId: remote.workspaceId, memberId: remote.expectedMemberId } : undefined;
+    const explains = !runId || item.state === 'update' || teamRecord === 'reportRights' || !!remote !== !!team || typeof window.studio.runExplanation !== 'function' ? undefined
+      : { projectId, cardId: item.cardId, runId, ...(team && { team, revision: visible.get(item.cardId)?.revision }) };
+    return { row, facts, stage: resultStage(facts), teamRecord, explains, pictures: pictures.get(item.cardId), completedAt: (remote ? visible : cards).get(item.cardId)?.completedAt };
   });
   const onBoard = remote ? [...visible.values()] : [...cards.values()].filter(card => card.projectId === projectId && !card.archivedAt);
   const byHand = foreign ? [] : onBoard.flatMap(({ id, title, completedAt }): CompletedCard[] => completedAt && !seen.has(id) ? [{ id, title, completedAt }] : []);

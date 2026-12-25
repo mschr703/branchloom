@@ -114,6 +114,7 @@ import { installReviewComments } from './diff-review';
 import { criteriaCounts, installCardAcceptance } from './card-acceptance';
 import { installCardFeedback } from './card-feedback';
 import { installResultPictures } from './result-pictures';
+import { installRunExplanations } from './saved-explanations';
 import { installCriteriaProposals } from './criteria-proposals';
 import { installFeedbackRounds } from './feedback-rounds';
 import { heldManagerCards, installManagerActions, managerCards, managerGaps } from './manager-action-store';
@@ -406,6 +407,7 @@ export class StudioStore {
     installFeedbackRounds(this.db);
     installCardFeedback(this.db);
     installResultPictures(this.db);
+    installRunExplanations(this.db);
     installCriteriaProposals(this.db);
     installManagerWatch(this.db);
     installManagerActions(this.db);

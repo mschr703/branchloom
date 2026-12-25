@@ -16,12 +16,15 @@ import { ResultStageIcon } from './ResultStageIcon';
 import { heldRunLabel } from './UsageLimit';
 import { daySentence, periodText, reasonText, resultDayText, sectionText } from './result-day-language';
 import { resultReviewText } from './result-review-language';
+import { explanationText } from './run-explanation-language';
 import { useCardTest, type CardTestResult } from './use-card-test';
 import './result-day.css';
 
 export interface ResultDayActions {
   /** Shows everything about this card, with the adoption already open if that was the click. */
   onOpen: (cardId: string, adopt?: boolean) => void;
+  /** Shows the same and asks an agent right away to put it into plain words. */
+  onExplain: (cardId: string) => void;
   /** With a request the card opens at exactly this one. */
   onOpenCard: (cardId: string, requestId?: string) => void;
   onQuestion?: (id: string) => void;
@@ -92,7 +95,7 @@ function Question({ id, at, item, language, actions }: { id: string; at: string;
 /** Something is left to do here, by this person or by somebody else in the team. */
 function Waiting({ entry: { id, group, at, outcome }, card, stage, projectId, language, actions }: { entry: DayEntry; card: ResultCard; stage: ResultStage; projectId: string } & Shared) {
   const { item, report } = card.row;
-  const t = resultDayText(language), test = useCardTest(card, projectId);
+  const t = resultDayText(language), explain = explanationText(language), test = useCardTest(card, projectId);
   // After a failed test the first step is a look, not the adoption.
   const adopt = group === 'needs' && actions.mayAdopt && !(test?.current && test.state === 'failed') && canAdopt(card.facts, stage);
   // The card holds the comparison and the test of what a member handed over.
@@ -110,15 +113,16 @@ function Waiting({ entry: { id, group, at, outcome }, card, stage, projectId, la
       {outcome.open.length > 0 && <div className="result-day-open"><b>{t('open')}</b><OutcomeList lines={outcome.open} limit={3} /></div>}
       {asks && <p className="result-day-asked"><bdi>{outcome.question}</bdi></p>}
       <p className="result-day-state"><span>{asks ? <CircleHelp size={16} aria-hidden /> : <ResultStageIcon stage={stage} />}{asks ? t('asksTeam') : stageReason(card, language)}</span><Proofs card={card} test={test} language={language} /></p>
-      <div className="result-day-actions">
-        {(adopt || received) && <button type="button" className="primary-button" aria-description={item.cardTitle}
-          onClick={() => received ? actions.onOpenCard(id, received.transferId) : actions.onOpen(id, true)}>{t('adopt')}</button>}
-        <button type="button" className="secondary-button" aria-description={item.cardTitle} onClick={() => actions.onOpen(id)}>{t('view')}</button>
-        {actions.onRevise && actions.mayRevise(item) && <button type="button" className="text-button" aria-description={item.cardTitle} onClick={() => actions.onRevise!(item)}>
-          {t(broken ? 'message' : 'revise')}</button>}
-      </div>
     </div>
     <Pictures card={card} language={language} open={() => actions.onOpen(id)} />
+    <div className="result-day-actions">
+      {(adopt || received) && <button type="button" className="primary-button" aria-description={item.cardTitle}
+        onClick={() => received ? actions.onOpenCard(id, received.transferId) : actions.onOpen(id, true)}>{t('adopt')}</button>}
+      <button type="button" className="secondary-button" aria-description={item.cardTitle} onClick={() => actions.onOpen(id)}>{t('view')}</button>
+      {card.explains && <button type="button" className="text-button" title={explain('cost')} aria-description={`${item.cardTitle}. ${explain('cost')}`} onClick={() => actions.onExplain(id)}>{explain('explain')}</button>}
+      {actions.onRevise && actions.mayRevise(item) && <button type="button" className="text-button" aria-description={item.cardTitle} onClick={() => actions.onRevise!(item)}>
+        {t(broken ? 'message' : 'revise')}</button>}
+    </div>
   </article>;
 }
 

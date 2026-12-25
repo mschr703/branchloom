@@ -20,7 +20,8 @@ const MAX_PLANNER_OUTPUT = 200_000;
 export interface PlannerInvocation { executable: string; args: string[]; cwd: string; outputPath: string; stdin?: string;
   /** Set for Claude Code, which reads and reports in a form of its own. `patient`: the chosen level takes longer. */ claude?: { patient: boolean };
   /** A long answer, which takes longer at every level. */ patient?: true;
-  /** Files in `cwd` that Claude Code gets with the question. Codex has them in its arguments. */ pictures?: readonly string[] }
+  /** Files in `cwd` that Claude Code gets with the question. Codex has them in its arguments. */ pictures?: readonly string[];
+  /** The person no longer wants the answer. */ signal?: AbortSignal }
 export type PlannerExecutor = (invocation: PlannerInvocation) => Promise<void>;
 
 /** No shell, no inherited project MCP configuration, and a hard timeout. The answer comes in a file, events are only read for their token count. */
@@ -34,6 +35,7 @@ export const executePlanner: PlannerExecutor = (invocation) => invocation.claude
     windowsHide: true,
     shell: false,
     stdio: ['pipe', 'pipe', 'ignore'],
+    signal: invocation.signal,
   });
   const finish = (code: number | string | null) => {
     call.end(code === 0, events.tokenUsage());

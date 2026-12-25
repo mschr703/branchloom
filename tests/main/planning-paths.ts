@@ -12,6 +12,7 @@ import { GuidedDevEnvironment } from '../../src/main/guided-dev-environment';
 import { discussIdea, discussIdeaSelection, previewIdeaSelection, saveIdea } from '../../src/main/ideas';
 import { discussProject } from '../../src/main/project-chat';
 import { projectChatSettings } from '../../src/main/project-chat-recipient';
+import { explain } from '../../src/main/run-explanation';
 import { StudioStore } from '../../src/main/store';
 import { discussTaskDraft } from '../../src/main/task-draft';
 import { createTeamManagerBrief } from '../../src/main/team-manager-brief';
@@ -82,6 +83,7 @@ export const planningPaths: Record<string, (f: Fixture, execute: PlannerExecutor
     const round = { id: randomUUID(), scope: { projectId }, startedAt: '', spokenMs: 2_000, ended: true, interrupted: false, readerId: agentId, language: 'de', waiting: 0, pieces: [{ id: 1, at: 0, until: 2_000, text: 'Das Menü ist zu klein.' }], pictures: [] };
     return askForCards({ round, project: ownBoard(store, projectId, round), agent: store.agent(agentId), settings: { model, effort }, pictures: [] }, execute);
   },
+  'run-explanation.ts': async ({ store, agentId, model, effort }, execute) => explain([{ source: 'report', work: true, value: { new: 'Das Menü ist größer.' } }], store.agent(agentId), { model, effort }, 'de', execute),
   'team-manager-brief.ts': shared(({ store, scope }, execute) => createTeamManagerBrief(store, scope, execute)),
   'team-manager-relations.ts': shared(({ store, scope, workspaceId, agentId, revision }, execute) => suggestManagerRelations(store, { ...scope, workspaceId, expectedManagerId: agentId, expectedManagerRevision: revision }, execute)),
   'team-manager-replies.ts': shared(({ store, scope }, execute) => requestTeamManagerReply(store, { ...scope, mutationId: randomUUID(), question: 'Was fehlt noch?',

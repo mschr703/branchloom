@@ -135,7 +135,7 @@ export interface UsageSession {
   reportedCost?: number;
 }
 
-export const modelCallPurposes = ['manager', 'planning', 'ideas', 'whiteboard', 'design', 'review', 'other'] as const;
+export const modelCallPurposes = ['manager', 'planning', 'ideas', 'whiteboard', 'design', 'review', 'results', 'other'] as const;
 export type ModelCallPurpose = typeof modelCallPurposes[number];
 
 /** One question to a model outside of agent runs, such as a reply of the manager. Never part of a run or of its figures. */

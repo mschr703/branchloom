@@ -48,7 +48,7 @@ Die Laufzeit ist die Summe der belegten Zeitintervalle; parallele Läufe zählen
 
 ### Manager und Hintergrund
 
-Hier stehen einzelne Fragen an ein Modell, die zu keinem Agentenlauf gehören: Antworten des Managers, Planung, Ideenraum, Whiteboard, Design und Prüfungen. Sie sind in keiner anderen Zahl enthalten. Der gewählte Balken gilt auch hier. Solange du Läufe filterst, blendet die Ansicht den Abschnitt aus, weil diese Fragen weder Karte noch Agent haben. Gezählt wird auf dem Gerät, auf dem der Aufruf lief, also auch dann, wenn dieses Gerät für ein Teammitglied antwortet. Das Team sieht diese Zahlen nicht. Gespeichert werden Zweck, Zeit, Dauer, Erfolg und Token für 170 Tage, keine Frage und keine Antwort. Aufrufe ohne Codex erscheinen hier nicht.
+Hier stehen einzelne Fragen an ein Modell, die zu keinem Agentenlauf gehören: Antworten des Managers, Planung, Ideenraum, Whiteboard, Design, Prüfungen und [Erklärungen zu Ergebnissen](RESULTS.md#erklär-mir-das). Sie sind in keiner anderen Zahl enthalten. Der gewählte Balken gilt auch hier. Solange du Läufe filterst, blendet die Ansicht den Abschnitt aus, weil diese Fragen weder Karte noch Agent haben. Gezählt wird auf dem Gerät, auf dem der Aufruf lief, also auch dann, wenn dieses Gerät für ein Teammitglied antwortet. Das Team sieht diese Zahlen nicht. Gespeichert werden Zweck, Zeit, Dauer, Erfolg und Token für 170 Tage, keine Frage und keine Antwort. Aufrufe ohne Codex erscheinen hier nicht.
 
 **So wird gezählt** am Ende nennt für jede Zahl, auf wie vielen Läufen sie beruht und was fehlt. Es werden nur Metadaten und keine Protokolltexte geladen. Eigene Befehle im Terminal, externe CLI-Läufe und nicht gespeicherte Vorgänge sind nicht enthalten.
 

@@ -33,6 +33,19 @@ Gibt es zu einer Karte echte Bilder, stehen sie klein am Rand: unter **Ergebniss
 
 Dieselbe Ansicht heißt nicht derselbe Blickwinkel. Der Agent kann im Spiel an einer anderen Stelle gestanden haben. Bilder bleiben auf dem Gerät, das sie gemacht hat, auch in einem Teamprojekt.
 
+### Erklär mir das
+
+**Erklär mir das** sagt in einfachen Worten, was der Agent gemacht hat und warum. Der Knopf steht an den Karten, die auf dich warten, und bei jedem geöffneten Ergebnis, auch bei einem abgebrochenen Lauf.
+
+- Erst der Klick fragt einen Agenten. Das verbraucht einmal Tokens und zählt unter [Verlauf und Nutzung](ACTIVITY.md#manager-und-hintergrund) als **Erklärungen**. Danach bleibt der Text auf diesem Gerät gespeichert, auch nach einem Neustart.
+- Der Agent bekommt den Auftrag der Karte, deine Nachrichten an sie, den Bericht, die Änderungen und den gespeicherten Schluss eines Roblox-Tests. Er hat keine Werkzeuge und ändert nichts. Text mit erkannten Zugangsdaten bleibt weg.
+- Jeder Satz muss sich auf eine dieser Quellen stützen, sonst nimmt Branchloom die Antwort nicht an. Unter dem Text steht, woraus er geschrieben ist. Ob ein Satz die Quelle richtig wiedergibt, kann Branchloom nicht prüfen.
+- Hat niemand einen Grund aufgeschrieben, steht das da. Ohne Bericht und ohne Änderungen fragt Branchloom keinen Agenten.
+- Es erklärt der Agent aus den Workflow-Einstellungen, sonst der erste eingeschaltete mit Claude Code oder Codex. Ist dessen Nutzungslimit erreicht, kannst du einen anderen wählen.
+- **Abbrechen** stoppt den Agenten. Es bleibt kein halber Text stehen.
+
+Im Team schreibt jeder seine Erklärung mit dem eigenen Agenten. Sie bleibt auf dem eigenen Gerät. Zum Lauf eines anderen Mitglieds liest der Agent nur, was du auch selbst sehen darfst.
+
 ### Eine Karte ansehen
 
 **Ansehen** öffnet die Karte mit Bildern, allen Neuerungen und dem, was offen ist. **Zurück** führt an dieselbe Stelle. **Ändern lassen** öffnet den Chat des Laufs neben der Seite. Von selbst öffnet sich der Chat nicht.

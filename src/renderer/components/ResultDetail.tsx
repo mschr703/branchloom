@@ -5,6 +5,7 @@ import type { LanguagePreference } from '../language';
 import { canAdopt, cardOutcome, changedFiles, type ResultStage } from '../result-review';
 import { formatUsageDuration, runCost } from '../usage-data';
 import type { ResultCard } from '../use-result-cards';
+import { useRunExplanation } from '../use-run-explanation';
 import { displayDuration } from './activity-language';
 import { feedCopy } from './agent-feed-copy';
 import { GitUpload } from './GitUpload';
@@ -17,6 +18,7 @@ import { resultDayText } from './result-day-language';
 import { countText, resultReviewText } from './result-review-language';
 import { ResultStageIcon } from './ResultStageIcon';
 import { ReviewDiffPanel } from './ReviewDiffPanel';
+import { ExplainButton, RunExplanation } from './RunExplanation';
 import { TakeBack } from './TakeBack';
 import { TakeBackButton } from './TakeBackButton';
 import { TeamRunReport } from './TeamRunReport';
@@ -55,10 +57,12 @@ const handoffText = /^[\s#*_-]*handoff/i;
 
 /** One run in full. First what is new and what is missing in the words of the agent, then only the steps that are possible now.
  * Git, code and numbers wait behind one click. */
-export function ResultDetail({ card, projectId, language, actions, adopting = false, children, headingRef }: {
+export function ResultDetail({ card, projectId, language, actions, adopting = false, explaining = false, children, headingRef }: {
   card: ResultCard; projectId: string; language: LanguagePreference; actions: ResultDetailActions;
   /** The person already chose to adopt before this opened. */
   adopting?: boolean;
+  /** The click that opened this was already the question to an agent. */
+  explaining?: boolean;
   /** Records that need the whole history, such as the check and an earlier run. */
   children: (test: CardTestResult | null | undefined) => ReactNode; headingRef?: Ref<HTMLHeadingElement>;
 }) {
@@ -71,6 +75,7 @@ export function ResultDetail({ card, projectId, language, actions, adopting = fa
   const inProject = actions.canAdopt && item.source === 'local' && facts.integration?.state === 'integrated' && stage === 'adopted';
   // Without its folder a card cannot be adopted the usual way, but what was taken back can still come back.
   const offered = actions.canAdopt && item.source === 'local' && !session?.worktreePath && (stage === 'local' || stage === 'closed');
+  const explained = useRunExplanation(card.explains, language, explaining), [folded, setFolded] = useState(false), explainButton = useRef<HTMLButtonElement>(null);
   const [comparing, setComparing] = useState(false);
   const [details, setDetails] = useState(detailsOpen);
   const title = useId(), adoptButton = useRef<HTMLButtonElement>(null), takeBackButton = useRef<HTMLButtonElement>(null);
@@ -108,6 +113,7 @@ export function ResultDetail({ card, projectId, language, actions, adopting = fa
       {adoptable && !adoption && !taking && <button type="button" className="primary-button" ref={adoptButton} onClick={() => setAdoption('open')}><GitMerge size={16} aria-hidden />{t('adopt')}</button>}
       {actions.onPreview && <button type="button" className="secondary-button" onClick={actions.onPreview}>
         <PanelsTopLeft size={16} aria-hidden />{t('preview')}</button>}
+      {card.explains && <ExplainButton state={explained} open={explained.there && !folded} onOpen={open => setFolded(!open)} language={language} cardTitle={item.cardTitle} buttonRef={explainButton} />}
       {actions.onCheck && <button className="text-button result-check" type="button" onClick={actions.onCheck} aria-description={item.cardTitle}>
         <FileText size={16} aria-hidden />{f('checks')}</button>}
       {actions.onRevise && <button type="button" className="text-button result-revise" aria-description={item.cardTitle} onClick={actions.onRevise}>
@@ -119,6 +125,7 @@ export function ResultDetail({ card, projectId, language, actions, adopting = fa
     {adoption && <ResultAdoption projectId={projectId} cardId={item.cardId} language={language} showCode={details} onCard={actions.onWorktree && (() => actions.onWorktree!())} onDraft={actions.onWorktree}
       onCancel={() => { flushSync(() => setAdoption(null)); adoptButton.current?.focus(); }} onAdopted={() => { setAdoption('done'); actions.onAdopted(); }} />}
     {(adoption === 'done' || taking === 'taken') && <GitUpload scope={{ projectId }} fresh />}
+    {explained.there && !folded && <RunExplanation state={explained} language={language} onLeave={() => explainButton.current?.focus()} />}
     {pictures && <RunPictures pictures={pictures} language={language} />}
     {outcome.points.length > 0 && <section>
       <h4>{d('news')}<span>{d('according', item.agentName)}</span></h4>

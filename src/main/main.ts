@@ -54,6 +54,7 @@ import { VisualCheckService } from './visual-check-service';
 import { PagePictures } from './page-pictures';
 import { cardQaReports, cardQaScreenshot, listProjectQaCaptures, runCardQa, runCardQaBatch } from './card-qa';
 import { keepStudioPictures, resultPicture, resultPictures } from './result-pictures';
+import { RunExplanations } from './run-explanation';
 import { closeTeamReviewRoom, createTeamReviewInvite, createTeamReviewRoom, resolveTeamReviewInvite, revokeTeamReviewInvite, teamReviewComments, teamReviewImage, teamReviewInvites, teamReviewRevision, teamReviewRooms } from './team-review';
 import { TeamReviewHttp } from './team-review-http';
 import { createTeamBoardInvite, resolveTeamBoardInvite, revokeTeamBoardInvite, teamBoardCardComments, teamBoardComments, teamBoardInvites } from './team-board';
@@ -2790,6 +2791,8 @@ function installIpc(): void {
   bind('runCardQa', (input: Parameters<StudioAPI['runCardQa']>[0]) => runCardQa(db, input));
   bind('runCardQaBatch', (input: Parameters<StudioAPI['runCardQaBatch']>[0]) => runCardQaBatch(db, input));
   bind('cardQaScreenshot', (input: Parameters<StudioAPI['cardQaScreenshot']>[0]) => cardQaScreenshot(db, input));
+  const explanations = new RunExplanations({ store: db, remote: teamRemoteClient, ownDiff: target => previewOwnResultDiff(teamRemoteClient, teamMemberDevice.deviceId(), db.worktreeBase, target) });
+  bind('runExplanation', (input: Parameters<StudioAPI['runExplanation']>[0]) => explanations.handle(input));
   bind('resultPictures', (input: Parameters<StudioAPI['resultPictures']>[0]) => resultPictures(db, input));
   bind('resultPicture', (input: Parameters<StudioAPI['resultPicture']>[0]) => resultPicture(db, input, smallerPicture));
   bind('listProjectQaCaptures', (projectId: string) => listProjectQaCaptures(db, projectId));

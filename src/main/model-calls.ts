@@ -13,6 +13,7 @@ const purposes: Record<string, ModelCallPurpose> = {
   brainstormIdeas: 'ideas', discussIdea: 'ideas', discussIdeaSelection: 'ideas',
   discussWhiteboardSelection: 'whiteboard', discussTeamWhiteboardSelection: 'whiteboard', discussWhiteboardLevel: 'whiteboard', discussTeamWhiteboardLevel: 'whiteboard',
   discussDesign: 'design', discussTeamDesign: 'design', proposeCardWireframe: 'design',
+  runExplanation: 'results',
   boardReviews: 'review', startCardSpecialists: 'review', managerReviewTask: 'review', startVisualCheck: 'review', designCheck: 'review', teamCardCheck: 'review',
 };
 

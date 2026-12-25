@@ -57,7 +57,7 @@ async function mount(options: Partial<Props> = {}, api: Partial<Record<keyof Stu
   const section = (group: string) => host.querySelector(`.result-day-sections [data-group=${group}]`)?.textContent ?? null;
   const numbers = () => [...host.querySelectorAll('.result-day-numbers button')].map(entry => entry.textContent);
   const card = (id: string) => one(`[data-card=${id}]`);
-  return { host, one, click, section, numbers, card, render, studio, items, ...handlers };
+  return { host, one, click, section, numbers, card, render, studio, items, snapshot, ...handlers };
 }
 
 it('says in one sentence and three numbers what is finished, what runs and what waits', async () => {
@@ -362,4 +362,90 @@ it('has every text in five languages', () => {
   expect(daySentence('de', 'today', 5, 2)).toBe('Heute sind 5 Karten fertig geworden. 2 brauchen dich.');
   expect(daySentence('de', 'today', 1, 1)).toBe('Heute ist 1 Karte fertig geworden. 1 braucht dich.');
   expect(daySentence('de', 'yesterday', 0, 3)).toBe('Gestern ist nichts fertig geworden.');
+});
+
+type View = import('../../src/shared/run-explanation').RunExplanationView;
+const readers = [{ id: 'nora', name: 'Nora' }, { id: 'milo', name: 'Milo' }], nobody: View = { explanation: null, asking: false, readers, readerId: 'nora' };
+const plain: View = { ...nobody, explanation: { did: ['You can buy hats now.', 'The shop shows eight of them.'], why: ['You asked for something to spend coins on.'], sources: ['card', 'report', 'changes'], by: 'Nora', at: ago(1) } };
+/** Answers a question only when the test says so. */
+function explainApi(saved: View = nobody) {
+  const waiting: Array<(view: View) => void> = [];
+  const runExplanation = vi.fn(async ({ action }: { action: string }): Promise<View> => action === 'ask' ? new Promise(done => { waiting.push(done); }) : saved);
+  return { runExplanation, answer: (view: View) => act(async () => waiting.shift()!(view)), asks: () => runExplanation.mock.calls.filter(([{ action }]) => action === 'ask').map(([call]) => call) };
+}
+
+it('explains a waiting card in plain words after one click, and never before it', async () => {
+  const { runExplanation, answer, asks } = explainApi(), { click, one, host } = await mount({}, { runExplanation });
+  // Looking at the page asks nobody.
+  expect(runExplanation).not.toHaveBeenCalled();
+  expect(one('[data-card=hats] button[title*=tokens]').textContent).toBe('Explain this to me');
+  await click('[data-card=hats] button', 'Explain this to me');
+  expect(asks()).toEqual([{ projectId, cardId: 'hats', runId: 'hats', language: 'en', action: 'ask' }]);
+  expect(one('.run-explanation').textContent).toContain('An agent is reading the task, the report and the changes.');
+  await answer(plain);
+  expect(one('.run-explanation').textContent).toMatch(/^In plain wordsaccording to NoraYou can buy hats now\. The shop shows eight of them\.WhyYou asked for something to spend coins on\.Written from: task of the card, report of the agent, changes to the project\. /);
+  // The same button folds it away and brings it back. Neither asks again.
+  expect(one('.result-explain').getAttribute('aria-expanded')).toBe('true');
+  await click('.result-explain'); expect(host.querySelector('.run-explanation')).toBeNull();
+  await click('.result-explain'); expect(one('.run-explanation').textContent).toContain('You can buy hats now.');
+  expect(asks()).toHaveLength(1);
+});
+
+it('offers the same for finished work and shows a saved text at once', async () => {
+  const fresh = explainApi(), first = await mount({}, { runExplanation: fresh.runExplanation });
+  await first.click('[data-card=start] button');
+  expect(fresh.runExplanation.mock.calls.map(([{ action }]) => action)).toEqual(['read']);
+  expect(first.one('.result-explain').textContent).toBe('Explain this to me'); expect(first.host.querySelector('.run-explanation')).toBeNull();
+  const known = explainApi({ ...plain, explanation: { ...plain.explanation!, why: [] } }), second = await mount({}, { runExplanation: known.runExplanation });
+  await second.click('[data-card=start] button');
+  expect(second.one('.run-explanation').textContent).toContain('WhyNobody wrote down why this was done.');
+  expect(second.one('.result-explain').title).toBe('');
+  expect(known.asks()).toEqual([]);
+});
+
+it('can be stopped, and says what went wrong with another agent to ask', async () => {
+  const { runExplanation, answer, asks } = explainApi(), { click, one, host } = await mount({}, { runExplanation });
+  await click('[data-card=hats] button', 'Explain this to me');
+  await click('.run-explanation button', 'Cancel');
+  expect(runExplanation).toHaveBeenLastCalledWith({ projectId, cardId: 'hats', runId: 'hats', language: 'en', action: 'stop' });
+  expect(host.querySelector('.run-explanation')).toBeNull(); expect(document.activeElement).toBe(one('.result-explain'));
+  await answer(nobody);
+  await click('.result-explain');
+  await answer({ ...nobody, failure: { by: 'Nora', message: 'The usage limit of Claude Code is reached.' } });
+  expect(one('.run-explanation').textContent).toContain('This could not be explained right now. '); expect(one('.run-explanation').textContent).toContain('limit');
+  const select = one('.run-explanation select') as HTMLSelectElement;
+  await act(async () => { select.value = 'milo'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+  await click('.run-explanation button', 'Try again');
+  expect(asks().at(-1)).toMatchObject({ readerId: 'milo' }); expect(one('.run-explanation').textContent).toContain('Milo is reading');
+  await answer({ ...nobody, nothing: true });
+  expect(one('.run-explanation').textContent).toBe('In plain wordsThis result has neither a report nor any changes. So there is nothing on record that could be explained.');
+  await click('.result-explain'); await click('.result-explain');
+  await answer({ explanation: null, asking: false, readers: [], readerId: null, failure: { by: '', message: 'No agent' } });
+  expect(one('.run-explanation').textContent).toBe('In plain wordsThis needs an enabled agent with Claude Code or Codex.');
+});
+
+it('waits for an answer that is already on its way, and does not ask by itself for a later run', async () => {
+  const { runExplanation, answer, asks } = explainApi({ ...nobody, asking: true }), { click, one } = await mount({}, { runExplanation });
+  await click('[data-card=start] button');
+  expect(one('.run-explanation').textContent).toContain('is reading'); expect(asks()).toHaveLength(1);
+  await answer(plain); expect(one('.run-explanation').textContent).toContain('You can buy hats now.');
+
+  const other = explainApi(), page = await mount({}, { runExplanation: other.runExplanation });
+  await page.click('[data-card=hats] button', 'Explain this to me');
+  // The card gets another run while the person still reads. Its text would cost again, so nobody asks for it.
+  await page.render({ items: page.items.map(item => item.id === 'hats' ? { ...item, id: 'hats 2', sessionId: 'hats 2', at: ago(1) } : item),
+    snapshot: { ...page.snapshot, sessions: page.snapshot.sessions.map(session => session.id === 'hats' ? { ...session, id: 'hats 2', startedAt: ago(3), endedAt: ago(1) } : session) } });
+  expect(other.runExplanation).toHaveBeenLastCalledWith(expect.objectContaining({ runId: 'hats 2', action: 'read' }));
+  expect(other.asks()).toHaveLength(1);
+});
+
+it('explains runs of the team with the state of their card, and offers nothing to read where the rights are missing', async () => {
+  const remote = { workspaceId: 'space', projectId, expectedMemberId: 'me' }, { runExplanation, asks } = explainApi();
+  const show = (teamRunHandoff: () => Promise<unknown>) => mount({ remote, snapshot: null, items: [{ id: 'a', source: 'team', runId: 'run a', projectId, cardId: 'a', cardTitle: 'Card a', agentName: 'Mila', personId: 'mila', at: ago(20), state: 'attention', label: 'Broke off' } as AgentFeedItem],
+    feed: { evidence: [], pulse: { team: remote } } as unknown as Props['feed'], teamHistory: { scope: remote, resultCards: [{ id: 'a', title: 'Card a', revision: 4 }], entries: [] as unknown[] } as Props['teamHistory'] }, { runExplanation, teamRunHandoff });
+  const allowed = await show(async () => null);
+  await allowed.click('[data-card=a] button', 'Explain this to me');
+  expect(asks()).toEqual([{ projectId, team: { workspaceId: 'space', memberId: 'me' }, cardId: 'a', runId: 'run a', revision: 4, language: 'en', action: 'ask' }]);
+  const refused = await show(async () => { throw Error('Access denied'); });
+  expect(refused.card('a').textContent).not.toContain('Explain this to me');
 });

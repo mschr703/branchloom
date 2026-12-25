@@ -184,6 +184,7 @@ const texts = {
   whiteboardCalls: { de: 'Whiteboard', en: 'Whiteboard', fr: 'Tableau blanc', 'zh-CN': '白板', ru: 'Холст' },
   designCalls: { de: 'Design', en: 'Design', fr: 'Design', 'zh-CN': '设计', ru: 'Дизайн' },
   reviewCalls: { de: 'Prüfung', en: 'Review', fr: 'Vérification', 'zh-CN': '检查', ru: 'Проверка' },
+  resultsCalls: { de: 'Erklärungen', en: 'Explanations', fr: 'Explications', 'zh-CN': '讲解', ru: 'Объяснения' },
   otherCalls: { de: 'Sonstige', en: 'Other', fr: 'Autres', 'zh-CN': '其他', ru: 'Прочее' },
   tokensMissing: { de: 'Token nicht erfasst', en: 'Tokens not recorded', fr: 'Jetons non enregistrés', 'zh-CN': '令牌未记录', ru: 'Токены не записаны' },
   callsNote: {

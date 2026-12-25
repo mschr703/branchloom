@@ -1233,6 +1233,8 @@ export interface StudioAPI {
   runCardQa(input: { cardId: string; url: string; viewport: CardQaViewport }): Promise<CardQaReport>;
   runCardQaBatch(input: { cardId: string; urls: string[]; viewport: CardQaViewport }): Promise<CardQaBatchResult>;
   cardQaScreenshot(input: { cardId: string; reportId: string }): Promise<string>;
+  /** What an agent did in one run and why, in plain words. Only `ask` starts an agent. */
+  runExplanation(input: import('./run-explanation').RunExplanationCall): Promise<import('./run-explanation').RunExplanationView>;
   /** What was photographed of these runs on this computer. Runs without a picture are left out. */
   resultPictures(input: import('./result-pictures').ResultPicturesInput): Promise<import('./result-pictures').CardPictures[]>;
   resultPicture(input: import('./result-pictures').ResultPictureInput): Promise<string>;

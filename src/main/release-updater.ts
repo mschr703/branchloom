@@ -17,7 +17,7 @@ export class ReleaseUpdateActivity {
   invoke(name: keyof StudioAPI, input: unknown, run: () => unknown): unknown {
     const action = (input as { action?: unknown } | null)?.action;
     // Cover the inventory/permission lookup before planning marks the background job active.
-    if (!foreground.has(name) && !(name === 'projectPlanning' && (action === 'start' || action === 'apply')))
+    if (!foreground.has(name) && !(name === 'projectPlanning' && (action === 'start' || action === 'apply')) && !(name === 'runExplanation' && action === 'ask'))
       return run();
     return this.track(run);
   }

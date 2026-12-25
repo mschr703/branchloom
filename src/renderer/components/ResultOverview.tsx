@@ -97,6 +97,8 @@ export function ResultOverview(props: Props) {
   const [opened, setOpened] = useState(false);
   const [place, setPlace] = useState<'day' | 'card' | 'list'>('day');
   const [adopting, setAdopting] = useState(false);
+  /** The run whose card was opened with this question. A later run of the card never asks by itself. */
+  const [explaining, setExplaining] = useState<string>();
   const page = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -132,17 +134,17 @@ export function ResultOverview(props: Props) {
 
   if (foreign) return null;
   const mayAsk = (entry: ActivityRow['item']) => !!onWork && canReact(entry, !snapshot?.team, !!feed?.unavailable);
-  const go = (next: typeof place, cardId: string | null, adopt = false) => {
+  const go = (next: typeof place, cardId: string | null, adopt = false, explain?: string) => {
     if (place === 'day') read.current = page.current?.closest('.project-result-content')?.scrollTop ?? 0;
     // The adoption takes the keyboard itself, once its question can be read.
     move.current = next !== 'card' ? next : adopt ? 'adopt' : 'detail';
-    setPicked(cardId); setAdopting(adopt); setOpened(next === 'card'); setPlace(next);
+    setPicked(cardId); setAdopting(adopt); setExplaining(explain); setOpened(next === 'card'); setPlace(next);
   };
   const notice = feed?.unavailable ? feedCopy(language)('unavailable') : feed?.loading ? feedCopy(language)('waiting') : null;
   const day = <div hidden={place !== 'day'}><ResultDay source={source} projectId={projectId} language={language} team={!!remote || !!snapshot?.team}
     me={remote?.expectedMemberId ?? feed?.pulse?.team?.expectedMemberId} waitingFor={notice && <p className="result-quiet" role="status">{notice}</p>}
     onMore={feed?.loadMore} onList={() => go('list', null)} actions={{
-      onOpen: (id, adopt) => go('card', id, adopt), onOpenCard, onQuestion: props.onQuestion, mayRevise: mayAsk,
+      onOpen: (id, adopt) => go('card', id, adopt), onExplain: id => go('card', id, false, all.find(({ row }) => row.item.cardId === id)?.explains?.runId), onOpenCard, onQuestion: props.onQuestion, mayRevise: mayAsk,
       onRevise: onWork && (entry => onWork(entry, 'revise')), mayAdopt: !remote && typeof window.studio.approveIntegration === 'function',
     }} /></div>;
   if (place === 'day') return <div className="result-pages" ref={page}>{day}</div>;
@@ -187,7 +189,7 @@ export function ResultOverview(props: Props) {
         props.feed?.loadMore?.();
       }}>{copy.more}</button>}
     </div>}
-    <ResultDetail key={[item.cardId, item.sessionId, item.runId].join()} card={current} adopting={adopting} projectId={projectId} language={language} headingRef={heading} actions={{
+    <ResultDetail key={[item.cardId, item.sessionId, item.runId].join()} card={current} adopting={adopting} explaining={!!explaining && explaining === current.explains?.runId} projectId={projectId} language={language} headingRef={heading} actions={{
       onBack: () => { if (single) { go('day', item.cardId); return; } move.current = 'list'; setPicked(item.cardId); setOpened(false); },
       onOpenCard: () => onOpenCard(item.cardId),
       onCheck: local && item.qaReportId && onCheck ? () => onCheck(item.cardId, item.qaReportId!) : undefined,

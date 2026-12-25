@@ -33,14 +33,14 @@ export function adviceCall(agent: Pick<AgentPreset, 'kind' | 'model'>, launcher:
 }
 
 /** Leaves the answer in the same file as Codex, so that every place checks it in the same way. */
-export async function adviseWithClaude({ executable, args, cwd, outputPath, stdin = '', pictures = [] }: PlannerInvocation, limit: number): Promise<void> {
+export async function adviseWithClaude({ executable, args, cwd, outputPath, stdin = '', pictures = [], signal = new AbortController().signal }: PlannerInvocation, limit: number): Promise<void> {
   const call = beginModelCall();
   try {
     const child = new CodexPipeProcess(executable, args, { cwd, env: claudeEnvironment(), stdin: claudeMessage([
       ...pictures.flatMap((name, index) => [{ type: 'text', text: `P${index + 1}` },
         { type: 'image', source: { type: 'base64', media_type: name.endsWith('.png') ? 'image/png' : 'image/jpeg', data: readFileSync(join(cwd, name)).toString('base64') } }]),
       { type: 'text', text: stdin }]) });
-    const { value, tokens } = await receiveClaude(child, { signal: new AbortController().signal, limit, waiting: true, validate: answer => answer });
+    const { value, tokens } = await receiveClaude(child, { signal, limit, waiting: true, validate: answer => answer });
     writeFileSync(outputPath, JSON.stringify(value));
     call.end(true, tokens);
   } catch (error) {

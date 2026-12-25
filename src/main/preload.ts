@@ -1008,6 +1008,7 @@ const studio: StudioAPI = {
   runCardQaBatch: (input) => invoke('runCardQaBatch', input),
   cardQaScreenshot: (input) => invoke('cardQaScreenshot', input),
   resultPictures: (input) => invoke('resultPictures', input),
+  runExplanation: (input) => invoke('runExplanation', input),
   resultPicture: (input) => invoke('resultPicture', input),
   listProjectQaCaptures: (projectId) => invoke('listProjectQaCaptures', projectId),
   startTeamReviewRoom: (input) => invoke('startTeamReviewRoom', input),
