@@ -23,7 +23,15 @@ Statt des Kartentitels steht vorn ein Satz für Menschen, die nicht programmiere
 
 **Test bestanden** oder **Test nicht bestanden** steht nur da, wenn nach dem Lauf ein Test lief und er noch zum jetzigen Stand der Arbeit gehört. Es zählt auch ein Test, den du später von Hand startest, und der Test vor dem Übernehmen. Endet ein Test, während die Seite offen ist, ändert sie sich nach wenigen Sekunden von selbst. Hat sich die Karte seit dem Test geändert, steht das unter **Details** bei den Prüfungen. **Im Browser geprüft, keine Fehler** braucht einen verknüpften Prüfbericht. Schätzungen in Prozent gibt es nicht.
 
-Bilder erscheinen, wenn seit dem Start des Laufs eine Aufnahme aus der Browser-QA gespeichert wurde. Gibt es dieselbe Seite in derselben Größe von vorher, stehen beide nebeneinander. Aufnahmen bleiben auf dem Gerät, das sie gemacht hat.
+### Vorher und nachher
+
+Gibt es zu einer Karte echte Bilder, stehen sie klein am Rand: unter **Ergebnisse** und in der geöffneten Karte. Ein Klick zeigt sie groß, mit Uhrzeit und Herkunft. Branchloom macht dafür kein Bild von selbst, sondern nimmt, was schon da ist:
+
+- **Nachher** ist ein Bild seit dem Start des letzten Laufs: aus der Browser-QA, ein Bild, das sich der Agent in [Roblox Studio](ROBLOX_STUDIO.md) angesehen hat, oder der Screenshot, den die Designvorgaben verlangen.
+- **Vorher** muss dazu passen: dieselbe Seite in derselben Größe, dieselbe Ansicht im Spiel oder ein früherer Screenshot derselben Art. Fehlt das, steht dort dein letztes Bild vom Testen, das du vor dem Lauf an diese Karte gehängt hast.
+- Ohne passendes Bild von vorher steht das neue allein da. Ohne ein Bild seit dem Lauf steht nichts da.
+
+Dieselbe Ansicht heißt nicht derselbe Blickwinkel. Der Agent kann im Spiel an einer anderen Stelle gestanden haben. Bilder bleiben auf dem Gerät, das sie gemacht hat, auch in einem Teamprojekt.
 
 ### Eine Karte ansehen
 

@@ -174,6 +174,34 @@ it.each([
   expect(studioReport((await f.studio.finish('run'))!).split('\n')[0]).toBe(line);
 });
 
+it('keeps what the agent saw before its first change and at the end, and takes no picture itself', async () => {
+  const keep = vi.fn(), f = fixture(undefined, { keep }), look = (view: string, shows: string) => { f.outside.change({ picture: Buffer.from(shows).toString('base64') });
+    return f.studio.call('run', 'screen_capture', { datamodel_type: view, capture_id: 'one' }); };
+  const work = async (steps: () => Promise<unknown>, more: { cardId?: string; workspaceId?: string } = { cardId: 'card' }) => {
+    keep.mockClear(); await f.studio.look();
+    f.studio.begin({ id: 'run', projectId: f.project.id, title: 'Tische', ...more });
+    await steps(); await f.studio.finish('run');
+    return keep.mock.calls.map(([run, { before, after }]) => ({ run, before: before && [before.view, String(before.picture)], after: [after.view, String(after.picture)] }));
+  };
+  const change = () => f.studio.call('run', 'multi_edit', { file_path: 'game.X' });
+  choose(f);
+  const run = { projectId: f.project.id, workspaceId: undefined, cardId: 'card', runId: 'run' };
+  expect(await work(async () => { await look('Edit', 'empty'); await look('Edit', 'old'); await f.studio.call('run', 'start_stop_play', { is_start: false }); await look('Client', 'old player');
+    await change(); await look('Edit', 'half'); await look('Edit', 'new'); await look('Server', 'server'); })).toEqual([{ run, before: ['Edit', 'old'], after: ['Edit', 'new'] }]);
+  // Two different views are no comparison.
+  expect(await work(async () => { await look('Edit', 'old'); await change(); await look('Client', 'player'); })).toEqual([{ run, before: undefined, after: ['Client', 'player'] }]);
+  expect(await work(async () => { await look('Edit', 'old'); await change(); })).toEqual([]);
+  expect(await work(async () => { await look('Edit', 'old'); })).toEqual([]);
+  expect(await work(async () => { await change(); await look('Edit', 'new'); }, {})).toEqual([]);
+  // On a team card the server names the run later.
+  expect(await work(async () => { f.studio.named('run', 'Theke', 'team run'); await change(); await look('Edit', 'new'); }, { cardId: 'shared', workspaceId: 'space' }))
+    .toEqual([{ run: { projectId: f.project.id, workspaceId: 'space', cardId: 'shared', runId: 'team run' }, before: undefined, after: ['Edit', 'new'] }]);
+  keep.mockImplementation(() => { throw Error('disk full'); });
+  await f.studio.look(); f.studio.begin({ id: 'run', projectId: f.project.id, title: 'Tische', cardId: 'card' });
+  await change(); await look('Edit', 'new');
+  expect(await f.studio.finish('run')).toMatchObject({ saved: true });
+});
+
 it('changes nothing when the version before could not be saved', async () => {
   const f = fixture();
   choose(f);

@@ -7,6 +7,7 @@ import type { CardStudio, OpenStudioPlace, ProjectStudio, SetCardStudioInput, Se
 import type { AgentPreset } from '../shared/types';
 import { claudeCommands } from './claude-commands';
 import { phaseRules } from './phase-rules';
+import type { StudioShot, StudioShots } from './result-pictures';
 import { findStudio, StudioClient, type StudioAnswer, type StudioTool } from './roblox-studio-client';
 import type { StudioStore } from './store';
 
@@ -134,9 +135,26 @@ function openPlaces(answer: StudioAnswer): FoundPlace[] {
 /** What a run did in Studio, for its report. Null when it changed nothing. `scripts` are those changed in the editor, `built` means everything else in the game. */
 export interface StudioSummary { place: string; scripts: string[]; built: boolean; plays: number; backup: string | null; saved: boolean; playing: boolean }
 
-interface Run {
-  id: string; projectId: string; title: string; place: StudioPlace;
+/** Without a card nothing is kept of what the run saw. `workspaceId`: the card belongs to a team. */
+export interface StudioRun { id: string; projectId: string; title: string; cardId?: string; workspaceId?: string }
+
+interface Run extends StudioRun {
+  /** The run as the card knows it. */
+  runId: string;
+  place: StudioPlace;
   over: AbortController; before: Promise<void> | null; summary: StudioSummary;
+  /** The last picture of each view before the first change and since. */
+  seen: Record<'before' | 'after', Map<string, StudioShot>>;
+}
+
+const pictureIn = ({ content }: StudioAnswer) => {
+  const data = content.find(({ type }) => type === 'image')?.data;
+  return typeof data === 'string' && data ? Buffer.from(data, 'base64') : null;
+};
+/** Both pictures have to show the same view. Without such a pair, the last one still shows the result. */
+function shots({ before, after }: Run['seen']): StudioShots | null {
+  const taken = [...after.values()].sort((a, b) => b.takenAt.localeCompare(a.takenAt)), last = taken.find(({ view }) => before.has(view)) ?? taken[0];
+  return last ? { after: last, before: before.get(last.view) } : null;
 }
 
 interface Options {
@@ -152,6 +170,8 @@ interface Options {
   fresh?: number;
   /** A fresh connection hears of the open windows one by one. Until the list stays the same it asks again, at most this long. */
   settle?: number;
+  /** Receives what the agent of a card saw itself. Branchloom never takes a picture for this. */
+  keep?: (run: { projectId: string; workspaceId?: string; cardId: string; runId: string }, shots: StudioShots) => void;
 }
 
 const services = new WeakMap<Database.Database, RobloxStudio>();
@@ -273,8 +293,7 @@ export class RobloxStudio {
     const where = { studio_id: open!.id }, console = await this.connection().call('get_console_output', where).catch(() => null);
     if (!console || console.isError) throw new Error('Roblox Studio hat seine Meldungen nicht gegeben. Versuche es noch einmal.');
     const shown = state === 'ready' ? null : await this.connection().call('screen_capture', { ...where, datamodel_type: open!.view, capture_id: 'ScreenCapture_1' }).catch(() => null);
-    const picture = shown?.isError ? undefined : shown?.content.find(({ type }) => type === 'image')?.data;
-    return { place: chosen.name, playing: state === 'playing', output: console.content.map(part => part.text ?? '').join('\n'), picture: typeof picture === 'string' ? Buffer.from(picture, 'base64') : null };
+    return { place: chosen.name, playing: state === 'playing', output: console.content.map(part => part.text ?? '').join('\n'), picture: shown && !shown.isError ? pictureIn(shown) : null };
   }
 
   /** While a card waits, nothing else tells that Studio was opened. */
@@ -290,17 +309,18 @@ export class RobloxStudio {
   }
 
   /** Takes Studio for one run. Nothing is touched before the run calls a tool. */
-  begin({ id, projectId, title }: { id: string; projectId: string; title: string }): void {
+  begin(run: StudioRun): void {
+    const { projectId } = run;
     const place = studioPlace(this.db, projectId);
     if (!place) throw new Error('Für dieses Projekt ist kein Spiel in Roblox Studio gewählt.');
     const reason = this.wait(projectId);
     if (reason) throw new Error(reason);
-    this.run = { id, projectId, title, place, over: new AbortController(), before: null,
+    this.run = { ...run, runId: run.id, place, over: new AbortController(), before: null, seen: { before: new Map(), after: new Map() },
       summary: { place: place.name, scripts: [], built: false, plays: 0, backup: null, saved: false, playing: false } };
   }
 
-  /** The title of a team card is only known after the team server answered. */
-  named(id: string, title: string): void { if (this.run?.id === id) this.run.title = title; }
+  /** The title and the run of a team card are only known after the team server answered. */
+  named(id: string, title: string, runId: string): void { if (this.run?.id === id) Object.assign(this.run, { title, runId }); }
 
   private current(id: string): Run {
     if (this.run?.id !== id || this.run.over.signal.aborted) throw new Error('The run has ended.');
@@ -326,7 +346,7 @@ export class RobloxStudio {
       // Before the answer, because a call can change something and fail afterwards.
       if (changes.has(name) && !told.has(name)) run.summary.built = true;
       const answer = await this.connection().call(name, { ...args, studio_id: studio }, CALL_LIMIT, run.over.signal);
-      if (!answer.isError) this.note(run, name, args);
+      if (!answer.isError) this.note(run, name, args, answer);
       return answer;
     } catch (error) { return refuse(said(error)); }
   }
@@ -339,7 +359,12 @@ export class RobloxStudio {
     return place;
   }
 
-  private note({ summary }: Run, name: string, args: Record<string, unknown>): void {
+  private note({ summary, seen }: Run, name: string, args: Record<string, unknown>, answer: StudioAnswer): void {
+    const picture = name === 'screen_capture' ? pictureIn(answer) : null;
+    if (picture) {
+      const view = String(args.datamodel_type);
+      seen[summary.built || summary.scripts.length ? 'after' : 'before'].set(view, { view, picture, takenAt: new Date().toISOString() });
+    }
     if (name === 'multi_edit' && typeof args.file_path === 'string' && !summary.scripts.includes(args.file_path)) summary.scripts.push(args.file_path.slice(0, 300));
     if (name === 'start_stop_play' && Object.values(args).includes(true)) summary.plays += 1;
   }
@@ -397,6 +422,8 @@ export class RobloxStudio {
         await this.save(place, `Branchloom: nach „${run.title}“`, limit);
         run.summary.saved = true;
       } catch { /* The report says that the last state is not saved. */ }
+      const { cardId, projectId, workspaceId, runId } = run, taken = shots(run.seen);
+      try { if (cardId && taken) this.options.keep?.({ projectId, workspaceId, cardId, runId }, taken); } catch { /* A picture is an extra. */ }
       return run.summary;
     } finally {
       this.run = null;

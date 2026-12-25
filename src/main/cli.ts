@@ -501,7 +501,7 @@ export class SessionRunner {
       }
       if (studio) {
         if (!this.studioBridge) throw new Error('Die Verbindung zu Roblox Studio ist nicht verfügbar. Starte Branchloom neu.');
-        studioEnv = this.studioBridge.begin({ id: row.id, projectId: project.id, title: card.title });
+        studioEnv = this.studioBridge.begin({ id: row.id, projectId: project.id, title: card.title, cardId: card.id });
       }
       metadataEnv = withoutHelpers ? {} : this.metadataBridge?.environment(row.id, directTask) ?? {};
       browserEnv = withoutHelpers ? {} : this.browserBridge?.environment(row.id, input.previewApproval) ?? {};

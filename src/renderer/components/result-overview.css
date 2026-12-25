@@ -50,12 +50,6 @@
 .result-to-day { display: inline-flex; margin-bottom: 8px; }
 .result-proofs { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 14px; }
 .result-proofs:empty { display: none; }
-.result-pictures { display: flex; flex-wrap: wrap; gap: 14px; }
-.result-pictures > button { display: grid; flex: 1 1 240px; gap: 6px; max-width: 420px; padding: 0; color: var(--muted); background: transparent; border: 0; font: inherit; font-size: 13px; text-align: start; cursor: zoom-in; }
-.result-pictures > button:hover .result-picture { border-color: var(--muted); }
-.result-pictures[data-large] > button { max-width: none; cursor: zoom-out; }
-.result-pictures[data-large] .result-picture { aspect-ratio: auto; }
-.result-pictures[data-large] img { height: auto; }
 
 /* Git, code and numbers. Whoever does not program can leave this closed. */
 .result-technical { border-top: 1px solid var(--border); }

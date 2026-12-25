@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { STUDIO_SERVER } from '../shared/roblox-studio';
-import type { RobloxStudio, StudioSummary } from './roblox-studio';
+import type { RobloxStudio, StudioRun, StudioSummary } from './roblox-studio';
 
 const route = '/v1/studio', MAX_BODY = 16 * 1024 * 1024;
 const versions = ['2025-03-26', '2025-06-18', '2025-11-25'];
@@ -33,7 +33,7 @@ const fields = (value: unknown): Record<string, unknown> => value && typeof valu
 export interface MemberStudio {
   place: string;
   environment: typeof NO_STUDIO_ACCESS;
-  named: (title: string) => void;
+  named: (title: string, runId: string) => void;
   finish: () => Promise<StudioSummary | null>;
 }
 
@@ -61,16 +61,16 @@ export class RobloxStudioBridge {
     });
   }
 
-  begin(run: { id: string; projectId: string; title: string }): typeof NO_STUDIO_ACCESS {
+  begin(run: StudioRun): typeof NO_STUDIO_ACCESS {
     if (!this.origin) throw new Error('Die Verbindung zu Roblox Studio ist nicht verfügbar. Starte Branchloom neu.');
     this.studio.begin(run);
     this.grant = { token: randomBytes(32).toString('base64url'), runId: run.id };
     return { BRANCHLOOM_STUDIO_URL: `http://${this.origin}${route}`, BRANCHLOOM_STUDIO_TOKEN: this.grant.token };
   }
 
-  member(projectId: string): MemberStudio {
-    const id = randomUUID(), environment = this.begin({ id, projectId, title: '' });
-    return { environment, place: this.studio.project(projectId).place!.name, named: title => this.studio.named(id, title), finish: () => this.finish(id) };
+  member({ projectId, workspaceId, cardId }: { projectId: string; workspaceId: string; cardId: string }): MemberStudio {
+    const id = randomUUID(), environment = this.begin({ id, projectId, title: '', workspaceId, cardId });
+    return { environment, place: this.studio.project(projectId).place!.name, named: (title, runId) => this.studio.named(id, title, runId), finish: () => this.finish(id) };
   }
 
   /** From here on a process that the run left behind reaches nothing any more. */

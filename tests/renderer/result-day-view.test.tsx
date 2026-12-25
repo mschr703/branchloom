@@ -4,11 +4,11 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import type { AgentFeedItem } from '../../src/renderer/agent-feed-types';
 import { ResultOverview } from '../../src/renderer/components/ResultOverview';
+import { CardPictures } from '../../src/renderer/components/ResultPictures';
 import { daySentence, periodText, reasonText, resultDayText, sectionText } from '../../src/renderer/components/result-day-language';
-import { runPictures } from '../../src/renderer/components/project-result-captures';
 import { resultPeriods } from '../../src/renderer/result-day';
 import type { RunResult } from '../../src/shared/run-results';
-import type { ProjectQaCapture, ProjectSnapshot, StudioApi } from '../../src/shared/types';
+import type { ProjectSnapshot, StudioApi } from '../../src/shared/types';
 
 type Props = ComponentProps<typeof ResultOverview>;
 const projectId = 'island', now = new Date(2026, 2, 4, 15, 0);
@@ -285,14 +285,68 @@ it('puts the finished work of a colleague before the owner of a cloud project un
   expect(colleague.section('others')).toContain('Card open'); expect(colleague.section('needs')).toBeNull(); expect(colleague.card('open').textContent).not.toContain('Adopt');
 });
 
-it('pairs the page after the run with the same page before it', () => {
-  const shot = (id: string, minute: number, more: Partial<ProjectQaCapture> = {}) => ({ id, cardId: 'hats', requestedUrl: 'http://127.0.0.1:4173/shop?token=1', viewportWidth: 1280, viewportHeight: 800,
-    endedAt: new Date(Date.UTC(2026, 2, 4, 10, minute)).toISOString(), startedAt: '', screenshotAvailable: true, ...more }) as ProjectQaCapture;
-  const start = new Date(Date.UTC(2026, 2, 4, 10, 30)).toISOString(), ids = (rows: ProjectQaCapture[]) => { const found = runPictures(rows, start); return found && [found.before?.id, found.after.id]; };
-  expect(ids([shot('old', 10), shot('before', 20), shot('after', 40), shot('phone', 45, { viewportWidth: 430 })])).toEqual(['before', 'after']);
-  expect(ids([shot('other page', 20, { requestedUrl: 'http://127.0.0.1:4173/' }), shot('other size', 21, { viewportWidth: 1024 }), shot('after', 40)])).toEqual([undefined, 'after']);
-  expect(ids([shot('before', 20)])).toBeNull();
-  expect(ids([shot('login', 40, { requestedUrl: 'http://user:secret@127.0.0.1/' })])).toBeNull();
+const shot = (id: string, minutes: number, source = 'page') => ({ id, source, takenAt: ago(minutes) });
+const pictures = { hats: { cardId: 'hats', before: shot('old shop', 90, 'person'), after: shot('new shop', 13) }, start: { cardId: 'start', before: shot('grey', 70), after: shot('island', 61, 'studio') }, talk: { cardId: 'talk', after: shot('npc', 51) } };
+const pictureApi = () => ({ resultPictures: vi.fn(async () => Object.values(pictures)), resultPicture: vi.fn(async ({ id, small }: { id: string; small?: boolean }) => `data:image/jpeg;base64,${btoa(id + (small ? ' small' : ''))}`) });
+const shown = (element: Element) => [...element.querySelectorAll('img')].map(image => [image.alt, atob(image.src.split(',')[1]!)]);
+
+it('puts before and after small at the side of a finished card and asks only once for all of them', async () => {
+  const api = pictureApi(), { card, click, one } = await mount({}, api);
+  expect(api.resultPictures).toHaveBeenCalledTimes(1);
+  expect(api.resultPictures).toHaveBeenCalledWith({ projectId, runs: ['hats', 'rain', 'talk', 'start', 'boats', 'save'].map(id => ({ cardId: id, runId: id })) });
+  expect(shown(card('start'))).toEqual([['Before', 'grey small'], ['After', 'island small']]);
+  // The whole row stays one button, and a card without a picture gets no empty place.
+  expect(card('start').querySelectorAll('button')).toHaveLength(1);
+  await click('.result-day-periods button', 'Older too');
+  expect(card('boats').querySelector('.result-row-pictures')).toBeNull();
+  await click('[data-card=start] button');
+  const large = [...one('.result-pictures').children].map(entry => entry.textContent);
+  expect(large[0]).toMatch(/^BeforeCheck in the browser/); expect(large[1]).toMatch(/^AfterBy the agent in Roblox Studio/);
+  expect(shown(one('.result-pictures'))).toEqual([['Before', 'grey'], ['After', 'island']]);
+  await click('.result-pictures button', 'After');
+  expect(shown(one('.result-pictures'))).toEqual([['After', 'island']]);
+});
+
+it('says who took the picture from before, and shows a lone picture without calling it after', async () => {
+  const { card, click, one } = await mount({}, pictureApi());
+  expect(card('hats').querySelector('.result-day-pictures')!.textContent).toBe('BeforeAfter');
+  expect(card('talk').querySelector('.result-day-pictures')!.textContent).toBe('');
+  expect(card('talk').querySelector('.result-day-pictures')!.getAttribute('aria-label')).toBe('Take a look: How it looks now');
+  await click('[data-card=hats] button', 'Take a look');
+  expect(one('.result-pictures').textContent).toContain('BeforeBy you while testing');
+});
+
+it('leaves no trace of a picture that is gone, and none when the pictures cannot be read', async () => {
+  const api = pictureApi();
+  api.resultPicture.mockImplementation(async ({ id }) => { if (id === 'grey') throw Error('gone'); return 'data:image/jpeg;base64,QQ=='; });
+  const { card } = await mount({}, api);
+  expect(card('start').querySelectorAll('.result-picture')).toHaveLength(1);
+  const failing = await mount({}, { resultPictures: vi.fn(async () => { throw Error('closed'); }) });
+  expect(failing.card('start').textContent).toContain('The game opens');
+  expect(failing.host.querySelector('.result-picture')).toBeNull();
+});
+
+it('asks in a team only for the runs of this member', async () => {
+  const remote = { workspaceId: 'space', projectId, expectedMemberId: 'me' }, api = pictureApi();
+  await mount({ remote, snapshot: null, items: [{ id: 'a', source: 'team', runId: 'run a', projectId, cardId: 'a', cardTitle: 'Card a', agentName: 'You', personId: 'me', at: ago(20), state: 'finished', label: 'Done' } as AgentFeedItem],
+    feed: { evidence: [], pulse: { team: remote } } as unknown as Props['feed'], teamHistory: { scope: remote, resultCards: [{ id: 'a', title: 'Card a', revision: 1 }], entries: [] as unknown[] } as Props['teamHistory'] }, api);
+  expect(api.resultPictures).toHaveBeenLastCalledWith({ projectId, team: { workspaceId: 'space', memberId: 'me' }, runs: [{ cardId: 'a', runId: 'run a' }] });
+});
+
+it('opens the small pictures of a card in the same place', async () => {
+  const api = pictureApi();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); vi.stubGlobal('studio', api);
+  const host = document.body.appendChild(document.createElement('div')), root = createRoot(host);
+  onTestFinished(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
+  await act(async () => root.render(<CardPictures scope={{ projectId }} cardId="hats" runId="hats" language="en" />));
+  expect(host.textContent).toBe('BeforeAfter');
+  await act(async () => host.querySelector('button')!.click());
+  expect(shown(host)).toEqual([['Before', 'old shop'], ['After', 'new shop']]);
+  expect(document.activeElement?.textContent).toBe('Show small again');
+  await act(async () => (document.activeElement as HTMLElement).click());
+  expect(host.textContent).toBe('BeforeAfter');
+  await act(async () => root.render(<CardPictures scope={{ projectId }} cardId="boats" runId="boats" language="en" />));
+  expect(host.innerHTML).toBe('');
 });
 
 it('has every text in five languages', () => {

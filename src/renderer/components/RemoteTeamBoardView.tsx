@@ -79,6 +79,7 @@ import { detailCopy } from './TeamCardBrief';
 import { cardSectionCopy } from './card-sections-language';
 import { TeamCardDescription } from './TeamCardDescription';
 import { CardFeedback } from './CardFeedback';
+import { CardPictures } from './ResultPictures';
 import { useTeamCardPreview } from './TeamCardPreview';
 import { TeamDescriptionHistory } from './TeamDescriptionHistory';
 import { TeamQuestionHint } from './TeamQuestionHint';
@@ -1163,6 +1164,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
           {!selected.completedAt && <TeamPhaseNotice key={'phase:' + selected.id} language={language} columns={board.columns} card={selected} reference={references.ids.has(selected.id)}
             approve={movable(selected) ? to => moveNow(selected, to) : undefined} reachable={allowed}
             start={rights.canStartAgent && !offline ? showExecution : undefined} />}
+          {ownResult && <CardPictures key={'pictures:' + ownResult.id} scope={{ projectId, team: { workspaceId, memberId: ownResult.actorId } }} cardId={selected.id} runId={ownResult.id} language={language} />}
           {ownMemberId && <TeamCardDescription key={ownMemberId} scope={{ workspaceId, projectId, expectedMemberId: ownMemberId, cardId: selected.id }}
             revision={selected.revision} language={language} readable={!rights.archived} offline={offline} mayStart={rights.canStartAgent}
             mayAccept={rights.canAcceptPlan && canApplyPlanning}

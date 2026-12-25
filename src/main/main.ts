@@ -45,7 +45,7 @@ import { brainstormIdeas, shareBrainstormFeature } from './brainstorm';
 import { discussTeamDesign } from './team-design-client';
 import { smokeDesignGuide } from './smoke-design-guide';
 import { DesignProofCollector, designProofs, removeLocalProof } from './design-proofs';
-import { boundedPng, proofRgb } from './bounded-png';
+import { boundedPng, proofRgb, smallerPicture } from './bounded-png';
 import { TeamProofPreview } from './team-proof-preview';
 import { conversationAgent, standardPrograms } from './conversation-agent';
 import { codexModels } from './codex-manager-efforts';
@@ -53,6 +53,7 @@ import { CardCheckDeliveryService } from './card-check-delivery';
 import { VisualCheckService } from './visual-check-service';
 import { PagePictures } from './page-pictures';
 import { cardQaReports, cardQaScreenshot, listProjectQaCaptures, runCardQa, runCardQaBatch } from './card-qa';
+import { keepStudioPictures, resultPicture, resultPictures } from './result-pictures';
 import { closeTeamReviewRoom, createTeamReviewInvite, createTeamReviewRoom, resolveTeamReviewInvite, revokeTeamReviewInvite, teamReviewComments, teamReviewImage, teamReviewInvites, teamReviewRevision, teamReviewRooms } from './team-review';
 import { TeamReviewHttp } from './team-review-http';
 import { createTeamBoardInvite, resolveTeamBoardInvite, revokeTeamBoardInvite, teamBoardCardComments, teamBoardComments, teamBoardInvites } from './team-board';
@@ -668,7 +669,8 @@ function installIpc(): void {
   const setupChanged = () => { if (window && !window.isDestroyed()) window.webContents.send('studio:setup-hints'); };
   const studioProgram = () => chosenStudio(app.isPackaged ? undefined : process.env.BRANCHLOOM_DEV_ROBLOX_STUDIO);
   const robloxStudio = new RobloxStudio(db.db, { find: studioProgram, onChange: () => placeFree(),
-    wanted: () => designAutomation.waitsForStudio() || [...slotLine(db.db).values()].some(wait => wait.reason === 'studio'), backups: join(userDataDirectory, 'roblox-copies') });
+    wanted: () => designAutomation.waitsForStudio() || [...slotLine(db.db).values()].some(wait => wait.reason === 'studio'), backups: join(userDataDirectory, 'roblox-copies'),
+    keep: (run, shots) => keepStudioPictures(db.db, run, shots, smallerPicture) });
   const studioBridge = new RobloxStudioBridge(robloxStudio);
   void studioBridge.start().catch(error => console.error('[Branchloom] optional bridge to Roblox Studio unavailable', error));
   app.once('before-quit', () => { studioBridge.close(); robloxStudio.dispose(); });
@@ -1250,7 +1252,7 @@ function installIpc(): void {
     if (cloudAccounts.changingSession) throw new Error('Das Konto wird gerade aktualisiert. Bitte versuche es erneut.');
     const release = holdMemberRun(db.db, { workspaceId: input.workspaceId, projectId: input.projectId, cardId: input.cardId }, agent !== null);
     let studio: MemberStudio | undefined;
-    try { studio = inStudio ? studioBridge.member(input.projectId) : undefined; } catch (error) { release(); throw error; }
+    try { studio = inStudio ? studioBridge.member(input) : undefined; } catch (error) { release(); throw error; }
     memberWorkerControllers.set(key, controller);
     // Whoever corrects points of a review goes on with a result the chat already knows.
     const own = !correction && !follow && (!rework || rework.answer !== undefined);
@@ -2788,6 +2790,8 @@ function installIpc(): void {
   bind('runCardQa', (input: Parameters<StudioAPI['runCardQa']>[0]) => runCardQa(db, input));
   bind('runCardQaBatch', (input: Parameters<StudioAPI['runCardQaBatch']>[0]) => runCardQaBatch(db, input));
   bind('cardQaScreenshot', (input: Parameters<StudioAPI['cardQaScreenshot']>[0]) => cardQaScreenshot(db, input));
+  bind('resultPictures', (input: Parameters<StudioAPI['resultPictures']>[0]) => resultPictures(db, input));
+  bind('resultPicture', (input: Parameters<StudioAPI['resultPicture']>[0]) => resultPicture(db, input, smallerPicture));
   bind('listProjectQaCaptures', (projectId: string) => listProjectQaCaptures(db, projectId));
   bind('startTeamReviewRoom', async (input: Parameters<StudioAPI['startTeamReviewRoom']>[0]) => {
     teamReviewHttp ??= new TeamReviewHttp(db);

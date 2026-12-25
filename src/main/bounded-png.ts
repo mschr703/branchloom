@@ -25,6 +25,13 @@ export function boundedPng(bytes: Buffer): Buffer {
   throw new Error('The image remains too large after resizing. Choose a smaller PNG.');
 }
 
+/** Any saved picture as a JPEG that is at most this wide. */
+export function smallerPicture(bytes: Buffer, width: number): Buffer {
+  const image = nativeImage.createFromBuffer(bytes);
+  if (image.isEmpty()) throw new Error('This picture cannot be read.');
+  return (image.getSize().width > width ? image.resize({ width, quality: 'good' }) : image).toJPEG(82);
+}
+
 /** Match the local preview and the network payload byte for byte. Never send the PNG. */
 export function proofRgb(png: Buffer): string {
   const source = checkedWhiteboardPng(png, MAX_WHITEBOARD_IMAGE_BYTES);

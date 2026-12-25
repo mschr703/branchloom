@@ -458,7 +458,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     ...(stepDigest && { stepDigest }), ...(canCoordinate ? { coordinationVersion: 1 } : {}) });
   confirmedRun(reserve.run, input);
   const run = reserve.run;
-  studio?.named(run.cardTitle);
+  studio?.named(run.cardTitle, run.id);
   const target = { workspaceId: input.workspaceId, projectId: input.projectId,
     runId: run.id, deviceId: input.deviceId };
   const reportTarget = { ...target, expectedMemberId: run.actorId };

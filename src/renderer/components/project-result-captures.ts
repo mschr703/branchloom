@@ -1,3 +1,4 @@
+import { capturedPage } from '../../shared/captured-page';
 import type { ProjectQaCapture } from '../../shared/types';
 
 // Match the card QA byte limit. Reject URLs, other formats and oversized rasters before decoding in an image.
@@ -34,26 +35,6 @@ export interface CaptureSeries {
   route: string;
   viewport: string;
   shots: ProjectQaCapture[];
-}
-
-// The project index records the requested route, not the page reached after redirects.
-// Never display credentials, query strings or fragments, or navigate to the route.
-function capturedPage({ requestedUrl, viewportWidth: width, viewportHeight: height }: ProjectQaCapture) {
-  if (![width, height].every(size => Number.isSafeInteger(size) && size > 0)) return null;
-  let url: URL;
-  try { url = new URL(requestedUrl); } catch { return null; }
-  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null;
-  return { route: url.origin + url.pathname, viewport: width + ' × ' + height + ' px' };
-}
-
-/** The page as this run left it and the same page in the same size before. The widest one says most. */
-export function runPictures(rows: ProjectQaCapture[], startedAt: string): { before?: ProjectQaCapture; after: ProjectQaCapture } | null {
-  const start = Date.parse(startedAt);
-  const shots = recentCaptures(rows).flatMap(shot => { const page = capturedPage(shot); return page ? [{ shot, ...page }] : []; });
-  const after = shots.filter(({ shot }) => Date.parse(shot.endedAt) >= start).sort((a, b) => b.shot.viewportWidth - a.shot.viewportWidth)[0];
-  if (!after) return null;
-  const before = shots.find(({ shot, route, viewport }) => Date.parse(shot.endedAt) < start && route === after.route && viewport === after.viewport);
-  return { after: after.shot, ...(before && { before: before.shot }) };
 }
 
 export function captureSeries(rows: ProjectQaCapture[]) {

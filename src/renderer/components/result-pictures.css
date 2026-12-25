@@ -1,0 +1,27 @@
+.result-picture { display: block; aspect-ratio: 16 / 10; overflow: hidden; background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; }
+.result-picture img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.result-small-picture { display: grid; gap: 4px; min-width: 0; }
+.result-small-picture > small { font-size: 13px; line-height: 1.4; }
+
+.result-pictures { display: flex; flex-wrap: wrap; gap: 14px; }
+.result-pictures > button { display: grid; flex: 1 1 240px; gap: 6px; max-width: 420px; padding: 0; color: var(--muted); background: transparent; border: 0; font: inherit; font-size: 13px; text-align: start; cursor: zoom-in; }
+.result-pictures > button > span:last-child { display: flex; flex-wrap: wrap; gap: 0 10px; line-height: 1.5; font-variant-numeric: tabular-nums; }
+.result-pictures b { color: var(--text); font-weight: 570; }
+.result-pictures > button:hover .result-picture { border-color: var(--muted); }
+.result-pictures[data-large] > button { max-width: none; cursor: zoom-out; }
+.result-pictures[data-large] .result-picture { aspect-ratio: auto; }
+.result-pictures[data-large] img { height: auto; }
+
+/* In a list of finished work the pictures are a margin note. The row itself opens them large. */
+.result-row-pictures { display: grid; gap: 4px; align-content: start; width: 64px; }
+.result-row-pictures .result-picture { border-radius: 4px; }
+
+/* At the side of an opened card the text runs around them. */
+.card-pictures { float: inline-end; width: 188px; margin: 2px 0 10px 18px; }
+.card-pictures-small { display: flex; gap: 8px; width: 100%; padding: 0; color: var(--muted); background: transparent; border: 0; font: inherit; text-align: start; cursor: zoom-in; }
+.card-pictures-small > span { flex: 1; }
+.card-pictures-small > span:only-child { max-width: 120px; margin-inline-start: auto; }
+.card-pictures-small:hover .result-picture { border-color: var(--muted); }
+.card-pictures[data-open] { float: none; width: auto; margin: 0 0 16px; }
+.card-pictures > .text-button { display: inline-flex; align-items: center; gap: 6px; margin: 6px 0 0 -8px; }
+@media (max-width: 520px) { .card-pictures:not([data-open]) { width: 148px; margin-inline-start: 12px; } }

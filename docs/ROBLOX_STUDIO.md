@@ -19,6 +19,7 @@ Ist das Projekt erkennbar ein Roblox-Spiel und noch kein Spiel gewählt, [weist 
 - **Vorher speichern.** Vor der ersten Änderung speichert Branchloom eine Fassung mit dem Titel der Karte und danach noch eine. Liegt das Spiel bei Roblox, geht es in Studio über den Versionsverlauf zurück. Liegt es als Datei auf dem Computer, schreibt Studio in diese Datei, und Branchloom legt von der Fassung vor der Karte eine Kopie an, höchstens 20 je Projekt. Wo sie liegt, steht im Bericht. Gelingt das Speichern nicht, ändert der Agent nichts.
 - **Selbst testen.** Der Startauftrag bittet den Agenten, das Testspiel zu starten, die Ausgabe zu lesen, Fehler zu beheben und das Testspiel zu beenden.
 - **Bericht.** Am Ende des Verlaufs steht, welche Skripte im Editor geändert wurden, ob der Agent sonst im Spiel gearbeitet hat, wie oft getestet wurde und ob der Stand danach gespeichert ist.
+- **Vorher und nachher.** Sieht sich der Agent das Spiel an, behält Branchloom sein letztes Bild vor der ersten Änderung und sein letztes danach, auf diesem Computer und höchstens 80 Bilder je Projekt. Sie stehen klein [am Ergebnis und an der Karte](RESULTS.md#vorher-und-nachher). Macht der Agent kein Bild, gibt es keins.
 
 ## Fehler aus dem Testspiel als Karten
 

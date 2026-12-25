@@ -28,11 +28,13 @@ interface Props {
   reviewerContent?: ReactNode;
   whiteboardContent?: ReactNode;
   sourceContent?: ReactNode;
+  /** How it looked before the last run and since, small at the side. */
+  pictures?: ReactNode;
   /** Reads the board again once a paused run continues. */
   onResumed?: () => void | Promise<void>;
 }
 
-export function CardOverview({ card, column, columnAgent, agentFixed, latestSession, onEdit, editor, editing, assigneeContent, reviewerContent, whiteboardContent, sourceContent, onResumed }: Props) {
+export function CardOverview({ card, column, columnAgent, agentFixed, latestSession, onEdit, editor, editing, assigneeContent, reviewerContent, whiteboardContent, sourceContent, pictures, onResumed }: Props) {
   const t = useCardText();
   const language = useUiLanguage();
   const stage = column?.name ?? t('Spalte unbekannt');
@@ -53,6 +55,7 @@ export function CardOverview({ card, column, columnAgent, agentFixed, latestSess
     <Pencil size={14} aria-hidden />{card.description.trim() ? cardDetailLabels(language)('edit') : cardSectionCopy(language)('describe')}</button>;
 
   return <section className="card-overview" aria-label={t('Kartenüberblick')}>
+    {pictures}
     {editor}
     {editing ? null : card.description.trim() ? <div className="card-overview-purpose"><ApprovedText key={card.id} text={card.description} language={language} />{edit}</div>
       : <div className="card-overview-purpose"><p>{t('Noch kein Ziel beschrieben.')}</p>{edit}</div>}

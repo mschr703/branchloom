@@ -12,7 +12,7 @@ import { Stamp } from './ResultActivity';
 import { ResultAdoption, RunChanges } from './ResultChanges';
 import { OutcomeList, Proofs, stageReason } from './ResultDay';
 import { ResultReport } from './ResultReport';
-import { RunPictures, useRunPictures } from './ResultPictures';
+import { RunPictures } from './ResultPictures';
 import { resultDayText } from './result-day-language';
 import { countText, resultReviewText } from './result-review-language';
 import { ResultStageIcon } from './ResultStageIcon';
@@ -62,7 +62,7 @@ export function ResultDetail({ card, projectId, language, actions, adopting = fa
   /** Records that need the whole history, such as the check and an earlier run. */
   children: (test: CardTestResult | null | undefined) => ReactNode; headingRef?: Ref<HTMLHeadingElement>;
 }) {
-  const { facts, stage, teamRecord } = card;
+  const { facts, stage, teamRecord, pictures } = card;
   const { row: { item, provider, report, files, fileCount }, result, session, notes } = facts;
   const adoptable = actions.canAdopt && canAdopt(facts, stage);
   const [adoption, setAdoption] = useState<'open' | 'done' | null>(() => adopting && adoptable ? 'open' : null);
@@ -75,7 +75,7 @@ export function ResultDetail({ card, projectId, language, actions, adopting = fa
   const [details, setDetails] = useState(detailsOpen);
   const title = useId(), adoptButton = useRef<HTMLButtonElement>(null), takeBackButton = useRef<HTMLButtonElement>(null);
   const t = resultReviewText(language), d = resultDayText(language), f = feedCopy(language);
-  const pictures = useRunPictures(card), test = useCardTest(card, projectId), outcome = cardOutcome(facts, stage);
+  const test = useCardTest(card, projectId), outcome = cardOutcome(facts, stage);
   const missing = outcome.question ? [...outcome.open, outcome.question] : outcome.open;
   const run = result?.run, changes = run?.changes, work = run?.work;
   const cost = run && runCost(run);

@@ -57,9 +57,7 @@
 .result-day-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; }
 
 .result-day-pictures { display: flex; gap: 10px; align-self: start; padding: 0; color: var(--muted); background: transparent; border: 0; font: inherit; font-size: 13px; text-align: start; cursor: zoom-in; }
-.result-day-pictures > span { display: grid; gap: 4px; flex: 1; min-width: 0; max-width: 240px; }
-.result-picture { display: block; aspect-ratio: 16 / 10; overflow: hidden; background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; }
-.result-picture img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.result-day-pictures > span { flex: 1; max-width: 240px; }
 .result-day-pictures:hover .result-picture { border-color: var(--muted); }
 
 .result-day-row {
@@ -68,7 +66,8 @@
 }
 .result-day-row:hover { background: var(--surface-2); }
 .result-day-row > :is(svg, .result-agent-working) { margin-top: 3px; }
-.result-day-row > span:last-child { display: grid; min-width: 0; }
+.result-day-row > .result-agent-working + span, .result-day-row > svg + span { display: grid; align-content: start; min-width: 0; }
+.result-day-row:has(> .result-row-pictures) { grid-template-columns: 16px minmax(0, 1fr) auto; }
 .result-day-row b { font-weight: 570; overflow-wrap: anywhere; }
 .result-day-row .result-day-meta { margin-top: 1px; }
 .result-day-task { display: -webkit-box; overflow: hidden; color: var(--soft); font-size: 13px; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; }
@@ -84,6 +83,7 @@
   .result-day-sections:has(> div + div) { grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); gap: 40px; }
 }
 @container result-day (min-width: 620px) {
+  .result-day-sections > :only-child .result-row-pictures { grid-auto-flow: column; grid-auto-columns: 72px; width: auto; }
   .result-day-sections article:has(> .result-day-pictures) { grid-template-columns: minmax(0, 1fr) minmax(0, 300px); }
 }
 @container result-day (max-width: 560px) {

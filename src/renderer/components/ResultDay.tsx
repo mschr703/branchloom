@@ -11,7 +11,7 @@ import { reportTeaser } from './agent-feed-copy';
 import { FilterChoice, FilterMenu } from './FilterMenu';
 import { ListGlide } from './ListGlide';
 import { Stamp } from './ResultActivity';
-import { SavedPicture, useRunPictures } from './ResultPictures';
+import { SmallPictures } from './ResultPictures';
 import { ResultStageIcon } from './ResultStageIcon';
 import { heldRunLabel } from './UsageLimit';
 import { daySentence, periodText, reasonText, resultDayText, sectionText } from './result-day-language';
@@ -69,12 +69,10 @@ export function OutcomeList({ lines, limit = Infinity }: { lines: string[]; limi
 }
 
 function Pictures({ card, language, open }: { card: ResultCard; language: LanguagePreference; open: () => void }) {
-  const t = resultDayText(language), pictures = useRunPictures(card);
+  const t = resultDayText(language), { pictures } = card;
   if (!pictures) return null;
-  const { before, after } = pictures;
-  return <button type="button" className="result-day-pictures" onClick={open} aria-label={`${t('view')}: ${t(before ? 'before' : 'now')}${before ? `, ${t('after')}` : ''}`}>
-    {before && <span><SavedPicture shot={before} label="" />{t('before')}</span>}
-    <span><SavedPicture shot={after} label="" />{before && t('after')}</span>
+  return <button type="button" className="result-day-pictures" onClick={open} aria-label={`${t('view')}: ${t(pictures.before ? 'compared' : 'now')}`}>
+    <SmallPictures pictures={pictures} language={language} labels />
   </button>;
 }
 
@@ -135,13 +133,14 @@ function Running({ id, item, card, now, task, language, actions }: { id: string;
 }
 
 function Finished({ entry, language, actions }: { entry: DayEntry } & Shared) {
-  const { id, at, title, row, stage, outcome } = entry;
+  const { id, at, title, row, stage, outcome } = entry, pictures = entry.card?.pictures;
   // Without a run there is nothing more to show than the card itself.
   return <button type="button" className="result-day-row" onClick={() => row ? actions.onOpen(id) : actions.onOpenCard(id)}>
     <ResultStageIcon stage={stage!} />
     <span><b><bdi>{outcome.sentence ?? title}</bdi></b>
       {outcome.open.length > 0 && <span className="result-day-task">{resultDayText(language)('open')}: <bdi>{outcome.open.join(' ')}</bdi></span>}
       <span className="result-day-meta"><span>{reasonText(stage!, language)} <Stamp at={at} language={language} /></span>{row && <bdi>{row.item.agentName}</bdi>}</span></span>
+    {pictures && <span className="result-row-pictures"><SmallPictures pictures={pictures} language={language} /></span>}
   </button>;
 }
 

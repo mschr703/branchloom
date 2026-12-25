@@ -1233,6 +1233,9 @@ export interface StudioAPI {
   runCardQa(input: { cardId: string; url: string; viewport: CardQaViewport }): Promise<CardQaReport>;
   runCardQaBatch(input: { cardId: string; urls: string[]; viewport: CardQaViewport }): Promise<CardQaBatchResult>;
   cardQaScreenshot(input: { cardId: string; reportId: string }): Promise<string>;
+  /** What was photographed of these runs on this computer. Runs without a picture are left out. */
+  resultPictures(input: import('./result-pictures').ResultPicturesInput): Promise<import('./result-pictures').CardPictures[]>;
+  resultPicture(input: import('./result-pictures').ResultPictureInput): Promise<string>;
   listProjectQaCaptures(projectId: string): Promise<ProjectQaCaptureIndex>;
   startTeamReviewRoom(input: { projectId: string; cardId: string; qaReportId: string; scenario: string; reviewerName: string }): Promise<{ room: import('./team-review').TeamReviewRoom; invite: import('./team-review').TeamReviewInvite; reviewerSecret: string; url: string }>;
   teamReviewRooms(cardId: string): Promise<import('./team-review').TeamReviewRoom[]>;

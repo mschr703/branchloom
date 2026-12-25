@@ -1,4 +1,5 @@
 import { russianCountForm, type LanguagePreference } from '../language';
+import type { PictureSource } from '../../shared/result-pictures';
 import type { DayGroup, ResultPeriod } from '../result-day';
 import type { ResultStage } from '../result-review';
 
@@ -47,9 +48,11 @@ const labels = {
   details: line('Details', 'Details', 'Détails', '详情', 'Подробности'),
   before: line('Vorher', 'Before', 'Avant', '之前', 'До'),
   after: line('Nachher', 'After', 'Après', '之后', 'После'),
+  compared: line('Vorher und nachher', 'Before and after', 'Avant et après', '前后对比', 'До и после'),
   now: line('So sieht es jetzt aus', 'How it looks now', 'À quoi cela ressemble maintenant', '现在的样子', 'Как это выглядит теперь'),
   enlarge: line('Bild vergrößern', 'Enlarge picture', 'Agrandir l’image', '放大图片', 'Увеличить изображение'),
   shrink: line('Bild verkleinern', 'Shrink picture', 'Réduire l’image', '缩小图片', 'Уменьшить изображение'),
+  smaller: line('Wieder klein zeigen', 'Show small again', 'Réafficher en petit', '恢复小图', 'Снова показать маленькими'),
   testRuns: line('Test läuft', 'Test running', 'Test en cours', '测试进行中', 'Тест выполняется'),
   testPassed: line('Test bestanden', 'Test passed', 'Test réussi', '测试通过', 'Тест пройден'),
   testFailed: line('Test nicht bestanden', 'Test failed', 'Test échoué', '测试未通过', 'Тест не пройден'),
@@ -57,6 +60,15 @@ const labels = {
   use: line('Für den nächsten Agenten', 'For the next agent', 'Pour le prochain agent', '供下一个智能体参考', 'Для следующего агента'),
   checked: line('Geprüft, laut Agent', 'Checked, according to the agent', 'Vérifié, selon l’agent', '已检查（智能体自述）', 'Проверено, по словам агента'),
 } satisfies Record<string, ReturnType<typeof line>>;
+
+/** Whoever looks at a picture should know who took it. */
+const sources: Record<PictureSource, ReturnType<typeof line>> = {
+  page: line('Prüfung im Browser', 'Check in the browser', 'Contrôle dans le navigateur', '浏览器检查', 'Проверка в браузере'),
+  studio: line('Vom Agenten in Roblox Studio', 'By the agent in Roblox Studio', 'Par l’agent dans Roblox Studio', '智能体在 Roblox Studio 中截取', 'Агент, в Roblox Studio'),
+  agent: line('Vom Agenten aufgenommen', 'Taken by the agent', 'Prise par l’agent', '由智能体截取', 'Снято агентом'),
+  person: line('Von dir beim Testen', 'By you while testing', 'Par vous pendant un test', '你在测试时截取', 'Вами при проверке'),
+};
+export const pictureSource = (source: PictureSource, language: LanguagePreference) => sources[source][language];
 
 /** What a waiting card is waiting for. The words follow from the record, not from the agent. */
 const reasons: Partial<Record<ResultStage, ReturnType<typeof line>>> = {

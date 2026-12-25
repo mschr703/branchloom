@@ -7,6 +7,7 @@ import { resultActivity } from './components/result-activity';
 import { resultStage, type ResultFacts, type ResultStage } from './result-review';
 import { historyAccessDenied, type TeamHistory } from './team-changelog';
 import { useDeviceRuns } from './useDeviceRuns';
+import { useResultPictures, type RunPictures } from './use-result-pictures';
 import { useRunResults } from './use-run-results';
 
 export interface ResultCardSource extends ActivitySource {
@@ -23,6 +24,8 @@ export interface ResultCard {
   completedAt?: string | null;
   /** Only for a run of a member, once the server has answered. */
   teamRecord?: TeamRunRecord;
+  /** Only on the computer where the run worked, and only what was really photographed. */
+  pictures?: RunPictures;
 }
 
 /** A card that a person marked as done without any run. */
@@ -87,8 +90,10 @@ export function useResultCards(props: ResultCardSource, picked: string | null) {
   });
   const live = latest.filter(({ item }) => item.state === 'running' || item.starting);
   const rows = latest.filter(({ item }) => item.state !== 'running');
-  const results = useRunResults(projectId, rows.flatMap(({ item }) => item.source === 'local' && item.sessionId ? [item.sessionId] : []),
-    (props.version ?? 0) + adoptions + useTestNews(remote ? undefined : 5_000));
+  const version = (props.version ?? 0) + adoptions + useTestNews(remote ? undefined : 5_000);
+  const results = useRunResults(projectId, rows.flatMap(({ item }) => item.source === 'local' && item.sessionId ? [item.sessionId] : []), version);
+  const pictures = useResultPictures({ projectId, ...(remote?.expectedMemberId && { team: { workspaceId: remote.workspaceId, memberId: remote.expectedMemberId } }) },
+    rows.flatMap(({ item: { cardId, sessionId, runId } }) => { const id = remote ? runId : sessionId; return id ? [{ cardId, runId: id }] : []; }), version);
   const ended = remote ? rows.filter(({ item }) => item.state !== 'update' && item.runId) : [];
   const records = useTeamRecords([...ended.filter(({ item }) => item.cardId === picked), ...ended.filter(({ item }) => item.cardId !== picked).slice(0, TEAM_RECORDS)]
     .map(({ item }) => ({ scope: teamHistory!.scope, cardId: item.cardId, revision: visible.get(item.cardId)!.revision, runId: item.runId! })));
@@ -107,7 +112,7 @@ export function useResultCards(props: ResultCardSource, picked: string | null) {
       integration: item.source === 'local' ? queue?.find(entry => entry.cardId === item.cardId) : undefined,
       teamAdopted: shared?.some(entry => entry.revision), teamCheckFailed: shared?.find(entry => !entry.revision)?.tone === 'failed',
       ...(received && received.runId === item.runId && { handedOver: { ...received, mine: !!teamHistory?.decidesResults } }) };
-    return { row, facts, stage: resultStage(facts), teamRecord, completedAt: (remote ? visible : cards).get(item.cardId)?.completedAt };
+    return { row, facts, stage: resultStage(facts), teamRecord, pictures: pictures.get(item.cardId), completedAt: (remote ? visible : cards).get(item.cardId)?.completedAt };
   });
   const onBoard = remote ? [...visible.values()] : [...cards.values()].filter(card => card.projectId === projectId && !card.archivedAt);
   const byHand = foreign ? [] : onBoard.flatMap(({ id, title, completedAt }): CompletedCard[] => completedAt && !seen.has(id) ? [{ id, title, completedAt }] : []);
