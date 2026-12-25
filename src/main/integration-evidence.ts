@@ -117,15 +117,20 @@ function latestTest(store: StudioStore, itemId: number): TestRow | null {
 type PreparedSnapshot = ReturnType<typeof currentPreparedIntegration>;
 
 function evidenceCurrent(store: StudioStore, row: TestRow | ReviewRow, cardId: string,
-  scriptName?: string, verified?: PreparedSnapshot): boolean {
+  scriptName: string | undefined, prepared: PreparedSnapshot | null): boolean {
+  if (!prepared) return false;
   try {
-    const prepared = verified ?? currentPreparedIntegration(store, cardId);
     if (row.source_head !== prepared.item.sourceHead || row.target_head !== prepared.item.targetHead
       || row.card_fingerprint !== prepared.item.cardFingerprint || cardFingerprint(store, cardId) !== row.card_fingerprint ||
       row.transfer_id !== prepared.item.transferId || row.manifest_sha256 !== prepared.item.manifestSha256) return false;
     if (scriptName && 'script_name' in row && row.script_name !== scriptName) return false;
     return true;
   } catch { return false; }
+}
+
+function preparedNow(store: StudioStore, cardId: string): PreparedSnapshot | null {
+  try { return currentPreparedIntegration(store, cardId); }
+  catch { return null; }
 }
 
 function readIntegrationEvidence(store: StudioStore, cardId: string, verified?: PreparedSnapshot): IntegrationEvidence {
@@ -138,18 +143,20 @@ function readIntegrationEvidence(store: StudioStore, cardId: string, verified?: 
   if (!config && item.state === 'ready') {
     const member = item.source_kind === 'member-transfer';
     // What Git cannot tell right now must not hide the evidence. The approval asks Git again and stops there.
-    try { untested = untestedResult(store, { itemId: item.id, projectId: card.projectId, member, sourceHead: item.source_head, targetHead: item.target_head,
+    try { untested = untestedResult(store, { itemId: item.id, projectId: card.projectId, member, sourceHead: item.source_head, targetHead: item.target_head, commonDir: verified?.own?.commonDir,
       path: member ? memberReviewPath(store, item.transfer_id ?? '') : store.project(card.projectId).path }); }
     catch { /* Without an answer nothing is offered. */ }
   }
   const row = latestTest(store, item.id);
   const review = store.db.prepare('SELECT * FROM integration_reviews WHERE item_id = ?').get(item.id) as ReviewRow | undefined;
+  // The test and the review are compared with the same moment.
+  const prepared = verified ?? (row || review ? preparedNow(store, cardId) : null);
   const test: IntegrationTestEvidence | null = row && {
     id: row.id, cardId, sourceHead: row.source_head, targetHead: row.target_head,
     cardFingerprint: row.card_fingerprint, scriptName: row.script_name, scriptHash: row.script_hash,
     state: row.state, exitCode: row.exit_code, outputTail: row.output_tail,
     startedAt: row.started_at, endedAt: row.ended_at, queueActivationId: row.queue_activation_id,
-    current: evidenceCurrent(store, row, cardId, config ?? undefined, verified),
+    current: evidenceCurrent(store, row, cardId, config ?? undefined, prepared),
   };
   const folder = item.state === 'ready' && item.source_kind === 'local-run' ? store.cardWorktree(cardId)?.path : undefined;
   const lastRun = folder ? latestRunEnd(store, cardId, folder) : null;
@@ -159,7 +166,7 @@ function readIntegrationEvidence(store: StudioStore, cardId: string, verified?: 
   return { configuredScript: config, test, ...(untested && { untested }), ...(lastRun && lastRun !== 'finished' && { lastRun }), ...(open && { openFiles: true }),
     review: review ? { cardId, sourceHead: review.source_head, targetHead: review.target_head,
       cardFingerprint: review.card_fingerprint, reviewedAt: review.reviewed_at,
-      current: evidenceCurrent(store, review, cardId, undefined, verified) } : null };
+      current: evidenceCurrent(store, review, cardId, undefined, prepared) } : null };
 }
 
 export function integrationEvidence(store: StudioStore, cardId: string): IntegrationEvidence {

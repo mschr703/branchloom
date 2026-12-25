@@ -8,10 +8,12 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import type { DivergentIntegration, JoinedChange } from '../shared/divergent-integration';
 import { copyGitIndex } from './git-index-copy';
-import { reviewCardWorktree, worktreeRepositoryKey } from './git-worktree';
+import { lookAtCard, repositoryKey, reviewCardWorktree, type CardLook } from './git-worktree';
 import { dropLinks, linkedFolders } from './linked-folders';
 import { changesBetween, moveForward, openFiles, overlap, overlapReason } from './open-project-files';
+import { gitIn, namedBy, standingOf, type Standing } from './project-git';
 import { assertProjectCanStart } from './project-pause';
+import { remembered } from './remembered';
 import { removeFolder, removeFolderLater } from './remove-folder';
 import type { StudioStore } from './store';
 
@@ -77,8 +79,11 @@ export function installDivergentIntegration(store: StudioStore): void {
   );`);
 }
 
-/** An attempt belongs to a fixed original source and target snapshot. Never repurpose its path or branch. */
-export function divergentIntegration(store: StudioStore, cardId: string): DivergentIntegration | null {
+/**
+ * An attempt belongs to a fixed original source and target snapshot. Never repurpose its path or branch.
+ * Whoever has just looked at the card passes on what they `seen`. Without that Git is asked here.
+ */
+export function divergentIntegration(store: StudioStore, cardId: string, seen?: CardLook | null): DivergentIntegration | null {
   store.card(cardId);
   const row = rowForCard(store, cardId);
   if (!row) return null;
@@ -90,8 +95,8 @@ export function divergentIntegration(store: StudioStore, cardId: string): Diverg
   catch { return missing('The app-owned worktree directory is missing. No Git action was retried.'); }
   const project = store.project(store.card(cardId).projectId);
   const expected = join(base, project.id, `integration-${row.item_id}-${cardId}`);
-  let targetRoot: string;
-  try { targetRoot = realpathSync(git(project.path, ['rev-parse', '--show-toplevel']).output); }
+  let target: Standing, targetRoot: string;
+  try { target = seen?.project ?? standingOf(project.path); targetRoot = realpathSync(target.root); }
   catch { return missing('The target repository cannot be verified.'); }
   if (row.path !== expected || !inside(base, row.path) || inside(targetRoot, row.path))
     return missing('The saved integration path is outside the app-owned worktree directory.');
@@ -99,42 +104,43 @@ export function divergentIntegration(store: StudioStore, cardId: string): Diverg
   if (lstatSync(row.path).isSymbolicLink()) return missing('The assigned integration path was replaced by a link.');
   try {
     if (!inside(base, realpathSync(row.path))) return missing('The assigned worktree resolves outside the app-owned directory.');
-    if (!samePath(git(row.path, ['rev-parse', '--show-toplevel']).output, row.path))
+    const { root, commonDir, gitDir, branch, head } = standingOf(row.path);
+    if (!samePath(root, row.path))
       return missing('The assigned worktree no longer matches its saved Git root.');
-    if (worktreeRepositoryKey(row.path) !== row.repository_key)
+    if (repositoryKey(commonDir) !== row.repository_key)
       return missing('The assigned worktree no longer belongs to the saved repository.');
-    if (git(row.path, ['symbolic-ref', '--quiet', '--short', 'HEAD']).output !== row.branch)
+    if (branch !== row.branch)
       return missing('The assigned worktree no longer points to its saved branch.');
-    const head = git(row.path, ['rev-parse', 'HEAD']).output;
+    const has = (commit: string, end = head) => remembered(target.commonDir, 'contains', [commit, end], () => contains(row.path, commit, end));
+    /** Where the branch stands that the result belongs into, also while the project shows another one. */
+    const targetNow = () => target.branch === row.target_branch ? target.head : git(project.path, ['rev-parse', '--verify', `refs/heads/${row.target_branch}`]).output;
     const savedItem = store.db.prepare('SELECT state, integrated_head FROM integration_items WHERE id = ?').get(row.item_id) as
       { state: string; integrated_head: string | null } | undefined;
     if (savedItem?.state === 'integrated' && savedItem.integrated_head === head) {
-      const currentTarget = git(project.path, ['rev-parse', '--verify', `refs/heads/${row.target_branch}`]).output;
-      const stillPresent = git(project.path, ['merge-base', '--is-ancestor', head, currentTarget], true).status === 0;
+      const stillPresent = has(head, targetNow());
       return { cardId, path: row.path, branch: row.branch, originalSourceHead: row.original_source_head,
         targetHead: row.target_head, resultHead: head, conflicts: [], state: stillPresent ? 'integrated' : 'stale',
         reason: stillPresent ? null : 'The recorded result is no longer present in the current target branch.' };
     }
-    const marker = git(row.path, ['rev-parse', '--path-format=absolute', '--git-path', 'MERGE_HEAD']).output;
-    const conflicts = git(row.path, ['diff', '--name-only', '--diff-filter=U', '-z'], false, true).output.split('\0').filter(Boolean).slice(0, 100);
-    if (existsSync(marker)) return { cardId, path: row.path, branch: row.branch,
-      originalSourceHead: row.original_source_head, targetHead: row.target_head, resultHead: null,
-      conflicts, state: 'merging', reason: conflicts.length
-        ? 'Resolve the listed conflicts, then stage and commit in this integration worktree.'
-        : 'The merge is staged. Review and commit it in this integration worktree.' };
-    const original = reviewCardWorktree(store, cardId);
-    const target = git(project.path, ['rev-parse', '--verify', `refs/heads/${row.target_branch}`]).output;
-    const currentBranch = git(project.path, ['symbolic-ref', '--quiet', '--short', 'HEAD']).output;
+    if (existsSync(join(gitDir, 'MERGE_HEAD'))) {
+      const conflicts = git(row.path, ['diff', '--name-only', '--diff-filter=U', '-z'], false, true).output.split('\0').filter(Boolean).slice(0, 100);
+      return { cardId, path: row.path, branch: row.branch,
+        originalSourceHead: row.original_source_head, targetHead: row.target_head, resultHead: null,
+        conflicts, state: 'merging', reason: conflicts.length
+          ? 'Resolve the listed conflicts, then stage and commit in this integration worktree.'
+          : 'The merge is staged. Review and commit it in this integration worktree.' };
+    }
+    const look = seen === undefined ? lookAtCard(store, cardId) : seen, original = look?.review;
+    if (look) target = look.project;
+    if (!target.branch) return missing('The target repository cannot be verified.');
     const clean = !git(row.path, ['status', '--porcelain', '--untracked-files=all']).output;
-    const sourceIncluded = git(row.path, ['merge-base', '--is-ancestor', row.original_source_head, head], true).status === 0;
-    const targetIncluded = git(row.path, ['merge-base', '--is-ancestor', row.target_head, head], true).status === 0;
-    const inTheWay = original ? overlap(original.targetPath, openFiles(original.targetPath), changesBetween(row.path, row.target_head, head)) : [];
+    const sourceIncluded = has(row.original_source_head), targetIncluded = has(row.target_head);
+    const inTheWay = look ? overlap(look.review.targetPath, look.open, remembered(target.commonDir, 'changes', [row.target_head, head], () => changesBetween(row.path, row.target_head, head))) : [];
     if (inTheWay.length) return { cardId, path: row.path, branch: row.branch, originalSourceHead: row.original_source_head,
       targetHead: row.target_head, resultHead: null, conflicts: [], state: 'stale', reason: overlapReason(inTheWay), overlap: inTheWay };
     const unchanged = original?.sourceHead === row.original_source_head && original?.targetBranch === row.target_branch
       && original.blockers.length === 1 && original.blockers[0]?.startsWith('Branches sind auseinander')
-      && worktreeRepositoryKey(original.targetPath) === row.repository_key && target === row.target_head
-      && currentBranch === row.target_branch;
+      && repositoryKey(target.commonDir) === row.repository_key && target.branch === row.target_branch && target.head === row.target_head;
     const ready = head !== row.target_head && commitHash.test(head) && clean && sourceIncluded && targetIncluded && unchanged;
     return { cardId, path: row.path, branch: row.branch, originalSourceHead: row.original_source_head,
       targetHead: row.target_head, resultHead: ready ? head : null, conflicts: [],
@@ -152,24 +158,24 @@ const queuedCard = (store: StudioStore, cardId: string) =>
   store.db.prepare('SELECT * FROM integration_items WHERE card_id = ?').get(cardId) as QueuedCard | undefined;
 
 /** The card, its last run and both commits, exactly as they were prepared. Only then may Git start to join them. */
-function divergedCard(store: StudioStore, queued: QueuedCard, cardId: string) {
+function divergedCard(store: StudioStore, queued: QueuedCard, cardId: string): CardLook {
   const card = store.card(cardId);
   assertProjectCanStart(store, card.projectId);
   const revision = store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').get(cardId) as { content_revision: number };
   if (sha([revision.content_revision, card, ...basisFingerprint(store, card.id)]) !== queued.card_fingerprint)
     throw new Error('Card changed since preparation. Prepare again.');
   assertTargetFree(store, queued);
-  const review = reviewCardWorktree(store, cardId);
-  if (!review || review.behind < 1 || review.ahead < 1 || !review.targetBranch
+  const look = lookAtCard(store, cardId), review = look?.review;
+  if (!look || !review || review.behind < 1 || review.ahead < 1 || !review.targetBranch
     || review.blockers.length !== 1 || !review.blockers[0]?.startsWith('Branches sind auseinander')
     || review.targetBranch !== queued.target_branch || review.targetHead !== queued.target_head
-    || review.sourceHead !== queued.source_head || worktreeRepositoryKey(review.targetPath) !== queued.repository_key)
+    || review.sourceHead !== queued.source_head || repositoryKey(look.project.commonDir) !== queued.repository_key)
     throw new Error('Only a clean, unchanged divergent source and target can start an integration worktree.');
   const lastQa = store.db.prepare('SELECT status FROM card_qa_reports WHERE card_id = ? ORDER BY rowid DESC LIMIT 1')
     .get(cardId) as { status: string } | undefined;
   if (!latestRunEnd(store, cardId, review.path) || (lastQa && lastQa.status !== 'passed'))
     throw new Error('The latest card run or browser QA changed. Prepare again.');
-  return review;
+  return look;
 }
 
 /** What was behind a link comes back as real files before Git writes there. The files of somebody else stay as they are. */
@@ -191,7 +197,7 @@ function startMerge(path: string, head: string, options: string[]): void {
 }
 
 /** Create a bounded, dedicated checkout and start a non-committing merge. No source or target checkout is edited. */
-function createAttempt(store: StudioStore, queued: QueuedCard, cardId: string, review: ReturnType<typeof divergedCard>): void {
+function createAttempt(store: StudioStore, queued: QueuedCard, cardId: string, review: CardLook['review']): void {
   const project = store.project(store.card(cardId).projectId);
   const parent = join(store.worktreeBase, project.id);
   mkdirSync(parent, { recursive: true });
@@ -300,11 +306,14 @@ function saveMerge(path: string, row: AttemptRow, options: string[]): void {
   // Git also reports spaces at the end of a line here. Those are nobody's business.
   if (/leftover conflict marker/.test(spawnSync('git', ['diff', '--cached', '--check'], { cwd: path, encoding: 'utf8', windowsHide: true, timeout: 120_000, maxBuffer: 16 * 1024 * 1024 }).stdout ?? ''))
     throw new Error('Some files still contain the marks of a conflict. Resolve and stage them first.');
-  // Without a name in Git nobody could commit, but this commit is made by Branchloom anyway.
-  let author: string[] = [];
-  try { git(path, ['var', 'GIT_AUTHOR_IDENT']); git(path, ['var', 'GIT_COMMITTER_IDENT']); }
-  catch { author = ['-c', 'user.name=Branchloom', '-c', 'user.email=integration@branchloom.invalid']; }
-  git(path, [...options, ...author, 'commit', '--quiet', '-m', 'Merge card changes']);
+  const commit = (author: string[] = []) => git(path, [...options, ...author, 'commit', '--quiet', '-m', 'Merge card changes']);
+  try { commit(); }
+  catch (error) {
+    // Without a name in Git nobody could commit, but this commit is made by Branchloom anyway.
+    const author = namedBy(gitIn(path));
+    if (!author.length) throw error;
+    commit(author);
+  }
 }
 
 /**
@@ -320,7 +329,8 @@ export function joinDivergentIntegration(store: StudioStore, cardId: string): Di
   if (attempt?.state === 'missing' && neverMade(store, rowForCard(store, cardId)!)) { forget(); attempt = null; }
   if (attempt && !['merging', 'stale'].includes(attempt.state)) return attempt;
   if (attempt && reviewCardWorktree(store, cardId)?.canFastForward) { discardAttempt(store, cardId); forget(); return null; }
-  const review = divergedCard(store, queued, cardId);
+  // Nothing from here on changes the card or the project, only the folder of the attempt. So one look at them is enough.
+  const look = divergedCard(store, queued, cardId), { review } = look;
   if (!attempt) createAttempt(store, queued, cardId, review);
   let row = rowForCard(store, cardId)!;
   const { path } = row;
@@ -333,7 +343,7 @@ export function joinDivergentIntegration(store: StudioStore, cardId: string): Di
         if (merging) saveMerge(path, row, options);
         // Commits that left the project or the card must not come back through the older result.
         if (git(path, ['status', '--porcelain', '--untracked-files=all']).output || !contains(path, row.target_head, review.targetHead)
-          || !contains(path, row.original_source_head, review.sourceHead)) return divergentIntegration(store, cardId);
+          || !contains(path, row.original_source_head, review.sourceHead)) return divergentIntegration(store, cardId, look);
         // Before anything is noted, because a link that has to stay ends this here.
       } else dropLinks(path);
       store.db.prepare('UPDATE divergent_integration_attempts SET original_source_head = ?, target_head = ?, card_fingerprint = ? WHERE card_id = ?')
@@ -341,18 +351,18 @@ export function joinDivergentIntegration(store: StudioStore, cardId: string): Di
       row = rowForCard(store, cardId)!;
       if (again) git(path, [...options, 'reset', '--hard', '--quiet', review.targetHead]);
     }
-    const open = divergentIntegration(store, cardId)!;
+    const open = divergentIntegration(store, cardId, look)!;
     if (open.conflicts.length || open.state === 'missing') return open;
     if (open.state === 'merging') saveMerge(path, row, options);
     for (const head of [row.target_head, row.original_source_head]) {
       if (contains(path, head)) continue;
       withoutLinks(path, head, options);
       startMerge(path, head, options);
-      const now = divergentIntegration(store, cardId)!;
+      const now = divergentIntegration(store, cardId, look)!;
       if (now.state !== 'merging' || now.conflicts.length) return now;
       saveMerge(path, row, options);
     }
-    return divergentIntegration(store, cardId);
+    return divergentIntegration(store, cardId, look);
   });
 }
 
@@ -415,9 +425,8 @@ export function mergeDivergentIntegration(store: StudioStore, cardId: string, so
   if (!attempt || attempt.state !== 'ready' || attempt.resultHead !== sourceHead || attempt.targetHead !== targetHead)
     throw new Error('Integration result changed before the Git write. Review and test again.');
   const target = store.project(store.card(cardId).projectId).path;
-  const saved = rowForCard(store, cardId);
-  if (!saved || git(target, ['rev-parse', 'HEAD']).output !== targetHead
-    || git(target, ['symbolic-ref', '--quiet', '--short', 'HEAD']).output !== saved.target_branch)
+  const saved = rowForCard(store, cardId), now = standingOf(target);
+  if (now.head !== targetHead || now.branch !== saved?.target_branch)
     throw new Error('Target branch or checkout changed immediately before integration. Review and test again.');
   withoutHooks(options => moveForward(target, targetHead, sourceHead, args => git(target, [...options, ...args])));
   if (git(target, ['rev-parse', 'HEAD']).output !== sourceHead)

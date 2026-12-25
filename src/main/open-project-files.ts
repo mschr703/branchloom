@@ -66,7 +66,7 @@ export function overlap(root: string, open: OpenFile[], changes: Change[]): stri
     const own = alike(path);
     return touched.has(own) || above.has(own) || foldersOf(own).some(folder => touched.has(folder));
   });
-  const named = [...new Set([...files, ...overlooked(root, changes), ...unseen(root, changes)])];
+  const named = [...new Set([...files, ...overlooked(root, open, changes), ...unseen(root, changes)])];
   // Where upper and lower case mean the same, a folder in the way also turns up on its own, next to the files in it.
   return named.filter(path => !path.endsWith('/') || !named.some(other => foldersOf(alike(other)).includes(alike(path)))).slice(0, MAX_NAMED);
 }
@@ -75,11 +75,15 @@ function at(root: string, path: string): Stats | undefined {
   try { return lstatSync(join(root, path)); }
   catch (error) { if (['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) return undefined; throw error; }
 }
+/** The names belong to the same look as the open files, so whoever compares both with two results asks Git once. */
+const hidden = new WeakMap<OpenFile[], string[]>();
 /** Own versions that somebody hid from Git with `update-index`. Its status leaves them out, but Git does not move past them. */
-function overlooked(root: string, changes: Change[]): string[] {
+function overlooked(root: string, open: OpenFile[], changes: Change[]): string[] {
   const known = new Set(changes.filter(({ added }) => !added).map(({ path }) => path));
   if (!known.size) return [];
-  return parts(git(root, ['ls-files', '-v', '-z'])).filter(line => /^[a-zS]/.test(line)).map(line => line.slice(2)).filter(path => known.has(path) && at(root, path)?.isFile()
+  let marked = hidden.get(open);
+  if (!marked) hidden.set(open, marked = parts(git(root, ['ls-files', '-v', '-z'])).filter(line => /^[a-zS]/.test(line)).map(line => line.slice(2)));
+  return marked.filter(path => known.has(path) && at(root, path)?.isFile()
     && git(root, ['hash-object', '--', path]).trim() !== git(root, ['ls-files', '--stage', '-z', '--', `:(top,literal)${path}`]).split(' ')[1]);
 }
 const only = (path: string) => `:(top,literal,icase)${path}`;

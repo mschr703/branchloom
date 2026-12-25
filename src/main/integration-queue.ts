@@ -7,7 +7,7 @@ import type { LastRunDoubt } from '../shared/integration-evidence';
 import type { ExpectedMemberIntegration, IntegrationItem, IntegrationPolicy, IntegrationState } from '../shared/integration-queue';
 import { queueWorkflowIds } from '../shared/queue-cards';
 import { assertProjectCanStart } from './project-pause';
-import { mergeCardWorktree, reviewCardWorktree, worktreeRepositoryKey } from './git-worktree';
+import { lookAtCard, mergeCardWorktree, repositoryKey, worktreeRepositoryKey } from './git-worktree';
 import { assertTargetFree, discardAttempt, divergentIntegration, divergentPreviewToken, installDivergentIntegration, mergeDivergentIntegration } from './divergent-integration';
 import { latestRunEnd } from './latest-run';
 import { memberIntegrationSource, memberReviewPath, mergeMemberIntegrationSource } from './member-integration-source';
@@ -305,16 +305,15 @@ export function enqueueIntegration(store: StudioStore, cardId: string): Integrat
   const existing = rowForCard(store, cardId);
   // What was taken back has to be part of the card again before Git compares it.
   if (!existing) rejoinCard(store, cardId);
-  const review = reviewCardWorktree(store, cardId);
+  const look = lookAtCard(store, cardId), review = look?.review, key = look && repositoryKey(look.project.commonDir);
   if (existing?.state === 'integrated' && review && review.sourceHead === existing.source_head
     && review.targetBranch === existing.target_branch && review.sourceStatus.length === 0
-    && worktreeRepositoryKey(review.targetPath) === existing.repository_key
+    && key === existing.repository_key
     && cardFingerprint(store, cardId) === existing.card_fingerprint
     && priorIntegrationIsPresent(review.targetPath, existing.integrated_head, review.targetHead)) return item(existing);
-  if (!review || !review.targetBranch || review.ahead < 1) throw new Error('A saved worktree with new commits and an active target branch is required.');
+  if (!review || !key || !review.targetBranch || review.ahead < 1) throw new Error('A saved worktree with new commits and an active target branch is required.');
   if (!latestRunEnd(store, cardId, review.path)) throw new Error('The latest card run must finish successfully in its saved worktree.');
   if (existing && existing.state !== 'integrated') throw new Error('This card is already in the integration queue.');
-  const key = worktreeRepositoryKey(review.targetPath);
   return store.db.transaction(() => insertLocalIntegration(store, cardId, key, review.targetBranch!, review.sourceHead, review.targetHead)).immediate();
 }
 
@@ -432,11 +431,11 @@ export function prepareIntegration(store: StudioStore, cardId: string): Integrat
         : 'The member result could not be prepared.');
     }
   }
-  const review = reviewCardWorktree(store, cardId);
-  if (!review || !review.targetBranch || worktreeRepositoryKey(review.targetPath) !== row.repository_key || review.targetBranch !== row.target_branch)
+  const look = lookAtCard(store, cardId), review = look?.review;
+  if (!look || !review?.targetBranch || repositoryKey(look.project.commonDir) !== row.repository_key || review.targetBranch !== row.target_branch)
     return update(store, row.id, 'blocked', 'The target repository or branch changed. The queued target must be reviewed.');
   const card = store.card(cardId);
-  const attempt = divergentIntegration(store, cardId);
+  const attempt = divergentIntegration(store, cardId, look);
   // A started merge must not hide what a person has to solve first, such as open files in the project.
   const blockers = review.blockers.map(blocker => blocker === OPEN_OVERLAP ? overlapReason(review.overlap) : blocker);
   const first = blockers.filter(blocker => !blocker.startsWith('Branches sind auseinander')).join(' ');
@@ -453,8 +452,10 @@ export function prepareIntegration(store: StudioStore, cardId: string): Integrat
   return item(rowForCard(store, cardId)!);
 }
 
+/** For a card of this computer `own` names its folder and the repository, and whether the result was joined somewhere else. */
+interface PreparedIntegration { item: IntegrationItem; worktreePath: string; repositoryKey: string; previewToken: string; own?: { path: string; commonDir: string; joined: boolean } }
 /** Immutable Git/card snapshot that a separate check or review may attest to. */
-export function currentPreparedIntegration(store: StudioStore, cardId: string): { item: IntegrationItem; worktreePath: string; repositoryKey: string; previewToken: string } {
+export function currentPreparedIntegration(store: StudioStore, cardId: string): PreparedIntegration {
   const row = rowForCard(store, cardId);
   if (!row || row.state !== 'ready' || !row.preview_token) throw new Error('Prepare this integration again before checking it.');
   if (cardFingerprint(store, cardId) !== row.card_fingerprint) throw new Error('Card changed since preparation. Prepare again.');
@@ -470,8 +471,8 @@ export function currentPreparedIntegration(store: StudioStore, cardId: string): 
     return { item: item(row), worktreePath: source.reviewPath,
       repositoryKey: source.repositoryKey, previewToken: row.preview_token };
   }
-  const review = reviewCardWorktree(store, cardId);
-  const attempt = divergentIntegration(store, cardId);
+  const look = lookAtCard(store, cardId), review = look?.review;
+  const attempt = divergentIntegration(store, cardId, look);
   // Somebody went on in the project folder. Nothing else has changed, so the files say it best.
   const inTheWay = review?.overlap.length ? review.overlap : attempt?.overlap;
   if (inTheWay) throw new Error(overlapReason(inTheWay));
@@ -481,14 +482,15 @@ export function currentPreparedIntegration(store: StudioStore, cardId: string): 
     && divergentPreviewToken(cardId, row.source_head, row.target_branch, row.target_head) === row.preview_token
     : review?.canFastForward && review.previewToken === row.preview_token && review.sourceHead === row.source_head
       && review.targetHead === row.target_head && review.targetBranch === row.target_branch;
-  if (!review || !valid || worktreeRepositoryKey(review.targetPath) !== row.repository_key)
+  if (!look || !review || !valid || repositoryKey(look.project.commonDir) !== row.repository_key)
     throw new Error('Git base or source changed since preparation. Prepare and verify again.');
   if (!latestRunEnd(store, cardId, review.path) || qaFailure(store, cardId))
     throw new Error('Card run or browser QA changed since preparation. Prepare again.');
-  return { item: item(row), worktreePath: attempt?.path ?? review.path, repositoryKey: row.repository_key, previewToken: row.preview_token };
+  return { item: item(row), worktreePath: attempt?.path ?? review.path, repositoryKey: row.repository_key, previewToken: row.preview_token,
+    own: { path: review.path, commonDir: look.project.commonDir, joined: attempt !== null } };
 }
 
-function requireBoundEvidence(store: StudioStore, row: Row, reviewRequired = true, withoutTest = false): void {
+function requireBoundEvidence(store: StudioStore, row: Row, reviewRequired = true, withoutTest = false, commonDir?: string): void {
   requireRoleChecks(store, row.project_id, row.card_id, row.source_head);
   const review = store.db.prepare('SELECT source_head, target_head, card_fingerprint, transfer_id, manifest_sha256 FROM integration_reviews WHERE item_id = ?')
     .get(row.id) as { source_head: string; target_head: string; card_fingerprint: string;
@@ -504,7 +506,7 @@ function requireBoundEvidence(store: StudioStore, row: Row, reviewRequired = tru
     .get(row.project_id) as { script_name: string } | undefined;
   if (!config) {
     const member = row.source_kind === 'member-transfer';
-    const untested = untestedResult(store, { itemId: row.id, projectId: row.project_id, sourceHead: row.source_head, targetHead: row.target_head, member,
+    const untested = untestedResult(store, { itemId: row.id, projectId: row.project_id, sourceHead: row.source_head, targetHead: row.target_head, member, commonDir,
       path: member ? memberReviewPath(store, row.transfer_id ?? '') : store.project(row.project_id).path });
     if (untested && (untested.script || !withoutTest))
       throw new Error(member ? 'Configure and pass an npm integration test for this member result before merging.'
@@ -677,23 +679,21 @@ function integratePrepared(store: StudioStore, input: { cardId: string; mode: 'm
   for (const pending of running) reconcileIntegration(store, pending.card_id);
   assertTargetFree(store, row);
   if (cardFingerprint(store, input.cardId) !== row.card_fingerprint) throw new Error('Card changed since preparation. Prepare again.');
-  const review = reviewCardWorktree(store, input.cardId);
-  const prepared = currentPreparedIntegration(store, input.cardId);
-  if (!review || prepared.previewToken !== row.preview_token || prepared.item.sourceHead !== row.source_head)
+  const prepared = currentPreparedIntegration(store, input.cardId), { own } = prepared;
+  if (!own || prepared.previewToken !== row.preview_token || prepared.item.sourceHead !== row.source_head)
     throw new Error('Git base or source changed since preparation. Prepare and verify again.');
-  const attempt = divergentIntegration(store, input.cardId);
-  if (!runAllows(store, input.cardId, review.path, input.lastRun) || qaFailure(store, input.cardId))
+  if (!runAllows(store, input.cardId, own.path, input.lastRun) || qaFailure(store, input.cardId))
     throw new Error('Card run or browser QA changed since preparation. Prepare again.');
-  requireBoundEvidence(store, row, input.mode !== 'automatic' || !unreviewedQueueIntegrationAuthorized(store, row), input.withoutTest);
+  requireBoundEvidence(store, row, input.mode !== 'automatic' || !unreviewedQueueIntegrationAuthorized(store, row), input.withoutTest, own.commonDir);
   store.db.transaction(() => {
     assertProjectCanStart(store, row.project_id);
     const current = rowForCard(store, input.cardId);
     if (!current || current.state !== 'ready') throw new Error('Integration state changed.');
     assertTargetFree(store, row);
     if (cardFingerprint(store, input.cardId) !== row.card_fingerprint) throw new Error('Card changed since preparation. Prepare again.');
-    if (!runAllows(store, input.cardId, review.path, input.lastRun) || qaFailure(store, input.cardId))
+    if (!runAllows(store, input.cardId, own.path, input.lastRun) || qaFailure(store, input.cardId))
       throw new Error('Card run or browser QA changed since preparation. Prepare again.');
-    requireBoundEvidence(store, current, input.mode !== 'automatic' || !unreviewedQueueIntegrationAuthorized(store, current), input.withoutTest);
+    requireBoundEvidence(store, current, input.mode !== 'automatic' || !unreviewedQueueIntegrationAuthorized(store, current), input.withoutTest, own.commonDir);
     if (input.mode === 'automatic') requireAutomaticEvidence(store, current);
     const reviewMode = input.mode === 'automatic' && unreviewedQueueIntegrationAuthorized(store, current)
       ? 'queue-unattended' : 'human';
@@ -709,11 +709,12 @@ function integratePrepared(store: StudioStore, input: { cardId: string; mode: 'm
       if (!current || current.state !== 'integrating' || current.owner_pid !== process.pid)
         throw new Error('Integration reservation changed.');
       if (cardFingerprint(store, input.cardId) !== current.card_fingerprint
-        || !runAllows(store, input.cardId, review.path, input.lastRun) || qaFailure(store, input.cardId))
+        || !runAllows(store, input.cardId, own.path, input.lastRun) || qaFailure(store, input.cardId))
         throw new Error('Card run or browser QA changed during integration.');
-      requireBoundEvidence(store, current, input.mode !== 'automatic' || !unreviewedQueueIntegrationAuthorized(store, current), input.withoutTest);
+      requireBoundEvidence(store, current, input.mode !== 'automatic' || !unreviewedQueueIntegrationAuthorized(store, current), input.withoutTest, own.commonDir);
       if (input.mode === 'automatic') requireAutomaticEvidence(store, current);
-      if (attempt) mergeDivergentIntegration(store, input.cardId, row.source_head, row.target_head);
+      // Both look at the card, its folder and the project anew before Git writes.
+      if (own.joined) mergeDivergentIntegration(store, input.cardId, row.source_head, row.target_head);
       else mergeCardWorktree(store, { cardId: input.cardId, previewToken, confirm: true });
       return update(store, row.id, 'integrated', null, row.source_head);
     }).immediate();

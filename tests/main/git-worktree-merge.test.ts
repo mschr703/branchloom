@@ -74,12 +74,12 @@ describe('reviewed worktree fast-forward', () => {
     expect(preview.canFastForward).toBe(true);
     expect(() => mergeCardWorktree(store, { cardId: card.id, previewToken: preview.previewToken, confirm: false })).toThrow('Bestätigung');
     expect(git(repository, ['rev-parse', 'HEAD'])).toBe(preview.targetHead);
-    const result = mergeCardWorktree(store, { cardId: card.id, previewToken: preview.previewToken, confirm: true });
+    mergeCardWorktree(store, { cardId: card.id, previewToken: preview.previewToken, confirm: true });
     expect(git(repository, ['rev-parse', 'HEAD'])).toBe(sourceHead);
     expect(readFileSync(join(repository, 'new.txt'), 'utf8')).toBe('reviewed content');
     expect(existsSync(worktree.path)).toBe(true);
     expect(git(worktree.path, ['branch', '--show-current'])).toBe(worktree.branch);
-    expect(result.canFastForward).toBe(false);
+    expect(reviewCardWorktree(store, card.id)?.canFastForward).toBe(false);
     store.close();
     const reopened = new StudioStore(dbPath);
     expect(reviewCardWorktree(reopened, card.id)?.targetHead).toBe(sourceHead);

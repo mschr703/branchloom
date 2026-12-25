@@ -91,7 +91,8 @@ export function lookWithout<T>(change: Change, view: CardDiffView, work: (seen: 
     const { tree, conflicts } = without(git, head, span), nothing = tree === treeOf(git, head);
     const range = conflicts.length ? [span[1], span[0]] : [head, tree];
     const diff: DiffGit = (args, max) => git(args, { max }).output, { raw, files } = readFittingChanges(diff, range, view.ignoreWhitespace);
-    const active = own(['symbolic-ref', '--quiet', '--short', 'HEAD'], { answers: [0, 1] }).output.trim();
+    // The short name would say more than the name if a tag is called the same.
+    const active = own(['symbolic-ref', '--quiet', 'HEAD'], { answers: [0, 1] }).output.trim().replace(/^refs\/heads\//, '');
     // A file with a conflict names the commit that `without` just made, so its state is another one every second.
     const token = sha([change.name, way, span, branch, active, head, conflicts.length ? conflicts : tree]);
     const stop = ((): TakeBackStop | null => {

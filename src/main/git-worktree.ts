@@ -7,7 +7,9 @@ import type { WorktreeReview } from '../shared/types';
 import type { WorktreeCleanupPreview } from '../shared/worktree-cleanup';
 import { cardMergeRow, committedConflicts } from './card-merge';
 import { cardBase } from './git-defaults';
-import { changesBetween, moveForward, OPEN_OVERLAP, openFiles, overlap, undecided } from './open-project-files';
+import { changesBetween, moveForward, OPEN_OVERLAP, openFiles, overlap, undecided, type OpenFile } from './open-project-files';
+import { standingOf, type Standing } from './project-git';
+import { remembered } from './remembered';
 import type { CardWorktree, StudioStore } from './store';
 import { applyFolderExtras, standingExtras, withoutLinks } from './worktree-extras';
 import { finishRemoval, folderIsBack, removedFolder } from './worktree-removal';
@@ -38,13 +40,14 @@ function gitRoot(path: string): string {
   catch { throw new Error('Für einen isolierten Worktree muss der Projektordner in einem Git-Repository liegen.'); }
 }
 
-function commonDir(path: string): string {
-  const value = git(path, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
-  return realpathSync(value);
+/** Where a folder belongs and what it stands on. If Git refuses, the single questions say why. */
+function standingIn(path: string): Standing {
+  try { return standingOf(path); }
+  catch (error) { gitRoot(path); git(path, ['rev-parse', '--verify', 'HEAD']); throw error; }
 }
 
 /** Stable identity across multiple project subfolders and checkouts of one repository. */
-export const worktreeRepositoryKey = (path: string): string => repositoryKey(commonDir(path));
+export const worktreeRepositoryKey = (path: string): string => repositoryKey(git(path, ['rev-parse', '--path-format=absolute', '--git-common-dir']));
 /** The same for whoever has asked Git for the common directory already. */
 export function repositoryKey(commonDirectory: string): string {
   const directory = realpathSync.native(commonDirectory);
@@ -62,19 +65,20 @@ export function sameDirectory(first: string, second: string): boolean {
   return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
 }
 
-function verifyExisting(record: CardWorktree, sourceRoot: string, expectedPath: string): void {
+function verifyExisting(record: CardWorktree, project: Standing, expectedPath: string): Standing {
   if (!existsSync(record.path) || lstatSync(record.path).isSymbolicLink() || !statSync(record.path).isDirectory()) throw new Error('Der gespeicherte Worktree fehlt oder wurde ersetzt. Keine Dateien wurden gelöscht.');
-  if (!sameDirectory(record.sourceRoot, sourceRoot) || !sameDirectory(record.path, expectedPath)) throw new Error('Der gespeicherte Worktree gehört nicht mehr zu diesem Projekt.');
-  if (!sameDirectory(gitRoot(record.path), record.path) || !sameDirectory(commonDir(record.path), commonDir(sourceRoot))) throw new Error('Der Worktree gehört zu einem anderen Git-Repository.');
-  if (git(record.path, ['rev-parse', '--symbolic-full-name', 'HEAD']) !== `refs/heads/${record.branch}`) throw new Error('Der Worktree steht nicht mehr auf seinem Karten-Branch.');
+  if (!sameDirectory(record.sourceRoot, project.root) || !sameDirectory(record.path, expectedPath)) throw new Error('Der gespeicherte Worktree gehört nicht mehr zu diesem Projekt.');
+  const folder = standingIn(record.path);
+  if (!sameDirectory(folder.root, record.path) || !sameDirectory(folder.commonDir, project.commonDir)) throw new Error('Der Worktree gehört zu einem anderen Git-Repository.');
+  if (folder.branch !== record.branch) throw new Error('Der Worktree steht nicht mehr auf seinem Karten-Branch.');
+  return folder;
 }
 
 /** Create or reuse an isolated, per-card checkout. Never remove a worktree or reset its branch. */
 export function ensureCardWorktree(store: StudioStore, cardId: string): { path: string; cwd: string; branch: string } {
   const card = store.card(cardId);
   const project = store.project(card.projectId);
-  const sourceRoot = gitRoot(project.path);
-  git(sourceRoot, ['rev-parse', '--verify', 'HEAD']);
+  const standing = standingIn(project.path), sourceRoot = realpathSync(standing.root);
   const parent = join(store.worktreeBase, project.id);
   if (within(sourceRoot, parent)) throw new Error('Der Worktree-Speicherort liegt im Projekt-Repository.');
   mkdirSync(parent, { recursive: true });
@@ -87,14 +91,14 @@ export function ensureCardWorktree(store: StudioStore, cardId: string): { path: 
     // Branchloom removed this folder and kept its branch. A branch deleted since then starts anew.
     const kept = spawnSync('git', ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`], { cwd: sourceRoot, windowsHide: true }).status === 0;
     git(sourceRoot, ['worktree', 'add', ...(kept ? [path, branch] : ['-b', branch, path, cardBase(store, project.id, card.id)?.commit ?? 'HEAD'])], 120_000);
-    verifyExisting(old, sourceRoot, path);
+    verifyExisting(old, standing, path);
     applyFolderExtras(store, { cardId, sourceRoot, path });
     folderIsBack(store, cardId);
-  } else if (old) verifyExisting(old, sourceRoot, path);
+  } else if (old) verifyExisting(old, standing, path);
   else if (existsSync(path)) {
     if (lstatSync(path).isSymbolicLink()) throw new Error('Der Worktree-Pfad ist ein symbolischer Link.');
     // Recovery if Git completed checkout but the app stopped before recording it.
-    verifyExisting({ cardId, projectId: project.id, sourceRoot, path, branch, createdAt: '' }, sourceRoot, path);
+    verifyExisting({ cardId, projectId: project.id, sourceRoot, path, branch, createdAt: '' }, standing, path);
     applyFolderExtras(store, { cardId, sourceRoot, path });
     store.saveCardWorktree({ cardId, projectId: project.id, sourceRoot, path, branch });
   } else {
@@ -104,7 +108,7 @@ export function ensureCardWorktree(store: StudioStore, cardId: string): { path: 
     // Generated UUID path and branch, argument array, no shell and no -B/--force.
     // A failed checkout is left untouched so valuable partial files are not lost.
     git(sourceRoot, ['worktree', 'add', '-b', branch, path, start], 120_000);
-    verifyExisting({ cardId, projectId: project.id, sourceRoot, path, branch, createdAt: '' }, sourceRoot, path);
+    verifyExisting({ cardId, projectId: project.id, sourceRoot, path, branch, createdAt: '' }, standing, path);
     // Saved only afterwards, so an interrupted folder is completed at the next start.
     applyFolderExtras(store, { cardId, sourceRoot, path });
     store.saveCardWorktree({ cardId, projectId: project.id, sourceRoot, path, branch });
@@ -119,27 +123,28 @@ export function ensureCardWorktree(store: StudioStore, cardId: string): { path: 
   return { path, cwd: realCwd, branch };
 }
 
+/** One look at the folder of a card and at its project. It only counts for this moment. Whoever is about to write looks again. */
+export interface CardLook { review: WorktreeReview; project: Standing; folder: Standing; /** Open files in the project folder. */ open: OpenFile[] }
+
 /** Read only: missing worktrees are not silently created by opening a card. */
-export function reviewCardWorktree(store: StudioStore, cardId: string): WorktreeReview | null {
+export const reviewCardWorktree = (store: StudioStore, cardId: string): WorktreeReview | null => lookAtCard(store, cardId)?.review ?? null;
+/** The same with what Git said along the way, so that nobody has to ask again for the same moment. */
+export function lookAtCard(store: StudioStore, cardId: string): CardLook | null {
   const record = store.cardWorktree(cardId);
   if (!record || removedFolder(store, record)) { store.card(cardId); return null; }
-  const project = store.project(record.projectId);
-  const targetPath = gitRoot(project.path);
-  verifyExisting(record, targetPath, join(store.worktreeBase, record.projectId, cardId));
-  const sourceHead = git(record.path, ['rev-parse', 'HEAD']);
-  const targetHead = git(targetPath, ['rev-parse', 'HEAD']);
-  let targetBranch: string | null = null;
-  try { targetBranch = git(targetPath, ['symbolic-ref', '--quiet', '--short', 'HEAD']); } catch { /* Detached target. */ }
+  const projectPath = store.project(record.projectId).path, project = standingIn(projectPath), targetPath = realpathSync(project.root);
+  const folder = verifyExisting(record, project, join(store.worktreeBase, record.projectId, cardId));
+  const { head: sourceHead } = folder, { head: targetHead, branch: targetBranch } = project;
   const sourceStatusText = git(record.path, ['-c', 'core.fsmonitor=false', '-c', 'core.quotePath=true', 'status', '--porcelain=v1', '--untracked-files=all']);
   const open = openFiles(targetPath);
   const sourceStatus = sourceStatusText ? sourceStatusText.split(/\r?\n/).slice(0, 100) : [];
   const targetStatus = open.slice(0, 100).map(({ state, path }) => `${state} ${path}`);
-  const uncommittedStat = git(record.path, ['diff', 'HEAD', '--no-ext-diff', '--no-textconv', '--stat']).slice(0, 6000);
-  const counts = git(targetPath, ['rev-list', '--left-right', '--count', `${targetHead}...${sourceHead}`, '--']).trim().split(/\s+/).map(Number);
-  const behind = counts[0] ?? 0;
-  const ahead = counts[1] ?? 0;
+  // Files that Git does not know yet are not part of this comparison.
+  const uncommittedStat = sourceStatus.some(line => !line.startsWith('?? ')) ? git(record.path, ['diff', 'HEAD', '--no-ext-diff', '--no-textconv', '--stat']).slice(0, 6000) : '';
+  const both = <T>(question: string, ask: () => T) => remembered(project.commonDir, question, [targetHead, sourceHead], ask);
+  const [behind = 0, ahead = 0] = both('counts', () => git(targetPath, ['rev-list', '--left-right', '--count', `${targetHead}...${sourceHead}`, '--']).trim().split(/\s+/).map(Number));
   let committedStat = '';
-  try { committedStat = git(targetPath, ['diff', '--no-ext-diff', '--no-textconv', '--stat', `${targetHead}...${sourceHead}`, '--']).slice(0, 6000); }
+  try { committedStat = both('stat', () => git(targetPath, ['diff', '--no-ext-diff', '--no-textconv', '--stat', `${targetHead}...${sourceHead}`, '--']).slice(0, 6000)); }
   catch { /* No common base; merge is blocked below. */ }
   const blockers: string[] = [];
   if (!targetBranch) blockers.push('Ziel-Checkout hat keinen aktiven Branch.');
@@ -154,13 +159,13 @@ export function reviewCardWorktree(store: StudioStore, cardId: string): Worktree
   if (running.some((session) => {
     if (session.card_id === cardId) return true;
     if (session.worktree_path) return false;
+    if (session.project_path === projectPath) return true;
     try { return sameDirectory(gitRoot(session.project_path), targetPath); }
     catch { return false; }
   }))
     blockers.push('Auf dieser Karte oder im Ziel-Checkout läuft noch ein Agent.');
   let mergeHead: string | undefined;
-  for (const [checkout, label] of [[targetPath, 'Ziel-Checkout'], [record.path, 'Worktree']] as const) {
-    const gitDirectory = git(checkout, ['rev-parse', '--path-format=absolute', '--git-dir']);
+  for (const [checkout, { gitDir: gitDirectory }, label] of [[targetPath, project, 'Ziel-Checkout'], [record.path, folder, 'Worktree']] as const) {
     for (const marker of ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply', 'index.lock']) {
       if (existsSync(join(gitDirectory, marker)) || (checkout === targetPath && undecided(open))) { blockers.push(`Im ${label} läuft bereits ein Git-Vorgang.`); break; }
     }
@@ -169,11 +174,12 @@ export function reviewCardWorktree(store: StudioStore, cardId: string): Worktree
   }
   // What the card brings along, also if the project went on since then. The joined result is looked at once more by itself.
   let inTheWay: string[] = [];
-  try { inTheWay = overlap(targetPath, open, changesBetween(targetPath, targetHead, sourceHead, true)); }
+  try { inTheWay = overlap(targetPath, open, both('changes since the fork', () => changesBetween(targetPath, targetHead, sourceHead, true))); }
   catch (error) { if (behind === 0) throw error; /* No common base. */ }
   if (inTheWay.length) blockers.push(OPEN_OVERLAP);
   const previewToken = createHash('sha256').update(JSON.stringify([cardId, record.branch, sourceHead, targetBranch, targetHead])).digest('hex');
-  return { cardId, path: record.path, branch: record.branch, targetPath, targetBranch, sourceHead, targetHead, sourceStatus, targetStatus, overlap: inTheWay, uncommittedStat, committedStat, ahead, behind, canFastForward: blockers.length === 0 && ahead > 0, blockers, previewToken, ...(mergeHead && { mergeHead }) };
+  return { project, folder, open,
+    review: { cardId, path: record.path, branch: record.branch, targetPath, targetBranch, sourceHead, targetHead, sourceStatus, targetStatus, overlap: inTheWay, uncommittedStat, committedStat, ahead, behind, canFastForward: blockers.length === 0 && ahead > 0, blockers, previewToken, ...(mergeHead && { mergeHead }) } };
 }
 
 export function assertCleanWorktreeBase(path: string): void {
@@ -188,10 +194,7 @@ export function verifiedCardWorktreePath(store: StudioStore, input: { projectId:
   const record = store.cardWorktree(card.id);
   if (!record || removedFolder(store, record)) return null;
   if (record.projectId !== input.projectId) throw new Error('Der gespeicherte Worktree gehört zu einem anderen Projekt.');
-  const project = store.project(input.projectId);
-  const sourceRoot = gitRoot(project.path);
-  const expectedPath = join(store.worktreeBase, input.projectId, card.id);
-  verifyExisting(record, sourceRoot, expectedPath);
+  verifyExisting(record, standingIn(store.project(input.projectId).path), join(store.worktreeBase, input.projectId, card.id));
   return realpathSync(record.path);
 }
 
@@ -234,7 +237,7 @@ export function previewCardWorktreeCleanup(store: StudioStore, cardId: string): 
 }
 
 /** Local integration uses only fast-forward merges after the caller's evidence gates. No reset, force, delete or conflict resolution. */
-export function mergeCardWorktree(store: StudioStore, input: { cardId: string; previewToken: string; confirm: boolean }): WorktreeReview {
+export function mergeCardWorktree(store: StudioStore, input: { cardId: string; previewToken: string; confirm: boolean }): void {
   if (input.confirm !== true) throw new Error('Der Merge braucht eine ausdrückliche Bestätigung.');
   if (typeof input.previewToken !== 'string' || !/^[a-f0-9]{64}$/.test(input.previewToken)) throw new Error('Ungültige Merge-Vorschau.');
   const review = reviewCardWorktree(store, input.cardId);
@@ -250,7 +253,6 @@ export function mergeCardWorktree(store: StudioStore, input: { cardId: string; p
   } finally {
     try { rmdirSync(emptyHooks); } catch { /* No user worktree data is touched. */ }
   }
-  const after = reviewCardWorktree(store, input.cardId);
-  if (!after || after.targetHead !== review.sourceHead) throw new Error('Git meldete einen Merge, aber der Ziel-Commit weicht ab. Bitte den Checkout prüfen.');
-  return after;
+  const after = standingIn(review.targetPath);
+  if (after.head !== review.sourceHead || after.branch !== review.targetBranch) throw new Error('Git meldete einen Merge, aber der Ziel-Commit weicht ab. Bitte den Checkout prüfen.');
 }

@@ -10,7 +10,8 @@ import type { StudioStore } from './store';
 import { installCardMerges, openMerge, shownMerge } from './card-merge';
 import { cardBase } from './git-defaults';
 import { copyGitIndex } from './git-index-copy';
-import { reviewCardWorktree } from './git-worktree';
+import { lookAtCard } from './git-worktree';
+import { remembered } from './remembered';
 import { beforeSaves } from './run-saves';
 import { removeFolder } from './remove-folder';
 import { readNumstat } from './run-git-lines';
@@ -311,13 +312,14 @@ const folderContents = (path: string) => (files: ChangedPath[]): ChangedPath[] =
 interface ReadDiff { preview: CardDiffPreview; raw: string; run: DiffGit; range: string[] }
 function readCardDiff<T>(store: StudioStore, cardId: string, input: CardDiffView, work: (read: ReadDiff) => T): T | null {
   const view = checkedDiffView(input);
-  const review = reviewCardWorktree(store, cardId);
-  if (!review) return null;
-  const { path, sourceHead, mergeHead } = review, merge = openMerge(store.db, review);
+  const look = lookAtCard(store, cardId);
+  if (!look) return null;
+  const { review } = look, { path, sourceHead, mergeHead } = review, merge = openMerge(store.db, review);
   const base = cardBase(store, store.card(cardId).projectId, cardId);
   const targetBranch = base?.name ?? review.targetBranch, targetHead = base?.commit ?? review.targetHead;
   // What a merge brings in from the project is not the work of the card, also before it is committed.
-  const baseHead = git(path, ['merge-base', targetHead, sourceHead, ...(mergeHead ? [mergeHead] : [])]).trim();
+  const tips = [targetHead, sourceHead, ...(mergeHead ? [mergeHead] : [])];
+  const baseHead = remembered(look.project.commonDir, 'base', tips, () => git(path, ['merge-base', ...tips]).trim());
   if (!/^[a-f0-9]{40,64}$/.test(baseHead)) throw new Error('Gemeinsamer Git-Ausgangspunkt nicht gefunden. Bitte direkt in Git prüfen.');
   // A commit cannot contain them. Everywhere else the reader could miss a new file.
   const untracked = view.scope === 'commit' ? [] : git(path, ['ls-files', '--others', '--exclude-standard', '-z'], MAX_DIFF_BYTES * 8).split('\0').filter(Boolean);

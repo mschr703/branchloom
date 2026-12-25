@@ -10,6 +10,7 @@ import { reviewCardWorktree, worktreeRepositoryKey } from './git-worktree';
 import { integrationScriptDefinition, npmScriptApprovalHash, runNpm } from './integration-evidence';
 import { cardFingerprint, insertLocalIntegration, reconcileIntegration, recoveryGitEnvironment, settleBatchReservation } from './integration-queue';
 import { CHANGES, moveForward, OPEN_OVERLAP, openFiles, overlap, overlapReason, readChanges } from './open-project-files';
+import { standingOf } from './project-git';
 import { assertProjectCanStart, projectRunPause } from './project-pause';
 import { removeFolder } from './remove-folder';
 import { RUN_SAVE } from './run-saves';
@@ -312,8 +313,8 @@ function promote(store: StudioStore, plan: Prepared, reservation: Reservation) {
       // Re-create the reviewed objects independently. Never import an object or configuration
       // from the working directory in which the user-approved npm script just ran.
       if (combine(temp.path, scope, true) !== preview.resultHead) throw Error(changed);
-      if (git(scope.targetPath, ['symbolic-ref', '--quiet', '--short', 'HEAD']).trim() !== scope.targetBranch ||
-        git(scope.targetPath, ['rev-parse', 'HEAD']).trim() !== scope.targetHead) throw Error(changed);
+      const now = standingOf(scope.targetPath);
+      if (now.branch !== scope.targetBranch || now.head !== scope.targetHead) throw Error(changed);
       moveForward(scope.targetPath, scope.targetHead, preview.resultHead, args => { writing = true; git(scope.targetPath, args); });
       if (git(scope.targetPath, ['rev-parse', 'HEAD']).trim() !== preview.resultHead) throw Error(changed);
       settleBatchReservation(store, id, null);

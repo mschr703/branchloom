@@ -165,7 +165,7 @@ export function memberIntegrationSource(store: StudioStore, transferId: string):
   }
   const hooks = safeHooksPath(store);
   blockGitAttributes(targetPath, hooks);
-  const targetBranch = git(targetPath, hooks, ['symbolic-ref', '--quiet', '--short', 'HEAD']).output.trim();
+  const targetBranch = git(targetPath, hooks, ['symbolic-ref', '--quiet', 'HEAD']).output.trim().replace(/^refs\/heads\//, '');
   if (!targetBranch || !/^[a-zA-Z0-9._/-]{1,200}$/.test(targetBranch) || targetBranch.startsWith('-') ||
       targetBranch.split('/').some((part) => !part || part === '..')) {
     throw new Error('The host target branch is unavailable or unsafe.');

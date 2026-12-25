@@ -22,7 +22,8 @@ const calls = vi.hoisted(() => ({ spawn: vi.fn(() => ({
 vi.mock('node-pty', () => ({ spawn: calls.spawn }));
 vi.mock('../../src/main/git-worktree', async original => ({
   ...await original<typeof import('../../src/main/git-worktree')>(),
-  ensureCardWorktree: calls.open, reviewCardWorktree: calls.review, worktreeRepositoryKey: () => 'repo',
+  ensureCardWorktree: calls.open, reviewCardWorktree: calls.review, repositoryKey: () => 'repo', worktreeRepositoryKey: () => 'repo',
+  lookAtCard: () => ({ review: calls.review(), project: { commonDir: tmpdir() }, open: [] }),
   mergeCardWorktree: () => { throw Error('A stale receipt must not reach Git'); },
 }));
 
