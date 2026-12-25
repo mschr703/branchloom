@@ -30,6 +30,7 @@ export const feedbackPhrases = phraseBook({
   'Mikrofon fehlt': ['Microphone missing', 'Micro absent', '麦克风未连接', 'Микрофон не найден'],
   'Mikrofon belegt': ['Microphone in use', 'Micro occupé', '麦克风被占用', 'Микрофон занят'],
   'Aufnahme gestört': ['Recording failed', 'Échec du micro', '录音出错', 'Сбой записи'],
+  'Schreibt nicht mit': ['Not getting the words', 'Paroles non notées', '文字没有记下', 'Слова не распознаны'],
   'Mikrofon weg': ['Microphone gone', 'Micro débranché', '麦克风已断开', 'Микрофон отключён'],
   'War gesperrt': ['Was locked', 'Écran verrouillé', '屏幕曾锁定', 'Был заблокирован'],
   'Kein Bild möglich': ['No picture taken', 'Image impossible', '截图失败', 'Снимок не удался'],
@@ -141,4 +142,4 @@ export const feedbackPhrases = phraseBook({
 export type FeedbackText = ReturnType<typeof feedbackPhrases.speak>;
 
 export const barProblem = { denied: 'Mikrofon gesperrt', none: 'Kein Mikrofon', missing: 'Mikrofon fehlt', inUse: 'Mikrofon belegt', unavailable: 'Kein Mikrofon', failed: 'Aufnahme gestört', lost: 'Mikrofon weg',
-  locked: 'War gesperrt', picture: 'Kein Bild möglich', tooManyPictures: '30 Bilder, mehr geht nicht', tooLong: '60 Minuten erreicht' } as const satisfies Record<FeedbackProblem, keyof typeof feedbackPhrases.book>;
+  locked: 'War gesperrt', picture: 'Kein Bild möglich', tooManyPictures: '30 Bilder, mehr geht nicht', tooLong: '60 Minuten erreicht', unwritten: 'Schreibt nicht mit' } as const satisfies Record<FeedbackProblem, keyof typeof feedbackPhrases.book>;

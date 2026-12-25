@@ -46,7 +46,8 @@ export interface FeedbackStudio { place: string;
   /** The test game had already ended, or Studio gave none. */ noPicture?: 'stopped' | 'failed' }
 
 export type FeedbackMicrophone = 'denied' | 'none' | 'missing' | 'inUse' | 'unavailable' | 'failed' | 'lost' | 'locked';
-export type FeedbackProblem = FeedbackMicrophone | 'picture' | 'tooManyPictures' | 'tooLong';
+/** `unwritten`: the sound comes in, but the model makes no words of it. */
+export type FeedbackProblem = FeedbackMicrophone | 'picture' | 'tooManyPictures' | 'tooLong' | 'unwritten';
 
 export interface FeedbackRound {
   id: string;

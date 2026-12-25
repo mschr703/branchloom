@@ -67,6 +67,10 @@ describe('the bar over the game', () => {
   });
 
   it('says what is wrong in place of the time', async () => {
+    for (const [language, words] of [['de', 'Schreibt nicht mit'], ['en', 'Not getting the words'], ['fr', 'Paroles non notées'], ['zh-CN', '文字没有记下'], ['ru', 'Слова не распознаны']]) {
+      await show(<Bar bar={bar({ problem: 'unwritten', language })} api={given} />);
+      expect(host.querySelector('.time')!.textContent).toBe(words); expect(host.querySelector('.time')!.getAttribute('role')).toBe('status');
+    }
     await show(<Bar bar={bar({ state: 'paused', problem: 'denied', language: 'fr' })} api={given} />);
     expect(host.querySelector('[role=status]')!.textContent).toBe('Micro bloqué');
     expect(button('Reprendre l’enregistrement').disabled).toBe(false);

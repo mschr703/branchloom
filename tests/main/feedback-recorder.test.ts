@@ -102,6 +102,30 @@ describe('a feedback round while it runs', () => {
     expect(f.bar()).toMatchObject({ state: 'paused' });
   });
 
+  it('says at the first failure that nothing is written down, and takes it back with the next words', async () => {
+    const waiting: { resolve(text: string): void; reject(reason: Error): void }[] = [], broken = () => new Error('Das Sprachmodell lässt sich nicht verwenden.');
+    const f = fixture({ hear: () => new Promise((resolve, reject) => { waiting.push({ resolve, reject }); }) });
+    await f.run();
+    for (const at of [0, 1_000, 2_000]) f.recorder.piece(at, at + 900, sound);
+    waiting[0]!.reject(broken());
+    await vi.waitFor(() => expect(waiting).toHaveLength(2));
+    expect(f.bar()).toMatchObject({ state: 'recording', problem: 'unwritten' });
+    waiting[1]!.reject(broken());
+    await vi.waitFor(() => expect(waiting).toHaveLength(3));
+    expect(f.bar()).toMatchObject({ problem: 'unwritten' });
+    waiting[2]!.resolve('Der Boden ist zu dunkel.');
+    await vi.waitFor(() => expect(waiting).toHaveLength(4));
+    expect(f.bar()!.problem).toBeUndefined();
+    // A cough is no failure, and a microphone that is gone matters more.
+    waiting[3]!.reject(new Error('Keine verständliche Sprache erkannt.'));
+    await vi.waitFor(() => expect(f.rounds.find(f.scope)).toMatchObject({ waiting: 0 }));
+    expect(f.bar()!.problem).toBeUndefined();
+    f.recorder.piece(3_000, 3_900, sound); f.recorder.microphone('lost');
+    waiting[4]!.reject(broken());
+    await vi.waitFor(() => expect(waiting).toHaveLength(6));
+    expect(f.bar()).toMatchObject({ state: 'paused', problem: 'lost' });
+  });
+
   it('says when words could not be understood and drops sounds without words', async () => {
     const answers = ['x', new Error('Das Sprachmodell lässt sich nicht verwenden.'), new Error('Das Sprachmodell lässt sich nicht verwenden.'), new Error('Keine verständliche Sprache erkannt.')];
     const f = fixture({ hear: async () => { const next = answers.shift()!; if (next instanceof Error) throw next; return next; } });

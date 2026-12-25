@@ -125,12 +125,15 @@ export class FeedbackRecorder {
         try {
           const text = (await this.parts.hear(next.sound, next.voice)).trim();
           if (text) rounds.hear(next.piece, text); else rounds.forget(next.piece);
+          this.written(next.round, true);
         } catch (reason) {
           // The sleeping computer stops the recognition. That is no fault of the sound.
           if (this.locked) return;
           const message = String((reason as Error)?.message);
           if (/Es läuft schon eine Erkennung/.test(message)) { await new Promise(resolve => setTimeout(resolve, BUSY_MS)); continue; }
-          if (/Keine verständliche Sprache/.test(message)) rounds.forget(next.piece);
+          const wordless = /Keine verständliche Sprache/.test(message);
+          this.written(next.round, wordless);
+          if (wordless) rounds.forget(next.piece);
           else if (next.tries++ < 1) continue;
           else rounds.hear(next.piece, null);
         }
@@ -139,6 +142,16 @@ export class FeedbackRecorder {
       }
     } finally { this.hearing = false; }
     this.settle();
+  }
+
+  /** Whoever goes on talking has to see right away that nothing is written down. A microphone that is gone matters more. */
+  private written(round: string, works: boolean): void {
+    const { live } = this;
+    if (live?.id !== round) return;
+    if (works) { if (live.problem !== 'unwritten') return; delete live.problem; }
+    else if (!live.problem || live.problem === 'picture' || live.problem === 'tooManyPictures') live.problem = 'unwritten';
+    else return;
+    this.show();
   }
 
   private readonly over = new Set<string>();

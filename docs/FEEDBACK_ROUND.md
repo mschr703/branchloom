@@ -5,7 +5,7 @@ Du benutzt deine App oder testest dein Spiel, redest dabei und nimmst Bilder auf
 ## Eine Runde machen
 
 1. Klicke oben auf das Symbol mit den Tonwellen und dann auf **Runde starten**. In einem schmalen Fenster steht **Feedback-Runde** in den Schnelleinstellungen. Beim ersten Mal brauchst du ein [Sprachmodell](VOICE.md#einmal-ein-sprachmodell-laden).
-2. Eine kleine Leiste liegt über allen Fenstern. Ihre fünf Punkte bewegen sich, wenn das Mikrofon dich hört. Bleiben sie still, kommt kein Ton an. Du kannst die Leiste verschieben, sie merkt sich ihren Platz. Einen Klick darauf merkt dein Spiel nicht, es behält die Tastatur.
+2. Eine kleine Leiste liegt über allen Fenstern. Ihre fünf Punkte bewegen sich, wenn das Mikrofon dich hört. Bleiben sie still, kommt kein Ton an. Steht dort **Schreibt nicht mit**, kommt dein Ton an, wird aber gerade nicht zu Text. Bilder gehen trotzdem. Halte dann kurz an und prüfe das [Sprachmodell](VOICE.md#einmal-ein-sprachmodell-laden). Du kannst die Leiste verschieben, sie merkt sich ihren Platz. Einen Klick darauf merkt dein Spiel nicht, es behält die Tastatur.
 3. **F4** oder der Fotoknopf nimmt ein Bild von dem Bildschirm auf, auf dem der Mauszeiger steht. Ein Bild entsteht nie von selbst. Die Leiste ist nicht darauf.
 4. Das Bild liegt drei Sekunden klein unten rechts. Klickst du darauf, öffnet es sich groß, und du kannst etwas einkreisen oder frei zeichnen. Reden geht dabei weiter. Enter behält die Zeichnung, Esc verwirft sie. Klickst du nicht, wird das Bild so gespeichert, wie es ist.
 5. **Fertig** beendet die Runde. Eine Zeichnung, die noch offen ist, bleibt dabei erhalten. Branchloom kommt nach vorn und zeigt die Entwürfe.
