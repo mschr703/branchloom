@@ -44,6 +44,9 @@ export const startPhrases = phraseBook({
   'Regeln des Repositorys': ['Rules of the repository', 'Règles du dépôt', '仓库规则', 'Правила репозитория'],
   'Rolle des Agenten': ['Role of the agent', 'Rôle de l’agent', '智能体的角色', 'Роль агента'],
   Skills: ['Skills', 'Skills', '技能', 'Навыки'],
+  Bausteine: ['Building blocks', 'Blocs', '构件', 'Блоки'],
+  '{0} {0|Baustein|Bausteine}': ['{0} building {0|block|blocks}', '{0} {0|bloc|blocs}', '{0} 个构件', '{0} {0|блок|блока|блоков}'],
+  'lesen nur Codex und Claude Code': ['only Codex and Claude Code read them', 'lus seulement par Codex et Claude Code', '仅 Codex 和 Claude Code 能读取', 'читают только Codex и Claude Code'],
   Designregeln: ['Design rules', 'Règles de design', '设计规则', 'Правила дизайна'],
   'Freigegebener Entwurf': ['Approved draft', 'Maquette validée', '已批准的草图', 'Одобренный эскиз'],
   'API-Vertrag': ['API contract', 'Contrat d’API', 'API 约定', 'Контракт API'],
@@ -103,14 +106,14 @@ type Key = keyof typeof startPhrases.book;
 const names = { title: 'Titel', area: 'Bereich und Labels', description: 'Beschreibung', pictures: 'Bilder vom Testen', creations: 'Icons aus der Sammlung', conversation: 'Frühere Nachrichten', 'own-task': 'Dein Text für diesen Start',
   criteria: 'Abnahmekriterien', stage: 'Schritt im Workflow', rework: 'Punkte der Prüfung', 'team-answer': 'Antwort aus dem Team-Chat', 'next-step': 'Geplanter Schritt', split: 'Teil einer größeren Karte',
   predecessors: 'Ergebnisse der Vorgängerkarten', 'missing-code': 'Fehlender Code', previous: 'Früherer Lauf dieser Karte', change: 'Grund der Änderung',
-  handoff: 'Übergabe vom letzten Agenten', findings: 'Offene Befunde', answers: 'Deine Antworten', references: 'Dateien, Ordner und Links', rules: 'Projektregeln',
+  handoff: 'Übergabe vom letzten Agenten', findings: 'Offene Befunde', answers: 'Deine Antworten', references: 'Dateien, Ordner und Links', blocks: 'Bausteine', rules: 'Projektregeln',
   repository: 'Regeln des Repositorys', role: 'Rolle des Agenten', skills: 'Skills', design: 'Designregeln', style: 'Stil fürs Projekt', wireframe: 'Freigegebener Entwurf', 'api-contract': 'API-Vertrag', components: 'Komponenten',
   whiteboard: 'Notizen vom Whiteboard', memory: 'Auszüge aus Memory', team: 'Absprachen im Team', review: 'Änderungen zum Prüfen', tools: 'Hinweise zu Werkzeugen', report: 'Bitte um eine Übergabe',
 } as const satisfies Record<StartPartId, Key>;
 /** These say how much there is. Title, description and text of the person count as the task. */
 const counted = { pictures: '{0} {0|Bild|Bilder}', creations: '{0} {0|Icon|Icons}', criteria: '{0} {0|Kriterium|Kriterien}', predecessors: '{0} {0|Vorgängerkarte|Vorgängerkarten}', references: '{0} {0|Datei oder Link|Dateien oder Links}', findings: '{0} {0|offener Befund|offene Befunde}',
   answers: '{0} {0|Antwort|Antworten} von dir', rules: '{0} {0|Projektregel|Projektregeln}', memory: '{0} {0|Auszug|Auszüge} aus Memory',
-  skills: '{0} {0|Skill|Skills}',
+  skills: '{0} {0|Skill|Skills}', blocks: '{0} {0|Baustein|Bausteine}',
 } as const satisfies Partial<Record<StartPartId, Key>>;
 const task: readonly StartPartId[] = ['title', 'description', 'conversation', 'own-task'];
 
@@ -133,8 +136,8 @@ export const startPreviewText = {
     if (rest) items.push(startPhrases.text(language, '{0} {0|weiterer Teil|weitere Teile}', rest));
     return listed(language, items);
   },
-  left: (language: LanguagePreference, { reason, count }: Pick<StartPackageReceipt['left'][number], 'reason' | 'count'>) =>
-    count ? startPhrases.text(language, reason === 'absent' ? '{0} noch nicht auf diesem Gerät geladen' : '{0} {0|weiterer passt|weitere passen} nicht hinein', count)
+  left: (language: LanguagePreference, { id, reason, count }: Pick<StartPackageReceipt['left'][number], 'reason' | 'count'> & { id?: StartPartId }) =>
+    id === 'blocks' && reason === 'absent' ? startPhrases.text(language, 'lesen nur Codex und Claude Code') : count ? startPhrases.text(language, reason === 'absent' ? '{0} noch nicht auf diesem Gerät geladen' : '{0} {0|weiterer passt|weitere passen} nicht hinein', count)
       : startPhrases.text(language, reason === 'size' ? 'passt nicht mehr hinein' : reason === 'absent' ? 'noch nicht auf diesem Gerät geladen' : reason === 'sensitive' ? 'bleibt weg, sieht nach Zugangsdaten aus' : 'abgewählt'),
   given: (language: LanguagePreference) => startPhrases.text(language, 'Mitgegeben'),
   /** One sentence for the record of a run. */

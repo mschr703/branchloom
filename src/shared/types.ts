@@ -1167,6 +1167,16 @@ export interface StudioAPI {
   cardFeedback(input: import('./feedback-round').CardFeedbackScope): Promise<import('./feedback-round').CardFeedbackPicture[]>;
   removeCardFeedbackPicture(input: import('./feedback-round').CardFeedbackScope & { pictureId: string }): Promise<import('./feedback-round').CardFeedbackPicture[]>;
   starterCards(input: import('./starter-pack').StarterCardsCall): Promise<import('./starter-pack').StarterCards>;
+  /** Saved work of the person for other projects. It stays on this device. */
+  buildingBlocks(): Promise<import('./building-blocks').BuildingBlock[]>;
+  buildingBlock(id: string): Promise<import('./building-blocks').BuildingBlockDetails>;
+  changeBuildingBlock(input: import('./building-blocks').ChangeBlockInput): Promise<import('./building-blocks').BuildingBlock[]>;
+  /** Collects files for a new block. Null when the person chose nothing. */
+  collectBlock(call: import('./building-blocks').BlockDraftCall): Promise<import('./building-blocks').BlockDraft | null>;
+  blockFile(input: import('./building-blocks').BlockFileInput): Promise<import('./building-blocks').BlockFileView>;
+  saveBuildingBlock(input: import('./building-blocks').SaveBlockInput): Promise<import('./building-blocks').SaveBlockAnswer>;
+  cardBlocks(input: import('./building-blocks').CardBlocksInput): Promise<import('./building-blocks').CardBlocks>;
+  useBuildingBlock(input: import('./building-blocks').UseBlockInput): Promise<{ cardId: string }>;
   onFeedbackRound(callback: () => void): () => void;
   speechSetup(): Promise<import('./speech-models').SpeechSetup>;
   loadSpeechModel(id: import('./speech-models').SpeechModelId): Promise<void>;

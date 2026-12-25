@@ -9,7 +9,7 @@ Links steht oben, was installiert ist, und darunter die Bibliothek, aus der du e
 | **Für alle im Projekt** | gilt bei jedem, der im Teamprojekt mitarbeitet |
 | **Nur für mich** | gilt nur auf diesem Gerät, die anderen sehen es nicht |
 
-Ohne Team gibt es nur **In diesem Projekt**.
+Ohne Team gibt es nur **In diesem Projekt**. Darunter stehen deine [eigenen Bausteine](BUILDING_BLOCKS.md), die du in jedes Projekt mitnehmen kannst.
 
 | Bibliothek | Inhalt |
 | --- | --- |

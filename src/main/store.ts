@@ -112,6 +112,7 @@ import { installWhiteboardFreeLines } from './whiteboard-lines';
 import { installHiddenWhiteboardCards } from './whiteboard-hidden-cards';
 import { installReviewComments } from './diff-review';
 import { criteriaCounts, installCardAcceptance } from './card-acceptance';
+import { installBuildingBlocks } from './building-blocks';
 import { installCardFeedback } from './card-feedback';
 import { installResultPictures } from './result-pictures';
 import { installRunExplanations } from './saved-explanations';
@@ -410,6 +411,7 @@ export class StudioStore {
     installCardAcceptance(this.db);
     installFeedbackRounds(this.db);
     installCardFeedback(this.db);
+    installBuildingBlocks(this.db);
     installResultPictures(this.db);
     installRunExplanations(this.db);
     installCriteriaProposals(this.db);

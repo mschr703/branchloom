@@ -1383,7 +1383,8 @@ export function App() {
       {selectedProject && <DeviceRunsLink language={language} onOpen={() => setDeviceRunsOpen(true)} />}
     </aside>
 
-    {extensionsOpen && <ExtensionCatalog language={language} project={extensionProject} shared={sharedExtensions} onClose={() => setExtensionsOpen(false)}
+    {extensionsOpen && <ExtensionCatalog language={language} project={extensionProject} projectName={placeName ?? undefined} shared={sharedExtensions} onClose={() => setExtensionsOpen(false)}
+      onOpenCard={cardId => { if (openProjectCard(cardId)) setExtensionsOpen(false); }}
       manager={cloudChat && !activeTeamProject?.archived}
       onManage={(remoteBoard || localSnapshot) && !accessLost ? target => {
         if (setView('agents')) {

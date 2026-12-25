@@ -163,6 +163,9 @@ function shots({ before, after }: Run['seen']): StudioShots | null {
   return last ? { after: last, before: before.get(last.view) } : null;
 }
 
+export type RunLuau = (code: string) => Promise<string>;
+export interface OwnStudioTool extends StudioTool { /** What the agent reads afterwards. An error tells it what went wrong. */ work: (run: RunLuau, args: Record<string, unknown>) => Promise<string> }
+
 interface Options {
   find?: typeof findStudio;
   /** Studio or its free place changed, so waiting cards should be looked at again. */
@@ -176,6 +179,8 @@ interface Options {
   fresh?: number;
   /** A fresh connection hears of the open windows one by one. Until the list stays the same it asks again, at most this long. */
   settle?: number;
+  /** Tools that Branchloom itself offers to this run besides those of Studio. They work in the game as well, so a version is saved first. */
+  own?: (run: StudioRun) => readonly OwnStudioTool[];
   /** Receives what the agent of a card saw itself. Branchloom never takes a picture for this. */
   keep?: (run: { projectId: string; workspaceId?: string; cardId: string; runId: string }, shots: StudioShots) => void;
 }
@@ -302,6 +307,24 @@ export class RobloxStudio {
     return { place: chosen.name, playing: state === 'playing', output: console.content.map(part => part.text ?? '').join('\n'), picture: shown && !shown.isError ? pictureIn(shown) : null };
   }
 
+  /** Lets Branchloom itself read in the game that is being built. Only a click of the person may lead here, and never beside a card that works there. */
+  async read<T>(projectId: string, work: (run: RunLuau) => Promise<T>): Promise<T> {
+    const chosen = studioPlace(this.db, projectId);
+    if (!chosen) throw new Error('Für dieses Projekt ist kein Spiel in Roblox Studio gewählt.');
+    await this.look();
+    const state = this.state(chosen), open = this.seen?.places.find(({ key }) => key === chosen.key);
+    if (state !== 'ready') throw new Error(state === 'playing' ? 'In Roblox Studio läuft gerade das Spiel. Beende es und versuche es noch einmal.' : this.reason(state, chosen));
+    return work(this.luau(open!.id));
+  }
+
+  private luau(id: string, signal?: AbortSignal): RunLuau {
+    return async code => {
+      const answer = await this.connection().call('execute_luau', { studio_id: id, datamodel_type: 'Edit', code }, 60_000, signal), text = answer.content.map(part => part.text ?? '').join('');
+      if (answer.isError) throw new Error(text.slice(0, 300) || 'Roblox Studio is not available.');
+      return text;
+    };
+  }
+
   /** While a card waits, nothing else tells that Studio was opened. */
   private watch(delay: number): void {
     if (this.watching || this.disposed) return;
@@ -335,16 +358,17 @@ export class RobloxStudio {
 
   /** The agent never names a window itself, so it cannot reach another game by mistake. */
   async tools(id: string): Promise<StudioTool[]> {
-    this.current(id);
+    const run = this.current(id), own = this.options.own?.(run) ?? [];
     const all = await this.connection().tools();
-    return all.filter(tool => reads.has(tool.name) || changes.has(tool.name)).map(({ name, description, inputSchema, annotations, _meta }) => {
+    return [...own.map(({ work: _work, ...tool }) => ({ ...tool, _meta: { [AT_ONCE]: true } })), ...all.filter(tool => reads.has(tool.name) || changes.has(tool.name)).map(({ name, description, inputSchema, annotations, _meta }) => {
       const { studio_id: _window, ...properties } = inputSchema.properties ?? {};
       return { name, description, annotations, ...((always.has(name) || _meta?.[AT_ONCE] === true) && { _meta: { [AT_ONCE]: true } }), inputSchema: { ...inputSchema, properties, required: (inputSchema.required ?? []).filter(key => key !== 'studio_id') } };
-    });
+    })];
   }
 
   async call(id: string, name: string, args: Record<string, unknown>): Promise<StudioAnswer> {
-    const run = this.current(id);
+    const run = this.current(id), own = this.options.own?.(run).find(tool => tool.name === name);
+    if (own) return this.workOwn(run, own, args);
     if (!reads.has(name) && !changes.has(name)) return refuse(`${name} is not released for card runs. Say in your final message what you would have needed it for.`);
     try {
       if (changes.has(name)) await (run.before ??= this.saveBefore(run).catch(error => { run.before = null; throw error; }));
@@ -354,6 +378,18 @@ export class RobloxStudio {
       const answer = await this.connection().call(name, { ...args, studio_id: studio }, CALL_LIMIT, run.over.signal);
       if (!answer.isError) this.note(run, name, args, answer);
       return answer;
+    } catch (error) { return refuse(said(error)); }
+  }
+
+  private async workOwn(run: Run, tool: OwnStudioTool, args: Record<string, unknown>): Promise<StudioAnswer> {
+    try {
+      await (run.before ??= this.saveBefore(run).catch(error => { run.before = null; throw error; }));
+      // The agent may have started the game a moment ago.
+      await this.look();
+      const place = await this.window(run);
+      if (!place.edits) return refuse('The play test is running. Stop it first, then call this tool again.');
+      run.summary.built = true;
+      return { content: [{ type: 'text', text: await tool.work(this.luau(place.id, run.over.signal), args) }] };
     } catch (error) { return refuse(said(error)); }
   }
 

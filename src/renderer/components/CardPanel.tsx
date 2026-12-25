@@ -38,6 +38,7 @@ import { CardChecks, hasCardChecks } from './CardChecks';
 import { CardAttachments } from './CardAttachments';
 import { CardFeedback } from './CardFeedback';
 import { CardPictures } from './ResultPictures';
+import { CardBlocks } from './CardBlocks';
 import { CardStyle } from './CardStyle';
 import { CardCreations } from './CardCreations';
 import { CardContextPanel } from './CardContextPanel';
@@ -743,6 +744,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
         <CardFeedback cardId={card.id} description={card.description} locked={Boolean(card.archivedAt)} />
         {!card.archivedAt && <CardStyle projectId={card.projectId} cardId={card.id} mayChange />}
         {!card.archivedAt && <CardCreations projectId={card.projectId} cardId={card.id} />}
+        {!card.archivedAt && <CardBlocks projectId={card.projectId} cardId={card.id} title={card.title} description={card.description} />}
         <CardAcceptancePanel key={`acceptance-${card.id}`} card={card} agents={snapshot.agents} count={snapshot.criteriaCounts?.[card.id]} onOpenEvidence={openAcceptanceEvidence} onChanged={contextChanged} onSaved={() => mutate(async () => null)}>
           <CardRequirementStatus projectId={card.projectId} cardId={card.id} onOpenCard={onOpenCard} />
         </CardAcceptancePanel>

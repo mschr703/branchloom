@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import * as launchers from '../../src/main/agent-launcher';
 import { saveSharedSkills, saveSkillText, startSkills } from '../../src/main/agent-skills';
+import { giveBlock, saveBlock, startBlocks } from '../../src/main/building-blocks';
 import { givePictures, startPictures } from '../../src/main/card-feedback';
 import { startCreations } from '../../src/main/creation-files';
 import { createCardCriterion } from '../../src/main/card-acceptance';
@@ -42,7 +43,7 @@ require('node:fs').writeFileSync('preise.txt', '1');`);
     expectedRevision: f.store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').pluck().get(f.card.id) as number });
   const remote = f.client(f.editor);
   const preview = (more?: Partial<MemberStartRequest>, who = remote, creations?: Parameters<typeof previewMemberStart>[6]) => previewMemberStart(device, who, request(more), async () => undefined, async () => checkoutPath, undefined, creations);
-  const run = async (more?: Partial<MemberStartRequest>, own: Partial<Pick<TeamMemberWorkerInput, 'agent' | 'skills' | 'pictures' | 'creations'>> = {}) => {
+  const run = async (more?: Partial<MemberStartRequest>, own: Partial<Pick<TeamMemberWorkerInput, 'agent' | 'skills' | 'pictures' | 'creations' | 'blocks'>> = {}) => {
     const { agentId: _agent, expectedMemberId: _member, knowledge: _knowledge, allowSupplements: _supplement, ...input } = request(more);
     const result = await runTeamMemberWorker({ ...input, remote, deviceId: randomUUID(), mutationId: randomUUID(), checkoutPath, worktreeBase: join(root, 'worktrees'), agent, ...own });
     return { result, text: readFileSync(received, 'utf8'), args: JSON.parse(readFileSync(`${received}.json`, 'utf8')) as string[] };
@@ -115,6 +116,25 @@ it('shows and hands over the icons that hang on the card', async () => {
   expect(shown!.parts.map(({ id }) => id)).toEqual(['title', 'description', 'creations', 'criteria', 'report']);
   expect(started.args[started.args.indexOf('-p') + 1]).toBe(shown!.text);
   expect(started.args).toEqual(expect.arrayContaining(creations.args));
+}, 30_000);
+
+it('shows and hands over saved work that this person gave to the card, and tells the team nothing about it', async () => {
+  const f = await fixture(), scope = { workspaceId: f.scope.workspaceId, cardId: f.card.id };
+  const { id } = saveBlock(f.device, { name: 'Automat', about: 'Mit Münzen.', from: 'Synthetic', game: null, files: [{ path: 'automat.ts', kind: 'text', bytes: Buffer.from('export {};\n') }] });
+  const claude = f.device.saveAgent({ ...f.agent, id: undefined, kind: 'claude' });
+  vi.spyOn(launchers, 'resolveAgentLauncher').mockReturnValue({ executable: process.execPath, prefixArgs: f.agent.args.slice(0, 1) });
+  onTestFinished(() => { vi.restoreAllMocks(); });
+  // Another member may have written its name into the card, so it only goes along after a click.
+  expect((await f.preview({ agentId: claude.id }))!.parts.map(part => part.id)).not.toContain('blocks');
+  giveBlock(f.device, scope, id, true);
+  const shown = await f.preview({ agentId: claude.id }), blocks = startBlocks(f.device, scope, 'claude', { write: true }), started = await f.run({ agentId: claude.id }, { agent: claude, blocks });
+  expect(shown!.parts.find(part => part.id === 'blocks')).toMatchObject({ count: 1 });
+  expect(shown!.text).toContain('“Automat” from the project “Synthetic”: Mit Münzen.');
+  expect(started.result.state).toBe('succeeded');
+  expect(started.args[started.args.indexOf('-p') + 1]).toBe(shown!.text);
+  expect(started.args).toEqual(expect.arrayContaining(blocks.args));
+  const known = f.store.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").pluck().all() as string[];
+  expect(known.flatMap(name => f.store.db.prepare(`SELECT * FROM "${name}"`).all()).filter(row => JSON.stringify(row).includes('Automat”'))).toEqual([]);
 }, 30_000);
 
 it('refuses a preview for a member without the right to start agents and for an outdated card', async () => {

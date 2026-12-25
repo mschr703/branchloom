@@ -2,6 +2,7 @@ import { TEAM_BASE_OWN_FOLDER } from '../shared/team-card-base';
 import { cardWorkspace } from './card-workspace';
 import { queueKeepsAlone } from './queue-width';
 import { startSkills } from './agent-skills';
+import { startBlocks } from './building-blocks';
 import { startPictures } from './card-feedback';
 import { startCardCreations } from './creation-files';
 import { cardRoleContext } from './custom-roles';
@@ -395,6 +396,8 @@ export class SessionRunner {
     if (pictures?.part) parts.push(pictures.part);
     const creations = input.readOnly || input.previewApproval ? null : startCardCreations(this.store, card, agent.kind, preview);
     if (creations?.part) parts.push(creations.part);
+    const blocks = input.readOnly || input.previewApproval ? null : startBlocks(this.store, { cardId: card.id }, agent.kind, { write: !preview, task: ownTask, inGame: studio !== null });
+    if (blocks?.part) parts.push(blocks.part);
     if (skills?.absent) this.loadSkills?.(card.projectId);
     add('design', designContext);
     add('style', styleContext(this.store, card.projectId, card.id));
@@ -413,7 +416,7 @@ export class SessionRunner {
     // The hint belongs to the words of this one start.
     const drafts = [...parts, tools];
     if (tools.text || hint) parts.push(hint ? { ...tools, text: (tools.text + hint).trim(), shorter: () => tools } : tools);
-    return { ...context, skillArgs: [...skills?.args ?? [], ...pictures?.args ?? [], ...creations?.args ?? []], ...composeStart(parts, input.leaveOut), drafts };
+    return { ...context, skillArgs: [...skills?.args ?? [], ...pictures?.args ?? [], ...creations?.args ?? [], ...blocks?.args ?? []], ...composeStart(parts, input.leaveOut), drafts };
   }
 
   start(input: CardStart): Session {

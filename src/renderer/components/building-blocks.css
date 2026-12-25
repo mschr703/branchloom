@@ -1,0 +1,75 @@
+dialog.save-block {
+  width: min(720px, calc(100vw - 32px)); max-width: none; max-height: min(860px, calc(100dvh - 32px)); margin: auto; padding: 0; overflow: hidden auto;
+  border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text); font-size: 14px; line-height: 1.5; overflow-wrap: anywhere;
+}
+.save-block::backdrop { background: rgb(17 22 18 / 34%); }
+.save-block > header { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 14px 10px 24px; background: var(--surface); }
+.save-block :is(h2, h3, p, ul) { margin: 0; }
+.save-block h2 { font-size: 18px; font-weight: 650; line-height: 1.3; }
+.save-block h3 { font-size: 15px; font-weight: 640; }
+.save-block ul { padding: 0; list-style: none; }
+.save-block :is(p, small) { color: var(--muted); font-size: 13px; }
+.save-block [role='alert'] { color: var(--danger); }
+.save-block-body { display: grid; gap: 18px; padding: 6px 24px 24px; }
+.save-block-body > label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; }
+.save-block-body > section { display: grid; gap: 8px; }
+.save-block-body > label :is(input, textarea), .building-blocks label :is(input, textarea) { font-weight: 400; }
+.save-block-body textarea, .building-blocks textarea { field-sizing: content; min-height: 60px; resize: none; line-height: 1.5; }
+.save-block-add { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.save-block-left summary { font-size: 15px; font-weight: 640; cursor: pointer; }
+.save-block-left summary small { margin-inline-start: 6px; font-weight: 400; }
+.save-block-left li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 16px; padding: 7px 0; border-top: 1px solid var(--border); color: var(--muted); font-size: 13px; }
+.save-block-left ul { margin-top: 8px; }
+.save-block .save-block-check[data-found] { color: var(--text); }
+.save-block > footer { position: sticky; bottom: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 16px; padding: 12px 24px; border-top: 1px solid var(--border); background: var(--surface); }
+.save-block > footer > p { flex: 1 1 100%; }
+.save-block > footer span { flex: 1; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.save-block :is(button, summary, input, textarea):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* A file is one line. Its content opens below it, and the window scrolls as a whole. */
+.block-files { min-width: 0; font-size: 13px; }
+.block-files, .block-files ul, .extension-library article ul:is(.block-files, .block-files ul) { margin: 0; padding: 0; list-style: none; }
+.block-files li { display: flex; align-items: flex-start; gap: 10px; padding: 7px 0; border-top: 1px solid var(--border); }
+.block-files ul li:first-child { margin-top: 6px; }
+.block-files input[type='checkbox'] { flex: none; width: 17px; height: 17px; margin: 1px 0 0; accent-color: var(--accent); }
+.block-files details { flex: 1; min-width: 0; }
+.block-files summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; list-style: none; cursor: pointer; overflow-wrap: anywhere; }
+.block-files summary::-webkit-details-marker { display: none; }
+.block-files summary:hover bdi { text-decoration: underline; text-underline-offset: 3px; }
+.block-files summary bdi { min-width: 0; }
+.extension-library .block-files small, .block-files small { margin: 0; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.block-files .block-note { color: var(--text); }
+.block-files li[data-off] > details > summary > bdi { color: var(--muted); }
+.block-files pre { margin: 8px 0 4px; padding: 12px 14px; border-radius: 8px; background: var(--surface-2); font: 12px/1.55 'Cascadia Code', Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.extension-library .block-files pre { background: var(--surface); }
+.block-files mark { padding: 0 3px; border-radius: 3px; background: var(--text); color: var(--surface); }
+.block-files img { display: block; max-width: 100%; max-height: 320px; margin: 8px 0 4px; border-radius: 8px; }
+.block-files details > p { margin: 6px 0 2px; }
+:root[data-theme] .block-files .text-button { padding-inline: 0; }
+
+.building-blocks > p { padding-top: 16px; }
+.building-blocks [role='alert'] { color: var(--danger); }
+.extension-library .building-blocks h4 { display: flex; align-items: baseline; gap: 10px; margin: 0 0 8px; font-size: 14px; font-weight: 580; }
+.extension-library .building-blocks h4 small { margin: 0; font-weight: 400; }
+.building-blocks form { display: grid; gap: 12px; }
+.building-blocks .block-files + form { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border); }
+.building-blocks form label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; }
+.building-blocks form > div { display: flex; flex-wrap: wrap; gap: 8px 12px; }
+
+.card-blocks { display: grid; justify-items: start; gap: 6px; padding-block: 6px; min-width: 0; font-size: 13px; }
+.card-blocks > div { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }
+.card-blocks svg { flex: none; }
+.card-blocks > div > svg { color: var(--muted); }
+.card-blocks strong { font-weight: 580; }
+.card-blocks ul { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 0; padding: 0; list-style: none; }
+.card-blocks li { display: flex; align-items: center; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.card-blocks li .icon-button { width: 26px; min-width: 26px; height: 26px; min-height: 26px; padding: 0; }
+.card-blocks select { width: auto; max-width: 100%; min-height: 32px; border-color: transparent; background-color: transparent; color: var(--muted); font-size: 13px; cursor: pointer; }
+.card-blocks select:hover { border-color: var(--border); color: var(--text); }
+
+@media (max-width: 640px) {
+  .save-block > header { padding: 12px 12px 8px 16px; }
+  .save-block-body { padding: 4px 16px 16px; }
+  .save-block > footer { padding: 12px 16px; }
+  .save-block > footer span { flex-basis: 100%; }
+}

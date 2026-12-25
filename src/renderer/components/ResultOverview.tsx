@@ -20,6 +20,7 @@ import './result-overview.css';
 export interface ResultReviewProps extends Pick<ResultCardSource, 'version' | 'queue'> {
   /** Cards with a running local preview. */
   previews?: ReadonlySet<string>;
+  projectName?: string;
   onPreview?: (cardId: string) => void;
   onWorktree?: (cardId: string, draft?: string) => void;
   onAdopted?: () => void;
@@ -165,7 +166,8 @@ export function ResultOverview(props: Props) {
     if (next) { event.preventDefault(); next.focus(); }
   }
 
-  const single = place === 'card';
+  const single = place === 'card', team = remote?.expectedMemberId ? { workspaceId: remote.workspaceId, expectedMemberId: remote.expectedMemberId } : undefined;
+  const block = remote && !team ? undefined : { place: { projectId, ...(team && { team }) }, project: props.projectName };
   return <div className="result-pages" data-panes ref={page}>{day}<section className="result-overview" data-opened={opened || undefined} data-single={single || undefined} aria-label={r('list')}>
     {!single && <div className="result-list">
       <button type="button" className="text-button result-to-day" onClick={() => go('day', null)}><ArrowLeft size={16} aria-hidden />{d('back')}</button>
@@ -189,7 +191,7 @@ export function ResultOverview(props: Props) {
         props.feed?.loadMore?.();
       }}>{copy.more}</button>}
     </div>}
-    <ResultDetail key={[item.cardId, item.sessionId, item.runId].join()} card={current} adopting={adopting} explaining={!!explaining && explaining === current.explains?.runId} projectId={projectId} language={language} headingRef={heading} actions={{
+    <ResultDetail key={[item.cardId, item.sessionId, item.runId].join()} card={current} adopting={adopting} explaining={!!explaining && explaining === current.explains?.runId} projectId={projectId} language={language} headingRef={heading} block={block} actions={{
       onBack: () => { if (single) { go('day', item.cardId); return; } move.current = 'list'; setPicked(item.cardId); setOpened(false); },
       onOpenCard: () => onOpenCard(item.cardId),
       onCheck: local && item.qaReportId && onCheck ? () => onCheck(item.cardId, item.qaReportId!) : undefined,

@@ -81,6 +81,7 @@ import { cardSectionCopy } from './card-sections-language';
 import { TeamCardDescription } from './TeamCardDescription';
 import { CardFeedback } from './CardFeedback';
 import { CardPictures } from './ResultPictures';
+import { CardBlocks } from './CardBlocks';
 import { CardStyle } from './CardStyle';
 import { CardCreations } from './CardCreations';
 import { useTeamCardPreview } from './TeamCardPreview';
@@ -1182,6 +1183,8 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
           {ownMemberId && !selected.completedAt && !rights.archived && <CardStyle projectId={projectId} team={{ workspaceId, expectedMemberId: ownMemberId }} cardId={selected.id}
             mayChange={(rights.canStartAgent || rights.canManageTask) && !offline} />}
           {ownMemberId && !selected.completedAt && !rights.archived && <CardCreations projectId={projectId} team={{ workspaceId, expectedMemberId: ownMemberId }} cardId={selected.id} />}
+          {ownMemberId && !selected.completedAt && !rights.archived && rights.canStartAgent && <CardBlocks projectId={projectId} team={{ workspaceId, expectedMemberId: ownMemberId }} cardId={selected.id}
+            title={selected.title} revision={selected.revision} offline={offline} />}
           {!selected.reviewSource && selected.nextStep && <div className="remote-card-next">
             <h4>{detailCopy(language)('next')}</h4><bdi>{shownText(language, selected.nextStep)}</bdi>
           </div>}

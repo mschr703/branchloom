@@ -181,3 +181,16 @@ it('reads the report again after the card has changed', async () => {
   await show(4);
   expect(host.textContent).toContain('Die Karte hat jetzt Farben.');
 });
+
+it('offers finished work as a building block, but not work that still waits for the person', async () => {
+  const { render, host, list } = setup(), { props, snapshot } = local();
+  const collectBlock = vi.fn(async (_: unknown) => null), offer = () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Save as building block');
+  render(props()); list(); expect(offer()).toBeUndefined();
+  Object.assign(window.studio, { buildingBlocks: vi.fn(), collectBlock });
+  render(props()); expect(offer()).toBeUndefined();
+  Object.assign(snapshot.cards[0]!, { completedAt: at(20) });
+  render({ ...props(), projectName: 'Garden' });
+  const proto = HTMLDialogElement.prototype as { showModal?: unknown; close?: unknown }; proto.showModal ??= () => undefined; proto.close ??= () => undefined;
+  await act(async () => offer()!.click());
+  expect(collectBlock).toHaveBeenCalledExactlyOnceWith({ action: 'open', place: { projectId }, cardId, title: 'Map', project: 'Garden' });
+});

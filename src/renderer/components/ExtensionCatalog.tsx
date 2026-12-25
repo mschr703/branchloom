@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { BookOpen, Box, ChartColumn, ChevronDown, ListChecks, Plus, Puzzle, Search, UserRound, UserRoundCheck, UsersRound, X } from 'lucide-react';
+import { Blocks, BookOpen, Box, ChartColumn, ChevronDown, ListChecks, Plus, Puzzle, Search, UserRound, UserRoundCheck, UsersRound, X } from 'lucide-react';
 import type { SpecialistRole } from '../../shared/card-specialists';
 import type { ProjectRole, RoleScope } from '../../shared/custom-roles';
 import type { ExtensionChange, ExtensionState } from '../../shared/extensions';
@@ -10,6 +10,8 @@ import type { LanguagePreference } from '../language';
 import { noLibrary, readLibrary, sharedPlugin, sharedRole, sharedSkill, type DeviceLibrary, type ExtensionFailure, type LibraryPanel,
   type LibraryTarget, type SharedExtensions } from '../team-extensions';
 import { useSkillShelf } from '../use-skill-shelf';
+import { blockPhrases } from '../building-block-language';
+import { BuildingBlocks, hasBlocks } from './BuildingBlocks';
 import { extensionCopy, extensionFailures } from './extension-copy';
 import { PluginAccess, ProjectExtensions, sharedEntry, ShareExtension } from './ProjectExtensions';
 import { roleCopy, roleTemplates, usesTemplate, type RoleTemplate } from './role-copy';
@@ -20,9 +22,9 @@ import { skillLibraryCopy } from './skill-library-copy';
 import { skillIcons } from './skill-icons';
 import './extensions.css';
 
-const icons = { project: UsersRound, mine: UserRound, skills: BookOpen, plugins: Puzzle, roles: UserRoundCheck, checks: ListChecks };
+const icons = { project: UsersRound, mine: UserRound, skills: BookOpen, plugins: Puzzle, roles: UserRoundCheck, checks: ListChecks, blocks: Blocks };
 type Tab = keyof typeof icons;
-const used = ['project', 'mine'] as const, offered = ['skills', 'plugins', 'roles', 'checks'] as const;
+const used = ['project', 'mine'] as const, offered = ['skills', 'plugins', 'roles', 'checks'] as const, made = ['blocks'] as const;
 /** The page in the project keeps its own name for the questions. */
 const panels = { checks: 'skills', roles: 'roles' } as const;
 const checkRoles: SpecialistRole[] = ['design', 'disclosure', 'qa', 'architecture'];
@@ -37,12 +39,12 @@ export function MissingExtensions({ shared, language }: { shared?: SharedExtensi
   if (!shared?.missing) return null;
   return <span className="extension-count" role="img" aria-label={extensionCopy(language)('waiting').replace('{n}', String(shared.missing))}>{shared.missing}</span>;
 }
-export function ExtensionCatalog({ language, project, shared, manager, onClose, onManage }: {
-  language: LanguagePreference; project?: RoleScope; shared?: SharedExtensions;
+export function ExtensionCatalog({ language, project, projectName, shared, manager, onClose, onManage, onOpenCard }: {
+  language: LanguagePreference; project?: RoleScope; projectName?: string; shared?: SharedExtensions;
   /** The team's manager can run on this device. */ manager?: boolean;
-  onClose: () => void; onManage?: (target: LibraryTarget) => void;
+  onClose: () => void; onManage?: (target: LibraryTarget) => void; onOpenCard?: (cardId: string) => void;
 }) {
-  const t = extensionCopy(language), role = roleCopy(language);
+  const t = extensionCopy(language), role = roleCopy(language), b = blockPhrases.speak(language);
   const dialog = useRef<HTMLDialogElement>(null);
   const [entries, setEntries] = useState<ExtensionState[]>();
   const [chosen, setTab] = useState<Tab>();
@@ -115,7 +117,7 @@ export function ExtensionCatalog({ language, project, shared, manager, onClose, 
   const creates = (key: keyof typeof panels) => tab === key && library.problems[panels[key]] !== 'limited'
     && matches(t(key === 'roles' ? 'roles' : 'checksTab'), t(key === 'roles' ? 'ownRole' : 'ownSkill'), t(key === 'roles' ? 'ownRoleInfo' : 'ownSkillInfo'));
   const listed = { skills: ownSkills.length > 0, plugins: !!visible?.length, roles: roles.length > 0, checks: checks.length > 0 };
-  const nothing = tab !== 'project' && tab !== 'skills' && !Object.values(listed).some(Boolean) && !checkOffers.length && !roleOffers.length && !creates('checks') && !creates('roles');
+  const nothing = tab !== 'project' && tab !== 'skills' && tab !== 'blocks' && !Object.values(listed).some(Boolean) && !checkOffers.length && !roleOffers.length && !creates('checks') && !creates('roles');
   const group = (key: keyof typeof listed) => mineOnly && listed[key] && <h3 className="extension-group">{t(key === 'checks' ? 'checksTab' : key)}</h3>;
   const own = (key: keyof typeof panels) => creates(key) && <article data-library-panel={panels[key]}>
     <Plus size={22} aria-hidden />
@@ -167,17 +169,17 @@ export function ExtensionCatalog({ language, project, shared, manager, onClose, 
   return <dialog ref={dialog} className="extension-library" aria-labelledby="extension-heading"
     onCancel={e => { e.preventDefault(); if (!busy) { if (review) leaveReview(); else if (details) closeDetails(); else onClose(); } }}>
     <header>
-      <div><h2 id="extension-heading">{t('title')}</h2><p>{t(tab === 'project' ? 'projectDevice' : mineOnly ? shared ? 'mineDevice' : 'validFor' : 'libraryInfo')}</p></div>
+      <div><h2 id="extension-heading">{t('title')}</h2><p>{tab === 'blocks' ? b('Deine Bausteine liegen nur auf diesem Gerät.') : t(tab === 'project' ? 'projectDevice' : mineOnly ? shared ? 'mineDevice' : 'validFor' : 'libraryInfo')}</p></div>
       <button className="icon-button" disabled={busy} aria-label={t('close')} onClick={onClose}><X size={18}/></button>
     </header>
     <div className="extension-body">
       <nav className="extension-filters" aria-label={t('title')}>
-        {([['installed', used.filter(key => shared || key !== 'project')], ['library', offered]] as const).map(([title, keys]) => <div key={title} role="group" aria-label={t(title)}>
-          <span aria-hidden>{t(title)}</span>
+        {([[t('installed'), used.filter(key => shared || key !== 'project')], [t('library'), offered], [b('Eigenes'), hasBlocks() ? made : []]] as const).filter(([, keys]) => keys.length > 0).map(([title, keys]) => <div key={title} role="group" aria-label={title}>
+          <span aria-hidden>{title}</span>
           {keys.map(key => {
             const Icon = icons[key];
             return <button key={key} type="button" aria-pressed={tab === key} disabled={busy} onClick={() => show(key)}><Icon size={17} aria-hidden />
-              {t(key === 'checks' ? 'checksTab' : key === 'mine' && !shared ? 'thisProject' : key)}
+              {key === 'blocks' ? b('Bausteine') : t(key === 'checks' ? 'checksTab' : key === 'mine' && !shared ? 'thisProject' : key)}
               {key === 'project' && <MissingExtensions shared={shared} language={language} />}</button>;
           })}
         </div>)}
@@ -206,6 +208,7 @@ export function ExtensionCatalog({ language, project, shared, manager, onClose, 
             library={library} shelf={shelf} project={project} onPlugin={change} onManage={onManage} onReview={look}
             onBrowse={() => { show('skills'); setQuery(''); searchField.current?.focus(); }} matches={(_, text) => matches(...text)} />}
           {tab === 'skills' && <SkillLibrary language={language} shelf={shelf} query={query} plugins={pluginNames} onReview={look} onNarrow={() => setQuery('')} />}
+          {tab === 'blocks' && <BuildingBlocks place={project} project={projectName} query={query} onOpenCard={onOpenCard} />}
           {group('skills')}
           {ownSkills.length > 0 && <UsedSkills language={language} skills={ownSkills} shelf={shelf} busy={busy} mayUpdate onReview={look} />}
           {group('plugins')}

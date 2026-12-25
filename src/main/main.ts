@@ -87,7 +87,10 @@ import { ProjectPlanningService } from './project-planning-service';
 import { PersonalPrompts } from './personal-prompts';
 import { desktopTeamPrompts } from './team-prompts-desktop';
 import { savedSkillCatalog, startSkills } from './agent-skills';
+import { BlockDesk } from './block-desk';
+import { startBlocks, sweepBlockFolders } from './building-blocks';
 import { startPictures, sweepCardPictures } from './card-feedback';
+import { blockTools } from './game-blocks';
 import { startFeedback } from './feedback-app';
 import { ProjectStyleService } from './project-style-service';
 import { CreationService } from './creation-service';
@@ -680,7 +683,7 @@ function installIpc(): void {
   const studioProgram = () => chosenStudio(app.isPackaged ? undefined : process.env.BRANCHLOOM_DEV_ROBLOX_STUDIO);
   const robloxStudio = new RobloxStudio(db.db, { find: studioProgram, onChange: () => placeFree(),
     wanted: () => designAutomation.waitsForStudio() || [...slotLine(db.db).values()].some(wait => wait.reason === 'studio'), backups: join(userDataDirectory, 'roblox-copies'),
-    keep: (run, shots) => keepStudioPictures(db.db, run, shots, smallerPicture) });
+    own: run => blockTools(db, run), keep: (run, shots) => keepStudioPictures(db.db, run, shots, smallerPicture) });
   const studioBridge = new RobloxStudioBridge(robloxStudio);
   void studioBridge.start().catch(error => console.error('[Branchloom] optional bridge to Roblox Studio unavailable', error));
   app.once('before-quit', () => { studioBridge.close(); robloxStudio.dispose(); });
@@ -1285,11 +1288,12 @@ function installIpc(): void {
       const skills = agent && !correction && !follow ? startSkills(db, { projectId: input.projectId, team }, agent, true) : undefined;
       const pictures = agent ? startPictures(db, input, agent.kind) : undefined;
       const made = agent && !correction && !follow ? await creations.forStart({ projectId: input.projectId, team, cardId: input.cardId }, agent.kind) : undefined;
+      const blocks = agent && !input.readOnly ? startBlocks(db, input, agent.kind, { write: true, inGame: studio !== undefined }) : undefined;
       const knowledge = input.knowledge && !correction && !follow
         ? await chosenRunKnowledge(teamRemoteClient, selectionScope, input.cardId, input.knowledge) : '';
       const chatTitle = own && agent && !input.workflowStep ? await teamChatAgent.concerns({ ...input, memberId: actor.memberId }, input.cardId) : null;
       let report: ChatReport | null = null;
-      const result = await runTeamMemberWorker({ remote: teamRemoteClient, correction, follow, rework, roleContext, skills, pictures, creations: made, ...(chatTitle && { chat: true as const, onReport: said => { report = said; } }), knowledge, knowledgeSources: input.knowledge, leaveOut: input.leaveOut,
+      const result = await runTeamMemberWorker({ remote: teamRemoteClient, correction, follow, rework, roleContext, skills, pictures, creations: made, blocks, ...(chatTitle && { chat: true as const, onReport: said => { report = said; } }), knowledge, knowledgeSources: input.knowledge, leaveOut: input.leaveOut,
         onStartPackage: (run, receipt) => recordLocalTeamStart(db, run, receipt),
         ...(selected && { repository:selected.repo }),
         ...(!selected && input.allowSupplements === true && { allowSupplements: true, supplements }),
@@ -2698,6 +2702,22 @@ function installIpc(): void {
   bind('removeCardFeedbackPicture', (input: Parameters<StudioAPI['removeCardFeedbackPicture']>[0]) => feedback!.removeCardPicture(input));
   const starterPack = new StarterPack({ store: db, remote: teamRemoteClient, boardChanged: projectId => queueEngine.onBoardChanged(projectId) });
   bind('starterCards', (input: Parameters<StudioAPI['starterCards']>[0]) => starterPack.cards(input));
+  sweepBlockFolders(db);
+  const blocks = new BlockDesk({ store: db, remote: teamRemoteClient, studio: robloxStudio, boardChanged: projectId => queueEngine.onBoardChanged(projectId),
+    checkout: async ({ projectId, team }) => (await agentSetup.localCheckout({ projectId, ...team })).checkoutPath,
+    choose: async (kind, start) => {
+      if (!window) throw new Error('Das Hauptfenster ist nicht verfügbar.');
+      const choice = await dialog.showOpenDialog(window, { ...(start && { defaultPath: start }), properties: kind === 'folder' ? ['openDirectory'] : ['openFile', 'multiSelections', 'showHiddenFiles'] });
+      return choice.canceled ? null : choice.filePaths;
+    } });
+  bind('buildingBlocks', () => blocks.list());
+  bind('buildingBlock', (id: string) => blocks.details(id));
+  bind('changeBuildingBlock', (input: Parameters<StudioAPI['changeBuildingBlock']>[0]) => blocks.change(input));
+  bind('collectBlock', (call: Parameters<StudioAPI['collectBlock']>[0]) => blocks.collect(call));
+  bind('blockFile', (input: Parameters<StudioAPI['blockFile']>[0]) => blocks.file(input));
+  bind('saveBuildingBlock', (input: Parameters<StudioAPI['saveBuildingBlock']>[0]) => blocks.save(input));
+  bind('cardBlocks', (input: Parameters<StudioAPI['cardBlocks']>[0]) => blocks.card(input));
+  bind('useBuildingBlock', (input: Parameters<StudioAPI['useBuildingBlock']>[0]) => blocks.use(input));
   bind('speechSetup', () => speech.setup());
   bind('loadSpeechModel', speech.load);
   bind('cancelSpeechModel', speech.cancel);

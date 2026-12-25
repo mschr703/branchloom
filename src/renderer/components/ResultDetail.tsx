@@ -1,6 +1,7 @@
 import { useId, useRef, useState, type ReactNode, type Ref } from 'react';
 import { flushSync } from 'react-dom';
-import { ArrowLeft, ArrowUpRight, FileText, GitCompare, GitMerge, MessageCircle, PanelsTopLeft } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, Blocks, FileText, GitCompare, GitMerge, MessageCircle, PanelsTopLeft } from 'lucide-react';
+import { blockPhrases } from '../building-block-language';
 import type { LanguagePreference } from '../language';
 import { canAdopt, cardOutcome, changedFiles, type ResultStage } from '../result-review';
 import { formatUsageDuration, runCost } from '../usage-data';
@@ -8,12 +9,14 @@ import type { ResultCard } from '../use-result-cards';
 import { useRunExplanation } from '../use-run-explanation';
 import { displayDuration } from './activity-language';
 import { feedCopy } from './agent-feed-copy';
+import { hasBlocks } from './BuildingBlocks';
 import { GitUpload } from './GitUpload';
 import { Stamp } from './ResultActivity';
 import { ResultAdoption, RunChanges } from './ResultChanges';
 import { OutcomeList, Proofs, stageReason } from './ResultDay';
 import { ResultReport } from './ResultReport';
 import { RunPictures } from './ResultPictures';
+import { SaveBlock, type SaveBlockProps } from './SaveBlock';
 import { resultDayText } from './result-day-language';
 import { countText, resultReviewText } from './result-review-language';
 import { ResultStageIcon } from './ResultStageIcon';
@@ -46,6 +49,8 @@ export interface ResultDetailActions {
   onOther?: (cardId: string) => void;
 }
 
+/** What is finished can be kept for other projects. The result of somebody else counts once it is in the folder here. */
+const keepable = (stage: ResultStage, team: boolean) => stage === 'adopted' || !team && (stage === 'closed' || stage === 'local' || stage === 'game');
 const DETAILS = 'branchloom:result-details';
 /** Who once opened the technical part wants to see it on every card. */
 function detailsOpen(): boolean { try { return localStorage.getItem(DETAILS) === 'on'; } catch { return false; } }
@@ -57,8 +62,9 @@ const handoffText = /^[\s#*_-]*handoff/i;
 
 /** One run in full. First what is new and what is missing in the words of the agent, then only the steps that are possible now.
  * Git, code and numbers wait behind one click. */
-export function ResultDetail({ card, projectId, language, actions, adopting = false, explaining = false, children, headingRef }: {
+export function ResultDetail({ card, projectId, language, actions, block, adopting = false, explaining = false, children, headingRef }: {
   card: ResultCard; projectId: string; language: LanguagePreference; actions: ResultDetailActions;
+  /** Where a building block would come from. */ block?: Pick<SaveBlockProps, 'place' | 'project'>;
   /** The person already chose to adopt before this opened. */
   adopting?: boolean;
   /** The click that opened this was already the question to an agent. */
@@ -78,6 +84,7 @@ export function ResultDetail({ card, projectId, language, actions, adopting = fa
   const explained = useRunExplanation(card.explains, language, explaining), [folded, setFolded] = useState(false), explainButton = useRef<HTMLButtonElement>(null);
   const [comparing, setComparing] = useState(false);
   const [details, setDetails] = useState(detailsOpen);
+  const [saving, setSaving] = useState(false), [saved, setSaved] = useState<string>(), b = blockPhrases.speak(language);
   const title = useId(), adoptButton = useRef<HTMLButtonElement>(null), takeBackButton = useRef<HTMLButtonElement>(null);
   const t = resultReviewText(language), d = resultDayText(language), f = feedCopy(language);
   const test = useCardTest(card, projectId), outcome = cardOutcome(facts, stage);
@@ -119,7 +126,11 @@ export function ResultDetail({ card, projectId, language, actions, adopting = fa
       {actions.onRevise && <button type="button" className="text-button result-revise" aria-description={item.cardTitle} onClick={actions.onRevise}>
         <MessageCircle size={16} aria-hidden />{d(['failed', 'stopped', 'unchanged'].includes(stage) ? 'message' : 'revise')}</button>}
       {!taking && (inProject || actions.onTakeBack) && <TakeBackButton buttonRef={takeBackButton} onClick={actions.onTakeBack ?? (() => { setAdoption(null); setTaking('asked'); })} />}
+      {block && !taking && hasBlocks() && keepable(stage, item.source === 'team') && <button type="button" className="text-button" aria-haspopup="dialog" aria-description={item.cardTitle} onClick={() => { setSaved(undefined); setSaving(true); }}>
+        <Blocks size={16} aria-hidden />{b('Als Baustein speichern')}</button>}
     </div>
+    {saved && <p role="status" className="result-quiet">{b('„{0}“ ist gespeichert. Auf einer Karte reicht ab jetzt: Nimm meinen Baustein „{0}“.', saved)}</p>}
+    {saving && <SaveBlock {...block} card={{ id: item.cardId, title: item.cardTitle }} about={outcome.sentence ?? undefined} onClose={() => setSaving(false)} onSaved={({ name }) => { setSaving(false); setSaved(name); }} />}
     {(taking || offered) && <TakeBack target={{ projectId, cardId: item.cardId }} offer={!taking} onOpenCard={actions.onOther} onClose={() => { flushSync(() => setTaking(undefined)); takeBackButton.current?.focus(); }}
       onDone={() => { setTaking('taken'); actions.onAdopted(); }} />}
     {adoption && <ResultAdoption projectId={projectId} cardId={item.cardId} language={language} showCode={details} onCard={actions.onWorktree && (() => actions.onWorktree!())} onDraft={actions.onWorktree}

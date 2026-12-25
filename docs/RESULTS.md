@@ -75,6 +75,10 @@ Der Zustand folgt nur aus gespeicherten Belegen:
 
 Solange die Karte ihren eigenen Ordner hat und noch nicht übernommen ist, zeigt **Änderung ansehen** unter **Details** den gewohnten [Vergleich mit Kommentaren](DIFF_REVIEW.md). Nach der Übernahme oder ohne diesen Ordner liest Branchloom die Commits zwischen Start und Ende des Laufs aus dem Git-Verlauf. Dieser Vergleich ist nur zum Lesen. War im selben Ordner auch andere Arbeit oder blieben Dateien ohne Commit, steht das darüber. Findet Git die Commits nicht mehr, gibt es keinen Vergleich.
 
+## Als Baustein speichern
+
+An einer erledigten Karte speichert **Als Baustein speichern** ihre Dateien für andere Projekte. Vorher siehst du jede Datei und was draußen bleibt. Mehr unter [Eigene Bausteine](BUILDING_BLOCKS.md).
+
 ## Übernehmen
 
 **Übernehmen** erscheint bei einer Karte mit eigenem Ordner auf diesem Gerät, deren Änderung noch nicht im Projekt ist. Nach einem nicht bestandenen Test steht der Knopf erst hinter **Ansehen**. Das gilt auch im selbst gehosteten Teamprojekt. Ein Commit ist dafür nicht nötig: Hat der Agent keinen gemacht, [macht ihn Branchloom](INTEGRATION_QUEUE.md#arbeit-ohne-commit) auf dem Branch der Karte.

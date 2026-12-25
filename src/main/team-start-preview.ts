@@ -7,6 +7,7 @@ import { runRights } from '../shared/agent-run-rights';
 import { claudeCommands } from './claude-commands';
 import { memberUsesStudio, studioPlace } from './roblox-studio';
 import { startSkills } from './agent-skills';
+import { startBlocks } from './building-blocks';
 import { startPictures, type StartPictures } from './card-feedback';
 import type { StudioStore } from './store';
 import type { TeamRemoteClient } from './team-remote-client';
@@ -36,6 +37,7 @@ export async function previewMemberStart(store: StudioStore, remote: Pick<TeamRe
   return { ...composeStart(memberStartParts({ title, description: brief.description, task, ...(repository ? { repository } : { receive: input.allowSupplements }),
     roleContext: cardRoleContext(store, { projectId, team: { workspaceId, expectedMemberId } }, input.agentId, cardId, !step),
     skills: startSkills(store, { projectId, team: { workspaceId, expectedMemberId } }, agent, false).part, pictures: startPictures(store, { cardId, workspaceId }, agent.kind).part, creations: (await creations(scope, cardId, agent.kind)).part,
+    blocks: startBlocks(store, { cardId, workspaceId }, agent.kind, { write: false, inGame: studio !== undefined }).part,
     ...(text && { knowledge: { text, count: knowledge.length } }), step, readOnly: input.readOnly, chat: !step && await fromChat(scope),
     commands: runRights(agent, claudeCommands(store.db, projectId).allowed).type === 'commands', studio, agentKind: agent.kind, ...(folder && { folder, seen: await seenPredecessorCode(remote, scope, task.predecessors, folder) }) }), input.leaveOut), attachments: 0 };
 }

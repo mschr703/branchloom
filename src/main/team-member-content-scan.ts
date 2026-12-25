@@ -22,14 +22,14 @@ const MAX_GIT_OUTPUT = 4 * 1024 * 1024;
 const MAX_DURATION_MS = 30_000;
 
 /** Pictures, sounds and models. `bin` holds the geometry of a glTF model, `rbxl` and `rbxm` come from Roblox Studio. */
-const ASSET = new RegExp('\\.(?:' + [
+export const ASSET = new RegExp('\\.(?:' + [
   'png|jpe?g|gif|webp|avif|bmp|ico|tiff?|tga|dds|ktx2?|exr|hdr|psd|aseprite|svg',
   'mp3|ogg|oga|opus|wav|flac|m4a|aac|aiff?|midi?',
   'glb|gltf|bin|obj|fbx|stl|ply|dae|3ds|3mf|blend|usd[acz]?|vox|rbx[lm]x?',
 ].join('|') + ')$', 'i');
-const PROGRAM = /\.(?:exe|dll|msi|scr|sys|so|dylib|jar|class)$/i;
+export const PROGRAM = /\.(?:exe|dll|msi|scr|sys|so|dylib|jar|class)$/i;
 /** How programs for Windows, Linux and macOS begin. The last one is a Java class as well. */
-const programStart = /^(?:4d5a|7f454c46|feedfac[ef]|c[ef]faedfe|cafebabe)/;
+export const programStart = /^(?:4d5a|7f454c46|feedfac[ef]|c[ef]faedfe|cafebabe)/;
 
 export type MemberContentBlockerCategory =
   | 'invalid-history' | 'inspection-limit' | 'unsafe-path' | 'sensitive-path'
