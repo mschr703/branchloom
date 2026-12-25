@@ -9,11 +9,11 @@ export const DrawingImage = ({ svg, name }: { svg: string; name: string }) => <i
 export const kindIcons: Record<CreationKind, LucideIcon> = { icon: Shapes, picture: Image, sound: AudioLines, model: Box };
 export const kindNames = { icon: 'Icon', picture: 'Bild', sound: 'Sound', model: '3D-Modell' } as const satisfies Record<CreationKind, string>;
 
-type Thing = Pick<Creation, 'id' | 'kind' | 'name' | 'svg' | 'here' | 'roblox'>;
+type Thing = Pick<Creation, 'id' | 'kind' | 'name' | 'svg' | 'here' | 'roblox' | 'file' | 'built' | 'model'>;
 /** What it looks like, or a sign for its kind while there is nothing to see. */
 export function CreationThing({ scope, item, name = '' }: { scope: CreationScope; item: Thing; name?: string }) {
   const url = useCreationPicture(scope, item), Sign = kindIcons[item.kind];
-  return item.svg ? <DrawingImage svg={item.svg} name={name} /> : url ? <img src={url} alt={name} draggable={false} data-photo /> : <Sign className="creation-sign" data-away={item.kind !== 'icon' && !item.here && !item.roblox || undefined} aria-hidden={!name} aria-label={name || undefined} strokeWidth={1.5} />;
+  return item.svg ? <DrawingImage svg={item.svg} name={name} /> : url ? <img src={url} alt={name} draggable={false} data-photo={item.kind === 'picture' || undefined} /> : <Sign className="creation-sign" data-away={item.kind !== 'icon' && !item.here && !item.roblox && !item.built && item.model === undefined || undefined} aria-hidden={!name} aria-label={name || undefined} strokeWidth={1.5} />;
 }
 
 /** A sound on this device plays right here. One that stays at Roblox opens there. */

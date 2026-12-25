@@ -1,6 +1,6 @@
 # Lesende Design-Inspektion
 
-Wie dein Projekt aussehen soll, legst du oben im Design-Tab unter [Stil fürs Projekt](PROJECT_STYLE.md) fest. Passende Icons und Bilder lässt du dir unter [Erstellen](CREATIONS.md) machen. Diese Seite beschreibt die Prüfung einer laufenden App.
+Wie dein Projekt aussehen soll, legst du oben im Design-Tab unter [Stil fürs Projekt](PROJECT_STYLE.md) fest. Passende Icons, Bilder und einfache 3D-Modelle lässt du dir unter [Erstellen](CREATIONS.md) machen. Diese Seite beschreibt die Prüfung einer laufenden App.
 
 Ein bereits gespeicherter Elementbeleg kann im Kartendrawer unter **Kontextbezüge → Gespeicherte Design-Belege auswählen** als Kartenkontext vorbereitet werden. Das geschieht per Drag-and-drop innerhalb der Quellenliste oder über **Vorbereiten** mit der Tastatur. Die Karte speichert erst nach einem eigenen Klick auf **Bezug hinzufügen** die Beleg-ID und eine optionale kurze Auftragsnotiz. Der Beleg wird dabei erneut geprüft; die Seite wird weder beim Vorbereiten noch für die Karten-Vorschau neu geladen. [Ablauf und Grenzen](CARD_CONTEXT.md).
 

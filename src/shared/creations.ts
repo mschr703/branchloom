@@ -1,9 +1,10 @@
+import { blockModel } from './block-model';
 import { readIcon } from './icon-svg';
 import type { StyleScope } from './project-style';
 import { isRobloxSound } from './roblox-sound';
 import type { AdvisoryUsage } from './usage';
 
-/** Icons are drawings that an agent can make. The others are files that somebody made. */
+/** Icons are drawings that an agent can make. The others are files that somebody made, a sound at Roblox, or a model that an agent built. */
 export const creationKinds = ['icon', 'picture', 'sound', 'model'] as const;
 export type CreationKind = typeof creationKinds[number];
 export type FileKind = Exclude<CreationKind, 'icon'>;
@@ -24,6 +25,8 @@ export const CREATION_ROUNDS = 20;
 export const ICONS_WANTED = 4;
 /** A picture uses up far more of a plan than a drawing does. So there are few of them, and one for a change. */
 export const PICTURES_WANTED = 2;
+/** Rough versions of a model to choose from. */
+export const MODELS_WANTED = 3;
 /** What can be missing on one card and in a project, and how many placeholders one run may name. */
 export const NEEDS_CARD = 20;
 export const NEEDS_MOST = 200;
@@ -33,16 +36,15 @@ export const NEED_PLACE = 200;
 
 export type CreationScope = StyleScope;
 /** `id` is the name it keeps when the person puts it into the collection. */
-export interface Drawing { id: string; name: string; svg: string; file?: undefined }
+export interface Drawing { id: string; name: string; svg: string; file?: undefined; model?: undefined }
 /** A picture that an agent made. Its file lies on this device. */
-export interface Painting { id: string; name: string; file: CreationFile; svg?: undefined }
-export type Suggestion = Drawing | Painting;
+export interface Painting { id: string; name: string; file: CreationFile; svg?: undefined; model?: undefined }
+/** A model that an agent built, as the text of its parts. */
+export interface Built { id: string; name: string; model: string; svg?: undefined; file?: undefined }
+export type Suggestion = Drawing | Painting | Built;
 /** What an agent can make from a few words. */
-export type MadeKind = 'icon' | 'picture';
-export const isMade = (kind: unknown): kind is MadeKind => kind === 'icon' || kind === 'picture';
-/** What „Erstellen“ helps with. A sound is found, not made. */
-export type OfferedKind = MadeKind | 'sound';
-export const isOffered = (kind: unknown): kind is OfferedKind => isMade(kind) || kind === 'sound';
+export type MadeKind = Exclude<CreationKind, 'sound'>;
+export const madeKind = ({ svg, model }: Suggestion): MadeKind => svg !== undefined ? 'icon' : model !== undefined ? 'model' : 'picture';
 /** One answer of the agent. It stays on the device of the person who asked. */
 export interface CreationRound {
   id: string;
@@ -65,6 +67,10 @@ export interface Creation {
   file?: CreationFile;
   /** The number of a sound that stays at Roblox, instead of a file. */
   roblox?: string;
+  /** A model that an agent built, instead of a file. */
+  built?: true;
+  /** The text of its parts. Missing while the team server could not send it. */
+  model?: string;
   /** The file lies on this device. */
   here?: true;
   /** Somebody still has to say that it fits. Until then no agent gets it. */
@@ -117,12 +123,13 @@ export interface CreationsView {
   checks?: CreationChecks;
   /** The latest round comes last. */
   rounds: CreationRound[];
-  asking?: { kind: MadeKind; wish: string; change?: string };
+  asking?: { kind: MadeKind; wish: string; change?: string; finer?: true };
   failure?: string;
 }
 export type CreationChange =
   | { action: 'keepCreation'; creationId: string; kind: 'icon'; name: string; svg: string }
-  | { action: 'keepCreation'; creationId: string; kind: FileKind; name: string; file: CreationFile; roblox?: undefined }
+  | { action: 'keepCreation'; creationId: string; kind: FileKind; name: string; file: CreationFile }
+  | { action: 'keepCreation'; creationId: string; kind: 'model'; name: string; model: string }
   | { action: 'keepCreation'; creationId: string; kind: 'sound'; name: string; roblox: string }
   | { action: 'renameCreation'; creationId: string; name: string }
   | { action: 'removeCreation'; creationId: string }
@@ -141,7 +148,7 @@ export type CheckChange =
 export type CreationCall = CreationScope & (
   | { action: 'read' }
   /** With a basis, a suggestion or something from the collection, the words say what should be different about it. */
-  | { action: 'draw'; kind?: MadeKind; words: string; basis?: string; language: string }
+  | { action: 'draw'; kind?: MadeKind; words: string; basis?: string; /** A rough model is worked out. */ finer?: true; /** How the model looks right now, as a PNG. */ look?: Uint8Array; language: string }
   | { action: 'cancel' }
   | { action: 'forget'; roundId: string }
   | { action: 'keep'; creationId: string }
@@ -167,17 +174,19 @@ export interface CardCreations {
   /** What was just added, so that the next step can go on with it. */
   needId?: string;
 }
-export type CreationFormat = 'png' | 'svg' | 'file';
+export type CreationFormat = 'png' | 'svg' | 'file' | 'glb' | 'rbxmx';
 export type CreationFileCall = CreationScope & { creationId: string; format: CreationFormat };
 /** The person chooses a file. With a card it hangs there right away, with a need it is what was missing. `creationId` puts the same file on this device as well. */
 export type AddCreationFileCall = CreationScope & { kind?: CreationKind; name?: string; cardId?: string; needId?: string; creationId?: string };
 
+/** The drawing of an icon or the parts of a model. */
+export type Drawn = { id: string; svg: string; model?: undefined } | { id: string; model: string; svg?: undefined };
 /** What a team server says about the collection of a project. */
 export interface SharedCreations {
   may: boolean;
   items: Creation[];
-  /** The pictures that were asked for by name. */
-  pictures: { id: string; svg: string }[];
+  /** The drawings and models that were asked for by name. */
+  pictures: Drawn[];
   /** Both unknown to an older server. */
   needs?: CardNeed[];
   checks?: CreationChecks;
@@ -225,8 +234,9 @@ export function checkedFile(value: unknown, kind: FileKind): CreationFile {
   return { file, size: size!, sha256 };
 }
 
-/** What the project keeps about something that is no drawing. */
-export function checkedSource({ kind, file, roblox }: { kind: FileKind; file?: unknown; roblox?: unknown }): Pick<Creation, 'file' | 'roblox'> {
+/** What the list says about something that is no drawing. */
+export function checkedSource({ kind, file, roblox, built }: { kind: FileKind; file?: unknown; roblox?: unknown; built?: unknown }): Pick<Creation, 'file' | 'roblox' | 'built'> {
+  if (built === true && kind === 'model') return { built };
   if (roblox === undefined) return { file: checkedFile(file, kind) };
   if (kind !== 'sound' || !isRobloxSound(roblox)) throw wrong();
   return { roblox };
@@ -259,6 +269,6 @@ export function checkedCreations(value: unknown): SharedCreations {
     return { id: item.id, kind: item.kind, name: creationLine(item.name, CREATION_NAME), cards: item.cards, ...(item.kind !== 'icon' && checkedSource(item as Creation & { kind: FileKind })), ...(item.by && { by: item.by }), ...(item.waits === true && { waits: true as const }), mine: item.mine };
   }), pictures: pictures.map(picture => {
     if (!isCreationId(picture?.id)) throw wrong();
-    try { return { id: picture.id, svg: readIcon(picture.svg) }; } catch { throw wrong(); }
+    try { return picture.model === undefined ? { id: picture.id, svg: readIcon(picture.svg) } : { id: picture.id, model: blockModel(picture.model) }; } catch { throw wrong(); }
   }), ...(needs && { needs: needs.map(checkedNeed) }), ...(checks !== undefined && { checks: checkedChecks(checks) }) };
 }

@@ -1,7 +1,14 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import type { Creation, CreationScope } from '../shared/creations';
+import { modelParts } from '../shared/block-model';
+import { modelGlb } from '../shared/block-model-glb';
+import { fileEnding, type Creation, type CreationScope } from '../shared/creations';
 
-type Shown = Pick<Creation, 'id' | 'kind' | 'here'>;
+type Shown = Pick<Creation, 'id' | 'kind' | 'here' | 'name' | 'model' | 'file'>;
+type Model = Pick<Creation, 'id' | 'name' | 'model'>;
+/** A model that can be turned around: one that an agent built, or a file in the one format every program reads. */
+export const showsModel = ({ kind, model, file, here }: Pick<Creation, 'kind' | 'model' | 'file' | 'here'>): boolean => kind === 'model' && (model !== undefined || Boolean(here && file && fileEnding(file.file) === 'glb'));
+/** Half from the front, and the same from behind. */
+const FRONT = .56, BACK = FRONT + Math.PI, MODEL_SIDE = 512;
 const SIDE = 640, KEPT = 120;
 const pictures = new Map<string, Promise<string | null>>();
 let line: Promise<unknown> = Promise.resolve();
@@ -19,13 +26,32 @@ async function small(blob: Blob): Promise<Blob> {
   } finally { full.close(); }
 }
 
-function picture(scope: CreationScope, id: string): Promise<string | null> {
-  const known = pictures.get(id);
+/** The file of a model as it is shown here. Nothing when it lies on another device or cannot be read. */
+export async function modelBytes(scope: CreationScope, { id, name, model }: Model): Promise<Uint8Array | null> {
+  if (model !== undefined) return modelGlb(name, modelParts(model));
+  const found = await window.studio.creationContent({ ...scope, creationId: id });
+  return found?.type === 'model/gltf-binary' ? found.bytes : null;
+}
+/** Loaded only once a model is there. */
+const photograph = async (bytes: Uint8Array, sides: readonly number[], ground?: string) => (await import('./components/model-photo')).photographModel(bytes, MODEL_SIDE, sides, ground);
+/** Both sides of a model on one sheet, so that the agent sees what it built. Without a picture it still has the numbers. */
+export async function modelLook(scope: CreationScope, model: Model): Promise<Uint8Array | undefined> {
+  try { const bytes = await modelBytes(scope, model); return bytes ? new Uint8Array(await (await photograph(bytes, [FRONT, BACK], '#e8e9e9')).arrayBuffer()) : undefined; } catch { return undefined; }
+}
+
+async function picturedFile(scope: CreationScope, { id, kind, name, model }: Omit<Shown, 'here'>): Promise<Blob | null> {
+  if (kind === 'model') { const bytes = await modelBytes(scope, { id, name, model }); return bytes && photograph(bytes, [FRONT]); }
+  const found = await window.studio.creationContent({ ...scope, creationId: id });
+  return found && small(new Blob([found.bytes as Uint8Array<ArrayBuffer>], { type: found.type }));
+}
+
+function picture(scope: CreationScope, item: Omit<Shown, 'here'>): Promise<string | null> {
+  const { id } = item, known = pictures.get(id);
   if (known) return known;
   // One after the other, so that a full collection does not hold all of its files at once.
   const made = line.then(async () => {
-    const found = await window.studio.creationContent({ ...scope, creationId: id });
-    return found && URL.createObjectURL(await small(new Blob([found.bytes as Uint8Array<ArrayBuffer>], { type: found.type })));
+    const found = await picturedFile(scope, item);
+    return found && URL.createObjectURL(found);
   }).catch(() => null);
   line = made;
   pictures.set(id, made);
@@ -35,13 +61,13 @@ function picture(scope: CreationScope, id: string): Promise<string | null> {
   return made;
 }
 
-/** The address of a picture that somebody added, as soon as it is there. */
-export function useCreationPicture(scope: CreationScope, { id, kind, here }: Shown): string | undefined {
-  const [url, setUrl] = useState<string>(), wanted = kind === 'picture' && here === true;
+/** The address of a picture that somebody added, or of how a model looks, as soon as it is there. */
+export function useCreationPicture(scope: CreationScope, item: Shown): string | undefined {
+  const { id, kind, here } = item, [url, setUrl] = useState<string>(), wanted = kind === 'picture' && here === true || showsModel(item);
   useEffect(() => {
     let live = true;
     setUrl(undefined);
-    if (wanted) void picture(scope, id).then(found => { if (live) setUrl(found ?? undefined); });
+    if (wanted) void picture(scope, item).then(found => { if (live) setUrl(found ?? undefined); });
     return () => { live = false; };
   }, [id, wanted]);
   return url;

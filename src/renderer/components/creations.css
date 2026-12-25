@@ -38,6 +38,23 @@
 .creation-tiles[data-kind='picture'] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .creation-tiles[data-kind='picture']:has(> :only-child) { grid-template-columns: minmax(0, 560px); }
 .creation-tiles[data-kind='picture'] .creation-tile { padding: 0; aspect-ratio: 3 / 2; overflow: hidden; }
+/* A model stands on its own stage. The small ones at its edge only choose what stands there. */
+.creation-stage { position: relative; }
+.creation-tiles[data-kind='model'] { position: absolute; z-index: 1; top: 12px; left: 12px; grid-template-columns: 76px; gap: 8px; }
+.creation-tiles[data-kind='model'] .creation-tile { padding: 4px; border-radius: 12px; }
+.creation-tiles[data-kind='model'] .creation-kept { top: 3px; right: 3px; width: 18px; height: 18px; }
+.creation-model { position: relative; box-sizing: border-box; height: clamp(280px, 42vh, 460px); overflow: hidden; border: 1px solid var(--border); border-radius: 16px; background: #e8e9e9; }
+:root[data-theme='dark'] .creation-model { background: #323438; }
+.creation-model canvas { display: block; width: 100%; height: 100%; opacity: 0; touch-action: none; cursor: grab; transition: opacity 160ms ease-out; }
+.creation-model[data-state='ready'] canvas { opacity: 1; }
+.creation-model canvas[hidden] { display: none; }
+.creation-model canvas:active { cursor: grabbing; }
+.creation-model canvas:focus-visible { outline: 2px solid var(--focus); outline-offset: -3px; border-radius: 16px; }
+.creation-model > .icon-button { position: absolute; right: 10px; bottom: 10px; background: var(--surface); box-shadow: 0 0 0 1px var(--border); }
+.creation-model > p { position: absolute; inset: 0; display: grid; place-items: center; padding: 20px; color: var(--muted); text-align: center; }
+.creation-model > img { display: block; width: 100%; height: 100%; box-sizing: border-box; padding: 6% 20%; object-fit: contain; opacity: .3; filter: grayscale(1); }
+.creation-model[data-waiting]:not(:has(img))::before { content: ''; position: absolute; top: 50%; left: 50%; width: 96px; height: 96px; margin: -48px; border-radius: 50%; background: color-mix(in srgb, var(--text) 9%, transparent); }
+.creation-detail .creation-model { height: auto; aspect-ratio: 1; }
 .creation-tile:is(button):hover { border-color: var(--muted); }
 .creation-tile[aria-pressed='true'] { border-color: var(--focus); box-shadow: 0 0 0 1px var(--focus); }
 .creation-tiles[data-picked] .creation-tile[aria-pressed='false']:not(:hover, :focus-visible) img { opacity: .4; }
@@ -110,7 +127,7 @@
 .creation-field b { position: absolute; right: 6px; bottom: 6px; min-width: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 9px; background: var(--surface-3); color: var(--text); font-size: 12px; font-weight: 580; line-height: 18px; font-variant-numeric: tabular-nums; }
 .creation-collection li > button:first-child:hover .creation-field { border-color: var(--muted); }
 
-dialog.creation-detail { width: min(720px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); padding: 0; overflow-y: auto; border: 1px solid var(--border); border-radius: 18px; background: var(--surface); color: var(--text); font-size: 14px; line-height: 1.5; }
+dialog.creation-detail { width: min(760px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); padding: 0; overflow-y: auto; border: 1px solid var(--border); border-radius: 18px; background: var(--surface); color: var(--text); font-size: 14px; line-height: 1.5; }
 .creation-detail-body { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); align-items: start; gap: 24px; padding: 20px; }
 .creation-about { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; }
 .creation-detail :is(p, h2, h3) { margin: 0; }
@@ -126,9 +143,10 @@ dialog.creation-detail { width: min(720px, calc(100vw - 32px)); max-height: calc
 .creation-search svg { position: absolute; top: 50%; left: 10px; color: var(--muted); transform: translateY(-50%); }
 :root[data-theme] .creation-detail .creation-search input { width: 100%; min-height: 36px; margin: 0; padding: 6px 10px 6px 32px; box-sizing: border-box; font-size: 14px; }
 .creation-cards-found { margin-block: 6px !important; }
+.creation-search + .creation-note { margin-top: 8px; }
 .creation-cards-found button { display: block; width: 100%; min-height: 34px; padding: 6px 10px; overflow: hidden; border: 0; border-radius: 7px; background: transparent; color: var(--text); font: inherit; text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .creation-cards-found button:hover:enabled { background: var(--surface-2); }
-.creation-detail footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding-top: 14px; border-top: 1px solid var(--border); }
+.creation-detail footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding-top: 14px; border-top: 1px solid var(--border); }
 .creation-cards-found small { margin-left: 8px; color: var(--muted); font-size: 13px; }
 .creation-files { display: inline-flex; align-items: center; gap: 2px; color: var(--muted); }
 .creation-detail footer > .icon-button { margin-left: auto; color: var(--muted); }
@@ -187,8 +205,8 @@ dialog.creation-detail { width: min(720px, calc(100vw - 32px)); max-height: calc
   .creation-stage[data-fresh] li { animation: creation-arrive 220ms cubic-bezier(.2, 0, 0, 1) backwards; animation-delay: calc(var(--at, 0) * 45ms); }
   .creation-basis, .creation-aim, .card-need-form, .creation-check-rules { animation: creation-arrive 160ms ease-out; }
   /* Only while the agent really draws. */
-  .creation-tile[data-waiting] img { animation: creation-wait 1.8s ease-in-out infinite; animation-delay: calc(var(--at, 0) * 160ms); }
-  .creation-tile[data-waiting]::before { animation: creation-sketch 3.2s ease-in-out infinite; animation-delay: calc(var(--at, 0) * -700ms); }
+  :is(.creation-tile[data-waiting], .creation-model[data-waiting]) img { animation: creation-wait 1.8s ease-in-out infinite; animation-delay: calc(var(--at, 0) * 160ms); }
+  :is(.creation-tile, .creation-model)[data-waiting]::before { animation: creation-sketch 3.2s ease-in-out infinite; animation-delay: calc(var(--at, 0) * -700ms); }
   .creation-line > i { animation: creation-wait 1.8s ease-in-out infinite; }
   .creation-tile, .creation-field, .card-material-off, .creation-play, .card-need-kinds label { transition: border-color 120ms ease-out, box-shadow 120ms ease-out, background-color 120ms ease-out, opacity 120ms ease-out; }
   .creation-tile img { transition: opacity 140ms ease-out, transform 140ms ease-out; }
@@ -205,6 +223,8 @@ dialog.creation-detail { width: min(720px, calc(100vw - 32px)); max-height: calc
 @container creations (max-width: 460px) {
   .creation-tiles[data-kind='picture'] { grid-template-columns: minmax(0, 1fr); }
   .creation-kinds span { display: none; }
+  .creation-model { height: 260px; }
+  .creation-tiles[data-kind='model'] { top: 8px; left: 8px; grid-template-columns: 56px; gap: 6px; }
 }
 @media (hover: none) { .card-material-off, .card-material-items li .creation-play { opacity: 1; } }
 @media (max-width: 720px) {

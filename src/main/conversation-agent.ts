@@ -1,4 +1,6 @@
-import type { ConversationProfile, ConversationScope } from '../shared/conversation-agent';
+import { tunedRoles, type ConversationChoice, type ConversationProfile, type ConversationScope } from '../shared/conversation-agent';
+import { deviceManagerEfforts } from '../shared/device-manager';
+import type { WorkflowAgentSettings } from '../shared/types';
 import type { StudioStore } from './store';
 import type { TeamRemoteClient } from './team-remote-client';
 import { resolveAgentLauncher } from './agent-launcher';
@@ -24,7 +26,7 @@ export const standardPrograms = (): Pick<ConversationProfile, 'codexStatus' | 'c
 
 function key(scope: ConversationScope) {
   const { projectId, role, team } = scope;
-  if (!uuid.test(projectId) || !['design', 'ideas', 'create', 'picture'].includes(role) ||
+  if (!uuid.test(projectId) || !['design', 'ideas', 'create', 'picture', 'build'].includes(role) ||
     team !== undefined && (!team || !uuid.test(team.workspaceId) || !uuid.test(team.expectedMemberId)))
     throw new Error(invalid);
   return 'conversation-agent/' + JSON.stringify([projectId, role, team?.workspaceId, team?.expectedMemberId]);
@@ -36,14 +38,22 @@ export function conversationProfile(store: StudioStore, scope: ConversationScope
   const general = store.workflowAgentSettings();
   // Whoever answers questions may be a program that cannot make pictures.
   const workflow = scope.role !== 'picture' || general.agentId && store.agent(general.agentId).kind === 'codex' ? general : { agentId: null, model: null, effort: null };
-  const overrideId = record ? JSON.parse(record.value_json) as string : null;
-  const settings = overrideId ? { agentId: overrideId, model: null, effort: null } : workflow;
-  return { settings, overrideId, workflowId: workflow.agentId };
+  const saved = record ? JSON.parse(record.value_json) as string | WorkflowAgentSettings : null;
+  const settings = typeof saved === 'string' ? { agentId: saved, model: null, effort: null } : saved ?? workflow;
+  return { settings, overrideId: saved && settings.agentId, workflowId: workflow.agentId };
+}
+
+/** The model and the level the person chose with the agent. Nothing means that its own profile decides. */
+function tuning(role: ConversationScope['role'], { model, effort }: Pick<ConversationChoice, 'model' | 'effort'>): Pick<ConversationChoice, 'model' | 'effort'> | null {
+  const own = typeof model === 'string' ? model.trim() : '', level = effort ?? null;
+  if (!own && !level) return null;
+  if (!tunedRoles.includes(role) || own.length > 200 || level && !(deviceManagerEfforts as readonly unknown[]).includes(level)) throw new Error('Dieses Modell oder diese Stufe geht hier nicht.');
+  return { model: own || null, effort: level };
 }
 
 /** The coordinator only rechecks project access. The choice lives on this device. */
 export async function conversationAgent(store: StudioStore, remote: TeamRemoteClient, scope: ConversationScope,
-  choice?: string | null): Promise<ConversationProfile> {
+  choice?: string | null, how: Pick<ConversationChoice, 'model' | 'effort'> = {}): Promise<ConversationProfile> {
   const id = key(scope);
   const { projectId, role, team } = scope;
   if (!team) store.project(projectId);
@@ -79,8 +89,9 @@ export async function conversationAgent(store: StudioStore, remote: TeamRemoteCl
     const agent = typeof choice === 'string' && store.agent(choice);
     if (!agent || !canAdvise(agent)) throw new Error('Wähle ein aktives Profil mit Codex oder Claude Code.');
     if (role === 'picture' && agent.kind !== 'codex') throw new Error(ONLY_CODEX);
+    const own = tuning(role, how);
     store.db.prepare('INSERT INTO settings (key, value_json) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json')
-      .run(id, JSON.stringify(agent.id));
+      .run(id, JSON.stringify(own ? { agentId: agent.id, ...own } : agent.id));
   }
   return { ...conversationProfile(store, scope), ...standardPrograms(), ...(designSkill && { designSkill }) };
 }

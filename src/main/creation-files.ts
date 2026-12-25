@@ -2,6 +2,9 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, uti
 import { dirname, join, resolve } from 'node:path';
 import { fileEnding, type BuiltNeed, type CardNeed, type CreationKind } from '../shared/creations';
 import { ICON_SIDE } from '../shared/icon-svg';
+import { modelParts } from '../shared/block-model';
+import { modelGlb } from '../shared/block-model-glb';
+import { modelRbxmx } from '../shared/block-model-roblox';
 import type { AgentPreset } from '../shared/types';
 import { rulePath } from './agent-skills';
 import type { StartPictures } from './card-feedback';
@@ -39,17 +42,18 @@ const cardsFolder = ({ worktreeBase }: Store) => join(dirname(resolve(worktreeBa
 export function startCreations(store: Store, cardId: string, { items, needs = [], used = false, checks = [] }: CardMaterial, kind: AgentPreset['kind'], { look = false, report = null }: { look?: boolean; report?: ReportWay } = {}): StartMaterial {
   if (!items.length && !needs.length && !used && !checks.length) return { part: null, args: [], built: [] };
   if (!UUID.test(cardId)) throw new Error('Diese Karte gibt es nicht.');
-  const passed = items.filter(({ waits }) => !waits), here = passed.filter(({ svg, path, roblox }) => svg !== undefined || Boolean(path) || roblox !== undefined), absent = passed.length - here.length;
-  const folder = join(cardsFolder(store), cardId), names = new Set<string>(), pieces = here.map(({ id, kind: sort, name, svg, png, file, path, roblox }) => {
+  const passed = items.filter(({ waits }) => !waits), here = passed.filter(({ svg, model, path, roblox }) => svg !== undefined || model !== undefined || Boolean(path) || roblox !== undefined), absent = passed.length - here.length;
+  const folder = join(cardsFolder(store), cardId), names = new Set<string>(), pieces = here.map(({ id, kind: sort, name, svg, model, png, file, path, roblox }) => {
     const place = needs.find(({ creationId }) => creationId === id)?.place;
     if (roblox) return { name, sort, place, roblox, written: [] };
     const plain = fileName(name, sort);
     let own = plain;
     for (let number = 2; names.has(own); number++) own = `${plain}-${number}`;
     names.add(own);
-    const written: Written[] = svg !== undefined ? [{ file: `${own}.svg`, content: svg }, ...(png ? [{ file: `${own}.png`, content: png }] : [])] : [{ file: `${own}.${fileEnding(file!.file)}`, from: path! }];
+    const built = model !== undefined && modelParts(model);
+    const written: Written[] = built ? [{ file: `${own}.glb`, content: Buffer.from(modelGlb(name, built)) }, { file: `${own}.rbxmx`, content: modelRbxmx(name, built) }] : svg !== undefined ? [{ file: `${own}.svg`, content: svg }, ...(png ? [{ file: `${own}.png`, content: png }] : [])] : [{ file: `${own}.${fileEnding(file!.file)}`, from: path! }];
     return { name, sort, place, written };
-  }), files = pieces.filter(({ written }) => written.length > 0), sounds = pieces.length > files.length;
+  }), models = here.some(({ model }) => model !== undefined), files = pieces.filter(({ written }) => written.length > 0), sounds = pieces.length > files.length;
   if (!look && files.length) {
     const wanted = files.flatMap(({ written }) => written), kept = new Set(wanted.map(({ file }) => file));
     mkdirSync(folder, { recursive: true });
@@ -59,12 +63,13 @@ export function startCreations(store: Store, cardId: string, { items, needs = []
   }
   const arrived = new Set(here.map(({ id }) => id)), open = needs.filter(({ creationId }) => !creationId || !arrived.has(creationId)), named = new Set(open.map(({ creationId }) => creationId));
   const missing = [...open, ...items.filter(({ id }) => !arrived.has(id) && !named.has(id))].map(item => `- ${kindWords[item.kind]} “${item.name}”${'place' in item && item.place ? `, placeholder so far: ${item.place}` : ''}`);
-  const drawn = files.some(({ sort }) => sort === 'icon'), pictures = files.some(({ written }) => written.length > 1);
+  const pictures = files.some(({ sort, written }) => sort === 'icon' && written.length > 1);
   const shown = (count: number): StartPart => ({ id: 'creations', ...(passed.length && { count }), ...(files.length && { folder }), ...(pieces.length > count && { missing: pieces.length - count }), ...(absent && { absent }), shorter: fewer => shown(Math.min(fewer, count)),
     text: [count > 0 && ['The user chose these for this task:',
       ...pieces.slice(0, count).map(({ name, sort, place, roblox, written }) => `- ${kindWords[sort]} “${name}”: ${roblox ? `rbxassetid://${roblox}` : written.map(({ file }) => join(folder, file)).join(' and ')}${place ? `. It takes the place of the placeholder in: ${place}` : ''}`),
       pieces.length > count && (sounds ? `(${pieces.length - count} more did not fit here. Say so at the end.)` : `(${pieces.length - count} more are in the same folder.)`),
-      files.length > 0 && `Copy the ones you need to where this project keeps such files, and use them as they are. Do not redraw, change or replace them, and do not leave a path to that folder in the project.${drawn && pictures ? ` The PNG of an icon has ${ICON_SIDE} × ${ICON_SIDE} pixels and no background.` : ''}`
+      files.length > 0 && `Copy the ones you need to where this project keeps such files, and use them as they are. Do not redraw, change or replace them, and do not leave a path to that folder in the project.${pictures ? ` The PNG of an icon has ${ICON_SIDE} × ${ICON_SIDE} pixels and no background.` : ''}`
+      + `${models ? ' Two files of a 3D model hold the same thing: the .glb for any engine, one unit is one stud and its front looks along +z, and the .rbxmx with ordinary Roblox parts, which needs no upload and has its front along −z. In a Roblox game take the .rbxmx, or create the same parts from the numbers in it.' : ''}`
       + ' If one cannot be put to use from here, for example because the engine wants an upload first, leave a placeholder and say so at the end.',
       sounds && 'A sound with rbxassetid:// stays at Roblox. Use that ID in the game, for example as the SoundId of a Sound. Do not download it or replace it with another one. If this is not a Roblox game, leave a placeholder and say so at the end.'],
     missing.length > 0 && ['Not there yet, a person takes care of it:', ...missing],

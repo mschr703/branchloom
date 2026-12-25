@@ -12,7 +12,7 @@ import { ConversationPrograms } from './ConversationPrograms';
 
 export type OpenConversation = (view: 'ideas' | 'design' | 'workflows') => void;
 /** Who makes icons and pictures is chosen where they are made. */
-type Role = Exclude<ConversationScope['role'], 'create' | 'picture'> | 'workflows';
+type Role = Exclude<ConversationScope['role'], 'create' | 'picture' | 'build'> | 'workflows';
 type Props = {
   projectId: string;
   agents?: AgentPreset[];

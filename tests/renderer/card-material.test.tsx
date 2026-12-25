@@ -101,8 +101,7 @@ it('notes what somebody makes themselves, with a placeholder unless the agent sh
   expect(document.activeElement).toBe(field);
   expect(button('Mache ich selbst').disabled).toBe(true);
   await choose('3D-Modell');
-  // Nothing makes or finds a model yet.
-  expect(node.querySelectorAll('.card-need-ways button')).toHaveLength(2);
+  expect([...node.querySelectorAll('.card-need-ways button')].map(({ textContent }) => textContent)).toEqual(['Mache ich selbst', 'Bauen lassen', 'Datei wählen']);
   await choose('Sound');
   await type('  Explosion  ');
   await act(async () => { node.querySelector('form')!.requestSubmit(); });
@@ -295,11 +294,13 @@ it('leads to a picture the same way, now or later', async () => {
   expect(button('Datei für „Hafen am Abend“ wählen')).toBeDefined();
 });
 
-it('lets a model only come as a file', async () => {
+it('sends a missing model to the build agent, or takes it as a file', async () => {
+  const onCreate = vi.fn();
   view.needs = [need('n1', { kind: 'model', name: 'Truhe' })];
-  await card({ onCreate: vi.fn() });
-  expect([button('Erstellen'), button('Suchen'), button('Datei für „Truhe“ wählen')]).toEqual([undefined, undefined, undefined]);
-  expect(button('Datei wählen')).toBeDefined();
+  await card({ onCreate });
+  expect([button('Suchen'), button('Datei für „Truhe“ wählen')]).toEqual([undefined, expect.anything()]);
+  await press('Erstellen');
+  expect(onCreate.mock.calls).toEqual([[{ projectId: 'p', cardId: 'c1', title: 'Laden bauen', needId: 'n1', kind: 'model', name: 'Truhe' }]]);
 });
 
 it('looks for a sound at Roblox and brings it to the card by its address', async () => {

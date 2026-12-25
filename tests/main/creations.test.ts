@@ -56,6 +56,14 @@ it('keeps what somebody made as a note about the file, not the file itself', () 
   expect(creationPictures(f.store, f.projectId, [creationId])).toEqual([]);
 });
 
+it('tells a model that was built here from one that came as a file', () => {
+  const f = fixture(), cardId = f.card('Markt bauen'), file = { file: 'truhe.glb', size: 20, sha256: 'c'.repeat(64) }, model = '[["Kiste","block",[4,2,6],[0,1,0],[0,0,0],"#aa3322","plain",0]]';
+  const [own, built] = [{ name: 'Truhe', file }, { name: 'Kiste', model }].map(change => { const creationId = randomUUID(); f.change({ action: 'keepCreation', creationId, kind: 'model', ...change }); f.change({ action: 'hangCreation', creationId, cardId, on: true }); return creationId; });
+  expect(cardCreations(f.store, cardId)).toEqual([{ id: own, kind: 'model', name: 'Truhe', file }, { id: built, kind: 'model', name: 'Kiste', model }]);
+  expect(projectCreations(f.store, f.projectId).map(({ file, built }) => [file?.file, built])).toEqual([['truhe.glb', undefined], [undefined, true]]);
+  expect(creationPictures(f.store, f.projectId, [own!, built!])).toEqual([{ id: built, model }]);
+});
+
 it('hangs it on cards of the same project and takes it off again', () => {
   const f = fixture(), id = f.keep(), other = f.keep(star, 'Stern'), shop = f.card('Laden bauen'), map = f.card('Karte bauen');
   for (const cardId of [map, shop, shop]) f.change({ action: 'hangCreation', creationId: id, cardId, on: true });

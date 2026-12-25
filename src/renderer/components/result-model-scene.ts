@@ -157,7 +157,7 @@ function drawAxes(canvas: HTMLCanvasElement, camera: T.Camera) {
   }
 }
 
-export function createModelScene(canvas: HTMLCanvasElement, axes: HTMLCanvasElement, initial: ModelView, onError: () => void) {
+export function createModelScene(canvas: HTMLCanvasElement, axes: HTMLCanvasElement, initial: ModelView, onError: () => void, light = 1) {
   const context = canvas.getContext('webgl2', { antialias: true, alpha: true, powerPreference: 'low-power' });
   if (!context) throw Error();
   const renderer = new T.WebGLRenderer({ canvas, context, alpha: true });
@@ -167,7 +167,7 @@ export function createModelScene(canvas: HTMLCanvasElement, axes: HTMLCanvasElem
   renderer.shadowMap.autoUpdate = false;
   const scene = new T.Scene();
   const camera = new T.OrthographicCamera(-3, 3, 3, -3, .05, 110);
-  const key = new T.DirectionalLight('#fff1da', 2.2);
+  const key = new T.DirectionalLight('#fff1da', 2.2 * light);
   key.position.set(4, 8, 5);
   key.castShadow = true;
   key.shadow.mapSize.set(1024, 1024);
@@ -175,9 +175,9 @@ export function createModelScene(canvas: HTMLCanvasElement, axes: HTMLCanvasElem
   key.shadow.normalBias = .012;
   key.shadow.radius = 4;
   key.shadow.camera.far = 22;
-  const rim = new T.DirectionalLight('#cae5ff', 1.6);
+  const rim = new T.DirectionalLight('#cae5ff', 1.6 * light);
   rim.position.set(-5, 5, -4);
-  const fill = new T.DirectionalLight('#eff6ff', .6);
+  const fill = new T.DirectionalLight('#eff6ff', .6 * light);
   fill.position.set(-4, 1, 6);
   const floor = new T.Mesh(new T.PlaneGeometry(90, 90), new T.ShadowMaterial({ opacity: .16 }));
   floor.rotation.x = -Math.PI / 2;
@@ -185,7 +185,7 @@ export function createModelScene(canvas: HTMLCanvasElement, axes: HTMLCanvasElem
   const grid = new T.GridHelper(100, 96, '#8f999f', '#8f999f');
   grid.material.transparent = true;
   grid.material.depthWrite = false;
-  scene.add(key, rim, fill, new T.HemisphereLight('#fffaff', '#e9edff', 1.8), floor, grid);
+  scene.add(key, rim, fill, new T.HemisphereLight('#fffaff', '#e9edff', 1.8 * light), floor, grid);
 
   let model: Awaited<ReturnType<typeof loadModel>> | undefined;
   let frame = 0, width = 0, height = 0, generation = 0;

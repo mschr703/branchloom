@@ -2294,7 +2294,7 @@ function installIpc(): void {
   bind('reviewSkills', (request: Parameters<StudioAPI['reviewSkills']>[0]) => skills.handle(request));
   bind('conversationAgent', (scope: Parameters<StudioAPI['conversationAgent']>[0]) => conversationAgent(db, teamRemoteClient, scope));
   bind('saveConversationAgent', (input: Parameters<StudioAPI['saveConversationAgent']>[0]) =>
-    conversationAgent(db, teamRemoteClient, input.scope, input.agentId));
+    conversationAgent(db, teamRemoteClient, input.scope, input.agentId, input));
   bind('saveWorkflowAgentSettings', (input: WorkflowAgentSettings) => db.saveWorkflowAgentSettings(input));
   bind('codexModels', () => codexModels());
   bind('suggestWorkflowPlan', (input: Parameters<StudioAPI['suggestWorkflowPlan']>[0]) => suggestions.suggest(input));

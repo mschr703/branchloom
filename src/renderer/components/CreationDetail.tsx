@@ -1,11 +1,14 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Download, Search, Trash2, X } from 'lucide-react';
+import { modelParts, modelSize, placed } from '../../shared/block-model';
 import { CREATION_NAME, fitsNeed, type CardNeed, type Creation, type CreationScope } from '../../shared/creations';
 import { aimCreation, useCreationAim } from '../creation-aim';
+import { showsModel } from '../creation-media';
 import { creationPhrases } from '../creations-language';
 import { useModalDialog } from '../use-modal-dialog';
 import type { useCreations } from '../use-creations';
 import { CreationThing, ListenButton } from './CreationThing';
+import { ModelStage } from './ModelStage';
 
 const size = (bytes: number) => bytes < 1_000_000 ? `${Math.max(1, Math.round(bytes / 1_000))} KB` : `${(bytes / 1_000_000).toFixed(1)} MB`;
 export interface CardChoice { id: string; title: string; completedAt?: string | null; archivedAt?: string | null }
@@ -39,6 +42,7 @@ export function CreationDetail({ scope, item, may, cards: known, needs, creation
     if (needId && needId === aim?.needId) aimCreation(undefined);
     setQuery(''); search.current?.focus();
   };
+  const parts = useMemo(() => item.model === undefined ? undefined : modelParts(item.model), [item.model]);
   const listen = () => void run({ action: 'openSound', creationId: item.id });
   const rename = async () => {
     const next = name.replace(/\s+/gu, ' ').trim();
@@ -50,14 +54,16 @@ export function CreationDetail({ scope, item, may, cards: known, needs, creation
     if (await run({ action: 'removeCreation', creationId: item.id })) onClose();
   };
 
+  const formats = item.svg ? ['png', 'svg'] as const : parts && ['glb', 'rbxmx'] as const;
+
   return <dialog ref={dialog} className="creation-detail" aria-label={item.name} onCancel={event => { event.preventDefault(); onClose(); }} onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
     <div className="creation-detail-body">
-      <div className="creation-field"><CreationThing scope={scope} item={item} name={item.name} />{!item.roblox && <ListenButton scope={scope} item={item} onOpen={listen} onError={setPlayError} />}</div>
+      {showsModel(item) ? <ModelStage scope={scope} item={item} /> : <div className="creation-field"><CreationThing scope={scope} item={item} name={item.name} />{!item.roblox && <ListenButton scope={scope} item={item} onOpen={listen} onError={setPlayError} />}</div>}
       <div className="creation-about">
         <header>{item.mine ? <input className="creation-name" aria-label={t('Name')} maxLength={CREATION_NAME} value={name} onChange={event => setName(event.target.value)} onBlur={() => void rename()}
           onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) event.currentTarget.blur(); }} /> : <h2 className="creation-name">{item.name}</h2>}
           <button type="button" className="icon-button" aria-label={t('Schließen')} title={t('Schließen')} onClick={onClose}><X size={18} aria-hidden /></button></header>
-        {(item.by || item.file || item.roblox) && <p className="creation-note">{[item.by && t('Von {0}', item.by), item.file && `${item.file.file}, ${size(item.file.size)}`, item.roblox && `Roblox ${item.roblox}`].filter(Boolean).join(' · ')}</p>}
+        {(item.by || item.file || item.roblox || parts) && <p className="creation-note">{[item.by && t('Von {0}', item.by), item.file && `${item.file.file}, ${size(item.file.size)}`, item.roblox && `Roblox ${item.roblox}`, parts && t('{0} {0|Teil|Teile}', placed(parts).length), parts && t('{0} Studs', modelSize(parts).map(side => side.toLocaleString(t.language)).join(' × '))].filter(Boolean).join(' · ')}</p>}
         {item.file && !item.here && <p className="creation-note">{item.by ? t('Die Datei liegt auf dem Computer von {0}.', item.by) : t.message('Die Datei liegt auf einem anderen Computer.')} <button type="button" className="text-button" disabled={busy} onClick={() => void add({ creationId: item.id })}>{t('Dieselbe Datei hier wählen')}</button></p>}
         {item.waits && !onPass && <p className="creation-note">{t('Wartet auf „Passt“')}</p>}
         {item.cards.length > 0 && <section aria-label={t('Hängt an')}><h3>{t('Hängt an')}</h3>
@@ -77,8 +83,8 @@ export function CreationDetail({ scope, item, may, cards: known, needs, creation
           {item.waits && onPass && <button type="button" className="primary-button" disabled={busy} onClick={onPass}>{t('Passt')}</button>}
           {onImprove && <button type="button" className="secondary-button" onClick={onImprove}>{t('Nachbessern')}</button>}
           {item.roblox && <button type="button" className="secondary-button" disabled={busy} onClick={listen}>{t('Bei Roblox anhören')}</button>}
-          {item.svg && <span className="creation-files" role="group" aria-label={t('Als Datei speichern')} title={t('Als Datei speichern')}><Download size={15} aria-hidden />
-            {(['png', 'svg'] as const).map(format => <button key={format} type="button" className="text-button" disabled={busy} onClick={() => void save(item.id, format)}>{format.toUpperCase()}</button>)}</span>}
+          {formats && <span className="creation-files" role="group" aria-label={t('Als Datei speichern')} title={t('Als Datei speichern')}><Download size={15} aria-hidden />
+            {formats.map(format => <button key={format} type="button" className="text-button" disabled={busy} onClick={() => void save(item.id, format)}>{format.toUpperCase()}</button>)}</span>}
           {item.file && item.here && <button type="button" className="secondary-button" disabled={busy} onClick={() => void save(item.id, 'file')}>{t('Als Datei speichern')}</button>}
           {item.mine && <button type="button" className="icon-button" disabled={busy} aria-label={t('Aus der Sammlung entfernen')} title={t('Aus der Sammlung entfernen')} onClick={() => void remove()}><Trash2 size={16} aria-hidden /></button>}
         </footer>

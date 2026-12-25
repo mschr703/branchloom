@@ -326,7 +326,7 @@ it('has pictures made by Codex, changes one and keeps it', async () => {
   await press('Hafen r1a');
   expect(field().placeholder).toContain('mehr Nebel');
   // What is picked decides what it is.
-  expect([...node.querySelectorAll<HTMLInputElement>('.creation-kinds input')].map(({ disabled }) => disabled)).toEqual([true, true, true]);
+  expect([...node.querySelectorAll<HTMLInputElement>('.creation-kinds input')].map(({ disabled }) => disabled)).toEqual([true, true, true, true]);
   await press('Als PNG speichern');
   expect(saveCreation).toHaveBeenCalledWith({ projectId: 'p', creationId: 'r1a', format: 'file' });
   await type('mehr Nebel');
