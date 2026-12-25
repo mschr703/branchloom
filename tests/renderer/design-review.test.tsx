@@ -45,7 +45,7 @@ it('says every refusal in the language of the app', () => {
 describe('starting a design review at the card', () => {
   it('says what the reviewer gets and starts with one click', async () => {
     await show(check());
-    expect(text()).toContain('Codex bekommt nur den Kartentext, die Gestaltungsregeln, die geänderten Designdateien und Bilder der Seite. Geändert wird nichts.');
+    expect(text()).toContain('Codex liest den Kartentext, deine Nachrichten an der Karte, den Bericht des Agenten, die Gestaltungsregeln, die geänderten Designdateien und Bilder der Seite. Geändert wird nichts.');
     expect(document.querySelector('select')).toBeNull();
     answer = check({ review: review({ state: 'running', answer: null, finishedAt: null }) });
     await press('Jetzt prüfen');
@@ -61,7 +61,7 @@ describe('starting a design review at the card', () => {
     const select = document.querySelector('select')!;
     expect([...select.options].map(option => option.textContent)).toEqual(['Bitte wählen', 'Codex · gpt-test', 'Claude Code']);
     await act(async () => { select.value = 'claude'; select.dispatchEvent(new Event('change', { bubbles: true })); });
-    expect(text()).toContain('Claude Code bekommt nur');
+    expect(text()).toContain('Claude Code liest den Kartentext');
     await press('Jetzt prüfen');
     expect(sent('review')).toEqual([{ action: 'review', projectId, cardId, language: 'de', agentId: 'claude' }]);
   });

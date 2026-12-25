@@ -122,8 +122,8 @@ export function TeamCardCheck({ scope: { projectId, team: { workspaceId, expecte
         {t(correctable.length > 1 ? 'Alle Punkte nachbessern lassen' : 'Nachbessern lassen')}</button></div>}
       {wanted && reviewers.length > 0 && <>
         {reviewers.length > 1 && <ReviewerPick reviewers={reviewers} value={reviewer?.id ?? ''} busy={busy} onPick={id => setChosen(old => ({ ...old, [kind]: id }))} />}
-        {!review && <p>{t(kind === 'design' ? '{0} bekommt nur den Kartentext, die Gestaltungsregeln, die geänderten Designdateien und das Bild des Agenten, falls es eines gibt. Geändert wird nichts. Das Team sieht das Ergebnis.'
-          : '{0} bekommt nur den Kartentext, den geänderten Code und die Namen der vorhandenen Tests. Ausgeführt und geändert wird nichts. Das Team sieht das Ergebnis.', reviewer?.name ?? t('Der Prüfer'))}</p>}
+        {!review && <p>{t(kind === 'design' ? '{0} liest den Kartentext, den Bericht des Agenten, die Gestaltungsregeln, die geänderten Designdateien und das Bild des Agenten, falls es eines gibt. Geändert wird nichts. Das Team sieht das Ergebnis.'
+          : '{0} liest den Kartentext, den Bericht des Agenten, den geänderten Code und die Namen der vorhandenen Tests. Ausgeführt und geändert wird nichts. Das Team sieht das Ergebnis.', reviewer?.name ?? t('Der Prüfer'))}</p>}
         <div className="card-design-check-actions"><button type="button" className="secondary-button small" disabled={busy || !reviewer} onClick={start}>
           {review ? t('Erneut prüfen') : kind === 'design' ? t('Jetzt prüfen') : c('Tests prüfen lassen')}</button></div>
       </>}

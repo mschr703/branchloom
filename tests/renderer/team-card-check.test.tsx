@@ -52,7 +52,7 @@ describe('a review of work on a team card', () => {
     await show(check());
     const design = part('Änderung am Design');
     expect(design.textContent).toContain('4 Designdateien geändert, 300 Zeilen.');
-    expect(design.textContent).toContain('Codex bekommt nur den Kartentext, die Gestaltungsregeln, die geänderten Designdateien und das Bild des Agenten, falls es eines gibt. Geändert wird nichts. Das Team sieht das Ergebnis.');
+    expect(design.textContent).toContain('Codex liest den Kartentext, den Bericht des Agenten, die Gestaltungsregeln, die geänderten Designdateien und das Bild des Agenten, falls es eines gibt. Geändert wird nichts. Das Team sieht das Ergebnis.');
     answer = check({ reviews: [own({ state: 'running', answer: null, verdict: null, points: 0, finishedAt: null })] });
     await press('Jetzt prüfen', design);
     expect(sent()).toEqual([{ action: 'review', kind: 'design', ...scope, cardId, revision: 7, language: 'de' }]);
@@ -69,7 +69,7 @@ describe('a review of work on a team card', () => {
     await show(check());
     const tests = part('Testprüfung');
     expect(tests.textContent).toContain('6 Dateien mit Code geändert. 180 neue Zeilen Code, aber kein Test.');
-    expect(tests.textContent).toContain('Codex bekommt nur den Kartentext, den geänderten Code und die Namen der vorhandenen Tests. Ausgeführt und geändert wird nichts. Das Team sieht das Ergebnis.');
+    expect(tests.textContent).toContain('Codex liest den Kartentext, den Bericht des Agenten, den geänderten Code und die Namen der vorhandenen Tests. Ausgeführt und geändert wird nichts. Das Team sieht das Ergebnis.');
     await press('Tests prüfen lassen', tests);
     expect(sent()).toEqual([expect.objectContaining({ action: 'review', kind: 'test', revision: 7 })]);
     await show(check({ code: { files: 0, untested: null } }));
@@ -84,7 +84,7 @@ describe('a review of work on a team card', () => {
     const design = part('Änderung am Design');
     expect(button('Jetzt prüfen', design)!.disabled).toBe(true);
     await pick(design, 'claude');
-    expect(design.textContent).toContain('Claude Code bekommt nur');
+    expect(design.textContent).toContain('Claude Code liest den Kartentext');
     await press('Jetzt prüfen', design);
     expect(sent()).toEqual([expect.objectContaining({ kind: 'design', agentId: 'claude' })]);
     // Somebody is chosen already and can still be replaced.

@@ -120,10 +120,17 @@ describe('asking somebody to look at the tests', () => {
   it('is offered after a failure, says what goes along and starts with one click', async () => {
     const onStarted = await show(check());
     expect(buttons()).toEqual(['Ursache suchen lassen', 'Test erneut starten']);
-    expect(part()!.textContent).toContain('Codex bekommt nur den Kartentext, die Änderung und die Ausgabe des Tests. Geändert wird nichts.');
+    expect(part()!.textContent).toContain('Codex liest den Kartentext, deine Nachrichten an der Karte, den Bericht des Agenten, die Änderung und die Ausgabe des Tests. Geändert wird nichts.');
     await press('Ursache suchen lassen');
     expect(sent('review')).toEqual([{ action: 'review', kind: 'test', projectId, cardId, language: 'de' }]);
     expect(onStarted).toHaveBeenCalledOnce();
+  });
+
+  it('does not promise an output that a test without a failure never gives away', async () => {
+    for (const test of [passed, null]) {
+      await show(check({ test }), { testerAssigned: true });
+      expect(part()!.textContent).toContain('Codex liest den Kartentext, deine Nachrichten an der Karte, den Bericht des Agenten, die Änderung und die Namen der vorhandenen Tests. Geändert wird nichts.');
+    }
   });
 
   it('does not ask for what has just been answered', async () => {

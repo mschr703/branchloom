@@ -117,7 +117,7 @@ Unterlagen, Bilder und Ausgaben bleiben auf diesem Gerät. In einem geteilten Pr
 
 Auch die Arbeit an einer Teamkarte lässt sich prüfen. Das geht nur auf dem Gerät, dessen Agent zuletzt an ihr gearbeitet hat, denn nur dort liegt der Arbeitsordner. Der Knopf steht im Fenster **Prüfer** der Karte, sobald dieser Lauf fertig ist. Ein vorgemerkter Prüfer ist dafür nicht nötig. Wer prüft, wählt jedes Mitglied für sein eigenes Gerät, und die Prüfung läuft mit dessen Konto.
 
-Der Prüfer bekommt dieselben Unterlagen wie bei einer eigenen Karte, mit drei Unterschieden: Der npm-Test läuft nicht von selbst, die Seite wird nicht in drei Größen aufgerufen, und statt der eigenen Projekteinstellungen gelten die üblichen Regeln für Designdateien. Hat der Agent ein Bild gespeichert, geht es mit.
+Der Prüfer bekommt dieselben Unterlagen wie bei einer eigenen Karte, mit vier Unterschieden: Nachrichten an der Karte gehen nicht mit, der npm-Test läuft nicht von selbst, die Seite wird nicht in drei Größen aufgerufen, und statt der eigenen Projekteinstellungen gelten die üblichen Regeln für Designdateien. Hat der Agent ein Bild gespeichert, geht es mit.
 
 Das Gerät meldet dem Teamserver nur das Ergebnis: Urteil, Begründung und Punkte, das Programm mit Modell und wie viele Dateien und Bilder der Prüfer hatte. Dateien, Bilder und der Name des Profils bleiben dort. Dateien, die ein Mitglied auch sonst nicht teilen kann, werden im Ergebnis nicht genannt.
 

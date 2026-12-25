@@ -97,7 +97,8 @@ function Result({ check, assigned, writable, busy, stopped, ask, onStop, onStart
     {next === 'test-review' && <p>{r('Die Prüfung startet von selbst, sobald ein Platz frei ist.')}</p>}
     {next === 'rework' && review && !handsOver(design) && handsOver(review) && <p>{r('Das Nachbessern startet von selbst, sobald ein Platz frei ist.')}</p>}
     {possible && !testReviewer && reviewers.length > 1 && <ReviewerPick reviewers={reviewers} value={chosen} busy={busy} onPick={setChosen} />}
-    {possible && !review && <p>{r('{0} bekommt nur den Kartentext, die Änderung und die Ausgabe des Tests. Geändert wird nichts.', reviewer?.name ?? r('Der Prüfer'))}</p>}
+    {possible && !review && <p>{r(failed ? '{0} liest den Kartentext, deine Nachrichten an der Karte, den Bericht des Agenten, die Änderung und die Ausgabe des Tests. Geändert wird nichts.'
+      : '{0} liest den Kartentext, deine Nachrichten an der Karte, den Bericht des Agenten, die Änderung und die Namen der vorhandenen Tests. Geändert wird nichts.', reviewer?.name ?? r('Der Prüfer'))}</p>}
     {nobody && <p>{r('Prüfen können Codex und Claude Code. Aktiviere eines davon unter „Agenten“, ohne eigene Startoptionen.')}</p>}
     {(correct || possible || again) && <div className="card-design-check-actions">
       {correct && <button type="button" className={`primary-button${size}`} disabled={busy} onClick={() => void ask({ action: 'rework', projectId, cardId })}>{r('Nachbessern lassen')}</button>}
