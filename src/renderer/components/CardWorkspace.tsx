@@ -109,6 +109,18 @@ export function CardWorkspaceSettings({ language, workspace, card, running, muta
   </section>;
 }
 
+/** Next to a start button that the folder keeps locked: what is in the way and, where that helps, the way out. */
+export function StartFolderNote({ language, workspace, heldBy, onOwnFolder }: { language: LanguagePreference; workspace: CardWorkspaceState; heldBy: string | null; onOwnFolder: () => void }) {
+  const t = cardWorkspaceCopy(language);
+  const { view, saving } = workspace;
+  if (heldBy !== null) return <div className="start-folder"><p role="status">{t('folderHeld', { title: heldBy })}</p></div>;
+  // Until the choice is saved the start stays locked, and a second click would change nothing.
+  return <div className="start-folder">
+    <p role="status">{t('folderShared')}{view?.repository && ` ${t('folderAside')}`}{view?.repository && !view.existing && ` ${t('folderMisses')}`}</p>
+    {view?.repository && <button className="secondary-button" type="button" disabled={Boolean(saving)} onClick={onOwnFolder}>{t('useOwn')}</button>}
+  </div>;
+}
+
 /** In the move dialog of a column that starts an agent. Only a choice of the card itself needs a word here. */
 export function WorkspaceMoveHint({ language, snapshot, card }: { language: LanguagePreference; snapshot: ProjectSnapshot; card: Card }) {
   const folder = snapshot.cardWorkspaces?.[card.id]?.folder;

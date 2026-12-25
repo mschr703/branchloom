@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CardPanel } from '../../src/renderer/components/CardPanel';
 import { failureMessage } from '../../src/renderer/failure-message';
 import type { LanguagePreference } from '../../src/renderer/language';
@@ -19,10 +19,14 @@ const agent = { id: 'worker', kind: 'custom' as const, name: 'Beispielagent', co
 const full = 'Projektkapazität erreicht: 2 von 2 Plätzen belegt.';
 let host: HTMLElement, root: Root, gate: Partial<CardRunGate>, state: string, missing: MissingPredecessorCode[], errors: string[];
 let made: ProjectSnapshot['managerCards'], talk: Record<string, unknown> | undefined;
+let folder: { repository: boolean; own: boolean; existing: boolean };
 let free: { start: (value: unknown) => void; fail: (reason: Error) => void };
-const startSession = vi.fn(), endStartWait = vi.fn();
+const startSession = vi.fn(), endStartWait = vi.fn(), setCardWorkspace = vi.fn();
 const startWhenFree = vi.fn((_input: CardStartRequest) => new Promise((start, fail) => { free = { start, fail }; }));
 
+const workspace = (cardId: string) => ({ cardId, choice: { folder: folder.own ? 'own' : 'project', baseRef: null }, standardOwn: true, ranBefore: false, standardBase: null, base: { name: 'main', commit: 'a'.repeat(40) }, baseMissing: null,
+  checkedOut: null, branches: [], inTeam: false, repositoryBases: false, ...folder });
+const run = (title: string, worktreePath: string | null) => ({ cardId: title, title, sessionId: title, worktreePath });
 const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(600); });
 const show = async (card = harvest, language: LanguagePreference = 'de') => {
   const snapshot = { project: { id: 'garden', name: 'Garten', path: '/synthetic', createdAt: at },
@@ -47,13 +51,14 @@ beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   gate = { canStart: false, waitsForSlot: true, blockers: [full] }; state = 'running'; missing = []; errors = []; made = undefined; talk = undefined;
-  for (const call of [startSession, startWhenFree, endStartWait]) call.mockClear();
+  folder = { repository: true, own: true, existing: false };
+  for (const call of [startSession, startWhenFree, endStartWait, setCardWorkspace]) call.mockClear();
+  setCardWorkspace.mockImplementation(async ({ cardId, choice }) => { folder = { ...folder, own: choice.folder === 'own' }; return workspace(cardId); });
   endStartWait.mockImplementation(async () => { gate = { ...gate, startWaits: undefined }; free?.start(null); });
-  const known: Record<string, unknown> = { startSession, startWhenFree, endStartWait, cardConversation: async () => talk, teamProjectLink: async () => null,
+  const known: Record<string, unknown> = { startSession, startWhenFree, endStartWait, setCardWorkspace, cardConversation: async () => talk, teamProjectLink: async () => null,
     previewCardStart: async () => ({ text: 'Work on this card.', characters: 18, surplus: 0, attachments: 0, left: [], parts: [{ id: 'title', characters: 18 }], missingCode: missing }),
     locateAgents: async () => [{ profileId: 'worker', kind: agent.kind, command: agent.command, available: true, status: 'found', version: null }],
-    cardWorkspace: async (cardId: string) => ({ cardId, repository: true, choice: { folder: null, baseRef: null }, own: true, standardOwn: true, ranBefore: false, standardBase: null, base: { name: 'main', commit: 'a'.repeat(40) }, baseMissing: null,
-      checkedOut: null, existing: false, branches: [], inTeam: false, repositoryBases: false }),
+    cardWorkspace: async (cardId: string) => workspace(cardId),
     cardRunGate: async (cardId: string) => ({ cardId, projectId: 'garden', capacity: 2, runningCount: 2, running: [], dependency: null, dependencies: [], blockers: [], ...gate }) };
   vi.stubGlobal('studio', new Proxy({}, { get: (_target, name) => known[String(name)] ?? (String(name).startsWith('on') ? () => () => undefined : () => new Promise(() => undefined)) }));
   host = document.body.appendChild(document.createElement('div'));
@@ -167,6 +172,62 @@ it('stays blocked while more than a place is missing', async () => {
   await show();
   expect(button('Agent starten')!.disabled).toBe(true);
   expect(host.querySelector<HTMLDetailsElement>('.card-start-options')!.open).toBe(true);
+});
+
+describe('a card that works in the project folder', () => {
+  const waits = 'Starten, sobald ein Platz frei ist', own = 'Eigenen Ordner benutzen';
+  beforeEach(() => { folder = { ...folder, own: false }; gate = { ...gate, running: [run('Zaun streichen', '/synthetic/one'), run('Hecke schneiden', '/synthetic/two')] }; });
+
+  it('says at the button why it cannot run next to others, and gets its own folder with one click', async () => {
+    await show();
+    expect(button(waits)!.disabled).toBe(true);
+    const note = host.querySelector('.start-folder')!;
+    expect(note.textContent).toContain('Diese Karte arbeitet direkt im Projektordner. Das geht nur, solange kein anderer Agent in diesem Projekt läuft.');
+    expect(note.textContent).toContain('Was im Projektordner noch ohne Commit liegt, fehlt dort.');
+    // Nothing that would only be true once the button works, and no search through the options.
+    expect(start().textContent).not.toMatch(/Automatik|Gerade ist kein Platz frei|isolierten Git-Worktree/u);
+    expect(host.querySelector<HTMLDetailsElement>('.card-start-options')!.open).toBe(false);
+    button(own)!.focus();
+    await click(own);
+    expect(setCardWorkspace).toHaveBeenCalledExactlyOnceWith({ projectId: 'garden', cardId: 'harvest', choice: { folder: 'own', baseRef: null } });
+    expect(host.querySelector('.start-folder')).toBeNull();
+    expect(host.contains(document.activeElement)).toBe(true);
+    expect(start().textContent).toContain('Gerade ist kein Platz frei. Dein Start kommt vor neuen Karten der Automatik dran.');
+    await click(waits);
+    expect(startWhenFree).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ cardId: 'harvest', useWorktree: true }));
+  });
+
+  it('says the same while a place is free', async () => {
+    gate = { canStart: true, waitsForSlot: false, runningCount: 1, running: [run('Zaun streichen', '/synthetic/one')] };
+    await show();
+    expect(button('Agent starten')!.disabled).toBe(true);
+    await click(own);
+    expect(button('Agent starten')!.disabled).toBe(false);
+  });
+
+  it('keeps silent about missing files when the card already has a folder', async () => {
+    folder = { ...folder, existing: true };
+    await show();
+    expect(host.querySelector('.start-folder')!.textContent).not.toContain('ohne Commit');
+    expect(button(own)).toBeDefined();
+  });
+
+  it('can wait where only one agent runs at a time, because the folder is free together with the place', async () => {
+    gate = { ...gate, capacity: 1, runningCount: 1, running: [run('Zaun streichen', null)] };
+    await show();
+    expect(host.querySelector('.start-folder')).toBeNull();
+    await click(waits);
+    expect(startWhenFree).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ cardId: 'harvest', useWorktree: false }));
+  });
+
+  it.each([true, false])('names the card that holds the project folder, and offers nothing that would not help (own folder: %s)', async (ownFolder) => {
+    folder = { ...folder, own: ownFolder };
+    gate = { canStart: true, waitsForSlot: false, runningCount: 1, running: [run('Zaun streichen', null)] };
+    await show();
+    expect(button('Agent starten')!.disabled).toBe(true);
+    expect(host.querySelector('.start-folder')!.textContent).toBe('„Zaun streichen“ arbeitet gerade direkt im Projektordner. Solange kann hier kein zweiter Agent starten.');
+    expect(button(own)).toBeUndefined();
+  });
 });
 
 it.each([

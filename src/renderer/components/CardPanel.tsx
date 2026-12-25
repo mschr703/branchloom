@@ -88,11 +88,11 @@ import { HostedCardAssigneeControl } from './HostedCardAssigneeControl';
 import { ManualRevisionPanel } from './ManualRevisionPanel';
 import { DevAccountPanel } from './DevAccountPanel';
 import { startConflictRadarRefresh } from '../conflict-radar-schedule';
-import { parallelStartWarning } from '../parallel-run-gate';
+import { startFolderConflict } from '../parallel-run-gate';
 import { CardLabelField } from './CardLabelField';
 import { observedSessionActivity } from '../activity-transcript';
 import { useSessionInputMode, type SessionInputMode } from '../session-input-mode';
-import { CardWorkspaceSettings, useCardWorkspace } from './CardWorkspace';
+import { CardWorkspaceSettings, StartFolderNote, useCardWorkspace } from './CardWorkspace';
 import { cardWorkspaceCopy } from './card-workspace-language';
 import { CardTabs } from './CardTabs';
 import { cardSectionCopy } from './card-sections-language';
@@ -233,6 +233,11 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
   const [studioChoices, countStudioChoice] = useReducer((count: number) => count + 1, 0);
   const workspace = useCardWorkspace(card, JSON.stringify([snapshot.cardWorkspaces?.[card.id], ...snapshot.sessions.flatMap(item => item.cardId === card.id ? [item.id] : [])]));
   const useWorktree = workspace.own;
+  function workInOwnFolder() {
+    if (!workspace.view) return;
+    const choice = { ...workspace.view.choice, folder: 'own' as const };
+    void workspace.save(choice, () => mutate(() => window.studio.setCardWorkspace({ projectId: card.projectId, cardId: card.id, choice })));
+  }
   /** Work that is not in the project yet lies in the folder of the card. A run that has to change it must not start anywhere else. */
   const [staysInFolder, setStaysInFolder] = useState<string | null>(null);
   const stayInFolder = () => setStaysInFolder(card.id);
@@ -241,9 +246,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
   useEffect(() => {
     if (staysInFolder !== card.id || !workspace.view || workspace.saving) return;
     setStaysInFolder(null);
-    if (!workspace.view.existing || workspace.own) return;
-    const choice = { ...workspace.view.choice, folder: 'own' as const };
-    void workspace.save(choice, () => mutate(() => window.studio.setCardWorkspace({ projectId: card.projectId, cardId: card.id, choice })));
+    if (workspace.view.existing && !workspace.own) workInOwnFolder();
   }, [staysInFolder, card.id, workspace.view, workspace.saving]);
   const [runGate, setRunGate] = useState<CardRunGate | null>(null);
   const [message, setMessage] = useState('');
@@ -458,11 +461,11 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
   const programFound = lookup.status(chosenAgent) === 'found';
   const availability = !card.archivedAt && !hasRunningSession && <AgentAvailability key={chosenAgent?.id} agent={chosenAgent} lookup={lookup} disabled={asked} />;
   const acceptRunGate = useCallback((next: CardRunGate | null) => setRunGate(next), []);
-  const parallelWarning = parallelStartWarning(runGate, useWorktree);
-  const startBlocked = tooLong || startPreview.blocked || !place || !(place.canStart || place.waitsForSlot) || Boolean(parallelWarning) || lookup.blocked(chosenAgent);
+  const folderConflict = card.archivedAt || hasRunningSession ? null : startFolderConflict(place, useWorktree);
+  const startBlocked = tooLong || startPreview.blocked || !place || !(place.canStart || place.waitsForSlot) || Boolean(folderConflict) || lookup.blocked(chosenAgent);
   const cannotStart = asked || Boolean(card.archivedAt) || !chosenAgent || !workspace.ready || hasRunningSession || startBlocked || previewChoice.blocked || run.blocked;
   // What keeps the agent from starting has to be visible.
-  const optionsOpen = optionsChoice ?? (!card.archivedAt && !hasRunningSession && (Boolean(parallelWarning) || Boolean(workspace.failed)
+  const optionsOpen = optionsChoice ?? (!card.archivedAt && !hasRunningSession && (Boolean(workspace.failed)
     || Boolean(place && !place.canStart && !place.waitsForSlot)));
   // Nobody has to decide about a start that has to wait for more than a place.
   const missingCode = place && (place.canStart || place.waitsForSlot) ? startPreview.missing : [];
@@ -622,7 +625,6 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
         {alone && startMode === 'one-shot' && <CardStudioChoice projectId={card.projectId} cardId={card.id} language={language} disabled={starting || hasRunningSession || Boolean(card.archivedAt)} onChange={countStudioChoice} />}
         {previewChoice.option}
         <ParallelRunPanel key={`parallel-${card.id}`} card={card} waits={snapshot.cardWaits?.[card.id]} mutate={mutate} onGate={acceptRunGate} />
-        {parallelWarning ? <p className="inline-note">{diagnostic(parallelWarning)}</p> : null}
           </div>
         </details>
         {memoryAvailable && !asked && (unsavedCard
@@ -635,7 +637,8 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
           onUpdate={() => { flushSync(() => openPart('changes')); showGitArea(basisRef.current); }}
           onStart={() => void startAgent(missingCode.map(({ cardId }) => cardId))}>{speakButtons}</MissingPredecessorCode>
           : <div className="agent-actions"><button className="primary-button" type="button" disabled={cannotStart} onClick={() => void startAgent()}><Play size={16} /> {starting ? t.starting : place?.waitsForSlot ? t.startWhenFree : t.start}</button>{speakButtons}</div>}
-        {!asked && place?.waitsForSlot ? <p className="field-help">{t.noPlace}{snapshot.queue?.state === 'running' && ` ${t.beforeQueue}`}</p> : null}
+        {asked || !folderConflict || !workspace.view ? null : <StartFolderNote language={language} workspace={workspace} heldBy={folderConflict.heldBy} onOwnFolder={workInOwnFolder} />}
+        {!asked && place?.waitsForSlot && !folderConflict ? <p className="field-help">{t.noPlace}{snapshot.queue?.state === 'running' && ` ${t.beforeQueue}`}</p> : null}
         </div>
         {starting && useWorktree ? <CardScriptRun cardId={card.id} /> : null}
         {session && <AgentHandoffPanel key={`handoff-${card.id}`} card={card} sourceSession={session} targetAgentId={chosenAgentId} useWorktree={useWorktree} queueRunning={snapshot.queue?.state === 'running'} mutate={mutate} />}

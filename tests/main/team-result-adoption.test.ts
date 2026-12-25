@@ -10,7 +10,9 @@ import { prepareTeamMemberBundle } from '../../src/main/team-member-bundle';
 import { TeamMemberDevice } from '../../src/main/team-member-device';
 import { OPEN_OVERLAP } from '../../src/main/open-project-files';
 import { TeamResultAdoption } from '../../src/main/team-result-adoption';
+import { seenPredecessorCode } from '../../src/main/team-predecessor-code';
 import type { TeamMemberRun } from '../../src/main/team-workspace';
+import type { TeamFinishedCard } from '../../src/shared/team-finished-card';
 import { removeFolder } from '../../src/main/remove-folder';
 import { openWork } from './open-work';
 
@@ -345,6 +347,12 @@ it('takes the open files of an own run along, because many agents may not commit
   // The folder of the run knows it as well, so nothing looks unsaved there.
   expect(git(folder, 'rev-parse', 'HEAD')).toBe(adopted); expect(git(folder, 'status', '--porcelain')).toBe('');
   expect(await f.adoption.look(target)).toMatchObject({ adopted: true });
+
+  // The next card finds it by that commit. The team server only knows that something was open.
+  const card = { cardId: f.cardId, title: 'Card', done: 'run' as const, at: '', changed: false, corrected: false, notes: null, git: { head, committed: true, dirty: true, files: [], fileCount: 3 }, code: { commit: head, reason: 'unknown' as const } } satisfies TeamFinishedCard;
+  const seen = async (at: string) => (await seenPredecessorCode(f.remote as never, f, [card], { path: f.project, at })).get(f.cardId);
+  expect(await seen(f.base)).toEqual({ commit: adopted, reason: 'held' });
+  expect(await seen(adopted)).toEqual({ commit: adopted, reason: null });
 });
 
 it('sees an open change of the same length that came right after Git last looked', async () => {

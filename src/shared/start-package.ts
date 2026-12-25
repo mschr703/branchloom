@@ -44,8 +44,9 @@ export interface StartPackageReceipt {
 export interface MissingPredecessorCode {
   cardId: string;
   title: string;
-  /** Not merged yet, not committed in its own folder or in the project folder, merged after the folder of this card was made, or not readable. */
-  reason: 'apart' | 'uncommitted' | 'project' | 'behind' | 'unknown';
+  /** Not merged yet, not committed in its own folder or in the project folder, merged after the folder of this card was made, or not readable.
+   * `held` is only for team cards: merged into the project of this device, but not in the state everybody starts from. */
+  reason: 'apart' | 'uncommitted' | 'project' | 'behind' | 'held' | 'unknown';
   /** The person already chose to go on without it. */
   accepted: boolean;
 }

@@ -81,6 +81,22 @@ it('opens an empty private composer, selects a local profile and sends only deli
   expect(f.onPrivateWork).toHaveBeenLastCalledWith(true);
 });
 
+it('keeps the newest answer in view when the chat moves to the side', async () => {
+  let resized: () => void = () => undefined, width = 900, height = 1_100;
+  vi.stubGlobal('ResizeObserver', class { constructor(done: () => void) { resized = done; } observe() {} disconnect() {} });
+  const own = HTMLElement.prototype, spies = [vi.spyOn(own, 'clientWidth', 'get').mockImplementation(() => width), vi.spyOn(own, 'clientHeight', 'get').mockReturnValue(400),
+    vi.spyOn(own, 'scrollHeight', 'get').mockImplementation(() => height)];
+  onTestFinished(() => { for (const spy of spies) spy.mockRestore(); });
+  const f = await fixture('First question', true), log = f.host.querySelector('.cloud-private-log')!;
+  await f.type('agent', f.host.querySelector('select')!);
+  await f.enter();
+  expect(f.host.textContent).toContain('Only this reader');
+  expect(log.scrollTop).toBe(1_100);
+  // The same text needs more lines there.
+  width = 390; height = 1_900; resized();
+  expect(log.scrollTop).toBe(1_900);
+});
+
 it('preserves the card selected before the first agent and submits the untouched draft only on Enter', async () => {
   const f = await fixture();
   const draft = 'Review the waterwheel.\nWhich change comes next?';

@@ -48,6 +48,8 @@ Bei einer Teamkarte gilt dasselbe, egal ob die Vorgängerkarte auf dem Gerät mi
 - Auch Berichte aus Läufen auf dem Gerät mit dem Projekt gehen mit, siehe [Eigene Läufe im Team](#eigene-läufe-im-team).
 - Haben zwei Karten dieselbe Team-Absprache, kommt das Ergebnis nur über die Absprache. Wartet die Karte zusätzlich auf eine Karte außerhalb davon, geht deren Ergebnis wie oben mit.
 - Fehlt der Code einer Vorgängerkarte im Startstand oder ist das nicht sicher, steht das beim Mitglied über dem Startknopf. Der Start bleibt möglich, und der Agent erfährt es. Übernehmen kann das Ergebnis nur, wer das Projekt auf dem eigenen Gerät hat, siehe [Ergebnis eines Mitglieds](TEAM_MEMBER_HANDOFF.md).
+- Das Gerät sieht dafür auch in den eigenen Projektordner. So nennt die Karte dem Owner den wahren Grund: Das Ergebnis ist noch nicht übernommen, oder es ist übernommen, aber noch nicht **für alle freigegeben**. **Karte öffnen** führt dorthin, wo beides geht. Mitglieder lesen, wer das Ergebnis in den gemeinsamen Stand bringt. Ist der Code schon da, erscheint nichts.
+- Lässt sich das auf dem Gerät nicht klären, sagt die Karte das und behauptet nicht, dass Code fehlt. Das passiert zum Beispiel, wenn der letzte Lauf der Vorgängerkarte nur gelesen hat.
 - Ein älterer Teamserver kennt das nicht. Dann fehlt dieser Teil.
 
 ## Läufe auf dem Gerät eines Mitglieds

@@ -40,7 +40,7 @@ export function begunQueueCards(store: StudioStore, projectId: string): BegunQue
 }
 
 function waitsFor(store: StudioStore, cardId: string, code: QueueMissingCode[]): QueueCardWait[] {
-  const missing = new Map<string, QueueCardWait['state']>(code.map(({ cardId: id, reason }) => [id, reason === 'apart' || reason === 'uncommitted' ? 'result' : reason]));
+  const missing = new Map<string, QueueCardWait['state']>(code.map(({ cardId: id, reason }) => [id, reason === 'apart' || reason === 'uncommitted' || reason === 'held' ? 'result' : reason]));
   return cardRunGate(store, cardId).dependencies.flatMap((item): QueueCardWait[] => {
     const state = item.status === 'blocked' ? item.hand ? 'release' : 'open' : missing.get(item.prerequisiteCardId);
     return state ? [{ title: item.prerequisiteTitle, state }] : [];

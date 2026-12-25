@@ -9,6 +9,7 @@ import { CodexJsonlOutput } from '../../src/main/codex-jsonl';
 import { requestedHandoff } from '../../src/main/run-handoff';
 import { composeStart } from '../../src/main/start-package';
 import { StudioStore } from '../../src/main/store';
+import { seenPredecessorCode } from '../../src/main/team-predecessor-code';
 import { memberStartParts } from '../../src/main/team-start-package';
 import { previewMemberStart } from '../../src/main/team-start-preview';
 import { runLocalMemberProcess, runTeamMemberWorker, type ChatReport } from '../../src/main/team-member-worker';
@@ -16,6 +17,7 @@ import { changeMemberRunNotes } from '../../src/main/team-run-notes';
 import { setTeamCapabilityGrant } from '../../src/main/team-workspace';
 import type { AgentPreset } from '../../src/shared/types';
 import type { StartPartChoice } from '../../src/shared/start-package';
+import type { TeamFinishedCard } from '../../src/shared/team-finished-card';
 import { teamCardFixture } from './team-card-fixture';
 
 const report = 'Fertig.\n\nHandoff\nNew: Haltestellen stehen auf der Karte.\nUse: stops.ts, höchstens 40.\nChecked: npm test, grün.\nOpen: Umlaute.';
@@ -141,13 +143,16 @@ it('starts with what the earlier card says at the claim, not at the reservation'
 it('looks into its own folder when the team server has no Git history', async () => {
   const f = await fixture();
   const head = f.git('rev-parse', 'HEAD');
-  const start = (git: object, at = head) => composeStart(memberStartParts({ title: 'Tarife', description: '', folder: { path: f.checkoutPath, at }, task: { area: '', labels: [], nextStep: '', criteria: [], larger: null, reasons: [], design: '',
-    predecessors: [{ cardId: f.card.id, title: 'Route', done: 'run', at: '2026-12-01T10:00:00.000Z', changed: false, corrected: false, notes: null,
-      git: { head, committed: true, dirty: false, files: ['stops.ts'], fileCount: 1, ...git }, code: { commit: head, reason: 'unknown' } }] } }));
-  expect(start({})).toMatchObject({ missingCode: [], text: expect.stringContaining(`commit ${head.slice(0, 10)}, included in this folder.`) });
-  for (const open of [{ dirty: true }, { committed: false }, { head: 'c'.repeat(40) }]) expect(start(open).missingCode).toMatchObject([{ reason: 'unknown' }]);
+  const start = async (git: object, at = head) => {
+    const folder = { path: f.checkoutPath, at }, predecessors: TeamFinishedCard[] = [{ cardId: f.card.id, title: 'Route', done: 'run', at: '2026-12-01T10:00:00.000Z', changed: false, corrected: false, notes: null,
+      git: { head, committed: true, dirty: false, files: ['stops.ts'], fileCount: 1, ...git }, code: { commit: head, reason: 'unknown' } }];
+    return composeStart(memberStartParts({ title: 'Tarife', description: '', folder, seen: await seenPredecessorCode(f.client(), f.scope, predecessors, folder),
+      task: { area: '', labels: [], nextStep: '', criteria: [], larger: null, reasons: [], design: '', predecessors } }));
+  };
+  expect(await start({})).toMatchObject({ missingCode: [], text: expect.stringContaining(`commit ${head.slice(0, 10)}, included in this folder.`) });
+  for (const open of [{ dirty: true }, { committed: false }, { head: 'c'.repeat(40) }]) expect((await start(open)).missingCode).toMatchObject([{ reason: 'unknown' }]);
   f.git('commit', '-q', '--allow-empty', '-m', 'Danach');
-  expect(start({ head: f.git('rev-parse', 'HEAD') }).missingCode).toMatchObject([{ reason: 'unknown' }]);
+  expect((await start({ head: f.git('rev-parse', 'HEAD') })).missingCode).toMatchObject([{ reason: 'held' }]);
 }, 30_000);
 
 it('neither asks nor sends anything if the person takes the request out', async () => {

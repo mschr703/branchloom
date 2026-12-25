@@ -30,6 +30,7 @@ import type { ProjectRepository } from '../shared/project-repositories';
 import type { StartPackageReceipt, StartPartChoice } from '../shared/start-package';
 import { assertSafeModelContext } from './sensitive-content';
 import { composeStart } from './start-package';
+import { seenPredecessorCode } from './team-predecessor-code';
 import { memberCardText, memberStartParts } from './team-start-package';
 import { FINAL_ANSWER, handoffQuestion, requestedHandoff } from './run-handoff';
 import { QUESTION_LENGTH, RESULT_LENGTH } from '../shared/agent-post';
@@ -58,6 +59,7 @@ type WorkerTarget = { workspaceId: string; projectId: string; runId: string; dev
 type RunRepository = { id: string; revision: number; commit: string };
 export interface TeamMemberRunRemote {
   teamRunSupplementWorker?: import('./team-remote-client').TeamRemoteClient['teamRunSupplementWorker'];
+  memberRunForCard?: import('./team-remote-client').TeamRemoteClient['memberRunForCard'];
   reserveMemberRun(input: Omit<WorkerTarget, 'runId'> & { cardId: string; expectedRevision: number; expectedMemberId?: string;
     mutationId: string; coordinationVersion?: number; stepDigest?: string; repository?: RunRepository; agent?: TeamAgentSetting; access?: 'read-only' }): Promise<{ run: TeamMemberRun; repeated: boolean; coordination?: TeamCoordinationRef; stepDigest?: string }>;
   claimMemberRun(input: WorkerTarget & { coordination?: TeamCoordinationRef; supplementDigest?: string; repository?: RunRepository;
@@ -499,9 +501,11 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
       throw new Error('Die Absprache für diese Korrektur hat sich geändert.');
     // Cards of an agreement ask their questions there.
     const talks = input.chat === true && !binding;
+    const folder = repo ? undefined : { path: root, at: earlier?.head ?? run.baseCommit };
+    const seen = folder && await seenPredecessorCode(input.remote, input, run.task?.predecessors, folder);
     const partsOf = (from: TeamMemberRun) => memberStartParts({ title: run.cardTitle, ...memberCardText(from), planning: planningContext, ...(repo && { repository: repo }), roleContext: input.roleContext, skills: input.skills?.part,
       ...(input.knowledge && { knowledge: { text: input.knowledge, count: input.knowledgeSources?.length ?? 0 } }), ...(step && { step }), receive, readOnly: input.readOnly, commands, studio: studio?.place, chat: talks,
-      ...(agent && { agentKind: agent.kind }), ...(!repo && { folder: { path: root, at: earlier?.head ?? run.baseCommit } }), ...(rework && { rework }) });
+      ...(agent && { agentKind: agent.kind }), folder, seen, ...(rework && { rework }) });
     let parts = partsOf(run), start = composeStart(parts, input.leaveOut);
     if (start.surplus) throw new Error('Member task prompt is too long.');
     if (!isAbsolute(input.worktreeBase)) throw new Error('Member worktree directory must be absolute.');

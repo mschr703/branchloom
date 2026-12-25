@@ -8,16 +8,47 @@ const reasons = {
   uncommitted: '„{0}“ hat im eigenen Arbeitsordner noch Änderungen ohne Commit.',
   project: 'Die Änderungen aus „{0}“ liegen ohne Commit im Projektordner. Ein eigener Arbeitsordner enthält sie erst nach einem Commit.',
   behind: '„{0}“ ist im Projekt, aber der Arbeitsordner dieser Karte ist älter.',
+  held: '„{0}“ ist übernommen, aber noch nicht für alle freigegeben. Neue Läufe starten noch vom alten Stand.',
   unknown: 'Git konnte nicht prüfen, ob der Code von „{0}“ schon da ist.',
 } as const satisfies Record<Missing['reason'], string>;
 
-/** Names the cards whose code this start would not find. A team card starts from a fixed commit, so there the note is all. */
-export function MissingCodeNote({ missing, children }: { missing: readonly Missing[]; children?: ReactNode }) {
+/** Every run in a team project starts from the state its owner released for everybody. */
+export interface TeamCode {
+  /** Null for the owner themselves. */
+  owner: string | null;
+  /** This card starts from a state of its own. */
+  fixed: boolean;
+  /** This device has the state the run starts from. Until then it can tell nothing about it. */
+  here: boolean;
+  /** Leads to the result of the earlier card. */
+  onOpen: (cardId: string) => void;
+}
+
+function teamReason(reason: Missing['reason'], { owner, fixed }: TeamCode) {
+  if (reason === 'unknown') return 'Ob der Code von „{0}“ im gemeinsamen Projektstand ist, lässt sich hier nicht feststellen.';
+  if (fixed && reason === 'held') return '„{0}“ ist im Projekt, aber diese Karte startet von einem älteren, festen Stand.';
+  return owner === null ? reasons[reason] : 'Der Code von „{0}“ ist noch nicht im gemeinsamen Projektstand.';
+}
+
+/** Names the cards whose code this start would not find. A team card starts from a fixed commit, so there the start stays where it is. */
+export function MissingCodeNote({ missing, team, children }: { missing: readonly Missing[]; team?: TeamCode; children?: ReactNode }) {
   const t = useStartPreviewText();
+  const guess = missing.every(({ reason }) => reason === 'unknown');
+  // A card with a state of its own keeps it, whatever is released.
+  const open = team ? missing.filter(({ reason }) => !(team.fixed && reason === 'held')) : [];
+  const next = open.find(({ reason }) => reason === 'held') ?? open.find(({ reason }) => reason === 'apart') ?? open[0];
+  const step = !team || !next ? '' : team.owner !== null
+    ? t(guess ? '{0} weiß, ob das Ergebnis schon übernommen und für alle freigegeben ist.' : '{0} kann das Ergebnis übernehmen und für alle freigeben.', team.owner)
+    : next.reason === 'held' ? t('Öffne die Karte und klick auf „Für alle freigeben“.') : '';
+  const title = guess ? missing.length === 1 ? t('Vielleicht fehlt Code der Vorgängerkarte') : t('Vielleicht fehlt Code von {0} Vorgängerkarten', missing.length)
+    : missing.length === 1 ? t('Code der Vorgängerkarte fehlt') : t('Code von {0} Vorgängerkarten fehlt', missing.length);
   return <section className="missing-code" aria-labelledby="missing-code-title">
-    <strong id="missing-code-title" role="status">{missing.length === 1 ? t('Code der Vorgängerkarte fehlt') : t('Code von {0} Vorgängerkarten fehlt', missing.length)}</strong>
-    <ul>{missing.map(({ cardId, title, reason }) => <li key={cardId}>{t(reasons[reason], title)}</li>)}</ul>
-    <p className="field-help">{t('Startest du trotzdem, erfährt der Agent, dass dieser Code fehlt.')}</p>
+    <strong id="missing-code-title" role="status">{title}</strong>
+    <ul>{missing.map(({ cardId, title, reason }) => <li key={cardId}>{t(team ? teamReason(reason, team) : reasons[reason], title)}</li>)}</ul>
+    {step && <p className="field-help">{step}</p>}
+    <p className="field-help">{t(guess ? 'Startest du trotzdem, erfährt der Agent, dass dieser Code fehlen kann.' : 'Startest du trotzdem, erfährt der Agent, dass dieser Code fehlt.')}</p>
+    {team?.owner === null && next && <div className="agent-actions">
+      <button className="secondary-button" type="button" onClick={() => team.onOpen(next.cardId)}>{t('Karte öffnen')}</button></div>}
     {children}
   </section>;
 }

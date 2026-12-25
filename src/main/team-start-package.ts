@@ -6,6 +6,7 @@ import type { TeamEarlierRun } from '../shared/team-earlier-run';
 import type { TeamFinishedCard } from '../shared/team-finished-card';
 import type { WorkerStep } from '../shared/team-worker-step';
 import type { AgentPreset } from '../shared/types';
+import type { SeenCode } from './team-predecessor-code';
 import type { TeamAnswer } from './team-rework';
 import { pathsInCommit } from './git-paths';
 import { compact } from './memory-passage';
@@ -13,7 +14,7 @@ import { readOnlyNote } from './phase-access';
 import { MEMBER_COMMANDS_NOTE } from './claude-commands';
 import { studioNote } from './roblox-studio';
 import { resultModelHint } from './result-model-hint';
-import { earlierRunText, handoffRequests, includes } from './run-handoff';
+import { earlierRunText, handoffRequests } from './run-handoff';
 import type { ModelContextField } from './sensitive-content';
 import { answeredPart, areaPart, changePart, criteriaPart, nextStepPart, PREVIOUS_LIMIT, referencesPart, resultParts, reworkPart, rulesPart, splitPart, type StartPart } from './start-package';
 
@@ -41,6 +42,8 @@ export interface MemberStart {
   agentKind?: AgentPreset['kind'];
   /** The Git folder on this device and the commit the run starts from, to see whether it holds what an earlier run did. */
   folder?: { path: string; at?: string };
+  /** What this device found out about the code of the finished cards before this one. */
+  seen?: ReadonlyMap<string, SeenCode>;
   /** Points of a review, and the run whose work is already in the folder. */
   rework?: { points: ReworkPoints[]; runId: string; answer?: TeamAnswer };
   /** The card comes from the team chat. The agent says there how it went and may ask something. */
@@ -65,13 +68,9 @@ Ask one thing only, the one that matters most now. Leave out file names, code an
 const earlierRun = ({ runId, onHost, moved, edited, ...run }: TeamEarlierRun, folder: NonNullable<MemberStart['folder']>, rework: MemberStart['rework']) => earlierRunText({ ...run, sessionId: runId, projectId: '', cardId: '',
   agentName: '', state: 'exited', editedAt: edited ? run.endedAt : null, elsewhere: true, git: run.git && { ...run.git, preexisting: false, lines: null } }, { ...folder, room: PREVIOUS_LIMIT, team: { onHost: onHost === true, moved: moved === true, here: runId === rework?.runId } });
 
-/** The same text as for cards of this device. The team server may not have the Git history, this folder does: what came in there counts as included. */
-function finishedCards(cards: readonly TeamFinishedCard[], folder: MemberStart['folder'], elsewhere: boolean): StartPart[] {
-  const known = cards.map(({ code, ...card }) => {
-    if (elsewhere || !code) return { ...card, code: null };
-    const here = code.reason === 'unknown' && folder && card.git?.committed && !card.git.dirty && includes(folder.path, card.git.head, folder.at) === true;
-    return { ...card, code: here ? { commit: card.git!.head, reason: null } : code };
-  });
+/** The same text as for cards of this device. What this device sees in its Git counts more than the word of a team server without one. */
+function finishedCards(cards: readonly TeamFinishedCard[], seen: MemberStart['seen'], elsewhere: boolean): StartPart[] {
+  const known = cards.map(({ code, ...card }) => ({ ...card, code: elsewhere ? null : seen?.get(card.cardId) ?? code }));
   return resultParts(known.map(({ git, ...card }) => ({ ...card, team: true, git: git && { ...git, preexisting: false, lines: null } })),
     known.flatMap(({ cardId, title, code }) => code?.reason ? [{ cardId, title, reason: code.reason, accepted: false }] : []));
 }
@@ -103,7 +102,7 @@ export function memberStartParts(input: MemberStart): StartPart[] {
     if (!corrects && task.nextStep.trim()) parts.push(nextStepPart(task.nextStep));
     if (task.larger) parts.push(splitPart(task.larger));
     // Code of another repository would never be in this folder, so there is nothing to compare.
-    if (task.predecessors) parts.push(...finishedCards(task.predecessors, input.folder, repository !== undefined));
+    if (task.predecessors) parts.push(...finishedCards(task.predecessors, input.seen, repository !== undefined));
     if (task.previous && input.folder) add('previous', earlierRun(task.previous, input.folder, input.rework));
     if (task.reasons.length) parts.push(changePart(task.reasons));
     if (task.references && !repository) {

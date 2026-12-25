@@ -3,6 +3,7 @@ import { LockKeyhole, Send, Square } from 'lucide-react';
 import type { PrivateChatFinding, PrivateChatRequest, PrivateChatView } from '../../shared/cloud-private-chat';
 import { deviceManagerErrors as codes, type DeviceManagerScope } from '../../shared/device-manager';
 import { useUiLanguage } from '../ui-language';
+import { useChatPosition } from '../use-chat-position';
 import { withProgram } from './AgentIdentity';
 import { teamManagerText } from './team-manager-language';
 import { teamPeopleText } from './team-people-language';
@@ -107,7 +108,8 @@ function Conversation({ workspaceId, projectId, memberId, projectName, initialQu
   const holds = useRef(held);
   holds.current = held;
   useLayoutEffect(() => { onPrivateWork(held); return () => onPrivateWork(false); }, [held, onPrivateWork]);
-  useLayoutEffect(() => { if (log.current) log.current.scrollTop = log.current.scrollHeight; }, [history, busy, paused, active]);
+  const keepPlace = useChatPosition(log, '.cloud-private-pair > *');
+  useLayoutEffect(() => { if (log.current) log.current.scrollTop = log.current.scrollHeight; keepPlace(); }, [history, busy, paused, active, keepPlace]);
 
   function close(id = ticket.current) {
     if (!id) return;

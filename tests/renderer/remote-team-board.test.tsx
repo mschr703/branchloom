@@ -2126,13 +2126,13 @@ it('does not offer to send a result in a cloud that cannot hand it over', async 
 });
 
 /** A cloud project with Mara as its owner and the result of Nino at the card. */
-async function cloudResult({ self, result, own = false, listed = false, pickup = true, focus, cloud = true }: { self: 'mara' | 'nino' | 'lea'; own?: boolean; /** The board names the own run as the latest. */ listed?: boolean; pickup?: boolean; focus?: string; cloud?: boolean;
+async function cloudResult({ self, result, own = false, listed = false, pickup = true, focus, cloud = true, others = [] }: { others?: typeof board.cards; self: 'mara' | 'nino' | 'lea'; own?: boolean; /** The board names the own run as the latest. */ listed?: boolean; pickup?: boolean; focus?: string; cloud?: boolean;
   result?: { runId?: string; decision?: 'adopted' | 'declined' | null; receivedAt?: string } }) {
   const ids = { mara: uuid('000000000090'), nino: uuid('000000000097'), lea: uuid('000000000089') }, at = new Date().toISOString(), role = self === 'mara' ? 'owner' : 'developer';
   const view = setup(false, true, true, role), transferId = uuid('000000000091'), runId = uuid('000000000099');
   const lastResult = result && { transferId, runId: uuid('000000000088'), memberId: ids.nino, receivedAt: at, decision: null, ...result };
   const recentMemberRuns = listed ? [{ runId, cardId, actorId: ids[self], actorName: self, state: 'succeeded' as const, updatedAt: at, exitCode: 0 }] : board.recentMemberRuns;
-  const answer = (change: object = {}) => ({ ...board, recentMemberRuns, cards: [{ ...board.cards[0]!, ...(lastResult && { lastResult: { ...lastResult, ...change } }) }] });
+  const answer = (change: object = {}) => ({ ...board, recentMemberRuns, cards: [{ ...board.cards[0]!, ...(lastResult && { lastResult: { ...lastResult, ...change } }) }, ...others] });
   view.teamBoard.mockResolvedValue(answer());
   const { projects } = await view.teamWorkspace();
   view.teamWorkspace.mockResolvedValue({ member: { id: ids[self], displayName: self, role }, projects, ...(cloud && (pickup ? { resultPickup: true } : { noResultPickup: true })) });
@@ -2169,6 +2169,27 @@ it('brings the result of a colleague to the owner of a cloud project: at the boa
     expect(at.bar()).toContain('Ins Projekt übernommen');
     await vi.waitFor(() => expect(at.tile()).toBe('Ergebnis von Nino übernommen'));
     expect(at.bar()).toContain('Ins Projekt übernommen'); expect(at.notice()).toBe('Ergebnis von Nino übernommen');
+  } finally { await close(); }
+});
+
+it('leads the owner from a start that lacks released code to the result it belongs to', async () => {
+  const { studio, transferId, target, close, view, ...at } = await cloudResult({ self: 'mara', result: { decision: 'adopted' },
+    others: [{ ...board.cards[0]!, id: uuid('000000000077'), title: 'Build sign-out' }] });
+  Object.assign(window.studio, { previewTeamMemberStart: vi.fn(async () => ({ text: 'Task', characters: 4, surplus: 0, attachments: 0, left: [], parts: [],
+    missingCode: [{ cardId, title: 'Build sign-in', reason: 'held', accepted: false }] })) });
+  const cards = () => [...view.host.querySelectorAll<HTMLButtonElement>('.task-card')], sheet = () => view.host.querySelector('.remote-team-card-detail');
+  try {
+    await act(async () => cards()[1]!.click());
+    expect(sheet()?.querySelector('h3')?.textContent).toBe('Build sign-out');
+    await selectLocalProfile(view.host);
+    // Updates inside `act` show once it is over, so every look has its own.
+    await vi.waitFor(async () => { await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); }); expect(sheet()?.querySelector('.missing-code')).not.toBeNull(); });
+    expect(sheet()!.querySelector('.missing-code')!.textContent).toContain('„Build sign-in“ ist übernommen, aber noch nicht für alle freigegeben.');
+    expect(studio.openTeamResult).not.toHaveBeenCalled();
+    await at.press('Karte öffnen');
+    expect(sheet()?.querySelector('h3')?.textContent).toBe('Build sign-in');
+    expect(at.tab('Änderungen')?.getAttribute('aria-selected')).toBe('true');
+    await vi.waitFor(() => expect(studio.openTeamResult).toHaveBeenCalledWith(expect.objectContaining({ ...target, transferId })));
   } finally { await close(); }
 });
 

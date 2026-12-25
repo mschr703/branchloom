@@ -38,6 +38,7 @@ import { watchOrderHours } from '../../shared/manager-watch';
 import { ConversationPlanButton } from './ConversationPlan';
 import { withShortcut } from '../shortcut-language';
 import { ariaShortcut, sendsMessage } from '../shortcuts';
+import { useChatPosition } from '../use-chat-position';
 import { useKeepsFocus } from '../use-keeps-focus';
 
 interface Props {
@@ -225,6 +226,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
     }
     return () => { projectEpoch.current++; };
   }, [projectId]);
+  const keepPlace = useChatPosition(transcript, '.project-chat-turn, .project-chat-idea-draft, .project-chat-draft');
   useEffect(() => {
     const feed = transcript.current;
     if (!feed || !active) return;
@@ -233,7 +235,8 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
       const current = feed.querySelector<HTMLElement>('.project-chat-turn:last-child, .project-chat-idea-draft, .project-chat-draft');
       if (current) feed.scrollTop = Math.max(0, current.offsetTop - 20);
     } else feed.scrollTop = feed.scrollHeight;
-  }, [turns, watch.count, Boolean(ideaDraft), Boolean(draft), active]);
+    keepPlace();
+  }, [turns, watch.count, Boolean(ideaDraft), Boolean(draft), active, keepPlace]);
 
   function newConversation() {
     projectEpoch.current++;

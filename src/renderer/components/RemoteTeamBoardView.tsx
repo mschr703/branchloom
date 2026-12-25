@@ -321,13 +321,19 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
     full: onOpenBrowser && (() => { if ((!hasDraft || window.confirm(t('discard'))) && mayLeave.current()) onOpenBrowser(); }) });
   const mayLeave = useRef(preview.mayLeave);
   mayLeave.current = preview.mayLeave;
-  const switchDetail = useCallback((target: string | null) => {
-    if (target !== selectedId && (hasDraft && !window.confirm(t('discard')) || !mayLeave.current())) return;
+  const switchDetail = useCallback((target: string | null): void | false => {
+    if (target !== selectedId && (hasDraft && !window.confirm(t('discard')) || !mayLeave.current())) return false;
     selectCard(target);
     // The drawer can open a filtered card directly. Only a card outside the snapshot needs a focused read.
     if (target && !board?.cards.some((card) => card.id === target)) setReloadToken((value) => value + 1);
   }, [hasDraft, selectedId, selectCard, board, language]);
-  const closeDetails = useCallback(() => switchDetail(null), [switchDetail]);
+  const closeDetails = useCallback(() => { switchDetail(null); }, [switchDetail]);
+  /** Opens the changes of a card where they can be taken over or released, and its details where there are none. */
+  const openResult = (cardId: string) => {
+    if (switchDetail(cardId) === false) return;
+    const requestId = board?.cards.find(card => card.id === cardId)?.lastResult?.transferId ?? lastRuns.get(cardId)?.runId;
+    if (requestId) setReviewFocus({ cardId, requestId });
+  };
 
   useEffect(() => { setPreferredAgentId(null); }, [workspaceId, projectId, ownMemberId]);
 
@@ -1267,8 +1273,9 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
               <TeamStepStart workspaceId={workspaceId} projectId={projectId} memberId={ownMemberId} cardId={selected.id}
                 revision={selected.revision} language={language} step={selected.workflowStep} profileId={selectedAgentId ?? ''}
                 model={runModel + runEffort} disabled={offline || workerBusy || board.projectPauseState !== 'active'}>
-              {workflowStep => <TeamCardStart language={language} disabled={workerBusy} revision={(visibleMemberRun?.id ?? '') + claudeRuns + studioChoices} agreement={Boolean(selected.coordination)}
+              {workflowStep => <TeamCardStart language={language} disabled={workerBusy} revision={JSON.stringify([visibleMemberRun?.id, claudeRuns, studioChoices, checkoutPath, selected.runGate?.dependencies.map(({ prerequisiteCardId, status }) => [prerequisiteCardId, status])])} agreement={Boolean(selected.coordination)}
                 fallback={detailText('receives')} note={draftPending ? detailText('notDraft') : ''}
+                code={{ owner: handover.owner, fixed: !!selected.base, here: !!checkoutPath, onOpen: openResult }}
                 request={workflowStep === null || offline || !ownMemberId || !profile || programBlocked || references.ids.has(selected.id) || workerBusy || isActive(visibleMemberRun) ? null
                   : { workspaceId, projectId, cardId: selected.id, expectedRevision: selected.revision, expectedMemberId: ownMemberId, agentId: profile.id,
                     ...(workflowStep && { workflowStep }), ...(supplementFor === supplementKey && { allowSupplements: true as const }),

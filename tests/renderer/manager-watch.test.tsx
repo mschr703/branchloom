@@ -216,6 +216,21 @@ describe('what the manager reports', () => {
     expect([...host.querySelectorAll('.project-chat-turn')].map(item => item.classList.contains('manager-news'))).toEqual([true, false, false]);
   });
 
+  it('keeps the newest answer in view when the chat moves to the side', async () => {
+    let resized: () => void = () => undefined, width = 900, height = 1_200;
+    vi.stubGlobal('ResizeObserver', class { constructor(done: () => void) { resized = done; } observe() {} disconnect() {} });
+    const own = HTMLElement.prototype, spies = [vi.spyOn(own, 'clientWidth', 'get').mockImplementation(() => width), vi.spyOn(own, 'clientHeight', 'get').mockReturnValue(400),
+      vi.spyOn(own, 'scrollHeight', 'get').mockImplementation(() => height)];
+    try {
+      const { host } = await shown(), feed = host.querySelector('.project-chat-feed')!;
+      await write(host, 'Hallo');
+      await send(host);
+      expect(feed.scrollTop).toBe(1_200);
+      width = 430; height = 1_650; resized();
+      expect(feed.scrollTop).toBe(1_650);
+    } finally { for (const spy of spies) spy.mockRestore(); }
+  });
+
   it('shows where a report begins, and the end again once the person writes', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     const spies = [vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(4_000),

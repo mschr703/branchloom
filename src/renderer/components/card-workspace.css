@@ -4,3 +4,5 @@
 .card-workspace > button { grid-column: 1 / -1; justify-self: start; }
 .card-workspace > p { grid-column: 1 / -1; margin: 0; overflow-wrap: anywhere; }
 .card-workspace-flow { margin: 12px 0; }
+.start-folder { display: grid; justify-items: start; gap: 10px; min-width: 0; color: var(--text); font-size: 13px; line-height: 1.45; }
+.start-folder p { margin: 0; overflow-wrap: anywhere; }

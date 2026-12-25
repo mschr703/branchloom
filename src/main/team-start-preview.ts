@@ -9,13 +9,14 @@ import { startSkills } from './agent-skills';
 import type { StudioStore } from './store';
 import type { TeamRemoteClient } from './team-remote-client';
 import { chosenRunKnowledge } from './team-run-knowledge';
+import { seenPredecessorCode } from './team-predecessor-code';
 import { memberStartParts } from './team-start-package';
 
 type Scope = Pick<MemberStartRequest, 'workspaceId' | 'projectId' | 'expectedMemberId'>;
 
 /** What a start of this team card would hand over right now. It reads the same sources as the start and reserves nothing.
  * A team agreement is only read with the start, because it counts in the version of that moment. */
-export async function previewMemberStart(store: StudioStore, remote: Pick<TeamRemoteClient, 'cardBrief' | 'runKnowledge'>, input: MemberStartRequest,
+export async function previewMemberStart(store: StudioStore, remote: Pick<TeamRemoteClient, 'cardBrief' | 'runKnowledge'> & Partial<Pick<TeamRemoteClient, 'memberRunForCard'>>, input: MemberStartRequest,
   selectedRepository: (scope: Scope) => Promise<ProjectRepository | undefined>, checkout: (scope: Scope) => Promise<string | null>,
   fromChat: (scope: Scope) => Promise<boolean> = async () => false): Promise<StartPackagePreview | null> {
   const { workspaceId, projectId, expectedMemberId, cardId, expectedRevision, knowledge = [], workflowStep: step } = input;
@@ -26,11 +27,12 @@ export async function previewMemberStart(store: StudioStore, remote: Pick<TeamRe
   const { title, ...task } = brief.task;
   const repository = step ? undefined : await selectedRepository(scope);
   const path = repository ? null : await checkout(scope);
+  const folder = path ? { path, ...(brief.base && { at: brief.base }) } : undefined;
   const text = await chosenRunKnowledge(remote, scope, cardId, knowledge);
   const agent = store.agent(input.agentId), studio = memberUsesStudio(store.db, input, agent, input.readOnly) ? studioPlace(store.db, projectId)?.name : undefined;
   return { ...composeStart(memberStartParts({ title, description: brief.description, task, ...(repository ? { repository } : { receive: input.allowSupplements }),
     roleContext: cardRoleContext(store, { projectId, team: { workspaceId, expectedMemberId } }, input.agentId, cardId, !step),
     skills: startSkills(store, { projectId, team: { workspaceId, expectedMemberId } }, agent, false).part,
     ...(text && { knowledge: { text, count: knowledge.length } }), step, readOnly: input.readOnly, chat: !step && await fromChat(scope),
-    commands: runRights(agent, claudeCommands(store.db, projectId).allowed).type === 'commands', studio, agentKind: agent.kind, ...(path && { folder: { path, ...(brief.base && { at: brief.base }) } }) }), input.leaveOut), attachments: 0 };
+    commands: runRights(agent, claudeCommands(store.db, projectId).allowed).type === 'commands', studio, agentKind: agent.kind, ...(folder && { folder, seen: await seenPredecessorCode(remote, scope, task.predecessors, folder) }) }), input.leaveOut), attachments: 0 };
 }

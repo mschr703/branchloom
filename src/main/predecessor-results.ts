@@ -67,7 +67,7 @@ export function predecessorText({ code, ...card }: PredecessorFacts): string {
   const title = titleOf(card), day = card.at.slice(0, 10), person = card.team ? 'a person of the team' : 'the user';
   if (card.done === 'user') return `${title}: finished by ${person}.`;
   const place = !code?.commit ? '' : `, commit ${code.commit.slice(0, 10)}`
-    + (code.reason === 'unknown' ? '' : code.reason === 'apart' || code.reason === 'behind' ? ', not in this folder' : ', included in this folder');
+    + (code.reason === 'unknown' ? '' : code.reason === 'apart' || code.reason === 'behind' || code.reason === 'held' ? ', not in this folder' : ', included in this folder');
   const loose = !code?.loose ? '' : place ? ', with more changes without a commit' : ', changes in this folder without a commit';
   const head = `${title}: ${card.done === 'run' ? `finished ${day}` : `stopped ${day} and confirmed by ${person}`}${place}${loose}.`
     + (card.changed ? ' Its task changed after that.' : '') + (card.corrected ? ` Report corrected by ${person}.` : '')
@@ -86,6 +86,7 @@ const reasons: Record<MissingPredecessorCode['reason'], string> = {
   uncommitted: 'changes without a commit in the folder of that card',
   project: 'changes without a commit in the project folder',
   behind: 'this folder is older than the project',
+  held: 'merged into the project, but not into the state this run starts from',
   unknown: 'Git could not tell whether it is here',
 };
 
