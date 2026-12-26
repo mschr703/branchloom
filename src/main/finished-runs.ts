@@ -15,6 +15,7 @@ const candidates = `SELECT s.id AS sessionId, s.card_id AS cardId, s.project_id 
     CASE WHEN g.file_count = 0 THEN substr(s.output, -6000) END AS output
   FROM sessions s JOIN cards c ON c.id = s.card_id AND c.project_id = s.project_id LEFT JOIN session_run_git_result g ON g.session_id = s.id
   WHERE s.state = 'exited' AND COALESCE(s.exit_code, 0) = 0 AND s.ended_at IS NOT NULL AND (? IS NULL OR s.project_id = ?)
+    AND (g.file_count IS NULL OR g.file_count = 0 OR s.worktree_path IS NOT NULL)
     AND c.archived_at IS NULL AND (c.completed_at IS NULL OR c.completed_at < s.ended_at)
     AND c.id NOT IN (SELECT id FROM card_references)
     AND s.id = (SELECT latest.id FROM sessions latest WHERE latest.card_id = c.id ORDER BY latest.started_at DESC, latest.rowid DESC LIMIT 1)
@@ -37,8 +38,24 @@ const checkFailed = `SELECT 1 FROM card_qa_reports q WHERE q.card_id = run.cardI
  * Returning nothing here takes them out of all four again.
  */
 export function finishedRuns(db: Database.Database, projectId: string | null = null): FinishedRun[] {
-  const rows = db.prepare(`SELECT * FROM (${candidates}) run WHERE cardId NOT IN (${askedElsewhere}) AND NOT EXISTS (${checkFailed}) ORDER BY at DESC, sessionId LIMIT ${LIMIT}`)
-    .all(projectId, projectId) as Row[];
+  // Limit decisions, not candidates. A whole batch can be silent or already applied in Studio.
+  const rows = db.prepare<[string | null, string | null], Row>(`SELECT * FROM (${candidates}) run
+    WHERE cardId NOT IN (${askedElsewhere}) AND NOT EXISTS (${checkFailed}) ORDER BY at DESC, sessionId`);
+  const results: FinishedRun[] = [];
+  const batch: Row[] = [];
+  for (const row of rows.iterate(projectId, projectId)) {
+    batch.push(row);
+    if (batch.length === LIMIT) {
+      appendWaiting(db, batch, results);
+      if (results.length === LIMIT) return results;
+      batch.length = 0;
+    }
+  }
+  if (batch.length) appendWaiting(db, batch, results);
+  return results;
+}
+
+function appendWaiting(db: Database.Database, rows: Row[], results: FinishedRun[]) {
   const silent = rows.filter(({ files }) => files === null).map(({ sessionId }) => sessionId), notes = silent.length ? handoffNotes(db, silent) : new Map<string, never>();
   const waits = ({ sessionId, files, apart, output }: Row): boolean => {
     // Without a record of the files only a question of the agent is left to answer.
@@ -46,7 +63,12 @@ export function finishedRuns(db: Database.Database, projectId: string | null = n
     // Work in Roblox Studio or in the project folder itself is already where it belongs.
     return files === 0 ? !changedTheGame(output ?? '') : apart === 1;
   };
-  return rows.filter(waits).map(({ sessionId, cardId, projectId: project, at }) => ({ sessionId, cardId, projectId: project, at }));
+  for (const row of rows) {
+    if (!waits(row)) continue;
+    const { sessionId, cardId, projectId, at } = row;
+    results.push({ sessionId, cardId, projectId, at });
+    if (results.length === LIMIT) return;
+  }
 }
 
 export const finishedRunsByCard = (db: Database.Database, projectId: string): Record<string, Pick<FinishedRun, 'sessionId' | 'at'>> =>

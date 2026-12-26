@@ -50,6 +50,33 @@ it('names an own finished run once, in every project and on the project itself',
   expect(noticeSources(f.store, 'done', at(0), new Date(at(9)), new Set(), []).map(({ key, open }) => [key, open.id, open.sourceId])).toEqual([['done:run', 'look:run', f.card.id]]);
 });
 
+it('keeps an older result in the project and the global inbox after 200 newer runs that need no decision', () => {
+  const f = fixture();
+  f.run('waiting');
+  f.store.db.transaction(() => {
+    for (let i = 0; i < 201; i++) {
+      const card = f.make('Later ' + i);
+      f.run('later-' + i, { card: card.id, to: 8, files: null, notes: { bare: true } });
+    }
+  })();
+  expect(f.waits()).toEqual(['waiting']);
+  expect(f.shown()?.[f.card.id]?.sessionId).toBe('waiting');
+  expect(f.listed()).toContain('look:waiting');
+});
+
+it('limits the visible results and breaks ties by session id after filtering', () => {
+  const f = fixture();
+  f.store.db.transaction(() => {
+    for (let i = 0; i < 202; i++) {
+      f.run('item-' + String(i).padStart(3, '0'), { card: f.make('Item ' + i).id, ...(i === 0 ? { files: null } : {}) });
+    }
+  })();
+  const items = f.waits();
+  expect(items).toHaveLength(200);
+  expect(items[0]).toBe('item-001');
+  expect(items[199]).toBe('item-200');
+});
+
 it('only counts the latest run of a card', () => {
   const f = fixture();
   f.run('first');
