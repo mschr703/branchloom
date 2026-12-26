@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { posix } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import type { PrivateAnswer, runPrivateChat } from '../../src/main/cloud-private-chat';
 import { DeviceManagerService } from '../../src/main/device-manager';
@@ -220,7 +221,7 @@ it('asks again after a colleague saved a card between the board and its descript
   await expect(f.check()).resolves.toBeNull();
 });
 
-it('keeps back a description with a secret, shortens a personal path and says so to the agent', async () => {
+it('withholds whole descriptions containing a secret or a personal path and counts neither as read', async () => {
   const f = fixture({ extra: [['Lager Süd', 0, 'Schlüssel: -----BEGIN ' + 'PRIVATE KEY-----'], ['Lager Nord', 0, 'Liegt unter C:\\Users\\erfunden\\lager.txt'], ['Lager West', 0, 'egal']] });
   f.texts.set(f.card('Lager West').id, '');
   const brief = f.remote.cardBrief.getMockImplementation()!;
@@ -228,11 +229,29 @@ it('keeps back a description with a secret, shortens a personal path and says so
   const { view, prompts } = await f.ask('Was steht in unseren Karten zu Lager und Musik?', [reply('Wenig.', { basis: 'missing' })]);
   const rows = opened(prompts[0]!);
   expect(rows).toContainEqual({ title: 'Lager Süd', state: 'withheld' });
+  expect(rows).toContainEqual({ title: 'Lager Nord', state: 'withheld' });
   expect(rows).toContainEqual({ title: 'Musik', state: 'withheld' });
   expect(rows).toContainEqual({ title: 'Lager West', state: 'empty' });
-  expect(rows.find(row => row.title === 'Lager Nord')!.description).toContain('Liegt unter');
-  expect(prompts[0]).not.toMatch(/PRIVATE KEY|erfunden/);
-  expect(view.finding!.opened).toBe(1);
+  expect(prompts[0]).not.toMatch(/PRIVATE KEY|Liegt unter|erfunden|lager\.txt/);
+  expect(view.finding).not.toHaveProperty('opened');
+});
+
+it('checks for personal paths beyond the excerpt and still opens a safe description', async () => {
+  const filler = 'Weitere Angaben folgen. '.repeat(600);
+  const syntheticHome = (base: string) => posix.join('/', base, 'erfunden', 'privat.txt');
+  const f = fixture({ extra: [
+    ['Versand Nord', 0, 'Abholung am Nordtor. ' + filler + syntheticHome('home')],
+    ['Versand Süd', 0, 'Abholung am Südtor. ' + syntheticHome('Users')],
+    ['Versand West', 0, 'Siehe docs/versand.md.'],
+  ] });
+  const { view, prompts } = await f.ask('Was steht in unseren Karten zum Versand?', [prompt =>
+    reply('Siehe die Anleitung in Versand West.', { citedCards: [number(prompt, 'Versand West')] })]);
+  const rows = opened(prompts[0]!);
+  expect(rows).toContainEqual({ title: 'Versand Nord', state: 'withheld' });
+  expect(rows).toContainEqual({ title: 'Versand Süd', state: 'withheld' });
+  expect(rows).toContainEqual({ title: 'Versand West', state: 'complete', description: 'Siehe docs/versand.md.' });
+  expect(prompts[0]).not.toMatch(/Abholung|erfunden|privat\.txt/);
+  expect(view.finding).toMatchObject({ opened: 1 });
 });
 
 it('supplies the asked passage of a long description within one limit', async () => {

@@ -1,19 +1,17 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished } from 'vitest';
 import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { keepDecision } from '../../src/main/decisions';
+import { removeFolder } from '../../src/main/remove-folder';
 import { StudioStore } from '../../src/main/store';
 import { discussTaskDraft, taskDraftProjectContext, validateDraftTurns, validateTaskDraftReply } from '../../src/main/task-draft';
 import type { PlannerInvocation } from '../../src/main/workflow-planner';
 
-const roots: string[] = [];
-afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
-
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-task-draft-test-'));
-  roots.push(root);
   const store = new StudioStore(join(root, 'studio.sqlite'));
+  onTestFinished(() => { store.close(); removeFolder(root); });
   const project = store.createProject({ name: 'Synthetic project', path: root });
   store.createCard({ projectId: project.id, columnId: store.snapshot(project.id).columns[0]!.id, title: 'Existing card' });
   const agent = store.saveAgent({ name: 'Codex', kind: 'codex', command: process.execPath, args: ['--dangerously-bypass-approvals-and-sandbox'], model: null, enabled: true });
@@ -45,7 +43,6 @@ describe('task discussion', () => {
     expect(invocation.stdin).toContain('CEDAR-47');
     expect(invocation.stdin).toContain('Use only the supplied project context');
     expect(store.snapshot(project.id).cards.map((card) => card.title)).toEqual(['Existing card']);
-    store.close();
   });
 
   it('knows what the person already decided, so it does not ask again', async () => {
@@ -67,7 +64,7 @@ describe('task discussion', () => {
 
   it('limits local project context to a regular small README', () => {
     const root = mkdtempSync(join(tmpdir(), 'branchloom-task-context-test-'));
-    roots.push(root);
+    onTestFinished(() => removeFolder(root));
     expect(taskDraftProjectContext(root)).toContain('unavailable');
     writeFileSync(join(root, '.env'), 'NOT_FOR_MODEL=private');
     writeFileSync(join(root, 'README.md'), 'Project context marker: OAK-73.');
@@ -96,7 +93,6 @@ describe('task discussion', () => {
       writeFileSync(call.outputPath, JSON.stringify({ reply: 'Fine', ready: true, specTitle: '', specDescription: '' }));
     })).rejects.toThrow('incomplete draft');
     expect(store.snapshot(project.id).cards).toHaveLength(1);
-    store.close();
   });
 
   it('validates conversation bounds and the configured agent', async () => {
@@ -108,6 +104,5 @@ describe('task discussion', () => {
     const gemini = store.saveAgent({ name: 'Gemini', kind: 'gemini', command: process.execPath, args: [], model: null, enabled: true });
     store.saveWorkflowAgentSettings({ agentId: gemini.id, model: null, effort: null });
     await expect(discussTaskDraft(store, { projectId: project.id, turns: [{ role: 'user', text: 'hello' }] }, async () => undefined)).rejects.toThrow('nur Codex CLI und Claude Code');
-    store.close();
   });
 });

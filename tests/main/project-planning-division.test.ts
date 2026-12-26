@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, onTestFinished } from 'vitest';
 import { ideaTransfer } from '../../src/main/idea-transfer';
+import { divisiblePassages } from '../../src/main/idea-division';
+import { planningDescription } from '../../src/main/planning-description';
 import { splitIdea } from '../../src/main/idea-split';
 import { listIdeas, saveIdea } from '../../src/main/ideas';
 import type { PlannerRunner } from '../../src/main/project-planning-model';
@@ -132,10 +134,10 @@ it('proposes which sentences of a mixed note are the task and leaves the decisio
 
 it('offers no division where the text does not carry one', async () => {
   const f = fixture();
-  const titles = { Erfunden: text, Alles: 'Zeige den Preis an. Baue eine Kasse.', Einzeln: 'Zeige den Preis an', Lang: text + ' ' + 'Noch ein Satz. '.repeat(1_400), Steg: text };
+  const titles = { Erfunden: text, Alles: 'Zeige den Preis an. Baue eine Kasse.', Einzeln: 'Zeige den Preis an', Steg: text };
   const ids = Object.fromEntries(Object.entries(titles).map(([title, body]) => [title, f.add(title, body)]));
   createWhiteboardNode(f.store, { projectId: f.projectId, title: 'Steg', x: 0, y: 0, planState: 'draft', reference: { kind: 'idea', ideaId: ids.Steg! } });
-  const quotes = { Erfunden: ['Baue einen Turm'], Alles: ['Zeige den Preis an', 'Baue eine Kasse'], Einzeln: ['Zeige den Preis an'], Lang: ['Zeige den Preis vor dem Kauf an'], Steg: ['Zeige den Preis vor dem Kauf an'] };
+  const quotes = { Erfunden: ['Baue einen Turm'], Alles: ['Zeige den Preis an', 'Baue eine Kasse'], Einzeln: ['Zeige den Preis an'], Steg: ['Zeige den Preis vor dem Kauf an'] };
   const splits = Object.fromEntries(Object.entries(quotes).map(([title, list]) => [title, { title: 'Aufgabe', quotes: list }]));
   const { plan, row } = await propose(f, planner([], splits));
   expect(plan.status).toBe('ready');
@@ -149,6 +151,21 @@ it('offers no division where the text does not carry one', async () => {
   const seen: string[] = [], blind = await propose(g, planner(seen, { Automat: { title: 'Preis', quotes: ['Zeige den Preis'] } }), false);
   expect(blind.row(mixed)).not.toHaveProperty('division');
   expect(seen.join()).not.toContain('splits');
+});
+
+it('allows a verified split in the middle of a complete long note but never in a shortened copy', async () => {
+  const f = fixture(), body = 'Noch ein Satz. '.repeat(700) + text + ' Noch ein Satz.'.repeat(700);
+  const id = f.add('Lang', body), seen: string[] = [];
+  const excerpt = planningDescription(body);
+  expect(excerpt.descriptionTruncated).toBe(true);
+  expect(excerpt.description).not.toContain('Zeige den Preis');
+  expect(divisiblePassages({ ...f.read().cards[0]!, ...excerpt })).toBeUndefined();
+  const { plan, row } = await propose(f, planner(seen, { Lang: { title: 'Preis', quotes: ['Zeige den Preis vor dem Kauf an'] } }));
+  expect(plan.status).toBe('ready');
+  expect(seen.join()).toContain('Zeige den Preis vor dem Kauf an');
+  expect(row(id).division?.task).toEqual([701]);
+  expect(row(id).passages?.[701]).toBe('Zeige den Preis vor dem Kauf an.');
+  expect(f.ideas().get(id)?.body).toBe(body);
 });
 
 it('finds every quoted sentence, also when one quote covers a whole list', () => {

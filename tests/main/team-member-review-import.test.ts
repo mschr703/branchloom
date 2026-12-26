@@ -197,6 +197,7 @@ it('does not treat a locally edited review checkout as an exact repeated import'
   const result = f.importResult(receipt.manifest.transferId);
   writeFileSync(join(result.reviewPath, 'result.txt'), 'locally edited\n');
   expect(() => f.importResult(receipt.manifest.transferId)).toThrow('local changes');
+  expect(readFileSync(join(result.reviewPath, 'result.txt'), 'utf8')).toBe('locally edited\n');
 });
 
 it('does not take over a review checkout that stands on another commit', async () => {
@@ -204,9 +205,14 @@ it('does not take over a review checkout that stands on another commit', async (
   writeFileSync(join(f.worktree, 'result.txt'), 'member result\n');
   f.commit(f.worktree, 'Result');
   const { receipt } = await f.prepare(), result = f.importResult(receipt.manifest.transferId);
-  f.git(result.reviewPath, 'checkout', '-q', '--detach', f.run.baseCommit);
+  // Match the importer's line endings so switching commits changes only HEAD and its tracked files.
+  const reviewGit = (...args: string[]) => f.git(result.reviewPath, '-c', 'core.autocrlf=false', ...args);
+  reviewGit('checkout', '-q', '--detach', f.run.baseCommit);
+  expect(reviewGit('status', '--porcelain')).toBe('');
   expect(() => f.importResult(receipt.manifest.transferId)).toThrow('changed its Git HEAD');
-  f.git(result.reviewPath, 'checkout', '-q', '--detach', receipt.manifest.headCommit);
+  expect(reviewGit('rev-parse', 'HEAD')).toBe(f.run.baseCommit);
+  reviewGit('checkout', '-q', '--detach', receipt.manifest.headCommit);
+  expect(readFileSync(join(result.reviewPath, 'result.txt'), 'utf8')).toBe('member result\n');
   expect(f.importResult(receipt.manifest.transferId)).toEqual(result);
 });
 

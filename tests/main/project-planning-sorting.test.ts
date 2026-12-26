@@ -393,11 +393,18 @@ it('names an unknown state in the repeat and leaves a card alone that is put int
   expect(row(card)).not.toHaveProperty('columnId');
 });
 
-it('reads the list of an imported card as a passage, also in a shortened text', async () => {
+it('uses a long import in full and keeps its list available to older clients receiving an excerpt', async () => {
   const f = fixture();
-  const card = f.card('Boje am kai', 'Ideen', undefined, 'Viel Text. '.repeat(2_000) + '\n\nTrello-Liste: Abnahme');
+  const body = 'Viel Text. '.repeat(1_000) + 'Boje am Nordkai. ' + 'Viel Text. '.repeat(1_000) + '\n\nTrello-Liste: Abnahme';
+  const card = f.card('Boje am kai', 'Ideen', undefined, body);
+  const legacy = f.data({ action: 'read', includeDescriptions: true }).cards[0]!;
+  expect(legacy.descriptionTruncated).toBe(true);
+  expect(legacy.description).not.toContain('Boje am Nordkai.');
+  expect(legacy.description).toContain('Trello-Liste: Abnahme');
+  expect(f.data({ action: 'read', includeDescriptions: true, whole: true }).cards[0]?.description).toBe(body);
   const { row, confirm } = await propose(f, reporter([], [['Boje', 'Review', 'Trello-Liste: Abnahme']]), {}, undefined, true);
-  expect(row(card)).toMatchObject({ kind: 'task', incomplete: true, columnId: f.columns.Review, passage: 'Trello-Liste: Abnahme' });
+  expect(row(card)).not.toHaveProperty('incomplete');
+  expect(row(card)).toMatchObject({ kind: 'task', columnId: f.columns.Review, passage: 'Trello-Liste: Abnahme' });
   await confirm([edit(card, { columnId: f.columns.Review, passage: 'Trello-Liste: Abnahme' })]);
   expect(f.order('Review')).toEqual(['Boje am kai']);
 });
