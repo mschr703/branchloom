@@ -3777,7 +3777,7 @@ function createWindow(): void {
   // Windows is shutting down and waits for nobody.
   window.on('session-end', () => appClosing.allow());
   // The bar of a feedback round is a window too and would keep the app open. What was said so far is saved.
-  window.on('closed', () => feedback?.recorder.dispose());
+  window.on('closed', () => feedback?.recorder.stopRecording());
   // The page sets its own title. The window of a test profile must stay recognizable beside the usual one.
   if (testProfile) window.on('page-title-updated', event => event.preventDefault());
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -7818,6 +7818,7 @@ app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(
 app.on('will-quit', () => {
   // The final renderer polls and the before-quit cancellation handlers still use the store.
   // Close it once every window is gone, before removing any disposable profile.
+  feedback?.recorder.dispose();
   store?.close();
   store = null;
   if (smokeDataDirectory) {

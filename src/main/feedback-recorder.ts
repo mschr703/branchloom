@@ -40,6 +40,7 @@ type Sound = { round: string; piece: number; sound: Uint8Array; voice: FeedbackV
 export class FeedbackRecorder {
   private live: Live | null = null;
   private readonly sounds: Sound[] = [];
+  private disposed = false;
   private hearing = false;
   private shooting = false;
   private locked = false;
@@ -52,6 +53,7 @@ export class FeedbackRecorder {
   current(): Pick<Live, 'id' | 'scope' | 'state' | 'spokenMs' | 'since' | 'problem'> | null { return this.live; }
 
   start(scope: FeedbackScope, start: FeedbackStart): void {
+    if (this.disposed) throw new Error('Die Aufnahme wurde beendet.');
     if (this.live) throw new Error('Es läuft schon eine Feedback-Runde.');
     const { rounds, windows, keys } = this.parts, before = rounds.find(scope);
     if (before && rounds.creating(before.id)) throw new Error('Aus dieser Feedback-Runde entstehen gerade Karten.');
@@ -124,11 +126,12 @@ export class FeedbackRecorder {
         const { rounds } = this.parts;
         try {
           const text = (await this.parts.hear(next.sound, next.voice)).trim();
+          if (this.disposed) return;
           if (text) rounds.hear(next.piece, text); else rounds.forget(next.piece);
           this.written(next.round, true);
         } catch (reason) {
           // The sleeping computer stops the recognition. That is no fault of the sound.
-          if (this.locked) return;
+          if (this.disposed || this.locked) return;
           const message = String((reason as Error)?.message);
           if (/Es läuft schon eine Erkennung/.test(message)) { await new Promise(resolve => setTimeout(resolve, BUSY_MS)); continue; }
           const wordless = /Keine verständliche Sprache/.test(message);
@@ -250,5 +253,18 @@ export class FeedbackRecorder {
   /** The bar is gone although nobody ended the round, for example after a failure of its page. */
   lost(): void { if (this.live && this.live.state !== 'finishing') void this.finish(); }
 
-  dispose(): void { if (this.live) this.stop(this.live); }
+  /** Closing the window can leave the app running. Let pending speech finish in that case. */
+  stopRecording(): void {
+    if (this.live) this.stop(this.live);
+    this.closed?.();
+    this.closed = null;
+  }
+
+  /** Before closing the store. Recovery handles any pieces that still lack a transcript. */
+  dispose(): void {
+    this.disposed = true;
+    this.stopRecording();
+    this.sounds.length = 0;
+    this.over.clear();
+  }
 }

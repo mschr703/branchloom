@@ -27,7 +27,7 @@ function fixture({ hear = async () => 'Die soll größer sein.' }: { hear?: (sou
   let recorder = make();
   return { scope, windows, bars, pictures, ended, keys, root, get recorder() { return recorder; }, get rounds() { return new FeedbackRounds(store); }, get store() { return store; },
     pass: (ms: number) => { now += ms; }, block: (...names: string[]) => { taken = names; }, bar: () => bars.at(-1)!,
-    restart: () => { store.close(); store = new StudioStore(file); new FeedbackRounds(store).recover(); recorder = make(); },
+    restart: () => { recorder.dispose(); store.close(); store = new StudioStore(file); new FeedbackRounds(store).recover(); recorder = make(); },
     async run(ms = 5_000) { recorder.start(scope, start); recorder.microphone('open'); now += ms; } };
 }
 
@@ -75,18 +75,57 @@ describe('a feedback round while it runs', () => {
   });
 
   it('keeps words and pictures when the app ends in the middle, and goes on later', async () => {
+    vi.useFakeTimers();
     let release!: () => void;
     const f = fixture({ hear: async () => { await new Promise<void>(resolve => { release = resolve; }); return 'nie fertig'; } });
     await f.run();
     await f.recorder.photo();
     f.recorder.piece(1_000, 2_000, sound);
-    f.restart(); release();
+    f.restart();
+    expect(vi.getTimerCount()).toBe(0);
+    release();
+    await vi.advanceTimersByTimeAsync(5_000);
     const saved = f.rounds.find(f.scope)!;
     expect(saved).toMatchObject({ ended: true, interrupted: true, waiting: 0, pieces: [{ at: 1_000, text: null }] });
     expect(f.rounds.pictureBytes(saved.id, saved.pictures[0]!.id).toString()).toBe('synthetic picture');
     f.recorder.start(f.scope, start);
     expect(f.recorder.current()!.id).toBe(saved.id);
     expect(f.bar()).toMatchObject({ state: 'starting', pictures: 1 });
+    f.recorder.dispose();
+  });
+
+  it('still saves pending speech when only the window closes', async () => {
+    const pending = Promise.withResolvers<string>();
+    const f = fixture({ hear: () => pending.promise });
+    await f.run();
+    f.recorder.piece(0, 900, sound);
+    f.recorder.stopRecording();
+    expect(f.recorder.current()).toBeNull();
+    expect(f.keys.size).toBe(0);
+    pending.resolve('Still here');
+    await vi.waitFor(() => expect(f.rounds.find(f.scope)).toMatchObject({ waiting: 0, pieces: [{ text: 'Still here' }] }));
+    await f.run();
+    expect(f.recorder.current()?.state).toBe('recording');
+  });
+
+  it.each(['answer', 'failure'])('ignores a late speech %s after shutdown without retrying or finishing a round', async outcome => {
+    const pending = Promise.withResolvers<string>();
+    const hear = vi.fn(() => pending.promise);
+    const f = fixture({ hear });
+    await f.run();
+    f.recorder.piece(0, 900, sound);
+    f.recorder.piece(1_000, 1_900, sound);
+    const finish = f.recorder.finish();
+    f.recorder.microphone('closed');
+    await finish;
+    expect(f.ended).toEqual([]);
+    f.restart();
+    if (outcome === 'answer') pending.resolve('Too late');
+    else pending.reject(new Error('Stopped'));
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(hear).toHaveBeenCalledTimes(1);
+    expect(f.ended).toEqual([]);
+    expect(f.rounds.find(f.scope)).toMatchObject({ waiting: 0, pieces: [{ text: null }, { text: null }] });
   });
 
   it('stops listening when the computer is locked, loses no word and never starts again by itself', async () => {
