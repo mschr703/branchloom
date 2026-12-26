@@ -35,7 +35,7 @@ it('tells agents on cards what people make themselves', async () => {
   expect((await f.call({ action: 'setChecks', kinds: ['model', 'sound', 'model'], people: [randomUUID()] })).checks).toEqual({ kinds: ['model', 'sound'], may: true, people: [] });
   const { text } = f.start().part!;
   expect(text).toContain('In this project people make all 3D models and sounds themselves and look at each one first. Do not make, generate, download or change any');
-  for (const words of ['one simple placeholder of your own', 'Missing: icon, picture, sound or model']) expect(text).toContain(words);
+  for (const words of ['one simple placeholder of your own', 'Missing: icon, picture, sound, model or map']) expect(text).toContain(words);
   // An agent that cannot report anything still has to leave these to people.
   expect(f.start(null).part!.text).toContain('one simple placeholder of your own');
   expect(f.start(null).part!.text).not.toContain('Missing:');

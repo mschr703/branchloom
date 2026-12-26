@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3';
 import { checkActions, creationActions, creationAnswers, CREATIONS_AT_ONCE, isCreationId, needActions, type CheckChange, type NeedChange, type SharedCreations, type TeamCreationsRequest } from '../shared/creations';
 import { changeNeeds, projectNeeds } from './card-needs';
-import { changeChecks, mayPass, projectChecks } from './creation-checks';
+import { cardCheckOverrides, changeChecks, mayPass, projectChecks } from './creation-checks';
 import { changeCreations, creationPictures, projectCreations } from './creations';
 import { sharedTeamTitle } from './sensitive-content';
 import type { StudioStore } from './store';
@@ -26,6 +26,8 @@ export function teamCreations(store: StudioStore, credential: string, projectId:
     const actor = requireTeamProjectCapability(db, credential, projectId, 'read');
     if (request.expectedMemberId !== actor.id || request.workspaceId !== actor.workspaceId || request.projectId !== projectId) throw new Error(NOT_PERMITTED);
     const may = brings(db, actor.id, projectId), owner = actor.role === 'owner';
+    const checksFor = request.action === 'setCardCheck' ? request.cardId : request.checksFor;
+    if (request.checksFor !== undefined && 'cardId' in request && request.checksFor !== request.cardId) throw new Error('Invalid request body');
     const isMine = (memberId: string | null) => may && (owner || memberId === actor.id);
     let pictures: string[] = [];
     if (request.action === 'creations') {
@@ -38,13 +40,14 @@ export function teamCreations(store: StudioStore, credential: string, projectId:
         const item = projectCreations(store, projectId).find(({ id }) => id === own);
         if (item && !isMine(item.memberId)) throw new Error(NOT_PERMITTED);
       }
-      if (request.action === 'setChecks' && !owner || (request.action === 'passCreation' || request.action === 'returnCreation') && !mayPass(store, projectId, actor.id)) throw new Error(NOT_PERMITTED);
+      if ((request.action === 'setChecks' || request.action === 'setCardCheck') && !owner || (request.action === 'passCreation' || request.action === 'returnCreation') && !mayPass(store, projectId, actor.id)) throw new Error(NOT_PERMITTED);
       try { if (isNeed(request)) changeNeeds(store, projectId, request, actor.id); else if (isCheck(request)) changeChecks(store, projectId, request); else changeCreations(store, projectId, request, actor.id); }
       catch (reason) { throw creationAnswers.includes((reason as Error).message) ? reason : new Error('Invalid request body'); }
     }
     const names = db.prepare('SELECT display_name FROM team_members WHERE id = ?').pluck(), who = (memberId: string | null) => { const by = memberId && names.get(memberId) as string | undefined; return by ? { by: sharedTeamTitle(by) } : {}; };
     const checks = projectChecks(store, projectId, actor.id, owner ? creationPeople(db, actor.workspaceId, projectId) : undefined);
-    return { may, checks: { ...checks, may: may && checks.may }, items: projectCreations(store, projectId).map(({ memberId, ...item }) => ({ ...item, ...who(memberId), mine: isMine(memberId) })),
+    const cardChecks = checksFor === undefined ? undefined : { cardId: checksFor, overrides: cardCheckOverrides(store, projectId, checksFor), editable: owner && may };
+    return { may, checks: { ...checks, may: may && checks.may }, ...(cardChecks && { cardChecks }), items: projectCreations(store, projectId).map(({ memberId, ...item }) => ({ ...item, ...who(memberId), mine: isMine(memberId) })),
       needs: projectNeeds(store, projectId).map(({ memberId, ...need }) => ({ ...need, ...who(memberId) })), pictures: creationPictures(store, projectId, pictures) };
   }).immediate();
 }

@@ -39,5 +39,8 @@ it('offers only files that fit, and leaves everything as it is when the person c
   expect(showOpenDialog.mock.lastCall![1].filters[0].extensions).toEqual(['mp3', 'ogg', 'wav', 'flac']);
   await addCreationFile(service, { projectId: 'p' }, window);
   expect(showOpenDialog.mock.lastCall![1].filters[0].extensions).toHaveLength(15);
+  showOpenDialog.mockClear();
+  expect(await addCreationFile(service, { projectId: 'p', kind: 'map' }, window)).toBeNull();
+  expect(showOpenDialog).not.toHaveBeenCalled();
   await expect(addCreationFile(service, call, null)).rejects.toThrow('Das Fenster ist nicht verfügbar.');
 });

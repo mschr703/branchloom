@@ -64,7 +64,7 @@ it('hands over files and says what takes the place of a placeholder', () => {
   const { part, built } = startCreations(f.store, CARD, { items, needs: [need('1', { creationId: 'b', place: 'src/boss.ts' }), need('2', { name: 'Musik', place: 'src/music.ts' }), need('3', { kind: 'model', name: 'Große Truhe', creationId: 'c' })] }, 'claude', { report: 'message' });
   expect(readFileSync(join(part!.folder!, 'bumm.ogg'), 'utf8')).toBe('OggS');
   expect(part).toMatchObject({ count: 2, absent: 1 });
-  for (const words of [`- sound “Bumm”: ${join(part!.folder!, 'bumm.ogg')}. It takes the place of the placeholder in: src/boss.ts\n`, 'Not there yet, a person takes care of it:\n- sound “Musik”, placeholder so far: src/music.ts\n- 3D model “Große Truhe”\n', 'Use one simple placeholder', 'Do the same for anything else', '\nMissing: icon, picture, sound or model | '])
+  for (const words of [`- sound “Bumm”: ${join(part!.folder!, 'bumm.ogg')}. It takes the place of the placeholder in: src/boss.ts\n`, 'Not there yet, a person takes care of it:\n- sound “Musik”, placeholder so far: src/music.ts\n- 3D model “Große Truhe”\n', 'Use one simple placeholder', 'Do the same for anything else', '\nMissing: icon, picture, sound, model or map | '])
     expect(part!.text).toContain(words);
   // Only what this run really got can be in the project afterwards.
   expect(built).toEqual([{ needId: '1', creationId: 'b' }]);
@@ -74,7 +74,7 @@ it('hands over files and says what takes the place of a placeholder', () => {
 
 it('asks for what is missing only where the project makes use of it', () => {
   const f = fixture(), asks = (report: 'message' | 'tool') => startCreations(f.store, CARD, { items: [], used: true }, 'codex', { report }).part!;
-  expect(asks('message').text).toMatch(/^If this task needs an icon, picture, sound or 3D model that nobody has made yet: use one simple placeholder/);
+  expect(asks('message').text).toMatch(/^If this task needs an icon, picture, sound, 3D model or map that nobody has made yet: use one simple placeholder/);
   expect(asks('tool').text).toContain('{"missing":[{"kind"');
   expect(composeStart([asks('message')])).toMatchObject({ parts: [{ id: 'creations' }], left: [] });
   expect(asks('message')).not.toHaveProperty('count');

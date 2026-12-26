@@ -144,8 +144,8 @@ it('puts a suggestion into the collection, on a card and away again', async () =
   expect((await f.call({ action: 'keep', creationId: id })).collection).toHaveLength(1);
   expect((await f.call({ action: 'renameCreation', creationId: id, name: 'Goldmünze' })).collection[0]!.name).toBe('Goldmünze');
   expect((await f.call({ action: 'hangCreation', creationId: id, cardId, on: true })).collection[0]!.cards).toEqual([cardId]);
-  expect(await f.service.card({ ...f.own, cardId })).toEqual({ may: true, passes: true, items: [{ id, kind: 'icon', name: 'Goldmünze', svg: icons[0]!.svg }], needs: [] });
-  expect(await f.service.card({ ...f.own, cardId, change: { action: 'hangCreation', creationId: id, on: false } })).toEqual({ may: true, passes: true, items: [], needs: [] });
+  expect(await f.service.card({ ...f.own, cardId })).toEqual({ may: true, passes: true, cardChecks: { project: [], overrides: {}, editable: true }, items: [{ id, kind: 'icon', name: 'Goldmünze', svg: icons[0]!.svg }], needs: [] });
+  expect(await f.service.card({ ...f.own, cardId, change: { action: 'hangCreation', creationId: id, on: false } })).toEqual({ may: true, passes: true, cardChecks: { project: [], overrides: {}, editable: true }, items: [], needs: [] });
   expect((await f.call({ action: 'removeCreation', creationId: id })).collection).toEqual([]);
   // The suggestion is still there and can be taken once more.
   expect((await f.call({ action: 'keep', creationId: id })).collection).toHaveLength(1);
@@ -350,7 +350,7 @@ it('leaves nothing behind when a file does not fit', async () => {
   expect((await f.call({ action: 'read' })).collection).toEqual([]);
   // A drawing in a file is an icon like any other.
   const { creationId } = await f.service.addFile({ ...f.own, cardId, needId, name: 'Goldmünze' }, svg);
-  expect(await f.service.card({ ...f.own, cardId })).toEqual({ may: true, passes: true, items: [{ id: creationId, kind: 'icon', name: 'Goldmünze', svg: readIcon(drawing(200)) }], needs: [{ id: needId, cardId, kind: 'icon', name: 'Münze', wait: false, creationId }] });
+  expect(await f.service.card({ ...f.own, cardId })).toEqual({ may: true, passes: true, cardChecks: { project: [], overrides: {}, editable: true }, items: [{ id: creationId, kind: 'icon', name: 'Goldmünze', svg: readIcon(drawing(200)) }], needs: [{ id: needId, cardId, kind: 'icon', name: 'Münze', wait: false, creationId }] });
   expect(await f.service.content({ ...f.own, creationId })).toBeNull();
 });
 

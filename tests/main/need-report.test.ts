@@ -5,10 +5,13 @@ it('takes the lines about missing things out of the last message', () => {
   const message = 'Der Boss kämpft.\r\n\r\nMissing: sound | Explosion | src/boss.ts, playBoom()\r\n- **Missing:** 3D model | `Truhe`\r\n\r\nHandoff\r\nNew: Der Boss kämpft.\r\nOpen: Missing sounds | later';
   expect(readNeeds(message)).toEqual({ found: [{ kind: 'sound', name: 'Explosion', place: 'src/boss.ts, playBoom()' }, { kind: 'model', name: 'Truhe' }], rest: 'Der Boss kämpft.\n\nHandoff\nNew: Der Boss kämpft.\nOpen: Missing sounds | later' });
   expect(readNeeds('Missing: image | coin_icon | Workspace.Shop')).toEqual({ found: [{ kind: 'picture', name: 'coin_icon', place: 'Workspace.Shop' }], rest: '' });
+  const map = { kind: 'map', name: 'Hafen', place: 'Workspace.Port' };
+  expect(readNeeds('Missing: Map | Hafen | Workspace.Port')).toEqual({ found: [map], rest: '' });
+  expect(toldNeeds([map])).toEqual([map]);
 });
 
 it('leaves everything else as it is', () => {
-  for (const message of ['Fertig.\r\nMissing: nothing', 'Missing: video | Film | x', 'Missing: sound | | x', 'Missing: icon, picture, sound or model | its short name | file']) expect(readNeeds(message)).toEqual({ found: [], rest: message });
+  for (const message of ['Fertig.\r\nMissing: nothing', 'Missing: video | Film | x', 'Missing: sound | | x', 'Missing: icon, picture, sound, model or map | its short name | file']) expect(readNeeds(message)).toEqual({ found: [], rest: message });
   expect(readNeeds(null)).toEqual({ found: [], rest: '' });
 });
 

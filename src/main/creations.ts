@@ -3,7 +3,7 @@ import { blockModel } from '../shared/block-model';
 import { checkedSource, CREATION_CARD_GONE, CREATION_GONE, CREATION_LINKS, CREATION_LINKS_FULL, CREATION_NAME, creationLine, CREATIONS_FULL, CREATIONS_MOST, isCreationId, isCreationKind, type Creation, type CreationChange, type Drawn } from '../shared/creations';
 import { readIcon } from '../shared/icon-svg';
 import { fillNeed, moveNeeds, openNeedAgain } from './card-needs';
-import { askForCheck, wasReturned } from './creation-checks';
+import { askForCheck, returnedKind } from './creation-checks';
 import type { StudioStore } from './store';
 import { containsKnownCredential } from './team-member-content-scan';
 
@@ -16,8 +16,8 @@ const WAITS = 'w.creation_id IS NOT NULL AS waits, w.not_yet AS notYet', CHECKS 
 type Checked = Row & { waits: number; notYet: string | null };
 const checked = ({ waits, notYet }: Pick<Checked, 'waits' | 'notYet'>): Pick<Creation, 'waits' | 'notYet'> => waits ? { waits: true, ...(notYet !== null && { notYet }) } : {};
 const wrong = () => new Error('Ungültige Sammlung.');
-/** A built model is a list of its parts, a file an object. */
-const BUILT = "p.kind = 'model' AND p.content LIKE '[%'";
+/** Built models and maps are lists of parts, files are objects. */
+const BUILT = "p.kind IN ('model', 'map') AND p.content LIKE '[%'";
 /** Next to files there is only the number of a sound. */
 const source = (content: string): Pick<Creation, 'file' | 'roblox'> => { const value = JSON.parse(content); return 'roblox' in value ? { roblox: value.roblox } : { file: value }; };
 
@@ -52,12 +52,14 @@ export function creationPictures({ db }: Store, projectId: string, ids: readonly
 /** What the agent of this card gets. */
 export const cardCreations = ({ db }: Store, cardId: string): CardCreation[] =>
   (db.prepare(`SELECT p.id, p.kind, p.name, p.content, ${WAITS} FROM creation_cards l JOIN project_creations p ON p.id = l.creation_id JOIN cards c ON c.id = l.card_id AND c.project_id = p.project_id ${CHECKS}
-    WHERE l.card_id = ? ORDER BY l.rowid`).all(cardId) as Checked[]).map(({ content, waits, notYet, ...item }) => ({ ...item, ...(item.kind === 'icon' ? { svg: content } : item.kind === 'model' && content.startsWith('[') ? { model: content } : source(content)), ...checked({ waits, notYet }) }));
+    WHERE l.card_id = ? ORDER BY l.rowid`).all(cardId) as Checked[]).map(({ content, waits, notYet, ...item }) => ({ ...item, ...(item.kind === 'icon' ? { svg: content } : (item.kind === 'model' || item.kind === 'map') && content.startsWith('[') ? { model: content } : source(content)), ...checked({ waits, notYet }) }));
 
-const sourceText = (change: Parameters<typeof checkedSource>[0]) => { const about = checkedSource(change); return JSON.stringify(about.file ?? about); };
-function builtModel({ model }: { model: string }): string {
+const sourceText = ({ kind, file, roblox }: Parameters<typeof checkedSource>[0]) => { const about = checkedSource({ kind, file, roblox }); return JSON.stringify(about.file ?? about); };
+function builtModel(change: { model: string }): string {
+  if ('file' in change || 'roblox' in change || 'svg' in change) throw wrong();
+  const model = blockModel(change.model);
   if (containsKnownCredential(model)) throw new Error('Zugangsdaten aus dem Modell entfernen.');
-  return blockModel(model);
+  return model;
 }
 
 /** Only a click of a person gets here. An agent can draw, never put something into the collection. */
@@ -67,14 +69,15 @@ export function changeCreations({ db }: Store, projectId: string, change: Creati
     const { creationId } = change, saved = db.prepare('SELECT id, kind, name, content FROM project_creations WHERE id = ? AND project_id = ?').get(creationId, projectId) as Row | undefined;
     if (change.action === 'keepCreation') {
       if (!isCreationKind(change.kind)) throw wrong();
-      const name = safeName(change.name), content = change.kind === 'icon' ? readIcon(change.svg) : change.kind === 'model' && 'model' in change ? builtModel(change) : sourceText(change);
+      const name = safeName(change.name), content = change.kind === 'icon' ? readIcon(change.svg)
+        : change.kind === 'map' || change.kind === 'model' && 'model' in change ? builtModel(change) : sourceText(change);
       // An answer that got lost is asked for once more.
-      if (saved?.content === content) return;
+      if (saved?.kind === change.kind && saved.content === content) return;
       if (db.prepare('SELECT 1 FROM project_creations WHERE id = ?').get(creationId)) throw wrong();
       if (db.prepare('SELECT count(*) FROM project_creations WHERE project_id = ?').pluck().get(projectId) as number >= CREATIONS_MOST) throw new Error(CREATIONS_FULL);
       db.prepare('INSERT INTO project_creations VALUES (?, ?, ?, ?, ?, ?, ?)').run(creationId, projectId, change.kind, name, content, memberId, new Date().toISOString());
       askForCheck({ db }, projectId, { id: creationId, kind: change.kind }, memberId);
-      if (change.instead !== undefined) takePlace({ db }, projectId, change.instead, creationId);
+      if (change.instead !== undefined) takePlace({ db }, projectId, change.instead, creationId, change.kind);
       return;
     }
     if (!['renameCreation', 'removeCreation', 'hangCreation'].includes(change.action)) throw wrong();
@@ -98,9 +101,11 @@ export function changeCreations({ db }: Store, projectId: string, change: Creati
 }
 
 /** The new version goes to the cards of the one that was given back. If somebody has agreed to that one after all, both stay. */
-function takePlace({ db }: Store, projectId: string, old: unknown, creationId: string): void {
+function takePlace({ db }: Store, projectId: string, old: unknown, creationId: string, kind: Creation['kind']): void {
   if (!isCreationId(old)) throw wrong();
-  if (!wasReturned({ db }, projectId, old)) return;
+  const previous = returnedKind({ db }, projectId, old);
+  if (!previous) return;
+  if (previous !== kind) throw wrong();
   db.prepare('UPDATE creation_cards SET creation_id = ? WHERE creation_id = ?').run(creationId, old);
   moveNeeds({ db }, old, creationId);
   db.prepare('DELETE FROM project_creations WHERE id = ?').run(old);

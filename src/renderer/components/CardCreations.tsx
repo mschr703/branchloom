@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, Hourglass, Plus, Upload, X } from 'lucide-react';
+import { Check, Hourglass, Plus, SlidersHorizontal, Upload, X } from 'lucide-react';
 import { creationKinds, NEED_NAME, type CardCreations as Material, type CardMaterialChange, type CardNeed, type CreationKind, type CreationScope } from '../../shared/creations';
 import type { CreationAim } from '../creation-aim';
 import { creationPhrases } from '../creations-language';
@@ -20,9 +20,9 @@ interface Props extends CreationScope {
   /** Leads to where an agent is started. It never starts one. */
   onBuild?: () => void;
 }
-const examples = { icon: 'Zum Beispiel: Münze, golden', picture: 'Zum Beispiel: Hintergrund fürs Menü', sound: 'Zum Beispiel: Explosion, kurz', model: 'Zum Beispiel: Schatztruhe' } as const satisfies Record<CreationKind, string>;
+const examples = { icon: 'Zum Beispiel: Münze, golden', picture: 'Zum Beispiel: Hintergrund fürs Menü', sound: 'Zum Beispiel: Explosion, kurz', model: 'Zum Beispiel: Schatztruhe', map: 'Zum Beispiel: Insel mit Hafen' } as const satisfies Record<CreationKind, string>;
 
-const ways = { icon: 'Zeichnen lassen', picture: 'Malen lassen', sound: 'Bei Roblox suchen', model: 'Bauen lassen' } as const satisfies Record<CreationKind, string>;
+const ways = { icon: 'Zeichnen lassen', picture: 'Malen lassen', sound: 'Bei Roblox suchen', model: 'Bauen lassen', map: 'Bauen lassen' } as const satisfies Record<CreationKind, string>;
 
 type Item = Material['items'][number];
 const elsewhere = ({ file, here }: Item) => Boolean(file) && !here;
@@ -31,6 +31,7 @@ const elsewhere = ({ file, here }: Item) => Boolean(file) && !here;
 export function CardCreations(props: Props) { return <CardMaterial key={JSON.stringify([props.projectId, props.team, props.cardId])} {...props} />; }
 
 function CardMaterial({ projectId, team, host, cardId, title, runs, onCreate, onBuild }: Props) {
+  const [rulesOpen, setRulesOpen] = useState(false);
   const t = creationPhrases.useText(), [material, setMaterial] = useState<Material>(), [error, setError] = useState<unknown>(), [busy, setBusy] = useState(false), [adding, setAdding] = useState(false);
   const scope: CreationScope = { projectId, ...(team && { team }) }, live = useRef(true), step = useRef(0), plus = useRef<HTMLButtonElement>(null);
   /** An answer that was overtaken by a later step is no longer true. */
@@ -47,7 +48,8 @@ function CardMaterial({ projectId, team, host, cardId, title, runs, onCreate, on
   if (!material) return null;
   const { items, needs, may, passes, unsupported } = material, unseen = items.filter(({ waits }) => waits), open = needs.filter(({ creationId }) => !creationId), there = needs.flatMap(need => { const item = items.find(({ id }) => id === need.creationId); return item && !item.waits ? [{ need, item }] : []; }),
     away = there.filter(({ item }) => elsewhere(item)), ready = there.filter(({ item }) => !elsewhere(item)), adds = may && !unsupported;
-  if (!adds && !items.length && !needs.length) return null;
+  const rules = material.cardChecks, custom = rules && Object.keys(rules.overrides).length > 0;
+  if (!adds && !items.length && !needs.length && !custom) return null;
 
   const attempt = async <Result,>(work: () => Promise<Result>): Promise<Result | undefined> => {
     setBusy(true); setError(undefined);
@@ -65,8 +67,24 @@ function CardMaterial({ projectId, team, host, cardId, title, runs, onCreate, on
       {items.length > 0 && <ul className="card-material-items">{items.map(item => <li key={item.id} title={elsewhere(item) ? `${item.name}. ${lies(item)}` : item.name} data-kind={item.kind}><CreationThing scope={scope} item={item} name={item.name} />
         <ListenButton scope={scope} item={item} onOpen={() => void attempt(() => window.studio.creations({ ...scope, action: 'openSound', creationId: item.id }))} onError={setError} />
         {may && <button type="button" className="card-material-off" disabled={busy} aria-label={t('„{0}“ von dieser Karte nehmen', item.name)} title={t('„{0}“ von dieser Karte nehmen', item.name)} onClick={() => void change({ action: 'hangCreation', creationId: item.id, on: false })}><X size={11} aria-hidden /></button>}</li>)}</ul>}
+      {rules && (rules.editable || custom) && <button type="button" className="icon-button card-material-policy" aria-label={t('Platzhalter für diese Karte')} title={t('Platzhalter für diese Karte')} aria-expanded={rulesOpen} data-custom={custom || undefined} onClick={() => setRulesOpen(!rulesOpen)}><SlidersHorizontal size={15} aria-hidden /></button>}
       {adds && <button ref={plus} type="button" className="icon-button" aria-expanded={adding} aria-label={t('Material hinzufügen')} title={t('Material hinzufügen')} onClick={() => { setError(undefined); setAdding(!adding); }}><Plus size={16} aria-hidden /></button>}
     </header>
+    {rulesOpen && rules && <fieldset className="card-material-rules" disabled={busy || !rules.editable}>
+      <legend>{t('Platzhalter für diese Karte')}</legend>
+      <p>{t('Der Agent lässt die gewählten Arten für dich frei. Freigaben für die Sammlung bleiben bestehen.')}</p>
+      {creationKinds.map(kind => {
+        const Sign = kindIcons[kind], current = rules.overrides[kind];
+        return <label key={kind}><Sign size={15} aria-hidden />{t(kindNames[kind])}
+          <select aria-label={t(kindNames[kind])} value={current === undefined ? 'inherit' : current ? 'hold' : 'allow'}
+            onChange={event => void change({ action: 'setCardCheck', kind, on: event.target.value === 'inherit' ? null : event.target.value === 'hold' })}>
+            <option value="inherit">{t(rules.project.includes(kind) ? 'Projekt · Platzhalter' : 'Projekt · Agent entscheidet')}</option>
+            <option value="hold">{t('Nur Platzhalter')}</option>
+            <option value="allow">{t('Agent entscheidet')}</option>
+          </select>
+        </label>;
+      })}
+    </fieldset>}
     {adding && adds && <NeedForm busy={busy} onClose={close} onAdd={async (kind, name, wait) => { if (await change({ action: 'addNeed', kind, name, wait })) close(); }}
       onFile={async (kind, name) => { if (await choose({ kind, ...(name && { name }) })) close(); }}
       onCreate={onCreate && (async (kind, name, wait) => { const added = await change({ action: 'addNeed', kind, name, wait }); if (added?.needId) { close(); create({ id: added.needId, kind, name }); } })} />}
@@ -75,8 +93,10 @@ function CardMaterial({ projectId, team, host, cardId, title, runs, onCreate, on
         <Sign size={16} aria-label={t(kindNames[need.kind])} />
         <span><b>{need.name}</b><small title={need.place}>{need.wait ? t('Der Agent wartet darauf') : need.place ? t('Platzhalter in {0}', need.place) : t('Fehlt noch')}</small></span>
         {adds && <span className="card-need-steps">
-          {onCreate ? <button type="button" className="text-button" disabled={busy} onClick={() => create(need)}>{t(need.kind === 'sound' ? 'Suchen' : 'Erstellen')}</button> : <button type="button" className="text-button" disabled={busy} onClick={() => void choose({ kind: need.kind, needId: need.id })}>{t('Datei wählen')}</button>}
-          {onCreate && <button type="button" className="icon-button" disabled={busy} aria-label={t('Datei für „{0}“ wählen', need.name)} title={t('Datei wählen')} onClick={() => void choose({ kind: need.kind, needId: need.id })}><Upload size={14} aria-hidden /></button>}
+          {onCreate && <button type="button" className="text-button" disabled={busy} onClick={() => create(need)}>{t(need.kind === 'sound' ? 'Suchen' : 'Erstellen')}</button>}
+          {need.kind !== 'map' && (onCreate
+            ? <button type="button" className="icon-button" disabled={busy} aria-label={t('Datei für „{0}“ wählen', need.name)} title={t('Datei wählen')} onClick={() => void choose({ kind: need.kind, needId: need.id })}><Upload size={14} aria-hidden /></button>
+            : <button type="button" className="text-button" disabled={busy} onClick={() => void choose({ kind: need.kind, needId: need.id })}>{t('Datei wählen')}</button>)}
           <button type="button" className="icon-button" aria-pressed={need.wait} disabled={busy} aria-label={`${need.name}: ${waits}`} title={waits} onClick={() => void change({ action: 'changeNeed', needId: need.id, wait: !need.wait })}><Hourglass size={14} aria-hidden /></button>
           <button type="button" className="icon-button" disabled={busy} aria-label={t('„{0}“ wird nicht mehr gebraucht', need.name)} title={t('Wird nicht mehr gebraucht')} onClick={() => void change({ action: 'removeNeed', needId: need.id })}><X size={14} aria-hidden /></button></span>}
       </li>; })}
@@ -88,7 +108,7 @@ function CardMaterial({ projectId, team, host, cardId, title, runs, onCreate, on
       {away.map(({ need, item }) => { const Sign = kindIcons[item.kind], label = `${need.name}: ${t('Dieselbe Datei hier wählen')}`; return <li key={need.id}>
         <Sign size={16} aria-label={t(kindNames[item.kind])} />
         <span><b>{need.name}</b><small>{lies(item)}</small></span>
-        {adds && <button type="button" className="icon-button" disabled={busy} aria-label={label} title={t('Dieselbe Datei hier wählen')} onClick={() => void choose({ creationId: item.id })}><Upload size={14} aria-hidden /></button>}
+        {adds && item.kind !== 'map' && <button type="button" className="icon-button" disabled={busy} aria-label={label} title={t('Dieselbe Datei hier wählen')} onClick={() => void choose({ creationId: item.id })}><Upload size={14} aria-hidden /></button>}
       </li>; })}
       {ready.length > 0 && <li data-ready>
         <Check size={16} aria-hidden />
@@ -111,7 +131,7 @@ function NeedForm({ busy, onAdd, onFile, onCreate, onClose }: { busy: boolean; o
     <div className="card-need-ways">
       <button type="submit" className="primary-button" disabled={busy || !said}>{t('Mache ich selbst')}</button>
       {onCreate && <button type="button" className="secondary-button" disabled={busy || !said} onClick={() => void onCreate(kind, said, wait)}>{t(ways[kind])}</button>}
-      <button type="button" className="secondary-button" disabled={busy} onClick={() => void onFile(kind, said)}>{t('Datei wählen')}</button>
+      {kind !== 'map' && <button type="button" className="secondary-button" disabled={busy} onClick={() => void onFile(kind, said)}>{t('Datei wählen')}</button>}
     </div>
   </form>;
 }

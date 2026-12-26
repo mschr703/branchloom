@@ -2,13 +2,15 @@
 .creation-studio { container: creations / inline-size; padding-block: 16px 32px; font-size: 14px; line-height: 1.5; }
 .creation-columns { display: grid; grid-template-columns: minmax(0, 1fr) 272px; align-items: start; gap: 24px 28px; }
 .creation-work { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
+.creation-stage:has([data-kind='map']) { scroll-margin-block-end: 12px; }
 .creation-studio :is(p, h3) { margin: 0; }
 .creation-studio h3 { font-size: 14px; font-weight: 580; }
 .creation-note { margin: 0; color: var(--muted); font-size: 13px; }
 .creation-words { display: flex; align-items: flex-start; gap: 6px; }
 .creation-words textarea { flex: 1; min-width: 0; }
 .creation-ask .ideas-ask-tools > :is(.primary-button, .secondary-button) { margin-left: auto; }
-.creation-kinds { display: inline-flex; flex: none; padding: 2px; border-radius: 9px; background: var(--surface-2); }
+.creation-ask .ideas-ask-tools { flex-wrap: wrap; }
+.creation-kinds { display: inline-flex; flex-wrap: wrap; max-width: 100%; padding: 2px; border-radius: 9px; background: var(--surface-2); }
 .creation-kinds label { position: relative; display: inline-flex; align-items: center; gap: 6px; min-height: 28px; margin: 0; padding: 0 10px; border-radius: 7px; color: var(--muted); font-size: 13px; cursor: pointer; }
 .creation-kinds input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .creation-kinds label:has(:checked) { background: var(--surface); color: var(--text); box-shadow: 0 0 0 1px var(--border); }
@@ -40,9 +42,9 @@
 .creation-tiles[data-kind='picture'] .creation-tile { padding: 0; aspect-ratio: 3 / 2; overflow: hidden; }
 /* A model stands on its own stage. The small ones at its edge only choose what stands there. */
 .creation-stage { position: relative; }
-.creation-tiles[data-kind='model'] { position: absolute; z-index: 1; top: 12px; left: 12px; grid-template-columns: 76px; gap: 8px; }
-.creation-tiles[data-kind='model'] .creation-tile { padding: 4px; border-radius: 12px; }
-.creation-tiles[data-kind='model'] .creation-kept { top: 3px; right: 3px; width: 18px; height: 18px; }
+.creation-tiles:is([data-kind='model'], [data-kind='map']) { position: absolute; z-index: 1; top: 12px; left: 12px; grid-template-columns: 76px; gap: 8px; }
+.creation-tiles:is([data-kind='model'], [data-kind='map']) .creation-tile { padding: 4px; border-radius: 12px; }
+.creation-tiles:is([data-kind='model'], [data-kind='map']) .creation-kept { top: 3px; right: 3px; width: 18px; height: 18px; }
 .creation-model { position: relative; box-sizing: border-box; height: clamp(280px, 42vh, 460px); overflow: hidden; border: 1px solid var(--border); border-radius: 16px; background: #e8e9e9; }
 :root[data-theme='dark'] .creation-model { background: #323438; }
 .creation-model canvas { display: block; width: 100%; height: 100%; opacity: 0; touch-action: none; cursor: grab; transition: opacity 160ms ease-out; }
@@ -158,6 +160,15 @@ dialog.creation-detail { width: min(760px, calc(100vw - 32px)); max-height: calc
 .card-material > header { display: flex; align-items: center; gap: 10px; min-height: 36px; }
 .card-material strong { flex: none; font-weight: 580; }
 .card-material > header > .icon-button { flex: none; margin-left: auto; }
+.card-material > header > .card-material-policy + .icon-button { margin-left: -6px; }
+.card-material-policy[data-custom] { background: var(--surface-3); color: var(--text); }
+.card-material-rules { min-width: 0; padding: 6px 0 12px; margin: 0; border: 0; }
+.card-material-rules legend { padding: 0; font-weight: 560; }
+.card-material-rules p { margin: 0 0 8px; color: var(--muted); line-height: 1.45; }
+.card-material-rules label { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.9fr); align-items: center; gap: 8px; min-height: 36px; margin: 0; overflow-wrap: anywhere; }
+.card-material-rules label svg { color: var(--muted); }
+.card-material-rules select { min-width: 0; width: 100%; padding: 4px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 6px; font: inherit; }
+.card-material-rules select:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .card-material ul { margin: 0; padding: 0; list-style: none; }
 .card-material-items { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .card-material-items li { position: relative; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 8px; background: var(--surface-2); }
@@ -223,9 +234,13 @@ dialog.creation-detail { width: min(760px, calc(100vw - 32px)); max-height: calc
 }
 @container creations (max-width: 460px) {
   .creation-tiles[data-kind='picture'] { grid-template-columns: minmax(0, 1fr); }
-  .creation-kinds span { display: none; }
+  .creation-kinds label:not(:has(:checked)) span { display: none; }
+  .creation-kinds label { padding-inline: 8px; }
   .creation-model { height: 260px; }
-  .creation-tiles[data-kind='model'] { top: 8px; left: 8px; grid-template-columns: 56px; gap: 6px; }
+  /* Keep the composer, map and actions together below the sticky project tabs. */
+  .creation-work:has(.creation-stage [data-kind='map']) { gap: 12px; }
+  .creation-stage:has([data-kind='map']) .creation-model { height: clamp(200px, 100vh - 558px, 260px); }
+  .creation-tiles:is([data-kind='model'], [data-kind='map']) { top: 8px; left: 8px; grid-template-columns: 56px; gap: 6px; }
 }
 @media (hover: none) { .card-material-off, .card-material-items li .creation-play { opacity: 1; } }
 @media (max-width: 720px) {

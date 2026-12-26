@@ -158,7 +158,7 @@ export function globalInboxItems(store: StudioStore, input: GlobalInboxQuery = {
     FROM (${leftManagerCards}) q JOIN projects p ON p.id = q.project_id
     UNION ALL
     SELECT 'creation:' || made.id, 'creation', 'approval', p.id, p.name, made.id, substr(made.name, 1, 160),
-      CASE made.kind WHEN 'icon' THEN 'Passt dieses Icon?' WHEN 'picture' THEN 'Passt dieses Bild?' WHEN 'sound' THEN 'Passt dieser Sound?' ELSE 'Passt dieses 3D-Modell?' END,
+      CASE made.kind WHEN 'icon' THEN 'Passt dieses Icon?' WHEN 'picture' THEN 'Passt dieses Bild?' WHEN 'sound' THEN 'Passt dieser Sound?' WHEN 'map' THEN 'Passt diese Spielwelt?' ELSE 'Passt dieses 3D-Modell?' END,
       made.created_at, NULL
     FROM creation_checks waits JOIN project_creations made ON made.id = waits.creation_id JOIN projects p ON p.id = made.project_id
     WHERE waits.not_yet IS NULL

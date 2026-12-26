@@ -24,6 +24,8 @@ const ANSWER_LENGTH = 400_000;
 export interface ModelQuestion {
   project: { name: string; rules: string; style: string };
   wish: string;
+  /** A playable-scale layout uses the same validated shapes as an individual prop. */
+  map?: boolean;
   /** The model to go on from, and what the person says about it. With `finer` a rough one is worked out, otherwise only that is different. */
   basis?: { model: string; change: string; finer?: boolean; /** How it looks from two sides. */ picture?: Buffer };
   agent: AgentPreset;
@@ -32,7 +34,7 @@ export interface ModelQuestion {
 }
 
 /** One question to the build agent, without tools and outside of the project. It answers with numbers, and nothing of that is run. */
-export async function askForModels({ project, wish, basis, agent, settings, language }: ModelQuestion, execute: PlannerExecutor = executePlanner): Promise<Built[]> {
+export async function askForModels({ project, wish, basis, agent, settings, language, map }: ModelQuestion, execute: PlannerExecutor = executePlanner): Promise<Built[]> {
   if (!canAdvise(agent)) throw new Error(NO_BUILD_AGENT);
   assertSafeModelContext([{ field: 'Projektname', text: project.name }, { field: 'Designregeln', text: project.rules }, { field: 'Wunsch', text: [wish, basis?.change].filter(Boolean).join('\n') }]);
   const before = basis && modelParts(basis.model), finer = basis?.finer, wanted = basis ? 1 : MODELS_WANTED, most = basis ? PARTS_MOST : PARTS_ROUGH;
@@ -42,6 +44,9 @@ export async function askForModels({ project, wish, basis, agent, settings, lang
     !basis ? `Give exactly ${MODELS_WANTED} rough versions with 5 to ${PARTS_ROUGH} parts each, mirrored ones counted twice. Each is an idea of its own with another silhouette and other proportions, not the same thing in other colours. The first one is what most people would expect. Get the size, the large forms and the main colours right and leave out details, they come later.`
       : finer ? `Give exactly one model: the finished version of the current rough one. Keep its idea, its proportions, its overall size and its front. Now add what makes it look made with care: smaller forms on the large ones, edges and frames, supports, handles, joints, things that lie or hang there, and slight differences between repeated pieces. Use 40 to ${PARTS_MOST - 20} parts, mirrored ones counted twice, fewer when the thing itself is simple.`
         : `Give exactly one model: the current one with the change the person asks for. Keep every part they did not mention just as it is, with the same numbers. At most ${PARTS_MOST} parts, mirrored ones counted twice.`,
+    map && 'Build a game map at player scale. Start with a broad, solid floor, a recognizable arrival point, a destination and a clear route between them. Name these parts. Leave paths at least 6 studs wide and 8 high, without steps higher than 1 stud. Cover the route with walkable surfaces. Use colour and silhouettes to orient the player. No scripts, characters or labels.',
+    map && (!basis ? 'Each version needs a different route and landmark layout. Block out the playable spaces first.'
+      : 'Preserve the playable spaces and the route unless the change asks otherwise. Add detail at the edges, keeping the route clear.'),
     'Space: y points up, the ground is y = 0, the model stands on it around x = 0 and z = 0, and its front looks along +z. One unit is one stud, about 28 cm. A person is 5 studs high, a door 7. When the wish names a place or a map, build its ground and its landmarks in that scale, so that people can walk there.',
     'A part has a shape, a size [x, y, z] before it is turned, and the place of its middle in `at`. '
       + '`block` is a box. `ball` has the same size on all three axes. `cylinder` stands along y, x and z are its width. `wedge` is a box cut from the upper back edge to the lower front edge: full height at its back (−z), nothing at its front (+z). Two wedges back to back make a roof.',
@@ -70,7 +75,9 @@ export async function askForModels({ project, wish, basis, agent, settings, lang
         if (model.length > MODEL_LENGTH) throw new Error('is too long, use fewer parts');
         if (basis?.model === model) throw new Error('is the same as before');
         if ([...good, ...loose].some(other => other.model === model)) continue;
-        (found.length ? loose : good).push({ id: randomUUID(), name: creationLine(String(item.name).slice(0, CREATION_NAME), CREATION_NAME), model });
+        if (map && (parts.length < 3 || !parts.some(part => part.shape === 'block' && Math.min(part.size[0], part.size[2]) >= 6)))
+          throw new Error('needs a floor at least 6 studs wide and deep, an arrival point and a destination');
+        (found.length ? loose : good).push({ id: randomUUID(), name: creationLine(String(item.name).slice(0, CREATION_NAME), CREATION_NAME), model, ...(map && { map: true as const }) });
         if (found.length) problems.push(`model ${index + 1} has parts that touch nothing of the rest: ${found.slice(0, 8).join(', ')}`);
       } catch (reason) { problems.push(`model ${index + 1} ${(reason as Error).message}`); }
     }

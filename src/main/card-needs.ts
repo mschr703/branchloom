@@ -52,7 +52,7 @@ export function changeNeeds(store: Store, projectId: string, change: NeedChange,
       const still = new Set<string>(), hung = db.prepare('SELECT p.id, p.kind, p.name FROM creation_cards l JOIN project_creations p ON p.id = l.creation_id WHERE l.card_id = ?').all(cardId) as { id: string; kind: CreationKind; name: string }[];
       for (const { kind, name: said, place: at } of found) {
         if (!isCreationKind(kind)) throw wrong();
-        const name = safeLine(said, NEED_NAME), place = at === undefined ? null : safeLine(at, NEED_PLACE), known = cardNeeds(store, cardId).find(need => same(need.name, name));
+        const name = safeLine(said, NEED_NAME), place = at === undefined ? null : safeLine(at, NEED_PLACE), known = cardNeeds(store, cardId).find(need => same(need.name, name) && fitsNeed(need.kind, kind));
         if (known) { still.add(known.id); if (place) db.prepare('UPDATE card_needs SET place = ? WHERE id = ?').run(place, known.id); }
         else if (room(cardId)) {
           // It hangs here already and is not in the project yet, for example because its file lies on another device.
@@ -66,12 +66,12 @@ export function changeNeeds(store: Store, projectId: string, change: NeedChange,
       return;
     }
     if (!isCreationId(change.needId)) throw wrong();
-    const saved = db.prepare('SELECT card_id, name FROM card_needs WHERE id = ? AND project_id = ?').get(change.needId, projectId) as Pick<Row, 'card_id' | 'name'> | undefined;
+    const saved = db.prepare('SELECT card_id, kind, name FROM card_needs WHERE id = ? AND project_id = ?').get(change.needId, projectId) as Pick<Row, 'card_id' | 'kind' | 'name'> | undefined;
     if (change.action === 'addNeed') {
       if (!isCreationKind(change.kind) || typeof change.wait !== 'boolean') throw wrong();
       const name = safeLine(change.name, NEED_NAME);
       // An answer that got lost is asked for once more.
-      if (saved?.card_id === change.cardId && saved.name === name) return;
+      if (saved?.card_id === change.cardId && saved.kind === change.kind && saved.name === name) return;
       if (db.prepare('SELECT 1 FROM card_needs WHERE id = ?').get(change.needId)) throw wrong();
       openCard(change.cardId);
       if (!room(change.cardId)) throw new Error(NEEDS_FULL);

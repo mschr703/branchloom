@@ -4,10 +4,10 @@ import type { StyleScope } from './project-style';
 import { isRobloxSound } from './roblox-sound';
 import type { AdvisoryUsage } from './usage';
 
-/** Icons are drawings that an agent can make. The others are files that somebody made, a sound at Roblox, or a model that an agent built. */
-export const creationKinds = ['icon', 'picture', 'sound', 'model'] as const;
+/** Maps are game worlds built from parts. Only models can also come from a 3D file. */
+export const creationKinds = ['icon', 'picture', 'sound', 'model', 'map'] as const;
 export type CreationKind = typeof creationKinds[number];
-export type FileKind = Exclude<CreationKind, 'icon'>;
+export type FileKind = Exclude<CreationKind, 'icon' | 'map'>;
 /** What such a file may end with. Programs and archives are not among them. */
 export const creationEndings: Record<FileKind, readonly string[]> = {
   picture: ['png', 'jpg', 'jpeg', 'webp'], sound: ['mp3', 'ogg', 'wav', 'flac'], model: ['glb', 'fbx', 'obj', 'rbxm', 'rbxmx', 'blend'],
@@ -38,15 +38,15 @@ export const CREATION_BACK = 300;
 
 export type CreationScope = StyleScope;
 /** `id` is the name it keeps when the person puts it into the collection. */
-export interface Drawing { id: string; name: string; svg: string; file?: undefined; model?: undefined }
+export interface Drawing { id: string; name: string; svg: string; file?: undefined; model?: undefined; map?: undefined }
 /** A picture that an agent made. Its file lies on this device. */
-export interface Painting { id: string; name: string; file: CreationFile; svg?: undefined; model?: undefined }
-/** A model that an agent built, as the text of its parts. */
-export interface Built { id: string; name: string; model: string; svg?: undefined; file?: undefined }
+export interface Painting { id: string; name: string; file: CreationFile; svg?: undefined; model?: undefined; map?: undefined }
+/** A model or map that an agent built, as the text of its parts. */
+export interface Built { id: string; name: string; model: string; map?: true; svg?: undefined; file?: undefined }
 export type Suggestion = Drawing | Painting | Built;
 /** What an agent can make from a few words. */
 export type MadeKind = Exclude<CreationKind, 'sound'>;
-export const madeKind = ({ svg, model }: Suggestion): MadeKind => svg !== undefined ? 'icon' : model !== undefined ? 'model' : 'picture';
+export const madeKind = ({ svg, model, map }: Suggestion): MadeKind => svg !== undefined ? 'icon' : model === undefined ? 'picture' : map === true ? 'map' : 'model';
 /** One answer of the agent. It stays on the device of the person who asked. */
 export interface CreationRound {
   id: string;
@@ -71,7 +71,7 @@ export interface Creation {
   file?: CreationFile;
   /** The number of a sound that stays at Roblox, instead of a file. */
   roblox?: string;
-  /** A model that an agent built, instead of a file. */
+  /** A model or map that an agent built from parts. */
   built?: true;
   /** The text of its parts. Missing while the team server could not send it. */
   model?: string;
@@ -133,7 +133,7 @@ export interface CreationsView {
   failure?: string;
 }
 type Kept = { action: 'keepCreation'; creationId: string; name: string; /** The version that somebody gave back and that this one replaces, on its cards as well. */ instead?: string }
-  & ({ kind: 'icon'; svg: string } | { kind: FileKind; file: CreationFile } | { kind: 'model'; model: string } | { kind: 'sound'; roblox: string });
+  & ({ kind: 'icon'; svg: string } | { kind: FileKind; file: CreationFile } | { kind: 'model' | 'map'; model: string } | { kind: 'sound'; roblox: string });
 export type CreationChange =
   | Kept
   | { action: 'renameCreation'; creationId: string; name: string }
@@ -146,7 +146,11 @@ export type NeedChange =
   | { action: 'removeNeed'; needId: string }
   /** After a run: the placeholders it left, and what it has put in. */
   | { action: 'reportNeeds'; cardId: string; found: FoundNeed[]; built: BuiltNeed[] };
+/** A missing override follows the current project rule. It only changes the agent's instructions. */
+export type CardCheckOverrides = Partial<Record<CreationKind, boolean>>;
+type CardCheckChange = { action: 'setCardCheck'; kind: CreationKind; on: boolean | null };
 export type CheckChange =
+  | (CardCheckChange & { cardId: string })
   /** Only the owner. `people` are the members who may say that something fits. */
   | { action: 'setChecks'; kinds: CreationKind[]; people: string[] }
   | { action: 'passCreation'; creationId: string }
@@ -165,15 +169,17 @@ export type CreationCall = CreationScope & (
   /** With a card it hangs there right away, with a need it is what was missing. */
   | { action: 'addSound'; link: string; name?: string; cardId?: string; needId?: string }
   | Exclude<CreationChange, { action: 'keepCreation' }>
-  | CheckChange);
+  | Exclude<CheckChange, { action: 'setCardCheck' }>);
 export type CardMaterialChange = { action: 'hangCreation'; creationId: string; on: boolean; needId?: string } | { action: 'addNeed'; kind: CreationKind; name: string; wait: boolean }
-  | Extract<NeedChange, { action: 'changeNeed' | 'removeNeed' }> | Extract<CheckChange, { action: 'passCreation' }>;
+  | Extract<NeedChange, { action: 'changeNeed' | 'removeNeed' }> | Extract<CheckChange, { action: 'passCreation' }> | CardCheckChange;
 export type CardCreationsCall = CreationScope & { cardId: string; change?: CardMaterialChange };
 export interface CardCreations {
   /** Whether this person may change what the agent of this card gets. */
   may: boolean;
   /** Whether this person can say that something fits. */
   passes?: true;
+  /** Only the owner can change which kinds the agent leaves to people on this card. */
+  cardChecks?: { project: CreationKind[]; overrides: CardCheckOverrides; editable: boolean };
   /** The team server cannot do this yet. */
   unsupported?: true;
   items: Omit<Creation, 'cards' | 'mine'>[];
@@ -186,21 +192,23 @@ export type CreationFileCall = CreationScope & { creationId: string; format: Cre
 /** The person chooses a file. With a card it hangs there right away, with a need it is what was missing. `creationId` puts the same file on this device as well. */
 export type AddCreationFileCall = CreationScope & { kind?: CreationKind; name?: string; cardId?: string; needId?: string; creationId?: string };
 
-/** The drawing of an icon or the parts of a model. */
+/** The drawing of an icon or the parts of a model or map. */
 export type Drawn = { id: string; svg: string; model?: undefined } | { id: string; model: string; svg?: undefined };
 /** What a team server says about the collection of a project. */
 export interface SharedCreations {
   may: boolean;
   items: Creation[];
-  /** The drawings and models that were asked for by name. */
+  /** The drawings, models and maps that were asked for by name. */
   pictures: Drawn[];
   /** Both unknown to an older server. */
   needs?: CardNeed[];
   checks?: CreationChecks;
+  /** Only returned for the requested card by servers that understand the setting. */
+  cardChecks?: { cardId: string; overrides: CardCheckOverrides; editable: boolean };
 }
-export type TeamCreationsRequest = { projectId: string; workspaceId: string; expectedMemberId: string } & (CreationChange | NeedChange | CheckChange | { action: 'creations'; pictures: string[] });
+export type TeamCreationsRequest = { projectId: string; workspaceId: string; expectedMemberId: string; checksFor?: string } & (CreationChange | NeedChange | CheckChange | { action: 'creations'; pictures: string[] });
 export const needActions = ['addNeed', 'changeNeed', 'removeNeed', 'reportNeeds'] as const;
-export const checkActions = ['setChecks', 'passCreation', 'returnCreation'] as const;
+export const checkActions = ['setChecks', 'setCardCheck', 'passCreation', 'returnCreation'] as const;
 export const creationActions = ['creations', 'keepCreation', 'renameCreation', 'removeCreation', 'hangCreation', ...needActions, ...checkActions] as const;
 
 export const CREATION_GONE = 'Das gibt es in der Sammlung nicht mehr.';
@@ -247,8 +255,9 @@ export function checkedFile(value: unknown, kind: FileKind): CreationFile {
 }
 
 /** What the list says about something that is no drawing. */
-export function checkedSource({ kind, file, roblox, built }: { kind: FileKind; file?: unknown; roblox?: unknown; built?: unknown }): Pick<Creation, 'file' | 'roblox' | 'built'> {
-  if (built === true && kind === 'model') return { built };
+export function checkedSource({ kind, file, roblox, built }: { kind: FileKind | 'map'; file?: unknown; roblox?: unknown; built?: unknown }): Pick<Creation, 'file' | 'roblox' | 'built'> {
+  if (built === true && (kind === 'model' || kind === 'map') && file === undefined && roblox === undefined) return { built };
+  if (kind === 'map' || built !== undefined) throw wrong();
   if (roblox === undefined) return { file: checkedFile(file, kind) };
   if (kind !== 'sound' || !isRobloxSound(roblox)) throw wrong();
   return { roblox };
@@ -271,16 +280,31 @@ function checkedChecks(value: unknown): CreationChecks {
   }) }) };
 }
 
+function checkedCardChecks(value: unknown): NonNullable<SharedCreations['cardChecks']> {
+  const { cardId, overrides, editable } = (value ?? {}) as Partial<NonNullable<SharedCreations['cardChecks']>>;
+  if (!isCreationId(cardId) || typeof editable !== 'boolean' || !overrides || typeof overrides !== 'object' || Array.isArray(overrides)) throw wrong();
+  const result: CardCheckOverrides = {};
+  for (const [kind, on] of Object.entries(overrides)) {
+    if (!isCreationKind(kind) || typeof on !== 'boolean') throw wrong();
+    result[kind] = on;
+  }
+  return { cardId, overrides: result, editable };
+}
+
 /** The answer of a team server is read as strictly as a drawing by an agent. */
 export function checkedCreations(value: unknown): SharedCreations {
-  const { may, items, pictures, needs, checks } = (value ?? {}) as Partial<SharedCreations>;
+  const { may, items, pictures, needs, checks, cardChecks } = (value ?? {}) as Partial<SharedCreations>;
   if (needs !== undefined && (!Array.isArray(needs) || needs.length > NEEDS_MOST) || typeof may !== 'boolean' || !Array.isArray(items) || items.length > CREATIONS_MOST || !Array.isArray(pictures) || pictures.length > CREATIONS_AT_ONCE) throw wrong();
   return { may, items: items.map(item => {
     if (!item || !isCreationId(item.id) || !isCreationKind(item.kind) || typeof item.mine !== 'boolean' || !Array.isArray(item.cards) || item.cards.length > CREATION_LINKS || !item.cards.every(isCreationId)
       || item.by !== undefined && (typeof item.by !== 'string' || item.by.length > 200)) throw wrong();
-    return { id: item.id, kind: item.kind, name: creationLine(item.name, CREATION_NAME), cards: item.cards, ...(item.kind !== 'icon' && checkedSource(item as Creation & { kind: FileKind })), ...(item.by && { by: item.by }), ...(item.waits === true && { waits: true as const, ...(item.notYet !== undefined && { notYet: backWords(item.notYet) }) }), mine: item.mine };
+    if (item.waits !== undefined && typeof item.waits !== 'boolean') throw wrong();
+    return { id: item.id, kind: item.kind, name: creationLine(item.name, CREATION_NAME), cards: item.cards, ...(item.kind !== 'icon' && checkedSource({ ...item, kind: item.kind })), ...(item.by && { by: item.by }), ...(item.waits === true && { waits: true as const, ...(item.notYet !== undefined && { notYet: backWords(item.notYet) }) }), mine: item.mine };
   }), pictures: pictures.map(picture => {
     if (!isCreationId(picture?.id)) throw wrong();
+    const item = items.find(({ id }) => id === picture.id);
+    if (picture.model === undefined ? item?.kind !== 'icon' : !item?.built || picture.svg !== undefined) throw wrong();
     try { return picture.model === undefined ? { id: picture.id, svg: readIcon(picture.svg) } : { id: picture.id, model: blockModel(picture.model) }; } catch { throw wrong(); }
-  }), ...(needs && { needs: needs.map(checkedNeed) }), ...(checks !== undefined && { checks: checkedChecks(checks) }) };
+  }), ...(needs && { needs: needs.map(checkedNeed) }), ...(checks !== undefined && { checks: checkedChecks(checks) }),
+  ...(cardChecks !== undefined && { cardChecks: checkedCardChecks(cardChecks) }) };
 }

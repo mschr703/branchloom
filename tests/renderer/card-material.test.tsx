@@ -388,7 +388,7 @@ it('lets the owner choose what people look at first', async () => {
   expect(switches()).toEqual([]);
   await act(async () => { (line() as HTMLButtonElement).click(); });
   expect(line().getAttribute('aria-expanded')).toBe('true');
-  expect(switches()).toEqual([['Icons', 'false'], ['Bilder', 'false'], ['Sounds', 'false'], ['3D-Modelle', 'false']]);
+  expect(switches()).toEqual([['Icons', 'false'], ['Bilder', 'false'], ['Sounds', 'false'], ['3D-Modelle', 'false'], ['Spielwelten', 'false']]);
   // Alone there is nobody else to ask.
   expect([node.querySelector('.creation-checks [type="checkbox"]'), node.textContent!.includes('Was andere aufnehmen')]).toEqual([null, false]);
   await press('3D-Modelle');

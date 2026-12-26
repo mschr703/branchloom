@@ -5,8 +5,9 @@ import { fileEnding, type Creation, type CreationScope } from '../shared/creatio
 
 type Shown = Pick<Creation, 'id' | 'kind' | 'here' | 'name' | 'model' | 'file'>;
 type Model = Pick<Creation, 'id' | 'name' | 'model'>;
-/** A model that can be turned around: one that an agent built, or a file in the one format every program reads. */
-export const showsModel = ({ kind, model, file, here }: Pick<Creation, 'kind' | 'model' | 'file' | 'here'>): boolean => kind === 'model' && (model !== undefined || Boolean(here && file && fileEnding(file.file) === 'glb'));
+/** Built worlds and models can be turned around. Only models can also come from a local GLB file. */
+export const showsModel = ({ kind, model, file, here }: Pick<Creation, 'kind' | 'model' | 'file' | 'here'>): boolean =>
+  kind === 'map' ? model !== undefined : kind === 'model' && (model !== undefined || Boolean(here && file && fileEnding(file.file) === 'glb'));
 /** Half from the front, and the same from behind. */
 const FRONT = .56, BACK = FRONT + Math.PI, MODEL_SIDE = 512;
 const SIDE = 640, KEPT = 120;
@@ -40,7 +41,7 @@ export async function modelLook(scope: CreationScope, model: Model): Promise<Uin
 }
 
 async function picturedFile(scope: CreationScope, { id, kind, name, model }: Omit<Shown, 'here'>): Promise<Blob | null> {
-  if (kind === 'model') { const bytes = await modelBytes(scope, { id, name, model }); return bytes && photograph(bytes, [FRONT]); }
+  if (kind === 'model' || kind === 'map') { const bytes = await modelBytes(scope, { id, name, model }); return bytes && photograph(bytes, [FRONT]); }
   const found = await window.studio.creationContent({ ...scope, creationId: id });
   return found && small(new Blob([found.bytes as Uint8Array<ArrayBuffer>], { type: found.type }));
 }

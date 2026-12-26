@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import { BACK_SECRET, backWords, CREATION_GONE, CREATION_PASSED, isCreationId, isCreationKind, type CheckChange, type CreationChecks, type CreationKind } from '../shared/creations';
+import { BACK_SECRET, backWords, CREATION_CARD_GONE, CREATION_GONE, CREATION_PASSED, isCreationId, isCreationKind, type CardCheckOverrides, type CheckChange, type CreationChecks, type CreationKind } from '../shared/creations';
 import type { StudioStore } from './store';
 import { containsKnownCredential } from './team-member-content-scan';
 
@@ -10,6 +10,7 @@ const PEOPLE = 100, wrong = () => new Error('Ungültige Sammlung.');
 /** Which kinds people look at before an agent may use them, and what still waits for that look. In a team its server keeps both. */
 export function installCreationChecks(db: Database.Database): void {
   db.exec(`CREATE TABLE IF NOT EXISTS creation_rules (project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE, kinds TEXT NOT NULL, people TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS card_creation_rules (card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE, kind TEXT NOT NULL, use_placeholder INTEGER NOT NULL CHECK (use_placeholder IN (0, 1)), PRIMARY KEY (card_id, kind));
   CREATE TABLE IF NOT EXISTS creation_checks (creation_id TEXT PRIMARY KEY REFERENCES project_creations(id) ON DELETE CASCADE, not_yet TEXT)`);
   if (!(db.pragma('table_info(creation_checks)') as { name: string }[]).some(({ name }) => name === 'not_yet')) db.exec('ALTER TABLE creation_checks ADD COLUMN not_yet TEXT');
 }
@@ -19,6 +20,19 @@ function rule({ db }: Store, projectId: string): Rule {
   return row ? { kinds: JSON.parse(row.kinds), people: JSON.parse(row.people) } : { kinds: [], people: [] };
 }
 export const checkedKinds = (store: Store, projectId: string): CreationKind[] => rule(store, projectId).kinds;
+
+function requireCard({ db }: Store, projectId: string, cardId: string): void {
+  if (!isCreationId(cardId) || !db.prepare('SELECT 1 FROM cards WHERE id = ? AND project_id = ? AND archived_at IS NULL').get(cardId, projectId)) throw new Error(CREATION_CARD_GONE);
+}
+
+/** Card rules only guide the agent. Approval still belongs to the project and the item. */
+export function cardCheckOverrides(store: Store, projectId: string, cardId: string): CardCheckOverrides {
+  requireCard(store, projectId, cardId);
+  const overrides: CardCheckOverrides = {};
+  for (const { kind, use_placeholder } of store.db.prepare('SELECT kind, use_placeholder FROM card_creation_rules WHERE card_id = ?').all(cardId) as { kind: string; use_placeholder: number }[])
+    if (isCreationKind(kind)) overrides[kind] = use_placeholder === 1;
+  return overrides;
+}
 
 /** The owner, and whoever the owner allows it. Without a member it is the person at this device, and the project is theirs. */
 export const mayPass = (store: Store, projectId: string, memberId: string | null): boolean => memberId === null
@@ -31,6 +45,14 @@ export function askForCheck(store: Store, projectId: string, { id, kind }: { id:
 
 export function changeChecks({ db }: Store, projectId: string, change: CheckChange): void {
   db.transaction(() => {
+    if (change.action === 'setCardCheck') {
+      const { cardId, kind, on } = change;
+      requireCard({ db }, projectId, cardId);
+      if (!isCreationKind(kind) || on !== null && typeof on !== 'boolean') throw wrong();
+      if (on === null) db.prepare('DELETE FROM card_creation_rules WHERE card_id = ? AND kind = ?').run(cardId, kind);
+      else db.prepare('INSERT INTO card_creation_rules (card_id, kind, use_placeholder) VALUES (?, ?, ?) ON CONFLICT(card_id, kind) DO UPDATE SET use_placeholder = excluded.use_placeholder').run(cardId, kind, Number(on));
+      return;
+    }
     if (change.action !== 'setChecks') {
       if (!isCreationId(change.creationId)) throw wrong();
       if (!db.prepare('SELECT 1 FROM project_creations WHERE id = ? AND project_id = ?').get(change.creationId, projectId)) throw new Error(CREATION_GONE);
@@ -51,8 +73,8 @@ export function changeChecks({ db }: Store, projectId: string, change: CheckChan
 }
 
 /** Somebody looked and said "not yet", and nobody has agreed since. */
-export const wasReturned = ({ db }: Store, projectId: string, creationId: string): boolean =>
-  Boolean(db.prepare('SELECT 1 FROM creation_checks w JOIN project_creations p ON p.id = w.creation_id WHERE p.id = ? AND p.project_id = ? AND w.not_yet IS NOT NULL').get(creationId, projectId));
+export const returnedKind = ({ db }: Store, projectId: string, creationId: string): CreationKind | undefined =>
+  db.prepare('SELECT p.kind FROM creation_checks w JOIN project_creations p ON p.id = w.creation_id WHERE p.id = ? AND p.project_id = ? AND w.not_yet IS NOT NULL').pluck().get(creationId, projectId) as CreationKind | undefined;
 
 /** What nobody has looked at yet. Whatever was given back is up to its maker again. */
 export const uncheckedCreations = ({ db }: Store, projectId: string): number =>

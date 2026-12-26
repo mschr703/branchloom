@@ -9,7 +9,7 @@ Icons kann ein Agent für dich zeichnen, vier Vorschläge auf einmal. Das geht m
 An der Karte steht die Zeile **Material**. Mit dem Plus sagst du, was gebraucht wird, zum Beispiel ein Sound „Explosion“:
 
 - **Mache ich selbst** merkt es unter **Fehlt noch** vor.
-- **Zeichnen lassen** bei Icons, **Malen lassen** bei Bildern, **Bauen lassen** bei 3D-Modellen und **Bei Roblox suchen** bei Sounds führen zu **Design**, **Erstellen**. Was du dort auswählst, hängst du mit einem Klick an die Karte.
+- **Zeichnen lassen** bei Icons, **Malen lassen** bei Bildern, **Bauen lassen** bei 3D-Modellen und Spielwelten und **Bei Roblox suchen** bei Sounds führen zu **Design**, **Erstellen**. Was du dort auswählst, hängst du mit einem Klick an die Karte.
 - **Datei wählen** nimmt eine Datei von deinem Computer.
 
 Der Agent darf trotzdem anfangen. Er baut einen einfachen Platzhalter ein und nennt am Ende die Stelle. Sie steht dann an der Karte. Soll er lieber warten, wähle **Agent wartet, bis es da ist** oder klicke später auf die Sanduhr. Solange startet die Karte nicht, auch nicht aus der Warteschlange.
@@ -64,6 +64,16 @@ Der Agent beschreibt nur Formen, Maße und Farben. Daraus baut Branchloom die Da
 
 Texturen, Schrift, runde organische Formen, Knochen und Animationen gehen so nicht. Dafür nimmst du ein 3D-Programm und fügst die fertige Datei mit dem Plus hinzu.
 
+## Eine Spielwelt entwerfen
+
+Wähle **Design → Erstellen → Spielwelt**. Beschreibe den Start, das Ziel und den Weg dazwischen. Ein Beispiel wäre „Vom Hafen führen zwei Wege zu einem Leuchtturm. Auf einem Weg liegt eine Brücke.“ Der für 3D-Modelle gewählte Bauagent entwirft zunächst mehrere Anordnungen aus einfachen Blöcken.
+
+1. Wähle eine Variante und drehe die Vorschau. Mit **Ausarbeiten** ergänzt der Agent Details. Mit **Nachbessern** kannst du einzelne Wünsche ergänzen.
+2. Nimm die gewünschte Fassung in die Sammlung oder hänge sie direkt an die Karte, die eine Spielwelt braucht. Eine Spielwelt und ein einzelnes Modell haben getrennte Platzhalter und Prüfregeln.
+3. Für Roblox Studio exportierst du **RBXMX**, für andere Werkzeuge **GLB**. Der Entwurf enthält Geometrie. Teste in der Spielumgebung, ob sich die Wege tatsächlich begehen lassen. Beim Entwerfen wird kein Spiel in Studio verändert.
+
+Aktualisiert in einem Team zuerst den Teamdienst und die Apps aller Beteiligten. Ältere Versionen erkennen Spielwelten und deren Prüfregeln noch nicht. Eigene GLB-Dateien fügst du weiterhin als 3D-Modell hinzu.
+
 ## Einen Sound bei Roblox finden
 
 Der Creator Store von Roblox hat viele freie Geräusche und Musikstücke. Sie sind für Roblox-Spiele gedacht. Für alles andere nimm eine eigene Datei.
@@ -93,9 +103,11 @@ Ein Klick öffnet einen Eintrag. Dort änderst du den Namen, hängst ihn an Kart
 
 ## Immer erst prüfen
 
-Manches sollen Agenten auf Karten gar nicht erst selbst machen. Unter **Erstellen** stellst du bei **Immer erst prüfen** für Icons, Bilder, Sounds und 3D-Modelle einzeln ein, dass sie von Menschen kommen. Am Anfang ist alles aus.
+Manches sollen Agenten auf Karten gar nicht erst selbst machen. Unter **Erstellen** stellst du bei **Immer erst prüfen** für Icons, Bilder, Sounds, 3D-Modelle und Spielwelten einzeln ein, dass sie von Menschen kommen. Am Anfang ist alles aus.
 
-Ist eine Art eingeschaltet, sagt der Startauftrag jeder Karte dem Agenten, dass er davon nichts selbst macht, holt oder ändert. Er baut einen Platzhalter ein und nennt, was fehlt. Das ist eine Anweisung an den Agenten, keine Sperre.
+Ist eine Art eingeschaltet, sagt der Startauftrag dem Agenten, dass er davon nichts selbst macht, holt oder ändert. Er baut einen Platzhalter ein und nennt, was fehlt. Die Anweisung wirkt über den Materialabschnitt im Startauftrag.
+
+Für eine einzelne Aufgabe kannst du an der Karte unter **Material → Platzhalter für diese Karte** den Auftrag ändern. **Projekt** übernimmt auch spätere Änderungen der Projektregel. **Nur Platzhalter** reserviert die Arbeit für dich. **Agent entscheidet** überlässt die Auswahl dem Agenten im Rahmen seiner Rechte. Die Wahl gilt ab dem nächsten Start. Im Team kann nur der Owner sie ändern. Bei älteren Teamservern fehlt dieser Schalter. Die Freigabe von Material in der Sammlung bleibt in allen drei Fällen bestehen.
 
 Im Team stellt das nur der Owner ein. Er bestimmt auch, wer außer ihm **Passt** sagen darf. Nimmt jemand anderes etwas von dieser Art auf, steht es unter **Zu prüfen**, und an der Karte steht **Wartet auf „Passt“**. Ein Agent bekommt es erst nach dem **Passt**. Bis dahin gilt es als fehlend, und eine Karte, deren Agent darauf warten soll, startet nicht.
 

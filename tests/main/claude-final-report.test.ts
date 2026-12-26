@@ -94,7 +94,7 @@ describe('the report of Claude Code in a run nobody watches', () => {
     changeCreations(f.store, f.project.id, { action: 'keepCreation', creationId, kind: 'icon', name: 'Goldmünze', svg: '<svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="28"/></svg>' });
     changeCreations(f.store, f.project.id, { action: 'hangCreation', creationId, cardId: f.card.id, on: true, needId });
     const { text } = f.runner.previewStart(f.input);
-    for (const words of ['- icon “Goldmünze”: ', '\nMissing: icon, picture, sound or model | ']) expect(text).toContain(words);
+    for (const words of ['- icon “Goldmünze”: ', '\nMissing: icon, picture, sound, model or map | ']) expect(text).toContain(words);
     expect(f.runner.previewStart({ ...f.input, mode: 'interactive' }).text).not.toContain('Missing:');
     // Left out for this start the icon cannot be in the project afterwards.
     f.runner.start({ ...f.input, leaveOut: ['creations'] });
@@ -118,7 +118,7 @@ describe('the report of Claude Code in a run nobody watches', () => {
     changeCreations(f.store, f.project.id, { action: 'keepCreation', creationId, kind: 'icon', name: 'Goldmünze', svg: '<svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="28"/></svg>' });
     changeCreations(f.store, f.project.id, { action: 'hangCreation', creationId, cardId: f.card.id, on: true });
     const { text } = f.runner.previewStart(f.input);
-    for (const words of ['\nMissing: icon, picture, sound or model | ', '\nProof\n']) expect(text).toContain(words);
+    for (const words of ['\nMissing: icon, picture, sound, model or map | ', '\nProof\n']) expect(text).toContain(words);
     await f.run();
     expect(cardProof(f.store, f.card.id)?.points).toMatchObject([{ text: 'The beds know their day' }, { text: 'Empty beds stay empty', state: 'open', words: 'nobody tried it' }]);
     expect(cardNeeds(f.store, f.card.id)).toMatchObject([{ kind: 'sound', name: 'Explosion', reported: true, place: 'src/boss.ts' }]);

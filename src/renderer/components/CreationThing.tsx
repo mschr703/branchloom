@@ -1,4 +1,4 @@
-import { AudioLines, Box, Headphones, Image, Pause, Play, Shapes, type LucideIcon } from 'lucide-react';
+import { AudioLines, Box, Headphones, Image, Map as MapIcon, Pause, Play, Shapes, type LucideIcon } from 'lucide-react';
 import type { Creation, CreationKind, CreationScope } from '../../shared/creations';
 import { creationPhrases } from '../creations-language';
 import { useCreationPicture, useCreationSound } from '../creation-media';
@@ -6,8 +6,8 @@ import './creations.css';
 
 /** Only ever as a picture. Inside of the page a drawing could do more. */
 export const DrawingImage = ({ svg, name }: { svg: string; name: string }) => <img src={`data:image/svg+xml,${encodeURIComponent(svg)}`} alt={name} draggable={false} />;
-export const kindIcons: Record<CreationKind, LucideIcon> = { icon: Shapes, picture: Image, sound: AudioLines, model: Box };
-export const kindNames = { icon: 'Icon', picture: 'Bild', sound: 'Sound', model: '3D-Modell' } as const satisfies Record<CreationKind, string>;
+export const kindIcons: Record<CreationKind, LucideIcon> = { icon: Shapes, picture: Image, sound: AudioLines, model: Box, map: MapIcon };
+export const kindNames = { icon: 'Icon', picture: 'Bild', sound: 'Sound', model: '3D-Modell', map: 'Spielwelt' } as const satisfies Record<CreationKind, string>;
 
 type Thing = Pick<Creation, 'id' | 'kind' | 'name' | 'svg' | 'here' | 'roblox' | 'file' | 'built' | 'model'>;
 /** What it looks like, or a sign for its kind while there is nothing to see. */

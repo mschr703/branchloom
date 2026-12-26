@@ -23,6 +23,7 @@ const entryText = phraseBook({
   'Passt dieses Bild?': ['Does this picture fit?', 'Cette image convient-elle ?', '这张图片合适吗？', 'Подходит ли это изображение?'],
   'Passt dieser Sound?': ['Does this sound fit?', 'Ce son convient-il ?', '这个音效合适吗？', 'Подходит ли этот звук?'],
   'Passt dieses 3D-Modell?': ['Does this 3D model fit?', 'Ce modèle 3D convient-il ?', '这个 3D 模型合适吗？', 'Подходит ли эта 3D-модель?'],
+  'Passt diese Spielwelt?': ['Does this map fit?', 'Cette carte convient-elle ?', '这张地图合适吗？', 'Подходит ли эта карта?'],
   // A check in the browser
   'Browser-QA · Fehler: {0}': ['Browser QA · Error: {0}', 'Test du navigateur · Erreur : {0}', '浏览器测试 · 错误：{0}', 'Проверка в браузере · Ошибка: {0}'],
   'Browser-QA · Abbruch: {0}': ['Browser QA · Stopped: {0}', 'Test du navigateur · Interrompu : {0}', '浏览器测试 · 已中止：{0}', 'Проверка в браузере · Прервана: {0}'],

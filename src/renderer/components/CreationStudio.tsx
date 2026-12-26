@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { Check, ChevronLeft, ChevronRight, Download, Hammer, Pencil, Plus, Search, Trash2, Upload, X, type LucideIcon } from 'lucide-react';
 import { isRough } from '../../shared/block-model';
-import { CREATION_WORDS, creationKinds, ICONS_WANTED, madeKind, MODELS_WANTED, PICTURES_WANTED, type CardNeed, type Creation, type CreationCall, type CreationKind, type CreationScope, type MadeKind, type Suggestion } from '../../shared/creations';
+import { CREATION_WORDS, creationKinds, fitsNeed, ICONS_WANTED, madeKind, MODELS_WANTED, PICTURES_WANTED, type CardNeed, type Creation, type CreationCall, type CreationKind, type CreationScope, type MadeKind, type Suggestion } from '../../shared/creations';
 import type { AgentPreset } from '../../shared/types';
 import { aimCreation, useCreationAim } from '../creation-aim';
 import { modelLook } from '../creation-media';
@@ -24,28 +24,30 @@ interface Props { scope: CreationScope; /** The team that works on this project 
 export function CreationStudio(props: Props) { return <Studio key={JSON.stringify(props.scope)} {...props} />; }
 
 const NEEDS_SHOWN = 5;
-const makers = { icon: Pencil, picture: Pencil, sound: Search, model: Hammer } as const satisfies Record<CreationKind, LucideIcon>;
-const WANTED = { icon: ICONS_WANTED, picture: PICTURES_WANTED, model: MODELS_WANTED } as const satisfies Record<MadeKind, number>;
+const makers = { icon: Pencil, picture: Pencil, sound: Search, model: Hammer, map: Hammer } as const satisfies Record<CreationKind, LucideIcon>;
+const WANTED = { icon: ICONS_WANTED, picture: PICTURES_WANTED, model: MODELS_WANTED, map: MODELS_WANTED } as const satisfies Record<MadeKind, number>;
 /** Who makes it. Each choice of an agent is one of its own. */
-const ROLES = { icon: 'create', picture: 'picture', model: 'build' } as const satisfies Record<MadeKind, string>;
+const ROLES = { icon: 'create', picture: 'picture', model: 'build', map: 'build' } as const satisfies Record<MadeKind, string>;
 /** What is said about the things there are suggestions for. */
 const says = {
   icon: { question: 'Welches Icon brauchst du?', example: 'Welches Icon brauchst du? Zum Beispiel: Münze, golden', start: 'Icons zeichnen', ask: 'Zeichnen lassen', askFor: '„{0}“ zeichnen lassen' },
   picture: { question: 'Welches Bild brauchst du?', example: 'Welches Bild brauchst du? Zum Beispiel: Hafen am Abend', start: 'Bilder malen', ask: 'Malen lassen', askFor: '„{0}“ malen lassen' },
   sound: { question: 'Welchen Sound brauchst du?', example: 'Welchen Sound brauchst du? Zum Beispiel: Explosion', start: 'Bei Roblox suchen', ask: 'Bei Roblox suchen', askFor: '„{0}“ bei Roblox suchen' },
   model: { question: 'Welches 3D-Modell brauchst du?', example: 'Welches 3D-Modell brauchst du? Zum Beispiel: Marktstand aus Holz', start: 'Modelle bauen', ask: 'Bauen lassen', askFor: '„{0}“ bauen lassen' },
+  map: { question: 'Wie soll die Spielwelt aussehen?', example: 'Insel mit Hafen, zwei Wegen zum Leuchtturm und einer Brücke', start: 'Spielwelt entwerfen', ask: 'Bauen lassen', askFor: '„{0}“ bauen lassen' },
 } as const satisfies Record<CreationKind, object>;
 /** An agent makes these, and can go on from one of them. */
 const makes = {
   icon: { change: 'Was soll daran anders sein? Zum Beispiel: dickerer Rand', making: 'Der Agent zeichnet: {0}', changing: 'Der Agent bessert nach: {0}' },
   picture: { change: 'Was soll daran anders sein? Zum Beispiel: mehr Nebel', making: 'Codex malt, das dauert ein paar Minuten: {0}', changing: 'Codex ändert das Bild, das dauert ein paar Minuten: {0}' },
   model: { change: 'Was soll daran anders sein? Zum Beispiel: höheres Dach', making: 'Der Agent baut, das dauert ein paar Minuten: {0}', changing: 'Der Agent baut um, das dauert ein paar Minuten: {0}' },
+  map: { change: 'Was soll sich ändern? Zum Beispiel die Brücke verbreitern', making: 'Der Agent entwirft die Spielwelt für „{0}“.', changing: 'Der Agent baut um, das dauert ein paar Minuten: {0}' },
 } as const satisfies Record<MadeKind, object>;
 function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
   const t = creationPhrases.useText(), creations = useCreations(scope, host), { view, error, busy, asking, run } = creations;
   const [words, setWords] = useState(''), [change, setChange] = useState(''), [link, setLink] = useState(''), [at, setAt] = useState<number>(), [picked, setPicked] = useState<Suggestion>(), [open, setOpen] = useState<string>();
   const [wanted, setWanted] = useState<CreationKind>(), [agents, setAgents] = useState<AgentPreset[]>(), [chosen, setChosen] = useState(false), [offer, setOffer] = useState<AgentOffer<unknown> | null>();
-  const aim = useCreationAim(scope.projectId), [placed, setPlaced] = useState<{ cardId: string; title: string; name: string }>(), [playError, setPlayError] = useState<unknown>(), [allNeeds, setAllNeeds] = useState(false);
+  const target = useCreationAim(scope.projectId), [placed, setPlaced] = useState<{ cardId: string; title: string; name: string }>(), [playError, setPlayError] = useState<unknown>(), [allNeeds, setAllNeeds] = useState(false);
   const page = useRef<HTMLElement>(null), field = useRef<HTMLTextAreaElement>(null), linkField = useRef<HTMLInputElement>(null), flight = useRef<{ id: string; from: DOMRect }>(undefined), wrote = useRef(false), improving = useRef(false), sent = useRef<{ words: string; basis?: string; last?: string }>(undefined);
   useEffect(() => {
     let live = true;
@@ -53,7 +55,12 @@ function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
     return () => { live = false; };
   }, []);
 
-  const rounds = view?.rounds ?? [], last = rounds.at(-1)?.id, latest = useRef(last), fresh = useRef<string>(undefined);
+  const history = view?.rounds ?? [], newest = history.at(-1)?.icons[0];
+  const kind: CreationKind = view?.asking?.kind ?? (picked ? madeKind(picked) : wanted ?? (newest ? madeKind(newest) : 'icon'));
+  const aim = target && fitsNeed(target.kind, kind) ? target : undefined;
+  // Keep the stage and its actions on the selected material, also when arriving from a card.
+  const rounds = history.filter(round => round.icons[0] && madeKind(round.icons[0]) === kind);
+  const last = rounds.at(-1)?.id, latest = useRef(last), fresh = useRef<string>(undefined);
   // New suggestions come to the front. What they grew out of has done its part.
   if (latest.current !== last) {
     if (latest.current !== undefined || wrote.current) { fresh.current = rounds.length ? last : undefined; }
@@ -73,14 +80,22 @@ function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
   const missing = (view?.needs ?? []).filter(need => !need.creationId), cards = useCardChoices(scope, here, missing.length > 0 || unchecked.length > 0 || open !== undefined), titles = new Map(cards?.map(card => [card.id, card.title]));
   /** Somebody comes from a card. What is missing there is already in the field. */
   useEffect(() => {
-    if (!aim) return;
-    setPlaced(undefined); setOpen(undefined); setPicked(undefined); setWords(aim.name); setLink(''); setWanted(aim.kind);
+    if (!target) return;
+    setPlaced(undefined); setOpen(undefined); setPicked(undefined); setWords(target.name); setLink(''); setWanted(target.kind);
     if (view) creations.look();
     field.current?.focus();
-  }, [aim]);
+  }, [target]);
   // Once its card has it, nothing is made for it any more.
-  const awaits = missing.some(({ id }) => id === aim?.needId), awaited = useRef(false);
+  const awaits = missing.some(({ id }) => id === target?.needId), awaited = useRef(false);
   useEffect(() => { if (awaited.current && !awaits) aimCreation(undefined); awaited.current = awaits; }, [awaits]);
+  // Reveal the result only for the person who just asked and is still looking at the composer.
+  useLayoutEffect(() => {
+    if (asking || !last || !sent.current || sent.current.last === last || kind !== 'map') return;
+    const stage = page.current?.querySelector<HTMLElement>('.creation-stage');
+    const composer = field.current?.getBoundingClientRect();
+    if (stage && composer && composer.bottom > 0 && composer.top < window.innerHeight && stage.getBoundingClientRect().bottom > window.innerHeight)
+      stage.scrollIntoView({ block: 'nearest', behavior: reducedMotion() ? 'instant' : 'smooth' });
+  }, [asking, kind, last]);
   /** Without new suggestions the words come back, ready for another try. */
   useEffect(() => {
     const { current } = sent;
@@ -99,7 +114,7 @@ function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
   }, [collection.length]);
 
   if (!view) return error ? <p role="alert" className="inline-error">{t.message(error)}</p> : null;
-  const made = rounds.at(-1)?.icons[0], kind: CreationKind = view.asking?.kind ?? (picked ? madeKind(picked) : wanted ?? (made ? madeKind(made) : 'icon')), say = says[kind];
+  const made = rounds.at(-1)?.icons[0], say = says[kind];
   // Pictures come from one program only. Whoever does not have it is told before writing anything.
   const sounds = kind === 'sound', able = kind !== 'picture' ? agents ?? [] : (agents ?? []).filter(agent => agent.kind === 'codex' && agent.enabled), without = kind === 'picture' && agents !== undefined && !able.length;
   const text = picked ? change : words, write = picked ? setChange : setWords, free = !busy && !without && !asking && !view.paused && (chosen || Boolean(offer)), ready = Boolean(text.trim()) && (sounds ? !busy : free);
@@ -127,7 +142,8 @@ function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
   };
   /** From a suggestion to the card that asked for it, in one step. */
   const place = async (icon: Suggestion) => {
-    const { cardId, needId, title } = aim!;
+    if (!aim || !fitsNeed(aim.kind, madeKind(icon))) return;
+    const { cardId, needId, title } = aim;
     if (!inCollection && !await run({ action: 'keep', creationId: icon.id }) || !await run({ action: 'hangCreation', creationId: icon.id, cardId, on: true, needId })) return;
     setPlaced({ cardId, title, name: icon.name }); setPicked(undefined); aimCreation(undefined);
   };
@@ -175,10 +191,11 @@ function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
       : without ? <p className="creation-note">{t('Bilder malt Codex. Das ist in ChatGPT ab Plus enthalten, mit Claude Code geht es noch nicht.')} {onOpenAgents && <button type="button" className="text-button" onClick={onOpenAgents}>{t('Agenten öffnen')}</button>}</p>
       : kind === 'picture' && !asking && failure === undefined && (!made || madeKind(made) !== 'picture') && <p className="creation-note">{t('Ein Bild verbraucht dein Codex-Limit deutlich schneller als Text.')}</p>}
     {failure !== undefined && !asking && <p role="alert" className="inline-error">{t.message(failure)}</p>}
+    {kind === 'map' && !asking && !failure && !picked && !view.paused && !round && <p className="creation-note">{t('Zuerst entstehen grobe Entwürfe aus Blöcken. Wähle einen aus, um ihn auszuarbeiten.')}</p>}
     {view.paused && !asking && !sounds && <p className="creation-note">{t('Das Projekt ist angehalten. Der Agent fängt erst an, wenn es weitergeht.')}</p>}
 
     {asking ? <div className="creation-stage">
-      {kind === 'model' && <div className="creation-model" data-waiting aria-hidden>{view.asking!.change && picked && look(picked)}</div>}
+      {(kind === 'model' || kind === 'map') && <div className="creation-model" data-waiting aria-hidden>{view.asking!.change && picked && look(picked)}</div>}
       <ul className="creation-tiles" data-kind={kind} aria-hidden>{Array.from({ length: view.asking!.change && kind !== 'icon' ? 1 : WANTED[view.asking!.kind] }, (_, tile) => <li key={tile} className="creation-tile" data-waiting style={{ '--at': tile } as CSSProperties}>{view.asking!.change && picked && look(picked)}</li>)}</ul>
       <p className="creation-line" role="status"><i aria-hidden />{view.asking!.change ? t(makes[view.asking!.kind].changing, view.asking!.change) : t(makes[view.asking!.kind].making, view.asking!.wish)}</p>
     </div> : picked?.model !== undefined && !inRound ? <div className="creation-stage" role="group" aria-label={picked.name}>
@@ -209,7 +226,7 @@ function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
       <ul>{(allNeeds ? missing : missing.slice(0, NEEDS_SHOWN)).map(need => { const Sign = kindIcons[need.kind], Maker = makers[need.kind], title = titles.get(need.cardId) ?? ''; return <li key={need.id} data-aimed={need.id === aim?.needId || undefined}>
         <button type="button" title={need.place && t('Platzhalter in {0}', need.place)} disabled={!onOpenCard} onClick={() => onOpenCard?.(need.cardId)}><Sign size={16} aria-hidden /><span><b>{need.name}</b><small>{title}</small></span></button>
         {view.may && <button type="button" className="icon-button" disabled={asking} aria-label={t(says[need.kind].askFor, need.name)} title={t(says[need.kind].ask)} onClick={() => aimAt(need)}><Maker size={14} aria-hidden /></button>}
-        {view.may && <button type="button" className="icon-button" disabled={busy} aria-label={t('Datei für „{0}“ wählen', need.name)} title={t('Datei wählen')} onClick={() => void creations.add({ kind: need.kind, cardId: need.cardId, needId: need.id })}><Upload size={14} aria-hidden /></button>}</li>; })}</ul>
+        {view.may && need.kind !== 'map' && <button type="button" className="icon-button" disabled={busy} aria-label={t('Datei für „{0}“ wählen', need.name)} title={t('Datei wählen')} onClick={() => void creations.add({ kind: need.kind, cardId: need.cardId, needId: need.id })}><Upload size={14} aria-hidden /></button>}</li>; })}</ul>
       {missing.length > NEEDS_SHOWN && !allNeeds && <button type="button" className="text-button" onClick={() => setAllNeeds(true)}>{t('Alle {0} zeigen', missing.length)}</button>}
     </section>}
     {view.checks && <CheckRules checks={view.checks} busy={busy} onChange={(kinds, people) => void run({ action: 'setChecks', kinds, people })} />}
@@ -225,7 +242,7 @@ function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
 }
 
 /** An icon as it was drawn, a model as it was built, or any picture that lies on this device, also one that somebody took themselves. */
-const improvable = ({ id, kind, name, svg, model, file, here }: Creation): Suggestion | undefined => svg ? { id, name, svg } : model !== undefined ? { id, name, model } : kind === 'picture' && file && here ? { id, name, file } : undefined;
+const improvable = ({ id, kind, name, svg, model, file, here }: Creation): Suggestion | undefined => svg ? { id, name, svg } : model !== undefined ? { id, name, model, ...(kind === 'map' && { map: true as const }) } : kind === 'picture' && file && here ? { id, name, file } : undefined;
 
 function Kept({ scope, item, t, onOpen }: { scope: CreationScope; item: Creation; t: ReturnType<typeof creationPhrases.useText>; onOpen(): void }) {
   const cards = item.cards.length ? t('Hängt an {0} {0|Karte|Karten}', item.cards.length) : undefined;

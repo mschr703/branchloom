@@ -5,7 +5,7 @@ import { creationPhrases } from '../creations-language';
 import { CreationThing, kindIcons, ListenButton } from './CreationThing';
 import './team-agent-setup.css';
 
-const many = { icon: 'Icons', picture: 'Bilder', sound: 'Sounds', model: '3D-Modelle' } as const satisfies Record<CreationKind, string>;
+const many = { icon: 'Icons', picture: 'Bilder', sound: 'Sounds', model: '3D-Modelle', map: 'Spielwelten' } as const satisfies Record<CreationKind, string>;
 
 /** Which kinds agents leave to people, and who may say that something fits. Everybody else only reads what applies. */
 export function CheckRules({ checks: { kinds, people }, busy, onChange }: { checks: Checks; busy: boolean; onChange(kinds: CreationKind[], people: string[]): void }) {

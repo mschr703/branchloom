@@ -17,7 +17,8 @@ export async function saveCreationFile(service: Pick<CreationService, 'file'>, c
 /** Lets the person choose a file for the collection. Only kinds that fit are offered. */
 export async function addCreationFile(service: Pick<CreationService, 'addFile'>, call: AddCreationFileCall, window: BrowserWindow | null): Promise<{ creationId: string } | null> {
   if (!window || window.isDestroyed()) throw new Error('Das Fenster ist nicht verfügbar.');
-  const extensions = creationKinds.flatMap(kind => call.kind !== undefined && !fitsNeed(call.kind, kind) ? [] : kind === 'icon' ? ['svg'] : creationEndings[kind]);
+  const extensions = creationKinds.flatMap(kind => kind === 'map' || call.kind !== undefined && !fitsNeed(call.kind, kind) ? [] : kind === 'icon' ? ['svg'] : creationEndings[kind]);
+  if (!extensions.length) return null;
   const { canceled, filePaths: [path] } = await dialog.showOpenDialog(window, { properties: ['openFile'], filters: [{ name: extensions.map(ending => ending.toUpperCase()).join(', '), extensions }] });
   return canceled || !path ? null : service.addFile(call, path);
 }

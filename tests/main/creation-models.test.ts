@@ -58,6 +58,31 @@ it('asks for a few rough versions and shows them without keeping anything', asyn
   await f.done();
 });
 
+it('keeps game maps distinct from props when refining a saved layout, even with a conflicting kind', async () => {
+  const f = alone(), harbour = (width: number) => ({ name: 'Hafen', parts: [
+    part('Boden', { size: [width, 1, 32] }), part('Ankunft', { at: [0, 1.5, 12] }), part('Turm', { at: [0, 3, -12], size: [2, 4, 2] }),
+  ] });
+  const view = await f.build({ kind: 'map', words: 'Hafen mit Turm' }, { models: [stand(1), stand(2)] }, { models: [harbour(40), harbour(32)] });
+  expect(f.asked).toHaveLength(2);
+  expect(f.asked[0]!.stdin).toContain('Build a game map at player scale');
+  const [round] = view.rounds, creationId = round!.icons[0]!.id;
+  expect(round!.icons).toMatchObject([{ map: true }, { map: true }]);
+  expect(view.collection).toEqual([]);
+  expect((await f.call({ action: 'keep', creationId })).collection).toMatchObject([{ kind: 'map', built: true }]);
+  await f.call({ action: 'forget', roundId: round!.id });
+  const after = await f.build({ kind: 'model', basis: creationId, finer: true, words: 'Breiter' }, { models: [harbour(54)] });
+  expect(f.asked[2]!.stdin).toContain('Preserve the playable spaces');
+  expect(after.rounds[0]!.icons).toMatchObject([{ map: true }]);
+  expect(after.collection).toHaveLength(1);
+});
+
+it('does not present a prop with a tiny footprint as a map after a failed retry', async () => {
+  const invalid = { models: [stand(3, [part('Pfeiler')]), stand(4)] };
+  const view = await alone().build({ kind: 'map' }, invalid, invalid);
+  expect(view.failure).toBeTruthy();
+  expect(view.rounds).toEqual([]);
+});
+
 it('works a rough one out, and changes one with a sentence', async () => {
   const f = alone(), [first] = (await f.build({}, { models: [stand(2), stand(3)] })).rounds[0]!.icons;
   f.answers.push({ models: [stand(2, [part('Dach', { shape: 'wedge', at: [0, 3.5, 0] })])] });
