@@ -89,6 +89,16 @@ describe('the collection of ideas in the private project chat', () => {
     expect([reply.answer, reply.unproven, reply.prompts.length]).toEqual(['Drei Ideen warten.', undefined, 1]);
   });
 
+  it('filters a whole idea before using a match from the middle or the opening', async () => {
+    const link = 'https://trello.com/c/AbCdEf12/13-beispiel';
+    const f = fixture([{ title: 'Kiosk', body: 'Unerwähnt ' + 'Regal. '.repeat(1800) + 'token: synthetic-data' },
+      { title: 'Hafen', body: 'Fischmarkt ' + link + ' morgens.' }]);
+    const { rows, prompts } = await f.ask('Welche Ideen betreffen Kiosk oder Fischmarkt?', { basis: 'missing' });
+    expect(rows[0]).toMatchObject({ note: 'withheld' });
+    expect(rows[1]?.text).toContain('morgens');
+    expect(prompts[0]).not.toMatch(/Unerwähnt|synthetic-data|trello\.com|AbCdEf12/);
+  });
+
   it('keeps a text with a recognizable secret back and asks anyway', async () => {
     const secret = 'ghp_' + 'a1B2'.repeat(9);
     const { rows, prompts } = await fixture([{ title: 'Zugang', body: 'Token ' + secret }, { title: 'Bahnhof', body: 'Zwei Gleise.' }]).ask('Welche Ideen habe ich?', { basis: 'missing' });

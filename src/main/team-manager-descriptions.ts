@@ -4,9 +4,10 @@ import type { ProjectChatFinding } from '../shared/project-chat';
 import type { ManagerCardChange } from '../shared/team-card-change';
 import { fold, mentions, plain, searchTerms } from '../shared/telling-words';
 import type { Card } from '../shared/types';
-import { titleRelevance } from './project-card-context';
+import { quotedPhrases, titleRelevance } from './project-card-context';
 import { READ_DESCRIPTION, withheldCardDescription } from './team-card-brief';
 import { teamMemberHasProjectCapability } from './team-workspace';
+import { withoutTrelloCardLinks } from './trello-card-links';
 
 const MAX_CARDS = 8;
 const MAX_TEXT = 12_000;
@@ -45,10 +46,20 @@ export function visibleReply(row: { body: string; cited_cards_json: string; prot
 /** Everything the search reads. An idea has the same parts as a card. */
 type SearchedText = Pick<Card, 'id' | 'title' | 'description' | 'planningArea' | 'nextStep' | 'archivedAt'>;
 
+/** Use the same link substitution as planning. Keep the team's stricter limits on the original input. */
+function readableDescription(text: string): string | null {
+  if (text.length > 100_000) return null;
+  const cleaned = withoutTrelloCardLinks(text);
+  return withheldCardDescription(cleaned) ? null : cleaned.trim();
+}
+
 /** Ranks active approved texts for one question. Rare words decide, a title counts more than a mention. */
 export function descriptionSearch<T extends SearchedText>(cards: readonly T[], question: string, earlier: string) {
-  const texts = cards.map(card => ({ card, title: plain(card.title), description: card.archivedAt ? '' : plain(card.description),
+  // Hidden words must not affect the ranking, even when the title also matches.
+  const texts = cards.map(card => ({ card, title: plain(card.title), description: card.archivedAt ? '' : plain(readableDescription(card.description) ?? ''),
     plan: plain(`${card.planningArea ?? ''} ${card.nextStep ?? ''}`) }));
+  const quotes = quotedPhrases(question);
+  const phrases = [...new Set(quotes.map(plain))];
   const asked = searchTerms(question);
   const terms = [...asked, ...searchTerms(earlier).filter(term => !asked.includes(term))].map(term => {
     const seen = texts.filter(text => [text.title, text.plan, text.description].some(value => mentions(value, term))).length;
@@ -56,18 +67,18 @@ export function descriptionSearch<T extends SearchedText>(cards: readonly T[], q
     return { term, weight: seen ? Math.log(1 + cards.length / seen) * (asked.includes(term) ? 1 : 0.3) : 0 };
   }).filter(({ weight }) => weight > 0);
   const named = titleRelevance(question);
-  const score = (text: typeof texts[number], description = text.description) => (named(text.card.title) === 100 ? 3 : 0) +
+  const score = (text: typeof texts[number]) => (named(text.card.title) === 100 ? 3 : 0) +
     terms.reduce((sum, { term, weight }) => sum + weight * ((mentions(text.title, term) ? 3 : 0) +
-      (mentions(text.plan, term) ? 2 : 0) + (mentions(description, term) ? 1 : 0)), 0);
+      (mentions(text.plan, term) ? 2 : 0) + (mentions(text.description, term) ? 1 : 0)), 0);
 
   const select = (topicCardId: string | null) => {
-    const ranked = texts.map(text => ({ text, score: score(text) }))
-      .sort((a, b) => b.score - a.score || a.text.card.id.localeCompare(b.text.card.id));
+    const ranked = texts.map(text => ({ text, score: score(text),
+      exact: phrases.filter(phrase => text.description.includes(phrase) || text.title.includes(phrase) || text.plan.includes(phrase)).length }))
+      .sort((a, b) => b.exact - a.exact || b.score - a.score || a.text.card.id.localeCompare(b.text.card.id));
     const enough = (ranked[0]?.score ?? 0) / 5;
     const topic = cards.filter(card => card.id === topicCardId);
-    // A withheld text must not reveal through the selection which words it contains.
-    const matching = ranked.filter(item => item.score > 0 && item.score >= enough && item.text.card.id !== topicCardId &&
-      !(item.text.description.trim() && score(item.text, '') <= 0 && withheldCardDescription(item.text.card.description)))
+    const matching = ranked.filter(item => item.text.card.id !== topicCardId &&
+      (item.exact || item.score > 0 && item.score >= enough))
       .map(item => item.text.card);
     const chosen = [...topic, ...matching].slice(0, MAX_CARDS);
     return { chosen, more: topic.length + matching.length - chosen.length };
@@ -78,7 +89,7 @@ export function descriptionSearch<T extends SearchedText>(cards: readonly T[], q
     const result = new Map<string, SuppliedDescription>();
     let budget = limit;
     [...chosen].sort((a, b) => a.description.length - b.description.length).forEach((card, index) => {
-      const item = suppliedDescription(card, Math.floor(budget / (chosen.length - index)), (text, limit) => excerpt(text, limit, terms));
+      const item = suppliedDescription(card, Math.floor(budget / (chosen.length - index)), (text, limit) => excerpt(text, limit, terms, quotes));
       budget -= item.description?.length ?? 0;
       result.set(card.id, item);
     });
@@ -93,16 +104,16 @@ export function openingDescription(card: Card, included: boolean): SuppliedDescr
 }
 
 function suppliedDescription(card: SearchedText, limit: number, shorten: (text: string, limit: number) => string): SuppliedDescription {
-  const text = card.description.trim();
-  if (card.archivedAt || !limit) return { description: null, descriptionState: 'omitted' };
+  if (card.archivedAt || limit <= 0) return { description: null, descriptionState: 'omitted' };
+  const text = readableDescription(card.description);
+  if (text === null) return { description: null, descriptionState: 'withheld' };
   if (!text) return { description: null, descriptionState: 'empty' };
-  if (withheldCardDescription(card.description)) return { description: null, descriptionState: 'withheld' };
   return text.length <= limit ? { description: text, descriptionState: 'complete' }
     : { description: shorten(text, limit), descriptionState: 'excerpt' };
 }
 
 /** Sentences around the asked words, wherever they stand in a long text. */
-function excerpt(text: string, limit: number, terms: readonly { term: string; weight: number }[]): string {
+function excerpt(text: string, limit: number, terms: readonly { term: string; weight: number }[], quotes: readonly string[]): string {
   const pieces: { start: number; end: number; score: number; plain: string }[] = [];
   for (let start = 0; start < text.length;) {
     const rest = text.slice(start, start + MAX_PIECE);
@@ -125,6 +136,22 @@ function excerpt(text: string, limit: number, terms: readonly { term: string; we
   };
   const ranked = pieces.map((_, index) => index).filter(index => pieces[index]!.score > 0)
     .sort((a, b) => pieces[b]!.score - pieces[a]!.score || a - b);
+  // A phrase may straddle a sentence or a piece boundary. Reserve both sides before individual words.
+  if (quotes.length) {
+    const words = tokens(text);
+    for (const quote of quotes) {
+      const wanted = tokens(quote).map(item => item.word);
+      if (!wanted.length) continue;
+      const at = words.findIndex((_, index) => wanted.every((word, offset) => words[index + offset]?.word === word));
+      if (at < 0) continue;
+      const start = words[at]!.start, end = words[at + wanted.length - 1]!.end;
+      const first = pieces.findIndex(piece => piece.end > start);
+      let next = first;
+      while (next >= 0 && pieces[next] && pieces[next]!.start < end) take(next++);
+      take(next);
+      take(first - 1);
+    }
+  }
   // Cover every asked word once before a frequent word fills the space.
   for (const { term } of [...terms].sort((a, b) => b.weight - a.weight)) take(ranked.find(index => mentions(pieces[index]!.plain, term)) ?? -1);
   for (const index of [...chosen]) { take(index + 1); take(index - 1); }

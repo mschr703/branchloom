@@ -43,6 +43,8 @@ it('supplies the asked sentence of a long description, the date and the next ste
   expect(source!.snippet).toContain('2027-02-01');
   expect(source!.snippet).toContain('Klappe zeichnen');
   expect(source!.snippet.length).toBeLessThanOrEqual(1_500);
+  const [direct] = await f.find('Was kostet eine Cola bei #' + id.slice(0, 8) + '?');
+  expect(direct!.snippet).toContain('Eine Cola kostet zwei Münzen.');
 });
 
 it('keeps an earlier topic for a short follow-up question and finds archived work', async () => {
@@ -67,6 +69,23 @@ it('finds a card by its label and knows its priority', async () => {
   f.store.updateCard({ id, labels: ['Dorfplatz'], priority: 'high' });
   expect((await f.find('Was gehört zum Dorfplatz?')).map(source => source.cardId)).toEqual([id]);
   expect((await f.find('Wie wichtig sind die Laternen?'))[0]!.snippet).toContain('Priorität: high');
+});
+
+it('screens the full text before the catalogue, direct lookup and index can excerpt it', async () => {
+  const f = fixture();
+  const hidden = f.card('Wartehalle', 'Bahnhofsgeheimnis ' + 'Sitzbank. '.repeat(1900) + 'token: synthetic-data');
+  const link = 'https://trello.com/c/AbCdEf12/13-beispiel';
+  const safe = f.card('Hafen', 'Fischmarkt ' + link + ' morgens.');
+  for (const q of ['Überblick über alle Karten', 'Wo ist das Bahnhofsgeheimnis?', 'Was ist im Projekt offen?',
+    'Was steht auf ' + hidden.id + '?', 'Wo ist der Fischmarkt?']) {
+    const sources = JSON.stringify(await f.find(q));
+    expect(sources).not.toContain('Bahnhofsgeheimnis');
+    expect(sources).not.toContain('synthetic-data');
+    expect(sources).not.toContain('trello.com');
+    expect(sources).not.toContain('AbCdEf12');
+  }
+  expect((await f.find('Wo ist der Fischmarkt?'))[0]!.snippet).toContain('morgens');
+  expect(f.store.card(safe.id).description).toContain(link);
 });
 
 it('still stops before the model when a matching card holds a recognizable secret', async () => {

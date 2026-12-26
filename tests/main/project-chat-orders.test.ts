@@ -201,7 +201,7 @@ it('keeps 350 cards with long descriptions within a fixed size and says how many
   expect(reply.supplied).toMatchObject({ totalCards: 350 });
 });
 
-it('leaves a card with a recognizable secret out, shortens user paths and still answers', async () => {
+it('keeps descriptions with credentials or personal paths out in full and still answers', async () => {
   const secret = ['sk', 'synthetic'.repeat(4)].join('-');
   const { ask } = fixture([...shop, { title: 'Zugang', description: 'Der Schlüssel ist ' + secret },
     { title: 'Titel ' + secret }, { title: 'Export', description: 'Liegt unter C:\\Users\\beispiel\\export\\liste.csv bereit.' }]);
@@ -212,7 +212,8 @@ it('leaves a card with a recognizable secret out, shortens user paths and still 
   expect(cards).toHaveLength(6);
   expect(cards.find(card => card.title === 'Zugang')).toMatchObject({ note: 'withheld' });
   expect(cards.find(card => card.title === 'Zugang')).not.toHaveProperty('text');
-  expect(cards.find(card => card.title === 'Export')?.text).toContain('liste.csv');
+  expect(cards.find(card => card.title === 'Export')).toMatchObject({ note: 'withheld' });
+  expect(reply.prompts[0]).not.toContain('liste.csv');
   expect(JSON.stringify(reply.supplied)).not.toContain(secret);
 });
 

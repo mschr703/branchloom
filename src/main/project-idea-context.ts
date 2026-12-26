@@ -1,6 +1,7 @@
 import { compareIdeas, ideaText, type Idea } from '../shared/ideas';
 import { ORGANIZE_IDEAS_LIMIT, type ChatSource } from '../shared/project-chat';
-import { cut, modelText, openingTexts } from './project-board-context';
+import { cut, modelDescription, openingTexts } from './project-board-context';
+import { withoutTrelloCardLinks } from './trello-card-links';
 import { MAX_PLANNING_CONTEXT_CARDS } from './project-card-context';
 import { sharedTeamTitle } from './sensitive-content';
 import { descriptionSearch } from './team-manager-descriptions';
@@ -37,13 +38,17 @@ export function ideaContext(ideas: readonly Idea[], question: string, earlier: r
   const details = search.describe(matching);
   const kept = new Set([...matching, ...open].map(idea => idea.id).filter((id, index, all) => all.indexOf(id) === index).slice(0, limits.ideas));
   const listed = open.filter(idea => kept.has(idea.id));
-  const texts = new Map(listed.map(idea => [idea.id, modelText(details.get(idea.id)?.description ?? ideaText(idea))]));
+  const texts = new Map(listed.map(idea => {
+    const text = modelDescription(ideaText(idea));
+    const detail = details.get(idea.id)?.description;
+    return [idea.id, text !== null && detail ? modelDescription(detail) : text];
+  }));
   const openings = openingTexts(listed.filter(idea => !details.has(idea.id)).map(({ id }) => ({ id, text: texts.get(id) })), limits.text, limits.opening);
   const hits = new Map<string, ChatSource>();
   const rows = listed.map((idea, index): IdeaRow => {
-    const id = 'I' + (index + 1), title = sharedTeamTitle(idea.title), text = texts.get(idea.id);
+    const id = 'I' + (index + 1), title = sharedTeamTitle(withoutTrelloCardLinks(idea.title)), text = texts.get(idea.id);
     const shown = (details.has(idea.id) ? text : openings.get(idea.id)) ?? '';
-    const [list, area] = [idea.trelloList, idea.review?.area].map(name => name && modelText(name));
+    const [list, area] = [idea.trelloList, idea.review?.area].map(name => name && modelDescription(name));
     hits.set(id, { kind: 'idea', sourceId: idea.id, title, snippet: shown, updatedAt: idea.updatedAt, gitRef: null, path: null, cardId: null, sessionId: null });
     return { id, title, ...(shown && { text: shown }), ...(text === null && { note: 'withheld' as const }),
       ...(list && { list: cut(list, MAX_NAME) }), ...(idea.review?.kind && { kind: idea.review.kind }), ...(area && { area: cut(area, MAX_NAME) }),

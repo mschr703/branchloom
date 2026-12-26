@@ -10,13 +10,14 @@ import { describeSketch, openSketch, readSketch } from '../shared/chat-sketch';
 import { projectMemoryIndexStatus, refreshProjectMemoryIndex, searchProjectMemoryIndex, taskSearchBody, visibleText } from './project-memory-index';
 import { columnArrivals } from './card-state-source';
 import { localCardStates, pausedPrompt } from './local-card-states';
-import { assertSafeModelContext } from './sensitive-content';
+import { assertSafeModelContext, sharedTeamTitle } from './sensitive-content';
+import { withoutTrelloCardLinks } from './trello-card-links';
 import type { StudioStore } from './store';
 import { validateDraftTurns } from './task-draft';
 import { executePlanner, type PlannerExecutor } from './workflow-planner';
 import { asksForProjectPlan, MAX_DETAILED_PLANNING_CARDS, planningCardCatalog } from './project-card-context';
 import { descriptionSearch } from './team-manager-descriptions';
-import { BOARD_SOURCE, boardContext, type BoardContext } from './project-board-context';
+import { BOARD_SOURCE, boardContext, cut, modelDescription, type BoardContext } from './project-board-context';
 import { IDEAS_SOURCE, ideaContext, ideasPrompt, mentionsIdeas, NO_IDEAS, orderedIdeas, organizeFields, type IdeaContext } from './project-idea-context';
 import { listIdeas } from './ideas';
 import { settingsPrompt } from './manager-settings';
@@ -64,8 +65,7 @@ const MAX_MATCHING_CARDS = 5;
 const MAX_CARD_TEXT = 1_200;
 
 /** Cards by the words of the whole question. Inflected forms and parts of compounds count, so „Automaten“ finds „Getränkeautomat“. */
-function matchingCards(store: StudioStore, projectId: string, question: string, earlier: readonly string[]): ProjectMemoryHit[] {
-  const { cards } = store.snapshot(projectId);
+function matchingCards(cards: readonly Card[], question: string, earlier: readonly string[]): ProjectMemoryHit[] {
   const archived = new Set(cards.filter(card => card.archivedAt).map(card => card.id));
   // This is the person's own project. Archived work may explain an earlier decision and stays marked as archived.
   const search = descriptionSearch(cards.map(card => ({ ...card, archivedAt: null,
@@ -74,9 +74,10 @@ function matchingCards(store: StudioStore, projectId: string, question: string, 
     const { description, descriptionState } = search.describe([card], MAX_CARD_TEXT).get(card.id)!;
     // A text with a recognizable secret stays with the index search, which stops the request and names the place.
     if (descriptionState === 'withheld') return [];
-    return [{ kind: 'task' as const, sourceId: card.id, title: card.title, snippet: [description && visibleText(description),
-      card.plannedDueDate && `Termin: ${card.plannedDueDate}`, card.planningArea && `Bereich: ${card.planningArea}`,
-      card.nextStep && `Nächster Schritt: ${card.nextStep}`].filter(Boolean).join(' · '),
+    const area = card.planningArea && modelDescription(card.planningArea), step = card.nextStep && modelDescription(card.nextStep);
+    return [{ kind: 'task' as const, sourceId: card.id, title: sharedTeamTitle(withoutTrelloCardLinks(card.title)), snippet: [description && visibleText(description),
+      card.plannedDueDate && `Termin: ${card.plannedDueDate}`, area && `Bereich: ${area}`,
+      step && `Nächster Schritt: ${step}`].filter(Boolean).join(' · '),
     ...(archived.has(card.id) && { archived: true as const }),
     updatedAt: card.updatedAt, gitRef: null, path: null, cardId: card.id, sessionId: null }];
   });
@@ -91,14 +92,20 @@ export async function projectChatSources(store: StudioStore, projectId: string, 
     const snapshot = store.snapshot(projectId);
     const cards = references.length
       ? snapshot.cards.filter(card => references.some(prefix => card.id.startsWith(prefix))) : snapshot.cards;
-    const catalog = planningCardCatalog(cards, snapshot.columns, question);
+    const screened = cards.map(card => ({ ...card, title: sharedTeamTitle(withoutTrelloCardLinks(card.title)),
+      description: modelDescription(card.description) ?? '', planningArea: card.planningArea && modelDescription(card.planningArea),
+      nextStep: card.nextStep && modelDescription(card.nextStep) }));
+    const catalog = planningCardCatalog(screened, snapshot.columns, question);
+    // A card number narrows the search. It must not turn a question about a sentence into a board overview.
+    const details = references.length ? descriptionSearch(screened, question, '').describe(
+      screened.filter(card => catalog.some(item => item.id === card.id && item.detailsIncluded)), MAX_CARD_TEXT * references.length) : undefined;
     return { index, compact: new Set(catalog.filter(card => !card.detailsIncluded).map(card => card.id)), sources: catalog.map((card): ProjectMemoryHit => ({ kind: 'task', sourceId: card.id,
       title: card.title, snippet: [`Spalte: ${card.column}`, `Priorität: ${card.priority}`,
         card.archived ? 'Archiviert' : 'Aktiv', card.plannedDueDate ? `Termin: ${card.plannedDueDate}` : '',
-        card.detailsIncluded ? card.description : 'Plantext im kompakten Überblick ausgelassen',
+        card.detailsIncluded ? details?.get(card.id)?.description ?? card.description : 'Plantext im kompakten Überblick ausgelassen',
         card.detailsIncluded && card.planningArea ? `Bereich: ${card.planningArea}` : '',
         card.detailsIncluded && card.nextStep ? `Nächster Schritt: ${card.nextStep}` : '',
-      ].filter(Boolean).join(' · ').slice(0, 500),
+      ].filter(Boolean).join(' · ').slice(0, details ? MAX_CARD_TEXT + 300 : 500),
       ...(card.archived && { archived: true as const }), updatedAt: card.updatedAt, gitRef: null, path: null, cardId: card.id, sessionId: null })) };
   }
   const termsFor = (text: string) => {
@@ -110,10 +117,27 @@ export async function projectChatSources(store: StudioStore, projectId: string, 
   const terms = termsFor(question);
   const referential = /(?:^|\W)(?:das|dies|diese|dieser|diesen|davon|dazu|darüber|warum|wieso|weshalb|that|this|it|those|them|why)(?=\W|$)/iu.test(question);
   const earlier = referential || continues ? previousUserQuestions.slice(-2) : [];
-  const found = new Map(matchingCards(store, projectId, question, earlier).map(hit => [sourceKey(hit), hit]));
+  const { cards } = store.snapshot(projectId);
+  const byId = new Map(cards.map(card => [card.id, card]));
+  // An index snippet can start inside a link or omit a protected part of the text.
+  // Check its current source first, including when falling back to recent entries.
+  const indexed = (query: string) => searchProjectMemoryIndex(store, { projectId, query }).hits.flatMap(hit => {
+    if (hit.kind !== 'task') return [hit];
+    const card = byId.get(hit.sourceId);
+    if (!card) return [];
+    const original = taskSearchBody(card.description, card.priority, card.labels);
+    const safe = modelDescription(original);
+    if (safe === null) {
+      assertSafeModelContext([{ field: 'Indexed card', text: hit.snippet }]);
+      return [];
+    }
+    return [{ ...hit, title: sharedTeamTitle(withoutTrelloCardLinks(card.title)),
+      snippet: withoutTrelloCardLinks(original) !== original ? cut(safe, 240) : modelDescription(hit.snippet) ?? '' }];
+  });
+  const found = new Map(matchingCards(cards, question, earlier).map(hit => [sourceKey(hit), hit]));
   const addTerms = (searchTerms: readonly string[]) => {
     const byTerm = [...searchTerms].sort((a, b) => b.length - a.length).slice(0, 4)
-      .map(term => searchProjectMemoryIndex(store, { projectId, query: term }).hits)
+      .map(indexed)
       // The cards are already ranked by the whole question. The free places belong to the other sources first.
       .map(hits => [...hits.filter(hit => hit.kind !== 'task'), ...hits.filter(hit => hit.kind === 'task')]);
     for (const hits of byTerm) {
@@ -133,7 +157,7 @@ export async function projectChatSources(store: StudioStore, projectId: string, 
   }
   addTerms(terms);
   if (!found.size && !continues && (!terms.length || /(?:status|stand|fertig|offen|project|projekt|overview|überblick|next|nächste)/i.test(question))) {
-    for (const hit of searchProjectMemoryIndex(store, { projectId, query: '' }).hits) {
+    for (const hit of indexed('')) {
       if (found.size >= 8) break;
       found.set(sourceKey(hit), hit);
     }

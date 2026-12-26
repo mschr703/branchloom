@@ -25,7 +25,7 @@ liveIt('answers shared questions from card descriptions and from general knowled
       initiative: 'attentive', expectedRevision: 0 });
     const columns = store.snapshot(project.id).columns;
     const planks = store.createCard({ projectId: project.id, columnId: columns[0]!.id, title: 'Steg',
-      description: 'Für den Belag sind sechs Bohlen eingeplant.' });
+      description: 'Lageplan und Zufahrt. '.repeat(600) + 'Für den Belag sind sechs Bohlen eingeplant. ' + 'Zeichnung und Maße. '.repeat(600) });
     store.createCard({ projectId: project.id, columnId: columns[1]!.id, title: 'Steg',
       description: 'Das Geländer wird später gestrichen.' });
     const ask = async (question: string, includeDescriptions = true) => {

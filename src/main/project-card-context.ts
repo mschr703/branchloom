@@ -39,16 +39,24 @@ export function compactBoardTitles(cards: readonly { title: string }[], question
 export const withoutAnyProject = (text: string) => text.replace(
   /(?<!\p{L})(?:allgemein\p{L}*|(?:ein(?:e[mnrs]?)?|an?|une?) (?:\p{L}+[ -])?(?:projekt\p{L}*|project|projet|karte|card|carte|aufgabe|task|board|plan|roadmap))(?!\p{L})/giu, ' ');
 
+/** A quoted name or passage calls for a search, even if it contains an overview word. */
+export function quotedPhrases(question: string): string[] {
+  const quotes = /„[^„“”\n]{1,240}[“”]|“[^“”\n]{1,240}”|"[^"\n]{1,240}"|«[^«»\n]{1,240}»|»[^«»\n]{1,240}«|「[^「」\n]{1,240}」/gu;
+  return [...question.matchAll(quotes)].map(match => match[0].slice(1, -1).trim())
+    .filter(text => /[\p{L}\p{N}]/u.test(text)).slice(0, 8);
+}
+
 /** An overview request needs the whole card inventory, including cards that an index search would miss. */
 export function asksForProjectPlan(message: string): boolean {
+  if (quotedPhrases(message).length) return false;
   const question = withoutAnyProject(message);
   if (/(?:diese|dieser|this|selected|konkrete|specific)\s+(?:karte|card|nachricht|message)/iu.test(question)) return false;
   // Match the whole question so a qualifier like “zu Login” keeps the search scoped.
   if (/^(?:hey,?\s+)?was\s+haben\s+wir\s+(?:eigentlich\s+)?(?:im|in\s+dem)\s+projekt(?:\s+eigentlich)?[?!.]*$/iu.test(question.trim())) return true;
   if (/^(?:what(?:'s| is| do we have) (?:in (?:this|the|our) project|on (?:this|the|our) board)|how is (?:this|the|our) project going|wie (?:steht es um|läuft) (?:unser|das) projekt|was (?:steht|liegt) (?:alles )?auf (?:unserem|dem) board|où en est (?:le|notre) projet|что (?:у нас )?в проекте|项目(?:进展如何|里有什么))[?!.？]*$/iu.test(question.trim())) return true;
-  return /(?:alle|all|gesamte|entire|überblick|overview|bisher|roadmap|overall|projektplan|project plan|welche\s+karten|which\s+cards)/iu.test(question)
+  return /(?<!\p{L})(?:alle[nrms]?|all|gesamte[nrms]?|entire|überblick|overview|bisher|roadmap|overall|projektplan|project plan|welche\s+karten|which\s+cards)(?!\p{L})/iu.test(question)
     && /(?:projekt|project|karte|card|aufgabe|task|plan|roadmap|geplant|planned|bisher)/iu.test(question)
-    || /(?:im|in the)\s+(?:ganzen\s+)?(?:projekt|project).*(?:geplant|planned|plan|status|offen)/iu.test(question)
+    || /(?:im|in the)\s+(?:ganzen\s+)?(?:projekt|project)(?!\p{L})[^?!.]*(?:geplant|planned|plan|status|offen)/iu.test(question)
     || /\b(?:was|what)\b.*(?:geplant|planned|plan(?:ung)?|ansteht|working on)/iu.test(question)
     || /\b(?:woran|what)\b.*(?:arbeiten|working on)/iu.test(question);
 }

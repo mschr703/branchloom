@@ -1,7 +1,7 @@
 import type { DescriptionAccess } from '../shared/cloud-private-chat';
 import { deviceManagerErrors as errors, deviceManagerFailure, type DeviceManagerScope } from '../shared/device-manager';
 import type { Card } from '../shared/types';
-import { modelText } from './project-board-context';
+import { modelDescription } from './project-board-context';
 import { descriptionSearch } from './team-manager-descriptions';
 import type { CollaborativeTeamBoard, TeamRemoteClient } from './team-remote-client';
 
@@ -58,7 +58,7 @@ export class OpenedCards {
     const read = await Promise.all(wanted.map(async card => [card.id, await this.read(card)] as const));
     for (const [id, text] of read) {
       if (text === undefined) { this.access = 'service'; this.texts.clear(); return true; }
-      this.texts.set(id, text && modelText(text));
+      this.texts.set(id, text && modelDescription(text));
     }
     return wanted.length > 0;
   }

@@ -6,6 +6,8 @@ import { MAX_PLANNING_CONTEXT_CARDS, relevantTitles } from './project-card-conte
 import { stateFields, type CardStates, type StateFields } from './project-card-states';
 import { visibleText } from './project-memory-index';
 import { redactSensitiveText, scanModelContext, sharedTeamTitle } from './sensitive-content';
+import { withheldCardDescription } from './team-card-brief';
+import { withoutTrelloCardLinks } from './trello-card-links';
 
 /** All openings together. A small board shows more of each card than a large one. */
 const BOARD_TEXT = 24_000;
@@ -39,6 +41,12 @@ export function modelText(value: string): string | null {
   return findings.every(finding => finding.category === 'privater Benutzerpfad') ? visibleText(redactSensitiveText(value).text) : null;
 }
 
+/** Apply the planning filter to the entire source, before selecting any passage. */
+export function modelDescription(value: string): string | null {
+  const text = withoutTrelloCardLinks(value);
+  return withheldCardDescription(text) ? null : visibleText(text);
+}
+
 export const cut = (text: string, limit: number) => text.length <= limit ? text
   : text.slice(0, limit - 2).replace(/[\ud800-\udbff]$/u, '').trimEnd() + ' …';
 
@@ -58,7 +66,7 @@ export const columnLabel = (name: string) => cut(sharedTeamTitle(name), MAX_NAME
 
 /** Every card in one bounded list with short numbers, in board order. Archived cards only join when asked for the whole history. */
 export function boardContext(cards: readonly Card[], columns: readonly { id: string; name: string; purpose?: string; autoStart?: boolean; startsAgent?: boolean }[], question: string,
-  { references = [], archived = false, arrivals, states, olderRuns = false, keep = [], missing = 0, describe = card => modelText(card.description) }: { references?: readonly string[]; archived?: boolean;
+  { references = [], archived = false, arrivals, states, olderRuns = false, keep = [], missing = 0, describe = card => modelDescription(card.description) }: { references?: readonly string[]; archived?: boolean;
     /** Cards of the board that the caller could not load. */ missing?: number | 'unknown';
     /** When a card came into its column, for a conversation that may know it. */ arrivals?: ReadonlyMap<string, string>;
     /** What holds a card back. */ states?: CardStates; /** The caller may not know every failed run. */ olderRuns?: boolean;
@@ -79,7 +87,7 @@ export function boardContext(cards: readonly Card[], columns: readonly { id: str
   const hits = new Map<string, ProjectMemoryHit>(), numbers = new Map(chosen.map(({ card }, index) => [card.id, 'C' + (index + 1)]));
   const rows = chosen.map(({ card, text }): BoardRow => {
     const id = numbers.get(card.id)!, column = names.get(card.columnId) ?? '', state = states?.get(card.id);
-    const title = sharedTeamTitle(card.title);
+    const title = sharedTeamTitle(withoutTrelloCardLinks(card.title));
     const opening = openings.get(card.id)!;
     const area = card.planningArea && modelText(card.planningArea), arrived = arrivals?.get(card.id);
     hits.set(id, { kind: 'task', sourceId: card.id, title, snippet: opening, ...(card.archivedAt && { archived: true as const }),
