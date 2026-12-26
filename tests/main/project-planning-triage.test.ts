@@ -50,7 +50,7 @@ async function trial(live: boolean) {
   const read = () => service.handle({...scope,action:'read'});
   const inventory = await read();
   const columnId = inventory.ideaColumns![0]!.id;
-  const agentId = inventory.agents[0]!.id;
+  const agentId = inventory.agents.find(agent => agent.kind === 'codex')!.id;
   let plan = await service.handle({...scope,action:'start',agentId,confirmed:true,digest:inventory.digest,
     includeDescriptions:true,ideaIds:inventory.cards.map(card=>card.id),
     goal:'Eine Person kann ein Rad sehen und ausleihen. Trenne Hintergrund, Referenzen, Mischfälle und spätere Wünsche.'});
@@ -58,7 +58,7 @@ async function trial(live: boolean) {
     await delay(live?750:10);
     plan = await service.handle({...scope,action:'status',jobId:plan.jobId!});
   }
-  expect(plan).toMatchObject({status:'ready',completed:1,total:2,covered:8});
+  expect(plan, JSON.stringify({error:plan.error,cause:plan.cause})).toMatchObject({status:'ready',completed:1,total:2,covered:8});
   expect(plan.suggestions).toHaveLength(8);
   const find = (n:number) => plan.suggestions.find(s=>s.id===inventory.cards.find(c=>c.title===notes[n]![0])!.id)!;
   expect(find(0).kind).toBe('task');

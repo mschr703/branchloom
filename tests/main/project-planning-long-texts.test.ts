@@ -107,18 +107,21 @@ it('never needs more portions for fewer entries or smaller texts', () => {
   }
 });
 
-it('shortens only an extreme text, and one that looks protected stays here as a whole', async () => {
+it('keeps the middle of a maximum-length card and withholds a protected text as a whole', async () => {
   const f = fixture(), prompts: string[] = [];
-  const huge = f.card('Riesig', long('Riff', 30_000)), hidden = f.card('Kasse', fill.repeat(200) + 'token: synthetic-data ' + fill.repeat(200));
+  const text = long('Riff', 30_000).padEnd(30_000, '界');
+  const huge = f.card('Riesig', text), hidden = f.card('Kasse', fill.repeat(200) + 'token: synthetic-data ' + fill.repeat(200));
   const { plan, row } = await propose(f, planner(prompts));
-  expect(plan.descriptions).toEqual({ used: 1, shortened: 1, hidden: 1 });
+  expect(plan.descriptions).toEqual({ used: 1, shortened: 0, hidden: 1 });
   const [kasse, riesig] = entries(prompts) as [Item, Item];
   expect(kasse).not.toHaveProperty('description');
-  expect(riesig.excerpt).toBe(true);
-  expect(riesig.description).toMatch(/^Anfang von Riff\.[\s\S]*\n\[…\]\n[\s\S]*\nSchluss\.$/);
-  expect(riesig.description!.length).toBeLessThanOrEqual(planningTextLimit);
-  // The proposed type of an excerpt stays. Nobody has read the other text.
-  expect(row(huge)).toMatchObject({ kind: 'task', incomplete: true });
+  expect(riesig.description).toBe(text);
+  expect(riesig.excerpt).toBeFalsy();
+  expect(row(huge).incomplete).toBeFalsy();
+  const older = planningDescription(text + ' Ende', planningTextLimit);
+  expect(older.descriptionTruncated).toBe(true);
+  expect(older.description).toMatch(/^Anfang von Riff\.[\s\S]*\n\[…\]\n[\s\S]*Ende$/);
+  expect(older.description!.length).toBeLessThanOrEqual(planningTextLimit);
   expect(row(hidden)).toMatchObject({ kind: 'unclear', incomplete: true });
 });
 

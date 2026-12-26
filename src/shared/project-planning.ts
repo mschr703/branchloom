@@ -9,8 +9,8 @@ import type { CardPriority, ColumnEffort } from './types';
 export const planningBatchSize = 80;
 export const planningBatchBytes = 240_000;
 export const planningFanIn = 8;
-/** Trello itself accepts 16,384 characters. Of a longer text, only the beginning and the end go along. */
-export const planningTextLimit = 20_000;
+/** A full stored team card or idea fits in one portion, also after a local edit. */
+export const planningTextLimit = 30_000;
 /** What a team server without `planningTexts` sends of each text. */
 export const planningExcerptLimit = 1_600;
 export const planningAreaLimit = 80;
