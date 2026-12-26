@@ -45,6 +45,13 @@ it('inherits the current project rules and keeps an explicit choice for just one
   expect(text(first)).toContain('people make all icons and maps themselves');
   await view(first, rule('map', null));
   expect(text(first)).toContain('In this project people make all icons themselves');
+  expect(text(first)).not.toContain('For a map, mark');
+  expect(text(first)).not.toContain('A 3D model gets');
+  project(['map']);
+  expect(text(first)).toContain('For a map, mark');
+  expect(text(first)).not.toContain('A 3D model gets');
+  expect(text(first)).not.toContain('If this task needs an icon');
+  project(['icon']);
   expect(await view(second)).toEqual({ project: ['icon'], overrides: { model: true }, editable: true });
   f.store.db.prepare('DELETE FROM cards WHERE id = ?').run(second);
   expect(f.store.db.prepare('SELECT * FROM card_creation_rules').all()).toEqual([]);

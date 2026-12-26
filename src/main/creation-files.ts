@@ -65,9 +65,11 @@ export function startCreations(store: Store, cardId: string, { items, needs = []
   const arrived = new Set(here.map(({ id }) => id)), open = needs.filter(({ creationId }) => !creationId || !arrived.has(creationId)), named = new Set(open.map(({ creationId }) => creationId));
   const missingItems = [...open, ...items.filter(({ id }) => !arrived.has(id) && !named.has(id))];
   const missing = missingItems.map(item => `- ${kindWords[item.kind]} “${item.name}”${'place' in item && item.place ? `, placeholder so far: ${item.place}` : ''}`);
-  const mentions = (kind: CreationKind) => !custom || checks.includes(kind) || missingItems.some(item => item.kind === kind);
-  const placeholders = missing.length > 0 || checks.length > 0 || (!custom && report);
-  const introduction = missing.length ? '' : custom ? 'For the kinds listed above, ' : 'If this task needs an icon, picture, sound, 3D model or map that nobody has made yet: ';
+  // An inherited project selection narrows the request just like an explicit card selection.
+  const general = !custom && !project.length;
+  const mentions = (kind: CreationKind) => general || checks.includes(kind) || missingItems.some(item => item.kind === kind);
+  const placeholders = missing.length > 0 || checks.length > 0 || (general && report);
+  const introduction = missing.length ? '' : general ? 'If this task needs an icon, picture, sound, 3D model or map that nobody has made yet: ' : 'For the kinds listed above, ';
   const pictures = files.some(({ sort, written }) => sort === 'icon' && written.length > 1);
   const shown = (count: number): StartPart => ({ id: 'creations', ...(passed.length && { count }), ...(files.length && { folder }), ...(pieces.length > count && { missing: pieces.length - count }), ...(absent && { absent }), shorter: fewer => shown(Math.min(fewer, count)),
     text: [count > 0 && ['The user chose these for this task:',
@@ -82,7 +84,7 @@ export function startCreations(store: Store, cardId: string, { items, needs = []
     (placeholders || report) && [placeholders && `${introduction}${missing.length ? 'U' : 'u'}se one simple placeholder of your own for each, in one place only and with “placeholder” in its name, so that the real one can take its place later. `
       + (mentions('model') ? 'A 3D model gets a plain block in its final size with the front marked. ' : '')
       + (mentions('map') ? 'For a map, mark the playable area with a plain floor. ' : '')
-      + `Do not wait for the real one and do not try hard to make it yourself.${missing.length && report && !custom ? ' Do the same for anything else of this kind that this task needs.' : ''}`, report && NEED_REPORT[report]]]
+      + `Do not wait for the real one and do not try hard to make it yourself.${missing.length && report && general ? ' Do the same for anything else of this kind that this task needs.' : ''}`, report && NEED_REPORT[report]]]
       .flatMap(part => part ? [part.filter(Boolean).join('\n')] : []).join('\n\n') });
   return { part: shown(pieces.length), args: kind === 'claude' && files.length ? [`--add-dir=${folder}`, `--disallowedTools=Edit(${rulePath(folder)}/**)`] : [],
     built: needs.flatMap(({ id, creationId }) => creationId && arrived.has(creationId) ? [{ needId: id, creationId }] : []) };
