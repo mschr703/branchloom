@@ -2,10 +2,80 @@ import { randomUUID } from 'node:crypto';
 import { rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
+import { pendingReview } from '../../src/main/board-reviews';
 import type { MemberTransferManifest } from '../../src/main/team-member-transfer-store';
-import { setTeamCapabilityGrant } from '../../src/main/team-workspace';
+import { claimTeamMemberRun, reportTeamMemberRun, reserveTeamMemberRun, setTeamCapabilityGrant } from '../../src/main/team-workspace';
 import { hostedProject } from './agent-context-fixture';
 import { handOver, of, type Project } from './member-result-fixture';
+
+it('checks the exact handover before adoption and checks again when recording it', async () => {
+  const f = await hostedProject(), { manifest } = await handOver(f, f.developer);
+  const { cardId, runId, transferId } = manifest, owner = f.client(), scope = f.scope();
+  const check = () => owner.checkResultAdoption({ ...scope, cardId, runId, transferId });
+  const decide = () => owner.decideMemberResult(of(f, manifest), 'adopted');
+  const reviews = await owner.boardReviews(scope, { action: 'list' });
+  const assigned = await owner.boardReviews(scope, { action: 'assign', revision: reviews.revision,
+    role: 'qa', cardIds: [cardId], instruction: 'Check the route', required: true });
+  await expect(decide()).rejects.toThrow(pendingReview);
+  await expect(check()).rejects.toThrow(pendingReview);
+  expect((await owner.memberResults(scope))[0]!.decision).toBeNull();
+  await owner.decideMemberResult(of(f, manifest), 'declined');
+  const { id, version } = assigned.reviews[0]!;
+  await owner.boardReviews(scope, { action: 'sign', revision: assigned.revision, id, version, confirmed: true });
+  await check();
+  expect((await owner.memberResults(scope))[0]!.decision).toBe('declined');
+  // The next handover of the same run invalidates the approval, even with no card edit.
+  const next = { ...manifest, transferId: randomUUID() };
+  await f.client(f.developer).uploadMemberResult({ workspaceId: f.workspaceId, manifest: next, bundle: Buffer.from('package') });
+  await expect(decide()).rejects.toThrow(pendingReview);
+  const changed = await owner.boardReviews(scope, { action: 'list' });
+  await owner.boardReviews(scope, { action: 'sign', revision: changed.revision, id, version: changed.reviews[0]!.version, confirmed: true });
+  await expect(check()).rejects.toThrow(pendingReview);
+  await expect(decide()).rejects.toThrow(pendingReview);
+  await owner.checkResultAdoption({ ...scope, cardId, runId, transferId: next.transferId });
+  expect((await owner.decideMemberResult(of(f, next), 'adopted')).decision).toBe('adopted');
+});
+
+it('binds an adoption check to the owner, the card and the source of the result', async () => {
+  let writable = true;
+  const f = await hostedProject(undefined, () => writable), { manifest } = await handOver(f, f.developer);
+  const { cardId, runId, transferId } = manifest, input = { ...f.scope(), cardId, runId, transferId };
+  await f.client().checkResultAdoption(input);
+  for (const actor of [f.viewer, f.developer, f.admin]) {
+    await expect(f.client(actor).checkResultAdoption({ ...input, ...f.scope(actor) })).rejects.toThrow();
+  }
+  for (const change of [{ transferId: null }, { cardId: f.create('Another card') }, { runId: randomUUID() }, { transferId: randomUUID() }]) {
+    await expect(f.client().checkResultAdoption({ ...input, ...change })).rejects.toThrow();
+  }
+  writable = false;
+  await expect(f.client().checkResultAdoption(input)).rejects.toThrow();
+});
+
+it('checks a run of the owner even when no package needs to be picked up', async () => {
+  const f = await hostedProject(undefined, undefined, false), cardId = f.card;
+  const at = { credential: f.owner.credential, projectId: f.projectId, deviceId: randomUUID() };
+  const { run } = reserveTeamMemberRun(f.store, { ...at, cardId, expectedRevision: f.revision(cardId), mutationId: randomUUID() }, new Date(), true);
+  claimTeamMemberRun(f.store, { ...at, runId: run.id }, true);
+  const check = () => f.client().checkResultAdoption({ ...f.scope(), cardId, runId: run.id, transferId: null });
+  await expect(check()).rejects.toThrow();
+  reportTeamMemberRun(f.store, { ...at, runId: run.id, state: 'succeeded', exitCode: 0, changedPaths: ['src/route.ts'] });
+  await check();
+  const { revision } = await f.client().boardReviews(f.scope(), { action: 'list' });
+  await f.client().boardReviews(f.scope(), { action: 'assign', revision, role: 'qa', cardIds: [cardId], instruction: 'Check the route', required: true });
+  await expect(check()).rejects.toThrow(pendingReview);
+});
+
+it('never accepts a legacy reply or permission for another result', async () => {
+  const f = await hostedProject(), input = { ...f.scope(), cardId: f.card, runId: randomUUID(), transferId: randomUUID() };
+  const request = vi.spyOn(globalThis, 'fetch');
+  try {
+    for (const [status, response] of [[400, {}], [404, {}], [200, { reviews: [] }],
+      [200, { ...input, checked: true, transferId: randomUUID() }]] as const) {
+      request.mockResolvedValueOnce(Response.json(response, { status }));
+      await expect(f.client().checkResultAdoption(input)).rejects.toThrow('Bitte den Teamserver aktualisieren.');
+    }
+  } finally { request.mockRestore(); }
+});
 
 it('shows the owner what a colleague handed over, with the package itself, also after a restart', async () => {
   const f = await hostedProject(), { manifest, bundle, receipt } = await handOver(f, f.developer);

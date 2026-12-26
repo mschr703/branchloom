@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readdir } from 'node:fs/promises';
 import { CARD_DETAILS_PROTECTED, checkedCardDetails } from '../shared/new-card';
 import { MAX_STARTER_CARDS, STARTER_TITLE, type StarterCard, type StarterCards, type StarterCardsCall, type StarterScope } from '../shared/starter-pack';
+import { createManualTeamCard, requireManualColumn } from './manual-card-column';
 import { setCardRunDependencies } from './parallel-runs';
 import type { StudioStore } from './store';
 import { withheldCardDescription } from './team-card-brief';
@@ -73,12 +74,15 @@ export class StarterPack {
 
   private createHere(projectId: string, { columnId, cards, ordered }: Extract<StarterCardsCall, { action: 'create' }>): StarterCards {
     const { store, boardChanged } = this.parts, ids = new Map<string, string>();
-    const created = store.db.transaction(() => this.checked(cards, false).map(({ key, title, description, after }) => {
-      const { id: cardId } = store.createCard({ projectId, columnId, title, description });
-      ids.set(key, cardId);
-      if (ordered && after.length) setCardRunDependencies(store, { cardId, prerequisiteCardIds: after.map(earlier => ids.get(earlier)!) });
-      return { key, title, cardId };
-    }))();
+    const created = store.db.transaction(() => {
+      requireManualColumn(store, projectId, columnId);
+      return this.checked(cards, false).map(({ key, title, description, after }) => {
+        const { id: cardId } = store.createCard({ projectId, columnId, title, description });
+        ids.set(key, cardId);
+        if (ordered && after.length) setCardRunDependencies(store, { cardId, prerequisiteCardIds: after.map(earlier => ids.get(earlier)!) });
+        return { key, title, cardId };
+      });
+    }).immediate();
     boardChanged(projectId);
     return { cards: created };
   }
@@ -90,8 +94,8 @@ export class StarterPack {
     try {
       for (const card of work.cards) {
         if (card.cardId) continue;
-        card.cardId = (await remote.createCard({ workspaceId, projectId, expectedMemberId, columnId: work.columnId, title: card.title, mutationId: card.mutationId,
-          details: { description: card.description, priority: 'none' } }, false)).cardId;
+        card.cardId = (await createManualTeamCard(remote, { workspaceId, projectId, expectedMemberId, columnId: work.columnId, title: card.title, mutationId: card.mutationId,
+          details: { description: card.description, priority: 'none' } })).cardId;
         this.save(place, work);
       }
     } catch (reason) {

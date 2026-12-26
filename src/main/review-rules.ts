@@ -80,9 +80,9 @@ export function createReviewRuleFromComment(store: StudioStore, input: CreateRev
 export function addStarterRules(store: StudioStore, input: AddStarterRules): ReviewRule[] {
   if (!input || typeof input.projectId !== 'string' || !Array.isArray(input.rules) || input.rules.length > MAX_STARTER_RULES) throw new Error('Ungültige Projektregel.');
   return store.db.transaction(() => {
-    const known = new Set(listReviewRules(store, input.projectId).map(({ body }) => body));
+    const existing = listReviewRules(store, input.projectId), known = new Set(existing.map(({ body }) => body));
     const rules = [...new Set(input.rules.map(checkedBody))].filter(body => !known.has(body));
-    if (known.size + rules.length > MAX_RULES) throw new Error('Maximal 30 Projektregeln. Alte Regeln zuerst entfernen.');
+    if (existing.length + rules.length > MAX_RULES) throw new Error('Maximal 30 Projektregeln. Alte Regeln zuerst entfernen.');
     const at = new Date().toISOString(), add = store.db.prepare("INSERT INTO review_rules VALUES (?, ?, ?, 1, 'starter', ?, '', ?, ?)");
     for (const body of rules.reverse()) { const id = randomUUID(); add.run(id, input.projectId, body, id, at, at); }
     return listReviewRules(store, input.projectId);

@@ -64,7 +64,7 @@ export class TeamResults {
         return { transferId, decision: decision === 'adopted' ? decision : 'declined', decidedAt: new Date().toISOString() };
       },
       // The own runs of the owner stand at the card itself. Nobody has to tell a server where the card goes.
-      memberRunForCard: async () => null, board: gone, moveCard: gone, releaseTeamCards: gone,
+      memberRunForCard: async () => null, checkResultAdoption: gone, board: gone, moveCard: gone, releaseTeamCards: gone,
     }, device: { deviceId: () => device.deviceId(), checkout: (_, projectId) => store.project(projectId).path } });
   }
 

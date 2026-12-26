@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { requireMemberResultReviews } from './board-reviews';
 import type { TeamMemberTransferStore, MemberTransferReceipt } from './team-member-transfer-store';
 import { daysLeft, type ResultRetention } from './team-member-result-cleaning';
 import { requireTeamProjectCapability } from './team-workspace';
@@ -71,6 +72,25 @@ export function memberResultPackage(db: Database.Database, transfers: TeamMember
 const belongs = (db: Database.Database, projectId: string, transferId: string) =>
   !!db.prepare("SELECT 1 FROM team_member_result_transfers WHERE transfer_id = ? AND json_extract(manifest_json, '$.projectId') = ?").get(transferId, projectId);
 
+/** Resolve the card on the server. An approval for another run or package never releases this one. */
+function requireTransferReviews(db: Database.Database, projectId: string, transferId: string, expected?: { cardId: string; runId: string }) {
+  const source = db.prepare(`SELECT json_extract(manifest_json, '$.cardId') AS cardId, json_extract(manifest_json, '$.runId') AS runId
+    FROM team_member_result_transfers WHERE transfer_id = ? AND json_extract(manifest_json, '$.projectId') = ?`)
+    .get(transferId, projectId) as { cardId: string; runId: string } | undefined;
+  if (!source || (expected && (expected.cardId !== source.cardId || expected.runId !== source.runId))) throw Error(RESULT_GONE);
+  requireMemberResultReviews(db, projectId, source.cardId, source.runId, transferId);
+}
+
+/** Read-only check just before the owner's device moves its branch. The decision arrives separately. */
+export function checkResultAdoption(db: Database.Database, credential: string, projectId: string,
+  cardId: string, runId: string, transferId: string | null): void {
+  const owner = requireOwner(db, credential, projectId);
+  if (transferId !== null) return requireTransferReviews(db, projectId, transferId, { cardId, runId });
+  if (!db.prepare(`SELECT 1 FROM team_member_runs WHERE id = ? AND project_id = ? AND card_id = ? AND actor_id = ?
+    AND state IN ('succeeded','failed')`).get(runId, projectId, cardId, owner)) throw Error(RESULT_GONE);
+  requireMemberResultReviews(db, projectId, cardId, runId);
+}
+
 /** Says what the owner's device did with the result. Another device may still show an adopted one as open, so declining it needs the word that it is out. */
 export function decideMemberResult(db: Database.Database, credential: string, projectId: string, transferId: string, answer: unknown, at: string): MemberResultDecisionReceipt {
   if (answer !== 'adopted' && answer !== 'declined' && answer !== 'taken-back') throw new Error('Invalid request body');
@@ -81,6 +101,7 @@ export function decideMemberResult(db: Database.Database, credential: string, pr
     const saved = db.prepare('SELECT decision, decided_at AS decidedAt FROM team_member_result_decisions WHERE transfer_id = ?').get(transferId) as { decision: MemberResultDecision; decidedAt: string } | undefined;
     if (saved?.decision === decision) return { transferId, ...saved };
     if (saved?.decision === 'adopted' && answer !== 'taken-back') throw new Error(RESULT_ADOPTED);
+    if (decision === 'adopted') requireTransferReviews(db, projectId, transferId);
     db.prepare(`INSERT INTO team_member_result_decisions (transfer_id, decision, decided_at, decided_by) VALUES (?, ?, ?, ?)
       ON CONFLICT(transfer_id) DO UPDATE SET decision = excluded.decision, decided_at = excluded.decided_at, decided_by = excluded.decided_by`).run(transferId, decision, at, owner);
     return { transferId, decision, decidedAt: at } as const;

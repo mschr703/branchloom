@@ -214,7 +214,7 @@ export interface ResultBooks {
   arrived: (input: TeamResultTarget, step: ResultStep) => void;
 }
 interface Dependencies {
-  remote: Pick<TeamRemoteClient, 'checkoutSession' | 'workspace' | 'memberResults' | 'memberResultPackage' | 'decideMemberResult' | 'memberRunForCard' | 'board' | 'moveCard' | 'releaseTeamCards'>;
+  remote: Pick<TeamRemoteClient, 'checkoutSession' | 'workspace' | 'memberResults' | 'memberResultPackage' | 'checkResultAdoption' | 'decideMemberResult' | 'memberRunForCard' | 'board' | 'moveCard' | 'releaseTeamCards'>;
   device: Pick<TeamMemberDevice, 'deviceId' | 'checkout'>;
   appDataDirectory: string;
   worktreeBase: string;
@@ -306,9 +306,9 @@ export class TeamResultAdoption {
 
   /**
    * Everything about one result on the present state of the project. `work` gets it together with a Git that knows both, right after the last look
-   * at the project folder. Without a `view` nobody compares the files. Only with `keep` the commit of open files outlives this call.
+   * at the project folder. Only a test or adoption keeps a commit of open files after this call.
    */
-  private async read<T>(input: TeamResultTarget, view: CardDiffView | null, work: (found: Found) => T, keep = false): Promise<T> {
+  private async read<T>(input: TeamResultTarget, view: CardDiffView | null, work: (found: Found) => T, purpose: 'detail' | 'look' | 'test' | 'adopt'): Promise<T> {
     const place = await this.place(input), { root, at: { head: target, branch } } = place;
     let source: Source, receipt: MemberResult | undefined, known = false;
     if (input.transferId !== undefined) {
@@ -322,6 +322,7 @@ export class TeamResultAdoption {
     await this.given.remote.checkoutSession(input.workspaceId, place.session);
 
     const result = await withBoth(place, source, async (git, settings) => {
+      const keep = purpose === 'test' || purpose === 'adopt';
       const { base, run } = source, left = run ? openFiles(source.path) : [], open = left.length ? openCommit(source, left, keep ? {} : settings) : undefined;
       const head = open?.head ?? source.head, ancestry = known ? 'inside' : ancestryOf(git, target, head);
       // What another card brought stays out, also when it was in the project while this one was at work.
@@ -335,10 +336,25 @@ export class TeamResultAdoption {
       const shown = view && compared(diff, range, head, view, token);
       // Everything up to here only depends on commits, which nobody can change. What follows can be different every moment.
       await breathe();
+      // The assignment may have changed since preview or while the package was downloading.
+      // Check before the final synchronous inspection of the folder and the subsequent Git move.
+      let reviewBlocker: string | undefined;
+      if ((purpose === 'look' || purpose === 'adopt') && !books && !adopted) {
+        try {
+          await this.given.remote.checkResultAdoption({ workspaceId: input.workspaceId, projectId: input.projectId,
+            expectedMemberId: place.session.memberId, cardId: input.cardId, runId: receipt?.manifest.runId ?? input.runId!,
+            transferId: input.transferId ?? null });
+        } catch (error) {
+          if (purpose === 'adopt') throw error;
+          // Keep the comparison visible, including in an archived project.
+          reviewBlocker = error instanceof Error ? error.message : RESULT_DENIED;
+        }
+        await this.given.remote.checkoutSession(input.workspaceId, place.session);
+      }
       const test = !scripts || joined.conflicts.length ? null : this.testOf(input, scripts(target, PACKAGE), scripts(joined.tree, PACKAGE), token);
       const kept = adopted ? [] : openFiles(root);
       // First, because what an agent has open there would look like changes of the owner.
-      const reason = adopted ? null : this.given.occupied(root) ? AGENT_THERE : receipt && books?.blocker(input, receipt);
+      const reason = adopted ? null : this.given.occupied(root) ? AGENT_THERE : reviewBlocker ?? (receipt && books?.blocker(input, receipt));
       const blocker = adopted ? null : reason ? { reason, files: [] } : open?.blocker ?? blockerOf(place, kept, git, source, joined);
       const state: State = { token, adopted, branch, joined: joined.joined, conflicts: joined.conflicts, blocker, test,
         ...(scripts && !test && otherScripts(scripts(joined.tree, PACKAGE)) && { others: true }), ...(kept.length > 0 && { openFiles: true }) };
@@ -353,7 +369,7 @@ export class TeamResultAdoption {
   }
   /** The same together with the comparison, for whoever shows it. */
   private seen<T>(input: TeamResultTarget, view: CardDiffView, work: (look: TeamResultLook, found: Found) => T): Promise<T> {
-    return this.read(input, view, found => work({ ...found.shown!, ...found.state }, found));
+    return this.read(input, view, found => work({ ...found.shown!, ...found.state }, found), 'detail');
   }
 
   /** The script a person chose for this project, otherwise the one that npm calls its test. */
@@ -370,7 +386,7 @@ export class TeamResultAdoption {
   }
 
   look(input: TeamResultTarget & { view?: CardDiffView }): Promise<TeamResultLook> {
-    return this.seen(input, checkedDiffView(input?.view ?? FULL_CARD_DIFF, ['base']), look => look);
+    return this.read(input, checkedDiffView(input?.view ?? FULL_CARD_DIFF, ['base']), found => ({ ...found.shown!, ...found.state }), 'look');
   }
   expand(input: TeamResultTarget & Omit<ExpandCardDiff, 'cardId'>): Promise<ExpandedCardDiff> {
     checkedDiffPaths(input?.paths);
@@ -400,7 +416,7 @@ export class TeamResultAdoption {
       const copy = makeCopy(place, source, joined);
       this.evidence.set(state.token, { state: 'running', output: '', startedAt, stopper });
       return { test: state.test, ...copy };
-    }, true);
+    }, 'test');
     const { token } = input;
     try {
       const done = install && await runNpm(checkout, ['ci'], TEST_TIMEOUT_MS, stopper.signal);
@@ -457,7 +473,7 @@ export class TeamResultAdoption {
         if (before !== source.head) settleFolder(source, before);
       }
       return { branch: branch!, commit };
-    }, true);
+    }, 'adopt');
     this.evidence.delete(input.token);
     const told = input.transferId === undefined || await this.tell(input);
     const { workspaceId, projectId, cardId } = input, scope = { workspaceId, projectId, expectedMemberId: memberId };

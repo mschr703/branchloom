@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -45,7 +46,7 @@ async function cloud() {
     (async (url, init) => answer(new URL(String(url)).pathname, await fetch(url, init))) as typeof fetch);
   const scope = { projectId, team: { workspaceId, expectedMemberId: memberId } }, columnId = store.snapshot(projectId).columns[0]!.id;
   const board = () => store.snapshot(projectId).cards.sort((a, b) => a.position - b.position);
-  return { own, store, projectId, columnId, scope, board, titles: () => board().map(({ title }) => title), via(next: typeof answer) { answer = next; },
+  return { own, store, remote, projectId, columnId, scope, board, titles: () => board().map(({ title }) => title), via(next: typeof answer) { answer = next; },
     pack: () => new StarterPack({ store: own.store, remote, boardChanged: () => undefined }), create: { ...scope, action: 'create', columnId, cards, ordered: true } as Extract<StarterCardsCall, { action: 'create' }>,
     before: (title: string) => teamRunGate(store, projectId, board().find(card => card.title === title)!.id, true).dependencies.map(({ prerequisiteCardId }) => store.card(prerequisiteCardId).title).sort() };
 }
@@ -82,6 +83,61 @@ it('creates cards without an order when the person wants that, and all of them o
   expect(f.titles()).toEqual([]);
   const result = await f.pack().cards({ ...call, cards });
   expect(cardRunGate(f.store, result.cards[2]!.cardId!).dependencies).toEqual([]);
+});
+
+it('refuses the whole pack when the chosen column now starts agents', async () => {
+  const f = local(), projectId = f.project.id;
+  const create = () => f.pack().cards({ projectId, action: 'create', columnId: f.columnId, cards, ordered: true });
+  const queue = { projectId, templateWorkflowId: null, activeWorkflowId: null, pauseReason: null };
+  f.store.saveProjectQueue({ ...queue, state: 'running' });
+  await expect(create()).rejects.toThrow('Choose a manual column');
+  f.store.saveProjectQueue({ ...queue, state: 'off' });
+  f.store.updateColumn({ id: f.columnId, autoStart: true, agentId: f.store.agents()[0]!.id });
+  await expect(create()).rejects.toThrow('Choose a manual column');
+  expect(f.titles()).toEqual([]);
+  expect(f.boardChanged).not.toHaveBeenCalled();
+});
+
+it('stops between team cards when the queue starts and resumes without duplicates', async () => {
+  const f = await cloud(), queue = { projectId: f.projectId, templateWorkflowId: null, activeWorkflowId: null, pauseReason: null };
+  let created = 0;
+  f.via(async (path, response) => {
+    if (path.endsWith('/cards') && ++created === 1) f.store.saveProjectQueue({ ...queue, state: 'running' });
+    return response;
+  });
+  const partial = await f.pack().cards(f.create);
+  expect(partial.failure).toContain('Choose a manual column');
+  expect(f.titles()).toEqual([cards[0]!.title]);
+  expect(created).toBe(1);
+  f.store.saveProjectQueue({ ...queue, state: 'off' });
+  expect((await f.pack().cards(f.create)).failure).toBeUndefined();
+  expect(f.titles()).toEqual(cards.map(({ title }) => title));
+  expect(created).toBe(cards.length);
+});
+
+it('refuses a starter card when the team queue starts after the last board read', async () => {
+  const f = await cloud();
+  let status = 0;
+  f.via(async (path, response) => {
+    if (path.endsWith('/board')) f.store.saveProjectQueue({ projectId: f.projectId, state: 'running', templateWorkflowId: null, activeWorkflowId: null, pauseReason: null });
+    if (path.endsWith('/cards')) status = response.status;
+    return response;
+  });
+  const result = await f.pack().cards(f.create);
+  expect(status).toBe(409);
+  expect(result.failure).toContain('Choose a manual column');
+  expect(f.titles()).toEqual([]);
+  expect(f.store.db.prepare('SELECT count(*) FROM team_card_creations').pluck().get()).toBe(0);
+});
+
+it('returns an existing receipt and still permits ordinary team cards while the queue runs', async () => {
+  const f = await cloud();
+  const command = { ...f.scope.team, projectId: f.projectId, columnId: f.columnId, title: 'Manuell', mutationId: randomUUID(), manualOnly: true };
+  const first = await f.remote.createCard(command, false);
+  f.store.saveProjectQueue({ projectId: f.projectId, state: 'running', templateWorkflowId: null, activeWorkflowId: null, pauseReason: null });
+  expect(await f.remote.createCard(command, false)).toEqual({ cardId: first.cardId, repeated: true });
+  await f.remote.createCard({ ...f.scope.team, projectId: f.projectId, columnId: f.columnId, title: 'Normal', mutationId: randomUUID() });
+  expect(f.titles()).toEqual(['Manuell', 'Normal']);
 });
 
 it('writes the cards of a team project to its server, in their order', async () => {
@@ -151,6 +207,20 @@ it('adds rules with the most important one first and never twice', () => {
   deleteReviewRule(f.store, { projectId: f.project.id, id: first!.id });
   expect(listReviewRules(f.store, f.project.id).map(({ body }) => body)).toEqual(rules);
   expect(() => addStarterRules(f.store, { projectId: f.project.id, rules: Array.from({ length: 16 }, (_, index) => `Regel ${index}`) })).toThrow();
+});
+
+it('counts rules from separate comments even when their wording is the same', () => {
+  const { store, project: { id: projectId }, columnId } = local();
+  const proposal = { title: 'Plan', explanation: 'Check', cards: [{ title: 'Work', description: 'Do it.' }], columnIds: [columnId] };
+  const plan = saveReviewedPlan(store, { projectId, request: 'Do it', proposal });
+  for (let index = 0; index < 29; index++) {
+    const comment = createPlanComment(store, { planId: plan.id, fingerprint: plan.fingerprint, line: 1, body: 'Check error states.' });
+    createReviewRuleFromComment(store, { projectId, sourceKind: 'plan', sourceId: comment.id });
+  }
+  expect(() => addStarterRules(store, { projectId, rules: ['Erste.', 'Zweite.'] })).toThrow('Maximal 30 Projektregeln');
+  expect(listReviewRules(store, projectId)).toHaveLength(29);
+  expect(addStarterRules(store, { projectId, rules: ['Check error states.', 'Erste.', 'Erste.'] })).toHaveLength(30);
+  expect(() => addStarterRules(store, { projectId, rules: ['Zweite.'] })).toThrow('Maximal 30 Projektregeln');
 });
 
 it('keeps the rules of an earlier version of the app', () => {

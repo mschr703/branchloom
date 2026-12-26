@@ -107,6 +107,7 @@ import { RESULT_ADOPTED, RESULT_GONE, type CardResult, type MemberResult, type M
 import type { TeamCardBrief, TeamCardBriefRequest } from '../shared/team-card-brief';
 import { checkedCardTask } from '../shared/team-card-task';
 import { checkedBriefRequest, checkedCardBrief, withheldCardDescription } from './team-card-brief';
+import { MANUAL_COLUMN_REQUIRED } from './manual-card-column';
 import { CARD_DETAILS_PROTECTED, CARD_DETAILS_TOO_LARGE, checkedCardDetails, emptyCardDetails, type TeamCardDetails } from '../shared/new-card';
 import { checkedDescriptionReceipt, checkedDescriptionRequest, checkedDescriptionReview, checkedDescriptionVersion, DESCRIPTION_VERSION,
   type DescriptionAccept, type DescriptionReceipt, type DescriptionRequest, type DescriptionReview, type DescriptionTarget,
@@ -2087,8 +2088,9 @@ export class TeamRemoteClient {
   }
 
   async createCard(input: { workspaceId: string; projectId: string; expectedMemberId?: string; columnId: string; title: string;
-    mutationId: string; details?: TeamCardDetails }, /** False: the caller keeps the command itself and repeats it. */ keep = true): Promise<{ cardId: string; repeated: boolean }> {
-    const outbox = keep ? this.cardCreateOutbox : undefined;
+    mutationId: string; details?: TeamCardDetails; manualOnly?: boolean }, /** False: the caller keeps the command itself and repeats it. */ keep = true): Promise<{ cardId: string; repeated: boolean }> {
+    // Manual creations keep their own command and recheck the target before each retry.
+    const outbox = keep && !input.manualOnly ? this.cardCreateOutbox : undefined;
     if (![input.projectId, input.columnId, input.mutationId].every((id) => UUID.test(id)) ||
       typeof input.title !== 'string' || !input.title.trim() || input.title.length > 160 ||
       /[\x00-\x1f\x7f]/.test(input.title)) throw new Error('Invalid team card creation.');
@@ -2103,7 +2105,7 @@ export class TeamRemoteClient {
     let response: unknown;
     try { response = await this.authenticated(input.workspaceId,
       `/v1/projects/${input.projectId}/cards`, { columnId: input.columnId,
-        title: input.title.trim(), mutationId: input.mutationId, ...details }, MAX_RESPONSE, session.memberId, 15_000, session); }
+        title: input.title.trim(), mutationId: input.mutationId, ...details, ...(input.manualOnly && { manualOnly: true }) }, MAX_RESPONSE, session.memberId, 15_000, session); }
     catch (error) {
       // HTTP 400, 413 and a missing label are definitive rejections: the server transaction never created a card.
       if (outbox && error instanceof Error &&
@@ -2539,6 +2541,17 @@ export class TeamRemoteClient {
     await this.checkoutSession(scope.workspaceId, session);
     if (bytes.length !== manifest.bundleBytes || createHash('sha256').update(bytes).digest('hex') !== manifest.bundleSha256) throw new Error(RESULT_BROKEN);
     return bytes;
+  }
+
+  /** Older servers cannot verify the exact source. A generic board response is never permission. */
+  async checkResultAdoption(scope: { workspaceId: string; projectId: string; expectedMemberId: string; cardId: string; runId: string; transferId: string | null }): Promise<void> {
+    const { workspaceId, projectId, expectedMemberId, cardId, runId, transferId } = scope;
+    if (![workspaceId, projectId, expectedMemberId, cardId, runId].every(coordinationId) ||
+      (transferId !== null && !coordinationId(transferId))) throw Error(INVALID_RESULTS);
+    const value = record(await this.projectRead(scope, `/v1/projects/${projectId}/board-reviews`,
+      { action: 'check-adoption', cardId, runId, transferId }, 6_000, 2_048));
+    if (value?.checked !== true || value.projectId !== projectId || value.cardId !== cardId ||
+      value.runId !== runId || value.transferId !== transferId) throw Error('Bitte den Teamserver aktualisieren.');
   }
 
   /** Tells the team what became of a result. The owner's device has done it by then. */
@@ -4067,9 +4080,18 @@ export class TeamRemoteClient {
       if (response.status === 422) throw Error(projectProfileTaken);
       if (response.status === 400) throw Error('Invalid request body');
     }
+    if (path.endsWith('/board-reviews') && body?.action === 'check-adoption') {
+      if (response.status === 404 && record(await limitedJson(response.clone(), 2_048).catch(() => null))?.error === RESULT_GONE) throw Error(RESULT_GONE);
+      if ([400, 404, 405, 501].includes(response.status)) throw Error('Bitte den Teamserver aktualisieren.');
+      if (response.status === 409 && record(await limitedJson(response.clone(), 2_048).catch(() => null))?.error === 'Required review pending.') throw Error(pendingReview);
+    }
     if (/\/member-results\/[0-9a-f-]{36}\/decision$/.test(path)) {
       if (response.status === 404) throw Error(RESULT_GONE);
-      if (response.status === 409 && record(await limitedJson(response.clone(), 2_048).catch(() => null))?.error === RESULT_ADOPTED) throw Error(RESULT_ADOPTED);
+      if (response.status === 409) {
+        const detail = record(await limitedJson(response.clone(), 2_048).catch(() => null));
+        if (detail?.error === 'Required review pending.') throw Error(pendingReview);
+        if (detail?.error === RESULT_ADOPTED) throw Error(RESULT_ADOPTED);
+      }
     }
     if (path.endsWith('/providers') && [404, 405, 501].includes(response.status)) throw Error(PROVIDERS_UNSUPPORTED);
     if (!response.ok && path.endsWith('/profile')) {
@@ -4117,6 +4139,7 @@ export class TeamRemoteClient {
     }
     if (response.status === 409 && (path.endsWith('/labels') || path.endsWith('/cards'))) {
       const detail = record(await limitedJson(response, 2_048).catch(() => null));
+      if (path.endsWith('/cards') && detail?.error === MANUAL_COLUMN_REQUIRED) throw Error(MANUAL_COLUMN_REQUIRED);
       const refused = Object.values<string>(PROJECT_LABEL_REFUSED).find(code => code === detail?.error);
       if (refused) throw Error(refused);
     }

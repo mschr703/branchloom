@@ -29,7 +29,11 @@ function fixture() {
   onTestFinished(() => { store.close(); removeFolder(root); });
   const project = store.createProject({ name: 'Synthetic shop', path: repo }), second = store.createProject({ name: 'Next one', path: other }), columnId = store.snapshot(project.id).columns[0]!.id;
   const card = store.createCard({ projectId: project.id, columnId, title: 'Shop mit Warenkorb bauen' }), game = studioObjects({ selected: [], storage: [] });
-  const parts = { store, remote: { createCard: vi.fn(async () => ({ cardId: randomUUID() })) }, studio: { read: vi.fn(async (_id: string, work: (run: typeof game.run) => Promise<unknown>) => work(game.run)) },
+  const board = vi.fn(async ({ projectId }: { projectId: string }) => ({
+    columns: store.snapshot(projectId).columns.map(({ id, name, autoStart }) => ({ id, name, startsAgent: autoStart })),
+    queueState: store.projectQueue(projectId).state,
+  }));
+  const parts = { store, remote: { board, createCard: vi.fn(async () => ({ cardId: randomUUID() })) }, studio: { read: vi.fn(async (_id: string, work: (run: typeof game.run) => Promise<unknown>) => work(game.run)) },
     choose: vi.fn(async (): Promise<string[] | null> => null), checkout: vi.fn(async (): Promise<string | null> => other), boardChanged: vi.fn() };
   const desk = new BlockDesk(parts as unknown as BlockDeskParts);
   const open = async (cardId?: string) => (await desk.collect({ action: 'open', place: { projectId: project.id }, ...(cardId && { cardId }) }))!;
@@ -171,6 +175,21 @@ it('asks before a name is used twice', async () => {
   expect(f.desk.change({ action: 'delete', id: saved.id })).toEqual([]);
 });
 
+it('checks the queue again before creating a card for a block, locally and in a team', async () => {
+  const f = fixture(), draft = await f.pick('files', [join(f.repo, 'app.ts')]);
+  const { saved } = f.desk.save({ draftId: draft.id, name: 'Shop', about: '', paths: ['app.ts'] }) as { saved: { id: string } };
+  const projectId = f.second.id, columnId = f.store.snapshot(projectId).columns[0]!.id;
+  const input = { projectId, columnId, id: saved.id, title: 'Shop', description: 'Für das neue Projekt.', mutationId: randomUUID() };
+  const team = { workspaceId: randomUUID(), expectedMemberId: randomUUID() };
+  f.store.saveProjectQueue({ projectId, state: 'running', templateWorkflowId: null, activeWorkflowId: null, pauseReason: null });
+  await expect(f.desk.use(input)).rejects.toThrow('Choose a manual column');
+  await expect(f.desk.use({ ...input, team })).rejects.toThrow('Choose a manual column');
+  expect(f.store.snapshot(projectId).cards).toEqual([]);
+  expect(f.parts.boardChanged).not.toHaveBeenCalled();
+  expect(f.parts.remote.board).toHaveBeenCalledWith({ projectId, ...team });
+  expect(f.parts.remote.createCard).not.toHaveBeenCalled();
+});
+
 it('puts a card for the block into another project, here and in a team, and starts nothing', async () => {
   const f = fixture(), draft = await f.pick('files', [join(f.repo, 'app.ts')]), { saved } = f.desk.save({ draftId: draft.id, name: 'Shop', about: '', paths: ['app.ts'] }) as { saved: { id: string } };
   const columnId = f.store.snapshot(f.second.id).columns[0]!.id, input = { projectId: f.second.id, id: saved.id, columnId, title: '„Shop“ einbauen', description: 'Pass ihn an.', mutationId: randomUUID() };
@@ -180,7 +199,7 @@ it('puts a card for the block into another project, here and in a team, and star
   expect(f.parts.boardChanged).toHaveBeenCalledWith(f.second.id);
   expect(f.store.snapshot(f.second.id).sessions ?? []).toEqual([]);
   const team = { workspaceId: randomUUID(), expectedMemberId: randomUUID() }, shared = await f.desk.use({ ...input, team });
-  expect(f.parts.remote.createCard).toHaveBeenCalledWith({ workspaceId: team.workspaceId, projectId: f.second.id, expectedMemberId: team.expectedMemberId, columnId, title: input.title, mutationId: input.mutationId, details: { description: 'Pass ihn an.', priority: 'none' } }, false);
+  expect(f.parts.remote.createCard).toHaveBeenCalledWith({ workspaceId: team.workspaceId, projectId: f.second.id, expectedMemberId: team.expectedMemberId, columnId, title: input.title, mutationId: input.mutationId, details: { description: 'Pass ihn an.', priority: 'none' }, manualOnly: true }, false);
   // Nothing of the block itself goes to the server.
   expect(JSON.stringify(f.parts.remote.createCard.mock.calls)).not.toContain(saved.id);
   expect(f.desk.card({ cardId: shared.cardId, projectId: f.second.id, workspaceId: team.workspaceId })).toMatchObject({ given: [{ id: saved.id }] });

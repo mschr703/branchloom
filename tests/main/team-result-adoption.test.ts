@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, expect, it, vi } from 'vitest';
+import { pendingReview } from '../../src/main/board-reviews';
 import type { MemberResult, MemberResultAnswer } from '../../src/main/team-member-results';
 import { prepareTeamMemberBundle } from '../../src/main/team-member-bundle';
 import { TeamMemberDevice } from '../../src/main/team-member-device';
@@ -73,6 +74,7 @@ async function team(start: Files = {}) {
     checkoutSession: vi.fn(async () => session),
     workspace: vi.fn(async () => ({ member: { id: mara, role: state.role }, projects: [{ id: projectId, canStartAgent: true }] })),
     memberResults: vi.fn(async () => results),
+    checkResultAdoption: vi.fn(async () => undefined),
     board: async () => { throw new Error('The team server does not answer.'); },
     memberResultPackage: vi.fn(async (_: unknown, receipt: MemberResult) => bundles.get(receipt.manifest.transferId)!),
     decideMemberResult: vi.fn(async ({ transferId }: { transferId: string }, answer: MemberResultAnswer) => {
@@ -115,6 +117,21 @@ async function team(start: Files = {}) {
 /** A state on disk that must not change by looking. */
 const snapshot = (project: string) => createHash('sha256').update(git(project, 'count-objects', '-v') + git(project, 'for-each-ref') + git(project, 'status', '--porcelain') + git(project, 'rev-parse', 'HEAD')).digest('hex');
 const script = (body: string, more: Record<string, unknown> = {}) => JSON.stringify({ name: 'example', scripts: { test: body }, ...more });
+
+it('must get fresh permission after preview before moving Git, including a run by the owner', async () => {
+  const f = await team(), { target } = await f.handOver({ 'game.txt': 'A change\n' });
+  const own = f.ownRun({ 'game.txt': 'My change\n' });
+  for (const result of [target, own.target]) {
+    f.remote.checkResultAdoption.mockRejectedValueOnce(new Error(pendingReview));
+    expect((await f.adoption.look(result)).blocker).toEqual({ reason: pendingReview, files: [] });
+    const { token } = await f.adoption.look(result);
+    f.remote.checkResultAdoption.mockRejectedValueOnce(new Error('Approval unavailable'));
+    await expect(f.adoption.adopt({ ...result, token, confirm: true, untested: true })).rejects.toThrow('Approval unavailable');
+    expect(f.head()).toBe(f.base);
+    expect(f.remote.decideMemberResult).not.toHaveBeenCalled();
+    expect(f.adopted).not.toHaveBeenCalled();
+  }
+});
 
 it('shows the owner what a colleague changed and puts it into the project', async () => {
   const f = await team(), { target, head } = await f.handOver({ 'game.txt': lines({ 3: 'jump' }), 'new.txt': 'new\n' }), before = snapshot(f.project);

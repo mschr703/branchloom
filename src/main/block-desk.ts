@@ -9,6 +9,7 @@ import { checkBlockFile } from './block-content';
 import { blockFile, blockNamed, buildingBlock, buildingBlocks, cardBlocks, checkedWords, deleteBlock, giveBlock, renameBlock, saveBlock } from './building-blocks';
 import { finishedWork, type FinishedWork } from './finished-work';
 import { savedGame, takeGame, type DraftBytes } from './game-blocks';
+import { createManualTeamCard, requireManualColumn } from './manual-card-column';
 import { studioPlace, type RobloxStudio } from './roblox-studio';
 import type { StudioStore } from './store';
 import { TeamAdoptions } from './team-adoptions';
@@ -17,7 +18,7 @@ import type { TeamRemoteClient } from './team-remote-client';
 const run = promisify(execFile);
 export interface BlockDeskParts {
   store: StudioStore;
-  remote: Pick<TeamRemoteClient, 'createCard'>;
+  remote: Pick<TeamRemoteClient, 'board' | 'createCard'>;
   studio: Pick<RobloxStudio, 'read'>;
   /** Asks the person in the window of the operating system. Null when nothing was chosen. */
   choose(kind: 'files' | 'folder', start: string | null): Promise<string[] | null>;
@@ -232,10 +233,18 @@ export class BlockDesk {
     const title = String(input.title).trim(), description = String(input.description).trim();
     if (!title || title.length > 200 || !UUID.test(input.mutationId)) throw new Error(`Für „${name}“ ließ sich keine Karte anlegen.`);
     const { projectId, team } = place;
-    const cardId = team ? (await remote.createCard({ workspaceId: team.workspaceId, projectId, expectedMemberId: team.expectedMemberId, columnId, title, mutationId: input.mutationId, details: { description, priority: 'none' } }, false)).cardId
-      : store.createCard({ projectId, columnId, title, description }).id;
-    giveBlock(store, { cardId, ...(team && { workspaceId: team.workspaceId }) }, input.id, true);
-    if (!team) boardChanged(projectId);
+    if (team) {
+      const { cardId } = await createManualTeamCard(remote, { ...team, projectId, columnId, title, mutationId: input.mutationId, details: { description, priority: 'none' } });
+      giveBlock(store, { cardId, workspaceId: team.workspaceId }, input.id, true);
+      return { cardId };
+    }
+    const cardId = store.db.transaction(() => {
+      requireManualColumn(store, projectId, columnId);
+      const { id } = store.createCard({ projectId, columnId, title, description });
+      giveBlock(store, { cardId: id }, input.id, true);
+      return id;
+    }).immediate();
+    boardChanged(projectId);
     return { cardId };
   }
 }

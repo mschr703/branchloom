@@ -1,4 +1,5 @@
 import { requireReviewableLaunch, requireShareableBoardReviews } from './board-reviews';
+import { MANUAL_COLUMN_REQUIRED } from './manual-card-column';
 import { installCardDetails, newCardDetails, newCardFields } from './team-card-details';
 import { hostAgentForEntry, reportedAgent } from './team-card-agent';
 import { memberProviders, providersHidden } from './team-providers';
@@ -1124,7 +1125,7 @@ export function resolveTeamMemberRun(store: StudioStore, input: { credential: st
 
 /** Direct acceptance creates one canonical task. The durable receipt survives a lost HTTP reply. */
 export function createTeamCard(store: StudioStore, input: { credential: string; projectId: string;
-  columnId: string; title: string; mutationId: string; details?: unknown }): { cardId: string; repeated: boolean } {
+  columnId: string; title: string; mutationId: string; details?: unknown; manualOnly?: boolean }): { cardId: string; repeated: boolean } {
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   if (!input || ![input.projectId, input.columnId, input.mutationId].every((value) =>
     typeof value === 'string' && uuid.test(value)) || typeof input.title !== 'string' ||
@@ -1148,8 +1149,10 @@ export function createTeamCard(store: StudioStore, input: { credential: string; 
     }
     const column = store.column(input.columnId);
     if (column.projectId !== input.projectId) throw new Error('Invalid team card creation column.');
+    const queued = queueTakesFrom(store.projectQueue(input.projectId).state, column);
+    if (input.manualOnly && (column.autoStart || queued)) throw Error(MANUAL_COLUMN_REQUIRED);
     if (column.autoStart) throw new Error('Choose a column without automatic agent start.');
-    if (queueTakesFrom(store.projectQueue(input.projectId).state, column)) requireTeamProjectCapability(store.db, input.credential, input.projectId, 'start_agent');
+    if (queued) requireTeamProjectCapability(store.db, input.credential, input.projectId, 'start_agent');
     const card = store.createCard({ projectId: input.projectId, columnId: input.columnId, title, ...newCardFields(store.db, input.projectId, details) });
     store.db.prepare(`INSERT INTO team_card_creations
       (workspace_id, mutation_id, actor_id, project_id, column_id, title, card_id, details_hash, created_at)

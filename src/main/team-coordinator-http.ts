@@ -94,6 +94,7 @@ import { readAgentRules, requireContextOwner, saveAgentRules, setCardPaths, take
 import { handleTeamCardDescription } from './team-card-description';
 import { handleTeamCardChange } from './team-card-change-requests';
 import { checkedChangeCommand, TEAM_CHANGE_DECIDED, TEAM_CHANGE_GONE, TEAM_CHANGE_LIMIT, TEAM_CHANGE_SENSITIVE } from '../shared/team-card-change';
+import { MANUAL_COLUMN_REQUIRED } from './manual-card-column';
 import { TEAM_CARD_CREATE_BYTES } from '../shared/new-card';
 import { checkedDescriptionRequest, DESCRIPTION_VERSION } from '../shared/team-card-description';
 import { applyTeamCardDraftUpdate, readTeamCardDraft } from './team-card-draft';
@@ -149,7 +150,7 @@ import type { TeamPlanBundleInput, TeamWhiteboardMove, TeamWhiteboardMutationRes
 import { activeTailnetIPv4, isTailnetIPv4 } from './team-review-tailnet';
 import { RESULTS_FULL, RESULTS_OF_RUN_FULL, TeamMemberTransferStore, type MemberTransferManifest, type MemberTransferReceipt } from './team-member-transfer-store';
 import { checkedRetention, cleanMemberResults, RESULT_CLEANING_PAUSE, type ResultRetention } from './team-member-result-cleaning';
-import { decideMemberResult, installMemberResults, lastCardResults, listMemberResults, memberResultPackage, RESULT_ADOPTED, RESULT_DENIED, RESULT_GONE } from './team-member-results';
+import { checkResultAdoption, decideMemberResult, installMemberResults, lastCardResults, listMemberResults, memberResultPackage, RESULT_ADOPTED, RESULT_DENIED, RESULT_GONE } from './team-member-results';
 import { assertProjectCanStart, PROJECT_PAUSE_MESSAGE } from './project-pause';
 import { claimHostedTeamInvite, requireHostedAccount } from './team-hosted-accounts';
 
@@ -1274,9 +1275,10 @@ export class TeamCoordinatorHttp {
       const createCard = /^\/v1\/projects\/([0-9a-f-]{36})\/cards$/.exec(path);
       if (request.method === 'POST' && createCard) {
         const value = await body(request, TEAM_CARD_CREATE_BYTES);
+        if (value.manualOnly !== undefined && typeof value.manualOnly !== 'boolean') throw Error('Invalid request body');
         const result = createTeamCard(this.store, { credential: actorCredential, projectId: createCard[1]!,
           columnId: value.columnId as string, title: value.title as string,
-          mutationId: value.mutationId as string, details: value.details });
+          mutationId: value.mutationId as string, details: value.details, manualOnly: value.manualOnly === true });
         reply(response, 200, result);
         if (!result.repeated) this.liveState.boardChanged?.(createCard[1]!);
         return;
@@ -1459,6 +1461,16 @@ export class TeamCoordinatorHttp {
         const canEdit = member.role === 'owner' || member.role === 'admin' &&
           teamMemberHasProjectCapability(this.store.db, member.id, id, 'accept_plan');
         if (request.method !== 'GET' && !canEdit) return reply(response, 403, {error:'Team action is not permitted'});
+        if (input.action === 'check-adoption') {
+          const { cardId, runId, transferId } = input;
+          if (Object.keys(input).some(key => !['action', 'cardId', 'runId', 'transferId'].includes(key)) ||
+            typeof cardId !== 'string' || !UUID.test(cardId) || typeof runId !== 'string' || !UUID.test(runId) ||
+            (transferId !== null && (typeof transferId !== 'string' || !UUID.test(transferId)))) throw Error('Invalid request body');
+          if (transferId !== null && !this.resultPickup) throw Error(RESULT_GONE);
+          if (this.hostedAccountsRequired) requireHostedAccount(this.store.db, actorCredential);
+          checkResultAdoption(this.store.db, actorCredential, id, cardId, runId, transferId);
+          return reply(response, 200, { checked: true, projectId: id, cardId, runId, transferId });
+        }
         if (input.action === 'consult-context') {
           requireTeamProjectCapability(this.store.db, actorCredential, id, 'start_agent');
           assertProjectCanStart(this.store, id);
@@ -1937,7 +1949,7 @@ export class TeamCoordinatorHttp {
         reply(response, 429, { error: message });
       } else if (message.startsWith('Eine Pflichtprüfung ist noch offen.')) {
         reply(response, 409, { error: 'Required review pending.' });
-      } else if (Object.values<string>(PROJECT_LABEL_REFUSED).includes(message)) {
+      } else if (message === MANUAL_COLUMN_REQUIRED || Object.values<string>(PROJECT_LABEL_REFUSED).includes(message)) {
         reply(response, 409, { error: message });
       } else if (message === TEAM_COLUMN_CONFLICT) {
         reply(response, 409, { error: message });

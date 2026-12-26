@@ -38,6 +38,8 @@ Der Agent liest den Baustein in einem eigenen Ordner außerhalb des Projekts und
 
 ## Im Team
 
+Beim Anlegen einer Karte über **Einbauen** gilt dieselbe [Prüfung der Zielspalte wie beim Startpaket](STARTER_PACK.md#im-cloud-projekt).
+
 Auf einer Teamkarte gilt ein Baustein nur für Läufe auf deinem eigenen Gerät. Auch wenn die Karte „Nimm meinen Shop“ sagt, fragt Branchloom dort immer zuerst, denn den Text kann jemand anderes geschrieben haben. Der Teamserver erfährt nicht, dass es den Baustein gibt. Was der Agent damit baut, gehört danach wie jedes Ergebnis zum Teamprojekt.
 
 ## Roblox
