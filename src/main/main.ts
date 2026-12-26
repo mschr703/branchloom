@@ -3020,11 +3020,15 @@ function installIpc(): void {
 
 async function runF06VisibleSmoke(smokeWindow: BrowserWindow, smokeStore: StudioStore, milestoneProjectId: string): Promise<void> {
   // Exercise the card's visible revision controls against a live, synthetic CLI.
-  const f06Script = join(smokeDataDirectory!, 'f06-agent.cmd');
-  writeFileSync(f06Script, ['@echo off', ':loop', 'set /p line=', 'echo F06_AGENT_INPUT:%line%', 'goto loop'].join('\r\n'));
-  const f06Agent = smokeStore.saveAgent({ name: 'F06 synthetic CLI', kind: 'custom',
-    command: join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'cmd.exe'),
-    args: ['/C', f06Script], model: null, enabled: true });
+  // Capture what the interactive process reads. A terminal echo can wrap, redraw or omit parts of the input.
+  const f06Script = join(smokeDataDirectory!, 'f06-agent.cjs'), f06Input = join(smokeDataDirectory!, 'f06-input.txt');
+  writeFileSync(f06Script, [
+    "const { appendFileSync } = require('node:fs');",
+    'process.stdin.setRawMode(true);',
+    "process.stdin.on('data', chunk => appendFileSync(process.argv[2], chunk));",
+  ].join('\n'));
+  const f06Agent = smokeStore.saveAgent({ name: 'F06 synthetic CLI', kind: 'custom', command: 'node',
+    args: [f06Script, f06Input], model: null, enabled: true });
   const f06Card = smokeStore.createCard({ projectId: milestoneProjectId, columnId: smokeStore.snapshot(milestoneProjectId).columns[0]!.id,
     title: 'Export CSV and PDF', description: 'Create PDF and CSV reports.' });
   const f06Worktree = ensureCardWorktree(smokeStore, f06Card.id);
@@ -3038,6 +3042,16 @@ async function runF06VisibleSmoke(smokeWindow: BrowserWindow, smokeStore: Studio
   const f06SourceHash = createHash('sha256').update(f06SourceContent).digest('hex');
   const f06Session = runner!.start({ cardId: f06Card.id, agentId: f06Agent.id, useWorktree: true });
   if (smokeStore.session(f06Session.id).state !== 'running') throw new Error('F06 synthetic CLI did not start.');
+  const readTurn = async (after: number, label: string) => {
+    for (let attempt = 0; attempt < 160; attempt++) {
+      const input = existsSync(f06Input) ? readFileSync(f06Input, 'utf8').slice(after) : '';
+      if (input.endsWith('\r')) return input;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    throw new Error(`F06 live CLI did not receive the complete ${label} and Enter.`);
+  };
+  const original = await readTurn(0, 'original task');
+  if (!original.includes('Create PDF and CSV reports.')) throw new Error('F06 live CLI received the wrong original scope.');
   await new Promise<void>((resolve) => { smokeWindow.webContents.once('did-finish-load', () => resolve()); smokeWindow.webContents.reload(); });
   const f06Revision = await smokeWindow.webContents.executeJavaScript(`(async () => {
     const cardId = ${JSON.stringify(f06Card.id)};
@@ -3101,9 +3115,14 @@ async function runF06VisibleSmoke(smokeWindow: BrowserWindow, smokeStore: Studio
     await wait(() => row.textContent?.includes('An Terminal geschrieben'), 'visible submitted status');
     return revision.id;
   })()`);
-  for (let attempt = 0; attempt < 100 && !smokeStore.session(f06Session.id).output.includes('F06_SCOPE_CHANGED_ONLY'); attempt++)
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  if (!smokeStore.session(f06Session.id).output.includes('F06_SCOPE_CHANGED_ONLY')) throw new Error('F06 live CLI did not receive the revised scope.');
+  const revised = await readTurn(original.length, 'revised task');
+  if (revised !== [
+    'Task revision 1, confirmed by the user. The new scope supersedes the earlier one.',
+    'Current title: Export CSV only',
+    'Current description: Create CSV reports. F06_SCOPE_CHANGED_ONLY',
+    'Reason: PDF export was removed from the request.',
+    'Check existing work before removing it. Please explain what still applies and what needs another check.',
+  ].join('\n') + '\r') throw new Error('F06 live CLI received a different revision.');
   await new Promise<void>((resolve) => { smokeWindow.webContents.once('did-finish-load', () => resolve()); smokeWindow.webContents.reload(); });
   await smokeWindow.webContents.executeJavaScript(`(async () => {
     const projectId = ${JSON.stringify(milestoneProjectId)};
