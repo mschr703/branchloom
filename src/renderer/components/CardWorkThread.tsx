@@ -13,6 +13,11 @@ import { isShortcut, sendsMessage } from '../shortcuts';
 import { AgentIdentity, withProgram } from './AgentIdentity';
 import { ModelAnswerText } from './ModelAnswerText';
 import { CardCaptureCompare } from './ProjectResultCaptures';
+import { AgentAvailability, useAgentAvailability } from './AgentAvailability';
+import { useCardStartTarget } from './CardStartTarget';
+import { startTargetText } from './start-target-language';
+import { ownFolderIssue, ownFolderReady, useCardWorkspace } from './CardWorkspace';
+import { cardWorkspaceCopy } from './card-workspace-language';
 
 interface Props {
   snapshot: ProjectSnapshot;
@@ -55,6 +60,7 @@ export function CardWorkThread({ snapshot, card, onCardItself = false, onData, e
   onAsk, onProject, onRun, refresh }: Props) {
   const language = useUiLanguage();
   const t = workCopy(language), feed = feedCopy(language);
+  const targetText = startTargetText.speak(language);
   const { projectId, id: cardId } = card;
   const [agentId, setAgentId] = useState('');
   const [data, setData] = useState<CardConversation>();
@@ -62,7 +68,8 @@ export function CardWorkThread({ snapshot, card, onCardItself = false, onData, e
   const [looking, setLooking] = useState(false);
   const busy = submitting || stopping || looking;
   const [error, setError] = useState('');
-  const [useTree, setUseTree] = useState(snapshot.cardWorkspaces?.[cardId]?.folder !== 'project');
+  const [treeOverride, setUseTree] = useState<boolean>();
+  const profileField = useRef<HTMLSelectElement>(null);
   const [ack, setAck] = useState('');
   const [version, setVersion] = useState(0);
   const [acceptedRun, setAcceptedRun] = useState<string>();
@@ -128,6 +135,18 @@ export function CardWorkThread({ snapshot, card, onCardItself = false, onData, e
   }, []);
 
   const route = data?.route;
+  const preparing = route === 'start' && !onCardItself;
+  const launches = preparing || route === 'continue';
+  const workspace = useCardWorkspace(card, JSON.stringify([snapshot.cardWorkspaces?.[cardId], version]), preparing);
+  const folder = workspace.view;
+  const useTree = treeOverride ?? folder?.own ?? data?.checkout === 'worktree';
+  const missingFolder = preparing && useTree && folder && !ownFolderReady(folder);
+  const checkingFolder = preparing && typeof window.studio?.cardWorkspace === 'function' && !folder;
+  const questions = preparing && !!snapshot.cardQuestions?.[cardId];
+  const lookup = useAgentAvailability(launches ? agents : [], JSON.stringify(['talk', projectId, cardId]));
+  const target = useCardStartTarget({ language, projectId, cardId, agent, active: launches, reads: data?.access === 'read-only',
+    disabled: busy, revision: String(version), onAgent: preparing && agents.length > 1 ? () => profileField.current?.focus() : onOpenAgents,
+    onChange: reset });
   const running = !!data?.sessionId && (route === 'prepare' || route === 'interactive' || route === 'wait');
   // A poll may turn "prepare" or "interactive" into "continue" without a
   // different session ID. Keep the original action with the unsent text.
@@ -143,9 +162,10 @@ export function CardWorkThread({ snapshot, card, onCardItself = false, onData, e
   const consent = route === 'interactive' ? t('ready') : route === 'prepare' ? t('append')
     : !locked && data?.access === 'full' ? t('confirmFull') : null;
   const pending = !!data?.pendingRevisionId && route === 'continue' && !talk;
-  const message = draft.trim() || (pending ? t('pending') : '');
+  const message = draft.trim() || (pending ? t('pending') : preparing ? targetText('Führe die gespeicherte Aufgabe dieser Karte aus.') : '');
   const invalid = route === 'interactive' && (/[\r\n]/.test(draft) || /^[!/]/.test(message.normalize('NFKC')));
-  const canSend = !!data && !busy && !changed && !!agent && !locked && !invalid && !!message && (!consent || ack === data.token);
+  const canSend = !!data && !busy && !changed && !!agent && !locked && !invalid && !!message && (!consent || ack === data.token)
+    && !missingFolder && !checkingFolder && !questions && !target.blocked && !(launches && lookup.blocked(agent));
   async function submit() {
     if (!data || !canSend || sending.current) return;
     current.current++;
@@ -168,6 +188,7 @@ export function CardWorkThread({ snapshot, card, onCardItself = false, onData, e
       }
       const result = await onSend({
         projectId, cardId, agentId: now.agentId, token: now.token, route: now.route,
+        ...target.request,
         useWorktree: now.route === 'start' ? useTree : now.checkout === 'worktree', text: message,
       });
       if (!active.current) return;
@@ -176,7 +197,8 @@ export function CardWorkThread({ snapshot, card, onCardItself = false, onData, e
     } catch (reason) {
       if (active.current) {
         const safe = reason instanceof Error ? reason.message.split('Error: ').at(-1) : '';
-        setError(safe && safe.length < 190 && !/[\\\/]/.test(safe) ? safe : t('uncertain'));
+        setError(safe && safe.length < 190 && !/[\\\/]/.test(safe) ? safe
+          : launches ? targetText('Der Start ist unbestätigt. Prüfe die Sitzung, bevor du erneut startest.') : t('uncertain'));
       }
     } finally { sending.current = false; if (active.current) setLooking(false); }
   }
@@ -253,17 +275,28 @@ export function CardWorkThread({ snapshot, card, onCardItself = false, onData, e
       {error && <div role="alert">{shownFailure(language, error)} <button type="button" onClick={reset}>{t('retry')}</button></div>}
       {data && !(onCardItself && talk) && <div className="work-agent">
         {!data.sessionId && (agents.length > 1 || (!agent && agents.length > 0)) ?
-          <select aria-label={t('agent')} value={agent?.id ?? ''} disabled={busy} onChange={e => {
+          <select aria-label={t('agent')} ref={profileField} value={agent?.id ?? ''} disabled={busy} onChange={e => {
             setAgentId(e.target.value); setData(undefined); reset();
-          }}>{!agent && <option value="">{t('agent')}</option>}{agents.map(a => <option key={a.id} value={a.id}>{withProgram(a.name, a.kind, language)}</option>)}</select>
+          }}>{!agent && <option value="">{t('agent')}</option>}{agents.map(a => <option key={a.id} value={a.id}>{lookup.label(a, withProgram(a.name, a.kind, language))}</option>)}</select>
           : <strong>{agent ? <AgentIdentity agent={agent} /> : t('agent')}</strong>}
-        {route === 'start' ? <label><input type="checkbox" checked={useTree} disabled={busy}
+        {route === 'start' ? <label><input type="checkbox" checked={useTree} disabled={busy || checkingFolder || (folder?.repository === false && !useTree)}
           onChange={e => { setUseTree(e.target.checked); setAck(''); }} />{t('worktree')}</label> :
           <small><GitBranch size={13} /> {t(data.checkout)}</small>}
-        {route === 'start' && !useTree && data.access === 'workspace' && <small>{t('workspace')}</small>}
         {!agent && onOpenAgents && <button type="button" onClick={onOpenAgents}>{t('chooseAgent')}</button>}
       </div>}
-      {blockedText && <div role="status">{blockedText} {data?.blockedCode !== 'git-recording' && <button type="button" onClick={reset}>{t('retry')}</button>}</div>}
+      {launches && lookup.blocked(agent) && <AgentAvailability agent={agent} lookup={lookup} disabled={busy} />}
+      {preparing && workspace.failed && <div role="alert">{cardWorkspaceCopy(language)('unread')} <button type="button" onClick={workspace.reload}>{t('retry')}</button></div>}
+      {missingFolder && folder && <div role="status">{ownFolderIssue(folder, language)}{' '}
+        <button type="button" disabled={busy} onClick={() => { setUseTree(false); setAck(''); }}>{targetText('Direkt im Projektordner arbeiten')}</button>{' '}
+        <button type="button" disabled={busy} onClick={workspace.reload}>{targetText('Erneut prüfen')}</button></div>}
+      {preparing && !useTree && folder?.repository === false && <small>{targetText('Ohne Git ist nur der Projektordner verfügbar.')}</small>}
+      {questions && <div role="status">{targetText('Prüfe zuerst die offenen Fragen auf der Karte.')} <button type="button" onClick={onCard}>{targetText('Karte öffnen')}</button></div>}
+      {launches && !checkingFolder && target.target(t(preparing ? useTree ? 'worktree' : 'project' : data!.checkout))}
+      {blockedText && <div role="status">{blockedText}{' '}
+        {data?.blockedCode === 'unsupported-profile' && onOpenAgents ? <button type="button" onClick={onOpenAgents}>{t('chooseAgent')}</button>
+          : data?.blockedCode === 'runner-unavailable' || data?.blockedCode === 'run-unverified' ? <button type="button" onClick={reset}>{t('retry')}</button>
+          : data?.blockedCode !== 'agent-unavailable' && !settling(data) && onCard && <button type="button" onClick={onCard}>{targetText('Karte öffnen')}</button>}
+      </div>}
       {talk && data!.interrupted && <div role="status">{t('cutOff')}</div>}
       {talk && route === 'continue' && !data!.remembers && <div role="status">{t('anew')}</div>}
       {invalid && <div role="status">{t('invalid')}</div>}
@@ -276,14 +309,14 @@ export function CardWorkThread({ snapshot, card, onCardItself = false, onData, e
           onChange={e => setAck(e.target.checked ? data.token : '')} />{consent}</label>}
         <div className="work-field">
           <textarea id={onCardItself ? 'card-message' : 'work-message'} rows={2} maxLength={talk ? CARD_TALK_LIMIT : CARD_MESSAGE_LIMIT} value={draft} ref={field} disabled={busy}
-            aria-label={t('chat')} placeholder={t(talk ? 'write' : route === 'start' ? 'prompt' : pending ? 'pending' : 'change')}
+            aria-label={t('chat')} placeholder={preparing ? targetText('Zusatz zur Karte (optional)') : t(talk ? 'write' : pending ? 'pending' : 'change')}
             onChange={e => { onText(e.target.value, binding ?? destination); if (consent) setAck(''); }}
-            onKeyDown={e => { if (talk ? sendsMessage(e) : isShortcut('send', e)) { e.preventDefault(); if (!e.repeat) void submit(); } }} />
+            onKeyDown={e => { if (talk ? sendsMessage(e) : isShortcut('send', e)) { e.preventDefault(); if (!e.repeat && (!preparing || draft.trim())) void submit(); } }} />
           <div className="work-toolbar">
             {onCardItself && running && <button type="button" disabled={busy} onClick={() => void stop()}><CircleStop size={14} aria-hidden />{t('stop')}</button>}
             {onAsk && <button type="button" disabled={busy} onClick={() => onAsk(draft.trim() || t('why'), data.sessionId)}>{t('question')}</button>}
             <button type="button" className="primary-button work-send" disabled={!canSend} onClick={() => void submit()}>
-              <Send size={14} aria-hidden />{t(talk ? route === 'wait' ? 'sendLater' : 'send' : data.route === 'blocked' || data.route === 'wait' ? 'start' : data.route)}</button>
+              <Send size={14} aria-hidden />{preparing && target.start || t(talk ? route === 'wait' ? 'sendLater' : 'send' : data.route === 'blocked' || data.route === 'wait' ? 'start' : data.route)}</button>
           </div>
         </div>
       </>}

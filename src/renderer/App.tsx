@@ -244,7 +244,8 @@ export function App() {
   const [managerFocus, setManagerFocus] = useState(0);
   const [openManagerFor, setOpenManagerFor] = useState<{ workspaceId: string; projectId: string } | null>(null);
   function openCardChat(cardId: string | null, scope: 'private' | 'team', draft?: string) {
-    setChatCard(current => ({ cardId, token: (current?.token ?? 0) + 1, ...(draft && { draft }) }));
+    setChatCard(current => ({ cardId, token: (current?.token ?? 0) + 1,
+      ...(draft && { draft, memberId: remoteMemberId ?? undefined, workspaceId: remoteBoard?.workspaceId }) }));
     chatWindow.onBoardDiscussion();
     setChatScope(scope); setChatDockOpen(true);
   }
@@ -1181,6 +1182,13 @@ export function App() {
       openWorkItem(item, intent);
     } else if (showFeed()) openWorkItem(item, intent);
   } : undefined;
+  // A new team board has no private source text. Open an editable team draft, exactly as if typed.
+  function planFromBoard(message: string) {
+    if (!remoteBoard) return openPrivatePrompt(message);
+    if (!remoteMemberId || accessLost || activeTeamProject?.archived || (guards.current.chat && !guards.current.chat())) return false;
+    openCardChat(null, 'team', '@Manager ' + message);
+    return true;
+  }
   function openPrivatePrompt(message: string) {
     if (remoteBoard && !cloudChat) {
       if (!openTeamWork(null, message)) return false;
@@ -1258,6 +1266,7 @@ export function App() {
       ...common,
       board: () => <RemoteTeamBoardView {...target} language={language} prompts={quickPrompts(true)} onStarterPack={showStarter} teamReviewFocus={teamReviewFocus} teamPresence={teammates}
         onRefused={teamProjects.refresh} onOpenHistory={openCardHistory}
+        onPlanWithManager={planFromBoard} onOpenAgents={openAgents} onOpenProjectSettings={() => openSettings('agents')}
         registerLeaveGuard={register.board}
         onOpenDesignProofs={!scope.expectedMemberId || accessLost ? undefined : (cardId, memberId) => {
           if (!accessLost && memberId === scope.expectedMemberId && setView('design'))
@@ -1298,7 +1307,7 @@ export function App() {
         openTeamDiscussion({ workspaceId: selectedWorkspace, projectId: snapshot.project.id, memberId, topicCardId: cardId, runId })} />;
     return {
       ...common,
-      board: () => <BoardView prompts={quickPrompts(true)} onStarterPack={showStarter} onTeamCardChanged={refresh} teamReviewFocus={teamReviewFocus} key={snapshot.project.id} snapshot={snapshot} mutate={mutate} openCard={navigationTarget?.kind === 'card' ? navigationTarget : null} decisionCount={decisionStatus?.count ?? null} decisionHasMore={decisionStatus?.hasMore} onNavigate={setView} onOpenQueue={navigateToQueue} onOpenIdea={(id) => { setIdeaOpenId(id); setView('ideas'); }} onOpenWhiteboard={(nodeId) => { setWhiteboardOpenNodeId(nodeId); setView('whiteboard'); }} onOpenDesignOverview={() => { setDesignCardId(null); setView('design'); }} onOpenDesign={(cardId) => { setDesignCardId(cardId); setView('design'); }} onOpenBrowser={() => setView('browser')} onOpenQaReport={navigateToQaReport} language={language} resumeTaskDraft={taskDraftReturn?.projectId === snapshot.project.id ? taskDraftReturn.draft : null} onResumeTaskDraftConsumed={() => setTaskDraftReturn(null)} onTaskDraftOpenAgents={(draft) => { setTaskDraftReturn({ projectId: snapshot.project.id, draft }); setView('agents'); }}
+      board: () => <BoardView onPlanWithManager={openPrivatePrompt} onOpenAgents={() => setView('agents')} onOpenProjectSettings={() => openSettings('rights')} prompts={quickPrompts(true)} onStarterPack={showStarter} onTeamCardChanged={refresh} teamReviewFocus={teamReviewFocus} key={snapshot.project.id} snapshot={snapshot} mutate={mutate} openCard={navigationTarget?.kind === 'card' ? navigationTarget : null} decisionCount={decisionStatus?.count ?? null} decisionHasMore={decisionStatus?.hasMore} onNavigate={setView} onOpenQueue={navigateToQueue} onOpenIdea={(id) => { setIdeaOpenId(id); setView('ideas'); }} onOpenWhiteboard={(nodeId) => { setWhiteboardOpenNodeId(nodeId); setView('whiteboard'); }} onOpenDesignOverview={() => { setDesignCardId(null); setView('design'); }} onOpenDesign={(cardId) => { setDesignCardId(cardId); setView('design'); }} onOpenBrowser={() => setView('browser')} onOpenQaReport={navigateToQaReport} language={language} resumeTaskDraft={taskDraftReturn?.projectId === snapshot.project.id ? taskDraftReturn.draft : null} onResumeTaskDraftConsumed={() => setTaskDraftReturn(null)} onTaskDraftOpenAgents={(draft) => { setTaskDraftReturn({ projectId: snapshot.project.id, draft }); setView('agents'); }}
         teamPresence={navigationPresence?.projectId === projectId && navigationPresence.workspaceId === selectedWorkspace ? navigationPresence.members : []}
         onOpenTeamCard={selectedWorkspace ? (id) => openCardChat(id, 'team') : undefined}
         onOpenHistory={openCardHistory}
@@ -1471,7 +1480,7 @@ export function App() {
             current={view === 'terminal' && !resultPage} disabled={accessLost} onOpen={() => setView('terminal')} />}
           {feedbackScope && <FeedbackRound key={'feedback:' + pageKey} scope={feedbackScope} columns={feedbackColumns ?? undefined} disabled={teamEntryBusy} open={feedbackOpen} onOpen={setFeedbackOpen} onOpenCard={openFeedCard}
             onVoiceSettings={() => openSettings('voice')} onCreated={message => { setNotice(message); setTeamEpoch(value => value + 1); void refresh().catch(reason => setError(messageOf(reason))); }} />}
-          {feedbackScope && <StarterPack key={'starter:' + pageKey} scope={feedbackScope} shared={sharedExtensions} open={starterPage === pageKey} onOpen={open => setStarterPage(open ? pageKey : null)}
+          {feedbackScope && <StarterPack onPlanWithManager={planFromBoard} key={'starter:' + pageKey} scope={feedbackScope} shared={sharedExtensions} open={starterPage === pageKey} onOpen={open => setStarterPage(open ? pageKey : null)}
             onExtensions={() => setExtensionsOpen(true)} onChanged={message => { if (message) setNotice(message); setTeamEpoch(value => value + 1); void refresh().catch(reason => setError(messageOf(reason))); }} />}
           {quickPrompts(false)}
           <HeaderTools language={language} active={!!selectedProject}>
@@ -1577,6 +1586,7 @@ export function App() {
           if (activeProjectId.current !== sourceProjectId) return;
           await refresh();
           if (activeProjectId.current !== sourceProjectId) return;
+          setChatCard(current => ({ cardId: card.id, token: (current?.token ?? 0) + 1 }));
           if (navigateToEntity('card', card.id)) setChatDockOpen(false);
         }} onSaveCanvas={async (title, description) => {
           const sourceProjectId = snapshot.project.id;
@@ -1598,6 +1608,11 @@ export function App() {
         {remoteBoard && (privateShown || (cloudChat && privatePage === pageKey)) && <div hidden={selectionChat.active || !privateShown}>
           {cloudChat && remoteMemberId ? <Suspense fallback={<p role="status">{text.loadingChat}</p>}>
             <CloudPrivateChat workspaceId={remoteBoard.workspaceId} projectId={selectedProject} memberId={remoteMemberId}
+              onPrepareTeamPlan={activeTeamProject && !activeTeamProject.archived ? text => {
+                if (accessLost || (guards.current.chat && !guards.current.chat())) return false;
+                openCardChat(null, 'team', text);
+                return true;
+              } : undefined}
               projectName={remoteBoard.projectName}
               initialQuestion={cloudQuestion?.workspaceId === remoteBoard.workspaceId && cloudQuestion.projectId === selectedProject &&
                 cloudQuestion.memberId === remoteMemberId ? cloudQuestion.question : undefined}
@@ -1609,7 +1624,7 @@ export function App() {
           <Suspense fallback={<div className="content-message" role="status">{text.loadingTeamChat}</div>}>
             <TeamProjectChatPane projectId={selectedProject} onBoardDiscussion={chatWindow.onBoardDiscussion}
               remoteWorkspaceId={remoteBoard?.workspaceId} expectedWorkspaceId={chatCard?.workspaceId ?? selectedWorkspace}
-              expectedMemberId={remoteMemberId ?? chatCard?.memberId} focusTopic={chatCard} viewers={navigationPresence?.members}
+              expectedMemberId={remoteMemberId ?? chatCard?.memberId} focusTopic={chatCard?.memberId && remoteBoard && chatCard.memberId !== remoteMemberId ? null : chatCard} viewers={navigationPresence?.members}
               onPrivateChange={remoteBoard ? setPrivateManager : undefined}
               onPrivateWork={setPrivateChatWork} onQuestionWork={setPublicQuestionWork} onDraftWork={setTeamDraftWork}
               onManagerNavigate={remoteBoard && !accessLost ? managerNavigate : undefined} onAskPrivately={cloudChat ? askManager : undefined}
@@ -1655,6 +1670,9 @@ export function App() {
       onClose={closeReport} onOpen={openResults} onCard={openFeedCard} onQuestion={openFeedQuestion} onDecisions={() => goFromResults(() => setView('decisions'))} /></Suspense></ViewBoundary>}
     <ManagerPulse feed={feed} language={language} onOpen={showFeed} local={localChatReady}
       onWork={showWorkItem} onCard={openFeedCard}
+      onResult={resultPage ? undefined : item => {
+        if (item.projectId === selectedProject && !accessLost && !item.superseded) openResults({ cardId: item.cardId, since: Date.parse(item.at) });
+      }}
       hidden={!selectedProject || accessLost || covered} />
     </div>
     {identity.target && <Suspense fallback={null}><AccountHub key={JSON.stringify([identity.target.page, identity.target.projectId])}

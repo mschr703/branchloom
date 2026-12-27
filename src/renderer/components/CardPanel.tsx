@@ -2,11 +2,12 @@ import { CardAgentSettings } from './CardAgentChoice';
 import { RunAgentChoice, useRunSettings } from './RunAgentChoice';
 import { RuleSuggestions } from './RuleSuggestions';
 import { terminalSetup } from '../../shared/claude-setup';
-import { CardStudioChoice } from './RobloxStudio';
+import { useCardStartTarget } from './CardStartTarget';
+import { startTargetText } from './start-target-language';
 import { worksAlone } from '../../shared/agent-run-rights';
 import { PhaseNotice } from './PhaseRules';
 import { failureMessage } from '../failure-message';
-import { agentOfCard } from '../../shared/card-agent-choice';
+import { agentOfCard, suggestedRunAgent } from '../../shared/card-agent-choice';
 import { AgentAvailability, useAgentAvailability } from './AgentAvailability';
 import { boardCount, boardLabels } from '../board-language';
 import { viewName } from '../project-views';
@@ -114,6 +115,8 @@ import { ManagerCardNotice } from './ManagerCardNotice';
 import './card-panel.css';
 
 interface Props {
+  onOpenAgents?: () => void;
+  onOpenProjectSettings?: () => void;
   focusDisclosureReview?: { id: string; token: number } | null;
   onOpenWorkChat?: (cardId: string) => void;
   onOpenHistory?: (cardId: string) => void;
@@ -161,8 +164,9 @@ function showGitArea(area: HTMLElement | null) {
   area?.scrollIntoView?.({ block: 'start' });
 }
 
-export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, onOpenHistory, coordinationByCard, card, snapshot, mutate, onClose, onOpenCard, onOpenWorktree = onOpenCard, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenBrowser, focusSession, focusSessionId, focusReviewComment, focusQaReport, focusDesignReview, focusDisclosureReview, focusQaSetup, focusWorktree, onOpenDesignOverview, teamReviewFocus, onTeamCardChanged, ownerMemberId }: Props) {
+export function CardPanel({ onOpenAgents, onOpenProjectSettings, onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, onOpenHistory, coordinationByCard, card, snapshot, mutate, onClose, onOpenCard, onOpenWorktree = onOpenCard, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenBrowser, focusSession, focusSessionId, focusReviewComment, focusQaReport, focusDesignReview, focusDisclosureReview, focusQaSetup, focusWorktree, onOpenDesignOverview, teamReviewFocus, onTeamCardChanged, ownerMemberId }: Props) {
   const language = useUiLanguage();
+  const targetText = startTargetText.speak(language);
   const t = cardPanelCopy[language];
   const s = cardSectionCopy(language);
   const d = cardDetailLabels(language);
@@ -244,6 +248,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
   const [memoryRevision, setMemoryRevision] = useState(0);
   const [memoryNotice, setMemoryNotice] = useState<'' | 'memoryChanged' | 'memoryStale' | 'memoryUnknown'>('');
   const [starting, setStarting] = useState(false);
+  const launching = useRef(false);
   const [askedToWait, setAskedToWait] = useState<{ cardId: string } & WaitingStart>();
   const [modeChoice, setModeChoice] = useState<{ agentId: string; mode: 'one-shot' | 'interactive' } | null>(null);
   const [studioChoices, countStudioChoice] = useReducer((count: number) => count + 1, 0);
@@ -382,11 +387,8 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
   const overviewSession = sessions.find((item) => item.state === 'running') ?? sessions[0] ?? null;
   const cardAgent = agentOfCard(snapshot, card);
   const defaultAgent = cardAgent && !cardAgent.problem ? cardAgent.agent : null;
-  const defaultAgentId = defaultAgent?.id ?? '';
-  // Without an agent of its own the card offers the one this project used last. It still starts only on a click.
-  const lastAgentId = shownPart === 'agent' && !card.archivedAt ? [...snapshot.sessions].sort((a, b) => b.startedAt.localeCompare(a.startedAt))
-    .find((item) => enabledAgents.some((agent) => agent.id === item.agentId))?.agentId ?? '' : '';
-  const chosenAgentId = agentId || defaultAgentId || lastAgentId;
+  const chosenAgentId = agentId || (cardAgent?.problem ? '' : suggestedRunAgent(cardAgent?.agentId, enabledAgents,
+    shownPart === 'agent' && !card.archivedAt ? snapshot.sessions : []));
   const chosenAgent = enabledAgents.find((item) => item.id === chosenAgentId);
   const run = useRunSettings(card, chosenAgent, cardAgent);
   const lookup = useAgentAvailability(!card.archivedAt && !hasRunningSession ? enabledAgents : [],
@@ -414,6 +416,14 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
   // A start that waits for its place keeps what it was asked for, also after the card was closed.
   const waiting = hasRunningSession ? undefined : askedToWait?.cardId === card.id ? askedToWait : place?.startWaits;
   const asked = starting || Boolean(waiting);
+  const changeAgent = () => {
+    flushSync(() => run.setOpen(true));
+    drawerRef.current?.querySelector<HTMLSelectElement>('.card-agent-choice select')?.focus();
+  };
+  const target = useCardStartTarget({ language, projectId: card.projectId, cardId: card.id, agent: chosenAgent,
+    active: !card.archivedAt && !hasRunningSession, reads: snapshot.phaseRules?.[card.columnId]?.access === 'read-only',
+    interactive: startMode === 'interactive', disabled: asked, waitForSlot: place?.waitsForSlot, onChange: countStudioChoice, onAgent: changeAgent,
+    onSettings: onOpenProjectSettings && (() => { if (closePanel()) onOpenProjectSettings(); }) });
   const lastWait = useRef<{ cardId: string; start: WaitingStart }>(undefined);
   useEffect(() => {
     const last = lastWait.current;
@@ -429,8 +439,8 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
     Boolean(memoryAvailable && useWorktree && workspaceId === null && !unsavedCard), language, asked);
   const memory = memoryAvailable && !unsavedCard && memoryChoice?.key === memoryKey ? memoryChoice.selection : undefined;
   const questionView = useCardQuestions(card, JSON.stringify([card.updatedAt, session?.id, session?.state, snapshot.cardQuestions?.[card.id]]));
-  const startPreview = useStartPreview(!chosenAgent || card.archivedAt || hasRunningSession ? null : {
-    cardId: card.id, agentId: chosenAgentId, prompt: ownText, useWorktree,
+  const startPreview = useStartPreview(!chosenAgent || card.archivedAt || hasRunningSession || target.blocked ? null : {
+    cardId: card.id, agentId: chosenAgentId, prompt: ownText, useWorktree, ...target.request,
     ...(previewChoice.approval ? { previewApproval: previewChoice.approval } : {}),
     ...(choosesMode ? { mode: startMode } : {}),
     ...(memory ? { memory } : {}),
@@ -453,7 +463,8 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
   function pressStart(withoutCode?: string[]) { if (!beforeStart.holds(withoutCode)) void startAgent(withoutCode); }
   async function startAgent(withoutCode?: string[]) {
     const { request: start } = startPreview;
-    if (!start || asked || tooLong || startPreview.blocked || previewChoice.blocked || lookup.blocked(chosenAgent)) return;
+    if (!start || cannotStart || launching.current) return;
+    launching.current = true;
     const waits = place?.waitsForSlot === true;
     if (waits) setAskedToWait({ ...start, ...run.request }); else setStarting(true);
     setMemoryNotice('');
@@ -475,6 +486,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
         setMemoryNotice('memoryUnknown');
       }
     } finally {
+      launching.current = false;
       setAskedToWait(undefined); setStarting(false);
       if (lastCard.current.id === card.id) { previewChoice.reset(); startPreview.reset(); setMemoryRevision((n) => n + 1); }
     }
@@ -487,9 +499,10 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
   const acceptRunGate = useCallback((next: CardRunGate | null) => setRunGate(next), []);
   const folderConflict = card.archivedAt || hasRunningSession ? null : startFolderConflict(place, useWorktree);
   const startBlocked = tooLong || startPreview.blocked || !place || !(place.canStart || place.waitsForSlot) || Boolean(folderConflict) || lookup.blocked(chosenAgent);
-  const cannotStart = asked || Boolean(card.archivedAt) || !chosenAgent || !workspace.ready || hasRunningSession || startBlocked || previewChoice.blocked || run.blocked;
+  const cannotStart = asked || Boolean(card.archivedAt) || !chosenAgent || !workspace.ready || hasRunningSession || startBlocked || previewChoice.blocked || run.blocked || target.blocked;
   // What a person can settle to let the agent start has to be visible. The reasons themselves stand beside the button.
-  const optionsOpen = optionsChoice ?? (!card.archivedAt && !hasRunningSession && (Boolean(workspace.failed) || letsGoInOptions(place)));
+  const needsFolder = workspace.failed || Boolean(workspace.view && !workspace.ready && !workspace.saving);
+  const optionsOpen = optionsChoice ?? (!card.archivedAt && !hasRunningSession && (needsFolder || letsGoInOptions(place)));
   // After a run its result comes first, and the next start waits folded below it.
   const resultFirst = !hasRunningSession && !waiting && sessions[0]?.state === 'exited';
   // Nobody has to decide about a start that has to wait for more than a place.
@@ -631,6 +644,10 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
         <RunAgentChoice language={language} agents={enabledAgents} chosen={chosenAgent} settings={run} disabled={asked || Boolean(card.archivedAt)} onAgent={setAgentId}
           label={(item) => lookup.label(item, cardAgentLabel(language, item) + (item.model ? ` · ${item.model}` : ''))}>{programFound && availability}</RunAgentChoice>
         {!programFound && availability}
+        {!card.archivedAt && !hasRunningSession && !chosenAgent && <p className="field-help" role="status">
+          {targetText(enabledAgents.length ? 'Wähle einen Agenten für diese Aufgabe.' : 'Für diese Aufgabe fehlt noch ein Agent.')}
+          {onOpenAgents && <button className="text-button" type="button" onClick={() => { if (closePanel()) onOpenAgents(); }}>{targetText('Agent einrichten')}</button>}
+        </p>}
         <label className="field-label">{t.prompt}<textarea ref={promptField} rows={4} value={prompt} disabled={asked || Boolean(card.archivedAt)} onChange={(event) => setPrompt(event.target.value)} placeholder={t.promptHint} /></label>
         {ownText && !!card.description.trim() && <div className="card-prompt-context">
           <label><input type="checkbox" checked={includeDescription} disabled={asked || Boolean(card.archivedAt)}
@@ -647,7 +664,6 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
           onChange={(event) => setModeChoice({ agentId: chosenAgent.id, mode: event.target.value as 'one-shot' | 'interactive' })}>
           <option value="one-shot">{chosenAgent.kind === 'claude' ? t.claudeAlone : t.oneShot}</option><option value="interactive">{chosenAgent.kind === 'claude' ? t.claudeTerminal : t.interactive}</option></select></label>
           <p className="field-help">{startMode === 'one-shot' ? chosenAgent.kind === 'claude' ? t.claudeAloneHint : t.oneShotHint : chosenAgent.kind === 'claude' ? t.claudeTerminalHint : t.interactiveHint}</p></> : null}
-        {alone && startMode === 'one-shot' && <CardStudioChoice projectId={card.projectId} cardId={card.id} language={language} disabled={starting || hasRunningSession || Boolean(card.archivedAt)} onChange={countStudioChoice} />}
         {previewChoice.option}
         <ParallelRunPanel key={`parallel-${card.id}`} card={card} waits={snapshot.cardWaits?.[card.id]} mutate={mutate} onGate={acceptRunGate} />
           </div>
@@ -657,11 +673,13 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
           : <CardMemoryPicker key={memoryKey} request={request} onChange={chooseMemory} />)}
         {memoryNotice && !hasRunningSession && <p className="inline-note" role="status">{t[memoryNotice]}</p>}
         {startPreview.view}
+        {workspace.view && target.target(cardWorkspaceCopy(language)(useWorktree ? 'own' : 'project'))}
+        {needsFolder && !optionsOpen && <button type="button" className="text-button" onClick={() => setOptionsChoice(true)}>{cardWorkspaceCopy(language)('title')}</button>}
         {beforeStart.block(cannotStart) ?? (missingCode.length > 0 ? <MissingPredecessorCode missing={missingCode} disabled={cannotStart} starting={starting} startLabel={t.starting}
           onOpen={(id) => { if (description === card.description || window.confirm(t.discardDescription)) onOpenWorktree(id); }}
           onUpdate={() => { flushSync(() => openPart('changes')); showGitArea(basisRef.current); }}
           onStart={() => pressStart(missingCode.map(({ cardId }) => cardId))}>{speakButtons}</MissingPredecessorCode>
-          : <div className="agent-actions"><button className="primary-button" type="button" disabled={cannotStart} onClick={() => pressStart()}><Play size={16} /> {starting ? t.starting : place?.waitsForSlot ? t.startWhenFree : t.start}</button>{speakButtons}</div>)}
+          : <div className="agent-actions"><button className="primary-button" type="button" disabled={cannotStart} onClick={() => pressStart()}><Play size={16} /> {starting ? t.starting : place?.waitsForSlot ? t.startWhenFree : target.start ?? t.start}</button>{speakButtons}</div>)}
         {beforeStart.hint && !cannotStart && <p className="field-help">{beforeStart.hint}</p>}
         {!asked && !hasRunningSession && !card.archivedAt && <CardStartBlockers snapshot={snapshot} card={card} gate={place} onOpenCard={onOpenCard} />}
         {asked || !folderConflict || !workspace.view ? null : <StartFolderNote language={language} workspace={workspace} heldBy={folderConflict.heldBy} onOwnFolder={workInOwnFolder} />}
@@ -670,7 +688,6 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
         {starting && useWorktree ? <CardScriptRun cardId={card.id} /> : null}
         {session && <AgentHandoffPanel key={`handoff-${card.id}`} card={card} sourceSession={session} targetAgentId={chosenAgentId} useWorktree={useWorktree} queueRunning={snapshot.queue?.state === 'running'} mutate={mutate} />}
         {voice.error && <p className="inline-error" role="alert">{voice.error}</p>}
-        {enabledAgents.length === 0 ? <p className="inline-note">{t.noProfiles}</p> : null}
         </div>
   </details>;
   const runArea = <div key="run" className="card-run">

@@ -7,6 +7,7 @@ import { Stamp, type ResultActivity } from './ResultActivity';
 import type { ActivityRow } from './result-activity';
 import { resultPreviewCopy } from './result-preview-copy';
 import { projectResultCopy } from './project-result-copy';
+import { NextPlannedCard } from './NextPlannedCard';
 import { feedCopy, reportTeaser } from './agent-feed-copy';
 import { cardTestText } from './card-test-language';
 import { ResultDay, testWords } from './ResultDay';
@@ -157,6 +158,10 @@ export function ResultOverview(props: Props) {
   const { item } = row;
   const local = item.source === 'local';
   const ask = onWork && mayAsk(item);
+  const related = snapshot && local && !remote && !item.checkFailed && !item.superseded &&
+    (item.state === 'finished' || item.state === 'integrated')
+    ? snapshot.goals?.filter(goal => !goal.reachedAt && goal.cards.some(link => link.cardId === item.cardId)) : undefined;
+  const following = related?.length === 1 ? related[0]!.cards.map(link => link.cardId) : [];
   const earlier = item.state !== 'update' && history.find(({ item: prior }) =>
     prior.superseded && prior.canOpenCard !== false && prior.source === item.source && prior.cardId === item.cardId &&
     prior.state !== 'running' && prior.state !== 'update' && Date.parse(prior.at) < Date.parse(item.at) &&
@@ -198,6 +203,8 @@ export function ResultOverview(props: Props) {
     <ResultDetail key={[item.cardId, item.sessionId, item.runId].join()} card={current} adopting={adopting} explaining={!!explaining && explaining === current.explains?.runId} projectId={projectId} language={language} headingRef={heading} block={block} actions={{
       onBack: () => { if (single) { go('day', item.cardId); return; } move.current = 'list'; setPicked(item.cardId); setOpened(false); },
       onOpenCard: () => onOpenCard(item.cardId),
+      next: following.length && snapshot ? <NextPlannedCard snapshot={snapshot}
+        ids={following.slice(following.indexOf(item.cardId) + 1)} onOpenCard={onOpenCard} /> : null,
       onCheck: local && item.qaReportId && onCheck ? () => onCheck(item.cardId, item.qaReportId!) : undefined,
       onRevise: ask ? () => onWork(item, 'revise') : undefined,
       onPreview: props.onPreview && previews?.has(item.cardId) ? () => props.onPreview!(item.cardId) : undefined,

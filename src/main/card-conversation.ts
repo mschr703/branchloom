@@ -3,10 +3,17 @@ import type Database from 'better-sqlite3';
 import { CARD_MESSAGE_LIMIT, CARD_TALK_LIMIT } from '../shared/card-conversation';
 import type { CardConversation, CardConversationBlockCode, CardConversationKey, CardConversationTurn, CreateConversationCardInput, SendCardMessageInput, TakenBackCardMessage } from '../shared/card-conversation';
 import { claudeRunArgs } from '../shared/agent-run-rights';
+import { suggestedRunAgent } from '../shared/card-agent-choice';
 import type { AgentPreset, Session, SessionState } from '../shared/types';
 import { agentBrowserPolicy } from './agent-browser-policy';
 import { agentCardMetadataEnabled } from './agent-card-metadata';
 import { cardTextHash } from './card-messages';
+import { cardAgentChoice } from './card-agent-choice';
+import { cardWorkspace } from './card-workspace';
+import { startsInOwnFolder } from './git-defaults';
+import { assertPredecessorCode } from './predecessor-code';
+import { cardStudio, studioPlace, usesStudio } from './roblox-studio';
+import { waitingStart } from './start-waits';
 import { claudeCommands } from './claude-commands';
 import { claudeConversationSaved } from './claude-conversation';
 import { keepsClaudeConversation } from './claude-jsonl';
@@ -198,9 +205,12 @@ function inspect(store: StudioStore, runner: Runner | null, key: CardConversatio
   if (projectId !== key.projectId || !localProject(store, projectId)) throw new Error('Choose a local card in the selected project.');
   const column = store.column(card.columnId);
   const latest = source(store, key, reservation?.sessionId);
-  const agentId = key.agentId || latest?.agentId || column.agentId
-    || store.agents().find(a => talks(a) && a.enabled)?.id || '';
-  const agent = agentId ? store.agent(agentId) : null;
+  const choice = cardAgentChoice(store.db, cardId);
+  const agents = store.agents();
+  const agentId = key.agentId || latest?.agentId || suggestedRunAgent(choice?.agentId ?? column.agentId, agents,
+    choice || column.agentId ? [] : store.db.prepare('SELECT agent_id agentId, started_at startedAt FROM sessions WHERE project_id=? ORDER BY started_at DESC LIMIT 200')
+      .all(projectId) as { agentId: string; startedAt: string }[]);
+  const agent = agents.find(profile => profile.id === agentId);
   const tree = store.cardWorktree(cardId);
   const revision = store.db.prepare('SELECT content_revision FROM cards WHERE id=?').pluck().get(cardId) as number;
   const pending = store.db.prepare(`SELECT id FROM task_revisions WHERE card_id=? AND project_id=?
@@ -210,7 +220,7 @@ function inspect(store: StudioStore, runner: Runner | null, key: CardConversatio
     .pluck().get(cardId);
   const access = agent?.kind === 'claude' ? 'workspace' : projectCodexWorkflowAccess(store, projectId).mode;
   const onlyReads = phaseRules(store, column.id).access === 'read-only';
-  const checkout = latest ? (latest.path ? 'worktree' : 'project') : tree ? 'worktree' : 'project';
+  const checkout = (latest ? latest.path : startsInOwnFolder(store, cardId)) ? 'worktree' : 'project';
   const sessionId = latest?.id ?? null;
   const workflow = latest && latest.origin !== 'direct' && store.workflowForSession(latest.id);
   // A workflow that is done, ended or waits for the person starts nothing by itself. Until then only it decides about this card.
@@ -269,13 +279,15 @@ function inspect(store: StudioStore, runner: Runner | null, key: CardConversatio
   view.interrupted = view.route === 'continue' && agent?.kind === 'claude' && Boolean(latest?.interrupted);
   // A preset ID can outlive a change of executable, model, arguments or project access.
   // Only keep a fingerprint of that context on the local turn, never the command line.
+  const game = cardStudio(store.db, { projectId, cardId }).uses ? studioPlace(store.db, projectId) : null;
   const contextHash = createHash('sha256').update(JSON.stringify([agent, store.project(projectId).path,
     column.agentId === agentId ? [column.model, column.effort] : null, agent?.kind === 'claude' ? claudeCommands(store.db, projectId).allowed : access,
-    agentBrowserPolicy(store, projectId), agentCardMetadataEnabled(store, projectId)])).digest('hex');
+    agentBrowserPolicy(store, projectId), agentCardMetadataEnabled(store, projectId),
+    ...(choice ? [choice] : []), ...(game ? [[game.key, agent && usesStudio(store, cardId, agent)]] : [])])).digest('hex');
   // A first launch can create its own worktree between this check and the final
   // check before spawn. All subsequent launches are bound to its exact record.
   view.token = createHmac('sha256', approvalKeys.get(store.db)!).update(JSON.stringify([card, revision, column,
-    contextHash, latest, reservation?.creatingTree ? null : tree, last, pending, view.route,
+    contextHash, latest, reservation?.creatingTree ? null : tree, last, pending, view.route, cardWorkspace(store.db, cardId),
     workflowRoundGeneration(store.db, projectId), directReviewRoute(store, projectId), conversation, onlyReads])).digest('hex');
   return { view, card, latest, revision, tree, contextHash, conversation };
 }
@@ -384,7 +396,12 @@ export function sendCardMessage(store: StudioStore, runner: Runner, input: SendC
     try { runner.send({ sessionId: current.view.sessionId!, text }); }
     catch { throw new Error('Delivery is uncertain. Check the terminal before sending another message.'); }
   } else if (current.view.route !== 'prepare') {
+    if (waitingStart(store, input.cardId)) throw new Error('Diese Karte wartet bereits auf einen freien Platz. Prüfe den Start in der Karte.');
+    if (cardStudio(store.db, input).uses && !usesStudio(store, input.cardId, store.agent(input.agentId)))
+      throw new Error('Der Agent hat keinen Zugriff auf Roblox Studio. Prüfe die Agentenwahl oder schalte Studio für diese Karte aus.');
+    assertPredecessorCode(store, input.cardId, input.useWorktree);
     runner.start({ cardId: input.cardId, agentId: input.agentId, prompt: text, mode: 'one-shot', directCardStart: true,
+      ...(input.expectedStudioKey !== undefined && { expectedStudioKey: input.expectedStudioKey }),
       // The conversation holds everything that came before.
       ...(current.conversation ? { conversation: { ...current.conversation, message: true, cutOff: current.view.interrupted } } : { earlier: earlierMessages(store, current) }), useWorktree: input.useWorktree,
       beforePlanSpawn: sessionId => store.db.transaction(() => {

@@ -135,6 +135,41 @@ it('keeps a private question running while the member writes to the team, and ne
   expect(JSON.stringify(f.postTeamProjectMessage.mock.calls)).not.toMatch(/Private/);
 });
 
+it('previews a split for the team manager without forwarding the private exchange, links or sources', async () => {
+  const f = await setup();
+  await f.tab('Manager');
+  await f.settle(() => f.visible(privateField));
+  await f.type(privateField, 'Bitte in mehrere Karten aufteilen. Private Notiz https://example.test/only-me');
+  await f.enter(privateField);
+  await f.type(privateField, 'Noch eine private Idee');
+  await act(async () => f.waiting.resolve({ ...f.view, ticket: 'answered', answer: 'Private Antwort',
+    finding: { cards: [{ id: 'hidden', title: 'Private Quelle', column: 'Entwurf' }] } }));
+  await f.click('.cloud-plan-preview button');
+  const preview = '.cloud-plan-preview textarea', prepare = '.cloud-plan-preview .secondary-button';
+  expect(f.visible<HTMLTextAreaElement>(preview)?.value).toBe('');
+  expect(f.visible('.cloud-plan-preview')?.textContent).not.toContain('Meine letzte Frage einsetzen');
+  await f.type(preview, 'https://example.test/private');
+  expect(f.visible<HTMLButtonElement>(prepare)?.disabled).toBe(true);
+  await f.type(preview, 'Kalender und Terminbuchung');
+  await f.enter(preview);
+  expect(f.visible(teamField)).toBeUndefined();
+  await f.click(prepare);
+  await f.settle(() => f.visible<HTMLTextAreaElement>(teamField)?.value.startsWith('@Manager '));
+  const draft = f.visible<HTMLTextAreaElement>(teamField)!.value;
+  expect(draft).toContain('Kalender und Terminbuchung');
+  expect(draft).not.toMatch(/privat|example\.test|hidden/i);
+  expect(f.postTeamProjectMessage).not.toHaveBeenCalled();
+  await f.type(teamField, draft + ' im Web');
+  await act(async () => f.visible(teamField)!.closest('form')!.requestSubmit());
+  expect(f.postTeamProjectMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    topicCardId: null, body: expect.stringContaining('Kalender und Terminbuchung im Web'),
+  }));
+  expect(JSON.stringify(f.postTeamProjectMessage.mock.calls)).not.toMatch(/privat|example\.test|hidden/i);
+  await f.tab('Manager');
+  await f.settle(() => f.visible(privateField));
+  expect(f.visible<HTMLTextAreaElement>(privateField)?.value).toBe('Noch eine private Idee');
+});
+
 it('keeps the private conversation while the chat is closed and asks only before leaving the project', async () => {
   const f = await setup([{ id: 'project', name: 'Plan' }, { id: 'other', name: 'Other plan' }]);
   await f.tab('Manager');

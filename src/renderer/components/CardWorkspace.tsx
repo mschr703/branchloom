@@ -3,6 +3,7 @@ import { stepUsesOwnFolder, type CardWorkspaceChoice, type CardWorkspaceView } f
 import type { Card, ProjectSnapshot, Workflow } from '../../shared/types';
 import type { LanguagePreference } from '../language';
 import { cardWorkspaceCopy } from './card-workspace-language';
+import { startTargetText } from './start-target-language';
 import type { Mutate } from './shared';
 import { baseOptions, packedBase, packedBranch, shortCommit, TeamBaseFields } from './TeamCardBase';
 import './card-workspace.css';
@@ -20,7 +21,7 @@ export interface CardWorkspaceState {
 }
 
 /** Reads where the next run of a card works. `changed` asks for a new look, for example after a run. */
-export function useCardWorkspace(card: Card, changed: string): CardWorkspaceState {
+export function useCardWorkspace(card: Card, changed: string, active = true): CardWorkspaceState {
   const [known, setKnown] = useState<CardWorkspaceView | null>(null);
   const [failedFor, setFailedFor] = useState<string | null>(null);
   const [round, setRound] = useState(0);
@@ -31,11 +32,12 @@ export function useCardWorkspace(card: Card, changed: string): CardWorkspaceStat
   useEffect(() => {
     const turn = ++latest.current;
     setFailedFor(null);
+    if (!active) { setKnown(null); return; }
     window.studio.cardWorkspace?.(cardId).then(
       view => { if (turn === latest.current) setKnown(view); },
       () => { if (turn === latest.current) { setKnown(null); setFailedFor(cardId); } });
     return () => { latest.current++; };
-  }, [cardId, changed, round]);
+  }, [cardId, changed, round, active]);
   const view = known?.cardId === cardId ? known : null;
   const saving = sent?.cardId === cardId ? sent.choice : null;
   async function save(choice: CardWorkspaceChoice, send: () => Promise<CardWorkspaceView | null>) {
@@ -49,8 +51,21 @@ export function useCardWorkspace(card: Card, changed: string): CardWorkspaceStat
     } finally { setSent(current => current?.cardId === cardId ? null : current); }
   }
   return { view, failed: failedFor === cardId, own: view?.own ?? false, saving, save,
-    ready: Boolean(view && !saving && !(view.own && (!view.repository || (view.baseMissing && !view.existing)))),
+    ready: Boolean(view && !saving && (!view.own || ownFolderReady(view))),
     reload: useCallback(() => setRound(value => value + 1), []) };
+}
+
+export function ownFolderReady(view: CardWorkspaceView) {
+  return view.repository && (view.existing || !view.baseMissing);
+}
+
+export function ownFolderIssue(view: CardWorkspaceView, language: LanguagePreference): string {
+  const t = cardWorkspaceCopy(language);
+  if (!view.repository) return t('noGitOwn');
+  if (view.choice.team) return t('teamMissing', { base: view.choice.team.branch, commit: shortCommit(view.choice.team.commit) });
+  if (!view.branches.length && !view.existing && !view.choice.baseRef && (view.baseMissing === view.checkedOut || view.baseMissing === 'HEAD'))
+    return startTargetText.text(language, 'Für eine eigene Arbeitskopie fehlt der erste Commit. Speichere den ersten Stand in Git oder wähle den Projektordner.');
+  return t(view.existing ? 'baseGone' : 'baseMissing', { base: view.baseMissing ?? 'HEAD' });
 }
 
 /** Folder and base branch of this card, with what they mean for the next start. */
@@ -99,8 +114,8 @@ export function CardWorkspaceSettings({ language, workspace, card, running, muta
       {view.branches.map(item => <option key={item.ref} value={item.ref}>{item.name}</option>)}
     </select></label>}
     {saving ? <p className="field-help" role="status">{t('saving')}</p>
-      : !view.repository ? <p className="inline-error" role="alert">{t('noGitOwn')}</p>
-      : team && view.baseMissing ? <p className="inline-error" role="alert">{t('teamMissing', { base: team.branch, commit: shortCommit(team.commit) })}</p>
+      : !view.repository || view.own && !ownFolderReady(view) || team && view.baseMissing ? <p className="inline-error" role="alert">{ownFolderIssue(view, language)}{' '}
+          <button type="button" className="text-button" onClick={workspace.reload}>{t('again')}</button></p>
       : shared && (team || wanted !== current) ? null
       : view.own && view.baseMissing ? <p className="inline-error" role="alert">{t(view.existing ? 'baseGone' : 'baseMissing', { base: view.baseMissing })}</p>
       : <p className="field-help">{!view.own ? t('inProject', { branch: view.checkedOut ?? t('noBranch') })

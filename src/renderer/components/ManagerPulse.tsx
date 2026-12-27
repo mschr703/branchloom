@@ -3,7 +3,7 @@ import { ArrowRight, Bell, X } from 'lucide-react';
 import type { LanguagePreference } from '../language';
 import type { AgentFeed } from '../use-agent-feed';
 import type { AgentFeedItem } from '../agent-feed-types';
-import { acceptsNotice, allowedTeamNotices, canReact, groupUpdates, liveProgress, noticeKey, pulseLevels } from '../manager-pulse';
+import { acceptsNotice, allowedTeamNotices, canReact, completed, groupUpdates, liveProgress, noticeKey, pulseLevels } from '../manager-pulse';
 import { feedCopy, managerStatus } from './agent-feed-copy';
 import './manager-pulse.css';
 
@@ -13,6 +13,7 @@ interface Props {
   feed: AgentFeed;
   hidden: boolean;
   onOpen: () => void;
+  onResult?: (item: AgentFeedItem) => void;
   local?: boolean;
   onWork?: (item: AgentFeedItem, intent: 'revise' | 'why') => void;
   onCard?: (cardId: string) => void;
@@ -47,7 +48,7 @@ export function ManagerPulse(props: Props) {
   return <Notices key={pulse.key + pulse.level} {...props} pulse={pulse} />;
 }
 
-function Notices({ feed, pulse, language, onOpen, onWork, onCard, local = true }: Props & { pulse: Settings }) {
+function Notices({ feed, pulse, language, onOpen, onResult, onWork, onCard, local = true }: Props & { pulse: Settings }) {
   const t = feedCopy(language);
   const observed = useRef(new Set<string>());
   const [batch, setBatch] = useState<string[]>([]);
@@ -151,6 +152,9 @@ function Notices({ feed, pulse, language, onOpen, onWork, onCard, local = true }
     <button className="manager-pulse-close" type="button" onClick={dismiss} aria-label={t('dismiss')} title={t('dismiss')}>
       <X size={16} aria-hidden />
     </button>
+    {single && onResult && completed(single) && canReact(single, local, feed.unavailable) &&
+      <button className="manager-pulse-result" type="button" aria-description={single.cardTitle}
+        onClick={() => { dismiss(); onResult(single); }}>{t('seeResult')}</button>}
     {single && onWork && canReact(single, local, feed.unavailable) &&
       <button className="manager-pulse-revise" type="button" aria-description={single.cardTitle}
         onClick={() => onWork(single, 'revise')}>{t('revise')}</button>}

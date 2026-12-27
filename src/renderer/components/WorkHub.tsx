@@ -1,7 +1,7 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { ArrowUp, ChevronDown, Hash, Pause, Plus, Search, X } from 'lucide-react';
 import type { ProjectSnapshot } from '../../shared/types';
-import type { SendCardMessageInput } from '../../shared/card-conversation';
+import { confirmsCardMessage, type SendCardMessageInput } from '../../shared/card-conversation';
 import { isQueueTimeCommand } from '../../shared/queue-deadline';
 import type { AgentFeedItem } from '../agent-feed-types';
 import { useUiLanguage } from '../ui-language';
@@ -90,12 +90,12 @@ export function WorkHub({ snapshot, team, active, target, items, evidence, onQue
   // The thread unmounts when the dock closes. Keep the receipt and the exact
   // submitted draft here so a late reply cannot erase a newer edit or switch cards.
   async function send(input: SendCardMessageInput) {
-    const { cardId, projectId, agentId } = input;
+    const { cardId } = input;
     const submitted = drafts.get(cardId);
     setSending(current => new Set(current).add(cardId));
     try {
       const result = await window.studio.sendCardMessage(input);
-      if (result.cardId !== cardId || result.projectId !== projectId || result.agentId !== agentId) throw Error();
+      if (!confirmsCardMessage(input, result)) throw Error();
       if (valid.current) {
         if (submitted) setDrafts(current => {
           if (current.get(cardId) !== submitted) return current;

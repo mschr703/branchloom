@@ -4,6 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { setAgentCardMetadataEnabled } from '../../src/main/agent-card-metadata';
+import { setCardAgentChoice } from '../../src/main/card-agent-choice';
+import { saveCardWorkspace } from '../../src/main/card-workspace';
+import { setProjectStudio } from '../../src/main/roblox-studio';
 import * as launchers from '../../src/main/agent-launcher';
 import { cardConversation, createConversationCard, sendCardMessage } from '../../src/main/card-conversation';
 import { SessionRunner, type CardStart } from '../../src/main/cli';
@@ -59,6 +62,35 @@ function request({ projectId, cardId, agentId, token, route, checkout }: CardCon
 }
 
 describe('local card conversation', () => {
+  it('uses the fixed profile and folder of a fresh card, refusing a stale target or an unavailable profile', () => {
+    const { store, projectId, card, read, fake, agent } = fixture();
+    const other = store.saveAgent({ ...agent, id: undefined, kind: 'claude', name: 'Other' });
+    expect(read()).toMatchObject({ agentId: agent.id, checkout: 'project' });
+    const before = request(read(), 'Keep my destination');
+    setCardAgentChoice(store, { projectId, cardId: card.id, choice: { agentId: other.id, model: null, effort: null } });
+    expect(read()).toMatchObject({ agentId: other.id, route: 'start' });
+    expect(() => sendCardMessage(store, fake, before)).toThrow('changed');
+    const bound = request(read(), 'Keep my folder');
+    saveCardWorkspace(store.db, card.id, { folder: 'own', baseRef: null });
+    expect(read().checkout).toBe('worktree');
+    expect(() => sendCardMessage(store, fake, bound)).toThrow('changed');
+    store.saveAgent({ ...other, enabled: false });
+    expect(read()).toMatchObject({ agentId: other.id, blockedCode: 'agent-unavailable' });
+    expect(fake.start).not.toHaveBeenCalled();
+  });
+
+  it('does not silently replace a Studio start with a file run or use a different game', () => {
+    const { store, projectId, read, fake } = fixture();
+    const choose = (key: string, codex: boolean) => setProjectStudio(store.db, { projectId, shared: false, codex, place: { key, name: key } });
+    choose('island', false);
+    expect(() => sendCardMessage(store, fake, request(read(), 'Build the shop'))).toThrow('Roblox Studio');
+    choose('island', true);
+    const approved = request(read(), 'Build the shop');
+    choose('city', true);
+    expect(() => sendCardMessage(store, fake, approved)).toThrow('changed');
+    expect(fake.start).not.toHaveBeenCalled();
+  });
+
   it('distinguishes unavailable resources and missing launch evidence without guessing a workflow', () => {
     const { store, key, read, card, agent, simulate, fake } = fixture();
     expect(read()).toMatchObject({ route: 'start', blockedCode: null, blockedReason: null });

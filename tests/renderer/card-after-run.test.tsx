@@ -59,7 +59,7 @@ const before = (first: Element, second: Element) => Boolean(first.compareDocumen
 
 it('leads from the details to the start, to the agent and to its result', async () => {
   await show();
-  expect(step()!.textContent).toBe('Agent starten');
+  expect(step()!.textContent).toBe('Start vorbereiten');
   await act(async () => step()!.click());
   expect(openTab()).toBe('Agent');
 
@@ -98,12 +98,12 @@ it('keeps the keyboard in the card when the button that led on is gone', async (
   expect(onClose).toHaveBeenCalledTimes(2);
 });
 
-it('leaves the step out where there is nothing to do or a person has to write first', async () => {
+it('allows preparing a title-only card and leaves the step out on completed, archived, held and reference cards', async () => {
   await show({ card: { ...card, completedAt: '2026-01-03T10:00:00Z' }, snapshot: withRun(session('exited')) });
   expect(step()).toBeNull();
   expect(host.querySelector('.card-overview-facts')!.textContent).not.toContain('wartet auf dich');
   await show({ card: { ...card, description: ' ' } });
-  expect(step()).toBeNull();
+  expect(step()!.textContent).toBe('Start vorbereiten');
   await show({ card: { ...card, archivedAt: stamp } });
   expect(step()).toBeNull();
   await show({ snapshot: { ...snapshot, cardWaits: { card: [{ cardId: 'other', title: 'Tor bauen', state: 'open', source: 'manual' }] } } as never });

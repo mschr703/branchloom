@@ -13,7 +13,7 @@ export interface CreateConversationCardInput {
 export interface CardConversationKey {
   projectId: string;
   cardId: string;
-  /** Empty on lookup selects the latest card agent, then the column or a local agent. */
+  /** Empty keeps the current conversation, or suggests the same profile as a fresh card start. */
   agentId: string;
 }
 
@@ -64,10 +64,18 @@ export interface CardConversation extends CardConversationKey {
 }
 
 export interface SendCardMessageInput extends CardConversationKey {
+  /** The game visible before starting, or null when starting without Studio. */
+  expectedStudioKey?: string | null;
   token: string;
   route: CardConversationRoute;
   text: string;
   useWorktree: boolean;
+}
+
+/** A lookup without a session cannot confirm an explicit launch. Keep the draft in that case. */
+export function confirmsCardMessage(input: SendCardMessageInput, result: CardConversation): boolean {
+  return result.projectId === input.projectId && result.cardId === input.cardId && result.agentId === input.agentId
+    && (input.route !== 'start' && input.route !== 'continue' || !!result.sessionId);
 }
 
 /** The text of the message that was waiting, for the field it came from. */

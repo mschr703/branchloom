@@ -42,6 +42,7 @@ export interface ResultDetailActions {
   onOpenCard: () => void;
   onCheck?: () => void;
   onRevise?: () => void;
+  next?: ReactNode;
   onPreview?: () => void;
   /** Adoption can also go on at the card, where the agent is. A draft waits there in the prompt. */
   onWorktree?: (draft?: string) => void;
@@ -137,6 +138,7 @@ export function ResultDetail({ card, projectId, language, actions, block, adopti
         <FileText size={16} aria-hidden />{f('checks')}</button>}
       {actions.onRevise && <button type="button" className="text-button result-revise" aria-description={item.cardTitle} onClick={actions.onRevise}>
         <MessageCircle size={16} aria-hidden />{d(['failed', 'stopped', 'unchanged'].includes(stage) ? 'message' : 'revise')}</button>}
+      {!taking && !adoption && actions.next}
       {!taking && (inProject || actions.onTakeBack) && <TakeBackButton buttonRef={takeBackButton} onClick={actions.onTakeBack ?? (() => { setAdoption(null); setTaking('asked'); })} />}
       {block && !taking && hasBlocks() && keepable(stage, item.source === 'team') && <button type="button" className="text-button" aria-haspopup="dialog" aria-description={item.cardTitle} onClick={() => { setSaved(undefined); setSaving(true); }}>
         <Blocks size={16} aria-hidden />{b('Als Baustein speichern')}</button>}

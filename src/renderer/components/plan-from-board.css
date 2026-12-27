@@ -1,0 +1,13 @@
+.board-first-plan {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 18px 8px 10px;
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.board-first-plan strong { font-weight: 550; }
+.board-first-plan .secondary-button { max-width: 100%; white-space: normal; text-wrap: balance; }
+.board-first-plan svg { flex: 0 0 auto; }

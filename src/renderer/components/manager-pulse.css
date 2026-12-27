@@ -40,6 +40,16 @@
 .manager-pulse-line { display: grid; margin-top: 4px; }
 .manager-pulse-line strong { font-weight: 550; overflow-wrap: anywhere; max-height: 3em; overflow: hidden; }
 .manager-pulse-line > bdi { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.manager-pulse .manager-pulse-result {
+  grid-column: 1 / -1;
+  justify-self: start;
+  margin: 0 8px;
+  padding: 6px 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--surface-3);
+}
 .manager-pulse .manager-pulse-revise {
   justify-self: start; padding: 8px 16px; margin-bottom: 4px;
   font-size: 13px; font-weight: 550; text-decoration: underline; text-underline-offset: 3px;

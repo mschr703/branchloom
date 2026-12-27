@@ -19,7 +19,10 @@ import { licenseName } from './SkillReview';
 import { skillLibraryCopy } from './skill-library-copy';
 import './starter-pack.css';
 
+import { boardPlanning } from './PlanFromBoard';
+
 interface Props {
+  onPlanWithManager?: (text: string) => boolean;
   scope: RoleScope;
   shared: SharedExtensions | undefined;
   open: boolean;
@@ -64,7 +67,8 @@ type Part = 'cards' | 'rules' | 'settings' | 'skills';
 interface Entry { id: string; there: boolean; on: boolean }
 interface Setting extends Entry { label: string; hint?: ReactNode; run: () => Promise<unknown> }
 
-function StarterDialog({ scope, shared, onOpen, onChanged, onExtensions }: Omit<Props, 'open'>) {
+function StarterDialog({ scope, shared, onOpen, onChanged, onExtensions, onPlanWithManager }: Omit<Props, 'open'>) {
+  const plan = boardPlanning.useText();
   const t = starterPhrases.useText(), id = useId(), { projectId, team } = scope;
   const dialog = useModalDialog(() => {
     // A new project opened the window, or an entry in the menu that is hidden again.
@@ -135,7 +139,12 @@ function StarterDialog({ scope, shared, onOpen, onChanged, onExtensions }: Omit<
             return <button key={kind} type="button" onClick={() => choose(kind)}><Icon size={20} strokeWidth={1.7} aria-hidden /><strong>{t(name)}</strong><span>{t(text)}</span></button>; })}</div></div>
         <p>{t('Du bekommst passende Karten, Regeln, Einstellungen und Skills vorgeschlagen. Nichts davon gilt, bevor du es übernimmst.')}</p>
       </div>
-      <footer><button type="button" className="secondary-button" onClick={close}>{t('Ohne Startpaket weiter')}</button></footer>
+      <footer>
+        <button type="button" className="text-button" onClick={close}>{t('Ohne Startpaket weiter')}</button>
+        {onPlanWithManager && !rest && <button type="button" className="primary-button" onClick={() => {
+          if (onPlanWithManager(plan('Ich möchte folgendes Projekt planen: '))) close();
+        }}>{plan('Mit dem Manager planen')}</button>}
+      </footer>
     </> : place ? <Suggestions {...{ scope, shared, draft, change, place, studio, busy, failed, settle, told, rest, t }} onBack={() => setChoosing(true)} onExtensions={() => { close(); onExtensions(); }} />
       : <div className="starter-body">{unread ? <p role="alert">{t('Das Projekt lässt sich gerade nicht lesen.')} {unread} <button type="button" className="text-button" onClick={() => void load()}>{t('Noch einmal')}</button></p>
         : <p role="status">{t('Projekt wird gelesen …')}</p>}</div>}

@@ -38,6 +38,7 @@ const type = (field: HTMLInputElement, value: string) => act(async () => {
 it('offers the starter pack in the empty board and opens it only for a click', async () => {
   const { mount, settle, button } = await app();
   expect(mount.querySelector('.starter-pack')).toBeNull();
+  expect(mount.querySelector('.board-first-plan button')?.textContent).toContain('Mit dem Manager planen');
   await act(async () => mount.querySelector<HTMLElement>('.starter-offer')!.click());
   expect((await settle('.starter-pack')).textContent).toContain('Was baust du?');
   await act(async () => button('Ohne Startpaket weiter').click());
@@ -51,6 +52,10 @@ it('opens by itself for a new project and has changed nothing there yet', async 
   await type(name!, 'Café'); await type(path!, '/synthetic/cafe');
   await act(async () => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
   expect((await settle('.starter-pack')).textContent).toContain('Nichts davon gilt, bevor du es übernimmst.');
+  expect(mount.querySelector('.starter-pack .primary-button')?.textContent).toBe('Mit dem Manager planen');
+  await act(async () => mount.querySelector<HTMLButtonElement>('.starter-pack .primary-button')!.click());
+  expect(mount.querySelector('.starter-pack')).toBeNull();
+  expect(await settle('.project-chat-host')).toBeTruthy();
   expect(window.studio.createProject).toHaveBeenCalledExactlyOnceWith({ name: 'Café', path: '/synthetic/cafe' });
   expect(window.studio.starterCards).toHaveBeenCalledWith({ projectId: 'cafe', action: 'read' });
   expect(vi.mocked(window.studio.starterCards).mock.calls.every(([call]) => call.action === 'read')).toBe(true);

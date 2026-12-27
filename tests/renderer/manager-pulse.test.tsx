@@ -36,18 +36,18 @@ function setup() {
   const host = document.createElement('div');
   const root = createRoot(host);
   const open = vi.fn();
-  const work = vi.fn();
+  const work = vi.fn(), result = vi.fn();
   const card = vi.fn();
   const pulse: NonNullable<AgentFeed['pulse']> = {
     key: 'p', team: target, level: 'balanced', choose: vi.fn(), temporary: false,
   };
   onTestFinished(() => { act(() => root.unmount()); vi.unstubAllGlobals(); vi.useRealTimers(); });
   return {
-    api, host, pulse, open, work, card,
+    api, host, pulse, open, work, result, card,
     render: (items: AgentFeedItem[], extra: Partial<AgentFeed> = {}, hidden = false) => act(async () => {
       const feed: AgentFeed = { items, evidence: [], fresh: new Set(items.map(item => item.id)),
         unread: items.length, since: '', loading: false, unavailable: false, partial: false, pulse, ...extra };
-      root.render(<ManagerPulse feed={feed} language="en" hidden={hidden} onOpen={open} onWork={work} onCard={card} />);
+      root.render(<ManagerPulse feed={feed} language="en" hidden={hidden} onOpen={open} onWork={work} onResult={result} onCard={card} />);
     }),
     tick: (ms = 1200) => act(async () => { await vi.advanceTimersByTimeAsync(ms); }),
   };
@@ -149,6 +149,20 @@ it('respects quiet mode, hides while chatting and expires without replaying on a
   await f.render([second]);
   await f.tick();
   expect(f.host.textContent).toBe('');
+});
+
+it('links only one verified finished run to its result and keeps private details out of the notice', async () => {
+  const f = setup();
+  await f.render([start]);
+  await f.render([local]);
+  await f.tick();
+  expect(f.host.textContent).not.toContain('PRIVATE');
+  act(() => f.host.querySelector<HTMLButtonElement>('.manager-pulse-result')!.click());
+  expect(f.result).toHaveBeenCalledExactlyOnceWith(local);
+  expect(f.host.querySelector('.manager-pulse')).toBeNull();
+  await f.render([{ ...local, id: 'hidden', canOpenCard: false }]);
+  await f.tick();
+  expect(f.host.querySelector('.manager-pulse-result')).toBeNull();
 });
 
 it('offers a precise follow-up for a single verified target without projecting local text into the notice', async () => {

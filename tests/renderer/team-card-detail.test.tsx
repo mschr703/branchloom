@@ -173,6 +173,23 @@ it('starts with the agent saved for this project and shows none without the righ
   const other = await open({ role: 'developer' });
   await other.openCard(price);
   expect(other.panel().querySelector('.remote-member-worker-agent')).toBeNull();
+  expect(other.panel().textContent).toContain('darfst du keinen Agenten starten');
+  expect(other.panel().textContent).not.toContain('Start vorbereiten');
+});
+
+it('shows a team card’s real Studio target and prevents an unapproved profile from starting there', async () => {
+  localStorage.setItem(memberAgentPreferenceKey(workspaceId, projectId, memberId), uuid(12));
+  const startTeamMemberAgent = vi.fn();
+  const f = await open({ studio: { startTeamMemberAgent, cardStudio: async (card: object) => ({ ...card, uses: true }),
+    projectStudio: async () => ({ projectId, shared: true, place: { key: 'island', name: 'Island' }, state: 'ready', open: [] }) } });
+  await f.openCard(price);
+  expect(f.panel().textContent).toContain('Start vorbereiten');
+  expect(f.panel().textContent).toContain('Island');
+  expect(f.panel().textContent).toContain('Freigabe von Codex');
+  const start = f.panel().querySelector<HTMLButtonElement>('.remote-member-worker-actions button.primary-button')!;
+  expect(start.disabled).toBe(true);
+  await act(async () => start.click());
+  expect(startTeamMemberAgent).not.toHaveBeenCalled();
 });
 
 it('keeps person, priority and column on top and folds the rare fields', async () => {

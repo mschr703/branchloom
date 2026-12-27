@@ -75,7 +75,9 @@ it('previews and starts with the same request, allows opting out and never saves
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('studio', {
     startSession, previewCardStart, updateCard, cardWorkspace: async (cardId: string) => ({ cardId, repository: false, choice: { folder: null, baseRef: null }, own: false, standardOwn: false, ranBefore: false, standardBase: null, base: null, baseMissing: null, checkedOut: null, existing: false, branches: [] }), cardAttachments: empty, cardContextReferences: empty, cardQaReports: empty, runHandoffs: empty, onSessionEvent: () => () => {},
-    cardStudio: async (input: object) => ({ ...input, uses: true }), setCardStudio,
+    cardStudio: async (input: object) => ({ ...input, uses: setCardStudio.mock.calls.length === 0 }), setCardStudio,
+    projectStudio: async () => ({ projectId: 'p', state: 'ready', place: { key: 'island', name: 'Island' }, open: [] }),
+    claudeCommands: async () => ({ projectId: 'p', allowed: true }),
     teamBoardCardComments: empty, teamProjectLink: async () => null, hostedTeamMemberRunForCard: async () => null,
     cardComponentChoiceState: loading, cardCriteria: loading, requirementConflictBoard: loading,
     cardSplitLinks: loading, devEnvironmentProfile: loading, bugScenarios: empty,
@@ -106,6 +108,7 @@ it('previews and starts with the same request, allows opting out and never saves
     expect(host.querySelector('.card-start-preview pre')!.textContent).toBe(`Task: ${card.title}\n\nAdditional task`);
     await act(async () => start().click());
     const { memory: _, ...asked } = previewCardStart.mock.lastCall![0];
+    expect(asked.expectedStudioKey).toBe('island');
     expect(startSession).toHaveBeenLastCalledWith(asked);
     // Claude Code works by itself unless somebody wants to sit at its terminal.
     expect(asked).toMatchObject({ prompt: 'Additional task', mode: 'one-shot' });

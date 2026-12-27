@@ -45,6 +45,16 @@ export function agentOfCard(board: Board, card: { id: string; columnId: string }
   return cardAgent(board.cardAgents?.[card.id], board.columns.find(item => item.id === columnId), board.agents);
 }
 
+/** A new manual start offers the project’s last agent, or its only enabled one.
+ * A missing fixed profile must never silently select another provider. */
+export function suggestedRunAgent(fixedId: string | null | undefined, agents: readonly AgentPreset[],
+  sessions: readonly { agentId: string; startedAt: string }[]): string {
+  if (fixedId != null) return fixedId;
+  const enabled = agents.filter(item => item.enabled);
+  return [...sessions].sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+    .find(item => enabled.some(agent => agent.id === item.agentId))?.agentId ?? (enabled.length === 1 ? enabled[0]!.id : '');
+}
+
 /** What the fixed agent of a card takes the place of in this column. Null when nothing changes. */
 export function replacedAgent(board: Board, card: { id: string; columnId: string }, columnId = card.columnId): CardAgent | null {
   const current = agentOfCard(board, card, columnId);

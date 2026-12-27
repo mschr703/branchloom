@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { CardConversation, SendCardMessageInput } from '../../shared/card-conversation';
+import { confirmsCardMessage, type CardConversation, type SendCardMessageInput } from '../../shared/card-conversation';
 import type { Card, ProjectSnapshot } from '../../shared/types';
 import { CardWorkThread } from './CardWorkThread';
 
@@ -24,6 +24,7 @@ export function CardTalk({ snapshot, card, refresh, onShown }: { snapshot: Proje
     setSending(true);
     try {
       const result = await window.studio.sendCardMessage(input);
+      if (!confirmsCardMessage(input, result)) throw Error();
       write('');
       void refresh().catch(() => undefined);
       return result;

@@ -12,6 +12,7 @@ import { ArrowRight, Pencil } from 'lucide-react';
 import { cardDetailLabels } from './card-detail-language';
 import { cardSectionCopy } from './card-sections-language';
 import { useCardText } from './card-phrases-language';
+import { startTargetText } from './start-target-language';
 
 interface Props {
   card: Card;
@@ -52,7 +53,7 @@ export function CardOverview({ card, column, columnAgent, agentFixed, latestSess
     : latestSession?.state === 'running' ? t('Agent ansehen') : card.completedAt ? null
       : latestSession?.state === 'failed' ? t('Nachsehen, was schiefging')
         : latestSession?.state === 'stopped' ? t('Gestoppten Lauf ansehen')
-          : finished ? t('Ergebnis ansehen') : card.description.trim() ? t('Agent starten') : null;
+          : finished ? t('Ergebnis ansehen') : startTargetText.text(language, 'Start vorbereiten');
 
   const edit = onEdit && <button className="text-button card-overview-edit" type="button" onClick={onEdit}>
     <Pencil size={14} aria-hidden />{card.description.trim() ? cardDetailLabels(language)('edit') : cardSectionCopy(language)('describe')}</button>;

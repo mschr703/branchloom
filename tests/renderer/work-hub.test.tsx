@@ -50,6 +50,8 @@ function deferred<T>() {
 function fixture(language: LanguagePreference = 'de') {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const studio = {
+    cardWorkspace: vi.fn(async (cardId: string) => ({ cardId, repository: true, own: true, existing: false, branches: [],
+      choice: { folder: null, baseRef: null }, baseMissing: null as string | null })),
     cardConversation: vi.fn(async (key: CardConversationKey) => ({ ...first, cardId: key.cardId, agentId: key.agentId || agent.id })),
     sendCardMessage: vi.fn(async (_input: SendCardMessageInput) => running),
     createConversationCard: vi.fn(), stopSession: vi.fn(async () => undefined),
@@ -392,6 +394,54 @@ describe('card thread scope and delivery', () => {
     }));
   });
 
+  it('offers the saved task in a project without Git, starting only on an explicit click', async () => {
+    const u = fixture();
+    u.cardWorkspace.mockResolvedValue({ cardId: card.id, own: false, repository: false, existing: false, branches: [],
+      baseMissing: null, choice: { folder: null, baseRef: null } });
+    await u.show({ target: { cardId: card.id } });
+    expect(u.mount.textContent).toContain('Ohne Git ist nur der Projektordner verfügbar.');
+    expect(u.mount.querySelector<HTMLInputElement>('.work-agent input')?.checked).toBe(false);
+    await u.enter({ ctrlKey: true });
+    expect(u.sendCardMessage).not.toHaveBeenCalled();
+    await act(async () => { u.button('Auftrag starten').click(); u.button('Auftrag starten').click(); });
+    expect(u.sendCardMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      useWorktree: false, cardId: card.id, text: 'Führe die gespeicherte Aufgabe dieser Karte aus.',
+    }));
+  });
+
+  it('keeps an unavailable worktree selected until the user chooses the project folder', async () => {
+    const u = fixture();
+    u.cardWorkspace.mockResolvedValue({ cardId: card.id, repository: true, own: true, existing: false,
+      baseMissing: 'HEAD', choice: { folder: null, baseRef: null }, branches: [] });
+    await u.show({ target: { cardId: card.id, text: 'Build the shop' } });
+    expect(u.mount.textContent).toContain('fehlt der erste Commit');
+    expect(u.button('Auftrag starten').disabled).toBe(true);
+    await u.click('Direkt im Projektordner arbeiten');
+    expect(u.sendCardMessage).not.toHaveBeenCalled();
+    await u.click('Auftrag starten');
+    expect(u.sendCardMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ useWorktree: false, text: 'Build the shop' }));
+  });
+
+  it('checks Studio permissions and the game before sending without changing the agent or losing the draft', async () => {
+    const u = fixture();
+    const studio = { projectId, open: [{ key: 'other', name: 'Elsewhere', saved: true }], state: 'elsewhere', codex: false,
+      place: { key: 'island', name: 'Island' } };
+    Object.assign(window.studio, { cardStudio: async (scope: object) => ({ ...scope, uses: true }), projectStudio: async () => ({ ...studio }) });
+    await u.show({ target: { cardId: card.id, text: 'Build the shop' } });
+    expect(u.mount.textContent).toContain('Freigabe von Codex');
+    expect(u.button('Auftrag starten').disabled).toBe(true);
+    studio.codex = true;
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    expect(u.mount.textContent).toContain('Erwartet wird „Island“. In Studio ist „Elsewhere“ geöffnet.');
+    expect(u.button('Auftrag starten').disabled).toBe(true);
+    studio.state = 'ready';
+    await u.click('Erneut prüfen');
+    expect(u.field().value).toBe('Build the shop');
+    expect(u.sendCardMessage).not.toHaveBeenCalled();
+    await u.click('Mit Local agent in Studio starten');
+    expect(u.sendCardMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agentId: agent.id, expectedStudioKey: 'island' }));
+  });
+
   it('clears only a confirmed send after closing the thread, without navigating away from a newer draft', async () => {
     const u = fixture();
     const delayed = deferred<CardConversation>();
@@ -410,6 +460,18 @@ describe('card thread scope and delivery', () => {
     expect(u.field().value).toBe('');
     expect(u.sendCardMessage).toHaveBeenCalledOnce();
     expect(u.refresh).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the draft when the reply does not confirm a session', async () => {
+    const u = fixture();
+    u.sendCardMessage.mockResolvedValueOnce(first);
+    await u.show({ target: { cardId: card.id, text: 'Keep until confirmed' } });
+    await u.click('Auftrag starten');
+    expect(u.field().value).toBe('Keep until confirmed');
+    expect(u.mount.textContent).toContain('Der Start ist unbestätigt');
+    await u.click('Neu laden');
+    expect(u.sendCardMessage).toHaveBeenCalledOnce();
+    expect(u.field().value).toBe('Keep until confirmed');
   });
 
   it('keeps a hidden draft if a late receipt belongs to a different card', async () => {
