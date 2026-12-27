@@ -6,7 +6,8 @@ import { emptyTeamCommit } from '../../src/main/team-agent-seed';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
+import { createStudioDevelopmentFile } from '../../src/main/studio-development-file';
 import Database from 'better-sqlite3';
 import { afterEach, expect, it, vi } from 'vitest';
 import { RobloxStudio, setProjectStudio, studioNote } from '../../src/main/roblox-studio';
@@ -180,7 +181,8 @@ it('says after the run whether Claude Code was signed in, and only when that is 
 it('lets the run work in Roblox Studio, tells what it changed there and gives Studio back before the team hears of the end', async () => {
   const f = fixture(), outside = studioStandIn([{ id: 'studio-1', name: 'Synthetic Garden', placeId: 4711, mode: 'Edit' }]), store = new StudioStore(join(f.root, 'studio.sqlite')), { db } = store, keep = vi.fn();
   outside.change({ picture: Buffer.from('new seats').toString('base64') });
-  const studio = new RobloxStudio(db, { find: () => outside.command, onChange: () => {}, wanted: () => false, backups: f.root, settle: 0, keep }), bridge = new RobloxStudioBridge(studio);
+  const developmentFiles = join(f.root, 'development-files');
+  const studio = new RobloxStudio(db, { developmentFiles, find: () => outside.command, onChange: () => {}, wanted: () => false, backups: f.root, settle: 0, keep }), bridge = new RobloxStudioBridge(studio);
   ends.push(() => { bridge.close(); studio.dispose(); store.close(); });
   setProjectStudio(db, { projectId: f.input.projectId, shared: true, place: { key: 'place:4711', name: 'Synthetic Garden' } });
   await bridge.start();
@@ -196,11 +198,21 @@ it('lets the run work in Roblox Studio, tells what it changed there and gives St
   const { projectId, workspaceId, cardId } = f.input;
   expect(() => bridge.member({ projectId, workspaceId, cardId })).toThrow('lokale Entwicklungskopie');
   expect(outside.calls()).toEqual([]);
-  const file = 'Synthetic Garden.rbxlx', path = join(f.root, file);
-  writeFileSync(path, 'before');
-  outside.change({ studios: [{ id: 'studio-2', name: file, file, path, mode: 'Edit', persistedToCloud: false }] });
-  setProjectStudio(db, { projectId, shared: true, place: { key: 'file:' + file, name: file } });
+  const original = join(f.root, 'Synthetic Garden.rbxlx');
+  writeFileSync(original, 'before');
+  const source = { id: 'studio-original', file: basename(original), path: original, mode: 'Edit', persistedToCloud: false };
+  outside.change({ studios: [source] });
   await studio.look();
+  expect(studio.project(projectId).open).toEqual([]);
+  setProjectStudio(db, { projectId, shared: true, place: { key: 'file:' + source.file, name: source.file } });
+  expect(() => bridge.member({ projectId, workspaceId, cardId })).toThrow();
+  expect(outside.calls()).toEqual([]);
+  const path = await createStudioDevelopmentFile(developmentFiles, projectId, original), file = basename(path);
+  outside.change({ studios: [source, { id: 'studio-2', name: file, file, path, mode: 'Edit', persistedToCloud: false }] });
+  await studio.look();
+  const choices = studio.project(projectId).open;
+  expect(choices.map(place => place.name)).toEqual([file]);
+  setProjectStudio(db, { projectId, shared: true, place: choices[0]! });
   const held = bridge.member({ projectId, workspaceId, cardId });
   expect(() => bridge.member({ projectId, workspaceId, cardId })).toThrow('In Roblox Studio arbeitet gerade eine andere Karte.');
   const claim = f.remote.claimMemberRun.bind(f.remote), report = f.remote.reportMemberRun.bind(f.remote);
@@ -210,7 +222,8 @@ it('lets the run work in Roblox Studio, tells what it changed there and gives St
   expect(work().args).toContain('--strict-mcp-config');
   expect(work().args).toContain(join(dirname(f.input.worktreeBase), 'agent-settings', 'claude-commands-team-studio.json'));
   expect(work().args.at(-1)).toContain(studioNote(file));
-  expect(shown.join('')).toContain('Roblox Studio, „Synthetic Garden.rbxlx“: ein Skript geändert (game.ServerScriptService.Seats), nicht im Spiel getestet.');
+  expect(shown.join('')).toContain('Roblox Studio, „' + file + '“: ein Skript geändert (game.ServerScriptService.Seats), nicht im Spiel getestet.');
+  expect(readFileSync(original, 'utf8')).toBe('before');
   expect(outside.calls()).toEqual(['save_place', 'multi_edit', 'screen_capture', 'save_place']);
   // What the agent looked at goes to the run that the team server named.
   expect(keep.mock.calls.map(([run, { before, after }]) => [run, before, String(after.picture)])).toEqual([[{ projectId, workspaceId, cardId, runId: f.run.id }, undefined, 'new seats']]);
