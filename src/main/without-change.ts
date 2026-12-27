@@ -10,10 +10,10 @@ import { diffPictures, storedBytes } from './diff-pictures';
 import { withoutHooks } from './divergent-integration';
 import { sameDirectory } from './git-worktree';
 import { runNpm } from './integration-evidence';
-import { CHANGES, moveForward, openFiles, overlap, readChanges, undecided } from './open-project-files';
+import { CHANGES, moveForward, openFiles, overlap, projectStamp, readChanges, undecided } from './open-project-files';
 import { contains, gitBusy, gitIn, line, names, namedBy, NOT_GIT, objectsOf, treeOf, type Git } from './project-git';
 import { discardFolder, removeFolder } from './remove-folder';
-import { linkPackages, stateCopy } from './state-copy';
+import { copyPackages, stateCopy } from './state-copy';
 
 export const TAKE_BACK_MOVED = 'The project or the card changed since it was shown.';
 export const TAKE_BACK_STOPPED = 'This cannot be taken back right now. Nothing was changed.';
@@ -40,7 +40,7 @@ export interface Change {
   /** The test of the project, as long as this state has it. */
   script: (git: Git, tree: string) => string | null;
 }
-export interface Seen { look: TakeBackLook; git: Git; settings: NodeJS.ProcessEnv; head: string; tree: string; range: string[] }
+export interface Seen { stamp: string; look: TakeBackLook; git: Git; settings: NodeJS.ProcessEnv; head: string; tree: string; range: string[] }
 
 /** Objects that are only needed for a look never reach the repository of the person. */
 function aside<T>(root: string, work: (git: Git, settings: NodeJS.ProcessEnv) => T): T {
@@ -94,14 +94,15 @@ export function lookWithout<T>(change: Change, view: CardDiffView, work: (seen: 
     // The short name would say more than the name if a tag is called the same.
     const active = own(['symbolic-ref', '--quiet', 'HEAD'], { answers: [0, 1] }).output.trim().replace(/^refs\/heads\//, '');
     // A file with a conflict names the commit that `without` just made, so its state is another one every second.
-    const token = sha([change.name, way, span, branch, active, head, conflicts.length ? conflicts : tree]);
+    const open = openFiles(root), stamp = projectStamp(root, open);
+    const token = sha([change.name, way, span, branch, active, head, stamp, conflicts.length ? conflicts : tree]);
     const stop = ((): TakeBackStop | null => {
       if (active !== branch) return { kind: 'branch', branch };
       if (nothing && !conflicts.length) return { kind: 'gone' };
       if (way === 'back' && change.needed.length) return { kind: 'needed', cards: change.needed };
       if (conflicts.length) return changedLater(git, change, head, conflicts);
       if (change.occupied()) return { kind: 'agent' };
-      const open = openFiles(root);
+
       if (gitBusy(own) || undecided(open) || change.busy()) return { kind: 'busy' };
       const inTheWay = overlap(root, open, readChanges(git([...CHANGES, head, tree, '--']).output));
       return inTheWay.length ? { kind: 'open-files', files: inTheWay } : null;
@@ -110,7 +111,7 @@ export function lookWithout<T>(change: Change, view: CardDiffView, work: (seen: 
     const seenBefore = tree === treeOf(git, span[0]), test = seenBefore ? null : change.script(git, tree);
     const look: TakeBackLook = { ...view, from: range[0]!, head: readCommit(diff, head).head, fingerprint: sha([token, raw]), files: withSizes(diff, range, files),
       way, token, branch, stop, test, untested: !seenBefore && !test, studio: change.studio, earlier: change.earlier };
-    return work({ look, git, settings, head, tree, range });
+    return work({ look, git, settings, head, tree, range, stamp });
   });
 }
 const gone = (): never => { throw new Error(TAKE_BACK_MOVED); };
@@ -138,11 +139,11 @@ export async function testWithout(change: Change, token: string): Promise<TakeBa
       if (without(own, head, change.span).tree !== tree) throw new Error(TAKE_BACK_MOVED);
       return line(own, ...namedBy(own), 'commit-tree', tree, '-p', head, '-m', 'Take back');
     });
-    linkPackages(root, checkout);
     return { folder, checkout, script: look.test };
   }) ?? gone();
   evidence.set(token, { passed: false, output: '', running });
   try {
+    await copyPackages(root, copy.checkout, running.signal);
     const { exitCode, timedOut, output } = await runNpm(copy.checkout, copy.script, TEST_TIMEOUT_MS, running.signal);
     if (running.signal.aborted) throw new Error('The test was stopped.');
     const result = { passed: exitCode === 0 && !timedOut, output };
@@ -160,7 +161,7 @@ export const stopTakeBackTest = ({ token }: { token: string }): void => evidence
 export function moveWithout(change: Change, input: { token: string; confirm: true; despiteTest?: true }, title: string, note: (head: string, commit: string) => () => boolean): string {
   if (input?.confirm !== true) throw new Error(TAKE_BACK_MOVED);
   const { root, span, way } = change;
-  return lookWithout(change, FULL_CARD_DIFF, ({ look, head, tree }) => {
+  return lookWithout(change, FULL_CARD_DIFF, ({ look, head, tree, stamp }) => {
     if (look.token !== input.token) throw new Error(TAKE_BACK_MOVED);
     if (look.stop) throw new Error(TAKE_BACK_STOPPED);
     if (look.test && !evidence.get(look.token)?.passed && input.despiteTest !== true) throw new Error(TAKE_BACK_UNTESTED);
@@ -169,7 +170,7 @@ export function moveWithout(change: Change, input: { token: string; confirm: tru
     if (without(git, head, span).tree !== tree) throw new Error(TAKE_BACK_MOVED);
     const message = way === 'back' ? `Revert "${title}"\n\nThis takes the changes up to ${span[1]} out again.` : `Reapply "${title}"\n\nThis brings the changes back that ${span[1]} took out.`;
     const commit = line(git, ...namedBy(git), 'commit-tree', tree, '-p', head, '-m', message), settled = note(head, commit);
-    try { withoutHooks(options => moveForward(root, head, commit, args => git([...options, ...args]), way)); }
+    try { withoutHooks(options => moveForward(root, head, commit, args => git([...options, ...args]), way, { branch: change.branch, stamp })); }
     catch (error) { if (!settled()) throw error; }
     if (!settled()) throw new Error(NOT_GIT);
     evidence.delete(look.token);

@@ -15,7 +15,7 @@
 
 .queue-switch-count { min-width: 0; margin: 0; padding: 0; border: 0; }
 .queue-switch-count legend { margin-bottom: 8px; padding: 0; color: var(--muted); font-size: 13px; }
-.queue-switch-count > div { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border: 1px solid var(--border); border-radius: 7px; overflow: hidden; }
+.queue-switch-count > div { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); border: 1px solid var(--border); border-radius: 7px; overflow: hidden; }
 .queue-switch-count label { position: relative; display: block; cursor: pointer; }
 .queue-switch-count label + label { border-left: 1px solid var(--border); }
 .queue-switch-count input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }

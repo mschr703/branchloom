@@ -6,6 +6,8 @@ import { MAX_COPY_BYTES, MAX_COPY_FILES, mayHoldSecrets, type ChosenExtra, type 
 import { git, readSetting, repositoryOf, writeSetting } from './git-defaults';
 import type { StudioStore } from './store';
 import { gitEnvironment, gitOptions } from './worktree-inspection';
+import { deviceRunCount } from './device-runs';
+import { checkoutPaths, checkoutSize, resources, storageNeed } from './worktree-space';
 
 const MAX_CANDIDATES = 300, MAX_CHOICES = 40;
 const none: FolderExtras = { copies: [], links: [] };
@@ -95,6 +97,37 @@ function preview(root: string, path: string, rule: string | undefined): ExtraPre
 }
 
 const extrasKey = (repositoryId: string) => `git_extras:${repositoryId}`;
+const selectionKey = (repositoryId: string) => `git_checkout:${repositoryId}`;
+const selectedPaths = (store: StudioStore, id: string) => checkoutPaths(readSetting(store, selectionKey(id)) ?? []);
+export const checkoutReceipt = (cardId: string) => `checkout_bytes:${cardId}`;
+
+/** Project-local choices, never part of a remote task or an agent prompt. */
+export function checkoutChoice(store: StudioStore, root: string) {
+  const { id } = repositoryOf(root), selected = selectedPaths(store, id), extras = savedExtras(store, id);
+  if (selected.length && extras.links.length) throw new Error('Entferne vor der Teilauswahl die Verknüpfungen ins Projekt.');
+  const copies = extras.copies.length ? chosenExtras(root, { copies: extras.copies, links: [] }) : [];
+  return { selected, running: deviceRunCount(store.db), extras: copies.reduce((bytes, item) => bytes + item.bytes, 0) };
+}
+
+export function sparseProject(store: StudioStore, path: string): boolean {
+  if (!store.db.prepare("SELECT 1 FROM settings WHERE key GLOB 'git_checkout:*' LIMIT 1").get()) return false;
+  let repository;
+  try { repository = repositoryOf(path); } catch { return false; }
+  return selectedPaths(store, repository.id).length > 0;
+}
+
+function checkoutEstimate(store: StudioStore, projectId: string, root: string, id: string, extraBytes: number) {
+  const selected = selectedPaths(store, id);
+  const copies = store.cardWorktreesForProject(projectId).flatMap(({ cardId, path }) => {
+    const bytes = readSetting(store, checkoutReceipt(cardId));
+    if (typeof bytes !== 'number' || !info(path)?.isDirectory()) return [];
+    return [{ cardId, title: store.card(cardId).title, bytes }];
+  });
+  let size;
+  try { size = checkoutSize(root, 'HEAD', selected); }
+  catch { return { selected, copies, bytes: 0, fullBytes: 0, files: 0, needed: 0, ...resources(store.worktreeBase) }; }
+  return { ...size, ...resources(store.worktreeBase), selected, copies, needed: storageNeed(size, deviceRunCount(store.db), extraBytes) };
+}
 function savedExtras(store: StudioStore, repositoryId: string): FolderExtras {
   const value = readSetting(store, extrasKey(repositoryId)) as FolderExtras | null;
   const list = (paths: unknown) => Array.isArray(paths) ? paths.filter(isPath).slice(0, MAX_CHOICES) : [];
@@ -117,8 +150,9 @@ export function folderExtras(store: StudioStore, projectId: string): FolderExtra
     .filter(entry => isPath(entry.path) && !info(join(root, entry.path))?.isSymbolicLink()).sort((left, right) => left.path < right.path ? -1 : 1);
   // A folder with nothing but ignored content is listed as well, although no rule names it.
   const rules = ignoredBy(root, listed.map(entry => entry.path)), candidates = listed.filter(entry => rules.has(entry.path));
+  const chosen = chosenExtras(root, savedExtras(store, id)), extraBytes = chosen.reduce((sum, item) => sum + (item.kind === 'copy' ? item.bytes : 0), 0);
   return { projectId, repositoryId: id, repositoryPath: root, candidates: candidates.slice(0, MAX_CANDIDATES), moreCandidates: candidates.length > MAX_CANDIDATES,
-    chosen: chosenExtras(root, savedExtras(store, id)) };
+    chosen, checkout: checkoutEstimate(store, projectId, root, id, extraBytes) };
 }
 
 export function previewFolderExtra(store: StudioStore, input: { projectId: string; path: string }): ExtraPreview {
@@ -143,7 +177,13 @@ export function saveFolderExtras(store: StudioStore, input: SaveFolderExtras): F
     const known = (item.kind === 'copy' ? before.copies : before.links).includes(item.path);
     if (item.problem && !known) throw refusal(item.path, item.problem);
   }
-  writeSetting(store, extrasKey(id), { copies, links });
+  const selected = input.selected === undefined ? selectedPaths(store, id) : checkoutPaths(input.selected);
+  if (selected.length && links.length) throw new Error('Entferne vor der Teilauswahl die Verknüpfungen ins Projekt.');
+  if (input.selected !== undefined && selected.length) checkoutSize(root, 'HEAD', selected);
+  store.db.transaction(() => {
+    if (input.selected !== undefined) writeSetting(store, selectionKey(id), selected);
+    writeSetting(store, extrasKey(id), { copies, links });
+  }).immediate();
   return folderExtras(store, input.projectId);
 }
 

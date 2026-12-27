@@ -12,6 +12,8 @@ import { lookAtCard, repositoryKey, reviewCardWorktree, type CardLook } from './
 import { dropLinks, linkedFolders } from './linked-folders';
 import { changesBetween, moveForward, openFiles, overlap, overlapReason } from './open-project-files';
 import { gitIn, namedBy, standingOf, type Standing } from './project-git';
+import { checkFullCopy, requireFullCopy } from './worktree-space';
+import { deviceRunCount } from './device-runs';
 import { assertProjectCanStart } from './project-pause';
 import { remembered } from './remembered';
 import { removeFolder, removeFolderLater } from './remove-folder';
@@ -210,13 +212,15 @@ function createAttempt(store: StudioStore, queued: QueuedCard, cardId: string, r
   if (existsSync(path)) throw new Error('The integration path already exists. No existing files were changed.');
   if (git(review.targetPath, ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`], true).status === 0)
     throw new Error('The assigned integration branch already exists. No existing Git ref was changed.');
+  checkFullCopy(review.targetPath, queued.target_head, parent, deviceRunCount(store.db));
   store.db.prepare(`INSERT INTO divergent_integration_attempts
     (item_id, card_id, path, branch, original_source_head, target_head, target_branch, repository_key, card_fingerprint, created_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(queued.id, cardId, path, branch, queued.source_head,
     queued.target_head, queued.target_branch, queued.repository_key, queued.card_fingerprint, new Date().toISOString());
   // The row is durable before Git writes. A crash cannot silently create a second attempt.
   withoutHooks(options => {
-    git(review.targetPath, [...options, 'worktree', 'add', '-b', branch, '--', path, queued.target_head]);
+    git(review.targetPath, [...options, '-c', 'core.sparseCheckout=false', 'worktree', 'add', '-b', branch, '--', path, queued.target_head]);
+    requireFullCopy(path);
     startMerge(path, queued.source_head, options);
   });
 }
@@ -426,20 +430,23 @@ export async function sweepAttempts(store: StudioStore): Promise<void> {
   }
 }
 
-export function divergentPreviewToken(cardId: string, sourceHead: string, targetBranch: string, targetHead: string): string {
-  return sha([cardId, 'divergent-result', sourceHead, targetBranch, targetHead]);
+export function divergentPreviewToken(cardId: string, sourceHead: string, targetBranch: string, targetHead: string, stamp: string): string {
+  return sha([cardId, 'divergent-result', sourceHead, targetBranch, targetHead, stamp]);
 }
 
 /** Last write remains ff-only, with Git's own target-head guard and no forced update. */
-export function mergeDivergentIntegration(store: StudioStore, cardId: string, sourceHead: string, targetHead: string): void {
+export function mergeDivergentIntegration(store: StudioStore, cardId: string, sourceHead: string, targetHead: string, token: string): void {
   const attempt = divergentIntegration(store, cardId);
-  if (!attempt || attempt.state !== 'ready' || attempt.resultHead !== sourceHead || attempt.targetHead !== targetHead)
+  const look = lookAtCard(store, cardId);
+  if (!look?.review.targetBranch || divergentPreviewToken(cardId, sourceHead, look.review.targetBranch, targetHead, look.stamp) !== token
+    || !attempt || attempt.state !== 'ready' || attempt.resultHead !== sourceHead || attempt.targetHead !== targetHead)
     throw new Error('Integration result changed before the Git write. Review and test again.');
-  const target = store.project(store.card(cardId).projectId).path;
+  const target = look.review.targetPath;
   const saved = rowForCard(store, cardId), now = standingOf(target);
   if (now.head !== targetHead || now.branch !== saved?.target_branch)
     throw new Error('Target branch or checkout changed immediately before integration. Review and test again.');
-  withoutHooks(options => moveForward(target, targetHead, sourceHead, args => git(target, [...options, ...args])));
+  withoutHooks(options => moveForward(target, targetHead, sourceHead, args => git(target, [...options, ...args]), undefined,
+    { branch: look.review.targetBranch!, stamp: look.stamp }));
   if (git(target, ['rev-parse', 'HEAD']).output !== sourceHead)
     throw new Error('Git did not report the expected integration result at target HEAD.');
 }

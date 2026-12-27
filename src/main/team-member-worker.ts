@@ -2,6 +2,7 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, realpathSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, relative } from 'node:path';
 import { memberWorktreeDestination } from './team-member-device';
+import { createCheckout } from './worktree-space';
 import { endRun, markRun } from './git-bash-processes';
 import { StringDecoder } from 'node:string_decoder';
 import { claudeRunArgs, runRights } from '../shared/agent-run-rights';
@@ -165,6 +166,8 @@ export interface TeamMemberWorkerInput {
   checkoutSession?: { memberId: string; assertCurrent: () => Promise<void> };
   /** Local app-data worktree parent. Never sent to the coordinator. */
   worktreeBase: string;
+  /** Read only from this device. The coordinator cannot choose paths for the member. */
+  checkoutChoice?: (root: string) => { selected: string[]; running: number };
   agent: AgentPreset | null;
   /** Set for this run. Without it the program decides. */
   effort?: ColumnEffort | null;
@@ -558,7 +561,9 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     if (!within(base, realpathSync.native(parent))) throw new Error('Member worktree directory was redirected.');
     if (existsSync(path)) throw new Error('A local worktree already exists for this run. Review it before any new start.');
     const branch = `branchloom/member-${run.id}`;
-    git(root, ['worktree', 'add', '-b', branch, path, run.baseCommit]);
+    const choice = input.checkoutChoice?.(root);
+    createCheckout({ root, path, branch, commit: run.baseCommit, running: choice?.running ?? 0,
+      selected: earlier ? [] : choice?.selected ?? [] });
     if (git(path, ['rev-parse', '--verify', 'HEAD']) !== run.baseCommit) throw new Error('Member worktree was created at an unexpected Git base.');
     if (earlier) await unpackEarlierWork(path, earlier);
     if (input.signal?.aborted) throw new Error('Member run was stopped before claim.');

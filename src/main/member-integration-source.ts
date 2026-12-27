@@ -7,7 +7,7 @@ import { TeamMemberTransferStore } from './team-member-transfer-store';
 import { previewImportedTeamMemberReviewDiff } from './team-member-review-diff';
 import type { TeamMemberReviewDiff } from './team-member-review-diff';
 import { worktreeRepositoryKey } from './git-worktree';
-import { changesBetween, moveForward, openFiles, overlap, overlapReason, undecided } from './open-project-files';
+import { changesBetween, moveForward, openFiles, overlap, overlapReason, projectStamp, undecided } from './open-project-files';
 import type { StudioStore } from './store';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -28,6 +28,7 @@ export interface MemberIntegrationSource {
   reviewPath: string;
   repositoryKey: string;
   previewToken: string;
+  stamp: string;
 }
 
 function git(cwd: string, hooks: string, args: string[], allowNonzero = false): { status: number; output: string } {
@@ -188,11 +189,12 @@ export function memberIntegrationSource(store: StudioStore, transferId: string):
   }
   const repositoryKey = worktreeRepositoryKey(targetPath);
   const manifestSha256 = sha(JSON.stringify(manifest));
-  const previewToken = sha(JSON.stringify([manifest.transferId, manifestSha256, manifest.cardId,
+  const stamp = projectStamp(targetPath, open);
+  const previewToken = sha(JSON.stringify([stamp, manifest.transferId, manifestSha256, manifest.cardId,
     manifest.baseCommit, manifest.headCommit, diff.fingerprint, targetBranch, targetPath]));
   return { transferId, manifestSha256, projectId: manifest.projectId, cardId: manifest.cardId,
     baseCommit: manifest.baseCommit, sourceHead: manifest.headCommit, targetHead: manifest.baseCommit,
-    targetBranch, targetPath, reviewPath, repositoryKey, previewToken };
+    targetBranch, targetPath, reviewPath, repositoryKey, previewToken, stamp };
 }
 
 /** Called only inside a durable integration reservation and SQLite target lock. */
@@ -217,7 +219,8 @@ export function mergeMemberIntegrationSource(store: StudioStore, source: MemberI
   }
   const before = memberIntegrationSource(store, source.transferId);
   if (before.previewToken !== source.previewToken) throw new Error('Host or member result changed after fetch.');
-  moveForward(source.targetPath, source.targetHead, source.sourceHead, args => git(source.targetPath, hooks, args));
+  moveForward(source.targetPath, source.targetHead, source.sourceHead, args => git(source.targetPath, hooks, args), undefined,
+    { branch: source.targetBranch, stamp: source.stamp });
   if (git(source.targetPath, hooks, ['rev-parse', '--verify', 'HEAD^{commit}']).output.trim() !== source.sourceHead) {
     throw new Error('Git did not leave the host at the approved member commit.');
   }

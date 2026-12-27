@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useState, type FormEvent } from 'react';
 import { ArrowRight, ListVideo, Pause, X } from 'lucide-react';
+import { PROJECT_CAPACITIES } from '../../shared/parallel-runs';
 import { queueWorkflowIds, type QueueOutlook } from '../../shared/queue-cards';
 import { isQueueRoute, isTodoColumn, usualQueueColumns } from '../../shared/queue-route';
 import type { AgentPreset, ColumnEffort, ProjectSnapshot, Workflow } from '../../shared/types';
@@ -154,7 +155,7 @@ export function QueueSwitchDialog({ snapshot, mutate, language, onOpenCard, onOp
       </header>
       <fieldset className="queue-switch-count" disabled={!width || busy}>
         <legend>{c('Karten gleichzeitig')}</legend>
-        <div>{[1, 2, 3, 4].map(value => <label key={value}>
+        <div>{PROJECT_CAPACITIES.map(value => <label key={value}>
           <input type="radio" name="queue-switch-count" value={value} checked={(wanted ?? width?.set) === value} onChange={() => {
             setWanted(value);
             void change(() => window.studio.setProjectRunCapacity({ projectId: project.id, capacity: value })).then(saved => { if (saved === null) setWanted(undefined); });

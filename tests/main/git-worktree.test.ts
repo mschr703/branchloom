@@ -75,7 +75,7 @@ describe('per-card Git worktrees', () => {
       const last = runner.start({ cardId: third.id, agentId: agent.id, useWorktree: true });
       expect(store.session(last.id).state).toBe('running');
       runner.stop(last.id); runner.stop(next.id);
-      expect(() => setProjectRunCapacity(store, { projectId: project.id, capacity: 0 })).toThrow('zwischen 1 und 4');
+      expect(() => setProjectRunCapacity(store, { projectId: project.id, capacity: 0 })).toThrow('zwischen 1 und 5');
       expect(setProjectRunCapacity(store, { projectId: project.id, capacity: 1 })).toBe(1);
     } finally { runner.dispose(); store.close(); }
   }, 60_000);

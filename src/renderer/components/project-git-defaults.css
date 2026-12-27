@@ -11,6 +11,7 @@
 .project-folder-extras strong, .project-card-folders strong { color: var(--text); font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 .project-folder-extras p.project-folder-extras-warning { color: var(--text); }
 .project-folder-extras details { color: var(--muted); font-size: 13px; }
+.project-folder-extras .setting-row textarea { width: min(100%, 330px); min-width: 0; resize: vertical; font-size: 14px; line-height: 1.5; }
 .project-folder-extras summary { width: fit-content; padding: 4px 0; cursor: pointer; }
 .project-folder-extras details ul { max-height: 180px; overflow: auto; padding: 4px 0 4px 18px; color: var(--text); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 .project-folder-extras-preview { display: grid; gap: 6px; }

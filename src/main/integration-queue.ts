@@ -16,6 +16,7 @@ import { OPEN_OVERLAP, overlapReason } from './open-project-files';
 import type { StudioStore } from './store';
 import { rejoinCard } from './taken-back';
 import { requireRoleChecks } from './custom-roles';
+import { requireCurrentContext } from './project-reading-list';
 import { queueAutoQaReceiptMatches } from './queue-auto-qa-proof';
 import { queueDeadlineMatchesActiveStart } from './queue-activations';
 import { queueAgentReviewMatches } from './queue-agent-review';
@@ -460,7 +461,7 @@ export function prepareIntegration(store: StudioStore, cardId: string): Integrat
   const ready = attempt ? attempt.state === 'ready' && !reason : review.canFastForward && !reason;
   const sourceHead = attempt?.state === 'ready' && attempt.resultHead ? attempt.resultHead : review.sourceHead;
   const previewToken = ready && review.targetBranch ? (attempt
-    ? divergentPreviewToken(cardId, sourceHead, review.targetBranch, review.targetHead) : review.previewToken) : null;
+    ? divergentPreviewToken(cardId, sourceHead, review.targetBranch, review.targetHead, look.stamp) : review.previewToken) : null;
   store.db.prepare(`UPDATE integration_items SET source_head = ?, target_head = ?, card_fingerprint = ?, preview_token = ?, state = ?, reason = ?, updated_at = ? WHERE id = ?`)
     .run(sourceHead, review.targetHead, cardFingerprint(store, cardId), previewToken,
       ready ? 'ready' : 'blocked', reason || null, stamp(), row.id);
@@ -494,7 +495,7 @@ export function currentPreparedIntegration(store: StudioStore, cardId: string): 
   const valid = attempt ? attempt.state === 'ready' && attempt.resultHead === row.source_head
     && attempt.originalSourceHead === review?.sourceHead && review?.targetHead === row.target_head
     && review?.targetBranch === row.target_branch
-    && divergentPreviewToken(cardId, row.source_head, row.target_branch, row.target_head) === row.preview_token
+    && divergentPreviewToken(cardId, row.source_head, row.target_branch, row.target_head, look!.stamp) === row.preview_token
     : review?.canFastForward && review.previewToken === row.preview_token && review.sourceHead === row.source_head
       && review.targetHead === row.target_head && review.targetBranch === row.target_branch;
   if (!look || !review || !valid || repositoryKey(look.project.commonDir) !== row.repository_key)
@@ -508,14 +509,14 @@ export function currentPreparedIntegration(store: StudioStore, cardId: string): 
 function requireBoundEvidence(store: StudioStore, row: Row, reviewRequired = true, withoutTest = false, commonDir?: string): void {
   requireRoleChecks(store, row.project_id, row.card_id, row.source_head, false,
     row.source_kind === 'member-transfer' ? row.source_head : reviewedCommit(store.db, row.card_id, row.source_head));
-  const review = store.db.prepare('SELECT source_head, target_head, card_fingerprint, transfer_id, manifest_sha256 FROM integration_reviews WHERE item_id = ?')
-    .get(row.id) as { source_head: string; target_head: string; card_fingerprint: string;
+  const review = store.db.prepare('SELECT source_head, target_head, card_fingerprint, transfer_id, manifest_sha256, preview_token FROM integration_reviews WHERE item_id = ?')
+    .get(row.id) as { source_head: string; target_head: string; card_fingerprint: string; preview_token: string | null;
       transfer_id: string | null; manifest_sha256: string | null } | undefined;
-  if (reviewRequired && (!review || review.source_head !== row.source_head || review.target_head !== row.target_head
+  if (reviewRequired && (!review || review.preview_token !== row.preview_token || review.source_head !== row.source_head || review.target_head !== row.target_head
     || review.card_fingerprint !== row.card_fingerprint || review.transfer_id !== row.transfer_id ||
     review.manifest_sha256 !== row.manifest_sha256)) throw new Error('Review this exact prepared Git diff before integration.');
-  const test = store.db.prepare('SELECT state, source_head, target_head, card_fingerprint, script_name, transfer_id, manifest_sha256 FROM integration_test_runs WHERE item_id = ? ORDER BY id DESC LIMIT 1')
-    .get(row.id) as { state: string; source_head: string; target_head: string; card_fingerprint: string;
+  const test = store.db.prepare('SELECT state, source_head, target_head, card_fingerprint, script_name, transfer_id, manifest_sha256, preview_token FROM integration_test_runs WHERE item_id = ? ORDER BY id DESC LIMIT 1')
+    .get(row.id) as { state: string; source_head: string; target_head: string; card_fingerprint: string; preview_token: string | null;
       script_name: string; transfer_id: string | null; manifest_sha256: string | null } | undefined;
   if (test?.state === 'running') throw new Error('An integration test is still running for this card.');
   const config = store.db.prepare('SELECT script_name FROM integration_test_config WHERE project_id = ?')
@@ -529,7 +530,7 @@ function requireBoundEvidence(store: StudioStore, row: Row, reviewRequired = tru
         : 'Configure and run an npm integration test for this divergent result before merging.');
     return;
   }
-  if (!test || test.state !== 'passed' || test.source_head !== row.source_head || test.target_head !== row.target_head
+  if (!test || test.state !== 'passed' || test.preview_token !== row.preview_token || test.source_head !== row.source_head || test.target_head !== row.target_head
     || test.card_fingerprint !== row.card_fingerprint || test.script_name !== config.script_name ||
     test.transfer_id !== row.transfer_id || test.manifest_sha256 !== row.manifest_sha256)
     throw new Error('Run the configured test script successfully for this exact source and target before integration.');
@@ -656,6 +657,7 @@ function requireAutomaticEvidence(store: StudioStore, row: Row): void {
   if (!config) throw new Error('Automatic integration requires a configured npm test.');
   const unattended = unreviewedQueueIntegrationAuthorized(store, row);
   requireBoundEvidence(store, row, !unattended);
+  requireCurrentContext(store, row.card_id, row.source_head, row.target_head);
   if (unattended) checkUnreviewedQueueDiff(store, row);
   const test = store.db.prepare(`SELECT id, state, exit_code, ended_at, script_name, source_head, target_head, card_fingerprint
     FROM integration_test_runs WHERE item_id = ? ORDER BY id DESC LIMIT 1`).get(row.id) as {
@@ -704,7 +706,7 @@ function integratePrepared(store: StudioStore, input: { cardId: string; mode: 'm
   store.db.transaction(() => {
     assertProjectCanStart(store, row.project_id);
     const current = rowForCard(store, input.cardId);
-    if (!current || current.state !== 'ready') throw new Error('Integration state changed.');
+    if (!current || current.state !== 'ready' || current.preview_token !== previewToken) throw new Error('Integration state changed.');
     assertTargetFree(store, row);
     if (cardFingerprint(store, input.cardId) !== row.card_fingerprint) throw new Error('Card changed since preparation. Prepare again.');
     if (!runAllows(store, input.cardId, own.path, input.lastRun) || qaFailure(store, input.cardId))
@@ -722,7 +724,7 @@ function integratePrepared(store: StudioStore, input: { cardId: string; mode: 'm
     // so another app process cannot change the card or QA in between.
     return store.db.transaction(() => {
       const current = rowForCard(store, input.cardId);
-      if (!current || current.state !== 'integrating' || current.owner_pid !== process.pid)
+      if (!current || current.state !== 'integrating' || current.owner_pid !== process.pid || current.preview_token !== previewToken)
         throw new Error('Integration reservation changed.');
       if (cardFingerprint(store, input.cardId) !== current.card_fingerprint
         || !runAllows(store, input.cardId, own.path, input.lastRun) || qaFailure(store, input.cardId))
@@ -730,7 +732,7 @@ function integratePrepared(store: StudioStore, input: { cardId: string; mode: 'm
       requireBoundEvidence(store, current, input.mode !== 'automatic' || !unreviewedQueueIntegrationAuthorized(store, current), input.withoutTest, own.commonDir);
       if (input.mode === 'automatic') requireAutomaticEvidence(store, current);
       // Both look at the card, its folder and the project anew before Git writes.
-      if (own.joined) mergeDivergentIntegration(store, input.cardId, row.source_head, row.target_head);
+      if (own.joined) mergeDivergentIntegration(store, input.cardId, row.source_head, row.target_head, previewToken);
       else mergeCardWorktree(store, { cardId: input.cardId, previewToken, confirm: true });
       return update(store, row.id, 'integrated', null, row.source_head);
     }).immediate();

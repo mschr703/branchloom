@@ -61,7 +61,10 @@ describe('the copy a test runs in', () => {
     put(card.repo, '.gitignore', 'node_modules/\nnode_modules\n'); commit(card.repo, 'ignore');
     put(card.repo, 'node_modules/tool/index.js', 'project\n');
     const found = await work(cwd => put(cwd, 'page.css', lines(3, 'new')));
-    await withWorkCopy(card.store, found, async copy => { expect(read(copy, 'node_modules/tool/index.js')).toBe('project\n'); });
+    await withWorkCopy(card.store, found, async copy => {
+      expect(read(copy, 'node_modules/tool/index.js')).toBe('project\n');
+      put(copy, 'node_modules/tool/index.js', 'test output\n');
+    });
     // What the card installed for itself counts more.
     put(found.root, 'node_modules/tool/index.js', 'card\n');
     await withWorkCopy(card.store, found, async copy => { expect(read(copy, 'node_modules/tool/index.js')).toBe('card\n'); });
@@ -95,7 +98,7 @@ describe('the copy a test runs in', () => {
     let folder = '';
     try {
       expect(await withWorkCopy(card.store, found, async copy => { folder = copy; return 'passed'; })).toBe('passed');
-      // Git for Windows would delete what is behind the link. So the link goes first, and Git is not asked at all.
+      // The copy of the packages is released first. Git is not asked to delete anything.
       expect([existsSync(join(folder, 'page.css')), existsSync(join(folder, 'node_modules'))]).toEqual([true, false]);
       expect(git(card.repo, 'worktree', 'list', '--porcelain')).toContain('branchloom-card-test-');
       expect(read(card.repo, 'node_modules/tool/index.js')).toBe('project\n');
@@ -105,7 +108,7 @@ describe('the copy a test runs in', () => {
   it.each<[string, (packages: string) => void]>([
     ['took away', packages => removeFolder(packages)],
     ['replaced', packages => { removeFolder(packages); put(packages, 'tool/index.js', 'installed by the test\n'); }],
-  ])('is gone as well when the test %s the link to the packages', async (_, change) => {
+  ])('is gone as well when the test %s the copy of the packages', async (_, change) => {
     put(card.repo, '.gitignore', 'node_modules\n'); commit(card.repo, 'ignore'); put(card.repo, 'node_modules/tool/index.js', 'project\n');
     const found = await work(cwd => put(cwd, 'page.css', 'new\n')), before = left();
     await withWorkCopy(card.store, found, async copy => change(join(copy, 'node_modules')));

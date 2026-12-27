@@ -59,7 +59,7 @@ export function saveCardWork(store: StudioStore, { cardId, fingerprint }: SaveCa
   if (secret) throw new Error(`„${secret}“ kann Zugangsdaten enthalten. Sieh dir die Änderungen an und übernimm die Karte selbst.`);
 
   withoutHooks(options => {
-    git(path, [...options, 'add', '--all', '--', '.']);
+    git(path, [...options, 'add', '--sparse', '--all', '--', '.']);
     if (!merge && !git(path, ['diff', '--cached', '--quiet'], [0, 1]).status) return;
     // Without a name in Git nobody could commit, but this commit is made by Branchloom anyway.
     let author: string[] = [];

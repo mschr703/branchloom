@@ -288,9 +288,9 @@ function withNewFiles<T>(path: string, files: string[], solved: string[], work: 
     let used = {}, noted = false;
     try {
       copyGitIndex(git(path, ['rev-parse', '--path-format=absolute', '--git-path', 'index']).trim(), env.GIT_INDEX_FILE);
-      if (solved.length) git(path, ['--literal-pathspecs', 'add', '--all', '--pathspec-from-file=-', '--pathspec-file-nul'], undefined, solved.join('\0'), env);
+      if (solved.length) git(path, ['--literal-pathspecs', 'add', '--sparse', '--all', '--pathspec-from-file=-', '--pathspec-file-nul'], undefined, solved.join('\0'), env);
       used = env;
-      if (files.length) git(path, ['--literal-pathspecs', 'add', '--intent-to-add', '--pathspec-from-file=-', '--pathspec-file-nul'], undefined, files.join('\0'), env);
+      if (files.length) git(path, ['--literal-pathspecs', 'add', '--sparse', '--intent-to-add', '--pathspec-from-file=-', '--pathspec-file-nul'], undefined, files.join('\0'), env);
       noted = files.length > 0;
     } catch { /* Then they are only named. */ }
     return work(used, noted);

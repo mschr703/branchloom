@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, isAbsolute, join, resolve, sep } from 'node:path';
 import type Database from 'better-sqlite3';
@@ -12,10 +12,10 @@ import { withoutHooks } from './divergent-integration';
 import { copyGitIndex } from './git-index-copy';
 import { repositoryKey } from './git-worktree';
 import { integrationScriptDefinition, runNpm } from './integration-evidence';
-import { CHANGES, moveForward, OPEN_OVERLAP, openFiles, overlap, readChanges, undecided, type OpenFile } from './open-project-files';
+import { CHANGES, moveForward, OPEN_OVERLAP, openFiles, overlap, projectStamp, readChanges, undecided, type OpenFile } from './open-project-files';
 import { ancestryOf, commitTree, contains, gitBusy, gitIn, line, names, namedBy, NOT_GIT, standingOf, topFiles, treeOf, type Ancestry, type Git, type Standing } from './project-git';
 import { discardFolder, removeFolder } from './remove-folder';
-import { linkPackages, stateCopy } from './state-copy';
+import { copyPackages, stateCopy } from './state-copy';
 import { subject } from './taken-back';
 import { TeamAdoptions, type TeamAdoption } from './team-adoptions';
 import { localMemberWorktreePath, type TeamMemberDevice } from './team-member-device';
@@ -113,7 +113,7 @@ function openCommit({ path, head, run }: Source, status: OpenFile[], settings: N
     const time = `${Math.floor(Date.parse(run!.updatedAt) / 1000)} +0000`, index = join(folder, 'index');
     const git = gitIn(path, { ...settings, GIT_INDEX_FILE: index, GIT_AUTHOR_DATE: time, GIT_COMMITTER_DATE: time });
     copyGitIndex(at.index, index);
-    git(['add', '--all', '--', ':/']);
+    git(['add', '--sparse', '--all', '--', ':/']);
     const tree = line(git, 'write-tree');
     if (tree === line(git, 'rev-parse', `${head}^{tree}`)) return { head };
     // Git only notes where another repository stands, not what is in it.
@@ -231,7 +231,7 @@ type Session = Awaited<ReturnType<TeamRemoteClient['checkoutSession']>>;
 interface Place { session: Session; root: string; at: Standing }
 /** What is true right now, and what somebody sees of the result besides that. Only `shown` needs the comparison. */
 type State = Omit<TeamResultLook, keyof DiffPreview>;
-interface Found { state: State; shown: DiffPreview | null; git: DiffGit; range: string[]; place: Place; source: Source; receipt?: MemberResult; joined: Joined; settings: NodeJS.ProcessEnv }
+interface Found { stamp: string; state: State; shown: DiffPreview | null; git: DiffGit; range: string[]; place: Place; source: Source; receipt?: MemberResult; joined: Joined; settings: NodeJS.ProcessEnv }
 
 /**
  * The way of a finished run into the folder of the owner in a cloud project. The team server has no code there, so everything is
@@ -331,9 +331,9 @@ export class TeamResultAdoption {
       const joined: Joined = adopted ? { tree: treeOf(git, target), joined: false, ancestry, conflicts: [], parents: [], back: [] } : joinStates(git, target, head, out, ancestry);
       const range = adopted || joined.conflicts.length ? [base, head] : [target, joined.tree];
       // The state of files with a conflict can name a commit that was only made for this look.
-      const token = sha(JSON.stringify([input.workspaceId, input.projectId, input.cardId, input.transferId ?? input.runId, root, branch, target, head, joined.conflicts.length ? joined.conflicts : joined.tree, ...(books ? [books.stamp(input)] : [])]));
+
       const diff: DiffGit = (args, max) => git(args, { max }).output, scripts = adopted ? null : topFiles(git, [target, joined.tree], [PACKAGE]);
-      const shown = view && compared(diff, range, head, view, token);
+
       // Everything up to here only depends on commits, which nobody can change. What follows can be different every moment.
       await breathe();
       // The assignment may have changed since preview or while the package was downloading.
@@ -351,8 +351,11 @@ export class TeamResultAdoption {
         }
         await this.given.remote.checkoutSession(input.workspaceId, place.session);
       }
+
+      const kept = adopted ? [] : openFiles(root), stamp = projectStamp(root, kept);
+      const token = sha(JSON.stringify([input.workspaceId, input.projectId, input.cardId, input.transferId ?? input.runId, root, branch, target, head, stamp, joined.conflicts.length ? joined.conflicts : joined.tree, ...(books ? [books.stamp(input)] : [])]));
+      const shown = view && compared(diff, range, head, view, token);
       const test = !scripts || joined.conflicts.length ? null : this.testOf(input, scripts(target, PACKAGE), scripts(joined.tree, PACKAGE), token);
-      const kept = adopted ? [] : openFiles(root);
       // First, because what an agent has open there would look like changes of the owner.
       const reason = adopted ? null : this.given.occupied(root) ? AGENT_THERE : reviewBlocker ?? (receipt && books?.blocker(input, receipt));
       const blocker = adopted ? null : reason ? { reason, files: [] } : open?.blocker ?? blockerOf(place, kept, git, source, joined);
@@ -360,7 +363,7 @@ export class TeamResultAdoption {
         ...(scripts && !test && otherScripts(scripts(joined.tree, PACKAGE)) && { others: true }), ...(kept.length > 0 && { openFiles: true }) };
       if (adopted && books && receipt && receipt.decision !== 'adopted')
         books.arrived(input, { receipt, head, root, branch: branch ?? '', repositoryKey: repositoryKey(place.at.commonDir), token, span: stepWith(git, head, base, target), back: [] });
-      return { adopted, out: out.some(row => row.result_head === head), answer: work({ state, shown, git: diff, range, place, source: { ...source, head }, receipt, joined, settings }) };
+      return { adopted, out: out.some(row => row.result_head === head), answer: work({ stamp, state, shown, git: diff, range, place, source: { ...source, head }, receipt, joined, settings }) };
     });
     // The server did not hear about it the last time.
     if (result.adopted && receipt && receipt.decision !== 'adopted') await this.tell(input);
@@ -409,7 +412,7 @@ export class TeamResultAdoption {
   /** Runs the test in a copy that is thrown away. It executes the code of the result on this device, so a person starts it. */
   async test(input: TeamResultTarget & { token: string }): Promise<TeamResultTest> {
     const stopper = new AbortController(), startedAt = new Date().toISOString();
-    const { test, folder, checkout, install } = await this.read(input, null, ({ state, place, source, joined }) => {
+    const { test, folder, checkout, packages, locked } = await this.read(input, null, ({ state, place, source, joined }) => {
       if (state.token !== input.token) throw new Error(RESULT_MOVED);
       if (!state.test || state.blocker) throw new Error(state.blocker?.reason ?? RESULT_NO_TEST);
       if (state.test.state === 'running') throw new Error('This test is already running.');
@@ -419,7 +422,8 @@ export class TeamResultAdoption {
     }, 'test');
     const { token } = input;
     try {
-      const done = install && await runNpm(checkout, ['ci'], TEST_TIMEOUT_MS, stopper.signal);
+      const copied = packages && await copyPackages(packages, checkout, stopper.signal);
+      const done = !copied && locked && await runNpm(checkout, ['ci'], TEST_TIMEOUT_MS, stopper.signal);
       const result = done && done.exitCode !== 0 ? done : await runNpm(checkout, ['run', test.script], TEST_TIMEOUT_MS, stopper.signal);
       if (stopper.signal.aborted) this.evidence.delete(token);
       else this.evidence.set(token, { state: result.exitCode === 0 && !result.timedOut ? 'passed' : 'failed', output: result.output, startedAt, endedAt: new Date().toISOString() });
@@ -437,7 +441,7 @@ export class TeamResultAdoption {
     if (input?.confirm !== true) throw new Error(RESULT_MOVED);
     const { books } = this.given;
     let memberId = '', head = '', column: string | null = null;
-    const done = await this.read(input, null, ({ state, place, source, receipt, joined }) => {
+    const done = await this.read(input, null, ({ stamp, state, place, source, receipt, joined }) => {
       const { root, at: { head: target, branch, commonDir } } = place;
       memberId = place.session.memberId;
       if (state.token !== input.token) throw new Error(RESULT_MOVED);
@@ -455,7 +459,7 @@ export class TeamResultAdoption {
       const now = standingOf(root);
       if (now.head !== target || now.branch !== branch) throw new Error(RESULT_MOVED);
       const move = () => {
-        withoutHooks(options => moveForward(root, target, commit, args => git([...options, ...args])));
+        withoutHooks(options => moveForward(root, target, commit, args => git([...options, ...args]), undefined, { branch: branch!, stamp }));
         if (commitOf(git, 'HEAD') !== commit) throw new Error(RESULT_NOT_THERE);
       };
       const settled = !books && joined.back.length ? this.adoptions.begin(joined.back as TeamAdoption[], root, [target, commit]) : null;
@@ -578,7 +582,7 @@ const relativeTo = (root: string, other: string) => {
 };
 
 /** The joined state in a copy, with the packages that belong to it. */
-function makeCopy({ root, at: { objects, head: target } }: Place, source: Source, joined: Joined): { folder: string; checkout: string; install: boolean } {
+function makeCopy({ root, at: { objects, head: target } }: Place, source: Source, joined: Joined) {
   const { folder, checkout, git } = stateCopy(root, [objects, source.objects], own => {
     const again = joinStates(own, target, source.head, joined.back, joined.ancestry);
     if (again.tree !== joined.tree) throw new Error(RESULT_MOVED);
@@ -587,6 +591,6 @@ function makeCopy({ root, at: { objects, head: target } }: Place, source: Source
   try {
     const locks = ['npm-shrinkwrap.json', 'package-lock.json'], lock = topFiles(git, [target, joined.tree], locks), same = locks.every(name => lock(target, name) === lock(joined.tree, name));
     // Other packages than the ones in the project folder come exactly as the lockfile names them.
-    return { folder, checkout, install: !(same && linkPackages(root, checkout)) && locks.some(name => existsSync(join(checkout, name))) };
+    return { folder, checkout, packages: same ? root : null, locked: locks.some(name => existsSync(join(checkout, name))) };
   } catch (error) { removeFolder(folder); throw error; }
 }

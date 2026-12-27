@@ -38,6 +38,28 @@ const pick = (value: string) => act(async () => { Object.getOwnPropertyDescripto
 const click = (name: string) => act(async () => button(name).click());
 
 describe('additional files for new card folders', () => {
+  it('saves checkout paths separately from copied files and labels estimates for each card', async () => {
+    const checkout = { selected: ['src'], files: 1, bytes: 128, fullBytes: 4096, needed: 8192, freeMemory: 16384, freeBytes: 32768,
+      copies: [{ title: 'Menu', cardId: 'c1', bytes: 128 }] };
+    read.mockResolvedValue({ ...view([chosen('copy', 'local')]), checkout });
+    write.mockImplementationOnce(async input => ({ ...view([chosen('copy', 'local')]), checkout: { ...checkout, selected: input.selected! } }));
+    await render();
+    expect(text()).toContain('Menu');
+    expect(text()).toContain('Dateigrößen beim Anlegen');
+    expect(button('Auswahl speichern').disabled).toBe(true);
+    await pick('packages');
+    expect(button('Verknüpfen').disabled).toBe(true);
+    const field = host.querySelector('textarea')!;
+    expect(field.value).toBe('src');
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'src\nshared\n');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click('Auswahl speichern');
+    expect(write).toHaveBeenLastCalledWith({ projectId: 'p1', repositoryId: 'r1', extras: { copies: ['local'], links: [] }, selected: ['src', 'shared'] });
+    expect(field.value).toBe('src\nshared');
+  });
+
   it('starts empty and saves nothing just by looking at a choice', async () => {
     await render();
     expect([...select().querySelectorAll('optgroup')].map(group => [group.label, [...group.children].map(entry => entry.textContent)])).toEqual([['Ordner', ['local', 'packages']], ['Dateien', ['.env.local']]]);

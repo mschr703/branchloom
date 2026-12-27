@@ -1,4 +1,5 @@
 import { isQueueRoute } from '../shared/queue-route';
+import { sessionProcess } from './session-processes';
 import { basisSessionBlocker, basisWorkflowBlocker } from './worktree-basis-receipts';
 import { stepNeedsApproval } from './phase-rules';
 import { queueWorkflowIds, waitsForALook } from '../shared/queue-cards';
@@ -440,6 +441,16 @@ export class WorkflowEngine {
               closeLimitWait(this.store.db, conversation.sessionId, { sessionId: session.id, by: this.plannedContinues.has(id) ? 'plan' : 'person' });
             if (cardClaim) this.reviewedSessions.set(session.id, cardClaim);
             launched = true;
+            // ConPTY connects asynchronously. Avoid queuing three or more synchronous checkouts ahead of it.
+            if (process.platform === 'win32' && step.parallel && gate && gate.capacity > 2 && next !== line.at(-1)
+              && sessionProcess(this.store.db, session.id)) {
+              const stepIndex = workflow.currentStep;
+              setTimeout(() => {
+                if (!this.store.db.open || !this.store.db.prepare("SELECT 1 FROM workflows WHERE id=? AND state='running' AND current_step=?").get(id, stepIndex)) return;
+                try { this.pump(id, cardClaim); } catch { /* The failed start has already paused its route. */ }
+              }, 100).unref();
+              return;
+            }
           } catch (error) {
             this.pauseAfterError(id, error);
             if (attempt) return;

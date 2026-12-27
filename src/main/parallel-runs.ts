@@ -1,7 +1,7 @@
 import { basisReviewCutoff, basisSessionBlocker } from './worktree-basis-receipts';
 import { cardSessionOccupied, occupiedSessions, pendingExits } from './local-session-occupancy';
 import type Database from 'better-sqlite3';
-import type { CardRunGate, ReserveCardSessionInput, RunDependency } from '../shared/parallel-runs';
+import { MAX_PROJECT_CAPACITY, type CardRunGate, type ReserveCardSessionInput, type RunDependency } from '../shared/parallel-runs';
 import type { Session } from '../shared/types';
 import type { StudioStore } from './store';
 import { isCardReference, REFERENCE_LOCKED } from './card-reference-lock';
@@ -18,6 +18,7 @@ import { deviceFullMessage, deviceRunCount, deviceRunLimit, heldReviews, heldSta
 import { pendingReview, PENDING_REVIEW_TEXT } from './pending-reviews';
 import { workflowPrerequisites } from './team-workflow-progress';
 import { handFinish, installCardReleases } from './card-releases';
+import { sparseProject } from './worktree-extras';
 
 const DEFAULT_CAPACITY = 2;
 
@@ -44,11 +45,19 @@ export function installParallelRuns(db: Database.Database): void {
     BEGIN UPDATE cards SET content_revision = content_revision + 1 WHERE id = NEW.card_id; END;
   CREATE TRIGGER IF NOT EXISTS card_criterion_revision_delete AFTER DELETE ON card_acceptance_criteria
     BEGIN UPDATE cards SET content_revision = content_revision + 1 WHERE id = OLD.card_id; END;`);
-  db.exec(`CREATE TABLE IF NOT EXISTS project_run_capacity (
+  const capacityTable = `CREATE TABLE IF NOT EXISTS project_run_capacity (
     project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
-    max_running INTEGER NOT NULL CHECK (max_running BETWEEN 1 AND 4)
-  );
-  CREATE TABLE IF NOT EXISTS card_dependency_approvals (
+    max_running INTEGER NOT NULL CHECK (max_running BETWEEN 1 AND ${MAX_PROJECT_CAPACITY})
+  )`;
+  db.transaction(() => {
+    const sql = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='project_run_capacity'").pluck().get();
+    if (typeof sql === 'string' && /BETWEEN 1 AND 4\b/i.test(sql)) {
+      db.exec('ALTER TABLE project_run_capacity RENAME TO project_run_capacity_old');
+      db.exec(capacityTable);
+      db.exec('INSERT INTO project_run_capacity SELECT project_id, max_running FROM project_run_capacity_old; DROP TABLE project_run_capacity_old');
+    } else db.exec(capacityTable);
+  }).immediate();
+  db.exec(`CREATE TABLE IF NOT EXISTS card_dependency_approvals (
     child_card_id TEXT PRIMARY KEY REFERENCES cards(id) ON DELETE CASCADE,
     prerequisite_card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
     qa_report_id TEXT NOT NULL REFERENCES card_qa_reports(id) ON DELETE CASCADE,
@@ -90,7 +99,7 @@ export function projectRunCapacity(store: StudioStore, projectId: string): numbe
 }
 
 export function setProjectRunCapacity(store: StudioStore, input: { projectId: string; capacity: number }): number {
-  if (!input || !Number.isInteger(input.capacity) || input.capacity < 1 || input.capacity > 4) throw new Error('Kapazität muss zwischen 1 und 4 liegen.');
+  if (!input || !Number.isInteger(input.capacity) || input.capacity < 1 || input.capacity > MAX_PROJECT_CAPACITY) throw new Error(`Kapazität muss zwischen 1 und ${MAX_PROJECT_CAPACITY} liegen.`);
   store.project(input.projectId);
   store.db.prepare('INSERT INTO project_run_capacity (project_id, max_running) VALUES (?, ?) ON CONFLICT(project_id) DO UPDATE SET max_running = excluded.max_running').run(input.projectId, input.capacity);
   return input.capacity;
@@ -418,6 +427,8 @@ export function reserveCardSession(store: StudioStore, input: ReserveCardSession
   return store.db.transaction(() => {
     const gate = cardRunGate(store, input.cardId, input.worktreePath ?? null, input.studio);
     if (!gate.canStart) throw new Error(gate.blockers[0]!);
+    if (!input.worktreePath && sparseProject(store, store.project(gate.projectId).path))
+      throw new Error('Für die gewählten Dateien ist eine eigene Arbeitskopie nötig. Starte die Karte in einem eigenen Ordner.');
     // Both direct card starts and resumes use this final reservation, including after a stopped round.
     checkPlanCardInputs(store, input.cardId, !!input.worktreePath);
     if (input.worktreePath) {

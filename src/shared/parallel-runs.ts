@@ -1,5 +1,8 @@
 import type { WaitingStart } from './start-package';
 
+export const PROJECT_CAPACITIES = [1, 2, 3, 4, 5] as const;
+export const MAX_PROJECT_CAPACITY = PROJECT_CAPACITIES.at(-1)!;
+
 export interface RunDependency {
   prerequisiteCardId: string;
   prerequisiteTitle: string;

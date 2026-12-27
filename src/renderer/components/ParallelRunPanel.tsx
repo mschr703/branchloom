@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CardWait } from '../../shared/card-waits';
-import type { CardRunGate } from '../../shared/parallel-runs';
+import { PROJECT_CAPACITIES, type CardRunGate } from '../../shared/parallel-runs';
 import type { Card } from '../../shared/types';
 import type { Mutate } from './shared';
 import { useCardText } from './card-phrases-language';
@@ -74,7 +74,7 @@ export function ParallelRunPanel({ card, waits, mutate, onGate }: { card: Card; 
     {gate ? <>
       <label className="field-label">{t('Agenten gleichzeitig im Projekt')}
         <select value={gate.capacity} disabled={busy} onChange={(event) => void changeCapacity(Number(event.target.value))}>
-          {[1, 2, 3, 4].map((value) => <option key={value} value={value}>{value}</option>)}
+          {PROJECT_CAPACITIES.map((value) => <option key={value} value={value}>{value}</option>)}
         </select>
       </label>
       <p className="run-meta" role="status">{t('{0} von {1} Plätzen belegt.', gate.runningCount, gate.capacity)}</p>

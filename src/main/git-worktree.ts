@@ -6,12 +6,13 @@ import { isAbsolute, join, relative, resolve } from 'node:path';
 import type { WorktreeReview } from '../shared/types';
 import type { WorktreeCleanupPreview } from '../shared/worktree-cleanup';
 import { cardMergeRow, committedConflicts } from './card-merge';
-import { cardBase } from './git-defaults';
-import { changesBetween, moveForward, OPEN_OVERLAP, openFiles, overlap, undecided, type OpenFile } from './open-project-files';
+import { cardBase, writeSetting } from './git-defaults';
+import { changesBetween, moveForward, OPEN_OVERLAP, openFiles, overlap, projectStamp, undecided, type OpenFile } from './open-project-files';
 import { standingOf, type Standing } from './project-git';
 import { remembered } from './remembered';
 import type { CardWorktree, StudioStore } from './store';
-import { applyFolderExtras, standingExtras, withoutLinks } from './worktree-extras';
+import { applyFolderExtras, checkoutChoice, checkoutReceipt, standingExtras, withoutLinks } from './worktree-extras';
+import { createCheckout } from './worktree-space';
 import { finishRemoval, folderIsBack, removedFolder } from './worktree-removal';
 
 function git(cwd: string, args: string[], timeout = 30_000): string {
@@ -86,11 +87,17 @@ export function ensureCardWorktree(store: StudioStore, cardId: string): { path: 
   const path = join(parent, card.id);
   const branch = `jarvis/card-${card.id}`;
   const old = store.cardWorktree(card.id);
+  const create = (kept = false) => {
+    const choice = checkoutChoice(store, sourceRoot);
+    const size = createCheckout({ ...choice, root: sourceRoot, path, branch, kept,
+      commit: kept ? branch : cardBase(store, project.id, card.id)?.commit ?? standing.head });
+    writeSetting(store, checkoutReceipt(cardId), size.bytes + choice.extras);
+  };
   if (old && removedFolder(store, old) && finishRemoval(store, old) === 'removed') {
     if (!sameDirectory(old.sourceRoot, sourceRoot)) throw new Error('Der gespeicherte Worktree gehört nicht mehr zu diesem Projekt.');
     // Branchloom removed this folder and kept its branch. A branch deleted since then starts anew.
     const kept = spawnSync('git', ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`], { cwd: sourceRoot, windowsHide: true }).status === 0;
-    git(sourceRoot, ['worktree', 'add', ...(kept ? [path, branch] : ['-b', branch, path, cardBase(store, project.id, card.id)?.commit ?? 'HEAD'])], 120_000);
+    create(kept);
     verifyExisting(old, standing, path);
     applyFolderExtras(store, { cardId, sourceRoot, path });
     folderIsBack(store, cardId);
@@ -98,16 +105,17 @@ export function ensureCardWorktree(store: StudioStore, cardId: string): { path: 
   else if (existsSync(path)) {
     if (lstatSync(path).isSymbolicLink()) throw new Error('Der Worktree-Pfad ist ein symbolischer Link.');
     // Recovery if Git completed checkout but the app stopped before recording it.
-    verifyExisting({ cardId, projectId: project.id, sourceRoot, path, branch, createdAt: '' }, standing, path);
+    const folder = verifyExisting({ cardId, projectId: project.id, sourceRoot, path, branch, createdAt: '' }, standing, path);
+    if (!existsSync(folder.index) || openFiles(path).length)
+      throw new Error('Die Einrichtung des Arbeitsordners wurde unterbrochen. Prüfe den Ordner. Alle Änderungen bleiben erhalten.');
     applyFolderExtras(store, { cardId, sourceRoot, path });
     store.saveCardWorktree({ cardId, projectId: project.id, sourceRoot, path, branch });
   } else {
     // Checked again right before use. A commit instead of a name gives the card branch no upstream,
     // so a plain push cannot reach the base branch.
-    const start = cardBase(store, project.id, card.id)?.commit ?? 'HEAD';
     // Generated UUID path and branch, argument array, no shell and no -B/--force.
     // A failed checkout is left untouched so valuable partial files are not lost.
-    git(sourceRoot, ['worktree', 'add', '-b', branch, path, start], 120_000);
+    create();
     verifyExisting({ cardId, projectId: project.id, sourceRoot, path, branch, createdAt: '' }, standing, path);
     // Saved only afterwards, so an interrupted folder is completed at the next start.
     applyFolderExtras(store, { cardId, sourceRoot, path });
@@ -124,7 +132,7 @@ export function ensureCardWorktree(store: StudioStore, cardId: string): { path: 
 }
 
 /** One look at the folder of a card and at its project. It only counts for this moment. Whoever is about to write looks again. */
-export interface CardLook { review: WorktreeReview; project: Standing; folder: Standing; /** Open files in the project folder. */ open: OpenFile[] }
+export interface CardLook { stamp: string; review: WorktreeReview; project: Standing; folder: Standing; /** Open files in the project folder. */ open: OpenFile[] }
 
 /** Read only: missing worktrees are not silently created by opening a card. */
 export const reviewCardWorktree = (store: StudioStore, cardId: string): WorktreeReview | null => lookAtCard(store, cardId)?.review ?? null;
@@ -177,8 +185,9 @@ export function lookAtCard(store: StudioStore, cardId: string): CardLook | null 
   try { inTheWay = overlap(targetPath, open, both('changes since the fork', () => changesBetween(targetPath, targetHead, sourceHead, true))); }
   catch (error) { if (behind === 0) throw error; /* No common base. */ }
   if (inTheWay.length) blockers.push(OPEN_OVERLAP);
-  const previewToken = createHash('sha256').update(JSON.stringify([cardId, record.branch, sourceHead, targetBranch, targetHead])).digest('hex');
-  return { project, folder, open,
+  const stamp = projectStamp(targetPath, open);
+  const previewToken = createHash('sha256').update(JSON.stringify([cardId, record.branch, sourceHead, targetBranch, targetHead, stamp])).digest('hex');
+  return { project, folder, open, stamp,
     review: { cardId, path: record.path, branch: record.branch, targetPath, targetBranch, sourceHead, targetHead, sourceStatus, targetStatus, overlap: inTheWay, uncommittedStat, committedStat, ahead, behind, canFastForward: blockers.length === 0 && ahead > 0, blockers, previewToken, ...(mergeHead && { mergeHead }) } };
 }
 
@@ -240,16 +249,17 @@ export function previewCardWorktreeCleanup(store: StudioStore, cardId: string): 
 export function mergeCardWorktree(store: StudioStore, input: { cardId: string; previewToken: string; confirm: boolean }): void {
   if (input.confirm !== true) throw new Error('Der Merge braucht eine ausdrückliche Bestätigung.');
   if (typeof input.previewToken !== 'string' || !/^[a-f0-9]{64}$/.test(input.previewToken)) throw new Error('Ungültige Merge-Vorschau.');
-  const review = reviewCardWorktree(store, input.cardId);
-  if (!review) throw new Error('Für diese Karte ist kein Worktree angelegt.');
-  if (review.previewToken !== input.previewToken) throw new Error('Branches haben sich seit der Vorschau geändert. Bitte erneut prüfen.');
+  const look = lookAtCard(store, input.cardId), review = look?.review;
+  if (!look || !review) throw new Error('Für diese Karte ist kein Worktree angelegt.');
+  if (review.previewToken !== input.previewToken) throw new Error('Der Projektstand hat sich seit der Vorschau geändert. Bitte erneut prüfen.');
   if (!review.canFastForward) throw new Error(`Fast-Forward nicht möglich: ${review.blockers.join(' ')}`);
   // An empty temporary hooks directory prevents repository hooks from running
   // during this app-initiated merge. It is removed only if still empty.
   const emptyHooks = mkdtempSync(join(tmpdir(), 'jarvis-studio-empty-hooks-'));
   try {
     moveForward(review.targetPath, review.targetHead, review.sourceHead, args =>
-      git(review.targetPath, ['-c', `core.hooksPath=${emptyHooks}`, '-c', 'core.fsmonitor=false', ...args], 120_000));
+      git(review.targetPath, ['-c', `core.hooksPath=${emptyHooks}`, '-c', 'core.fsmonitor=false', ...args], 120_000), undefined,
+      { branch: review.targetBranch!, stamp: look.stamp });
   } finally {
     try { rmdirSync(emptyHooks); } catch { /* No user worktree data is touched. */ }
   }

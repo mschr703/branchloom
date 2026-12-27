@@ -1,11 +1,16 @@
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync } from 'node:fs';
-import { lstat, readdir, rm, unlink } from 'node:fs/promises';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
+import { readdir, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { promisify } from 'node:util';
 import type { FinishedWork } from './finished-work';
 import type { StudioStore } from './store';
+import { checkoutSize, requireFullCopy, reserveCopy } from './worktree-space';
+import { deviceRunCount } from './device-runs';
+import { copyGitIndex } from './git-index-copy';
+import { copyPackages } from './state-copy';
+import { removeFolderLater } from './remove-folder';
 
 const execFileAsync = promisify(execFile);
 const DEADLINE_MS = 60_000;
@@ -32,10 +37,13 @@ export async function clearWorkCopies(projects: string[]): Promise<void> {
   }
 }
 
-/** Git for Windows deletes what is behind a junction. So our own links go first, then the files, and Git only forgets a copy that is really gone. */
-async function remove({ home, copy, links, root }: { home: string; copy: string; links: string[]; root: string }): Promise<void> {
+/** Release disposable packages first, even if another program is still using a file in the checkout. */
+async function remove({ home, copy, packages, root }: { home: string; copy: string; packages: string[]; root: string }): Promise<void> {
   try {
-    for (const link of links) if ((await lstat(link).catch(() => null))?.isSymbolicLink()) await unlink(link);
+    for (const folder of packages) {
+      const parent = dirname(folder);
+      if (!relative(parent, await realpath(parent))) await removeFolderLater(folder);
+    }
     await clear(home);
     if (!existsSync(copy)) await git(root, ['worktree', 'remove', '--force', '--', copy]);
   } catch { /* What is still held is cleared at the next start. The result of the test stays. */ }
@@ -48,24 +56,27 @@ async function remove({ home, copy, links, root }: { home: string; copy: string;
 export async function withWorkCopy<T>(store: StudioStore, work: FinishedWork, job: (folder: string) => Promise<T>): Promise<T> {
   const project = store.project(store.card(work.cardId).projectId).path;
   // Windows may hand out a shortened name for the temporary folder. Git only finds a copy that is already gone by its full name.
-  const home = realpathSync.native(mkdtempSync(join(tmpdir(), `${PREFIX}${process.pid}-`))), hooks = join(home, 'hooks'), copy = join(home, 'copy'), links: string[] = [];
+  const home = realpathSync.native(mkdtempSync(join(tmpdir(), `${PREFIX}${process.pid}-`))), hooks = join(home, 'hooks'), copy = join(home, 'copy'), packages: string[] = [];
   mkdirSync(hooks);
   try {
-    await git(work.root, ['-c', `core.hooksPath=${hooks}`, 'worktree', 'add', '--detach', '--', copy, work.head]);
+    const release = reserveCopy(home, checkoutSize(work.root, work.head), deviceRunCount(store.db));
+    try { await git(work.root, ['-c', `core.hooksPath=${hooks}`, '-c', 'core.sparseCheckout=false', 'worktree', 'add', '--detach', '--', copy, work.head]); }
+    finally { release(); }
+    requireFullCopy(copy);
     if (work.open) {
       // An index of its own, so nothing is staged in the folder of the card.
       const index = { GIT_INDEX_FILE: join(home, 'index') };
-      await git(work.root, ['read-tree', work.head], index);
-      await git(work.root, ['add', '-A', '--', ':/'], index);
+      // Preserve skip-worktree bits. A fresh index would turn absent files into deletions.
+      copyGitIndex(await git(work.root, ['rev-parse', '--path-format=absolute', '--git-path', 'index']), index.GIT_INDEX_FILE);
+      await git(work.root, ['add', '--sparse', '-A', '--', ':/'], index);
       await git(copy, ['read-tree', '-m', '-u', work.head, await git(work.root, ['write-tree'], index)]);
     }
     const part = await git(project, ['rev-parse', '--show-prefix']), top = await git(project, ['rev-parse', '--show-toplevel']);
     for (const inside of new Set(['', part])) {
-      const installed = [work.root, top].map(from => join(from, inside, 'node_modules')).find(path => existsSync(path)), link = join(copy, inside, 'node_modules');
-      if (!installed || !existsSync(join(copy, inside)) || existsSync(link)) continue;
-      symlinkSync(installed, link, process.platform === 'win32' ? 'junction' : 'dir');
-      links.push(link);
+      const installed = [work.root, top].map(from => join(from, inside)).find(path => existsSync(join(path, 'node_modules')));
+      if (installed && existsSync(join(copy, inside)) && await copyPackages(installed, join(copy, inside)))
+        packages.push(join(copy, inside, 'node_modules'));
     }
     return await job(join(copy, part));
-  } finally { await remove({ home, copy, links, root: work.root }); }
+  } finally { await remove({ home, copy, packages, root: work.root }); }
 }

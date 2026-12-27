@@ -6,6 +6,18 @@ Bei der ersten Auswahl legt Branchloom außerhalb des Projekt-Repositories im lo
 
 Der Worktree startet beim aktuellen `HEAD` des registrierten Projekts. Ein anderer Startpunkt, das automatische Abrufen und der eigene Arbeitsordner als Vorgabe lassen sich je Repository in den [Git-Vorgaben](GIT_DEFAULTS.md) wählen, Startpunkt und Ordner auch [je Karte](CARD_WORKSPACE.md). Nicht commitete Änderungen des Haupt-Checkouts werden nicht kopiert. Änderungen im Worktree bleiben nach Stop, Absturz und App-Neustart erhalten. Branchloom löscht oder setzt Worktrees und Branches nicht automatisch zurück. Der Git-Aufruf erfolgt mit Argumentliste ohne Shell, ohne `--force` und ohne Branch-Reset.
 
+## Nur einen Teil auschecken
+
+Unter **Git-Vorgaben → Neue Arbeitskopien** kannst du für dieses lokale Repository bis zu 64 Pfade angeben. Schreibe Dateien und Verzeichnisse relativ zum Repository einzeln untereinander, etwa `src`, `shared/rules.ts` und `package.json`. Nimm die benötigten Abhängigkeiten mit auf. Ein leeres Feld wählt den ganzen Stand. Die Auswahl gilt für neue Kartenordner und neue Teamläufe auf diesem Gerät. Eine Nacharbeit, die eine frühere Teamkopie fortsetzt, benötigt den vollständigen Stand.
+
+Git setzt die Auswahl vor dem ersten Auschecken. Die Dateien `AGENTS.md`, `.gitignore` und `.gitattributes` im Stamm bleiben dabei, sofern vorhanden. Eine große einzelne Datei lässt sich nur als Ganzes auswählen. Die anderen Dateien bleiben im Git-Index. Du kannst einen fehlenden Pfad in der Arbeitskopie mit `git sparse-checkout add --no-cone /weiterer/ordner` ergänzen. Ein Wechsel der Vorgabe verändert vorhandene Arbeitsordner nicht.
+
+Bei einer Teilauswahl erfordert ein Kartenlauf einen eigenen Ordner. Entferne zuerst Verknüpfungen zum Projekt aus den zusätzlichen Dateien. Eine fehlende Auswahl, ein eingebettetes Repository oder ein symbolischer Link unter einem gewählten Pfad hält die Vorbereitung an. Bei einem Abbruch bleiben unklare und unvollständige Ordner zur Prüfung erhalten.
+
+Die Git-Vorgaben zeigen geschätzte Dateigrößen für den aktuellen Commit und die beim Anlegen vermerkten Größen einzelner Kartenordner. Die Angabe umfasst keine späteren Entwürfe, temporären Dateien oder neu installierten Pakete. Beim Start zählt der tatsächliche Ausgangscommit. Branchloom berücksichtigt zusätzlich ausgewählte Kopien, 10 % Zuschlag, 4 KiB je Datei, 64 MiB je laufendem oder neuem Auftrag und 256 MiB Reserve. Für das Anlegen müssen außerdem 64 MiB Arbeitsspeicher frei sein. Diese Schätzungen decken den späteren Verbrauch eines Editors, von Git-Filtern oder eines Builds nur begrenzt ab.
+
+Für Integrationstests prüft Branchloom den Platz für einen vollständigen Stand separat auf dem Laufwerk des Testordners. Vor dem Kopieren installierter Pakete zählt die volle Größe aller Paketdateien, auch wenn das Dateisystem unveränderte Daten teilen kann. Die laufende App reserviert diesen Platz für die Dauer des Kopierens. Andere Programme können in dieser Zeit weiterhin Speicher belegen. Reicht der Platz nicht, meldet die betroffene Aufgabe den Engpass. Bestehende Ordner und das Original bleiben erhalten. Für [das Aufräumen](GIT_DEFAULTS.md#arbeitsordner-aufräumen) gelten weiter die Prüfungen für eigene Änderungen und noch ausstehende Ergebnisse.
+
 ## Prüfen und übernehmen
 
 Auf der Kartenansicht zeigt **Git-Stand prüfen** den Karten-Branch und beide Pfade, nicht committete Änderungen, Diff-Stat und die Anzahl der Commits vor beziehungsweise hinter dem Ziel. Diese Vorschau legt keinen Worktree an. Sie zeigt bei einer Karte ohne Worktree einen entsprechenden Hinweis.

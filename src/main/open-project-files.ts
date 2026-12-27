@@ -1,8 +1,10 @@
 import { spawnSync } from 'node:child_process';
-import { lstatSync, mkdtempSync, rmdirSync, unlinkSync, type Stats } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { lstatSync, mkdtempSync, rmdirSync, unlinkSync, type BigIntStats, type Stats } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeFolder } from './remove-folder';
+import { gitEnvironment } from './worktree-inspection';
 
 const OVERLAP = 'Das Ergebnis würde eigene Änderungen im Projektordner überschreiben';
 /** For places that show the names themselves, or that must not pass them on. */
@@ -22,7 +24,7 @@ export const overlapReason = (files: string[]): string => naming(OVERLAP, files)
 
 function git(cwd: string, args: string[], { env, input, answers = [0] }: { env?: NodeJS.ProcessEnv; input?: string; answers?: number[] } = {}): string {
   const result = spawnSync('git', ['-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false', ...args], { cwd, input, encoding: 'utf8', windowsHide: true, timeout: 120_000, maxBuffer: 64 * 1024 * 1024,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', ...env } });
+    env: { ...gitEnvironment(), ...env } });
   if (result.error || !answers.includes(result.status ?? -1)) throw new Error(`Git: ${String(result.stderr || result.error?.message || 'failed').trim().slice(0, 500)}`);
   return result.stdout;
 }
@@ -83,8 +85,8 @@ function overlooked(root: string, open: OpenFile[], changes: Change[]): string[]
   if (!known.size) return [];
   let marked = hidden.get(open);
   if (!marked) hidden.set(open, marked = parts(git(root, ['ls-files', '-v', '-z'])).filter(line => /^[a-zS]/.test(line)).map(line => line.slice(2)));
-  return marked.filter(path => known.has(path) && at(root, path)?.isFile()
-    && git(root, ['hash-object', '--', path]).trim() !== git(root, ['ls-files', '--stage', '-z', '--', `:(top,literal)${path}`]).split(' ')[1]);
+  return marked.filter(path => known.has(path) && (!at(root, path)?.isFile()
+    || git(root, ['hash-object', '--', path]).trim() !== git(root, ['ls-files', '--stage', '-z', '--', `:(top,literal)${path}`]).split(' ')[1]));
 }
 const only = (path: string) => `:(top,literal,icase)${path}`;
 /** Things in the place of a new file that Git does not know. */
@@ -108,19 +110,44 @@ function unseen(root: string, changes: Change[]): string[] {
   return [...files, ...[...links].filter(link => !files.includes(link) && !files.includes(`${link}/`) && !git(root, ['ls-files', '--cached', '-z', '--', only(link)]))];
 }
 
+/** A status letter alone misses a second save, and a staged version can change while the file on disk stays put.
+ * Bind the preview to both. Do not copy untracked file contents, or follow a replaced parent into another folder. */
+export function projectStamp(root: string, open = openFiles(root)): string {
+  const hash = createHash('sha256');
+  if (open.some(file => file.state[0] !== ' ' && file.state[0] !== '?'))
+    hash.update(git(root, [...CHANGES, '--cached', '--']));
+  for (const { state, path } of open) {
+    if (foldersOf(path).some(part => at(root, part)?.isSymbolicLink())) throw new Error('Der Projektpfad wurde durch eine Verknüpfung ersetzt.');
+    let stat: BigIntStats | undefined;
+    try { stat = lstatSync(join(root, path), { bigint: true, throwIfNoEntry: false }); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOTDIR') throw error; }
+    hash.update(JSON.stringify([state, path, ...(stat
+      ? [stat.dev, stat.ino, stat.mode, stat.size, stat.ctimeNs, stat.mtimeNs].map(String) : [])]));
+  }
+  return hash.digest('hex');
+}
+
+export interface ExpectedTarget { branch: string; stamp: string }
+
 /**
  * Moves the branch of the project forward, and nothing but that. Open files stay as they are, because nothing here writes one of them.
  * Git moves the branch only after all files are written. If it has to stop before, for example because a program holds one of them,
  * the project would be left between both states, so what Git had written goes back. With `back` the step takes an adopted result out again.
  */
-export function moveForward(root: string, from: string, to: string, merge: (args: string[]) => void, way?: 'back' | 'again'): void {
-  const changes = changesBetween(root, from, to), files = overlap(root, openFiles(root), changes);
+export function moveForward(root: string, from: string, to: string, merge: (args: string[]) => void, way?: 'back' | 'again', expected?: ExpectedTarget): void {
+  const changes = changesBetween(root, from, to), open = openFiles(root), files = overlap(root, open, changes);
   if (files.length) throw new Error(overlapReason(files));
+  const identity = () => git(root, ['rev-parse', 'HEAD', '--symbolic-full-name', 'HEAD']).trim();
+  const before = identity(), [head, ref] = before.split(/\r?\n/);
+  if (head !== from || !ref?.startsWith('refs/heads/') || (expected && (ref.slice(11) !== expected.branch || projectStamp(root, open) !== expected.stamp)))
+    throw new Error('Der Projektstand hat sich seit der Vorschau geändert. Bitte erneut prüfen.');
   // A stash would bring open files back without what was staged.
   try { merge(['merge', '--ff-only', '--no-autostash', '--no-overwrite-ignore', '--no-edit', '--no-stat', to]); }
   catch (cause) {
-    if (git(root, ['rev-parse', 'HEAD']).trim() !== from) throw cause;
-    putBack(root, changes);
+    if (identity() !== before) throw cause;
+    // A changed index can contain a newer staged version. Never use that version as the recovery source.
+    const staged = new Set(parts(git(root, ['diff', '--cached', '--name-only', '--no-renames', '-z', from, '--'])));
+    putBack(root, changes.filter(change => !staged.has(change.path)));
     const left = overlap(root, openFiles(root), changes);
     const [some, none] = way === 'back' ? [LEFT_BACK, NOT_TAKEN_BACK] : [LEFT, NOT_WRITTEN];
     throw new Error(left.length ? naming(some, left) : none, { cause });
@@ -139,16 +166,23 @@ function putBack(root: string, step: Change[]): void {
     git(root, ['update-index', '-q', '--refresh'], { env, answers: [0, 1] });
     const other = new Set(parts(git(root, ['diff-files', '--name-only', '-z'], { env })));
     const written = changes.filter(({ object, path }) => object && !other.has(path));
+    const removed = new Set<string>();
     for (const { path, added } of written) {
-      if (!added) continue;
+      if (foldersOf(path).some(part => at(root, part)?.isSymbolicLink()) || !at(root, path)?.isFile()) continue;
       try {
+        // Check again directly before removing a file. An editor may have saved since diff-files.
+        if (git(root, ['diff-files', '--name-only', '-z', '--', only(path)], { env })) continue;
         unlinkSync(join(root, path));
+        removed.add(path);
+        if (!added) continue;
         // A folder may stand where a file has to come back.
         for (const above of foldersOf(path).reverse()) rmdirSync(join(root, above));
       } catch { /* It is in use, or something else is in the folder. */ }
     }
-    const back = changes.filter(change => !change.added && (written.includes(change) || !at(root, change.path))).map(({ path }) => `${path}\0`).join('');
+    // A missing file that should have been modified may have been deleted by somebody else.
+    const back = changes.filter(change => !change.added && (!change.object || removed.has(change.path)) && !at(root, change.path)
+      && !foldersOf(change.path).some(part => at(root, part)?.isSymbolicLink())).map(({ path }) => `${path}\0`).join('');
     // Git may write other line ends than the file had. Without a note of its new size (-u) it would count as changed.
-    if (back) git(root, ['checkout-index', '--force', '-u', '-z', '--stdin'], { input: back, answers: [0, 1, 128] });
+    if (back) git(root, ['checkout-index', '-u', '-z', '--stdin'], { input: back, answers: [0, 1, 128] });
   } catch { /* Whoever called this looks at what is left and names it. */ } finally { removeFolder(folder); }
 }

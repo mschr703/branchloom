@@ -30,7 +30,7 @@ export function withFolderTree<T>(path: string, work: (tree: string, git: DiffGi
     mkdirSync(objects);
     copyGitIndex(line(path, ['rev-parse', '--path-format=absolute', '--git-path', 'index']), env.GIT_INDEX_FILE);
     const git: DiffGit = (args, maxBuffer) => run(path, args, maxBuffer, env);
-    git(['add', '--all', '--', ':/'], 1024 * 1024);
+    git(['add', '--sparse', '--all', '--', ':/'], 1024 * 1024);
     return work(git(['write-tree'], 1_000).trim(), git);
   } finally { removeFolder(folder); }
 }

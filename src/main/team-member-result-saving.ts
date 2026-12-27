@@ -38,7 +38,7 @@ export function saveOpenMemberResult({ run, worktreeBase, headCommit, seen }: { 
       };
       const index = { GIT_INDEX_FILE: join(folder, 'index') };
       copyGitIndex(step(['rev-parse', '--path-format=absolute', '--git-path', 'index']), index.GIT_INDEX_FILE);
-      step(['add', '--all', '--', ':/'], index);
+      step(['add', '--sparse', '--all', '--', ':/'], index);
       if (step(['write-tree'], index) !== seen) throw new Error(RESULT_CHANGED);
 
       // Without a name in Git nobody could commit, but this commit is made by Branchloom anyway.

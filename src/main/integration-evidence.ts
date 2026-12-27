@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, symlinkSync, unlinkSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { IntegrationEvidence, IntegrationTestEvidence, IntegrationTestState, UntestedResult } from '../shared/integration-evidence';
@@ -10,9 +10,12 @@ import type { StudioStore } from './store';
 import { latestRunEnd } from './latest-run';
 import { memberReviewPath } from './member-integration-source';
 import { openFiles } from './open-project-files';
+import { checkFullCopy, requireFullCopy } from './worktree-space';
+import { deviceRunCount } from './device-runs';
 import { untestedResult } from './untested-result';
 import { assertProjectCanStart } from './project-pause';
-import { discardFolder, removeFolder } from './remove-folder';
+import { discardFolder, removeFolder, removeFolderLater } from './remove-folder';
+import { copyPackages } from './state-copy';
 import { letGoOnceStopped } from './stopped-output';
 
 const MAX_OUTPUT = 8_000;
@@ -22,12 +25,13 @@ const sha = (value: string) => createHash('sha256').update(value).digest('hex');
 const now = () => new Date().toISOString();
 
 interface TestRow {
+  preview_token: string | null;
   id: number; item_id: number; card_id: string; source_head: string; target_head: string; card_fingerprint: string;
   transfer_id: string | null; manifest_sha256: string | null;
   script_name: string; script_hash: string; state: IntegrationTestState; exit_code: number | null;
   output_tail: string; started_at: string; ended_at: string | null; owner_pid: number | null; queue_activation_id: string | null;
 }
-interface ReviewRow { card_id: string; source_head: string; target_head: string; card_fingerprint: string;
+interface ReviewRow { card_id: string; preview_token: string | null; source_head: string; target_head: string; card_fingerprint: string;
   transfer_id: string | null; manifest_sha256: string | null; reviewed_at: string }
 
 export function installIntegrationEvidence(store: StudioStore): void {
@@ -55,6 +59,8 @@ export function installIntegrationEvidence(store: StudioStore): void {
     transfer_id TEXT, manifest_sha256 TEXT, reviewed_at TEXT NOT NULL
   );`);
   const columns = store.db.pragma('table_info(integration_test_runs)') as Array<{ name: string }>;
+  if (!columns.some(column => column.name === 'preview_token'))
+    store.db.exec('ALTER TABLE integration_test_runs ADD COLUMN preview_token TEXT');
   if (!columns.some((column) => column.name === 'queue_activation_id'))
     store.db.exec('ALTER TABLE integration_test_runs ADD COLUMN queue_activation_id TEXT REFERENCES queue_activations(id) ON DELETE SET NULL');
   if (!columns.some((column) => column.name === 'transfer_id'))
@@ -62,6 +68,8 @@ export function installIntegrationEvidence(store: StudioStore): void {
   if (!columns.some((column) => column.name === 'manifest_sha256'))
     store.db.exec('ALTER TABLE integration_test_runs ADD COLUMN manifest_sha256 TEXT');
   const reviewColumns = store.db.pragma('table_info(integration_reviews)') as Array<{ name: string }>;
+  if (!reviewColumns.some(column => column.name === 'preview_token'))
+    store.db.exec('ALTER TABLE integration_reviews ADD COLUMN preview_token TEXT');
   if (!reviewColumns.some((column) => column.name === 'transfer_id'))
     store.db.exec('ALTER TABLE integration_reviews ADD COLUMN transfer_id TEXT');
   if (!reviewColumns.some((column) => column.name === 'manifest_sha256'))
@@ -120,7 +128,7 @@ function evidenceCurrent(store: StudioStore, row: TestRow | ReviewRow, cardId: s
   scriptName: string | undefined, prepared: PreparedSnapshot | null): boolean {
   if (!prepared) return false;
   try {
-    if (row.source_head !== prepared.item.sourceHead || row.target_head !== prepared.item.targetHead
+    if (row.preview_token !== prepared.previewToken || row.source_head !== prepared.item.sourceHead || row.target_head !== prepared.item.targetHead
       || row.card_fingerprint !== prepared.item.cardFingerprint || cardFingerprint(store, cardId) !== row.card_fingerprint ||
       row.transfer_id !== prepared.item.transferId || row.manifest_sha256 !== prepared.item.manifestSha256) return false;
     if (scriptName && 'script_name' in row && row.script_name !== scriptName) return false;
@@ -183,13 +191,13 @@ export function attestIntegrationReview(store: StudioStore, input: { cardId: str
     verified = prepared;
     assertExpectedMemberIntegration(prepared.item, input.expectedMember);
     store.db.prepare(`INSERT INTO integration_reviews (item_id, card_id, source_head, target_head,
-    card_fingerprint, transfer_id, manifest_sha256, reviewed_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(item_id) DO UPDATE SET
+    card_fingerprint, transfer_id, manifest_sha256, reviewed_at, preview_token)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(item_id) DO UPDATE SET
     card_id = excluded.card_id, source_head = excluded.source_head, target_head = excluded.target_head,
     card_fingerprint = excluded.card_fingerprint, transfer_id = excluded.transfer_id,
-    manifest_sha256 = excluded.manifest_sha256, reviewed_at = excluded.reviewed_at`)
+    manifest_sha256 = excluded.manifest_sha256, reviewed_at = excluded.reviewed_at, preview_token = excluded.preview_token`)
       .run(prepared.item.id, input.cardId, prepared.item.sourceHead, prepared.item.targetHead,
-        prepared.item.cardFingerprint, prepared.item.transferId, prepared.item.manifestSha256, now());
+        prepared.item.cardFingerprint, prepared.item.transferId, prepared.item.manifestSha256, now(), prepared.previewToken);
   }).immediate();
   // The same synchronous transaction already validated this source, target and
   // card snapshot. Reuse that observation for the returned receipt; later test
@@ -404,22 +412,23 @@ async function testPrepared(store: StudioStore, cardId: string, timeoutMs: numbe
   if (!scriptName) throw new Error('Configure an npm test script for this project first.');
   const root = mkdtempSync(join(tmpdir(), 'branchloom-integration-test-'));
   const checkout = join(root, 'checkout');
-  const dependencyLink = join(checkout, 'node_modules');
+  const dependencyCopy = join(checkout, 'node_modules');
   const emptyHooks = join(root, 'hooks');
   mkdirSync(emptyHooks);
   let worktreeAdded = false;
   let testId: number | null = null;
   try {
-    git(prepared.worktreePath, ['worktree', 'add', '--detach', '--', checkout, prepared.item.sourceHead], emptyHooks);
+    checkFullCopy(prepared.worktreePath, prepared.item.sourceHead, root, deviceRunCount(store.db));
+    git(prepared.worktreePath, ['-c', 'core.sparseCheckout=false', 'worktree', 'add', '--detach', '--', checkout, prepared.item.sourceHead], emptyHooks);
     worktreeAdded = true;
+    requireFullCopy(checkout);
     const script = scriptDefinition(checkout, scriptName);
     if (expectedScriptHash && script.lifecycleHash !== expectedScriptHash)
       throw new Error('The npm script changed since its preview. Review and start it again.');
     const dependencyDir = prepared.item.sourceKind === 'member-transfer'
       ? memberDependencyDirectory(prepared.worktreePath)
       : join(prepared.worktreePath, 'node_modules');
-    if (dependencyDir && existsSync(dependencyDir) && !existsSync(dependencyLink))
-      symlinkSync(dependencyDir, dependencyLink, process.platform === 'win32' ? 'junction' : 'dir');
+    const copied = dependencyDir && existsSync(dependencyDir) && await copyPackages(dirname(dependencyDir), checkout, signal);
     const scriptHash = script.lifecycleHash;
     const inserted = store.db.transaction(() => {
       assertProjectCanStart(store, prepared.item.projectId);
@@ -441,17 +450,17 @@ async function testPrepared(store: StudioStore, cardId: string, timeoutMs: numbe
       return store.db.prepare(`INSERT INTO integration_test_runs
         (item_id, card_id, source_head, target_head, card_fingerprint, script_name, script_hash,
          transfer_id, manifest_sha256, state, exit_code, output_tail, started_at, ended_at,
-         owner_pid, queue_activation_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', NULL, '', ?, NULL, ?, ?)`).run(prepared.item.id, cardId,
+         owner_pid, queue_activation_id, preview_token)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', NULL, '', ?, NULL, ?, ?, ?)`).run(prepared.item.id, cardId,
         prepared.item.sourceHead, prepared.item.targetHead, prepared.item.cardFingerprint, scriptName,
-        scriptHash, prepared.item.transferId, prepared.item.manifestSha256, now(), process.pid, queueActivationId ?? null);
+        scriptHash, prepared.item.transferId, prepared.item.manifestSha256, now(), process.pid, queueActivationId ?? null, prepared.previewToken);
     }).immediate();
     testId = Number(inserted.lastInsertRowid);
     const result = await runNpm(checkout, scriptName, Math.max(50, Math.min(TEST_TIMEOUT_MS, timeoutMs)), signal);
     let state: IntegrationTestState = result.exitCode === 0 && !result.timedOut && !signal.aborted ? 'passed' : 'failed';
     let output = signal.aborted ? (result.output + '\n[Test stopped.]').slice(-MAX_OUTPUT) : result.output;
     try {
-      if (existsSync(dependencyLink) && lstatSync(dependencyLink).isSymbolicLink()) unlinkSync(dependencyLink);
+      if (copied && lstatSync(checkout).isDirectory()) await removeFolderLater(dependencyCopy);
       if (git(checkout, ['rev-parse', 'HEAD'], emptyHooks) !== prepared.item.sourceHead || git(checkout, ['status', '--porcelain', '--untracked-files=normal'], emptyHooks)) {
         state = 'stale'; output = (output + '\n[Test changed its isolated source checkout.]').slice(-MAX_OUTPUT);
       }
@@ -476,10 +485,6 @@ async function testPrepared(store: StudioStore, cardId: string, timeoutMs: numbe
       .run(String(reason instanceof Error ? reason.message : reason).slice(0, MAX_OUTPUT), now(), testId, process.pid);
     throw reason;
   } finally {
-    // A failure after linking must never leave a worktree cleanup operating on
-    // a junction into the persistent review checkout.
-    try { if (lstatSync(dependencyLink).isSymbolicLink()) unlinkSync(dependencyLink); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
     if (worktreeAdded) {
       try {
         // Git for Windows deletes through a junction that the test script may have made. So the files go first and Git

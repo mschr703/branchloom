@@ -5,6 +5,7 @@ import { join, relative } from 'node:path';
 import { promisify } from 'node:util';
 import type { ReworkPoints } from '../shared/design-review';
 import { TEAM_REWORK_MESSAGES } from '../shared/team-card-check';
+import { copyGitIndex } from './git-index-copy';
 
 const execFileAsync = promisify(execFile);
 const DEADLINE_MS = 60_000;
@@ -39,8 +40,8 @@ export async function packEarlierWork(root: string, { folder, base, ownBase }: E
     await git(folder, ['merge-base', '--is-ancestor', base, head]);
     // An index of its own, so nothing is staged in the earlier folder.
     const index = { GIT_INDEX_FILE: join(home, 'index') };
-    await git(folder, ['read-tree', head], index);
-    await git(folder, ['add', '-A', '--', ':/'], index);
+    copyGitIndex(await git(folder, ['rev-parse', '--path-format=absolute', '--git-path', 'index']), index.GIT_INDEX_FILE);
+    await git(folder, ['add', '--sparse', '-A', '--', ':/'], index);
     return { head, tree: await git(folder, ['write-tree'], index) };
   } catch { throw new Error(REWORK_BASE_MOVED); } finally { await rm(home, { recursive: true, force: true, maxRetries: 5 }); }
 }

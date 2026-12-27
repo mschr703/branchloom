@@ -9,8 +9,10 @@ import { saveCardWork } from './card-work-commit';
 import { reviewCardWorktree, worktreeRepositoryKey } from './git-worktree';
 import { integrationScriptDefinition, npmScriptApprovalHash, runNpm } from './integration-evidence';
 import { cardFingerprint, insertLocalIntegration, reconcileIntegration, recoveryGitEnvironment, settleBatchReservation } from './integration-queue';
-import { CHANGES, moveForward, OPEN_OVERLAP, openFiles, overlap, overlapReason, readChanges } from './open-project-files';
+import { CHANGES, moveForward, OPEN_OVERLAP, openFiles, overlap, overlapReason, projectStamp, readChanges } from './open-project-files';
 import { standingOf } from './project-git';
+import { checkFullCopy } from './worktree-space';
+import { deviceRunCount } from './device-runs';
 import { assertProjectCanStart, projectRunPause } from './project-pause';
 import { removeFolder } from './remove-folder';
 import { RUN_SAVE } from './run-saves';
@@ -113,7 +115,7 @@ function selection(store: StudioStore, input: ResultBatchSelection) {
   const name = store.db.prepare('SELECT script_name FROM integration_test_config WHERE project_id=?').pluck().get(input.projectId) ?? 'test';
   if (typeof name !== 'string' || !/^[a-zA-Z0-9_:][a-zA-Z0-9:_-]{0,63}$/u.test(name))
     throw Error('Lege zuerst in einer Karte ein npm-Skript für den Integrationstest fest.');
-  return { sources, targetBranch, targetHead, targetPath, repository, name };
+  return { sources, targetBranch, targetHead, targetPath, repository, name, stamp: projectStamp(targetPath) };
 }
 
 type Scope = ReturnType<typeof selection>;
@@ -315,7 +317,8 @@ function promote(store: StudioStore, plan: Prepared, reservation: Reservation) {
       if (combine(temp.path, scope, true) !== preview.resultHead) throw Error(changed);
       const now = standingOf(scope.targetPath);
       if (now.branch !== scope.targetBranch || now.head !== scope.targetHead) throw Error(changed);
-      moveForward(scope.targetPath, scope.targetHead, preview.resultHead, args => { writing = true; git(scope.targetPath, args); });
+      moveForward(scope.targetPath, scope.targetHead, preview.resultHead, args => { writing = true; git(scope.targetPath, args); }, undefined,
+        { branch: scope.targetBranch, stamp: scope.stamp });
       if (git(scope.targetPath, ['rev-parse', 'HEAD']).trim() !== preview.resultHead) throw Error(changed);
       settleBatchReservation(store, id, null);
     }).immediate();
@@ -339,6 +342,7 @@ export async function integrateResultBatch(store: StudioStore, input: ResultBatc
     const plan = prepare(store, input, temp.path);
     const { preview, scope } = plan;
     if (preview.previewToken !== input.previewToken) throw Error(changed);
+    checkFullCopy(temp.path, preview.resultHead, temp.path, deviceRunCount(store.db));
     git(temp.path, ['checkout', '--quiet', '--detach', preview.resultHead]);
     if (npmScriptApprovalHash(temp.path, scope.name) !== plan.lifecycleHash) throw Error(changed);
     const reservation = reserve(store, plan);

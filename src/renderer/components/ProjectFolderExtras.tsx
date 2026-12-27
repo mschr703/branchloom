@@ -12,6 +12,7 @@ export function ProjectFolderExtras({ projectId, language = 'de' }: { projectId:
   const t = folderExtrasText(language);
   const [view, setView] = useState<FolderExtrasView | null>(null);
   const [path, setPath] = useState('');
+  const [selection, setSelection] = useState<string | null>(null);
   const [preview, setPreview] = useState<ExtraPreview | null>(null);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -34,12 +35,13 @@ export function ProjectFolderExtras({ projectId, language = 'de' }: { projectId:
     } catch (reason) { if (open.current && wanted.current === next) setError(messageOf(reason)); }
   }
 
-  async function save(extras: FolderExtras) {
+  async function save(extras: FolderExtras, selected?: string[]) {
     if (busy || !view) return;
     setBusy(true); setError(''); setSaved(false);
     try {
-      const next = await window.studio.saveFolderExtras({ projectId, repositoryId: view.repositoryId, extras });
+      const next = await window.studio.saveFolderExtras({ projectId, repositoryId: view.repositoryId, extras, ...(selected && { selected }) });
       if (!open.current) return;
+      if (selected) setSelection(null);
       wanted.current = '';
       setView(next); setPath(''); setPreview(null); setSaved(true);
     } catch (reason) {
@@ -62,10 +64,27 @@ export function ProjectFolderExtras({ projectId, language = 'de' }: { projectId:
   </>;
   // The same risk applies to every link, so it stands here once.
   const linked = view.chosen.some(item => item.kind === 'link');
+  const { checkout } = view;
+  const savedPaths = checkout?.selected.join('\n') ?? '';
+  const size = (bytes: number) => fileSize(language, bytes);
   const free = view.candidates.filter(item => !view.chosen.some(({ path: taken }) => item.path === taken || item.path.startsWith(`${taken}/`)));
   const options = (folder: boolean) => free.filter(item => item.folder === folder).map(item => <option key={item.path} value={item.path}>{item.path}</option>);
 
-  return <SettingGroup icon={FilePlus2} title={t('title')} hint={t('hint')} className="project-folder-extras" action={<SettingSaved>{saved ? t('saved') : ''}</SettingSaved>}>
+  return <>
+  {checkout && <SettingGroup title={t('checkout')} className="project-folder-extras" hint={t('explain')}>
+    <SettingRow label={<label htmlFor={`checkout-paths-${projectId}`}>{t('paths')}</label>} hint={linked ? t('noLinks') : undefined}>
+      <textarea id={`checkout-paths-${projectId}`} rows={3} value={selection ?? savedPaths} disabled={busy || linked}
+        spellCheck={false} onChange={event => { setSelection(event.target.value); setSaved(false); setError(''); }} />
+    </SettingRow>
+    <SettingRow label={checkout.needed ? t('estimate', size(checkout.bytes), size(checkout.fullBytes)) : t('unknown')}
+      hint={checkout.needed ? t('space', size(checkout.needed), size(checkout.freeBytes), size(checkout.freeMemory)) : undefined}>
+      <button type="button" className="secondary-button" disabled={busy || linked || selection === null || selection === savedPaths}
+        onClick={() => void save(extras(), (selection ?? '').split('\n').map(line => line.trim()).filter(Boolean))}>{t('apply')}</button>
+    </SettingRow>
+    {checkout.copies.length > 0 && <details><summary>{t('receipt')}</summary><ul>{checkout.copies.map(copy =>
+      <li key={copy.cardId}><bdi>{copy.title}</bdi> · {size(copy.bytes)}</li>)}</ul></details>}
+  </SettingGroup>}
+  <SettingGroup icon={FilePlus2} title={t('title')} hint={t('hint')} className="project-folder-extras" action={<SettingSaved>{saved ? t('saved') : ''}</SettingSaved>}>
     {error ? <p role="alert">{shownFailure(language, error)}</p> : null}
     {view.chosen.length ? <ul className="project-folder-extras-list">{view.chosen.map(item => <li key={item.path} data-extra={item.path}>
       <div><strong><bdi>{item.path}</bdi></strong><p>{t(item.kind === 'copy' ? 'copied' : 'linked')}{item.problem === 'missing' ? '' : ` · ${amount(item)}`}</p>
@@ -86,9 +105,9 @@ export function ProjectFolderExtras({ projectId, language = 'de' }: { projectId:
       <dl>
         <div><dt><button type="button" className="secondary-button" disabled={busy || preview.copyProblem !== null} aria-describedby={`folder-extras-copy-${projectId}`} onClick={() => { const next = extras(); void save({ ...next, copies: [...next.copies, preview.path] }); }}>{t('copy')}</button></dt>
           <dd id={`folder-extras-copy-${projectId}`}>{t(preview.copyProblem ?? 'copyMeans')}</dd></div>
-        <div><dt><button type="button" className="secondary-button" disabled={busy || preview.linkProblem !== null} aria-describedby={`folder-extras-link-${projectId}`} onClick={() => { const next = extras(); void save({ ...next, links: [...next.links, preview.path] }); }}>{t('link')}</button></dt>
-          <dd id={`folder-extras-link-${projectId}`}>{t(preview.linkProblem ?? 'linkMeans')}{preview.linkProblem || linked ? '' : ` ${t('linkWindows')}`}</dd></div>
+        <div><dt><button type="button" className="secondary-button" disabled={busy || !!savedPaths || preview.linkProblem !== null} aria-describedby={`folder-extras-link-${projectId}`} onClick={() => { const next = extras(); void save({ ...next, links: [...next.links, preview.path] }); }}>{t('link')}</button></dt>
+          <dd id={`folder-extras-link-${projectId}`}>{t(savedPaths ? 'noLinks' : preview.linkProblem ?? 'linkMeans')}{savedPaths || preview.linkProblem || linked ? '' : ` ${t('linkWindows')}`}</dd></div>
       </dl>
     </div> : null}
-  </SettingGroup>;
+  </SettingGroup></>;
 }

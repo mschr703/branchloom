@@ -59,6 +59,32 @@ function adopt({ store, cardId }: World) {
 }
 
 describe('open files in the project that the result does not touch', () => {
+  it('invalidates both receipts after another save or stage, even with identical status letters', async () => {
+    const w = world({ 'result.txt': 'new\n' }), { store, repo, cardId, projectId } = w;
+    setIntegrationTestScript(store, { projectId, scriptName: 'verify' });
+    write(repo, { 'mine.txt': 'first draft\n' });
+    git(repo, 'add', '--', 'mine.txt');
+    write(repo, { 'mine.txt': 'second draft\n' });
+    const token = prepare(w).previewToken;
+    expect(await runIntegrationTest(store, cardId)).toMatchObject({ state: 'passed', current: true });
+    attestIntegrationReview(store, { cardId, confirm: true });
+    const before = git(repo, 'status', '--porcelain');
+    write(repo, { 'mine.txt': 'edited draft\n' });
+    expect(git(repo, 'status', '--porcelain')).toBe(before);
+    expect(() => approveIntegration(store, { cardId, confirm: true })).toThrow(/changed since preparation/);
+    const again = prepareIntegration(store, cardId);
+    expect(again.previewToken).not.toBe(token);
+    expect(integrationEvidence(store, cardId)).toMatchObject({ review: { current: false }, test: { current: false } });
+    expect(() => approveIntegration(store, { cardId, confirm: true })).toThrow(/Review/);
+    attestIntegrationReview(store, { cardId, confirm: true });
+    expect(() => approveIntegration(store, { cardId, confirm: true })).toThrow(/test script/);
+    // The disk version stays put. Only the index changes.
+    git(repo, 'update-index', '--cacheinfo', '100644,' + git(repo, 'rev-parse', w.head + ':result.txt') + ',mine.txt');
+    expect(git(repo, 'status', '--porcelain')).toBe(before);
+    expect(prepareIntegration(store, cardId).previewToken).not.toBe(again.previewToken);
+    expect(readFileSync(join(repo, 'mine.txt'), 'utf8')).toBe('edited draft\n');
+    expect(git(repo, 'rev-parse', 'HEAD')).toBe(w.start);
+  }, 240_000);
   it('stay exactly as they are while the card goes into the project', async () => {
     const w = world({ 'result.txt': 'new\n', 'game.txt': 'played\n', 'verify.cjs': `${base['verify.cjs']}// checked\n` }), { store, repo, cardId, projectId } = w;
     // Git would put them away and bring them back unstaged.
@@ -176,6 +202,21 @@ describe('open files in the project that the result would overwrite', () => {
 });
 
 describe('a step that Git cannot finish', () => {
+  it('does not undo a later staged edit or write through an outdated branch', () => {
+    const { repo, start, head } = world({ 'game.txt': 'played\n' });
+    expect(() => moveForward(repo, start, head, () => {
+      write(repo, { 'game.txt': 'my staged draft\n' }); git(repo, 'add', 'game.txt');
+      write(repo, { 'game.txt': 'played\n' });
+      throw new Error('editor interrupted Git');
+    })).toThrow(/game\.txt/);
+    expect(git(repo, 'show', ':game.txt')).toBe('my staged draft');
+    expect(readFileSync(join(repo, 'game.txt'), 'utf8')).toBe('played\n');
+    const moved = commit(repo, { 'game.txt': 'base\n', 'newer.txt': 'my own change\n' });
+    const merge = vi.fn();
+    expect(() => moveForward(repo, start, head, merge)).toThrow(/Vorschau/);
+    expect(merge).not.toHaveBeenCalled();
+    expect(git(repo, 'rev-parse', 'HEAD')).toBe(moved);
+  }, 240_000);
   const start = { 'folder/one.txt': 'one\n', 'folder/two.txt': 'two\n', place: 'a file\n' };
   const result = { 'game.txt': 'played\n', 'folder/one.txt': null, 'folder/two.txt': null, folder: null, 'fresh/deep/new.txt': 'new\n', place: null, 'place/inner.txt': 'inner\n', 'result.txt': 'new\n', 'zz.tool': 'tool\n' };
   const paths = ['game.txt', 'folder/one.txt', 'folder/two.txt', 'place', 'fresh', 'result.txt', 'zz.tool'];

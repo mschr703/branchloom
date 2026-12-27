@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { PROJECT_CAPACITIES } from '../../shared/parallel-runs';
 import { RotateCcw } from 'lucide-react';
 import { queueRetry, queueWorkflowIds, triesAgain, waitsForALook, type QueueCardWait, type QueueOutlook, type QueueWaiting, type QueueWidth } from '../../shared/queue-cards';
 import type { ProjectSnapshot, Workflow } from '../../shared/types';
@@ -41,7 +42,7 @@ export function QueueWidthField({ projectId, outlook, language, mutate }: { proj
     <label className="field-label">{t('Karten gleichzeitig')}
       <select value={outlook?.width.set ?? ''} disabled={!outlook || busy} aria-describedby="queue-width-note" onChange={event => void change(Number(event.target.value))}>
         {outlook ? null : <option value="">…</option>}
-        {[1, 2, 3, 4].map(value => <option key={value} value={value}>{value}</option>)}
+        {PROJECT_CAPACITIES.map(value => <option key={value} value={value}>{value}</option>)}
       </select>
     </label>
     <p className="section-copy" id="queue-width-note">

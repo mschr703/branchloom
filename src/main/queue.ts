@@ -1,4 +1,5 @@
 import { basisWorkflowBlocker } from './worktree-basis-receipts';
+import { sessionProcess } from './session-processes';
 import type { AgentPreset, Card, ProjectQueue, QueueState, Session, Workflow } from '../shared/types';
 import { queueAtLimit, queueGoesOnAfterLimit, queueLimitPause, type LimitWait } from '../shared/usage-limit';
 import type { IntegrationTestEvidence } from '../shared/integration-evidence';
@@ -578,7 +579,16 @@ export class ProjectQueueEngine {
         if (!this.settle(projectId, width)) return;
         this.design?.advance();
         const next = this.claim(projectId, width);
-        if (next === 'claimed') continue;
+        if (next === 'claimed') {
+          // ConPTY connects on the event loop. Repeated synchronous Git checkouts on Windows can leave
+          // the first terminals waiting for their pipes until Windows gives up on them.
+          const launched = process.platform === 'win32' && width > 2 && this.store.activeSessionForProject(projectId);
+          if (launched && sessionProcess(this.store.db, launched.id)) {
+            setTimeout(() => { if (this.store.db.open) this.pump(projectId); }, 100).unref();
+            return;
+          }
+          continue;
+        }
         if (this.store.projectQueue(projectId).state !== 'running') return;
         waiting = next.inLine === true;
         const flows = queueWorkflowIds(this.store.projectQueue(projectId)), limited = this.limited();
