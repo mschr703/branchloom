@@ -10,13 +10,20 @@ import { SettingGroup, SettingRow, SettingSaved } from './SettingRows';
 
 type Speak = ReturnType<typeof robloxStudioPhrases.speak>;
 
-export function situation(t: Speak, { place, state, open, shared }: ProjectStudio): string {
+function changedWindow({ state, place, open }: ProjectStudio) {
+  return state === 'elsewhere' && place?.key.startsWith('file:') &&
+    open.some(game => game.saved && game.key.startsWith('file:') && game.key !== place.key && game.name === place.name);
+}
+
+export function situation(t: Speak, project: ProjectStudio): string {
+  const { place, state, open, shared } = project;
   if (shared && place && !canSelectStudioGame(shared, place.key)) return studioCopy(t.language)('replace');
   if (state === 'missing') return t('Roblox Studio ist auf diesem Computer nicht installiert.');
   if (state === 'unsupported') return t('Roblox Studio gibt es nur für Windows und macOS.');
   if (state === 'checking') return t('Die Verbindung wird geprüft …');
+  if (changedWindow(project)) return studioCopy(t.language)('reselect');
+  if (shared && (!place || state === 'elsewhere') && !open.some(game => game.saved && canSelectStudioGame(shared, game.key))) return studioCopy(t.language)('openCopy');
   if (!open.length) return t('Öffne dein Spiel in Roblox Studio. Schalte dort unter Assistent, „…“, Einstellungen, MCP-Server „Studio als MCP-Server aktivieren“ ein.');
-  if (shared && !place && !open.some(game => game.saved && canSelectStudioGame(shared, game.key))) return studioCopy(t.language)('openCopy');
   if (!place) return open.some(({ saved }) => saved) ? t('Wähle das Spiel, in dem die Karten arbeiten.')
     : t('Speichere dein Spiel in Studio zuerst, bei Roblox oder als Datei. Nur dann gibt es eine Fassung zum Zurückholen.');
   if (state === 'busy') return t('Gerade arbeitet eine Karte in Studio.');
@@ -26,21 +33,27 @@ export function situation(t: Speak, { place, state, open, shared }: ProjectStudi
   return t('Dieses Spiel ist in Studio nicht offen. Karten warten, bis du es öffnest.');
 }
 
-/** Which open game the cards of a project work in. It stays away where Roblox Studio is not installed. */
-export function RobloxStudioSettings({ projectId, language, allowed }: {
+interface StudioSettingsProps {
   projectId: string; language: LanguagePreference;
   /** Claude Code needs command access. Codex has a separate per-game grant. */
   allowed: boolean;
-}) {
-  const t = robloxStudioPhrases.speak(language), row = useId();
+}
+
+/** A native file picker may still be open when the project changes. Keep its result with that project. */
+export function RobloxStudioSettings(props: StudioSettingsProps) {
+  return <StudioSettings key={props.projectId} {...props} />;
+}
+
+function StudioSettings({ projectId, language, allowed }: StudioSettingsProps) {
+  const t = robloxStudioPhrases.speak(language), copyText = studioCopy(language), row = useId();
   const [current, setCurrent] = useState<ProjectStudio | null>(null);
   const [looking, setLooking] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [copy, setCopy] = useState<'pending' | 'failed' | { file: string }>();
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
   const [again, setAgain] = useState(0);
 
-  useEffect(() => { setCurrent(null); setSaved(false); setError(''); }, [projectId]);
   useEffect(() => {
     if (typeof window.studio?.projectStudio !== 'function') return;
     let active = true;
@@ -64,36 +77,64 @@ export function RobloxStudioSettings({ projectId, language, allowed }: {
   }, []);
 
   const { place = null, open = [], shared = false } = current ?? {};
-  const selectable = (key: string) => canSelectStudioGame(shared, key);
-  const copies = open.filter(({ key, saved }) => selectable(key) && (!shared || saved));
-  // Older team links remain visible for removal, but cannot be granted or selected again.
+  const switched = current && changedWindow(current);
+  const copies = open.filter(({ key, saved }) => canSelectStudioGame(shared, key) && (!shared || saved));
+  // Only the main process can verify a team's local copies. Keep obsolete links for removal only.
+  const selectable = (key: string) => !(switched && place?.key === key) && (!shared || copies.some(game => game.key === key));
   const games = place && !copies.some(({ key }) => key === place.key) ? [{ ...place, saved: true }, ...copies] : copies;
+  const disabled = busy || looking || copy === 'pending';
+  const created = shared && typeof copy === 'object' && copy.file;
+
+  async function createCopy() {
+    if (!shared || disabled) return;
+    setCopy('pending'); setSaved(false); setError('');
+    try {
+      const { failure, studioCopy: file } = await window.studio.deviceTools({ action: 'copyStudio', projectId });
+      if (failure === 'cancelled') setCopy(undefined);
+      else if (failure) setCopy('failed');
+      else setCopy(file ? { file } : undefined);
+    } catch { setCopy('failed'); }
+  }
 
   async function choose(key: string, codex = false) {
     const game = games.find(item => item.key === key);
-    if (!current || busy || looking || (key && (!game?.saved || !selectable(key)))) return;
+    if (!current || disabled || (key && (!game?.saved || !selectable(key)))) return;
     setBusy(true); setSaved(false); setError('');
-    try { setCurrent(await window.studio.setProjectStudio({ projectId, shared: current.shared, place: game ? { key: game.key, name: game.name } : null, ...(codex && { codex }) })); setSaved(true); }
+    try {
+      setCurrent(await window.studio.setProjectStudio({ projectId, shared, place: game ? { key: game.key, name: game.name } : null, ...(codex && { codex }) }));
+      if (key && key !== place?.key) setCopy(undefined);
+      setSaved(true);
+    }
     catch (reason) { setError(failureText(reason)); }
     finally { setBusy(false); }
   }
 
   if (!current && !error || current && !current.place && (current.state === 'missing' || current.state === 'unsupported')) return null;
-  return <SettingGroup icon={Gamepad2} title="Roblox Studio" className="roblox-studio-settings" hint={shared ? studioCopy(language)('grants') : t('Karten mit Studio-Zugriff arbeiten nacheinander im ausgewählten Spiel.')}
+  return <SettingGroup icon={Gamepad2} title="Roblox Studio" className="roblox-studio-settings" hint={shared ? copyText('grants') : t('Karten mit Studio-Zugriff arbeiten nacheinander im ausgewählten Spiel.')}
     action={<SettingSaved>{saved ? t('Gespeichert') : ''}</SettingSaved>}>
-    {current && <SettingRow label={shared ? studioCopy(language)('localCopy') : t('Spiel')} id={row} hint={situation(t, current)}>
-      <select aria-labelledby={row} value={place?.key ?? ''} disabled={busy || looking} onChange={event => void choose(event.target.value)}>
+    {current && <SettingRow label={shared ? copyText('localCopy') : t('Spiel')} id={row} hint={created && !place ? null : situation(t, current)}>
+      <select aria-labelledby={row} value={place?.key ?? ''} disabled={disabled} onChange={event => void choose(event.target.value)}>
         <option value="">{t('Nicht verwenden')}</option>
-        {games.map(({ key, name, saved: kept }) => <option key={key} value={key} disabled={!kept || !selectable(key)}>{kept ? name : t('{0} (erst speichern)', name)}</option>)}
+        {games.map(({ key, name, saved: kept }) => <option key={key} value={key} disabled={!kept || !selectable(key)}>
+          {switched && place?.key === key ? copyText('oldWindow', name) : kept ? name : t('{0} (erst speichern)', name)}
+        </option>)}
       </select>
     </SettingRow>}
     {current && place && selectable(place.key) && <SettingRow label={t('Codex darf dieses Spiel bearbeiten')} id={row + '-codex'}
       hint={t('Gilt für Karten dieses Projekts auf diesem Gerät, auch bei automatischen Starts.')}>
-      <input type="checkbox" disabled={busy || looking} aria-labelledby={row + '-codex'} checked={!!current.codex}
+      <input type="checkbox" disabled={disabled} aria-labelledby={row + '-codex'} checked={!!current.codex}
         onChange={event => void choose(place.key, event.target.checked)} />
     </SettingRow>}
     {current && place && selectable(place.key) && !allowed && <small>{t('Dafür braucht Claude Code oben „Dateien und Befehle“.')}</small>}
-    {current && <div className="setting-actions"><button type="button" className="text-button" disabled={looking || busy} onClick={() => setAgain(count => count + 1)}>{t('Erneut suchen')}</button></div>}
+    {current && <div className="setting-actions">
+      {shared && current.state !== 'unsupported' && current.state !== 'missing' &&
+        <button type="button" className="secondary-button" disabled={disabled} aria-busy={copy === 'pending'} onClick={() => void createCopy()}>
+          {copyText(copy === 'pending' ? 'creating' : 'create')}
+        </button>}
+      <button type="button" className="text-button" disabled={disabled} onClick={() => setAgain(count => count + 1)}>{t('Erneut suchen')}</button>
+    </div>}
+    {shared && <p role="status" style={{ overflowWrap: 'anywhere' }}>{created && copyText('created', created)}</p>}
+    {shared && copy === 'failed' && <p role="alert">{copyText('failed')}</p>}
     {error && <p role="alert">{shownFailure(language, error)}</p>}
   </SettingGroup>;
 }
