@@ -1,10 +1,10 @@
 import { realpathSync } from 'node:fs';
-import { join, relative, sep } from 'node:path';
+import { join } from 'node:path';
 import type { Card } from '../shared/types';
 import { cardContextReferences } from './card-context';
 import { cardBase, git } from './git-defaults';
 import { pathsInCommit } from './git-paths';
-import { verifiedCardWorktreePath } from './git-worktree';
+import { sameDirectory, verifiedCardWorktreePath } from './git-worktree';
 import { draftChanges, projectFileLinks, readingHints, withOwnDrafts, type ReadingHint } from './project-file-links';
 import type { StudioStore } from './store';
 import { localProject } from './worktree-basis';
@@ -16,6 +16,17 @@ interface Draft { path: string; card: string }
 const unreadable = 'Some linked sources cannot be verified here. Check with the owner before relying on them.';
 const refOf = (folder: Folder) => folder.at ?? git(folder.path, 'rev-parse', '--verify', 'HEAD');
 
+/** Git and Windows can spell the same parent with long or 8.3 names. Only Git knows the project prefix. */
+function projectFolder(tree: string, prefix: string) {
+  const root = realpathSync.native(tree);
+  if (!prefix) return root;
+  const parts = prefix.replace(/\/$/, '').split('/');
+  if (parts.some(part => !part || part === '.' || part === '..' || /[:\\]/.test(part))) throw Error();
+  const cwd = join(root, ...parts);
+  if (realpathSync.native(cwd) !== cwd) throw Error();
+  return cwd;
+}
+
 /** Never use a peer's name, task, text or new filenames. Only flag paths already in the approved snapshot. */
 function parallelEdits(store: StudioStore, card: Card, project: string, commit: string, paths: string[]) {
   const running = store.db.prepare(`SELECT DISTINCT w.card_id AS id FROM card_worktrees w
@@ -25,15 +36,13 @@ function parallelEdits(store: StudioStore, card: Card, project: string, commit: 
       AND c.id NOT IN (SELECT card_id FROM local_card_trash) ORDER BY w.card_id LIMIT 9`).all(card.projectId, card.id) as { id: string }[];
   const drafts: Draft[] = [];
   if (!running.length) return { drafts, incomplete: false };
-  const root = git(project, 'rev-parse', '--show-toplevel');
-  const prefix = relative(realpathSync(root), realpathSync(project)).split(sep).join('/');
+  const prefix = git(project, 'rev-parse', '--show-prefix');
   let incomplete = running.length > 8;
   for (const { id } of running.slice(0, 8)) {
     try {
       const tree = verifiedCardWorktreePath(store, { projectId: card.projectId, cardId: id });
       if (!tree) throw Error();
-      const cwd = join(tree, prefix);
-      if (realpathSync(cwd) !== cwd) throw Error();
+      const cwd = projectFolder(tree, prefix);
       const changed = draftChanges(cwd, commit, paths);
       for (const path of changed) if (paths.includes(path)) drafts.push({ path, card: id.slice(0, 8) });
     } catch { incomplete = true; }
@@ -51,7 +60,7 @@ function location(hint: ReadingHint) {
 
 /** A reading suggestion is not evidence that the agent read anything. No excerpts leave the checkout here. */
 export function projectReadingList(folder: Folder, references: string[], task: string,
-  local?: { store: StudioStore; card: Card; own?: string }) {
+  local?: { store: StudioStore; card: Card; own?: string }, withheld?: ReadonlySet<string>) {
   const unavailable = references.length ? unreadable : '';
   try {
     const commit = refOf(folder);
@@ -61,7 +70,7 @@ export function projectReadingList(folder: Folder, references: string[], task: s
       try { ({ view, changed } = withOwnDrafts(view, local.own)); }
       catch { changed = null; }
     }
-    const { hints, clipped } = readingHints(view, references, task);
+    const { hints, clipped } = readingHints(view, references, task, 10, withheld);
     const extra = hints.filter(hint => hint.reason !== 'linked');
     const paths = hints.map(hint => hint.path);
     if (!paths.length) return references.some(path => changed?.includes(path)) ? unreadable : '';
@@ -89,19 +98,17 @@ export function projectReadingList(folder: Folder, references: string[], task: s
   } catch { return unavailable; }
 }
 
-export function cardReadingList(store: StudioStore, card: Card, checkout: Checkout, references: string[], task: string) {
+export function cardReadingList(store: StudioStore, card: Card, checkout: Checkout, references: string[], task: string, withheld?: ReadonlySet<string>) {
   const path = store.project(card.projectId).path;
   try {
     let at: string | undefined, draft = checkout.creates ? undefined : path;
     if (checkout.ownFolder) {
       const own = verifiedCardWorktreePath(store, { projectId: card.projectId, cardId: card.id });
-      if (!own || realpathSync(checkout.path) !== own) throw Error();
+      if (!own || !sameDirectory(checkout.path, own)) throw Error();
       at = refOf({ path: own });
-      const root = git(path, 'rev-parse', '--show-toplevel');
-      draft = join(own, relative(realpathSync(root), realpathSync(path)));
-      if (realpathSync(draft) !== draft) throw Error();
+      draft = projectFolder(own, git(path, 'rev-parse', '--show-prefix'));
     } else if (checkout.creates) at = cardBase(store, card.projectId, card.id)?.commit;
-    return projectReadingList({ path, at }, references, task, localProject(store, card.projectId) ? { store, card, own: draft } : undefined);
+    return projectReadingList({ path, at }, references, task, localProject(store, card.projectId) ? { store, card, own: draft } : undefined, withheld);
   } catch { return references.length ? unreadable : ''; }
 }
 

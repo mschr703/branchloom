@@ -59,8 +59,13 @@ export function cardFacts(store: StudioStore, card: Predecessor, code: Predecess
 /** Cards without a run come last. */
 export const newestFirst = <T extends { at: string }>(cards: T[]): T[] => cards.sort((a, b) => b.at.localeCompare(a.at));
 
-export const predecessorFacts = (store: StudioStore, cards: readonly Predecessor[], code: Map<string, PredecessorCode>): PredecessorFacts[] =>
-  newestFirst(cards.map((card) => cardFacts(store, card, code.get(card.cardId) ?? null)));
+export const predecessorFacts = (store: StudioStore, cards: readonly Predecessor[], code: Map<string, PredecessorCode>, withheld?: Set<string>): PredecessorFacts[] =>
+  newestFirst(cards.map(card => {
+    const runs = everyRun(store, card.cardId, 5);
+    const facts = cardFacts(store, card, code.get(card.cardId) ?? null, runs);
+    if (facts.done === 'user') for (const path of runs[0]?.git?.files ?? []) withheld?.add(path);
+    return facts;
+  }));
 
 /** One finished card as data for the next agent. Reads nothing itself. */
 export function predecessorText({ code, ...card }: PredecessorFacts): string {

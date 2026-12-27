@@ -8,7 +8,7 @@ import { addCardContextReference, previewCardContextReference } from '../../src/
 import { ensureCardWorktree } from '../../src/main/git-worktree';
 import { projectFileLinks, readingHints } from '../../src/main/project-file-links';
 import { cardReadingList, projectReadingList, requireCurrentContext } from '../../src/main/project-reading-list';
-import { cardStartParts, composeStart } from '../../src/main/start-package';
+import { cardStartParts, composeStart, referencesPart } from '../../src/main/start-package';
 import { StudioStore } from '../../src/main/store';
 import { memberStartParts } from '../../src/main/team-start-package';
 import { inspectBasis } from '../../src/main/worktree-basis';
@@ -111,6 +111,42 @@ it('isolates real overlapping and unrelated drafts from the shared revision and 
   store.finishSession(current.id, 'exited', 0);
   expect(cardReadingList(store, card, checkout, ['src/menu.luau'], '')).toContain('server/Order.luau');
 }, 120_000);
+
+it('keeps source warnings when trimming the list and respects explicit paths even after a failed handoff', () => {
+  const { repo, at } = fixture();
+  const view = projectFileLinks(repo, at, []);
+  const withheld = new Set(['server/Order.luau']);
+  const read = (files: string[], task: string) => readingHints(view, files, task, 10, withheld).hints.map(hint => hint.path);
+  expect(read(['src/menu.luau'], 'coffee')).not.toContain('server/Order.luau');
+  expect(read(['server/Order.luau'], '')).toContain('server/Order.luau');
+  expect(read([], 'Review server/Order.luau')).toContain('server/Order.luau');
+  const trimmed = referencesPart(['one', 'two'], 2, 'Parallel draft', 1).shorter!(1);
+  expect(trimmed).toMatchObject({ count: 1, missing: 1, absent: 1 });
+  expect(trimmed.text).toContain('Parallel draft');
+  expect(trimmed.text).toContain('Some linked sources are unavailable');
+  expect(trimmed.shorter!(0).text).toBe('');
+}, 90_000);
+
+it('keeps the project prefix inside an existing checkout even when Windows reports its short name', () => {
+  const { repo, store, commit } = fixture();
+  write(repo, 'nested project/start.lua', 'return require("./Base")');
+  write(repo, 'nested project/Base.lua', 'return true');
+  write(repo, 'nested project/Draft.lua', 'return false');
+  write(repo, 'start.lua', 'return require("./WrongRoot")');
+  write(repo, 'WrongRoot.lua', 'return false');
+  commit();
+  const projectId = store.createProject({ name: 'Nested', path: join(repo, 'nested project') }).id;
+  const card = store.createCard({ title: 'Entry point', projectId, columnId: store.snapshot(projectId).columns[0]!.id });
+  const own = ensureCardWorktree(store, card.id);
+  write(own.cwd, 'start.lua', 'return require("./Draft")');
+  const path = process.platform === 'win32'
+    ? execFileSync('cmd.exe', ['/d', '/u', '/c', 'for %I in (.) do @echo %~fsI'],
+      { cwd: own.path, windowsHide: true, encoding: 'utf16le' }).trim()
+    : own.path;
+  const text = cardReadingList(store, card, { path, ownFolder: true }, ['start.lua'], '');
+  expect(text).toContain('"Draft.lua" (dependency of "start.lua":1)');
+  expect(text).not.toMatch(/WrongRoot|Base\.lua|cannot be verified/);
+}, 90_000);
 
 it('blocks automatic integration on lost links and on changed interfaces even when Git sees no textual conflict', () => {
   const { repo, store, project, card, at, commit } = fixture();

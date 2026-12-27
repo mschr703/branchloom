@@ -187,7 +187,7 @@ export function withOwnDrafts(view: FileLinks, cwd: string) {
 export interface ReadingHint { path: string; reason: string; via?: string; line?: number; reverse?: boolean }
 
 /** Ordered breadth first, so that tests and callers remain visible alongside dependencies. */
-export function readingHints(view: FileLinks, references: readonly string[], task: string, limit = 10) {
+export function readingHints(view: FileLinks, references: readonly string[], task: string, limit = 10, withheld?: ReadonlySet<string>) {
   const words = new Set(task.toLowerCase().match(/[\p{L}\d_]{4,64}/gu)?.slice(0, 80));
   const explicit = new Set(references);
   const hints = new Map<string, ReadingHint>();
@@ -195,6 +195,9 @@ export function readingHints(view: FileLinks, references: readonly string[], tas
   let clipped = false;
   const put = (hint: ReadingHint) => {
     if (hints.has(hint.path)) return;
+    // Do not reintroduce a failed handoff through inferred matches or their dependencies.
+    // Explicit links and paths written in this task still belong to the person.
+    if (withheld?.has(hint.path) && hint.reason !== 'linked' && hint.reason !== 'named') return;
     if (hints.size >= limit) { clipped = true; return; }
     queue.push(hint.path);
     hints.set(hint.path, hint);
