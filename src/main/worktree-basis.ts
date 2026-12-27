@@ -1,5 +1,6 @@
 import type { BasisChange, CardBasis } from '../shared/worktree-basis';
 import type { CardWorktree, StudioStore } from './store';
+import { inspectFileLinks } from './project-file-links';
 import { diffPaths, git, head, normalize, observePaths, oid, overlap } from './worktree-inspection';
 
 export function localProject(store: StudioStore, projectId: string): boolean {
@@ -18,7 +19,8 @@ function launchHead(store: StudioStore, record: CardWorktree, sessionId?: string
   return row.git_head;
 }
 
-function classify(store: StudioStore, record: CardWorktree, prefix: string, incoming: string[], edits: Set<string>) {
+async function classify(store: StudioStore, record: CardWorktree, prefix: string, incoming: string[], edits: Set<string>,
+  from: string, to: string, deadline: number) {
   const refs = store.db.prepare("SELECT kind,target FROM card_context_refs WHERE card_id=? AND project_id=? AND kind IN ('file','folder') ORDER BY kind,target LIMIT 101")
     .all(record.cardId, record.projectId) as Array<{ kind: 'file' | 'folder'; target: string }>;
   if (refs.length > 100) throw new Error('Zu viele Kartenbezüge.');
@@ -26,6 +28,20 @@ function classify(store: StudioStore, record: CardWorktree, prefix: string, inco
     ? prefix ? normalize(prefix.slice(0, -1)) + '/' : ''
     : normalize(prefix + ref.target) + (ref.kind === 'folder' ? '/' : '') }));
   const common = new Set(overlap(new Set(incoming.map(normalize)), edits));
+  const related = new Map<string, string>();
+  if (incoming.length && (sources.length || edits.size)) {
+    const folder = store.project(record.projectId).path;
+    const preferred = refs.filter(ref => ref.kind === 'file').map(ref => ref.target);
+    // Both sides matter. A rename can remove the only import visible on one of them.
+    for (const at of [from, to]) {
+      const view = await inspectFileLinks(folder, at, preferred, deadline);
+      for (const [path, links] of view.links) {
+        const key = normalize(prefix + path);
+        if (!edits.has(key) && !sources.some(source => source.kind === 'file' ? source.key === key : key.startsWith(source.key))) continue;
+        for (const link of links) related.set(normalize(prefix + link.to), path);
+      }
+    }
+  }
   const relevant: BasisChange[] = [];
   const other: BasisChange[] = [];
   for (const path of incoming) {
@@ -33,6 +49,7 @@ function classify(store: StudioStore, record: CardWorktree, prefix: string, inco
     const ref = sources.find(item => item.kind === 'file' ? item.key === key : key.startsWith(item.key));
     if (common.has(key)) relevant.push({ path, source: 'edit', reference: null });
     else if (ref) relevant.push({ path, source: ref.kind, reference: ref.target });
+    else if (related.has(key)) relevant.push({ path, source: 'file', reference: related.get(key)! });
     else other.push({ path, source: null, reference: null });
   }
   return { changes: [...relevant, ...other].slice(0, 20), changedCount: incoming.length, relevantCount: relevant.length };
@@ -51,6 +68,7 @@ export async function inspectBasis(store: StudioStore, record: CardWorktree, pro
     if (ancestor === launch) comparedFrom = launch;
   }
   const incoming = comparedFrom === projectHead ? [] : await diffPaths(record.path, comparedFrom, projectHead, deadline);
+  const changes = await classify(store, record, prefix, incoming, paths, comparedFrom, projectHead, deadline);
   const card = store.card(record.cardId);
   if (card.projectId !== record.projectId || !localProject(store, record.projectId)
     || (sessionId && store.session(sessionId).state !== 'running')
@@ -58,6 +76,6 @@ export async function inspectBasis(store: StudioStore, record: CardWorktree, pro
   return { paths, basis: {
     cardId: card.id, cardTitle: card.title, launchHead: launch, sourceHead, projectHead,
     commonHead: common, comparedFrom, relation: common === projectHead ? 'current' : common === sourceHead ? 'behind' : 'diverged',
-    ...classify(store, record, prefix, incoming, paths),
+    ...changes,
   } };
 }

@@ -14,6 +14,7 @@ import { openQuestionsText } from './card-questions';
 import { pathsInCommit } from './git-paths';
 import { compact } from './memory-passage';
 import { readOnlyNote } from './phase-access';
+import { projectReadingList } from './project-reading-list';
 import { memberPoints } from './ready-points';
 import { proofRequest } from './run-proof';
 import { MEMBER_COMMANDS_NOTE } from './claude-commands';
@@ -122,11 +123,12 @@ export function memberStartParts(input: MemberStart): StartPart[] {
     if (task.predecessors) parts.push(...finishedCards(task.predecessors, input.seen, repository !== undefined));
     if (task.previous && input.folder) add('previous', earlierRun(task.previous, input.folder, input.rework));
     if (task.reasons.length) parts.push(changePart(task.reasons));
-    if (task.references && !repository) {
-      const { entries, total } = task.references;
+    if (!repository && (task.references || input.folder?.at)) {
+      const { entries, total } = task.references ?? { entries: [], total: 0 };
       // A hosted team server has no files to compare with. This folder does.
       const found = input.folder ? pathsInCommit(input.folder.path, input.folder.at ?? 'HEAD', entries) ?? [] : entries;
-      if (found.length) parts.push(referencesPart(found, total - entries.length + found.length));
+      const hints = input.folder ? projectReadingList(input.folder, found, [title, ...task.criteria, description].join('\n')) : '';
+      if (entries.length || hints) parts.push(referencesPart(found, total - entries.length + found.length, hints, entries.length - found.length));
     }
     const decided = input.decisions?.({ id: input.cardId ?? '', title, description, labels: task.labels, planningArea: task.area, nextStep: task.nextStep });
     if (decided) parts.push(decided);

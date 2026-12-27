@@ -22,7 +22,7 @@ import { installWorkflowPlans, workflowPlanMember } from './workflow-plan';
 import { installWorkflowRounds, latestWorkflowRound } from './workflow-round-ledger';
 import { parseTrelloBoard } from './trello-import';
 import { installSessionSearch, searchSessionTranscripts } from './session-search';
-import { installProjectMemoryIndex } from './project-memory-index';
+import { indexCardEdit, installProjectMemoryIndex } from './project-memory-index';
 import { installProjectChatHistory } from './project-chat-history';
 import { installCardTrash, linkedInProjectChat, trashSummary } from './card-trash';
 import { installCardReferences, referenceIds } from './card-reference-lock';
@@ -1201,8 +1201,11 @@ export class StudioStore {
     if (destination.projectId !== input.projectId) throw new Error('Column belongs to another project');
     const stamp = now();
     const value: Card = { id: randomUUID(), projectId: input.projectId, columnId: input.columnId, title: trimmed(input.title, 'Card title'), description: optionalText(input.description ?? '', 'Card description'), priority: cardPriority(input.priority ?? 'none'), labels: cardLabels(input.labels ?? []), wireframeRequired: false, position: (this.db.prepare('SELECT COALESCE(MAX(position), -1) + 1 AS next FROM cards WHERE column_id = ?').get(input.columnId) as { next: number }).next, createdAt: stamp, updatedAt: stamp, archivedAt: null, assigneeMemberId: null, plannedDueDate: null, completedAt: null, planningArea: null, nextStep: null };
-    this.db.prepare('INSERT INTO cards (id, project_id, column_id, title, description, position, created_at, updated_at, archived_at, priority, labels_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)').run(value.id, value.projectId, value.columnId, value.title, value.description, value.position, value.createdAt, value.updatedAt, value.priority, json(value.labels));
-    rememberLabels(this.db, value.projectId, value.labels);
+    this.db.transaction(() => {
+      this.db.prepare('INSERT INTO cards (id, project_id, column_id, title, description, position, created_at, updated_at, archived_at, priority, labels_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)').run(value.id, value.projectId, value.columnId, value.title, value.description, value.position, value.createdAt, value.updatedAt, value.priority, json(value.labels));
+      rememberLabels(this.db, value.projectId, value.labels);
+      indexCardEdit(this, value.projectId, value.id);
+    })();
     return value;
   }
   updateCard(input: { id: string; title?: string; description?: string; priority?: CardPriority; labels?: string[]; wireframeRequired?: boolean; plannedDueDate?: string | null; planningArea?: string | null; nextStep?: string | null }): Card {
@@ -1220,6 +1223,7 @@ export class StudioStore {
     this.db.transaction(() => {
       this.db.prepare('UPDATE cards SET title = ?, description = ?, priority = ?, labels_json = ?, wireframe_required = ?, planned_due_date = ?, planning_area = ?, next_step = ?, updated_at = ? WHERE id = ?').run(value.title, value.description, value.priority, json(value.labels), value.wireframeRequired ? 1 : 0, plannedDueDate, planningArea, nextStep, value.updatedAt, input.id);
       if (input.labels !== undefined) rememberLabels(this.db, value.projectId, value.labels);
+      indexCardEdit(this, value.projectId, value.id);
       if (plannedDueDate !== (old.plannedDueDate ?? null)) this.db.prepare('INSERT INTO card_schedule_events (id, card_id, kind, before_value, after_value, recorded_at) VALUES (?, ?, ?, ?, ?, ?)')
         .run(randomUUID(), input.id, 'planned-date', old.plannedDueDate ?? null, plannedDueDate, value.updatedAt);
     })();

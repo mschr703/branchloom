@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StudioStore } from '../../src/main/store';
@@ -50,6 +50,55 @@ function commit(path: string, message: string) {
 }
 
 describe('automatic project memory index', () => {
+  it('updates created and edited cards immediately in an existing index without waiting for another scan', async () => {
+    const { store, project, card } = fixture(false);
+    const before = await refreshProjectMemoryIndex(store, project.id);
+    const added = store.createCard({ projectId: project.id, columnId: card.columnId, title: 'Review orchard' });
+    const find = (query: string) => searchProjectMemoryIndex(store, { projectId: project.id, query, kind: 'task' }).hits.map(row => row.sourceId);
+    expect(find('orchard')).toEqual([added.id]);
+    store.updateCard({ id: added.id, title: 'Review pruning' });
+    expect(find('orchard')).toEqual([]);
+    expect(find('pruning')).toEqual([added.id]);
+    expect(projectMemoryIndexStatus(store, project.id).indexedAt).toEqual(before.indexedAt);
+  });
+
+  it('updates only changed Lua passages beyond the old file limit and matches a full rebuild after renames and deletion', async () => {
+    const { projectPath, store, project } = fixture();
+    const path = (name: string) => join(projectPath, 'src', name);
+    for (let i = 0; i < 183; i++) writeFileSync(path('data-' + i + '.lua'), 'return ' + i);
+    writeFileSync(path('z-menu.luau'), 'local CostBefore = 2');
+    writeFileSync(path('z-old.lua'), 'return "LegacyCurrency"');
+    writeFileSync(path('secrets.json'), '{"test": "ExcludedPathMarker"}');
+    commit(projectPath, 'Menus');
+    const first = await refreshProjectMemoryIndex(store, project.id);
+    expect(first).toMatchObject({ state: 'ready', codeFilesIndexed: 186 });
+    const hits = (query: string) => searchProjectMemoryIndex(store, { projectId: project.id, kind: 'code', query }).hits;
+    expect(hits('CostBefore')[0]?.path).toBe('src/z-menu.luau');
+    expect(hits('ExcludedPathMarker')).toEqual([]);
+    store.db.exec(`CREATE TEMP TABLE writes (path TEXT);
+      CREATE TEMP TRIGGER changed AFTER UPDATE OF body ON project_memory_sources WHEN new.kind='code'
+        BEGIN INSERT INTO writes VALUES(new.source_path); END;
+      CREATE TEMP TRIGGER removed AFTER DELETE ON project_memory_sources WHEN old.kind='code'
+        BEGIN INSERT INTO writes VALUES(old.source_path); END;`);
+    renameSync(path('data-0.lua'), path('z-name.lua'));
+    rmSync(path('z-old.lua'));
+    writeFileSync(path('z-menu.luau'), 'local CostAfter = 4');
+    commit(projectPath, 'Revise prices');
+    const next = await refreshProjectMemoryIndex(store, project.id);
+    expect(next.gitRef).not.toEqual(first.gitRef);
+    expect(store.db.prepare('SELECT path FROM writes ORDER BY path').pluck().all()).toEqual(['src/data-0.lua', 'src/z-menu.luau', 'src/z-old.lua']);
+    expect(hits('CostBefore')).toEqual([]);
+    expect(hits('LegacyCurrency')).toEqual([]);
+    expect(hits('CostAfter')[0]).toMatchObject({ gitRef: next.gitRef, path: 'src/z-menu.luau' });
+    const read = () => store.db.prepare(`SELECT source_id, title, body, git_ref, updated_at, fingerprint FROM project_memory_sources
+      WHERE project_id=? AND kind='code' ORDER BY source_id`).all(project.id);
+    const rows = read();
+    expect(rows).toHaveLength(185);
+    expect(readProjectMemorySource(store, { projectId: project.id, kind: 'code', sourceId: 'src/data-1.lua#1' })?.gitRef).toBe(next.gitRef);
+    await refreshProjectMemoryIndex(store, project.id, true);
+    expect(read()).toEqual(rows);
+  }, 90_000);
+
   it('indexes task, finished conversation, commit and tracked code with provenance and survives restart', async () => {
     const { file, store, project, card, session } = fixture();
     const status = await refreshProjectMemoryIndex(store, project.id);

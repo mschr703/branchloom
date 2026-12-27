@@ -137,8 +137,8 @@ describe('one text for every way to start a card', () => {
     merge();
     // Writing on does not read Git each time, a start always does.
     f.runner.start(window);
-    await vi.waitFor(() => expect(f.delivered()).toHaveLength(3), { timeout: 15_000 });
-    const after = f.delivered()[2]!;
+    // The last process still holds the worktree on Windows after writing the prompt.
+    const after = (await f.settled(3))[2]!;
     expect(after).toContain(`commit ${commit.slice(0, 10)}, included in this folder.`);
     expect(after).not.toContain('Code that is missing');
   }, 60_000);

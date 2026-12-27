@@ -7,18 +7,16 @@ import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { gitEnvironment, gitOptions } from './worktree-inspection';
 import type Database from 'better-sqlite3';
 import type { ProjectMemoryHit, ProjectMemoryIndexStatus, ProjectMemoryMapSources, ProjectMemorySearch, ProjectMemorySearchInput, ProjectMemorySourceDetail, ProjectMemorySourceInput, ProjectMemorySourceKind } from '../shared/project-memory-index';
+import { FILE_BYTE_LIMIT, readBlobs, treeFiles } from './project-source-files';
 import { runOutcome } from './run-handoff';
 import { memorySessionFilter, searchSessionTranscripts } from './session-search';
 import { semanticTextBlocked } from './local-semantic-search';
 import type { StudioStore } from './store';
 
 const runFile = promisify(execFile);
-const SOURCE_FILE_LIMIT = 180;
-const SOURCE_CHAR_LIMIT = 1_500_000;
-const FILE_BYTE_LIMIT = 64_000;
+const SOURCE_FILE_LIMIT = 1_024;
+const SOURCE_CHAR_LIMIT = 3_000_000;
 const PASSAGES_PER_FILE = 4;
-const SOURCE_EXTENSIONS = /\.(?:c|cc|cpp|cs|css|go|html|java|js|jsx|json|md|mjs|py|rs|scss|sql|svelte|ts|tsx|vue|yaml|yml)$/i;
-const EXCLUDED_PATH = /(^|\/)(?:\.git|\.next|\.venv|__snapshots__|build|coverage|dist|fixtures?|node_modules|out|test|tests|vendor)(\/|$)|(?:^|\/)(?:\.env(?:\.|$)|package-lock\.json$|pnpm-lock\.yaml$|yarn\.lock$)/i;
 const inProgress = new WeakMap<StudioStore, Map<string, Promise<ProjectMemoryIndexStatus>>>();
 
 interface SourceRow {
@@ -32,6 +30,7 @@ interface SourceRow {
 }
 interface StateRow {
   scope_verified?: number;
+  scan_version?: number;
   git_ref: string | null;
   repository: string | null;
   project_prefix: string | null;
@@ -41,7 +40,9 @@ interface StateRow {
   code_files_indexed: number;
   warning: string | null;
 }
-interface TreeFile { path: string; hash: string; size: number }
+interface CodeFile {
+  path: string; hash: string; chars: number; passages: number; truncated: number;
+}
 interface IndexedSource { kind: 'commit' | 'code'; sourceId: string; title: string; body: string; updatedAt: string; path: string | null }
 
 export function installProjectMemoryIndex(db: Database.Database): void {
@@ -62,6 +63,12 @@ export function installProjectMemoryIndex(db: Database.Database): void {
       UNIQUE(project_id, kind, source_id)
     );
     CREATE INDEX IF NOT EXISTS idx_memory_sources_project ON project_memory_sources(project_id, kind, updated_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_memory_sources_file ON project_memory_sources(project_id, source_path, git_ref) WHERE kind='code';
+    CREATE TABLE IF NOT EXISTS project_memory_files (
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      path TEXT NOT NULL, hash TEXT NOT NULL, chars INTEGER NOT NULL, passages INTEGER NOT NULL, truncated INTEGER NOT NULL,
+      PRIMARY KEY (project_id, path)
+    );
     CREATE TABLE IF NOT EXISTS project_memory_index_state (
       project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
       git_ref TEXT,
@@ -79,7 +86,9 @@ export function installProjectMemoryIndex(db: Database.Database): void {
     CREATE TRIGGER IF NOT EXISTS project_memory_fts_insert AFTER INSERT ON project_memory_sources BEGIN
       INSERT INTO project_memory_source_fts(rowid, title, body) VALUES (new.id, new.title, new.body);
     END;
-    CREATE TRIGGER IF NOT EXISTS project_memory_fts_update AFTER UPDATE ON project_memory_sources BEGIN
+    DROP TRIGGER IF EXISTS project_memory_fts_update;
+    CREATE TRIGGER IF NOT EXISTS project_memory_fts_text AFTER UPDATE OF title, body ON project_memory_sources
+      WHEN new.title <> old.title OR new.body <> old.body BEGIN
       INSERT INTO project_memory_source_fts(project_memory_source_fts, rowid, title, body) VALUES ('delete', old.id, old.title, old.body);
       INSERT INTO project_memory_source_fts(rowid, title, body) VALUES (new.id, new.title, new.body);
     END;
@@ -92,6 +101,11 @@ export function installProjectMemoryIndex(db: Database.Database): void {
     // Older indexes can contain commits matched by a non-literal directory name.
     db.exec('ALTER TABLE project_memory_index_state ADD COLUMN scope_verified INTEGER NOT NULL DEFAULT 0');
   }
+  if (!columns.some(column => column.name === 'scan_version')) {
+    // Retrace legacy snapshots once even at the same commit, including Lua and excluding links.
+    db.exec('ALTER TABLE project_memory_index_state ADD COLUMN scan_version INTEGER NOT NULL DEFAULT 0');
+    db.exec('UPDATE project_memory_index_state SET scope_verified=0');
+  }
   if (!columns.some((column) => column.name === 'project_prefix')) {
     db.exec('ALTER TABLE project_memory_index_state ADD COLUMN project_prefix TEXT');
   }
@@ -99,14 +113,18 @@ export function installProjectMemoryIndex(db: Database.Database): void {
 
 function fingerprint(value: string): string { return createHash('sha256').update(value).digest('hex'); }
 
-function putSource(db: Database.Database, projectId: string, item: IndexedSource | { kind: 'task'; sourceId: string; title: string; body: string; updatedAt: string; path: null }, gitRef: string | null): void {
-  const digest = fingerprint([item.kind, item.sourceId, item.title, item.body, gitRef ?? '', item.path ?? ''].join('\0'));
-  db.prepare(`INSERT INTO project_memory_sources (project_id, kind, source_id, title, body, updated_at, git_ref, source_path, fingerprint)
+function putSource(db: Database.Database, projectId: string, item: IndexedSource | { kind: 'task'; sourceId: string; title: string; body: string; updatedAt: string; path: null }, gitRef: string | null, save = sourceStatement(db)): void {
+  const digest = fingerprint([item.kind, item.sourceId, item.title, item.body, item.path ?? ''].join('\0'));
+  save.run(projectId, item.kind, item.sourceId, item.title, item.body, item.updatedAt, gitRef, item.path, digest);
+}
+
+function sourceStatement(db: Database.Database) {
+  return db.prepare(`INSERT INTO project_memory_sources (project_id, kind, source_id, title, body, updated_at, git_ref, source_path, fingerprint)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(project_id, kind, source_id) DO UPDATE SET title=excluded.title, body=excluded.body,
       updated_at=excluded.updated_at, git_ref=excluded.git_ref, source_path=excluded.source_path, fingerprint=excluded.fingerprint
     WHERE project_memory_sources.fingerprint != excluded.fingerprint
-      OR (excluded.kind = 'task' AND project_memory_sources.updated_at != excluded.updated_at)`).run(projectId, item.kind, item.sourceId, item.title, item.body, item.updatedAt, gitRef, item.path, digest);
+      OR project_memory_sources.git_ref IS NOT excluded.git_ref OR project_memory_sources.updated_at != excluded.updated_at`);
 }
 
 export function taskSearchBody(description: string, priority: string, labels: string[]): string {
@@ -130,11 +148,18 @@ export function syncTasks(store: StudioStore, projectId: string, restoreCardId?:
       SELECT id FROM cards WHERE project_id = ? AND id NOT IN (SELECT card_id FROM local_card_trash))`).run(projectId, projectId);
     const rows = store.db.prepare(`SELECT id, title, description, priority, labels_json, updated_at FROM cards WHERE project_id = @projectId
       AND (@id IS NULL OR id=@id) AND id NOT IN (SELECT card_id FROM local_card_trash)`).all({ projectId, id: restoreCardId ?? null }) as Array<{ id: string; title: string; description: string; priority: string; labels_json: string; updated_at: string }>;
+    const save = sourceStatement(store.db);
     for (const row of rows) {
       const body = indexedTaskText(row);
-      putSource(store.db, projectId, { kind: 'task', sourceId: row.id, title: row.title, body, updatedAt: row.updated_at, path: null }, null);
+      putSource(store.db, projectId, { kind: 'task', sourceId: row.id, title: row.title, body, updatedAt: row.updated_at, path: null }, null, save);
     }
   })();
+}
+
+/** Keep an existing index current within the card edit. Do not start a scan or build an index on import. */
+export function indexCardEdit(store: StudioStore, projectId: string, cardId: string) {
+  if (store.db.prepare('SELECT 1 FROM project_memory_index_state WHERE project_id=?').get(projectId))
+    syncTasks(store, projectId, cardId);
 }
 
 async function git(cwd: string, args: string[], maxBuffer = 3_000_000): Promise<string> {
@@ -153,36 +178,18 @@ async function baseCommit(cwd: string): Promise<string> {
   throw new Error('No readable Git commit');
 }
 
-function treeFiles(output: string, prefix: string): TreeFile[] {
-  const files: TreeFile[] = [];
-  for (const record of output.split('\0')) {
-    const match = record.match(/^[0-7]{6} blob ([a-f0-9]{40,64})\s+(\d+)\t(.+)$/s);
-    if (!match) continue;
-    const path = match[3]!;
-    if (prefix && !path.startsWith(prefix)) continue;
-    if (!SOURCE_EXTENSIONS.test(path) || EXCLUDED_PATH.test(path) || path.includes('\\') || path.includes('\0') || path.startsWith('/') || path.split('/').includes('..')) continue;
-    const size = Number(match[2]);
-    if (size > FILE_BYTE_LIMIT || size < 1) continue;
-    files.push({ hash: match[1]!, size, path });
-  }
-  return files.sort((a, b) => {
-    const priority = (path: string) => /(^|\/)src\//.test(path) ? 0 : /(^|\/)docs?\//.test(path) ? 1 : 2;
-    return priority(a.path) - priority(b.path) || a.path.localeCompare(b.path);
-  });
-}
-
 function passages(path: string, text: string, updatedAt: string): { rows: IndexedSource[]; truncated: boolean } {
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
   const rows: IndexedSource[] = [];
-  let line = 0;
+  let line = 0, clipped = false;
   while (line < lines.length && rows.length < PASSAGES_PER_FILE) {
     const start = line;
     let content = '';
     while (line < lines.length && line - start < 100 && content.length + lines[line]!.length < 5_000) content += `${lines[line++]}\n`;
-    if (line === start) { content = lines[line++]!.slice(0, 5_000); }
+    if (line === start) { clipped ||= lines[line]!.length > 5_000; content = lines[line++]!.slice(0, 5_000); }
     if (content.trim()) rows.push({ kind: 'code', sourceId: `${path}#${start + 1}`, title: `${path}:${start + 1}-${line}`, body: content, updatedAt, path });
   }
-  return { rows, truncated: line < lines.length };
+  return { rows, truncated: clipped || line < lines.length };
 }
 
 interface GitScope { cwd: string; repository: string; prefix: string; gitRef: string }
@@ -218,7 +225,16 @@ function currentIndex(store: StudioStore, projectId: string): StateRow | undefin
   return scopeMatches(project.path, row) ? row : undefined;
 }
 
-async function scanGit(scope: GitScope): Promise<{ repository: string; projectPrefix: string; gitRef: string; sources: IndexedSource[]; codeFilesSeen: number; codeFilesIndexed: number; partial: boolean }> {
+/** Persist only enough metadata to reuse complete, still present passages. A lost row forces a fresh read. */
+function previousFiles(store: StudioStore, projectId: string, ref: string): Map<string, CodeFile> {
+  const files = store.db.prepare(`SELECT f.path, f.hash, f.chars, f.passages, f.truncated
+    FROM project_memory_files f LEFT JOIN project_memory_sources s
+      ON s.project_id=f.project_id AND s.kind='code' AND s.source_path=f.path AND s.git_ref=?
+    WHERE f.project_id=? GROUP BY f.path HAVING count(s.id)=f.passages`).all(ref, projectId) as CodeFile[];
+  return new Map(files.map(file => [file.path, file]));
+}
+
+async function scanGit(scope: GitScope, previous: Map<string, CodeFile>) {
   const { cwd, repository, prefix, gitRef } = scope;
   const updatedAt = (await git(cwd, ['show', '-s', '--format=%cI', gitRef])).trim();
   const logArgs = ['log', '--no-notes', '--no-show-signature', '--max-count=120', '-z', '--format=%H%x00%cI%x00%s%x00%b', gitRef];
@@ -231,40 +247,72 @@ async function scanGit(scope: GitScope): Promise<{ repository: string; projectPr
     if (!hash || !/^[a-f0-9]{40,64}$/i.test(hash) || !date || !subject) continue;
     sources.push({ kind: 'commit', sourceId: hash, title: subject.slice(0, 300), body: `${subject}\n${body ?? ''}`.slice(0, 4_000), updatedAt: date, path: null });
   }
-  const tree = treeFiles(await git(cwd, ['ls-tree', '--full-name', '-r', '-l', '-z', gitRef, '--', '.']), prefix);
-  let codeFilesIndexed = 0;
+  const tree = treeFiles(await git(cwd, ['ls-tree', '--full-name', '-r', '-l', '-z', gitRef, '--', '.'], 8_000_000), prefix);
+  const priority = (path: string) => /(^|\/)src\//.test(path) ? 0 : /(^|\/)docs?\//.test(path) ? 1 : 2;
+  const selected = tree.filter(file => file.size <= FILE_BYTE_LIMIT && file.size > 0)
+    .sort((a, b) => priority(a.path) - priority(b.path) || a.path.localeCompare(b.path)).slice(0, SOURCE_FILE_LIMIT);
+  const files: CodeFile[] = [];
   let usedChars = 0;
-  let partial = tree.length > SOURCE_FILE_LIMIT;
-  const selected = tree.slice(0, SOURCE_FILE_LIMIT);
-  for (let offset = 0; offset < selected.length && usedChars < SOURCE_CHAR_LIMIT; offset += 8) {
-    const batch = selected.slice(offset, offset + 8);
-    const results = await Promise.all(batch.map(async (file) => {
-      try { return await git(cwd, ['cat-file', 'blob', file.hash], FILE_BYTE_LIMIT + 8_000); }
-      catch { return null; }
-    }));
-    for (let index = 0; index < batch.length; index += 1) {
-      const text = results[index];
-      if (text == null || text.includes('\0') || text.includes('\uFFFD')) { partial = true; continue; }
-      const chunk = passages(batch[index]!.path, text, updatedAt);
+  let partial = selected.length !== tree.length;
+  // Always account for reused and new passages in the same order as a fresh build.
+  for (let offset = 0; offset < selected.length && usedChars < SOURCE_CHAR_LIMIT; offset += 64) {
+    const batch = selected.slice(offset, offset + 64);
+    const changed = batch.filter(file => previous.get(file.path)?.hash !== file.hash);
+    const blobs = await readBlobs(cwd, changed).catch(() => new Map<string, string>());
+    for (const file of batch) {
+      const old = previous.get(file.path);
+      if (old?.hash === file.hash && usedChars + old.chars <= SOURCE_CHAR_LIMIT) {
+        files.push(old);
+        usedChars += old.chars;
+        if (old.truncated) partial = true;
+        continue;
+      }
+      const text = blobs.get(file.hash) ?? (old?.hash === file.hash
+        ? (await readBlobs(cwd, [file]).catch(() => new Map<string, string>())).get(file.hash) : undefined);
+      if (text === undefined) { partial = true; continue; }
+      const chunk = passages(file.path, text, updatedAt);
       if (chunk.truncated) partial = true;
+      const before = usedChars;
       for (const row of chunk.rows) {
         if (usedChars + row.body.length > SOURCE_CHAR_LIMIT) { partial = true; break; }
         sources.push(row);
         usedChars += row.body.length;
       }
-      codeFilesIndexed += 1;
+      // A file that hit the global budget may fit next time. Never reuse the shortened result.
+      const chars = usedChars - before;
+      if (chars) files.push({ path: file.path, hash: chars === chunk.rows.reduce((n, row) => n + row.body.length, 0) ? file.hash : '',
+        chars, passages: chunk.rows.length, truncated: Number(chunk.truncated) });
     }
   }
-  if (codeFilesIndexed < selected.length) partial = true;
-  return { repository, projectPrefix: prefix, gitRef, sources, codeFilesSeen: tree.length, codeFilesIndexed, partial };
+  if (files.length < selected.length) partial = true;
+  return { repository, projectPrefix: prefix, gitRef, updatedAt, sources, files, codeFilesSeen: tree.length, codeFilesIndexed: files.length, partial };
+}
+
+/** One atomic publication. Retag the unchanged rows without touching their full-text index entries. */
+function publishGit(db: Database.Database, projectId: string, scan: Awaited<ReturnType<typeof scanGit>>, previous: Map<string, CodeFile>): void {
+  const keep = scan.files.filter(file => file === previous.get(file.path)).map(file => file.path);
+  const ids = scan.sources.map(item => item.sourceId);
+  db.prepare(`DELETE FROM project_memory_sources WHERE project_id=? AND kind<>'task'
+    AND source_id NOT IN (SELECT value FROM json_each(?))
+    AND (kind='commit' OR source_path NOT IN (SELECT value FROM json_each(?)))`).run(projectId, JSON.stringify(ids), JSON.stringify(keep));
+  db.prepare(`UPDATE project_memory_sources SET git_ref=?, updated_at=? WHERE project_id=? AND kind='code'
+    AND git_ref IS NOT ? AND source_path IN (SELECT value FROM json_each(?))`)
+    .run(scan.gitRef, scan.updatedAt, projectId, scan.gitRef, JSON.stringify(keep));
+  db.prepare('DELETE FROM project_memory_files WHERE project_id=? AND path NOT IN (SELECT value FROM json_each(?))')
+    .run(projectId, JSON.stringify(keep));
+  const insert = db.prepare('INSERT INTO project_memory_files (project_id,path,hash,chars,passages,truncated) VALUES (?, ?, ?, ?, ?, ?)');
+  for (const file of scan.files) if (file !== previous.get(file.path))
+    insert.run(projectId, file.path, file.hash, file.chars, file.passages, file.truncated);
+  const save = sourceStatement(db);
+  for (const item of scan.sources) putSource(db, projectId, item, scan.gitRef, save);
 }
 
 function saveState(store: StudioStore, projectId: string, input: Omit<StateRow, 'indexed_at'>): void {
-  store.db.prepare(`INSERT INTO project_memory_index_state (project_id, git_ref, repository, project_prefix, indexed_at, state, code_files_seen, code_files_indexed, warning, scope_verified)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+  store.db.prepare(`INSERT INTO project_memory_index_state (project_id, git_ref, repository, project_prefix, indexed_at, state, code_files_seen, code_files_indexed, warning, scope_verified, scan_version)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1)
     ON CONFLICT(project_id) DO UPDATE SET git_ref=excluded.git_ref, repository=excluded.repository, project_prefix=excluded.project_prefix,
       indexed_at=excluded.indexed_at, state=excluded.state, code_files_seen=excluded.code_files_seen,
-      code_files_indexed=excluded.code_files_indexed, warning=excluded.warning, scope_verified=1`)
+      code_files_indexed=excluded.code_files_indexed, warning=excluded.warning, scope_verified=1, scan_version=scan_version+1`)
     .run(projectId, input.git_ref, input.repository, input.project_prefix, new Date().toISOString(), input.state, input.code_files_seen, input.code_files_indexed, input.warning);
 }
 
@@ -314,29 +362,41 @@ export function projectMemoryIndexStatus(store: StudioStore, projectId: string):
   return { projectId, localTaskComparison, state: row?.state ?? 'idle', indexedAt: row?.indexed_at ?? null, gitRef: row?.git_ref ?? null, counts, codeFilesSeen: row?.code_files_seen ?? 0, codeFilesIndexed: row?.code_files_indexed ?? 0, warning: row?.warning ?? null };
 }
 
-async function doRefresh(store: StudioStore, projectId: string, force: boolean): Promise<ProjectMemoryIndexStatus> {
+async function doRefresh(store: StudioStore, projectId: string, force: boolean, retry = true): Promise<ProjectMemoryIndexStatus> {
   const project = store.project(projectId);
   syncTasks(store, projectId);
+  const version = () => store.db.prepare('SELECT scan_version FROM project_memory_index_state WHERE project_id=?').pluck().get(projectId);
+  const before = version();
   try {
     const scope = await gitScope(project.path);
     const old = currentIndex(store, projectId);
     if (!force && old?.git_ref === scope.gitRef && old.repository === scope.repository && old.project_prefix === scope.prefix
       && old.state === 'ready') return projectMemoryIndexStatus(store, projectId);
-    const scan = await scanGit(scope);
+    const previous = !force && old?.git_ref && old.repository === scope.repository && old.project_prefix === scope.prefix
+      ? previousFiles(store, projectId, old.git_ref) : new Map<string, CodeFile>();
+    const scan = await scanGit(scope, previous);
     const rechecked = await gitScope(store.project(projectId).path);
     if (rechecked.cwd !== scope.cwd || rechecked.repository !== scope.repository || rechecked.prefix !== scope.prefix
-      || rechecked.gitRef !== scope.gitRef || realpathSync.native(store.project(projectId).path) !== scope.cwd)
+      || rechecked.gitRef !== scope.gitRef || realpathSync.native(store.project(projectId).path) !== scope.cwd) {
+      if (retry) return doRefresh(store, projectId, force, false);
       throw Error('Project source changed while indexing.');
-    store.db.transaction(() => {
-      store.db.prepare("DELETE FROM project_memory_sources WHERE project_id = ? AND kind IN ('commit', 'code')").run(projectId);
-      for (const item of scan.sources) putSource(store.db, projectId, item, scan.gitRef);
+    }
+    const published = store.db.transaction(() => {
+      // Another window may have refreshed while this one was reading blobs.
+      if (version() !== before) return false;
+      if (before === undefined) syncTasks(store, projectId);
+      publishGit(store.db, projectId, scan, previous);
       saveState(store, projectId, { git_ref: scan.gitRef, repository: scan.repository, project_prefix: scan.projectPrefix, state: scan.partial ? 'partial' : 'ready', code_files_seen: scan.codeFilesSeen, code_files_indexed: scan.codeFilesIndexed, warning: scan.partial ? 'Nicht alle getrackten Quelldateien wurden indexiert; Suche und Treffer zeigen nur den erfassten Teil.' : null });
-    })();
+      return true;
+    }).immediate();
+    if (!published && retry) return doRefresh(store, projectId, force, false);
   } catch {
     store.db.transaction(() => {
+      if (version() !== before || store.project(projectId).path !== project.path) return;
       store.db.prepare("DELETE FROM project_memory_sources WHERE project_id = ? AND kind IN ('commit', 'code')").run(projectId);
+      store.db.prepare('DELETE FROM project_memory_files WHERE project_id=?').run(projectId);
       saveState(store, projectId, { git_ref: null, repository: null, project_prefix: null, state: 'git-unavailable', code_files_seen: 0, code_files_indexed: 0, warning: 'Git-Historie oder Quellstand ist für dieses Projekt derzeit nicht lesbar.' });
-    })();
+    }).immediate();
   }
   return projectMemoryIndexStatus(store, projectId);
 }

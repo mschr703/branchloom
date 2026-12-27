@@ -12,7 +12,7 @@ import type { StudioStore } from './store';
 const MAX_REFS = 20;
 const MAX_FILE_BYTES = 128_000;
 const MAX_PREVIEW_BYTES = 4_096;
-const TEXT_EXTENSIONS = new Set(['.md', '.txt', '.ts', '.tsx', '.js', '.jsx', '.json', '.css', '.html', '.yml', '.yaml', '.toml', '.py', '.rs', '.go', '.sql']);
+const TEXT_EXTENSIONS = new Set(['.md', '.txt', '.ts', '.tsx', '.js', '.jsx', '.json', '.css', '.html', '.yml', '.yaml', '.toml', '.py', '.rs', '.go', '.sql', '.lua', '.luau']);
 type ContextRow = { id: string; card_id: string; project_id: string; kind: CardContextKind; target: string; note: string | null; added_at: string };
 type DesignRow = { id: string; project_id: string; source_url: string; selector: string; tag: string; text_snippet: string; styles_json: string; tokens_json: string; captured_at: string };
 
