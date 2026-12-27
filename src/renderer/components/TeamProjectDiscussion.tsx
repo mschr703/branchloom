@@ -1143,7 +1143,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
             {voice.choices.length > 0 && entry.id === asksNow && <div className="card-question-options chat-choices">{voice.choices.map(choice => <button key={choice} type="button" dir="auto"
               disabled={busy || loading || !!readError || answering || !!pending} onClick={() => void post(choice, false, false)}>{choice}</button>)}</div>}
             {voice.step && <ChatGoalStep step={voice.step} />}
-            {voice.cards.length > 0 && <ChatCards cards={voice.cards} at={entry.time} from={chatBoard} canStart={canPost && canUseDescriptions} onOpenCard={onOpenCard} onAnswer={canPost && !answering ? answerAgent : undefined} />}
+            {voice.cards.length > 0 && <ChatCards cards={voice.cards} next={voice.step?.step === 'made'} at={entry.time} from={chatBoard} canStart={canPost && canUseDescriptions} onOpenCard={onOpenCard} onAnswer={canPost && !answering ? answerAgent : undefined} />}
             {learned.has(entry.message.mutationId) && <RuleSuggestions projectId={projectId} team={{ workspaceId, projectId, memberId }} answer={entry.message.mutationId} />}
             {settled.has(entry.message.mutationId) && <TeamDecisionDrafts scope={{ workspaceId, projectId, memberId }} answer={entry.message.mutationId} />}</>
             : agent ? <>{endsRun(agent.kind) ? <AgentWords voice={{ post: { ...agent, kind: agent.kind, id: entry.id, by: entry.message.authorName, byId: entry.message.authorId, at: entry.time } }}

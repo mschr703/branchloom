@@ -82,6 +82,9 @@ it('asks right in the draft and takes a tap as the answer', async () => {
   const { calls, host, click, send, draft, button } = await setup({ goal: { proposal: asked } });
   await send('Mein Ziel: Kunden sollen Termine buchen können.');
   expect(draft()!.querySelector('.card-question')!.textContent).toContain('Wie zeigt man Zeiten?');
+  const review = host.querySelector<HTMLDetailsElement>('.project-chat-follow-up details')!;
+  expect(review.open).toBe(false);
+  await act(async () => review.querySelector('summary')!.click());
   await click('Als Woche');
   expect(button('Als Woche')).toBeUndefined();
   expect(draft()!.querySelector('.card-question[data-answered] strong')!.textContent).toBe('Als Woche');

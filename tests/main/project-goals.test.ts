@@ -67,6 +67,7 @@ describe('goals of an own project', () => {
   it('create the cards with their points and their order, and start nothing', () => {
     const f = fixture(), id = f.propose(), answer = f.goals.handle({ projectId: f.projectId, action: 'create', goalId: id, proposal: booking });
     expect(answer).toMatchObject({ goalId: id, created: 3, goals: [{ title: 'Termine buchen', signs: booking.signs }] });
+    expect(answer.createdCardIds).toEqual(['Karte p1', 'Karte p2', 'Karte p3'].map(title => f.card(title).id));
     expect(answer.goals[0]!.draft).toBeUndefined();
     expect(answer.goals[0]!.cards.map(({ cardId, signs }) => [f.store.card(cardId).title, signs])).toEqual([['Karte p1', [0]], ['Karte p2', [0, 1]], ['Karte p3', [1]]]);
     expect(f.board().map(item => [item.title, item.description, f.store.column(item.columnId).name])).toEqual([['Karte p1', 'Text p1', 'To Do'], ['Karte p2', 'Text p2', 'To Do'], ['Karte p3', 'Text p3', 'To Do']]);
@@ -80,7 +81,9 @@ describe('goals of an own project', () => {
     const f = fixture(), columnId = f.store.snapshot(f.projectId).columns[1]!.id;
     const old = f.store.createCard({ projectId: f.projectId, columnId, title: 'Kalender', description: 'Alt' }), other = f.store.createCard({ projectId: f.projectId, columnId, title: 'Öffnungszeiten' });
     const proposal = { ...booking, parts: [part(old.id, { cardId: old.id, title: 'Anders', after: ['x'] }), part('p1', { after: [old.id, other.id, 'gone'] })] }, id = f.propose(proposal);
-    expect(f.goals.handle({ projectId: f.projectId, action: 'create', goalId: id, proposal }).created).toBe(1);
+    const result = f.goals.handle({ projectId: f.projectId, action: 'create', goalId: id, proposal });
+    expect(result.created).toBe(1);
+    expect(result.createdCardIds).toEqual([f.card('Karte p1').id]);
     expect(f.store.card(old.id)).toEqual(old);
     expect(f.first('Karte p1')).toEqual(['Kalender', 'Öffnungszeiten']);
     expect(f.first('Kalender')).toEqual([]);

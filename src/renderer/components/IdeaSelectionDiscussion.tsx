@@ -10,6 +10,7 @@ import { ideaSelectionCount, ideaSelectionText } from './idea-selection-language
 import { coreMessage, ideaToolProblem } from './idea-tools-problem';
 import { IdeaComposer, IdeaTurns } from './IdeaComposer';
 import { ideasCopy } from './ideas-language';
+import { ProjectPlanningButton } from './ProjectPlanning';
 
 interface Props {
   projectId: string;
@@ -22,9 +23,10 @@ interface Props {
   onMessagePendingChange?: (pending: boolean) => void;
   onClear: () => void;
   onSynthesisSaved: (idea: Idea) => void;
+  onPlanApplied?: () => unknown;
 }
 
-export function IdeaSelectionDiscussion({ projectId, ideaIds, ideas, dirtySelected, agents, onOpenAgents, onMessagePendingChange, onClear, onSynthesisSaved }: Props) {
+export function IdeaSelectionDiscussion({ projectId, ideaIds, ideas, dirtySelected, agents, onOpenAgents, onMessagePendingChange, onClear, onSynthesisSaved, onPlanApplied }: Props) {
   const language = useUiLanguage();
   const t = ideaSelectionText(language);
   const common = ideasCopy[language];
@@ -118,6 +120,11 @@ export function IdeaSelectionDiscussion({ projectId, ideaIds, ideas, dirtySelect
       <p>{t('alsoSent')}</p>
     </section> : null}
     {turns.length ? <IdeaTurns turns={turns} label={t('conversation')} /> : null}
+    {preview && turns.length > 0 && onPlanApplied && <div>
+      <p className="ideas-muted">{t('separate')}</p>
+      <ProjectPlanningButton scope={{ projectId, source: 'ideas' }} language={language} chosen={reviewed}
+        disabled={busy || dirtySelected || pending} onApplied={onPlanApplied} className="secondary-button" />
+    </div>}
     {synthesis ? <section className="ideas-selection-suggestion" aria-label={t('suggestion')}><strong>{t('notSaved')}</strong>
       <label>{common.title}<input maxLength={160} value={synthesis.title} disabled={busy} onChange={(event) => draft({ title: event.target.value })} /></label>
       <label>{t('notes')}<textarea rows={4} maxLength={8_000} value={synthesis.body} disabled={busy} onChange={(event) => draft({ body: event.target.value })} /></label>

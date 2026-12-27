@@ -92,11 +92,41 @@ it('asks about an unclear new card in its draft and saves the answer with the ca
   await act(async () => root.render(<ProjectChat snapshot={snapshot} onSaveTask={onSaveTask} />));
   await act(async () => { setValue(mount.querySelector<HTMLTextAreaElement>('#project-chat-message')!, 'A shop card, please'); });
   await act(async () => { mount.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+  const review = mount.querySelector<HTMLDetailsElement>('.project-chat-follow-up details')!;
+  expect(review.open).toBe(false);
+  await act(async () => review.querySelector('summary')!.click());
   await click('Admins');
   await click('Karte erstellen');
   expect(onSaveTask).toHaveBeenCalledExactlyOnceWith('Draft first-card', 'Synthetic draft body.', [{ text: 'For whom?', options: ['Customers', 'Admins'], answer: 'Admins' }]);
   await act(async () => root.unmount());
   mount.remove(); vi.unstubAllGlobals();
+});
+
+it('lets the person answer the draft in the ordinary chat without opening a form or saving a card', async () => {
+  const mount = document.body.appendChild(document.createElement('div')), root = createRoot(mount);
+  const first = answer('first-card', 'task'), questions = [{ text: 'For whom?', options: ['Customers', 'Admins'] }];
+  const task = { ...first.suggestion!, questions };
+  const discussProject = vi.fn().mockResolvedValueOnce({ ...first, suggestion: task }).mockResolvedValueOnce({ ...first,
+    answer: 'For people working at the desk.', suggestion: { ...first.suggestion, body: 'For everyone on the morning shift.' } });
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('studio', { workflowAgentSettings, discussProject });
+  const onSaveTask = vi.fn(async () => undefined);
+  try {
+    await act(async () => root.render(<ProjectChat snapshot={snapshot} onSaveTask={onSaveTask} />));
+    const field = mount.querySelector<HTMLTextAreaElement>('#project-chat-message')!;
+    const send = async (text: string) => {
+      await act(async () => setValue(field, text));
+      await act(async () => field.form!.requestSubmit());
+    };
+    await send('A shop card, please');
+    expect(mount.querySelector('.project-chat-follow-up > p')?.textContent).toBe('For whom?');
+    expect(mount.querySelector<HTMLDetailsElement>('.project-chat-follow-up details')!.open).toBe(false);
+    await send('Everyone on the morning shift.');
+    expect(discussProject.mock.calls[1]![0].taskDraft).toMatchObject({ title: task.title, body: task.body, questions });
+    expect(discussProject.mock.calls[1]![0].turns.at(-1)).toEqual({ role: 'user', text: 'Everyone on the morning shift.' });
+    expect(mount.querySelector<HTMLTextAreaElement>('.project-chat-draft textarea')?.value).toBe('For everyone on the morning shift.');
+    expect(onSaveTask).not.toHaveBeenCalled();
+  } finally { await act(async () => root.unmount()); mount.remove(); vi.unstubAllGlobals(); }
 });
 
 it('saves a retained canvas with the evidence from its original answer', async () => {

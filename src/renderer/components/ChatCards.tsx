@@ -3,6 +3,7 @@ import { ArrowUpRight, Bot, Check, CircleAlert, CircleDashed, CircleStop, Clock3
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import { readProof, RUN_CUT_OFF, type AgentPost, type CardVoice, type PostProof, type TroubleVoice } from '../../shared/agent-post';
 import { findCard, type NamedCard } from '../../shared/manager-post';
+import { queueTakesFrom } from '../../shared/queue-route';
 import { withOlderRuns } from '../../shared/older-member-runs';
 import type { OwnChatRun, OwnStandstill } from '../../shared/team-chat-agent';
 import { chatCardState, type ChatCardState, type ResultWay } from '../chat-card-state';
@@ -11,6 +12,7 @@ import { failureText } from '../failure-text';
 import { memberRunReport } from '../member-run-report';
 import { useTeamProjectNews } from '../team-project-news';
 import { ModelAnswerText } from './ModelAnswerText';
+import { nextCardCopy } from './NextPlannedCard';
 import { proofMarks } from './PointProof';
 import { pointProofText } from './point-proof-language';
 import { clockTime, standstillPhrases } from './standstill-language';
@@ -157,26 +159,35 @@ export function useChatBoard({ workspaceId, projectId, memberId }: ChatStartScop
 }
 
 /** The cards of a message, with the state they have now. The title in the message is the one from back then. */
-export function ChatCards({ cards, at, from, canStart, onOpenCard, onAnswer }: { cards: readonly NamedCard[]; /** When the message was written. */ at: string; from: ChatBoard; canStart: boolean; onOpenCard?: OpenChatCard; onAnswer?: (line: NamedCard) => void }) {
-  const t = chatManagerText.useText(), rights = claudeCommandPhrases.useText();
+export function ChatCards({ cards, at, from, canStart, next, onOpenCard, onAnswer }: { cards: readonly NamedCard[]; /** When the message was written. */ at: string; from: ChatBoard; canStart: boolean; next?: boolean; onOpenCard?: OpenChatCard; onAnswer?: (line: NamedCard) => void }) {
+  const t = chatManagerText.useText(), rights = claudeCommandPhrases.useText(), planned = nextCardCopy.useText();
   const { board } = from;
-  return <ul className="chat-cards" aria-label={t('Karten in dieser Nachricht')}>{cards.map(line => {
+  const rows = cards.map(line => {
     const card = board && findCard(line, board.cards), title = card?.title ?? line.title;
     const voice = from.voices.get(line.id);
     // Neither a shortened board nor one from before the message can prove that a card is gone.
     const state = board && (card || (!board.truncated && board.observedAt > at)) ? chatCardState(board, card, from.scope.memberId, t, { voice, trouble: from.troubles.get(line.id), own: ownRunOf(from.own, line), way: from.way }) : undefined;
     const starting = !!card && from.starting.has(card.id), failure = card && from.failures[card.id];
-    const Icon = icons[state?.kind ?? 'rests'];
     const ready = !!(board && card && from.device?.folder && chatStartAgent(board, card, from.device.agents, from.device.preferred));
+    const column = next && card && board?.columns.find(row => row.id === card.columnId);
+    const automatic = column && (column.startsAgent || queueTakesFrom(board?.queueState, column));
+    return { line, card, title, voice, state, starting, failure, ready, column, automatic };
+  });
+  // Only a confirmed goal has a next step. A partial board cannot disambiguate short IDs.
+  const first = next && canStart && board && !board.truncated && board.observedAt >= at
+    ? rows.find(row => row.column && !row.automatic && row.state?.open && row.ready && !row.starting && !row.failure) : undefined;
+  return <ul className="chat-cards" aria-label={t('Karten in dieser Nachricht')}>{rows.map(row => {
+    const { line, card, title, voice, state, starting, failure, ready, automatic } = row;
+    const Icon = icons[state?.kind ?? 'rests'];
     return <li key={line.id} data-state={starting ? 'running' : state?.kind} data-act={starting ? undefined : state?.act}>
       <Icon size={16} aria-hidden="true" />
       <div>
-        {card && onOpenCard ? <button type="button" className="chat-card-title" onClick={() => onOpenCard(card.id)}>{title}</button> : <strong className="chat-card-title">{title}</strong>}
+        {card && onOpenCard ? <button type="button" className="chat-card-title" onClick={() => onOpenCard(card.id)}>{row === first ? planned('Als Nächstes „{0}“ öffnen', title) : title}</button> : <strong className="chat-card-title">{title}</strong>}
         <span className="chat-card-state">{starting ? t('Wird gestartet …') : state?.label}</span>
         {state?.note && !starting && cards.length === 1 && <span className="chat-card-state">{state.note}</span>}
         {failure && <span className="chat-card-failure" role="alert">{failure}</span>}
       </div>
-      {card && state && !starting && (state.open && canStart
+      {card && state && !starting && (state.open && canStart && !automatic
         ? <button type="button" className="secondary-button chat-card-action" title={t(ready ? 'Dein Agent auf diesem Gerät übernimmt „{0}“.' : 'Wähle zuerst Ordner und Agent an „{0}“.', title)}
           aria-label={`${t(ready || !from.device ? 'Starten' : 'Einrichten')}: ${title}`} disabled={!from.device} onClick={() => from.start(card.id, ready)}>{ready || !from.device ? <Play size={14} aria-hidden="true" /> : <Settings2 size={14} aria-hidden="true" />}{t(ready || !from.device ? 'Starten' : 'Einrichten')}</button>
         : state.act === 'answer' && onAnswer ? <button type="button" className="secondary-button chat-card-action" aria-label={`${t('Antworten')}: ${title}`} onClick={() => onAnswer({ id: line.id, title })}><Reply size={14} aria-hidden="true" />{t('Antworten')}</button>

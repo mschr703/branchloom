@@ -18,6 +18,7 @@ interface Props {
   agents: AgentPreset[];
   disabled: boolean;
   onReadyChange(ready: boolean): void;
+  onProfile?: (key: string) => void;
   onOpenAgents?: () => void;
   /** Only the name of the agent stands in the field, everything else opens above it. */
   popup?: boolean;
@@ -30,7 +31,7 @@ export function ConversationAgentSetup(props: Props) {
   return <Choice {...props} key={JSON.stringify([projectId, role, team?.workspaceId, team?.expectedMemberId])} />;
 }
 
-function Choice({ scope, agents, disabled, onReadyChange, onOpenAgents, popup, onOffer }: Props) {
+function Choice({ scope, agents, disabled, onReadyChange, onOpenAgents, popup, onOffer, onProfile }: Props) {
   const language = useUiLanguage();
   const t = agentLabels(language);
   const chat = chatAgentText[language];
@@ -75,7 +76,14 @@ function Choice({ scope, agents, disabled, onReadyChange, onOpenAgents, popup, o
   }, []);
   const dismiss = useCallback(() => { setAnchor(null); choose(saved.current?.overrideId ?? ''); setError(false); }, []);
   const take = useRef<() => Promise<unknown>>(undefined);
-  take.current = async () => { setProfile(saved.current = await window.studio.saveConversationAgent({ scope, agentId: offered!.id })); choose(offered!.id); };
+  take.current = async () => {
+    const result = await window.studio.saveConversationAgent({ scope, agentId: offered!.id });
+    if (result.settings.agentId !== offered!.id) throw Error();
+    setProfile(saved.current = result); choose(offered!.id);
+  };
+  useLayoutEffect(() => {
+    if (current || offered) onProfile?.(JSON.stringify([offered?.id ?? current?.id, profile?.settings.model, profile?.settings.effort]));
+  }, [current?.id, offered?.id, profile, onProfile]);
   const offeredKey = offered && JSON.stringify([offered.id, offered.name]);
   const reading = !profile && !error;
   useLayoutEffect(() => {

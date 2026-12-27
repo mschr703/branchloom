@@ -33,9 +33,9 @@ export class ProjectGoals {
         return answer({ goalId: id });
       }
       case 'create': {
-        const created = db.transaction(() => this.create(projectId, goal!, call.proposal, call.hold === true, at)).immediate();
+        const createdCardIds = db.transaction(() => this.create(projectId, goal!, call.proposal, call.hold === true, at)).immediate();
         this.boardChanged(projectId);
-        return answer({ goalId: goal!.id, created });
+        return answer({ goalId: goal!.id, created: createdCardIds.length, createdCardIds });
       }
       case 'discard':
         // A goal that never had a card was nothing but this draft.
@@ -66,14 +66,14 @@ export class ProjectGoals {
   }
 
   /** All cards or none. What is on the board already stays as it is and only joins the goal. */
-  private create(projectId: string, goal: ProjectGoal, value: unknown, hold: boolean, at: string): number {
+  private create(projectId: string, goal: ProjectGoal, value: unknown, hold: boolean, at: string): string[] {
     const { store } = this, proposal = joinSigns(goal.cards.length ? goal.signs : [], this.readable(value)), known = new Set(goal.cards.map(card => card.cardId));
     const parts = chosenParts(proposal).filter(part => !part.cardId || !known.has(part.cardId));
     if (!parts.length) throw new Error('Wähle mindestens eine Karte aus.');
     if (parts.some(part => !part.cardId && !part.title)) throw new Error('Jede Karte braucht einen Titel.');
     const { columns } = store.snapshot(projectId), column = columns.find(isTodoColumn) ?? columns.find(item => !item.autoStart) ?? columns[0]!;
     const ids = new Map<string, string>(), cards: GoalCard[] = [];
-    let created = 0;
+    const created: string[] = [];
     for (const part of parts) {
       let id = part.cardId;
       if (id) {
@@ -86,7 +86,7 @@ export class ProjectGoals {
         const first = [...new Set(part.after.map(key => ids.get(key) ?? key))].filter(cardId => this.active(projectId, cardId) && !isCardReference(store.db, cardId));
         if (first.length) this.wait(id, first);
         if (hold) saveManagerCard(store.db, { cardId: id, because: null, at });
-        created++;
+        created.push(id);
       }
       ids.set(part.key, id);
       cards.push({ cardId: id, signs: part.signs });

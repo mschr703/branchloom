@@ -41,6 +41,13 @@
 }
 .cloud-private-log > div > small { display: block; margin-top: 8px; }
 .cloud-private-log .pp-open { margin-top: 12px; }
+.cloud-plan-preview, .cloud-plan-preview label { display: grid; min-width: 0; gap: 8px; }
+.cloud-plan-preview { margin-top: 12px; font-size: 14px; }
+.cloud-plan-preview label { font-weight: 550; }
+.cloud-plan-preview label span { font-weight: 400; line-height: 1.5; }
+.cloud-plan-preview textarea { width: 100%; min-width: 0; resize: vertical; font: inherit; font-weight: 400; }
+.cloud-plan-preview button { justify-self: start; white-space: normal; text-align: start; }
+@media (max-width: 650px) { .cloud-plan-preview button { min-height: 44px; } }
 .cloud-private-compose { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .cloud-private-compose :is(select, textarea) {
   min-width: 0; padding: 8px; min-height: 40px; font: inherit; background: var(--surface);

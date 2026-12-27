@@ -104,8 +104,9 @@ export function AgentChip({ name, title, panel, open, disabled, onClick }: {
     {name ? <><bdi>{name}</bdi><ChevronDown size={14} aria-hidden="true" /></> : <><Bot size={17} aria-hidden="true" />{t.chooseAgent}</>}</button>;
 }
 
-export function IdeaAgentSetup({ agents: read, onReadyChange, onOpenAgents, onConfigured, onRecipient, onOffer, disabled = false, context = 'ideas', active = true, popup: small = false }: {
+export function IdeaAgentSetup({ agents: read, onReadyChange, onOpenAgents, onConfigured, onRecipient, onOffer, onProfile, disabled = false, context = 'ideas', active = true, popup: small = false }: {
   agents: Agent[]; onReadyChange: (ready: boolean) => void; onOpenAgents?: () => void; disabled?: boolean;
+  onProfile?: (key: string) => void;
   onRecipient?: (recipient: ProjectChatRecipient | null | undefined) => void;
   /** Undefined while the choice is still being read. */
   onOffer?: (offer: AgentOffer | null | undefined) => void;
@@ -191,7 +192,7 @@ export function IdeaAgentSetup({ agents: read, onReadyChange, onOpenAgents, onCo
   /** Saves the choice and reads back who receives the chat, so that nothing goes to anybody else. */
   async function store(agentId: string, model: string | null, effort: WorkflowAgentSettings['effort']): Promise<NonNullable<typeof settings>> {
     const saved = await window.studio.saveWorkflowAgentSettings({ agentId, model, effort });
-    if (project && saved.agentId !== agentId) throw new Error(t.workflowError);
+    if (popup && saved.agentId !== agentId) throw new Error(t.workflowError);
     if (!project || !settings || !('recipient' in settings)) return saved;
     const current = await window.studio.workflowAgentSettings('private');
     if (current.agentId !== agentId || !current.recipient) throw new Error(t.workflowError);
@@ -199,6 +200,9 @@ export function IdeaAgentSetup({ agents: read, onReadyChange, onOpenAgents, onCo
   }
   const waiting = popup && active && !!onOffer && !loading && !!settings && !settings.agentId && (!project || 'recipient' in settings);
   const offered = waiting ? available.find(agent => agent.role === (project ? 'management' : 'planning')) ?? available[0] : undefined;
+  useLayoutEffect(() => {
+    if (canSend || offered) onProfile?.(JSON.stringify([offered?.id ?? settings?.agentId, settings?.model, settings?.effort]));
+  }, [canSend, offered?.id, settings, onProfile]);
   const take = useRef<AgentOffer['take']>(undefined);
   take.current = async () => {
     if (!offered) throw new Error(t.workflowError);

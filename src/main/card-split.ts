@@ -2,6 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type { CardSplitDraftItem, CardSplitInput, CardSplitLinks, CardSplitPreview, CardSplitResult } from '../shared/card-split';
 import type { StudioStore } from './store';
+import { localProject } from './worktree-basis';
+import { isCardReference } from './card-reference-lock';
 
 interface RelationRow { child_card_id: string; title: string; archived_at: string | null; depends_on_card_id: string | null; depends_on_title: string | null; position: number }
 
@@ -19,7 +21,7 @@ export function installCardSplits(db: Database.Database): void {
   CREATE INDEX IF NOT EXISTS card_splits_parent ON card_splits(parent_card_id, position);`);
 }
 
-function checkedItems(raw: unknown): CardSplitDraftItem[] {
+export function checkedSplitItems(raw: unknown): CardSplitDraftItem[] {
   if (!Array.isArray(raw) || raw.length < 2 || raw.length > 8) throw new Error('Plane zwei bis acht Teilkarten.');
   const seen = new Set<string>();
   return raw.map((item, index) => {
@@ -43,13 +45,16 @@ function checkedPlan(store: StudioStore, input: CardSplitInput): { parent: Retur
   if (!input || typeof input.cardId !== 'string' || typeof input.columnId !== 'string') throw new Error('Karte und Zielspalte fehlen.');
   const parent = store.card(input.cardId);
   if (parent.archivedAt) throw new Error('Archivierte Karte zuerst wiederherstellen.');
+  if (input.expectedUpdatedAt !== undefined && (parent.updatedAt !== input.expectedUpdatedAt || !localProject(store, parent.projectId) || isCardReference(store.db, parent.id))) {
+    throw new Error('Die Ausgangskarte hat sich geändert. Lass die Aufteilung erneut planen.');
+  }
   const destination = store.column(input.columnId);
   if (destination.projectId !== parent.projectId) throw new Error('Zielspalte gehört zu einem anderen Projekt.');
   if (destination.autoStart) throw new Error('Zielspalte startet Agenten automatisch. Wähle eine manuelle Spalte.');
   if (destination.name.trim().toLocaleLowerCase('de-DE') === 'to do' && store.projectQueue(parent.projectId).state !== 'off') {
     throw new Error('Die To-Do-Warteschlange ist aktiv oder pausiert. Schalte sie aus oder wähle eine andere Spalte.');
   }
-  const items = checkedItems(input.items);
+  const items = checkedSplitItems(input.items);
   const existing = store.db.prepare('SELECT c.title FROM card_splits s JOIN cards c ON c.id = s.child_card_id WHERE s.parent_card_id = ?').all(parent.id) as Array<{ title: string }>;
   const count = existing.length;
   if (count + items.length > 30) throw new Error('Eine Karte kann höchstens 30 Teilkarten erhalten.');

@@ -212,7 +212,11 @@ const labels = {
   },
   shortcut: { de: 'Strg/⌘ + Enter zum Fragen', en: 'Ctrl/⌘ + Enter to ask', fr: 'Ctrl/⌘ + Entrée pour demander', 'zh-CN': '按 Ctrl/⌘ + Enter 提问', ru: 'Ctrl/⌘ + Enter для вопроса' },
   discuss: { de: 'Als Idee besprechen', en: 'Discuss as idea', fr: 'Discuter comme idée', 'zh-CN': '作为创意讨论', ru: 'Обсудить как идею' },
-  checking: { de: 'Prüfe Quellen…', en: 'Checking sources…', fr: 'Vérification des sources…', 'zh-CN': '正在检查来源…', ru: 'Проверка источников…' },
+  checking: { de: 'Warte auf Antwort …', en: 'Waiting for a reply…', fr: 'En attente d’une réponse…', 'zh-CN': '正在等待回复…', ru: 'Жду ответа…' },
+  replyHere: {
+    de: 'Schreib deine Antwort einfach im Chat.', en: 'You can reply right here in the chat.',
+    fr: 'Tu peux répondre directement dans la discussion.', 'zh-CN': '直接在聊天中回复即可。', ru: 'Можно ответить прямо в чате.',
+  },
   ask: { de: 'Fragen', en: 'Ask', fr: 'Demander', 'zh-CN': '提问', ru: 'Спросить' },
   evidence: { de: 'Belege und Vorschlag', en: 'Evidence and proposal', fr: 'Sources et proposition', 'zh-CN': '依据和建议', ru: 'Источники и предложение' },
   ideaPreview: { de: 'Ideenvorschau', en: 'Idea preview', fr: 'Aperçu de l’idée', 'zh-CN': '创意预览', ru: 'Предпросмотр идеи' },

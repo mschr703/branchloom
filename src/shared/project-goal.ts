@@ -48,7 +48,14 @@ export type GoalCall = { projectId: string } & (
   /** `release` lets its cards go that the running queue still leaves alone. */
   | { action: 'discard' | 'reach' | 'reopen' | 'remove' | 'release'; goalId: string }
   | { action: 'leave'; goalId: string; cardId: string });
-export interface GoalAnswer { goals: ProjectGoal[]; /** The goal the call was about, as long as it exists. */ goalId?: string; /** How many cards are new on the board. */ created?: number }
+export interface GoalAnswer {
+  goals: ProjectGoal[];
+  /** The goal the call was about, as long as it exists. */
+  goalId?: string;
+  created?: number;
+  /** Only the cards inserted by this confirmation, in the reviewed order. */
+  createdCardIds?: string[];
+}
 
 const record = (value: unknown) => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const list = (value: unknown): unknown[] => Array.isArray(value) ? value : [];

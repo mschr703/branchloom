@@ -145,6 +145,7 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
   const noteField = useRef<HTMLTextAreaElement>(null);
   const conversionPreviewField = useRef<HTMLElement>(null);
   const activeProject = useRef(true);
+  const noteRequest = useRef(0);
   const handledOpenId = useRef<string | null>(null);
   const dirty = signature(draft) !== baseline;
   const contextNote = selectedIdeaIds.length === 1 ? ideas.find(item => item.id === selectedIdeaIds[0]) : undefined;
@@ -176,6 +177,10 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
   const selectedLocked = Boolean(selectedIdea && stageOf(selectedIdea) !== 'open');
   /** The open note has its own conversation, unless somebody has selected notes for a joint one. */
   const noteChat = Boolean(selectedIdea && !selectedLocked && !selectedIdeaIds.length);
+  useLayoutEffect(() => {
+    noteRequest.current++;
+    return () => { noteRequest.current++; };
+  }, [projectId, noteChat, draft.id]);
   const savedPlacementDraft = selectedIdea?.placementDraft ?? null;
   const savedPlacementColumn = savedPlacementDraft && snapshot.columns.find((item) => item.id === savedPlacementDraft.columnId && !item.autoStart);
   const savedPlacementAnchor = savedPlacementDraft && snapshot.cards.find((item) => item.id === savedPlacementDraft.afterCardId
@@ -231,7 +236,7 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
 
   useEffect(() => {
     let active = true;
-    activeProject.current = true;
+    activeProject.current = true; setBusy(false);
     const blank = emptyDraft();
     setDraft(blank); setBaseline(signature(blank)); setSelectedIdeaIds([]); setMessage(''); setSuggestion(null); setLoading(true); setIdeasLoadFailed(false); setConversionPreview(null); setPlacement('end');
     setStage('open'); setFilter('all'); setSource('all'); setKnown('all'); setSort(readIdeaSorting(projectId)); setPlaced(''); setQuery(''); setPage(1); setWriting(false);
@@ -254,7 +259,7 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
 
   useEffect(() => {
     if (!openIdeaId) { handledOpenId.current = null; return; }
-    if (loading || handledOpenId.current === openIdeaId) return;
+    if (loading || busy || handledOpenId.current === openIdeaId) return;
     handledOpenId.current = openIdeaId;
     if (ideasLoadFailed) { onIdeaOpened?.(); return; }
     const item = ideas.find((entry) => entry.id === openIdeaId && entry.projectId === projectId);
@@ -289,7 +294,7 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
     onIdeaOpened?.();
     bringIntoView(item.id);
   }, [openIdeaId, openPlacement, loading, ideasLoadFailed, ideas, projectId, onIdeaOpened, snapshot.cards, snapshot.columns,
-    dirty, message, selectionMessagePending]);
+    busy, dirty, message, selectionMessagePending]);
 
   function bringIntoView(id: string) {
     reveal.current = id;
@@ -412,19 +417,16 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
     finally { setBusy(false); }
   }
 
-  async function ask() {
-    if (busy || !message.trim()) return;
-    if (!noteChat) {
-      if (contextDirty || selectedIdeaIds.length > 1 || selectedIdeaIds.length === 1 && !contextNote) return;
-      if (await brainstorm.ask(message)) setMessage('');
-      return;
-    }
-    const question: DraftTurn = { role: 'user', text: message.trim() };
+  async function askNote(text: string) {
+    if (busy || !noteChat || !text) return;
+    const request = ++noteRequest.current;
+    const question: DraftTurn = { role: 'user', text };
     const next = [...draft.turns.slice(-10), question];
     while (next.length > 1 && next.reduce((size, turn) => size + turn.text.length, 0) > 16_000) next.shift();
     setBusy(true); clearReports();
     try {
       const answer = await window.studio.discussIdea({ projectId, ideaId: draft.id, turns: next, title: draft.title, body: draft.body, category: draft.category });
+      if (request !== noteRequest.current) return;
       const kept = answer.turns, turns = kept ?? [...draft.turns, question, { role: 'assistant' as const, text: answer.reply }];
       setDraft((old) => ({ ...old, turns }));
       // The talk is stored with the note already. Only text that was changed beside it is still unsaved.
@@ -433,9 +435,8 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
         setIdeas((items) => items.map((item) => item.id === draft.id ? { ...item, turns: kept } : item));
       }
       proposals.set(draft.id, answer); setSuggestion(answer);
-      setMessage('');
-    } catch (reason) { setError(failureText(reason)); }
-    finally { setBusy(false); }
+    } catch (reason) { if (request === noteRequest.current) return told(failureText(reason)); }
+    finally { if (request === noteRequest.current) setBusy(false); }
   }
 
   async function reviewConversion() {
@@ -550,7 +551,7 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
     onChange={(event) => setDraft((old) => ({ ...old, category: event.target.value as IdeaCategory }))}>{categories.map((category) => <option key={category} value={category}>{t[category]}</option>)}</select>;
   // An imported note keeps its origin below the text. It is shown, but nobody has to write around it.
   const { text, source: origin } = selectedIdea ? ideaTextParts({ body: draft.body, trelloList: selectedIdea.trelloList }) : { text: draft.body, source: '' };
-  const composer = { agents: snapshot.agents, onOpenAgents, field: messageField, label: t.message, send: t.discuss, value: message, busy, onChange: setMessage, onAsk: ask };
+  const composer = { agents: snapshot.agents, onOpenAgents, field: messageField, label: t.message, send: t.discuss, value: message, busy, onChange: setMessage };
   const reports = <>
     {taskError ? <p role="alert" className="ideas-feedback error">{told(taskError)}</p> : null}
     {notice ? <p role="status" className="ideas-feedback">{notice}</p> : null}</>;
@@ -571,7 +572,7 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
     {error ? <p ref={report} role="alert" className="ideas-feedback error">{told(error)}</p> : null}
     {noteChat ? <section className="ideas-conversation" aria-label={t.discussion}>
       {draft.turns.length ? <IdeaTurns turns={draft.turns} label={t.discussion} /> : null}
-      <IdeaComposer {...composer} limit={4_000} placeholder={t.ask} />
+      <IdeaComposer key={JSON.stringify([projectId, draft.id])} {...composer} onSend={askNote} continues={!!draft.turns.length} limit={4_000} placeholder={t.ask} />
       <div className="brainstorm-foot">{draft.turns.length ? <ConversationPlanButton scope={{ projectId }} disabled={busy || dirty}
         goal={[draft.title, draft.body, ...draft.turns.slice(-2).map(turn => turn.text)].join('\n\n')} /> : null}
         <details className="ideas-disclosure"><summary>{t.disclosure}</summary><p>{t.disclosureInfo}</p></details></div>
@@ -644,12 +645,17 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
       {openNote}
       {noteChat ? null : <section className="ideas-conversation" aria-label={t.discussion}>
         {selectedIdeaIds.length >= 2 ? <><h3>{t.explore}</h3><IdeaSelectionDiscussion key={`${projectId}:${selectedIdeaIds.join('|')}`} projectId={projectId} agents={snapshot.agents} onOpenAgents={onOpenAgents}
-          ideaIds={selectedIdeaIds} ideas={ideas} dirtySelected={dirty && selectedIdeaIds.includes(draft.id)} onMessagePendingChange={setSelectionMessagePending} onClear={clearIdeaSelection} onSynthesisSaved={openSynthesisDraft} /></>
+          ideaIds={selectedIdeaIds} ideas={ideas} dirtySelected={dirty && selectedIdeaIds.includes(draft.id)} onMessagePendingChange={setSelectionMessagePending} onClear={clearIdeaSelection} onSynthesisSaved={openSynthesisDraft}
+          onPlanApplied={!snapshot.team ? async () => {
+            setConversionPreview(null); setJustTransferred(true);
+            await Promise.all([reloadIdeas(), onPlanApplied?.()]);
+          } : undefined} /></>
         : !draft.id || contextNote ? <><h3>{t.explore}</h3>
           <BrainstormConversation chat={brainstorm} noteTitle={contextNote?.title} busy={busy} onForgetNote={clearIdeaSelection}
             onOpen={id => { const item = ideas.find(entry => entry.id === id); if (item) switchTo(item); }}>
             {contextDirty && <p className="ideas-muted">{t.saveFirst}</p>}
-            <IdeaComposer {...composer} scope={freeTalk} limit={BRAINSTORM_QUESTION} placeholder={t.brainstorm} blocked={contextDirty} />
+            <IdeaComposer key={brainstorm.conversation} {...composer} scope={freeTalk} onSend={brainstorm.ask} continues={!!brainstorm.rounds.length} limit={BRAINSTORM_QUESTION} placeholder={t.brainstorm}
+              blocked={contextDirty || selectedIdeaIds.length === 1 && !contextNote} />
           </BrainstormConversation></> : null}
       </section>}
       </div>

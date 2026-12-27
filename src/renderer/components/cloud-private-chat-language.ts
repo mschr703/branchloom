@@ -6,6 +6,21 @@ import { phraseBook } from '../phrase-book';
 import { teamManagerText } from './team-manager-language';
 
 export const privateChatText = phraseBook({
+  'Mit dem Team-Manager aufteilen': ['Split with the team manager', 'Répartir avec le gestionnaire de l’équipe', '和团队管理器一起拆分', 'Разбить с менеджером команды'],
+  'Bitte teile dieses Ziel in mehrere Karten auf. Zeig uns zuerst den Entwurf.': [
+    'Please split this goal into several cards. Show us the draft first.', 'Divise cet objectif en plusieurs cartes. Montre-nous d’abord le brouillon.',
+    '请将这个目标拆分成多张卡片，先给我们看草稿。', 'Раздели эту цель на несколько карточек. Сначала покажи нам черновик.'],
+  'Alle im Projekt sehen die Nachricht, wenn du sie im Teamchat sendest. Die private Antwort und ihre Quellen bleiben hier.': [
+    'Everyone in the project sees the message when you send it in team chat. The private answer and its sources stay here.',
+    'Toute l’équipe du projet verra le message quand tu l’enverras dans la discussion d’équipe. La réponse privée et ses sources restent ici.',
+    '在团队聊天中发送后，项目中的所有人都能看到这条消息。私人回复及其来源会留在这里。',
+    'Когда отправишь сообщение в командном чате, его увидят все участники проекта. Личный ответ и его источники останутся здесь.'],
+  'Vorschau für den Teamchat': ['Team chat preview', 'Aperçu pour la discussion d’équipe', '团队聊天预览', 'Предпросмотр для командного чата'],
+  'Was soll das Team planen?': ['What should the team plan?', 'Que doit planifier l’équipe ?', '团队要规划什么？', 'Что нужно спланировать команде?'],
+  'Entferne Links, Erwähnungen und private Angaben aus dem Ziel.': ['Remove links, mentions and private details from the goal.',
+    'Retire les liens, les mentions et les informations privées de l’objectif.', '请移除目标中的链接、提及和私人信息。', 'Убери из цели ссылки, упоминания и личные данные.'],
+  'Meine letzte Frage einsetzen': ['Insert my last question', 'Insérer ma dernière question', '插入我上一个问题', 'Вставить мой последний вопрос'],
+  'Als Entwurf im Teamchat öffnen': ['Open as a draft in team chat', 'Ouvrir comme brouillon dans la discussion d’équipe', '在团队聊天中打开草稿', 'Открыть черновик в командном чате'],
   'Von bis zu zehn passenden Karten ist auch die Beschreibung dabei.': ['For up to ten matching cards the description is included too.', 'Pour dix cartes pertinentes au maximum, la description est également transmise.', '其中最多 10 张相关卡片还会附带描述。', 'Не более чем для десяти подходящих карточек передаётся и описание.'],
   'Beschreibungen sind nicht dabei. In diesem Projekt lesen sie nur Mitglieder, die Agenten starten dürfen.': ['Descriptions are not included. In this project only members who may start agents can read them.', 'Les descriptions ne sont pas transmises. Dans ce projet, seuls les membres autorisés à lancer des agents peuvent les lire.', '不包括描述。在此项目中，只有可以启动智能体的成员才能阅读描述。', 'Описания не передаются. В этом проекте их читают только участники, которые могут запускать агентов.'],
   'Beschreibungen sind nicht dabei. Dieser Teamserver stellt sie dafür noch nicht bereit.': ['Descriptions are not included. This team server does not support that yet.', 'Les descriptions ne sont pas transmises. Ce serveur d’équipe ne le permet pas encore.', '不包括描述。此团队服务器尚不提供描述。', 'Описания не передаются. Этот сервер команды пока их не предоставляет.'],

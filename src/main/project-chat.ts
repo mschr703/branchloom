@@ -28,6 +28,7 @@ import { askManager } from './manager-call';
 import { proofLines } from './run-proof';
 import { boardPrompt, correctionFor, GENERAL_KNOWLEDGE, HOW_TO_TALK, INFO_OR_TASK, languageReminder, NO_ACTION, organizeGoal, organizeRule, replyLanguage, sourceKey, today, withTitles } from './manager-prompt';
 import { changeFields, changeFrom, changeRule, NO_CHANGE, openChange, openChangeRule, readCardChange } from './chat-card-change';
+import { cardReferences, readSplit, splitContext, splitPrompt, type SplitContext } from './chat-card-split';
 import { decisionContext, decisionFields, decisionRule, decisionsPrompt, meantDecisions, newDecisions, NO_DECISION, type DecisionContext } from './chat-decisions';
 import { managerRules, NO_RULE, ruleFields, ruleRule, suggestedRules } from './chat-rules';
 import { suggestDecisions } from './decisions';
@@ -46,7 +47,7 @@ const schema = {
     basis: { type: 'string', enum: [...projectChatBases] },
     citedSourceIds: { type: 'array', items: { type: 'string' } },
     organizeGoal: { type: 'string' },
-    suggestionKind: { type: 'string', enum: ['none', 'task', 'canvas', 'change', 'goal'] },
+    suggestionKind: { type: 'string', enum: ['none', 'task', 'canvas', 'change', 'goal', 'split'] },
     suggestionTitle: { type: 'string' },
     suggestionBody: { type: 'string' },
     suggestionSteps: { type: 'array', items: { type: 'string' } },
@@ -86,8 +87,7 @@ function matchingCards(cards: readonly Card[], question: string, earlier: readon
 /** Search the local index with bounded terms. Referential follow-ups can reuse recent user questions, never model claims. */
 export async function projectChatSources(store: StudioStore, projectId: string, question: string, previousUserQuestions: readonly string[] = [], continues = false) {
   const index = await refreshProjectMemoryIndex(store, projectId);
-  const references = [...question.matchAll(/\b([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\b|#([a-f0-9]{6,8})\b(?!-)/giu)]
-    .map(match => (match[1] ?? match[2]!).toLowerCase()).slice(0, 8);
+  const references = cardReferences(question);
   if (references.length || asksForProjectPlan(question)) {
     const snapshot = store.snapshot(projectId);
     const cards = references.length
@@ -167,7 +167,7 @@ export async function projectChatSources(store: StudioStore, projectId: string, 
 
 type Answer = Pick<ProjectChatReply, 'answer' | 'basis' | 'unproven' | 'overview' | 'organize' | 'organizeFrom' | 'organizeIds' | 'sources' | 'suggestion'>;
 type Evidence = { sources: ProjectMemoryHit[]; board?: BoardContext; ideas?: IdeaContext; decided?: DecisionContext; agents?: boolean; happened?: RecentContext; scope: ChatScope; run?: boolean;
-  /** Absent where a card is not the person's alone to change. */ changeable?: { cards: readonly Card[]; references: readonly string[]; columns: readonly Column[]; goals: GoalView } };
+  /** Absent where a card is not the person's alone to change. */ changeable?: { cards: readonly Card[]; references: readonly string[]; columns: readonly Column[]; goals: GoalView; split: SplitContext } };
 
 /** `problem` tells the agent what to repair. The answer beside it is what remains if it cannot. */
 function parseReply(raw: string, { sources, board, ideas, decided, agents, happened, scope, run, changeable }: Evidence, unproven: string): { reply: Answer; problem?: string } {
@@ -179,7 +179,7 @@ function parseReply(raw: string, { sources, board, ideas, decided, agents, happe
   if (typeof item.answer !== 'string' || item.answer.length > 5_000 || !withoutGeneralLabel(item.answer.trim())
     || !projectChatBases.includes(item.basis as ProjectChatBasis)
     || !Array.isArray(item.citedSourceIds) || !item.citedSourceIds.every(id => typeof id === 'string')
-    || typeof item.organizeGoal !== 'string' || !['none', 'task', 'canvas', 'change', 'goal'].includes(String(item.suggestionKind))
+    || typeof item.organizeGoal !== 'string' || !['none', 'task', 'canvas', 'change', 'goal', 'split'].includes(String(item.suggestionKind))
     || typeof item.suggestionTitle !== 'string' || item.suggestionTitle.length > 160
     || typeof item.suggestionBody !== 'string' || item.suggestionBody.length > 8_000
     || !Array.isArray(steps) || steps.length > 8 || !steps.every(step => typeof step === 'string' && step.length <= 500)) {
@@ -201,6 +201,19 @@ function parseReply(raw: string, { sources, board, ideas, decided, agents, happe
   };
   const change = fields && changeable && readCardChange(fields, activeCard, changeable.references, changeable.columns);
   const goal = item.suggestionKind === 'goal' && changeable ? readGoal(item, changeable.goals, activeCard, changeable.cards, changeable.references) : undefined;
+  const partition = changeable?.split;
+  const split = item.suggestionKind === 'split' ? readSplit(item, partition, activeCard) : null;
+  if (split?.split && partition) {
+    const key = 'task:' + split.split.cardId;
+    cited.set(key, byKey.get(key)!);
+    for (const source of partition.sources) cited.set(sourceKey(source), source);
+  }
+  const noDraft = item.suggestionKind === 'none' && basis !== 'missing' && !/[?？]/u.test(item.answer);
+  const wrongSplit = item.suggestionKind === 'split' && (!split || unknown.length > 0)
+    || partition?.requested && (item.suggestionKind === 'task' || item.suggestionKind === 'goal' && (goal?.suggestion?.goal?.proposal.parts.length ?? 0) < 2
+      || partition.needsCard && (item.organizeGoal.trim() || !split && item.suggestionKind !== 'none' || partition.parent && noDraft));
+  if (wrongSplit) return { reply: { answer: unproven, basis: 'missing', sources: [], suggestion: null },
+    problem: 'did not supply a valid division. Use the exact parent and at least two distinct complete parts. If there is no clear source ask for one, without a suggestion' };
   const sketch = item.suggestionKind === 'canvas' ? readSketch(item.suggestionBoxes, item.suggestionLines, id => {
     const hit = byKey.get(id);
     return hit?.kind === 'task' && hit.cardId && !hit.archived ? { id: hit.cardId, title: hit.title } : undefined;
@@ -209,7 +222,7 @@ function parseReply(raw: string, { sources, board, ideas, decided, agents, happe
   for (const id of [...change?.cards.map(card => card.id) ?? [], ...sketch?.boxes.flatMap(box => box.cardId ?? []) ?? [], ...goal?.cards ?? []]) if (byKey.has(`task:${id}`)) cited.set(`task:${id}`, byKey.get(`task:${id}`)!);
   const activeCards = board?.rows.filter(row => row.note !== 'archived').length ?? 0;
   const order = orderedIdeas(item, ideas, activeCards);
-  const organize = organizeGoal(item.organizeGoal, order.meant ? Infinity : activeCards);
+  const organize = split ? undefined : organizeGoal(item.organizeGoal, order.meant ? Infinity : activeCards);
   if (organize) for (const id of order.ids) cited.set(sourceKey(byKey.get(id)!), byKey.get(id)!);
   const overview = whole.flatMap(id => id && ids.includes(id) ? [id] : []);
   const proven = cited.size > 0 || overview.length > 0;
@@ -221,7 +234,7 @@ function parseReply(raw: string, { sources, board, ideas, decided, agents, happe
   // Only on a card of this device there is a place for them.
   const questions = kind === 'task' && changeable ? readQuestions(item.suggestionQuestions).map(({ text, options }) => ({ text, options })) : [];
   const listedSteps = (steps as string[]).map(step => step.trim()).filter(Boolean);
-  const suggestion: ProjectChatSuggestion | null = kind === 'change' ? change?.suggestion ?? null : kind === 'goal' ? goal?.suggestion ?? null : scope !== 'general' && !run && kind !== 'none' && item.suggestionTitle.trim() && (item.suggestionBody.trim() || sketch)
+  const suggestion: ProjectChatSuggestion | null = kind === 'split' ? split : kind === 'change' ? change?.suggestion ?? null : kind === 'goal' ? goal?.suggestion ?? null : scope !== 'general' && !run && kind !== 'none' && item.suggestionTitle.trim() && (item.suggestionBody.trim() || sketch)
     ? { kind, title: item.suggestionTitle.trim(), body: item.suggestionBody.trim(), ...(sketch
       ? { steps: sketch.boxes.map(({ title, text }) => text ? `${title}: ${text}` : title), sketch } : { steps: listedSteps }), ...(questions.length && { questions }) }
     : null;
@@ -321,7 +334,7 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
   };
 
   // "Shorter, please" can mean the open sketch.
-  if (input.run === undefined && conversation.scope === 'general' && !sketch) {
+  if (input.run === undefined && conversation.scope === 'general' && !sketch && !input.split && !input.taskDraft) {
     const recent = turns.slice(conversation.from);
     assertSafeModelContext(recent.map((turn, index) => ({ field: `Conversation turn ${index + 1}`, text: turn.text })));
     const { found: _, ...reply } = await answered(generalPrompt(recent, input.language), { sources: [], scope: 'general' });
@@ -336,16 +349,18 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
   const detailed = sources.filter(hit => !compact?.has(hit.sourceId));
   const own = !!snapshot && localProject(store, input.projectId);
   const plans = own ? projectGoals(store.db, input.projectId) : [];
+  const notes = own ? listIdeas(store, input.projectId) : [];
+  const split = own ? splitContext(input, question.text, conversation.questions, snapshot.cards, snapshot.references ?? [], notes) : undefined;
   const board = snapshot && boardContext(snapshot.cards, snapshot.columns, question.text, { references: snapshot.references, arrivals: columnArrivals(store.db, input.projectId), states: localCardStates(store, snapshot),
-    archived: asksForProjectPlan(question.text), keep: [...detailed.flatMap(hit => hit.kind === 'task' && hit.cardId ? [hit.cardId] : []), ...(Array.isArray(input.change?.cardIds) ? input.change.cardIds : []), ...sketch?.boxes.flatMap(box => box.cardId ?? []) ?? [],
+    archived: asksForProjectPlan(question.text), keep: [...(split?.parent ? [split.parent.id] : []), ...detailed.flatMap(hit => hit.kind === 'task' && hit.cardId ? [hit.cardId] : []), ...(Array.isArray(input.change?.cardIds) ? input.change.cardIds : []), ...sketch?.boxes.flatMap(box => box.cardId ?? []) ?? [],
       ...plans.flatMap(goal => goal.reachedAt ? [] : [...goal.cards, ...goal.draft?.parts ?? []].flatMap(card => card.cardId ?? []))] });
   const recent = [question.text, ...conversation.questions.slice(-2)];
-  const ideas = own ? ideaContext(listIdeas(store, input.projectId), question.text, conversation.questions.slice(-2), mentionsIdeas(recent)) : undefined;
+  const ideas = own ? ideaContext(notes, question.text, conversation.questions.slice(-2), mentionsIdeas(recent)) : undefined;
   const decided = own ? decisionContext(store, input.projectId, recent) : undefined;
   const agents = snapshot && agentContext(store, snapshot, mentionsAgents(recent));
   const missing = snapshot ? await settings().catch(() => []) : [];
   const numbers = new Map([...board?.hits ?? []].map(([id, hit]) => [hit.sourceId, id]));
-  const changeable = own ? { cards: snapshot.cards, references: snapshot.references ?? [], columns: snapshot.columns, goals: goalContext(plans, snapshot, numbers, input.goalId) } : undefined;
+  const changeable = own && split ? { cards: snapshot.cards, references: snapshot.references ?? [], columns: snapshot.columns, goals: goalContext(plans, snapshot, numbers, input.goalId), split } : undefined;
   const happened = snapshot && recentContext(store, input.projectId, numbers, mentionsHistory(recent));
   const change = changeable && openChange(input.change, numbers, changeable.columns);
   const context = detailed.map(hit => {
@@ -368,6 +383,7 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
     ...watched.map(text => ({ field: 'Last look', text })),
     ...(sketch ? [{ field: 'Sketch', text: JSON.stringify(sketch) }] : []),
     ...(change ? [{ field: 'Change', text: JSON.stringify(change) }] : []),
+    ...(split ? [{ field: 'Work draft', text: JSON.stringify(split.data) }] : []),
     ...(changeable?.goals.rows.length ? [{ field: 'Goals', text: JSON.stringify(changeable.goals.rows) }] : []),
   ]);
   const prompt = [
@@ -394,6 +410,7 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
       ...(decided ? [...decisionsPrompt(decided), decisionRule] : [NO_DECISION]),
       changeable ? changeRule : 'A single card of this shared project is changed on the card itself, not here. ' + NO_CHANGE,
       ...(changeable ? goalsPrompt(changeable.goals) : ['Never use suggestionKind goal. ' + NO_GOAL]),
+      ...(split ? splitPrompt(split, numbers) : ['Never use suggestionKind split.']),
       'Draw with suggestionKind canvas when the person asks for a flow, a structure, a diagram or a sketch of several parts. ' + HOW_TO_DRAW +
         ', keep suggestionBody to one or two sentences and suggestionSteps empty. The app places the boxes, and the person compares the sketch on the whiteboard before anything is saved. Leave both lists empty for a card or a single note.',
       ...(sketch ? ['Current sketch is the open draft of this conversation. When the person wants it changed, return the complete corrected sketch, keep what they did not mention and answer in one sentence what is different. Otherwise use suggestionKind none.'] : []),
@@ -424,6 +441,7 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
   if (settled.length) delete reply.unproven;
   return { ...reply, ...(suggested.length && { rules: suggested }), ...(settled.length && { decisions: settled }), index, supplied: { messages: turns.length, ...(totalCards !== undefined && { totalCards }),
     items: [...detailed.map((hit, i) => ({ ...hit, column: context[i]!.boardColumn })), ...listed.map(hit => ({ ...hit, column: columns.get(hit.sourceId) ?? null })),
+      ...(split?.sources ?? []).map(hit => ({ ...hit, column: null })),
       ...[...ideas?.hits ?? []].map(([id, hit]) => ({ ...hit, column: ideas!.rows.find(row => row.id === id)?.list ?? null })),
       ...[...decided?.hits.values() ?? []].filter(hit => hit.kind === 'decision').map(hit => ({ ...hit, column: null }))] } };
 }

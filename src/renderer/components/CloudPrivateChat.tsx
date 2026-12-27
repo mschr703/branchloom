@@ -1,9 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { LockKeyhole, Send, Square } from 'lucide-react';
 import type { PrivateChatFinding, PrivateChatRequest, PrivateChatView } from '../../shared/cloud-private-chat';
+import { asksToSplit } from '../../shared/chat-split-request';
+import { containsPrivateProjectName } from '../../shared/team-project-profile';
 import { deviceManagerErrors as codes, type DeviceManagerScope } from '../../shared/device-manager';
 import { useUiLanguage } from '../ui-language';
 import { useChatPosition } from '../use-chat-position';
+import { requireProjectMember } from '../project-member';
 import { withProgram } from './AgentIdentity';
 import { teamManagerText } from './team-manager-language';
 import { teamPeopleText } from './team-people-language';
@@ -13,6 +16,7 @@ import { managerReplyLabel } from './manager-reply-language';
 import { ModelAnswerText } from './ModelAnswerText';
 import { ProjectPlanningButton } from './ProjectPlanning';
 import { projectChatText } from './project-chat-language';
+import { QuestionStatus } from './QuestionStatus';
 import { settingNote } from './setup-hint-language';
 import { ManagerGap } from './ManagerGap';
 import { ManagerPrompts, useManagerPromptChoice } from './ManagerPrompts';
@@ -25,27 +29,27 @@ const copy = {
     'Der gewählte Agent erhält deine Frage und bis zu sechs vorherige Fragen und Antworten. Bei Fragen zum Projekt kommen Titel, Spalte, Priorität, Bereich, Termin und Abschlussdatum von bis zu 300 offenen Karten dazu. Auch dabei ist, worauf sie warten und wie ihr letzter Agentenlauf steht.',
     'Das Gespräch bleibt außerhalb des Teamchats und endet, wenn du das Projekt verlässt.', 'Privater Chat derzeit nicht verfügbar. Prüfe Verbindung, Projektzugriff und Projektpause.', 'Anfragen in 24 Std.',
     'Verbindung unterbrochen. Das Gespräch erscheint wieder, sobald dein Zugriff geprüft ist.',
-    'Keine bestätigte Antwort erhalten. Deine Frage steht noch im Eingabefeld.'],
+    'Keine bestätigte Antwort erhalten.'],
   en: ['Only you', 'Choose agent', 'No card', 'What would you like to know?',
     'The chosen agent receives your question and up to six previous exchanges. For questions about the project it also receives the title, column, priority, area, planned date and completion date of up to 300 open cards. It also learns what they are waiting for and how their last agent run stands.',
     'This chat stays outside the team chat and ends when you leave the project.', 'Private chat is unavailable. Check your connection, project access and pauses.', 'requests in 24 h',
     'Connection lost. The conversation returns once your access is checked.',
-    'No confirmed answer arrived. Your question is still in the input field.'],
+    'No confirmed answer arrived.'],
   fr: ['Vous seul', 'Choisir un agent', 'Sans carte', 'Quelle est votre question ?',
     'L’agent choisi reçoit votre question et jusqu’à six échanges précédents. Pour les questions sur le projet s’ajoutent le titre, la colonne, la priorité, le domaine, l’échéance et la date de fin de 300 cartes ouvertes au maximum, ainsi que ce qu’elles attendent et l’état de leur dernière exécution d’agent.',
     'La discussion reste privée et se termine quand vous quittez le projet.', 'Discussion privée indisponible. Vérifiez la connexion, les droits et la pause du projet.', 'demandes en 24 h',
     'Connexion interrompue. La discussion revient dès que votre accès est vérifié.',
-    'Aucune réponse confirmée. Votre question est toujours dans le champ de saisie.'],
+    'Aucune réponse confirmée.'],
   'zh-CN': ['仅自己可见', '选择智能体', '不附带卡片', '想了解什么？',
     '所选智能体将收到你的问题和最近六轮问答。涉及项目的问题还会附带最多 300 张未归档卡片的标题、列、优先级、范围、计划日期和完成日期，以及它们在等待什么和最近一次智能体运行的状态。',
     '对话不会发布到团队，离开项目后结束。', '私聊暂不可用。请检查连接、项目权限和暂停状态。', '次请求（24 小时内）',
     '连接已中断。确认访问权限后，对话会重新显示。',
-    '未收到已确认的回答。你的问题仍在输入框中。'],
+    '未收到已确认的回答。'],
   ru: ['Только для вас', 'Выбрать агента', 'Без карточки', 'Что вы хотите узнать?',
     'Выбранный агент получит ваш вопрос и до шести предыдущих вопросов и ответов. К вопросам о проекте добавляются название, столбец, приоритет, область, срок и дата завершения не более 300 открытых карточек, а также то, чего они ожидают и чем закончился их последний запуск агента.',
     'Беседа не попадает в командный чат и завершается, когда вы покидаете проект.', 'Личный чат недоступен. Проверьте подключение, доступ и паузу проекта.', 'запросов за 24 часа',
     'Соединение прервано. Беседа вернётся, как только доступ будет проверен.',
-    'Подтверждённый ответ не получен. Ваш вопрос остался в поле ввода.'],
+    'Подтверждённый ответ не получен.'],
 } as const;
 
 /** Only when an answer could not cover every open card. */
@@ -62,14 +66,71 @@ const maxQuestion = 1200;
 export type QuestionForManager = { text: string; cardId?: string | null; send?: boolean };
 type Props = DeviceManagerScope & { projectName?: string; initialQuestion?: QuestionForManager; onPrivateWork: (busy: boolean) => void;
   onOpenCard?: (cardId: string) => void; onPlanApplied?: () => void;
+  /** Opens an editable team draft only. The team composer owns sending. */
+  onPrepareTeamPlan?: (text: string) => boolean;
   /** The conversation waits behind the other tabs or a closed chat. Its text needs a fresh check on return. */ active?: boolean };
 type Pair = { question: string; answer: string; agent: string; card?: string; finding?: PrivateChatFinding };
+type Outgoing = { question: string; agentId: string; ticket: string; cardId?: string; card?: string };
 
 export function CloudPrivateChat(props: Props) {
   return <Conversation key={JSON.stringify([props.workspaceId, props.projectId, props.memberId])} {...props} />;
 }
 
-function Conversation({ workspaceId, projectId, memberId, projectName, initialQuestion, onPrivateWork, onOpenCard, onPlanApplied, active = true }: Props) {
+/** No response, transcript, card or source enters the team draft. Only the person can put text in the preview. */
+function TeamPlanPreview({ question, prepare, scope }: { question: string; prepare: (text: string) => boolean; scope: DeviceManagerScope }) {
+  const phrase = privateChatText.useText();
+  const language = useUiLanguage();
+  const [goal, setGoal] = useState('');
+  const [open, show] = useState(false);
+  const [notice, setNotice] = useState<'checking' | 'changed' | 'readOnly'>();
+  const pending = useRef(false), live = useRef(false), handover = useRef(prepare);
+  useLayoutEffect(() => { handover.current = prepare; });
+  useLayoutEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+  const prefix = '@Manager ' + phrase('Bitte teile dieses Ziel in mehrere Karten auf. Zeig uns zuerst den Entwurf.') + '\n\n';
+  const limit = maxQuestion - prefix.length;
+  const privateText = (text: string) => containsPrivateProjectName(text) || /@|:\/\/|\bwww\.|\]\(|[\u0000-\u0008\u000b-\u001f\u007f]/iu.test(text);
+  const blocked = privateText(goal);
+  const checking = notice === 'checking';
+  const ready = !!goal.trim() && goal.length <= limit && !blocked;
+  async function openDraft() {
+    if (!ready || pending.current) return;
+    pending.current = true; setNotice('checking');
+    try {
+      // Check the reader before even passing the reviewed text to the other composer.
+      const { member, projects } = await window.studio.teamWorkspace(scope.workspaceId);
+      if (!live.current) return;
+      requireProjectMember(member, scope.workspaceId, scope.memberId);
+      const project = projects.find(row => row.id === scope.projectId);
+      if (!project || document.hidden) { setNotice('changed'); return; }
+      if (project.archived || !project.canEditDraft) { setNotice('readOnly'); return; }
+      setNotice(undefined);
+      if (handover.current(prefix + goal.trim())) { setGoal(''); show(false); }
+    } catch { if (live.current) setNotice('changed'); }
+    finally { pending.current = false; }
+  }
+  return <div className="cloud-plan-preview">
+    <button className="text-button" type="button" aria-expanded={open} disabled={checking} onClick={() => show(!open)}>
+      {phrase('Mit dem Team-Manager aufteilen')}</button>
+    {open && <>
+      <small>{phrase('Alle im Projekt sehen die Nachricht, wenn du sie im Teamchat sendest. Die private Antwort und ihre Quellen bleiben hier.')}</small>
+      <label>{phrase('Vorschau für den Teamchat')}
+        <span>{prefix.trimEnd()}</span>
+        <textarea rows={3} autoFocus disabled={checking} value={goal} maxLength={limit} placeholder={phrase('Was soll das Team planen?')}
+          onChange={event => setGoal(event.currentTarget.value)} />
+      </label>
+      {blocked && <small role="alert">{phrase('Entferne Links, Erwähnungen und private Angaben aus dem Ziel.')}</small>}
+      {!goal && question.length <= limit && !privateText(question) && <button className="text-button" type="button"
+        onClick={() => setGoal(question)}>{phrase('Meine letzte Frage einsetzen')}</button>}
+      <button type="button" className="secondary-button small" disabled={!ready || checking}
+        onClick={() => void openDraft()}>{phrase('Als Entwurf im Teamchat öffnen')}</button>
+      {checking && <small role="status">{teamManagerText[language].checkingAccess}</small>}
+      {(notice === 'changed' || notice === 'readOnly') && <small role="alert">
+        {notice === 'changed' ? projectChatText[language].accessChanged : teamPeopleText[language].needDraft}</small>}
+    </>}
+  </div>;
+}
+
+function Conversation({ workspaceId, projectId, memberId, projectName, initialQuestion, onPrivateWork, onOpenCard, onPlanApplied, onPrepareTeamPlan, active = true }: Props) {
   const language = useUiLanguage();
   const [privateLabel, choose, none, placeholder, context, privacy, unavailable, attempts, offline, unanswered] = copy[language];
   const t = teamManagerText[language], chat = projectChatText[language], replyText = managerReplyLabel(language);
@@ -77,6 +138,7 @@ function Conversation({ workspaceId, projectId, memberId, projectName, initialQu
   const scope = useMemo(() => ({ workspaceId, projectId, memberId }), [workspaceId, projectId, memberId]);
   const [view, setView] = useState<PrivateChatView>();
   const [question, setQuestion] = useState(initialQuestion?.text ?? '');
+  const [draftAgent, bindDraft] = useState<string>();
   const [cardId, setCardId] = useState(initialQuestion?.cardId ?? '');
   const [history, setHistory] = useState<Pair[]>([]);
   const [busy, setBusy] = useState<'open' | 'select' | 'ask' | 'stop'>();
@@ -94,17 +156,19 @@ function Conversation({ workspaceId, projectId, memberId, projectName, initialQu
   const offered = useRef(initialQuestion);
   // Editing or replacing a draft cancels the original submission, even if the same text returns.
   const pendingSend = useRef(initialQuestion?.send ? initialQuestion : undefined);
-  const followUpCard = useRef<string | undefined>(undefined);
+  const [outgoing, setOutgoing] = useState<Outgoing>();
+  const sending = useRef(false);
   const input = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const agent = view?.profiles.find(p => p.id === view.agentId);
   const card = view?.cards.find(c => c.id === cardId);
   const limit = !!view && view.attempts >= view.limit;
   const promptChoice = useManagerPromptChoice(question, JSON.stringify([agent?.id, cardId, view?.ticket]));
-  const mayAsk = active && !!agent && !busy && !paused && !limit && (!cardId || !!card);
+  const changedAgent = !!question.trim() && !!agent && !!draftAgent && agent.id !== draftAgent;
+  const mayAsk = active && !!agent && !busy && !paused && !limit && !changedAgent && (!cardId || !!card);
   const maySend = mayAsk && !!question.trim() && question.length <= maxQuestion;
   const promptScope = [workspaceId, projectId, memberId].every(id => id && id.trim() === id);
-  const held = !!question.trim() || !!history.length || busy === 'ask' || busy === 'stop';
+  const held = !!question.trim() || !!history.length || !!outgoing;
   const holds = useRef(held);
   holds.current = held;
   useLayoutEffect(() => { onPrivateWork(held); return () => onPrivateWork(false); }, [held, onPrivateWork]);
@@ -123,6 +187,7 @@ function Conversation({ workspaceId, projectId, memberId, projectName, initialQu
     void close();
     ticket.current = undefined;
     pendingSend.current = undefined;
+    sending.current = false; setOutgoing(undefined);
     setView(undefined); setHistory([]); setBusy(undefined); setPaused(undefined);
     if (failed(reason, codes.denied)) { setQuestion(''); setCardId(''); }
     unreached.current = failed(reason, codes.unavailable);
@@ -154,6 +219,7 @@ function Conversation({ workspaceId, projectId, memberId, projectName, initialQu
     const version = ++request.current;
     const started = visit.current;
     stopping.current = false; unreached.current = false;
+    if (command.action !== 'ask') setOutgoing(undefined);
     if (!again) { setBusy(command.action); setError(''); }
     try {
       const next = await window.studio.cloudPrivateChat(command);
@@ -171,22 +237,20 @@ function Conversation({ workspaceId, projectId, memberId, projectName, initialQu
       }
       const answer = next.answer;
       if (!answer || !agent) throw Error(codes.changed);
-      if (stopping.current) { setError(t.cancelled); return; }
-      setHistory(previous => [...previous, { question: command.question, answer, agent: agent.name, card: card?.title, finding: next.finding }]);
-      // An example was sent directly, so none of the draft belongs to that answer.
-      if (!question.trim()) return;
-      setQuestion(current => current.trimStart().startsWith(command.question)
-        ? current.trimStart().slice(command.question.length).trimStart() : current);
-      if (followUpCard.current !== undefined) setCardId(followUpCard.current);
+      if (stopping.current) { setError(t.cancelled); setQuestion(current => current || command.question); return; }
+      setOutgoing(undefined);
+      setHistory(previous => [...previous, { question: command.question, answer, agent: agent.name,
+        card: view?.cards.find(row => row.id === command.cardId)?.title, finding: next.finding }]);
     } catch (reason) {
       if (request.current !== version) return;
       if (!ticket.current || failed(reason, codes.denied, codes.stop, codes.cleanup)) { end(reason); return; }
       setBusy(undefined);
       setError(explain(reason, unanswered));
+      if (command.action === 'ask' && (command.cardId ?? '') === cardId) setQuestion(current => current || command.question);
       // The device may have ended this conversation. Unless the reason rules that out, check before showing it again.
       if (!failed(reason, codes.limit, codes.input, codes.timeout, codes.cancelled, codes.busy)) setPaused('checking');
       void check();
-    }
+    } finally { if (version === request.current && command.action === 'ask') sending.current = false; }
   }
   /** The original call still reports whether its process really ended. */
   function stop() {
@@ -223,25 +287,29 @@ function Conversation({ workspaceId, projectId, memberId, projectName, initialQu
     if (text) setQuestion(own => own.trim() ? own.trimEnd() + '\n\n' + text : text);
     const target = subject === undefined && !initialQuestion.send ? cardId : subject ?? '';
     const answering = busy === 'ask' || busy === 'stop';
-    if (question.trim()) {
-      // Only a successful answer removes the first question and leaves this draft on its own.
-      if (answering && text) followUpCard.current ??= target;
-      return;
-    }
+    if (question.trim()) return;
     // Keep an unavailable card selected so its question cannot silently become a project question.
     setCardId(target);
     if (initialQuestion.send && !answering) pendingSend.current = initialQuestion;
   }, [initialQuestion]);
   function editQuestion(text: string) {
     pendingSend.current = undefined;
+    if (!text.trim()) bindDraft(undefined);
     setQuestion(text);
   }
-  function ask(text = question.trim()) {
-    if (!mayAsk || !text || text.length > maxQuestion || !view || !agent) return;
+  function ask(text = question.trim(), retry?: Outgoing) {
+    if (!mayAsk || sending.current || !text || text.length > maxQuestion || !view || !agent) return;
+    if (retry && (retry.ticket !== view.ticket || retry.agentId !== agent.id)) return;
+    const target = retry ? retry.cardId : card?.id;
+    const title = view.cards.find(row => row.id === target)?.title;
+    if (target && !title) return;
+    sending.current = true;
     pendingSend.current = undefined;
-    followUpCard.current = undefined;
+    setOutgoing({ question: text, agentId: agent.id, ticket: view.ticket, cardId: target, card: title });
+    if (!retry || question.trim() === text && cardId === (target ?? '')) { setQuestion(''); bindDraft(undefined); }
+    input.current?.focus({ preventScroll: true });
     void send({ ...scope, action: 'ask', ticket: view.ticket, agentId: agent.id, question: text,
-      ...(card && { cardId: card.id }), confirmed: true, language });
+      ...(target && { cardId: target }), confirmed: true, language });
   }
   // The question was already sent elsewhere. It only waited for the access check, and it goes out once.
   useEffect(() => {
@@ -265,12 +333,13 @@ function Conversation({ workspaceId, projectId, memberId, projectName, initialQu
         : <small>{replyText('organizeAdmin')}</small>)}
     </>;
   }
-  const started = !!history.length || busy === 'ask' || busy === 'stop';
+  const started = !!history.length || !!outgoing;
   return <section className="cloud-private-chat" aria-label={privateLabel}>
     <header>
       {view && <select aria-label={choose} title={phrase('Agent für deine Fragen')} value={agent?.id ?? ''} disabled={!!busy || !!paused || !view.profiles.length}
         onChange={event => {
           if (history.length && !window.confirm(managerEntry[language].change)) return;
+          if (agent && question.trim()) { pendingSend.current = undefined; bindDraft(previous => previous ?? agent.id); }
           void send({ ...scope, action: 'select', ticket: view.ticket, agentId: event.currentTarget.value });
         }}>
         <option value="" disabled>{choose}</option>
@@ -293,17 +362,28 @@ function Conversation({ workspaceId, projectId, memberId, projectName, initialQu
         <strong>{chat.you}{pair.card && <> · <bdi>{pair.card}</bdi></>}</strong><p dir="auto">{pair.question}</p>
         <strong><bdi>{pair.agent}</bdi></strong><p dir="auto"><ModelAnswerText text={pair.answer} /></p>
         {pair.finding && evidence(pair.finding, i === history.length - 1)}
+        {active && !busy && !outgoing && onPrepareTeamPlan && i === history.length - 1 && asksToSplit(pair.question)
+          && <TeamPlanPreview scope={scope} question={pair.question} prepare={onPrepareTeamPlan} />}
       </div>)}
-      {busy && <p role="status">{busy === 'open' ? t.checkingAccess : busy === 'ask' ? t.answering : t.loading}</p>}
-      {error && <p role="alert">{error}{!view && <> <button type="button" className="text-button" disabled={!!busy}
+      {!paused && outgoing && <div className="cloud-private-pair">
+        <strong>{chat.you}{outgoing.card && <> · <bdi>{outgoing.card}</bdi></>}</strong><p dir="auto">{outgoing.question}</p>
+        {busy === 'stop' ? <small role="status">{t.stopping}</small> :
+          <QuestionStatus error={error} onRetry={() => ask(outgoing.question, outgoing)}
+            disabled={!mayAsk || view?.ticket !== outgoing.ticket || agent?.id !== outgoing.agentId || !!outgoing.cardId && !view?.cards.some(row => row.id === outgoing.cardId)} />}
+      </div>}
+      {busy && !outgoing && <p role="status">{busy === 'open' ? t.checkingAccess : t.loading}</p>}
+      {error && !outgoing && <p role="alert">{error}{!view && <> <button type="button" className="text-button" disabled={!!busy}
         onClick={() => void open()}>{chat.retry}</button></>}</p>}
     </div>
     {view && <div className="cloud-private-compose">
       {!view.profiles.length && <MemberAgentProfile forManager disabled={!!busy} onSaved={() => void open()} />}
       {!paused && <ManagerGap agentId={agent?.id ?? view.missingAgentId} usable={view.profiles.map(profile => profile.id)}
         disabled={!!busy} onChanged={() => void open()} />}
+      {!paused && changedAgent && <p role="alert">{chat.checkRecipient}{' '}
+        <button type="button" className="text-button" disabled={!!busy} onClick={() => { bindDraft(agent?.id); input.current?.focus(); }}>{chat.confirmRecipient}</button>
+      </p>}
       <textarea id="cloud-private-message" ref={input} rows={3} value={question} maxLength={maxQuestion}
-        disabled={!!busy} aria-label={privateLabel} placeholder={placeholder} onChange={event => editQuestion(event.currentTarget.value)}
+        disabled={busy === 'open' || busy === 'select'} aria-label={privateLabel} placeholder={placeholder} onChange={event => editQuestion(event.currentTarget.value)}
         onKeyDown={event => {
           if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
           event.preventDefault(); event.stopPropagation();

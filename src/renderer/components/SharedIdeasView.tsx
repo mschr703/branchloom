@@ -79,10 +79,6 @@ function TeamIdeas({ workspaceId, projectId, onOpenAgents, onOpenWhiteboard, onO
     if (questions.size >= 24) questions.delete(questions.keys().next().value!);
     if (text) questions.set(key, text);
   }
-  async function send() {
-    if (busy || !message.trim()) return;
-    if (await chat.ask(message)) remember('');
-  }
   async function propose(item: FeatureRequest & { savedId: string }) {
     if (busy || !access.propose) return;
     setBusy(true); setProblem(false);
@@ -143,8 +139,8 @@ function TeamIdeas({ workspaceId, projectId, onOpenAgents, onOpenWhiteboard, onO
       t.readOnly}</p>
     <BrainstormConversation chat={chat} busy={busy} onOpen={onOpenWhiteboard} canSave={access.writable}
       canPlan={access.plan} onPropose={access.propose ? item => void propose(item) : undefined}>
-      {agents ? <IdeaComposer agents={agents} scope={{ role: 'ideas', projectId, team }} value={message} limit={BRAINSTORM_QUESTION} label={t.message}
-        placeholder={t.brainstorm} send={t.askPrivate} busy={busy} onChange={remember} onAsk={send} onOpenAgents={onOpenAgents} />
+      {agents ? <IdeaComposer key={chat.conversation} agents={agents} scope={{ role: 'ideas', projectId, team }} value={message} limit={BRAINSTORM_QUESTION} label={t.message}
+        placeholder={t.brainstorm} send={t.askPrivate} busy={busy} onChange={remember} onSend={chat.ask} continues={!!chat.rounds.length} onOpenAgents={onOpenAgents} />
         : <p role="status">{agents === null ? t.agentError : t.loadingAgents}</p>}
     </BrainstormConversation>
     {problem && <p role="alert">{t.missing}</p>}

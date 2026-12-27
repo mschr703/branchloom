@@ -20,3 +20,10 @@
 .card-split-preview li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 5px 10px; padding: 5px 0; border-bottom: 1px solid var(--border); }
 .card-split-preview li > div { min-width: 0; overflow-wrap: anywhere; }
 .card-split-preview small, .card-split-preview p { color: var(--muted); margin: 0; }
+.project-chat-draft .card-split :is(.card-split-editor, .card-split-drafts, li, label) { min-width: 0; }
+.project-chat-draft .card-split-drafts li { padding: 12px 0 0; border: 0; border-top: 1px solid var(--border); border-radius: 0; background: none; }
+.project-chat-draft .card-split :is(label, .card-split-draft-title, .card-split-preview) { font-size: 13px; overflow-wrap: anywhere; }
+.project-chat-draft .card-split-preview p { white-space: pre-wrap; }
+@media (max-width: 600px) {
+  .project-chat-draft .card-split :is(button, input, select) { min-height: 44px; }
+}

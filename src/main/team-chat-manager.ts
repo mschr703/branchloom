@@ -21,6 +21,9 @@ import type { AgentPreset } from '../shared/types';
 import { checkedClaim, privateBoard } from './cloud-private-chat';
 import { meantDecisions, teamDecisionContext } from './chat-decisions';
 import { correctionFor } from './manager-prompt';
+import { cardReferences } from './chat-card-split';
+import { asksToSplit } from '../shared/chat-split-request';
+import { TEAM_MESSAGE_LIMIT } from '../shared/team-message';
 import type { CollaborativeTeamBoard, TeamRemoteClient } from './team-remote-client';
 import type { StudioStore } from './store';
 import { linkTeamCards } from './team-card-order';
@@ -427,8 +430,12 @@ export class TeamChatManager {
       const before = page.messages.slice(0, page.messages.findIndex(message => message.id === asked[0]!.id));
       const earlier = before.slice(-EARLIER_LINES).flatMap(message => line(message) ?? []);
       const question = fresh.map(item => item.text).join('\n');
+      const splitting = fresh.some(item => asksToSplit(item.text));
+      const parents = splitting ? cardReferences(question) : [];
       const goals = this.goals.list(row.scope), spoken = answerLanguage(row.language);
-      const context = privateBoard(board, question, goals.flatMap(({ goal }) => goal.reachedAt ? [] : [...goal.cards, ...goal.draft?.parts ?? []].flatMap(card => card.cardId ?? []))), view = chatGoalView(goals, board, context);
+      const requested = board.cards.filter(card => parents.some(prefix => card.id.startsWith(prefix))).map(card => card.id);
+      const context = privateBoard(board, question, [...requested, ...goals.flatMap(({ goal }) => goal.reachedAt ? [] : [...goal.cards, ...goal.draft?.parts ?? []].flatMap(card => card.cardId ?? []))]), view = chatGoalView(goals, board, context);
+      const named = parents.map(prefix => [...context.hits].flatMap(([id, hit]) => hit.cardId?.startsWith(prefix) ? [id] : []));
       const language = (row.language ?? undefined) as ProjectChatInput['language'];
       const asking = askingCards(page.messages, context), over = (state: 'succeeded' | 'failed') => endedCards(board, context, state).filter(number => !asking.includes(number));
       // The reply is there for everyone, so it must not rest on rules that somebody in the chat may not read.
@@ -436,22 +443,34 @@ export class TeamChatManager {
       const keeps = members.some(member => member.id === scope.memberId && member.role === 'owner'), learns = rules !== null && keeps;
       const decided = teamDecisionContext(decisions, [question, ...earlier.slice(-2).map(item => item.text)]);
       const prompt = chatTurnPrompt({ board: context, ended: over('succeeded'), failed: over('failed'), asking, earlier, language, fresh: fresh.map(({ message: _, ...rest }) => rest),
-        rules: open.map(({ body }) => body), learns, decided, keeps, goals: view });
+        rules: open.map(({ body }) => body), learns, decided, keeps, goals: view })
+        + (splitting ? '\n\nFor a split, only propose a goal or ask a question. Never create cards now. Cards matching each number in the request, in order: ' + JSON.stringify(named) : '');
       const started = this.store.db.prepare('INSERT INTO team_chat_turns(scope, started_at) VALUES (?, ?)').run(row.scope, this.now()).lastInsertRowid as number;
       this.store.db.prepare('DELETE FROM team_chat_turns WHERE started_at < ? AND plan IS NULL').run(this.now() - 2 * DAY);
 
       const claim = (turn: ChatTurn) => checkedClaim({ answer: turn.reply, basis: turn.basis, citedCards: turn.citedCards, organizeGoal: '', openCards: [] }, context, false, language, false, decided);
-      const goalOf = (turn: ChatTurn) => readChatGoal(turn, view, context, board, spoken, id => fresh.some(item => item.id === id && item.mayAddCards));
+      const goalOf = (turn: ChatTurn): ReturnType<typeof readChatGoal> => {
+        // A request for a division is never permission to apply it, even from an owner.
+        if (splitting && (turn.newCards.length || turn.goal && turn.goal.action !== 'propose'))
+          return { problem: 'tried to apply a split before the team saw its draft. Use goalAction propose with newCards empty or ask for details' };
+        const result = readChatGoal(turn, view, context, board, spoken, id => fresh.some(item => item.id === id && item.mayAddCards));
+        if (splitting && result.wish?.proposal) {
+          if (result.wish.proposal.parts.filter(part => !part.cardId).length < 2) return { problem: 'gave fewer than two new cards for a split' };
+          if (named.some(matches => matches.length !== 1 || !turn.citedCards.includes(matches[0]!)))
+            return { problem: 'did not cite the exact source card of the split. Ask for its title if unclear' };
+        }
+        return result;
+      };
       const turn = await this.device.ask(scope, agent, async () => (await this.device.lead(scope)).proof === proof, async ask => {
         const first = await ask(prompt);
         // Announcing new cards needs no source, they are the news.
-        const problem = first.reply && (first.goal ? goalOf(first).problem : !first.newCards.length && claim(first).problem);
+        const problem = first.reply && (goalOf(first).problem || !first.goal && !first.newCards.length && claim(first).problem);
         return problem ? ask(prompt + correctionFor(problem, JSON.stringify(first))) : first;
       });
       if (!turn || (await this.device.lead(scope)).proof !== proof) throw Error(errors.changed);
       if (!turn.reply) { read(); this.settled(row.scope); return; }
       const { wish } = goalOf(turn);
-      if (turn.goal && !wish) throw Error(errors.invalidAnswer);
+      if ((turn.goal || splitting && turn.newCards.length) && !wish) throw Error(errors.invalidAnswer);
       // A yes counts for the draft that stood above it, not for one that was posted in the meantime.
       const early = wish?.action === 'create' && draftPlace(page.messages, goals, wish.goal!.id) > page.messages.findIndex(({ id }) => id === fresh.find(item => item.id === turn.goal!.from)?.message.id);
       const checked = claim(turn), answer = (turn.newCards.length || wish) && checked.finding.unproven ? turn.reply : checked.answer;
@@ -463,7 +482,7 @@ export class TeamChatManager {
       const waiting = fresh.filter(item => item.message.authorId !== scope.memberId && isManagerQuestion(item.message.body) && item.message.managerAnswerId === null).at(-1);
       const plan: Plan = { agent: nameOf(agent), reply: answer, mutationId: commandId(scope.projectId, last.id, 'reply'),
         cards: wanted.map((card, index) => ({ mutationId: commandId(scope.projectId, last.id, 'card', index), columnId: columnId!, title: card.title, description: card.description })),
-        ...(turn.choices && { choices: turn.choices }), cited: (wish ? [] : checked.finding.cards).slice(0, MAX_POST_CARDS).map(({ id, title }) => ({ id, title })), question: waiting?.message.id ?? null, ...(grant && { grant }) };
+        ...(turn.choices && { choices: turn.choices }), cited: (wish && !splitting ? [] : checked.finding.cards).slice(0, MAX_POST_CARDS).map(({ id, title }) => ({ id, title })), question: waiting?.message.id ?? null, ...(grant && { grant }) };
       // From here on the answer belongs to these messages, whatever happens to this device.
       const claimed = this.store.db.transaction(() => {
         if (!read()) return false;
@@ -572,9 +591,12 @@ export class TeamChatManager {
     return true;
   }
 
-  private words(scope: DeviceManagerScope, { reply, cards, cited, goal, choices = [] }: Plan): string {
+  private words(scope: DeviceManagerScope, { agent, reply, cards, cited, goal, choices = [] }: Plan): string {
     const made = cards.flatMap(card => card.cardId ? [{ id: card.cardId, title: card.title, key: card.key }] : []);
-    if (goal?.show) return withGoalDraft(reply, goal, goal.show);
+    if (goal?.show) {
+      const draft = withGoalDraft(reply, goal, goal.show), linked = withCards(draft, cited);
+      return managerPost(agent, linked, true).length <= TEAM_MESSAGE_LIMIT ? linked : draft;
+    }
     if (!goal?.step) return withCards(withChoices(reply, choices), [...made, ...cited]);
     if (goal.step !== 'made') return withGoalStep(reply, goal, goal.step);
     const refusedTitles = cards.flatMap(card => card.refused ? [card.title] : []), language = answerLanguage(this.row(scope)?.language);

@@ -75,10 +75,12 @@ it.each(['stays', 'goes elsewhere'])('returns to the field after the answer only
   let answer!: (value: object) => void;
   api({ brainstormIdeas: () => new Promise(resolve => { answer = resolve; }) });
   await local([two]);
-  // A browser takes the focus from a locked field. jsdom does not, so nothing has the focus from the start.
   await type('What next?');
   await enter();
-  expect(field().disabled).toBe(true);
+  expect(field().disabled).toBe(false);
+  expect(field().value).toBe('');
+  expect(at('.idea-outgoing')!.textContent).toContain('What next?');
+  expect(send().disabled).toBe(true);
   const search = at<HTMLInputElement>('.ideas-search-label input')!;
   if (where !== 'stays') search.focus();
   await act(async () => answer({ reply: 'Sure.', features: [] }));
@@ -93,6 +95,63 @@ it('closes the small window of the agent as soon as the question is on its way',
   expect(at('.project-agent-picker')).not.toBeNull();
   await enter();
   expect(at('.project-agent-picker')).toBeNull();
+});
+
+it.each(['brainstorm', 'note', 'team'])('keeps new typing while a %s message fails and is retried in place', async mode => {
+  const pending = Promise.withResolvers<never>();
+  const request = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValueOnce({ reply: 'All set.', features: [] });
+  api({
+    teamWorkspace: async () => ({ member: { workspaceId: 'retry-team', id: 'm' }, projects: [{ id: projectId, canEditDraft: true }] }),
+    agents: async () => [two], brainstormIdeas: request, discussIdea: request,
+  });
+  if (mode === 'team') await act(async () => root.render(<SharedIdeasView workspaceId="retry-team" projectId={projectId} />));
+  else await local([two]);
+  if (mode === 'note') await click('.ideas-note-open');
+  await type('Which seeds?');
+  await act(async () => { field().form!.requestSubmit(); field().form!.requestSubmit(); });
+  expect(at('.idea-outgoing .idea-question')?.textContent).toContain('Which seeds?');
+  expect(field().value).toBe('');
+  expect(field().disabled).toBe(false);
+  await type('Which seeds? And how many?');
+  await enter();
+  expect(request).toHaveBeenCalledOnce();
+  await act(async () => pending.reject(Error('offline')));
+  expect(field().value).toBe('Which seeds? And how many?');
+  await click('.idea-outgoing [role=alert] button');
+  expect(request.mock.calls[1]![0]).toEqual(request.mock.calls[0]![0]);
+  expect(field().value).toBe('Which seeds? And how many?');
+  expect(at('.idea-outgoing')).toBeNull();
+  expect(host.textContent).toContain('All set.');
+});
+
+it('waits for the offered agent and keeps a second message separate even before the choice is stored', async () => {
+  const choice = Promise.withResolvers<unknown>();
+  const studio = api({ saveConversationAgent: () => choice.promise });
+  await local([two]);
+  await type('One');
+  await enter();
+  expect(at('.idea-outgoing .idea-question')?.textContent).toContain('One');
+  await type('Two');
+  await act(async () => choice.resolve({ settings: { agentId: 'two' }, workflowId: null, overrideId: 'two' }));
+  expect(studio.brainstormIdeas).toHaveBeenCalledOnce();
+  expect(field().value).toBe('Two');
+});
+
+it('does not send a draft or retry a failed question after the recipient changes', async () => {
+  const request = vi.fn().mockRejectedValueOnce(Error('offline'));
+  api({ brainstormIdeas: request });
+  await local([one, two]);
+  await type('Just for you');
+  await enter();
+  await click('.ideas-ask .project-agent-trigger');
+  const picker = at('.project-agent-picker')!, select = picker.querySelector('select')!;
+  await act(async () => { select.value = 'one'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+  await act(async () => picker.querySelector<HTMLButtonElement>('.secondary-button')!.click());
+  expect(send().disabled).toBe(true);
+  expect(at<HTMLButtonElement>('.idea-outgoing button')!.disabled).toBe(true);
+  await enter();
+  expect(request).toHaveBeenCalledOnce();
+  expect(field().value).toBe('Just for you');
 });
 
 it('sends nothing when the choice cannot be stored, and keeps the question', async () => {

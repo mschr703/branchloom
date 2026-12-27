@@ -1,0 +1,4 @@
+/** A split is a request for a draft, even when the author may add cards directly. */
+const splitVerb = /(?<!\p{L})(?:auf(?:zu|ge)?teil\p{L}*|(?:auf)?splitt?\p{L}*|zerleg\p{L}*|unterteil\p{L}*|teilkarten|teil(?:e|st|t|en)?[^\n]{0,240}\bauf|break .{0,80}down|découp\p{L}*|divise\p{L}*|разб\p{L}* (?:на |карточ\p{L}*)|раздел\p{L}*)(?!\p{L})|拆分|分成/iu;
+const separateCards = /(?<!\p{L})(?:(?:mehrere|einzelne|getrennte|separate|je eine|mehrere kleine|(?:daraus|in|als) (?:zwei|drei|[2-9])) (?:karten?|aufgaben)|(?:je|pro) (?:idee|thema|punkt) eine (?:karte|aufgabe)|(?:separate|multiple|several|individual) (?:cards|tasks)|(?:one|a) card (?:for each|per) (?:idea|topic)|plusieurs cartes)(?!\p{L})|多张卡片/iu;
+export const asksToSplit = (text: string): boolean => splitVerb.test(text) || separateCards.test(text);

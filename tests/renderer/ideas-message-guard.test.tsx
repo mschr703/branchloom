@@ -72,7 +72,7 @@ it('retains a single idea question when opening another saved note is declined',
     confirm.mockReturnValue(true);
     await act(async () => { note('Second idea').click(); });
     expect(flow.host.querySelector<HTMLTextAreaElement>('.ideas-note-field textarea')?.value).toBe('Second idea body');
-    expect(message.value).toBe('');
+    expect(flow.host.querySelector<HTMLTextAreaElement>('.ideas-ask textarea')!.value).toBe('');
   } finally { await finish(flow); }
 });
 

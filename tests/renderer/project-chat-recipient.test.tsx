@@ -272,18 +272,97 @@ it('names the profile as the origin of an inherited model and never calls a CLI 
   expect(open.host.querySelector('.project-chat-destination')?.textContent).toBe('Empfänger · Fritz · Codex · CLI-Standard');
 });
 
-it('gives the field back once the answer is there, so that the next question can follow right away', async () => {
+it('keeps the composer available for the next question and focuses it if nothing else took focus', async () => {
   const chat = await setup();
   await act(async () => chat.field.focus());
   await chat.type('Was ist dran?');
   let done: ((value: unknown) => void) | undefined;
   chat.api.discussProject.mockImplementationOnce(() => new Promise(resolve => { done = resolve; }) as never);
   await act(async () => { chat.field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
-  expect(chat.field.disabled).toBe(true);
-  // A browser takes the focus from a field that is locked. The test environment leaves it there.
+  expect(chat.field.disabled).toBe(false);
+  expect(chat.field.value).toBe('');
+  expect(chat.host.querySelector('.project-chat-outgoing p')?.textContent).toBe('Was ist dran?');
   await act(async () => { const other = document.body.appendChild(document.createElement('button')); other.focus(); other.remove(); });
   expect(document.activeElement).toBe(document.body);
   await act(async () => { done!({ answer: 'Die Räder.', sources: [], suggestion: null, index: { indexedAt: null } }); });
   expect(chat.host.textContent).toContain('Die Räder.');
   expect(document.activeElement).toBe(chat.field);
+});
+
+it('echoes once before IPC resolves and never erases a follow-up during history saving', async () => {
+  const { api, field, host, type, button } = await setup();
+  const answer = Promise.withResolvers<Awaited<ReturnType<typeof api.discussProject>>>(), saved = Promise.withResolvers<{ id: string }>();
+  api.discussProject.mockReturnValueOnce(answer.promise);
+  api.saveProjectChatThread.mockReturnValueOnce(saved.promise);
+  await type('Hallo!');
+  await act(async () => { field.form!.requestSubmit(); field.form!.requestSubmit(); });
+  expect(host.querySelectorAll('.project-chat-turn.user')).toHaveLength(1);
+  expect(host.querySelector('.project-chat-outgoing [role=status]')?.textContent).toBe('Warte auf Antwort …');
+  expect(host.textContent).not.toContain('Prüfe Quellen');
+  expect(field.value).toBe('');
+  await type('Hallo! Und jetzt?');
+  await enter(field);
+  expect(api.discussProject).toHaveBeenCalledOnce();
+  await act(async () => answer.resolve({ answer: 'Guten Tag!', sources: [], suggestion: null, index: { indexedAt: null } }));
+  expect(host.querySelectorAll('.project-chat-turn.user')).toHaveLength(1);
+  expect(host.querySelector('.project-chat-outgoing')).toBeNull();
+  expect(field.disabled).toBe(false);
+  expect(button('.chat-send').disabled).toBe(true);
+  await type('Ein weiterer Satz.');
+  await act(async () => saved.resolve({ id: 'one' }));
+  expect(field.value).toBe('Ein weiterer Satz.');
+  expect(api.saveProjectChatThread.mock.calls[0]![0].turns.map(turn => turn.text)).toEqual(['Hallo!', 'Guten Tag!']);
+  await enter(field);
+  expect(api.discussProject.mock.calls[1]![0].turns.map(turn => turn.text)).toEqual(['Hallo!', 'Guten Tag!', 'Ein weiterer Satz.']);
+});
+
+it('retries the failed run question alone and keeps an unrelated follow-up out of it', async () => {
+  const { api, field, host, type, click } = await setup(undefined, { props: fromFeed });
+  const answer = Promise.withResolvers<never>();
+  api.discussProject.mockReturnValueOnce(answer.promise);
+  await enter(field);
+  await type('Meine nächste Nachricht');
+  await act(async () => answer.reject(Error('offline')));
+  expect(host.querySelector('.project-chat-outgoing [role=alert]')?.textContent).toContain('offline');
+  expect(api.saveProjectChatThread).not.toHaveBeenCalled();
+  await click('.project-chat-outgoing button');
+  expect(api.discussProject.mock.calls[1]![0]).toEqual(api.discussProject.mock.calls[0]![0]);
+  expect(api.saveProjectChatThread).toHaveBeenCalledOnce();
+  expect(field.value).toBe('Meine nächste Nachricht');
+  await enter(field);
+  expect(api.discussProject.mock.calls[2]![0]).not.toHaveProperty('run');
+});
+
+it('does not retry a failed question with another recipient, even when the next draft is approved', async () => {
+  const { api, field, type, change, button, click } = await setup();
+  const answer = Promise.withResolvers<never>();
+  api.discussProject.mockReturnValueOnce(answer.promise);
+  await type('For Fritz only');
+  await enter(field);
+  await type('Second draft');
+  change();
+  await act(async () => answer.reject(Error(recipientChanged)));
+  expect(field.value).toBe('Second draft');
+  expect(button('.chat-send').disabled).toBe(true);
+  await click('.project-chat-destination button');
+  expect(button('.project-chat-outgoing button').disabled).toBe(true);
+  await click('.project-chat-outgoing button');
+  expect(api.discussProject).toHaveBeenCalledOnce();
+  await enter(field);
+  expect(api.discussProject.mock.calls[1]![0]).toMatchObject({ recipientKey: second.key, turns: [{ role: 'user', text: 'Second draft' }] });
+});
+
+it('keeps a failed idea discussion on its own route and never consumes the new project message', async () => {
+  const { api, field, type, click } = await setup();
+  const answer = Promise.withResolvers<never>();
+  api.discussIdea.mockReturnValueOnce(answer.promise);
+  await type('Meine Idee');
+  await click('.chat-discuss');
+  await type('Neue Frage');
+  await enter(field);
+  await act(async () => answer.reject(Error('offline')));
+  await click('.project-chat-outgoing button');
+  expect(api.discussIdea.mock.calls[1]![0]).toEqual(api.discussIdea.mock.calls[0]![0]);
+  expect(api.discussProject).not.toHaveBeenCalled();
+  expect(field.value).toBe('Neue Frage');
 });

@@ -1,5 +1,6 @@
 import type { AdviceProgram } from './advice';
 import type { CardChange } from './card-change';
+import type { CardSplitDraftItem } from './card-split';
 import type { DraftQuestion } from './card-questions';
 import type { ChatSketch } from './chat-sketch';
 import type { DecisionDraft } from './decisions';
@@ -20,6 +21,12 @@ export const recipientChanged = 'PROJECT_CHAT_RECIPIENT_CHANGED';
 /** What an answer rests on. `talk` is ordinary conversation, `missing` says in the agent's own words what the project does not tell. */
 export const projectChatBases = ['project', 'general', 'talk', 'missing'] as const;
 export type ProjectChatBasis = typeof projectChatBases[number];
+/** The original is never rewritten. The editor sends this draft back for corrections. */
+export interface ChatCardSplitDraft {
+  cardId: string;
+  updatedAt: string;
+  items: CardSplitDraftItem[];
+}
 export interface ProjectChatInput {
   projectId: string; turns: (DraftTurn & { basis?: ProjectChatBasis })[]; run?: ProjectChatRun;
   recipientKey?: string;
@@ -28,11 +35,15 @@ export interface ProjectChatInput {
   sketch?: ChatSketch & { title: string };
   /** The change to a card that the person has not saved yet. */
   change?: CardChange & { body: string };
+  /** Card from which the person opened the manager, or just created here. */
+  focusCardId?: string;
+  split?: ChatCardSplitDraft;
+  taskDraft?: Pick<ProjectChatSuggestion, 'title' | 'body' | 'steps' | 'questions'>;
   /** The goal whose draft is open in this conversation, or the one the question is about. */
   goalId?: string;
 }
 export interface ProjectChatSuggestion {
-  kind: 'task' | 'canvas' | 'change' | 'goal';
+  kind: 'task' | 'canvas' | 'change' | 'goal' | 'split';
   title: string;
   body: string;
   steps: string[];
@@ -40,6 +51,7 @@ export interface ProjectChatSuggestion {
   questions?: DraftQuestion[];
   /** For kind `change`. `title` names the card that was most likely meant and `body` is the new text. */
   change?: CardChange;
+  split?: ChatCardSplitDraft;
   /** Several connected boxes. `steps` names them again for a place that takes only one note. */
   sketch?: ChatSketch;
   /** For kind `goal`. `steps` names its cards. */

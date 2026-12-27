@@ -96,6 +96,36 @@ it('answers a goal with a draft that everybody sees, and creates nothing yet', a
   expect(f.drafts()).toMatchObject([{ id: goal.id, draft: 1, parts: [{ description: 'Zeiten im Kalender auf der Seite. Mehr nicht.', points: ['Zeiten im Kalender klappt.'] }, {}, {}] }]);
 });
 
+it('requires a draft for a split even from an admin and cites the original without sending its description', async () => {
+  const f = fixture(), parent = { id: randomUUID(), title: 'Terminseite', description: 'Private booking details', columnId: f.columns[0]!.id, revision: 1 };
+  f.board.cards.push(parent);
+  await f.on();
+  f.say(f.admin, 'Teile die Karte #' + parent.id.slice(0, 8) + ' auf. Freie Zeiten anzeigen, buchen und Buchungen auflisten.');
+  f.answers(raw('Angelegt', { newCards: [{ from: 'N1', title: 'Alles zusammen', description: 'Buchungen' }] }),
+    booking({ basis: 'project', citedCards: ['C1'] }));
+  await f.look();
+  expect(f.model.mock.lastCall![2]).toContain('before the team saw its draft');
+  expect(f.model.mock.lastCall![2]).not.toContain(parent.description);
+  expect(f.posts().at(-1)).toMatchObject({ goal: { draft: 1, parts: [{}, {}, {}] }, cards: [{ id: parent.id.slice(0, 8), title: parent.title }] });
+  expect(f.remote.createCard).not.toHaveBeenCalled();
+  expect(f.board.cards).toEqual([parent]);
+});
+
+it('lets a member propose a division but only an admin or owner may approve it', async () => {
+  const f = fixture();
+  await f.on();
+  f.say(f.member, 'Teile die Terminbuchung in mehrere Karten auf.');
+  f.answers(booking());
+  await f.look();
+  const draft = f.posts().at(-1)!.goal!;
+  f.say(f.member, goalAgreement(draft));
+  await f.look();
+  expect(f.remote.createCard).not.toHaveBeenCalled();
+  f.say(f.admin, goalAgreement(draft));
+  await f.look();
+  expect(f.board.cards).toHaveLength(3);
+});
+
 it('creates the cards in their order after a click, without asking the agent again', async () => {
   const f = fixture(), goal = await f.propose();
   f.model.mockClear();

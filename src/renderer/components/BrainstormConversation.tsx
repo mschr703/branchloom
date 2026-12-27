@@ -34,7 +34,7 @@ function transcript(rounds: Exchange[], question: string): DraftTurn[] {
 }
 
 export function useBrainstorm(scope: Scope, setBusy: (busy: boolean) => void, save: Save) {
-  const t = ideasCopy[useUiLanguage()];
+  const language = useUiLanguage(), t = ideasCopy[language];
   const key = keyOf(scope);
   const [, repaint] = useState(0);
   const [failure, setFailure] = useState<{ key: string; message: string }>();
@@ -60,18 +60,18 @@ export function useBrainstorm(scope: Scope, setBusy: (busy: boolean) => void, sa
     update({ ...current, rounds: current.rounds.map(round => ({ ...round, features: round.features.map(existing => existing.id === item.id ? item : existing) })) });
   }
   async function ask(question: string) {
+    if (pending.current) return;
     const request = ++generation.current;
     pending.current = true;
     setBusy(true); setFailure(undefined);
     try {
       const result: BrainstormReply = await window.studio.brainstormIdeas({ ...scope, includeProject: current.includeProject,
         turns: transcript(current.rounds, question.trim()) });
-      if (request !== generation.current) return false;
+      if (request !== generation.current) return;
       const round = { question: question.trim(), reply: result.reply,
         features: result.features.map(item => ({ ...item, id: crypto.randomUUID() })) };
       update({ ...current, rounds: [...current.rounds, round].slice(-6) });
-      return true;
-    } catch (reason) { if (request === generation.current) setFailure({ key, message: messageOf(reason) }); return false; }
+    } catch (reason) { if (request === generation.current) return shownFailure(language, messageOf(reason)); }
     finally { if (request === generation.current) { pending.current = false; setBusy(false); } }
   }
   async function accept(item: FeatureDraft) {
@@ -85,7 +85,7 @@ export function useBrainstorm(scope: Scope, setBusy: (busy: boolean) => void, sa
     } catch (reason) { if (request === generation.current) setFailure({ key, message: messageOf(reason) }); }
     finally { if (request === generation.current) { pending.current = false; setBusy(false); } }
   }
-  return { ...current, ask, accept, changeFeature, team: Boolean(scope.team),
+  return { ...current, ask, accept, changeFeature, team: Boolean(scope.team), conversation: key + ':' + current.includeProject,
     scope: { projectId: scope.projectId, team: scope.team },
     error: failure?.key === key ? failure.message : '',
     reset: () => { if (window.confirm(t.discardChat)) { invalidate(); update(blank()); setFailure(undefined); } },

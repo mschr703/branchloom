@@ -9,7 +9,8 @@ import { UiLanguageContext } from '../../src/renderer/ui-language';
 import type { PrivateChatRequest, PrivateChatView } from '../../src/shared/cloud-private-chat';
 import { deviceManagerErrors as codes } from '../../src/shared/device-manager';
 
-async function fixture(initialQuestion: string | QuestionForManager = '', selected = false, onOpenCard?: (id: string) => void, language: LanguagePreference = 'de') {
+async function fixture(initialQuestion: string | QuestionForManager = '', selected = false, onOpenCard?: (id: string) => void, language: LanguagePreference = 'de',
+  onPrepareTeamPlan?: (text: string) => boolean) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const scope = { projectId: 'project', workspaceId: 'workspace', memberId: 'member' };
   const profile: PrivateChatView = { ...scope, ticket: 'ticket', agentId: selected ? 'agent' : null,
@@ -33,7 +34,7 @@ async function fixture(initialQuestion: string | QuestionForManager = '', select
     : question ? handed.get(question) ?? handed.set(question, { text: question }).get(question) : undefined;
   const show = (memberId = scope.memberId, question = initialQuestion, active = true) => act(async () => root.render(
     <UiLanguageContext.Provider value={language}>
-      <CloudPrivateChat {...scope} memberId={memberId} initialQuestion={handOver(question)} active={active} onPrivateWork={onPrivateWork} onOpenCard={onOpenCard} />
+      <CloudPrivateChat {...scope} memberId={memberId} initialQuestion={handOver(question)} active={active} onPrivateWork={onPrivateWork} onOpenCard={onOpenCard} onPrepareTeamPlan={onPrepareTeamPlan} />
     </UiLanguageContext.Provider>));
   onTestFinished(async () => {
     await act(async () => root.unmount());
@@ -573,7 +574,7 @@ it('retains the follow-up card when an example fails without a draft to restore'
   expect(asks(f)[1]).toMatchObject({ question: text, cardId: 'card' });
 });
 
-it('retains the original draft and its card when a question fails after a second one arrives', async () => {
+it('keeps the failed message and its card separate from the next project question on retry', async () => {
   const f = await fixture('Review the card.', true);
   await f.type('card', f.host.querySelectorAll('select')[1]!);
   const waiting = Promise.withResolvers<PrivateChatView>();
@@ -582,12 +583,53 @@ it('retains the original draft and its card when a question fails after a second
   await f.show(undefined, { text: 'Which work is next?', cardId: null, send: true });
   await act(async () => { waiting.reject(Error(codes.timeout)); });
   expect(asks(f)).toHaveLength(1);
-  expect(f.field().value).toBe('Review the card.\n\nWhich work is next?');
-  expect(f.host.querySelectorAll('select')[1]!.value).toBe('card');
-  await f.type('Retry the card question.');
+  expect(f.field().value).toBe('Which work is next?');
+  expect(f.host.querySelectorAll('select')[1]!.value).toBe('');
+  await act(async () => f.host.querySelector<HTMLButtonElement>('.cloud-private-pair [role=alert] button')!.click());
+  expect(asks(f)[1]).toMatchObject({ question: 'Review the card.', cardId: 'card' });
+  expect(f.field().value).toBe('Which work is next?');
   await f.enter();
-  expect(asks(f)[1]).toMatchObject({ question: 'Retry the card question.', cardId: 'card' });
-  expect(f.host.querySelectorAll('select')[1]!.value).toBe('card');
+  expect(asks(f)[2]).toMatchObject({ question: 'Which work is next?' });
+  expect(asks(f)[2]).not.toHaveProperty('cardId');
+});
+
+it('shows a private question at once and keeps typing, even when it starts like the old message', async () => {
+  const f = await fixture('Why?', true);
+  const waiting = Promise.withResolvers<PrivateChatView>();
+  f.api.mockReturnValueOnce(waiting.promise);
+  await f.enter();
+  expect(f.host.querySelector('.cloud-private-pair p')?.textContent).toBe('Why?');
+  expect(f.field().value).toBe('');
+  expect(f.field().disabled).toBe(false);
+  await f.type('Why? More detail.');
+  await f.enter();
+  expect(asks(f)).toHaveLength(1);
+  await act(async () => waiting.resolve({ ...f.profile, ticket: 'answered', answer: 'First answer' }));
+  expect(f.field().value).toBe('Why? More detail.');
+  expect(f.host.querySelectorAll('.cloud-private-pair')).toHaveLength(1);
+});
+
+it.each(['member', 'project', 'permission', 'archive', 'tab', 'ok'])('checks the team draft recipient on the final click (%s)', async mode => {
+  const prepare = vi.fn(() => true);
+  const f = await fixture('Bitte die Anmeldung in mehrere Karten aufteilen.', true, undefined, 'de', prepare);
+  const access = Promise.withResolvers<unknown>(), teamWorkspace = vi.fn(() => access.promise);
+  Object.assign(window.studio, { teamWorkspace });
+  await f.enter();
+  const click = (selector: string) => act(async () => f.host.querySelector<HTMLButtonElement>('.cloud-plan-preview ' + selector)!.click());
+  await click('button');
+  await click('button.text-button:not([aria-expanded])');
+  expect(teamWorkspace).not.toHaveBeenCalled();
+  await click('.secondary-button');
+  await click('.secondary-button');
+  expect(teamWorkspace).toHaveBeenCalledExactlyOnceWith(f.scope.workspaceId);
+  expect(prepare).not.toHaveBeenCalled();
+  if (mode === 'tab') await f.show(undefined, undefined, false);
+  await act(async () => access.resolve({
+    member: { workspaceId: f.scope.workspaceId, id: mode === 'member' ? 'someone-else' : f.scope.memberId, revokedAt: null },
+    projects: [{ id: mode === 'project' ? 'other' : f.scope.projectId, canEditDraft: mode !== 'permission', archived: mode === 'archive' }],
+  }));
+  if (mode === 'ok') expect(prepare).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^@Manager .*Anmeldung/s));
+  else expect(prepare).not.toHaveBeenCalled();
 });
 
 it('leaves a handed over question to the person when no agent is chosen or another text is already there', async () => {

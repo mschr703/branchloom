@@ -241,6 +241,18 @@ it('retries the new ticket even when the previous agent check is still pending',
   expect(f.field().value).toBe(question);
 });
 
+it('requires a separate decision for an existing private draft when the agent changes', async () => {
+  const f = fixture();
+  await f.show({ initialQuestion: question });
+  await f.select(0, 'second');
+  const button = () => f.host.querySelector<HTMLButtonElement>('[data-dictation-send=private]')!;
+  expect(button().disabled).toBe(true);
+  await act(async () => { f.field().dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })); });
+  await f.click('.cloud-private-compose [role=alert] button');
+  expect(f.field().value).toBe(question);
+  expect(button().disabled).toBe(false);
+});
+
 it('pauses commands when the window is hidden and checks again on return', async () => {
   const f = fixture();
   await f.show({ initialQuestion: question });

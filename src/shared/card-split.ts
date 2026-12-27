@@ -8,6 +8,8 @@ export interface CardSplitDraftItem {
 
 export interface CardSplitInput {
   cardId: string;
+  /** The manager read this version before the person opened the preview. */
+  expectedUpdatedAt?: string;
   columnId: string;
   items: CardSplitDraftItem[];
 }
