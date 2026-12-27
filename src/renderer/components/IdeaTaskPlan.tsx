@@ -86,6 +86,7 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
     setPending('read'); fail('');
     void window.studio.projectPlanning({ ...props, action: 'prepareTasks', ideaIds: opening.chosen }).then(response => {
       if (!current) return;
+      if (response.status === 'stale' || response.error === 'changed') { fail(p('stale')); return; }
       if (response.status === 'failed') { fail(p(response.error ?? 'unavailable')); return; }
       const fresh = initial(response), kept = drafts.get(opening.key);
       setData(response);
@@ -121,9 +122,10 @@ function PlanDialog({ scope, opening, close, onApplied, onOpenCard }: Pick<Props
     setPending('draft'); fail('');
     try {
       const result = await window.studio.projectPlanning({ ...props, action: 'draftTasks', confirmed: true, requestId,
-        digest: data.digest, agentId, recipient, text: draft.source, message: draft.message, plan: plan?.tasks.length || plan?.question ? plan : undefined, ...(remember && { remember: true }) });
+        digest: data.digest, agentId, recipient, text: draft.source, message: draft.message, plan: plan?.tasks.length || plan?.question ? plan : undefined, ...(remember && { remember: true as const }) });
       if (request.current !== requestId) return;
       if (result.recipients) { setData(result); setRemember(false); }
+      if (result.status === 'stale' || result.error === 'changed') { fail(p('stale')); return; }
       if (!result.taskPlan) { fail(p(result.status === 'stopped' ? 'stopped' : result.error ?? 'agent')); return; }
       const revision = result.taskPlan;
       show(revision.tasks.length ? 'list' : 'talk');
