@@ -14,6 +14,10 @@ vi.mock('node:child_process', async original => ({
   ...await original<typeof import('node:child_process')>(), spawn: launch, spawnSync: git,
 }));
 
+// One tracked file for the real space check. The worker must get the same ls-tree -l -z
+// format as Git, separate from the untracked result reported after the agent exits.
+const trackedTree = '100644 blob ' + 'b'.repeat(40) + '       7\tREADME.txt\0';
+
 // The commands in Git Bash have their own test.
 vi.mock('../../src/main/git-bash-processes', () => ({
   markRun: (env: NodeJS.ProcessEnv) => ({ env }), endRun: async (_run: unknown, endAgent: () => Promise<unknown>) => { await endAgent(); return true; },
@@ -41,7 +45,7 @@ function completedWorker(code: number, available = vi.fn(async () => true)) {
     createdAt: now, updatedAt: now, expiresAt: new Date(Date.now() + 60_000).toISOString(),
     exitCode: null, stopRequestedAt: null, changedPaths: [] };
   git.mockReset().mockImplementation((_command: string, args: string[]) => ({ status: 0,
-    stdout: args.includes('--show-toplevel') ? checkoutPath : args.includes('diff') ? '' :
+    stdout: args.includes('ls-tree') ? trackedTree : args.includes('--show-toplevel') ? checkoutPath : args.includes('diff') ? '' :
       args.includes('ls-files') ? 'result.json\0' : run.baseCommit }));
   launch.mockReset().mockImplementationOnce(() => {
     const agent = syntheticChild(1234);
@@ -253,7 +257,7 @@ describe.skipIf(process.platform !== 'win32')('Windows team member stop confirma
         createdAt: now, updatedAt: now, expiresAt: new Date(Date.now() + 60_000).toISOString(),
         exitCode: null, stopRequestedAt: null, changedPaths: [] };
       git.mockImplementation((_command: string, args: string[]) => ({ status: 0,
-        stdout: args.includes('--show-toplevel') ? checkoutPath : run.baseCommit }));
+        stdout: args.includes('ls-tree') ? trackedTree : args.includes('--show-toplevel') ? checkoutPath : run.baseCommit }));
       const agent = syntheticChild(1234);
       const helper = syntheticChild(5678);
       launch.mockImplementationOnce(() => {
