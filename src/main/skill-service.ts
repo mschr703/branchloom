@@ -128,6 +128,8 @@ export class SkillService {
     const chosen = tickets.map(ticket => this.pending.get(ticket));
     if (chosen.some(item => !item || item.expires <= this.now() || item.scope !== scopeKey(scope))) throw new SkillError('changed');
     this.store.db.transaction(() => {
+      const revoked = savedSkillCatalog(this.store.db).catalog.withdrawn.skills;
+      if (chosen.some(item => revoked.includes(item!.skill.digest))) throw new SkillError('withdrawn');
       const next = new Map(ownSkills(this.store.db, scope).map(skill => [skillKey(skill), skill]));
       for (const item of chosen) {
         saveSkillText(this.store.db, item!.skill.digest, item!.files);
@@ -151,11 +153,13 @@ export class SkillService {
   /** Says whether the text is on this device. One that cannot be loaded or saved is only missing, it never holds up the others or a start. */
   private async ensure(skill: PinnedSkill): Promise<boolean> {
     try {
+      const revoked = () => savedSkillCatalog(this.store.db).catalog.withdrawn.skills.includes(skill.digest);
+      if (revoked()) return false;
       if (savedSkillText(this.store.db, skill.digest)) return true;
       const seen = [...this.pending.values()].find(item => samePinnedSkill(item.skill, skill));
       if (seen) { saveSkillText(this.store.db, skill.digest, seen.files); return true; }
       const work = this.loading.get(skill.digest) ?? loadSkillFiles(this.load, skill, skill.files).then(({ files, digest }) => {
-        if (digest !== skill.digest) return false;
+        if (digest !== skill.digest || revoked()) return false;
         saveSkillText(this.store.db, digest, files);
         return true;
       }).finally(() => { this.loading.delete(skill.digest); });

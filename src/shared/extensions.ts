@@ -32,8 +32,10 @@ export type Descriptor = Published<Bundled>;
 
 /** Only data revisions for precisely the adapters this client has audited. Keep the
  * local name, publisher and permission list even when the catalogue changes. */
-export function approvedDescriptors(releases: unknown): Descriptor[] {
-  return descriptors.map(current => {
+export function approvedDescriptors(releases: unknown, previousReleases?: unknown): Descriptor[] {
+  // A malformed, missing or older revision must never reinstate an old local grant.
+  const baseline = previousReleases === undefined ? descriptors : approvedDescriptors(previousReleases);
+  return baseline.map(current => {
     if (!Array.isArray(releases)) return current;
     const matches = releases.filter(item => item?.id === current.id);
     const item = matches[0];

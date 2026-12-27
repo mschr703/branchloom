@@ -75,5 +75,9 @@ export const builtInSkillCatalog: SkillCatalog = {
     {"repository":"EL4CTEO/roblox-skills","text":{"de":"Über 20 Skills für Roblox-Spiele.","en":"More than 20 skills for Roblox games.","fr":"Plus de 20 skills pour les jeux Roblox.","zh-CN":"20 多个 Roblox 游戏技能。","ru":"Более 20 навыков для игр Roblox."}},
   ],
   plugins: [],
+  releases: [
+    {"id":"studio-models","version":"1.0.0","name":"Studio Models","adapter":"studio-selection-v1","permissions":["studio:discover","studio:read-selection"],"publisher":"mschr703","api":1},
+    {"id":"repository-report","version":"1.0.0","name":"Repository Report","adapter":"git-tree-v1","permissions":["git:read-tree"],"publisher":"mschr703","api":1},
+  ],
   withdrawn: {"skills":[],"plugins":[]},
 };

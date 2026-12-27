@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
 import type Database from 'better-sqlite3';
 import { pinned, readSkillCatalog, skillKey, skillLimits, validPinnedSkill, type CatalogView, type PinnedSkill, type ProjectSkill, type SkillFile, type SkillScope } from '../shared/skill-library';
+import { approvedDescriptors } from '../shared/extensions';
 import { validTeamExtensionItem } from '../shared/team-extensions';
 import type { AgentPreset } from '../shared/types';
 import { clip, compact } from './memory-passage';
@@ -30,13 +31,23 @@ interface SavedCatalog { value: unknown; checkedAt: number }
 export function savedSkillCatalog(db: Database.Database): Omit<CatalogView, 'failed'> {
   const saved = setting(db, CATALOG) as SavedCatalog | undefined, read = readSkillCatalog(saved?.value);
   const checkedAt = Number.isSafeInteger(saved?.checkedAt) ? saved!.checkedAt : null;
-  return read && read.catalog.number > builtInSkillCatalog.number ? { catalog: read.catalog, source: 'online', checkedAt } : { catalog: builtInSkillCatalog, source: 'built-in', checkedAt };
+  if (!read) return { catalog: builtInSkillCatalog, source: 'built-in', checkedAt };
+  const online = read.catalog.number > builtInSkillCatalog.number;
+  const catalog = online ? read.catalog : builtInSkillCatalog;
+  // A previously reviewed adapter must not regress when the desktop catches up.
+  const releases = approvedDescriptors(read.catalog.releases, builtInSkillCatalog.releases);
+  return { catalog: { ...catalog, releases }, source: online ? 'online' : 'built-in', checkedAt };
 }
 export function rememberSkillCatalog(db: Database.Database, value: unknown, checkedAt: number): void {
   const before = setting(db, CATALOG) as SavedCatalog | undefined, known = readSkillCatalog(before?.value)?.catalog.number ?? 0;
   const next = readSkillCatalog(value);
   // An older copy on the way must not bring back what was taken out.
-  save(db, CATALOG, { value: next && next.catalog.number > known ? value : before?.value, checkedAt } satisfies SavedCatalog);
+  const fresh = next && next.catalog.number > Math.max(known, builtInSkillCatalog.number);
+  const updated = fresh ? {
+    ...next.catalog,
+    releases: approvedDescriptors(next.catalog.releases, savedSkillCatalog(db).catalog.releases),
+  } : before?.value;
+  save(db, CATALOG, { value: updated, checkedAt } satisfies SavedCatalog);
 }
 
 const ownKey = ({ projectId, team }: SkillScope) => `agent-skills/own/${JSON.stringify([projectId, team?.workspaceId, team?.expectedMemberId])}`;

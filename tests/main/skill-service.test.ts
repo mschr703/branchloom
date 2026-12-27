@@ -232,6 +232,36 @@ describe('installing', () => {
     expect(await f.install(next.ticket)).toMatchObject([{ digest: next.skill.digest }]);
   });
 
+  it('honors a withdrawal between preview and installation without caching the revoked skill', async () => {
+    const f = setup(), entry = f.web.entry('example/skills', 'skills/keyboard');
+    f.web.offer(catalogOf(5, [entry]));
+    await f.refresh();
+    const seen = await f.preview({ from: 'catalog', id: 'keyboard' });
+    f.web.offer(catalogOf(6, [], { withdrawn: { skills: [entry.digest], plugins: [] } }));
+    f.later(12 * 60_000);
+    await f.refresh();
+    await expect(f.install(seen.ticket)).rejects.toThrow(refused('withdrawn'));
+    expect(ownSkills(f.store.db, f.scope)).toEqual([]);
+    expect(savedSkillText(f.store.db, entry.digest)).toBeFalsy();
+  });
+
+  it('never restores an older extension grant when a newer catalogue omits or damages its release', async () => {
+    const { descriptors } = await import('../../src/shared/extensions');
+    const { DeviceExtensions } = await import('../../src/main/extensions');
+    const f = setup();
+    const current = () => new DeviceExtensions(f.store, () => [], () => savedSkillCatalog(f.store.db).catalog.releases);
+    current().change({ id: 'repository-report', version: '1.0.0', action: 'install' });
+    const upgrade = { ...descriptors[1], version: '1.1.0' };
+    let number = 5;
+    for (const releases of [[upgrade], [], [upgrade, upgrade], [{ ...upgrade, adapter: 'other' }], [descriptors[1]]]) {
+      f.web.offer({ ...catalogOf(number++, []), releases });
+      f.later(12 * 60_000);
+      await f.refresh();
+      f.restart();
+      expect(current().catalog()[1]).toMatchObject({ version: '1.1.0', enabled: false, review: true });
+    }
+  });
+
   it('stops a skill the catalogue took back, on every device', async () => {
     const f = setup(), entry = f.web.entry('example/skills', 'skills/keyboard');
     f.web.offer(catalogOf(5, [entry]));
