@@ -146,6 +146,7 @@ const ProjectChat = lazy(() => import('./components/ProjectChat').then((module) 
 const BrowserView = lazy(() => import('./components/BrowserView').then((module) => ({ default: module.BrowserView })));
 const SharedAgentView = lazy(() => import('./components/SharedAgentView').then(module => ({ default: module.SharedAgentView })));
 const SharedIdeasView = lazy(() => import('./components/SharedIdeasView').then(module => ({ default: module.SharedIdeasView })));
+const CreationPage = lazy(() => import('./components/CreationPage').then(module => ({ default: module.CreationPage })));
 const SharedDesignView = lazy(() => import('./components/SharedDesignView').then(module => ({ default: module.SharedDesignView })));
 const DesignInspectionView = lazy(() => import('./components/DesignInspectionView').then((module) => ({ default: module.DesignInspectionView })));
 
@@ -194,6 +195,7 @@ export function App() {
   const [extensionsOpen, setExtensionsOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   /** Page whose starter pack is on screen. */
+  const [starterGoal, setStarterGoal] = useState<{ page: string; goal: string }>();
   const [starterPage, setStarterPage] = useState<string | null>(null);
   const [projectDetailsOpen, setProjectDetailsOpen] = useState(false);
   const [deviceRunsOpen, setDeviceRunsOpen] = useState(false);
@@ -1228,11 +1230,16 @@ export function App() {
         agent: item.agentName, card: item.cardTitle }))}
     onManager={openPrivatePrompt} onRun={openRunPrompt} /> : null;
   const feedbackScope = remoteBoard ? accessLost ? undefined : extensionProject : localSnapshot ? { projectId: localSnapshot.project.id } : undefined;
+  const starterPlan = starterGoal && starterGoal.page === pageKey && !accessLost
+    ? { goal: starterGoal.goal, consumed: () => setStarterGoal(undefined) } : undefined;
   const showStarter = feedbackScope && !activeTeamProject?.archived ? () => setStarterPage(pageKey) : undefined;
   const feedbackColumns = localSnapshot && [...localSnapshot.columns].sort((a, b) => a.position - b.position)
     .map(column => ({ id: column.id, name: column.name, starts: column.autoStart || queueTakesFrom(localSnapshot.queue.state, column) }));
   const settings = { language, onLanguageChange: setLanguage, theme, onThemeChange: setTheme, onNavigate: setView, initialSection: settingsTarget.section, initialTarget: settingsTarget.target };
   const common = {
+    create: () => (shared || localSnapshot) && <CreationPage
+      source={shared ? { team: shared } : { local: { projectId: localSnapshot!.project.id, host: localLink?.workspaceId, cards: localSnapshot!.cards } }}
+      onOpenCard={openProjectCard} onOpenAgents={() => setView('agents')} language={language} />,
     // The persistent chat host below also holds unsent messages while docked.
     chat: () => null,
     team: () => <>
@@ -1278,7 +1285,7 @@ export function App() {
             viewers={navigationPresence?.members} onAskPrivately={cloudChat ? askManager : undefined} onDeviceManager={openTeamManager} />
         </Suspense>} onOpenBrowser={() => setView('browser')} onOpenWhiteboard={() => showWhiteboard()}
         onTeam={(nodeId) => { if (nodeId) showWhiteboard(nodeId); else setView('team'); }} />,
-      ideas: () => <SharedIdeasView {...scope} refreshed={teamEpoch} onOpenAgents={openAgents} registerLeaveGuard={register.ideas} onOpenWhiteboard={showWhiteboard} onOpenCard={openProjectCard} />,
+      ideas: () => <SharedIdeasView {...scope} starterPlan={starterPlan} refreshed={teamEpoch} onOpenAgents={openAgents} registerLeaveGuard={register.ideas} onOpenWhiteboard={showWhiteboard} onOpenCard={openProjectCard} />,
       whiteboard: () => collaboration('whiteboard'),
       workflows: () => <TeamWorkflowView key={focus?.token} {...scope} initialPlanId={focus?.planId} onOpenCard={openProjectCard} registerLeaveGuard={register.workflows}
         onOpenAgents={openAgents} onOpenDecisions={() => setView('decisions')} />,
@@ -1315,7 +1322,7 @@ export function App() {
           if (guards.current.chat && !guards.current.chat()) return;
           setWorkTarget({ cardId: id }); chatWindow.onBoardDiscussion(); setChatScope('agents'); setChatDockOpen(true);
         } : undefined} onOpenPrivateChat={(id) => openCardChat(id, 'private')} />,
-      ideas: () => <IdeasView key={snapshot.project.id} snapshot={snapshot} onPlanApplied={refresh} mutate={mutate} workspaceId={localLink?.workspaceId} onOpenCard={(id) => navigateToEntity('card', id)} onOpenAgents={() => setView('agents')} onOpenWhiteboard={(nodeId) => {
+      ideas: () => <IdeasView starterPlan={starterPlan} key={snapshot.project.id} snapshot={snapshot} onPlanApplied={refresh} mutate={mutate} workspaceId={localLink?.workspaceId} onOpenCard={(id) => navigateToEntity('card', id)} onOpenAgents={() => setView('agents')} onOpenWhiteboard={(nodeId) => {
         // IdeasView already checks unsaved text before this explicit action. Placement finishes while its save is still busy.
         setWhiteboardOpenNodeId(nodeId); currentView.current = 'whiteboard'; setCurrentView('whiteboard');
           }} openIdeaId={ideaOpenId} openPlacement={ideaPlacementDraft?.projectId === snapshot.project.id && ideaPlacementDraft.ideaId === ideaOpenId ? ideaPlacementDraft.placement : null} onIdeaOpened={() => { setIdeaOpenId(null); setIdeaPlacementDraft(null); }} onNavigate={setView} registerLeaveGuard={register.ideas} language={language} />,
@@ -1480,7 +1487,11 @@ export function App() {
             current={view === 'terminal' && !resultPage} disabled={accessLost} onOpen={() => setView('terminal')} />}
           {feedbackScope && <FeedbackRound key={'feedback:' + pageKey} scope={feedbackScope} columns={feedbackColumns ?? undefined} disabled={teamEntryBusy} open={feedbackOpen} onOpen={setFeedbackOpen} onOpenCard={openFeedCard}
             onVoiceSettings={() => openSettings('voice')} onCreated={message => { setNotice(message); setTeamEpoch(value => value + 1); void refresh().catch(reason => setError(messageOf(reason))); }} />}
-          {feedbackScope && <StarterPack onPlanWithManager={planFromBoard} key={'starter:' + pageKey} scope={feedbackScope} shared={sharedExtensions} open={starterPage === pageKey} onOpen={open => setStarterPage(open ? pageKey : null)}
+          {feedbackScope && <StarterPack onStudio={() => !accessLost && openSettings(remoteBoard ? 'agents' : 'rights', settingTargets.studio)} onPlanWithManager={goal => {
+            if (!pageKey || accessLost || !setView('ideas')) return false;
+            setStarterGoal({ page: pageKey, goal });
+            return true;
+          }} key={'starter:' + pageKey} scope={feedbackScope} shared={sharedExtensions} open={starterPage === pageKey} onOpen={open => setStarterPage(open ? pageKey : null)}
             onExtensions={() => setExtensionsOpen(true)} onChanged={message => { if (message) setNotice(message); setTeamEpoch(value => value + 1); void refresh().catch(reason => setError(messageOf(reason))); }} />}
           {quickPrompts(false)}
           <HeaderTools language={language} active={!!selectedProject}>

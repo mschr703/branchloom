@@ -1,10 +1,10 @@
 import type { ReactNode } from 'react';
 import type { TeamPresenceView } from '../shared/team-presence';
 import type { LanguagePreference } from './language';
-import { Activity, Bot, ChartColumn, BrainCircuit, CalendarDays, Columns3, GitBranch, Globe2, History, Inbox, Lightbulb, MessageCircle, MousePointer2, Network, Settings2, TerminalSquare, UsersRound } from 'lucide-react';
+import { Activity, Bot, ChartColumn, BrainCircuit, CalendarDays, Columns3, GitBranch, Globe2, History, Inbox, Lightbulb, MessageCircle, MousePointer2, Network, Settings2, Shapes, TerminalSquare, UsersRound } from 'lucide-react';
 
 /** Usage is part of the history. The team service knows it as activity, see `reportedView`. */
-export type View = TeamPresenceView | 'usage';
+export type View = TeamPresenceView | 'usage' | 'create';
 
 const groups = {
   planning: { de: 'Planung', en: 'Planning', fr: 'Planification', 'zh-CN': '规划', ru: 'Планирование' },
@@ -27,6 +27,7 @@ const modules = {
   decisions: { group: 'cooperation', de: 'Entscheidungen', en: 'Decisions', fr: 'Décisions', 'zh-CN': '决策', ru: 'Решения', icon: Inbox },
   changelog: { group: 'cooperation', de: 'Verlauf', en: 'History', fr: 'Historique', 'zh-CN': '历史记录', ru: 'История', icon: History },
   memory: { group: 'resources', de: 'Memory', en: 'Memory', fr: 'Mémoire', 'zh-CN': '记忆', ru: 'Память', icon: BrainCircuit },
+  create: { group: 'resources', de: 'Erstellen', en: 'Create', fr: 'Créer', 'zh-CN': '创建', ru: 'Создать', icon: Shapes },
   design: { group: 'resources', de: 'Design', en: 'Design', fr: 'Conception', 'zh-CN': '设计', ru: 'Дизайн', icon: MousePointer2 },
   milestones: { group: null, de: 'Meilensteine', en: 'Milestones', fr: 'Jalons', 'zh-CN': '里程碑', ru: 'Вехи', icon: History },
   activity: { group: null, de: 'Aktivität', en: 'Activity', fr: 'Activité', 'zh-CN': '活动', ru: 'Активность', icon: Activity },
@@ -39,13 +40,15 @@ const modules = {
 
 // Retain individual routes for links to a session, presence and navigation guards.
 export const historyViews = ['changelog', 'activity', 'usage', 'milestones'] as const;
-export function navigationDestination(view: View): TeamPresenceView {
+export function navigationDestination(view: TeamPresenceView): TeamPresenceView;
+export function navigationDestination(view: View): Exclude<View, 'usage'>;
+export function navigationDestination(view: View): Exclude<View, 'usage'> {
   return view === 'activity' || view === 'usage' || view === 'milestones' ? 'changelog' : view;
 }
 /** Where the others see this person. */
-export const reportedView = (view: View): TeamPresenceView => view === 'usage' ? 'activity' : view;
+export const reportedView = (view: View): TeamPresenceView => view === 'usage' ? 'activity' : view === 'create' ? 'design' : view;
 
-export const views = (Object.keys(modules) as View[]).filter((id): id is TeamPresenceView => modules[id].group !== null).map(id => ({
+export const views = (Object.keys(modules) as View[]).filter((id): id is Exclude<View, 'usage'> => modules[id].group !== null).map(id => ({
   id, name: modules[id].de, icon: modules[id].icon, group: modules[id].group,
 }));
 export const navigationGroups = (Object.keys(groups) as Group[]).map(id => ({

@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
-import { BoardDependencyTrace } from '../../src/renderer/components/BoardDependencyTrace';
+import { BoardDependencyTrace, tracePath } from '../../src/renderer/components/BoardDependencyTrace';
 import type { Card, StudioAPI } from '../../src/shared/types';
 
 it('shows a real prerequisite outside the visible board and opens its card', async () => {
@@ -44,12 +44,19 @@ it('shows a real prerequisite outside the visible board and opens its card', asy
     await act(async () => { mount.querySelector('#board-card-dependent')!.dispatchEvent(new Event('pointerout', { bubbles: true })); });
     await act(async () => { mount.querySelector('#board-card-dependent')!.dispatchEvent(new Event('pointerover', { bubbles: true })); });
     expect(document.body.querySelector('.board-dependency-line')).not.toBeNull();
+    expect(document.body.querySelector('.board-dependency-pulse')).not.toBeNull();
+    expect(document.body.querySelector('.board-dependency-overlay text')).toBeNull();
     expect(mount.querySelector('.board-dependency-hidden')).toBeNull();
     expect(source.classList.contains('dependency-source')).toBe(true);
     await act(async () => { mount.querySelector<HTMLButtonElement>('[aria-label="Nächsten Vorgänger zeigen"]')!.click(); });
     expect(mount.querySelector('.board-dependency-hidden')?.textContent).toContain('Confirm access');
     expect(document.body.querySelector('.board-dependency-line')).toBeNull();
     expect(source.classList.contains('dependency-source')).toBe(false);
+    await act(async () => { actualRoot.render(<BoardDependencyTrace shared projectId="p" cards={[
+      { ...cards[0], runGate: { dependencies: [{ prerequisiteCardId: 'source', status: 'blocked' }] } }
+    ]} onOpenCard={onOpenCard} />); });
+    expect(document.body.querySelector('.board-dependency-line')).not.toBeNull();
+    expect(cardRunGate).toHaveBeenCalledTimes(2);
   } finally {
     await act(async () => { actualRoot.unmount(); });
     if (previousApi) Object.defineProperty(window, 'studio', previousApi);
@@ -58,4 +65,10 @@ it('shows a real prerequisite outside the visible board and opens its card', asy
     else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
     mount.remove();
   }
+});
+
+it('connects adjacent cards in the gap and uses the facing edges when going left', () => {
+  const a = new DOMRect(30, 20, 200, 80);
+  expect(tracePath(a, new DOMRect(30, 114, 200, 80))).toBe('M 130 100 V 113');
+  expect(tracePath(new DOMRect(300, 30, 200, 80), a)).toMatch(/^M 300 70 C .*232 60$/);
 });

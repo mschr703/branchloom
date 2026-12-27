@@ -126,7 +126,7 @@ function navigationItem({ activeView, resultsActive, language = 'de', decisionCo
   return ({ id, icon: Icon }: typeof views[number]) => {
     const name = nameFor(id, language);
     const runningOnBoard = id === 'board' && Boolean(status?.runningSessions);
-    const viewers = navigationPresenceLabel(teammates, id, language);
+    const viewers = id === 'create' ? '' : navigationPresenceLabel(teammates, id, language);
     const baseLabel = id === 'decisions' && decisionCount === null ? `${name}: ${text.checking}`
       : id === 'decisions' && decisionCount ? `${name}: ${decisionHasMore ? text.minimum : ''}${text.open(decisionCount)}`
       : runningOnBoard ? `${name}: ${text.running(status!.runningSessions)}` : name;
@@ -136,7 +136,7 @@ function navigationItem({ activeView, resultsActive, language = 'de', decisionCo
       aria-label={viewers ? `${baseLabel} · ${viewers}` : baseLabel} title={viewers ? `${name} · ${viewers}` : name}>
       <Icon size={18} aria-hidden="true" /><span className="nav-label">{name}</span>
       {runningOnBoard ? <span className="nav-running-indicator" aria-hidden="true" /> : null}
-      <NavigationPresenceBadge teammates={teammates} view={id} />
+      {id !== 'create' && <NavigationPresenceBadge teammates={teammates} view={id} />}
       {id === 'decisions' && decisionCount === null ? <span className="nav-count" aria-hidden="true">…</span> : null}
       {id === 'decisions' && Boolean(decisionCount) ? <span className="nav-count" aria-hidden="true">{decisionCount}{decisionHasMore ? '+' : ''}</span> : null}
     </button>);

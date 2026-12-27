@@ -150,6 +150,7 @@ import { TeamJointResults } from './TeamJointResults';
 import { TeamMemberActivityDock } from './TeamMemberActivityDock';
 import { TeamPlannerTableView } from './TeamPlannerTableView';
 import './team-workspace-view.css';
+import { BoardDependencyTrace } from './BoardDependencyTrace';
 import './remote-team-board.css';
 import './team-card-details.css';
 import { BoardLayoutSwitch } from './BoardLayoutSwitch';
@@ -945,6 +946,8 @@ function MemberBoard({ onPlanWithManager, language = 'de', workspaceId, projectI
   return <ProjectLabelsContext.Provider value={board?.labels ?? noLabels}><TeamReferences value={references}><BoardReviews model={reviews} cards={board?.cards ?? []} visible={matching} columns={board?.columns ?? []}
     preferenceId={viewPreferenceId} blocked={selection.selecting || positions.busy || moving || tableSaving}>
     <div className="board-page remote-team-board" aria-label={t('sharedBoard')}>
+    {board && boardLayout === 'kanban' && !selected && !drag.draggingCardId &&
+      <BoardDependencyTrace shared projectId={projectId} cards={board.cards} language={language} onOpenCard={selectCard} />}
     <div className="board-project-masthead"><div className="board-project-identity"><h2>{board?.projectName ?? projectName}</h2>
       <span>{rights?.archived ? t('sharedArchived') : t('sharedProject')}{!refused && ' · '}{board ? <>
         {boardCount(language, 'cards', board.totalCards ?? board.cards.length, board.totalCards === undefined && board.truncated)}
@@ -1119,7 +1122,7 @@ function MemberBoard({ onPlanWithManager, language = 'de', workspaceId, projectI
           const canReorder = canSwap(card);
           return <ReviewTarget card={card} key={card.id}>{review => <div {...review.target} className={`board-card-wrap${drag.draggingCardId === card.id ? ' is-drag-origin' : ''}`} data-card-id={card.id}>
             {selection.checkbox(card)}
-            <button type="button" className={`task-card${report === 'running' ? ' is-running' : ''}`}
+            <button type="button" id={`board-card-${card.id}`} className={`task-card${report === 'running' ? ' is-running' : ''}`}
               draggable={canMove} aria-keyshortcuts={canMove ? ariaShortcut('moveCard') : undefined} onKeyDown={e => onKeyDown(e, card)}
               onDragStart={e => drag.beginCardDrag(e, card)} onDragEnd={drag.finishCardDrag}
               onPointerDown={e => drag.beginTouchCardDrag(e, card)} onPointerMove={e => drag.moveTouchCardDrag(e, card)}
