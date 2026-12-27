@@ -32,6 +32,15 @@ it('says a German failure in every language, whichever view it surfaces in', () 
   expect(coreFailure('en', 'Den Basisbranch „main“ gibt es nicht mehr. Bitte in den Git-Vorgaben des Projekts neu wählen.')).toBe('The base branch “main” no longer exists. Choose another one in the Git defaults of the project.');
 });
 
+it('reports a stale project preview even when the branch itself has not changed', () => {
+  const reason = 'Der Projektstand hat sich seit der Vorschau geändert. Bitte erneut prüfen.';
+  expect(languages.map(language => coreFailure(language, reason))).toEqual([
+    reason, 'The project has changed since the preview. Check it again.',
+    'Le projet a changé depuis l’aperçu. Vérifiez-le de nouveau.',
+    '预览后项目发生了更改。请重新检查。', 'Проект изменился после предпросмотра. Проверьте его ещё раз.',
+  ]);
+});
+
 it('names the field that is too long', () => {
   expect(book.message('de', 'Card title must be 1-200 characters')).toBe('Der Kartentitel muss 1 bis 200 Zeichen lang sein.');
   expect(book.message('fr', 'Next step must be a single line of at most 240 characters')).toBe('La prochaine étape doit tenir sur une ligne de 240 caractères au maximum.');
