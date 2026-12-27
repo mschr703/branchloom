@@ -72,3 +72,60 @@ it('connects adjacent cards in the gap and uses the facing edges when going left
   expect(tracePath(a, new DOMRect(30, 114, 200, 80))).toBe('M 130 100 V 113');
   expect(tracePath(new DOMRect(300, 30, 200, 80), a)).toMatch(/^M 300 70 C .*232 60$/);
 });
+
+it.each([false, true])('keeps the arrow in visible gutters and links across intervening columns (shared: %s)', async shared => {
+  const prerequisite = { prerequisiteCardId: 'earlier', prerequisiteTitle: 'Lay the track', status: 'blocked' };
+  const gate = { projectId: 'p', cardId: 'later', dependencies: [prerequisite] };
+  const cards = [{ id: 'earlier', title: prerequisite.prerequisiteTitle }, { id: 'later', title: 'Run the train', runGate: gate }];
+  const open = vi.fn(), read = vi.fn(async () => gate);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('studio', { cardRunGate: read });
+  const board = document.body.appendChild(document.createElement('div'));
+  board.className = 'board-page';
+  const root = createRoot(board.appendChild(document.createElement('div')));
+  function column(id: string, rect: DOMRect) {
+    const lane = board.appendChild(document.createElement('section'));
+    lane.className = 'board-column';
+    lane.style.overflow = 'auto';
+    lane.getBoundingClientRect = () => rect;
+    const wrap = lane.appendChild(document.createElement('div'));
+    wrap.className = 'board-card-wrap';
+    wrap.dataset.cardId = id;
+    const card = wrap.appendChild(document.createElement('button'));
+    card.id = 'board-card-' + id;
+    return { lane, card };
+  }
+  const to = column('later', new DOMRect(10, 30, 230, 150));
+  const from = column('earlier', new DOMRect(260, 30, 230, 150));
+  from.card.getBoundingClientRect = () => new DOMRect(270, -40, 200, 100);
+  to.card.getBoundingClientRect = () => new DOMRect(20, 160, 200, 100);
+  const path = () => document.querySelector('.board-dependency-line')?.getAttribute('d');
+  const scroll = () => act(async () => { to.lane.dispatchEvent(new Event('scroll')); });
+  try {
+    await act(async () => root.render(<BoardDependencyTrace shared={shared} projectId="p" cards={cards} onOpenCard={open} />));
+    await act(async () => { to.card.dispatchEvent(new Event('pointerover', { bubbles: true })); });
+    // The full centres are at 10 and 210. Only y=30..60 and y=160..180 are visible.
+    expect(path()).toMatch(/^M 270 45 C .*222 170$/);
+    to.card.getBoundingClientRect = () => new DOMRect(20, 176, 200, 100);
+    await scroll();
+    expect(path()).toBeUndefined();
+    to.card.getBoundingClientRect = () => new DOMRect(20, 60, 200, 100);
+    await scroll();
+    expect(path()).toMatch(/^M 270 45 C .*222 110$/);
+    const middle = column('middle', new DOMRect(250, 30, 230, 150));
+    board.insertBefore(middle.lane, from.lane);
+    from.lane.getBoundingClientRect = () => new DOMRect(500, 30, 230, 150);
+    from.card.getBoundingClientRect = () => new DOMRect(510, 60, 200, 100);
+    await scroll();
+    expect(path()).toBeUndefined();
+    const link = board.querySelector<HTMLButtonElement>('.board-dependency-hidden button')!;
+    expect(link.textContent).toContain(prerequisite.prerequisiteTitle);
+    await act(async () => { link.click(); });
+    expect(open).toHaveBeenCalledExactlyOnceWith('earlier');
+    expect(read).toHaveBeenCalledTimes(shared ? 0 : 1);
+  } finally {
+    await act(async () => root.unmount());
+    board.remove();
+    vi.unstubAllGlobals();
+  }
+});

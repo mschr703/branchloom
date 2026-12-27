@@ -12,21 +12,27 @@ function cardAtEvent(event: Event): string | null {
   return target instanceof Element ? target.closest<HTMLElement>('.board-card-wrap[data-card-id]')?.dataset.cardId ?? null : null;
 }
 
-function cardIsVisible(element: HTMLElement): boolean {
-  let bounds = element.getBoundingClientRect();
-  if (bounds.width === 0 || bounds.height === 0) return false;
+/** Anchor at the visible part of a card, even when its centre has scrolled under the column footer. */
+function visibleCardBounds(element: HTMLElement): DOMRect | null {
+  let { left, right, top, bottom } = element.getBoundingClientRect();
+  left = Math.max(left, 0); right = Math.min(right, innerWidth);
+  top = Math.max(top, 0); bottom = Math.min(bottom, innerHeight);
+  const clips = /auto|scroll|hidden|clip/;
   for (let parent = element.parentElement; parent; parent = parent.parentElement) {
     const style = getComputedStyle(parent);
-    if (!/(auto|scroll|hidden|clip)/.test(style.overflow + style.overflowX + style.overflowY)) continue;
+    const x = clips.test(style.overflowX || style.overflow), y = clips.test(style.overflowY || style.overflow);
+    if (!x && !y) continue;
     const clip = parent.getBoundingClientRect();
-    bounds = {
-      ...bounds,
-      left: Math.max(bounds.left, clip.left), right: Math.min(bounds.right, clip.right),
-      top: Math.max(bounds.top, clip.top), bottom: Math.min(bounds.bottom, clip.bottom),
-    } as DOMRect;
-    if (bounds.right <= bounds.left || bounds.bottom <= bounds.top) return false;
+    if (x) { left = Math.max(left, clip.left); right = Math.min(right, clip.right); }
+    if (y) { top = Math.max(top, clip.top); bottom = Math.min(bottom, clip.bottom); }
   }
-  return bounds.right > 0 && bounds.bottom > 0 && bounds.left < innerWidth && bounds.top < innerHeight;
+  // Leave room for the arrowhead. A sliver of the card is not enough.
+  return right - left >= 10 && bottom - top >= 10 ? new DOMRect(left, top, right - left, bottom - top) : null;
+}
+
+function skipsColumn(source: HTMLElement, target: HTMLElement): boolean {
+  const from = source.closest('.board-column'), to = target.closest('.board-column');
+  return !!from && !!to && from !== to && from.nextElementSibling !== to && to.nextElementSibling !== from;
 }
 
 /** The same short, directional link in both boards. Keep the line out of the card text. */
@@ -105,20 +111,13 @@ export function BoardDependencyTrace({ language = 'de', projectId, cards, shared
     const target = document.getElementById(`board-card-${focusedCardId}`);
     if (!target) { setLayout({ lines: [], hidden: [] }); return; }
     const update = () => {
-      const targetBounds = target.getBoundingClientRect();
-      if (targetBounds.width && !cardIsVisible(target)) { setLayout({ lines: [], hidden: [] }); return; }
-      const lines: TraceLine[] = [];
-      const hidden: Prerequisite[] = [];
-      for (const dependency of [selectedDependency]) {
-        const source = document.getElementById(`board-card-${dependency.prerequisiteCardId}`);
-        if (!(source instanceof HTMLElement) || !cardIsVisible(source)) { hidden.push(dependency); continue; }
-        const sourceBounds = source.getBoundingClientRect();
-        lines.push({
-          id: dependency.prerequisiteCardId,
-          path: tracePath(sourceBounds, targetBounds),
-        });
-      }
-      setLayout({ lines, hidden });
+      const id = selectedDependency.prerequisiteCardId;
+      const source = document.getElementById(`board-card-${id}`);
+      // A line across a third column would run through unrelated cards. Offer the same link as for a hidden source.
+      const sourceBounds = source && !skipsColumn(source, target) ? visibleCardBounds(source) : null;
+      if (!sourceBounds) { setLayout({ lines: [], hidden: [selectedDependency] }); return; }
+      const targetBounds = visibleCardBounds(target);
+      setLayout({ lines: targetBounds ? [{ id, path: tracePath(sourceBounds, targetBounds) }] : [], hidden: [] });
     };
     update();
     window.addEventListener('scroll', update, true);
