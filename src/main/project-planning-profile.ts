@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto';
 import type { PlanningProfile, PlanningProfileGap, PlanningScope } from '../shared/project-planning';
 import { deviceManagerEfforts } from '../shared/device-manager';
 import type { AgentPreset, ColumnEffort } from '../shared/types';
-import { conversationProfile } from './conversation-agent';
 import type { DeviceManagerService } from './device-manager';
 import type { StudioStore } from './store';
 import type { TeamRemoteClient } from './team-remote-client';
@@ -48,17 +47,10 @@ export async function planningProfile(store: StudioStore, scope: PlanningScope,
       // The manager was chosen first. A remembered profile that is missing as well does not hide why.
       return own.profile || !managerChoice.profileUnavailable ? { ...managerChoice, ...own } : managerChoice;
     }
-    if (!managerChoice.profileUnavailable && scope.source === 'ideas') {
-      // Only a deliberate ideas override is scoped to this project and membership.
-      const { overrideId } = conversationProfile(store, { projectId, team, role: 'ideas' });
-      if (overrideId) return resolve('ideas', { agentId: overrideId });
-    }
     return managerChoice;
   }
-  if (!team) {
-    const workflow = store.workflowAgentSettings();
-    if (workflow.agentId) return withFallback(resolve('workflow', workflow));
-  } else {
+  // A workflow or brainstorming profile is not consent to use it as the project's manager.
+  if (team) {
     const { workspaceId, expectedMemberId: memberId } = team;
     const local = store.db.prepare('SELECT 1 FROM team_projects WHERE project_id=? AND workspace_id=?')
       .get(projectId, workspaceId);

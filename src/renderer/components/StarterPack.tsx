@@ -17,9 +17,9 @@ import { sharedSkillEntry, sharedSkillItem, useSkillPreviews, useSkillShelf } fr
 import { extensionCopy, extensionFailures } from './extension-copy';
 import { licenseName } from './SkillReview';
 import { skillLibraryCopy } from './skill-library-copy';
+import { taskText } from './idea-task-language';
+import { RobloxSetup } from './RobloxSetup';
 import './starter-pack.css';
-
-import { boardPlanning } from './PlanFromBoard';
 
 interface Props {
   onPlanWithManager?: (text: string) => boolean;
@@ -68,7 +68,6 @@ interface Entry { id: string; there: boolean; on: boolean }
 interface Setting extends Entry { label: string; hint?: ReactNode; run: () => Promise<unknown> }
 
 function StarterDialog({ scope, shared, onOpen, onChanged, onExtensions, onPlanWithManager }: Omit<Props, 'open'>) {
-  const plan = boardPlanning.useText();
   const t = starterPhrases.useText(), id = useId(), { projectId, team } = scope;
   const dialog = useModalDialog(() => {
     // A new project opened the window, or an entry in the menu that is hidden again.
@@ -78,7 +77,7 @@ function StarterDialog({ scope, shared, onOpen, onChanged, onExtensions, onPlanW
   const [draft, setDraft] = useState(() => readDraft(scope)), [choosing, setChoosing] = useState(!draft);
   const [place, setPlace] = useState<StarterPlace | null>(null), [unread, setUnread] = useState(''), [studio, setStudio] = useState<ProjectStudio | null>(null);
   const [busy, setBusy] = useState(false), [failed, setFailed] = useState<Partial<Record<Part, string>>>({});
-  const close = () => onOpen(false);
+  const close = () => { if (!busy) onOpen(false); };
   const load = useCallback(() => readStarterPlace(scope).then(next => { setPlace(next); setUnread(''); }, reason => setUnread(t.message(reason))), [scopeKey(scope), t]);
   useEffect(() => { void load(); }, [load]);
   const change = (next: Partial<StarterDraft>) => setDraft(old => { const kept = { ...old!, ...next }; keepDraft(scope, kept); return kept; });
@@ -102,7 +101,7 @@ function StarterDialog({ scope, shared, onOpen, onChanged, onExtensions, onPlanW
     setBusy(true); setFailed({});
     try {
       const message = await task((part, reason) => { reasons[part] = reason; });
-      if (!Object.keys(reasons).length) { keepDraft(scope, null); onChanged(message); close(); return; }
+      if (!Object.keys(reasons).length) { keepDraft(scope, null); onChanged(message); onOpen(false); return; }
       onChanged();
       await load();
       setFailed(reasons);
@@ -129,7 +128,7 @@ function StarterDialog({ scope, shared, onOpen, onChanged, onExtensions, onPlanW
   return <dialog ref={dialog} className="starter-pack" data-step={picking ? 'kind' : 'all'} aria-labelledby={id} onCancel={event => { event.preventDefault(); close(); }}>
     <header>
       <h2 id={id}>{picking ? t('Startpaket') : t('Startpaket: {0}', t(kinds[draft.kind].name))}</h2>
-      <button type="button" className="icon-button" aria-label={t('Schließen')} title={t('Schließen')} onClick={close}><X size={18} aria-hidden /></button>
+      <button type="button" className="icon-button" aria-label={t('Schließen')} title={t('Schließen')} onClick={close} disabled={busy}><X size={18} aria-hidden /></button>
     </header>
     {picking ? <>
       <div className="starter-body">
@@ -141,20 +140,21 @@ function StarterDialog({ scope, shared, onOpen, onChanged, onExtensions, onPlanW
       </div>
       <footer>
         <button type="button" className="text-button" onClick={close}>{t('Ohne Startpaket weiter')}</button>
-        {onPlanWithManager && !rest && <button type="button" className="primary-button" onClick={() => {
-          if (onPlanWithManager(plan('Ich möchte folgendes Projekt planen: '))) close();
-        }}>{plan('Mit dem Manager planen')}</button>}
       </footer>
-    </> : place ? <Suggestions {...{ scope, shared, draft, change, place, studio, busy, failed, settle, told, rest, t }} onBack={() => setChoosing(true)} onExtensions={() => { close(); onExtensions(); }} />
+    </> : place ? <Suggestions {...{ scope, shared, draft, change, place, studio, busy, failed, settle, told, rest, t }} onPlanWithManager={onPlanWithManager && (goal => {
+      if (!onPlanWithManager(goal)) return false;
+      close(); return true;
+    })} onBack={() => setChoosing(true)} onExtensions={() => { close(); onExtensions(); }} />
       : <div className="starter-body">{unread ? <p role="alert">{t('Das Projekt lässt sich gerade nicht lesen.')} {unread} <button type="button" className="text-button" onClick={() => void load()}>{t('Noch einmal')}</button></p>
         : <p role="status">{t('Projekt wird gelesen …')}</p>}</div>}
   </dialog>;
 }
 
-function Suggestions({ scope, shared, draft, change, place, studio, busy, failed, settle, told, rest, t, onBack, onExtensions }: Pick<Props, 'scope' | 'shared' | 'onExtensions'> & {
+function Suggestions({ scope, shared, draft, change, place, studio, busy, failed, settle, told, rest, t, onBack, onExtensions, onPlanWithManager }: Pick<Props, 'scope' | 'shared' | 'onExtensions' | 'onPlanWithManager'> & {
   draft: StarterDraft; change: (next: Partial<StarterDraft>) => void; place: StarterPlace; studio: ProjectStudio | null; busy: boolean; failed: Partial<Record<Part, string>>;
   settle: (task: (fail: (part: Part, reason: string) => void) => Promise<string>) => Promise<void>; told: (result: StarterCards, message: string) => string; rest: ReactNode; t: StarterText; onBack: () => void;
 }) {
+  const plan = taskText(t.language);
   const id = useId(), { projectId, team } = scope, template = starterTemplates[draft.kind], words = skillLibraryCopy(t.language), [allSkills, setAllSkills] = useState(false);
   const entry = (name: string, there: boolean, ticked: boolean): Entry => ({ id: name, there, on: !there && (draft.picked[name] ?? ticked) });
   const pick = (names: string[], on: boolean) => change({ picked: { ...draft.picked, ...Object.fromEntries(names.map(name => [name, on])) } });
@@ -163,12 +163,12 @@ function Suggestions({ scope, shared, draft, change, place, studio, busy, failed
     ({ key, after, title: draft.cards[key]?.title ?? t(title), description: draft.cards[key]?.description ?? t(text) }));
   // Cards for the first steps do not fit a project that is already under way.
   const begun = !!place.work.filled || titles.size > 0;
-  const cards = suggested.map(card => ({ ...card, ...entry('card:' + card.key, titles.has(fold(card.title)), !begun) }));
+  const cards = suggested.map(card => ({ ...card, ...entry('card:' + card.key, titles.has(fold(card.title)), false) }));
   const column = place.columns.find(({ id: known }) => known === draft.column) ?? place.columns.find(isTodoColumn) ?? place.columns[0], newCards = rest || !place.cards || !column ? [] : cards.filter(({ on }) => on);
 
   const known = new Set(place.rules?.bodies), prefix = t('Ziel des Projekts: {0}', '').trim(), aim = place.rules?.bodies.find(body => body.startsWith(prefix));
   const goal = !aim && draft.goal.trim() && t('Ziel des Projekts: {0}', draft.goal.trim());
-  const rules = Object.entries(template.rules).map(([key, text]) => { const body = draft.rules[key] ?? t(text); return { key, body, ...entry('rule:' + key, known.has(body.trim()), true) }; });
+  const rules = Object.entries(template.rules).map(([key, text]) => { const body = draft.rules[key] ?? t(text); return { key, body, ...entry('rule:' + key, known.has(body.trim()), draft.kind !== 'roblox' || key !== 'progress') }; });
   const newRules = place.rules ? [...goal ? [goal] : [], ...rules.filter(({ on, body }) => on && body.trim()).map(({ body }) => body.trim())] : [];
 
   const settings: Setting[] = [], { purposes, git, check } = place, purposeOf = (name: string) => columnPurposes[columnNameKey(name)];
@@ -201,7 +201,9 @@ function Suggestions({ scope, shared, draft, change, place, studio, busy, failed
   const newSettings = settings.filter(({ on }) => on), canPick = ({ id: name }: Entry) => name !== 'set:game' || !!chosenGame;
 
   const shelf = useSkillShelf(scope, shared), catalog = shelf.view?.catalog, canShare = !!shared?.list?.canAdd && !shared.readOnly, forAll = canShare && draft.forAll;
-  const listed = [...new Set(template.packs.flatMap(name => catalog?.packs.find(pack => pack.id === name)?.skills ?? []))].flatMap(name => catalog?.skills.find(skill => skill.id === name) ?? []);
+  const robloxPack = draft.robloxPack ?? 'roblox-dev';
+  const packs = draft.kind === 'roblox' ? [robloxPack] : template.packs;
+  const listed = [...new Set(packs.flatMap(name => catalog?.packs.find(pack => pack.id === name)?.skills ?? []))].flatMap(name => catalog?.skills.find(skill => skill.id === name) ?? []);
   const { answers, retry } = useSkillPreviews(scope, listed.map(skill => ({ from: 'catalog', id: skill.id })));
   const skills = listed.map((skill, index) => ({ skill, answer: answers[index], ...entry('skill:' + skill.id, !!shelf.use(skill), template.skills) })), newSkills = skills.filter(({ on }) => on);
   const loaded = newSkills.filter(({ answer }) => answer).length, loading = loaded < newSkills.length, problems = [...new Set(newSkills.flatMap(({ answer }) => answer && 'error' in answer ? [answer.error] : []))];
@@ -213,7 +215,7 @@ function Suggestions({ scope, shared, draft, change, place, studio, busy, failed
   // Settings and rules come first, so they already count when somebody starts the first card.
   const accept = () => settle(async fail => {
     const attempt = async (part: Part, task: () => Promise<unknown>) => { try { await task(); } catch (reason) { fail(part, t.message(reason)); } };
-    let message = t('Übernommen: {0}.', counted);
+    let message = newCards.length ? t('Übernommen: {0}.', counted) : plan('ready');
     for (const { run } of newSettings) await attempt('settings', run);
     if (newRules.length) await attempt('rules', () => place.rules!.add(newRules));
     if (newSkills.length) await attempt('skills', async () => {
@@ -257,10 +259,30 @@ function Suggestions({ scope, shared, draft, change, place, studio, busy, failed
       {place.rules && !aim && <label className="starter-goal"><span>{t('Worum geht es?')}</span>
         <input autoFocus value={draft.goal} maxLength={300} disabled={busy} placeholder={t(template.example)} aria-describedby={id + 'goal'} onChange={event => change({ goal: event.target.value })} />
         <small id={id + 'goal'}>{t('Jeder Agent bekommt diesen Satz als erste Regel.')}</small></label>}
+      <div className="starter-options">
+        <p>{plan('setupHint')}</p>
+        {onPlanWithManager && !rest && place.cards?.order && <button type="button" className="secondary-button" disabled={busy}
+          onClick={() => onPlanWithManager([t(kinds[draft.kind].name), aim || draft.goal.trim()].filter(Boolean).join('\n'))}>{plan('plan')}</button>}
+      </div>
+      {draft.kind === 'roblox' && <div className="starter-roblox">
+        <label>{plan('package')}
+          <select value={robloxPack} disabled={busy} onChange={event => {
+            change({ robloxPack: event.target.value as StarterDraft['robloxPack'] }); setAllSkills(false);
+          }}>
+            {template.packs.map(packId => <option key={packId} value={packId}>
+              {catalog?.packs.find(pack => pack.id === packId)?.title[t.language] ?? (packId === 'roblox-dev' ? 'Roblox Dev' : 'Roblox MVP')}
+            </option>)}
+          </select>
+        </label>
+        <p>{catalog?.packs.find(pack => pack.id === robloxPack)?.text[t.language]}</p>
+        <RobloxSetup language={t.language} packId={robloxPack} />
+      </div>}
       <div className="starter-parts">
         <div>
           {rest ? <section aria-labelledby={id + 'cards'}><h3 id={id + 'cards'}>{t('Erste Karten')}</h3>{rest}</section>
-          : section('cards', t('Erste Karten'), begun && cards.some(({ there }) => !there) ? t('In diesem Projekt gibt es schon etwas. Karten für den Anfang sind deshalb nicht angehakt.') : t('Kein Agent startet dadurch.'), cards, <>
+          : <details className="starter-examples" open={!!newCards.length || !!failed.cards}>
+            <summary>{plan('examples')}</summary>
+            {section('cards', t('Erste Karten'), begun && cards.some(({ there }) => !there) ? t('In diesem Projekt gibt es schon etwas. Karten für den Anfang sind deshalb nicht angehakt.') : t('Kein Agent startet dadurch.'), cards, <>
             <ol>{cards.map(card => <li key={card.key} {...mark(card)}>{box(card, t('Karte anlegen: {0}', card.title))}
               {card.there ? <><div><strong>{card.title}</strong></div>{already}</> : <div>
                 <input value={card.title} maxLength={STARTER_TITLE} disabled={locked(card)} aria-label={t('Titel')} aria-invalid={card.on && !card.title.trim()} onChange={event => change({ cards: { ...draft.cards, [card.key]: { ...draft.cards[card.key], title: event.target.value } } })} />
@@ -269,7 +291,7 @@ function Suggestions({ scope, shared, draft, change, place, studio, busy, failed
             {newCards.length > 0 && <div className="starter-card-options">
               {place.cards!.order && newCards.length > 1 && <label><input type="checkbox" checked={draft.ordered} disabled={busy} onChange={event => change({ ordered: event.target.checked })} />{t('Jede Karte wartet auf die Karten davor')}</label>}
               {place.columns.length > 1 && <label>{t('Spalte')}<select value={column?.id} disabled={busy} onChange={event => change({ column: event.target.value })}>{place.columns.map(({ id: key, name }) => <option key={key} value={key}>{name}</option>)}</select></label>}
-            </div>}</>, !place.cards ? t('In diesem Projekt darfst du keine Karten mit Beschreibung anlegen. Das kann der Owner erlauben.') : column ? undefined : t('In jeder Spalte startet gerade von selbst ein Agent. Schalte das in einer Spalte aus, dann gehen hier auch Karten.'))}
+            </div>}</>, !place.cards ? t('In diesem Projekt darfst du keine Karten mit Beschreibung anlegen. Das kann der Owner erlauben.') : column ? undefined : t('In jeder Spalte startet gerade von selbst ein Agent. Schalte das in einer Spalte aus, dann gehen hier auch Karten.'))}</details>}
           {(settings.length > 0 || !team) && section('settings', t('Einstellungen'), settings.length ? '' : t('Hier ist nichts einzustellen.'), settings, <ul>{settings.map(item => <li key={item.id} {...mark(item)}>{box(item, item.label)}
             <div>{typeof item.hint === 'object' && item.id === 'set:purposes' ? <details><summary>{item.label}</summary>{item.hint}</details> : <><span>{item.label}</span>{item.hint && <small>{item.hint}</small>}</>}</div>{item.there && already}</li>)}</ul>)}
         </div>
@@ -296,7 +318,7 @@ function Suggestions({ scope, shared, draft, change, place, studio, busy, failed
       <button type="button" className="text-button" disabled={busy} onClick={onBack}>{t('Andere Auswahl')}</button>
       <span role="status">{busy ? t('Wird übernommen …') : summary.length ? loading ? `${t('Skills')}: ${words('loading', { n: loaded, m: newSkills.length })}` : counted : nothingLeft ? t('Alles davon ist schon da.') : t('Nichts ausgewählt')}</span>
       <button type="button" className="primary-button" disabled={busy || loading || !summary.length || newCards.some(({ title }) => !title.trim())} onClick={() => void accept()}>
-        {Object.keys(failed).length ? t('Rest übernehmen') : t('Übernehmen')}</button>
+        {Object.keys(failed).length ? t('Rest übernehmen') : newCards.length ? t('Übernehmen') : plan('setup')}</button>
     </footer>
   </>;
 }

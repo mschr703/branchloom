@@ -10,6 +10,7 @@ import type { AgentPreset } from '../../shared/types';
 import { BrainstormConversation, useBrainstorm } from './BrainstormConversation';
 import { IdeaComposer } from './IdeaComposer';
 import { HostedDraftPreview } from './HostedDraftPreview';
+import { IdeaTaskPlan, type StarterPlan } from './IdeaTaskPlan';
 import { ProjectPlanningButton, planningLimitation } from './ProjectPlanning';
 import { TeamTrelloImport, type TeamTrelloReceipt } from './TeamTrelloImport';
 import { planningText } from './project-planning-language';
@@ -20,6 +21,7 @@ import { useTeamConversationAccess, type ConversationAccessProps } from './useTe
 import './ideas.css';
 
 interface Props extends ConversationAccessProps {
+  starterPlan?: StarterPlan;
   onOpenAgents?: () => void;
   onOpenWhiteboard?: (nodeId: string) => void;
   onOpenCard?: (cardId: string) => void;
@@ -30,7 +32,7 @@ interface Access { memberId: string; destination: string; writable: boolean; pro
   archived: boolean; limitation: ReturnType<typeof planningLimitation> }
 const questions = new Map<string, string>();
 
-function TeamIdeas({ workspaceId, projectId, onOpenAgents, onOpenWhiteboard, onOpenCard, refreshed = 0, access, registerLeaveGuard }: Props & { access: Access }) {
+function TeamIdeas({ starterPlan, workspaceId, projectId, onOpenAgents, onOpenWhiteboard, onOpenCard, refreshed = 0, access, registerLeaveGuard }: Props & { access: Access }) {
   const t = ideasCopy[useUiLanguage()];
   const trello = teamTrelloText(useUiLanguage()), planning = planningText(useUiLanguage(), true);
   const [receipt, setReceipt] = useState<TeamTrelloReceipt>();
@@ -94,9 +96,13 @@ function TeamIdeas({ workspaceId, projectId, onOpenAgents, onOpenWhiteboard, onO
     } catch { setProblem(true); }
     finally { setBusy(false); }
   }
-  const planner = !access.archived && <ProjectPlanningButton scope={{ projectId, team, source: 'ideas' }}
-    disabled={busy || writing || !!proposal} limitation={access.limitation} className="secondary-button" chosen={chosen}
-    onApplied={() => { setShared(undefined); setTransferred(true); setPublished(crypto.randomUUID()); }} onOpenCard={onOpenCard} />;
+  const planner = !access.archived && <>
+    {access.plan && !access.limitation && <IdeaTaskPlan scope={{ projectId, team }} chosen={chosen} starterPlan={starterPlan}
+      disabled={busy || writing || !!proposal} onOpenCard={onOpenCard} onApplied={() => setPublished(crypto.randomUUID())} />}
+    <ProjectPlanningButton scope={{ projectId, team, source: 'ideas' }}
+    disabled={busy || writing || !!proposal} limitation={access.limitation} className="text-button" chosen={chosen}
+    onApplied={() => { setShared(undefined); setTransferred(true); setPublished(crypto.randomUUID()); }} onOpenCard={onOpenCard} />
+  </>;
   // While somebody chooses, the way into the planning stands beside the choice.
   const entry = !chosen && planner;
   return <section className="shared-ideas" aria-label={t.ideas}>
@@ -138,7 +144,7 @@ function TeamIdeas({ workspaceId, projectId, onOpenAgents, onOpenWhiteboard, onO
     <p>{access.writable ? t.privacy :
       t.readOnly}</p>
     <BrainstormConversation chat={chat} busy={busy} onOpen={onOpenWhiteboard} canSave={access.writable}
-      canPlan={access.plan} onPropose={access.propose ? item => void propose(item) : undefined}>
+      canPlan={access.plan && !access.limitation} onOpenCard={onOpenCard} onPlanApplied={() => setPublished(crypto.randomUUID())} onPropose={access.propose ? item => void propose(item) : undefined}>
       {agents ? <IdeaComposer key={chat.conversation} agents={agents} scope={{ role: 'ideas', projectId, team }} value={message} limit={BRAINSTORM_QUESTION} label={t.message}
         placeholder={t.brainstorm} send={t.askPrivate} busy={busy} onChange={remember} onSend={chat.ask} continues={!!chat.rounds.length} onOpenAgents={onOpenAgents} />
         : <p role="status">{agents === null ? t.agentError : t.loadingAgents}</p>}

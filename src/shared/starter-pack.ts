@@ -8,7 +8,7 @@ export type StarterKind = typeof STARTER_KINDS[number];
 export const MAX_STARTER_CARDS = 20, MAX_STARTER_RULES = 15;
 export const STARTER_TITLE = 120, STARTER_RULE = 500;
 
-export interface StarterCard { key: string; title: string; description: string;
+export interface StarterCard { key: string; title: string; description: string; priority?: import('./types').CardPriority;
   /** Keys of cards that stand further up and have to be done first. */ after: string[] }
 /** What is on its way to the board. Without cards nothing waits. */
 export interface StarterCards { cards: { key: string; title: string; /** `null`: not there yet. */ cardId: string | null }[];
@@ -16,7 +16,8 @@ export interface StarterCards { cards: { key: string; title: string; /** `null`:
   /** The cards are there, but none of them waits for another one. */ unordered?: true;
   /** The folder of the project already holds work, so it is not about its first steps any more. */ filled?: true }
 
-export type StarterCardsCall = StarterScope & ({ action: 'read' | 'drop' } | { action: 'create'; columnId: string; cards: StarterCard[]; /** Each card waits for the ones before it. */ ordered: boolean });
+export type TaskApproval = { id: string; digest: string; confirmed: true };
+export type StarterCardsCall = StarterScope & ({ action: 'read' | 'drop' } | { action: 'create'; columnId: string; cards: StarterCard[]; plan?: TaskApproval; /** Each card waits for the ones before it. */ ordered: boolean });
 
 /** Whoever leaves out a card in the middle still wants the others in their order. */
 export function chosenCards<Listed extends { key: string; after: string[] }>(cards: readonly Listed[], chosen: (key: string) => boolean): Listed[] {

@@ -46,7 +46,7 @@
 .brainstorm-feature label { display: grid; font-size: 13px; gap: 4px; }
 .brainstorm-feature :is(textarea,input) { width: 100%; min-width: 0; font-size: 14px; }
 .brainstorm button { min-height: 32px; justify-self: start; font-size: 13px; }
-.brainstorm-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.brainstorm-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .brainstorm-actions .icon-button:only-child { margin-left: auto; }
 :root[data-theme] .brainstorm-actions .icon-button { flex: none; width: 32px; min-width: 32px; height: 32px; min-height: 32px; padding: 0; border: 0; background: transparent; color: var(--muted); }
 :root[data-theme] .brainstorm-actions .icon-button:enabled:hover { background: var(--surface-2); color: var(--danger); }

@@ -1,3 +1,5 @@
+import { draftTasks, selectedTaskText, taskPrompt, taskRecipient } from './idea-task-plan';
+import type { TaskRequest } from '../shared/idea-task-plan';
 import { randomUUID } from 'node:crypto';
 import { planningProfile, rememberPlanningProfile } from './project-planning-profile';
 import { checkedChoices, finishTransfer, forgetTransfer, heldIdeas, pendingTransfer, rememberTransfer, transferOutcome,
@@ -105,7 +107,8 @@ export class ProjectPlanningService {
   private running?:Job;
   private closed=false;
   private applying=false;
-  get busy() { return !!this.running || this.applying; }
+  private drafting?: { scope: PlanningScope; requestId: string; controller: AbortController };
+  get busy() { return !!this.running || !!this.drafting || this.applying; }
   constructor(private store:StudioStore, private remote:Remote, private manager?:Manager,
     private run:PlannerRunner=runIsolatedTextReview, /** A proposal is ready. */ private ready:()=>void=()=>{}) {}
 
@@ -296,9 +299,75 @@ export class ProjectPlanningService {
       ...(recovered && {interrupted:'saved' as const})};
   }
 
+  /** A conversation is private to the Ideas room. It neither replaces a board proposal nor creates a card. */
+  private async taskDraft(scope: PlanningScope, request: TaskRequest): Promise<ProjectPlanningState> {
+    if (scope.source !== 'ideas') throw Error(invalid);
+    if (request.action === 'stopTasks') {
+      if (this.drafting?.requestId !== request.requestId || !sameScope(scope, this.drafting.scope)) throw Error(stale);
+      this.drafting.controller.abort();
+      return { ...this.state(await this.inventory(scope)), status: 'stopped' };
+    }
+    if (request.action === 'prepareTasks') {
+      if (!Array.isArray(request.ideaIds) || request.ideaIds.length > 80 || request.ideaIds.some(id => !validId(id))) throw Error(invalid);
+      const data = await this.inventory(scope, !!request.ideaIds.length);
+      const preferred = data.canPlan ? await this.preferred(scope) : undefined;
+      const state = this.state(data, undefined, preferred);
+      const recipients = Object.fromEntries(this.store.agents().filter(isTextAdvisor)
+        .map(agent => [agent.id, taskRecipient(scope, agent, preferred?.profile)]));
+      try {
+        return { ...state, recipients, taskText: selectedTaskText(data.cards, request.ideaIds) };
+      } catch { return { ...state, status: 'failed', error: 'unsafe' }; }
+    }
+    if (this.busy || !validId(request.requestId) || request.confirmed !== true ||
+        request.remember !== undefined && request.remember !== true) throw Error(invalid);
+    const controller = new AbortController();
+    this.drafting = { scope, requestId: request.requestId, controller };
+    try {
+      const data = await this.inventory(scope);
+      if (!data.canPlan || data.digest !== request.digest) throw Error(stale);
+      const { profile } = await this.preferred(scope);
+      const agent = this.store.agents().find(item => item.id === request.agentId && isTextAdvisor(item));
+      if (!agent || request.recipient !== taskRecipient(scope, agent, profile) ||
+          request.remember && profile && profile.origin !== 'saved') throw Error(stale);
+      const chosen = profile?.agentId === agent.id ? profile : undefined;
+      const state = this.state(data);
+      let prompt: string;
+      try { prompt = taskPrompt(request); }
+      catch { return { ...state, status: 'failed', error: 'unsafe' }; }
+      const check = async () => {
+        controller.signal.throwIfAborted();
+        if (scope.team) await this.remote.checkProjectPlanning({ projectId: scope.projectId, ...scope.team }, data.digest, scope.source);
+        else if ((await this.inventory(scope)).digest !== data.digest) throw Error(stale);
+        if (this.closed || projectPauseRequested(this.store, scope.projectId)) throw Error(stale);
+        controller.signal.throwIfAborted();
+      };
+      await check();
+      if (request.remember) rememberPlanningProfile(this.store, scope, agent.id);
+      let checking = false;
+      const watch = setInterval(async () => {
+        if (checking) return;
+        checking = true;
+        try { await check(); } catch { controller.abort(); } finally { checking = false; }
+      }, 4000);
+      try {
+        const taskPlan = await draftTasks(this.run, controller.signal, prompt, agent, chosen);
+        await check();
+        const preferred = request.remember ? await this.preferred(scope) : { profile };
+        const recipients = Object.fromEntries(this.store.agents().filter(isTextAdvisor)
+          .map(item => [item.id, taskRecipient(scope, item, preferred.profile)]));
+        return { ...this.state(data, undefined, preferred), recipients, status: 'ready', taskPlan, completed: 1, total: 1 };
+      } catch {
+        return { ...state, status: controller.signal.aborted ? 'stopped' : 'failed', error: 'agent' };
+      } finally { clearInterval(watch); }
+    } finally { this.drafting = undefined; }
+  }
+
   async handle(request:ProjectPlanningRequest):Promise<ProjectPlanningState> {
     if (this.closed || !request) throw Error(unavailable);
     const scope=scopeOf(request);
+    if (request.action === 'prepareTasks' || request.action === 'draftTasks' || request.action === 'stopTasks')
+      return this.taskDraft(scope, request);
+    if (this.drafting && ['start', 'apply', 'transfer'].includes(request.action)) throw Error(unavailable);
     const tracked=this.job;
     const job=tracked && sameScope(tracked.scope,scope) ? tracked : undefined;
     if (request.action==='transfer') {
@@ -376,7 +445,7 @@ export class ProjectPlanningService {
       if (request.profileKey!==undefined && (!profile || profile.key!==request.profileKey ||
           profile.agentId!==request.agentId || request.rememberProfile)) throw Error(stale);
       if (this.closed || projectPauseRequested(this.store,scope.projectId)) throw Error(stale);
-      if (this.running || this.applying || !data.canPlan || !data.cards.length || request.confirmed!==true ||
+      if (this.busy || !data.canPlan || !data.cards.length || request.confirmed!==true ||
           request.digest!==data.digest || typeof request.goal!=='string' || request.goal.length>1000 ||
           request.goal.includes('\0') || typeof request.agentId!=='string') throw Error(stale);
       if (scope.source==='ideas') {
@@ -429,10 +498,12 @@ export class ProjectPlanningService {
   }
 
   cancelProject(projectId:string) {
+    if (this.drafting?.scope.projectId === projectId) this.drafting.controller.abort();
     if (this.job?.scope.projectId===projectId) this.stop(this.job,'stale');
   }
   dispose() {
     this.closed=true;
+    this.drafting?.controller.abort();
     if(this.job) this.stop(this.job,'stopped');
     this.job=undefined;
   }

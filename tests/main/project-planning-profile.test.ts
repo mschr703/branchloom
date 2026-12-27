@@ -7,6 +7,8 @@ import { claudeFailures } from '../../src/shared/claude-failures';
 import type { DeviceManagerSettings } from '../../src/shared/device-manager';
 import type { PlanningInventory } from '../../src/shared/project-planning';
 import type { PlannerRunner } from '../../src/main/project-planning-model';
+import { saveIdea } from '../../src/main/ideas';
+import { checkedTaskPlan, missingTasks } from '../../src/shared/idea-task-plan';
 import { planningProfile, rememberPlanningProfile } from '../../src/main/project-planning-profile';
 import { ProjectPlanningService } from '../../src/main/project-planning-service';
 import { StudioStore } from '../../src/main/store';
@@ -39,19 +41,22 @@ function fixture() {
   return { store, projectId, agent, scope, config, manager, remote, service, launched };
 }
 
-it('uses the explicit local workflow model and effort and rejects changed selections before any launch', async () => {
+it('ignores the local workflow, shares an explicit planning choice, and rejects changed profiles before launch', async () => {
   const { store, service, projectId, agent, launched } = fixture();
   store.saveWorkflowAgentSettings({ agentId: agent.id, model: 'planning-model', effort: 'medium' });
+  expect((await service.handle({ action: 'read', projectId })).preferredAgentId).toBeUndefined();
+  expect((await service.handle({ action: 'read', projectId, source: 'ideas' })).preferredAgentId).toBeUndefined();
+  rememberPlanningProfile(store, { projectId }, agent.id);
   const before = await service.handle({ action: 'read', projectId });
-  expect(before.profile).toMatchObject({ origin: 'workflow', model: 'planning-model', effort: 'medium', agentId: agent.id });
+  expect(before.profile).toMatchObject({ origin: 'saved', model: agent.model, effort: 'low', agentId: agent.id });
   expect((await service.handle({ action: 'read', projectId, source: 'ideas' })).profile).toEqual(before.profile);
   const start = { projectId, action: 'start', agentId: agent.id, confirmed: true, digest: before.digest, goal: 'Ordnen' } as const;
-  store.saveWorkflowAgentSettings({ agentId: agent.id, model: 'planning-model', effort: 'high' });
+  store.saveAgent({ ...agent, model: 'planning-model' });
   await expect(service.handle({ ...start, profileKey: before.profile!.key })).rejects.toThrow('Reload');
   expect(launched).not.toHaveBeenCalled();
   const current = await service.handle({ action: 'read', projectId });
   await service.handle({ ...start, profileKey: current.profile!.key });
-  await vi.waitFor(() => expect(launched).toHaveBeenCalledExactlyOnceWith(agent.id, 'planning-model', 'high'));
+  await vi.waitFor(() => expect(launched).toHaveBeenCalledExactlyOnceWith(agent.id, 'planning-model', 'low'));
 });
 
 it('only trusts a team host profile from this database with the exact loopback identity', async () => {
@@ -112,9 +117,9 @@ it('never inherits a private workflow for team ideas and only remembers explicit
 it('plans with Claude Code when it is the manager, at each level that this program has', async () => {
   const { store, service, scope, config, manager, projectId } = fixture();
   const claude = store.saveAgent({ kind: 'claude', name: 'Other', command: 'claude', args: [], enabled: true, model: null });
-  store.saveWorkflowAgentSettings({ agentId: claude.id, model: null, effort: 'xhigh' });
+  rememberPlanningProfile(store, { projectId }, claude.id);
   const data = await service.handle({ action: 'read', projectId });
-  expect(data.profile).toMatchObject({ origin: 'workflow', agentId: claude.id, model: null, effort: 'xhigh' });
+  expect(data.profile).toMatchObject({ origin: 'saved', agentId: claude.id, model: null, effort: 'low' });
   expect(data.agents.find(item => item.id === claude.id)?.kind).toBe('claude');
   config.agentId = claude.id;
   config.effort = 'xhigh';
@@ -144,10 +149,10 @@ it('says why Claude Code could not plan and names nothing else', async () => {
 it('rejects a manager running an unsupported provider, without substituting a lone Codex profile', async () => {
   const { store, service, projectId, launched } = fixture();
   const other = store.saveAgent({ kind: 'gemini', name: 'Other', command: 'gemini', args: [], enabled: true, model: null });
-  store.saveWorkflowAgentSettings({ agentId: other.id, model: null, effort: null });
+  rememberPlanningProfile(store, { projectId }, other.id);
   const data = await service.handle({ action: 'read', projectId });
   expect(data.profileUnavailable).toBe(true);
-  expect(data.profileGap).toEqual({ origin: 'workflow', agentId: other.id });
+  expect(data.profileGap).toEqual({ origin: 'saved', agentId: other.id });
   expect(data.preferredAgentId).toBeUndefined();
   expect(launched).not.toHaveBeenCalled();
 });
@@ -157,10 +162,10 @@ it('says which saved choice is missing and where it was made', async () => {
   config.profiles = [];
   expect(await planningProfile(store, scope, {}, manager))
     .toEqual({ profileUnavailable: true, profileGap: { origin: 'device', agentId: agent.id } });
-  store.saveWorkflowAgentSettings({ agentId: agent.id, model: null, effort: null });
+  rememberPlanningProfile(store, { projectId }, agent.id);
   store.saveAgent({ ...agent, enabled: false });
   expect(await planningProfile(store, { projectId }, {}))
-    .toEqual({ profileUnavailable: true, profileGap: { origin: 'workflow', agentId: agent.id } });
+    .toEqual({ profileUnavailable: true, profileGap: { origin: 'saved', agentId: agent.id } });
 });
 
 it('names a level that planning does not have instead of lowering it', async () => {
@@ -190,4 +195,94 @@ it('keeps the reason next to the remembered choice that applies instead', async 
   config.agentId = null;
   expect(await planningProfile(store, scope, {}, manager))
     .toEqual({ profileUnavailable: true, profileGap: { origin: 'saved', agentId: lou.id } });
+});
+
+const node = (key: string, title: string, after: string[] = [], later = false) => ({
+  key, title, result: title + ' sichtbar', test: 'Im Testlauf prüfen', after, later, priority: 'high', role: 'code',
+});
+const proposed = { concept: 'Fahrt im Zug', question: '', tasks: [
+  node('ride', 'Zug hält am Bahnhof', ['seat']),
+  node('seat', 'Zum Fensterplatz gehen'),
+  node('cup', 'Eine Tasse bekommen', ['coffee']),
+  node('coffee', 'Kaffee bestellen', ['seat'], true),
+] };
+
+it('keeps only explicit prerequisites, moves extras together and refuses cycles, dangling links and incomplete tasks', () => {
+  const { tasks } = checkedTaskPlan(proposed);
+  expect(tasks.map(task => task.key)).toEqual(['seat', 'ride', 'coffee', 'cup']);
+  expect(tasks.filter(task => task.later).map(task => task.key)).toEqual(['coffee', 'cup']);
+  expect(missingTasks(tasks.map(task => task.key === 'cup' ? { ...task, later: false } : task))).toEqual([tasks[2]]);
+  for (const tasks of [
+    [node('one', 'A', ['two']), node('two', 'B', ['one'])],
+    [node('one', 'A', ['unknown'])], [node('one', 'A'), node('two', 'a')],
+    [{ ...node('one', 'A'), test: '' }], [{ ...node('one', 'A'), priority: 'run' }],
+  ]) expect(() => checkedTaskPlan({ ...proposed, tasks })).toThrow();
+});
+
+it('limits the local manager to reviewed text and revisions and does not create cards or inherit workflow settings', async () => {
+  const { store, projectId, agent, remote } = fixture();
+  store.saveWorkflowAgentSettings({ agentId: agent.id, model: 'workflow-model', effort: 'high' });
+  const note = (title: string) => saveIdea(store, { projectId, title, body: title + ' erklären', category: 'idea', turns: [] });
+  const chosen = note('Aussichtspunkt');
+  note('Andere Notiz');
+  const sent = vi.fn();
+  const run: PlannerRunner = async (profile, _signal, _schema, prompt, parse, _usage, _started, effort) => {
+    sent(profile.id, profile.model, effort, prompt);
+    return parse(proposed);
+  };
+  const planner = new ProjectPlanningService(store, remote, undefined, run);
+  const scope = { projectId, source: 'ideas' } as const;
+  const before = await planner.handle({ ...scope, action: 'prepareTasks', ideaIds: [chosen.id] });
+  expect(before.taskText).toContain('Aussichtspunkt erklären');
+  expect(before.taskText).not.toContain('Andere Notiz');
+  expect(before.preferredAgentId).toBeUndefined();
+  const call = { ...scope, action: 'draftTasks', agentId: agent.id, recipient: before.recipients![agent.id]!,
+    digest: before.digest, confirmed: true, requestId: randomUUID(), text: before.taskText!, message: '', remember: true } as const;
+  await expect(planner.handle({ ...call, confirmed: false } as never)).rejects.toThrow();
+  await expect(planner.handle({ ...call, recipient: 'changed' })).rejects.toThrow();
+  const unsafe = await planner.handle({ ...call, text: 'password=hunter2-synthetic-secret' });
+  expect(unsafe.error).toBe('unsafe');
+  expect(sent).not.toHaveBeenCalled();
+  const plan = await planner.handle(call);
+  expect(plan.status).toBe('ready');
+  expect(plan.profile?.origin).toBe('saved');
+  expect(sent).toHaveBeenCalledExactlyOnceWith(agent.id, agent.model, 'low', expect.stringContaining('Aussichtspunkt erklären'));
+  expect(sent.mock.calls[0]![3]).not.toContain('Andere Notiz');
+  await planner.handle({ ...call, recipient: plan.recipients![agent.id]!, requestId: randomUUID(), plan: plan.taskPlan,
+    message: 'Plane Kaffee für später.' });
+  expect(sent.mock.calls[1]![3]).toContain('Plane Kaffee für später.');
+  expect(sent.mock.calls[1]![3]).toContain('Zum Fensterplatz gehen');
+  expect(store.snapshot(projectId).cards).toHaveLength(1);
+  expect(store.snapshot(projectId).sessions).toEqual([]);
+  expect(store.workflowAgentSettings().model).toBe('workflow-model');
+  planner.dispose();
+});
+
+it('binds the private draft to the current team manager and checks the role before handing anything over', async () => {
+  const { store, scope, config, manager, remote, agent } = fixture();
+  const sent = vi.fn();
+  const run: PlannerRunner = async (profile, _signal, _schema, prompt, parse, _usage, _started, effort) => {
+    sent(profile.id, effort, prompt);
+    return parse(proposed);
+  };
+  const planner = new ProjectPlanningService(store, remote, manager, run);
+  const prepare = () => planner.handle({ ...scope, source: 'ideas', action: 'prepareTasks', ideaIds: [] });
+  const before = await prepare();
+  expect(before.profile).toMatchObject({ origin: 'device', agentId: agent.id, effort: 'high' });
+  const call = { ...scope, action: 'draftTasks', source: 'ideas', confirmed: true, agentId: agent.id, recipient: before.recipients![agent.id]!,
+    requestId: randomUUID(), digest: before.digest, text: 'Private project goal', message: '' } as const;
+  config.agentId = null;
+  expect((await prepare()).preferredAgentId).toBeUndefined();
+  await expect(planner.handle(call)).rejects.toThrow('Reload');
+  config.agentId = agent.id;
+  const inventory = await remote.projectPlanning();
+  remote.projectPlanning.mockResolvedValueOnce({ ...inventory, canPlan: false });
+  await expect(planner.handle(call)).rejects.toThrow('Reload');
+  expect(sent).not.toHaveBeenCalled();
+  expect((await planner.handle(call)).taskPlan?.tasks).toHaveLength(4);
+  expect(sent).toHaveBeenCalledExactlyOnceWith(agent.id, 'high', expect.stringContaining(call.text));
+  const requests = JSON.stringify([remote.projectPlanning.mock.calls, remote.checkProjectPlanning.mock.calls]);
+  expect(requests).not.toContain(call.text);
+  expect(requests).not.toContain(agent.id);
+  planner.dispose();
 });

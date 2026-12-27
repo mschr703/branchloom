@@ -25,7 +25,7 @@ const command = { name: 'test', steps: ['node --test'], fingerprint: 'print' };
 
 let host: HTMLDivElement, root: ReturnType<typeof createRoot>, restore: Array<() => void>, cards: { title: string; archivedAt: string | null }[], bodies: string[], order: string[];
 let device: ReturnType<typeof skillDevice>, work: StarterCards, answer: (call: Extract<StarterCardsCall, { action: 'create' }>) => StarterCards;
-const onChanged = vi.fn(), onExtensions = vi.fn();
+const onChanged = vi.fn(), onExtensions = vi.fn(), plan = vi.fn(() => true);
 const settings = { revision: 4, settings: { tests: null, pages: null }, tests: { state: 'off', script: null, command: null, scripts: ['test'], offer: command }, reviewer: null, reviewers: [{ id: 'claude', name: 'Claude Code', kind: 'claude', model: null }] };
 const api = {
   snapshot: vi.fn(), reviewRules: vi.fn(async () => bodies.map(body => ({ body }))), gitDefaults: vi.fn(), designCheck: vi.fn(), projectStudio: vi.fn(), setProjectStudio: vi.fn(async () => { order.push('game'); }),
@@ -43,7 +43,7 @@ const shared = (change: Partial<SharedExtensions> = {}) => ({ team: 'Garten', re
 
 function Shown({ scope, list, first }: { scope: RoleScope; list?: SharedExtensions; first: boolean }) {
   const [open, setOpen] = useState(first);
-  return <><StarterPackButton onOpen={() => setOpen(true)} /><StarterPack scope={scope} shared={list} open={open} onOpen={setOpen} onChanged={onChanged} onExtensions={onExtensions} /></>;
+  return <><StarterPackButton onOpen={() => setOpen(true)} /><StarterPack onPlanWithManager={plan} scope={scope} shared={list} open={open} onOpen={setOpen} onChanged={onChanged} onExtensions={onExtensions} /></>;
 }
 const show = async (scope: RoleScope = own, { language = 'de', list, first = true }: { language?: LanguagePreference; list?: SharedExtensions; first?: boolean } = {}) => {
   await act(async () => root.render(<UiLanguageContext.Provider value={language}><Shown scope={scope} list={list} first={first} /></UiLanguageContext.Provider>));
@@ -88,7 +88,8 @@ afterEach(async () => { await act(async () => root.unmount()); host.remove(); re
 describe('a project of one’s own', () => {
   it('shows everything first and changes nothing before it is accepted', async () => {
     await website();
-    expect(summary()).toBe('6 Karten, 6 Regeln, 2 Einstellungen und 2 Skills');
+    expect(summary()).toBe('6 Regeln, 2 Einstellungen und 2 Skills');
+    expect(find('Karte anlegen: Startseite bauen').checked).toBe(false);
     expect(section('Skills').textContent).toContain('Read this about Colour');
     expect(section('Einstellungen').textContent).toContain('Geplante Aufgaben.');
     expect(find('Test nach jeder Arbeit').checked).toBe(false); expect(find('Ein Agent prüft das Aussehen').checked).toBe(false);
@@ -97,8 +98,40 @@ describe('a project of one’s own', () => {
     expect(device.mock.calls.some(([request]) => request.action === 'install')).toBe(false);
   });
 
+  it.each([
+    ['Webseite', 'Unsere Speisekarte mit Tagesangeboten'],
+    ['App oder Programm', 'Gießzeit für meinen Balkon'],
+    ['Roblox-Spiel', 'Eine Fahrt im Zug mit Aussicht'],
+    ['Roblox-Spiel', 'Pizza im Holzofen backen'],
+    ['Etwas anderes', 'Ein Handbuch für den ersten Arbeitstag'],
+  ])('opens an editable goal from %s without setup or any cards', async (kind, wish) => {
+    await show(); await press(kind); await type(goal(), wish);
+    expect(summary()).not.toContain('Karte');
+    expect(dialog()!.querySelector('details.starter-examples[open]')).toBeNull();
+    await press('Mit dem Teammanager planen');
+    expect(plan).toHaveBeenCalledExactlyOnceWith(kind + '\n' + wish);
+    expect(created()).toEqual([]);
+    expect(order).toEqual([]);
+    expect(dialog()).toBeNull();
+  });
+
+  it('offers Dev by default and switches to the MVP skill set without installing either', async () => {
+    const packs = [madeUpPack({ id: 'roblox-dev', skills: ['colour'] }), madeUpPack({ id: 'roblox-game', skills: ['colour', 'copy'] })];
+    device = skillDevice({ catalog: madeUpCatalog({ skills: catalog.skills, packs }) });
+    vi.stubGlobal('studio', { ...api, skillLibrary: device });
+    await show(cloud); await press('Roblox-Spiel');
+    const field = host.querySelector<HTMLSelectElement>('.starter-roblox select')!;
+    expect(field.value).toBe('roblox-dev');
+    expect(section('Skills').querySelectorAll('li')).toHaveLength(1);
+    await type(field, 'roblox-game');
+    expect(section('Skills').querySelectorAll('li')).toHaveLength(2);
+    expect(device.mock.calls.some(([request]) => request.action === 'install')).toBe(false);
+    expect(created()).toEqual([]);
+  });
+
   it('creates what is ticked, with the changed words, and settings and rules before the cards', async () => {
     await website();
+    await press('Erste Karten: alle auswählen');
     await type(goal(), ' Eine Seite für unser Café '); await press('Karte anlegen: Aussehen festlegen');
     await type(section('Erste Karten').querySelector<HTMLInputElement>('input:not([type])')!, 'Speisekarte planen');
     await press('Regel übernehmen: Jede Seite funktioniert ab 360 Pixel Breite, ohne seitlich zu scrollen.');
@@ -122,11 +155,12 @@ describe('a project of one’s own', () => {
 
   it('keeps choices and changed words until the next time, also in another pack', async () => {
     await website();
+    await press('Erste Karten: alle auswählen');
     await type(goal(), 'Ein Café'); await press('Karte anlegen: Aussehen festlegen'); await press('Schließen'); await act(async () => root.unmount());
     root = createRoot(host); await show(own, { first: false }); await press('Startpaket ansehen');
     expect(goal().value).toBe('Ein Café'); expect(find('Karte anlegen: Aussehen festlegen').checked).toBe(false);
     await press('Andere Auswahl'); await press('Etwas anderes');
-    expect(goal().value).toBe('Ein Café'); expect(summary()).toBe('4 Karten, 5 Regeln und 2 Einstellungen');
+    expect(goal().value).toBe('Ein Café'); expect(summary()).toBe('5 Regeln und 2 Einstellungen');
   });
 
   it('marks what is there already and does not offer it again', async () => {
@@ -142,6 +176,7 @@ describe('a project of one’s own', () => {
 
   it('keeps the window open with what failed and takes over only the rest', async () => {
     answer = () => ({ cards: [], failure: 'Jede Karte braucht einen kurzen Titel.' }); await website();
+    await press('Erste Karten: alle auswählen');
     await press('Übernehmen');
     expect(section('Erste Karten').querySelector('[role=alert]')!.textContent).toBe('Jede Karte braucht einen kurzen Titel.');
     expect(onChanged).toHaveBeenLastCalledWith(); expect(section('Regeln').querySelectorAll('[data-there]')).toHaveLength(6);
@@ -154,6 +189,7 @@ describe('a project of one’s own', () => {
     let lost = true;
     device = skillDevice({ catalog, answer: request => lost && request.action === 'preview' && 'id' in request.source && request.source.id === 'copy' ? { error: 'network' } : undefined });
     vi.stubGlobal('studio', { ...api, skillLibrary: device }); await website();
+    await press('Erste Karten: alle auswählen');
     await press('Übernehmen');
     expect(section('Skills').querySelector('[role=alert]')!.textContent).toContain('GitHub ist gerade nicht erreichbar.');
     expect(section('Skills').querySelectorAll('[data-there]')).toHaveLength(1); expect(created()).toHaveLength(1);
@@ -173,7 +209,8 @@ describe('a project of one’s own', () => {
     api.projectStudio.mockResolvedValue({ projectId: 'cafe', shared: false, place: null, state: 'elsewhere', open: [{ key: 'garden', name: 'Garden.rbxlx', saved: true }, { key: 'pizza', name: 'Pizza', saved: true }, { key: 'new', name: 'Place1', saved: false }] });
     await act(async () => { window.dispatchEvent(new Event('focus')); });
     expect(find('Karten bauen in deinem offenen Spiel').checked).toBe(false); await type(find<HTMLSelectElement>('Spiel in Roblox Studio'), 'pizza');
-    await press('Übernehmen');
+    await press('Nur einrichten');
+    expect(created()).toHaveLength(0);
     expect(api.setProjectStudio).toHaveBeenCalledWith({ projectId: 'cafe', shared: false, place: { key: 'pizza', name: 'Pizza' } });
   });
 
@@ -186,7 +223,7 @@ describe('a project of one’s own', () => {
   it('can be read again after an error', async () => {
     api.snapshot.mockRejectedValueOnce(new Error('Kaputt')); await website();
     expect(dialog()!.querySelector('[role=alert]')!.textContent).toContain('Das Projekt lässt sich gerade nicht lesen.');
-    await press('Noch einmal'); expect(summary()).toContain('6 Karten');
+    await press('Noch einmal'); expect(summary()).toContain('6 Regeln');
   });
 
   it('leads to the extensions and closes', async () => {
@@ -199,6 +236,7 @@ describe('a project in the cloud', () => {
   it('shares skills with everyone and puts the rules before those of the team', async () => {
     bodies = ['Alte Regel']; const list = shared();
     await website(cloud, { list }); await type(goal(), 'Ein Café');
+    await press('Erste Karten: alle auswählen');
     expect(section('Einstellungen').querySelectorAll('li')).toHaveLength(1);
     await press('Übernehmen');
     expect(list.change).toHaveBeenCalledTimes(2); expect(list.change).toHaveBeenCalledWith(expect.objectContaining({ action: 'put', expected: null, item: expect.objectContaining({ kind: 'agent-skill' }) }));
@@ -210,7 +248,8 @@ describe('a project in the cloud', () => {
 
   it('takes the skills only for oneself when that is chosen', async () => {
     const list = shared(); await website(cloud, { list });
-    await type(find<HTMLSelectElement>('Skills'), 'mine'); await press('Übernehmen');
+    await type(find<HTMLSelectElement>('Skills'), 'mine'); await press('Nur einrichten');
+    expect(created()).toEqual([]);
     expect(list.change).not.toHaveBeenCalled(); expect(device.mock.calls.filter(([request]) => request.action === 'install')).toHaveLength(1);
   });
 
@@ -239,7 +278,7 @@ describe('a project in the cloud', () => {
     work = { cards: [{ key: 'home', title: 'Startseite bauen', cardId: null }] };
     await show(cloud, { first: false }); await press('Webseite');
     expect(find('Karte anlegen: Startseite bauen')).toBeUndefined(); await press('Rest nicht anlegen');
-    expect(find('Karte anlegen: Startseite bauen').checked).toBe(true);
+    expect(find('Karte anlegen: Startseite bauen').checked).toBe(false);
   });
 });
 

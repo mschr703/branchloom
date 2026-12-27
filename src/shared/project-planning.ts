@@ -1,3 +1,4 @@
+import type { TaskRequest, TaskPlan } from './idea-task-plan';
 import type { ClaudeCause } from './claude-failures';
 import type { ReferenceProtection } from './card-reference';
 import type { RoleScope } from './custom-roles';
@@ -145,6 +146,7 @@ export type PlanningSuggestion = PlanningEdit & {
   duplicateOf: string | null;
 };
 export type ProjectPlanningRequest = PlanningScope & (
+  TaskRequest |
   {action:'read'} |
   {action:'transfer'; source:'ideas'; digest:string; columnId:string; ideaIds:string[]; confirmed:true; reviewed?:string[];
     references?:string[]; place?:PlanningPlace} |
@@ -165,6 +167,10 @@ export type PlanningProfile = {
 /** A saved choice that cannot plan on this device, and a level that planning does not have. */
 export type PlanningProfileGap = Pick<PlanningProfile, 'origin' | 'agentId'> & { level?: ColumnEffort };
 export type ProjectPlanningState = PlanningInventory & {
+  /** A private conversation and its editable proposal. Never part of the team inventory. */
+  taskText?: string;
+  taskPlan?: TaskPlan;
+  recipients?: Record<string, string>;
   /** Private, device-local suggestions for the unpromoted sources only. */
   held?: HeldIdeas;
   heldUnavailable?: boolean;

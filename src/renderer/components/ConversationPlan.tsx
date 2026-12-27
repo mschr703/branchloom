@@ -25,18 +25,18 @@ export function ConversationPlanProvider({ pageKey, workflows, open, children }:
   </Planning.Provider>;
 }
 
-export function ConversationPlanButton({ scope, goal, disabled }: {
-  scope: WorkflowSuggestionScope; goal: string; disabled?: boolean;
+export function ConversationPlanButton({ scope, goal, disabled, templateLabel }: {
+  scope: WorkflowSuggestionScope; goal: string; disabled?: boolean; templateLabel?: string;
 }) {
   const { start, pageKey } = useContext(Planning);
   const t = workflowPlanLabels(useUiLanguage());
   if (!start || pageKey !== scopeKey(scope) || !goal.trim() || typeof window === 'undefined' ||
     typeof window.studio?.suggestWorkflowPlan !== 'function') return null;
-  return <button type="button" className="secondary-button small" disabled={disabled}
+  return <button type="button" className={templateLabel ? 'text-button' : 'secondary-button small'} disabled={disabled}
     onClick={() => start({ key: scopeKey(scope), token: crypto.randomUUID(),
       text: goal.trim().slice(0, WORKFLOW_GOAL_LIMIT).replace(/[\ud800-\udbff]$/, ''),
       shortened: goal.trim().length > WORKFLOW_GOAL_LIMIT })}>
-    <ListChecks size={16} aria-hidden />{t('planConversation')}
+    <ListChecks size={16} aria-hidden />{templateLabel ?? t('planConversation')}
   </button>;
 }
 

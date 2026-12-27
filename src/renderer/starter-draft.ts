@@ -12,6 +12,7 @@ export interface StarterDraft {
   /** Skills count for everyone in the project. */ forAll: boolean;
   column?: string;
   /** The open game in Roblox Studio. */ game?: string;
+  robloxPack?: 'roblox-dev' | 'roblox-game';
 }
 
 export const freshDraft = (kind: StarterKind, goal = ''): StarterDraft => ({ kind, goal, picked: {}, rules: {}, cards: {}, ordered: true, forAll: true });

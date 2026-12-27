@@ -8,7 +8,7 @@ const foreground = new Set<keyof StudioAPI>([
   'runIntegrationTest', 'runBugScenario', 'checkTeamJointResult', 'suggestWorkflowPlan',
   'proposeWorkflow', 'proposeReviewedWorkflow', 'reviseReviewedPlan', 'discussTaskDraft',
   'discussIdea', 'discussIdeaSelection', 'discussWhiteboardSelection', 'discussTeamWhiteboardSelection', 'discussWhiteboardLevel', 'discussTeamWhiteboardLevel',
-  'brainstormIdeas', 'proposeCardWireframe', 'managerReviewTask',
+  'brainstormIdeas', 'proposeCardWireframe', 'managerReviewTask', 'starterCards',
 ]);
 
 export class ReleaseUpdateActivity {
@@ -17,7 +17,7 @@ export class ReleaseUpdateActivity {
   invoke(name: keyof StudioAPI, input: unknown, run: () => unknown): unknown {
     const action = (input as { action?: unknown } | null)?.action;
     // Cover the inventory/permission lookup before planning marks the background job active.
-    if (!foreground.has(name) && !(name === 'projectPlanning' && (action === 'start' || action === 'apply')) && !(name === 'runExplanation' && action === 'ask'))
+    if (!foreground.has(name) && !(name === 'projectPlanning' && (action === 'start' || action === 'apply' || action === 'draftTasks')) && !(name === 'runExplanation' && action === 'ask'))
       return run();
     return this.track(run);
   }

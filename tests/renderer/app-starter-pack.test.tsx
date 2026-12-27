@@ -21,6 +21,8 @@ async function app() {
       queue: { projectId: id, state: 'off' }, runPause: { state: 'active', running: [] } } as unknown as ProjectSnapshot),
     reviewInboxItems: async () => ({ items: [], hasMore: false }), agentQuestionDecisionCount: async () => 0, hostedTeamProject: async () => null, onSessionEvent: () => () => undefined,
     onBrowserSearchShortcut: () => () => undefined, starterCards: vi.fn(async () => ({ cards: [] })), reviewRules: vi.fn(async () => []),
+    ideas: vi.fn(async () => []),
+    projectPlanning: vi.fn(async () => ({ status: 'idle', taskText: '', agents: [], ideaColumns: [column], canPlan: true, canApply: true })),
     gitDefaults: async () => { throw new Error('No Git'); }, designCheck: async () => { throw new Error('No package'); },
   });
   const mount = document.body.appendChild(document.createElement('div')), root = createRoot(mount);
@@ -52,10 +54,13 @@ it('opens by itself for a new project and has changed nothing there yet', async 
   await type(name!, 'Café'); await type(path!, '/synthetic/cafe');
   await act(async () => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
   expect((await settle('.starter-pack')).textContent).toContain('Nichts davon gilt, bevor du es übernimmst.');
-  expect(mount.querySelector('.starter-pack .primary-button')?.textContent).toBe('Mit dem Manager planen');
-  await act(async () => mount.querySelector<HTMLButtonElement>('.starter-pack .primary-button')!.click());
+  await act(async () => mount.querySelector<HTMLButtonElement>('.starter-kinds button')!.click());
+  await type(mount.querySelector<HTMLInputElement>('.starter-goal input')!, 'Speisekarte für das Café');
+  await act(async () => button('Mit dem Teammanager planen').click());
   expect(mount.querySelector('.starter-pack')).toBeNull();
-  expect(await settle('.project-chat-host')).toBeTruthy();
+  expect(await settle('.ideas-page')).toBeTruthy();
+  expect(document.querySelector<HTMLTextAreaElement>('.itp-talk textarea')?.value).toBe('Webseite\nSpeisekarte für das Café');
+  expect(window.studio.projectPlanning).toHaveBeenCalledExactlyOnceWith({ action: 'prepareTasks', projectId: 'cafe', ideaIds: [], source: 'ideas' });
   expect(window.studio.createProject).toHaveBeenCalledExactlyOnceWith({ name: 'Café', path: '/synthetic/cafe' });
   expect(window.studio.starterCards).toHaveBeenCalledWith({ projectId: 'cafe', action: 'read' });
   expect(vi.mocked(window.studio.starterCards).mock.calls.every(([call]) => call.action === 'read')).toBe(true);

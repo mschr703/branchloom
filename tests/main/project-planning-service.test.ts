@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { expect, it, onTestFinished } from 'vitest';
 import { BoardReviewService } from '../../src/main/board-review-service';
 import { designProjectPlan, planningCallCount, planningRows, type PlannerRunner } from '../../src/main/project-planning-model';
+import { rememberPlanningProfile } from '../../src/main/project-planning-profile';
 import { ProjectPlanningService } from '../../src/main/project-planning-service';
 import { setProjectRunPause } from '../../src/main/project-pause';
 import { StudioStore } from '../../src/main/store';
@@ -144,9 +145,9 @@ it('checks all 5,000 inputs, synthesizes bounded groups, catches distant duplica
 
 it.runIf(process.env.JARVIS_STUDIO_LIVE_CODEX==='1')('reviews a real small project with the isolated planning agent',async()=>{
   const f=fixture();
-  f.store.saveWorkflowAgentSettings({agentId:f.agentId,model:null,effort:'low'});
+  rememberPlanningProfile(f.store, { projectId: f.projectId }, f.agentId);
   const before=await f.read();
-  expect(before.profile).toMatchObject({origin:'workflow',agentId:f.agentId,model:null,effort:'low'});
+  expect(before.profile).toMatchObject({origin:'saved',agentId:f.agentId,model:null,effort:'low'});
   const result=await f.wait(await f.service.handle({projectId:f.projectId,action:'start',confirmed:true,
     digest:before.digest,goal:'Plan the shop',agentId:before.preferredAgentId!,profileKey:before.profile!.key}),1100);
   expect(result.status).toBe('ready');

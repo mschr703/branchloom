@@ -25,7 +25,7 @@ import { IdeaTransferUndo } from './IdeaTransferUndo';
 import { IdeaSelectionDiscussion } from './IdeaSelectionDiscussion';
 import { IdeaComposer, IdeaTurns } from './IdeaComposer';
 import { BrainstormConversation, hasNoteTalk, useBrainstorm } from './BrainstormConversation';
-import { ConversationPlanButton } from './ConversationPlan';
+import { IdeaTaskPlan, type StarterPlan } from './IdeaTaskPlan';
 import { BRAINSTORM_QUESTION } from '../../shared/brainstorm';
 import type { PlanningView } from './ProjectViewTabs';
 import { HostedDraftPreview } from './HostedDraftPreview';
@@ -80,9 +80,9 @@ export function ideaFromDrop(ideas: Idea[], projectId: string, id: string): Idea
   return ideas.find((item) => item.id === id && item.projectId === projectId) ?? null;
 }
 
-interface Props { onPlanApplied?: () => unknown; workspaceId?: string; snapshot: ProjectSnapshot; mutate: Mutate; onOpenCard: (id: string) => void; onOpenWhiteboard?: (nodeId: string) => void; openIdeaId?: string | null; openPlacement?: NonNullable<IdeaReply['suggestedPlacement']> | null; onIdeaOpened?: () => void; onNavigate?: (view: PlanningView) => void; onOpenAgents?: () => void; registerLeaveGuard?: (guard: () => boolean) => () => void; language?: LanguagePreference }
+interface Props { starterPlan?: StarterPlan; onPlanApplied?: () => unknown; workspaceId?: string; snapshot: ProjectSnapshot; mutate: Mutate; onOpenCard: (id: string) => void; onOpenWhiteboard?: (nodeId: string) => void; openIdeaId?: string | null; openPlacement?: NonNullable<IdeaReply['suggestedPlacement']> | null; onIdeaOpened?: () => void; onNavigate?: (view: PlanningView) => void; onOpenAgents?: () => void; registerLeaveGuard?: (guard: () => boolean) => () => void; language?: LanguagePreference }
 
-export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpenCard, onOpenWhiteboard, openIdeaId, openPlacement, onIdeaOpened, onNavigate, onOpenAgents, registerLeaveGuard, language: explicitLanguage }: Props) {
+export function IdeasView({ starterPlan, onPlanApplied, workspaceId, snapshot, mutate, onOpenCard, onOpenWhiteboard, openIdeaId, openPlacement, onIdeaOpened, onNavigate, onOpenAgents, registerLeaveGuard, language: explicitLanguage }: Props) {
   const uiLanguage = useUiLanguage();
   const language = explicitLanguage ?? uiLanguage;
   const t = ideasCopy[language];
@@ -573,8 +573,8 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
     {noteChat ? <section className="ideas-conversation" aria-label={t.discussion}>
       {draft.turns.length ? <IdeaTurns turns={draft.turns} label={t.discussion} /> : null}
       <IdeaComposer key={JSON.stringify([projectId, draft.id])} {...composer} onSend={askNote} continues={!!draft.turns.length} limit={4_000} placeholder={t.ask} />
-      <div className="brainstorm-foot">{draft.turns.length ? <ConversationPlanButton scope={{ projectId }} disabled={busy || dirty}
-        goal={[draft.title, draft.body, ...draft.turns.slice(-2).map(turn => turn.text)].join('\n\n')} /> : null}
+      <div className="brainstorm-foot">{draft.turns.length && !snapshot.team ? <IdeaTaskPlan scope={{ projectId }} disabled={busy || dirty}
+        goal={[draft.title, draft.body, ...draft.turns.map(turn => turn.text)].join('\n\n')} onApplied={onPlanApplied} onOpenCard={onOpenCard} /> : null}
         <details className="ideas-disclosure"><summary>{t.disclosure}</summary><p>{t.disclosureInfo}</p></details></div>
     </section> : null}
     {selectedIdea?.synthesisSources?.length ? <section className="ideas-synthesis-sources" aria-label={t.draftSources}><h4>{t.sources}</h4><ol>{selectedIdea.synthesisSources.map((source) => {
@@ -603,7 +603,9 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
       <div className="ideas-import-actions">
         <button className="text-button ideas-trello-entry" type="button" aria-haspopup="dialog" onClick={() => setShowTrelloImport(true)}
           disabled={busy || dirty} title={dirty ? t.saveTrello : t.importTrello}><ArrowDownToLine size={15} aria-hidden="true" /> {t.trello}</button>
-        {!snapshot.team && <ProjectPlanningButton scope={{ projectId, source: 'ideas' }} language={language} className="secondary-button" chosen={selectedIdeaIds}
+        {!snapshot.team && <IdeaTaskPlan scope={{ projectId }} chosen={selectedIdeaIds} starterPlan={starterPlan}
+          disabled={busy || dirty || loading || selectionMessagePending || !!message.trim()} onApplied={onPlanApplied} onOpenCard={onOpenCard} />}
+        {!snapshot.team && <ProjectPlanningButton scope={{ projectId, source: 'ideas' }} language={language} className="text-button" chosen={selectedIdeaIds}
           disabled={busy || dirty || loading || selectionMessagePending || !!message.trim()}
           onApplied={async () => {
             setConversionPreview(null); setJustTransferred(true);
@@ -644,14 +646,14 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
       <div className={`ideas-side ${dropActive ? 'drop-active' : ''} ${draft.id ? 'has-note' : ''}`} onDragOver={(event) => { if (event.dataTransfer.types.includes(IDEA_DRAG_TYPE)) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; setDropActive(true); } }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDropActive(false); }} onDrop={dropIdea}>
       {openNote}
       {noteChat ? null : <section className="ideas-conversation" aria-label={t.discussion}>
-        {selectedIdeaIds.length >= 2 ? <><h3>{t.explore}</h3><IdeaSelectionDiscussion key={`${projectId}:${selectedIdeaIds.join('|')}`} projectId={projectId} agents={snapshot.agents} onOpenAgents={onOpenAgents}
+        {selectedIdeaIds.length >= 2 ? <><h3>{t.explore}</h3><IdeaSelectionDiscussion onOpenCard={onOpenCard} key={`${projectId}:${selectedIdeaIds.join('|')}`} projectId={projectId} agents={snapshot.agents} onOpenAgents={onOpenAgents}
           ideaIds={selectedIdeaIds} ideas={ideas} dirtySelected={dirty && selectedIdeaIds.includes(draft.id)} onMessagePendingChange={setSelectionMessagePending} onClear={clearIdeaSelection} onSynthesisSaved={openSynthesisDraft}
           onPlanApplied={!snapshot.team ? async () => {
             setConversionPreview(null); setJustTransferred(true);
             await Promise.all([reloadIdeas(), onPlanApplied?.()]);
           } : undefined} /></>
         : !draft.id || contextNote ? <><h3>{t.explore}</h3>
-          <BrainstormConversation chat={brainstorm} noteTitle={contextNote?.title} busy={busy} onForgetNote={clearIdeaSelection}
+          <BrainstormConversation chat={brainstorm} onPlanApplied={onPlanApplied} onOpenCard={onOpenCard} canPlan={!snapshot.team} noteTitle={contextNote?.title} busy={busy} onForgetNote={clearIdeaSelection}
             onOpen={id => { const item = ideas.find(entry => entry.id === id); if (item) switchTo(item); }}>
             {contextDirty && <p className="ideas-muted">{t.saveFirst}</p>}
             <IdeaComposer key={brainstorm.conversation} {...composer} scope={freeTalk} onSend={brainstorm.ask} continues={!!brainstorm.rounds.length} limit={BRAINSTORM_QUESTION} placeholder={t.brainstorm}

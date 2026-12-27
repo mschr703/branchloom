@@ -38,7 +38,7 @@ type Props = {
   limitation?: 'proposal' | 'readOnly' | 'noStart';
 };
 type WithoutScope<T> = T extends PlanningScope ? Omit<T, keyof PlanningScope> : never;
-type Action = WithoutScope<ProjectPlanningRequest>;
+type Action = WithoutScope<Exclude<ProjectPlanningRequest, import('../../shared/idea-task-plan').TaskRequest>>;
 
 export function planningLimitation(admin: boolean, rights: {
   canManageTask: boolean; canAcceptPlan: boolean; canProposePlan: boolean; canStartAgent: boolean;

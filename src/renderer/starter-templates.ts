@@ -42,7 +42,7 @@ export const starterTemplates: Record<StarterKind, Template> = {
       failures: ['Fehler und leere Ansichten verständlich machen', 'Geh den Ablauf mit falschen Eingaben, ohne Internet und ohne Daten durch. Jede Meldung sagt, was man jetzt tun kann.', 'save'],
       release: ['Erste Version vorbereiten', 'Prüfe den ganzen Ablauf auf einem frischen Stand und schreib eine kurze Anleitung. Veröffentlicht wird erst nach einem Ja.', 'failures'],
     } },
-  roblox: { packs: ['roblox-game'], skills: true, example: 'Zum Beispiel: ein Spiel, in dem man eine Pizzeria ausbaut',
+  roblox: { packs: ['roblox-dev', 'roblox-game'], skills: true, example: 'Zum Beispiel: ein Spiel, in dem man eine Pizzeria ausbaut',
     rules: { ...always, server: 'Der Server entscheidet über Geld, Gegenstände und Fortschritt. Was vom Spieler kommt, wird immer geprüft.',
       devices: 'Die Oberfläche passt auf Handy, PC und Controller.',
       progress: 'Spielstände speichert nur der Server. Scheitert Laden oder Speichern, geht nichts verloren.',

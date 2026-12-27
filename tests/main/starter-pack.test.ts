@@ -7,6 +7,7 @@ import { cardRunGate } from '../../src/main/parallel-runs';
 import { removeFolder } from '../../src/main/remove-folder';
 import { addStarterRules, createReviewRuleFromComment, deleteReviewRule, listReviewRules, reviewRulePromptContext } from '../../src/main/review-rules';
 import { createPlanComment, saveReviewedPlan } from '../../src/main/plan-review';
+import { projectPlanningData } from '../../src/main/project-planning-store';
 import { StarterPack } from '../../src/main/starter-pack';
 import { StudioStore } from '../../src/main/store';
 import type { TeamConnectionStore } from '../../src/main/team-connection-store';
@@ -237,4 +238,47 @@ it('keeps the rules of an earlier version of the app', () => {
   expect(addStarterRules(f.store, { projectId: project.id, rules: ['Neu.'] }).map(({ body }) => body)).toEqual(['Neu.', 'Check error states.']);
   expect(createReviewRuleFromComment(f.store, { projectId: project.id, sourceKind: 'plan', sourceId: comment.id }).id).toBe(rule.id);
   expect(f.store.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_review_rules_project'").get()).toBeTruthy();
+});
+
+it('accepts a confirmed draft once in a manual column and rejects missing prerequisites before writing', async () => {
+  const f = local(), projectId = f.project.id;
+  const { digest } = projectPlanningData(f.store, projectId, { action: 'read', source: 'ideas', whole: true });
+  const call = { action: 'create' as const, projectId, columnId: f.columnId, ordered: true,
+    plan: { id: randomUUID(), confirmed: true as const, digest }, cards: cards.map(card => ({ ...card, priority: 'high' as const })) };
+  await expect(f.pack().cards({ ...call, cards: call.cards.slice(1) })).rejects.toThrow();
+  await expect(f.pack().cards({ ...call, plan: { ...call.plan, confirmed: false } } as never)).rejects.toThrow();
+  expect(f.titles()).toEqual([]);
+  const first = await f.pack().cards(call);
+  f.reopen();
+  expect(await f.pack().cards(call)).toEqual(first);
+  expect(f.titles()).toHaveLength(3);
+  const last = first.cards.at(-1)!.cardId!;
+  expect(f.store.card(last).priority).toBe('high');
+  expect(cardRunGate(f.store, last).dependencies).toHaveLength(2);
+  expect(f.store.snapshot(projectId).sessions).toEqual([]);
+  await expect(f.pack().cards({ ...call, plan: { ...call.plan, id: randomUUID() } })).rejects.toThrow('Reload');
+});
+
+it('recovers the exact team draft including links after a lost order reply and a restart', async () => {
+  const f = await cloud();
+  const { digest } = await f.remote.projectPlanning({ projectId: f.projectId, ...f.scope.team }, { action: 'read', source: 'ideas', whole: true });
+  const call = { ...f.create, plan: { id: randomUUID(), confirmed: true as const, digest },
+    cards: cards.map(card => ({ ...card, priority: 'high' as const })) };
+  let lose = true;
+  f.via(async (path, response) => {
+    if (lose && path.endsWith('/manager/order')) { lose = false; throw Error('Lost'); }
+    return response;
+  });
+  const first = await f.pack().cards(call);
+  expect(first.unordered).toBe(true);
+  expect(first.failure).toBeTruthy();
+  f.own.reopen();
+  await expect(f.pack().cards({ ...call, cards: cards.slice(0, 1) })).rejects.toThrow('Reload');
+  const retry = await f.pack().cards(call);
+  expect(retry).toEqual({ cards: first.cards });
+  expect(await f.pack().cards(call)).toEqual(retry);
+  expect(f.titles()).toEqual(cards.map(card => card.title));
+  expect(f.board().every(card => card.priority === 'high')).toBe(true);
+  expect(f.before(cards[2]!.title)).toEqual([cards[1]!.title, cards[0]!.title]);
+  expect(f.store.snapshot(f.projectId).sessions).toEqual([]);
 });
