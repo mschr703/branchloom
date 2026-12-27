@@ -436,8 +436,8 @@ export function divergentPreviewToken(cardId: string, sourceHead: string, target
 
 /** Last write remains ff-only, with Git's own target-head guard and no forced update. */
 export function mergeDivergentIntegration(store: StudioStore, cardId: string, sourceHead: string, targetHead: string, token: string): void {
-  const attempt = divergentIntegration(store, cardId);
   const look = lookAtCard(store, cardId);
+  const attempt = divergentIntegration(store, cardId, look);
   if (!look?.review.targetBranch || divergentPreviewToken(cardId, sourceHead, look.review.targetBranch, targetHead, look.stamp) !== token
     || !attempt || attempt.state !== 'ready' || attempt.resultHead !== sourceHead || attempt.targetHead !== targetHead)
     throw new Error('Integration result changed before the Git write. Review and test again.');

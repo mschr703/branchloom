@@ -138,6 +138,7 @@ function settleFolder({ path, head }: Source, before: string): void {
 }
 
 const PACKAGE = 'package.json';
+const LOCKS = ['npm-shrinkwrap.json', 'package-lock.json'];
 function scriptIn(json: string | null, script: string): ReturnType<typeof integrationScriptDefinition> | null {
   try { return json ? integrationScriptDefinition(json, script) : null; } catch { return null; }
 }
@@ -231,7 +232,7 @@ type Session = Awaited<ReturnType<TeamRemoteClient['checkoutSession']>>;
 interface Place { session: Session; root: string; at: Standing }
 /** What is true right now, and what somebody sees of the result besides that. Only `shown` needs the comparison. */
 type State = Omit<TeamResultLook, keyof DiffPreview>;
-interface Found { stamp: string; state: State; shown: DiffPreview | null; git: DiffGit; range: string[]; place: Place; source: Source; receipt?: MemberResult; joined: Joined; settings: NodeJS.ProcessEnv }
+interface Found { stamp: string; sameLocks: boolean; state: State; shown: DiffPreview | null; git: DiffGit; range: string[]; place: Place; source: Source; receipt?: MemberResult; joined: Joined; settings: NodeJS.ProcessEnv }
 
 /**
  * The way of a finished run into the folder of the owner in a cloud project. The team server has no code there, so everything is
@@ -330,9 +331,10 @@ export class TeamResultAdoption {
       const adopted = !open?.blocker && head !== base && ancestry === 'inside' && !out.some(row => row.result_head === head);
       const joined: Joined = adopted ? { tree: treeOf(git, target), joined: false, ancestry, conflicts: [], parents: [], back: [] } : joinStates(git, target, head, out, ancestry);
       const range = adopted || joined.conflicts.length ? [base, head] : [target, joined.tree];
-      // The state of files with a conflict can name a commit that was only made for this look.
-
-      const diff: DiffGit = (args, max) => git(args, { max }).output, scripts = adopted ? null : topFiles(git, [target, joined.tree], [PACKAGE]);
+      const diff: DiffGit = (args, max) => git(args, { max }).output;
+      // These objects are immutable. Test preparation verifies this exact tree again before checkout.
+      const scripts = adopted ? null : topFiles(git, [target, joined.tree], purpose === 'test' ? [PACKAGE, ...LOCKS] : [PACKAGE]);
+      const sameLocks = purpose === 'test' && !!scripts && LOCKS.every(name => scripts(target, name) === scripts(joined.tree, name));
 
       // Everything up to here only depends on commits, which nobody can change. What follows can be different every moment.
       await breathe();
@@ -352,18 +354,20 @@ export class TeamResultAdoption {
         await this.given.remote.checkoutSession(input.workspaceId, place.session);
       }
 
-      const kept = adopted ? [] : openFiles(root), stamp = projectStamp(root, kept);
+      // A running agent owns these unsaved files. Keep them out of the owner's view and refuse any write.
+      const occupied = !adopted && this.given.occupied(root);
+      const kept = adopted || occupied ? [] : openFiles(root), stamp = projectStamp(root, kept);
       const token = sha(JSON.stringify([input.workspaceId, input.projectId, input.cardId, input.transferId ?? input.runId, root, branch, target, head, stamp, joined.conflicts.length ? joined.conflicts : joined.tree, ...(books ? [books.stamp(input)] : [])]));
       const shown = view && compared(diff, range, head, view, token);
       const test = !scripts || joined.conflicts.length ? null : this.testOf(input, scripts(target, PACKAGE), scripts(joined.tree, PACKAGE), token);
       // First, because what an agent has open there would look like changes of the owner.
-      const reason = adopted ? null : this.given.occupied(root) ? AGENT_THERE : reviewBlocker ?? (receipt && books?.blocker(input, receipt));
+      const reason = adopted ? null : occupied ? AGENT_THERE : reviewBlocker ?? (receipt && books?.blocker(input, receipt));
       const blocker = adopted ? null : reason ? { reason, files: [] } : open?.blocker ?? blockerOf(place, kept, git, source, joined);
       const state: State = { token, adopted, branch, joined: joined.joined, conflicts: joined.conflicts, blocker, test,
         ...(scripts && !test && otherScripts(scripts(joined.tree, PACKAGE)) && { others: true }), ...(kept.length > 0 && { openFiles: true }) };
       if (adopted && books && receipt && receipt.decision !== 'adopted')
         books.arrived(input, { receipt, head, root, branch: branch ?? '', repositoryKey: repositoryKey(place.at.commonDir), token, span: stepWith(git, head, base, target), back: [] });
-      return { adopted, out: out.some(row => row.result_head === head), answer: work({ stamp, state, shown, git: diff, range, place, source: { ...source, head }, receipt, joined, settings }) };
+      return { adopted, out: out.some(row => row.result_head === head), answer: work({ stamp, sameLocks, state, shown, git: diff, range, place, source: { ...source, head }, receipt, joined, settings }) };
     });
     // The server did not hear about it the last time.
     if (result.adopted && receipt && receipt.decision !== 'adopted') await this.tell(input);
@@ -412,11 +416,11 @@ export class TeamResultAdoption {
   /** Runs the test in a copy that is thrown away. It executes the code of the result on this device, so a person starts it. */
   async test(input: TeamResultTarget & { token: string }): Promise<TeamResultTest> {
     const stopper = new AbortController(), startedAt = new Date().toISOString();
-    const { test, folder, checkout, packages, locked } = await this.read(input, null, ({ state, place, source, joined }) => {
+    const { test, folder, checkout, packages, locked } = await this.read(input, null, ({ state, place, source, joined, sameLocks }) => {
       if (state.token !== input.token) throw new Error(RESULT_MOVED);
       if (!state.test || state.blocker) throw new Error(state.blocker?.reason ?? RESULT_NO_TEST);
       if (state.test.state === 'running') throw new Error('This test is already running.');
-      const copy = makeCopy(place, source, joined);
+      const copy = makeCopy(place, source, joined, sameLocks);
       this.evidence.set(state.token, { state: 'running', output: '', startedAt, stopper });
       return { test: state.test, ...copy };
     }, 'test');
@@ -455,11 +459,10 @@ export class TeamResultAdoption {
       const again = joinStates(git, target, source.head, joined.back, joined.ancestry);
       if (again.tree !== joined.tree || again.conflicts.length) throw new Error(RESULT_MOVED);
       const commit = commitJoined(git, again, source.head);
-      // The project may have gone on, or stand on another branch now, although it is the same commit.
-      const now = standingOf(root);
-      if (now.head !== target || now.branch !== branch) throw new Error(RESULT_MOVED);
       const move = () => {
-        withoutHooks(options => moveForward(root, target, commit, args => git([...options, ...args]), undefined, { branch: branch!, stamp }));
+        // Check the branch, HEAD and open files together at the last possible moment, inside the reservation.
+        withoutHooks(options => moveForward(root, target, commit, args => git([...options, ...args]), undefined,
+          { branch: branch!, stamp, changed: RESULT_MOVED }));
         if (commitOf(git, 'HEAD') !== commit) throw new Error(RESULT_NOT_THERE);
       };
       const settled = !books && joined.back.length ? this.adoptions.begin(joined.back as TeamAdoption[], root, [target, commit]) : null;
@@ -582,15 +585,14 @@ const relativeTo = (root: string, other: string) => {
 };
 
 /** The joined state in a copy, with the packages that belong to it. */
-function makeCopy({ root, at: { objects, head: target } }: Place, source: Source, joined: Joined) {
-  const { folder, checkout, git } = stateCopy(root, [objects, source.objects], own => {
+function makeCopy({ root, at: { objects, head: target } }: Place, source: Source, joined: Joined, sameLocks: boolean) {
+  const { folder, checkout } = stateCopy(root, [objects, source.objects], own => {
     const again = joinStates(own, target, source.head, joined.back, joined.ancestry);
     if (again.tree !== joined.tree) throw new Error(RESULT_MOVED);
     return commitJoined(own, again, source.head);
   });
   try {
-    const locks = ['npm-shrinkwrap.json', 'package-lock.json'], lock = topFiles(git, [target, joined.tree], locks), same = locks.every(name => lock(target, name) === lock(joined.tree, name));
     // Other packages than the ones in the project folder come exactly as the lockfile names them.
-    return { folder, checkout, packages: same ? root : null, locked: locks.some(name => existsSync(join(checkout, name))) };
+    return { folder, checkout, packages: sameLocks ? root : null, locked: LOCKS.some(name => existsSync(join(checkout, name))) };
   } catch (error) { removeFolder(folder); throw error; }
 }

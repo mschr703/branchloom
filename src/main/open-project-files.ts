@@ -127,7 +127,7 @@ export function projectStamp(root: string, open = openFiles(root)): string {
   return hash.digest('hex');
 }
 
-export interface ExpectedTarget { branch: string; stamp: string }
+export interface ExpectedTarget { branch: string; stamp: string; changed?: string }
 
 /**
  * Moves the branch of the project forward, and nothing but that. Open files stay as they are, because nothing here writes one of them.
@@ -140,7 +140,7 @@ export function moveForward(root: string, from: string, to: string, merge: (args
   const identity = () => git(root, ['rev-parse', 'HEAD', '--symbolic-full-name', 'HEAD']).trim();
   const before = identity(), [head, ref] = before.split(/\r?\n/);
   if (head !== from || !ref?.startsWith('refs/heads/') || (expected && (ref.slice(11) !== expected.branch || projectStamp(root, open) !== expected.stamp)))
-    throw new Error('Der Projektstand hat sich seit der Vorschau geändert. Bitte erneut prüfen.');
+    throw new Error(expected?.changed ?? 'Der Projektstand hat sich seit der Vorschau geändert. Bitte erneut prüfen.');
   // A stash would bring open files back without what was staged.
   try { merge(['merge', '--ff-only', '--no-autostash', '--no-overwrite-ignore', '--no-edit', '--no-stat', to]); }
   catch (cause) {
