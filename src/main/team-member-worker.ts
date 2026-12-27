@@ -7,7 +7,7 @@ import { StringDecoder } from 'node:string_decoder';
 import { claudeRunArgs, runRights } from '../shared/agent-run-rights';
 import { commandAgent, withoutPush } from './claude-commands';
 import { studioReport } from './roblox-studio';
-import { NO_STUDIO_ACCESS, type MemberStudio } from './roblox-studio-bridge';
+import { NO_STUDIO_ACCESS, studioCodexArgs, studioCodexProfile, type MemberStudio } from './roblox-studio-bridge';
 import type { CodexTokenUsage, LocalRunLaunch, RunContextCounts, RunReceipt } from '../shared/usage';
 import type { ReferenceChoice } from '../shared/card-reference';
 import type { CardQuestion } from '../shared/card-questions';
@@ -172,7 +172,7 @@ export interface TeamMemberWorkerInput {
   readOnly?: true;
   /** The person at this computer lets Claude Code run commands in this project. */
   commands?: boolean;
-  /** Roblox Studio, held for this run. Only for a run that may run commands. */
+  /** Held for this run after the project and device grant has been checked. */
   studio?: MemberStudio;
   onEvent?: (event: { type: 'state' | 'output' | 'raw'; data: string; actorId: string; runId: string }) => void;
   signal?: AbortSignal;
@@ -462,7 +462,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
   if (step) assertSafeModelContext([{ field: 'Workflow step', text: step.instruction }]);
   const stepDigest = step && workflowStepDigest(step);
   const commands = input.commands === true && !input.readOnly && input.agent !== null && runRights(input.agent, true).type === 'commands';
-  const studio = commands ? input.studio : undefined;
+  const studio = commands || (!input.readOnly && input.agent?.kind === 'codex') ? input.studio : undefined;
   const agent = commands ? commandAgent(input.agent!, { allowed: true, shared: true }, input.worktreeBase, { studio: studio !== undefined }) : input.agent;
   const receive = input.allowSupplements === true;
   if (receive && (input.correction || input.follow || !input.checkoutSession || !input.supplements ||
@@ -564,7 +564,9 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     if (input.signal?.aborted) throw new Error('Member run was stopped before claim.');
     const launchArgs = (prompt: string) => {
       if (!agent || !launcher) throw new Error('Missing local CLI.');
-      return memberLaunchArgs(agent, launcher, prompt, input.effort ?? null, input.readOnly === true, path, [...input.skills?.args ?? [], ...input.pictures?.args ?? [], ...input.creations?.args ?? [], ...input.blocks?.args ?? []]);
+      return memberLaunchArgs(studio ? studioCodexProfile(agent) : agent, launcher, prompt, input.effort ?? null, input.readOnly === true, path, [
+        ...input.skills?.args ?? [], ...input.pictures?.args ?? [], ...input.creations?.args ?? [], ...input.blocks?.args ?? [],
+        ...(studio && agent.kind === 'codex' ? studioCodexArgs(studio.environment) : [])]);
     };
     const unlinkedArgs = binding ? null : launchArgs(start.text);
     if (unlinkedArgs && commandLineSurplus(launcher!.executable, unlinkedArgs)) throw new Error('Member task prompt is too long.');

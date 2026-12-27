@@ -13,7 +13,7 @@ beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   now = { projectId: 'garden', shared: false, place: garden, state: 'ready', open: [{ ...garden, saved: true }] };
   look = vi.fn(async () => now);
-  save = vi.fn(async ({ place }: SetProjectStudioInput) => now = { ...now, place });
+  save = vi.fn(async ({ place, codex }: SetProjectStudioInput) => now = { ...now, place, codex });
   saveCard = vi.fn(async (input: SetCardStudioInput) => input);
   host = document.body.appendChild(document.createElement('div')); root = createRoot(host);
 });
@@ -70,10 +70,19 @@ it('asks to save a game first that nothing could bring back', async () => {
   expect(host.textContent).toContain('Speichere dein Spiel in Studio zuerst, bei Roblox oder als Datei.');
 });
 
-it('needs the permission for commands', async () => {
+it('keeps the Codex grant separate from the Claude permission and resets it with the game', async () => {
   await render(settings(false));
-  expect(select().disabled).toBe(true);
+  expect(select().disabled).toBe(false);
   expect(host.textContent).toContain('„Dateien und Befehle“');
+  const box = host.querySelector<HTMLInputElement>('input[type=checkbox]')!;
+  expect(box.checked).toBe(false);
+  await act(async () => box.click());
+  expect(save).toHaveBeenCalledWith({ projectId: 'garden', shared: false, place: garden, codex: true });
+  expect(box.checked).toBe(true);
+  await choose('');
+  expect(host.querySelector('input[type=checkbox]')).toBeNull();
+  await choose(garden.key);
+  expect(host.querySelector<HTMLInputElement>('input[type=checkbox]')!.checked).toBe(false);
 });
 
 it('shows a refused choice in the language of the reader and keeps the old one', async () => {

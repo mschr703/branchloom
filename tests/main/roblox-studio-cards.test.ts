@@ -13,7 +13,7 @@ import { cardRunGate } from '../../src/main/parallel-runs';
 import { phaseRules, setPhaseRules } from '../../src/main/phase-rules';
 import { removeFolder } from '../../src/main/remove-folder';
 import { cardStudio, memberUsesStudio, RobloxStudio, setCardStudio, setProjectStudio, studioNote, usesStudio } from '../../src/main/roblox-studio';
-import { RobloxStudioBridge } from '../../src/main/roblox-studio-bridge';
+import { RobloxStudioBridge, studioCodexArgs, studioCodexProfile } from '../../src/main/roblox-studio-bridge';
 import { startWhenFree, waitingStart } from '../../src/main/start-waits';
 import { StudioStore } from '../../src/main/store';
 import { board, closeBoards } from './queue-side-by-side-fixture';
@@ -37,6 +37,43 @@ function fixture() {
 }
 
 describe('which cards work in Roblox Studio', () => {
+  it('binds a Codex grant to this device, project and game, checked again at launch', async () => {
+    vi.spyOn(launchers, 'resolveAgentLauncher').mockReturnValue({ executable: process.execPath, prefixArgs: [] });
+    const f = fixture(), card = f.card('Bridge'), agent = f.store.snapshot(f.project.id).agents.find(a => a.kind === 'codex')!;
+    const scope = { projectId: f.project.id, cardId: card.id };
+    setClaudeCommands(f.store.db, { projectId: scope.projectId, shared: false, allowed: false });
+    expect(usesStudio(f.store, card.id, agent)).toBe(false);
+    setProjectStudio(f.store.db, { projectId: scope.projectId, shared: false, place: garden, codex: true });
+    expect(f.studio.project(scope.projectId).codex).toBe(true);
+    expect(usesStudio(f.store, card.id, agent)).toBe(true);
+    expect(memberUsesStudio(f.store.db, scope, agent, true)).toBe(false);
+    expect(memberUsesStudio(f.store.db, scope, { ...agent, args: ['--profile', 'alternate'] })).toBe(false);
+    expect(memberUsesStudio(f.store.db, scope, { kind: 'claude', args: [] })).toBe(false);
+    const runner = new SessionRunner(f.store, () => undefined, () => undefined, null, null, async () => false, null, undefined, () => {}, f.bridge);
+    onTestFinished(() => runner.dispose());
+    const input = { cardId: card.id, agentId: agent.id, mode: 'one-shot' as const, expectedStudioKey: garden.key };
+    expect(runner.previewStart(input).text).toContain(studioNote(garden.name));
+    setCardStudio(f.store.db, { ...scope, uses: false });
+    expect(() => runner.previewStart(input)).toThrow('Studio-Freigabe');
+    setCardStudio(f.store.db, { ...scope, uses: true });
+    expect(() => runner.previewStart({ ...input, expectedStudioKey: null })).toThrow('Studio-Freigabe');
+    setProjectStudio(f.store.db, { projectId: scope.projectId, shared: false, place: { key: 'place:22', name: 'Other' } });
+    expect(usesStudio(f.store, card.id, agent)).toBe(false);
+    expect(() => runner.start(input)).toThrow('Studio-Freigabe');
+    expect(f.store.snapshot(f.project.id).sessions).toHaveLength(0);
+  });
+
+  it('keeps bearer credentials out of argv and ignores the personal Codex configuration', () => {
+    const access = { BRANCHLOOM_STUDIO_URL: 'http://127.0.0.1:34000/v1/studio', BRANCHLOOM_STUDIO_TOKEN: randomUUID() };
+    const args = studioCodexArgs(access).join(' ');
+    expect(args).toContain("bearer_token_env_var='BRANCHLOOM_STUDIO_TOKEN'");
+    expect(args).not.toContain(access.BRANCHLOOM_STUDIO_TOKEN);
+    expect(() => studioCodexArgs({ ...access, BRANCHLOOM_STUDIO_URL: 'https://example.invalid/v1/studio' })).toThrow();
+    const f = fixture(), agent = f.store.snapshot(f.project.id).agents.find(a => a.kind === 'codex')!;
+    expect(studioCodexProfile(studioCodexProfile(agent)).args).toEqual(['--ignore-user-config']);
+    expect(agent.args).toEqual([]);
+  });
+
   it('are those whose agent may change something, unless the card does without', () => {
     const f = fixture(), card = f.card('Tische'), scope = { projectId: f.project.id, cardId: card.id }, claude = { kind: 'claude' as const, args: [] as string[] }, uses = (agent = claude) => usesStudio(f.store, card.id, agent);
     expect(uses()).toBe(true);

@@ -2,7 +2,7 @@ import { copyFileSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type Database from 'better-sqlite3';
-import { runRights } from '../shared/agent-run-rights';
+import { canUseStudio } from '../shared/roblox-studio';
 import type { CardStudio, OpenStudioPlace, ProjectStudio, SetCardStudioInput, SetProjectStudioInput, StudioCard, StudioPlace, StudioState } from '../shared/roblox-studio';
 import type { AgentPreset } from '../shared/types';
 import { claudeCommands } from './claude-commands';
@@ -21,6 +21,18 @@ export function installRobloxStudio(db: Database.Database): void {
     PRIMARY KEY (project_id, shared)
   );
   CREATE TABLE IF NOT EXISTS cards_without_studio (card_id TEXT PRIMARY KEY);`);
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('roblox_studio_places') WHERE name = 'codex'").get())
+    db.exec('ALTER TABLE roblox_studio_places ADD COLUMN codex INTEGER NOT NULL DEFAULT 0 CHECK (codex IN (0, 1))');
+}
+
+function codexAllowed(db: Database.Database, projectId: string): boolean {
+  return !!db.prepare('SELECT 1 FROM roblox_studio_places WHERE project_id = ? AND shared = ? AND codex = 1')
+    .get(projectId, Number(claudeCommands(db, projectId).shared));
+}
+
+export function checkStudioTarget(expected: string | null | undefined, target: StudioPlace | null): void {
+  if (expected !== undefined && expected !== (target?.key ?? null))
+    throw new Error('Das Spiel oder die Studio-Freigabe hat sich geändert. Prüfe das Ziel auf der Karte vor dem Start.');
 }
 
 /** The game that cards of this project work in on this computer. In a team everybody chooses it for the own computer. */
@@ -33,14 +45,15 @@ const words = (value: unknown, limit: number): value is string => typeof value =
 
 export function setProjectStudio(db: Database.Database, input: SetProjectStudioInput): void {
   if (!input || !words(input.projectId, 100) || typeof input.shared !== 'boolean' || input.place === undefined
+    || input.codex !== undefined && typeof input.codex !== 'boolean'
     || input.place !== null && (!words(input.place.key, 2_000) || !words(input.place.name, 500))) throw new Error('Invalid choice for Roblox Studio.');
   const { projectId, shared, place } = input;
   db.transaction(() => {
     if (claudeCommands(db, projectId).shared !== shared) throw new Error('Das Projekt gehört inzwischen zu einem Team oder nicht mehr dazu. Bitte neu öffnen und noch einmal wählen.');
     if (!place) db.prepare('DELETE FROM roblox_studio_places WHERE project_id = ? AND shared = ?').run(projectId, Number(shared));
-    else db.prepare(`INSERT INTO roblox_studio_places (project_id, shared, place_key, place_name, updated_at) VALUES (?, ?, ?, ?, ?)
-      ON CONFLICT(project_id, shared) DO UPDATE SET place_key = excluded.place_key, place_name = excluded.place_name, updated_at = excluded.updated_at`)
-      .run(projectId, Number(shared), place.key, place.name, new Date().toISOString());
+    else db.prepare(`INSERT INTO roblox_studio_places (project_id, shared, place_key, place_name, updated_at, codex) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(project_id, shared) DO UPDATE SET place_key = excluded.place_key, place_name = excluded.place_name, updated_at = excluded.updated_at, codex = excluded.codex`)
+      .run(projectId, Number(shared), place.key, place.name, new Date().toISOString(), Number(input.codex === true));
   }).immediate();
 }
 
@@ -69,7 +82,8 @@ export function usesStudio(store: StudioStore, cardId: string, agent: Profile, c
 
 /** The same for a card that maybe only the team server knows. The start says there whether the column only allows reading. */
 export function memberUsesStudio(db: Database.Database, { projectId, cardId }: StudioCard, agent: Profile, readOnly = false): boolean {
-  return !readOnly && studioPlace(db, projectId) !== null && !without(db, cardId) && runRights(agent as AgentPreset, claudeCommands(db, projectId).allowed).type === 'commands';
+  return !readOnly && studioPlace(db, projectId) !== null && !without(db, cardId)
+    && canUseStudio(agent, claudeCommands(db, projectId).allowed, codexAllowed(db, projectId));
 }
 
 /** What the start tells the agent about it. */
@@ -127,7 +141,8 @@ function openPlaces(answer: StudioAnswer): FoundPlace[] {
   if (!Array.isArray(list)) return [];
   const places = new Map<string, FoundPlace>();
   for (const item of list as Fields[]) {
-    const id = item && first(item, 'id', 'studio_id'), place = item && first(item, 'placeId', 'place_id'), file = item && first(item, 'file', 'filePath');
+    const id = item && first(item, 'id', 'studio_id'), rawPlace = item && first(item, 'placeId', 'place_id'), file = item && first(item, 'file', 'filePath');
+    const place = rawPlace === '0' ? undefined : rawPlace;
     const name = item && (first(item, 'name') ?? file ?? place), mode = item && first(item, 'mode');
     if (id === undefined || name === undefined) continue;
     const key = place !== undefined ? `place:${place}` : file !== undefined ? `file:${file}` : `name:${name}`;
@@ -267,7 +282,7 @@ export class RobloxStudio {
 
   project(projectId: string): ProjectStudio {
     const place = studioPlace(this.db, projectId);
-    return { projectId, shared: claudeCommands(this.db, projectId).shared, place, state: this.state(place),
+    return { projectId, shared: claudeCommands(this.db, projectId).shared, place, state: this.state(place), ...(place && codexAllowed(this.db, projectId) && { codex: true }),
       open: (this.seen?.places ?? []).map(({ key, name, saved }) => ({ key, name, saved })) };
   }
 

@@ -37,8 +37,8 @@ import type { CodexWorkflowAccessMode } from '../shared/project-agent-rights';
 import { claudeRunArgs, runRights } from '../shared/agent-run-rights';
 import { refuseDuringSetup } from './claude-terminal';
 import { claudeCommands, commandAgent, COMMANDS_NOTE, lacksCommands, SHARED_COMMANDS_NOTE, sharedFoldersNote, withoutPush } from './claude-commands';
-import { studioNote, studioPlace, studioReport, usesStudio } from './roblox-studio';
-import { NO_STUDIO_ACCESS, type RobloxStudioBridge } from './roblox-studio-bridge';
+import { checkStudioTarget, studioNote, studioPlace, studioReport, usesStudio } from './roblox-studio';
+import { NO_STUDIO_ACCESS, studioCodexArgs, studioCodexProfile, type RobloxStudioBridge } from './roblox-studio-bridge';
 import type { CodexUsageLimit } from './codex-usage-limit';
 import { conversationMessage, recordTold } from './claude-conversation';
 import { noteClaudeRun } from './setup-hints';
@@ -384,7 +384,8 @@ export class SessionRunner {
     const browserInstructions = input.previewApproval !== undefined
       ? this.browserBridge!.requirePreview(card.id, agent.id, input.previewApproval)
       : withoutHelpers ? '' : this.browserBridge?.instructions(card.projectId) ?? '';
-    const studio = commands && usesStudio(this.store, card.id, agent) ? studioPlace(this.store.db, card.projectId) : null;
+    const studio = input.mode === 'one-shot' && !withoutHelpers && usesStudio(this.store, card.id, agent) ? studioPlace(this.store.db, card.projectId) : null;
+    checkStudioTarget(input.expectedStudioKey, studio);
     const context = { memory, shared, sharedLaunch, directTask, designContext, componentContext, commands, filesOnly, studio };
     if (!hasText) {
       // An empty task opens the program without a word. Its card still must not name credentials.
@@ -537,10 +538,12 @@ export class SessionRunner {
       const codexAccess = input.mode === 'one-shot' && agent.kind === 'codex'
         ? projectCodexWorkflowAccess(this.store, project.id).mode : 'workspace';
       args = [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent), ...codexNarrow, ...start.skillArgs,
+        ...(studio && agent.kind === 'codex' ? studioCodexArgs(studioEnv) : []),
         ...(teamEnv.BRANCHLOOM_TEAM_URL && agent.kind === 'codex' ? teamCodexArgs(teamEnv) : []),
         ...(onlyReads && !finalFile
           ? buildAgentArgs(readOnlyAgent(agent), prompt, input.mode ?? 'interactive', undefined, launchOverrides, undefined, false, conversation)
-          : buildAgentArgs(commands ? commandAgent(agent, commands, this.store.worktreeBase, { studio: studio !== null, links: worktree ? sharedFolders(this.store, card.id, project.path) : [] }) : agent, prompt, input.mode ?? 'interactive', finalFile?.path, launchOverrides, codexAccess, withoutHelpers, conversation))];
+          : buildAgentArgs(commands ? commandAgent(agent, commands, this.store.worktreeBase, { studio: studio !== null, links: worktree ? sharedFolders(this.store, card.id, project.path) : [] })
+            : studio ? studioCodexProfile(agent) : agent, prompt, input.mode ?? 'interactive', finalFile?.path, launchOverrides, codexAccess, withoutHelpers, conversation))];
       // A terminal on Windows would only end with the number 206.
       refuseSurplus(commandLineSurplus(launcher.executable, args));
     } catch (error) {

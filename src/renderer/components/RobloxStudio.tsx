@@ -9,7 +9,7 @@ import { SettingGroup, SettingRow, SettingSaved } from './SettingRows';
 
 type Speak = ReturnType<typeof robloxStudioPhrases.speak>;
 
-function situation(t: Speak, { place, state, open }: ProjectStudio): string {
+export function situation(t: Speak, { place, state, open }: ProjectStudio): string {
   if (state === 'missing') return t('Roblox Studio ist auf diesem Computer nicht installiert.');
   if (state === 'unsupported') return t('Roblox Studio gibt es nur für Windows und macOS.');
   if (state === 'checking') return t('Die Verbindung wird geprüft …');
@@ -26,7 +26,7 @@ function situation(t: Speak, { place, state, open }: ProjectStudio): string {
 /** Which open game the cards of a project work in. It stays away where Roblox Studio is not installed. */
 export function RobloxStudioSettings({ projectId, language, allowed }: {
   projectId: string; language: LanguagePreference;
-  /** Without commands an automatic run gets no tools either. */
+  /** Claude Code needs command access. Codex has a separate per-game grant. */
   allowed: boolean;
 }) {
   const t = robloxStudioPhrases.speak(language), row = useId();
@@ -64,32 +64,39 @@ export function RobloxStudioSettings({ projectId, language, allowed }: {
   // A chosen game stays in the list while it is closed.
   const games = place && !open.some(({ key }) => key === place.key) ? [{ ...place, saved: true }, ...open] : open;
 
-  async function choose(key: string) {
+  async function choose(key: string, codex = false) {
     const game = games.find(item => item.key === key);
     if (!current || busy) return;
     setBusy(true); setSaved(false); setError('');
-    try { setCurrent(await window.studio.setProjectStudio({ projectId, shared: current.shared, place: game ? { key: game.key, name: game.name } : null })); setSaved(true); }
+    try { setCurrent(await window.studio.setProjectStudio({ projectId, shared: current.shared, place: game ? { key: game.key, name: game.name } : null, ...(codex && { codex }) })); setSaved(true); }
     catch (reason) { setError(failureText(reason)); }
     finally { setBusy(false); }
   }
 
   if (!current && !error || current && !current.place && (current.state === 'missing' || current.state === 'unsupported')) return null;
-  return <SettingGroup icon={Gamepad2} title="Roblox Studio" className="roblox-studio-settings" hint={t('Karten mit Claude Code bauen direkt in deinem offenen Spiel, eine nach der anderen.')}
+  return <SettingGroup icon={Gamepad2} title="Roblox Studio" className="roblox-studio-settings" hint={t('Karten mit Studio-Zugriff arbeiten nacheinander im ausgewählten Spiel.')}
     action={<SettingSaved>{saved ? t('Gespeichert') : ''}</SettingSaved>}>
-    {current && <SettingRow label={t('Spiel')} id={row} hint={allowed ? situation(t, current) : t('Dafür braucht Claude Code oben „Dateien und Befehle“.')}>
-      <select aria-labelledby={row} value={place?.key ?? ''} disabled={busy || !allowed} onChange={event => void choose(event.target.value)}>
+    {current && <SettingRow label={t('Spiel')} id={row} hint={situation(t, current)}>
+      <select aria-labelledby={row} value={place?.key ?? ''} disabled={busy || looking} onChange={event => void choose(event.target.value)}>
         <option value="">{t('Nicht verwenden')}</option>
         {games.map(({ key, name, saved: kept }) => <option key={key} value={key} disabled={!kept}>{kept ? name : t('{0} (erst speichern)', name)}</option>)}
       </select>
     </SettingRow>}
-    {current && allowed && <div className="setting-actions"><button type="button" className="text-button" disabled={looking} onClick={() => setAgain(count => count + 1)}>{t('Erneut suchen')}</button></div>}
+    {current && place && <SettingRow label={t('Codex darf dieses Spiel bearbeiten')} id={row + '-codex'}
+      hint={t('Gilt für Karten dieses Projekts auf diesem Gerät, auch bei automatischen Starts.')}>
+      <input type="checkbox" disabled={busy || looking} aria-labelledby={row + '-codex'} checked={!!current.codex}
+        onChange={event => void choose(place.key, event.target.checked)} />
+    </SettingRow>}
+    {current && place && !allowed && <small>{t('Dafür braucht Claude Code oben „Dateien und Befehle“.')}</small>}
+    {current && <div className="setting-actions"><button type="button" className="text-button" disabled={looking || busy} onClick={() => setAgain(count => count + 1)}>{t('Erneut suchen')}</button></div>}
     {error && <p role="alert">{shownFailure(language, error)}</p>}
   </SettingGroup>;
 }
 
 /** Whether this card works in Studio, right where its agent starts. It only shows where the project uses Studio. `onChange` comes after another choice was kept. */
-export function CardStudioChoice({ projectId, cardId, language, disabled, onChange }: {
+export function CardStudioChoice({ projectId, cardId, language, disabled, onChange, known, onSaving }: {
   projectId: string; cardId: string; language: LanguagePreference; disabled: boolean; onChange: (uses: boolean) => void;
+  known?: CardStudio; onSaving?: (saving: boolean) => void;
 }) {
   const t = robloxStudioPhrases.speak(language);
   const [current, setCurrent] = useState<CardStudio | null>(null);
@@ -99,18 +106,19 @@ export function CardStudioChoice({ projectId, cardId, language, disabled, onChan
   useEffect(() => {
     let active = true;
     setCurrent(null); setError('');
+    if (known) { setCurrent(known); return; }
     if (typeof window.studio?.cardStudio !== 'function') return;
     void window.studio.cardStudio({ projectId, cardId }).then(value => { if (active) setCurrent(value); })
       .catch((reason: unknown) => { if (active) setError(failureText(reason)); });
     return () => { active = false; };
-  }, [projectId, cardId]);
+  }, [projectId, cardId, known]);
 
   async function choose(uses: boolean) {
     if (busy) return;
-    setBusy(true); setError('');
+    setBusy(true); setError(''); onSaving?.(true);
     try { setCurrent(await window.studio.setCardStudio({ projectId, cardId, uses })); onChange(uses); }
     catch (reason) { setError(failureText(reason)); }
-    finally { setBusy(false); }
+    finally { setBusy(false); onSaving?.(false); }
   }
 
   return <>

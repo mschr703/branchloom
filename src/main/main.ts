@@ -316,7 +316,7 @@ import { claudeCommands, lacksCommands, setClaudeCommands } from './claude-comma
 import { markClaudeTerminals } from './claude-terminal';
 import { worksAlone } from '../shared/agent-run-rights';
 import { noteClaudeRun, settleSetupHint, SetupHints, teamSetupFacts } from './setup-hints';
-import { cardStudio, memberUsesStudio, RobloxStudio, setCardStudio, setProjectStudio } from './roblox-studio';
+import { cardStudio, checkStudioTarget, memberUsesStudio, RobloxStudio, setCardStudio, setProjectStudio, studioPlace } from './roblox-studio';
 import { type MemberStudio, RobloxStudioBridge } from './roblox-studio-bridge';
 import { chosenStudio } from './roblox-studio-client';
 import { queueOutlook } from './queue-outlook';
@@ -1276,8 +1276,11 @@ function installIpc(): void {
     if (memberWorkerControllers.has(key)) throw new Error('A local team worker is already running on this card.');
     const { agent, effort } = memberRunAgent(correction?.localOnly ? null : db.agent(input.agentId), input);
     const inStudio = agent !== null && !correction && memberUsesStudio(db.db, input, agent, input.readOnly);
+    const selected = inStudio ? studioPlace(db.db, input.projectId) : null;
+    checkStudioTarget(input.expectedStudioKey, selected);
     if (inStudio) {
       await robloxStudio.look(10_000);
+      checkStudioTarget(selected?.key, agent && memberUsesStudio(db.db, input, agent, input.readOnly) ? studioPlace(db.db, input.projectId) : null);
       if (memberWorkerControllers.has(key)) throw new Error('A local team worker is already running on this card.');
     }
     if (cloudAccounts.changingSession) throw new Error('Das Konto wird gerade aktualisiert. Bitte versuche es erneut.');
@@ -2160,17 +2163,17 @@ function installIpc(): void {
   });
   bind('restoreAgent', (input: Parameters<StudioAPI['restoreAgent']>[0]) => restoreAgent(db, input.id));
   bind('previewCardMemory', (input: Parameters<StudioAPI['previewCardMemory']>[0]) => previewCardMemoryForCheckout(db, input));
-  bind('previewCardStart', async ({ cardId, agentId, prompt, mode, useWorktree, memory, previewApproval, leaveOut }: Parameters<StudioAPI['previewCardStart']>[0]) => {
+  bind('previewCardStart', async ({ cardId, agentId, prompt, mode, useWorktree, memory, expectedStudioKey, previewApproval, leaveOut }: Parameters<StudioAPI['previewCardStart']>[0]) => {
     const memoryGit = memory === undefined ? undefined : await inspectSelectedCardMemory(db, cardId, useWorktree === true, memory);
-    return runner?.previewStart({ cardId, agentId, prompt, mode, useWorktree, memory, memoryGit, previewApproval, leaveOut, directCardStart: true });
+    return runner?.previewStart({ cardId, agentId, prompt, mode, useWorktree, memory, memoryGit, expectedStudioKey, previewApproval, leaveOut, directCardStart: true });
   });
-  const startCard = async ({ cardId, agentId, model, effort, prompt, mode, useWorktree, memory, previewApproval, leaveOut, withoutCode }: Parameters<StudioAPI['startSession']>[0]) => {
+  const startCard = async ({ cardId, agentId, model, effort, prompt, mode, useWorktree, memory, expectedStudioKey, previewApproval, leaveOut, withoutCode }: Parameters<StudioAPI['startSession']>[0]) => {
     await leftoverMonitor?.refresh(cardId);
     if (mode === 'one-shot') await askStudio(cardId);
     assertPredecessorCode(db, cardId, useWorktree === true, withoutCode);
     if (useWorktree === true) await prepareCardFolder(db, cardId);
     const memoryGit = memory === undefined ? undefined : await inspectSelectedCardMemory(db, cardId, useWorktree === true, memory);
-    return runner?.start({ cardId, agentId, model, effort, prompt, mode, useWorktree, memory, memoryGit, previewApproval, leaveOut, directCardStart: true });
+    return runner?.start({ cardId, agentId, model, effort, prompt, mode, useWorktree, memory, memoryGit, expectedStudioKey, previewApproval, leaveOut, directCardStart: true });
   };
   bind('startSession', startCard);
   bind('startWhenFree', (input: Parameters<StudioAPI['startWhenFree']>[0]) => startWhenFree(db, input, () => startCard(input),

@@ -65,6 +65,7 @@ export interface StartPackagePreview extends StartPackageReceipt {
 
 /** A start on this device for a team card. The preview asks for the same. */
 export interface MemberStartRequest {
+  expectedStudioKey?: string | null;
   workspaceId: string;
   projectId: string;
   cardId: string;
@@ -84,6 +85,7 @@ export interface MemberStartRequest {
 export type WaitingStart = Pick<CardStartRequest, 'agentId' | 'model' | 'effort' | 'prompt'>;
 
 export interface CardStartRequest {
+  expectedStudioKey?: string | null;
   cardId: string;
   agentId?: string;
   /** For this start only. Without them the card, its column or the profile decides. */

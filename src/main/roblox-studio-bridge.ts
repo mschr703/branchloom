@@ -1,11 +1,25 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { STUDIO_SERVER } from '../shared/roblox-studio';
+import type { AgentPreset } from '../shared/types';
 import type { RobloxStudio, StudioRun, StudioSummary } from './roblox-studio';
 
 const route = '/v1/studio', MAX_BODY = 16 * 1024 * 1024;
 const versions = ['2025-03-26', '2025-06-18', '2025-11-25'];
 export const NO_STUDIO_ACCESS = { BRANCHLOOM_STUDIO_URL: '', BRANCHLOOM_STUDIO_TOKEN: '' };
+/** Keep user-configured Studio MCP servers out of this run. */
+export function studioCodexProfile(agent: AgentPreset): AgentPreset {
+  return agent.kind === 'codex' && !agent.args.includes('--ignore-user-config') ? { ...agent, args: [...agent.args, '--ignore-user-config'] } : agent;
+}
+
+/** Ephemeral MCP registration. Never interpolate the bearer token into a command line. */
+export function studioCodexArgs(access: typeof NO_STUDIO_ACCESS): string[] {
+  const url = access.BRANCHLOOM_STUDIO_URL;
+  if (!/^http:\/\/127\.0\.0\.1:\d{1,5}\/v1\/studio$/.test(url) || !access.BRANCHLOOM_STUDIO_TOKEN)
+    throw new Error('Invalid local Studio endpoint.');
+  return ['--disable', 'apps', '--disable', 'plugins', '-c',
+    `mcp_servers.${STUDIO_SERVER}={url='${url}',bearer_token_env_var='BRANCHLOOM_STUDIO_TOKEN',tool_timeout_sec=600,required=true}`];
+}
 /** Claude Code fills in both values itself, so neither the address nor the token stands in a file or on the command line. */
 export const studioServers = JSON.stringify({ mcpServers: { [STUDIO_SERVER]: {
   type: 'http', url: '${BRANCHLOOM_STUDIO_URL}', headers: { Authorization: 'Bearer ${BRANCHLOOM_STUDIO_TOKEN}' }, timeout: 600_000 } } }, null, 2);

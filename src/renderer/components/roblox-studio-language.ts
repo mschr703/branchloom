@@ -3,6 +3,9 @@ import { studioMessages } from './studio-message-language';
 
 export const robloxStudioPhrases = phraseBook({
   ...studioMessages,
+  'Karten mit Studio-Zugriff arbeiten nacheinander im ausgewählten Spiel.': ['Cards with Studio access work one at a time in the selected game.', 'Les cartes autorisées travaillent à tour de rôle dans le jeu choisi.', '获准使用 Studio 的卡片会在所选游戏中依次执行。', 'Карточки с доступом к Studio работают в выбранной игре по очереди.'],
+  'Codex darf dieses Spiel bearbeiten': ['Allow Codex to edit this game', 'Autoriser Codex à modifier ce jeu', '允许 Codex 编辑此游戏', 'Разрешить Codex менять эту игру'],
+  'Gilt für Karten dieses Projekts auf diesem Gerät, auch bei automatischen Starts.': ['Applies to this project’s cards on this device, including automatic starts.', 'Concerne les cartes de ce projet sur cet appareil, y compris les démarrages automatiques.', '仅适用于此设备上的本项目卡片，包括自动启动。', 'Для карточек проекта на этом устройстве, включая автоматический запуск.'],
   'Karten mit Claude Code bauen direkt in deinem offenen Spiel, eine nach der anderen.': ['Cards with Claude Code build right in your open game, one after another.', 'Les cartes avec Claude Code travaillent directement dans votre jeu ouvert, l’une après l’autre.', '使用 Claude Code 的卡片会直接在你打开的游戏中依次工作。', 'Карточки с Claude Code работают прямо в открытой игре, одна за другой.'],
   'Spiel': ['Game', 'Jeu', '游戏', 'Игра'],
   'Nicht verwenden': ['Do not use', 'Ne pas utiliser', '不使用', 'Не использовать'],
