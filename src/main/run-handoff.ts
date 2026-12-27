@@ -237,10 +237,16 @@ export function includes(folder: string, commit: string, target = 'HEAD'): boole
 
 const names = { new: 'New', use: 'Use', checked: 'Checked, according to the agent', open: 'Open' } as const;
 
-/** The notes and the files of a run. Every note stays on its own line, so none can pass for a part of the task. */
-export function reportLines({ notes, git }: Pick<RunHandoff, 'notes' | 'git'>, room: number, mark: string): string {
+/** Only the files the report can actually name count as already covered. */
+export function reportedFiles(git: RunHandoff['git']): string[] {
   const shown: string[] = [];
   for (const file of git?.files ?? []) if ([...shown, file].join(', ').length <= 400) shown.push(compact(file)); else break;
+  return shown;
+}
+
+/** The notes and the files of a run. Every note stays on its own line, so none can pass for a part of the task. */
+export function reportLines({ notes, git }: Pick<RunHandoff, 'notes' | 'git'>, room: number, mark: string): string {
+  const shown = reportedFiles(git);
   const more = git ? git.fileCount - shown.length : 0;
   const files = !git?.fileCount ? '' : `\n${mark}Files${git.preexisting ? ' (some had changed before)' : ''}: ${shown.join(', ')}${more ? `${shown.length ? ' and ' : ''}${more} more` : ''}`;
   const single = Object.fromEntries(handoffFields.map((field) => [field, compact((notes?.[field] ?? '').replace(markers, ''))])) as HandoffNotes;

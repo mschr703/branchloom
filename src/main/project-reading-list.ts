@@ -13,6 +13,7 @@ import { names, oid } from './worktree-inspection';
 interface Checkout { path: string; ownFolder: boolean; creates?: boolean }
 interface Folder { path: string; at?: string }
 interface Draft { path: string; card: string }
+interface HandoffPaths { withheld?: ReadonlySet<string>; reported?: readonly string[] }
 const unreadable = 'Some linked sources cannot be verified here. Check with the owner before relying on them.';
 const refOf = (folder: Folder) => folder.at ?? git(folder.path, 'rev-parse', '--verify', 'HEAD');
 
@@ -60,7 +61,7 @@ function location(hint: ReadingHint) {
 
 /** A reading suggestion is not evidence that the agent read anything. No excerpts leave the checkout here. */
 export function projectReadingList(folder: Folder, references: string[], task: string,
-  local?: { store: StudioStore; card: Card; own?: string }, withheld?: ReadonlySet<string>) {
+  local?: { store: StudioStore; card: Card; own?: string }, { withheld, reported }: HandoffPaths = {}) {
   const unavailable = references.length ? unreadable : '';
   try {
     const commit = refOf(folder);
@@ -71,7 +72,8 @@ export function projectReadingList(folder: Folder, references: string[], task: s
       catch { changed = null; }
     }
     const { hints, clipped } = readingHints(view, references, task, 10, withheld);
-    const extra = hints.filter(hint => hint.reason !== 'linked');
+    // Drop redundant name matches after traversal so their dependencies and parallel edits still surface.
+    const extra = hints.filter(hint => hint.reason !== 'linked' && !(hint.reason === 'possible match' && reported?.includes(hint.path)));
     const paths = hints.map(hint => hint.path);
     if (!paths.length) return references.some(path => changed?.includes(path)) ? unreadable : '';
     const observation = local ? parallelEdits(local.store, local.card, folder.path, commit, paths) : null;
@@ -81,6 +83,7 @@ export function projectReadingList(folder: Folder, references: string[], task: s
     for (const draft of observation?.drafts.slice(0, 3) ?? [])
       tips.push('- Parallel draft on card ' + draft.card + ' differs at ' + JSON.stringify(draft.path) + '. Confirm the interface with that card before relying on it.');
     if (observation?.incomplete) tips.push('Other active edits could not all be checked.');
+    if (!references.length && !extra.length && !tips.length) return '';
     let shown = 0;
     for (const hint of extra) {
       const row = '- ' + location(hint);
@@ -98,7 +101,7 @@ export function projectReadingList(folder: Folder, references: string[], task: s
   } catch { return unavailable; }
 }
 
-export function cardReadingList(store: StudioStore, card: Card, checkout: Checkout, references: string[], task: string, withheld?: ReadonlySet<string>) {
+export function cardReadingList(store: StudioStore, card: Card, checkout: Checkout, references: string[], task: string, handoff?: HandoffPaths) {
   const path = store.project(card.projectId).path;
   try {
     let at: string | undefined, draft = checkout.creates ? undefined : path;
@@ -108,7 +111,7 @@ export function cardReadingList(store: StudioStore, card: Card, checkout: Checko
       at = refOf({ path: own });
       draft = projectFolder(own, git(path, 'rev-parse', '--show-prefix'));
     } else if (checkout.creates) at = cardBase(store, card.projectId, card.id)?.commit;
-    return projectReadingList({ path, at }, references, task, localProject(store, card.projectId) ? { store, card, own: draft } : undefined, withheld);
+    return projectReadingList({ path, at }, references, task, localProject(store, card.projectId) ? { store, card, own: draft } : undefined, handoff);
   } catch { return references.length ? unreadable : ''; }
 }
 
