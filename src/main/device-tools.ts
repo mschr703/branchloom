@@ -141,7 +141,7 @@ export class DeviceTools {
     } finally { await rm(temp, { recursive: true, force: true, maxRetries: 3 }); }
   }
 
-  async handle(request: ToolAction): Promise<ToolStatusReport> {
+  async handle(request: Exclude<ToolAction, { action: 'copyStudio' }>): Promise<ToolStatusReport> {
     const report = async (failure?: ToolStatusReport['failure']) => ({
       rojo: this.preview?.current(), studio: typeof findStudio(process.platform, this.env) === 'object', tools: await Promise.all(tools.map(id => this.inspect(id))), failure,
     });

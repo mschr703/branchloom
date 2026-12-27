@@ -10,7 +10,7 @@ export function canUseStudio(agent: Pick<AgentPreset, 'kind' | 'args'>, commands
 /** The name under which agents know the tools for Studio. */
 export const STUDIO_SERVER = 'branchloom_studio';
 
-/** A game the way Roblox Studio names it. The key stays the same when Studio closes and opens it again. */
+/** A game the way Roblox Studio names it. Local files require a new selection when the Studio window changes. */
 export interface StudioPlace { key: string; name: string }
 /** `saved` is false for a game that is not saved at Roblox. It has no versions there, so nothing could bring it back. */
 export interface OpenStudioPlace extends StudioPlace { saved: boolean }

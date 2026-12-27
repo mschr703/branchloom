@@ -207,9 +207,10 @@ function Suggestions({ scope, shared, draft, change, place, studio, busy, failed
   // A shared project can also be hosted on this computer. Only offer saved local copies for it.
   const gameText = studioCopy(t.language), usable = (key: string) => canSelectStudioGame(!!studio?.shared, key);
   const games = studio?.open.filter(({ saved, key }) => saved && usable(key)) ?? [];
-  const chosenGame = games.find(({ key }) => key === draft.game) ?? (!studio?.shared && games.length === 1 ? games[0] : undefined);
+  const chosenGame = games.find(({ key }) => key === draft.game) ?? (!studio?.shared && !studio?.place && games.length === 1 ? games[0] : undefined);
   if (draft.kind === 'roblox' && place.canChooseStudio && studio && studio.state !== 'unsupported') {
-    const bound = studio.place && usable(studio.place.key) ? studio.place : null;
+    const previousWindow = studio.place?.key.startsWith('file:') && !games.some(game => game.key === studio.place?.key);
+    const bound = studio.place && !previousWindow && usable(studio.place.key) ? studio.place : null;
     const choice = bound ? bound.name : studio.state === 'missing' ? t('Roblox Studio ist auf diesem Computer nicht installiert.')
       : !games.length ? studio.state === 'checking' ? t('Roblox Studio wird gesucht …') : studio.shared ? gameText('openCopy') : t('Öffne dein gespeichertes Spiel in Roblox Studio, dann kannst du es hier wählen.')
       : <select aria-label={t('Spiel in Roblox Studio')} title={chosenGame?.name} value={chosenGame?.key ?? ''} disabled={busy} onChange={event => change({ game: event.target.value, picked: { ...draft.picked, 'set:game': true } })}>
@@ -218,7 +219,7 @@ function Suggestions({ scope, shared, draft, change, place, studio, busy, failed
       label: studio.shared ? gameText('localCopy') : t('Karten bauen in deinem offenen Spiel'),
       hint: <span className="starter-studio">{choice}
         {!bound && chosenGame && chosenGame.name.length > 30 && <bdi>{chosenGame.name}</bdi>}
-        {studio.place && !bound && gameText('replace')}
+        {studio.place && !bound && (previousWindow ? gameText('reselect') : gameText('replace'))}
         {studio.state !== 'missing' && <>{gameText('grants')}{onStudio && <button type="button" className="text-button" disabled={busy} onClick={onStudio}>{gameText('studioRights')}</button>}</>}
       </span>,
       run: () => window.studio.setProjectStudio({ projectId, shared: studio.shared, place: { key: chosenGame!.key, name: chosenGame!.name } }) });

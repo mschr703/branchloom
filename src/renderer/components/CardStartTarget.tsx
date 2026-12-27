@@ -89,7 +89,7 @@ export function useCardStartTarget({ language, projectId, cardId, agent, active,
     : kind === 'codex' && !studio?.codex ? t('Für dieses Spiel fehlt die Freigabe von Codex auf diesem Gerät.')
     : kind === 'claude' && !commands ? t('Claude Code braucht für Studio „Dateien und Befehle“.')
       : t('Dieses Profil kann über Branchloom nicht in Studio arbeiten.')
-    : unavailable && studio ? studio.state === 'elsewhere' && studio.open.length === 1
+    : unavailable && studio ? studio.state === 'elsewhere' && studio.open.length === 1 && studio.open[0]!.name !== studio.place?.name
       ? t('Erwartet wird „{0}“. In Studio ist „{1}“ geöffnet.', studio.place!.name, studio.open[0]!.name)
       : situation(robloxStudioPhrases.speak(language), studio) : null;
   const target = (folder: string) => !key || !agent || !cardId ? null : <div className="field-help card-start-target" role={blocked ? 'status' : undefined}>

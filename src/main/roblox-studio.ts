@@ -1,6 +1,8 @@
+import { createHash } from 'node:crypto';
+import { studioDevelopmentFile } from './studio-development-file';
 import { reserveStudioWriter } from './studio-writer';
 import { copyFileSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
-import { extname, join } from 'node:path';
+import { basename, extname, isAbsolute, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type Database from 'better-sqlite3';
 import { canUseStudio } from '../shared/roblox-studio';
@@ -126,7 +128,7 @@ const AT_ONCE = 'anthropic/alwaysLoad';
 const always = new Set(['script_read', 'multi_edit', 'execute_luau', 'search_game_tree', 'start_stop_play', 'get_console_output', 'screen_capture']);
 
 /** `twice`: two windows show the same game, and nothing tells which one is meant. `view` is what the window shows: the game being built, the player or the server. */
-interface FoundPlace extends OpenStudioPlace { id: string; edits: boolean; twice: boolean; view: string }
+interface FoundPlace extends OpenStudioPlace { id: string; file?: string; edits: boolean; twice: boolean; view: string }
 
 /** What the test game wrote. A picture only exists while it runs, because the game being built shows no error. */
 export interface PlayTest { place: string; playing: boolean; output: string; picture: Buffer | null }
@@ -140,16 +142,25 @@ function openPlaces(answer: StudioAnswer): FoundPlace[] {
   try { data = JSON.parse(answer.content.map(part => part.text ?? '').join('')); } catch { return []; }
   const list = Array.isArray(data) ? data : (data as { studios?: unknown } | null)?.studios;
   if (!Array.isArray(list)) return [];
-  const places = new Map<string, FoundPlace>();
+  const places = new Map<string, FoundPlace>(), localNames = new Map<string, FoundPlace>();
   for (const item of list as Fields[]) {
-    const id = item && first(item, 'id', 'studio_id'), rawPlace = item && first(item, 'placeId', 'place_id'), file = item && first(item, 'file', 'filePath');
+    const id = item && first(item, 'id', 'studio_id'), rawPlace = item && first(item, 'placeId', 'place_id'), file = item && first(item, 'filePath', 'file');
     const place = rawPlace === '0' ? undefined : rawPlace;
     const name = item && (first(item, 'name') ?? file ?? place), mode = item && first(item, 'mode');
     if (id === undefined || name === undefined) continue;
-    const key = place !== undefined ? `place:${place}` : file !== undefined ? `file:${file}` : `name:${name}`;
-    places.set(key, { id: String(id), key, name: String(name), edits: mode === undefined || /^edit$/i.test(String(mode)), twice: places.has(key),
+    // Some Studio versions disclose only the file name. An older choice must never
+    // silently transfer from an editor window to another file of the same name.
+    const local = !place && item.persistedToCloud !== true && typeof file === 'string' ? file : undefined;
+    const key = place !== undefined ? 'place:' + place : local
+      ? 'file:' + createHash('sha256').update(JSON.stringify([String(id), local])).digest('hex') : 'name:' + name;
+    const sameName = local && localNames.get(basename(local).toLowerCase());
+    if (sameName) sameName.twice = true;
+    const next = { id: String(id), key, file: local, name: local ? basename(String(name)) : String(name),
+      edits: mode === undefined || /^edit$/i.test(String(mode)), twice: !!sameName || places.has(key),
       view: /Focused DataModel in the viewport: (\w+)/.exec(String(item.state))?.[1] ?? 'Client',
-      saved: place !== undefined || item.persistedToCloud === true || file !== undefined });
+      saved: place !== undefined || item.persistedToCloud === true || !!local };
+    if (local) localNames.set(basename(local).toLowerCase(), next);
+    places.set(key, next);
   }
   return [...places.values()];
 }
@@ -195,6 +206,8 @@ interface Options {
   backups: string;
   /** All profiles on this device use the same local directory. */
   writerDirectory?: string;
+  /** Per-profile project copies created from a native file picker. */
+  developmentFiles?: string;
   pause?: number;
   /** How long an answer of Studio counts. */
   fresh?: number;
@@ -286,10 +299,17 @@ export class RobloxStudio {
     return !open ? 'elsewhere' : open.twice ? 'twice' : open.edits ? 'ready' : 'playing';
   }
 
+  private developmentFile(projectId: string, file?: string): string | null {
+    return file && this.options.developmentFiles ? studioDevelopmentFile(this.options.developmentFiles, projectId, file) : null;
+  }
+
   project(projectId: string): ProjectStudio {
-    const place = studioPlace(this.db, projectId);
-    return { projectId, shared: claudeCommands(this.db, projectId).shared, place, state: this.state(place), ...(place && codexAllowed(this.db, projectId) && { codex: true }),
-      open: (this.seen?.places ?? []).map(({ key, name, saved }) => ({ key, name, saved })) };
+    const place = studioPlace(this.db, projectId), shared = claudeCommands(this.db, projectId).shared;
+    const open = (this.seen?.places ?? []).filter(item => !shared || !item.file || this.developmentFile(projectId, item.file))
+      .map(({ key, name, saved }) => ({ key, name, saved }));
+    const state = this.state(place);
+    return { projectId, shared, place, open, state: shared && state === 'ready' && !open.some(p => p.key === place?.key) ? 'elsewhere' : state,
+      ...(place && codexAllowed(this.db, projectId) && { codex: true }) };
   }
 
   wait(projectId: string): string | null {
@@ -372,8 +392,10 @@ export class RobloxStudio {
     if (reason) throw new Error(reason);
     const selected = this.seen?.places.find(item => item.key === place.key);
     if (!selected) throw new Error('Die Verbindung zu Studio muss erneut geprüft werden.');
+    if (selected.file && claudeCommands(this.db, projectId).shared && !this.developmentFile(projectId, selected.file))
+      throw new Error('Erstelle in den Studio-Freigaben eine eigene Entwicklungskopie für dieses Projekt und wähle sie aus.');
     const grant = this.grant(projectId);
-    const releaseWriter = this.options.writerDirectory ? reserveStudioWriter(this.options.writerDirectory, place.key) : undefined;
+    const releaseWriter = this.options.writerDirectory ? reserveStudioWriter(this.options.writerDirectory, selected.file ? 'file:' + basename(selected.file) : place.key) : undefined;
     this.run = { ...run, runId: run.id, windowId: selected.id, releaseWriter, grant, place, over: new AbortController(), before: null, seen: { before: new Map(), after: new Map() },
       summary: { place: place.name, scripts: [], built: false, plays: 0, backup: null, saved: false, playing: false } };
   }
@@ -402,7 +424,7 @@ export class RobloxStudio {
     if (!reads.has(name) && !changes.has(name)) return refuse(`${name} is not released for card runs. Say in your final message what you would have needed it for.`);
     try {
       if (changes.has(name)) await (run.before ??= this.saveBefore(run).catch(error => { run.before = null; throw error; }));
-      const { id: studio } = await this.window(run);
+      const { id: studio } = await this.window(run, changes.has(name));
       // Before the answer, because a call can change something and fail afterwards.
       if (changes.has(name) && !told.has(name)) run.summary.built = true;
       const answer = await this.connection().call(name, { ...args, studio_id: studio }, CALL_LIMIT, run.over.signal);
@@ -423,14 +445,16 @@ export class RobloxStudio {
     } catch (error) { return refuse(said(error)); }
   }
 
-  private async window(run: Run): Promise<FoundPlace> {
-    await this.look(1_000);
+  private async window(run: Run, fresh = false): Promise<FoundPlace> {
+    await this.look(fresh ? 0 : 1_000);
     const place = this.seen?.places.find(item => item.key === run.place.key);
     if (run.grant !== this.grant(run.projectId) || run.cardId && without(this.db, run.cardId))
       throw new Error('The Studio permission changed. Stop and ask for a new start.');
     if (place && !place.twice && place.id !== run.windowId) throw new Error('The Studio window changed. Check the game and start again.');
     if (!place) throw new Error(`The game „${run.place.name}“ is not open in Roblox Studio any more. Do not wait for it. Say in your final message what is missing.`);
     if (place.twice) throw new Error(`The game „${run.place.name}“ is open twice in Roblox Studio, so nothing was done. Say in your final message that the person has to close one of the windows.`);
+    if (place.file && claudeCommands(this.db, run.projectId).shared && !this.developmentFile(run.projectId, place.file))
+      throw new Error('The local development copy is no longer available.');
     return place;
   }
 
@@ -455,12 +479,18 @@ export class RobloxStudio {
   }
 
   private async saveBefore(run: Run): Promise<void> {
-    const place = await this.window(run);
-    if (claudeCommands(this.db, run.projectId).shared && !place.key.startsWith('file:'))
+    const place = await this.window(run, true);
+    const shared = claudeCommands(this.db, run.projectId).shared;
+    const copy = shared && this.developmentFile(run.projectId, place.file);
+    if (shared && !copy)
       throw new Error('No exclusive team write access for this online place. Save and select a separate local development copy in Studio before starting the card.');
     if (!place.saved) throw new Error('This game has never been saved, so nothing was changed. Say in your final message that the person has to save it once in Roblox Studio, at Roblox or as a file.');
     try {
       const { file, local } = await this.save(place, `Branchloom: vor „${run.title}“`, 60_000);
+      // Only a save response carries the absolute location on some Studio versions.
+      // Refuse the first agent edit if a same-named file came from another directory.
+      if (copy && (!file || !isAbsolute(file) || this.developmentFile(run.projectId, file) !== copy))
+        throw new Error('Studio did not confirm the project development copy');
       if (file) run.summary.backup = this.copy(run.projectId, file);
       else if (local) throw new Error('Studio did not say where the file of the game lies');
     } catch (error) {

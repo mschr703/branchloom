@@ -258,6 +258,19 @@ describe('a project of one’s own', () => {
     expect(api.setProjectStudio).not.toHaveBeenCalled();
   });
 
+  it('requires a new choice after reopening a development file in a different window', async () => {
+    const place = { key: 'file:old', name: 'Garden.rbxl' };
+    api.projectStudio.mockResolvedValue({ projectId: 'cafe', shared: true, place, state: 'elsewhere',
+      open: [{ ...place, key: 'file:new', saved: true }] });
+    await show(cloud); await press('Roblox-Spiel');
+    const field = find<HTMLSelectElement>('Spiel in Roblox Studio');
+    expect(field.value).toBe('');
+    expect(section('Einstellungen').textContent).toContain('erneut');
+    await type(field, 'file:new');
+    await press('Nur einrichten');
+    expect(api.setProjectStudio).toHaveBeenCalledWith({ projectId: 'cafe', shared: true, place: { key: 'file:new', name: 'Garden.rbxl' } });
+  });
+
   it('links to Studio permissions without applying setup or reusing an online game in a team', async () => {
     const published = { key: 'online:123', name: 'Published' };
     api.projectStudio.mockResolvedValue({ projectId: 'cafe', shared: true, place: published, state: 'ready', open: [{ ...published, saved: true }] });

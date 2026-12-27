@@ -1,13 +1,14 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
+import { createStudioDevelopmentFile } from '../../src/main/studio-development-file';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { removeFolder } from '../../src/main/remove-folder';
 import { changedTheGame, RobloxStudio, setProjectStudio, studioPlace, studioReport } from '../../src/main/roblox-studio';
 import { StudioStore } from '../../src/main/store';
 import { studioStandIn, type StandInPlace } from './roblox-studio-stand-in';
 
-const garden = { key: 'place:4711', name: 'Synthetic Garden' }, harbor = { key: 'file:Harbor.rbxlx', name: 'Harbor.rbxlx' };
+const garden = { key: 'place:4711', name: 'Synthetic Garden' };
 
 function fixture(studios?: StandInPlace[], more: Partial<ConstructorParameters<typeof RobloxStudio>[1]> = {}) {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-roblox-studio-'));
@@ -49,7 +50,7 @@ it('names the open games and says what a card waits for', async () => {
   expect(f.studio.project(f.project.id).state).toBe('checking');
   await f.studio.look();
   expect(f.studio.project(f.project.id)).toEqual({ projectId: f.project.id, shared: false, place: garden, state: 'ready',
-    open: [{ ...garden, saved: true }, { key: 'name:Place1', name: 'Place1', saved: false }, { key: 'file:Harbor.rbxlx', name: 'Harbor.rbxlx', saved: true }] });
+    open: [{ ...garden, saved: true }, { key: 'name:Place1', name: 'Place1', saved: false }, { key: expect.stringMatching(/^file:[a-f0-9]{64}$/), name: 'Harbor.rbxlx', saved: true }] });
   expect(f.studio.wait(f.project.id)).toBeNull();
   // Without a game the project does not use Studio at all.
   expect(f.studio.wait(f.other.id)).toBeNull();
@@ -255,12 +256,78 @@ it('knows without asking anybody that there is no Studio on this computer', () =
   expect(f.studio.wait(f.project.id)).toBe('Roblox Studio ist auf diesem Computer nicht installiert.');
 });
 
+it('does not transfer a file grant to an identically named file opened in another window', async () => {
+  const file = 'Game.rbxlx', f = fixture([{ id: 'editor-1', file }]);
+  await f.studio.look();
+  const choice = f.studio.project(f.project.id).open[0]!;
+  choose(f, choice);
+  expect(f.studio.wait(f.project.id)).toBeNull();
+  f.outside.change({ studios: [{ id: 'editor-2', file }] });
+  await f.studio.look();
+  const current = f.studio.project(f.project.id);
+  expect(current.state).toBe('elsewhere');
+  expect(current.open[0]!.key).not.toBe(choice.key);
+  expect(() => f.studio.begin({ projectId: f.project.id, id: 'x', title: 'Pier' })).toThrow();
+  expect(f.outside.calls()).toEqual([]);
+});
+
+it('blocks two windows with the same basename and rejects a replaced file path even for a reused window', async () => {
+  const file = 'Game.rbxl', f = fixture([{ id: 'first', file }, { id: 'second', file }]);
+  await f.studio.look();
+  choose(f, f.studio.project(f.project.id).open[0]!);
+  expect(f.studio.project(f.project.id).state).toBe('twice');
+  const raw = (dir: string) => ({ studios: [{ id: 'first', file, filePath: join(f.root, dir, file) }] });
+  f.outside.change({ raw: raw('copy') });
+  await f.studio.look();
+  const target = f.studio.project(f.project.id).open[0]!;
+  expect(target.name).toBe(file);
+  expect(target.key).not.toContain(f.root);
+  choose(f, target);
+  f.outside.change({ raw: raw('original') });
+  await f.studio.look();
+  expect(f.studio.project(f.project.id).state).toBe('elsewhere');
+});
+
+it.each(['correct', 'other-folder', 'no-path'])('checks the project and actual development file before the first edit (%s)', async location => {
+  const dir = mkdtempSync(join(tmpdir(), 'bl-dev-'));
+  onTestFinished(() => removeFolder(dir));
+  const projectId = 'cda27688-c52d-496f-bc48-3ee2262f4265';
+  const original = join(dir, 'Original.rbxlx'), root = join(dir, 'copies');
+  writeFileSync(original, 'original');
+  const path = await createStudioDevelopmentFile(root, projectId, original);
+  const file = basename(path), returned = location === 'correct' ? path : location === 'no-path' ? undefined : join(dir, file);
+  const f = fixture([{ id: 'original', file: basename(original), path: original }, { id: 'dev', file, path: returned }], { developmentFiles: root });
+  await f.studio.look();
+  const available = f.studio.project(projectId).open;
+  expect(available.map(p => p.name)).toEqual([file]);
+  expect(f.studio.project('cda27688-c52d-496f-bc48-3ee2262f4266').open).toEqual([]);
+  const run = { projectId, id: 'test', title: 'Pier', workspaceId: 'team' };
+  const mainFile = f.studio.project(f.project.id).open.find(p => p.name === basename(original))!;
+  setProjectStudio(f.store.db, { projectId, shared: true, place: mainFile });
+  expect(() => f.studio.begin(run)).toThrow('Entwicklungskopie');
+  expect(f.outside.calls()).toEqual([]);
+  setProjectStudio(f.store.db, { projectId, shared: true, place: available[0]! });
+  f.studio.begin(run);
+  const response = await f.studio.call('test', 'multi_edit', { file_path: 'game.X' });
+  const result = await f.studio.finish('test');
+  if (location === 'correct') {
+    expect(response.isError).toBeFalsy();
+    expect(result?.saved).toBe(true);
+    expect(f.outside.calls()).toEqual(['save_place', 'multi_edit', 'save_place']);
+  } else {
+    expect(response.isError).toBe(true);
+    expect(result).toBeNull();
+    expect(f.outside.calls()).toEqual(['save_place']);
+  }
+  expect(readFileSync(original, 'utf8')).toBe('original');
+});
+
 it.each(['Saved', 'NotNeeded'])('keeps a copy of a game that lies in a file (%s)', async save => {
   const f = fixture(), path = join(f.root, 'Harbor.rbxlx');
   writeFileSync(path, 'before');
   f.outside.change({ studios: [{ id: 'a', name: 'Harbor.rbxlx', file: 'Harbor.rbxlx', path, mode: 'Edit', persistedToCloud: false }], save });
-  choose(f, harbor);
   await f.studio.look();
+  choose(f, f.studio.project(f.project.id).open[0]!);
   f.studio.begin({ id: 'run', projectId: f.project.id, title: 'Tische' });
   await f.studio.call('run', 'multi_edit', { file_path: 'game.X' });
   writeFileSync(path, 'after');
@@ -272,8 +339,8 @@ it.each(['Saved', 'NotNeeded'])('keeps a copy of a game that lies in a file (%s)
 
 it.each([['Studio does not say where it lies', undefined], ['it is gone', 'gone']])('changes nothing in a file it could not copy because %s', async (_name, path) => {
   const f = fixture([{ id: 'a', name: 'Harbor.rbxlx', file: 'Harbor.rbxlx', path: path && join(tmpdir(), 'branchloom-no-such-folder', path), mode: 'Edit', persistedToCloud: false }]);
-  choose(f, harbor);
   await f.studio.look();
+  choose(f, f.studio.project(f.project.id).open[0]!);
   f.studio.begin({ id: 'run', projectId: f.project.id, title: 'Tische' });
   const refused = await f.studio.call('run', 'multi_edit', { file_path: 'game.X' });
   expect(refused.isError).toBe(true);

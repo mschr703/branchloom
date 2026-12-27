@@ -104,6 +104,7 @@ import type { FeedbackService } from './feedback-service';
 import { StarterPack } from './starter-pack';
 import { ProjectExtensions } from './project-extensions';
 import { DeviceTools } from './device-tools';
+import { createStudioDevelopmentFile } from './studio-development-file';
 import { SkillService } from './skill-service';
 import { projectChatSettings, requireProjectRecipient } from './project-chat-recipient';
 import { acceptTeamTrelloIdeas, previewTeamTrelloIdeas } from './team-trello-import';
@@ -693,7 +694,8 @@ function installIpc(): void {
   /** A run ended or somebody made a choice, so another setting may be missing now, or none. */
   const setupChanged = () => { if (window && !window.isDestroyed()) window.webContents.send('studio:setup-hints'); };
   const studioProgram = () => chosenStudio(app.isPackaged ? undefined : process.env.BRANCHLOOM_DEV_ROBLOX_STUDIO);
-  const robloxStudio = new RobloxStudio(db.db, { writerDirectory: join(app.getPath('appData'), 'Branchloom', 'studio-writers'), find: studioProgram, onChange: () => placeFree(),
+  const developmentFiles = join(userDataDirectory, 'studio-development');
+  const robloxStudio = new RobloxStudio(db.db, { developmentFiles, writerDirectory: join(app.getPath('appData'), 'Branchloom', 'studio-writers'), find: studioProgram, onChange: () => placeFree(),
     wanted: () => designAutomation.waitsForStudio() || [...slotLine(db.db).values()].some(wait => wait.reason === 'studio'), backups: join(userDataDirectory, 'roblox-copies'),
     own: run => blockTools(db, run), keep: (run, shots) => keepStudioPictures(db.db, run, shots, smallerPicture) });
   const studioBridge = new RobloxStudioBridge(robloxStudio);
@@ -1884,6 +1886,9 @@ function installIpc(): void {
     return robloxStudio.project(projectId);
   });
   bind('setProjectStudio', (input: Parameters<StudioAPI['setProjectStudio']>[0]) => {
+    if (input?.shared && input.place && !robloxStudio.project(input.projectId).open
+      .some(choice => choice.saved && choice.key.startsWith('file:') && choice.key === input.place?.key && choice.name === input.place.name))
+      throw new Error('Wähle die offene Entwicklungskopie dieses Projekts in Roblox Studio aus.');
     setProjectStudio(db.db, input);
     // Whoever takes the game out again does not want to hear about it.
     if (!input.place) settleSetupHint(db.db, { projectId: input.projectId, kind: 'studio', how: 'dismissed' });
@@ -2506,7 +2511,23 @@ function installIpc(): void {
       buttons: de ? ['Abbrechen', 'Lokal starten'] : ['Cancel', 'Start locally'], cancelId: 0, defaultId: 0 })).response === 1;
   });
   app.once('before-quit', () => deviceTools.close());
-  bind('deviceTools', (request: Parameters<StudioAPI['deviceTools']>[0]) => deviceTools.handle(request));
+  bind('deviceTools', async (request: Parameters<StudioAPI['deviceTools']>[0]) => {
+    if (request?.action !== 'copyStudio') return deviceTools.handle(request);
+    const report = await deviceTools.handle({ action: 'inspect' });
+    const projectId = request.projectId;
+    if (!window || window.isDestroyed() || typeof projectId !== 'string' || !projectId || projectId.length > 100 ||
+      !claudeCommands(db.db, projectId).shared) return { ...report, failure: 'failed' as const };
+    try {
+      const pick = await dialog.showOpenDialog(window, {
+        title: app.getLocale().startsWith('de') ? 'Gespeichertes Spiel für die Entwicklungskopie wählen' : 'Choose a saved game to make a development copy',
+        filters: [{ name: 'Roblox Studio', extensions: ['rbxl', 'rbxlx'] }], properties: ['openFile'],
+      });
+      if (pick.canceled || !pick.filePaths[0]) return { ...report, failure: 'cancelled' as const };
+      const path = await createStudioDevelopmentFile(developmentFiles, projectId, pick.filePaths[0]);
+      shell.showItemInFolder(path);
+      return { ...report, studioCopy: basename(path) };
+    } catch { return { ...report, failure: 'failed' as const }; }
+  });
   bind('skillLibrary', (request: Parameters<StudioAPI['skillLibrary']>[0]) => skillLibrary.handle(request));
   bind('customRoles', (request: Parameters<StudioAPI['customRoles']>[0]) => roles.handle(request));
   const resultModels = new ResultModelService(db, agentSetup, undefined, undefined,
