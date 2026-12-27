@@ -2,6 +2,7 @@ import type { Phrases } from '../phrase-book';
 
 /** Why a card cannot work in Roblox Studio right now. Keep the German wording in step with src/main/roblox-studio.ts. */
 export const studioMessages = {
+  'Speichere das Spiel in Studio als lokale Entwicklungskopie und wähle diese Datei für die Teamkarte aus.': ['Save a local development copy of the game in Studio and select that file for the team card.', 'Enregistrez une copie locale du jeu dans Studio, puis sélectionnez ce fichier pour la carte de l’équipe.', '请在 Studio 中将游戏保存为本地开发副本，然后为团队卡片选择该文件。', 'Сохраните локальную копию игры для разработки в Studio и выберите этот файл для карточки команды.'],
   'In Roblox Studio arbeitet gerade „{0}“.': ['“{0}” is working in Roblox Studio right now.', '« {0} » travaille actuellement dans Roblox Studio.', '“{0}”正在 Roblox Studio 中工作。', 'Сейчас в Roblox Studio работает «{0}».'],
   'In Roblox Studio arbeitet gerade eine andere Karte.': ['Another card is working in Roblox Studio right now.', 'Une autre carte travaille actuellement dans Roblox Studio.', '另一张卡片正在 Roblox Studio 中工作。', 'Сейчас в Roblox Studio работает другая карточка.'],
   'Die Verbindung zu Roblox Studio wird geprüft.': ['The connection to Roblox Studio is being checked.', 'La connexion à Roblox Studio est en cours de vérification.', '正在检查与 Roblox Studio 的连接。', 'Проверяется соединение с Roblox Studio.'],

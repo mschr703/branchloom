@@ -83,6 +83,11 @@ export class RobloxStudioBridge {
   }
 
   member({ projectId, workspaceId, cardId }: { projectId: string; workspaceId: string; cardId: string }): MemberStudio {
+    // A member's Studio run requests write access. Refuse before claiming the card
+    // so even a client that ignores tool errors cannot report a successful edit.
+    const place = this.studio.project(projectId).place;
+    if (place && !place.key.startsWith('file:'))
+      throw new Error('Speichere das Spiel in Studio als lokale Entwicklungskopie und wähle diese Datei für die Teamkarte aus.');
     const id = randomUUID(), environment = this.begin({ id, projectId, title: '', workspaceId, cardId });
     return { environment, place: this.studio.project(projectId).place!.name, named: (title, runId) => this.studio.named(id, title, runId), finish: () => this.finish(id) };
   }
