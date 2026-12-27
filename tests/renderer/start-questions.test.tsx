@@ -70,6 +70,7 @@ beforeEach(() => {
   const workspace = (cardId: string) => ({ cardId, choice: { folder: 'own', baseRef: null }, standardOwn: true, ranBefore: false, standardBase: null, base: { name: 'main', commit: 'a'.repeat(40) }, baseMissing: null,
     checkedOut: null, branches: [], inTeam: false, repositoryBases: false, repository: true, own: true, existing: false });
   const known: Record<string, unknown> = { startSession, cardQuestions, cardConversation: async () => undefined, teamProjectLink: async () => null, workflowAgentSettings: async () => ({ agentId: 'worker', model: null, effort: null, recipient: manager }),
+    cardStudio: async (target: { projectId: string; cardId: string }) => ({ ...target, uses: null }),
     previewCardStart: async () => ({ text: 'Work on this card.', characters: 18, surplus: 0, attachments: 0, left: [], parts: [{ id: 'title', characters: 18 }], missingCode: missing }),
     locateAgents: async () => [{ profileId: 'worker', kind: agent.kind, command: agent.command, available: true, status: 'found', version: null }], cardWorkspace: async (cardId: string) => workspace(cardId),
     cardRunGate: async (cardId: string) => ({ cardId, projectId: 'booking', capacity: 2, runningCount: 0, running: [], dependency: null, dependencies: [], blockers: [], canStart: true, waitsForSlot: false }) };

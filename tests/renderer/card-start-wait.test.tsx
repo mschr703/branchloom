@@ -56,6 +56,7 @@ beforeEach(() => {
   setCardWorkspace.mockImplementation(async ({ cardId, choice }) => { folder = { ...folder, own: choice.folder === 'own' }; return workspace(cardId); });
   endStartWait.mockImplementation(async () => { gate = { ...gate, startWaits: undefined }; free?.start(null); });
   const known: Record<string, unknown> = { startSession, startWhenFree, endStartWait, setCardWorkspace, cardConversation: async () => talk, teamProjectLink: async () => null,
+    cardStudio: async (target: { projectId: string; cardId: string }) => ({ ...target, uses: null }),
     previewCardStart: async () => ({ text: 'Work on this card.', characters: 18, surplus: 0, attachments: 0, left: [], parts: [{ id: 'title', characters: 18 }], missingCode: missing }),
     locateAgents: async () => [{ profileId: 'worker', kind: agent.kind, command: agent.command, available: true, status: 'found', version: null }],
     cardWorkspace: async (cardId: string) => workspace(cardId),

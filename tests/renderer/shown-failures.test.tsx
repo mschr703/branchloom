@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, useState } from 'react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TeamProjectMember } from '../../src/main/team-remote-client';
@@ -12,6 +12,7 @@ import { AgentQuestions } from '../../src/renderer/components/AgentQuestions';
 import { AgentView } from '../../src/renderer/components/AgentView';
 import { BatchResults } from '../../src/renderer/components/BatchResults';
 import { BrainstormConversation, useBrainstorm } from '../../src/renderer/components/BrainstormConversation';
+import { IdeaComposer } from '../../src/renderer/components/IdeaComposer';
 import { BrowserView } from '../../src/renderer/components/BrowserView';
 import { PageMarkNote, usePageMarks } from '../../src/renderer/components/CardPageMark';
 import { useCardPreview } from '../../src/renderer/components/CardPreviewPane';
@@ -69,8 +70,13 @@ function Mark() {
 }
 
 function Ideas() {
-  const chat = useBrainstorm({ projectId: 'project' }, () => {}, async () => '');
-  return <><button type="button" className="ask" onClick={() => void chat.ask('Beete')} /><BrainstormConversation chat={chat} busy={false} /></>;
+  const [message, setMessage] = useState('Beete');
+  const [busy, setBusy] = useState(false);
+  const chat = useBrainstorm({ projectId: 'project' }, setBusy, async () => '');
+  return <BrainstormConversation chat={chat} busy={busy}>
+    <IdeaComposer agents={[{ id: 'planner', kind: 'codex', name: 'Nora', command: 'codex', args: [], model: null, enabled: true }]}
+      value={message} onChange={setMessage} limit={500} placeholder="" label="Ideas" send="Send" busy={busy} onSend={chat.ask} />
+  </BrainstormConversation>;
 }
 const browser = { tabs: [], activeTabId: null, url: '', title: '', loading: false, canGoBack: false, canGoForward: false, error: null, diagnostics: [], space: { key: '', showsEarlier: false, earlier: null } };
 const teamCard = { workspaceId: 'team', projectId: 'project', onReload: async () => {} };
@@ -135,7 +141,8 @@ const cases: Case[] = [
     view: () => <BrowserView active owner={{ kind: 'project', projectId: 'project' }} /> },
   { name: 'guests on the board', message: 'Board listener is not running.', own: 'en', call: 'teamBoardInvites',
     studio: { teamBoardComments: vi.fn(async () => []) }, view: language => <TeamBoardShare projectId="project" language={language} /> },
-  { name: 'idea discussion', message: 'Das Ideengespräch läuft bereits.', own: 'de', call: 'brainstormIdeas', press: '.ask', view: () => <Ideas /> },
+  { name: 'idea discussion', message: 'Das Ideengespräch läuft bereits.', own: 'de', call: 'brainstormIdeas', press: '.ideas-ask-send', view: () => <Ideas />,
+    studio: { workflowAgentSettings: async () => ({ agentId: 'planner', model: null, effort: null }) } },
   { name: 'design rules', message: 'Ungültige Designregeln vom Teamserver.', own: 'de', call: 'designGuide', view: () => <DesignGuidePanel projectId="project" /> },
   { name: 'dates of a team', message: 'This project calendar has reached its current 500-event limit.', own: null, call: 'teamCalendarEvents',
     view: () => <TeamCalendarView workspaceId="team" projectId="project" currentMemberId="mia" canManage={false} members={[]} cards={[]} onOpenCard={() => {}} /> },

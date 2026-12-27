@@ -44,6 +44,7 @@ beforeEach(() => {
   found = [missing()]; canStart = true;
   for (const call of [preview, startSession, openCard, openWorktree]) call.mockClear();
   const known: Record<string, unknown> = { previewCardStart: preview, startSession,
+    cardStudio: async (target: { projectId: string; cardId: string }) => ({ ...target, uses: null }),
     locateAgents: async () => [{ profileId: 'worker', kind: agent.kind, command: agent.command, available: true, status: 'found', version: null }],
     cardWorkspace: async (cardId: string) => ({ cardId, repository: true, choice: { folder: null, baseRef: null }, own: true, standardOwn: true, ranBefore: false, standardBase: null, base: { name: 'main', commit: 'a'.repeat(40) }, baseMissing: null,
       checkedOut: null, existing: false, branches: [], inTeam: false, repositoryBases: false }),

@@ -13,6 +13,7 @@ import { SessionRunner, type CardStart } from '../../src/main/cli';
 import { localRunEvidence } from '../../src/main/local-session-report';
 import { phaseWaits, setPhaseRules } from '../../src/main/phase-rules';
 import { approvePhaseStart } from '../../src/main/phase-start';
+import { assertPredecessorCode } from '../../src/main/predecessor-code';
 import { changeCardWait, releaseCardWaits } from '../../src/main/card-waits';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
 import { ProjectQueueEngine } from '../../src/main/queue';
@@ -169,12 +170,17 @@ describe('one text for every way to start a card', () => {
     expect(reported((await f.settled(2))[1]!)).toBe(1);
   }, 60_000);
 
-  it('workflow step and conversation after another card: nobody is asked, the agent is told', async () => {
+  it('blocks chat until missing code is acknowledged and tells both the chat and workflow agents', async () => {
     const f = fixture();
-    await finishedBefore(f);
+    const { before } = await finishedBefore(f);
     const key = { projectId: f.project.id, cardId: f.card.id, agentId: f.codex.id };
     const { token, route, checkout } = cardConversation(f.store, f.runner, key);
-    sendCardMessage(f.store, f.runner, { ...key, token, route, text: 'Beginne mit Beet 1.', useWorktree: checkout === 'worktree' });
+    const send = () => sendCardMessage(f.store, f.runner, { ...key, token, route, text: 'Beginne mit Beet 1.', useWorktree: checkout === 'worktree' });
+    expect(send).toThrow('Der Code der Vorgängerkarte „Beete planen“ fehlt im Arbeitsordner.');
+    expect(f.delivered()).toHaveLength(1);
+    // The card window records the person's decision for this exact predecessor revision.
+    assertPredecessorCode(f.store, f.card.id, checkout === 'worktree', [before.id]);
+    send();
     await f.settled(2);
     const engine = f.useEngine(new WorkflowEngine(f.store, f.runner));
     const flow = f.store.createWorkflow({ projectId: f.project.id, name: 'Garden route', cardIds: [f.card.id],
@@ -184,7 +190,7 @@ describe('one text for every way to start a card', () => {
       expect(reported(text)).toBe(1);
       expect(text).toContain('- Beete planen: not merged into the project yet');
     }
-  }, 60_000);
+  }, 180_000);
 
   it('workflow step and independent review: stage for the worker, evidence without its report for the reviewer', async () => {
     const f = fixture();

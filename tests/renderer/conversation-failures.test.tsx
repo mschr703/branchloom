@@ -87,15 +87,16 @@ it('keeps the answer and tells why the history was not saved', async () => {
 it('leaves a report that nobody knows as it came, without the technical wrapper', async () => {
   const f = await chat('ru', { discussProject: async () => { throw refused('fatal: bad object HEAD'); } });
   await f.send('Что открыто?');
-  expect(f.alert()).toBe('fatal: bad object HEAD');
+  expect(f.alert()).toBe('fatal: bad object HEAD Повторить');
+  expect(f.host.querySelector('[role=alert] button')?.textContent).toBe('Повторить');
 });
 
 it('says a changed recipient and a refused history in the current language', async () => {
   const f = await chat('de', { discussProject: async () => { throw refused('PROJECT_CHAT_RECIPIENT_CHANGED'); } });
   await f.send('Was fehlt?');
-  expect(f.alert()).toBe('Das Profil hat sich geändert. Es wurde nichts gesendet.');
+  expect(f.alert()).toBe('Das Profil hat sich geändert. Es wurde nichts gesendet. Erneut versuchen');
   await f.speak('en');
-  expect(f.alert()).toBe('The profile changed. Nothing was sent.');
+  expect(f.alert()).toBe('The profile changed. Nothing was sent. Try again');
 });
 
 const discussed = { reply: 'Gern.', suggestedTitle: 'Laternen', suggestedBody: 'Nachts an.', suggestedCategory: 'idea', suggestedPlacement: null };
