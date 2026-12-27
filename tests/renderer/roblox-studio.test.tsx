@@ -64,6 +64,35 @@ it('says how to connect when nothing is open, and looks again when the person co
   expect(host.textContent).toContain('Testspiel');
 });
 
+it('offers only a saved local copy on a team device, with no inherited grant', async () => {
+  const local = { key: 'file:garden', name: 'Garden.rbxl' };
+  now = { ...now, shared: true, place: null, open: [{ ...garden, saved: true }, unsaved] };
+  await render(settings());
+  expect(options()).toEqual([['Nicht verwenden', false]]);
+  expect(host.textContent).toContain('Teamagenten können Online-Spiele nicht bearbeiten');
+  now = { ...now, open: [...now.open, { ...local, saved: true }] };
+  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  expect(options()).toEqual([['Nicht verwenden', false], [local.name, false]]);
+  await choose(local.key);
+  expect(save).toHaveBeenCalledExactlyOnceWith({ projectId: 'garden', shared: true, place: local });
+  expect(host.querySelector<HTMLInputElement>('input[type=checkbox]')!.checked).toBe(false);
+  expect(host.textContent).toContain('für jedes Gerät einzeln');
+});
+
+it('lets the user remove a previous online binding without offering a grant or relinking', async () => {
+  now = { ...now, shared: true, codex: true };
+  await render(settings());
+  expect(host.textContent).toContain('Dieses Online-Spiel ist noch verbunden');
+  expect(host.querySelector('input[type=checkbox]')).toBeNull();
+  expect(options()).toEqual([['Nicht verwenden', false], ['Synthetic Garden', true]]);
+  expect(select().value).toBe(garden.key);
+  await choose(garden.key);
+  expect(save).not.toHaveBeenCalled();
+  await choose('');
+  expect(save).toHaveBeenCalledExactlyOnceWith({ projectId: 'garden', shared: true, place: null });
+  expect(options()).toEqual([['Nicht verwenden', false]]);
+});
+
 it('asks to save a game first that nothing could bring back', async () => {
   now = { ...now, place: null, state: 'elsewhere', open: [unsaved] };
   await render(settings());

@@ -10,6 +10,7 @@ import { freshDraft, keepDraft, readDraft, type StarterDraft } from '../starter-
 import { starterPhrases, type StarterPhrase, type StarterText } from '../starter-pack-language';
 import { readStarterPlace, type StarterPlace } from '../starter-place';
 import { columnPurposes, starterTemplates } from '../starter-templates';
+import { canSelectStudioGame, studioCopy } from '../studio-copy';
 import type { SharedExtensions } from '../team-extensions';
 import { scopeKey } from '../use-feedback-round';
 import { useModalDialog } from '../use-modal-dialog';
@@ -23,6 +24,7 @@ import './starter-pack.css';
 
 interface Props {
   onPlanWithManager?: (text: string) => boolean;
+  onStudio?: () => boolean;
   scope: RoleScope;
   shared: SharedExtensions | undefined;
   open: boolean;
@@ -67,7 +69,7 @@ type Part = 'cards' | 'rules' | 'settings' | 'skills';
 interface Entry { id: string; there: boolean; on: boolean }
 interface Setting extends Entry { label: string; hint?: ReactNode; run: () => Promise<unknown> }
 
-function StarterDialog({ scope, shared, onOpen, onChanged, onExtensions, onPlanWithManager }: Omit<Props, 'open'>) {
+function StarterDialog({ scope, shared, onOpen, onChanged, onExtensions, onPlanWithManager, onStudio }: Omit<Props, 'open'>) {
   const t = starterPhrases.useText(), id = useId(), { projectId, team } = scope;
   const dialog = useModalDialog(() => {
     // A new project opened the window, or an entry in the menu that is hidden again.
@@ -83,17 +85,27 @@ function StarterDialog({ scope, shared, onOpen, onChanged, onExtensions, onPlanW
   const change = (next: Partial<StarterDraft>) => setDraft(old => { const kept = { ...old!, ...next }; keepDraft(scope, kept); return kept; });
   const choose = (kind: StarterKind) => { const next = draft?.kind === kind ? draft : freshDraft(kind, draft?.goal); keepDraft(scope, next); setDraft(next); setFailed({}); setChoosing(false); };
 
-  const game = draft?.kind === 'roblox' && !team;
+  const game = draft?.kind === 'roblox' && place?.canChooseStudio;
   useEffect(() => {
-    if (!game) return;
-    let live = true;
-    const ask = (look: boolean) => window.studio.projectStudio({ projectId, look }).then(next => { if (live) setStudio(next); }, () => { /* Without an answer nothing is offered. */ }), look = () => void ask(true);
-    // The search takes some seconds, but whether there is a Studio at all is known at once.
-    void ask(false).then(look);
+    setStudio(null);
+    if (!game || !window.studio.projectStudio) return;
+    let request = 0;
+    async function ask(look: boolean) {
+      const current = ++request;
+      try {
+        const next = await window.studio.projectStudio({ projectId, look });
+        if (current !== request) return;
+        if (next.projectId !== projectId || (team && !next.shared)) { setStudio(null); return; }
+        setStudio(next);
+        if (!look && next.state !== 'unsupported' && next.state !== 'missing') void ask(true);
+      } catch { if (current === request) setStudio(null); }
+    }
+    const look = () => void ask(true);
+    void ask(false);
     // Somebody comes back from Studio, where they opened their game.
     window.addEventListener('focus', look);
-    return () => { live = false; window.removeEventListener('focus', look); };
-  }, [game, projectId]);
+    return () => { request++; window.removeEventListener('focus', look); };
+  }, [game, scopeKey(scope)]);
 
   async function settle(task: (fail: (part: Part, reason: string) => void) => Promise<string>, still: Partial<Record<Part, string>> = {}) {
     if (busy) return;
@@ -144,13 +156,13 @@ function StarterDialog({ scope, shared, onOpen, onChanged, onExtensions, onPlanW
     </> : place ? <Suggestions {...{ scope, shared, draft, change, place, studio, busy, failed, settle, told, rest, t }} onPlanWithManager={onPlanWithManager && (goal => {
       if (!onPlanWithManager(goal)) return false;
       close(); return true;
-    })} onBack={() => setChoosing(true)} onExtensions={() => { close(); onExtensions(); }} />
+    })} onStudio={onStudio && (() => { if (!onStudio()) return false; close(); return true; })} onBack={() => setChoosing(true)} onExtensions={() => { close(); onExtensions(); }} />
       : <div className="starter-body">{unread ? <p role="alert">{t('Das Projekt lässt sich gerade nicht lesen.')} {unread} <button type="button" className="text-button" onClick={() => void load()}>{t('Noch einmal')}</button></p>
         : <p role="status">{t('Projekt wird gelesen …')}</p>}</div>}
   </dialog>;
 }
 
-function Suggestions({ scope, shared, draft, change, place, studio, busy, failed, settle, told, rest, t, onBack, onExtensions, onPlanWithManager }: Pick<Props, 'scope' | 'shared' | 'onExtensions' | 'onPlanWithManager'> & {
+function Suggestions({ scope, shared, draft, change, place, studio, busy, failed, settle, told, rest, t, onBack, onExtensions, onPlanWithManager, onStudio }: Pick<Props, 'scope' | 'shared' | 'onExtensions' | 'onPlanWithManager' | 'onStudio'> & {
   draft: StarterDraft; change: (next: Partial<StarterDraft>) => void; place: StarterPlace; studio: ProjectStudio | null; busy: boolean; failed: Partial<Record<Part, string>>;
   settle: (task: (fail: (part: Part, reason: string) => void) => Promise<string>) => Promise<void>; told: (result: StarterCards, message: string) => string; rest: ReactNode; t: StarterText; onBack: () => void;
 }) {
@@ -192,12 +204,25 @@ function Suggestions({ scope, shared, draft, change, place, studio, busy, failed
     } });
   if (reviewer && (draft.kind === 'website' || draft.kind === 'app')) settings.push({ ...entry('set:review', !!check!.reviewer, false), label: t('Ein Agent prüft das Aussehen'),
     hint: t('{0} sieht sich größere Änderungen an der Oberfläche an. Das verbraucht etwas von deinem Kontingent.', reviewer.name), run: () => save(() => ({ reviewer: { agentId: reviewer.id, model: null, effort: null } })) });
-  const games = studio?.open.filter(({ saved }) => saved) ?? [], chosenGame = games.find(({ key }) => key === draft.game) ?? (games.length === 1 ? games[0] : undefined);
-  if (draft.kind === 'roblox' && !team && studio && studio.state !== 'unsupported') settings.push({ ...entry('set:game', !!studio.place, true), ...(!studio.place && !chosenGame && { on: false }), label: t('Karten bauen in deinem offenen Spiel'),
-    hint: studio.place ? studio.place.name : studio.state === 'missing' ? t('Roblox Studio ist auf diesem Computer nicht installiert.') : !games.length ? studio.state === 'checking' ? t('Roblox Studio wird gesucht …') : t('Öffne dein gespeichertes Spiel in Roblox Studio, dann kannst du es hier wählen.')
-      : <select aria-label={t('Spiel in Roblox Studio')} value={chosenGame?.key ?? ''} disabled={busy} onChange={event => change({ game: event.target.value, picked: { ...draft.picked, 'set:game': true } })}>
-        {!chosenGame && <option value="" disabled>{t('Spiel wählen')}</option>}{games.map(({ key, name }) => <option key={key} value={key}>{name}</option>)}</select>,
-    run: () => window.studio.setProjectStudio({ projectId, shared: studio.shared, place: { key: chosenGame!.key, name: chosenGame!.name } }) });
+  // A shared project can also be hosted on this computer. Only offer saved local copies for it.
+  const gameText = studioCopy(t.language), usable = (key: string) => canSelectStudioGame(!!studio?.shared, key);
+  const games = studio?.open.filter(({ saved, key }) => saved && usable(key)) ?? [];
+  const chosenGame = games.find(({ key }) => key === draft.game) ?? (!studio?.shared && games.length === 1 ? games[0] : undefined);
+  if (draft.kind === 'roblox' && place.canChooseStudio && studio && studio.state !== 'unsupported') {
+    const bound = studio.place && usable(studio.place.key) ? studio.place : null;
+    const choice = bound ? bound.name : studio.state === 'missing' ? t('Roblox Studio ist auf diesem Computer nicht installiert.')
+      : !games.length ? studio.state === 'checking' ? t('Roblox Studio wird gesucht …') : studio.shared ? gameText('openCopy') : t('Öffne dein gespeichertes Spiel in Roblox Studio, dann kannst du es hier wählen.')
+      : <select aria-label={t('Spiel in Roblox Studio')} title={chosenGame?.name} value={chosenGame?.key ?? ''} disabled={busy} onChange={event => change({ game: event.target.value, picked: { ...draft.picked, 'set:game': true } })}>
+        {!chosenGame && <option value="" disabled>{t('Spiel wählen')}</option>}{games.map(({ key, name }) => <option key={key} value={key}>{name}</option>)}</select>;
+    settings.push({ ...entry('set:game', !!bound, !studio.shared), ...(!chosenGame && { on: false }),
+      label: studio.shared ? gameText('localCopy') : t('Karten bauen in deinem offenen Spiel'),
+      hint: <span className="starter-studio">{choice}
+        {!bound && chosenGame && chosenGame.name.length > 30 && <bdi>{chosenGame.name}</bdi>}
+        {studio.place && !bound && gameText('replace')}
+        {studio.state !== 'missing' && <>{gameText('grants')}{onStudio && <button type="button" className="text-button" disabled={busy} onClick={onStudio}>{gameText('studioRights')}</button>}</>}
+      </span>,
+      run: () => window.studio.setProjectStudio({ projectId, shared: studio.shared, place: { key: chosenGame!.key, name: chosenGame!.name } }) });
+  }
   const newSettings = settings.filter(({ on }) => on), canPick = ({ id: name }: Entry) => name !== 'set:game' || !!chosenGame;
 
   const shelf = useSkillShelf(scope, shared), catalog = shelf.view?.catalog, canShare = !!shared?.list?.canAdd && !shared.readOnly, forAll = canShare && draft.forAll;

@@ -61,6 +61,8 @@ dialog.starter-pack[data-step='kind'] { width: min(640px, calc(100vw - 32px)); }
 .starter-pack summary small { display: block; }
 .starter-pack code { font-size: 12px; }
 .starter-pack li select { margin-top: 4px; }
+.starter-pack li .starter-studio { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 5px; }
+.starter-studio .text-button { white-space: normal; text-align: left; }
 .starter-pack dl { display: grid; gap: 4px; margin: 6px 0 2px; font-size: 13px; }
 .starter-pack dl div { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 10px; }
 .starter-pack dt { font-weight: 600; }

@@ -11,6 +11,7 @@ export interface StarterPlace {
   /** Only columns where a new card starts nobody. */ columns: { id: string; name: string }[];
   cards: { titles: string[]; /** Somebody has to be allowed to plan the order. */ order: boolean } | null;
   work: StarterCards;
+  canChooseStudio: boolean;
   rules: { bodies: string[]; add: (rules: string[]) => Promise<unknown> } | null;
   /** Why the rules of the team could not be read. */ rulesProblem?: unknown;
   purposes: { columns: ColumnPlanEntry[]; save: (columns: ColumnPlanEntry[]) => Promise<ColumnPlanReceipt> } | null;
@@ -27,7 +28,7 @@ async function ownPlace(projectId: string): Promise<StarterPlace> {
     // A folder without Git or without a package has nothing to set there.
     studio.gitDefaults(projectId).catch(() => null), studio.designCheck({ action: 'settings', projectId }).catch(() => null), studio.starterCards({ projectId, action: 'read' })]);
   const columns = [...snapshot.columns].sort((a, b) => a.position - b.position), { columnOrderRevision: expectedOrder } = snapshot;
-  return { work, git, check, columns: columns.filter(column => !column.autoStart && !queueTakesFrom(snapshot.queue.state, column)).map(({ id, name }) => ({ id, name })),
+  return { work, canChooseStudio: true, git, check, columns: columns.filter(column => !column.autoStart && !queueTakesFrom(snapshot.queue.state, column)).map(({ id, name }) => ({ id, name })),
     cards: { titles: snapshot.cards.filter(card => !card.archivedAt).map(({ title }) => title), order: true },
     rules: { bodies: rules.map(({ body }) => body), add: rules => studio.addStarterRules({ projectId, rules }) },
     purposes: expectedOrder ? { columns: columns.map(entry), save: columns => studio.applyColumnPlan({ projectId, workspaceId: snapshot.team?.workspaceId ?? null, expectedOrder, columns }) } : null };
@@ -41,7 +42,7 @@ async function cloudPlace({ projectId, team }: RoleScope & { team: NonNullable<R
     studio.teamAgentRules(scope).catch((reason: unknown) => { rulesProblem = reason; return null; })]);
   const found = projects.find(({ id }) => id === projectId), rights = found?.archived ? undefined : found, leads = ['owner', 'admin'].includes(member.role) && !!rights?.canAcceptPlan;
   const { columnOrderRevision: expectedOrder } = board;
-  return { work, git: null, check: null, columns: board.columns.filter(column => !column.startsAgent && !queueTakesFrom(board.queueState, column)).map(({ id, name }) => ({ id, name })),
+  return { work, canChooseStudio: !!rights?.canStartAgent, git: null, check: null, columns: board.columns.filter(column => !column.startsAgent && !queueTakesFrom(board.queueState, column)).map(({ id, name }) => ({ id, name })),
     cards: leads && rights?.canStartAgent ? { titles: board.cards.map(({ title }) => title), order: rights.canManageTask } : null,
     rules: rules && rights && member.role === 'owner' ? { bodies: rules.rules.map(({ body }) => body), add: async added => {
       if (rules.rules.length + added.length > AGENT_RULES) throw new Error('Mehr als 30 Regeln gehen nicht in ein Projekt. Entferne zuerst eine.');

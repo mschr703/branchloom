@@ -25,7 +25,7 @@ const command = { name: 'test', steps: ['node --test'], fingerprint: 'print' };
 
 let host: HTMLDivElement, root: ReturnType<typeof createRoot>, restore: Array<() => void>, cards: { title: string; archivedAt: string | null }[], bodies: string[], order: string[];
 let device: ReturnType<typeof skillDevice>, work: StarterCards, answer: (call: Extract<StarterCardsCall, { action: 'create' }>) => StarterCards;
-const onChanged = vi.fn(), onExtensions = vi.fn(), plan = vi.fn(() => true);
+const onChanged = vi.fn(), onExtensions = vi.fn(), plan = vi.fn(() => true), studioRights = vi.fn(() => true);
 const settings = { revision: 4, settings: { tests: null, pages: null }, tests: { state: 'off', script: null, command: null, scripts: ['test'], offer: command }, reviewer: null, reviewers: [{ id: 'claude', name: 'Claude Code', kind: 'claude', model: null }] };
 const api = {
   snapshot: vi.fn(), reviewRules: vi.fn(async () => bodies.map(body => ({ body }))), gitDefaults: vi.fn(), designCheck: vi.fn(), projectStudio: vi.fn(), setProjectStudio: vi.fn(async () => { order.push('game'); }),
@@ -43,7 +43,7 @@ const shared = (change: Partial<SharedExtensions> = {}) => ({ team: 'Garten', re
 
 function Shown({ scope, list, first }: { scope: RoleScope; list?: SharedExtensions; first: boolean }) {
   const [open, setOpen] = useState(first);
-  return <><StarterPackButton onOpen={() => setOpen(true)} /><StarterPack onPlanWithManager={plan} scope={scope} shared={list} open={open} onOpen={setOpen} onChanged={onChanged} onExtensions={onExtensions} /></>;
+  return <><StarterPackButton onOpen={() => setOpen(true)} /><StarterPack onStudio={studioRights} onPlanWithManager={plan} scope={scope} shared={list} open={open} onOpen={setOpen} onChanged={onChanged} onExtensions={onExtensions} /></>;
 }
 const show = async (scope: RoleScope = own, { language = 'de', list, first = true }: { language?: LanguagePreference; list?: SharedExtensions; first?: boolean } = {}) => {
   await act(async () => root.render(<UiLanguageContext.Provider value={language}><Shown scope={scope} list={list} first={first} /></UiLanguageContext.Provider>));
@@ -198,6 +198,61 @@ describe('a project of one’s own', () => {
     // Cards that failed nowhere are on the board now.
     expect(summary()).toContain('1 Skill'); await press('Rest übernehmen');
     expect(created()).toHaveLength(1); expect(dialog()).toBeNull();
+  });
+
+  it.each([cloud, own])('requires an explicit saved local copy on this device for shared project %j', async scope => {
+    const place = { key: 'file:garden', name: 'Garden with a long name – local copy.rbxl' };
+    api.projectStudio.mockResolvedValue({ projectId: 'cafe', shared: true, place: null, state: 'elsewhere', open: [
+      { key: 'online:123', name: 'Published', saved: true }, { ...place, saved: true }, { key: 'file:other', name: 'Other', saved: false },
+    ] });
+    await show(scope); await press('Roblox-Spiel');
+    const copy = 'Lokale Spielkopie für dieses Gerät';
+    expect(find(copy).checked).toBe(false);
+    const field = find<HTMLSelectElement>('Spiel in Roblox Studio');
+    expect([...field.options].map(item => item.value)).toEqual(['', 'file:garden']);
+    expect(field.value).toBe('');
+    await type(field, 'file:garden');
+    expect(find(copy).checked).toBe(true);
+    expect(host.querySelector('.starter-studio bdi')?.textContent).toBe(place.name);
+    expect(api.setProjectStudio).not.toHaveBeenCalled();
+    await press('Nur einrichten');
+    expect(api.setProjectStudio).toHaveBeenCalledExactlyOnceWith({ projectId: 'cafe', shared: true, place });
+    expect(created()).toEqual([]);
+  });
+
+  it('does not silently substitute a different team copy when the selected game closes', async () => {
+    const state = { projectId: 'cafe', shared: true, place: null, state: 'elsewhere' };
+    api.projectStudio.mockResolvedValue({ ...state, open: [{ key: 'file:one', name: 'Garden', saved: true }] });
+    await show(cloud); await press('Roblox-Spiel');
+    await type(find<HTMLSelectElement>('Spiel in Roblox Studio'), 'file:one');
+    api.projectStudio.mockResolvedValue({ ...state, open: [{ key: 'file:two', name: 'Garden 2', saved: true }] });
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    expect(find<HTMLSelectElement>('Spiel in Roblox Studio').value).toBe('');
+    await press('Nur einrichten');
+    expect(api.setProjectStudio).not.toHaveBeenCalled();
+  });
+
+  it('links to Studio permissions without applying setup or reusing an online game in a team', async () => {
+    const published = { key: 'online:123', name: 'Published' };
+    api.projectStudio.mockResolvedValue({ projectId: 'cafe', shared: true, place: published, state: 'ready', open: [{ ...published, saved: true }] });
+    await show(cloud); await press('Roblox-Spiel');
+    expect(section('Einstellungen').textContent).toContain('Teamagenten können Online-Spiele nicht bearbeiten');
+    expect(find('Spiel in Roblox Studio')).toBeUndefined();
+    await press('Studio-Freigaben öffnen');
+    expect(studioRights).toHaveBeenCalledOnce();
+    expect(api.setProjectStudio).not.toHaveBeenCalled();
+    expect(order).toEqual([]);
+    expect(dialog()).toBeNull();
+  });
+
+  it('keeps Studio inactive without start access or with a different project scope', async () => {
+    api.teamWorkspace.mockResolvedValueOnce({ member: { role: 'admin' }, projects: [{ id: 'cafe', canStartAgent: false }] });
+    await show(cloud); await press('Roblox-Spiel');
+    expect(api.projectStudio).not.toHaveBeenCalled();
+    await press('Schließen'); await press('Startpaket ansehen');
+    expect(api.projectStudio).toHaveBeenCalled();
+    expect(find('Spiel in Roblox Studio')).toBeUndefined();
+    expect(find('Studio-Freigaben öffnen')).toBeUndefined();
   });
 
   it('builds in the open Roblox game and says when none is open', async () => {
