@@ -20,4 +20,4 @@
 .language-suggestion-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .language-suggestion-actions button { min-height: 36px; white-space: normal; }
 .language-suggestion button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-body:has(.release-update-floating) .language-suggestion { display: none; }
+body:has(.release-update-floating, .project-chat-host:not([hidden])) .language-suggestion { display: none; }

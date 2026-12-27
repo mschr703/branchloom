@@ -1636,6 +1636,8 @@ it('keeps worker controls and pending reports scoped to each card while two loca
 });
 
 it('distinguishes card viewers, draft editors, the assignee and the reported agent on the board and in the drawer', async () => {
+  // Only presence changes should trigger renders in this test, regardless of wall-clock time.
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
   const view = setup(false);
   const attendee = (id: string, name: string): TeamPresenceMember => ({
     memberId: uuid(id), displayName: name, view: 'board', cardId, observedAt: board.observedAt,
@@ -1686,10 +1688,11 @@ it('distinguishes card viewers, draft editors, the assignee and the reported age
     expect(drawer.textContent).toContain('Agent von Noor');
     expect(view.teamBoard).toHaveBeenCalledTimes(1);
     expect(view.startTeamMemberAgent).not.toHaveBeenCalled();
-  } finally { await view.cleanup(); }
+  } finally { await view.cleanup(); vi.useRealTimers(); }
 });
 
 it('jumps to a colleague from the table while keeping both personal filters and the original board intact', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
   const view = setup(false);
   const ownId = uuid('000000000097');
   const scope = encodeURIComponent(`team:${workspaceId}:${projectId}:${ownId}`);
@@ -1748,7 +1751,7 @@ it('jumps to a colleague from the table while keeping both personal filters and 
     expect(view.host.querySelector('.remote-board-peers-toggle')).toBeNull();
     expect(view.startTeamMemberAgent).not.toHaveBeenCalled();
     expect(view.assignTeamCard).not.toHaveBeenCalled();
-  } finally { await view.cleanup(); keys.forEach((key) => localStorage.removeItem(key)); }
+  } finally { await view.cleanup(); vi.useRealTimers(); keys.forEach((key) => localStorage.removeItem(key)); }
 });
 
 it('requests a fresh authorized card only on a jump outside the truncated board and handles disappearance', async () => {
@@ -2463,6 +2466,8 @@ it.each(['admin', 'editor'])('discards unsent %s edits and stale responses on a 
 });
 
 it('restricts a cached draft before the board responds and waits for both reads before restoring permissions', async () => {
+  // Manual refreshes below drive the exact order of the permission and board responses.
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
   const view = setup(false);
   const access = (allowed: boolean) => ({ member: { id: uuid('000000000097'), role: 'developer' },
     projects: [{ id: projectId, canEditDraft: allowed, canStartAgent: allowed, canManageTask: false,
@@ -2493,7 +2498,7 @@ it('restricts a cached draft before the board responds and waits for both reads 
     await refresh();
     expect(view.host.textContent).toContain('Editable shared draft');
     expect(view.host.querySelector('.remote-member-worker')).not.toBeNull();
-  } finally { await view.cleanup(); }
+  } finally { await view.cleanup(); vi.useRealTimers(); }
 });
 
 it('restores only this member’s local worker transcript after returning to the board', async () => {
