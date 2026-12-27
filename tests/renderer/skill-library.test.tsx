@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
-import type { SkillLibraryRequest } from '../../src/shared/skill-library';
+import type { SkillLibraryRequest, SkillLibraryResponse } from '../../src/shared/skill-library';
 import { ExtensionCatalog } from '../../src/renderer/components/ExtensionCatalog';
 import { madeUpCatalog, madeUpPack, madeUpSkill, skillDevice } from './skill-shelf-device';
 
@@ -71,6 +71,41 @@ it('looks through any public repository and shows a skill of it before anything 
   // The found list is still there.
   expect(titles()).toEqual(['One', 'Two']);
   expect(host.querySelector('.skill-cell')!.textContent).toContain('Nur für dich');
+});
+
+it('ignores a late response from the previous catalogue even if the revision kept the same digest', async () => {
+  const before = madeUpCatalog(), after = madeUpCatalog({ number: before.number + 1,
+    skills: before.skills.map(skill => skill.id === 'colour' ? { ...skill, revision: 'f'.repeat(40) } : skill) });
+  const refresh = Promise.withResolvers<SkillLibraryResponse>(), late = Promise.withResolvers<SkillLibraryResponse>();
+  const fresh = skillDevice({ catalog: after, preview: () => ({ ticket: 'new', files: [{ path: 'SKILL.md', text: 'Current guide' }] }) });
+  let first = true;
+  const { host, press, asked } = await mount({ catalog: before, answer: request => {
+    if (request.action === 'catalog' && request.refresh) return refresh.promise;
+    if (request.action === 'install') return { skills: [] };
+    if (request.action === 'preview') {
+      if (!first) return fresh(request);
+      first = false;
+      return late.promise;
+    }
+  } });
+  await press('Colour');
+  expect(asked('preview')).toHaveLength(1);
+  await act(async () => refresh.resolve({ catalog: { catalog: after, source: 'online', checkedAt: 2, failed: false } }));
+  expect(asked('preview')).toHaveLength(2);
+  expect(host.querySelector('.skill-review')?.textContent).toContain('Current guide');
+  await act(async () => late.resolve(await skillDevice({ catalog: before })(asked('preview')[0]!)));
+  expect(host.querySelector('.skill-review')?.textContent).toContain('Current guide');
+  expect(host.querySelector('.skill-review')?.textContent).not.toContain('Read this about Colour');
+  await press('Installieren');
+  expect(asked('install')).toEqual([{ action: 'install', scope: { projectId: 'island' }, tickets: ['new'] }]);
+});
+
+it('does not offer an unexpected catalogue revision for installation', async () => {
+  const { host, press, asked } = await mount({ preview: skill => ({ skill: { ...skill, digest: 'd'.repeat(64) } }) });
+  await press('Colour');
+  expect(host.querySelector('.skill-review [role=alert]')).toBeTruthy();
+  expect(host.querySelector('.skill-review article, .skill-review footer button')).toBeNull();
+  expect(asked('install')).toHaveLength(0);
 });
 
 it('explains a wrong address and keeps what was typed', async () => {

@@ -13,6 +13,7 @@ import { builtInSkillCatalog } from '../../src/main/skill-catalog-data';
 import { suspiciousTeamPlanText } from '../../src/main/team-plan-snapshot';
 import { AGENT_RULE_LENGTH } from '../../src/shared/team-agent-context';
 import type { RoleScope } from '../../src/shared/custom-roles';
+import type { SkillLibraryResponse } from '../../src/shared/skill-library';
 
 import { MAX_STARTER_CARDS, MAX_STARTER_RULES, STARTER_KINDS, STARTER_RULE, STARTER_TITLE, type StarterCards, type StarterCardsCall } from '../../src/shared/starter-pack';
 import { madeUpCatalog, madeUpPack, madeUpSkill, skillDevice } from './skill-shelf-device';
@@ -183,6 +184,31 @@ describe('a project of one’s own', () => {
     answer = call => ({ cards: call.cards.map(({ key, title }) => ({ key, title, cardId: key })) }); order = [];
     await press('Rest übernehmen');
     expect(order.filter(step => step === 'cards' || step === 'rules')).toEqual(['cards']); expect(dialog()).toBeNull();
+  });
+
+  it('drops the old ticket during a same-id catalogue refresh, retaining unaffected previews', async () => {
+    const fresh = madeUpCatalog({ ...catalog, number: catalog.number + 1,
+      skills: [{ ...catalog.skills[0]!, digest: 'c'.repeat(64), revision: 'd'.repeat(40) }, catalog.skills[1]!] });
+    const refresh = Promise.withResolvers<SkillLibraryResponse>(), preview = Promise.withResolvers<SkillLibraryResponse>();
+    const latest = skillDevice({ catalog: fresh, preview: () => ({ files: [{ path: 'SKILL.md', text: 'Updated colour' }], ticket: 'new-colour' }) });
+    let updated = false;
+    device = skillDevice({ catalog, preview: skill => ({ ticket: 'old-' + skill.title }), answer: request => {
+      if (request.action === 'catalog' && request.refresh) return refresh.promise;
+      if (request.action === 'preview' && updated) return preview.promise;
+      if (request.action === 'install') return { skills: [] };
+    } });
+    vi.stubGlobal('studio', { ...api, skillLibrary: device }); await website();
+    expect(section('Skills').textContent).toContain('Read this about Colour');
+    updated = true;
+    await act(async () => refresh.resolve({ catalog: { catalog: fresh, checkedAt: 1, source: 'online', failed: false } }));
+    expect(section('Skills').textContent).not.toContain('Read this about Colour');
+    expect(section('Skills').textContent).toContain('Read this about Copy');
+    expect(find('Nur einrichten').disabled).toBe(true);
+    await act(async () => preview.resolve(await latest({ action: 'preview', scope: own, source: { from: 'catalog', id: 'colour' } })));
+    expect(section('Skills').textContent).toContain('Updated colour');
+    expect(device.mock.calls.filter(([r]) => r.action === 'preview')).toHaveLength(3);
+    await press('Nur einrichten');
+    expect(device).toHaveBeenCalledWith({ action: 'install', scope: own, tickets: ['new-colour', 'old-Copy'] });
   });
 
   it('says why a skill is missing, saves the others and asks for it again', async () => {

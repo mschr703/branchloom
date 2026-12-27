@@ -229,7 +229,7 @@ function Suggestions({ scope, shared, draft, change, place, studio, busy, failed
   const robloxPack = draft.robloxPack ?? 'roblox-dev';
   const packs = draft.kind === 'roblox' ? [robloxPack] : template.packs;
   const listed = [...new Set(packs.flatMap(name => catalog?.packs.find(pack => pack.id === name)?.skills ?? []))].flatMap(name => catalog?.skills.find(skill => skill.id === name) ?? []);
-  const { answers, retry } = useSkillPreviews(scope, listed.map(skill => ({ from: 'catalog', id: skill.id })));
+  const { answers, retry } = useSkillPreviews(scope, listed.map(skill => ({ from: 'catalog', id: skill.id })), catalog);
   const skills = listed.map((skill, index) => ({ skill, answer: answers[index], ...entry('skill:' + skill.id, !!shelf.use(skill), template.skills) })), newSkills = skills.filter(({ on }) => on);
   const loaded = newSkills.filter(({ answer }) => answer).length, loading = loaded < newSkills.length, problems = [...new Set(newSkills.flatMap(({ answer }) => answer && 'error' in answer ? [answer.error] : []))];
 

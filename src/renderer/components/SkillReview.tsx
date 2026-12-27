@@ -25,7 +25,7 @@ export function SkillReview({ language, review, project, shared, shelf, plugins,
 }) {
   const t = skillLibraryCopy(language), heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => { heading.current?.focus(); }, []);
-  const { answers, retry } = useSkillPreviews(project, review.sources), done = answers.filter(Boolean).length, single = review.sources.length === 1;
+  const { answers, retry } = useSkillPreviews(project, review.sources, shelf.view?.catalog), done = answers.filter(Boolean).length, single = review.sources.length === 1;
   const previews = answers.flatMap(answer => answer && 'preview' in answer ? [answer.preview] : []), failed = answers.flatMap(answer => answer && 'error' in answer ? [answer.error] : []);
   const usedBy = (preview: SkillPreview, by: 'all' | 'mine') => { const use = shelf.use(preview.skill); return use?.by === by && use.digest === preview.skill.digest; };
   const canShare = !!shared?.list?.canAdd && !shared.readOnly;

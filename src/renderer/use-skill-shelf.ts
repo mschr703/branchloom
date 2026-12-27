@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { RoleScope } from '../shared/custom-roles';
-import { pinned, skillKey, type CatalogSkill, type CatalogView, type PinnedSkill, type ProjectSkill, type SkillFailure, type SkillLibraryRequest, type SkillLibraryResponse, type SkillPage, type SkillPreview, type SkillSourceRequest } from '../shared/skill-library';
+import { pinned, samePinnedSkill, skillKey, type CatalogSkill, type CatalogView, type PinnedSkill, type ProjectSkill, type SkillFailure, type SkillLibraryRequest, type SkillLibraryResponse, type SkillPage, type SkillPreview, type SkillSourceRequest } from '../shared/skill-library';
 import type { TeamExtensionItem } from '../shared/team-extensions';
 import type { SharedExtensions } from './team-extensions';
 
@@ -22,21 +22,34 @@ type Loaded = { preview: SkillPreview } | { error: SkillFailure };
 /** GitHub answers quicker to a few questions at once, and a pack stays readable while it loads. */
 const AT_ONCE = 4;
 /** The exact texts of these skills in their order. `retry` asks again for those that failed. */
-export function useSkillPreviews(project: RoleScope | undefined, sources: readonly SkillSourceRequest[]): { answers: (Loaded | undefined)[]; retry: () => void } {
-  const [loaded, setLoaded] = useState<ReadonlyMap<string, Loaded>>(new Map()), [turn, setTurn] = useState(0), keys = sources.map(source => JSON.stringify(source));
+export function useSkillPreviews(project: RoleScope | undefined, sources: readonly SkillSourceRequest[], catalog: CatalogView['catalog'] | undefined): { answers: (Loaded | undefined)[]; retry: () => void } {
+  const [loaded, setLoaded] = useState<ReadonlyMap<string, Loaded>>(new Map()), [turn, setTurn] = useState(0);
+  // A ticket belongs to a project and an exact version. A catalogue refresh can reuse the same id.
+  const scope = [project?.projectId, project?.team?.workspaceId, project?.team?.expectedMemberId];
+  const requests = sources.map(source => {
+    const entry = source.from === 'catalog' ? catalog?.skills.find(skill => skill.id === source.id) : undefined;
+    const expected = entry && pinned(entry), withdrawn = expected && catalog?.withdrawn.skills.includes(expected.digest);
+    return { source, expected, withdrawn, key: JSON.stringify([scope, source, expected, withdrawn]) };
+  });
+  const keys = requests.map(request => request.key);
   useEffect(() => {
     let live = true;
-    const waiting = sources.filter((_, index) => { const known = loaded.get(keys[index]!); return !known || 'error' in known; });
+    const waiting = requests.filter(({ key }) => { const known = loaded.get(key); return !known || 'error' in known; });
     const next = async (): Promise<void> => {
-      const source = waiting.shift();
-      if (!source || !live) return;
-      const answer = await askSkills({ action: 'preview', scope: project ?? null, source }, 'preview');
-      if (live) setLoaded(old => new Map(old).set(JSON.stringify(source), answer));
+      const request = waiting.shift();
+      if (!request || !live) return;
+      const { source, key, expected, withdrawn } = request;
+      const result: Loaded = source.from === 'catalog' && !expected ? { error: 'not-found' } : withdrawn ? { error: 'withdrawn' }
+        : await askSkills({ action: 'preview', scope: project ?? null, source }, 'preview');
+      if (!live) return;
+      // The main process may already be reading a newer version than the catalogue shown here.
+      const answer: Loaded = expected && 'preview' in result && !samePinnedSkill(expected, result.preview.skill) ? { error: 'changed' } : result;
+      setLoaded(old => new Map(old).set(key, answer));
       return next();
     };
     for (let index = 0; index < AT_ONCE; index += 1) void next();
     return () => { live = false; };
-  }, [keys.join(), turn]);
+  }, [JSON.stringify(keys), turn]);
   const retry = useCallback(() => { setLoaded(old => new Map([...old].filter(([, answer]) => 'preview' in answer))); setTurn(count => count + 1); }, []);
   return { answers: keys.map(key => loaded.get(key)), retry };
 }
@@ -60,7 +73,9 @@ export function useSkillShelf(project: RoleScope | undefined, shared: SharedExte
   const [view, setView] = useState<CatalogView>(), [held, setHeld] = useState<{ key?: string; skills: ProjectSkill[] }>({ skills: [] });
   const load = useCallback(async (refresh: boolean) => {
     const answer = await askSkills({ action: 'catalog', refresh }, 'catalog');
-    if (!('error' in answer)) setView(answer.catalog);
+    if ('error' in answer) return;
+    const next = answer.catalog;
+    setView(current => current && current.catalog.number > next.catalog.number ? current : next);
   }, []);
   // What this device knows is there at once. The look at the public collection follows.
   useEffect(() => { void load(false).then(() => load(true)); }, [load]);
