@@ -41,7 +41,7 @@ function fixture(options: { attributes?: string; ignoredFeature?: boolean; revie
   git(host, 'init', '-q');
   writeFileSync(join(host, 'package.json'), JSON.stringify({ name: 'synthetic-review', version: '1.0.0',
     scripts: { 'test:review': options.reviewDependencies
-      ? 'node -e "require(\'node:fs\').writeFileSync(\'node_modules/sentinel.txt\',\'review\')"'
+      ? `node -e "const fs=require('node:fs'), path='node_modules/sentinel.txt'; if(fs.readFileSync(path,'utf8')!=='review') process.exit(1); fs.writeFileSync(path,'tested'); if(fs.readFileSync(path,'utf8')!=='tested') process.exit(2)"`
       : 'node -e "process.exit(0)"' },
     ...(options.reviewDependencies ? { dependencies: { 'fixture-package': '1.0.0' } } : {}) }));
   if (options.reviewDependencies) {
@@ -205,7 +205,7 @@ describe('a member result in a project without a test', () => {
     }, 240_000);
 });
 
-it('tests with review dependencies only and leaves host node_modules untouched', async () => {
+it('tests in a disposable copy of review dependencies and leaves both original module trees untouched', async () => {
   const f = fixture({ reviewDependencies: true });
   try {
     const hostModules = join(f.host, 'node_modules');
@@ -222,6 +222,7 @@ it('tests with review dependencies only and leaves host node_modules untouched',
       .rejects.toThrow('Install the reviewed npm dependencies');
     const reviewModules = join(f.imported.reviewPath, 'node_modules');
     mkdirSync(reviewModules);
+    writeFileSync(join(reviewModules, 'sentinel.txt'), 'review');
     writeFileSync(join(reviewModules, '.package-lock.json'), JSON.stringify({ packages: {
       'node_modules/fixture-package': { version: '1.0.0',
         resolved: 'https://example.invalid/fixture.tgz', integrity: 'sha512-synthetic' },
