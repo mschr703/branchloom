@@ -11,6 +11,7 @@ import { profileNameKey, validProfileName } from '../shared/team-profile';
 import { validCalendarDate } from '../shared/card-schedule';
 import { suspiciousTeamPlanText } from './team-plan-snapshot';
 import { bindManagerRun, recordMemberManagerResult } from './team-manager-results';
+import { rememberMemberDecisions, requireMemberDecisions } from './manager-run-decisions';
 import { validManagerProof } from '../shared/team-manager-check-validation';
 import type { TeamManagerProof } from '../shared/team-manager-coordination';
 import { resolveTeamAgentBase, validTeamAgentBase } from './team-agent-base';
@@ -810,6 +811,7 @@ export function reserveTeamMemberRun(store: StudioStore, input: { credential: st
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?, ?, ?, ?, ?, ?)`).run(id, actor.workspaceId,
       input.projectId, card.id, actor.id, input.deviceId, input.mutationId, revision.revision,
       base.commit, base.revision, card.title, card.description, planningContext, timestamp, expiresAt, timestamp, agent && JSON.stringify(agent), base.branch, Number(readOnly), taskDigest);
+    rememberMemberDecisions(store.db, input.projectId, card.id, id);
     recordMemberRunEvent(store.db, { id, project_id: input.projectId, card_id: card.id, actor_id: actor.id },
       'reserved', timestamp);
     const row = store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(id) as TeamMemberRunRow;
@@ -850,6 +852,7 @@ export function claimTeamMemberRun(store: StudioStore, input: { credential: stri
     const repository = readRunRepository(store.db, row, () => teamRepositories(store.db, input.credential, input.projectId));
     requireRunRepository(repository, input.repository, row.base_commit);
     if (row.state !== 'reserved') return { run: memberRun(row), claimed: false, ...(repository && { repository }) };
+    requireMemberDecisions(store.db, input.projectId, row.card_id, row.id);
     const step = checkWorkerStep(store.db, row, 'claim');
     checkTeamRepair(store, row.id, new Date());
     checkTeamFollowStart(store, row.id, new Date());

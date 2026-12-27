@@ -5,6 +5,7 @@ import { finishedStage as closed } from '../shared/review-destination';
 import { specialistSignals } from '../shared/specialist-signals';
 import { assertSafeModelContext } from './sensitive-content';
 import { newestHandovers } from './team-member-transfer-store';
+import { requireMemberDecisions } from './manager-run-decisions';
 
 export const boardRoles = ['design', 'ux', 'qa', 'security'] as const;
 const changed = 'Card changed. Reload before applying this team action.';
@@ -119,6 +120,7 @@ export const otherReviewed = 'Eine Pflichtprüfung ist noch offen. Freigegeben i
 
 /** `transferId`: the package that goes into the project. Without it the run itself is meant. */
 export function requireMemberResultReviews(db: Database.Database, projectId: string, cardId: string, runId: string, transferId?: string) {
+  requireMemberDecisions(db, projectId, cardId, runId);
   requireBoardReviews(db, projectId, cardId);
   if (!db.prepare('SELECT 1 FROM board_reviews WHERE project_id=? AND card_id=? AND required=1')
     .get(projectId,cardId)) return;

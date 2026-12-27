@@ -78,6 +78,16 @@ Eine gemerkte Entscheidung ist eine gewöhnliche Notiz mit dem Schlagwort `entsc
 
 Alles bleibt auf diesem Gerät. Ist ein Projekt mit einem Team geteilt, gelten dort nur die [Entscheidungen des Teams](#entscheidungen-des-teams). Was du vorher für dich festgehalten hast, bleibt in Memory. Der Manager und die Agenten bekommen es im Teamprojekt nicht, weil andere sehen können, was daraus wird.
 
+### Wenn sich eine Vorgabe während der Arbeit ändert
+
+Prüfe vor dem Merken, für welche Karten die Entscheidung gilt und welche frühere Vorgabe sie ersetzt. Eine Ersetzung übernimmt auch die Verknüpfungen der früheren Entscheidung. Ähnliche Wörter allein lösen bei laufenden Karten keine Änderung aus.
+
+Ein lokal gestarteter Agent kann geänderte Vorgaben über sein Fragewerkzeug vor der Arbeit und vor dem Abschluss abrufen. Dafür braucht er einen aktiven Kartenlauf mit Startpaket. Ausgelassene Entscheidungen bleiben draußen. Bei mehr als fünf verknüpften Entscheidungen, zu langen Inhalten oder möglichen Zugangsdaten liefert das Werkzeug keine Teilliste aus. Branchloom schreibt keine Anweisungen in ein laufendes Terminal.
+
+Im privaten Gespräch kann der Manager für bis zu zwölf betroffene Karten den letzten Stand nennen. Er unterscheidet einen ausstehenden Abruf, den Abruf selbst und die Antwort des Agenten. Eine offene Frage oder ein Hindernis bleibt offen. Ein fehlender Abruf sagt nichts darüber aus, ob ein Gerät online ist.
+
+Ändert sich eine bestätigte Vorgabe, hält Branchloom die Übernahme des älteren Ergebnisses zurück. Der laufende Agent kann die aktuelle Fassung nach Prüfung bestätigen. Ist der Lauf beendet, braucht die Karte einen neuen Arbeitslauf mit der aktuellen Vorgabe. Ein reiner Prüflauf genügt dafür nicht. Auch nach einer Bestätigung zählen für die Übernahme nur Prüfungen zum aktuellen Stand. Bei der ersten Aktualisierung eines älteren Projekts dient der dann bekannte Stand als Vergleich für spätere Änderungen. Frühere Abrufe kann Branchloom nicht belegen.
+
 ## Entscheidungen des Teams
 
 In einem Teamprojekt steht hier, was fürs ganze Projekt entschieden ist, mit Grund, Name und Datum. Alle im Projekt sehen die Liste. Festhalten, ersetzen und zurücknehmen können nur Owner und Admins.
@@ -87,6 +97,8 @@ In einem Teamprojekt steht hier, was fürs ganze Projekt entschieden ist, mit Gr
 - Eine neuere Entscheidung ersetzt eine frühere wie oben. Im Chat ist die alte Nachricht dann durchgestrichen und nennt die neue. **Gilt nicht mehr** nimmt eine zurück, **Gilt wieder** kehrt das um. Auch das steht im Chat.
 
 Der Manager bekommt sie im Team-Chat und im privaten Gespräch jedes Mitglieds. Agenten bekommen beim Start höchstens fünf, die zur Karte passen, egal wer den Lauf startet. Private Gespräche und Antworten an die eigenen Agenten werden nie von selbst zu einer Entscheidung des Teams.
+
+Für einen Agenten auf einem anderen Gerät gelten weiter die eigenen Freigaben für einen Nachtrag. Branchloom sendet keine privaten Gesprächsinhalte an dieses Gerät. Ändert sich eine verknüpfte Teamentscheidung nach der Reservierung, braucht es für die Übernahme vom Mitglied einen neuen Lauf mit dem aktualisierten Stand.
 
 Es zählt das Recht, das jemand beim Schreiben hatte. Verlässt ein Admin das Projekt, gelten seine Entscheidungen weiter. Ohne Verbindung zeigt die Seite, was dieses Gerät zuletzt gesehen hat. Ein älterer Teamserver liefert nur die letzten 100 Nachrichten. Dann kennt ein Gerät nur die Entscheidungen, die es darin gesehen hat.
 

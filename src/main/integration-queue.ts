@@ -10,13 +10,14 @@ import { assertProjectCanStart } from './project-pause';
 import { lookAtCard, mergeCardWorktree, repositoryKey, worktreeRepositoryKey } from './git-worktree';
 import { assertTargetFree, discardAttempt, divergentIntegration, divergentPreviewToken, installDivergentIntegration, mergeDivergentIntegration, reviewedCommit } from './divergent-integration';
 import { latestRunEnd } from './latest-run';
-import { memberIntegrationSource, memberReviewPath, mergeMemberIntegrationSource } from './member-integration-source';
+import { memberIntegrationSource, memberReviewPath, memberTransferReceipt, mergeMemberIntegrationSource } from './member-integration-source';
 import { archiveIntegrationResult, installIntegrationResultHistory } from './integration-result-history';
 import { OPEN_OVERLAP, overlapReason } from './open-project-files';
 import type { StudioStore } from './store';
 import { rejoinCard } from './taken-back';
 import { requireRoleChecks } from './custom-roles';
 import { requireCurrentContext } from './project-reading-list';
+import { managerDecisionBasis, managerRevisionBlocker, requireCurrentManagerRevision, requireMemberDecisions } from './manager-run-decisions';
 import { queueAutoQaReceiptMatches } from './queue-auto-qa-proof';
 import { queueDeadlineMatchesActiveStart } from './queue-activations';
 import { queueAgentReviewMatches } from './queue-agent-review';
@@ -46,7 +47,7 @@ export function cardFingerprint(store: StudioStore, cardId: string): string {
   // A later run must not revive review and test evidence from an older agreement.
   const group = coordinationForCard(store, cardId);
   return fingerprint([revision.content_revision, store.card(cardId), ...(group ? [group.id, group.revision] : []),
-    ...basisFingerprint(store, cardId)]);
+    ...basisFingerprint(store, cardId), ...managerDecisionBasis(store, cardId)]);
 }
 
 function latestIntegrationRun(store: StudioStore, cardId: string) {
@@ -457,7 +458,7 @@ export function prepareIntegration(store: StudioStore, cardId: string): Integrat
   const first = blockers.filter(blocker => !blocker.startsWith('Branches sind auseinander')).join(' ');
   const reason = card.archivedAt ? 'The card is archived.'
     : !latestRunEnd(store, cardId, review.path) ? 'The latest card run is no longer a successful worktree run.'
-      : qaFailure(store, cardId) ?? (attempt ? first || attempt.reason : blockers.join(' '));
+      : managerRevisionBlocker(store, cardId) ?? qaFailure(store, cardId) ?? (attempt ? first || attempt.reason : blockers.join(' '));
   const ready = attempt ? attempt.state === 'ready' && !reason : review.canFastForward && !reason;
   const sourceHead = attempt?.state === 'ready' && attempt.resultHead ? attempt.resultHead : review.sourceHead;
   const previewToken = ready && review.targetBranch ? (attempt
@@ -507,6 +508,8 @@ export function currentPreparedIntegration(store: StudioStore, cardId: string): 
 }
 
 function requireBoundEvidence(store: StudioStore, row: Row, reviewRequired = true, withoutTest = false, commonDir?: string): void {
+  if (row.source_kind === 'local-run') requireCurrentManagerRevision(store, row.card_id);
+  else requireMemberDecisions(store.db, row.project_id, row.card_id, memberTransferReceipt(store, row.transfer_id ?? '').manifest.runId);
   requireRoleChecks(store, row.project_id, row.card_id, row.source_head, false,
     row.source_kind === 'member-transfer' ? row.source_head : reviewedCommit(store.db, row.card_id, row.source_head));
   const review = store.db.prepare('SELECT source_head, target_head, card_fingerprint, transfer_id, manifest_sha256, preview_token FROM integration_reviews WHERE item_id = ?')

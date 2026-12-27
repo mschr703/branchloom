@@ -11,6 +11,7 @@ import type { CardStart } from './cli';
 import { placeFree } from './design-automation';
 import { actionOfRun, actionsSince, closeAction, correctionRounds, isHeldCard, isManagerCard, openActions, releaseManagerCard, saveManagerCard, startedAgain, type NewAction, type SavedAction } from './manager-action-store';
 import { managerCardAgent } from './manager-card-agent';
+import { managerDecisionStale, managerRevisionBlocker } from './manager-run-decisions';
 import type { CardDraft } from './manager-watch-look';
 import type { Judged, WatchResult } from './manager-watch-store';
 import { hasCommit, queueUsesOwnFolder, queueWidth } from './queue-width';
@@ -70,7 +71,7 @@ export class ManagerHands {
 
   private keeps(cardId: string, level: WatchLevel): WatchLeft | null {
     if (this.store.db.prepare("SELECT 1 FROM integration_items WHERE card_id = ? AND state IN ('integrating', 'integrated')").get(cardId)) return 'taken';
-    if (!this.access.takesPoints(cardId)) return 'agent';
+    if (managerRevisionBlocker(this.store, cardId) || !this.access.takesPoints(cardId)) return 'agent';
     return correctionRounds(this.store.db, cardId) >= WATCH_ROUNDS[level] ? 'rounds' : null;
   }
 
@@ -83,7 +84,7 @@ export class ManagerHands {
   /** A run that may simply be started once more. Whoever stopped it, a usage limit or a workflow of its own decide otherwise. */
   private failedRun(cardId: string): Session | null {
     const { db } = this.store, session = this.store.latestSession(cardId);
-    if (session?.state !== 'failed' || !db.prepare(`SELECT 1 WHERE ? IN (${oneShotRuns})`).get(session.id) || startedAgain(db, cardId) || limitWait(db, session.id) || !this.access.takesPoints(cardId)) return null;
+    if (session?.state !== 'failed' || managerDecisionStale(this.store, session.id) || !db.prepare(`SELECT 1 WHERE ? IN (${oneShotRuns})`).get(session.id) || startedAgain(db, cardId) || limitWait(db, session.id) || !this.access.takesPoints(cardId)) return null;
     // The points of a review stand on the card with a button of their own.
     if (db.prepare('SELECT 1 FROM design_reviews WHERE rework_session = ?').get(session.id)) return null;
     const flow = this.store.workflowForSession(session.id);
@@ -129,7 +130,8 @@ export class ManagerHands {
   private outdated({ cardId, kind, sessionId }: SavedAction): boolean {
     const card = this.store.card(cardId), latest = this.store.latestSession(cardId);
     if (card.archivedAt || card.completedAt) return true;
-    return kind === 'card' ? !isHeldCard(this.store.db, cardId) : latest?.id !== sessionId || !this.access.takesPoints(cardId);
+    return kind === 'card' ? !isHeldCard(this.store.db, cardId)
+      : latest?.id !== sessionId || !!managerRevisionBlocker(this.store, cardId) || !this.access.takesPoints(cardId);
   }
 
   /** Null: there is no room yet. */

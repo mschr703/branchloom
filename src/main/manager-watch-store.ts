@@ -3,6 +3,7 @@ import { answerLanguage, type AnswerLanguage } from '../shared/answer-language';
 import { MAX_WATCH_GOAL, needsAttention, WATCH_DAYS, WATCH_HOURS, WATCH_LEVELS, type CardWatchCheck, type WatchAction, type WatchCard, type WatchLevel, type WatchOrder, type WatchOverview, type WatchQuestion, type WatchReport, type WatchRequest } from '../shared/manager-watch';
 import { addAction, dropOpenActions, heldTitles, reportActions, type NewAction } from './manager-action-store';
 import { shownManagerCardAgent } from './manager-card-agent';
+import { managerRevisionBlocker } from './manager-run-decisions';
 import { projectPauseRequested } from './project-pause';
 import { localDay, modelText } from './project-board-context';
 import { requireProjectRecipient } from './project-chat-recipient';
@@ -168,7 +169,8 @@ export const checkedEvidence = (db: Database.Database, cardId: string): string |
 export function cardWatchCheck(store: StudioStore, cardId: string): CardWatchCheck | null {
   const row = store.db.prepare(`SELECT check_json, checked_at, EXISTS (SELECT 1 FROM sessions WHERE sessions.card_id = manager_watch_cards.card_id AND COALESCE(ended_at, started_at) > checked_at) AS outdated
     FROM manager_watch_cards WHERE card_id = ?`).get(cardId) as { check_json: string; checked_at: string; outdated: number } | undefined;
-  return row ? { ...JSON.parse(row.check_json) as WatchCard, title: store.card(cardId).title, checkedAt: row.checked_at, outdated: !!row.outdated } : null;
+  return row ? { ...JSON.parse(row.check_json) as WatchCard, title: store.card(cardId).title, checkedAt: row.checked_at,
+    outdated: !!row.outdated || !!managerRevisionBlocker(store, cardId) } : null;
 }
 export const secretKey = (cardId: string) => 'secret:' + cardId;
 /** What the last look or a notice already told. The same again is no news. */
@@ -194,7 +196,9 @@ const allowed: Record<WatchLevel, string> = {
 };
 export function watchPrompt(store: StudioStore, projectId: string): string[] {
   const order = watchOrder(store.db, projectId), last = watchReports(store.db, projectId).find(report => report.state === 'done' && (report.by === 'plan' || report.by === 'person'));
-  const found = last && { at: minute(last.startedAt), cards: last.cards.map(({ title, state, reason, points }) => ({ title: modelText(title), state, reason, open: points.filter(point => point.state === 'open').map(point => point.text) })),
+  const found = last && { at: minute(last.startedAt), cards: last.cards.map(({ cardId, title, state, reason, points }) => managerRevisionBlocker(store, cardId)
+    ? { title: modelText(title), state: 'outdated', reason: 'A linked decision changed.' }
+    : { title: modelText(title), state, reason, open: points.filter(point => point.state === 'open').map(point => point.text) }),
     waiting: last.hints.map(({ kind, title }) => ({ what: kind, title: modelText(title) })), ...(last.note && { note: last.note }) };
   const waiting = heldTitles(store.db, projectId);
   return ['You can look at this project by yourself every few hours, check finished cards against what they ask for and report. A person turns that on above this chat with “Regelmäßig nachschauen” or with a sentence such as “Schau alle 3 Stunden, ob alles passt”. There a person also chooses what you may do by yourself. You cannot turn it on or change it yourself, and it only runs while the app is open. Deleting cards, taking results into the project and uploading always stay with a person. ' +

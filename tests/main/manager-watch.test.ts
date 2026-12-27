@@ -2,6 +2,7 @@ import { writeFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createCardCriterion } from '../../src/main/card-acceptance';
 import { localCardTrash } from '../../src/main/card-trash';
+import { decideDecisionDraft, suggestDecisions } from '../../src/main/decisions';
 import { noticeSources } from '../../src/main/event-notice-source';
 import { saveManagerCard } from '../../src/main/manager-action-store';
 import { ManagerWatch } from '../../src/main/manager-watch';
@@ -48,6 +49,33 @@ beforeEach(() => {
 afterEach(() => { watch.dispose(); card.remove(); });
 
 describe('a look of the manager', () => {
+  it('discards a verdict overtaken by a confirmed requirement and waits for current work without another model call', async () => {
+    await card.run(page);
+    const { store, projectId, cardId } = card;
+    const words = 'Der Bezahlknopf soll jetzt blau sein.';
+    const [proposal] = suggestDecisions(store, projectId, [{ decision: words, words, reason: '', cards: [cardId], replaces: [] }], words);
+    answers = [{ cards: [{ id: 'C1', points: [{ text: 'Grün', state: 'met', source: 'files', quote: 'color: green' }] }], note: 'Alles in Ordnung.' },
+      { cards: [{ id: 'C1', points: [{ text: 'Blau', state: 'met', source: 'files', quote: 'color: blue' }] }] }];
+    let release!: () => void;
+    hold = new Promise(resolve => { release = resolve; });
+    const checking = look();
+    try {
+      await vi.waitFor(() => expect(prompts).toHaveLength(1), { timeout: 15_000 });
+      expect(prompts[0]).not.toContain(words);
+      decideDecisionDraft(store, { projectId, id: proposal!.id, keep: true, language: 'de' });
+    } finally { release(); }
+    await checking;
+    expect(view().reports[0]).toMatchObject({ cards: [], hints: [{ cardId, kind: 'waiting' }], note: '', actions: [] });
+    expect(cardWatchCheck(store, cardId)).toBeNull();
+    await look();
+    expect(prompts).toHaveLength(1);
+    await card.run(cwd => put(cwd, 'page.css', 'button { color: blue }\n'));
+    now = Date.now() + 1_000;
+    await look();
+    expect(prompts[1]).toContain(words);
+    expect(cardWatchCheck(store, cardId)).toMatchObject({ state: 'fits', outdated: false });
+  }, 90_000);
+
   it('judges a finished card by its change and quotes what it found', async () => {
     const id = criterion('Der Knopf ist grün.');
     await card.run(page);

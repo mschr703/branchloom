@@ -17,6 +17,7 @@ import { assertProjectCanStart, projectRunPause } from './project-pause';
 import { removeFolder } from './remove-folder';
 import { RUN_SAVE } from './run-saves';
 import { basisSessionBlocker } from './worktree-basis-receipts';
+import { requireCurrentManagerRevision } from './manager-run-decisions';
 import { openRoundQuestion } from './workflow-plan-inputs';
 import type { StudioStore } from './store';
 
@@ -42,6 +43,7 @@ function sourceRun(store: StudioStore, projectId: string, cardId: string) {
   const card = store.card(cardId);
   if (card.projectId !== projectId || card.archivedAt) throw Error('Wähle aktive Karten aus demselben lokalen Projekt.');
   store.assertLocalWorkflowCards([cardId]);
+  requireCurrentManagerRevision(store, cardId);
   const run = store.db.prepare(`SELECT s.id, s.ended_at, s.worktree_path, COALESCE(${RUN_SAVE}, g.git_head) AS git_head,
       g.git_dirty AND ${RUN_SAVE} IS NULL AS open FROM sessions s
     JOIN cards c ON c.id=s.card_id

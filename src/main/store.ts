@@ -134,6 +134,7 @@ import { installMilestones } from './milestones';
 import { installReviewRules } from './review-rules';
 import { installRuleSuggestions } from './rule-suggestions';
 import { installDecisions } from './decisions';
+import { installManagerRunDecisions, rememberManagerDecisions } from './manager-run-decisions';
 import { installTeamDecisions } from './team-decision-messages';
 import { installReviewInbox } from './review-inbox';
 import { installVisualChecks } from './visual-check-storage';
@@ -514,6 +515,7 @@ export class StudioStore {
     installCreationChecks(this.db);
     installDecisions(this.db);
     installTeamDecisions(this.db);
+    installManagerRunDecisions(this);
     installOwnFiles(this.db);
     installCreationDesk(this.db);
     installDesignProofs(this.db);
@@ -1663,6 +1665,7 @@ export class StudioStore {
     this.db.transaction(() => {
       this.db.prepare('INSERT INTO sessions (id, project_id, card_id, agent_id, state, started_at, ended_at, exit_code, output, worktree_path, codex_thread_id, codex_ephemeral) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(value.id, value.projectId, value.cardId, value.agentId, value.state, value.startedAt, value.endedAt, value.exitCode, value.output, value.worktreePath, value.codexThreadId, Number(value.codexEphemeral));
       this.db.prepare("INSERT INTO session_usage_origins (session_id, origin, workflow_id, workflow_name) VALUES (?, 'direct', NULL, NULL)").run(value.id);
+      rememberManagerDecisions(this, value);
     })();
     return value;
   }

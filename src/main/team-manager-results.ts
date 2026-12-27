@@ -8,6 +8,7 @@ import { MANAGER_CODE_HIDDEN, type TeamManagerCheck, type TeamManagerGroupStatus
 import { collectManagerProof, compareManagerProofs, validManagerCheck, validManagerProof } from './team-manager-check';
 import { hasSupersededInput } from './team-run-handoff';
 import { combinedManagerTest } from './team-manager-combined';
+import { teamDecisionStale } from './manager-run-decisions';
 import { currentRunBase } from './team-review-base';
 
 export function bindManagerRun(db: Database.Database, group: TeamCoordinationGroup, origin: 'local' | 'member',
@@ -112,6 +113,7 @@ export function managerGroupResult(db: Database.Database, group: TeamCoordinatio
         base_revision: row.baseRevision, group_id: group.id, group_revision: group.revision }));
     if (outdatedBase) baseChanged = true;
     if (outdatedBase || (row.revision !== null && revision !== undefined && row.revision !== revision)
+      || (['succeeded', 'exited'].includes(row.state) && teamDecisionStale(db, row.projectId, cardId, row.runId, !!row.member))
       || (memberResult && (row.replaced || row.plan !== savedCardPlanningContext(row)))
       || (row.member && hasSupersededInput(db, row.runId))) {
       changed = true;

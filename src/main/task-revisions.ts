@@ -1,5 +1,6 @@
 import { queueWorkflowIds } from '../shared/queue-cards';
 import { queueWidth } from './queue-width';
+import { managerDecisionStale } from './manager-run-decisions';
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type { ConfirmTaskRevisionInput, TaskRevision, TaskRevisionHistory, TaskRevisionDelivery } from '../shared/task-revisions';
@@ -143,7 +144,8 @@ export function recordTaskRevisionInLaunch(store: StudioStore, input: { revision
 }
 
 export function wasTaskRevisedDuringSession(store: StudioStore, sessionId: string): boolean {
-  return Boolean(store.db.prepare('SELECT 1 FROM task_revisions WHERE source_session_id = ? LIMIT 1').get(sessionId));
+  return Boolean(store.db.prepare('SELECT 1 FROM task_revisions WHERE source_session_id = ? LIMIT 1').get(sessionId))
+    || managerDecisionStale(store, sessionId);
 }
 
 export function submitTaskRevision(store: StudioStore, runner: SessionRunner, input: { projectId: string; cardId: string; revisionId: string; sessionId: string }): TaskRevisionHistory {
