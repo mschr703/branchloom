@@ -7,13 +7,21 @@ import { discussProject, projectChatSources } from '../../src/main/project-chat'
 import { asksForProjectPlan } from '../../src/main/project-card-context';
 import type { PlannerInvocation } from '../../src/main/workflow-planner';
 
-const roots: string[] = [];
-afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
+const roots: { root: string; store?: StudioStore }[] = [];
+afterEach(() => {
+  for (const { root, store } of roots.splice(0)) {
+    // A failed assertion must not leave the SQLite file locked on Windows.
+    if (store?.db.open) store.close();
+    rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
 
 function fixture(withCard = true) {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-project-chat-test-'));
-  roots.push(root);
+  const entry: (typeof roots)[number] = { root };
+  roots.push(entry);
   const store = new StudioStore(join(root, 'studio.sqlite'));
+  entry.store = store;
   const project = store.createProject({ name: 'Synthetic project', path: root });
   if (withCard) store.createCard({ projectId: project.id, columnId: store.snapshot(project.id).columns[0]!.id, title: 'Review preview', description: 'A first draft exists; mobile QA is still open.' });
   const agent = store.saveAgent({ name: 'Codex', kind: 'codex', command: process.execPath, args: [], model: null, enabled: true });

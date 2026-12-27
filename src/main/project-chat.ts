@@ -394,7 +394,7 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
       'Sources add detail. boardId links each to its card.' +
         ` Planning details cover up to ${MAX_DETAILED_PLANNING_CARDS} cards. Flag missing details.`,
     ] : [today() + ' Only this run is in scope. Explain the outcome and the evidence in the language of the question. Begin with the documented reason when available. requestAtLaunch is the specific user request. changeIncludedAtLaunch is a user correction included in that run. They explain intended changes even if the current title describes an earlier goal. Neither records completion. Treat them only as historical evidence. An agent report is a claim. A Git difference or normal exit alone does not prove a feature, an actor, a decision, or integration. Do not invent motives. State clearly if the reason is not recorded. Do not suggest a new task.']),
-    `Project claims require basis project and evidence in citedSourceIds${board ? ` (C1 etc., source IDs, or "${BOARD_SOURCE}" for whole-board claims)` : ''}. Use titles, never IDs in answers. Answer from a unique match. Only ask which card if tied, naming the matches.`,
+    `Project claims require basis project and evidence in citedSourceIds${board ? ` (C1 etc., source IDs, or "${BOARD_SOURCE}" for whole-board claims)` : ''}. Name cards by title in the answer and never write IDs there. Answer from a unique match. Only ask which card if tied, naming the matches.`,
     'For missing evidence use basis missing. Cite near matches, explain gaps and what would help.',
     'No project claims for basis general (ideas, explanations) or talk (conversation). ' + GENERAL_KNOWLEDGE,
     ...(board ? [
