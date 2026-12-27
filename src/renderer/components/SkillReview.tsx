@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { RobloxSetup } from './RobloxSetup';
 import { ArrowLeft, ExternalLink } from 'lucide-react';
 import type { RoleScope } from '../../shared/custom-roles';
 import { mayShareSkill, OWN_TERMS, skillKey, type PinnedSkill, type SkillFailure, type SkillPack, type SkillPreview, type SkillSourceRequest } from '../../shared/skill-library';
@@ -50,6 +51,7 @@ export function SkillReview({ language, review, project, shared, shelf, plugins,
     <h3 ref={heading} tabIndex={-1}><bdi>{review.title}</bdi></h3>
     {review.text && <p>{review.text}</p>}
     {review.pack?.plugins.filter(id => plugins.has(id)).map(id => <p key={id}><button type="button" className="text-button" disabled={busy} onClick={() => onPlugins(id)}>{t('goesWith', { name: plugins.get(id)! })}</button></p>)}
+    {review.pack?.topic === 'roblox' && <RobloxSetup language={language} packId={review.pack.id} />}
     {!!review.pack?.programs.length && <section aria-labelledby="skill-programs">
       <h4 id="skill-programs">{t('programs')}</h4><p>{t('programsInfo')}</p>
       <ul className="skill-programs">{review.pack.programs.map(program => <li key={program.id}>

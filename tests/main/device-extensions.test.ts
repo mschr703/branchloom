@@ -85,3 +85,22 @@ it('counts only files from a committed tree and returns no names, contents or pa
   change('disable');
   await expect(pending).rejects.toThrow('changed');
 });
+
+it('requires a new grant for an online revision and rejects adapter, publisher or permission changes', async () => {
+  const { store, ext, change } = setup();
+  const { descriptors } = await import('../../src/shared/extensions');
+  const release = { ...descriptors[1], version: '1.1.0' };
+  let releases: unknown[] = [release];
+  change('install');
+  const updated = new DeviceExtensions(store, () => [], () => releases);
+  expect(updated.enabled('repository-report')).toBe(false);
+  expect(updated.catalog()[1]).toMatchObject({ version: '1.1.0', installed: true, review: true });
+  updated.change({ action: 'install', id: 'repository-report', version: '1.1.0' });
+  expect(updated.enabled('repository-report')).toBe(true);
+  expect(ext.enabled('repository-report')).toBe(false);
+  for (const bad of [{ adapter: 'shell' }, { publisher: 'other' }, { permissions: ['write'] }, { command: 'anything' }]) {
+    releases = [{ ...release, ...bad }];
+    expect(updated.enabled('repository-report')).toBe(false);
+    expect(updated.catalog()[1]?.version).toBe('1.0.0');
+  }
+});

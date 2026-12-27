@@ -295,3 +295,27 @@ describe('a repository from GitHub', () => {
     await expect(see('x'.repeat(300_000))).rejects.toThrow(refused('too-large'));
   });
 });
+
+it('offers a small starter and a superset without ever executing a catalog entry', () => {
+  const result = readSkillCatalog(builtInSkillCatalog)!;
+  expect(result.skipped).toBe(0);
+  const dev = result.catalog.packs.find(p => p.id === 'roblox-dev')!;
+  const full = result.catalog.packs.find(p => p.id === 'roblox-game')!;
+  expect(dev.skills.length).toBeLessThan(full.skills.length);
+  expect(full.skills).toEqual(expect.arrayContaining(dev.skills));
+  expect(full.programs.filter(p => p.required).map(p => p.id)).toEqual(['studio']);
+  expect(full.programs.filter(p => !p.required).map(p => p.id)).toEqual(['rojo','blender']);
+});
+
+it('loads a new pack without a desktop update and keeps it across conflicting or corrupt responses', async () => {
+  const f = setup();
+  const extra = { ...builtInSkillCatalog.packs[0]!, id: 'new-pack' };
+  const catalog = { ...builtInSkillCatalog, number: 42, packs: [...builtInSkillCatalog.packs, extra] };
+  f.web.offer(catalog);
+  expect((await f.refresh()).catalog.packs).toContainEqual(extra);
+  for (const next of [{ ...catalog, packs: [] }, { ...catalog, number: 43, skills: 'bad' }]) {
+    f.later(11 * 60_000);
+    f.web.offer(next);
+    expect((await f.refresh()).catalog.packs).toContainEqual(extra);
+  }
+});

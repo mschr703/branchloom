@@ -341,3 +341,42 @@ it('leaves the test game of a running card alone and says what is missing', asyn
   await expect(f.studio.playTest(f.project.id)).rejects.toThrow('Öffne „Synthetic Garden“ in Roblox Studio');
   expect(f.outside.calls()).toEqual([]);
 });
+
+it('serializes writers across separate profiles through the final save', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'branchloom-studio-writer-'));
+  onTestFinished(() => removeFolder(directory));
+  const first = fixture(undefined, { writerDirectory: directory });
+  const second = fixture(undefined, { writerDirectory: directory });
+  choose(first); choose(second);
+  await Promise.all([first.studio.look(), second.studio.look()]);
+  first.studio.begin({ id: 'one', projectId: first.project.id, title: 'Pier' });
+  const start = () => second.studio.begin({ id: 'two', projectId: second.project.id, title: 'Lake' });
+  expect(start).toThrow('anderes Branchloom-Fenster');
+  await first.studio.finish('one');
+  start();
+  await second.studio.finish('two');
+});
+
+it('stops before a write if the editor was replaced or the user revoked permission', async () => {
+  const f = fixture();
+  choose(f); await f.studio.look();
+  f.studio.begin({ id: 'run', projectId: f.project.id, title: 'Pier' });
+  f.outside.change({ studios: [{ id: 'replacement', placeId: 4711, mode: 'Edit', name: garden.name }] });
+  await f.studio.look();
+  expect(text(await f.studio.call('run', 'multi_edit', {}))).toContain('window changed');
+  choose(f, null);
+  expect(text(await f.studio.call('run', 'multi_edit', {}))).toContain('permission changed');
+  expect(f.outside.calls()).toEqual([]);
+  await f.studio.finish('run');
+});
+
+it('requires a personal development file before editing an online place from a team card', async () => {
+  const f = fixture();
+  const projectId = 'cda27688-c52d-496f-bc48-3ee2262f4265';
+  setProjectStudio(f.store.db, { projectId, shared: true, place: garden });
+  await f.studio.look();
+  f.studio.begin({ id: 'one', projectId, title: 'Tower', workspaceId: 'team' });
+  expect(text(await f.studio.call('one', 'execute_luau', {}))).toContain('local development copy');
+  expect(f.outside.calls()).toEqual([]);
+  await f.studio.finish('one');
+});

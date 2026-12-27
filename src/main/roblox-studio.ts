@@ -1,3 +1,4 @@
+import { reserveStudioWriter } from './studio-writer';
 import { copyFileSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -162,6 +163,9 @@ export interface StudioRun { id: string; projectId: string; title: string; cardI
 interface Run extends StudioRun {
   /** The run as the card knows it. */
   runId: string;
+  windowId: string;
+  releaseWriter?: () => void;
+  grant: string;
   place: StudioPlace;
   over: AbortController; before: Promise<void> | null; summary: StudioSummary;
   /** The last picture of each view before the first change and since. */
@@ -189,6 +193,8 @@ interface Options {
   wanted: () => boolean;
   /** For copies of games that lie in a file. Games at Roblox have their own versions. */
   backups: string;
+  /** All profiles on this device use the same local directory. */
+  writerDirectory?: string;
   pause?: number;
   /** How long an answer of Studio counts. */
   fresh?: number;
@@ -352,6 +358,11 @@ export class RobloxStudio {
     this.watching.unref();
   }
 
+  private grant(projectId: string) {
+    return JSON.stringify(this.db.prepare('SELECT shared, place_key, updated_at, codex FROM roblox_studio_places WHERE project_id = ? AND shared = ?')
+      .get(projectId, Number(claudeCommands(this.db, projectId).shared)));
+  }
+
   /** Takes Studio for one run. Nothing is touched before the run calls a tool. */
   begin(run: StudioRun): void {
     const { projectId } = run;
@@ -359,7 +370,11 @@ export class RobloxStudio {
     if (!place) throw new Error('Für dieses Projekt ist kein Spiel in Roblox Studio gewählt.');
     const reason = this.wait(projectId);
     if (reason) throw new Error(reason);
-    this.run = { ...run, runId: run.id, place, over: new AbortController(), before: null, seen: { before: new Map(), after: new Map() },
+    const selected = this.seen?.places.find(item => item.key === place.key);
+    if (!selected) throw new Error('Die Verbindung zu Studio muss erneut geprüft werden.');
+    const grant = this.grant(projectId);
+    const releaseWriter = this.options.writerDirectory ? reserveStudioWriter(this.options.writerDirectory, place.key) : undefined;
+    this.run = { ...run, runId: run.id, windowId: selected.id, releaseWriter, grant, place, over: new AbortController(), before: null, seen: { before: new Map(), after: new Map() },
       summary: { place: place.name, scripts: [], built: false, plays: 0, backup: null, saved: false, playing: false } };
   }
 
@@ -411,6 +426,9 @@ export class RobloxStudio {
   private async window(run: Run): Promise<FoundPlace> {
     await this.look(1_000);
     const place = this.seen?.places.find(item => item.key === run.place.key);
+    if (run.grant !== this.grant(run.projectId) || run.cardId && without(this.db, run.cardId))
+      throw new Error('The Studio permission changed. Stop and ask for a new start.');
+    if (place && !place.twice && place.id !== run.windowId) throw new Error('The Studio window changed. Check the game and start again.');
     if (!place) throw new Error(`The game „${run.place.name}“ is not open in Roblox Studio any more. Do not wait for it. Say in your final message what is missing.`);
     if (place.twice) throw new Error(`The game „${run.place.name}“ is open twice in Roblox Studio, so nothing was done. Say in your final message that the person has to close one of the windows.`);
     return place;
@@ -438,6 +456,8 @@ export class RobloxStudio {
 
   private async saveBefore(run: Run): Promise<void> {
     const place = await this.window(run);
+    if (claudeCommands(this.db, run.projectId).shared && !place.key.startsWith('file:'))
+      throw new Error('No exclusive team write access for this online place. Save and select a separate local development copy in Studio before starting the card.');
     if (!place.saved) throw new Error('This game has never been saved, so nothing was changed. Say in your final message that the person has to save it once in Roblox Studio, at Roblox or as a file.');
     try {
       const { file, local } = await this.save(place, `Branchloom: vor „${run.title}“`, 60_000);
@@ -483,6 +503,7 @@ export class RobloxStudio {
       try { if (cardId && taken) this.options.keep?.({ projectId, workspaceId, cardId, runId }, taken); } catch { /* A picture is an extra. */ }
       return run.summary;
     } finally {
+      run.releaseWriter?.();
       this.run = null;
       this.rest();
       if (!this.disposed) this.options.onChange();
@@ -492,6 +513,7 @@ export class RobloxStudio {
   dispose(): void {
     this.disposed = true;
     this.run?.over.abort();
+    this.run?.releaseWriter?.();
     for (const timer of [this.watching, this.idle]) if (timer) clearTimeout(timer);
     this.disconnect();
     if (services.get(this.db) === this) services.delete(this.db);

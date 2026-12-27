@@ -1,18 +1,19 @@
-import { descriptors, withdrawnReleases, type ExtensionChange, type ExtensionState, type ExtensionId,
+import { approvedDescriptors, withdrawnReleases, type ExtensionChange, type ExtensionState, type ExtensionId,
   type RepositoryStats } from '../shared/extensions';
 import type { StudioStore } from './store';
 import { git } from './worktree-inspection';
 
 const key = (id: ExtensionId) => 'local.extension.' + id;
 
-/** Only an exact bundled descriptor can be activated. Changes need fresh permission. */
+/** Only audited local adapters can be activated. Changes need fresh permission. */
 export class DeviceExtensions {
   constructor(private store: Pick<StudioStore, 'db' | 'project'>,
-    private readonly withdrawn: () => readonly string[] = () => withdrawnReleases) {}
+    private readonly withdrawn: () => readonly string[] = () => withdrawnReleases,
+    private readonly releases: () => unknown = () => undefined) {}
 
   catalog(): ExtensionState[] {
     const query = this.store.db.prepare('SELECT value_json FROM settings WHERE key = ?'), withdrawn = this.withdrawn();
-    return descriptors.map(descriptor => {
+    return approvedDescriptors(this.releases()).map(descriptor => {
       const row = query.get(key(descriptor.id)) as { value_json: string } | undefined;
       let saved;
       try { saved = row && JSON.parse(row.value_json); } catch { /* Leave invalid grants disabled. */ }
@@ -30,7 +31,7 @@ export class DeviceExtensions {
   }
 
   change(input: ExtensionChange) {
-    const descriptor = descriptors.find(d => d.id === input?.id);
+    const descriptor = approvedDescriptors(this.releases()).find(d => d.id === input?.id);
     if (!descriptor || input.version !== descriptor.version) throw Error('Unsupported extension version');
     const current = this.catalog().find(x => x.id === descriptor.id)!;
     const id = key(descriptor.id);

@@ -1,0 +1,4 @@
+.roblox-setup { margin-block: 12px; padding-block: 10px; border-block: 1px solid var(--border); font-size: 14px; }
+.roblox-setup > div { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; padding-block: 5px; }
+.roblox-setup > div > button { display: inline-flex; gap: 6px; align-items: center; margin-inline-start: auto; min-height: 32px; }
+.roblox-setup small { display: block; color: var(--muted); line-height: 1.55; }

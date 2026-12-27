@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mayShareSkill, pinned, RESTRICTED, samePinnedSkill, skillKey, skillLimits, validPinnedSkill, validRepository, validRevision, validSkillPath, type CatalogView,
+import { readSkillCatalog, mayShareSkill, pinned, RESTRICTED, samePinnedSkill, skillKey, skillLimits, validPinnedSkill, validRepository, validRevision, validSkillPath, type CatalogView,
   type PinnedSkill, type ProjectSkill, type SkillFile, type SkillPage, type SkillPreview, type SkillLibraryRequest, type SkillLibraryResponse, type SkillScope, type SkillSourceRequest } from '../shared/skill-library';
 import { ownSkills, projectSkills, describedSkill, rememberSkillCatalog, savedSkillCatalog, savedSkillText, saveOwnSkills, saveSharedSkills, saveSkillText, sharedSkills } from './agent-skills';
 import { loadCatalogFile, loadSkillFiles, SkillError, skillHead, SkillRepositories } from './skill-source';
@@ -78,6 +78,8 @@ export class SkillService {
       if (error instanceof SkillError && error.reason === 'not-found') return null;
       throw error;
     }).then(value => {
+      // A broken payload must not replace the last usable offline copy.
+      if (value !== null && !readSkillCatalog(value)) { this.failedAt = this.now(); return false; }
       rememberSkillCatalog(this.store.db, value, this.now());
       return true;
     }, () => { this.failedAt = this.now(); return false; }).finally(() => { this.refreshing = null; });

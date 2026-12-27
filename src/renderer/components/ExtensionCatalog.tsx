@@ -70,13 +70,16 @@ export function ExtensionCatalog({ language, project, projectName, shared, manag
     return () => { current = false; };
   }, [scope, read]);
   useEffect(() => {
-    let current = true;
     const element = dialog.current!;
     element.showModal();
+    return () => { element.close(); };
+  }, []);
+  useEffect(() => {
+    let current = true;
     window.studio.extensionCatalog().then(result => { if (current) setEntries(result); },
       () => { if (current) setFailed(true); });
-    return () => { current = false; element.close(); };
-  }, []);
+    return () => { current = false; };
+  }, [shelf.view?.catalog.number]);
   const description = (entry: ExtensionState) => t(entry.id === 'studio-models' ? 'studio' : 'report');
   const matches = (...fields: string[]) => fields.some(field => field.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
   const filtered = !!query.trim();

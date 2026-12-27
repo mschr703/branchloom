@@ -103,6 +103,7 @@ import { rasterIcon } from './icon-raster';
 import type { FeedbackService } from './feedback-service';
 import { StarterPack } from './starter-pack';
 import { ProjectExtensions } from './project-extensions';
+import { DeviceTools } from './device-tools';
 import { SkillService } from './skill-service';
 import { projectChatSettings, requireProjectRecipient } from './project-chat-recipient';
 import { acceptTeamTrelloIdeas, previewTeamTrelloIdeas } from './team-trello-import';
@@ -182,7 +183,7 @@ import { recoverWindow } from './window-recovery';
 import { createEventNotices } from './event-notice-app';
 import { ensureCardWorktree, previewCardWorktreeCleanup, reviewCardWorktree, verifiedCardWorktreePath } from './git-worktree';
 import { gitDefaults, saveGitDefaults, startsInOwnFolder } from './git-defaults';
-import { folderExtras, previewFolderExtra, saveFolderExtras } from './worktree-extras';
+import { checkoutChoice, folderExtras, previewFolderExtra, saveFolderExtras } from './worktree-extras';
 import { cardPullRequest, linkCardPullRequest, pullRequestUrl, readCardPullRequest } from './card-pull-request';
 import { cardFolders, FolderCleanupSchedule, removeCardFolder } from './worktree-removal';
 import { prepareCardFolder } from './card-folder-preparation';
@@ -692,7 +693,7 @@ function installIpc(): void {
   /** A run ended or somebody made a choice, so another setting may be missing now, or none. */
   const setupChanged = () => { if (window && !window.isDestroyed()) window.webContents.send('studio:setup-hints'); };
   const studioProgram = () => chosenStudio(app.isPackaged ? undefined : process.env.BRANCHLOOM_DEV_ROBLOX_STUDIO);
-  const robloxStudio = new RobloxStudio(db.db, { find: studioProgram, onChange: () => placeFree(),
+  const robloxStudio = new RobloxStudio(db.db, { writerDirectory: join(app.getPath('appData'), 'Branchloom', 'studio-writers'), find: studioProgram, onChange: () => placeFree(),
     wanted: () => designAutomation.waitsForStudio() || [...slotLine(db.db).values()].some(wait => wait.reason === 'studio'), backups: join(userDataDirectory, 'roblox-copies'),
     own: run => blockTools(db, run), keep: (run, shots) => keepStudioPictures(db.db, run, shots, smallerPicture) });
   const studioBridge = new RobloxStudioBridge(robloxStudio);
@@ -710,7 +711,8 @@ function installIpc(): void {
     try { await askStudio(session.cardId); sendWaitingMessage(db, runner!, session); } catch { /* The person decides there. */ }
   };
   const skillLibrary = new SkillService(db, teamRemoteClient, url => shell.openExternal(url));
-  const extensions = new DeviceExtensions(db, () => [...withdrawnReleases, ...savedSkillCatalog(db.db).catalog.withdrawn.plugins]);
+  const extensions = new DeviceExtensions(db, () => [...withdrawnReleases, ...savedSkillCatalog(db.db).catalog.withdrawn.plugins],
+    () => savedSkillCatalog(db.db).catalog.releases);
   const projectExtensions = new ProjectExtensions(db, teamRemoteClient, skillLibrary, extensions);
   if (!smoke) {
     const lookDaily = () => { void skillLibrary.daily().catch(() => undefined); };
@@ -1331,6 +1333,7 @@ function installIpc(): void {
         workspaceId: input.workspaceId, projectId: input.projectId, cardId: input.cardId, expectedRevision: input.expectedRevision,
         deviceId: teamMemberDevice.deviceId(), mutationId: randomUUID(), checkoutPath,
         worktreeBase: db.worktreeBase, agent, effort, signal: controller.signal, reportOutbox: memberReportOutbox,
+        checkoutChoice: root => checkoutChoice(db, root),
         trace: memberRunNotes.trace({ kind: agent?.kind ?? null, chat: chatTitle && agent ? { title: chatTitle, agent: agent.name, agentId: input.agentId,
           ...(input.model && { model: input.model }), ...(input.effort && { effort: input.effort }), repository: selected !== null } : null }),
         onUsage: (run, usage, context, launch) => recordLocalTeamUsage(db, run, usage, context, launch),
@@ -2473,6 +2476,21 @@ function installIpc(): void {
   bind('teamCardCheck', (input: Parameters<StudioAPI['teamCardCheck']>[0]) => teamReviewAutomation.handle(input));
   bind('boardReviews', (input: Parameters<StudioAPI['boardReviews']>[0]) => boardReviewService.handle(input));
   bind('teamExtensions', (input: Parameters<StudioAPI['teamExtensions']>[0]) => projectExtensions.handle(input));
+  const deviceTools = new DeviceTools(join(userDataDirectory, 'portable-tools'), async items => {
+    if (!window || window.isDestroyed()) return false;
+    const plugin = items.some(item => item.id === 'rojo-plugin');
+    const de = app.getLocale().startsWith('de');
+    const question = await dialog.showMessageBox(window, {
+      type: 'question', title: 'Branchloom',
+      message: de ? 'Auf diesem Gerät einrichten?' : 'Set up on this device?',
+      detail: [...items.map(t => t.name + ' ' + t.version + ' · ' + t.source + ' · ' + (t.bytes / 1e6).toFixed(1) + ' MB'),
+        de ? 'Portable Werkzeuge werden heruntergeladen und zur Versionsprüfung gestartet.' : 'Portable tools are downloaded and run for a version check.',
+        ...(plugin ? [de ? 'Studio kann das installierte Rojo-Plugin beim nächsten Start ausführen.' : 'Studio can run the installed Rojo plugin on next launch.'] : [])].join('\n'),
+      buttons: de ? ['Abbrechen', 'Installieren'] : ['Cancel', 'Install'], cancelId: 0, defaultId: 0,
+    });
+    return question.response === 1;
+  }, file => shell.showItemInFolder(file));
+  bind('deviceTools', (request: Parameters<StudioAPI['deviceTools']>[0]) => deviceTools.handle(request));
   bind('skillLibrary', (request: Parameters<StudioAPI['skillLibrary']>[0]) => skillLibrary.handle(request));
   bind('customRoles', (request: Parameters<StudioAPI['customRoles']>[0]) => roles.handle(request));
   const resultModels = new ResultModelService(db, agentSetup, undefined, undefined,

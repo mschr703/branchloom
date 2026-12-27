@@ -1,3 +1,4 @@
+import { approvedDescriptors, type Descriptor } from './extensions';
 import type { SkillLanguage } from './review-skills';
 
 /** Guides in text files that agents read when a task calls for them. The app never runs anything out of them. */
@@ -38,6 +39,7 @@ export interface SkillCatalog {
   packs: SkillPack[];
   collections: SkillCollection[];
   plugins: UpcomingPlugin[];
+  releases?: Descriptor[];
   /** Digests of skills and `id@version` of plugins that nobody should use any more. */
   withdrawn: { skills: string[]; plugins: string[] };
 }
@@ -132,6 +134,7 @@ export function readSkillCatalog(value: unknown): { catalog: SkillCatalog; skipp
   const plugins = read<UpcomingPlugin>(value.plugins, ['id', 'version', 'name', 'text'], item => [item.id as string], item =>
     id(item.id) && typeof item.version === 'string' && pluginVersion.test(item.version) && line(item.name, 64) && texts(item.text, 200));
   return { catalog: { format: 1, number: value.number as number, skills, packs, collections, plugins,
+    ...(list(value.releases, 50) && { releases: approvedDescriptors(value.releases) }),
     withdrawn: { skills: value.withdrawn.skills as string[], plugins: value.withdrawn.plugins as string[] } }, skipped };
 }
 

@@ -8,7 +8,7 @@ const foreground = new Set<keyof StudioAPI>([
   'runIntegrationTest', 'runBugScenario', 'checkTeamJointResult', 'suggestWorkflowPlan',
   'proposeWorkflow', 'proposeReviewedWorkflow', 'reviseReviewedPlan', 'discussTaskDraft',
   'discussIdea', 'discussIdeaSelection', 'discussWhiteboardSelection', 'discussTeamWhiteboardSelection', 'discussWhiteboardLevel', 'discussTeamWhiteboardLevel',
-  'brainstormIdeas', 'proposeCardWireframe', 'managerReviewTask', 'starterCards',
+  'brainstormIdeas', 'proposeCardWireframe', 'managerReviewTask', 'starterCards', 'deviceTools',
 ]);
 
 export class ReleaseUpdateActivity {

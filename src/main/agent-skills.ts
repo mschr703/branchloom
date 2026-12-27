@@ -36,7 +36,7 @@ export function rememberSkillCatalog(db: Database.Database, value: unknown, chec
   const before = setting(db, CATALOG) as SavedCatalog | undefined, known = readSkillCatalog(before?.value)?.catalog.number ?? 0;
   const next = readSkillCatalog(value);
   // An older copy on the way must not bring back what was taken out.
-  save(db, CATALOG, { value: next && next.catalog.number >= known ? value : before?.value, checkedAt } satisfies SavedCatalog);
+  save(db, CATALOG, { value: next && next.catalog.number > known ? value : before?.value, checkedAt } satisfies SavedCatalog);
 }
 
 const ownKey = ({ projectId, team }: SkillScope) => `agent-skills/own/${JSON.stringify([projectId, team?.workspaceId, team?.expectedMemberId])}`;

@@ -25,8 +25,29 @@ export const descriptors = [
     "api": 1
   }
 ] as const;
-export type Descriptor = typeof descriptors[number];
-export type ExtensionId = Descriptor['id'];
+type Bundled = typeof descriptors[number];
+export type ExtensionId = Bundled['id'];
+type Published<D> = D extends Bundled ? Omit<D, 'version'> & { version: string } : never;
+export type Descriptor = Published<Bundled>;
+
+/** Only data revisions for precisely the adapters this client has audited. Keep the
+ * local name, publisher and permission list even when the catalogue changes. */
+export function approvedDescriptors(releases: unknown): Descriptor[] {
+  return descriptors.map(current => {
+    if (!Array.isArray(releases)) return current;
+    const matches = releases.filter(item => item?.id === current.id);
+    const item = matches[0];
+    if (matches.length !== 1 || item.api !== current.api || item.name !== current.name ||
+      item.publisher !== current.publisher || item.adapter !== current.adapter ||
+      Object.keys(item).length !== Object.keys(current).length ||
+      JSON.stringify(item.permissions) !== JSON.stringify(current.permissions) ||
+      typeof item.version !== 'string' || !/^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(item.version)) return current;
+    const previous = current.version.split('.').map(Number);
+    const next = item.version.split('.').map(Number);
+    const difference = next.findIndex((component: number, index: number) => component !== previous[index]);
+    return difference >= 0 && next[difference] > previous[difference]! ? { ...current, version: item.version } : current;
+  });
+}
 // Exact releases withdrawn by the catalog owner, delivered with a reviewed client update.
 export const withdrawnReleases: readonly string[] = [];
 export type ExtensionState = Descriptor & {

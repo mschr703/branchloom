@@ -1110,6 +1110,7 @@ export interface StudioAPI {
   customRoles(input: import('./custom-roles').RoleRequest): Promise<import('./custom-roles').RoleLibrary>;
   /** What the project's members share. Reading or changing it never installs anything on a device. */
   teamExtensions(input: import('./team-extensions').TeamExtensionRequest): Promise<import('./team-extensions').TeamExtensionResult>;
+  deviceTools(request: import('./device-tools').ToolAction): Promise<import('./device-tools').ToolStatusReport>;
   skillLibrary(request: import('./skill-library').SkillLibraryRequest): Promise<import('./skill-library').SkillLibraryResponse>;
   /** Ends the own membership. The team can only be joined again with a new invitation. */
   leaveTeam(input: { workspaceId: string; expectedMemberId: string }): Promise<void>;
