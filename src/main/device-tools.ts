@@ -6,6 +6,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { pipeline } from 'node:stream/promises';
 import type { OptionalTool, ToolAction, ToolStatus, ToolStatusReport } from '../shared/device-tools';
+import { RojoPreview } from './rojo-preview';
 import { findStudio } from './roblox-studio-client';
 
 // Neither the renderer nor a downloaded catalogue can supply a binary, a command or a destination.
@@ -49,6 +50,11 @@ export async function verifiedDownload(id: OptionalTool, path: string, signal: A
 }
 
 export class DeviceTools {
+  private preview?: RojoPreview;
+  prepareRojo(choose: () => Promise<string[]>, confirm: (names: string[], folder: string) => Promise<boolean>) {
+    this.preview = new RojoPreview(join(this.folder('rojo'), releases.rojo.file), choose, confirm);
+  }
+  close() { this.preview?.stop(); for (const task of this.working.values()) task.abort(); }
   private readonly working = new Map<OptionalTool, AbortController>();
   constructor(private readonly root: string, private readonly approve: (items: ToolStatus[]) => Promise<boolean>,
     private readonly show: (file: string) => void, private readonly env: NodeJS.ProcessEnv = process.env,
@@ -73,7 +79,7 @@ export class DeviceTools {
       }
     }
     if (id !== 'rojo-plugin') {
-      const paths = (this.env.PATH || '').split(';').filter(p => /^[A-Za-z]:[\/]/.test(p));
+      const paths = (this.env.PATH || '').split(';').filter(p => /^[A-Za-z]:[\\/]/.test(p));
       if (id === 'blender' && this.env.ProgramFiles) {
         const base = join(this.env.ProgramFiles, 'Blender Foundation');
         for (const dir of await readdir(base).catch(() => [])) paths.push(join(base, dir));
@@ -119,10 +125,15 @@ export class DeviceTools {
 
   async handle(request: ToolAction): Promise<ToolStatusReport> {
     const report = async (failure?: ToolStatusReport['failure']) => ({
-      studio: typeof findStudio(process.platform, this.env) === 'object', tools: await Promise.all(tools.map(id => this.inspect(id))), failure,
+      rojo: this.preview?.current(), studio: typeof findStudio(process.platform, this.env) === 'object', tools: await Promise.all(tools.map(id => this.inspect(id))), failure,
     });
     if (request?.action === 'inspect') return report();
     if (!request) return report('failed');
+    if (request.action === 'stopRojo') { this.preview?.stop(); return report(); }
+    if (request.action === 'startRojo') {
+      if (!this.preview || (await this.inspect('rojo')).state !== 'managed') return report('failed');
+      try { await this.preview.start(); return report(); } catch { return report('failed'); }
+    }
     if (request.action === 'cancel') { this.working.get(request.tool)?.abort(); return report('cancelled'); }
     const ids = request.action === 'setup' ? request.tools : [request.tool];
     if (!Array.isArray(ids) || !ids.length || ids.length > tools.length ||

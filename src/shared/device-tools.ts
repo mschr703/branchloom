@@ -1,6 +1,7 @@
 /** Local tools are never installed on another device by sharing a pack. */
 export type OptionalTool = 'rojo' | 'rojo-plugin' | 'blender';
-export type ToolAction = { action: 'inspect' } | { action: 'setup'; tools: OptionalTool[] } | { action: 'install' | 'reveal' | 'cancel'; tool: OptionalTool };
+export interface RojoSession { target: string; port: number; count: number }
+export type ToolAction = { action: 'startRojo' } | { action: 'stopRojo' } | { action: 'inspect' } | { action: 'setup'; tools: OptionalTool[] } | { action: 'install' | 'reveal' | 'cancel'; tool: OptionalTool };
 export interface ToolStatus {
   id: OptionalTool;
   name: string;
@@ -13,5 +14,6 @@ export interface ToolStatus {
 export interface ToolStatusReport {
   tools: ToolStatus[];
   studio: boolean;
+  rojo?: RojoSession;
   failure?: 'failed' | 'changed' | 'cancelled';
 }

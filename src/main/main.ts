@@ -2490,6 +2490,22 @@ function installIpc(): void {
     });
     return question.response === 1;
   }, file => shell.showItemInFolder(file));
+  deviceTools.prepareRojo(async () => {
+    if (!window || window.isDestroyed()) return [];
+    const result = await dialog.showOpenDialog(window, { title: 'Rojo · ModuleScripts', properties: ['openFile','multiSelections'],
+      filters: [{ name: 'Luau', extensions: ['lua','luau'] }] });
+    return result.canceled ? [] : result.filePaths;
+  }, async (files, target) => {
+    if (!window || window.isDestroyed()) return false;
+    const de = app.getLocale().startsWith('de');
+    return (await dialog.showMessageBox(window, { type: 'question', title: 'Rojo',
+      message: de ? 'Diese Module für 10 Minuten lokal bereitstellen?' : 'Serve these modules locally for 10 minutes?',
+      detail: [files.join(', '), 'ServerStorage / ' + target, de
+        ? 'Nur auf diesem Gerät. Im Studio-Plugin ausschließlich mit einer Entwicklungskopie verbinden. Vor dem Abgleich alle Änderungen prüfen.'
+        : 'Only on this device. Connect the Studio plugin to a development copy only. Check all changes before syncing.'].join('\n'),
+      buttons: de ? ['Abbrechen', 'Lokal starten'] : ['Cancel', 'Start locally'], cancelId: 0, defaultId: 0 })).response === 1;
+  });
+  app.once('before-quit', () => deviceTools.close());
   bind('deviceTools', (request: Parameters<StudioAPI['deviceTools']>[0]) => deviceTools.handle(request));
   bind('skillLibrary', (request: Parameters<StudioAPI['skillLibrary']>[0]) => skillLibrary.handle(request));
   bind('customRoles', (request: Parameters<StudioAPI['customRoles']>[0]) => roles.handle(request));

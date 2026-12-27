@@ -43,3 +43,14 @@ it.runIf(process.platform === 'win32' && process.arch === 'x64')('never overwrit
   expect(await readFile(path, 'utf8')).toBe('existing');
   expect(load).not.toHaveBeenCalled();
 });
+
+it.runIf(process.platform === 'win32' && process.arch === 'x64')('asks once for the exact selection and downloads nothing on cancellation', async () => {
+  const { api, load, approve } = await fixture();
+  approve.mockResolvedValueOnce(false);
+  expect((await api.handle({ action: 'setup', tools: ['rojo','rojo-plugin'] })).failure).toBe('cancelled');
+  expect(approve).toHaveBeenCalledWith([expect.objectContaining({ id: 'rojo' }), expect.objectContaining({ id: 'rojo-plugin' })]);
+  expect((await api.handle({ action: 'setup', tools: ['rojo','rojo'] })).failure).toBe('failed');
+  expect((await api.handle({ action: 'startRojo' })).failure).toBe('failed');
+  expect(approve).toHaveBeenCalledOnce();
+  expect(load).not.toHaveBeenCalled();
+});
