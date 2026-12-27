@@ -57,6 +57,10 @@ export function RobloxSetup({ language, packId }: { language: LanguagePreference
       ownsPreview.current = false;
     };
   }, []);
+  useEffect(() => {
+    // Switching packs hides the controls. Stop the snapshot this panel requested first.
+    if (packId !== 'roblox-game' && ownsPreview.current) void run({ action: 'stopRojo' });
+  }, [packId]);
   const busy = report?.tools.some(tool => tool.state === 'busy');
   useEffect(() => {
     if ((!busy && !report?.rojo) || active || previewPending) return;
@@ -102,6 +106,13 @@ export function RobloxSetup({ language, packId }: { language: LanguagePreference
         </div>}
       </>}
     </>}
+    {report?.failure === 'blender' && <p role="alert">{({
+      de: 'Blender konnte den 3D-Import oder Export nicht laden. Installiere Blender in einem kurzen Ordnerpfad und prüfe erneut.',
+      en: 'Blender could not load 3D import or export. Install Blender in a short folder path and check again.',
+      fr: 'Import ou export 3D indisponible. Installez Blender dans un chemin court et vérifiez à nouveau.',
+      'zh-CN': 'Blender 无法加载 3D 导入或导出功能。请将 Blender 安装到较短的路径，然后重新检查。',
+      ru: 'Blender не смог загрузить импорт или экспорт 3D. Установите Blender в каталог с коротким путём и повторите проверку.',
+    })[language]}</p>}
     {previewError ? <p role="alert">{r[3]}</p> : failed || report?.failure === 'failed' || report?.failure === 'changed' ? <p role="alert">{t[report?.failure === 'changed' ? 14 : 13]}</p> : null}
   </section>;
 }

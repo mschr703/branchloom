@@ -29,6 +29,11 @@ it('keeps Dev lightweight, starts a snapshot only on request, and stops when lea
   await click('Rojo stoppen');
   expect(host.textContent).not.toContain('43210');
   await click('Module auswählen');
+  await act(async () => root.render(<RobloxSetup language="de" packId="roblox-dev" />));
+  expect(deviceTools).toHaveBeenLastCalledWith({ action: 'stopRojo' });
+  expect(host.textContent).not.toContain('43210');
+  await act(async () => root.render(<RobloxSetup language="de" packId="roblox-game" />));
+  await click('Module auswählen');
   await act(async () => root.unmount());
   expect(deviceTools).toHaveBeenLastCalledWith({ action: 'stopRojo' });
 });

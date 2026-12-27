@@ -15,5 +15,5 @@ export interface ToolStatusReport {
   tools: ToolStatus[];
   studio: boolean;
   rojo?: RojoSession;
-  failure?: 'failed' | 'changed' | 'cancelled';
+  failure?: 'failed' | 'changed' | 'cancelled' | 'blender';
 }

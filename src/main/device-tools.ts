@@ -51,10 +51,11 @@ export async function verifiedDownload(id: OptionalTool, path: string, signal: A
 
 export class DeviceTools {
   private preview?: RojoPreview;
+  private previewRequest = 0;
   prepareRojo(choose: () => Promise<string[]>, confirm: (names: string[], folder: string) => Promise<boolean>) {
     this.preview = new RojoPreview(join(this.folder('rojo'), releases.rojo.file), choose, confirm);
   }
-  close() { this.preview?.stop(); for (const task of this.working.values()) task.abort(); }
+  close() { this.previewRequest++; this.preview?.stop(); for (const task of this.working.values()) task.abort(); }
   private readonly working = new Map<OptionalTool, AbortController>();
   constructor(private readonly root: string, private readonly approve: (items: ToolStatus[]) => Promise<boolean>,
     private readonly show: (file: string) => void, private readonly env: NodeJS.ProcessEnv = process.env,
@@ -117,6 +118,23 @@ export class DeviceTools {
       const executable = join(unpacked, item.file);
       const result = await execute(executable, ['--version'], { signal: limit, timeout: 45_000, windowsHide: true, cwd: dirname(executable) });
       if (!result.stdout.includes(item.version)) throw Error('version');
+      // A Windows installation can report the right version even if a long path
+      // prevents the bundled glTF operators from loading. Test before marking it ready.
+      if (id === 'blender') {
+        const profile = join(temp, 'probe');
+        await mkdir(profile);
+        try {
+          const result = await execute(executable, [
+            '--background', '--factory-startup', '--offline-mode', '--disable-autoexec', '--python-exit-code', '1',
+            '--python-expr', "import bpy; bpy.ops.export_scene.gltf.get_rna_type(); bpy.ops.import_scene.gltf.get_rna_type(); print('GLTF_OK')",
+          ], {
+            signal: limit, timeout: 120_000, windowsHide: true, cwd: profile,
+            env: { SystemRoot: this.env.SystemRoot, USERPROFILE: profile, APPDATA: profile, LOCALAPPDATA: profile,
+              TEMP: profile, TMP: profile, BLENDER_USER_CONFIG: profile, BLENDER_USER_SCRIPTS: profile, BLENDER_USER_DATAFILES: profile },
+          });
+          if (!result.stdout.includes('GLTF_OK')) throw Error('blender');
+        } catch { throw Error('blender'); }
+      }
       await writeFile(join(unpacked, '.verified'), item.sha, { flag: 'wx' });
       signal.throwIfAborted();
       await rename(unpacked, folder);
@@ -129,9 +147,11 @@ export class DeviceTools {
     });
     if (request?.action === 'inspect') return report();
     if (!request) return report('failed');
-    if (request.action === 'stopRojo') { this.preview?.stop(); return report(); }
+    if (request.action === 'stopRojo') { this.previewRequest++; this.preview?.stop(); return report(); }
     if (request.action === 'startRojo') {
+      const current = ++this.previewRequest;
       if (!this.preview || (await this.inspect('rojo')).state !== 'managed') return report('failed');
+      if (current !== this.previewRequest) return report('cancelled');
       try { await this.preview.start(); return report(); } catch { return report('failed'); }
     }
     if (request.action === 'cancel') { this.working.get(request.tool)?.abort(); return report('cancelled'); }
@@ -158,7 +178,7 @@ export class DeviceTools {
           await this.install(id, task.signal);
         }
       } else failure = 'cancelled';
-    } catch (reason) { failure = task.signal.aborted ? 'cancelled' : reason instanceof Error && reason.message === 'changed' ? 'changed' : 'failed'; }
+    } catch (reason) { failure = task.signal.aborted ? 'cancelled' : reason instanceof Error && (reason.message === 'changed' || reason.message === 'blender') ? reason.message : 'failed'; }
     finally { for (const id of ids) this.working.delete(id); }
     return report(failure);
   }
