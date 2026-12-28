@@ -8,7 +8,7 @@ import { startPreviewText } from '../../src/renderer/components/card-start-langu
 import { startPartIds, type CardStartRequest, type MemberStartRequest, type StartPackagePreview, type StartPartChoice } from '../../src/shared/start-package';
 
 const full: StartPackagePreview = {
-  text: 'Work on this card.\n\nTask: Erntetag anzeigen', characters: 1_900, surplus: 0, attachments: 2, missingCode: [], left: [{ id: 'rules', reason: 'size', count: 4 }],
+  text: 'Work on this card.\n\nTask: Erntetag anzeigen', characters: 1_900, surplus: 0, attachments: 2, missingCode: [], left: [{ id: 'references', reason: 'size', count: 4 }],
   parts: [{ id: 'title', characters: 40 }, { id: 'description', characters: 700 }, { id: 'criteria', characters: 300, count: 3 },
     { id: 'references', characters: 60, count: 2 }, { id: 'rules', characters: 500, count: 1 }, { id: 'tools', characters: 300 }],
 };
@@ -51,18 +51,32 @@ describe('preview of a card start', () => {
 
   it('lets only optional parts stay behind, for this start alone', async () => {
     await show(request);
-    expect(boxes().map((box) => box.closest('label')!.textContent)).toEqual(['Dateien, Ordner und Links (2)', 'Projektregeln (1)']);
+    expect(boxes().map((box) => box.closest('label')!.textContent)).toEqual(['Dateien, Ordner und Links (2)']);
     answer = { ...full, parts: full.parts.filter((part) => part.id !== 'references'), left: [{ id: 'references', reason: 'chosen' }] };
     await act(async () => boxes()[0]!.click());
     await act(async () => { await vi.advanceTimersByTimeAsync(600); });
     expect(current.request).toEqual({ ...request, leaveOut: ['references'] });
     expect(read).toHaveBeenLastCalledWith({ ...request, leaveOut: ['references'] });
-    expect(boxes().map((box) => box.checked)).toEqual([false, true]);
+    expect(boxes().map((box) => box.checked)).toEqual([false]);
     await act(async () => current.reset());
     expect(current.request).toEqual(request);
-    await act(async () => boxes()[1]!.click());
+    await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+    await act(async () => boxes()[0]!.click());
     await show({ ...request, cardId: 'other' });
     expect(current.request).toEqual({ ...request, cardId: 'other' });
+  });
+
+  it('binds the start to the preview and blocks an incomplete set of project rules', async () => {
+    const version = 'a'.repeat(64);
+    answer = { ...full, parts: [{ id: 'rules', characters: 100, version }], left: [] };
+    await show(request);
+    expect(current.request).toMatchObject({ expectedRules: JSON.stringify([['rules', version]]) });
+    expect(host.textContent).toContain('Fassung aaaaaaaaaa');
+    expect(boxes()).toEqual([]);
+    answer = { ...full, left: [{ id: 'rules', reason: 'size', count: 2 }] };
+    await show(request, '2');
+    expect(current.blocked).toBe(true);
+    expect(host.querySelector('[role=alert]')!.textContent).toContain('unvollständig');
   });
 
   it('refuses a start that is too long and says by how much', async () => {
@@ -147,8 +161,9 @@ describe('preview of a start for a team card', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(600); });
     expect(preview).toHaveBeenLastCalledWith({ ...member, leaveOut: ['split'] });
     await act(async () => button().click());
+    await act(async () => { await vi.advanceTimersByTimeAsync(600); });
     await act(async () => button().click());
-    expect(started.mock.calls).toEqual([[['split']], [undefined]]);
+    expect(started.mock.calls).toEqual([[['split'], undefined], [undefined, undefined]]);
   });
 
   it('keeps the plain sentence for a team server that cannot tell, for an older app and without an agent', async () => {
@@ -180,7 +195,7 @@ describe('preview of a start for a team card', () => {
     preview.mockRejectedValue(new Error('No preview: the card may name credentials or private paths.'));
     await open();
     expect(host.querySelector('[role=alert]')!.textContent).toBe('Keine Vorschau: Die Karte nennt vielleicht Zugangsdaten oder private Pfade.');
-    expect(button().disabled).toBe(false);
+    expect(button().disabled).toBe(true);
     preview.mockResolvedValue({ ...full, parts, attachments: 0, surplus: 900 });
     await open({ request: { ...member, expectedRevision: 3 }, agreement: true });
     expect(host.textContent).toContain('Die Team-Absprache kommt beim Start dazu.');

@@ -2,7 +2,7 @@ import { RULES_FOUND, type FoundRule } from '../shared/rule-suggestions';
 import { listReviewRules } from './review-rules';
 import { toldRules } from './rule-suggestions';
 import { scanModelContext } from './sensitive-content';
-import { rulesPart } from './start-package';
+import { chatRulesPart } from './start-package';
 import type { StudioStore } from './store';
 
 /** The manager answers anyway. A rule it reads out of a correction is one more field of that answer and no call of its own. */
@@ -21,7 +21,7 @@ export function suggestedRules(value: unknown): FoundRule[] {
 }
 
 export const rulesPrompt = (bodies: readonly string[], total = bodies.length, from?: string): string[] =>
-  bodies.length ? [`${rulesPart(bodies, total, from).text}\nFollow them in your answers and in every draft you write.`] : [];
+  bodies.length ? [`${chatRulesPart(bodies, total, from).text}\nFollow them in your answers and in every draft you write.`] : [];
 
 /** The rules the person accepted, as every agent gets them. One with recognizable credentials stays on this device instead of stopping the conversation. */
 export const managerRules = (store: StudioStore, projectId: string): string[] =>

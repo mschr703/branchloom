@@ -20,7 +20,7 @@ export interface AskedStart {
   active: boolean;
   /** Something else still holds the start back. */
   locked: boolean;
-  start: (leaveOut?: StartPartChoice[]) => void;
+  start: (leaveOut?: StartPartChoice[], expectedRules?: string) => void;
   /** Somebody pressed start in the chat, and the question is here. */
   came?: () => void;
 }
@@ -44,7 +44,7 @@ export function TeamCardStart({ request, revision, language, disabled, agreement
   const questions = useCardQuestions(asked?.card ?? null, revision);
   const { request: start, blocked, reset, view, missing } = useStartPreview(request, JSON.stringify([revision, questions.questions]), disabled,
     { read, message: (error) => memberRunReport(language, failureText(error)) });
-  const before = useStartQuestions({ ...(asked?.card ?? nobody), description: '' }, questions, { active: asked?.active === true, said: false, agent: asked?.agent, came: asked?.came, start: () => { if (asked?.locked) return; reset(); asked?.start(start?.leaveOut); } });
+  const before = useStartQuestions({ ...(asked?.card ?? nobody), description: '' }, questions, { active: asked?.active === true, said: false, agent: asked?.agent, came: asked?.came, start: () => { if (asked?.locked || blocked) return; reset(); asked?.start(start?.leaveOut, start?.expectedRules); } });
   const known = code.here ? missing : missing.filter(({ reason }) => reason !== 'unknown');
   return <>
     {!before.waits && <CardQuestionNotes view={questions} locked={!asked?.active} note={staysHere(language)} />}
@@ -52,7 +52,7 @@ export function TeamCardStart({ request, revision, language, disabled, agreement
     {view && note && <p className="field-help">{note}</p>}
     {view && agreement && <p className="field-help">{startPhrases.text(language, 'Die Team-Absprache kommt beim Start dazu.')}</p>}
     {known.length > 0 && <MissingCodeNote missing={known} team={code} />}
-    {before.block(blocked || asked?.locked === true) ?? children({ blocked, press: () => { if (!before.holds()) { reset(); asked?.start(start?.leaveOut); } } })}
+    {before.block(blocked || asked?.locked === true) ?? children({ blocked, press: () => { if (!before.holds()) { reset(); asked?.start(start?.leaveOut, start?.expectedRules); } } })}
     {before.hint && !blocked && !asked?.locked && <p className="field-help">{before.hint}</p>}
   </>;
 }

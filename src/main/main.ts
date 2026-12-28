@@ -1336,7 +1336,7 @@ function installIpc(): void {
       const chatTitle = own && agent && !input.workflowStep ? await teamChatAgent.concerns({ ...input, memberId: actor.memberId }, input.cardId) : null;
       let report: ChatReport | null = null;
       const result = await runTeamMemberWorker({ remote: teamRemoteClient, correction, follow, rework, roleContext, skills, pictures, creations: made, blocks, decisions, ...(chatTitle && { chat: true as const, onReport: said => { report = said; },
-        watch: (runId, look) => teamChatAgent.watch({ workspaceId: input.workspaceId, projectId: input.projectId, memberId: actor.memberId, runId, cardId: input.cardId, title: chatTitle, agent: agent!.name }, look) }), knowledge, knowledgeSources: input.knowledge, leaveOut: input.leaveOut,
+        watch: (runId, look) => teamChatAgent.watch({ workspaceId: input.workspaceId, projectId: input.projectId, memberId: actor.memberId, runId, cardId: input.cardId, title: chatTitle, agent: agent!.name }, look) }), knowledge, knowledgeSources: input.knowledge, leaveOut: input.leaveOut, expectedRules: input.expectedRules,
         ...(!input.readOnly && { asked: words => teamCardQuestions.questions(questionOwner, input.cardId, words) }),
         onStartPackage: (run, receipt) => { teamCardQuestions.began(questionOwner, input.cardId); material.given = receipt.parts.some(({ id }) => id === 'creations'); recordLocalTeamStart(db, run, receipt); },
         ...(made?.part && !input.readOnly && { onMissing: found => { material.found = found; } }),
@@ -2192,13 +2192,13 @@ function installIpc(): void {
     const memoryGit = memory === undefined ? undefined : await inspectSelectedCardMemory(db, cardId, useWorktree === true, memory);
     return runner?.previewStart({ cardId, agentId, prompt, mode, useWorktree, memory, memoryGit, expectedStudioKey, previewApproval, leaveOut, directCardStart: true });
   });
-  const startCard = async ({ cardId, agentId, model, effort, prompt, mode, useWorktree, memory, expectedStudioKey, previewApproval, leaveOut, withoutCode }: Parameters<StudioAPI['startSession']>[0]) => {
+  const startCard = async ({ cardId, agentId, model, effort, prompt, mode, useWorktree, memory, expectedStudioKey, previewApproval, leaveOut, expectedRules, withoutCode }: Parameters<StudioAPI['startSession']>[0]) => {
     await leftoverMonitor?.refresh(cardId);
     if (mode === 'one-shot') await askStudio(cardId);
     assertPredecessorCode(db, cardId, useWorktree === true, withoutCode);
     if (useWorktree === true) await prepareCardFolder(db, cardId);
     const memoryGit = memory === undefined ? undefined : await inspectSelectedCardMemory(db, cardId, useWorktree === true, memory);
-    return runner?.start({ cardId, agentId, model, effort, prompt, mode, useWorktree, memory, memoryGit, expectedStudioKey, previewApproval, leaveOut, directCardStart: true });
+    return runner?.start({ cardId, agentId, model, effort, prompt, mode, useWorktree, memory, memoryGit, expectedStudioKey, previewApproval, leaveOut, expectedRules, directCardStart: true });
   };
   bind('startSession', startCard);
   bind('startWhenFree', (input: Parameters<StudioAPI['startWhenFree']>[0]) => startWhenFree(db, input, () => startCard(input),

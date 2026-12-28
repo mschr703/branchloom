@@ -1,3 +1,4 @@
+import { AGENT_RULES } from './team-agent-context';
 import { DESIGN_RULE_LIMIT } from './design-guide';
 import { STYLE_BRIEF_LIMIT } from './project-style';
 import { checkedEarlierRun, type TeamEarlierRun } from './team-earlier-run';
@@ -33,7 +34,7 @@ export interface TeamCardTask {
 }
 
 export const TASK_REASONS = 10;
-export const TASK_RULES = 10;
+export const TASK_RULES = AGENT_RULES;
 export const TASK_REFERENCES = 20;
 
 /** Read only known fields. A newer team server may say more. */

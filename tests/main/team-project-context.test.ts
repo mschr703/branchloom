@@ -98,17 +98,20 @@ it('words both as for a card of this device, and names no files of the project t
   expect(elsewhere.text).toContain('Preise immer in Cent.');
 });
 
-it('sends at most ten rules and says how many are missing', async () => {
+it('sends every released rule and stops on a partial list from an older server', async () => {
   const f = await fixture();
   for (let index = 1; index <= 12; index++) f.rule(`Regel ${index}.`);
   const { rules } = await f.task();
   expect(rules).toMatchObject({ total: 12 });
-  expect(rules!.entries).toHaveLength(10);
-  expect(composeStart(memberStartParts({ title: 'Route', description: '', task: { ...task, rules } })).text).toContain('- Regel 10.\n(2 more are not listed here.)');
+  expect(rules!.entries).toHaveLength(12);
+  const given = composeStart(memberStartParts({ title: 'Route', description: '', task: { ...task, rules } }));
+  for (const word of rules!.entries) expect(given.text).toContain('- ' + word);
+  expect(() => memberStartParts({ title: 'Route', description: '', task: { ...task, rules: { entries: rules!.entries.slice(0, 10), total: 12 } } })).toThrow('unvollständig');
 });
 
 it('takes nothing but complete, bounded lists from a team server', () => {
   expect(checkedCardTask(task)).toEqual(task);
-  for (const wrong of [null, [], { entries: ['x'] }, { entries: ['x', 'y'], total: 1 }, { entries: Array(21).fill('x'), total: 21 }, { entries: ['x'.repeat(2_001)], total: 1 }, { entries: [''], total: 1 }, { entries: [], total: 1.5 }])
+  expect(() => checkedCardTask({ ...task, references: { entries: Array(21).fill('x'), total: 21 } })).toThrow('invalid');
+  for (const wrong of [null, [], { entries: ['x'] }, { entries: ['x', 'y'], total: 1 }, { entries: Array(31).fill('x'), total: 31 }, { entries: ['x'.repeat(2_001)], total: 1 }, { entries: [''], total: 1 }, { entries: [], total: 1.5 }])
     for (const key of ['rules', 'references']) expect(() => checkedCardTask({ ...task, [key]: wrong }), JSON.stringify([key, wrong]).slice(0, 80)).toThrow('invalid');
 });

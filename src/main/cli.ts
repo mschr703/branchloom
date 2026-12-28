@@ -42,7 +42,7 @@ import { claudeCommands, commandAgent, COMMANDS_NOTE, lacksCommands, SHARED_COMM
 import { checkStudioTarget, studioNote, studioPlace, studioReport, usesStudio } from './roblox-studio';
 import { NO_STUDIO_ACCESS, studioCodexArgs, studioCodexProfile, type RobloxStudioBridge } from './roblox-studio-bridge';
 import type { CodexUsageLimit } from './codex-usage-limit';
-import { conversationMessage, recordTold } from './claude-conversation';
+import { assertConversationRules, conversationMessage, recordTold } from './claude-conversation';
 import { noteClaudeRun } from './setup-hints';
 import { ClaudeJsonlOutput, claudeStreamArgs, keepsClaudeConversation, streamsClaude } from './claude-jsonl';
 import { CODEX_PATCH_INCOMPLETE, CodexJsonlOutput } from './codex-jsonl';
@@ -64,7 +64,7 @@ import { approvedDesignContext } from './design-guide';
 import { styleContext } from './project-style';
 import type { DesignProofCollector } from './design-proofs';
 import { predecessorCode } from './predecessor-code';
-import { cardStartParts, composeStart, openFindings, type StartPart, type StartRequest } from './start-package';
+import { cardStartParts, composeStart, openFindings, projectRulePart, type StartPart, type StartRequest } from './start-package';
 import { assertCardComponentChoiceResume, cardComponentChoiceContext, recordSessionComponentChoices } from './card-component-choice';
 import { assertCardApiContractResume, cardApiContractContext, recordSessionApiContract } from './api-contract';
 import { assertCardWireframeReady } from './card-wireframe-gate';
@@ -418,6 +418,8 @@ export class SessionRunner {
     if (blocks?.part) parts.push(blocks.part);
     if (skills?.absent) this.loadSkills?.(card.projectId);
     add('design', designContext);
+    if (!passesText && input.mode === 'one-shot' && parts.some(part => part.id === 'rules' || part.id === 'design'))
+      throw new Error('Dieses Profil kann die Pflichtregeln nicht übernehmen. Wähle einen Agenten mit Auftragsübergabe.');
     add('style', styleContext(this.store, card.projectId, card.id));
     add('wireframe', wireframeContext, 'freigegebener Wireframe');
     add('api-contract', apiContractContext, 'API contract');
@@ -439,7 +441,7 @@ export class SessionRunner {
     // The hint belongs to the words of this one start.
     const drafts = [...parts, tools];
     if (tools.text || hint) parts.push(hint ? { ...tools, text: (tools.text + hint).trim(), shorter: () => tools } : tools);
-    return { ...context, skillArgs: [...skills?.args ?? [], ...pictures?.args ?? [], ...creations?.args ?? [], ...blocks?.args ?? []], ...composeStart(parts, input.leaveOut), drafts, points, material: creations?.part && !onlyReads ? creations.built : null };
+    return { ...context, skillArgs: [...skills?.args ?? [], ...pictures?.args ?? [], ...creations?.args ?? [], ...blocks?.args ?? []], ...composeStart(parts, input.leaveOut, input.expectedRules), drafts, points, material: creations?.part && !onlyReads ? creations.built : null };
   }
 
   start(input: CardStart): Session {
@@ -475,11 +477,18 @@ export class SessionRunner {
     if (input.conversation && (!['codex', 'claude'].includes(agent.kind) || input.mode !== 'one-shot' || input.readOnly)) throw new Error('Only a one-shot run of Codex or Claude Code keeps its conversation.');
     const start = this.compose(input, card, agent, onlyReads);
     const { memory, shared, sharedLaunch, directTask, designContext, componentContext, commands, filesOnly, studio } = start;
+    const assertCurrent = () => {
+      if (!start.text) return;
+      if (projectRulePart(this.store, card.projectId)?.text !== start.drafts.find(part => part.id === 'rules')?.text ||
+        approvedDesignContext(this.store, card.projectId) !== designContext)
+        throw new Error('Die Regeln haben sich seit der Vorschau geändert. Prüfe den Auftrag erneut.');
+    };
     // Claude Code saves every conversation. Remembered here, the person can go on writing on the card.
     const conversation = input.conversation ?? (agent.kind === 'claude' && input.mode === 'one-shot' && !shared && keepsClaudeConversation(agent.args) ? { id: null } : undefined);
     const known = input.conversation?.id, written = known && input.conversation!.message
       ? conversationMessage(this.store, { cardId: card.id, conversation: known, message: input.prompt?.trim() ?? '', moved: input.conversation!.moved, cutOff: input.conversation!.cutOff, drafts: start.drafts }) : null;
     const goesOn = Boolean(known) && !input.conversation!.changed && !input.conversation!.message;
+    if (known && !input.conversation!.message) assertConversationRules(this.store, card.id, { threadId: known }, start.drafts);
     const { characters, parts, left, surplus } = goesOn ? { characters: 0, parts: [], left: [], surplus: 0 } : written ?? start;
     refuseSurplus(surplus);
     const prompt = goesOn ? CONTINUE_MESSAGE : written?.text ?? (known ? CHANGED_TASK + start.text : start.text);
@@ -579,6 +588,7 @@ export class SessionRunner {
       // Worktree preparation can outlast the explicitly authorized window.
       input.beforeRoundSpawn?.();
       input.beforePlanSpawn?.(row.id);
+      assertCurrent();
       attempted = true;
       child = leavesFinalMessage(agent.kind, input.mode)
         ? new CodexPipeProcess(launcher.executable, args, options)
@@ -643,6 +653,7 @@ export class SessionRunner {
       this.pendingFirstTurn.set(row.id, setTimeout(() => {
         try {
           if (this.processes.has(row.id)) {
+            assertCurrent();
             this.submit(row.id, child, prompt);
             recordSessionPromptWrite(this.store, row.id);
             if (taskRevision) {
@@ -677,6 +688,16 @@ export class SessionRunner {
     const onlyReads = phaseRules(this.store, card.columnId).access === 'read-only';
     const exactId = input.picker === true ? null : previous.codexThreadId ?? null;
     if (input.continueTurn && !exactId) throw new Error('Für diesen Lauf gibt es kein gespeichertes Codex-Gespräch. Wähle das Gespräch selbst aus.');
+    const checkRules = () => {
+      const current: StartPart[] = [];
+      const rules = projectRulePart(this.store, card.projectId);
+      const design = approvedDesignContext(this.store, card.projectId).trim();
+      if (rules) current.push(rules);
+      if (design) current.push({ id: 'design', text: design });
+      if (!exactId && current.length) throw new Error('Wähle für diese Regeln ein bestätigtes Gespräch oder starte die Karte neu.');
+      assertConversationRules(this.store, card.id, { threadId: exactId, sessionId: previous.id }, current);
+    };
+    checkRules();
     assertBasisResume(this.store, previous, !exactId);
     assertCardApiContractResume(this.store, card.id, previous.id);
     assertCardComponentChoiceResume(this.store, card.id, previous.id, project.path);
@@ -695,6 +716,7 @@ export class SessionRunner {
     // Serialize the last receipt check with the session claim. Another connection may have
     // advanced the checkout while Git or the launcher was being inspected.
     const row = this.store.db.transaction(() => {
+      checkRules();
       assertBasisResume(this.store, previous, !exactId);
       return reserveCardSession(this.store, { cardId: card.id, agentId: agent.id, worktreePath: worktree?.path, codexThreadId: exactId });
     }).immediate();

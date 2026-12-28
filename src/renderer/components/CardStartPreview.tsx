@@ -1,6 +1,6 @@
 import { useEffect, useReducer, useState, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
-import { optionalStartParts, startPartIds, type CardStartRequest, type MissingPredecessorCode, type OptionalStartPart, type StartPackagePreview, type StartPartChoice, type StartPartInfo } from '../../shared/start-package';
+import { optionalStartParts, ruleVersions, startPartIds, type CardStartRequest, type MissingPredecessorCode, type OptionalStartPart, type StartPackagePreview, type StartPartChoice, type StartPartInfo } from '../../shared/start-package';
 import { languageLocale } from '../language';
 import { startPreviewText, useStartPreviewText } from './card-start-language';
 import './card-start-preview.css';
@@ -56,11 +56,13 @@ export function useStartPreview<Request extends { cardId: string; leaveOut?: Sta
   }, [waiting]);
   const shared = { request: start, blocked: false, reset: () => setChoice(null), missing, refresh: readAgain };
   if (!asked) return { ...shared, view: null };
-  if (!known) return { ...shared, view: <p className="card-start-preview field-help" role="status">{t('Vorschau wird gelesen…')}</p> };
-  if ('error' in known) return { ...shared, view: <p className="card-start-preview inline-error" role="alert">{source ? source.message(known.error) : t.message(known.error)}</p> };
+  if (!known) return { ...shared, blocked: true, view: <p className="card-start-preview field-help" role="status">{t('Vorschau wird gelesen…')}</p> };
+  if ('error' in known) return { ...shared, blocked: true, view: <p className="card-start-preview inline-error" role="alert">{source ? source.message(known.error) : t.message(known.error)}</p> };
   if (!known.preview) return { ...shared, view: null };
 
   const { preview } = known;
+  const approved = start && known.asked === asked && preview.parts.some(part => part.version) ? { ...start, expectedRules: ruleVersions(preview.parts) } : start;
+  const incomplete = preview.left.some(part => part.id === 'rules' || part.id === 'design' || part.id === 'repository');
   const amount = (count: number) => count.toLocaleString(languageLocale(t.language));
   // A part that stays behind keeps its place, so it can be taken along again.
   const rows: StartPartInfo[] = startPartIds.flatMap((id) => preview.parts.find((part) => part.id === id)
@@ -68,7 +70,7 @@ export function useStartPreview<Request extends { cardId: string; leaveOut?: Sta
   const accepted = preview.missingCode.filter((item) => item.accepted).map(({ title }) => t('„{0}“', title));
   const toggle = (id: OptionalStartPart, take: boolean) =>
     setChoice({ cardId: cardId!, leaveOut: take ? leaveOut.filter((item) => item !== id) : [...leaveOut, id] });
-  return { ...shared, blocked: known.asked === asked && preview.surplus > 0, view: <div className="card-start-preview">
+  return { ...shared, request: approved, blocked: known.asked !== asked || incomplete || preview.surplus > 0, view: <div className="card-start-preview">
     <details onToggle={(event) => { if (event.currentTarget.open) readAgain(); }}>
       <summary><ChevronRight size={14} aria-hidden="true" /><span role="status">
         {t('Der Agent bekommt: {0} · {1} Zeichen', startPreviewText.short(t.language, preview.parts), amount(preview.characters))}</span></summary>
@@ -90,6 +92,7 @@ export function useStartPreview<Request extends { cardId: string; leaveOut?: Sta
     {!source && !preview.parts.some((part) => part.id === 'criteria') && <p className="field-help">{t(preview.settles ? 'Auf der Karte steht noch nicht, wann sie fertig ist. Der Agent nimmt sich selbst Punkte vor und zeigt sie dir am Ende.' : 'Die Karte hat noch keine Abnahmekriterien. Damit weiß der Agent genauer, wann er fertig ist.')}</p>}
     {preview.parts.some((part) => part.id === 'report') && <p className="field-help">{t('Am Ende schreibt der Agent eine kurze Übergabe für den Teamserver. Lesen können sie Mitglieder, die hier Agenten starten dürfen.')}</p>}
     {preview.attachments > 0 && <p className="field-help">{t('{0} {0|Anhang geht|Anhänge gehen} nicht mit. Lege Dateien, die der Agent lesen soll, im Projekt ab und verknüpfe sie hier.', preview.attachments)}</p>}
+    {incomplete && <p className="inline-error" role="alert">{t.message('Die Projektregeln sind unvollständig. Lade den Auftrag mit allen geltenden Regeln neu.')}</p>}
     {preview.surplus > 0 && <p className="inline-error" role="alert">
       {t('Der Startauftrag ist um {0} Zeichen zu lang. Kürze Beschreibung, eigenen Auftrag, Kriterien oder ausgewähltes Wissen.', amount(preview.surplus))}</p>}
   </div> };

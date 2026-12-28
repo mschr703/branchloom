@@ -10,7 +10,7 @@ export const startPartIds = ['title', 'area', 'description', 'pictures', 'creati
 export type StartPartId = typeof startPartIds[number];
 
 /** Parts a person may leave out for one start. Everything else belongs to the task itself. */
-export const optionalStartParts = ['area', 'pictures', 'creations', 'goal', 'split', 'predecessors', 'previous', 'findings', 'answers', 'open-questions', 'decisions', 'references', 'blocks', 'rules', 'skills', 'style', 'whiteboard', 'report'] as const satisfies readonly StartPartId[];
+export const optionalStartParts = ['area', 'pictures', 'creations', 'goal', 'split', 'predecessors', 'previous', 'findings', 'answers', 'open-questions', 'decisions', 'references', 'blocks', 'skills', 'style', 'whiteboard', 'report'] as const satisfies readonly StartPartId[];
 export type OptionalStartPart = typeof optionalStartParts[number];
 /** The saved description only steps back when the person wrote a task of their own. */
 export type StartPartChoice = OptionalStartPart | 'description';
@@ -21,8 +21,15 @@ export const START_TEXT_LIMIT = 30_000;
 export interface StartPartInfo {
   id: StartPartId;
   characters: number;
+  /** Content stamp of the exact source section after selection. Older receipts have only the size. */
+  version?: string;
   /** Entries of a list, such as criteria or files. */
   count?: number;
+}
+
+/** An empty set is a real choice, too. Do not silently add a rule after the preview. */
+export function ruleVersions(parts: readonly StartPartInfo[]): string {
+  return JSON.stringify(parts.filter(part => ['rules', 'design', 'repository'].includes(part.id)).map(part => [part.id, part.version]));
 }
 
 export interface StartPartLeft {
@@ -79,6 +86,8 @@ export interface MemberStartRequest {
   knowledge?: ReferenceChoice[];
   workflowStep?: WorkerStep;
   leaveOut?: StartPartChoice[];
+  /** Mandatory sections of this particular preview, compared again on this device. */
+  expectedRules?: string;
 }
 
 /** What a start that waits for a free place was asked for. */
@@ -97,6 +106,8 @@ export interface CardStartRequest {
   previewApproval?: string;
   memory?: CardMemorySelection;
   leaveOut?: StartPartChoice[];
+  /** Mandatory sections of this particular preview, compared again on this device. */
+  expectedRules?: string;
   /** Cards before this one the person goes on without, although their code is missing. */
   withoutCode?: string[];
 }

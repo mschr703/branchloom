@@ -11,12 +11,12 @@ import { createReviewComment, previewCardDiff } from '../../src/main/diff-review
 import { ensureCardWorktree } from '../../src/main/git-worktree';
 import { createReviewRuleFromComment, updateReviewRule } from '../../src/main/review-rules';
 import { DONE_MARKER, REVIEW_PASS_MARKER } from '../../src/main/run-markers';
-import { cardStartParts, composeStart, type StartRequest } from '../../src/main/start-package';
+import { cardStartParts, composeStart, rulesPart, type StartRequest } from '../../src/main/start-package';
 import { ProjectGoals } from '../../src/main/project-goals';
 import { StudioStore } from '../../src/main/store';
 import { confirmTaskRevision, recordTaskRevisionInLaunch, taskRevisionHistory } from '../../src/main/task-revisions';
 import { createWhiteboardEdge, createWhiteboardNode } from '../../src/main/whiteboard';
-import { START_TEXT_LIMIT, type StartPartChoice } from '../../src/shared/start-package';
+import { START_TEXT_LIMIT, ruleVersions, type StartPartChoice } from '../../src/shared/start-package';
 
 const cleanup: Array<() => void> = [];
 afterEach(() => { for (const done of cleanup.splice(0)) done(); });
@@ -276,7 +276,7 @@ describe('answers, sources and rules', () => {
     expect(f.start().text).toMatch(/Read first if needed:\n- src\/$/);
   });
 
-  it('sends enabled rules whole or not at all', () => {
+  it('keeps all enabled rules and skips disabled rules', () => {
     const f = fixture();
     f.worktree();
     const off = f.rule('Ausgeschaltet.');
@@ -288,8 +288,32 @@ describe('answers, sources and rules', () => {
     expect(text).not.toContain('Ausgeschaltet.');
     expect(text).toContain('- Kurze Regel.');
     expect(text).toContain('L'.repeat(1500));
-    expect(text).not.toContain('RRR');
-    expect(left).toEqual([{ id: 'rules', reason: 'size', count: 1 }]);
+    expect(text).toContain('R'.repeat(1900));
+    expect(left).toEqual([]);
+    expect(() => f.start({}, ['rules' as never])).toThrow('nicht weglassen');
+  });
+
+  it('blocks incomplete or sensitive rules, counts mandatory overflow and never records their words', () => {
+    const rules = Array.from({ length: 30 }, (_, at) => 'Rule ' + at + ' ' + 'x'.repeat(1200));
+    const full = composeStart([rulesPart(rules)]);
+    expect(full.parts).toMatchObject([{ id: 'rules', count: 30, version: expect.stringMatching(/^[a-f0-9]{64}$/) }]);
+    expect(JSON.stringify(full.parts)).not.toContain('Rule 29');
+    expect(full.text).toContain(rules[29]);
+    expect(full.surplus).toBeGreaterThan(0);
+    expect(() => rulesPart(['One'], 3)).toThrow('unvollständig');
+    expect(() => composeStart([rulesPart(['Keep ' + secret])])).toThrow('Projektregeln');
+  });
+
+  it('validates the preview even for a newly added or deleted rule and stamps only the surviving text', () => {
+    const parts = [rulesPart(['Green'])];
+    const preview = composeStart(parts);
+    const expected = ruleVersions(preview.parts);
+    expect(composeStart([...parts, { id: 'whiteboard', text: 'optional' }], ['whiteboard'], expected).parts).toEqual(preview.parts);
+    expect(() => composeStart([rulesPart(['Brown'])], [], expected)).toThrow('Vorschau');
+    expect(() => composeStart([], [], expected)).toThrow('Vorschau');
+    expect(() => composeStart(parts, [], ruleVersions([]))).toThrow('Vorschau');
+    const changed = composeStart([rulesPart(['Brown'])]);
+    expect(changed.parts[0]!.version).not.toEqual(preview.parts[0]!.version);
   });
 });
 
@@ -425,12 +449,11 @@ describe('room and credentials', () => {
     expect(first.counts).toEqual([0, 8, 14, 8]);
     expect(first.result.text).toContain('Left out because this task was too long: Whiteboard notes.');
     expect(first.result.left).toContainEqual({ id: 'whiteboard', reason: 'size' });
-    expect(shown(room + 600).counts).toEqual([0, 5, 14, 8]);
-    expect(shown(room + 950).counts).toEqual([0, 5, 10, 8]);
+    expect(shown(room + 450).counts).toEqual([0, 8, 10, 8]);
     const last = shown(room + 1100);
-    expect(last.counts).toEqual([0, 5, 10, 5]);
+    expect(last.counts).toEqual([0, 8, 10, 5]);
     expect(last.result.text).toContain('(3 more are not listed here.)');
-    expect(last.result.left).toContainEqual({ id: 'rules', reason: 'size', count: 3 });
+    expect(last.result.left.map(part => part.id)).not.toContain('rules');
   });
 
   it('never shortens the task itself and counts what is too much', () => {
@@ -453,7 +476,7 @@ describe('room and credentials', () => {
     const plain = f.start({ checkout, ownTask: 'o'.repeat(room - 200) });
     expect(plain.parts.find((part) => part.id === 'rules')?.count).toBe(8);
     const quotes = f.start({ checkout, ownTask: '"'.repeat(room - 200) });
-    expect(quotes.parts.map((part) => part.id)).not.toContain('rules');
+    expect(quotes.parts.map((part) => part.id)).toContain('rules');
     expect(quotes.characters).toBe(quotes.text.length);
     expect(quotes.surplus).toBeGreaterThan(START_TEXT_LIMIT / 2);
     // Half as many fit, with everything else still in place.

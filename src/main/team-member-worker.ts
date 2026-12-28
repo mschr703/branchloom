@@ -151,6 +151,7 @@ export interface TeamMemberWorkerInput {
   asked?: (words: { title: string; description: string }) => readonly CardQuestion[];
   /** Optional parts of the task the person took out for this start. */
   leaveOut?: StartPartChoice[];
+  expectedRules?: string;
   /** What went along, by name and size and only on this device. */
   onStartPackage?: (run: TeamMemberRun, receipt: StartPackageReceipt) => void;
   /** Optional local protected store for terminal-report-only recovery. */
@@ -554,7 +555,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     const partsOf = (from: TeamMemberRun) => memberStartParts({ cardId: run.cardId, title: run.cardTitle, ...memberCardText(from), decisions: input.decisions, ...(input.asked && { asked: input.asked({ title: run.cardTitle, description: memberCardText(from).description }) }), planning: planningContext, ...(repo && { repository: repo }), roleContext: input.roleContext, skills: input.skills?.part, pictures: input.pictures?.part, creations: input.creations?.part, blocks: input.blocks?.part,
       ...(input.knowledge && { knowledge: { text: input.knowledge, count: input.knowledgeSources?.length ?? 0 } }), ...(step && { step }), receive, readOnly: input.readOnly, commands, studio: studio?.place, chat: talks,
       ...(agent && { agentKind: agent.kind }), folder, seen, ...(rework && { rework }) });
-    let parts = partsOf(run), start = composeStart(parts, input.leaveOut);
+    let parts = partsOf(run), start = composeStart(parts, input.leaveOut, input.expectedRules);
     if (start.surplus) throw new Error('Member task prompt is too long.');
     if (!isAbsolute(input.worktreeBase)) throw new Error('Member worktree directory must be absolute.');
     await input.checkoutSession?.assertCurrent();
@@ -667,7 +668,8 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
       // Only the claim says what the earlier cards left. Meanwhile somebody may have corrected or deleted it.
       parts = partsOf(response.run);
       if (args) {
-        start = composeStart(parts, input.leaveOut);
+        start = composeStart(parts, input.leaveOut, input.expectedRules);
+        if (start.surplus) throw new Error('Member task prompt is too long.');
         args = launchArgs(start.text);
       }
       let context: RunContextCounts = { addedCharacters: 0 };
@@ -696,7 +698,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
           throw new Error('Team agreement changed.');
         const launch = teamAgentLaunch(current, run.cardId, false, agent?.kind === 'codex',
           counts => { context = counts; }, run.cardTitle, response.handoff);
-        start = composeStart([...parts, { id: 'team', text: launch.text }], input.leaveOut);
+        start = composeStart([...parts, { id: 'team', text: launch.text }], input.leaveOut, input.expectedRules);
         if (start.surplus) {
           startError = AGREEMENT_TOO_LONG;
           throw new Error(startError);

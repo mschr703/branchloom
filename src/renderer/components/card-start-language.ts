@@ -5,6 +5,7 @@ import { phraseBook } from '../phrase-book';
 export const startPhrases = phraseBook({
   'Der Agent bekommt: {0} · {1} Zeichen': ['The agent receives: {0} · {1} characters', 'L’agent reçoit : {0} · {1} caractères', '智能体将收到：{0} · {1} 个字符', 'Агент получит: {0} · символов: {1}'],
   'Vorschau wird gelesen…': ['Reading the preview…', 'Lecture de l’aperçu…', '正在读取预览…', 'Предпросмотр загружается…'],
+  'Fassung {0}': ['Version {0}', 'Version {0}', '版本 {0}', 'Версия {0}'],
   Auftrag: ['task', 'consignes', '任务', 'задание'],
   '{0} {0|Kriterium|Kriterien}': ['{0} {0|criterion|criteria}', '{0} {0|critère|critères}', '{0} 项标准', '{0} {0|критерий|критерия|критериев}'],
   '{0} {0|Vorgängerkarte|Vorgängerkarten}': ['{0} {0|prerequisite card|prerequisite cards}', '{0} {0|carte prérequise|cartes prérequises}', '{0} 张前置卡片', '{0} {0|предшествующая карточка|предшествующие карточки|предшествующих карточек}'],
@@ -127,9 +128,10 @@ const listed = (language: LanguagePreference, items: string[]) => new Intl.ListF
 
 export const startPreviewText = {
   part: (language: LanguagePreference, id: StartPartId) => startPhrases.text(language, names[id]),
-  row: (language: LanguagePreference, { id, count }: Pick<StartPartInfo, 'id' | 'count'>) => {
+  row: (language: LanguagePreference, { id, count, version }: Pick<StartPartInfo, 'id' | 'count' | 'version'>) => {
     const name = startPhrases.text(language, names[id]);
-    return count === undefined ? name : startPhrases.text(language, '{0} ({1})', name, count);
+    const label = count === undefined ? name : startPhrases.text(language, '{0} ({1})', name, count);
+    return version ? label + ' · ' + startPhrases.text(language, 'Fassung {0}', version.slice(0, 10)) : label;
   },
   /** What matters most in a few words. The list below names the rest. */
   short: (language: LanguagePreference, parts: readonly StartPartInfo[]) => {

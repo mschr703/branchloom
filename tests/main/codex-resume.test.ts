@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SessionRunner } from '../../src/main/cli';
+import { addStarterRules, listReviewRules, updateReviewRule } from '../../src/main/review-rules';
 import { sessionRunEvidence } from '../../src/main/session-evidence';
 import { StudioStore } from '../../src/main/store';
 
@@ -98,6 +99,26 @@ describe('explicit Codex conversation picker', () => {
       expect(mock.launches[0]?.args).toEqual(['resume', threadId, 'The usage limit has reset. Continue where you left off, in the language of this conversation.']);
       expect(mock.launches[0]?.args.join(' ')).not.toContain(card.title);
       runner.stop(next.id);
+    } finally { runner.dispose(); store.close(); }
+  });
+
+  it('stops a usage-limit continuation in both launch paths after a project rule changed on an unchanged card', async () => {
+    const { store, card, agent } = fixture();
+    const id = '01a20afb-b90e-7e43-aabe-7d0a76dc3b63';
+    let ended = false;
+    const runner = new SessionRunner(store, () => undefined, () => { ended = true; }, null, null, async () => false);
+    try {
+      addStarterRules(store, { projectId: card.projectId, rules: ['Read temperatures in Celsius.'] });
+      const first = runner.start({ cardId: card.id, agentId: agent.id, mode: 'interactive' });
+      store.linkCodexThread(first.id, id);
+      mock.launches[0]!.exit({ exitCode: 1 });
+      await vi.waitFor(() => expect(ended).toBe(true));
+      expect(() => runner.resumeCodex({ sessionId: first.id, picker: true })).toThrow('bestätigtes Gespräch');
+      const rule = listReviewRules(store, card.projectId)[0]!;
+      updateReviewRule(store, { projectId: card.projectId, id: rule.id, body: 'Read temperatures in Kelvin.' });
+      expect(() => runner.resumeCodex({ sessionId: first.id, continueTurn: true })).toThrow('geltenden Regeln');
+      expect(() => runner.start({ cardId: card.id, agentId: agent.id, mode: 'one-shot', conversation: { id } })).toThrow('geltenden Regeln');
+      expect(mock.launches).toHaveLength(1);
     } finally { runner.dispose(); store.close(); }
   });
 

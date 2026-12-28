@@ -370,13 +370,24 @@ it('hands the whole task of the card to the agent, each part once, and says afte
   expect(prompt()).not.toContain('Planned date');
   // The device keeps a list of the parts. Neither it nor the team server gets the words again.
   expect(onStartPackage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: f.run.id }), { characters: prompt().length, left: [],
-    parts: expect.arrayContaining([{ id: 'criteria', characters: expect.any(Number), count: 1 }]) });
+    parts: expect.arrayContaining([{ id: 'criteria', characters: expect.any(Number), count: 1, version: expect.any(String) }]) });
   for (const calls of [onStartPackage.mock.calls.map(([, receipt]) => receipt), ...spies.map(spy => spy.mock.calls)]) expect(JSON.stringify(calls)).not.toContain('Getränk');
+}, 30_000);
+
+it('refuses changed project rules before claiming a reservation and refuses mismatched design text', async () => {
+  const f = fixture();
+  f.run.task = { ...cardTask, design: '', rules: { entries: ['New instruction'], total: 1 } };
+  await expect(runTeamMemberWorker({ ...f.input, remote: f.remote, expectedRules: '[]' })).rejects.toThrow('Vorschau');
+  expect(f.calls).not.toContain('claim');
+  const g = fixture();
+  g.run.task = cardTask;
+  await expect(runTeamMemberWorker({ ...g.input, remote: g.remote })).rejects.toThrow('Designregeln');
+  expect(g.calls).not.toContain('claim');
 }, 30_000);
 
 it('leaves out what the person took out for this start', async () => {
   const f = fixture(), prompt = keepPrompt(f.root), onStartPackage = vi.fn();
-  Object.assign(f.run, { task: cardTask });
+  Object.assign(f.run, { task: { ...cardTask, design: '' } });
   await runTeamMemberWorker({ ...f.input, remote: f.remote, leaveOut: ['split'], onStartPackage });
   expect(prompt()).not.toContain('Münzen einwerfen');
   expect(prompt()).toContain('Neben jedem Getränk');
@@ -388,10 +399,10 @@ it('leaves out what the person took out for this start', async () => {
 
 it('starts nothing when the criteria changed between reservation and claim', async () => {
   const f = fixture();
-  f.run.task = cardTask;
+  f.run.task = { ...cardTask, design: '' };
   const remote = { ...f.remote, async claimMemberRun() {
     f.calls.push('claim');
-    return { run: { ...f.run, state: 'dispatching' as const, task: { ...cardTask, criteria: ['Etwas anderes.'] } }, claimed: true };
+    return { run: { ...f.run, state: 'dispatching' as const, task: { ...cardTask, design: '', criteria: ['Etwas anderes.'] } }, claimed: true };
   } };
   await expect(runTeamMemberWorker({ ...f.input, remote })).rejects.toThrow('changed between reservation and claim');
   expect(f.calls).not.toContain('running');
@@ -400,7 +411,7 @@ it('starts nothing when the criteria changed between reservation and claim', asy
 it('lets the parts of the larger card give way before a team agreement stops the start', async () => {
   const f = coordinatedFixture(), prompt = keepPrompt(f.root), onStartPackage = vi.fn();
   f.group.agreement = 'y'.repeat(600);
-  Object.assign(f.run, { task: { ...cardTask, larger: { title: 'Automat bauen', parts: Array.from({ length: 5 }, (_, index) => `${index} ${'p'.repeat(90)}`) } } });
+  Object.assign(f.run, { task: { ...cardTask, design: '', larger: { title: 'Automat bauen', parts: Array.from({ length: 5 }, (_, index) => `${index} ${'p'.repeat(90)}`) } } });
   const length = async (cardBrief: string) => {
     f.run.cardBrief = cardBrief;
     const result = await runTeamMemberWorker({ ...f.input, remote: f.remote, onStartPackage });

@@ -10,6 +10,8 @@ import { addCardContextReference } from '../../src/main/card-context';
 import { cardConversation, sendCardMessage } from '../../src/main/card-conversation';
 import { AgentCardMetadataBridge } from '../../src/main/agent-card-metadata-bridge';
 import { SessionRunner, type CardStart } from '../../src/main/cli';
+import { addStarterRules } from '../../src/main/review-rules';
+import { ruleVersions } from '../../src/shared/start-package';
 import { localRunEvidence } from '../../src/main/local-session-report';
 import { phaseWaits, setPhaseRules } from '../../src/main/phase-rules';
 import { approvePhaseStart } from '../../src/main/phase-start';
@@ -67,7 +69,7 @@ function fixture() {
     expect(delivered()).toEqual(previews);
     return delivered();
   };
-  return { root, repo, store, project, columns, card, codex, second, runner, inputs, delivered, settled, useEngine: (next: WorkflowEngine) => { engine = next; return next; } };
+  return { root, repo, store, project, columns, card, codex, second, runner, originalStart: start, inputs, delivered, settled, useEngine: (next: WorkflowEngine) => { engine = next; return next; } };
 }
 
 const everything = ['Task: Erntetag am Beet anzeigen', 'Jedes Beet zeigt den Tag der nächsten Ernte.', '1. Der Erntetag steht an jedem Beet.', '- plan.md'];
@@ -95,6 +97,22 @@ async function finishedBefore(f: ReturnType<typeof fixture>) {
 const reported = (text: string) => text.split('  New: Beds know their day.\n  Use: harvestDay(bed)').length - 1;
 
 describe('one text for every way to start a card', () => {
+  it('refuses a changed rule after preview, then delivers and records the exact new version', async () => {
+    const f = fixture();
+    const input = { cardId: f.card.id, agentId: f.codex.id, mode: 'one-shot' as const, directCardStart: true };
+    const previous = ruleVersions(f.runner.previewStart(input).parts);
+    addStarterRules(f.store, { projectId: f.project.id, rules: ['Fresh harvests only.'] });
+    expect(() => f.originalStart({ ...input, expectedRules: previous })).toThrow('Vorschau');
+    expect(f.delivered()).toEqual([]);
+    const current = f.runner.previewStart(input);
+    const session = f.runner.start({ ...input, expectedRules: ruleVersions(current.parts) });
+    expect((await f.settled(1))[0]!).toContain('Fresh harvests only.');
+    const saved = sessionRunEvidence(f.store, { projectId: f.project.id, sessionId: session.id }).startPackage!;
+    expect(saved.parts).toEqual(current.parts);
+    expect(saved.parts.find(item => item.id === 'rules')?.version).toMatch(/^[a-f0-9]{64}$/);
+    expect(JSON.stringify(saved)).not.toContain('Fresh harvests only.');
+  }, 40_000);
+
   it('card window: whole package, and with a task of their own still the title', async () => {
     const f = fixture();
     const window = { cardId: f.card.id, agentId: f.codex.id, mode: 'one-shot' as const, directCardStart: true };

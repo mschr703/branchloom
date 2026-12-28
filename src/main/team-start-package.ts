@@ -98,7 +98,8 @@ export function memberCardText({ cardBrief, task }: { cardBrief: string; task?: 
   if (!task) return { description: cardBrief };
   const rules = task.design && `\n\n${task.design}`;
   if (rules && cardBrief.endsWith(rules)) return { description: cardBrief.slice(0, -rules.length), task };
-  return { description: cardBrief, task: { ...task, design: '' } };
+  if (rules) throw new Error('Die Designregeln stimmen nicht mit dem Auftrag überein. Lade die Karte neu.');
+  return { description: cardBrief, task };
 }
 
 /** The same words as for a card on this device. The preview and the start both come through here. */

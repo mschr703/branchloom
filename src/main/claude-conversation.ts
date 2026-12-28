@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import type { StartPartId } from '../shared/start-package';
+import type { StartPartId, StartPartInfo, StartPartLeft } from '../shared/start-package';
 import { composeStart, type StartPart } from './start-package';
 import type { StudioStore } from './store';
 
@@ -21,6 +21,26 @@ const revocable: readonly StartPartId[] = ['area', 'description', 'criteria', 'n
 
 type Told = Partial<Record<StartPartId, string>>;
 const print = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 24);
+
+/** A continuation without a fresh task inherits only the rules of this card's own thread.
+ * A later message may have sent just a delta. In that case told_json carries the effective text stamps. */
+export function assertConversationRules(store: StudioStore, cardId: string, from: { threadId?: string | null; sessionId?: string },
+  current: readonly StartPart[]): void {
+  const prior = store.db.prepare(`SELECT p.parts_json AS parts, p.left_json AS omitted, p.told_json AS told
+    FROM session_start_packages p JOIN sessions s ON s.id = p.session_id
+    WHERE s.card_id = ? AND (s.codex_thread_id = ? OR s.id = ?) ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1`)
+    .get(cardId, from.threadId ?? null, from.sessionId ?? null) as { parts: string; omitted: string; told: string | null } | undefined;
+  const sent = prior ? JSON.parse(prior.parts) as StartPartInfo[] : [];
+  const left = prior ? JSON.parse(prior.omitted) as StartPartLeft[] : [];
+  const told = prior?.told ? JSON.parse(prior.told) as Told : undefined;
+  for (const id of ['rules', 'design'] as const) {
+    const part = current.find(item => item.id === id);
+    const previous = sent.find(item => item.id === id);
+    const stamp = previous?.version?.slice(0, 24) ?? told?.[id];
+    if (left.some(item => item.id === id) || (previous && !stamp) || stamp !== (part ? print(part.text) : undefined))
+      throw new Error('Die geltenden Regeln passen nicht mehr zum Gespräch. Prüfe den Auftrag und starte einen neuen Lauf.');
+  }
+}
 
 /** Title and description stand here as they are saved. A start leaves them out where the person repeats them. */
 function lastingParts(store: StudioStore, cardId: string, drafts: readonly StartPart[]): StartPart[] {

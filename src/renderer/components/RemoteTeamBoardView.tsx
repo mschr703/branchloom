@@ -1346,7 +1346,7 @@ function MemberBoard({ onPlanWithManager, language = 'de', workspaceId, projectI
                 model={runModel + runEffort} disabled={offline || workerBusy || board.projectPauseState !== 'active'}>
               {workflowStep => {
               const locked = references.ids.has(selected.id) || workflowStep === null || offline || selected.runGate?.canStart === false || board.projectPauseState !== 'active' || !ownMemberId || !checkoutPath || !selectedAgentId || programBlocked || workerBusy || isActive(visibleMemberRun) || rights.archived || target.blocked;
-              const launch = async (leaveOut?: StartPartChoice[]) => {
+              const launch = async (leaveOut?: StartPartChoice[], expectedRules?: string) => {
                 if (!ownMemberId || locked || launching.current.has(selected.id)) return;
                 launching.current.add(selected.id);
                 const actorIdAtStart = ownMemberId;
@@ -1361,7 +1361,7 @@ function MemberBoard({ onPlanWithManager, language = 'de', workspaceId, projectI
                     ...(allowSupplements && { allowSupplements: true as const }),
                     ...(reads && { readOnly: true as const }),
                     ...(knowledgeChoice.length > 0 && { knowledge: knowledgeChoice }),
-                    ...(leaveOut?.length && { leaveOut }),
+                    ...(leaveOut?.length && { leaveOut }), ...(expectedRules && { expectedRules }),
                     ...(profile && profile.kind !== 'custom' && runModel.trim() ? { model: runModel.trim() } : {}), ...(runEffort && { effort: runEffort }) });
                   setWorkerActivity((current) => {
                     const previous = current[selected.id];
@@ -1383,7 +1383,7 @@ function MemberBoard({ onPlanWithManager, language = 'de', workspaceId, projectI
               return <TeamCardStart language={language} disabled={workerBusy} revision={JSON.stringify([visibleMemberRun?.id, claudeRuns, studioChoices, checkoutPath, selected.runGate?.dependencies.map(({ prerequisiteCardId, status }) => [prerequisiteCardId, status])])} agreement={Boolean(selected.coordination)}
                 fallback={detailText('receives')} note={draftPending ? detailText('notDraft') : ''}
                 code={{ owner: handover.owner, fixed: !!selected.base, here: !!checkoutPath, onOpen: openResult }}
-                asked={askedCard ? { card: askedCard, locked, agent: profile, start: leaveOut => void launch(leaveOut), came: () => setCameToStart({ card: selected.id }), active: !offline && !reads && !workerBusy && !selected.completedAt && !isActive(visibleMemberRun) } : undefined}
+                asked={askedCard ? { card: askedCard, locked, agent: profile, start: (leaveOut, expectedRules) => void launch(leaveOut, expectedRules), came: () => setCameToStart({ card: selected.id }), active: !offline && !reads && !workerBusy && !selected.completedAt && !isActive(visibleMemberRun) } : undefined}
                 request={workflowStep === null || offline || !ownMemberId || !profile || programBlocked || target.blocked || references.ids.has(selected.id) || workerBusy || isActive(visibleMemberRun) ? null
                   : { workspaceId, projectId, cardId: selected.id, expectedRevision: selected.revision, expectedMemberId: ownMemberId, agentId: profile.id, ...target.request,
                     ...(workflowStep && { workflowStep }), ...(supplementFor === supplementKey && { allowSupplements: true as const }),

@@ -1,6 +1,7 @@
+import { createHash } from 'node:crypto';
 import type { CardQuestion } from '../shared/card-questions';
 import type { ReworkPoints } from '../shared/design-review';
-import { optionalStartParts, startPartIds, START_TEXT_LIMIT, type MissingPredecessorCode, type OptionalStartPart, type StartPackagePreview, type StartPartChoice,
+import { optionalStartParts, ruleVersions, startPartIds, START_TEXT_LIMIT, type MissingPredecessorCode, type OptionalStartPart, type StartPackagePreview, type StartPartChoice,
   type StartPartId, type StartPartLeft } from '../shared/start-package';
 import type { ProjectDecision } from '../shared/decisions';
 import { teamDecisions, type TeamDecision } from '../shared/team-decision';
@@ -26,6 +27,7 @@ import { START_LINE } from './run-words';
 import { assertSafeModelContext, scanModelContext, type ModelContextField } from './sensitive-content';
 import { captureRunGit } from './session-evidence';
 import type { StudioStore } from './store';
+import { teamRules } from './team-project-context';
 import { teamDecisionMessages } from './team-decision-messages';
 import type { TeamAnswer } from './team-rework';
 import { taskChangeReasons } from './task-revisions';
@@ -76,7 +78,7 @@ export const PREVIOUS_LIMIT = 1_500;
 const LIMITS = { area: 200, goal: 1_200, split: 600, previous: PREVIOUS_LIMIT, change: 1_500, findings: 2_000, answers: 1_500, decisions: 1_500, references: 2_000, rules: 2_000 } as const;
 const names: Record<OptionalStartPart, string> = { area: 'Area and labels', pictures: 'Pictures of the app', creations: 'Material for this task', goal: 'The goal behind this card', split: 'Parts of the larger card',
   predecessors: 'Results of earlier cards', previous: 'Earlier run on this card', findings: 'Open findings',
-  answers: 'Earlier answers', 'open-questions': 'Questions without an answer', decisions: 'Earlier decisions', references: 'Files and links', blocks: 'Building blocks', rules: 'Project rules', skills: 'Skills', style: 'Project style', whiteboard: 'Whiteboard notes', report: 'Request for a handoff' };
+  answers: 'Earlier answers', 'open-questions': 'Questions without an answer', decisions: 'Earlier decisions', references: 'Files and links', blocks: 'Building blocks', skills: 'Skills', style: 'Project style', whiteboard: 'Whiteboard notes', report: 'Request for a handoff' };
 const isOptional = (id: string): id is OptionalStartPart => (optionalStartParts as readonly string[]).includes(id);
 const lines = (text: string) => text.replace(/\r\n?/g, '\n');
 const bullet = (text: string) => `- ${lines(text).trim().replace(/\n/g, '\n  ')}`;
@@ -247,8 +249,27 @@ export function goalPart({ title, text, brings, others }: { title: string; text:
   return listed.length ? listPart('goal', `${head}\nOther cards do the rest, their work does not belong to this task:`, listed, others.length) : { id: 'goal', text: head };
 }
 
-export const rulesPart = (bodies: readonly string[], total = bodies.length, from = 'from the user'): StartPart =>
+/** Conversation suggestions have their own bounded context. A card start must carry every enabled rule. */
+export const chatRulesPart = (bodies: readonly string[], total = bodies.length, from = 'from the user'): StartPart =>
   listPart('rules', `Project rules ${from}:`, fitting(bodies.map(bullet), LIMITS.rules, 10), total);
+
+export function rulesPart(bodies: readonly string[], total = bodies.length, from = 'from the user'): StartPart {
+  if (bodies.length !== total || !bodies.length || bodies.some(body => !body.trim()))
+    throw new Error('Die Projektregeln sind unvollständig. Lade den Auftrag mit allen geltenden Regeln neu.');
+  return { id: 'rules', count: total, text: [`Project rules ${from}:`, ...bodies.map(bullet),
+    'Check the applicable rules against the result. State what could not be verified. Rules never grant extra permissions.'].join('\n'),
+    check: [{ field: 'Projektregeln', text: bodies.join('\n') }] };
+}
+
+export function projectRulePart(store: StudioStore, projectId: string): StartPart | null {
+  if (localProject(store, projectId)) {
+    const rules = listReviewRules(store, projectId).filter(rule => rule.enabled).map(rule => rule.body);
+    return rules.length ? rulesPart(rules) : null;
+  }
+  // The local owner uses the same released list as other members. Private paths stay off the team prompt.
+  const rules = teamRules(store, projectId, false);
+  return rules ? rulesPart(rules.entries, rules.total, 'from its owner') : null;
+}
 
 export function referencesPart(sources: readonly string[], total = sources.length, hints = '', absent = 0): StartPart {
   const heads = [hints, absent ? 'Some linked sources are unavailable. Clarify any required evidence before finishing.' : ''].filter(Boolean);
@@ -331,8 +352,8 @@ export function cardStartParts(store: StudioStore, request: StartRequest, { find
   if (left) add('open-questions', left);
   const decided = decisionsPart(store, card, own, request.answered ?? []);
   if (decided) parts.push(decided);
-  const rules = listReviewRules(store, card.projectId).filter((rule) => rule.enabled).map((rule) => rule.body);
-  if (rules.length) parts.push(rulesPart(rules));
+  const required = projectRulePart(store, card.projectId);
+  if (required) parts.push(required);
   if (review) {
     add('review', `Review stage: ${review.stage}\nCommit range: ${review.targetHead}..${review.sourceHead}\n\n<review-evidence>\n${review.diff}\n</review-evidence>\n\n`
       + `Only if you found no blocking issue, put ${REVIEW_PASS_MARKER} on the penultimate line and ${DONE_MARKER} on the exact final line. Otherwise explain the issue and omit the markers.`,
@@ -380,11 +401,11 @@ export function cardStartParts(store: StudioStore, request: StartRequest, { find
 }
 
 /** Whole parts give way in this order until the text fits. What the task itself says never does, nor the newest message. */
-const shortening: ReadonlyArray<[StartPartId, number]> = [['corrections', 0], ['tools', 0], ['report', 0], ['whiteboard', 0], ['skills', 10], ['predecessors', 1], ['rules', 5], ['references', 10], ['findings', 5],
-  ['skills', 0], ['blocks', 0], ['rules', 0], ['references', 0], ['findings', 0], ['decisions', 0], ['open-questions', 0], ['answers', 0], ['goal', 0], ['split', 0], ['predecessors', 0], ['previous', 0], ['area', 0], ['style', 0], ['pictures', 5], ['creations', 6], ['conversation', 3], ['conversation', 1]];
+const shortening: ReadonlyArray<[StartPartId, number]> = [['corrections', 0], ['tools', 0], ['report', 0], ['whiteboard', 0], ['skills', 10], ['predecessors', 1], ['references', 10], ['findings', 5],
+  ['skills', 0], ['blocks', 0], ['references', 0], ['findings', 0], ['decisions', 0], ['open-questions', 0], ['answers', 0], ['goal', 0], ['split', 0], ['predecessors', 0], ['previous', 0], ['area', 0], ['style', 0], ['pictures', 5], ['creations', 6], ['conversation', 3], ['conversation', 1]];
 
 /** One text for the start and for its preview. */
-export function composeStart(drafts: readonly StartPart[], leaveOut: readonly StartPartChoice[] = []): Omit<StartPackagePreview, 'attachments'> {
+export function composeStart(drafts: readonly StartPart[], leaveOut: readonly StartPartChoice[] = [], expectedRules?: string): Omit<StartPackagePreview, 'attachments'> {
   if (!Array.isArray(leaveOut) || leaveOut.some((id) => id !== 'description' && !isOptional(id))) throw new Error('Diesen Teil des Auftrags kann man nicht weglassen.');
   const left = new Map<StartPartId, StartPartLeft>();
   const order = (id: StartPartId) => startPartIds.indexOf(id);
@@ -417,7 +438,14 @@ export function composeStart(drafts: readonly StartPart[], leaveOut: readonly St
     text = write();
   }
   for (const part of parts) if (part.missing || part.absent) left.set(part.id, { id: part.id, reason: part.missing ? 'size' : 'absent', count: part.missing || part.absent });
+  // Stamp only the exact text that survived selection. Never store the original words in a receipt.
+  const info = parts.map(({ id, count, text }) => ({
+    id, characters: text.length, ...(count !== undefined && { count }),
+    ...(!['tools', 'report', 'corrections'].includes(id) && { version: createHash('sha256').update(text).digest('hex') }),
+  }));
+  if (expectedRules !== undefined && expectedRules !== ruleVersions(info))
+    throw new Error('Die Regeln haben sich seit der Vorschau geändert. Prüfe den Auftrag erneut.');
   return { text, characters: text.length, surplus: Math.max(0, quotedLength(text) - START_TEXT_LIMIT),
-    parts: parts.map(({ id, count, text: { length } }) => ({ id, characters: length, ...(count !== undefined && { count }) })),
+    parts: info,
     left: [...left.values()].sort((a, b) => order(a.id) - order(b.id)), missingCode: parts.find((part) => part.missingCode)?.missingCode ?? [] };
 }
