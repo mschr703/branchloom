@@ -13,6 +13,8 @@ export interface BoardExchange {
 }
 export interface BoardTalk {
   exchanges: BoardExchange[]; message: string; busy: boolean; error: string;
+  /** The next request belongs to this conversation, including after the chat is reopened. */
+  planning: boolean;
   /** An answer came while the conversation was closed. */
   unseen: boolean;
   /** Who answered last. */
@@ -20,7 +22,7 @@ export interface BoardTalk {
 }
 export const KEPT_EXCHANGES = 20;
 /** One conversation for each project and person. It goes along through all levels. */
-export const boardTalks = talkStore<BoardTalk>({ exchanges: [], message: '', busy: false, error: '', unseen: false });
+export const boardTalks = talkStore<BoardTalk>({ exchanges: [], message: '', busy: false, error: '', unseen: false, planning: false });
 
 /** The last turns as the agent gets them again. `plan` is the wording for a question without text. */
 export function talkHistory(exchanges: readonly BoardExchange[], plan: string): WhiteboardTalkTurn[] {

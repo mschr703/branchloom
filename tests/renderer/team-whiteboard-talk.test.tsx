@@ -115,17 +115,57 @@ const plan = () => {
 };
 
 describe('talking with an agent about the shared whiteboard', () => {
+  it('switches modes with the same member, canvas selection, question and history without sharing anything', async () => {
+    const { ids, choose, button, press, chat, asked, sent, find, type, field, say, show } = await open();
+    expect(find('.wb-talk-buttons')!.querySelectorAll('button')).toHaveLength(1);
+    await choose(ids.town, ids.machine);
+    await press(button('Whiteboard-Chat'));
+    expect(button('Besprechen', chat()!)!.getAttribute('aria-pressed')).toBe('true');
+    expect(chat()!.querySelector('.wb-source-scope')!.textContent).toContain('gemeinsamen Boxen');
+    await say('Wo fehlt etwas?');
+    expect(asked[0]).not.toHaveProperty('plan');
+    await type('Kasse prüfen');
+    await press(button('Planen', chat()!));
+    expect(asked).toHaveLength(1);
+    expect(find('.team-wb-inspector')).not.toBeNull();
+    expect(field().value).toBe('Kasse prüfen');
+    expect(chat()!.querySelector('.wb-talk-hint')!.textContent).toContain('offener Kanban-Karten');
+    expect(chat()!.querySelector('.wb-source-scope')!.textContent).toContain('letzten drei Fragen');
+    await press(button('Plan vorschlagen', chat()!));
+    expect(asked[1]).toMatchObject({ managerKey: 'manager-key', expectedMemberId: 'me', question: 'Kasse prüfen', plan: true,
+      history: [{ role: 'user', text: 'Wo fehlt etwas?' }, { role: 'assistant', text: 'Gut.' }] });
+    await press(button('Besprechen', chat()!));
+    await say('Und jetzt?');
+    expect(asked[2]).not.toHaveProperty('plan');
+    expect(asked[2]?.history).toHaveLength(4);
+    await press(button('Planen', chat()!));
+    await type('Privater Wunsch');
+    await press(button('Gespräch schließen'));
+    await press(button('Whiteboard-Chat'));
+    expect(button('Planen', chat()!)!.getAttribute('aria-pressed')).toBe('true');
+    expect(field().value).toBe('Privater Wunsch');
+    await show('board');
+    await show('whiteboard', 'other');
+    await press(button('Whiteboard-Chat'));
+    expect(button('Besprechen', chat()!)!.getAttribute('aria-pressed')).toBe('true');
+    expect(field().value).toBe('');
+    expect(chat()!.textContent).not.toContain('Kasse prüfen');
+    expect(asked).toHaveLength(3);
+    expect(sent).toEqual([]);
+  });
+
   it('asks the manager of the project, saves the whole plan in one step and takes it back in one step', async () => {
     const { projectId, button, press, chat, asked, answers, find, drawn, sent, titles, whiteboardManager, workflowAgentSettings } = await open(), till = plan();
     answers(async () => said('Es fehlt die Kasse.', { proposal: till.changes }));
-    await press(button('Durchplanen'));
+    await press(button('Whiteboard-Chat'));
+    await press(button('Planen', chat()!));
     // Nothing is sent before the member has seen who answers.
     expect(asked).toEqual([]);
     expect(whiteboardManager).toHaveBeenCalledWith({ workspaceId: 'w', projectId, memberId: 'me' });
     expect(workflowAgentSettings).not.toHaveBeenCalled();
     expect(chat()!.querySelector('.wb-recipient')!.textContent).toMatch(/Empfänger · Projektleitung.*team-model/);
     expect(chat()!.textContent).toContain('Das Gespräch siehst nur du');
-    await press(button('Durchplanen', chat()!));
+    await press(button('Plan vorschlagen', chat()!));
     expect(asked).toEqual([{ workspaceId: 'w', projectId, expectedMemberId: 'me', boardId: null, question: '', plan: true, history: [], managerKey: 'manager-key' }]);
     // The canvas shows it at once, the tile already with what will be inside.
     expect(drawn()).toContain(till.id);
@@ -156,7 +196,7 @@ describe('talking with an agent about the shared whiteboard', () => {
 
   it('asks the own agent without a manager, and takes a conversation to another one only on request', async () => {
     const { button, press, chat, say, field, asked, answers, workflowAgentSettings } = await open({ managed: false });
-    await press(button('Mit Agent reden'));
+    await press(button('Whiteboard-Chat'));
     expect(workflowAgentSettings).toHaveBeenCalledWith('private');
     await say('Was fehlt?');
     expect(asked.at(-1)).toMatchObject({ question: 'Was fehlt?', recipientKey: 'planner-key' });
@@ -181,7 +221,7 @@ describe('talking with an agent about the shared whiteboard', () => {
 
   it('keeps the proposal with its whiteboard and leaves a selection of several boxes alone', async () => {
     const { ids, button, press, chat, say, asked, answers, drawn, find, choose, path } = await open(), till = plan();
-    await press(button('Mit Agent reden'));
+    await press(button('Whiteboard-Chat'));
     await choose(ids.town, ids.machine);
     answers(async () => said('So vielleicht.', { proposal: till.changes }));
     await say('Was fehlt?');
@@ -214,7 +254,7 @@ describe('talking with an agent about the shared whiteboard', () => {
     const { button, press, chat, say, answers, show, find, drawn } = await open(), till = plan();
     let finish = (_reply: WhiteboardTalkReply) => {};
     answers(() => new Promise(resolve => { finish = resolve; }));
-    await press(button('Mit Agent reden'));
+    await press(button('Whiteboard-Chat'));
     await say('Was fehlt?');
     await press(button('Gespräch schließen'));
     await show('board');
@@ -229,19 +269,19 @@ describe('talking with an agent about the shared whiteboard', () => {
     await press(button('Gespräch schließen'));
     await press(button('Verwerfen', find('.team-wb-inspector')!));
     expect(drawn()).not.toContain(till.id);
-    await press(button('Mit Agent reden'));
+    await press(button('Whiteboard-Chat'));
     expect(button('Vorschlag ansehen', chat()!)).toBeUndefined();
     // Another account on the same computer sees nothing of it.
     await show('board');
     await show('whiteboard', 'other');
-    await press(await vi.waitFor(() => { const found = button('Mit Agent reden'); expect(found).toBeDefined(); return found; }));
+    await press(await vi.waitFor(() => { const found = button('Whiteboard-Chat'); expect(found).toBeDefined(); return found; }));
     expect(chat()!.textContent).not.toContain('Die Kasse.');
   });
 
   it('asks and saves nothing without a connection, and says when a change has not arrived', async () => {
     const { button, press, chat, say, type, emit, answers, asked, sent, lost, find } = await open(), till = plan();
     answers(async () => said('So.', { proposal: till.changes }));
-    await press(button('Mit Agent reden'));
+    await press(button('Whiteboard-Chat'));
     await say('Was fehlt?');
     await emit({ type: 'error', message: 'offline' });
     expect(button('Übernehmen · 3', chat()!)!.disabled).toBe(true);
@@ -261,7 +301,7 @@ describe('talking with an agent about the shared whiteboard', () => {
     let older = false;
     const { button, press, chat, say, answers, lost, emit, find, board } = await open({ shown: ({ boardSetsEnabled, ...rest }) => older ? rest : { ...rest, boardSetsEnabled } });
     answers(async () => said('So.', { proposal: plan().changes }));
-    await press(button('Mit Agent reden'));
+    await press(button('Whiteboard-Chat'));
     await say('Was fehlt?');
     lost.now = true;
     await press(button('Übernehmen · 3', chat()!));
@@ -276,7 +316,7 @@ describe('talking with an agent about the shared whiteboard', () => {
   it('answers somebody who only reads', async () => {
     const { ids, button, press, chat, say, answers, asked, find } = await open({ extra: { canEdit: false } });
     answers(async () => said('In der Stadt.', { cited: [{ id: ids.slot, title: 'Einwurf' }], withheld: 1 }));
-    await press(button('Mit Agent reden'));
+    await press(button('Whiteboard-Chat'));
     await say('Wo steht er?');
     expect(asked).toHaveLength(1);
     expect(chat()!.textContent).toContain('nur auf diesem Gerät liegt: 1');

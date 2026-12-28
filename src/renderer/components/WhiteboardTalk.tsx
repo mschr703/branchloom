@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowUp, Bot, MessageCircle } from 'lucide-react';
 import { MAX_TALK_QUESTION, type WhiteboardTalkInput, type WhiteboardTalkReply } from '../../shared/whiteboard-talk';
 import { failureText } from '../failure-text';
@@ -34,11 +34,9 @@ export function useWhiteboardTalk({ scope, boardId, where, board, titleOf, look,
 }) {
   const t = useWhiteboardTalkText();
   const chat = useSelectionChat();
-  const talk = boardTalks.use(scope), { exchanges, message, busy, unseen } = talk;
+  const talk = boardTalks.use(scope), { exchanges, message, busy, unseen, planning } = talk;
   const change = (patch: Partial<typeof talk>) => boardTalks.change(scope, patch);
   const review = useWhiteboardProposal([scope, 'talk', boardId ?? ''].join('|'), board, titleOf, look, drawAreas);
-  /** Opened to plan, an empty field is enough. */
-  const [planning, setPlanning] = useState(false);
   const proposal = openProposal(exchanges);
   const [wanted, setWanted] = useState<BoardExchange>();
   useEffect(() => {
@@ -48,22 +46,20 @@ export function useWhiteboardTalk({ scope, boardId, where, board, titleOf, look,
   }, [wanted, boardId]);
   useLayoutEffect(() => { if (unseen && chat.active) change({ unseen: false }); }, [unseen, chat.active]);
 
-  async function ask(plan: boolean) {
+  async function ask() {
     const question = message.trim();
-    if (busy || !send || (!plan && !question)) return;
-    const exchange: BoardExchange = { question, boardId, where, ...(plan && { plan: true }) };
+    if (busy || boardTalks.get(scope)?.busy || !send || (!planning && !question)) return;
+    const exchange: BoardExchange = { question, boardId, where, ...(planning && { plan: true }) };
     change({ exchanges: [...exchanges, exchange].slice(-KEPT_EXCHANGES), message: '', busy: true, error: '' });
-    setPlanning(false);
     // Meanwhile an earlier proposal may have been settled, so this one takes its place in what is there now.
     const before = () => (boardTalks.get(scope)?.exchanges ?? []).slice(0, -1);
     try {
-      const reply = await send({ boardId, question, history: talkHistory(exchanges, t.plan), ...(plan && { plan: true }), ...(review.chosen.length && { proposal: review.chosen }) });
+      const reply = await send({ boardId, question, history: talkHistory(exchanges, t.plan), ...(planning && { plan: true }), ...(review.chosen.length && { proposal: review.chosen }) });
       change({ exchanges: [...before(), { ...exchange, reply }], busy: false, unseen: true });
     } catch (reason) {
       const failure = failureText(reason);
       // The question goes back into the field, so that it can be sent again.
       change({ exchanges: before(), message: question, busy: false, error: refused(failure) ?? failure });
-      setPlanning(plan);
     }
   }
   const settle = (settled: BoardExchange['settled']) => {
@@ -71,18 +67,17 @@ export function useWhiteboardTalk({ scope, boardId, where, board, titleOf, look,
     change({ exchanges: exchanges.map(item => item === proposal ? { ...item, settled } : item) });
   };
   return {
-    talk, change, chat, proposal, planning, ready: !!send, ask,
+    talk, change, chat, proposal, ready: !!send, ask,
     /** Saved, and not taken back since. */
     applies: ({ settled, reply }: BoardExchange) => settled === 'applied' && !!reply && stillThere(reply.proposal, board),
     review: { ...review, discard: () => settle('discarded') }, applied: () => settle('applied'),
-    open(plan: boolean) { setPlanning(plan); chat.open(); },
     /** A proposal belongs to the whiteboard it was made for. */
     show(next = proposal) {
       if (!next) return;
       if (next.boardId !== boardId) goTo(next.boardId);
       setWanted(next);
     },
-    restart() { review.discard(); change({ exchanges: [], error: '' }); },
+    restart() { review.discard(); change({ exchanges: [], error: '', planning: false }); },
   };
 }
 type Talk = ReturnType<typeof useWhiteboardTalk>;
@@ -109,14 +104,13 @@ export function useArrivingProposal({ talk, review, show }: Talk, free: boolean,
   }, [last?.reply]);
 }
 
-/** Both ways to the agent, always with their name. In the open conversation the first one stands at the field. */
-export function WhiteboardTalkButtons({ talk: { talk, chat, open }, disabled }: { talk: Talk; disabled: boolean }) {
+/** Discussion and planning share this private thread. Only submitting the form contacts the agent. */
+export function WhiteboardTalkButtons({ talk: { talk, chat }, disabled }: { talk: Talk; disabled: boolean }) {
   const t = useWhiteboardTalkText();
   if (!chat.hosted) return null;
   return <div className="wb-talk-buttons">
-    {!chat.active && <button type="button" className="secondary-button" data-wb-talk="plan" title={t.planHint} disabled={disabled || talk.busy} onClick={() => open(true)}>
-      <Bot size={16} aria-hidden="true" />{t.plan}</button>}
-    <button type="button" className={'secondary-button' + (talk.unseen ? ' is-new' : '')} data-wb-talk="ask" aria-expanded={chat.active} disabled={disabled && !chat.active} onClick={() => { if (chat.active) chat.finish(); else open(false); }}>
+    <button type="button" className={'secondary-button' + (talk.unseen ? ' is-new' : '')} data-wb-talk="ask" title={chat.active ? t.close : t.title}
+      aria-expanded={chat.active} disabled={disabled && !chat.active} onClick={chat.active ? chat.finish : chat.open}>
       <MessageCircle size={16} aria-hidden="true" />{talk.busy && !chat.active ? t.answering : talk.unseen ? t.unseen : t.talk}</button>
   </div>;
 }
@@ -130,18 +124,17 @@ export function WhiteboardTalk({ talk: state, where, team, free, saving, blocked
 }) {
   const t = useWhiteboardTalkText(), tx = useWorkspaceText(), language = useUiLanguage();
   const proposalText = useProposalText();
-  const { talk: { exchanges, message, busy, error }, change, chat, review, proposal, planning, ready, ask } = state;
-  const thread = useRef<HTMLOListElement>(null), field = useRef<HTMLTextAreaElement>(null), told = team ? t.team : t.own;
+  const { talk: { exchanges, message, busy, error, planning }, change, chat, review, proposal, ready, ask } = state;
+  const thread = useRef<HTMLOListElement>(null), hint = useId(), told = team ? t.team : t.own;
   const last = exchanges.at(-1);
   useLayoutEffect(() => {
     // An answer begins where the person is reading. While it is on its way, the question stays in sight.
     const page = thread.current?.parentElement, item = thread.current?.lastElementChild;
     if (page && item) page.scrollTop += item.getBoundingClientRect().top - page.getBoundingClientRect().top - 10;
   }, [exchanges.length, last?.reply, chat.active]);
-  useLayoutEffect(() => { if (planning) field.current?.focus({ preventScroll: true }); }, [planning]);
-  const blocked = busy || !ready || saving;
+  const blocked = busy || !ready || saving || (!planning && !message.trim());
   return <WhiteboardChatFrame chat={chat} label={t.title} close={t.close} onClose={() => document.querySelector<HTMLElement>('[data-wb-talk="ask"]')?.focus()}
-    context={<><strong className="wb-talk-where">{where}</strong>
+    context={<><strong className="wb-talk-where" title={where}>{where}</strong>
       {exchanges.length > 0 && !busy && <button type="button" className="text-button wb-talk-restart" onClick={state.restart}>{t.restart}</button>}</>}>
     <div className="wb-talk"><div className="wb-talk-scroll">
       {exchanges.length ? <ol className="wb-talk-thread" ref={thread} aria-label={t.title}>{exchanges.map((item, i) => <li key={i}>
@@ -157,20 +150,28 @@ export function WhiteboardTalk({ talk: state, where, team, free, saving, blocked
       </div>
       <div className="wb-talk-composer">
         {error && <p className="wb-impact-error" role="alert">{shownFailure(language, error)}</p>}
-        <form className="ideas-ask" onSubmit={event => { event.preventDefault(); void ask(planning); }}>
-          <textarea ref={field} rows={2} aria-label={t.label} maxLength={MAX_TALK_QUESTION} value={message} disabled={busy} placeholder={planning ? t.wishHint : t.askHint}
+        <div className="wb-talk-mode" role="group" aria-label={t.mode}>
+          <button type="button" aria-pressed={!planning} disabled={busy} onClick={() => change({ planning: false })}>{t.discuss}</button>
+          <button type="button" aria-pressed={planning} disabled={busy} onClick={() => change({ planning: true })}>{t.planning}</button>
+        </div>
+        <p className="wb-talk-hint" id={hint} aria-live="polite">{planning ? t.planHint : t.discussHint} {t.preview}</p>
+        <form className="ideas-ask" onSubmit={event => { event.preventDefault(); if (!blocked) void ask(); }}>
+          <textarea rows={2} aria-label={planning ? t.wish : t.label} aria-describedby={hint} maxLength={MAX_TALK_QUESTION} value={message} disabled={busy} placeholder={planning ? t.wishHint : t.askHint}
             onChange={event => change({ message: event.target.value, error: '' })} onKeyDown={event => {
               if (!sendsMessage(event)) return;
               event.preventDefault();
               if (!event.repeat && !blocked) event.currentTarget.form?.requestSubmit();
             }} />
           <div className="ideas-ask-tools">
-            <button type="button" className={planning ? 'primary-button' : 'secondary-button'} title={t.planHint} disabled={blocked} onClick={() => void ask(true)}><Bot size={15} aria-hidden="true" />{t.plan}</button>
-            <button type="submit" className="ideas-ask-send" title={t.send} aria-label={t.send} disabled={blocked || (!planning && !message.trim())}><ArrowUp size={16} strokeWidth={2.2} aria-hidden="true" /></button>
+            <button type="submit" className="primary-button" disabled={blocked}>
+              {planning ? t.plan : t.send}<ArrowUp size={16} strokeWidth={2.2} aria-hidden="true" />
+            </button>
           </div>
         </form>
         {children}
-        <details className="wb-source-scope"><summary>{tx('Was erhält der Agent?')}</summary><small>{told.sent}</small></details>
+        <details className="wb-source-scope"><summary>{tx('Was erhält der Agent?')}</summary>
+          <small>{told.sent} {planning && t.cards} {exchanges.length > 0 && t.history} {review.chosen.length > 0 && t.selected}</small>
+        </details>
       </div>
     </div>
   </WhiteboardChatFrame>;

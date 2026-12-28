@@ -41,13 +41,15 @@ import { whiteboardFreeLines } from '../../src/main/whiteboard-lines';
 import { CardChatLayout } from '../../src/renderer/components/useChatPlacement';
 import { useWhiteboardChatHost, WhiteboardChat } from '../../src/renderer/components/WhiteboardChat';
 import { WhiteboardView } from '../../src/renderer/components/WhiteboardView';
+import { UiLanguageContext } from '../../src/renderer/ui-language';
+import type { LanguagePreference } from '../../src/renderer/language';
 import { planner, workflowAgentSettings } from './whiteboard-planner';
 
 const said = (answer: string, extra: Partial<WhiteboardTalkReply> = {}): WhiteboardTalkReply => ({ answer, cited: [], sources: [], proposal: [], withheld: 0, left: 0, ...extra });
 beforeEach(() => { flow.fits = []; vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); });
 
 /** A real local database, a chat beside the canvas and an agent that says what the test wants. */
-async function open({ beside = true }: { beside?: boolean } = {}) {
+async function open({ beside = true, language = 'de' }: { beside?: boolean; language?: LanguagePreference } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-whiteboard-talk-view-'));
   mkdirSync(join(root, 'project'));
   const store = new StudioStore(join(root, 'studio.sqlite'));
@@ -74,7 +76,7 @@ async function open({ beside = true }: { beside?: boolean } = {}) {
   const host = document.createElement('div'); document.body.append(host);
   const view = createRoot(host);
   onTestFinished(async () => { await act(async () => view.unmount()); host.remove(); vi.unstubAllGlobals(); store.close(); rmSync(root, { recursive: true, force: true }); });
-  const show = (page = 'whiteboard') => act(async () => { view.render(<App page={page} />); });
+  const show = (page = 'whiteboard') => act(async () => { view.render(<UiLanguageContext.Provider value={language}><App page={page} /></UiLanguageContext.Provider>); });
   await show();
   const find = <T extends HTMLElement = HTMLElement>(selector: string) => host.querySelector<T>(selector);
   await vi.waitFor(() => expect(find('.react-flow__node')).not.toBeNull());
@@ -102,15 +104,72 @@ const till: WhiteboardChange[] = [
 ];
 
 describe('talking with an agent about the whiteboard', () => {
+  it.each([
+    ['de', 'Whiteboard-Chat', 'Besprechen', 'Planen', 'Plan vorschlagen'],
+    ['en', 'Whiteboard chat', 'Discuss', 'Plan', 'Suggest a plan'],
+    ['fr', 'Chat du tableau', 'Discuter', 'Planifier', 'Proposer un plan'],
+    ['zh-CN', '白板对话', '讨论', '规划', '提出计划'],
+    ['ru', 'Чат доски', 'Обсудить', 'Планировать', 'Предложить план'],
+  ] as const)('offers one private entry, shows the scope of each mode and never sends on a switch (%s)', async (language, entry, discuss, plan, submit) => {
+    const { button, press, chat, field, type, asked, find } = await open({ language });
+    expect(find('.wb-talk-buttons')!.querySelectorAll('button')).toHaveLength(1);
+    await press(button(entry));
+    const mode = (name: string) => button(name, chat()!)!;
+    const hint = () => document.getElementById(field().getAttribute('aria-describedby')!)!.textContent;
+    expect(mode(discuss).getAttribute('aria-pressed')).toBe('true');
+    const before = hint();
+    expect(before).toBeTruthy();
+    expect(chat()!.querySelector('.wb-source-scope')!.textContent).not.toContain('80');
+    expect(chat()!.querySelector<HTMLButtonElement>('[type="submit"]')!.disabled).toBe(true);
+    await press(mode(plan));
+    expect(mode(plan).getAttribute('aria-pressed')).toBe('true');
+    expect(hint()).not.toBe(before);
+    expect(mode(submit).disabled).toBe(false);
+    expect(chat()!.querySelector('.wb-source-scope')!.textContent).toContain('80');
+    await type('A → B');
+    await press(mode(discuss));
+    expect(field().value).toBe('A → B');
+    expect(hint()).toBe(before);
+    expect(button(submit, chat()!)).toBeUndefined();
+    expect(asked).toEqual([]);
+  });
+
+  it('keeps the open proposal, its chosen changes and the conversation across both modes', async () => {
+    const { button, press, chat, type, enter, asked, answers, saved } = await open();
+    answers(async () => said('Die Kasse.', { proposal: till }));
+    await press(button('Whiteboard-Chat'));
+    await type('Was fehlt?');
+    await enter();
+    expect(asked[0]).not.toHaveProperty('plan');
+    await press(chat()!.querySelector<HTMLInputElement>('.wb-proposal li input[aria-label$="Beleg"]'));
+    await type('Zahlung zuerst');
+    await press(button('Planen', chat()!));
+    expect(chat()!.querySelector('.wb-source-scope')!.textContent).toContain('ausgewählten Änderungen');
+    expect(chat()!.querySelector('.wb-talk-hint')!.textContent).toContain('Vorschau');
+    expect(button('Übernehmen · 2', chat()!)).toBeDefined();
+    expect(asked).toHaveLength(1);
+    answers(async () => said('In Ordnung.'));
+    await enter();
+    expect(asked[1]).toMatchObject({ question: 'Zahlung zuerst', plan: true, proposal: till.slice(0, 2),
+      history: [{ role: 'user', text: 'Was fehlt?' }, { role: 'assistant', text: 'Die Kasse.' }] });
+    await press(button('Besprechen', chat()!));
+    expect(button('Übernehmen · 2', chat()!)).toBeDefined();
+    await press(button('Verwerfen', chat()!));
+    expect(chat()!.querySelector('.wb-proposal')).toBeNull();
+    expect(asked).toHaveLength(2);
+    expect(saved()).toHaveLength(3);
+  });
+
   it('plans the open whiteboard without a word, and saves the proposal only after a click', async () => {
     const { button, press, chat, field, asked, answers, projectId, saved, find, drawn } = await open();
     answers(async () => said('Es fehlt die Kasse.', { proposal: till }));
-    await press(button('Durchplanen'));
+    await press(button('Whiteboard-Chat'));
+    await press(button('Planen', chat()!));
     // Nothing is sent before the person has seen who answers.
     expect(asked).toEqual([]);
     expect(document.activeElement).toBe(field());
     expect(chat()!.querySelector('.wb-recipient')!.textContent).toContain('Planer');
-    await press(button('Durchplanen', chat()!));
+    await press(button('Plan vorschlagen', chat()!));
     expect(asked).toEqual([{ projectId, boardId: null, question: '', plan: true, history: [], recipientKey: 'planner-key' }]);
     expect(chat()!.textContent).toContain('Es fehlt die Kasse.');
     // The canvas shows it at once, the tile already with what will be inside.
@@ -135,8 +194,9 @@ describe('talking with an agent about the whiteboard', () => {
     const note = () => chat()!.querySelector('.wb-talk-thread')!.textContent!.includes('Übernommen. Rückgängig mit Strg+Z.');
     const key = (target: Element, name: string, more: KeyboardEventInit = {}) => act(async () => { target.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...more })); });
     const undo = { ctrlKey: true };
-    await press(button('Durchplanen'));
-    await press(button('Durchplanen', chat()!));
+    await press(button('Whiteboard-Chat'));
+    await press(button('Planen', chat()!));
+    await press(button('Plan vorschlagen', chat()!));
     await tap(button('Übernehmen · 3', chat()!));
     await vi.waitFor(() => expect(saved()).toHaveLength(6));
     expect(note()).toBe(true);
@@ -180,7 +240,7 @@ describe('talking with an agent about the whiteboard', () => {
   it('goes on with the conversation and what is still being compared', async () => {
     const { button, press, chat, field, type, enter, asked, answers } = await open();
     answers(async () => said('Vielleicht so.', { proposal: till }));
-    await press(button('Mit Agent reden'));
+    await press(button('Whiteboard-Chat'));
     expect(button('Senden', chat()!)!.disabled).toBe(true);
     await enter();
     expect(asked).toEqual([]);
@@ -212,7 +272,7 @@ describe('talking with an agent about the whiteboard', () => {
   it('asks about the open level and shows a proposal only there', async () => {
     const { button, press, chat, type, enter, asked, answers, ids, path, drawn } = await open();
     await press(button('Öffnen: Automat'));
-    await press(button('Mit Agent reden'));
+    await press(button('Whiteboard-Chat'));
     expect(chat()!.querySelector('.wb-chat-context')!.textContent).toContain('Automat');
     let finish: (reply: WhiteboardTalkReply) => void = () => undefined;
     answers(() => new Promise(resolve => { finish = resolve; }));
@@ -241,7 +301,7 @@ describe('talking with an agent about the whiteboard', () => {
     const { button, press, chat, type, enter, answers, show, find } = await open();
     let finish: (reply: WhiteboardTalkReply) => void = () => undefined;
     answers(() => new Promise(resolve => { finish = resolve; }));
-    await press(button('Mit Agent reden'));
+    await press(button('Whiteboard-Chat'));
     await type('Was fehlt?');
     await enter();
     await press(button('Gespräch schließen'));
@@ -252,7 +312,7 @@ describe('talking with an agent about the whiteboard', () => {
     await vi.waitFor(() => expect(button('Antwort ansehen')).toBeDefined());
     await press(button('Antwort ansehen'));
     expect(chat()!.textContent).toContain('Die Kasse.');
-    expect(find('[data-wb-talk="ask"]')!.textContent).toBe('Mit Agent reden');
+    expect(find('[data-wb-talk="ask"]')!.textContent).toBe('Whiteboard-Chat');
     // Coming back does not put anything on the canvas by itself.
     expect(chat()!.querySelector('.wb-proposal')).toBeNull();
     await press(button('Vorschlag ansehen', chat()!));
@@ -266,7 +326,7 @@ describe('talking with an agent about the whiteboard', () => {
     const { button, press, chat, type, enter, answers, drawn } = await open();
     const line = () => button('Linie zeichnen') ?? button('Linie');
     answers(async () => said('Die Kasse.', { proposal: till }));
-    await press(button('Mit Agent reden'));
+    await press(button('Whiteboard-Chat'));
     await press(line());
     await type('Was fehlt?');
     await enter();
@@ -282,17 +342,18 @@ describe('talking with an agent about the whiteboard', () => {
   it('gives the question back when it could not be answered', async () => {
     const { button, press, chat, field, answers } = await open();
     answers(() => Promise.reject(new Error('Die gewählte Codex CLI ist nicht verfügbar.')));
-    await press(button('Durchplanen'));
-    await press(button('Durchplanen', chat()!));
+    await press(button('Whiteboard-Chat'));
+    await press(button('Planen', chat()!));
+    await press(button('Plan vorschlagen', chat()!));
     expect(chat()!.querySelector('[role="alert"]')!.textContent).toBe('Die gewählte Codex CLI ist nicht verfügbar.');
     expect(chat()!.querySelector('.wb-talk-thread')).toBeNull();
     expect(field().placeholder).toContain('Darf leer bleiben');
-    expect(button('Durchplanen', chat()!)!.disabled).toBe(false);
+    expect(button('Plan vorschlagen', chat()!)!.disabled).toBe(false);
   });
 
   it('takes a conversation to another agent only on request', async () => {
     const { button, press, chat, type, enter, field, asked, answers } = await open();
-    await press(button('Mit Agent reden'));
+    await press(button('Whiteboard-Chat'));
     await type('Was fehlt?');
     await enter();
     const settings = await workflowAgentSettings();
@@ -313,8 +374,9 @@ describe('talking with an agent about the whiteboard', () => {
   it('shows a new name for an inner whiteboard on its tile', async () => {
     const { button, press, chat, answers, ids, find, saved } = await open();
     answers(async () => said('Klarer so.', { proposal: [{ kind: 'update-node', id: ids.machine, base: { title: 'Automat' }, title: 'Fahrkartenautomat' }] }));
-    await press(button('Durchplanen'));
-    await press(button('Durchplanen', chat()!));
+    await press(button('Whiteboard-Chat'));
+    await press(button('Planen', chat()!));
+    await press(button('Plan vorschlagen', chat()!));
     const tile = () => find(`[data-id="${ids.machine}"]`)!;
     expect(tile().textContent).toContain('Fahrkartenautomat');
     expect(tile().textContent).toContain('1 Element');
@@ -327,8 +389,9 @@ describe('talking with an agent about the whiteboard', () => {
     const { button, press, chat, answers, saved } = await open();
     const long: WhiteboardChange[] = [...till, ...['Bon', 'Kunde', 'Lager'].map((title, i): WhiteboardChange => ({ kind: 'create-node', id: randomUUID(), title, x: 40 + i * 300, y: 500 }))];
     answers(async () => said('Viel Neues.', { proposal: long }));
-    await press(button('Durchplanen'));
-    await press(button('Durchplanen', chat()!));
+    await press(button('Whiteboard-Chat'));
+    await press(button('Planen', chat()!));
+    await press(button('Plan vorschlagen', chat()!));
     const list = () => chat()!.querySelector<HTMLDetailsElement>('.wb-proposal-pick');
     expect(list()!.open).toBe(false);
     expect(list()!.querySelector('summary')!.textContent).toBe('Einzeln auswählen');
@@ -336,26 +399,27 @@ describe('talking with an agent about the whiteboard', () => {
     expect(button('Übernehmen · 6', chat()!)!.closest('details')).toBeNull();
     const town = saved().find(node => node.title === 'Stadt')!;
     answers(async () => said('Ohne Stadt.', { proposal: [...long, { kind: 'delete-node', id: town.id, expectedUpdatedAt: town.updatedAt }] }));
-    await press(button('Durchplanen', chat()!));
+    await press(button('Plan vorschlagen', chat()!));
     expect(list()).toBeNull();
     expect(chat()!.querySelector('.wb-proposal')!.textContent).toContain('EntfernenStadt');
   });
 
   it('has one button for the open conversation, and it closes it again', async () => {
     const { find, press, chat, button } = await open();
-    await press(button('Mit Agent reden'));
+    await press(button('Whiteboard-Chat'));
     expect(find('[data-wb-talk="plan"]')).toBeNull();
     expect(find('[data-wb-talk="ask"]')!.getAttribute('aria-expanded')).toBe('true');
     await press(find('[data-wb-talk="ask"]'));
     expect(chat()).toBeNull();
-    expect(find('[data-wb-talk="plan"]')).not.toBeNull();
+    expect(find('[data-wb-talk="plan"]')).toBeNull();
   });
 
   it('says what was left out, and that a proposal was not possible', async () => {
     const { button, press, chat, answers } = await open();
     answers(async () => said('Fast.', { proposalRefused: true, withheld: 2, left: 7, sources: [{ id: 'card:1', title: 'Automat bauen' }] }));
-    await press(button('Durchplanen'));
-    await press(button('Durchplanen', chat()!));
+    await press(button('Whiteboard-Chat'));
+    await press(button('Planen', chat()!));
+    await press(button('Plan vorschlagen', chat()!));
     const text = chat()!.querySelector('.wb-talk-answer')!.textContent!;
     for (const part of ['Zugangsdaten aussieht: 2', 'zu viel für eine Frage ist: 7', 'Aus dem Projekt: Automat bauen', 'nichts vorbereitet']) expect(text).toContain(part);
   });
@@ -363,8 +427,9 @@ describe('talking with an agent about the whiteboard', () => {
   it('moves beside the canvas, or steps aside where there is no room', async () => {
     const { button, press, chat, answers, find } = await open({ beside: false });
     answers(async () => said('So.', { proposal: till }));
-    await press(button('Durchplanen'));
-    await press(button('Durchplanen', chat()!));
+    await press(button('Whiteboard-Chat'));
+    await press(button('Planen', chat()!));
+    await press(button('Plan vorschlagen', chat()!));
     await press(button('Auf der Fläche ansehen', chat()!));
     expect(chat()).toBeNull();
     // The decision goes along to the details beside the canvas.
