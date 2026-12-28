@@ -1,4 +1,4 @@
-import type { WorkflowRoundEnd } from './workflow-round';
+import type { WorkflowRoundEnd, WorkflowRoundLimits } from './workflow-round';
 import type { IntegrationState } from './integration-queue';
 
 export interface RoundResultRequest {
@@ -36,5 +36,9 @@ export interface WorkflowRoundResults {
   reason: WorkflowRoundEnd;
   olderId: string | null;
   newerId: string | null;
+  limits?: WorkflowRoundLimits;
+  /** A saved trial of cards in this plan, independent of the activation or current checkout. */
+  trial?: { resultHead: string; testedAt: string; cardIds: string[] };
+  unanswered?: number;
   tasks: RoundTaskResult[];
 }

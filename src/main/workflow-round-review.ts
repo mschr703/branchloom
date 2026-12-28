@@ -5,7 +5,10 @@ import { validateQueueDeadline } from '../shared/queue-deadline';
 import { cardRunGate, runDependencyRows } from './parallel-runs';
 import { projectRunPause } from './project-pause';
 import { profileReader } from './workflow-plan';
-import { workflowRoundGeneration } from './workflow-round-ledger';
+import { latestWorkflowRound, workflowRoundGeneration } from './workflow-round-ledger';
+import { savedIntegration } from './workflow-round-results';
+import { studioPlace } from './roblox-studio';
+import { localProject } from './worktree-basis';
 import { stepNeedsApproval } from './phase-rules';
 import { planInputBlocker } from './workflow-manual-review';
 import { checkPlanInputs } from './workflow-plan-inputs';
@@ -27,8 +30,10 @@ export function roundLimits(input: WorkflowRoundLimits): WorkflowRoundLimits {
 
 export function checkRoundProject(store: StudioStore, projectId: string): void {
   const db = store.db;
-  if (db.prepare('SELECT 1 FROM team_projects WHERE project_id = ?').get(projectId))
+  if (!localProject(store, projectId))
     throw new Error('Arbeitsrunden sind nur für lokale Projekte verfügbar.');
+  if (studioPlace(db, projectId))
+    throw new Error('Für Projekte mit Roblox Studio sind automatische Arbeitsrunden gesperrt.');
   if (store.projectQueue(projectId).state !== 'off') throw new Error('Schalte zuerst die Projektwarteschlange aus.');
   const pause = projectRunPause(store, projectId);
   if (pause.state !== 'active' || pause.running.length || db.prepare(
@@ -48,10 +53,19 @@ export function taskScope(store: StudioStore, flow: Workflow): string {
     ORDER BY rowid DESC LIMIT 1`).pluck().get(card.id);
   const profiles = store.db.prepare(`SELECT step_index, digest FROM workflow_plan_step_profiles
     WHERE workflow_id = ? ORDER BY step_index`).all(flow.id);
-  return digest([flow.id, flow.projectId, flow.name, flow.plan, flow.steps, profiles,
+  const rules = store.db.prepare(`SELECT column_id, access, next, next_column_id, revision FROM phase_rules
+    WHERE column_id IN (SELECT value FROM json_each(?)) ORDER BY column_id`).all(JSON.stringify(flow.steps.map(step => step.columnId)));
+  return digest([flow.id, flow.projectId, flow.name, flow.plan, flow.steps, profiles, rules,
     card.id, card.archivedAt, card.completedAt, completionEvent, card.plannedDueDate, card.assigneeMemberId, revision,
     runDependencyRows(store, [card.id]),
     store.db.prepare('SELECT digest FROM workflow_plan_manual_results WHERE workflow_id=?').pluck().get(flow.id)]);
+}
+
+/** A separate launch or replaced checkout may leave the card text and the workflow draft untouched. */
+export function draftEvidence(store: StudioStore, cardId: string) {
+  const last = store.db.prepare('SELECT id FROM sessions WHERE card_id=? ORDER BY started_at DESC, rowid DESC LIMIT 1')
+    .pluck().get(cardId);
+  return digest([last, store.cardWorktree(cardId)]);
 }
 
 export function reviewRound(store: StudioStore, projectId: string, runId: string, limits: WorkflowRoundLimits) {
@@ -63,7 +77,7 @@ export function reviewRound(store: StudioStore, projectId: string, runId: string
   if (!rows.length) throw new Error('Wähle einen übernommenen Ablauf.');
   const readProfile = profileReader(store, projectId);
   const tasks: WorkflowRoundTask[] = [];
-  const state = new Map<string, { scope: string; columnId: string; updatedAt: string; cardUpdatedAt: string }>();
+  const state = new Map<string, { scope: string; columnId: string; updatedAt: string; cardUpdatedAt: string; evidence: string }>();
   const bindings = store.db.prepare('SELECT digest FROM workflow_plan_step_profiles WHERE workflow_id = ? AND step_index = ?').pluck();
   let stopping = false;
   for (const row of rows) {
@@ -72,7 +86,8 @@ export function reviewRound(store: StudioStore, projectId: string, runId: string
     if (flow.projectId !== projectId || flow.cardIds[0] !== row.card_id || flow.plan?.runId !== runId
       || flow.plan.after.some(id => !state.has(id))) throw new Error('Der Ablauf ist nicht mehr vollständig.');
     const card = store.card(row.card_id);
-    state.set(flow.id, { scope: taskScope(store, flow), columnId: card.columnId, updatedAt: flow.updatedAt, cardUpdatedAt: card.updatedAt });
+    state.set(flow.id, { scope: taskScope(store, flow), columnId: card.columnId, updatedAt: flow.updatedAt,
+      cardUpdatedAt: card.updatedAt, evidence: draftEvidence(store, card.id) });
     const task: WorkflowRoundTask = { workflowId: flow.id, cardId: card.id, title: card.title, description: card.description,
       after: flow.plan.after, boundary: null, steps: [] };
     tasks.push(task);
@@ -102,8 +117,54 @@ export function reviewRound(store: StudioStore, projectId: string, runId: string
   return { preview, state, seal: digest([projectId, runId, workflowRoundGeneration(store.db, projectId), preview, [...state]]) };
 }
 
+type Review = ReturnType<typeof reviewRound>;
+
+/** The receipt contains only fingerprints, never prompts, paths or an executable grant. */
+function draftScope(review: Review, task: WorkflowRoundTask) {
+  return digest([task, review.state.get(task.workflowId)]);
+}
+
+function receiptScope(store: StudioStore, projectId: string, runId: string, id: string, review: Review,
+  limits: WorkflowRoundLimits, drafts: string[]) {
+  return digest([id, projectId, runId, workflowRoundGeneration(store.db, projectId), review.preview.path,
+    limits, drafts, [...review.state].map(([key, task]) => [key, task.scope])]);
+}
+
+export function roundReceipt(store: StudioStore, projectId: string, runId: string, id: string, review: Review) {
+  const drafts = review.preview.tasks.filter(task => task.steps.length).map(task => draftScope(review, task));
+  return JSON.stringify({ drafts, scope: receiptScope(store, projectId, runId, id, review, review.preview.limits, drafts) });
+}
+
+/** Never resume a process or trust the renderer for the prior grant. Repeat the check at confirmation. */
+export function reviewRemaining(store: StudioStore, projectId: string, runId: string, id: string): Review {
+  const changed = 'Prüfe die Arbeitsrunde neu. Der Umfang, die Rechte oder die Restzeit haben sich geändert.';
+  const last = latestWorkflowRound(store.db, projectId);
+  if (!last?.canReviewRemaining || last.id !== id || last.runId !== runId || !last.limits
+    || !last.endedAt || !(Date.parse(last.endedAt) >= Date.parse(last.startedAt) && Date.parse(last.endedAt) <= Date.now()))
+    throw Error(changed);
+  const limits = roundLimits({ ...last.limits, maxStarts: last.limits.maxStarts - last.attempts.length });
+  const review = reviewRound(store, projectId, runId, limits);
+  // A registered path alone cannot attest the actual Git HEAD or open files after an interruption.
+  if (review.preview.tasks.some(task => task.steps.length && store.cardWorktree(task.cardId)))
+    throw Error('Prüfe zuerst den vorhandenen Worktree und plane dann eine neue Arbeitsrunde.');
+  const json = store.db.prepare('SELECT remainder_json FROM workflow_rounds WHERE id=?').pluck().get(id);
+  let saved: { drafts: string[]; scope: string };
+  try { saved = JSON.parse(String(json)); } catch { throw Error(changed); }
+  if (!Array.isArray(saved?.drafts) || saved.scope !== receiptScope(store, projectId, runId, id, review, last.limits, saved.drafts)
+    || review.preview.tasks.some(task => task.steps.length && (!saved.drafts.includes(draftScope(review, task))
+      || last.attempts.some(attempt => attempt.workflowId === task.workflowId)))) throw Error(changed);
+  return { ...review, seal: digest([id, review.seal, last.attempts]) };
+}
+
+export function checkRoundTests(store: StudioStore, flow: Workflow, parents: Set<string>) {
+  for (const cardId of parents) {
+    if (cardId !== flow.cardIds[0] && savedIntegration(store, flow.projectId, cardId) === 'testFailed')
+      throw Error('Die Prüfung einer Vorgängerkarte ist fehlgeschlagen oder wurde unterbrochen. Prüfe zuerst die Übernahme.');
+  }
+}
+
 /** Reuse the project checkout as the join point. Never merge, push or run a repository script here. */
-export function checkRoundInputs(store: StudioStore, flow: Workflow): void {
+export function checkRoundInputs(store: StudioStore, flow: Workflow) {
   const cardId = flow.cardIds[0]!;
   const gate = cardRunGate(store, cardId);
   if (!gate.canStart) throw new Error(gate.blockers[0]);
@@ -111,4 +172,7 @@ export function checkRoundInputs(store: StudioStore, flow: Workflow): void {
   if (wireframe) throw new Error(wireframe);
   const parents = new Set(gate.dependencies.map(item => item.prerequisiteCardId));
   checkPlanInputs(store, flow, !!flow.steps[flow.currentStep]!.useWorktree, parents);
+  // checkPlanInputs includes indirect ancestors in the same set as board edges.
+  checkRoundTests(store, flow, parents);
+  return parents;
 }

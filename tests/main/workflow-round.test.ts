@@ -8,6 +8,7 @@ import { StudioStore } from '../../src/main/store';
 import { applyWorkflowPlan, saveWorkflowPlan } from '../../src/main/workflow-plan';
 import { workflowRoundResults } from '../../src/main/workflow-round-results';
 import { cardFingerprint } from '../../src/main/integration-queue';
+import { setIntegrationTestScript } from '../../src/main/integration-evidence';
 import { WorkflowEngine } from '../../src/main/workflows';
 import { DONE_MARKER, type SessionRunner } from '../../src/main/cli';
 import { CommandTerminalRunner } from '../../src/main/command-terminal';
@@ -17,6 +18,9 @@ import { setProjectRunPause } from '../../src/main/project-pause';
 import { ProjectQueueEngine } from '../../src/main/queue';
 import * as git from '../../src/main/git-worktree';
 import { teamRunGate, TEAM_RUN_BLOCKED } from '../../src/main/team-run-gate';
+import { setProjectStudio } from '../../src/main/roblox-studio';
+import { beginTrial } from '../../src/main/result-trial';
+import { StaticSite } from '../../src/main/team-joint-project';
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
@@ -149,6 +153,15 @@ describe('explicit local workflow rounds', () => {
     expect(current().savedIntegration).toBe('ready');
     db.prepare("UPDATE integration_test_runs SET state='failed',exit_code=1").run();
     expect(current().savedIntegration).toBe('testFailed');
+    setIntegrationTestScript(f.store, { projectId: f.projectId, scriptName: '' });
+    expect(current().savedIntegration).toBe('testFailed');
+    setIntegrationTestScript(f.store, { projectId: f.projectId, scriptName: 'again' });
+    db.prepare(`INSERT INTO integration_test_runs(item_id,card_id,source_head,target_head,card_fingerprint,script_name,
+      script_hash,state,output_tail,started_at) VALUES (?,?,'src','dst',?,'again','hash','running','','now')`)
+      .run(item, card, fp);
+    expect(current().savedIntegration).toBe('testFailed');
+    db.prepare("UPDATE integration_test_runs SET state='passed',exit_code=0 WHERE script_name='again'").run();
+    expect(current().savedIntegration).toBe('ready');
     db.prepare("UPDATE integration_items SET state='integrated'").run();
     expect(current().savedIntegration).toBe('integrated');
     db.prepare(`INSERT INTO worktree_basis_receipts (session_id,branch,worktree_created_at,previous_head,next_head,attempt_id,prepared_at)
@@ -335,6 +348,123 @@ describe('explicit local workflow rounds', () => {
     } finally { reopened.close(); }
   });
 
+  it('requires a new review after reopening SQLite and starts only the untouched independent branch with the original deadline', () => {
+    vi.useFakeTimers();
+    const f = setup();
+    const limits = f.preview({ continueIndependent: true, maxStarts: 4 });
+    f.confirm(limits.token);
+    f.finish(); f.finish();
+    const activationId = f.status().id;
+    const sessionId = f.store.activeSessionForProject(f.projectId)!.id;
+    const next = f.card('hud');
+    expect(f.status().attempts).toHaveLength(3);
+    const saved = f.store.db.prepare('SELECT remainder_json FROM workflow_rounds').pluck().get();
+    expect(saved).not.toMatch(/private-arg|sample|prompt|synthetic/i);
+    f.store.close();
+    vi.advanceTimersByTime(10_000);
+    const reopened = new StudioStore(f.file);
+    const start = vi.fn((input: Parameters<SessionRunner['start']>[0]) => {
+      input.beforeRoundSpawn!();
+      return reserveCardSession(reopened, { cardId: input.cardId, agentId: input.agentId! });
+    });
+    const engine = new WorkflowEngine(reopened, { start } as unknown as SessionRunner);
+    try {
+      const remaining = () => engine.rounds.request({ ...f.scope, action: 'remaining', activationId })!;
+      expect(reopened.snapshot(f.projectId).workflowRound).toMatchObject({ reason: 'restart', canReviewRemaining: true });
+      expect(remaining).toThrow('unterbrochenen Sitzungen');
+      reopened.acknowledgeInterruptedSession({ sessionId, projectId: f.projectId });
+      const preview = remaining();
+      expect(preview.limits).toEqual({ ...limits.limits, maxStarts: 1 });
+      expect(preview.tasks.filter(item => item.steps.length).map(item => item.cardId)).toEqual([next]);
+      expect(start).not.toHaveBeenCalled();
+      const request = { ...f.scope, action: 'start', token: preview.token, confirmed: true } as const;
+      engine.rounds.request(request);
+      expect(start).toHaveBeenCalledTimes(1);
+      expect(start.mock.calls[0]![0].cardId).toBe(next);
+      expect(reopened.snapshot(f.projectId).workflowRound!.limits).toEqual(preview.limits);
+      expect(() => engine.rounds.request(request)).toThrow();
+      new SessionRecoveryMonitor(reopened, () => false, () => true, vi.fn()).poll();
+      const latest = reopened.snapshot(f.projectId).workflowRound!;
+      expect(latest).toMatchObject({ reason: 'offline' });
+      expect(latest.canReviewRemaining).toBeUndefined();
+      expect(remaining).toThrow();
+      expect(() => engine.rounds.request({ ...f.scope, action: 'remaining', activationId: latest.id })).toThrow();
+      expect(start).toHaveBeenCalledTimes(1);
+    } finally { engine.rounds.dispose(); reopened.close(); }
+  });
+
+  it.each(['deadline', 'pause', 'card', 'rights', 'profile', 'receipt', 'budget', 'team', 'transfer', 'session', 'studio'] as const)(
+    'rechecks the remaining scope after offline at confirmation when %s changed', change => {
+      vi.useFakeTimers();
+      const f = setup();
+      f.confirm(f.preview({ continueIndependent: true }).token);
+      f.finish(); f.finish();
+      const activationId = f.status().id;
+      new SessionRecoveryMonitor(f.store, () => false, () => true, vi.fn()).poll();
+      const remaining = () => f.engine.rounds.request({ ...f.scope, action: 'remaining', activationId })!;
+      expect(remaining).toThrow();
+      f.finish();
+      const preview = remaining();
+      expect(preview.limits.maxStarts).toBe(2);
+      expect(() => f.engine.rounds.request({ ...f.scope, action: 'remaining', activationId: 'earlier' })).toThrow();
+      const db = f.store.db;
+      if (change === 'deadline') vi.advanceTimersByTime(60_001);
+      if (change === 'pause') {
+        setProjectRunPause(f.store, { projectId: f.projectId, paused: true });
+        setProjectRunPause(f.store, { projectId: f.projectId, paused: false });
+      }
+      if (change === 'card') f.store.updateCard({ id: f.card('hud'), title: 'Revised' });
+      if (change === 'session') db.prepare(`INSERT INTO sessions(id,project_id,card_id,agent_id,state,started_at,ended_at,exit_code)
+        VALUES ('other', ?, ?, ?, 'exited', 'now', 'now', 0)`).run(f.projectId, f.card('hud'), f.agent.id);
+      if (change === 'profile') f.store.saveAgent({ ...f.agent, enabled: false });
+      if (change === 'rights') db.prepare("INSERT INTO phase_rules(column_id, access) VALUES (?, 'read-only')")
+        .run(f.flow('hud').steps[0]!.columnId);
+      if (change === 'receipt') db.prepare("UPDATE workflow_rounds SET remainder_json = NULL").run();
+      if (change === 'budget') db.prepare("UPDATE workflow_rounds SET limits_json = json_set(limits_json, '$.maxStarts', 9)").run();
+      if (change === 'team') {
+        db.prepare("INSERT INTO team_workspaces (id,name,created_at) VALUES ('w','team','now')").run();
+        db.prepare("INSERT INTO team_projects (project_id,workspace_id,added_at) VALUES (?,'w','now')").run(f.projectId);
+      }
+      if (change === 'transfer') {
+        db.exec('CREATE TABLE project_team_transfers(project_id TEXT PRIMARY KEY)');
+        db.prepare('INSERT INTO project_team_transfers(project_id) VALUES (?)').run(f.projectId);
+      }
+      if (change === 'studio') setProjectStudio(db, { projectId: f.projectId, shared: false, place: { key: 'id', name: 'Example' } });
+      expect(() => f.confirm(preview.token)).toThrow();
+      expect(remaining).toThrow();
+      expect(f.start).toHaveBeenCalledTimes(3);
+    });
+
+  it('does not infer an unchanged Git checkout from a stored worktree path after an interruption', () => {
+    const f = setup();
+    const folder = f.store.project(f.projectId).path;
+    f.store.saveCardWorktree({ projectId: f.projectId, cardId: f.card('hud'), branch: 'hud',
+      path: join(folder, 'unverified'), sourceRoot: folder });
+    f.confirm(f.preview({ continueIndependent: true }).token);
+    f.finish(); f.finish();
+    const activationId = f.status().id;
+    new SessionRecoveryMonitor(f.store, () => false, () => true, vi.fn()).poll();
+    f.finish();
+    expect(() => f.engine.rounds.request({ ...f.scope, action: 'remaining', activationId })).toThrow('Worktree');
+    expect(f.start).toHaveBeenCalledTimes(3);
+  });
+
+  it('blocks Studio when planning and again immediately before process launch, without connecting to Studio', () => {
+    const f = setup();
+    const configure = () => setProjectStudio(f.store.db, { projectId: f.projectId, shared: false, place: { key: 'id', name: 'Test' } });
+    const spawn = vi.fn();
+    f.start.mockImplementationOnce(input => {
+      configure();
+      input.beforeRoundSpawn!();
+      spawn();
+      throw Error('unexpected');
+    });
+    f.confirm();
+    expect(spawn).not.toHaveBeenCalled();
+    expect(f.status().reason).toBe('changed');
+    expect(() => f.preview()).toThrow('Studio');
+  });
+
   it('leaves manual steps, declined approvals and haltpoints for the user', () => {
     const f = setup('manual');
     expect(f.preview().tasks[0]?.boundary).toBe('manual');
@@ -369,6 +499,61 @@ describe('explicit local workflow rounds', () => {
     expect(f.flow('join').state).toBe('draft');
     expect(f.status().reason).toBe('blocked');
     expect(workflowRoundResults(f.store, f.scope)?.tasks[1]).toMatchObject({ currentIssue: 'question', attempts: [{ outcome: 'incomplete' }] });
+    expect(workflowRoundResults(f.store, f.scope)?.unanswered).toBe(1);
+  });
+
+  it.each(['before', 'during'] as const)('blocks the join on a failed ancestor test %s reservation', when => {
+    const f = setup();
+    f.confirm();
+    f.finish(); f.finish(); f.finish();
+    const db = f.store.db, cardId = f.card('plan'), fingerprint = cardFingerprint(f.store, cardId);
+    const fail = () => {
+      const item = db.prepare(`INSERT INTO integration_items(project_id,card_id,repository_key,target_branch,source_head,
+        target_head,card_fingerprint,state,created_at,updated_at) VALUES (?,?,'repo','main','src','dst',?,'ready','now','now')`)
+        .run(f.projectId, cardId, fingerprint).lastInsertRowid;
+      db.prepare("INSERT INTO integration_test_config VALUES (?, 'test')").run(f.projectId);
+      db.prepare(`INSERT INTO integration_test_runs(item_id,card_id,source_head,target_head,card_fingerprint,script_name,
+        script_hash,state,exit_code,output_tail,started_at) VALUES (?,?,'src','dst',?,'test','hash','failed',1,'private','now')`)
+        .run(item, cardId, fingerprint);
+      setIntegrationTestScript(f.store, { projectId: f.projectId, scriptName: 'replacement' });
+    };
+    const spawn = vi.fn();
+    if (when === 'before') fail();
+    else f.start.mockImplementationOnce(input => {
+      fail();
+      input.beforeRoundSpawn!();
+      spawn();
+      throw Error('unexpected');
+    });
+    f.finish();
+    expect(f.flow('join').state).toBe('paused');
+    expect(f.flow('join').startError?.message).toContain('Vorgängerkarte');
+    expect(spawn).not.toHaveBeenCalled();
+    expect(f.store.latestSession(f.card('join'))).toBeNull();
+    expect(f.status().attempts).toHaveLength(when === 'before' ? 4 : 5);
+  });
+
+  it('reports the last successful separate snapshot of plan cards without implying approval or exposing its contents', () => {
+    const f = setup();
+    const limits = f.preview({ maxStarts: 2 }).limits;
+    f.confirm(f.preview(limits).token);
+    f.finish(); f.finish();
+    const read = () => workflowRoundResults(f.store, f.scope)!;
+    expect(read()).toMatchObject({ limits, unanswered: 0 });
+    expect(read().trial).toBeUndefined();
+    const commit = (ids: string[]) => beginTrial(f.store, f.projectId)({
+      projectId: f.projectId, targetBranch: 'private-branch', targetHead: 'b'.repeat(40),
+      resultHead: 'a'.repeat(40), scriptName: 'private-test', testedAt: new Date().toISOString(),
+      changes: [], cards: ids.map(cardId => ({ cardId, title: 'private-title', sourceHead: 'c'.repeat(40) })),
+    }, new StaticSite(), () => {});
+    const ids = [f.card('plan'), f.card('logic')];
+    const saved = commit(ids);
+    expect(read().trial).toEqual({ resultHead: saved.resultHead, testedAt: saved.testedAt, cardIds: ids });
+    expect(JSON.stringify(read())).not.toContain('private-');
+    const other = f.store.createCard({ projectId: f.projectId, columnId: f.flow('plan').steps[0]!.columnId, title: 'Other' });
+    commit([ids[0]!, other.id]);
+    expect(read().trial).toBeUndefined();
+    expect(f.start).toHaveBeenCalledTimes(2);
   });
 
   it('does not trust an outdated finished branch or a changed profile between launches', () => {

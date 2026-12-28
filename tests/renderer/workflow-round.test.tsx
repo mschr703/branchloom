@@ -79,6 +79,37 @@ it('keeps approval off, reviews rights explicitly, and invalidates confirmation 
   });
 });
 
+it('reviews only the interrupted activation and requires an explicit confirmation with fixed limits', async () => {
+  const f = setup();
+  const at = new Date().toISOString();
+  const limits = { maxStarts: 4, approveSteps: true, continueIndependent: true, endAt: new Date(Date.now() + 60_000).toISOString() };
+  f.snapshot.workflowRound = {
+    id: 'interrupted', runId: 'run', startedAt: at, endedAt: at, reason: 'restart', limits, canReviewRemaining: true,
+    attempts: [{ workflowId: 'hud', stepIndex: 0, startedAt: at, sessionId: 'previous', approved: true, completed: null }],
+  };
+  f.snapshot.workflows[1]!.state = 'paused';
+  const preview = await f.workflowRound({ action: 'preview', limits: { ...limits, maxStarts: 3 } });
+  f.workflowRound.mockClear().mockResolvedValueOnce(preview);
+  await f.render();
+  expect(f.workflowRound).not.toHaveBeenCalled();
+  await f.click('Review remaining work');
+  expect(f.workflowRound).toHaveBeenCalledTimes(1);
+  expect(f.workflowRound).toHaveBeenCalledWith({ action: 'remaining', projectId: 'local', runId: 'run', activationId: 'interrupted' });
+  expect(f.host.querySelector('.wf-round input')).toBeNull();
+  expect(f.host.textContent).toContain('Launch attempts ≤ 3');
+  expect(f.host.textContent).toContain('Full access');
+  expect(f.host.textContent).toContain('Approve marked agent steps');
+  expect(f.host.textContent).toContain('Continue independent branches');
+  await f.click('Approve and start remaining work');
+  expect(f.workflowRound).toHaveBeenLastCalledWith({
+    action: 'start', token: 'proof', projectId: 'local', runId: 'run', confirmed: true,
+  });
+  f.snapshot.workflowRound = { ...f.snapshot.workflowRound, id: 'new', canReviewRemaining: undefined };
+  await f.render();
+  expect(f.button('Review remaining work')).toBeUndefined();
+  expect(f.button('Plan a round')).toBeDefined();
+});
+
 it('shows actual receipts and sends a scoped stop without allowing a competing manual launch', async () => {
   const f = setup();
   f.snapshot.workflowRound = {
@@ -153,6 +184,27 @@ it('restores the latest round, inspects the actual attempt or blocked join and o
   await f.click('Open integration');
   await f.click('Open checkout review');
   expect(f.openWorktree.mock.calls).toEqual([['logic', 'integration'], ['logic', 'basis']]);
+  expect(f.workflowRound).not.toHaveBeenCalled();
+});
+
+it('distinguishes the tested copy from current progress and rejects out-of-plan report cards', async () => {
+  const f = ended();
+  f.report.limits = { endAt: f.report.endedAt, maxStarts: 3, approveSteps: false, continueIndependent: true };
+  f.report.unanswered = 2;
+  f.report.trial = { resultHead: 'b'.repeat(40), testedAt: f.report.endedAt, cardIds: ['logic'] };
+  await f.render();
+  await f.click('Round results');
+  const panel = f.host.querySelector('.wf-round-results')!;
+  expect(panel.textContent).toContain('Launch attempts 1 / 3');
+  expect(panel.textContent).toContain('Questions with no confirmed answer · 2');
+  expect(panel.textContent).toContain('Independent branches may continue');
+  expect(panel.textContent).toContain('#bbbbbbbbbb');
+  expect(panel.textContent).toContain('The current project may differ');
+  f.read.mockResolvedValueOnce({ ...f.report, trial: { ...f.report.trial, cardIds: ['other'] } });
+  await f.click('Refresh');
+  expect(panel.querySelector('[role=alert]')).toBeTruthy();
+  expect(panel.textContent).not.toContain('#bbbbbbbbbb');
+  expect(f.review).not.toHaveBeenCalled();
   expect(f.workflowRound).not.toHaveBeenCalled();
 });
 

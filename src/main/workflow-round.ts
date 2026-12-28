@@ -3,7 +3,10 @@ import type { Workflow, Session } from '../shared/types';
 import type { WorkflowRoundEnd, WorkflowRoundLimits, WorkflowRoundPreview, WorkflowRoundRequest } from '../shared/workflow-round';
 import { assertNoWorkflowRound, closeWorkflowRound, openWorkflowRound } from './workflow-round-ledger';
 import { checkPlanInputs } from './workflow-plan-inputs';
-import { checkRoundInputs, checkRoundProject, digest, openRoundQuestion, reviewRound, roundLimits, taskScope } from './workflow-round-review';
+import { checkRoundInputs, checkRoundProject, checkRoundTests, digest, draftEvidence, openRoundQuestion, reviewRemaining,
+  reviewRound, roundLimits, roundReceipt, taskScope } from './workflow-round-review';
+import { studioPlace } from './roblox-studio';
+import { localProject } from './worktree-basis';
 import { profileReader } from './workflow-plan';
 import { projectPauseRequested } from './project-pause';
 import { cardRunGate } from './parallel-runs';
@@ -14,7 +17,7 @@ type Activation = Review & {
   projectId: string; id: string; runId: string; timer: ReturnType<typeof setTimeout>;
   current?: string; skipped: Set<string>; attempts: number;
 };
-type Pending = { token: string; seal: string; limits: WorkflowRoundLimits; expires: number };
+type Pending = { token: string; seal: string; limits: WorkflowRoundLimits; expires: number; remaining?: string };
 const change = 'Der Ablauf oder seine Freigabe hat sich geändert. Prüfe die Arbeitsrunde erneut.';
 
 /** One serial scheduler per active project. Only a confirmation or a real exit can select a task. */
@@ -38,11 +41,13 @@ export class WorkflowRounds {
     }
     if (!this.online()) throw new Error('Das Gerät meldet offline. Prüfe die Verbindung.');
     assertNoWorkflowRound(db, projectId);
-    if (input.action === 'preview') {
-      const limits = roundLimits(input.limits);
-      const { preview, seal } = db.transaction(() => reviewRound(this.store, projectId, runId, limits))();
+    if (input.action === 'preview' || input.action === 'remaining') {
+      const { preview, seal } = db.transaction(() => input.action === 'remaining'
+        ? reviewRemaining(this.store, projectId, runId, input.activationId)
+        : reviewRound(this.store, projectId, runId, roundLimits(input.limits)))();
       const token = randomUUID();
-      this.pending.set(projectId, { token, seal, limits, expires: Date.now() + 10 * 60_000 });
+      this.pending.set(projectId, { token, seal, limits: preview.limits, expires: Date.now() + 10 * 60_000,
+        ...(input.action === 'remaining' && { remaining: input.activationId }) });
       return { ...preview, token };
     }
     const pending = this.pending.get(projectId);
@@ -52,10 +57,12 @@ export class WorkflowRounds {
     const id = randomUUID();
     const review = db.transaction(() => {
       assertNoWorkflowRound(db, projectId);
-      const value = reviewRound(this.store, projectId, runId, roundLimits(pending.limits));
+      const value = pending.remaining ? reviewRemaining(this.store, projectId, runId, pending.remaining)
+        : reviewRound(this.store, projectId, runId, roundLimits(pending.limits));
       if (value.seal !== pending.seal || !value.preview.tasks.some(task => task.steps.length)) throw new Error(change);
-      db.prepare(`INSERT INTO workflow_rounds (id, project_id, run_id, started_at, limits_json)
-        VALUES (?, ?, ?, ?, ?)`).run(id, projectId, runId, new Date().toISOString(), JSON.stringify(value.preview.limits));
+      db.prepare(`INSERT INTO workflow_rounds (id, project_id, run_id, started_at, limits_json, remainder_json)
+        VALUES (?, ?, ?, ?, ?, ?)`).run(id, projectId, runId, new Date().toISOString(), JSON.stringify(value.preview.limits),
+        roundReceipt(this.store, projectId, runId, id, value));
       return value;
     }).immediate();
     const previous = this.active.get(projectId);
@@ -99,7 +106,8 @@ export class WorkflowRounds {
     if (this.active.get(projectId) !== round || !receipt || receipt.limits_json !== JSON.stringify(limits)
       || receipt.attempts !== round.attempts
       || projectPauseRequested(this.store, projectId) || this.store.projectQueue(projectId).state !== 'off'
-      || db.prepare('SELECT 1 FROM team_projects WHERE project_id = ?').get(projectId)) reason = 'changed';
+      || !localProject(this.store, projectId)
+      || studioPlace(db, projectId)) reason = 'changed';
     else if (!this.online()) reason = 'offline';
     else if (Date.now() >= Date.parse(limits.endAt)) reason = 'expired';
     else if (receipt.attempts > limits.maxStarts || (!reserved && receipt.attempts === limits.maxStarts)) reason = 'budget';
@@ -143,6 +151,7 @@ export class WorkflowRounds {
         const flow = flows.get(next.workflowId)!;
         const original = round.state.get(flow.id)!;
         if (flow.currentStep !== 0 || flow.updatedAt !== original.updatedAt || flow.plan?.runId !== round.runId
+          || draftEvidence(this.store, next.cardId) !== original.evidence
           || this.store.card(next.cardId).updatedAt !== original.cardUpdatedAt || taskScope(this.store, flow) !== original.scope)
           return this.end(round, 'changed');
         round.current = flow.id;
@@ -190,7 +199,7 @@ export class WorkflowRounds {
       this.end(round, 'changed');
       throw new Error(change);
     }
-    checkRoundInputs(this.store, flow);
+    const parents = checkRoundInputs(this.store, flow);
     // Charge once before entering any launcher, even when the CLI fails to start.
     const reserved = db.transaction(() => {
       if (!this.authorized(round)) return false;
@@ -206,7 +215,8 @@ export class WorkflowRounds {
           if (!unchanged()) throw new Error(change);
           // The launcher may have prepared a new checkout since reservation. The task and
           // every input must still be valid before spending the approved process start.
-          checkPlanInputs(this.store, flow, !!step.useWorktree);
+          checkPlanInputs(this.store, flow, !!step.useWorktree, parents);
+          checkRoundTests(this.store, flow, parents);
         } catch (reason) {
           this.end(round, 'changed');
           throw reason;

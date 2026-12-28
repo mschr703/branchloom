@@ -4,8 +4,11 @@ import type { RoundAttemptResult, RoundResultRequest, RoundTaskResult, WorkflowR
 import type { IntegrationState } from '../shared/integration-queue';
 import type { SessionState } from '../shared/types';
 import { cardFingerprint } from './integration-queue';
+import { lastResultTrial } from './result-trial';
+import { savedRoundLimits } from './workflow-round-ledger';
 import { openRoundQuestion } from './workflow-plan-inputs';
 import { basisSessionBlocker } from './worktree-basis-receipts';
+import { localProject } from './worktree-basis';
 import type { StudioStore } from './store';
 
 const unavailable = 'Die Arbeitsrunde gehört nicht zu diesem lokalen Ablauf.';
@@ -69,9 +72,14 @@ function currentIssue(store: StudioStore, member: Member): RoundTaskResult['curr
 
 /** Never call integrationQueue or integrationEvidence here. Both can reconcile stale
  * processes. Only describe the saved local card snapshot, never attest today's Git HEAD. */
-function savedIntegration(store: StudioStore, projectId: string, cardId: string): RoundTaskResult['savedIntegration'] {
+export function savedIntegration(store: StudioStore, projectId: string, cardId: string): RoundTaskResult['savedIntegration'] {
+  // Renaming the configured script or starting another test cannot clear a known failure.
   const saved = store.db.prepare(`SELECT i.state, i.card_fingerprint, r.item_id IS NOT NULL AS reviewed,
-      config.script_name IS NOT NULL AS configured, t.state AS test, t.exit_code
+      config.script_name IS NOT NULL AS configured, t.state AS test, t.exit_code,
+      (SELECT u.state <> 'passed' OR u.exit_code IS NOT 0 FROM integration_test_runs u
+        WHERE u.item_id=i.id AND u.card_id=i.card_id AND u.source_head=i.source_head AND u.target_head=i.target_head
+          AND u.card_fingerprint=i.card_fingerprint AND u.transfer_id IS NULL AND u.manifest_sha256 IS NULL
+          AND u.state IN ('passed','failed','interrupted') ORDER BY u.id DESC LIMIT 1) AS failed
     FROM integration_items i
     LEFT JOIN integration_reviews r ON r.item_id=i.id AND r.card_id=i.card_id AND r.source_head=i.source_head
       AND r.target_head=i.target_head AND r.card_fingerprint=i.card_fingerprint AND r.transfer_id IS NULL AND r.manifest_sha256 IS NULL
@@ -81,14 +89,25 @@ function savedIntegration(store: StudioStore, projectId: string, cardId: string)
       AND t.transfer_id IS NULL AND t.manifest_sha256 IS NULL AND t.script_name=config.script_name
     WHERE i.project_id=? AND i.card_id=? AND i.source_kind='local-run' AND i.transfer_id IS NULL AND i.manifest_sha256 IS NULL`)
     .get(projectId, cardId) as { state: IntegrationState; card_fingerprint: string; reviewed: number;
-      configured: number; test: string | null; exit_code: number | null } | undefined;
+      configured: number; test: string | null; exit_code: number | null; failed: number | null } | undefined;
   if (!saved) return null;
   if (saved.card_fingerprint !== cardFingerprint(store, cardId)) return 'stale';
+  if (saved.state !== 'integrated' && saved.failed) return 'testFailed';
   if (saved.state !== 'ready') return saved.state;
-  if (saved.test === 'failed' || saved.test === 'interrupted') return 'testFailed';
   if (!saved.reviewed) return 'review';
   if (saved.configured && (saved.test !== 'passed' || saved.exit_code !== 0)) return 'test';
   return 'ready';
+}
+
+/** A trial is scoped to project cards, never evidence that a specific launch produced the tested bytes. */
+function lastTrial(store: StudioStore, projectId: string, members: Member[]): WorkflowRoundResults['trial'] {
+  try {
+    const trial = lastResultTrial(store, projectId);
+    if (!trial || !/^(?:[\da-f]{40}|[\da-f]{64})$/.test(trial.resultHead)
+      || new Date(trial.testedAt).toISOString() !== trial.testedAt || !trial.cards.length
+      || trial.cards.some(card => !members.some(row => row.cardId === card.cardId))) return;
+    return { resultHead: trial.resultHead, testedAt: trial.testedAt, cardIds: trial.cards.map(card => card.cardId) };
+  } catch { /* Missing or no longer attributable. Keep the rest of the report readable. */ }
 }
 
 /** One closed activation at a time, independent of the project's latest round
@@ -99,7 +118,7 @@ export function workflowRoundResults(store: StudioStore, input: RoundResultReque
   const { projectId, runId, activationId } = input;
   const db = store.db;
   return db.transaction(() => {
-    if (db.prepare('SELECT 1 FROM team_projects WHERE project_id=?').get(projectId)) throw Error(unavailable);
+    if (!localProject(store, projectId)) throw Error(unavailable);
     const members = db.prepare(`SELECT w.id AS workflowId, m.card_id AS cardId, json_array_length(w.steps_json) AS stepCount,
         tree.card_id IS NOT NULL AS hasWorktree, s.id AS lastSession, s.state AS lastState
       FROM workflow_plan_members m JOIN workflows w ON w.id=m.workflow_id AND w.project_id=?
@@ -113,18 +132,19 @@ export function workflowRoundResults(store: StudioStore, input: RoundResultReque
       || members.some(row => row.stepCount < 1 || row.stepCount > PLAN_LIMITS.steps)
       || members.length !== db.prepare('SELECT count(*) FROM workflow_plan_members WHERE run_id=?').pluck().get(runId))
       throw Error(unavailable);
-    const round = db.prepare(`SELECT a.id, a.started_at AS startedAt, a.ended_at AS endedAt, a.reason,
+    const record = db.prepare(`SELECT a.id, a.started_at AS startedAt, a.ended_at AS endedAt, a.reason, a.limits_json,
         (SELECT id FROM workflow_rounds WHERE project_id=a.project_id AND run_id=a.run_id AND ended_at IS NOT NULL
           AND rowid<a.rowid ORDER BY rowid DESC LIMIT 1) AS olderId,
         (SELECT id FROM workflow_rounds WHERE project_id=a.project_id AND run_id=a.run_id AND ended_at IS NOT NULL
           AND rowid>a.rowid ORDER BY rowid LIMIT 1) AS newerId
       FROM workflow_rounds a WHERE a.project_id=? AND a.run_id=? AND a.ended_at IS NOT NULL
       AND (? IS NULL OR a.id=?) ORDER BY a.rowid DESC LIMIT 1`)
-      .get(projectId, runId, activationId ?? null, activationId ?? null) as Activation | undefined;
-    if (!round) {
+      .get(projectId, runId, activationId ?? null, activationId ?? null) as (Activation & { limits_json: string }) | undefined;
+    if (!record) {
       if (activationId) throw Error(unavailable);
       return null;
     }
+    const { limits_json, ...round } = record;
     if (!reasons.includes(round.reason) || !Number.isFinite(Date.parse(round.startedAt)) ||
       !Number.isFinite(Date.parse(round.endedAt))) throw Error(unavailable);
     const rows = db.prepare(`SELECT a.workflow_id AS workflowId, a.step_index AS stepIndex,
@@ -147,6 +167,12 @@ export function workflowRoundResults(store: StudioStore, input: RoundResultReque
       currentIssue: currentIssue(store, member), hasWorktree: !!member.hasWorktree,
       savedIntegration: savedIntegration(store, projectId, member.cardId),
     }));
-    return { projectId, runId, ...round, tasks };
+    const limits = savedRoundLimits(limits_json);
+    const trial = lastTrial(store, projectId, members);
+    const sessions = tasks.flatMap(task => task.attempts.flatMap(attempt => attempt.sessionId ? [attempt.sessionId] : []));
+    const unanswered = db.prepare(`SELECT count(*) FROM agent_questions q JOIN sessions s ON s.id=q.session_id AND s.card_id=q.card_id
+      WHERE s.project_id=? AND q.project_id=s.project_id AND q.session_id IN (SELECT value FROM json_each(?))
+      AND (q.answer_id IS NULL OR q.delivery <> 'delivered')`).pluck().get(projectId, JSON.stringify(sessions)) as number;
+    return { projectId, runId, ...round, tasks, unanswered, ...(limits && { limits }), ...(trial && { trial }) };
   })();
 }

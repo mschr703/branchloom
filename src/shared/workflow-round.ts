@@ -11,6 +11,7 @@ export interface WorkflowRoundLimits {
 
 export type WorkflowRoundRequest = { projectId: string; runId: string } & (
   | { action: 'preview'; limits: WorkflowRoundLimits }
+  | { action: 'remaining'; activationId: string }
   | { action: 'start'; token: string; confirmed: true }
   | { action: 'stop'; activationId: string }
 );
@@ -48,6 +49,8 @@ export interface WorkflowRoundStatus {
   endedAt: string | null;
   reason: WorkflowRoundEnd | null;
   limits: WorkflowRoundLimits | null;
+  /** There is a scope receipt. Only a fresh review can determine whether anything may run. */
+  canReviewRemaining?: true;
   attempts: Array<{
     workflowId: string;
     stepIndex: number;

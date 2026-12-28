@@ -67,7 +67,8 @@ function ResultList({ snapshot, flows, language, onOpenCard, onOpenSession, onSe
     const waiting: string[] = [];
     for (const id of parents) {
       const parent = flows.find(item => item.id === id);
-      if (parent?.state !== 'done' || report.tasks.find(item => item.workflowId === id)?.currentIssue) {
+      const evidence = report.tasks.find(item => item.workflowId === id);
+      if (parent?.state !== 'done' || evidence?.currentIssue || evidence?.savedIntegration === 'testFailed') {
         waiting.push(parent?.plan?.task ?? p('blocked'));
       } else {
         for (const ancestor of parent.plan!.after) parents.add(ancestor);
@@ -92,6 +93,8 @@ function ResultList({ snapshot, flows, language, onOpenCard, onOpenSession, onSe
     return { row, flow, card, open, now };
   });
   const visible = rows.filter(item => !onlyOpen || item.open);
+  const { limits, trial } = report;
+  const attempts = rows.reduce((sum, item) => sum + item.row.attempts.length, 0);
   return <>
     <div className="wf-plan-tools">
       <strong>{format(report.startedAt)} · {r(report.reason)} · #{report.id.slice(0, 8)}</strong>
@@ -99,6 +102,13 @@ function ResultList({ snapshot, flows, language, onOpenCard, onOpenSession, onSe
       {report.newerId && <button className="text-button" type="button" onClick={() => navigate(report.newerId!)}>{t('newer')}</button>}
       <button className="text-button" type="button" onClick={() => navigate(report.id)}>{t('reload')}</button>
     </div>
+    {limits && <>
+      <p>{r('budgetLabel')} {attempts} / {limits.maxStarts} · {r('deadline')} {format(limits.endAt)}</p>
+      <p>{r('conditions')} · {r(limits.approveSteps ? 'approved' : 'notApproved')} · {r(limits.continueIndependent ? 'independent' : 'stopBlocked')}</p>
+    </>}
+    {report.unanswered !== undefined && <p>{r('unanswered')} · {report.unanswered}</p>}
+    {trial && <p><strong>{r('trial')} · #{trial.resultHead.slice(0, 10)}</strong> · {format(trial.testedAt)}<br />
+      {rows.filter(item => trial.cardIds.includes(item.row.cardId)).map(item => item.flow.plan!.task).join(', ')} · {r('trialHint')}</p>}
     <p>{t('saved')}</p>
     <label><input type="checkbox" checked={onlyOpen} onChange={event => filter(event.target.checked)} />
       {t('open')} · {rows.filter(item => item.open).length} / {rows.length}</label>
@@ -148,6 +158,7 @@ function ResultsPanel(props: Props) {
       if (closed) return;
       if ((request.activationId && request.activationId !== value?.id) || (value &&
         (value.projectId !== projectId || value.runId !== runId || value.tasks.length !== flows.length ||
+          (value.trial && (!value.trial.cardIds.length || value.trial.cardIds.some(id => !flows.some(flow => flow.cardIds[0] === id)))) ||
           !flows.every(flow => value.tasks.some(item => item.workflowId === flow.id && item.cardId === flow.cardIds[0]))))) {
         setFailed(true);
         return;

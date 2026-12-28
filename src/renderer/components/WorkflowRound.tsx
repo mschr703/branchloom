@@ -25,7 +25,12 @@ function localDeadline() {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 }
 
-export function WorkflowRound({ snapshot, flows, language, profileLabels, mutate, onSelect }: Props) {
+export function WorkflowRound(props: Props) {
+  const { snapshot, flows } = props;
+  return <Round key={JSON.stringify([snapshot.project.id, flows[0]!.plan!.runId, snapshot.workflowRound?.id])} {...props} />;
+}
+
+function Round({ snapshot, flows, language, profileLabels, mutate, onSelect }: Props) {
   const t = workflowRoundLabels(language);
   const w = workflowLabels(language);
   const p = workflowPlanLabels(language);
@@ -33,7 +38,7 @@ export function WorkflowRound({ snapshot, flows, language, profileLabels, mutate
   const runId = flows[0]!.plan!.runId;
   const status = snapshot.workflowRound?.runId === runId ? snapshot.workflowRound : undefined;
   const active = status?.endedAt === null;
-  const [planning, setPlanning] = useState(false);
+  const [planning, setPlanning] = useState<'new' | 'remaining'>();
   const [until, setUntil] = useState(localDeadline);
   const [limit, setLimit] = useState('5');
   const [approveSteps, setApprove] = useState(false);
@@ -44,19 +49,22 @@ export function WorkflowRound({ snapshot, flows, language, profileLabels, mutate
   const format = (value: string) => new Date(value).toLocaleString(languageLocale(language), { dateStyle: 'short', timeStyle: 'short' });
   const count = preview?.tasks.reduce((n, item) => n + item.steps.length, 0) ?? 0;
   const hasDraft = flows.some(flow => flow.state === 'draft' && flow.steps[0]?.agentId);
-  const close = () => { setPlanning(false); setPreview(undefined); setApprove(false); setContinue(false); setError(''); };
+  const close = () => { setPlanning(undefined); setPreview(undefined); setApprove(false); setContinue(false); setError(''); };
 
-  async function review() {
+  async function review(remaining?: string) {
     const time = new Date(until).getTime();
-    if (!Number.isFinite(time) || time - Date.now() < 1000 || time - Date.now() > 86_400_000) {
+    if (!remaining && (!Number.isFinite(time) || time - Date.now() < 1000 || time - Date.now() > 86_400_000)) {
       setError(w('dateRange'));
       return;
     }
+    if (remaining) setPlanning('remaining');
     setBusy(true);
     setError('');
     try {
-      const value = await window.studio.workflowRound({ action: 'preview', projectId, runId,
-        limits: { endAt: new Date(time).toISOString(), maxStarts: Number(limit), approveSteps, continueIndependent } });
+      const value = await window.studio.workflowRound(remaining
+        ? { action: 'remaining', projectId, runId, activationId: remaining }
+        : { action: 'preview', projectId, runId,
+          limits: { endAt: new Date(time).toISOString(), maxStarts: Number(limit), approveSteps, continueIndependent } });
       if (value) setPreview(value);
     } catch (reason) { setError(reason instanceof Error ? reason.message : p('failed')); }
     finally { setBusy(false); }
@@ -102,21 +110,30 @@ export function WorkflowRound({ snapshot, flows, language, profileLabels, mutate
     </>}
     {!active && hasDraft && (!planning
       ? <div className="wf-plan-tools"><div><p>{p('startHint')}</p></div>
-        <button type="button" className="secondary-button" onClick={() => setPlanning(true)}>{t('plan')}</button>
+        {status?.canReviewRemaining && <button type="button" className="secondary-button" disabled={busy}
+          onClick={() => void review(status.id)}>{t('remaining')}</button>}
+        <button type="button" className={status?.canReviewRemaining ? 'text-button' : 'secondary-button'}
+          onClick={() => setPlanning('new')}>{t('plan')}</button>
       </div>
       : <>
         <p>{t('scope')}</p>
-        <div className="wf-plan-tools">
-          <label>{t('deadline')}<input type="datetime-local" value={until} disabled={busy}
-            onChange={event => { setPreview(undefined); setUntil(event.target.value); setError(''); }} /></label>
-          <label>{t('budgetLabel')} · 1–{MAX_ROUND_STARTS}<input type="number" value={limit} min={1} max={MAX_ROUND_STARTS} disabled={busy}
-            onChange={event => { setPreview(undefined); setLimit(event.target.value); }} /></label>
-        </div>
-        {flows.some(flow => flow.state === 'draft' && flow.steps.some(step => step.agentId && step.requireApproval))
-          && <label><input type="checkbox" checked={approveSteps} disabled={busy}
-            onChange={event => { setPreview(undefined); setApprove(event.target.checked); }} />{t('approve')}</label>}
-        <label><input type="checkbox" checked={continueIndependent} disabled={busy}
-          onChange={event => { setPreview(undefined); setContinue(event.target.checked); }} />{t('branch')}</label>
+        {planning === 'remaining' ? <>
+          <p role="status">{t('remainingHint')}</p>
+          {preview?.limits.approveSteps && <strong>{t('approve')}</strong>}
+          {preview?.limits.continueIndependent && <p>{t('branch')}</p>}
+        </> : <>
+          <div className="wf-plan-tools">
+            <label>{t('deadline')}<input type="datetime-local" value={until} disabled={busy}
+              onChange={event => { setPreview(undefined); setUntil(event.target.value); setError(''); }} /></label>
+            <label>{t('budgetLabel')} · 1–{MAX_ROUND_STARTS}<input type="number" value={limit} min={1} max={MAX_ROUND_STARTS} disabled={busy}
+              onChange={event => { setPreview(undefined); setLimit(event.target.value); }} /></label>
+          </div>
+          {flows.some(flow => flow.state === 'draft' && flow.steps.some(step => step.agentId && step.requireApproval))
+            && <label><input type="checkbox" checked={approveSteps} disabled={busy}
+              onChange={event => { setPreview(undefined); setApprove(event.target.checked); }} />{t('approve')}</label>}
+          <label><input type="checkbox" checked={continueIndependent} disabled={busy}
+            onChange={event => { setPreview(undefined); setContinue(event.target.checked); }} />{t('branch')}</label>
+        </>}
         {preview && <>
           <strong>{snapshot.project.name} · {preview.name} · {w('counts', preview.tasks.filter(item => item.steps.length).length, count)}</strong>
           <p>{preview.path}</p>
@@ -149,8 +166,9 @@ export function WorkflowRound({ snapshot, flows, language, profileLabels, mutate
         <p>{t('costs')}</p>
         {error && <p role="alert">{shownFailure(language, error)}</p>}
         <div className="wf-plan-tools">
-          {preview ? <button className="primary-button" type="button" onClick={() => void apply()} disabled={busy || count === 0}>{t('start')}</button>
-            : <button className="secondary-button" type="button" onClick={() => void review()}
+          {preview ? <button className="primary-button" type="button" onClick={() => void apply()} disabled={busy || count === 0}>
+            {t(planning === 'remaining' ? 'confirmRemaining' : 'start')}</button>
+            : planning === 'new' && <button className="secondary-button" type="button" onClick={() => void review()}
               disabled={busy || !Number.isInteger(Number(limit)) || Number(limit) < 1 || Number(limit) > MAX_ROUND_STARTS}>{t('preview')}</button>}
           <button type="button" className="text-button" disabled={busy} onClick={close}>{w('cancel')}</button>
         </div>
