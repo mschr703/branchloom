@@ -23,7 +23,7 @@ export interface StarterPackParts {
   remote: Pick<TeamRemoteClient, 'board' | 'createCard' | 'changeTeamRunOrder'> & Partial<Pick<TeamRemoteClient, 'projectPlanning'>>;
   boardChanged(projectId: string): void;
 }
-interface Work { approval?: string; columnId: string; ordered: boolean; cards: (StarterCard & { mutationId: string; cardId?: string })[] }
+interface Work { attempted?: string | null; approval?: string; columnId: string; ordered: boolean; cards: (StarterCard & { mutationId: string; cardId?: string })[] }
 type Team = NonNullable<StarterScope['team']>;
 
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -147,10 +147,14 @@ export class StarterPack {
       this.parts.store.db.transaction(() => {
         if (left?.approval) {
           this.transfers.forget(left.approval);
-          // The first missing reply may be a committed card. Later commands have never been sent.
-          const uncertain = left.cards.findIndex(card => !card.cardId);
-          if (uncertain >= 0) this.parts.store.db.prepare('DELETE FROM task_plan_items WHERE approval=? AND position>?')
-            .run(left.approval, uncertain);
+          // Keep the command with a lost reply. A failed preflight has not sent the next command.
+          // Older recordings predate the attempt marker, so keep the first unknown in those.
+          const firstMissing = left.cards.findIndex(card => !card.cardId);
+          if (firstMissing >= 0) {
+            const uncertain = left.attempted === undefined || left.attempted === left.cards[firstMissing]!.mutationId;
+            this.parts.store.db.prepare('DELETE FROM task_plan_items WHERE approval=? AND position>=?')
+              .run(left.approval, firstMissing + (uncertain ? 1 : 0));
+          }
         }
         this.save(place, null);
       }).immediate();
@@ -158,7 +162,7 @@ export class StarterPack {
     }
     // A retry can only resume the exact confirmed plan. The recovery dialog explicitly resumes with no new cards.
     if (left && (approval || left.approval && call.cards.length) && approval !== left.approval) throw Error(PLANNING_CHANGED);
-    const work = left ?? { approval, columnId: call.columnId, ordered: call.ordered === true,
+    const work = left ?? { approval, attempted: null, columnId: call.columnId, ordered: call.ordered === true,
       cards: this.checked(call.cards, true, !!approval).map(card => ({ ...card, mutationId: randomUUID() })) };
     this.creating.add(key);
     try {
@@ -240,7 +244,13 @@ export class StarterPack {
         }
         sent = true;
         card.cardId = (await createManualTeamCard(remote, { workspaceId, projectId, expectedMemberId, columnId: work.columnId, title: card.title, mutationId: card.mutationId,
-          details: { description: card.description, priority: card.priority ?? 'none' } })).cardId;
+          details: { description: card.description, priority: card.priority ?? 'none' } }, () => {
+          if (!work.approval) return;
+          if (projectPauseRequested(this.parts.store, projectId)) throw Error(PLANNING_CHANGED);
+          work.attempted = card.mutationId;
+          this.save(place, work);
+        })).cardId;
+        work.attempted = null;
         this.save(place, work);
       }
     } catch (reason) {

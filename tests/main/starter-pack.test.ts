@@ -438,8 +438,25 @@ it('stops a partial transfer on lost planning rights and frees unsent items on d
   expect(f.titles()).toEqual([cards[0]!.title]);
   permissions.mockRestore();
   await pack.cards({ ...f.scope, action: 'drop' });
-  expect(f.own.store.db.prepare('SELECT position FROM task_plan_items ORDER BY position').pluck().all()).toEqual([0, 1]);
+  expect(f.own.store.db.prepare('SELECT position FROM task_plan_items ORDER BY position').pluck().all()).toEqual([0]);
   expect(f.titles()).toHaveLength(1);
+});
+
+it('keeps the in-flight reservation when the second team reply is lost before restart', async () => {
+  const f = await cloud();
+  const { digest } = await f.remote.projectPlanning({ projectId: f.projectId, ...f.scope.team }, { action: 'read', source: 'ideas', whole: true });
+  const call = { ...f.create, plan: { id: randomUUID(), confirmed: true as const, digest } };
+  const create = f.remote.createCard.bind(f.remote);
+  vi.spyOn(f.remote, 'createCard').mockImplementation(async (...args) => {
+    const reply = await create(...args);
+    if (f.titles().length === 2) throw Error('reply lost');
+    return reply;
+  });
+  expect((await f.pack().submit(call)).failure).toBeTruthy();
+  f.own.reopen();
+  await f.pack().cards({ ...f.scope, action: 'drop' });
+  expect(f.own.store.db.prepare('SELECT position FROM task_plan_items ORDER BY position').pluck().all()).toEqual([0, 1]);
+  expect(f.titles()).toHaveLength(2);
 });
 
 it('keeps a dropped team transfer from silently issuing fresh card commands under the same plan ID', async () => {

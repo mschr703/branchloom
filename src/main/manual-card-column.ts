@@ -12,10 +12,11 @@ export function requireManualColumn(store: StudioStore, projectId: string, colum
 }
 
 /** Check the board on each attempt. The coordinator repeats this check in the write transaction. */
-export async function createManualTeamCard(remote: Pick<TeamRemoteClient, 'board' | 'createCard'>, input: Parameters<TeamRemoteClient['createCard']>[0]) {
+export async function createManualTeamCard(remote: Pick<TeamRemoteClient, 'board' | 'createCard'>, input: Parameters<TeamRemoteClient['createCard']>[0], beforeDispatch?: () => void) {
   const { workspaceId, projectId, expectedMemberId, columnId } = input;
   const board = await remote.board({ workspaceId, projectId, expectedMemberId });
   const column = board.columns.find(item => item.id === columnId);
   if (!column || column.startsAgent || queueTakesFrom(board.queueState, column)) throw new Error(MANUAL_COLUMN_REQUIRED);
+  beforeDispatch?.();
   return remote.createCard({ ...input, manualOnly: true }, false);
 }
