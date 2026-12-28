@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, ChevronDown, Lightbulb, Palette, Workflow } from 'lucide-react';
 import type { ConversationProfile, ConversationScope } from '../../shared/conversation-agent';
-import type { AgentDetection, AgentPreset } from '../../shared/types';
+import { deviceManagerEfforts } from '../../shared/device-manager';
+import type { AgentDetection, AgentPreset, ColumnEffort, WorkflowAgentSettings } from '../../shared/types';
 import { useUiLanguage } from '../ui-language';
 import { agentLabels } from './agent-language';
 import { chatAgentText } from './chat-agent-language';
 import { AgentIdentity, agentKindName, agentRoleName } from './AgentIdentity';
-import { levelName } from './AgentSetup';
+import { AgentModelFields, levelName, levelNeedsProof, useCodexModels } from './AgentSetup';
+import { agentSetupText } from './agent-setup-language';
 import { choiceProblem, ConversationAgentOptions, standardProgramChecks } from './ConversationAgentOptions';
 import { ConversationPrograms } from './ConversationPrograms';
 
@@ -24,6 +26,7 @@ type Props = {
 };
 type Item = { role: Role; profile?: ConversationProfile };
 type Results = { agents: AgentPreset[]; items: Item[] };
+type Assignment = { role: Role; choice: string; model: string; effort: ColumnEffort | '' };
 
 export function ConversationAssignments(props: Props) {
   const { projectId, team } = props;
@@ -42,7 +45,7 @@ function Assignments({ projectId, agents, team, onOpen, detections, showPrograms
   const [results, setResults] = useState<Results>();
   const [retry, setRetry] = useState(0);
   const [manualChecks, setManualChecks] = useState<AgentDetection[]>();
-  const [editor, setEditor] = useState<{ role: Role; choice: string }>();
+  const [editor, setEditor] = useState<Assignment>();
   const [status, setStatus] = useState<{ role: Role; state: 'saving' | 'saved' | 'error' }>();
   const pending = useRef(false);
   const context = team && { workspaceId: team.workspaceId, expectedMemberId: team.memberId };
@@ -68,19 +71,20 @@ function Assignments({ projectId, agents, team, onOpen, detections, showPrograms
     return () => { active = false; };
   }, [retry, supplied, identity, profileRevision, manualChecks]);
 
+  const profiles = agents ?? results?.agents ?? [];
+  const codex = useCodexModels(Boolean(editor && editor.role !== 'design' && profiles.some(agent => agent.id === editor.choice && agent.kind === 'codex')));
   if (!results) return null;
-  const profiles = agents ?? results.agents;
   const standard = results.items.find(item => item.profile?.codexStatus ?? item.profile?.claudeStatus)?.profile;
   const checks = detections ?? manualChecks ?? standardProgramChecks(profiles, standard);
   const saving = status?.state === 'saving';
-  async function save(role: Role, choice: string) {
+  async function save({ role, choice, model, effort }: Assignment) {
     if (pending.current) return;
+    const tuning = { model: model.trim() || null, effort: (effort || null) as WorkflowAgentSettings['effort'] };
     pending.current = true;
     setStatus({ role, state: 'saving' });
     try {
       if (role === 'workflows') {
-        // Model and effort belong to the previous agent. Only a genuine switch gets here.
-        const settings = await window.studio.saveWorkflowAgentSettings({ agentId: choice, model: null, effort: null });
+        const settings = await window.studio.saveWorkflowAgentSettings({ agentId: choice, ...tuning });
         if (settings.agentId !== choice) throw new Error();
         setResults(previous => previous && ({ ...previous, items: previous.items.map(item => {
           if (!item.profile) return item;
@@ -91,7 +95,8 @@ function Assignments({ projectId, agents, team, onOpen, detections, showPrograms
         }) }));
       } else {
         const scope = { projectId, role, ...(context && { team: context }) };
-        const profile = await window.studio.saveConversationAgent({ scope, agentId: choice || null });
+        const profile = await window.studio.saveConversationAgent({ scope, agentId: choice || null,
+          ...(role === 'ideas' && choice && (tuning.model || tuning.effort) ? tuning : {}) });
         if (profile.overrideId !== (choice || null)) throw new Error();
         setResults(previous => previous && ({ ...previous, items: previous.items.map(item =>
           item.role === role ? { role, profile } : item) }));
@@ -116,6 +121,13 @@ function Assignments({ projectId, agents, team, onOpen, detections, showPrograms
       const choice = editing ? editor.choice : stored;
       const target = profiles.find(item => item.id === (choice || profile?.workflowId));
       const valid = target && !choiceProblem(target, checks, skill, !choice);
+      const editable = editing && role !== 'design' && choice && valid;
+      const changed = stored !== choice || (editable && (editor.model.trim() !== (profile?.settings.model ?? '') || editor.effort !== (profile?.settings.effort ?? '')));
+      const unverified = editable && levelNeedsProof(target, editor, profile?.settings, codex.models, deviceManagerEfforts);
+      const draft = (next: string): Assignment => {
+        const own = next && next === stored && role !== 'design' ? profile?.settings : undefined;
+        return { role, choice: next, model: own?.model ?? '', effort: own?.effort ?? '' };
+      };
       const source = workflow ? t('device') : profile?.overrideId ? t('project') : t('defaultWorkflow');
       return <div key={role} className="conversation-assignment" data-task={role}>
         <button className="assignment-target" type="button" disabled={!onOpen || saving}
@@ -124,7 +136,7 @@ function Assignments({ projectId, agents, team, onOpen, detections, showPrograms
           <span className="assignment-identity">
             {agent ? <><AgentIdentity agent={agent} />
               <small>{[agentKindName(agent.kind, language), agentRoleName(agent.role, language), profile?.settings.model ?? agent.model,
-                profile?.settings.effort && levelName(profile.settings.effort, language)].filter(Boolean).join(' · ')}</small>
+                profile?.settings.effort ? levelName(profile.settings.effort, language) : agentSetupText(language)('cliDefault')].filter(Boolean).join(' · ')}</small>
             </> : !profile || id ? t('unavailable') : t('unassigned')}
           </span>
           <small>{source}{problem && ' · ' + t(problem, agent.kind)}</small>
@@ -132,20 +144,23 @@ function Assignments({ projectId, agents, team, onOpen, detections, showPrograms
         {profile ? <>
           <button type="button" className="assignment-edit text-button" aria-expanded={editing}
             aria-label={t('choose') + ' · ' + name} disabled={saving}
-            onClick={() => { setStatus(undefined); setEditor(editing ? undefined : { role, choice: stored }); }}>
+            onClick={() => { setStatus(undefined); setEditor(editing ? undefined : draft(stored)); }}>
             {t('choose')} <ChevronDown size={15} aria-hidden />
           </button>
           {editing && <div className="assignment-form">
             <label>{name}
               <select value={choice} disabled={saving} onChange={event => {
-                setEditor({ role, choice: event.currentTarget.value }); setStatus(undefined);
+                setEditor(draft(event.currentTarget.value)); setStatus(undefined);
               }}>
                 <ConversationAgentOptions agents={profiles} detections={checks} workflow={workflow} skill={skill}
                   fallbackId={profile.workflowId} selected={choice} />
               </select>
             </label>
-            <button type="button" className="secondary-button" disabled={saving || !valid || stored === choice}
-              onClick={() => void save(role, choice)}>
+            {editable && <AgentModelFields profile={target} model={editor.model} effort={editor.effort} name={name}
+              codex={codex} place={deviceManagerEfforts} disabled={saving}
+              onModel={(model, effort) => setEditor({ ...editor, model, effort })} onEffort={effort => setEditor({ ...editor, effort })} />}
+            <button type="button" className="secondary-button" disabled={saving || !valid || !changed || !!unverified}
+              onClick={() => void save(editor)}>
               {saving ? chatAgentText[language].saving : choice ? t('save') : t('useDefault')}
             </button>
             <button type="button" className="text-button" disabled={saving} onClick={() => {

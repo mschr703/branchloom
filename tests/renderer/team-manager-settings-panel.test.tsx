@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { chooseEffort, effortSlider, effortStops } from './effort-slider';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
@@ -198,30 +199,31 @@ async function levelSetup(saved: Record<string, unknown>, codexModels = vi.fn().
     .find(item => item.textContent?.startsWith(label))!.querySelector<T>('input, select')!;
   const set = (label: string, value: string) => act(async () => {
     const target = field<HTMLInputElement | HTMLSelectElement>(label);
+    if (target instanceof HTMLInputElement && target.type === 'range') return chooseEffort(target, value);
     const type = target instanceof HTMLSelectElement ? HTMLSelectElement : HTMLInputElement;
     Object.getOwnPropertyDescriptor(type.prototype, 'value')!.set!.call(target, value);
     target.dispatchEvent(new Event(target instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
   });
   const button = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('button')].find(item => item.textContent === name)!;
-  const levels = () => [...field<HTMLSelectElement>('Denkstufe').options].map(option => option.value);
+  const levels = () => effortStops(effortSlider(host)).map(option => option.dataset.level);
   return { host, field, set, button, levels, codexModels, saveTeamManagerSettings };
 }
 
 it('offers only the levels verified for the inherited or chosen model and saves them', async () => {
   const { host, field, set, button, levels, saveTeamManagerSettings } = await levelSetup({});
   expect(field<HTMLInputElement>('Modell').placeholder).toBe('model-a (Profil)');
-  expect([...host.querySelectorAll('datalist option')].map(item => item.getAttribute('value'))).toEqual(['model-a', 'model-b']);
+  expect([...host.querySelectorAll('.team-manager-fields > datalist option')].map(item => item.getAttribute('value'))).toEqual(['model-a', 'model-b']);
   expect(levels()).toEqual(['', 'low', 'high', 'xhigh']);
-  expect([...field<HTMLSelectElement>('Denkstufe').options].map(option => option.textContent))
+  expect(effortStops(effortSlider(host)).map(option => option.label))
     .toEqual(['CLI-Standard', 'Low', 'High', 'Extra High']);
   await set('Denkstufe', 'xhigh');
   await act(async () => { button('Auswahl speichern').click(); });
   // The profile keeps deciding about the model.
   expect(saveTeamManagerSettings).toHaveBeenLastCalledWith(expect.objectContaining({ agentId: 'nora', model: null, effort: 'xhigh' }));
   await set('Modell', 'model-b');
-  expect(field<HTMLSelectElement>('Denkstufe').value).toBe('xhigh');
-  expect(host.querySelector('.agent-setup-hint')?.textContent).toContain('für das Modell nicht bestätigt');
-  expect(button('Auswahl speichern').disabled).toBe(true);
+  expect(effortSlider(host).getAttribute('aria-valuetext')).toBe('CLI-Standard');
+  expect(host.querySelector('.agent-setup-hint')?.textContent).toContain('für dieses Modell nicht bestätigt');
+  expect(button('Auswahl speichern').disabled).toBe(false);
   await set('Denkstufe', 'low');
   expect(host.querySelector('.agent-setup-hint')).toBeNull();
   await act(async () => { button('Auswahl speichern').click(); });
@@ -243,7 +245,7 @@ it('keeps a saved level visible without a current catalog, does not block other 
   const codexModels = vi.fn().mockRejectedValueOnce(new Error('internal path')).mockResolvedValue([{ id: 'model-a', efforts: ['high'] }]);
   const { host, field, set, button, levels, saveTeamManagerSettings } = await levelSetup({ effort: 'high' }, codexModels);
   expect(host.textContent).not.toContain('internal path');
-  expect(field<HTMLSelectElement>('Denkstufe').selectedOptions[0]!.textContent).toBe('High · nicht bestätigt');
+  expect(field<HTMLInputElement>('Denkstufe').getAttribute('aria-valuetext')).toBe('High · nicht bestätigt');
   await set('Aufmerksamkeit', 'quiet');
   await act(async () => { button('Auswahl speichern').click(); });
   expect(saveTeamManagerSettings).toHaveBeenLastCalledWith(expect.objectContaining({ initiative: 'quiet', effort: 'high' }));

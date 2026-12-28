@@ -23,7 +23,8 @@ describe('workflow step controls', () => {
     expect(html).toContain('aria-label="Modell für Executing"');
     expect(html).toContain('value="step-model"');
     expect(html).toContain('aria-label="Denkstufe für Executing"');
-    expect(html).toContain('<option value="high" selected="">High</option>');
+    expect(html).toContain('aria-valuetext="High"');
+    expect(html).toContain('Low (Spalte)');
     expect(html).toContain('aria-label="Karten-Worktree für Executing" checked=""');
     expect(html).toContain('aria-label="Karten in Executing parallel bearbeiten" checked=""');
   });

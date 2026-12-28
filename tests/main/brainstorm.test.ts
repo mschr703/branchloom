@@ -28,6 +28,25 @@ function fixture() {
 }
 const result = { reply: 'Für wen?', features: [{ title: 'Share', body: 'Share the list.' }, { title: 'Sync', body: 'Sync the list.' }] };
 
+it('passes the personal brainstorming level to Codex and restores the workflow settings on reset', async () => {
+  const { store, project, request } = fixture();
+  try {
+    const scope = { projectId: project.id, role: 'ideas' as const };
+    const profile = store.workflowAgentSettings(), remote = {} as TeamRemoteClient;
+    await expect(conversationAgent(store, remote, scope, profile.agentId, { effort: 'max' as never })).rejects.toThrow('Stufe');
+    await conversationAgent(store, remote, scope, profile.agentId, { model: 'creative', effort: 'xhigh' });
+    const run = (model: string, effort: string) => brainstormIdeas(store, request, remote, async call => {
+      expect(call.args).toContain(model);
+      expect(call.args).toContain(`model_reasoning_effort="${effort}"`);
+      writeFileSync(call.outputPath, JSON.stringify(result));
+    });
+    await run('creative', 'xhigh');
+    expect(store.workflowAgentSettings()).toEqual(profile);
+    await conversationAgent(store, remote, scope, null);
+    await run('synthetic', 'low');
+  } finally { store.close(); }
+});
+
 it('keeps team context optional and sends only the selected draft through an authenticated Whiteboard command', async () => {
   const { store, root, project, request } = fixture();
   const owner = createTeamWorkspace(store.db, { workspaceName: 'Synthetic', projectId: project.id, ownerName: 'Owner' });

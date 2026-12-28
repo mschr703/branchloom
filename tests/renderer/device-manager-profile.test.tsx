@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { chooseEffort, effortSlider, effortStops } from './effort-slider';
 import { randomUUID } from 'node:crypto';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -121,21 +122,17 @@ it('shows only advertised levels and keeps changes private until the manager sel
   await fill('name', 'Nora');
   await fill('model', 'model-a');
   await click('Profil speichern');
-  const readLevel = () => host.querySelector<HTMLSelectElement>('.device-manager-effort select')!;
-  const choose = (value: string) => act(async () => {
-    const level = readLevel();
-    level.value = value;
-    level.dispatchEvent(new Event('change', { bubbles: true }));
-  });
-  expect(Array.from(readLevel().options, o => o.value)).toEqual(['', 'high', 'xhigh']);
-  expect(Array.from(readLevel().options, o => o.textContent)).toEqual(['CLI-Standard', 'High', 'Extra High']);
+  const readLevel = () => effortSlider(host);
+  const choose = (value: string) => act(async () => chooseEffort(readLevel(), value));
+  expect(effortStops(readLevel()).map(o => o.dataset.level)).toEqual(['', 'high', 'xhigh']);
+  expect(effortStops(readLevel()).map(o => o.label)).toEqual(['CLI-Standard', 'High', 'Extra High']);
   await choose('xhigh');
   expect(api.saveDeviceManager).not.toHaveBeenCalled();
   await click('Als Manager festlegen');
   expect(api.saveDeviceManager).toHaveBeenLastCalledWith(expect.objectContaining({ effort: 'xhigh', effortModel: 'model-a' }));
   expect(host.querySelector('.device-manager-profile')?.textContent).toContain('Codex · model-a (Profil) · Extra High');
   await click('Profil ändern');
-  expect(readLevel().value).toBe('xhigh');
+  expect(readLevel().getAttribute('aria-valuetext')).toBe('Extra High');
   await choose('high');
   await click('Abbrechen');
   expect((await service.settings(scope)).effort).toBe('xhigh');
@@ -151,9 +148,9 @@ it('does not offer a reasoning override for the CLI default model', async () => 
   await click('Profil anlegen');
   await fill('name', 'Standard');
   await click('Profil speichern');
-  const level = host.querySelector<HTMLSelectElement>('.device-manager-effort select')!;
+  const level = effortSlider(host);
   expect(level.disabled).toBe(true);
-  expect(level.options).toHaveLength(1);
+  expect(effortStops(level)).toHaveLength(1);
   expect(host.textContent).toContain('im Codex-Profil ein Modell');
 });
 

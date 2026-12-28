@@ -113,7 +113,7 @@ function ColumnAgent({ language, t, agent, rules, save }: {
       {FIXABLE_KINDS.map(kind => <option key={kind} value={kind} disabled={rules.access === 'read-only' && !canOnlyRead(kind)}>{agentKindName(kind, language)}</option>)}
     </select></label>
     {value && <AgentModelFields profile={programOf(value)} model={value.model ?? ''} effort={value.effort ?? ''} codex={codex} place="card-run"
-      onModel={model => choice.type({ ...value, model: model.trim() || null })} onEffort={effort => void choice.choose({ ...value, effort: effort || null })} />}
+      onModel={(model, effort) => choice.type({ ...value, model: model.trim() || null, effort: effort || null })} onEffort={effort => void choice.choose({ ...value, effort: effort || null })} />}
     {badModel && <p className="inline-error" role="alert">{cardAgentCopy(language)('badModel')}</p>}
     <p>{t('agentHint')}</p>
     {choice.held && <p role="status">{boardLabels(language)('notSaved')}</p>}

@@ -24,3 +24,80 @@
 }
 .agent-setup-hint { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .agent-setup-hint .text-button { padding: 0; min-height: 0; }
+
+.agent-setup-level {
+  --reset-size: 32px;
+  container: effort / inline-size;
+  min-width: 0;
+  position: relative;
+}
+.agent-setup-level > label:first-child {
+  display: block;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.agent-setup-level .effort-value {
+  color: var(--text);
+  margin-inline-start: 8px;
+  font-size: 13px;
+  font-weight: 550;
+}
+.agent-setup-level > label input[type="range"] {
+  display: block;
+  width: calc(100% - var(--reset-size) - 8px);
+  min-width: 0;
+  height: var(--reset-size);
+  min-height: var(--reset-size);
+  padding: 0;
+  margin: 4px 0 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.agent-setup-level button.effort-reset {
+  position: absolute;
+  inset-inline-end: 0;
+  bottom: 0;
+  display: grid;
+  place-items: center;
+  width: var(--reset-size);
+  height: var(--reset-size);
+  min-height: var(--reset-size);
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  color: var(--muted);
+  background: transparent;
+}
+.agent-setup-level .effort-reset:enabled:hover { background: var(--surface-3); color: var(--text); }
+.agent-setup-level .effort-reset:enabled:active { transform: scale(.97); }
+.agent-setup-level input[type="range"]:focus,
+.agent-setup-level .effort-reset:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.agent-setup-level :is(input[type="range"], .effort-reset):disabled { opacity: .55; cursor: default; }
+/* The active stop is always named. Where the scale fits, label the other ticks too. */
+@container effort (min-width: 290px) {
+  .agent-setup-level .effort-stops {
+    display: flex;
+    justify-content: space-between;
+    margin-inline-end: calc(var(--reset-size) + 8px);
+    gap: 8px;
+    height: 20px;
+  }
+  .agent-setup-level .effort-stops option {
+    padding: 0;
+    font-size: 12px;
+    font-weight: 400;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .agent-setup-level:has(.effort-stops) button.effort-reset { bottom: 20px; }
+}
+@media (max-width: 650px), (pointer: coarse) {
+  .agent-setup-level { --reset-size: 44px; }
+}

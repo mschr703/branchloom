@@ -10,7 +10,7 @@ import { shownFailure } from '../phrase-book';
 import { useModalDialog } from '../use-modal-dialog';
 import { AgentAvailability, useAgentAvailability } from './AgentAvailability';
 import { agentOptionLabel } from './AgentIdentity';
-import { AgentModelFields, useCodexModels } from './AgentSetup';
+import { AgentModelFields, levelNeedsProof, useCodexModels } from './AgentSetup';
 import { CriteriaProposals } from './CriteriaProposals';
 import { leftOutText, QueueTakenCards, QueueWidthNote } from './QueueCards';
 import { QueueStartPreview } from './QueueStartPreview';
@@ -109,7 +109,8 @@ export function QueueSwitchDialog({ snapshot, mutate, language, onOpenCard, onOp
   useEffect(() => { if (width?.set === wanted) setWanted(undefined); }, [width?.set, wanted]);
   const off = queue.state === 'off', running = queue.state === 'running';
   const possible = columns.some(isTodoColumn) && later.length > 1;
-  const complete = Boolean(agentId && work && done && work !== done);
+  const complete = Boolean(agentId && work && done && work !== done) &&
+    !levelNeedsProof(agent, { model, effort }, null, codex.models, 'card-run');
   const ready = !busy && possible && (!off || Boolean(routeId) || complete);
   const saved = snapshot.workflows.find(item => item.id === queue.templateWorkflowId);
 
@@ -177,7 +178,7 @@ export function QueueSwitchDialog({ snapshot, mutate, language, onOpenCard, onOp
               {agents.map(item => <option key={item.id} value={item.id}>{agentName(item)}</option>)}
             </select></label>
             <AgentModelFields profile={agent} model={model} effort={effort} codex={codex} place="card-run"
-              onModel={setModel} onEffort={setEffort} />
+              disabled={busy} onModel={(model, effort) => { setModel(model); setEffort(effort); }} onEffort={setEffort} />
             {lost ? <AgentAvailability key={agentId} agent={agent} lookup={lookup} disabled={busy} /> : null}
           </div> : <p className="inline-note" role="status">{t('Richte zuerst unter „Agenten“ einen Agenten ein.')}</p>}
           {Object.keys(snapshot.cardAgents ?? {}).length ? <p className="queue-switch-hint">{t('Hat eine Karte einen eigenen Agenten, nimmt sie den.')}</p> : null}

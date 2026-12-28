@@ -73,7 +73,7 @@ export function TeamCardAgentControl({ language, workspaceId, projectId, expecte
           {FIXABLE_KINDS.map(kind => <option key={kind} value={kind}>{agentKindName(kind, language)}</option>)}
         </select></label>
         {agent && <AgentModelFields profile={profile} model={agent.model ?? ''} effort={agent.effort ?? ''} codex={codex} place="card-run" disabled={draft.busy}
-          onModel={model => choose({ model: model.trim() || null })} onEffort={effort => choose({ effort: effort || null })} />}
+          onModel={(model, effort) => choose({ model: model.trim() || null, effort: effort || null })} onEffort={effort => choose({ effort: effort || null })} />}
       </>}
       {(draft.pending || fixing) && <button type="submit" className="secondary-button small" disabled={draft.busy || !draft.pending || badModel || unproven}>
         {draft.busy ? field('saving') : draft.uncertain ? field('resend') : t('teamSave')}</button>}

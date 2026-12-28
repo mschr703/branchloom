@@ -93,7 +93,8 @@ export function CardAgentSettings({ language, snapshot, card, running, mutate }:
         <option value="">{t('choose')}</option>
         {snapshot.agents.filter(item => (item.enabled || item.id === saved?.agentId) && !(snapshot.team && item.kind === 'custom')).map(item => <option key={item.id} value={item.id} disabled={!item.enabled}>{agentOptionLabel(item, item.role, language)}</option>)}
       </select></label>
-      <AgentModelFields profile={agent} model={ownModel} effort={ownEffort} codex={codex} place="card-run" disabled={locked} onModel={setModel} onEffort={setEffort} />
+      <AgentModelFields profile={agent} model={ownModel} effort={ownEffort} codex={codex} place="card-run" disabled={locked}
+        onModel={(model, effort) => { setModel(model); setEffort(effort); }} onEffort={setEffort} />
       <button className="secondary-button small" type="submit" disabled={locked || !ready}>{t(releasing ? 'release' : saved ? 'saveChange' : 'save')}</button>
       <p className="field-help">{t(running ? 'nextRun' : 'hint')}{snapshot.team && ' ' + t('team')}</p>
     </form>}

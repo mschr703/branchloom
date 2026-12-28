@@ -165,7 +165,7 @@ it('asks the build agent with the model and the level chosen for it, and only th
   // Icons still go by what is set up for everything.
   expect((await conversationAgent(f.store, {} as never, { ...scope, role: 'create' })).settings).toEqual({ agentId: f.agent.id, model: 'synthetic', effort: null });
   for (const wrong of [{ effort: 'endless' }, { model: 'x'.repeat(201) }]) await expect(choose(wrong)).rejects.toThrow('Dieses Modell oder diese Stufe geht hier nicht.');
-  await expect(choose({ model: 'opus' }, 'ideas')).rejects.toThrow('Dieses Modell oder diese Stufe geht hier nicht.');
+  await expect(choose({ model: 'opus' }, 'design')).rejects.toThrow('Dieses Modell oder diese Stufe geht hier nicht.');
   expect((await conversationAgent(f.store, {} as never, scope)).settings.effort).toBe('high');
   // Without a choice the profile of the agent decides again.
   expect((await choose({ model: '', effort: null })).settings).toEqual({ agentId: f.agent.id, model: null, effort: null });

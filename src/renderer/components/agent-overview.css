@@ -180,6 +180,7 @@
 }
 .assignment-form label { display: grid; min-width: 0; gap: 4px; flex: 1 1 220px; font-size: 13px; }
 .assignment-form select { min-width: 0; max-width: 100%; }
+.assignment-form > .agent-setup-level { flex: 1 1 280px; }
 .assignment-form :is(button,select) { min-height: 36px; }
 .assignment-form :is(small,p) { flex-basis: 100%; max-width: 75ch; margin: 0; }
 .assignment-feedback { grid-column: 1 / -1; justify-self: end; padding: 0 8px 4px; }

@@ -156,7 +156,7 @@ export function TeamManagerSettingsPanel({ workspaceId, expectedMemberId, isOwne
             <option value={agentId} disabled>{currentSaved.agentName ?? t.missing} {t.notRunnable}</option> : null}{choices.map((item) =>
             <option key={item.id} value={item.id} disabled={!canAdvise(item)}>{agentOptionLabel(item, item.role, language)}{canAdvise(item) ? '' : ' ' + t.adviceOnly}</option>)}</select></label>
           <AgentModelFields profile={selected} model={model} effort={effort} codex={codex} disabled={busy}
-            onModel={setModel} onEffort={setEffort} />
+            onModel={(model, effort) => { setModel(model); setEffort(effort); }} onEffort={setEffort} />
           <label>{t.initiative}<select disabled={busy} value={initiative} onChange={(event) => setInitiative(event.currentTarget.value as TeamManagerInitiative)}>
             {Object.entries(initiativeLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
         </div>

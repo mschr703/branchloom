@@ -44,7 +44,7 @@ export function RunAgentChoice({ language, agents, chosen, settings, disabled, l
       {!chosen && <option value="">{t.chooseAgent}</option>}
       {agents.map(agent => <option key={agent.id} value={agent.id}>{label(agent)}</option>)}</select></label>
       {chosen && !custom && <AgentModelFields profile={chosen} model={model} effort={effort} codex={codex} place="card-run" column={inherited && { from: inherited.source, model: inherited.model === chosen.model ? null : inherited.model, effort: inherited.effort }}
-        disabled={disabled} onModel={value => change({ model: value })} onEffort={value => change({ effort: value })} />}
+        disabled={disabled} onModel={(model, effort) => change({ model, effort })} onEffort={value => change({ effort: value })} />}
       {children}
     </div>
   </details>;

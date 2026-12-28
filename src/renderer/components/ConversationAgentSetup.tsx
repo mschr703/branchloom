@@ -6,7 +6,7 @@ import type { AgentPreset, ColumnEffort } from '../../shared/types';
 import { AgentIdentity, agentKindName } from './AgentIdentity';
 import { useUiLanguage } from '../ui-language';
 import { agentLabels, installHint } from './agent-language';
-import { AgentModelFields, levelNeedsProof, useCodexModels } from './AgentSetup';
+import { AgentModelFields, levelName, levelNeedsProof, useCodexModels } from './AgentSetup';
 import { agentSetupText } from './agent-setup-language';
 import { chatAgentText } from './chat-agent-language';
 import { choiceProblem, ConversationAgentOptions, missingPrograms, standardProgramChecks } from './ConversationAgentOptions';
@@ -58,7 +58,7 @@ function Choice({ scope, agents, disabled, onReadyChange, onOpenAgents, popup, o
   const canChoose = available.length > 0 || enabled.some(agent => agent.id === profile?.workflowId &&
     !choiceProblem(agent, checks, skill, true));
   const tuned = tunedRoles.includes(scope.role) && enabled.find(agent => agent.id === choice);
-  const codex = useCodexModels(Boolean(tuned && anchor));
+  const codex = useCodexModels(Boolean(tuned && tuned.kind === 'codex' && (!popup || anchor)));
   const kept = profile?.overrideId && profile.overrideId === choice ? profile.settings : undefined;
   const changed = choice !== (profile?.overrideId ?? '') || Boolean(tuned) && (model.trim() !== (kept?.model ?? '') || effort !== (kept?.effort ?? ''));
   const needsProof = Boolean(tuned) && levelNeedsProof(tuned || undefined, { model, effort }, kept, codex.models, deviceManagerEfforts);
@@ -115,7 +115,8 @@ function Choice({ scope, agents, disabled, onReadyChange, onOpenAgents, popup, o
     if (!profile || saving || disabled || !changed || !selected || needsProof) return;
     setSaving(true); setError(false);
     try {
-      const result = await window.studio.saveConversationAgent({ scope, agentId: choice || null, ...(tuned && { model: model.trim() || null, effort: effort || null }) });
+      const tuning = tuned && (model.trim() || effort || kept?.model || kept?.effort) ? { model: model.trim() || null, effort: effort || null } : {};
+      const result = await window.studio.saveConversationAgent({ scope, agentId: choice || null, ...tuning });
       setProfile(saved.current = result);
       choose(result.overrideId ?? '');
       if (anchor) { setAnchor(null); anchor.focus({ preventScroll: true }); }
@@ -140,9 +141,9 @@ function Choice({ scope, agents, disabled, onReadyChange, onOpenAgents, popup, o
       <select value={choice} disabled={disabled || saving} onChange={event => choose(event.currentTarget.value)}>
         <ConversationAgentOptions agents={agents} detections={checks} fallbackId={profile?.workflowId} selected={choice} skill={skill} />
       </select>
-    </label>{tuned && <details open={Boolean(kept?.model || kept?.effort) || undefined}><summary>{agentSetupText(language)('both')}</summary>
+    </label>{tuned && <details open><summary>{agentSetupText(language)('both')}</summary>
       <div><AgentModelFields profile={tuned} model={model} effort={effort} codex={codex} place={deviceManagerEfforts}
-        disabled={disabled || saving} onModel={setModel} onEffort={setEffort} /></div></details>}<button className="secondary-button" type="button" disabled={disabled || saving || !changed || !selected || needsProof}
+        disabled={disabled || saving} onModel={(model, effort) => { setModel(model); setEffort(effort); }} onEffort={setEffort} /></div></details>}<button className="secondary-button" type="button" disabled={disabled || saving || !changed || !selected || needsProof}
       onClick={() => void save()}>{saving ? chat.savingSelection : !choice ? t('useDefault') : tuned && kept ? chat.saveChoice :
         design ? t('selectDesign') : scope.role === 'create' ? t('selectCreate') : scope.role === 'picture' ? t('selectPicture') : scope.role === 'build' ? t('selectBuild') : chat.selectIdea}</button>
       {current && changed && <button className="text-button" type="button" disabled={disabled || saving}
@@ -179,7 +180,8 @@ function Choice({ scope, agents, disabled, onReadyChange, onOpenAgents, popup, o
       <details ref={disclosure}>
         <summary>
           <AgentIdentity agent={current} role={design ? 'design' : 'planning'} />
-          <span>{[agentKindName(current.kind, language), works, t(profile.overrideId ? 'project' : 'defaultWorkflow')].filter(Boolean).join(' · ')}</span>
+          <span>{[agentKindName(current.kind, language), works, profile.settings.effort && levelName(profile.settings.effort, language),
+            t(profile.overrideId ? 'project' : 'defaultWorkflow')].filter(Boolean).join(' · ')}</span>
           <span className="conversation-agent-change">{t(changed ? 'changed' : 'choose')}</span>
         </summary>
         {controls}

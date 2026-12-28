@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act } from 'react';
+import { chooseEffort, effortSlider } from './effort-slider';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { TeamCardAgentControl } from '../../src/renderer/components/TeamCardAgentControl';
@@ -30,6 +31,7 @@ const radio = (label: string) => [...host.querySelectorAll('label')].find(item =
 const button = (label: string) => [...host.querySelectorAll('button')].find(item => item.textContent === label);
 const change = (label: string, value: string) => act(async () => {
   const target = [...host.querySelectorAll('label')].find(item => item.firstChild?.textContent === label)!.querySelector<HTMLInputElement | HTMLSelectElement>('input, select')!;
+  if (target instanceof HTMLInputElement && target.type === 'range') return chooseEffort(target, value);
   Object.getOwnPropertyDescriptor(target instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype, 'value')!.set!.call(target, value);
   target.dispatchEvent(new Event(target instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
 });
@@ -85,7 +87,7 @@ it('keeps an own choice when somebody else changed the card', async () => {
   expect(host.querySelector('[role="alert"]')!.textContent).toContain('inzwischen geändert');
   await show(card({ agent: { ...fixed, model: 'sonnet' }, revision: 5 }));
   expect(host.textContent).toContain('Fest an dieser Karte · Claude Code · sonnet · Low');
-  expect(host.querySelector<HTMLSelectElement>('select[id], .agent-setup-level select')!.value).toBe('high');
+  expect(effortSlider(host).getAttribute('aria-valuetext')).toBe('High');
 });
 
 const profile = (id: string, kind: AgentPreset['kind'], more: Partial<AgentPreset> = {}): AgentPreset => ({ id, name: id, kind, command: kind, args: [], model: null, enabled: true, ...more });

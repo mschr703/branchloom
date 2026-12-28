@@ -128,7 +128,7 @@ describe('the reviewer in the project settings', () => {
     await settings(view());
     await set('select[name=reviewer]', 'claude');
     await set('.agent-setup-model input', 'claude-test');
-    await set('.agent-setup-level select', 'high');
+    await set('.agent-setup-level input[type=range]', '3');
     const saved = view({ revision: 3, reviewer: { ...claude, model: 'claude-test', effort: 'high' } });
     api.mockImplementation(async () => saved);
     await press('Speichern');

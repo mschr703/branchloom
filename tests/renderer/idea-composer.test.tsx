@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act } from 'react';
+import { chooseEffort, effortSlider } from './effort-slider';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { IdeasView } from '../../src/renderer/components/IdeasView';
@@ -187,6 +188,18 @@ it('chooses another agent in the small window and returns to it afterwards', asy
   expect(at('.project-agent-picker')).toBeNull();
   expect(chip().textContent).toBe('Codex');
   expect(document.activeElement).toBe(chip());
+});
+
+it('sets a reasoning level for free ideas without changing the saved note workflow', async () => {
+  const studio = api();
+  await local([one, two]);
+  await click('.ideas-ask .project-agent-trigger');
+  const picker = at('.project-agent-picker')!;
+  expect(picker.querySelector('details')!.open).toBe(true);
+  await act(async () => chooseEffort(effortSlider(picker), 'high'));
+  await act(async () => picker.querySelector<HTMLButtonElement>('.secondary-button')!.click());
+  expect(studio.saveConversationAgent).toHaveBeenCalledExactlyOnceWith({ scope: { role: 'ideas', projectId }, agentId: 'two', model: null, effort: 'high' });
+  expect(studio.saveWorkflowAgentSettings).not.toHaveBeenCalled();
 });
 
 it('forgets a choice that was only looked at', async () => {

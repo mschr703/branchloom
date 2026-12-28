@@ -14,7 +14,7 @@ import { includeTokens, type TokenTotals } from '../token-usage';
 import { activityFormats, activityText, displayTokens } from './activity-language';
 import { agentRoleName, withProgram } from './AgentIdentity';
 import { claudeReason } from '../claude-reason';
-import { AgentSetupLine, levelName } from './AgentSetup';
+import { AgentSetupLine, EffortSlider } from './AgentSetup';
 import { ModelAnswerText } from './ModelAnswerText';
 import { DescriptionChoice, SuppliedDescriptions } from './ManagerDescriptions';
 import { managerDescriptionsText } from './manager-descriptions-language';
@@ -503,14 +503,9 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
           {settings.profiles.map(p => <option key={p.id} value={p.id}>{withProgram(p.name, p.kind, language)}{p.role && <> · {agentRoleName(p.role, language)}</>}{p.model ? ' · ' + p.model : ''}</option>)}
         </select>
       </label>
-      {selected && <label className="device-manager-effort">{t.managerEffort}
-        <select value={effort ?? ''} disabled={blocked || Boolean(projection) || (!effort && !selected.efforts?.length)}
-          onChange={event => { clear(); setEffort(event.currentTarget.value as DeviceManagerEffort || undefined); }}>
-          <option value="">{t.default}</option>
-          {unsupported && effort && <option value={effort} disabled>{levelName(effort, language)}</option>}
-          {selected.efforts?.map(value => <option key={value} value={value}>{levelName(value, language)}</option>)}
-        </select>
-      </label>}
+      {selected && <EffortSlider className="device-manager-effort" label={t.managerEffort} defaultLabel={t.default}
+        levels={selected.efforts ?? []} effort={effort ?? ''} invalid={unsupported} disabled={blocked || Boolean(projection)}
+        onEffort={next => { clear(); setEffort(next ? selected.efforts?.find(value => value === next) : undefined); }} />}
       {dirty ? <button className="secondary-button small" type="button" disabled={blocked || unsupported}
         onClick={() => void act('save')}>{!agentId ? t.removeManager : agentId === settings.agentId ? t.save : t.selectManager}</button>
         : null}

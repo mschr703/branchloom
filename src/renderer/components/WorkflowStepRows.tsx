@@ -55,7 +55,8 @@ export function WorkflowStepRows(props: Props) {
           <label>{t('agent')}<select aria-label={t('agentFor', column.name)} value={agentId} disabled={!selected} onChange={(event) => props.changeAgent(column.id, event.target.value)}><option value="">{t('manualMode')}</option>{props.agents.filter((item) => item.enabled || item.id === agentId).map((item) => <option key={item.id} value={item.id} disabled={!item.enabled}>{agentOptionLabel(item, item.role, language)}{item.enabled ? '' : t('disabledOption')}</option>)}</select></label>
           <AgentModelFields profile={selected ? agent : undefined} model={props.modelByColumn[column.id] ?? ''} effort={props.effortByColumn[column.id] ?? ''}
             codex={props.codex} place="card-run" column={stepColumn(column, agentId)} name={column.name}
-            onModel={(model) => props.changeModel(column.id, model)} onEffort={(effort) => props.changeEffort(column.id, effort)} />
+            onModel={(model, effort) => { props.changeModel(column.id, model); props.changeEffort(column.id, effort); }}
+            onEffort={(effort) => props.changeEffort(column.id, effort)} />
         </div>
       </div>;
     })}

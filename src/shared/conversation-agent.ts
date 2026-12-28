@@ -15,8 +15,8 @@ export type ConversationChoice = {
   model?: string | null;
   effort?: ColumnEffort | null;
 };
-/** Where making something can take a lot of a plan. The person chooses the model and the level for it. */
-export const tunedRoles: readonly ConversationScope['role'][] = ['create', 'picture', 'build'];
+/** These conversations pass their own model and reasoning level to the local launcher. */
+export const tunedRoles: readonly ConversationScope['role'][] = ['ideas', 'create', 'picture', 'build'];
 
 export interface ConversationProfile {
   settings: WorkflowAgentSettings;

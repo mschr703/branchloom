@@ -132,7 +132,6 @@ export function IdeaAgentSetup({ agents: read, onReadyChange, onOpenAgents, onCo
   const generation = useRef(0);
   const returnAfterSave = useRef<HTMLButtonElement | null>(null);
   const dismiss = useCallback(() => { returnAfterSave.current = null; setAnchor(null); }, []);
-  const codex = useCodexModels(project && Boolean(anchor));
   const [agents, switchedOn] = useSwitchedOn(read);
   const enabled = agents.filter(usableIdeaAgent);
   const checks = standardProgramChecks(enabled, programs);
@@ -142,7 +141,8 @@ export function IdeaAgentSetup({ agents: read, onReadyChange, onOpenAgents, onCo
   const agentKey = JSON.stringify(enabled.map(agent => [agent.id, agent.command, agent.args, agent.model, agent.name]));
 
   const chosen = available.find(agent => agent.id === choice);
-  const needsProof = project && levelNeedsProof(chosen, { model, effort }, settings, codex.models, deviceManagerEfforts);
+  const codex = useCodexModels(chosen?.kind === 'codex' && (popup ? Boolean(anchor) : !ready));
+  const needsProof = levelNeedsProof(chosen, { model, effort }, settings, codex.models, deviceManagerEfforts);
   /** Model and level belong to one agent. Another agent starts with its own profile. */
   function choose(agentId: string, saved = settings) {
     const own = saved?.agentId === agentId ? saved : null;
@@ -227,7 +227,6 @@ export function IdeaAgentSetup({ agents: read, onReadyChange, onOpenAgents, onCo
     returnAfterSave.current = anchor;
     setSaving(true); setError('');
     try {
-      // Only the picker of the chat shows both fields. Elsewhere they still hold what is saved for this agent.
       const saved = await store(selected.id, model.trim() || null, (effort || null) as WorkflowAgentSettings['effort']);
       if (request !== generation.current) return;
       setSettings(saved);
@@ -260,9 +259,9 @@ export function IdeaAgentSetup({ agents: read, onReadyChange, onOpenAgents, onCo
           </option>;
         })}
       </select></label>
-      {project && <details open={Boolean(settings?.agentId)}><summary>{agentSetupText(language)('both')}</summary>
+      <details open={Boolean(chosen)}><summary>{agentSetupText(language)('both')}</summary>
         <div><AgentModelFields profile={chosen} model={model} effort={effort} codex={codex} place={deviceManagerEfforts}
-          disabled={disabled || saving} onModel={setModel} onEffort={setEffort} /></div></details>}
+          disabled={disabled || saving} onModel={(model, effort) => { setModel(model); setEffort(effort); }} onEffort={setEffort} /></div></details>
       <button className="secondary-button" type="button" disabled={disabled || saving || !choice || needsProof}
         onClick={() => void save()}>{saving ? t.savingSelection : project ? choice && choice === settings?.agentId ? t.saveChoice : t.selectChat : context === 'task' ? t.selectTask : t.selectIdea}</button>
     </div>

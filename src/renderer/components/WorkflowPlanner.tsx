@@ -199,7 +199,8 @@ export function WorkflowPlanner({ language: preference, snapshot, mutate, openPl
     <div className="planner-settings">
       <label>{t('agent')}<select value={settings.agentId ?? ''} disabled={!loaded || busy !== null} onChange={(event) => { const agentId = event.target.value || null; changeSettings(agentId === stored.agentId ? stored : { agentId, model: null, effort: null }); }}><option value="">{t('chooseAgent')}</option>{keptAgents(snapshot.agents).map((agent) => <option key={agent.id} value={agent.id}>{agentOptionLabel(agent, 'planning', language)}{agent.enabled ? '' : t('disabledOption')}</option>)}</select></label>
       <AgentModelFields profile={selected} model={settings.model ?? ''} effort={settings.effort ?? ''} codex={codex} place={deviceManagerEfforts} disabled={!loaded || busy !== null}
-        onModel={(model) => changeSettings({ ...settings, model: model || null })} onEffort={(effort) => changeSettings({ ...settings, effort: (effort || null) as WorkflowAgentSettings['effort'] })} />
+        onModel={(model, effort) => changeSettings({ ...settings, model: model || null, effort: (effort || null) as WorkflowAgentSettings['effort'] })}
+        onEffort={(effort) => changeSettings({ ...settings, effort: (effort || null) as WorkflowAgentSettings['effort'] })} />
       <button className="secondary-button" type="button" disabled={!loaded || busy !== null || needsProof} onClick={() => void save()}>{busy === 'save' ? <LoaderCircle className="spin" size={14} /> : null} {t('saveSettings')}</button>
     </div>
     {snapshot.agents.length === 0 ? <p className="planner-hint">{t('noCLI')}</p> : null}

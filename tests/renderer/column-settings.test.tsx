@@ -18,7 +18,7 @@ describe('column settings UI', () => {
     expect(html).toContain('Modell für Executing');
     expect(html).toContain('value="column-model"');
     expect(html).toContain('Denkstufe für Executing');
-    expect(html).toContain('value="high" selected=""');
+    expect(html).toContain('aria-valuetext="High"');
     expect(html).not.toContain('type="submit"');
   });
 
@@ -34,7 +34,8 @@ describe('column settings UI', () => {
 
   it('offers Antigravity effort through max without Codex ultra', () => {
     const html = renderToStaticMarkup(<ColumnAgentSettings column={{ ...column, agentId: 'agy', effort: 'max' }} agents={agents} mutate={mutate} />);
-    expect(html).toContain('value="max" selected=""');
-    expect(html).not.toContain('value="ultra"');
+    expect(html).toContain('aria-valuetext="Max"');
+    expect(html).toContain('data-level="max"');
+    expect(html).not.toContain('data-level="ultra"');
   });
 });

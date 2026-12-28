@@ -846,7 +846,7 @@ export function ColumnAgentSettings({ language = 'de', column, agents, mutate }:
   return <form className="column-settings" onSubmit={(event) => { event.preventDefault(); void choice.settle(); }} onBlur={() => void choice.settle()}>
     <label>{t('agent')}<select aria-label={t('agentFor', column.name)} value={value.agentId} onChange={(event) => void choice.choose({ agentId: event.target.value, model: '', effort: '' })}><option value="">{t('noAgent')}</option>{agents.filter((item) => item.enabled || item.id === value.agentId).map((item) => <option key={item.id} value={item.id}>{agentOptionLabel(item, item.role, language)}</option>)}</select></label>
     {profile && <AgentModelFields profile={profile} model={value.model} effort={value.effort} codex={codex} place="card-run" name={column.name}
-      onModel={(model) => choice.type({ ...value, model })} onEffort={(effort) => void choice.choose({ ...value, effort })} />}
+      onModel={(model, effort) => choice.type({ ...value, model, effort })} onEffort={(effort) => void choice.choose({ ...value, effort })} />}
     {profile && (profile.kind === 'custom' || !agentLevels(profile.kind).length) && <small>{t(profile.kind === 'custom' ? 'customModel' : 'noEffort')}</small>}
     {(choice.held || outdated) && <p role="status">{t('notSaved')}{outdated && <>{' '}<button className="text-button" type="button" onClick={() => void choice.choose(value)}>{t('saveAgent')}</button></>}</p>}
   </form>;

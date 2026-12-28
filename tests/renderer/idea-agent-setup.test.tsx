@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { chooseEffort, effortSlider, effortStops } from './effort-slider';
 import { act, useCallback, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
@@ -315,8 +316,9 @@ it('allows a separate program path only on explicit selection and keeps launcher
     await act(async () => root.render(<IdeaAgentSetup agents={[...snapshot.agents, alternate]} onReadyChange={onReadyChange} />));
     expect(host.querySelector<HTMLOptionElement>('option[value=codex-one]')?.disabled).toBe(true);
     expect(host.querySelector<HTMLSelectElement>('select')?.value).toBe('alternate');
-    // Model and level belong to the picker of the chat.
-    expect(host.querySelector('details, input')).toBeNull();
+    expect(host.querySelector('details')?.open).toBe(true);
+    expect(effortSlider(host).disabled).toBe(true);
+    expect(effortSlider(host).getAttribute('aria-valuetext')).toBe('CLI-Standard');
     expect(onReadyChange).toHaveBeenLastCalledWith(false);
     expect(saveWorkflowAgentSettings).not.toHaveBeenCalled();
     await act(async () => host.querySelector<HTMLButtonElement>('.secondary-button')!.click());
@@ -409,13 +411,13 @@ async function levelSetup(saved: WorkflowAgentSettings, models: unknown = catalo
   await ui.render([...snapshot.agents, other]);
   await ui.open();
   const model = () => ui.panel().querySelector<HTMLInputElement>('.agent-setup-model input')!;
-  const level = () => ui.panel().querySelector<HTMLSelectElement>('.agent-setup-level select')!;
+  const level = () => effortSlider(ui.panel());
   const type = (value: string) => act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(model(), value);
     model().dispatchEvent(new Event('input', { bubbles: true }));
   });
-  const pick = (value: string) => act(async () => { level().value = value; level().dispatchEvent(new Event('change', { bubbles: true })); });
-  const offered = () => [...level().options].filter(option => option.value && !option.disabled).map(option => option.textContent);
+  const pick = (value: string) => act(async () => chooseEffort(level(), value));
+  const offered = () => effortStops(level()).slice(1).map(option => option.label);
   const button = () => ui.panel().querySelector<HTMLButtonElement>('.secondary-button')!;
   return { ...ui, model, level, type, pick, offered, button, more: () => ui.panel().querySelector('details')! };
 }
@@ -437,15 +439,14 @@ it('offers the levels that this model has and the chat can use, and saves model 
 it('needs proof for a new level, but keeps a saved one that cannot be checked today', async () => {
   const saved: WorkflowAgentSettings = { agentId: 'codex-one', model: 'model-a', effort: 'high' };
   const ui = await levelSetup(saved, []);
-  expect(ui.level().value).toBe('high');
+  expect(ui.level().getAttribute('aria-valuetext')).toBe('High · nicht bestätigt');
   expect(ui.button().disabled).toBe(false);
   await ui.type('model-b');
   expect(ui.panel().textContent).toContain('nicht bestätigt');
-  expect(ui.button().disabled).toBe(true);
-  await ui.pick('');
+  expect(ui.level().disabled).toBe(true);
+  expect(ui.level().getAttribute('aria-valuetext')).toBe('CLI-Standard');
   expect(ui.button().disabled).toBe(false);
   await ui.type('model-a');
-  await ui.pick('');
   await ui.save();
   expect(ui.saveWorkflowAgentSettings).toHaveBeenCalledExactlyOnceWith({ ...saved, effort: null });
 });
@@ -454,9 +455,9 @@ it('does not carry model and level over to another agent and brings them back wi
   const saved: WorkflowAgentSettings = { agentId: 'codex-one', model: 'model-a', effort: 'high' };
   const ui = await levelSetup(saved);
   await ui.choose(other.id);
-  expect([ui.model().value, ui.level().value]).toEqual(['', '']);
+  expect([ui.model().value, ui.level().value]).toEqual(['', '0']);
   await ui.choose('codex-one');
-  expect([ui.model().value, ui.level().value]).toEqual(['model-a', 'high']);
+  expect([ui.model().value, ui.level().getAttribute('aria-valuetext')]).toEqual(['model-a', 'High']);
   await ui.type('model-b');
   await ui.open();
   await ui.open();
@@ -465,9 +466,10 @@ it('does not carry model and level over to another agent and brings them back wi
   expect(ui.saveWorkflowAgentSettings).not.toHaveBeenCalled();
 });
 
-it('keeps model and level folded away for the first choice of an agent', async () => {
+it('shows model and level directly when first choosing an agent', async () => {
   const ui = await levelSetup(empty);
-  expect(ui.more().open).toBe(false);
+  await ui.choose('codex-one');
+  expect(ui.more().open).toBe(true);
   expect(ui.more().querySelector('summary')!.textContent).toBe('Modell und Denkstufe');
   expect(ui.button().textContent).toBe('Für Gespräche wählen');
 });
@@ -544,9 +546,9 @@ it('lets Claude Code answer in the project chat with a level of its own and name
   await ui.open();
   expect(ui.select().value).toBe('codex-one');
   await ui.choose(claude.id);
-  const level = ui.panel().querySelector<HTMLSelectElement>('.agent-setup-level select')!;
-  expect([...level.options].map(option => option.value)).toEqual(['', 'low', 'medium', 'high', 'xhigh']);
-  await act(async () => { level.value = 'xhigh'; level.dispatchEvent(new Event('change', { bubbles: true })); });
+  const level = effortSlider(ui.panel());
+  expect(effortStops(level).map(option => option.dataset.level)).toEqual(['', 'low', 'medium', 'high', 'xhigh']);
+  await act(async () => chooseEffort(level, 'xhigh'));
   await ui.save();
   expect(ui.saveWorkflowAgentSettings).toHaveBeenCalledExactlyOnceWith({ agentId: claude.id, model: null, effort: 'xhigh' });
   expect(ui.trigger().title).toContain('Claude Code über Claude Code');

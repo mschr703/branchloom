@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act } from 'react';
+import { chooseEffort, effortSlider } from './effort-slider';
 import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { AgentProgramHelp } from '../../src/renderer/components/AgentProgramHelp';
@@ -122,9 +123,28 @@ function assignments() {
     settings: { agentId: agentId || 'three' }, workflowId: 'three', overrideId: agentId,
   }));
   const saveWorkflowAgentSettings = vi.fn(async settings => settings);
-  const view = setup({ conversationAgent, workflowAgentSettings, saveConversationAgent, saveWorkflowAgentSettings });
+  const view = setup({ conversationAgent, workflowAgentSettings, saveConversationAgent, saveWorkflowAgentSettings,
+    codexModels: async () => [{ id: 'old', efforts: ['low', 'high'] }] });
   return { ...view, saveConversationAgent, saveWorkflowAgentSettings };
 }
+
+it('tunes the current device workflow independently from the project ideas assignment', async () => {
+  const { root, host, click, change, saveConversationAgent, saveWorkflowAgentSettings } = assignments();
+  await act(async () => root.render(<ConversationAssignments projectId="p" agents={profiles} />));
+  await click('[data-task="workflows"] .assignment-edit');
+  expect(effortSlider(host).getAttribute('aria-valuetext')).toBe('Low');
+  await act(async () => chooseEffort(effortSlider(host), 'high'));
+  await click('.assignment-form .secondary-button');
+  expect(saveWorkflowAgentSettings).toHaveBeenCalledExactlyOnceWith({ agentId: 'one', model: 'old', effort: 'high' });
+  expect(host.querySelector('[data-task="ideas"] .assignment-target')!.textContent).toContain('old · High');
+  await click('[data-task="ideas"] .assignment-edit');
+  await change('three');
+  expect(effortSlider(host).getAttribute('aria-valuetext')).toBe('CLI-Standard');
+  await act(async () => chooseEffort(effortSlider(host), 'xhigh'));
+  await click('.assignment-form .secondary-button');
+  expect(saveConversationAgent).toHaveBeenCalledExactlyOnceWith({ scope: { projectId: 'p', role: 'ideas' }, agentId: 'three', model: null, effort: 'xhigh' });
+  expect(saveWorkflowAgentSettings).toHaveBeenCalledTimes(1);
+});
 
 it('keeps named project choices when changing the device default and restores inheritance explicitly', async () => {
   const { root, host, click, change, saveConversationAgent, saveWorkflowAgentSettings } = assignments();

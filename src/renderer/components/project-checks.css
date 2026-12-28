@@ -1,9 +1,12 @@
 .card-test-settings code, .project-design-check code { color: var(--text); font-size: 12px; overflow-wrap: anywhere; }
 
 /* Model and level are fields of the reviewer above, so they line up with it. */
+.reviewer-choice { min-width: 0; }
+.reviewer-linked { display: flex; justify-content: flex-end; color: var(--muted); font-size: 13px; padding: 0 0 12px; }
+.reviewer-linked .agent-setup { overflow-wrap: anywhere; min-width: 0; }
 .project-checks-model { display: grid; gap: 8px; padding: 0 0 12px; }
 .project-checks-model label { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 330px); align-items: center; gap: 4px 28px; color: var(--muted); font-size: 13px; }
-.project-checks-model :is(input, select) { width: 100%; min-height: 34px; font: inherit; font-size: 13px; }
+.project-checks-model :is(input:not([type='range']), select) { width: 100%; min-height: 34px; font: inherit; font-size: 13px; }
 .project-checks-model p.agent-setup-hint { margin: 0; }
 
 .setting-row input[type='number'] { width: 84px; min-height: 34px; font: inherit; font-size: 13px; }
@@ -27,5 +30,5 @@
 
 @media (max-width: 600px) {
   .project-checks-model label { grid-template-columns: minmax(0, 1fr); }
-  .project-checks-model :is(input, select), .setting-row input[type='number'] { min-height: 44px; }
+  .project-checks-model :is(input:not([type='range']), select), .setting-row input[type='number'] { min-height: 44px; }
 }

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { chooseEffort, effortSlider, effortStops } from './effort-slider';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
@@ -19,14 +20,17 @@ async function planner(saved: WorkflowAgentSettings, models: unknown = [{ id: 'm
   onTestFinished(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
   await act(async () => root.render(<WorkflowPlanner snapshot={snapshot} mutate={async <T,>(action: () => Promise<T>) => action()} />));
   const area = host.querySelector<HTMLElement>('.planner-settings')!;
-  const [who, level] = area.querySelectorAll('select') as unknown as [HTMLSelectElement, HTMLSelectElement];
+  const who = area.querySelector('select')!, level = effortSlider(area);
   const model = area.querySelector('input')!, button = area.querySelector<HTMLButtonElement>('.secondary-button')!;
-  const pick = (field: HTMLSelectElement, value: string) => act(async () => { field.value = value; field.dispatchEvent(new Event('change', { bubbles: true })); });
+  const pick = (field: HTMLSelectElement | HTMLInputElement, value: string) => act(async () => {
+    if (field instanceof HTMLInputElement) return chooseEffort(field, value);
+    field.value = value; field.dispatchEvent(new Event('change', { bubbles: true }));
+  });
   const type = (value: string) => act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(model, value);
     model.dispatchEvent(new Event('input', { bubbles: true }));
   });
-  return { host, locateAgents, save, who, level, model, button, pick, type, offered: () => [...level.options].filter(item => !item.disabled).map(item => item.value) };
+  return { host, locateAgents, save, who, level, model, button, pick, type, offered: () => effortStops(level).map(item => item.dataset.level) };
 }
 
 it('offers what the model of the profile can do and saves Extra High without copying the model', async () => {
@@ -39,19 +43,20 @@ it('offers what the model of the profile can do and saves Extra High without cop
   // What was just saved is now the state to come back to.
   await ui.pick(ui.who, 'Ida');
   await ui.pick(ui.who, 'Nora');
-  expect(ui.level.value).toBe('xhigh');
+  expect(ui.level.getAttribute('aria-valuetext')).toBe('Extra High');
   await ui.type('model-unknown');
-  expect(ui.button.disabled).toBe(true);
+  expect(ui.level.disabled).toBe(true);
+  expect(ui.level.getAttribute('aria-valuetext')).toBe('CLI-Standard');
 });
 
 it('leaves a saved level alone without a catalog, and never takes it along to another agent', async () => {
   const saved: WorkflowAgentSettings = { agentId: 'Nora', model: 'model-old', effort: 'medium' };
   const ui = await planner(saved, []);
-  expect([ui.level.value, ui.button.disabled]).toEqual(['medium', false]);
+  expect([ui.level.getAttribute('aria-valuetext'), ui.button.disabled]).toEqual(['Medium · nicht bestätigt', false]);
   await ui.pick(ui.who, 'Ida');
-  expect([ui.model.value, ui.level.value, ui.button.disabled]).toEqual(['', '', false]);
+  expect([ui.model.value, ui.level.value, ui.button.disabled]).toEqual(['', '0', false]);
   await ui.pick(ui.who, 'Nora');
-  expect([ui.model.value, ui.level.value]).toEqual(['model-old', 'medium']);
+  expect([ui.model.value, ui.level.getAttribute('aria-valuetext')]).toEqual(['model-old', 'Medium · nicht bestätigt']);
   await act(async () => ui.button.click());
   expect(ui.save).toHaveBeenCalledExactlyOnceWith(saved);
 });

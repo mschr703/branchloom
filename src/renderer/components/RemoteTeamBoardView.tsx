@@ -1318,7 +1318,7 @@ function MemberBoard({ onPlanWithManager, language = 'de', workspaceId, projectI
               {start.differs && <p className="field-help" role="status">{cardAgentCopy(language)('differs', { agent: teamAgentName(language, sharedAgent!.setting) })}</p>}
               {cannotRead && <p className="field-help" role="status">{phaseRulesCopy(language, true)('onlySome')}</p>}
               {profile && profile.kind !== 'custom' && <MemberRunModel key={selected.id + profile.id} language={language} profile={profile} model={runModel} effort={runEffort}
-                disabled={workerBusy || offline} onModel={model => setRunSetup(current => ({ ...current, model }))}
+                disabled={workerBusy || offline} onModel={(model, effort) => setRunSetup({ model, effort })}
                 onEffort={effort => setRunSetup(current => ({ ...current, effort }))} />}
               {profile?.kind === 'claude' && !reads && runRights({ kind: 'claude', args: profile.args ?? [] }, true).type === 'commands' &&
                 <ClaudeCommandChoice projectId={projectId} language={language} disabled={workerBusy} onChange={setClaudeRuns} />}

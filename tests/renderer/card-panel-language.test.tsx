@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { chooseEffort, effortSlider } from './effort-slider';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import { act } from 'react';
@@ -123,8 +124,8 @@ it('previews and starts with the same request, allows opting out and never saves
     // Model and level count for this one start. Untouched, the card, its column or the profile decides.
     expect(startSession.mock.lastCall![0]).not.toHaveProperty('effort');
     await act(async () => { host.querySelector<HTMLDetailsElement>('.card-agent-choice')!.open = true; });
-    const level = host.querySelector<HTMLSelectElement>('.card-agent-choice .agent-setup-level select')!;
-    await act(async () => { level.value = 'high'; level.dispatchEvent(new Event('change', { bubbles: true })); });
+    const level = effortSlider(host.querySelector('.card-agent-choice')!);
+    await act(async () => chooseEffort(level, 'high'));
     expect(host.querySelector('.card-agent-choice summary')!.textContent).toContain('High');
     await act(async () => start().click());
     expect(startSession.mock.lastCall![0]).toMatchObject({ effort: 'high' });

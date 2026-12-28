@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act } from 'react';
+import { chooseEffort, effortSlider, effortStops } from './effort-slider';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { BoardView } from '../../src/renderer/components/BoardView';
@@ -25,7 +26,7 @@ const mutate = async <T,>(action: () => Promise<T>) => action();
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   setCardAgentChoice.mockReset().mockImplementation(async ({ choice }) => choice);
-  codexModels.mockReset().mockResolvedValue([{ id: 'model-a', efforts: ['low', 'high', 'xhigh'] }]);
+  codexModels.mockReset().mockResolvedValue([{ id: 'model-a', efforts: ['low', 'high', 'xhigh'] }, { id: 'gpt-6', efforts: ['low', 'max'] }]);
   vi.stubGlobal('studio', { setCardAgentChoice, codexModels });
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
 });
@@ -34,11 +35,12 @@ afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi
 const show = (snapshot: ProjectSnapshot, running = false) => act(async () => root.render(<CardAgentSettings language="de" snapshot={snapshot} card={card} running={running} mutate={mutate} />));
 const field = <T extends HTMLElement>(label: string) => (host.querySelector<T>(`[aria-label="${label}"]`)
   ?? [...host.querySelectorAll('label')].find(item => item.firstChild?.textContent === label)?.querySelector<T>('input, select') ?? null)!;
-const levels = () => [...field<HTMLSelectElement>('Denkstufe').options].filter(item => item.value && !item.disabled).map(item => item.text);
+const levels = () => effortStops(effortSlider(host)).slice(1).map(item => item.label);
 const radio = (label: string) => [...host.querySelectorAll('label')].find(item => item.textContent === label)!.querySelector('input')!;
 const button = (label: string) => [...host.querySelectorAll('button')].find(item => item.textContent === label);
 const change = (label: string, value: string) => act(async () => {
   const target = field<HTMLSelectElement | HTMLInputElement>(label);
+  if (target instanceof HTMLInputElement && target.type === 'range') return chooseEffort(target, value);
   Object.getOwnPropertyDescriptor(target instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype, 'value')!.set!.call(target, value);
   target.dispatchEvent(new Event(target instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
 });
@@ -83,12 +85,14 @@ it('saves no new level that Codex does not report for the model', async () => {
   await act(async () => radio('Agent festlegen').click());
   await change('Agent', 'codex');
   expect(codexModels).toHaveBeenCalledTimes(1);
+  expect(effortSlider(host).disabled).toBe(true);
+  await change('Modell', 'gpt-6');
   await change('Denkstufe', 'max');
   await change('Modell', 'model-a');
   expect(levels()).toEqual(['Low', 'High', 'Extra High']);
   expect(host.querySelector('.agent-setup-hint')!.textContent).toContain('nicht bestätigt');
-  expect(button('Festlegen')!.disabled).toBe(true);
-  await act(async () => host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+  expect(effortSlider(host).getAttribute('aria-valuetext')).toBe('CLI-Standard');
+  expect(button('Festlegen')!.disabled).toBe(false);
   expect(setCardAgentChoice).not.toHaveBeenCalled();
   await change('Denkstufe', 'xhigh');
   await act(async () => button('Festlegen')!.click());
@@ -98,7 +102,7 @@ it('saves no new level that Codex does not report for the model', async () => {
 it('keeps a saved combination that the catalog no longer lists', async () => {
   await show(board({ cardAgents: { c1: { agentId: 'codex', model: 'model-a', effort: 'max' } } }));
   expect(host.querySelector('.card-agent-now')!.textContent).toBe('Fest an dieser Karte · Codex · model-a · Max');
-  expect(field<HTMLSelectElement>('Denkstufe').value).toBe('max');
+  expect(effortSlider(host).getAttribute('aria-valuetext')).toBe('Max · nicht bestätigt');
   expect(host.querySelector('.agent-setup-hint')!.textContent).toContain('nicht bestätigt');
   expect(setCardAgentChoice).not.toHaveBeenCalled();
 });
@@ -106,7 +110,7 @@ it('keeps a saved combination that the catalog no longer lists', async () => {
 it('clears with the next save what the changed program of a profile cannot take', async () => {
   await show(board({ agents: [...agents, agent('own', 'Eigenes', { kind: 'custom' })], cardAgents: { c1: { agentId: 'own', model: 'opus', effort: 'high' } } }));
   expect(field<HTMLInputElement>('Modell')).toMatchObject({ value: '', disabled: true });
-  expect(field<HTMLSelectElement>('Denkstufe')).toMatchObject({ value: '', disabled: true });
+  expect(effortSlider(host)).toMatchObject({ value: '0', disabled: true });
   await act(async () => button('Änderung speichern')!.click());
   expect(setCardAgentChoice).toHaveBeenCalledWith({ projectId: 'p1', cardId: 'c1', choice: { agentId: 'own', model: null, effort: null } });
 });

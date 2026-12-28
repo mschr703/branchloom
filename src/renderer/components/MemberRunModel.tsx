@@ -7,7 +7,7 @@ import { AgentModelFields, levelName, useCodexModels } from './AgentSetup';
 /** Model and level for one run on this device. The team's choice fills them in, a change here counts for this run only. */
 export function MemberRunModel({ language, profile, model, effort, disabled, onModel, onEffort }: {
   language: LanguagePreference; profile: AgentPreset; model: string; effort: ColumnEffort | ''; disabled: boolean;
-  onModel: (model: string) => void; onEffort: (effort: ColumnEffort | '') => void;
+  onModel: (model: string, effort: ColumnEffort | '') => void; onEffort: (effort: ColumnEffort | '') => void;
 }) {
   const t = boardLabels(language);
   const [open, setOpen] = useState(false);

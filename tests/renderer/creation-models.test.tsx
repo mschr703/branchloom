@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { chooseEffort, effortSlider } from './effort-slider';
 import { Blob as FileBlob } from 'node:buffer';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -221,14 +222,14 @@ it('lets the person choose who builds, with which model and how thoroughly', asy
   await show();
   await act(async () => { node.querySelector<HTMLInputElement>('[aria-label="3D-Modell"]')!.click(); });
   await act(async () => { node.querySelector<HTMLButtonElement>('.creation-ask .project-agent-trigger')!.click(); });
-  const picker = () => document.querySelector('.project-agent-picker')!, model = () => picker().querySelector<HTMLInputElement>('.agent-setup-model input')!, level = () => picker().querySelector<HTMLSelectElement>('.agent-setup-level select')!;
+  const picker = () => document.querySelector('.project-agent-picker')!, model = () => picker().querySelector<HTMLInputElement>('.agent-setup-model input')!, level = () => effortSlider(picker());
   await type('opus', model());
-  await act(async () => { level().value = 'high'; level().dispatchEvent(new Event('change', { bubbles: true })); });
+  await act(async () => chooseEffort(level(), 'high'));
   await press('Zum Bauen wählen');
   expect(saveConversationAgent).toHaveBeenLastCalledWith({ scope: { projectId: 'p', role: 'build' }, agentId: 'a', model: 'opus', effort: 'high' });
   // The same agent with other settings is a change as well. Closing without saving is none.
   await act(async () => { node.querySelector<HTMLButtonElement>('.creation-ask .project-agent-trigger')!.click(); });
-  expect([model().value, level().value, button('Auswahl speichern').disabled]).toEqual(['opus', 'high', true]);
+  expect([model().value, level().getAttribute('aria-valuetext'), button('Auswahl speichern').disabled]).toEqual(['opus', 'High', true]);
   await type('sonnet', model());
   expect(button('Auswahl speichern').disabled).toBe(false);
   await act(async () => { node.querySelector<HTMLButtonElement>('.creation-ask .project-agent-trigger')!.click(); });
