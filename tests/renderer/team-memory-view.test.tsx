@@ -81,6 +81,71 @@ function setup(extra: Record<string, unknown> = {}) {
   return { host, render, click, input, button, list, teamWorkspace, teamBoard, teamCoordination, saveTeamCoordination, onOpenCard };
 }
 
+it('keeps shared decisions and question topics bound to the reader and respects start permission for rules', async () => {
+  const teamDecisions = vi.fn(async () => ({ current: [{ id: 'decision', what: 'UTC', why: 'Zeitumstellung', cards: [{ id: api.id, title: api.title }], at: stamp, by: 'Mira' }],
+    replaced: [], drafts: [{ what: 'Privater Vorschlag' }], topics: { questions: [{ id: 'q', topic: 'Format', question: 'Sekunden?', options: ['Ja', 'Nein'], decision: null }] } }));
+  const teamAgentRules = vi.fn(async () => ({ revision: 3, rules: [{ body: 'Teamregel', enabled: true }] }));
+  const projectDecisions = vi.fn(), f = setup({ teamDecisions, teamAgentRules, projectDecisions });
+  f.teamBoard.mockResolvedValue({ ...board, supportsAgentContext: true });
+  await f.render(<TeamMemoryView {...scope} withMap onOpenCard={f.onOpenCard} />);
+  await f.click(f.host.querySelector('[data-area="facts"]')!);
+  expect(teamDecisions).toHaveBeenCalledExactlyOnceWith({ ...scope, memberId: 'owner' });
+  expect(teamAgentRules).not.toHaveBeenCalled();
+  expect(projectDecisions).not.toHaveBeenCalled();
+  expect(f.host.textContent).toContain('Zeitumstellung');
+  expect(f.host.textContent).toContain('Sekunden?');
+  expect(f.host.textContent).not.toContain('Privater Vorschlag');
+  await f.click(f.button(api.title));
+  expect(f.onOpenCard).toHaveBeenCalledWith(api.id);
+  f.teamWorkspace.mockResolvedValue({ member: { workspaceId: scope.workspaceId, id: 'other', role: 'owner', revokedAt: null },
+    projects: [{ id: scope.projectId, canAcceptPlan: true, canStartAgent: true }] } as Awaited<ReturnType<typeof f.teamWorkspace>>);
+  await f.render(<TeamMemoryView {...scope} withMap expectedMemberId="other" />);
+  await f.click(f.host.querySelector('[data-area="facts"]')!);
+  expect(teamAgentRules).toHaveBeenCalledExactlyOnceWith({ ...scope, expectedMemberId: 'other' });
+  expect(f.host.textContent).toContain('Teamregel');
+  expect(f.host.textContent).toContain('#3');
+  f.teamWorkspace.mockRejectedValue(Error('denied'));
+  await f.render(<TeamMemoryView {...scope} withMap expectedMemberId="lost" />);
+  expect(f.host.textContent).not.toMatch(/Teamregel|Zeitumstellung|Sekunden/);
+});
+
+it.each(['decisions', 'rules'])('drops the entire shared facts view if a simultaneous %s read loses access', async denied => {
+  const f = setup({
+    teamDecisions: async () => {
+      if (denied === 'decisions') throw Error('HTTP 403');
+      return { current: [{ id: 'd', by: 'Mira', what: 'Private decision', why: 'Private reason', cards: [], at: stamp }], replaced: [] };
+    },
+    teamAgentRules: async () => {
+      if (denied === 'rules') throw Error('Team member changed.');
+      return { revision: 1, rules: [{ enabled: true, body: 'Private rule' }] };
+    },
+    teamWorkspace: async () => ({ member: { workspaceId: scope.workspaceId, id: 'owner', role: 'owner', revokedAt: null },
+      projects: [{ id: scope.projectId, canAcceptPlan: true, canStartAgent: true }] }),
+  });
+  f.teamBoard.mockResolvedValue({ ...board, supportsAgentContext: true });
+  await f.render(<TeamMemoryView {...scope} withMap />);
+  await f.click(f.host.querySelector('[data-area="facts"]')!);
+  expect(f.host.querySelector('[role=alert]')).not.toBeNull();
+  expect(f.host.textContent).not.toMatch(/Private rule|Private decision|Private reason/);
+  expect(f.host.querySelector('.knowledge-atlas')).toBeNull();
+});
+
+it('distinguishes a temporary outage from lost team access and refuses ambiguous card links', async () => {
+  const f = setup({
+    teamDecisions: async () => ({ current: [{ id: 'd', by: 'Mira', what: 'Shared decision', why: 'Understood', cards: [{ id: 'abcdef', title: 'Unknown' }], at: stamp }], replaced: [] }),
+    teamAgentRules: async () => { throw Error('HTTP 503'); },
+    teamWorkspace: async () => ({ member: { workspaceId: scope.workspaceId, id: 'owner', role: 'owner', revokedAt: null },
+      projects: [{ id: scope.projectId, canAcceptPlan: true, canStartAgent: true }] }),
+  });
+  f.teamBoard.mockResolvedValue({ ...board, supportsAgentContext: true, cards: [...board.cards, card('abcdef-count', 'Anzahl')] });
+  await f.render(<TeamMemoryView {...scope} withMap onOpenCard={f.onOpenCard} />);
+  await f.click(f.host.querySelector('[data-area="facts"]')!);
+  expect(f.host.textContent).toContain('Shared decision');
+  expect(f.host.querySelector('.knowledge-facts [role=status]')?.textContent).toContain('Quellen');
+  expect(f.host.querySelector('.knowledge-fact dd button')).toBeNull();
+  expect(f.host.querySelector('[role=alert]')).toBeNull();
+});
+
 it('opens an unlinked request by its run and records the explicit manual review separately from the answer', async () => {
   const report = { ...ownerScope, cardId: '000000-docs', runId: 'active-run', requestId: 'case-001',
     state: 'review', text: 'Markiere leere Felder rot', createdAt: stamp, releasedAt: stamp, fetchedAt: stamp,
@@ -366,7 +431,7 @@ it('opens shared Memory from a member-only sidebar and routes the selected card 
   await render(<App />);
   await click(host.querySelector('nav[aria-label="Gemeinsames Projekt"] button[aria-label="Memory"]')!);
   // It starts with the map of what the team shares and offers nothing of the private notes.
-  expect([...host.querySelectorAll('.memory-areas button')].map(item => item.getAttribute('data-area'))).toEqual(['map', 'agreements']);
+  expect([...host.querySelectorAll('.memory-areas button')].map(item => item.getAttribute('data-area'))).toEqual(['map', 'facts', 'agreements']);
   expect(host.querySelector('.memory-transfer')).toBeNull();
   expect([...host.querySelectorAll('.knowledge-atlas [role="option"]')].some(item => item.getAttribute('aria-label')?.includes(api.title))).toBe(true);
   expect(teamCoordination).not.toHaveBeenCalled();

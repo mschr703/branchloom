@@ -8,6 +8,7 @@ import { languageLocale } from '../language';
 import { useUiLanguage } from '../ui-language';
 import { useNetLayout } from '../use-net-layout';
 import { KnowledgeAtlasCanvas, type AtlasCanvasHandle } from './KnowledgeAtlasCanvas';
+import { KnowledgeFacts, RelatedFacts, useFactMatches } from './KnowledgeFacts';
 import { KnowledgeAtlasDetail } from './KnowledgeAtlasDetail';
 import { KnowledgeNetCanvas } from './KnowledgeNetCanvas';
 import { atlasText, colourName, detailName, groupingName, kindName, kindNames, stateName, type AtlasText } from './knowledge-atlas-language';
@@ -97,6 +98,7 @@ export function KnowledgeAtlas({ projectId, data: source, team = false, net = fa
   const lines = useMemo(() => display.alike ? netLinks(data, hubs, alike) : shownNet.links, [shownNet, display.alike, alike]);
 
   const node = selected ? data.nodes.find(item => item.id === selected) : undefined;
+  const factHits = useFactMatches(everything.nodes.length ? query : undefined, data.nodes);
   const hits = useMemo(() => searchAtlas(data.nodes, query), [data, query]);
   const [longer, setLonger] = useState({ query: '', count: hitsShown });
   const count = longer.query === query ? longer.count : hitsShown;
@@ -126,7 +128,7 @@ export function KnowledgeAtlas({ projectId, data: source, team = false, net = fa
   const counts = new Map(atlasKinds.map(kind => [kind, everything.nodes.filter(item => item.kind === kind && (filter.archived || !item.archived)).length]));
   const states = (['running', 'exited', 'failed', 'stopped'] as const).filter(state => state === filter.state || everything.nodes.some(item => item.state === state));
   const changed = filter.kinds.length < atlasKinds.length || filter.days > 0 || filter.state !== 'all' || filter.archived;
-  if (!everything.nodes.length) return <div className="feature-empty"><h3>{t('empty')}</h3><p>{t('emptyHint')}</p></div>;
+  if (!everything.nodes.length) return factHits.length ? <KnowledgeFacts /> : <div className="feature-empty"><h3>{t('empty')}</h3><p>{t('emptyHint')}</p></div>;
 
   const choice = <T extends string | number>(label: string, value: T, options: ReadonlyArray<readonly [T, string]>, pick: (value: T) => void) => <label className="atlas-choice"><span>{label}</span>
     <select value={value} onChange={event => { const found = options.find(([item]) => String(item) === event.target.value); if (found) pick(found[0]); }}>{options.map(([item, name]) => <option key={item} value={item}>{name}</option>)}</select></label>;
@@ -142,11 +144,12 @@ export function KnowledgeAtlas({ projectId, data: source, team = false, net = fa
           onKeyDown={event => { if (event.key === 'Enter' && hits[0]) { event.preventDefault(); select(hits[0].id, true); } }} />
           {query && <button type="button" aria-label={t('clear')} title={t('clear')} onClick={() => change({ query: '' })}><X size={15} aria-hidden="true" /></button>}</label>
         <button type="button" className="secondary-button atlas-toggle" aria-expanded={controls} onClick={() => setControls(old => !old)}><SlidersHorizontal size={15} aria-hidden="true" />{t('controls')}</button>
-        {query.trim() && <div className="atlas-hits"><p role="status">{hits.length ? t('hits', hits.length) : t('noHits')}</p>
+        {query.trim() && <div className="atlas-hits">{!!hits.length || !factHits.length ? <p role="status">{hits.length ? t('hits', hits.length) : t('noHits')}</p> : null}
           <ul ref={list}>{listed.map(({ hit, place }) => <li key={hit.id}><button type="button" aria-current={hit.id === selected || undefined} onClick={() => select(hit.id, true)}>
             <i className="atlas-dot" data-kind={hit.kind} data-tone={tones.get(hit.id)} data-state={hit.state} aria-hidden="true" /><span>{nameOf(hit)}{place && <small>{place}</small>}</span></button></li>)}</ul>
           {hits.length > count && <button type="button" className="text-button" onClick={() => setLonger({ query, count: count + hitsMore })}>{t('more', Math.min(hitsMore, hits.length - count))}</button>}
           {!hits.length && changed && searchAtlas(everything.nodes, query).length > 0 && <button type="button" className="text-button" onClick={() => change({ filter: emptyAtlasFilter })}>{t('reset')}</button>}
+          <RelatedFacts key={query} matches={factHits} />
           {onAsk && <button type="button" className="secondary-button" onClick={() => onAsk(query.trim())}><MessageCircleQuestion size={15} aria-hidden="true" />{t('ask')}</button>}</div>}
       </div>
       <div className="atlas-controls">

@@ -9,6 +9,7 @@ import { shownExcerpt } from '../marked-text-language';
 import { useUiLanguage } from '../ui-language';
 import { knowledgeText } from './local-knowledge-language';
 import { semanticText } from './local-semantic-language';
+import { RelatedFacts, useFactMatches } from './KnowledgeFacts';
 import { LocalSemanticSearch } from './LocalSemanticSearch';
 import { OllamaHint } from './OllamaHint';
 import { useOllamaModels } from '../ollama-models';
@@ -90,6 +91,9 @@ function SearchPanel({ projectId, revision, questionDraft, localTaskComparison, 
   const words = result?.hits ?? [];
   const hits = [...ranked, ...words.filter(hit => !ranked.some(card => hit.kind === 'task' && hit.sourceId === card.sourceId))];
   const selected = hits.filter(hit => checked.includes(sourceKey(hit)));
+  const factQuery = asking && question.trim() ? question : query;
+  const factHits = useFactMatches(expanded && !comparing && !short && filter === 'all' ? factQuery : '');
+  const onlyFacts = !checking && !hits.length && !!factHits.length && result && !result.failed;
   const canSend = !!model && !!question.trim() && !!selected.length && !running && !loadingModels && !checking;
 
   function clearReply() { setIssue(''); setReply(undefined); }
@@ -312,8 +316,9 @@ function SearchPanel({ projectId, revision, questionDraft, localTaskComparison, 
           <button type="button" className="text-button" disabled={running}
             onClick={() => { setRanked([]); setChecked([]); clearReply(); }}>{s('words')}</button>
         </div>}
+        <RelatedFacts key={factQuery} matches={factHits} local />
         {asking && <p>{t('select')} {selected.length} / {MAX_KNOWLEDGE_SOURCES}</p>}
-        {checking || !hits.length ? <p role="status">{short ? t('short') : checking || !result ? t('loading') : result.failed ? t('failed') : t('nothing')}</p> :
+        {onlyFacts ? null : checking || !hits.length ? <p role="status">{short ? t('short') : checking || !result ? t('loading') : result.failed ? t('failed') : t('nothing')}</p> :
           <ul aria-label={t('hits')}>{hits.map(hit => {
             const id = sourceKey(hit);
             const picked = checked.includes(id);

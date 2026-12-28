@@ -62,7 +62,7 @@ const families = [
   '<ki(?!\\p{L})|<ai(?!\\p{L})|<llm|<sprachmodell|kunstliche intelligenz|artificial intelligence|<ia(?!\\p{L})|<ии(?!\\p{L})|人工智能',
 ].map(family => new RegExp(family.replaceAll('<', '(?<!\\p{L})'), 'u'));
 
-interface Entry { node: AtlasNode; title: string; all: string }
+interface Entry<T = AtlasNode> { node: T; title: string; all: string }
 interface Term { stem: string; family?: RegExp }
 /** Folding every text is the slow part, and typing asks for the same texts again and again. */
 const folded = new WeakMap<readonly AtlasNode[], Entry[]>();
@@ -92,10 +92,14 @@ const typedWords = (query: string) => fold(query).split(/\s+/).filter(Boolean);
  * If no source has all of it, one word is enough. A word that few sources use decides more than one that is everywhere.
  */
 export function searchAtlas(nodes: readonly AtlasNode[], query: string): AtlasNode[] {
+  return rankSources(entriesOf(nodes), query);
+}
+
+/** Use the same wording and relevance rules for the graph and its supporting sources. */
+export function rankSources<T extends { id: string; date: string }>(entries: Entry<T>[], query: string): T[] {
   const typed = typedWords(query);
   if (!typed.length) return [];
-  const entries = entriesOf(nodes);
-  const newest = (a: { score: number; node: AtlasNode }, b: { score: number; node: AtlasNode }) => b.score - a.score || b.node.date.localeCompare(a.node.date);
+  const newest = (a: { score: number; node: T }, b: { score: number; node: T }) => b.score - a.score || b.node.date.localeCompare(a.node.date);
   const exact = entries.flatMap(({ node, title, all }) => typed.every(word => all.includes(word)) ? [{ node, score: typed.filter(word => title.includes(word)).length }] : []).sort(newest);
 
   const terms = termsOf(query).map(({ stem: part, family }) => {

@@ -18,9 +18,13 @@ import { MemoryGitSourcePanel } from './MemoryGitSourcePanel';
 import { useMemoryText } from './memory-phrases-language';
 import { ProjectKnowledgeIndex } from './ProjectKnowledgeIndex';
 import { TeamMemoryView } from './TeamMemoryView';
-import { UsersRound, Waypoints } from 'lucide-react';
+import { BookOpenCheck, UsersRound, Waypoints } from 'lucide-react';
 import { projectAtlas } from '../knowledge-atlas';
 import { KnowledgeAtlas, type AtlasSession } from './KnowledgeAtlas';
+import { localFacts } from '../knowledge-facts';
+import { FactSources, useKnowledgeFacts } from '../use-knowledge-facts';
+import { KnowledgeFacts } from './KnowledgeFacts';
+import { factText } from './knowledge-facts-language';
 import { netText } from './knowledge-net-language';
 import '../memory.css';
 import '../memory-workspace.css';
@@ -29,7 +33,7 @@ interface Props { registerLeaveGuard?: (guard: () => boolean) => () => void; sna
   /** Puts a question into the private chat with the manager. */
   onAsk?: (question: string) => void }
 
-type MemoryArea = 'map' | 'notes' | 'graph' | 'sources' | 'team';
+type MemoryArea = 'facts' | 'map' | 'notes' | 'graph' | 'sources' | 'team';
 const areas = [['notes', 'Notizen', BookOpen], ['graph', 'Notizgraph', Network], ['sources', 'Projektquellen', Files]] as const;
 const blankDraft = { title: '', body: '', tags: '' };
 const draftFor = (note: MemoryNote | null) => note ? { title: note.title, body: note.body, tags: note.tags.join(', ') } : blankDraft;
@@ -57,6 +61,11 @@ export function MemoryView({ snapshot, workspaceId, mutate, openNote, onOpenSess
   const previousProject = useRef(snapshot.project.id);
   const atlas = useRef<AtlasSession | null>(null);
   const questionDraft = useMemo(() => createRef<string>(), [snapshot.project.id, snapshot.team?.workspaceId, workspaceId]);
+  const readsFacts = area === 'map' || area === 'sources' || area === 'facts';
+  // Terminal output replaces snapshot.sessions on every chunk. It never changes these records.
+  const readFacts = useMemo(() => readsFacts ? (active: () => boolean) => localFacts(snapshot, active) : null,
+    [readsFacts, snapshot.project, snapshot.cards, snapshot.notes, snapshot.goals, snapshot.cardQuestions, snapshot.proofCounts, snapshot.team?.workspaceId, workspaceId]);
+  const facts = useKnowledgeFacts(readFacts, JSON.stringify([snapshot.project.id, workspaceId, snapshot.team?.workspaceId]));
   const projectMap = useMemo(() => area === 'map' ? projectAtlas(snapshot) : null, [area, snapshot]);
   const beforeNew = useRef<{ navigation: typeof navigation; area: MemoryArea } | null>(null);
   const [importError, setImportError] = useState('');
@@ -289,6 +298,8 @@ export function MemoryView({ snapshot, workspaceId, mutate, openNote, onOpenSess
     <nav className="memory-areas" aria-label={t('Memory')}>
       <button type="button" data-area="map" aria-current={area === 'map' ? 'page' : undefined}
         onClick={() => { if (mayLeaveTeam()) setArea('map'); }}><Waypoints size={16} aria-hidden="true" />{netText(language, 'map')}</button>
+      <button type="button" data-area="facts" aria-current={area === 'facts' ? 'page' : undefined}
+        onClick={() => { if (mayLeaveTeam()) setArea('facts'); }}><BookOpenCheck size={16} aria-hidden="true" />{factText(language)('title')}</button>
       {areas.map(([id, name, Icon]) => <button key={id} type="button" data-area={id}
         aria-current={area === id ? 'page' : undefined} onClick={() => { if (mayLeaveTeam()) setArea(id); }}>
         <Icon size={16} aria-hidden="true" />{tx(name)}{id === 'notes' && dirty && <small>{tx('Ungespeichert')}</small>}
@@ -301,7 +312,8 @@ export function MemoryView({ snapshot, workspaceId, mutate, openNote, onOpenSess
     {importError ? <p className="inline-error" role="alert">{t.message(importError)}</p> : null}
     {exportMessage ? <p className="memory-vault-feedback" role="status">{exportMessage}</p> : null}
     {vaultPreview ? <MemoryVaultImportDialog preview={vaultPreview} selected={vaultSelection} busy={vaultPending} onToggle={(key) => setVaultSelection((current) => { const next = new Set(current); if (next.has(key)) next.delete(key); else next.add(key); return next; })} onAll={(all) => setVaultSelection(new Set(all ? vaultPreview.files.filter((file) => file.eligible).map((file) => file.key) : []))} onClose={() => setVaultPreview(null)} onImport={() => void acceptVaultImport()} /> : null}
-    {area === 'team' ? (workspaceId ? <TeamMemoryView workspaceId={workspaceId} projectId={snapshot.project.id} onOpenCard={onOpenCard} onEditing={setTeamEditing} />
+    <FactSources.Provider value={{ ...facts, onOpenCard, onOpenNote: openNoteFromMap, onOpenSession }}>
+    {area === 'facts' ? <KnowledgeFacts key={snapshot.project.id} /> : area === 'team' ? (workspaceId ? <TeamMemoryView workspaceId={workspaceId} projectId={snapshot.project.id} onOpenCard={onOpenCard} onEditing={setTeamEditing} />
       : <p role="status">{tx('Das Teamprojekt ist nicht verfügbar.')}</p>)
       : projectMap ? <KnowledgeAtlas net key={snapshot.project.id} projectId={snapshot.project.id} data={projectMap} session={atlas} onAsk={onAsk}
         onOpenTask={onOpenCard} onOpenRun={onOpenSession} onOpenNote={openNoteFromMap} />
@@ -383,6 +395,7 @@ export function MemoryView({ snapshot, workspaceId, mutate, openNote, onOpenSess
       </div>
     </div>
     </>}
+    </FactSources.Provider>
   </div>;
 }
 

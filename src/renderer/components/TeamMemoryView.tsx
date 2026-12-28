@@ -1,6 +1,6 @@
 import { requireProjectMember } from '../project-member';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUpRight, Handshake, RefreshCw, Search, Waypoints } from 'lucide-react';
+import { ArrowUpRight, BookOpenCheck, Handshake, RefreshCw, Search, Waypoints } from 'lucide-react';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
 import type { TeamCoordinationGroup } from '../../shared/team-coordination';
 import type { TeamManagerCoordinationOverview } from '../../shared/team-manager-coordination';
@@ -13,6 +13,10 @@ import { useUiLanguage } from '../ui-language';
 import { TeamManagerCoordination } from './TeamManagerCoordination';
 import { teamAtlas } from '../knowledge-atlas';
 import { KnowledgeAtlas, type AtlasSession } from './KnowledgeAtlas';
+import { teamFacts, temporaryFailure } from '../knowledge-facts';
+import { FactSources, useKnowledgeFacts } from '../use-knowledge-facts';
+import { KnowledgeFacts } from './KnowledgeFacts';
+import { factText } from './knowledge-facts-language';
 import { netText } from './knowledge-net-language';
 import '../memory-workspace.css';
 import './team-memory.css';
@@ -42,7 +46,7 @@ export function TeamMemoryView(props: Props) {
 /** Fetch one bounded, authenticated board index, then only the selected agreement. */
 function TeamMemoryProject({ workspaceId, projectId, expectedMemberId, onOpenCard, onEditing, withMap = false, onAsk, registerLeaveGuard, restart }: Props & { restart: () => void }) {
   const viewer = useRef<string | null>(null);
-  const [reader, setReader] = useState<{ memberId: string; canManage: boolean; readsCode: boolean } | null>(null);
+  const [reader, setReader] = useState<{ memberId: string; canManage: boolean; readsCode: boolean; canStart: boolean } | null>(null);
   const [board, setBoard] = useState<CollaborativeTeamBoard | null>(null);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<MemoryFilter>('all');
@@ -60,7 +64,7 @@ function TeamMemoryProject({ workspaceId, projectId, expectedMemberId, onOpenCar
   const supplement = supplementLabels(language);
   const t = teamKnowledgeText(language);
   const [failed, setFailed] = useState(false);
-  const [area, setArea] = useState<'map' | 'agreements'>(withMap ? 'map' : 'agreements');
+  const [area, setArea] = useState<'map' | 'facts' | 'agreements'>(withMap ? 'map' : 'agreements');
   const atlas = useRef<AtlasSession | null>(null);
   const [roster, setRoster] = useState<TeamProjectMember[]>([]);
   const map = useMemo(() => area === 'map' && board ? teamAtlas(board, roster) : null, [area, board, roster]);
@@ -77,6 +81,13 @@ function TeamMemoryProject({ workspaceId, projectId, expectedMemberId, onOpenCar
     setQuery(''); setChosen(''); setGroup(null); setOverview(null); setFilter('all');
     setReader(null); setBoard(null); setRoster([]); setOffline(false); setFailed(true);
   }, []);
+  const readsFacts = area === 'map' || area === 'facts';
+  const readFacts = useMemo(() => readsFacts && board && reader && !failed && !offline
+    ? (active: () => boolean) => teamFacts(board, { workspaceId, projectId, memberId: reader.memberId }, reader.canStart).catch(error => {
+      if (active()) clearDenied();
+      throw error;
+    }) : null, [readsFacts, board, reader, workspaceId, projectId, failed, offline, clearDenied]);
+  const facts = useKnowledgeFacts(readFacts, JSON.stringify([workspaceId, projectId, reader, board?.supportsAgentContext]));
   useEffect(() => registerLeaveGuard?.(() => !editing || window.confirm(t('leave'))),
     [registerLeaveGuard, editing, language]);
 
@@ -100,7 +111,7 @@ function TeamMemoryProject({ workspaceId, projectId, expectedMemberId, onOpenCar
         requireProjectMember(member, workspaceId, expectedMemberId);
         const project = projects.find((item) => item.id === projectId);
         if (!project || member.workspaceId !== workspaceId || !member.id || member.revokedAt) return clearDenied();
-        const identity = `${member.id}:${member.role}:${project.canAcceptPlan}:${project.canManageTask}:${project.canReadCode !== false}`;
+        const identity = `${member.id}:${member.role}:${project.canAcceptPlan}:${project.canManageTask}:${project.canReadCode !== false}:${project.canStartAgent}:${project.archived}`;
         if (viewer.current && viewer.current !== identity) return restart();
         viewer.current = identity;
         const focusCardId = pinned.current?.id;
@@ -108,12 +119,12 @@ function TeamMemoryProject({ workspaceId, projectId, expectedMemberId, onOpenCar
           ...(focusCardId ? { focusCardId } : {}) });
         if (!active || pendingIndex.current !== updates) return;
         for (const [groupId, count] of updates) next = withQuestions(next, groupId, count);
-        setReader({ memberId: member.id, readsCode: project.canReadCode !== false,
+        setReader({ memberId: member.id, readsCode: project.canReadCode !== false, canStart: !!project.canStartAgent && !project.archived,
           canManage: (member.role === 'owner' || member.role === 'admin') && project.canAcceptPlan });
         setBoard(next); setOffline(false); setFailed(false);
       } catch (reason) {
         if (!active || pendingIndex.current !== updates) return;
-        if (/Coordinator is unavailable|HTTP 5\d\d|worker is unavailable/.test(String(reason))) setOffline(true);
+        if (temporaryFailure(reason)) setOffline(true);
         else clearDenied();
       } finally {
         if (pendingIndex.current === updates) pendingIndex.current = null;
@@ -175,15 +186,17 @@ function TeamMemoryProject({ workspaceId, projectId, expectedMemberId, onOpenCar
       })}
     </section>;
   }
-  const areas = withMap && <nav className="memory-areas" aria-label={t('memory')}>
-    {([['map', Waypoints], ['agreements', Handshake]] as const).map(([id, Icon]) => <button key={id} type="button" data-area={id} aria-current={area === id ? 'page' : undefined}
-      onClick={() => { if (id !== area && (!editing || window.confirm(t('leave')))) setArea(id); }}><Icon size={16} aria-hidden="true" />{netText(language, id)}</button>)}
+  const areas = <nav className="memory-areas" aria-label={t('memory')}>
+    {([['map', Waypoints], ['facts', BookOpenCheck], ['agreements', Handshake]] as const).map(([id, Icon]) => id === 'map' && !withMap ? null : <button key={id} type="button" data-area={id === 'facts' && !withMap ? 'team-facts' : id} aria-current={area === id ? 'page' : undefined}
+      onClick={() => { if (id !== area && (!editing || window.confirm(t('leave')))) setArea(id); }}><Icon size={16} aria-hidden="true" />{id === 'facts' ? factText(language)('title') : netText(language, id)}</button>)}
   </nav>;
-  if (area === 'map') return <section className="team-memory" aria-label={t('memory')}>
+  if (readsFacts) return <section className="team-memory" aria-label={t('memory')}>
     {areas}
     {offline && <p role="status">{t('offline')}</p>}
-    {failed ? <p role="alert">{t('denied')}</p> : map && reader ? <KnowledgeAtlas projectId={`${workspaceId}:${projectId}`} team net data={map} session={atlas} onOpenTask={onOpenCard} onAsk={onAsk} />
+    <FactSources.Provider value={{ ...facts, onOpenCard }}>
+    {failed ? <p role="alert">{t('denied')}</p> : area === 'facts' ? reader && !offline && <KnowledgeFacts /> : map && reader ? <KnowledgeAtlas projectId={`${workspaceId}:${projectId}`} team net data={map} session={atlas} onOpenTask={onOpenCard} onAsk={onAsk} />
       : !offline && <p role="status">{t('loading')}</p>}
+    </FactSources.Provider>
   </section>;
   return <section className="team-memory" aria-label={t('memory')}>
     {areas}

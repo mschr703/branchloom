@@ -3,6 +3,7 @@ import { ArrowUpRight, Telescope, X } from 'lucide-react';
 import type { AtlasAlike, AtlasData, AtlasNode } from '../knowledge-atlas';
 import type { AtlasTone } from '../knowledge-atlas-view';
 import type { LanguagePreference } from '../language';
+import { RelatedFacts } from './KnowledgeFacts';
 import { atlasText, kindName, relationName, stateName } from './knowledge-atlas-language';
 
 const longest = 620;
@@ -46,6 +47,7 @@ export function KnowledgeAtlasDetail({ node, data, alike, tones, team, language,
       {onOpen && <button type="button" className="primary-button" onClick={onOpen}>{t(node.kind === 'note' ? 'openNote' : node.kind === 'run' && !team ? 'openRun' : 'openTask')}<ArrowUpRight size={15} aria-hidden="true" /></button>}
       {!exploring && (connected.size > 0 || similar.length > 0) && <button type="button" className="secondary-button" onClick={onExplore}><Telescope size={15} aria-hidden="true" />{t('explore')}</button>}
     </div>
+    <RelatedFacts node={node} />
     <h4>{t('connected')}</h4>
     {connected.size ? [...connected].map(([name, others]) => <section key={name} aria-label={name}><h5>{name}{others.length > 1 && <small>{others.length}</small>}</h5>
       <ul>{(open.has(name) ? others : others.slice(0, 4)).map(other => entry(other))}</ul>
