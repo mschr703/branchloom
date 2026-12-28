@@ -14,7 +14,8 @@ export function CardTalk({ snapshot, card, refresh, onShown }: { snapshot: Proje
   const [data, setData] = useState<CardConversation>();
   const shown = data?.cardId === card.id && !!data.sessionId && data.access !== 'terminal'
     && snapshot.agents.some(agent => agent.id === data.agentId && agent.kind === 'claude')
-    && (data.remembers || data.route === 'wait' || !!data.waiting || data.turns.length > 0);
+    && (data.remembers || data.route === 'wait' || !!data.waiting || data.turns.length > 0 ||
+      data.route === 'blocked' && snapshot.sessions.some(s => s.id === data.sessionId && s.cardId === card.id && s.state === 'running'));
   useEffect(() => { onShown(shown); return () => onShown(false); }, [shown]);
   function write(text: string, binding?: string) {
     if (text) drafts.set(card.id, { text, binding }); else drafts.delete(card.id);

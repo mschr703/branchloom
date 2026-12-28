@@ -43,6 +43,8 @@ export interface CardConversationTurn {
 
 export interface CardConversation extends CardConversationKey {
   token: string;
+  /** Opaque binding for an unsent local draft. Never exposes profile or folder details. */
+  destinationToken?: string;
   sessionId: string | null;
   route: CardConversationRoute;
   blockedCode: CardConversationBlockCode | null;
@@ -58,7 +60,7 @@ export interface CardConversation extends CardConversationKey {
   /** The app was closed before the last run of Claude Code was finished. The next message starts it again and says so. */
   interrupted: boolean;
   /** Written while Claude Code worked. Sent by itself only when that run finishes, never after a stop, a failure or a restart of the app. */
-  waiting: { text: string; createdAt: string } | null;
+  waiting: { text: string; createdAt: string; sessionId?: string; matches?: boolean } | null;
   turns: CardConversationTurn[];
   truncated: boolean;
 }

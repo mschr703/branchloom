@@ -360,6 +360,46 @@ describe('writing on a card after Claude Code has worked on it', () => {
     expect(f.store.card(f.card.id).description).toBe('A line under each bed.');
   });
 
+  it('keeps a correction private when the access changes after the person confirmed it', async () => {
+    const f = board();
+    const { id } = f.runner.start({ cardId: f.card.id, agentId: f.agent.id, mode: 'one-shot', useWorktree: true, directCardStart: true, prompt: 'work until released' });
+    await vi.waitFor(() => expect(f.store.session(id).codexThreadId).not.toBeNull(), { interval: 20 });
+    const text = 'Make the button green';
+    expect(sendCardMessage(f.store, f.runner, f.input(f.view(), text)).waiting).toMatchObject({ sessionId: id, matches: true });
+    const rules = phaseRules(f.store, f.column.id);
+    setPhaseRules(f.store, { projectId: f.project.id, columnId: f.column.id, rules: { ...rules, access: 'read-only' }, expected: rules });
+    expect(f.view().waiting).toMatchObject({ sessionId: id, matches: false });
+    expect(() => sendCardMessage(f.store, f.runner, f.input(f.view(), 'Another note'))).toThrow('changed');
+    writeFileSync(join(f.root, 'released'), '');
+    await f.ended(id);
+    expect(f.view().waiting).toMatchObject({ sessionId: id, text, matches: false });
+    expect(f.starts()).toHaveLength(1);
+    expect(takeBackCardMessage(f.store, f.runner, f.key).text).toBe(text);
+  });
+
+  it('never folds a stopped session’s pending words into another session', async () => {
+    const f = board();
+    const start = () => f.runner.start({ cardId: f.card.id, agentId: f.agent.id, mode: 'one-shot', useWorktree: true,
+      directCardStart: true, prompt: 'work until stopped' });
+    const a = start();
+    await vi.waitFor(() => expect(f.store.session(a.id).codexThreadId).not.toBeNull(), { interval: 20 });
+    sendCardMessage(f.store, f.runner, f.input(f.view(), 'Private to A'));
+    f.runner.stop(a.id);
+    await f.ended(a.id);
+    f.restart();
+    const b = start();
+    await vi.waitFor(() => expect(f.store.session(b.id).codexThreadId).not.toBeNull(), { interval: 20 });
+    expect(f.view()).toMatchObject({ sessionId: b.id, waiting: { sessionId: a.id, matches: false } });
+    expect(() => sendCardMessage(f.store, f.runner, f.input(f.view(), 'Only B'))).toThrow('changed');
+    expect(() => takeBackCardMessage(f.store, f.runner, { ...f.key, expectedText: 'Private to A', expectedSessionId: b.id })).toThrow('changed');
+    expect(() => takeBackCardMessage(f.store, f.runner, { ...f.key, expectedText: 'An older draft' })).toThrow('changed');
+    expect(takeBackCardMessage(f.store, f.runner, f.key).text).toBe('Private to A');
+    expect(sendCardMessage(f.store, f.runner, f.input(f.view(), 'Only B')).waiting).toMatchObject({ text: 'Only B', sessionId: b.id });
+    f.runner.stop(b.id);
+    await f.ended(b.id);
+    expect(f.starts()[1]?.prompt).not.toContain('Private to A');
+  });
+
   it('starts nothing by itself after a stop, and gives the message back', async () => {
     const f = board();
     const { id } = f.runner.start({ cardId: f.card.id, agentId: f.agent.id, mode: 'one-shot', useWorktree: true, directCardStart: true, prompt: 'work until stopped' });

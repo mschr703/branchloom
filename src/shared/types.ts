@@ -801,7 +801,7 @@ export interface StudioAPI {
   cardConversation(input: CardConversationKey): Promise<CardConversation>;
   createConversationCard(input: CreateConversationCardInput): Promise<Card>;
   sendCardMessage(input: SendCardMessageInput): Promise<CardConversation>;
-  takeBackCardMessage(input: CardConversationKey): Promise<TakenBackCardMessage>;
+  takeBackCardMessage(input: CardConversationKey & { expectedText?: string; expectedSessionId?: string }): Promise<TakenBackCardMessage>;
   previewTaskRevisionCleanup(input: { projectId: string; cardId: string; revisionId: string }): Promise<TaskRevisionCleanupPreview>;
   confirmTaskRevision(input: ConfirmTaskRevisionInput): Promise<TaskRevisionHistory>;
   submitTaskRevision(input: { projectId: string; cardId: string; revisionId: string; sessionId: string }): Promise<TaskRevisionHistory>;

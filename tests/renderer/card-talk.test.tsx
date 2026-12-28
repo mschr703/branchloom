@@ -31,7 +31,7 @@ async function open(data: Partial<CardConversation> = {}, { card = newCard(), la
   vi.stubGlobal('studio', studio);
   const host = document.body.appendChild(document.createElement('div')), root = createRoot(host), onShown = vi.fn(), refresh = vi.fn(async () => undefined);
   const snapshot = { project: { id: 'garden', name: 'Garden', createdAt: stamp, path: '.' }, columns: [], cards: [card], agents: [claude, codex],
-    sessions: [{ id: 'first', cardId: card.id, projectId: 'garden', agentId: claude.id, state }], workflows: [], notes: [], queue: { state: 'off' }, runPause: { state: 'active' } } as unknown as ProjectSnapshot;
+    sessions: [{ id: 'first', cardId: card.id, projectId: 'garden', agentId: claude.id, state, exitCode: state === 'exited' ? 0 : null }], workflows: [], notes: [], queue: { state: 'off' }, runPause: { state: 'active' } } as unknown as ProjectSnapshot;
   await act(async () => root.render(<UiLanguageContext.Provider value={language}><CardTalk snapshot={snapshot} card={card} refresh={refresh} onShown={onShown} /></UiLanguageContext.Provider>));
   const close = async () => { await act(async () => root.unmount()); host.remove(); };
   cleanup.push(close);
@@ -57,7 +57,7 @@ it('appears only where Claude Code has a conversation to go on with', async () =
   }
 });
 
-it('sends with Enter to whatever the conversation has become since the last look', async () => {
+it('asks before Enter can send a draft to another running session', async () => {
   const u = await open();
   expect(u.host.textContent).toContain('The fence stands.');
   await u.type('Paint it green');
@@ -67,10 +67,25 @@ it('sends with Enter to whatever the conversation has become since the last look
   // Meanwhile somebody moved the card and its next run began.
   u.set({ token: 'moved', route: 'wait', sessionId: 'other' });
   await u.enter();
+  expect(u.sendCardMessage).not.toHaveBeenCalled();
+  expect(u.field()!.value).toBe('Paint it green');
+  await u.click('Weiter');
+  await u.enter();
   expect(u.sendCardMessage).toHaveBeenCalledExactlyOnceWith({ projectId: 'garden', cardId: u.card.id, agentId: claude.id, token: 'moved', route: 'wait', useWorktree: true, text: 'Paint it green' });
   expect(u.field()!.value).toBe('');
   expect(u.refresh).toHaveBeenCalledOnce();
 });
+
+it.each([{ destinationToken: 'changed-profile' }, { route: 'continue' as const }])(
+  'refuses a silent change of recipient or restart even for the same session (%j)', async next => {
+    const u = await open({ route: 'wait', destinationToken: 'accepted' }, { state: 'running' });
+    await u.type('Keep this idea');
+    u.set({ token: 'updated', ...next });
+    await u.enter();
+    expect(u.sendCardMessage).not.toHaveBeenCalled();
+    expect(u.field()!.value).toBe('Keep this idea');
+    expect(u.host.textContent).toContain('Weiter');
+  });
 
 it('asks again before a message reaches other rights or another folder', async () => {
   const u = await open();
@@ -82,6 +97,48 @@ it('asks again before a message reaches other rights or another folder', async (
   await u.click('Weiter');
   await u.enter();
   expect(u.sendCardMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ token: 'new-rights' }));
+});
+
+it('keeps stop available for the same running session even when the thread cannot send', async () => {
+  const u = await open({ route: 'blocked', blockedCode: 'workflow-required', remembers: false }, { state: 'running' });
+  expect(u.shown()).toBe(true);
+  expect(u.field()).toBeNull();
+  await u.click('Diesen Lauf stoppen');
+  expect(u.stopSession).toHaveBeenCalledExactlyOnceWith('first');
+});
+
+it('does not present an older run’s correction as queued for the current agent', async () => {
+  const u = await open({ route: 'wait', waiting: { createdAt: stamp, text: 'Earlier', sessionId: 'old', matches: false } }, { state: 'running' });
+  expect(u.host.textContent).toContain('Nicht gesendet');
+  expect(u.host.textContent).not.toContain('Geht raus');
+  await u.type('Later');
+  await u.enter();
+  expect(u.sendCardMessage).not.toHaveBeenCalled();
+  await u.click('Zurückholen');
+  expect(u.field()!.value).toBe('Earlier\n\nLater');
+});
+
+it('cancels a pending status check on stop without starting a new run or losing the draft', async () => {
+  const u = await open({ route: 'wait', remembers: false }, { state: 'running' });
+  await u.type('Keep this idea');
+  let doneReading!: (data: CardConversation) => void;
+  u.cardConversation.mockImplementationOnce(() => new Promise(resolve => { doneReading = resolve; }));
+  await u.enter();
+  expect(doneReading).toBeTypeOf('function');
+  await u.click('Diesen Lauf stoppen');
+  expect(u.stopSession).toHaveBeenCalledExactlyOnceWith('first');
+  await act(async () => doneReading(done(u.card.id)));
+  expect(u.sendCardMessage).not.toHaveBeenCalled();
+  expect(u.field()!.value).toBe('Keep this idea');
+});
+
+it('keeps both messages when taking one back would truncate the current draft', async () => {
+  const u = await open({ route: 'wait', waiting: { text: 'a'.repeat(3990), createdAt: stamp } }, { state: 'running' });
+  await u.type('Keep this sentence');
+  await u.click('Zurückholen');
+  expect(u.takeBackCardMessage).not.toHaveBeenCalled();
+  expect(u.host.textContent).toContain('Beide Texte passen nicht');
+  expect(u.field()!.value).toBe('Keep this sentence');
 });
 
 it('shows a waiting message, gives it back into the field and stops the run', async () => {

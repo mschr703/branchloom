@@ -49,7 +49,7 @@ function entryLabel(turn: CardConversationTurn, t: ReturnType<typeof workCopy>) 
   return t(turn.state ?? 'started');
 }
 
-/** Claude Code goes on in one conversation, whatever run is the latest. There a message only has to reach the same agent, folder and rights. */
+/** Only a completed run saving its final Git state may continue without a new draft confirmation. */
 const sameTalk = (data: CardConversation | undefined, kind: string | undefined) =>
   kind === 'claude' && !!data?.sessionId && (data.route === 'continue' || data.route === 'wait' || settling(data));
 /** The run has just ended. In a moment the next one can begin. */
@@ -65,6 +65,8 @@ export function CardWorkThread({ snapshot, card, onCardItself = false, onData, e
   const [agentId, setAgentId] = useState('');
   const [data, setData] = useState<CardConversation>();
   const [stopping, setStopping] = useState(false);
+  const stoppingId = useRef<string | null>(null);
+  const stopGeneration = useRef(0);
   const [looking, setLooking] = useState(false);
   const busy = submitting || stopping || looking;
   const [error, setError] = useState('');
@@ -148,9 +150,16 @@ export function CardWorkThread({ snapshot, card, onCardItself = false, onData, e
     disabled: busy, revision: String(version), onAgent: preparing && agents.length > 1 ? () => profileField.current?.focus() : onOpenAgents,
     onChange: reset });
   const running = !!data?.sessionId && (route === 'prepare' || route === 'interactive' || route === 'wait');
+  // A read-only message route or a pending send must not hide the emergency control.
+  // Never retarget a button from the old thread to a newly started session.
+  const stopId = data?.projectId === projectId && data.cardId === cardId && data.sessionId &&
+    (session ? session.id === data.sessionId : running) ? data.sessionId : null;
+  const needsReview = route === 'wait' && data?.waiting?.matches === false;
   // A poll may turn "prepare" or "interactive" into "continue" without a
   // different session ID. Keep the original action with the unsent text.
-  const goal = (now: CardConversation) => JSON.stringify(sameTalk(now, kindOf(now.agentId)) ? [now.agentId, now.checkout, now.access]
+  const goal = (now: CardConversation) => JSON.stringify(sameTalk(now, kindOf(now.agentId)) ? [now.agentId, now.checkout, now.access, now.sessionId, now.destinationToken,
+      now.blockedCode === 'git-recording' && snapshot.sessions.some(row => row.id === now.sessionId &&
+        row.cardId === cardId && row.state === 'exited' && row.exitCode === 0) ? 'continue' : now.route]
     : [now.sessionId, now.agentId, now.route, now.checkout, now.access, running ? null : now.token]);
   const destination = data && !locked ? goal(data) : undefined;
   useLayoutEffect(() => {
@@ -164,10 +173,12 @@ export function CardWorkThread({ snapshot, card, onCardItself = false, onData, e
   const pending = !!data?.pendingRevisionId && route === 'continue' && !talk;
   const message = draft.trim() || (pending ? t('pending') : preparing ? targetText('Führe die gespeicherte Aufgabe dieser Karte aus.') : '');
   const invalid = route === 'interactive' && (/[\r\n]/.test(draft) || /^[!/]/.test(message.normalize('NFKC')));
-  const canSend = !!data && !busy && !changed && !!agent && !locked && !invalid && !!message && (!consent || ack === data.token)
+  const canSend = !!data && !needsReview && !busy && !changed && !!agent && !locked && !invalid && !!message && (!consent || ack === data.token)
     && !missingFolder && !checkingFolder && !questions && !target.blocked && !(launches && lookup.blocked(agent));
   async function submit() {
-    if (!data || !canSend || sending.current) return;
+    if (!data || !canSend || sending.current || stoppingId.current) return;
+    const generation = stopGeneration.current;
+    const cancelled = () => !active.current || generation !== stopGeneration.current;
     current.current++;
     sending.current = true;
     setError(''); setAck('');
@@ -178,13 +189,14 @@ export function CardWorkThread({ snapshot, card, onCardItself = false, onData, e
         const look = () => window.studio.cardConversation({ projectId, cardId, agentId: data.agentId });
         setLooking(true);
         now = await look();
-        for (let tries = 0; settling(now) && tries < 40; tries++) {
+        for (let tries = 0; !cancelled() && settling(now) && tries < 40; tries++) {
           await new Promise(done => setTimeout(done, 500));
+          if (cancelled()) return;
           now = await look();
         }
-        if (!active.current) return;
+        if (cancelled()) return;
         setData(now);
-        if (now.route === 'blocked' || goal(now) !== destination) return;
+        if (now.route === 'blocked' || goal(now) !== destination || now.sessionId !== data.sessionId) return;
       }
       const result = await onSend({
         projectId, cardId, agentId: now.agentId, token: now.token, route: now.route,
@@ -203,25 +215,33 @@ export function CardWorkThread({ snapshot, card, onCardItself = false, onData, e
     } finally { sending.current = false; if (active.current) setLooking(false); }
   }
   async function stop() {
-    if (!data?.sessionId || !running || changed && !talk || busy || sending.current) return;
-    sending.current = true; setStopping(true); setError('');
-    try { await window.studio.stopSession(data.sessionId); await refresh(); }
+    if (!stopId || stoppingId.current) return;
+    stopGeneration.current++;
+    stoppingId.current = stopId; setStopping(true); setError('');
+    try { await window.studio.stopSession(stopId); await refresh(); }
     catch { if (active.current) setError(t('unavailable')); }
-    finally { sending.current = false; if (active.current) setStopping(false); }
+    finally { stoppingId.current = null; if (active.current) setStopping(false); }
   }
   async function takeBack() {
-    if (!data || busy || sending.current) return;
+    if (!data?.waiting || busy || sending.current) return;
+    if ([data.waiting.text, draft.trim()].filter(Boolean).join('\n\n').length > CARD_TALK_LIMIT) {
+      setError(t('tooMuchToTakeBack')); return;
+    }
     current.current++; sending.current = true; setError('');
     try {
-      const { text, conversation } = await window.studio.takeBackCardMessage({ projectId, cardId, agentId: data.agentId });
+      const { text, conversation } = await window.studio.takeBackCardMessage({ projectId, cardId, agentId: data.agentId,
+        expectedText: data.waiting.text, expectedSessionId: data.waiting.sessionId });
       if (!active.current) return;
       setData(conversation); onData?.(conversation);
-      if (text) onText([text, draft.trim()].filter(Boolean).join('\n\n').slice(0, CARD_TALK_LIMIT), conversation.route === 'blocked' ? undefined : goal(conversation));
+      if (text) onText([text, draft.trim()].filter(Boolean).join('\n\n'), conversation.route === 'blocked' ? undefined : goal(conversation));
       field.current?.focus({ preventScroll: true });
     } catch { if (active.current) setError(t('unavailable')); }
     finally { sending.current = false; if (active.current) setVersion(v => v + 1); }
   }
-  const goesOut = route === 'wait' || settling(data) && snapshot.sessions.find(row => row.id === data?.sessionId)?.state === 'exited';
+  const goesOut = data?.waiting?.matches !== false && (!data?.waiting?.sessionId || data.waiting.sessionId === data.sessionId) &&
+    (route === 'wait' || settling(data) && snapshot.sessions.find(row => row.id === data?.sessionId)?.state === 'exited');
+  const stopControl = onCardItself && stopId && <button type="button" disabled={stopping} onClick={() => void stop()}>
+    <CircleStop size={14} aria-hidden />{t('stop')}</button>;
   const opening = readableCardReply(data?.opening?.text ?? null, language);
   const lastReport = readableCardReply(data?.latestReply ?? null, language);
   const hasReport = !!lastReport && data?.turns.some(turn => turn.sessionId === data.sessionId && turn.reply);
@@ -233,7 +253,7 @@ export function CardWorkThread({ snapshot, card, onCardItself = false, onData, e
     {!onCardItself && <header>
       <button type="button" className="icon-button" disabled={busy} aria-label={t('back')} title={t('back')} onClick={onBack}><ArrowLeft size={17} /></button>
       <button type="button" className="work-card-link" onClick={onCard}><small>#{cardId.slice(0, 6)}</small><bdi>{card.title}</bdi><ArrowUpRight size={14} /></button>
-      {running && <button type="button" className="icon-button" disabled={busy || changed} aria-label={t('stop')} title={t('stop')} onClick={() => void stop()}><CircleStop size={17} /></button>}
+      {stopId && <button type="button" className="icon-button" disabled={stopping} aria-label={t('stop')} title={t('stop')} onClick={() => void stop()}><CircleStop size={17} /></button>}
     </header>}
     <div className="work-thread-log" role="log" tabIndex={0} ref={box} aria-live="polite">
       {data?.truncated && <small>{t('older')}</small>}
@@ -257,7 +277,7 @@ export function CardWorkThread({ snapshot, card, onCardItself = false, onData, e
         <AgentIdentity sessionId={data?.sessionId} agentId={matching?.agentId} name={matching?.agentName} kind={kindOf(data?.agentId)} />
       </strong><p><ModelAnswerText text={lastReport} /></p></div>}
       {data?.waiting && <article><div className="work-out work-waiting"><p>{data.waiting.text}</p>
-        <small>{t(goesOut ? 'waits' : 'unsent')} · <button type="button" disabled={busy} onClick={() => void takeBack()}><Undo2 size={13} aria-hidden />{t('takeBack')}</button></small></div></article>}
+        <small>{t(needsReview ? 'reviewWaiting' : goesOut ? 'waits' : 'unsent')} · <button type="button" disabled={busy} onClick={() => void takeBack()}><Undo2 size={13} aria-hidden />{t('takeBack')}</button></small></div></article>}
       {running && recent && <p className="work-observation" role="status">{feed(recent.kind)}
         {recent.fileCount != null && ' · ' + recent.fileCount} · <time dateTime={recent.at}>{new Date(recent.at).toLocaleTimeString(language)}</time></p>}
       {matching?.questionId && onQuestion && <div className="work-links">
@@ -304,6 +324,7 @@ export function CardWorkThread({ snapshot, card, onCardItself = false, onData, e
         setAcceptedRun(data?.token);
         if (draft) onText(draft, destination);
       }}>{t('next')}</button></div>}
+      {locked && stopControl}
       {!locked && data && <>
         {consent && <label className="work-consent"><input type="checkbox" disabled={busy} checked={ack === data.token}
           onChange={e => setAck(e.target.checked ? data.token : '')} />{consent}</label>}
@@ -313,7 +334,7 @@ export function CardWorkThread({ snapshot, card, onCardItself = false, onData, e
             onChange={e => { onText(e.target.value, binding ?? destination); if (consent) setAck(''); }}
             onKeyDown={e => { if (talk ? sendsMessage(e) : isShortcut('send', e)) { e.preventDefault(); if (!e.repeat && (!preparing || draft.trim())) void submit(); } }} />
           <div className="work-toolbar">
-            {onCardItself && running && <button type="button" disabled={busy} onClick={() => void stop()}><CircleStop size={14} aria-hidden />{t('stop')}</button>}
+            {stopControl}
             {onAsk && <button type="button" disabled={busy} onClick={() => onAsk(draft.trim() || t('why'), data.sessionId)}>{t('question')}</button>}
             <button type="button" className="primary-button work-send" disabled={!canSend} onClick={() => void submit()}>
               <Send size={14} aria-hidden />{preparing && target.start || t(talk ? route === 'wait' ? 'sendLater' : 'send' : data.route === 'blocked' || data.route === 'wait' ? 'start' : data.route)}</button>

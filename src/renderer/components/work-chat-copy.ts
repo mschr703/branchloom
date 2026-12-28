@@ -72,6 +72,8 @@ const words = {
   interrupted: label('Unterbrochen', 'Interrupted', 'Interrompue', '已中断', 'Прервано'),
   cutOff: label('Branchloom wurde geschlossen, bevor der Agent fertig war.', 'Branchloom was closed before the agent was done.', 'Branchloom a été fermé avant que l’agent ait terminé.',
     '智能体完成之前 Branchloom 已关闭。', 'Branchloom был закрыт до того, как агент закончил.'),
+  tooMuchToTakeBack: label('Beide Texte passen nicht ins Feld. Kürze deinen Entwurf vor dem Zurückholen.', 'Both messages won’t fit. Shorten your draft before taking the message back.', 'Les deux textes sont trop longs. Raccourcissez le brouillon avant de reprendre le message.', '两条消息过长。请缩短草稿后再取回消息。', 'Оба текста не помещаются. Сократите черновик, прежде чем вернуть сообщение.'),
+  reviewWaiting: label('Nicht gesendet. Hol den Text zum Prüfen zurück.', 'Not sent. Take the message back to review it.', 'Non envoyé. Reprenez le message pour le vérifier.', '未发送。请取回消息并检查。', 'Не отправлено. Верните сообщение и проверьте его.'),
   unsent: label('Nicht gesendet', 'Not sent', 'Non envoyé', '未发送', 'Не отправлено'),
   takeBack: label('Zurückholen', 'Take back', 'Reprendre', '取回', 'Вернуть'),
   anew: label('Claude Code hat das frühere Gespräch nicht mehr. Es liest die Karte und deine letzten Nachrichten neu.', 'Claude Code no longer has the earlier conversation. It reads the card and your last messages again.',

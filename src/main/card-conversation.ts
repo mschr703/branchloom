@@ -91,6 +91,8 @@ export function installCardConversation(db: Database.Database): void {
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     body TEXT NOT NULL CHECK(length(body) BETWEEN 1 AND ${CARD_TALK_LIMIT}), created_at TEXT NOT NULL
   );`);
+  const waiting = db.pragma('table_info(card_waiting_messages)') as Array<{ name: string }>;
+  if (!waiting.some(column => column.name === 'scope_hash')) db.exec('ALTER TABLE card_waiting_messages ADD COLUMN scope_hash TEXT');
   // Older messages remain readable, but an unknown launch configuration cannot be reused.
   const columns = db.pragma('table_info(card_conversation_turns)') as Array<{ name: string }>;
   if (!columns.some(column => column.name === 'context_hash')) db.exec('ALTER TABLE card_conversation_turns ADD COLUMN context_hash TEXT');
@@ -176,8 +178,8 @@ function source(store: StudioStore, key: CardConversationKey, reservedId?: strin
     .get(key.cardId, key.projectId, reservedId ?? '') as Source | undefined;
 }
 
-const waitingMessage = (store: StudioStore, cardId: string) => store.db.prepare(`SELECT body text, created_at createdAt, session_id sessionId
-  FROM card_waiting_messages WHERE card_id=?`).get(cardId) as { text: string; createdAt: string; sessionId: string } | undefined;
+const waitingMessage = (store: StudioStore, cardId: string) => store.db.prepare(`SELECT body text, created_at createdAt, session_id sessionId, scope_hash scopeHash
+  FROM card_waiting_messages WHERE card_id=?`).get(cardId) as { text: string; createdAt: string; sessionId: string; scopeHash: string | null } | undefined;
 
 const talks = (agent: AgentPreset): boolean => agent.kind === 'codex' || agent.kind === 'claude';
 
@@ -284,12 +286,22 @@ function inspect(store: StudioStore, runner: Runner | null, key: CardConversatio
     column.agentId === agentId ? [column.model, column.effort] : null, agent?.kind === 'claude' ? claudeCommands(store.db, projectId).allowed : access,
     agentBrowserPolicy(store, projectId), agentCardMetadataEnabled(store, projectId),
     ...(choice ? [choice] : []), ...(game ? [[game.key, agent && usesStudio(store, cardId, agent)]] : [])])).digest('hex');
+  // A delayed message can cross a run boundary, but never a change of destination or access.
+  // Exclude the live state and reply, which naturally change when the original run finishes.
+  const waitScope = createHash('sha256').update(JSON.stringify([projectId, cardId, sessionId, agentId, revision,
+    column.id, contextHash, checkout, latest?.path, tree?.path, view.access, onlyReads,
+    cardWorkspace(store.db, cardId), workflowRoundGeneration(store.db, projectId), directReviewRoute(store, projectId)])).digest('hex');
+  view.destinationToken = createHmac('sha256', approvalKeys.get(store.db)!).update(waitScope).digest('hex');
+  if (waiting && view.waiting) {
+    view.waiting.sessionId = waiting.sessionId;
+    view.waiting.matches = sessionId === waiting.sessionId && waitScope === waiting.scopeHash;
+  }
   // A first launch can create its own worktree between this check and the final
   // check before spawn. All subsequent launches are bound to its exact record.
   view.token = createHmac('sha256', approvalKeys.get(store.db)!).update(JSON.stringify([card, revision, column,
     contextHash, latest, reservation?.creatingTree ? null : tree, last, pending, view.route, cardWorkspace(store.db, cardId),
     workflowRoundGeneration(store.db, projectId), directReviewRoute(store, projectId), conversation, onlyReads])).digest('hex');
-  return { view, card, latest, revision, tree, contextHash, conversation };
+  return { view, card, latest, revision, tree, contextHash, conversation, waitScope };
 }
 
 function history(store: StudioStore, view: ReturnType<typeof inspect>['view']) {
@@ -380,11 +392,12 @@ export function sendCardMessage(store: StudioStore, runner: Runner, input: SendC
         .run(cardTextHash(card.title, description), card.id, cardTextHash(card.title, card.description));
       reserve(null, updated.revisions[0]!.id);
     } else if (view.route === 'wait') {
-      const body = [waitingMessage(store, card.id)?.text, text].filter(Boolean).join('\n\n');
+      if (view.waiting && !view.waiting.matches) throw new Error(stale);
+      const body = [view.waiting?.text, text].filter(Boolean).join('\n\n');
       if (body.length > CARD_TALK_LIMIT) throw new Error(`Together the waiting messages exceed ${CARD_TALK_LIMIT} characters. Take them back and shorten them.`);
-      store.db.prepare(`INSERT INTO card_waiting_messages (card_id, project_id, session_id, body, created_at) VALUES (?,?,?,?,?)
-        ON CONFLICT(card_id) DO UPDATE SET session_id=excluded.session_id, body=excluded.body, created_at=excluded.created_at`)
-        .run(card.id, card.projectId, view.sessionId, body, new Date().toISOString());
+      store.db.prepare(`INSERT INTO card_waiting_messages (card_id, project_id, session_id, body, created_at, scope_hash) VALUES (?,?,?,?,?,?)
+        ON CONFLICT(card_id) DO UPDATE SET session_id=excluded.session_id, body=excluded.body, created_at=excluded.created_at, scope_hash=excluded.scope_hash`)
+        .run(card.id, card.projectId, view.sessionId, body, new Date().toISOString(), checked.waitScope);
     } else if (view.route === 'interactive') {
       refuseDuringSetup(store.db, view.sessionId!);
       reserve(view.sessionId, null);
@@ -427,21 +440,26 @@ export function sendCardMessage(store: StudioStore, runner: Runner, input: SendC
 
 /** A person who stopped the run decides again about the message that waited for it, and so does the person after a failure. */
 export function messageWaitsFor(store: StudioStore, session: Session): boolean {
-  return session.state === 'exited' && waitingMessage(store, session.cardId)?.sessionId === session.id;
+  return session.state === 'exited' && session.exitCode === 0 && waitingMessage(store, session.cardId)?.sessionId === session.id;
 }
 
 export function sendWaitingMessage(store: StudioStore, runner: Runner, session: Session): CardConversation | null {
   if (!messageWaitsFor(store, session)) return null;
-  const { route, token, checkout, projectId, cardId, agentId, sessionId } = cardConversation(store, runner, { projectId: session.projectId, cardId: session.cardId, agentId: session.agentId });
-  if (route !== 'continue' || sessionId !== session.id) return null;
-  return sendCardMessage(store, runner, { projectId, cardId, agentId, route, token, text: waitingMessage(store, cardId)!.text, useWorktree: checkout === 'worktree' });
+  const { route, token, checkout, projectId, cardId, agentId, sessionId, waiting } = cardConversation(store, runner,
+    { projectId: session.projectId, cardId: session.cardId, agentId: session.agentId });
+  if (route !== 'continue' || sessionId !== session.id || !waiting?.matches) return null;
+  return sendCardMessage(store, runner, { projectId, cardId, agentId, route, token, text: waiting.text, useWorktree: checkout === 'worktree' });
 }
 
 /** Before it is sent, a waiting message belongs to the person who wrote it. */
-export function takeBackCardMessage(store: StudioStore, runner: Runner | null, key: CardConversationKey): TakenBackCardMessage {
+export function takeBackCardMessage(store: StudioStore, runner: Runner | null,
+  key: CardConversationKey & { expectedText?: string; expectedSessionId?: string }): TakenBackCardMessage {
   return store.db.transaction(() => {
     const { view } = inspect(store, runner, key);
-    const text = waitingMessage(store, view.cardId)?.text ?? null;
+    const waiting = waitingMessage(store, view.cardId);
+    if ((key.expectedText !== undefined && key.expectedText !== waiting?.text) ||
+        (key.expectedSessionId !== undefined && key.expectedSessionId !== waiting?.sessionId)) throw Error(stale);
+    const text = waiting?.text ?? null;
     store.db.prepare('DELETE FROM card_waiting_messages WHERE card_id=?').run(view.cardId);
     return { text, conversation: { ...view, waiting: null, ...history(store, view) } };
   }).immediate();
