@@ -43,6 +43,16 @@ dialog.feedback-round[data-kind='review'] { width: min(860px, calc(100vw - 32px)
 .feedback-rules li::marker { color: var(--muted); }
 .feedback-reader { display: grid; gap: 6px; }
 .feedback-reader select { width: 100%; min-height: 40px; font-size: 14px; }
+.feedback-reader textarea { box-sizing: border-box; width: 100%; min-width: 0; resize: vertical; font-size: 14px; }
+.feedback-attachment { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.feedback-attachment small { flex-basis: 100%; }
+.feedback-body .speech-models, .feedback-body .speech-model { min-width: 0; padding: 0; border: 0; }
+.feedback-body .speech-model { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.feedback-body .speech-model-only { padding-left: 0; }
+.feedback-body .speech-model-actions { justify-content: flex-start; margin-left: 0; }
+.feedback-body .speech-model > :is(p, progress), .feedback-body .speech-model dl { margin-left: 0; }
+.feedback-body .speech-model progress { width: 100%; }
+.feedback-body .speech-model summary { color: var(--muted); font-size: 13px; cursor: pointer; }
 .feedback-body .feedback-note { display: grid; gap: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); color: var(--text); }
 .feedback-note p { color: var(--text); }
 .feedback-note > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -111,6 +121,7 @@ dialog.feedback-large { width: fit-content; max-width: calc(100vw - 32px); max-h
   @keyframes feedback-appear { from { opacity: 0; transform: translateY(4px); } }
 }
 @media (max-width: 640px) {
+  .feedback-round > footer button, .feedback-attachment button { min-height: 44px; max-width: 100%; white-space: normal; }
   .feedback-round > header { padding: 12px 12px 8px 16px; }
   .feedback-body { padding: 4px 16px 16px; }
   .feedback-round > footer { padding: 12px 16px; }

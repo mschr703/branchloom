@@ -32,7 +32,7 @@ function fixture(output = korb, more: Partial<PlayTest> = {}) {
   const remote = { board: vi.fn(async () => board), teamIdeas: vi.fn(async () => undefined), createCard: vi.fn(async (_: Parameters<FeedbackServiceParts['remote']['createCard']>[0]) => ({ cardId: `66666666-6666-4666-8666-${String(++created).padStart(12, '0')}`, repeated: false })) };
   const playTest = vi.fn(async () => test);
   const open = () => {
-    const service = new FeedbackService({ store, remote: remote as unknown as FeedbackServiceParts['remote'], studio: { playTest },
+    const service = new FeedbackService({ store, remote: remote as unknown as FeedbackServiceParts['remote'], studio: { playTest }, readPng: () => shot,
       windows: () => ({ open: () => undefined, update: () => undefined, close: () => undefined, drawing: () => false, keepDrawing: async () => undefined, shoot: async () => shot, showPicture: () => undefined }),
       hear: async () => texts.shift() ?? '', prepare: () => undefined, keys: { register: () => true, unregister: () => undefined }, shrink: path => ({ bytes: readFileSync(path), type: 'png' }),
       changed: () => undefined, show: () => undefined, boardChanged: () => undefined, execute: async call => {

@@ -6,12 +6,12 @@ import { SpeechModelSettings } from '../../src/renderer/components/SpeechModelSe
 import { LANGUAGE_OPTIONS, type LanguagePreference } from '../../src/renderer/language';
 import { findSettings } from '../../src/renderer/settings-search';
 import { saveVoiceSettings, voiceSettings } from '../../src/renderer/voice-settings';
-import type { SpeechModelState, SpeechSetup } from '../../src/shared/speech-models';
+import { speechModels, type SpeechModelState, type SpeechSetup } from '../../src/shared/speech-models';
 
 let host: HTMLDivElement, root: ReturnType<typeof createRoot>, now: SpeechSetup, tell: (setup: SpeechSetup) => void;
 const studio = { speechSetup: vi.fn(async () => now), onSpeechSetup: (callback: typeof tell) => { tell = callback; return () => undefined; },
   loadSpeechModel: vi.fn(), cancelSpeechModel: vi.fn(), removeSpeechModel: vi.fn(), openSpeechModelPage: vi.fn() };
-const none = (id: SpeechModelState['id']): SpeechModelState => ({ id, status: 'none', done: 0, total: { 'whisper-base': 207_557_382, 'parakeet-v3': 488_251_891, 'x-asr-zh-en': 136_396_739 }[id], problem: null });
+const none = (id: SpeechModelState['id']): SpeechModelState => ({ id, status: 'none', done: 0, total: speechModels[id].archive.bytes, problem: null });
 const setup = (light: Partial<SpeechModelState> = {}, balanced: Partial<SpeechModelState> = {}, rest: Partial<SpeechSetup> = {}, chinese: Partial<SpeechModelState> = {}): SpeechSetup =>
   ({ models: [{ ...none('whisper-base'), ...light }, { ...none('parakeet-v3'), ...balanced }, { ...none('x-asr-zh-en'), ...chinese }], python: false, free: 52_300_000_000, folder: '/models', ...rest });
 const show = (language: LanguagePreference = 'de') => act(async () => root.render(<SpeechModelSettings language={language} />));
@@ -57,7 +57,7 @@ it('downloads only after a click, shows how far it is and lets the person stop',
   await click(button(1, 'Laden'));
   expect(studio.loadSpeechModel).toHaveBeenCalledWith('parakeet-v3');
   await act(async () => tell(setup({}, { status: 'loading', done: 122_000_000 })));
-  expect(row(1).querySelector('progress')).toMatchObject({ value: 122_000_000, max: 488_251_891 });
+  expect(row(1).querySelector('progress')).toMatchObject({ value: 122_000_000, max: speechModels['parakeet-v3'].archive.bytes });
   expect(text(row(1))).toContain('122 MB von 488 MB');
   expect(document.activeElement).toBe(button(1, 'Abbrechen'));
   expect(button(0, 'Laden').disabled).toBe(true);
@@ -83,6 +83,38 @@ it('offers to go on or to throw away what is there after an interruption', async
   expect(studio.loadSpeechModel).toHaveBeenCalledWith('whisper-base');
   await click(button(0, 'Verwerfen'));
   expect(studio.removeSpeechModel).toHaveBeenCalledWith('whisper-base');
+});
+
+it('distinguishes a rounded 488 MB from a complete archive waiting for local verification', async () => {
+  const total = 488_140_948;
+  // With the former catalogue, even this complete replacement looked 110,943 bytes short.
+  now = setup({}, { status: 'paused', done: total, total: 488_251_891, problem: 'offline' });
+  await show();
+  expect(text(row(1))).toMatch(/Noch 111 kB zu laden/i);
+  expect(text(row(1))).not.toContain('488 MB von 488 MB');
+  await act(async () => tell(setup({}, { status: 'paused', done: total - 1, total, problem: 'offline' })));
+  expect(text(row(1))).not.toContain('488 MB von 488 MB');
+  expect(text(row(1))).toMatch(/Noch 1 (Byte|B) zu laden/);
+  expect(names(1)).toEqual(['Weiter laden', 'Verwerfen']);
+  await act(async () => tell(setup({}, { status: 'paused', done: total, total, problem: 'offline' })));
+  expect(text(row(1))).not.toContain('Internetverbindung');
+  expect(names(1)).toEqual(['Prüfen und einrichten', 'Verwerfen']);
+  await act(async () => tell(setup({}, { status: 'paused', done: total, total, problem: 'unpacking' })));
+  expect(text(row(1))).toContain('Download vollständig');
+  expect(text(row(1))).toContain('Beim Entpacken');
+  expect(text(row(1))).not.toMatch(/Internetverbindung|Geladen und geprüft/);
+  expect(radio(1).disabled).toBe(true);
+  await click(button(1, 'Prüfen und einrichten'));
+  expect(studio.loadSpeechModel).toHaveBeenCalledWith('parakeet-v3');
+  await act(async () => tell(setup({}, { status: 'checking', done: total })));
+  expect(text(row(1))).toContain('Wird geprüft');
+  expect(radio(1).disabled).toBe(true);
+  await act(async () => tell(setup({}, { status: 'unpacking', done: total })));
+  expect(text(row(1))).toContain('Wird entpackt');
+  expect(radio(1).disabled).toBe(true);
+  await act(async () => tell(setup({}, { status: 'ready' })));
+  expect(radio(1).disabled).toBe(false);
+  expect(text(row(1))).toContain('Geladen und geprüft');
 });
 
 it.each([['space', 'zu wenig Platz'], ['damaged', 'beschädigt'], ['failed', 'ließ sich nicht einrichten']] as const)('explains the problem %s', async (problem, text) => {

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AudioLines, X } from 'lucide-react';
 import type { RoleScope } from '../../shared/custom-roles';
-import { acceleratorOf, feedbackClock, type FeedbackCardsResult, type FeedbackDraft, type FeedbackRound as Round, type FeedbackView } from '../../shared/feedback-round';
+import { acceleratorOf, feedbackClock, FEEDBACK_PNG_BYTES, FEEDBACK_TEXT, type FeedbackCardsResult, type FeedbackDraft, type FeedbackRound as Round, type FeedbackView } from '../../shared/feedback-round';
 import { isTodoColumn, queueTakesFrom } from '../../shared/queue-route';
 import { speechModelFor } from '../../shared/speech-models';
 import { dictationLanguage } from '../dictation-language';
@@ -13,6 +13,8 @@ import { scopeKey, useFeedbackRound } from '../use-feedback-round';
 import { useModalDialog } from '../use-modal-dialog';
 import { voiceSettings } from '../voice-settings';
 import { FeedbackReview, freshEdits, planKey, type FeedbackColumn, type FeedbackEdits } from './FeedbackReview';
+import { SpeechModelOptions, useSpeechSetup } from './SpeechModelSettings';
+import { speechModelText } from './speech-model-language';
 import './feedback-round.css';
 
 interface Props {
@@ -96,6 +98,9 @@ function FeedbackDialog({ scope, columns, view, send, t, clock, edits, onEdits, 
   onClose: () => void; trigger: () => HTMLElement | null;
 }) {
   const dialog = useModalDialog(trigger), { round } = view, board = useBoard(scope, columns, true);
+  const setup = useSpeechSetup(), dictation = dictationLanguage();
+  const speech = !!setup && (setup.python || speechModelFor(dictation, voiceSettings().model, setup.models.filter(model => model.status === 'ready').map(model => model.id)) !== null);
+  const settings = () => { onClose(); onVoiceSettings(); };
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [column, setColumn] = useState(''), [collecting, setCollecting] = useState(false);
   const columnId = board?.columns.some(({ id }) => id === column) ? column : usualColumn(board?.columns ?? []);
   const act = async (work: () => Promise<unknown>) => {
@@ -111,6 +116,11 @@ function FeedbackDialog({ scope, columns, view, send, t, clock, edits, onEdits, 
     });
   };
   const photoKeys = useShortcuts().feedbackPhoto.filter(combo => acceleratorOf(combo) !== null);
+  const write = (text: string, picture: File | null) => act(async () => {
+    if (picture && (picture.type !== 'image/png' || picture.size < 33 || picture.size > FEEDBACK_PNG_BYTES)) throw new Error('Wähle ein PNG bis 4 MiB mit höchstens 4096 Pixeln pro Seite.');
+    const png = picture && new Uint8Array(await picture.arrayBuffer());
+    await send({ action: 'write', language: t.language, text, ...(png && { png }) });
+  });
   const current = round && (edits ?? freshEdits(round));
   const create = async (drafts: FeedbackDraft[]): Promise<FeedbackCardsResult | void> => act(async () => {
     const result = await window.studio.createFeedbackCards({ ...scope, roundId: round!.id, columnId, drafts });
@@ -129,7 +139,7 @@ function FeedbackDialog({ scope, columns, view, send, t, clock, edits, onEdits, 
   return <dialog ref={dialog} className="feedback-round" data-kind={round && !running ? 'review' : 'small'} aria-labelledby="feedback-round-heading" onCancel={event => { event.preventDefault(); onClose(); }}>
     <header>
       <h2 id="feedback-round-heading">{onlyErrors ? t('Fehler aus dem Testspiel') : t('Feedback-Runde')}</h2>
-      {round && !onlyErrors && <small>{running ? clock : feedbackClock(round.spokenMs)}{round.pictures.length ? ` · ${t('{0} {0|Bild|Bilder}', round.pictures.length)}` : ''}</small>}
+      {round && !onlyErrors && !round.plan?.written && <small>{running ? clock : feedbackClock(round.spokenMs)}{round.pictures.length ? ` · ${t('{0} {0|Bild|Bilder}', round.pictures.length)}` : ''}</small>}
       <button type="button" className="icon-button" aria-label={t('Schließen')} title={t('Schließen')} onClick={onClose}><X size={18} aria-hidden /></button>
     </header>
     {running ? <Running round={running} t={t} busy={busy} error={error} act={action => void act(() => send({ action }))} />
@@ -137,10 +147,11 @@ function FeedbackDialog({ scope, columns, view, send, t, clock, edits, onEdits, 
         note={!scope.team || !round.pictures.length ? undefined : onlyErrors ? t('Das Bild bleibt auf diesem Computer. Im Team kommt nur der Text der Karten an.')
           : t('Die Bilder bleiben auf diesem Computer. Im Team kommen nur die Karten mit deinen Worten an.')} create={create} onOpenCard={onOpenCard}
         ask={readerId => { if (!edits?.changed || window.confirm(t('Deine Änderungen an den Karten verwerfen? Die Karten werden neu geschrieben.'))) void act(() => send({ action: 'ask', roundId: round.id, readerId, language: t.language })); }}
+        onVoiceSettings={speech ? undefined : settings}
         onContinue={() => { if (!edits?.changed || window.confirm(t('Deine Änderungen an den Karten verwerfen? Die Karten werden neu geschrieben.'))) void start(view.readerId); }}
         onDiscard={() => { if (window.confirm(onlyErrors ? t('Diese Fehler verwerfen? Das Bild wird gelöscht.') : t('Diese Feedback-Runde verwerfen? Text und Bilder werden gelöscht.'))) void act(async () => { await send({ action: 'discard', roundId: round.id }); onEdits(null); onClose(); }); }} />
         : <Start view={view} board={board} team={!!scope.team} photoKey={photoKeys[0] ? comboLabel(photoKeys[0], t.language) : null} t={t} busy={busy} error={error} onStart={readerId => void start(readerId)} collecting={collecting} onErrors={() => void collect()}
-          onVoiceSettings={() => { onClose(); onVoiceSettings(); }} />}
+          setup={setup} speech={speech} onVoiceSettings={settings} onWrite={write} />}
   </dialog>;
 }
 
@@ -153,24 +164,35 @@ function StudioErrors({ game, t, disabled, collecting, onErrors }: { game: strin
   </section>;
 }
 
-function Start({ view, board, team, photoKey, t, busy, error, collecting, onErrors, onStart, onVoiceSettings }: {
+function Start({ view, board, team, photoKey, t, busy, error, collecting, onErrors, onStart, onVoiceSettings, onWrite, setup, speech }: {
+  setup: ReturnType<typeof useSpeechSetup>; speech: boolean; onWrite: (text: string, picture: File | null) => void;
   view: FeedbackView; board: Board | null; team: boolean; photoKey: string | null; t: FeedbackText; busy: boolean; error: string; collecting: boolean; onErrors: () => void; onStart: (readerId: string | null) => void; onVoiceSettings: () => void;
 }) {
   const [readerId, setReaderId] = useState(view.readerId ?? nobody), reader = view.readers.find(({ id }) => id === readerId);
-  const [speech, setSpeech] = useState<boolean | null>(null);
-  useEffect(() => {
-    let live = true;
-    window.studio.speechSetup().then(({ models, python }) => {
-      const ready = models.filter(({ status }) => status === 'ready').map(({ id }) => id);
-      if (live) setSpeech(python || speechModelFor(dictationLanguage(), voiceSettings().model, ready) !== null);
-    }, () => { if (live) setSpeech(true); });
-    return () => { live = false; };
-  }, []);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [writing, setWriting] = useState(false), [text, setText] = useState(''), [picture, setPicture] = useState<File | null>(null);
   const denied = !!board && !board.allowed, refused = view.elsewhere ? t('In einem anderen Projekt läuft gerade eine Feedback-Runde. Beende sie dort zuerst.')
     : denied ? t('In diesem Projekt darfst du keine Karten mit Beschreibung anlegen. Das kann der Owner erlauben.') : '';
+  if (writing && !refused) return <>
+    <div className="feedback-body">
+      <label className="feedback-reader">{t('Was ist dir aufgefallen?')}
+        <textarea autoFocus rows={5} value={text} maxLength={FEEDBACK_TEXT} disabled={busy} onChange={event => setText(event.target.value)}
+          onPaste={event => { const png = event.clipboardData.files[0]; if (png?.type === 'image/png') { event.preventDefault(); setPicture(png); } }} /></label>
+      <div className="feedback-attachment">
+        <input ref={fileInput} hidden type="file" accept="image/png" disabled={busy} onChange={event => { const file = event.target.files?.[0]; if (file) setPicture(file); event.target.value = ''; }} />
+        {picture ? <><span>{picture.name}</span><button type="button" className="text-button" disabled={busy} onClick={() => setPicture(null)}>{t('Bild {0} entfernen', 1)}</button></>
+          : <button type="button" className="secondary-button" disabled={busy} onClick={() => fileInput.current?.click()}>{t('Bild hinzufügen')}</button>}
+        <small>{t('Du kannst auch ein PNG einfügen. Maximal 4 MiB und 4096 Pixel pro Seite.')}</small>
+      </div>
+      <p>{team ? t('Das Bild bleibt auf diesem Computer. Im Team kommt nur der Text der Karten an.') : t('Text und Bilder bleiben auf diesem Computer.')}</p>
+      {error && <p className="feedback-note" role="alert">{error}</p>}
+    </div>
+    <footer><button type="button" className="text-button" disabled={busy} onClick={() => setWriting(false)}>{t('Zurück')}</button>
+      <button type="button" className="primary-button" disabled={busy || !text.trim() && !picture} onClick={() => onWrite(text, picture)}>{t('Entwurf ansehen')}</button></footer>
+  </>;
   return <>
     <div className="feedback-body">
-      <p className="feedback-lead">{t('Benutze dein Spiel oder deine App und sag dabei, was dir auffällt. Am Ende werden daraus Karten.')}</p>
+      {speech && <><p className="feedback-lead">{t('Benutze dein Spiel oder deine App und sag dabei, was dir auffällt. Am Ende werden daraus Karten.')}</p>
       <ul className="feedback-rules">
         <li>{t('Eine kleine Leiste liegt über allem. Ihre Punkte bewegen sich, wenn das Mikrofon dich hört.')}</li>
         <li>{photoKey ? t.rich('Bilder entstehen nur mit {0} oder dem Fotoknopf. Klick auf das kleine Bild, um etwas einzukreisen.', <kbd>{photoKey}</kbd>)
@@ -180,13 +202,17 @@ function Start({ view, board, team, photoKey, t, busy, error, collecting, onErro
       <label className="feedback-reader">{t('Wer schreibt am Ende die Karten?')}<select value={reader ? readerId : nobody} onChange={event => setReaderId(event.target.value)}>
         {view.readers.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}<option value={nobody}>{t('Niemand, nur nach Zeit sortieren')}</option></select>
         {(reader || !team) && <small>{reader ? t('{0} bekommt am Ende den Text, die Bilder und die Titel auf dem Board. Was schon geplant ist, wird keine neue Karte.', reader.name) : t('Text und Bilder bleiben auf diesem Computer.')}</small>}</label>
-      {team && <p>{t('Die Bilder bleiben auf diesem Computer. Im Team kommen nur die Karten mit deinen Worten an.')}</p>}
-      {refused ? <p className="feedback-note" role="alert">{refused}</p> : speech === false && <p className="feedback-note" role="alert">{t('Es ist noch kein Sprachmodell geladen. Ohne eines wird aus deiner Stimme kein Text.')}</p>}
+      {team && <p>{t('Die Bilder bleiben auf diesem Computer. Im Team kommen nur die Karten mit deinen Worten an.')}</p>}</>}
+      {refused ? <p className="feedback-note" role="alert">{refused}</p> : !speech && setup !== null && <>
+        <p className="feedback-lead">{setup ? t('Zum Diktieren brauchst du ein passendes Sprachmodell. Du kannst dein Feedback auch schreiben und ein Bild hinzufügen.') : speechModelText(t.language).unavailable}</p>
+        {setup && <div className="speech-models"><SpeechModelOptions setup={setup} language={t.language} dictation={dictationLanguage()} /></div>}
+      </>}
       {view.studio && <StudioErrors game={view.studio} t={t} disabled={busy || denied} collecting={collecting} onErrors={onErrors} />}
       {error && <p className="feedback-note" role="alert">{error}</p>}
     </div>
-    <footer>{speech === false && !refused ? <button type="button" className="primary-button" onClick={onVoiceSettings}>{t('Sprachmodell laden')}</button>
-      : <button type="button" className="primary-button" autoFocus disabled={busy || !!refused || speech === null} onClick={() => onStart(reader ? reader.id : null)}>{t('Runde starten')}</button>}</footer>
+    <footer>{!speech && !refused && <button type="button" className="text-button" disabled={busy} onClick={onVoiceSettings}>{t('Alle Sprachmodelle')}</button>}
+      {!refused && <button type="button" className={speech ? 'secondary-button' : 'primary-button'} disabled={busy} onClick={() => setWriting(true)}>{t('Feedback schreiben')}</button>}
+      {(speech || !!refused) && <button type="button" className="primary-button" disabled={busy || !!refused || !speech} onClick={() => onStart(reader ? reader.id : null)}>{t('Runde starten')}</button>}</footer>
   </>;
 }
 

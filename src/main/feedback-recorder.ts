@@ -56,6 +56,7 @@ export class FeedbackRecorder {
     if (this.disposed) throw new Error('Die Aufnahme wurde beendet.');
     if (this.live) throw new Error('Es läuft schon eine Feedback-Runde.');
     const { rounds, windows, keys } = this.parts, before = rounds.find(scope);
+    if (before?.plan?.written) throw new Error('In diesem Projekt liegt noch eine Feedback-Runde.');
     if (before && rounds.creating(before.id)) throw new Error('Aus dieser Feedback-Runde entstehen gerade Karten.');
     if (before) rounds.again(before.id, start);
     const id = before?.id ?? rounds.begin(scope, start);

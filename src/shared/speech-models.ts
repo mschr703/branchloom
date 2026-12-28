@@ -18,9 +18,17 @@ export interface SpeechModelFacts {
   archive: { url: string; bytes: number; sha256: string };
   /** The only files that are kept. Everything else in the archive is skipped. */
   files: Readonly<Record<string, { bytes: number; sha256: string }>>;
+  /** Accepted only for an existing installation or a complete, pinned local archive. */
+  previous?: Pick<SpeechModelFacts, 'archive' | 'files'>;
 }
 
 const release = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/';
+const parakeet = release + 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2';
+const sharedParakeetFiles = {
+  'decoder.int8.onnx': { bytes: 11_845_274, sha256: '0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5' },
+  'joiner.int8.onnx': { bytes: 6_355_277, sha256: 'cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98' },
+  'tokens.txt': { bytes: 93_939, sha256: 'd58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d' },
+};
 
 export const speechModels: Readonly<Record<SpeechModelId, SpeechModelFacts>> = {
   'whisper-base': {
@@ -38,12 +46,17 @@ export const speechModels: Readonly<Record<SpeechModelId, SpeechModelFacts>> = {
     mode: 'balanced', name: 'Parakeet TDT 0.6B v3', author: 'NVIDIA', origin: 'https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3',
     license: { name: 'CC BY 4.0', url: 'https://creativecommons.org/licenses/by/4.0/' },
     languages: ['de', 'en', 'fr', 'ru'], live: true, memory: 960e6,
-    archive: { url: release + 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2', bytes: 488_251_891, sha256: 'a2bc508667e1016024d4a335627c1f3d866a0b9e70a2279fed299b18e756e3d1' },
+    archive: { url: parakeet, bytes: 488_140_948, sha256: '45894326b0394a80b928be7f80dad937e94275acd0ebbd8de356c95f4d539f9d' },
     files: {
-      'encoder.int8.onnx': { bytes: 653_312_901, sha256: '269c3819b33395c9a85b68afa6378d76cb52ccb2f38cb9e657285c23e0a1ebe8' },
-      'decoder.int8.onnx': { bytes: 11_845_274, sha256: '0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5' },
-      'joiner.int8.onnx': { bytes: 6_355_277, sha256: 'cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98' },
-      'tokens.txt': { bytes: 93_939, sha256: 'd58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d' },
+      ...sharedParakeetFiles,
+      'encoder.int8.onnx': { bytes: 42_455_691, sha256: 'd3b34b1c10a55f1346d8d7d9ab20e162ecda65dc128c3eb46cc80580d5e126ec' },
+      'encoder.int8.weights': { bytes: 610_897_920, sha256: '20ae5418d9d0a91e0ebe711d1c308dc01b63995aa7e46da42ab2b4e53106e98f' },
+    },
+    previous: {
+      archive: { url: parakeet, bytes: 488_251_891, sha256: 'a2bc508667e1016024d4a335627c1f3d866a0b9e70a2279fed299b18e756e3d1' },
+      files: { ...sharedParakeetFiles,
+        'encoder.int8.onnx': { bytes: 653_312_901, sha256: '269c3819b33395c9a85b68afa6378d76cb52ccb2f38cb9e657285c23e0a1ebe8' },
+      },
     },
   },
   'x-asr-zh-en': {
@@ -73,10 +86,10 @@ export function speechModelFor(language: DictationLanguage, chosen: SpeechModelI
 /** The words so far. The first `until` samples are settled, the next look starts after them. */
 export interface SpeechPreview { text: string; until: number }
 
-export type SpeechModelProblem = 'offline' | 'space' | 'damaged' | 'failed';
+export type SpeechModelProblem = 'offline' | 'server' | 'version' | 'space' | 'damaged' | 'checking' | 'unpacking' | 'failed';
 export interface SpeechModelState {
   id: SpeechModelId;
-  /** `paused`: part of the download is on the disk. `damaged`: files are missing or have the wrong size. */
+  /** `paused`: the archive can be resumed or, when done === total, checked locally. */
   status: 'none' | 'paused' | 'loading' | 'checking' | 'unpacking' | 'ready' | 'damaged';
   done: number;
   total: number;

@@ -1,7 +1,9 @@
 import { globalShortcut, nativeImage, powerMonitor, type BrowserWindow } from 'electron';
+import { boundedPng } from './bounded-png';
 import { FeedbackService, type FeedbackServiceParts } from './feedback-service';
 import { FeedbackWindows } from './feedback-windows';
 import type { startSpeech } from './voice/speech-app';
+import { checkedWhiteboardPng } from './whiteboard-images';
 
 /** Agents make larger pictures smaller anyway. */
 const FOR_AGENTS = 1_568;
@@ -18,6 +20,7 @@ export function startFeedback({ window, speech, tell, ...parts }: Pick<FeedbackS
   window: () => BrowserWindow | null; speech: Pick<ReturnType<typeof startSpeech>, 'dictation'>; tell: (channel: string) => void;
 }): FeedbackService {
   const service: FeedbackService = new FeedbackService({ ...parts, shrink,
+    readPng: source => { const bytes = boundedPng(source); return { bytes, type: 'png', ...checkedWhiteboardPng(bytes) }; },
     windows: (recorder, rounds) => new FeedbackWindows({
       bar: { microphone: state => recorder().microphone(state), piece: (from, until, sound) => recorder().piece(from, until, sound), photo: () => void recorder().photo(), pause: () => recorder().pause(),
         resume: () => recorder().resume(), finish: () => void recorder().finish(), lost: () => recorder().lost() },

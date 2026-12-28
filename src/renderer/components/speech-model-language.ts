@@ -30,6 +30,7 @@ const strings = {
   original: line('Zum Original', 'View original', 'Voir l’original', '查看原版', 'Открыть оригинал'),
   load: line('Laden', 'Download', 'Télécharger', '下载', 'Загрузить'),
   resume: line('Weiter laden', 'Continue download', 'Reprendre', '继续下载', 'Продолжить загрузку'),
+  verify: line('Prüfen und einrichten', 'Check and install', 'Vérifier et installer', '验证并安装', 'Проверить и установить'),
   reload: line('Neu laden', 'Download again', 'Télécharger à nouveau', '重新下载', 'Загрузить заново'),
   cancel: line('Abbrechen', 'Cancel', 'Annuler', '取消', 'Отменить'),
   discard: line('Verwerfen', 'Discard', 'Supprimer', '放弃', 'Удалить'),
@@ -37,6 +38,10 @@ const strings = {
   keep: line('Behalten', 'Keep', 'Conserver', '保留', 'Оставить'),
   confirm: line('Dieses Modell entfernen? Das macht {size} frei.', 'Remove this model? This frees {size}.', 'Supprimer ce modèle ? Cela libère {size}.', '移除此模型？可释放 {size}。', 'Удалить эту модель? Освободится {size}.'),
   loading: line('{done} von {total} geladen', '{done} of {total} downloaded', '{done} sur {total} téléchargés', '已下载 {done}，共 {total}', 'Загружено {done} из {total}'),
+  downloaded: line('Download vollständig. Die Datei liegt auf diesem Gerät.', 'Download complete. The file is on this device.', 'Téléchargement terminé. Le fichier est sur cet appareil.', '下载完成，文件已保存在此设备上。', 'Загрузка завершена. Файл уже на устройстве.'),
+  remaining: line('Noch {size} zu laden', '{size} left to download', 'Il reste {size} à télécharger', '还需下载 {size}', 'Осталось загрузить {size}'),
+  unavailable: line('Die Sprachmodelle lassen sich gerade nicht abrufen.', 'Speech model status is unavailable.', 'L’état des modèles vocaux est indisponible.', '暂时无法获取语音模型状态。', 'Не удалось получить сведения о моделях речи.'),
+  otherModel: line('Gerade wird ein anderes Sprachmodell eingerichtet.', 'Another speech model is being installed.', 'Un autre modèle vocal est en cours d’installation.', '正在安装另一个语音模型。', 'Устанавливается другая модель речи.'),
   checking: line('Wird geprüft …', 'Checking …', 'Vérification…', '正在检查…', 'Проверяется…'),
   unpacking: line('Wird entpackt …', 'Unpacking …', 'Décompression…', '正在解压…', 'Распаковывается…'),
   ready: line('Geladen und geprüft', 'Downloaded and checked', 'Téléchargé et vérifié', '已下载并检查', 'Загружена и проверена'),
@@ -52,7 +57,11 @@ export const speechModelText = (language: LanguagePreference) =>
   Object.fromEntries(Object.entries(strings).map(([key, value]) => [key, value[language]])) as SpeechModelText;
 
 const problems: Record<SpeechModelProblem, Record<LanguagePreference, string>> = {
+  version: line('Der Anbieter hat die Modelldatei geändert. Prüfe, ob es ein Branchloom-Update gibt.', 'The provider changed the model file. Check for a Branchloom update.', 'Le fournisseur a modifié le fichier du modèle. Vérifiez les mises à jour de Branchloom.', '提供方已更改模型文件。请检查 Branchloom 更新。', 'Поставщик изменил файл модели. Проверьте обновления Branchloom.'),
   offline: line('Der Download ist abgebrochen. Prüfe die Internetverbindung.', 'The download was interrupted. Check the internet connection.', 'Le téléchargement a été interrompu. Vérifiez la connexion Internet.', '下载中断。请检查网络连接。', 'Загрузка прервалась. Проверьте подключение к интернету.'),
+  server: line('Der Server hat die angeforderte Datei nicht geliefert. Versuche es später erneut.', 'The server did not return the requested file. Try again later.', 'Le serveur n’a pas fourni le fichier demandé. Réessayez plus tard.', '服务器未返回所请求的文件。请稍后重试。', 'Сервер не предоставил запрошенный файл. Повторите попытку позже.'),
+  checking: line('Die Prüfung wurde unterbrochen. Du kannst die Datei erneut prüfen.', 'Verification stopped. You can check the file again.', 'La vérification s’est interrompue. Vous pouvez vérifier le fichier à nouveau.', '验证中断。你可以重新验证该文件。', 'Проверка прервалась. Можно проверить файл снова.'),
+  unpacking: line('Das Archiv wurde geprüft. Beim Entpacken gab es einen Fehler.', 'The archive passed verification, but unpacking failed.', 'L’archive a été vérifiée. La décompression a échoué.', '压缩包已通过验证，但解压失败。', 'Архив прошёл проверку, но его не удалось распаковать.'),
   space: line('Auf dem Laufwerk ist zu wenig Platz.', 'There is not enough space on the drive.', 'L’espace disque est insuffisant.', '磁盘空间不足。', 'На диске не хватает места.'),
   damaged: line('Die geladene Datei war beschädigt und wurde gelöscht. Lade sie noch einmal.', 'The downloaded file was damaged and has been deleted. Download it again.', 'Le fichier téléchargé était endommagé et a été supprimé. Téléchargez-le à nouveau.', '下载的文件已损坏并被删除。请重新下载。', 'Загруженный файл повреждён и удалён. Загрузите его ещё раз.'),
   failed: line('Das Modell ließ sich nicht einrichten.', 'The model could not be set up.', 'Le modèle n’a pas pu être installé.', '无法设置此模型。', 'Не удалось установить модель.'),

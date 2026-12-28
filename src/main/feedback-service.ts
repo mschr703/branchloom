@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { CardFeedbackPicture, CardFeedbackScope, FeedbackCall, FeedbackCardsInput, FeedbackCardsResult, FeedbackCreated, FeedbackDraft, FeedbackRound, FeedbackScope,
   FeedbackView, FeedbackVoice } from '../shared/feedback-round';
-import { FEEDBACK_TITLE, MAX_FEEDBACK_CARDS, wordsAround } from '../shared/feedback-round';
+import { FEEDBACK_PNG_BYTES, FEEDBACK_TEXT, FEEDBACK_TITLE, MAX_FEEDBACK_CARDS, shortTitle, wordsAround } from '../shared/feedback-round';
 import { CARD_DETAILS_PROTECTED, checkedCardDetails } from '../shared/new-card';
 import { canAdvise } from './advice-call';
 import { cardPictureBytes, cardPictures, givePictures, removeCardPicture, sweepCardPictures, type GivenPicture } from './card-feedback';
@@ -28,6 +28,8 @@ export interface FeedbackServiceParts {
   keys: RoundParts['keys'];
   /** A small copy for the agent. */
   shrink(path: string): Pick<Shot, 'bytes' | 'type'>;
+  /** Validate and re-encode a picture explicitly selected by the person. */
+  readPng(bytes: Buffer): Shot;
   /** The app shows this state again. */ changed(): void;
   /** The person is back in the app. */ show(): void;
   boardChanged(projectId: string): void;
@@ -81,7 +83,7 @@ export class FeedbackService {
     return { ...saved, projectId: scope.projectId, workspaceId: scope.team?.workspaceId ?? null, state: own ? own.state : ended ? 'ended' : 'finishing', spokenMs: own?.spokenMs ?? saved.spokenMs,
       since: own?.since ?? null, ...(own?.problem && { problem: own.problem }), asking: this.asking.has(saved.id), ...(failure && { failure }),
       ...(plan && { plan: created ? { ...plan, created } : plan }), ...(errors && { studio: { place: errors.place, more: errors.more, ...(errors.noPicture && { noPicture: errors.noPicture }),
-        only: !saved.pieces.length && !saved.waiting && saved.pictures.every(({ id }) => errors.pictures.includes(id)) } }) };
+        only: !plan?.written && !saved.pieces.length && !saved.waiting && saved.pictures.every(({ id }) => errors.pictures.includes(id)) } }) };
   }
 
   async handle(call: FeedbackCall): Promise<FeedbackView> {
@@ -89,8 +91,12 @@ export class FeedbackService {
     if (call.action === 'start') {
       const { voice, look, language, keys, readerId } = call;
       recorder.start(scope, { voice, look, language, keys: Array.isArray(keys) ? keys.slice(0, 2) : [], readerId });
-    } else if (call.action === 'errors') await this.collect(scope, call.language);
-    else if (call.action === 'ask') { this.own(scope, call.roundId); void this.ask(call.roundId, call.readerId, call.language); }
+    } else if (call.action === 'write') this.write(scope, call);
+    else if (call.action === 'errors') await this.collect(scope, call.language);
+    else if (call.action === 'ask') {
+      if (this.own(scope, call.roundId).plan?.written) throw new Error('Diese Feedback-Runde hat sich geändert.');
+      void this.ask(call.roundId, call.readerId, call.language);
+    }
     else if (call.action === 'discard') { this.own(scope, call.roundId); this.end(call.roundId); recorder.discard(call.roundId); }
     else if (call.action !== 'read') {
       const live = recorder.current();
@@ -98,6 +104,28 @@ export class FeedbackService {
       if (call.action === 'finish') await recorder.finish(); else if (call.action === 'photo') await recorder.photo(); else recorder[call.action]();
     }
     return this.view(scope);
+  }
+
+  /** Save a draft for review. The normal card creation step still checks the chosen column and team rules. */
+  private write(scope: FeedbackScope, { language, text, png }: Extract<FeedbackCall, { action: 'write' }>): void {
+    if (this.recorder.current()) throw new Error('Es läuft schon eine Feedback-Runde.');
+    if (typeof text !== 'string' || text.length > FEEDBACK_TEXT || !text.trim() && !png) throw new Error('Schreibe einen kurzen Text oder wähle ein Bild.');
+    let shot: Shot | undefined;
+    if (png !== undefined) {
+      try {
+        if (!(png instanceof Uint8Array) || png.byteLength < 33 || png.byteLength > FEEDBACK_PNG_BYTES) throw new Error();
+        shot = this.parts.readPng(Buffer.from(png));
+      } catch { throw new Error('Wähle ein PNG bis 4 MiB mit höchstens 4096 Pixeln pro Seite.'); }
+    }
+    const { rounds } = this, id = rounds.begin(scope, { readerId: null, language });
+    try {
+      const description = text.trim(), title = shortTitle(description.replace(/\s+/gu, ' '));
+      const pictures = shot ? [rounds.addPicture(id, 0, shot)] : [];
+      rounds.plan(id, { ...sortedRound({ pieces: [], pictures: [], language }), written: true,
+        drafts: [{ key: 'W1', title, description, pictures, pieces: [] }] });
+      rounds.end(id);
+    } catch (reason) { rounds.discard(id); throw reason; }
+    this.parts.changed();
   }
 
   private own(scope: FeedbackScope, roundId: string): SavedRound {

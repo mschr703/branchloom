@@ -11,15 +11,15 @@ export interface FeedbackEdits { of: string; drafts: EditedDraft[]; changed: boo
 export const planKey = (round: FeedbackRound): string => JSON.stringify([round.id, round.plan?.by, round.plan?.drafts]);
 export const freshEdits = (round: FeedbackRound): FeedbackEdits => ({ of: planKey(round), changed: false, drafts: (round.plan?.drafts ?? []).map(draft => ({ ...draft, on: true })) });
 
-export function FeedbackReview({ view, round, edits, onEdits, columns, columnId, onColumn, note, t, busy, error, collecting, create, ask, onErrors, onOpenCard, onContinue, onDiscard }: {
+export function FeedbackReview({ view, round, edits, onEdits, columns, columnId, onColumn, note, t, busy, error, collecting, create, ask, onErrors, onOpenCard, onContinue, onDiscard, onVoiceSettings }: {
   view: FeedbackView; round: FeedbackRound; edits: FeedbackEdits; onEdits: (edits: FeedbackEdits) => void;
   columns: readonly FeedbackColumn[]; columnId: string; onColumn: (id: string) => void; note?: string; t: FeedbackText; busy: boolean; error: string; /** Roblox Studio is being asked for its errors. */ collecting: boolean;
   create: (drafts: FeedbackDraft[]) => Promise<FeedbackCardsResult | void>; ask: (readerId: string | null) => void; onErrors: () => void;
-  onOpenCard: (id: string) => void; onContinue: () => void; onDiscard: () => void;
+  onOpenCard: (id: string) => void; onContinue: () => void; onDiscard: () => void; onVoiceSettings?: () => void;
 }) {
   const id = useId(), { plan, pieces, pictures, waiting, asking, failure, studio } = round, [readerId, setReaderId] = useState(view.readerId);
   const reader = view.readers.find(({ id: known }) => known === readerId) ?? view.readers.find(({ id: known }) => known === view.readerId);
-  const heard = pieces.filter(piece => piece.text !== null), nothing = !heard.length && !pictures.length && !waiting && !studio;
+  const heard = pieces.filter(piece => piece.text !== null), nothing = !plan?.written && !heard.length && !pictures.length && !waiting && !studio;
   const created = new Set(plan?.created?.map(({ key }) => key)), locked = busy || !!plan?.created, chosen = edits.drafts.filter(({ on }) => on), open = chosen.filter(({ key }) => !created.has(key));
   const numbers = new Map(pictures.map((picture, index) => [picture.id, index + 1]));
   const change = (drafts: EditedDraft[]) => onEdits({ ...edits, drafts, changed: true });
@@ -58,7 +58,7 @@ export function FeedbackReview({ view, round, edits, onEdits, columns, columnId,
           : asking ? <div className="feedback-note" role="status"><p>{t('{0} liest dein Feedback und gleicht es mit dem Projekt ab.', reader?.name ?? t('Der Agent'))}</p>{byTime}</div>
             : failure ? <div className="feedback-note" role="alert"><p><strong>{t('Die Karten ließen sich nicht schreiben.')}</strong> {t.message(failure)}</p><div>{choice}{again(t('Noch einmal versuchen'), false)}{byTime}</div></div>
               : !plan ? <div className="feedback-note"><div>{choice}{again(t('Von einem Agenten lesen lassen'), false)}{byTime}</div></div>
-                : plan.by === null && !plan.created && !studio?.only ? <div className="feedback-note"><p>{t('Nach Zeit sortiert, noch von keinem Agenten gelesen.')}</p><div>{choice}{again(t('Von einem Agenten lesen lassen'), false)}</div></div> : null}
+                : plan.by === null && !plan.written && !plan.created && !studio?.only ? <div className="feedback-note"><p>{t('Nach Zeit sortiert, noch von keinem Agenten gelesen.')}</p><div>{choice}{again(t('Von einem Agenten lesen lassen'), false)}</div></div> : null}
       {plan?.created && <p className="feedback-note" role="alert">{t('{0} von {1} Karten sind angelegt. Der Rest kommt mit einem neuen Versuch, nichts entsteht doppelt.', created.size, edits.drafts.length)}</p>}
       {error && <p className="feedback-note" role="alert">{error}</p>}
       {studio?.noPicture && <p>{studio.noPicture === 'stopped' ? t('Ohne Bild, weil das Testspiel nicht mehr lief.') : t('Ohne Bild. Roblox Studio hat kein Bild gegeben.')}</p>}
@@ -97,7 +97,7 @@ export function FeedbackReview({ view, round, edits, onEdits, columns, columnId,
     </div>
     <footer>
       <button type="button" className="text-button" disabled={busy} onClick={onDiscard}>{t('Verwerfen')}</button>
-      {!plan?.created && !studio?.only && <button type="button" className="secondary-button" disabled={busy || waiting > 0} onClick={onContinue}>{t('Weiter aufnehmen')}</button>}
+      {!plan?.written && !plan?.created && !studio?.only && <button type="button" className="secondary-button" disabled={busy || waiting > 0} onClick={onVoiceSettings ?? onContinue}>{onVoiceSettings ? t('Sprachmodell laden') : t('Weiter aufnehmen')}</button>}
       {plan && !asking && edits.drafts.length > 0 && <>
         <label>{t('Spalte')}<select value={columnId} disabled={locked} onChange={event => onColumn(event.target.value)}>
           {columns.map(({ id: known, name, starts }) => <option key={known} value={known}>{starts ? t('{0} (startet Agenten)', name) : name}</option>)}</select></label>

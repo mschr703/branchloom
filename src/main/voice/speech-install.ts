@@ -6,6 +6,8 @@ import { bunzip2 } from './bunzip2';
 type Known = { bytes: number; sha256: string };
 export interface ModelInstall { archive: string; target: string; expected: Known; files: Readonly<Record<string, Known>> }
 export class ModelDamagedError extends Error {}
+/** Only an invalid archive needs a new download. A local unpacking failure can be retried. */
+export class ArchiveDamagedError extends ModelDamagedError {}
 
 /**
  * Checks a downloaded archive and unpacks the known files into an empty folder. Runs in its own process, so it may
@@ -17,8 +19,9 @@ export function installModel({ archive, target, expected, files }: ModelInstall,
     const all = createHash('sha256');
     let size = 0;
     for (const part of parts(source, done => progress('checking', done))) { all.update(part); size += part.length; }
-    if (size !== expected.bytes || all.digest('hex') !== expected.sha256) throw new ModelDamagedError('archive');
+    if (size !== expected.bytes || all.digest('hex') !== expected.sha256) throw new ArchiveDamagedError('archive');
 
+    progress('unpacking', 0);
     mkdirSync(target, { recursive: true });
     const missing = new Set(Object.keys(files));
     const packed = parts(source, done => progress('unpacking', done));

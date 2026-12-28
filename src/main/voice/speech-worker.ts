@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import type { SpeechModelId } from '../../shared/speech-models';
 import { SPEECH_RATE } from '../../shared/speech-wav';
-import { installModel, ModelDamagedError } from './speech-install';
+import { ArchiveDamagedError, installModel } from './speech-install';
 import { chineseSpacing, hearSpeech, type Hearing } from './speech-language';
 import type { SpeechReply, SpeechRequest } from './speech-process';
 import { splitSpeech } from './speech-sound';
@@ -61,16 +61,17 @@ function handle(request: SpeechRequest): void {
     if (request.kind === 'open') open(request);
     else if (request.kind === 'recognize') reply({ kind: 'text', text: recognize(request.samples, request) });
     else {
-      let shown = 0;
+      let shown = 0, previous: 'checking' | 'unpacking' | undefined;
       installModel(request.install, (step, done) => {
-        if (Date.now() - shown < 200) return;
+        if (step === previous && Date.now() - shown < 200) return;
+        previous = step;
         shown = Date.now();
         reply({ kind: 'progress', step, done });
       });
       reply({ kind: 'installed' });
     }
   } catch (reason) {
-    const problem = reason instanceof ModelDamagedError ? 'damaged' : (reason as { code?: unknown }).code === 'ENOSPC' ? 'space' : 'failed';
+    const problem = reason instanceof ArchiveDamagedError ? 'damaged' : (reason as { code?: unknown }).code === 'ENOSPC' ? 'space' : 'failed';
     reply({ kind: 'failed', problem, detail: reason instanceof Error ? reason.message.slice(0, 300) : '' });
   }
 }

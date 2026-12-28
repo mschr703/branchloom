@@ -16,6 +16,7 @@ export const MAX_FEEDBACK_CARDS = 40;
 export const PICTURE_SHOWN_MS = 3_000;
 
 export const FEEDBACK_TITLE = 120, FEEDBACK_TEXT = 4_000;
+export { MAX_WHITEBOARD_IMAGE_SOURCE_BYTES as FEEDBACK_PNG_BYTES } from './types';
 
 /** Times count from the first word of the round, without its breaks, in milliseconds. */
 export interface FeedbackPiece { id: number; at: number; until: number;
@@ -28,7 +29,9 @@ export interface FeedbackDraft { key: string; title: string; description: string
 export interface FeedbackPlanned { kind: 'card' | 'idea'; id: string; title: string; place: string; pieces: number[]; pictures: string[];
   /** Nobody said it, it is an error of the test game. This card comes out of it when the person wants another one. */ draft?: FeedbackDraft }
 export interface FeedbackPlan {
-  /** The agent that made the cards. `null`: only sorted by time, without anybody reading it. */ by: string | null;
+  /** A typed draft with an optional local picture, without a recording or an agent. */
+  written?: true;
+  /** The agent that made the cards, or null when no agent read the feedback. */ by: string | null;
   drafts: FeedbackDraft[];
   planned: FeedbackPlanned[];
   /** Read and found to be no feedback, such as words to somebody else in the room. */ aside: number[];
@@ -85,6 +88,7 @@ export interface FeedbackStart { voice: FeedbackVoice; look: QuestionLook; langu
 export type FeedbackCall = FeedbackScope & (
   | { action: 'read' | 'pause' | 'resume' | 'photo' | 'finish' }
   | ({ action: 'start' } & FeedbackStart)
+  | { action: 'write'; language: string; text: string; png?: Uint8Array }
   | { action: 'errors'; language: string }
   | { action: 'ask'; roundId: string; /** `null` sorts without an agent. */ readerId: string | null; language: string }
   | { action: 'discard'; roundId: string });

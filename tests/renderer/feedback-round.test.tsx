@@ -9,6 +9,7 @@ import type { LanguagePreference } from '../../src/renderer/language';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
 import type { RoleScope } from '../../src/shared/custom-roles';
 import type { FeedbackCall, FeedbackCardsInput, FeedbackCardsResult, FeedbackPlan, FeedbackRound as Round, FeedbackView } from '../../src/shared/feedback-round';
+import type { SpeechSetup } from '../../src/shared/speech-models';
 import { setup as models } from './fake-microphone';
 
 const plan = (changes: Partial<FeedbackPlan> = {}): FeedbackPlan => ({ by: 'claude', planned: [], aside: [], open: [], openPictures: [], withheld: [],
@@ -23,6 +24,8 @@ const own: RoleScope = { projectId: 'game' }, shared: RoleScope = { projectId: '
 let view: FeedbackView, tell: () => void, host: HTMLDivElement, root: ReturnType<typeof createRoot>, restore: Array<() => void>;
 const feedbackRound = vi.fn(async (_: FeedbackCall): Promise<FeedbackView> => view), createFeedbackCards = vi.fn(async (_: FeedbackCardsInput): Promise<FeedbackCardsResult> => ({ cards: [{ key: 'C1', cardId: 'k1', title: '' }] }));
 const speechSetup = vi.fn(), teamBoard = vi.fn(), teamWorkspace = vi.fn(), cardFeedback = vi.fn(), removeCardFeedbackPicture = vi.fn(), feedbackPicture = vi.fn();
+let tellSpeech: (setup: SpeechSetup) => void;
+const loadSpeechModel = vi.fn(async () => undefined);
 const onCreated = vi.fn(), onOpenCard = vi.fn(), onVoiceSettings = vi.fn(), confirm = vi.fn(() => true);
 function Shown({ scope }: { scope: RoleScope }) {
   const [open, setOpen] = useState(false);
@@ -46,7 +49,8 @@ beforeEach(() => {
   speechSetup.mockResolvedValue(models(['whisper-base'])); feedbackPicture.mockResolvedValue(new Uint8Array([1])); confirm.mockReturnValue(true);
   teamWorkspace.mockResolvedValue({ member: { role: 'owner' }, projects: [{ id: 'game', canAcceptPlan: true, canStartAgent: true, archived: false }] });
   teamBoard.mockResolvedValue({ queueState: null, columns: [{ id: 'a', name: 'Agent', startsAgent: true }, { id: 'b', name: 'To Do', startsAgent: false }] });
-  vi.stubGlobal('studio', { feedbackRound, createFeedbackCards, speechSetup, teamBoard, teamWorkspace, cardFeedback, removeCardFeedbackPicture, feedbackPicture, onFeedbackRound: (act: () => void) => { tell = act; return () => undefined; } });
+  vi.stubGlobal('studio', { feedbackRound, createFeedbackCards, speechSetup, teamBoard, teamWorkspace, cardFeedback, removeCardFeedbackPicture, feedbackPicture,
+    loadSpeechModel, onSpeechSetup: (notify: typeof tellSpeech) => { tellSpeech = notify; return () => undefined; }, onFeedbackRound: (act: () => void) => { tell = act; return () => undefined; } });
   vi.stubGlobal('confirm', confirm);
   Object.assign(URL, { createObjectURL: () => 'blob:picture', revokeObjectURL: () => undefined });
   restore = (['showModal', 'close'] as const).map(method => {
@@ -79,8 +83,77 @@ describe('starting a feedback round', () => {
     speechSetup.mockResolvedValue(models([]));
     await show(); await open();
     expect(find('Runde starten')).toBeUndefined();
-    await click('Sprachmodell laden');
+    expect(loadSpeechModel).not.toHaveBeenCalled();
+    expect(find('Laden: Leicht')).toBeTruthy();
+    await click('Alle Sprachmodelle');
     expect(onVoiceSettings).toHaveBeenCalledOnce(); expect(dialog()).toBeNull();
+  });
+
+  it('offers the interrupted model and enables recording only after verification and unpacking', async () => {
+    const setup = models([]), balanced = setup.models[1]!;
+    Object.assign(balanced, { status: 'paused', done: 488_140_948, total: 488_140_948 });
+    speechSetup.mockResolvedValue(setup);
+    await show(); await open();
+    await click('Prüfen und einrichten: Ausgewogen');
+    expect(loadSpeechModel).toHaveBeenCalledWith('parakeet-v3');
+    for (const status of ['checking', 'unpacking'] as const) {
+      balanced.status = status;
+      await act(async () => tellSpeech({ ...setup }));
+      expect(find('Runde starten')).toBeUndefined();
+      expect(find('Feedback schreiben')).toBeTruthy();
+      expect(host.querySelector('progress')).toBeTruthy();
+    }
+    await act(async () => tellSpeech(models(['parakeet-v3'])));
+    expect(find<HTMLButtonElement>('Runde starten').disabled).toBe(false);
+    expect(feedbackRound.mock.calls.every(([call]) => call.action === 'read')).toBe(true);
+    await click('Runde starten');
+    expect(feedbackRound).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'start', voice: expect.objectContaining({ model: 'parakeet-v3' }) }));
+  });
+
+  it('only offers a compatible model when another language is being set up', async () => {
+    const setup = models([]);
+    setup.models[2]!.status = 'unpacking';
+    speechSetup.mockResolvedValue(setup);
+    await show(); await open();
+    expect(dialog()!.textContent).toContain('ein anderes Sprachmodell');
+    expect(find<HTMLButtonElement>('Laden: Leicht').disabled).toBe(true);
+    expect(find('Abbrechen: Chinesisch')).toBeUndefined();
+    expect(find('Feedback schreiben')).toBeTruthy();
+  });
+
+  it('writes feedback and pastes a PNG even if the speech setup is unavailable', async () => {
+    speechSetup.mockRejectedValueOnce(new Error('offline'));
+    await show(); await open();
+    expect(find('Runde starten')).toBeUndefined();
+    await click('Feedback schreiben');
+    expect(find<HTMLButtonElement>('Entwurf ansehen').disabled).toBe(true);
+    const field = host.querySelector('textarea')!, bytes = new Uint8Array(60);
+    await type(field, 'Schrift größer');
+    const paste = Object.assign(new Event('paste', { bubbles: true }), { clipboardData: { files: [{ type: 'image/png', name: 'shot.png', size: bytes.length, arrayBuffer: async () => bytes.buffer }] } });
+    await act(async () => field.dispatchEvent(paste));
+    expect(dialog()!.textContent).toContain('shot.png');
+    await act(async () => tellSpeech(models(['whisper-base'])));
+    expect(host.querySelector('textarea')!.value).toBe('Schrift größer');
+    const draft = { key: 'W1', title: 'Schrift größer', description: 'Schrift größer', pieces: [], pictures: ['p1'] };
+    feedbackRound.mockImplementationOnce(async () => view = { ...view, round: round({ pieces: [], plan: plan({ written: true, by: null, drafts: [draft] }) }) });
+    await click('Entwurf ansehen');
+    expect(feedbackRound).toHaveBeenLastCalledWith({ projectId: 'game', action: 'write', text: 'Schrift größer', png: bytes, language: 'de' });
+    expect(loadSpeechModel).not.toHaveBeenCalled();
+    expect(createFeedbackCards).not.toHaveBeenCalled();
+    expect(titles()).toEqual(['Schrift größer']);
+    expect(dialog()!.textContent).not.toMatch(/Nach Zeit sortiert|Weiter aufnehmen|nichts gesagt/);
+    await click('1 Karte anlegen');
+    expect(createFeedbackCards.mock.calls[0]![0].drafts).toEqual([draft]);
+  });
+
+  it('leads to setup instead of resuming a recording without a compatible model', async () => {
+    view = { ...view, round: round() };
+    speechSetup.mockResolvedValue(models(['x-asr-zh-en']));
+    await show(); await open();
+    expect(find('Weiter aufnehmen')).toBeUndefined();
+    await click('Sprachmodell laden');
+    expect(onVoiceSettings).toHaveBeenCalledOnce();
+    expect(feedbackRound.mock.calls.every(([call]) => call.action === 'read')).toBe(true);
   });
 
   it('does not start beside another round and stays open when the start fails', async () => {

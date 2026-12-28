@@ -28,9 +28,10 @@ function fixture({ claude = undefined as string | undefined } = {}) {
   const remote = { board: vi.fn(async () => ({ workspaceId: TEAM, projectId: CLOUD, projectName: 'Synthetic cloud project', observedAt: '2026-12-25T00:00:00.000Z', truncated: false, columns: [{ id: COLUMN, name: 'To Do' }],
     cards: [{ id: '55555555-5555-4555-8555-555555555555', columnId: COLUMN, title: 'Musik leiser machen', priority: 'none' }], recentMemberRuns: [] })), teamIdeas: vi.fn(async () => undefined),
   createCard: vi.fn(async (input: typeof created[number]) => { created.push(input); return { cardId: `66666666-6666-4666-8666-${String(created.length).padStart(12, '0')}`, repeated: false }; }) };
-  const service: FeedbackService = new FeedbackService({ store, remote: remote as unknown as FeedbackServiceParts['remote'],
+  const readPng = vi.fn((_bytes: Buffer) => shot), prepare = vi.fn();
+  const service: FeedbackService = new FeedbackService({ store, remote: remote as unknown as FeedbackServiceParts['remote'], readPng,
     windows: () => ({ open: () => undefined, update: () => undefined, close: () => undefined, drawing: () => false, keepDrawing: async () => undefined, shoot: async () => shot, showPicture: () => undefined }),
-    hear: async () => texts.shift() ?? '', prepare: () => undefined, keys: { register: () => true, unregister: () => undefined }, shrink: path => ({ bytes: readFileSync(path), type: 'png' }),
+    hear: async () => texts.shift() ?? '', prepare, keys: { register: () => true, unregister: () => undefined }, shrink: path => ({ bytes: readFileSync(path), type: 'png' }),
     changed: () => undefined, show: () => undefined, boardChanged: () => undefined, ...(!claude && { execute: async (call: PlannerInvocation) => {
       asked.push(call);
       const next = answers.shift();
@@ -40,7 +41,7 @@ function fixture({ claude = undefined as string | undefined } = {}) {
     } }) });
   const own: FeedbackScope = { projectId: project.id }, cloud: FeedbackScope = { projectId: CLOUD, team: { workspaceId: TEAM, expectedMemberId: MEMBER } };
   const start = (readerId: string | null): FeedbackStart => ({ voice: { microphone: '', model: 'whisper-base', detect: false, language: 'de' }, look: {} as FeedbackStart['look'], language: 'de', keys: [], readerId });
-  return { root, store, project, todo, agent, answers, asked, remote, created, service, own, cloud,
+  return { root, store, project, todo, agent, answers, asked, remote, created, service, own, cloud, readPng, prepare,
     view: (scope = own) => service.view(scope).round!,
     prompt: (index = 0) => asked[index]!.stdin!,
     /** Two sentences around one picture. */
@@ -59,6 +60,41 @@ function fixture({ claude = undefined as string | undefined } = {}) {
 }
 
 describe('cards from a feedback round', () => {
+  it('saves written feedback for review without a microphone, agent or automatic card', async () => {
+    const f = fixture(), text = 'Kasse höher setzen.\nDer Rand verdeckt die Zahl.';
+    const call = { ...f.own, action: 'write' as const, language: 'de', text };
+    const round = (await f.service.handle(call)).round!;
+    expect(round).toMatchObject({ state: 'ended', pieces: [], pictures: [], plan: { written: true, by: null,
+      drafts: [{ title: 'Kasse höher setzen', description: text, pieces: [], pictures: [] }] } });
+    expect(f.service.recorder.current()).toBeNull();
+    expect(f.prepare).not.toHaveBeenCalled();
+    expect(f.asked).toEqual([]);
+    expect(f.store.snapshot(f.project.id).cards).toHaveLength(0);
+    await expect(f.service.handle(call)).rejects.toThrow('liegt noch eine Feedback-Runde');
+    await expect(f.service.handle({ ...f.own, action: 'ask', readerId: f.agent.id, roundId: round.id, language: 'de' })).rejects.toThrow('hat sich geändert');
+    expect(f.view().plan).toEqual(round.plan);
+    const { cards } = await f.service.create({ ...f.own, roundId: round.id, columnId: f.todo.id, drafts: round.plan!.drafts });
+    expect(f.store.card(cards[0]!.cardId).description).toBe(text);
+  });
+
+  it('keeps only the processed picture locally and sends the team only the reviewed text', async () => {
+    const f = fixture(), call = { ...f.cloud, action: 'write' as const, language: 'de', text: 'Warenkorb schwer lesbar.' };
+    await expect(f.service.handle({ ...call, text: ' ' })).rejects.toThrow('Text oder');
+    await expect(f.service.handle({ ...call, png: new Uint8Array(4 * 1024 * 1024 + 1) })).rejects.toThrow('PNG');
+    expect(f.readPng).not.toHaveBeenCalled();
+    f.readPng.mockImplementationOnce(() => { throw new Error('bad image'); });
+    await expect(f.service.handle({ ...call, png: new Uint8Array(40) })).rejects.toThrow('PNG');
+    expect(f.view(f.cloud)).toBeNull();
+    const round = (await f.service.handle({ ...call, png: new Uint8Array(40) })).round!;
+    expect(f.service.picture({ roundId: round.id, pictureId: round.pictures[0]!.id })).toEqual(shot.bytes);
+    expect(f.created).toEqual([]);
+    const { cards } = await f.service.create({ ...f.cloud, roundId: round.id, columnId: COLUMN, drafts: round.plan!.drafts });
+    expect(f.created[0]!.details).toEqual({ description: call.text, priority: 'none' });
+    expect(f.created[0]).not.toHaveProperty('pictures');
+    expect(cardPictures(f.store, { cardId: cards[0]!.cardId, workspaceId: TEAM })).toMatchObject([{ said: '' }]);
+    expect(f.asked).toEqual([]);
+  });
+
   it('makes a card with the picture and the exact words, and its agent gets both', async () => {
     const f = fixture();
     f.answers.push({ cards: [{ title: 'Theke größer machen', description: 'Die Theke im Gastraum wirkt zu klein.', said: ['S1'], pictures: ['P1'] }], aside: ['S2'] });

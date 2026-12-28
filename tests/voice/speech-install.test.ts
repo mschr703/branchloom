@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { installModel, ModelDamagedError } from '../../src/main/voice/speech-install';
+import { ArchiveDamagedError, installModel, ModelDamagedError } from '../../src/main/voice/speech-install';
 
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const tools = spawnSync('tar', ['--version']).status === 0 && spawnSync('bzip2', ['--help']).status === 0;
@@ -40,8 +40,21 @@ describe.skipIf(!tools)('installing a speech model', () => {
   it('refuses an archive with another checksum before it unpacks anything', () => {
     const archive = pack({ 'model/tokens.txt': tokens }), known = facts(archive, { 'tokens.txt': tokens });
     known.expected.sha256 = sha(Buffer.from('something else'));
-    expect(() => installModel({ archive, target: join(folder, 'ready'), ...known }, () => undefined)).toThrow(ModelDamagedError);
+    expect(() => installModel({ archive, target: join(folder, 'ready'), ...known }, () => undefined)).toThrow(ArchiveDamagedError);
     expect(existsSync(join(folder, 'ready'))).toBe(false);
+  });
+
+  it('identifies failures after archive verification without requesting a new archive', () => {
+    const archive = pack({ 'model/tokens.txt': tokens }), known = facts(archive, { 'tokens.txt': Buffer.from('ja 1\nnein 3\n') });
+    const steps: string[] = [];
+    try {
+      installModel({ archive, target: join(folder, 'ready'), ...known }, step => steps.push(step));
+      throw new Error('Expected the file checksum to fail');
+    } catch (reason) {
+      expect(reason).toBeInstanceOf(ModelDamagedError);
+      expect(reason).not.toBeInstanceOf(ArchiveDamagedError);
+    }
+    expect(steps.at(-1)).toBe('unpacking');
   });
 
   it('refuses a missing file, a changed file and a file of another size', () => {
