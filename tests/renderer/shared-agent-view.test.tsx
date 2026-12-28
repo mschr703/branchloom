@@ -195,14 +195,14 @@ it('limits a card profile to the current workspace, member and project and clear
 });
 
 it('lets a verified owner explicitly save a private manager even before the first card exists', async () => {
-  const { host, service } = await setup('owner', true);
+  const { host, service, click } = await setup('owner', true);
   expect(host.querySelector('[data-skill-role=owner]')).not.toBeNull();
   expect(host.querySelector('[data-assignment], [data-acceptance]')).toBeNull();
   expect(service.teamManagerDeputy).not.toHaveBeenCalled();
   const choice = host.querySelector<HTMLSelectElement>('.device-manager-profile select')!;
   await act(async () => { choice.value = 'second'; choice.dispatchEvent(new Event('change', { bubbles: true })); });
   expect(service.saveDeviceManager).not.toHaveBeenCalled();
-  await act(async () => host.querySelector<HTMLButtonElement>('.device-manager-profile button')!.click());
+  await click('Als Manager festlegen');
   expect(service.saveDeviceManager).toHaveBeenCalledWith({ ...scope, memberId: 'member', agentId: 'second', expectedRevision: 3 });
   expect(service.saveTeamManagerSettings).not.toHaveBeenCalled();
   expect(service.teamManagerCoordination).not.toHaveBeenCalled();
@@ -244,7 +244,7 @@ it('limits the acting deputy to their private manager and skills, keeping conver
     role: 'ideas', team: { workspaceId: scope.workspaceId, expectedMemberId: 'member' } });
   const choice = host.querySelector<HTMLSelectElement>('.device-manager-profile select')!;
   await act(async () => { choice.value = 'second'; choice.dispatchEvent(new Event('change', { bubbles: true })); });
-  await act(async () => host.querySelector<HTMLButtonElement>('.device-manager-profile button')!.click());
+  await click('Als Manager festlegen');
   expect(service.saveDeviceManager).toHaveBeenCalledExactlyOnceWith({
     ...scope, memberId: 'member', agentId: 'second', expectedRevision: 3, assignmentId: 'temporary', assignmentRevision: 3 });
   expect(service.saveTeamManagerSettings).not.toHaveBeenCalled();

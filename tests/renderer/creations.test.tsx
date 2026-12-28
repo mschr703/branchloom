@@ -279,8 +279,13 @@ it('does not start anything while the project is paused', async () => {
 });
 
 it('stands next to the style in the Design tab, here and in a team', async () => {
+  const imports = new Set<() => void>();
+  const onStudioImportsChanged = (callback: () => void) => {
+    imports.add(callback);
+    return () => { imports.delete(callback); };
+  };
   const design = { projectId: 'p', workspaceId: 'w', history: [], draft: { text: '', requestScreenshot: false }, approved: null, revision: 0 };
-  Object.assign(window.studio, { projectStyle: async () => ({ projectId: 'p', workspaceId: null, revision: 0, approved: null, paused: false, desk: null }), onDesignSelection: () => () => {},
+  Object.assign(window.studio, { onStudioImportsChanged, projectStyle: async () => ({ projectId: 'p', workspaceId: null, revision: 0, approved: null, paused: false, desk: null }), onDesignSelection: () => () => {},
     designInspectionSetVisible: async () => ({ projectId: null, sourceUrl: null, ready: false, armed: false, themePreview: null }), designInspectionSetBounds: async () => {}, designGuide: async () => ({ ...design, workspaceId: null }),
     teamDesignGuide: async () => ({ projectId: 'p', workspaceId: 'w', memberId: 'o', projectName: 'Beispielprojekt', approved: null, ownerGuide: design }), teamWorkspace: async () => ({ member: { id: 'o' }, projects: [{ id: 'p' }] }),
     listProjectWireframes: async () => ({ items: [], moreAvailable: false }), listProjectQaCaptures: async () => ({ items: [], moreAvailable: false }), designSelections: async () => [],
@@ -297,8 +302,14 @@ it('stands next to the style in the Design tab, here and in a team', async () =>
     expect(button('Erstellen').getAttribute('aria-pressed')).toBe('true');
     expect(tab.querySelector('.creation-studio')).not.toBeNull();
     expect(tab.querySelector('.design-guide')!.closest('[hidden]')).not.toBeNull();
-    expect(calls.at(-1)).toEqual({ projectId: 'p', action: 'read', ...(index && { team: { workspaceId: 'w', expectedMemberId: 'o' } }) });
+    const request = { projectId: 'p', action: 'read', ...(index && { team: { workspaceId: 'w', expectedMemberId: 'o' } }) };
+    expect(calls.at(-1)).toEqual(request);
+    expect(imports.size).toBe(1);
+    const count = calls.length;
+    await act(async () => { for (const refresh of imports) refresh(); });
+    expect(calls.slice(count)).toEqual([request]);
     await act(async () => { root.unmount(); }); root = createRoot(node);
+    expect(imports.size).toBe(0);
   }
 });
 

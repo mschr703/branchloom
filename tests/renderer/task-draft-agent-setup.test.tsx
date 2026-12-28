@@ -15,6 +15,9 @@ const snapshot = {
 
 afterEach(() => { vi.unstubAllGlobals(); document.body.replaceChildren(); });
 
+const setupButton = (host: HTMLElement, label: string) => [...host.querySelectorAll<HTMLButtonElement>('.ideas-agent-setup button')]
+  .find(button => button.textContent?.trim() === label)!;
+
 it('keeps task-clarification text while an existing Codex profile is deliberately selected', async () => {
   const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
   let settings: WorkflowAgentSettings = { agentId: null, model: null, effort: null };
@@ -40,7 +43,7 @@ it('keeps task-clarification text while an existing Codex profile is deliberatel
     expect(host.querySelector('.ideas-agent-setup')?.textContent).toContain('Für die Aufgabenklärung');
     expect(discuss.disabled).toBe(true);
     expect(discussTaskDraft).not.toHaveBeenCalled();
-    await act(async () => { host.querySelector<HTMLButtonElement>('.ideas-agent-setup button')!.click(); });
+    await act(async () => { setupButton(host, 'Für Aufgabenklärung wählen').click(); });
     expect(saveWorkflowAgentSettings).toHaveBeenCalledWith({ agentId: 'codex', model: null, effort: null });
     expect(message.value).toBe('Explain the review flow');
     expect(discuss.disabled).toBe(false);
@@ -83,7 +86,7 @@ it('restores a pending task draft after opening Agents to create the first Codex
       message.dispatchEvent(new Event('input', { bubbles: true }));
     });
     expect(host.querySelector('.ideas-agent-setup')?.textContent).toContain('Agenten öffnen');
-    await act(async () => { host.querySelector<HTMLButtonElement>('.ideas-agent-setup button')!.click(); });
+    await act(async () => { setupButton(host, 'Agenten öffnen').click(); });
     expect(saved).toMatchObject({ message: 'Please include screen-reader labels', title: 'Edited title',
       description: 'Edited description', columnId: 'todo', turns: initialDraft.turns });
     await act(async () => { root.render(<div />); });
