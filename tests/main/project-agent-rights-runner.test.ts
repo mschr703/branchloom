@@ -52,6 +52,8 @@ describe('Codex workflow access at the actual session boundary', () => {
       expect(pty.spawn).toHaveBeenCalledTimes(1);
       finishCapture(false);
       await capture;
+      // The result promise can settle while the runner is still closing the checkout.
+      await vi.waitFor(() => expect(runner.hasPendingSessionCapture(firstSession.id)).toBe(false), { timeout: 5_000 });
       runner.start({ cardId: second.id, agentId: agent.id, mode: 'one-shot', prompt: 'Synthetic task' });
       const secondArgs = pty.spawn.mock.calls[1]?.[1] as string[];
       expect(secondArgs).toContain('--dangerously-bypass-approvals-and-sandbox');

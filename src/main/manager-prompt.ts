@@ -5,7 +5,7 @@ import { statesPrompt } from './project-card-states';
 
 /** One manager in private and shared conversations. Who may read what is decided before any of this. */
 export const NO_ACTION = 'Do not use tools or execute actions. Return JSON matching the schema without a Markdown code fence.';
-export const HOW_TO_TALK = 'Interpret even terse or misspelled messages in context. Answer all parts. State material assumptions. Stay on a named card. Ask at most one question if it would change your help. Never echo the question. Describe unknowns plainly without mentioning supplied material.';
+export const HOW_TO_TALK = 'Resolve typos and terse requests in context. Answer all parts. State material assumptions. Stay on a named card. Ask at most one crucial question. Never echo it. What you do not know, say in short everyday words. Never mention supplied material.';
 export const INFO_OR_TASK = 'Read the whole card. Pure concepts, background, rules and decisions are information. Building, changing, testing or deciding is work. Consider deadlines and implied deliverables. Mixed cards exist. If unclear, flag it for a human.';
 
 /** A planned day only means something beside the day on this device. */
