@@ -6,6 +6,7 @@ import { shownFailure } from '../phrase-book';
 import { useDeviceRuns } from '../useDeviceRuns';
 import { AnswerPauseChoice } from './AnswerPause';
 import { answerPauseCopy } from './answer-pause-language';
+import { CodexReserve } from './CodexReserve';
 import { LimitContinueChoice } from './UsageLimit';
 import { AskBeforeStartSetting } from './AskBeforeStartSetting';
 import { QuestionJumpSetting } from './QuestionJumpSetting';
@@ -56,6 +57,7 @@ export function DeviceRunLimitSettings({ language }: { language: LanguagePrefere
   </SettingGroup><SettingGroup icon={MessageCircleQuestion} title={section('runsWaiting')}>
     <SettingRow className="answer-pause-settings" id="app-answer-pause" label={pause.title} hint={pause.hint}>
       <AnswerPauseChoice language={language} overview={overview} onSaved={accept} labelledBy="app-answer-pause" /></SettingRow>
+    <CodexReserve language={language} settings />
     <LimitContinueChoice language={language} overview={overview} onSaved={accept} />
     <AskBeforeStartSetting />
     <QuestionJumpSetting language={language} />

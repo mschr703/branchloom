@@ -1,0 +1,11 @@
+.usage-shares { margin: 24px 0 16px; border-block: 1px solid var(--border); padding-block: 12px; }
+.usage-shares summary { cursor: pointer; font-weight: 600; }
+.usage-shares .share-head, .usage-shares .share-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.usage-shares .share-head { margin: 14px 0 6px; justify-content: space-between; }
+.usage-shares p { margin: 4px 0 12px; color: var(--muted); font-size: 13px; }
+.usage-shares .share-filters button { max-width: 100%; height: auto; overflow-wrap: anywhere; white-space: normal; margin-bottom: 6px; }
+.usage-shares .usage-share { display: grid; grid-template-columns: minmax(0,1fr) auto 5.2em; gap: 10px; align-items: baseline;
+  padding: 8px; width: 100%; text-align: right; border: 0; border-radius: 6px; background: none; color: inherit;
+  font: inherit; font-variant-numeric: tabular-nums; cursor: pointer; }
+.usage-share span:first-child { text-align: left; overflow-wrap: anywhere; }
+.usage-share:hover, .usage-share[aria-pressed='true'] { background: var(--surface-2); }

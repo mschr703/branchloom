@@ -113,6 +113,8 @@ export interface RunTime {
 
 /** Small, output-free local record for usage summaries. No provider token data is inferred here. */
 export interface UsageSession {
+  /** Recorded review launch, irrespective of the selected profile's usual role. */
+  review?: true;
   id: string;
   cardId: string;
   cardTitle: string;
@@ -143,6 +145,8 @@ export type ModelCallPurpose = typeof modelCallPurposes[number];
 
 /** One question to a model outside of agent runs, such as a reply of the manager. Never part of a run or of its figures. */
 export interface ModelCall {
+  /** Added only when joining pages on this device. */
+  projectId?: string;
   purpose: ModelCallPurpose;
   /** Only facts available when this CLI invocation started. Older records have none. */
   agentId?: string;

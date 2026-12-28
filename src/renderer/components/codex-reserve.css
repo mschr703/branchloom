@@ -1,0 +1,9 @@
+.codex-reserve { margin-block: 16px; padding-block: 12px; border-block: 1px solid var(--border); color: var(--text); font-size: 14px; }
+.codex-reserve summary { font-weight: 600; cursor: pointer; }
+.codex-reserve > div { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin-top: 12px; }
+.codex-reserve > div p, .codex-reserve > div span { flex: 1 1 10rem; }
+.codex-reserve > div strong { min-width: 6rem; }
+.codex-reserve p, .codex-reserve small { color: var(--muted); line-height: 1.5; font-size: 13px; margin: 4px 0; }
+.codex-reserve small { display: block; }
+.codex-reserve p[role] { color: inherit; margin-top: 12px; }
+.codex-reserve select { max-width: 100%; }

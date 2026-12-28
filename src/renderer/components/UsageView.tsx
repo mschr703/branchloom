@@ -12,6 +12,9 @@ import { filterUsagePage, filterValue, sortUsageRuns, type UsageFilterKey, type 
 import { activityFormats, activityText } from './activity-language';
 import { AGENT_KIND_NAMES } from './AgentIdentity';
 import { RunCoverageLine } from './RunCoverageLine';
+import { matchingCalls } from '../usage-shares';
+import { CodexReserve } from './CodexReserve';
+import { UsageShares } from './UsageShares';
 import { UsageBreakdown } from './UsageBreakdown';
 import { UsageCalls, UsageMethod, UsageWork } from './UsageDetails';
 import { UsageHistory, type ChartGroup } from './UsageHistory';
@@ -132,7 +135,8 @@ export function UsageView({ page, error, onRetry, now, period, onPeriod, runners
   const coverage = team && page ? runCoverage(team.members, page.sessions
     .map((run): RunPerson => ({ id: run.agentId, name: names.get(run.agentId) ?? '' })), languageLocale(language)) : null;
   const active = Object.keys(filters).length;
-  const callTotals = active ? [] : modelCallTotals(calls, now, period, day);
+  const includedCalls = useMemo(() => matchingCalls(calls, filters), [calls, filters]);
+  const callTotals = modelCallTotals(includedCalls, now, period, day);
   return <section className="usage-panel" aria-label={t.usagePanel}>
     <div className="usage-toolbar">
       {scope}
@@ -163,6 +167,9 @@ export function UsageView({ page, error, onRetry, now, period, onPeriod, runners
         more={runs.length > visibleRuns ? () => setVisibleRuns(count => count + 40) : undefined}
         team={team && { person: team.person, measured, names, local: team.local, onOpenReports: team.onOpenReports }} />
     </>}
+    {!team && filtered && <UsageShares key={JSON.stringify([projectId, period, day, filters, Boolean(projects)])} runs={filtered.sessions}
+      calls={includedCalls} now={now} period={period} day={day} />}
+    {!team && <CodexReserve language={language} />}
     <UsageCalls totals={callTotals} />
     <UsageMethod usage={shown} own={!team} measured={measured} calls={callTotals} notes={methodNotes} />
     </>}

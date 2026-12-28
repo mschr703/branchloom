@@ -35,7 +35,7 @@ async function loadPage(projectId: string, all: boolean, since: string): Promise
   const pages = await Promise.all(projects.map(async project => ({ project, page: await window.studio.usageSessions({ projectId: project.id, since }) })));
   return { projects: new Map(projects.map(project => [project.id, project.name])), truncated: pages.some(({ page }) => page.truncated),
     sessions: pages.flatMap(({ project, page }) => page.sessions.map(session => ({ ...session, projectId: project.id }))),
-    calls: pages.flatMap(({ page }) => page.calls ?? []) };
+    calls: pages.flatMap(({ page, project }) => (page.calls ?? []).map(call => ({ ...call, projectId: project.id }))) };
 }
 
 export function UsagePanel({ snapshot, now, initialPeriod = 7, onShowAgent, onOpenWorkflow, onOpenCard, onOpenSession, workspaceId, onOpenTeamRun }: Props) {

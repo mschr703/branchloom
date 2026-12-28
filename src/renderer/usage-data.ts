@@ -131,7 +131,7 @@ export function usageStart(now: number, period: UsagePeriod): Date {
 }
 
 /** The bar in which a moment counts: its hour today, its day, or the first day of its week. Weeks end today. */
-function barKey(at: Date, now: number, period: UsagePeriod): string {
+export function barKey(at: Date, now: number, period: UsagePeriod): string {
   if (period === 1) return `${localDay(at)}T${String(at.getHours()).padStart(2, '0')}`;
   if (period !== 84) return localDay(at);
   const first = usageStart(now, period);

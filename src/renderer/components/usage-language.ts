@@ -3,6 +3,18 @@ import type { LanguagePreference } from '../language';
 type Text = Record<LanguagePreference, string>;
 
 const texts = {
+  tokenShares: { de: 'Anteile am gemessenen Verbrauch', en: 'Share of measured tokens', fr: 'Part des jetons mesurés', 'zh-CN': '已测量的令牌占比', ru: 'Доли учтённых токенов' },
+  area: { de: 'Bereich', en: 'Area', fr: 'Activité', 'zh-CN': '工作类型', ru: 'Область' },
+  cardsCalls: { de: 'Kartenarbeit', en: 'Card work', fr: 'Travail sur les cartes', 'zh-CN': '卡片工作', ru: 'Работа над карточками' },
+  unassignedShare: { de: 'Nicht zugeordnet', en: 'Unassigned', fr: 'Non attribué', 'zh-CN': '未分类', ru: 'Не назначено' },
+  shareNote: {
+    de: 'Kartenläufe und einzelne Anfragen auf diesem Gerät. Die Prozente beziehen sich auf die gemessenen Token der Auswahl. Das Abolimit wird separat gemeldet. Ohne Messwert: {n}.',
+    en: 'Card runs and individual requests on this device. Percentages use the measured tokens in this selection. Plan limits are reported separately. Missing readings: {n}.',
+    fr: 'Exécutions et requêtes sur cet appareil. Les pourcentages portent sur les jetons mesurés de la sélection. Quotas séparés. Mesures manquantes : {n}.',
+    'zh-CN': '本机卡片运行和单次请求。百分比按所选范围内已测量的令牌计算。订阅额度单独显示。缺失记录：{n}。',
+    ru: 'Запуски и отдельные запросы на этом устройстве. Проценты от учтённых токенов в выборке. Лимиты подписки показываются отдельно. Без данных: {n}.'
+  },
+  shareMore: { de: 'Weitere anzeigen', en: 'Show more', fr: 'Afficher plus', 'zh-CN': '显示更多', ru: 'Показать ещё' },
   days: { de: 'Verlauf', en: 'Over time', fr: 'Évolution', 'zh-CN': '变化趋势', ru: 'Динамика' },
   cost: { de: 'Listenpreis', en: 'List price', fr: 'Prix catalogue', 'zh-CN': '标价', ru: 'Цена по тарифу' },
   scope: { de: 'Umfang', en: 'Scope', fr: 'Périmètre', 'zh-CN': '范围', ru: 'Охват' },
