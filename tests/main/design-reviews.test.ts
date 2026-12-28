@@ -211,11 +211,23 @@ describe('a design review on a finished card', () => {
 
   it('keeps the last ten reviews', async () => {
     await card.run(changed);
+    // Keep all twelve real starts. Wait for the writer instead of running another Git inspection
+    // on every poll, and never reach into the next test's fixture if this one times out.
+    const { projectId, cardId, store } = card, service = reviews, requests = calls;
+    const { reviewer, settings } = await checks.handle({ action: 'settings', projectId });
+    const ids: string[] = [];
     for (let index = 0; index < 12; index++) {
-      await start(); calls.at(-1)!.answer({ ...improve, reason: 'Round ' + index }); await settled();
+      const { promise, resolve } = Promise.withResolvers<string | null>();
+      await service.start({ projectId, cardId, reviewer: reviewer!, rules: settings.rules, language: 'en', ended: resolve });
+      requests[index]!.answer({ ...improve, reason: 'Round ' + index });
+      const id = await promise;
+      expect(id).toBeTruthy();
+      ids.push(id!);
     }
+    const kept = store.db.prepare("SELECT id FROM design_reviews WHERE card_id = ? AND state = 'done' ORDER BY rowid").pluck().all(cardId);
+    expect(kept).toEqual(ids.slice(-10));
+    expect(store.db.prepare('SELECT count(*) FROM design_reviews').pluck().get()).toBe(10);
     expect((await latest())!.answer!.reason).toBe('Round 11');
-    expect(card.store.db.prepare('SELECT count(*) FROM design_reviews').pluck().get()).toBe(10);
   }, 60_000);
 
   it('does not keep a card from being deleted for good', () => {
