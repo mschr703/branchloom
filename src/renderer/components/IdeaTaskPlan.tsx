@@ -24,7 +24,7 @@ export type StarterPlan = { goal: string; consumed: () => void };
 type Props = {
   scope: RoleScope;
   goal?: string;
-  discussion?: string;
+  handoff?: { discussion: string; approved?: string; include: (key?: string) => void };
   inRoom?: boolean;
   chosen?: string[];
   starterPlan?: StarterPlan;
@@ -47,13 +47,13 @@ function rememberDraft(key: string, draft: Draft) {
 }
 type Opening = { key: string; context: string; goal: string; chosen: string[] };
 
-export function IdeaTaskPlan({ scope, goal = '', discussion, inRoom, chosen = [], starterPlan, disabled, onApplied, onOpenCard }: Props) {
+export function IdeaTaskPlan({ scope, goal = '', handoff, inRoom, chosen = [], starterPlan, disabled, onApplied, onOpenCard }: Props) {
   const t = taskText(useUiLanguage());
-  const [approved, include] = useState<string>();
+  const discussion = handoff?.discussion;
   const [opened, setOpened] = useState<Opening>();
   const context = JSON.stringify([scope.projectId, scope.team?.workspaceId, scope.team?.expectedMemberId]);
-  const handoff = discussion ? JSON.stringify([context, chosen, discussion]) : undefined;
-  const included = !!handoff && approved === handoff;
+  const fingerprint = discussion ? JSON.stringify([context, chosen, discussion]) : undefined;
+  const included = !!fingerprint && handoff?.approved === fingerprint;
   const open = (source: string, ids: string[]) => setOpened({ key: JSON.stringify([context, source, ids]), context, goal: source, chosen: ids });
   const available = typeof window !== 'undefined' && typeof window.studio?.projectPlanning === 'function' && typeof window.studio?.starterCards === 'function';
   useEffect(() => {
@@ -66,7 +66,7 @@ export function IdeaTaskPlan({ scope, goal = '', discussion, inRoom, chosen = []
   return <>
     {inRoom ? <div className="idea-plan-entry">
       {discussion && <label><input type="checkbox" disabled={disabled} checked={included}
-        onChange={event => include(event.currentTarget.checked ? handoff : undefined)} />{t('handoff')}</label>}
+        onChange={event => handoff?.include(event.currentTarget.checked ? fingerprint : undefined)} />{t('handoff')}</label>}
       {trigger}
       <small>{t('preview')}</small>
     </div> : trigger}

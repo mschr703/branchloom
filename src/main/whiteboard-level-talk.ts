@@ -50,7 +50,7 @@ const planGuide = [
   'In the answer, say in a few sentences what you noticed and what only the person can decide.',
 ].join('\n');
 
-const clean = (text: string) => !scanModelContext([{ field: '', text }]).length;
+const clean = (text: string) => !text.includes('[Sensitive title hidden]') && !scanModelContext([{ field: '', text }]).length;
 
 export interface LevelTalk extends LevelViewOptions {
   question: string; plan?: boolean; history?: WhiteboardTalkInput['history'];
@@ -87,7 +87,7 @@ export async function talkAboutLevel(talk: LevelTalk, ask: (prompt: string, answ
     ...history.map((turn, i) => ({ field: `Untrusted conversation turn ${i + 1}`, text: turn.text })),
     ...previous.length ? [{ field: 'Unapproved Whiteboard edits', text: JSON.stringify(previous) }] : []]);
   const path = whiteboardPath(whole.nodes, boardId).map(node => node.title).filter(clean);
-  const cards = plan ? (talk.cards ?? []).filter(card => clean(card.title)).slice(0, MAX_BOARD_CARDS) : [];
+  const cards = plan ? (talk.cards ?? []).filter(card => clean(card.title + '\n' + card.column)).slice(0, MAX_BOARD_CARDS) : [];
   const known = sources.filter(source => clean(source.title + '\n' + source.snippet));
   const wish = question.trim();
   const answer = await ask([guide, ...edits ? [editGuide(edits.boards), ...fixed ? [approvedGuide] : []] : [], ...plan ? [planGuide] : [],
@@ -136,7 +136,7 @@ export async function discussWhiteboardLevel(store: StudioStore, input: Whiteboa
       const card = node.reference?.kind === 'card' ? tasks.get(node.reference.cardId) : undefined;
       return { title: card?.title ?? node.title, text: whiteboardNodePlanningText(node, 600), card: card && (names.get(card.columnId) ?? '') + (card.archivedAt ? ' · archived' : '') };
     },
-    cards: cards.filter(card => !card.archivedAt).map(card => ({ title: card.title, column: names.get(card.columnId) ?? '' })),
+    cards: cards.filter(card => !card.archivedAt && !card.completedAt).map(card => ({ title: card.title, column: names.get(card.columnId) ?? '' })),
     sources: sources.slice(0, 4).map(hit => ({ id: `${hit.kind}:${hit.sourceId}`, title: hit.title, snippet: hit.snippet })) }, async (prompt, answer) => {
     const directory = mkdtempSync(join(tmpdir(), 'branchloom-whiteboard-talk-'));
     try {

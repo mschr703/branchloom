@@ -603,7 +603,7 @@ export function IdeasView({ starterPlan, onPlanApplied, workspaceId, snapshot, m
       <div className="ideas-import-actions">
         <button className="text-button ideas-trello-entry" type="button" aria-haspopup="dialog" onClick={() => setShowTrelloImport(true)}
           disabled={busy || dirty} title={dirty ? t.saveTrello : t.importTrello}><ArrowDownToLine size={15} aria-hidden="true" /> {t.trello}</button>
-        {!snapshot.team && <IdeaTaskPlan scope={{ projectId }} chosen={selectedIdeaIds} starterPlan={starterPlan}
+        {!snapshot.team && <IdeaTaskPlan scope={{ projectId }} chosen={selectedIdeaIds} handoff={!noteChat && (!draft.id || contextNote) && selectedIdeaIds.length < 2 ? brainstorm.handoff : undefined} starterPlan={starterPlan}
           disabled={busy || dirty || loading || selectionMessagePending || !!message.trim()} onApplied={onPlanApplied} onOpenCard={onOpenCard} />}
         {!snapshot.team && <ProjectPlanningButton scope={{ projectId, source: 'ideas' }} language={language} className="text-button" chosen={selectedIdeaIds}
           disabled={busy || dirty || loading || selectionMessagePending || !!message.trim()}

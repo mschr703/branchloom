@@ -97,7 +97,7 @@ function TeamIdeas({ starterPlan, workspaceId, projectId, onOpenAgents, onOpenWh
     finally { setBusy(false); }
   }
   const planner = !access.archived && <>
-    {access.plan && !access.limitation && <IdeaTaskPlan scope={{ projectId, team }} chosen={chosen} starterPlan={starterPlan}
+    {access.plan && !access.limitation && <IdeaTaskPlan scope={{ projectId, team }} chosen={chosen} handoff={chat.handoff} starterPlan={starterPlan}
       disabled={busy || writing || !!proposal} onOpenCard={onOpenCard} onApplied={() => setPublished(crypto.randomUUID())} />}
     <ProjectPlanningButton scope={{ projectId, team, source: 'ideas' }}
     disabled={busy || writing || !!proposal} limitation={access.limitation} className="text-button" chosen={chosen}

@@ -37,7 +37,7 @@ export async function discussTeamWhiteboardLevel(remote: Remote, input: TeamWhit
     // A sub-board has nothing to approve.
     fixed: item => item.planState === 'accepted' && !('subBoard' in item && item.subBoard),
     edits: project.canEditDraft && whole.changeSetsEnabled ? { boards: !!whole.boardSetsEnabled } : undefined,
-    cards: board?.cards.map(card => ({ title: card.title, column: names.get(card.columnId) ?? '' })) }, (prompt, answer) => askAgent(profile, prompt, answer, answerTime('xhigh')));
+    cards: board?.cards.filter(card => !card.completedAt).map(card => ({ title: card.title, column: names.get(card.columnId) ?? '' })) }, (prompt, answer) => askAgent(profile, prompt, answer, answerTime('xhigh')));
   await access();
   if (managerKey !== undefined) await manager();
   return reply;

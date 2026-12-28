@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ProjectPlanningRequest } from '../../src/shared/project-planning';
@@ -73,13 +73,19 @@ it.each([false, true])('previews handoff separately from private discussion and 
   const f = await fixture(team, true);
   await click('Schließen');
   f.projectPlanning.mockClear();
-  const render = (id: string) => act(async () => root.render(<UiLanguageContext.Provider value="de">
-    <IdeaTaskPlan scope={f.scope} chosen={[id]} inRoom discussion="Nur hier besprochen" />
-  </UiLanguageContext.Provider>));
+  function Room({ id }: { id: string }) {
+    const [approved, include] = useState<string>();
+    const handoff = { discussion: 'Nur hier besprochen', approved, include };
+    return <UiLanguageContext.Provider value="de">
+      <IdeaTaskPlan scope={f.scope} chosen={[id]} handoff={handoff} />
+      <IdeaTaskPlan scope={f.scope} chosen={[id]} inRoom handoff={handoff} />
+    </UiLanguageContext.Provider>;
+  }
+  const render = (id: string) => act(async () => root.render(<Room id={id} />));
   await render('idea');
   const include = () => host.querySelector<HTMLInputElement>('.idea-plan-entry input')!;
   expect(include().checked).toBe(false);
-  await click('Mit dem Teammanager planen');
+  await act(async () => host.querySelector<HTMLButtonElement>('.idea-plan-entry button')!.click());
   const source = () => document.querySelector<HTMLTextAreaElement>('.itp-talk textarea')!.value;
   expect(source()).toBe('Gewählte Idee');
   expect(document.querySelector('.itp-recipient')?.textContent).toContain('Lou');

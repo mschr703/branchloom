@@ -46,7 +46,7 @@ export function whiteboardLevelView({ whole, boardId, describe, kept, columnsOnl
       const { x, y, width, height } = whiteboardPlace(node);
       const section = node.sectionId ? names.get(node.sectionId) : undefined;
       return [{ id: name('B' + ++boxes, node.id), title: heading, ...(excerpt && { text: excerpt }), ...(node.planState === 'draft' && { draft: true }),
-        ...(card && { card: clip(card, 60) }), ...(node.subBoard && { whiteboard: true }), ...(section && { in: section }),
+        ...(card && clean(card) && { card: clip(card, 60) }), ...(node.subBoard && { whiteboard: true }), ...(section && { in: section }),
         ...(places && !columns.has(node.sectionId ?? '') && { at: [x, y, width, height] }) }];
     });
   }

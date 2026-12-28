@@ -97,6 +97,21 @@ describe('talking about the shared whiteboard', () => {
     expect(pipe.start.mock.calls[0]![0]).toEqual(expect.arrayContaining(['--model', 'test-model', 'model_reasoning_effort="low"', '--sandbox', 'read-only']));
   });
 
+  it('sends only open cards with safe column names when planning', async () => {
+    const { store, projectId, ask } = await fixture();
+    const key = 'sk-' + 'a'.repeat(24), columnId = store.snapshot(projectId).columns[0]!.id;
+    const privateColumn = store.snapshot(projectId).columns[1]!.id;
+    store.db.prepare('UPDATE columns SET name = ? WHERE id = ?').run('Note ' + key, privateColumn);
+    store.createCard({ projectId, columnId: privateColumn, title: 'Private column' });
+    const done = store.createCard({ projectId, columnId, title: 'Finished task' });
+    store.db.prepare('UPDATE cards SET completed_at = ? WHERE id = ?').run(new Date().toISOString(), done.id);
+    store.createCard({ projectId, columnId, title: 'Open task' });
+    answer();
+    await ask({ question: '', plan: true });
+    expect(line(prompt(), 'Kanban cards')).toEqual([['Open task', store.snapshot(projectId).columns[0]!.name]]);
+    expect(prompt()).not.toContain(key);
+  });
+
   it('proposes new whiteboards with boxes that the team can save, and leaves approved boxes alone', async () => {
     const { store, projectId, send, add, ask, board } = await fixture();
     const pay = add('Bezahlen'), plan = createWhiteboardNode(store, { projectId, title: 'Beschlossen', x: 300, y: 0 });

@@ -39,6 +39,7 @@ export function useBrainstorm(scope: Scope, setBusy: (busy: boolean) => void, sa
   const language = useUiLanguage(), t = ideasCopy[language];
   const key = keyOf(scope);
   const [, repaint] = useState(0);
+  const [approved, include] = useState<string>();
   const [failure, setFailure] = useState<{ key: string; message: string }>();
   const current = drafts.get(key) ?? blank();
   // An old response must not repopulate a reset history, restore context consent or clear another draft.
@@ -87,7 +88,9 @@ export function useBrainstorm(scope: Scope, setBusy: (busy: boolean) => void, sa
     } catch (reason) { if (request === generation.current) setFailure({ key, message: messageOf(reason) }); }
     finally { if (request === generation.current) { pending.current = false; setBusy(false); } }
   }
-  return { ...current, ask, accept, changeFeature, team: Boolean(scope.team), conversation: key + ':' + current.includeProject,
+  const discussion = current.rounds.flatMap(round => [round.question, round.reply,
+    ...round.features.map(feature => feature.title + '\n' + feature.body)]).join('\n\n');
+  return { ...current, ask, accept, changeFeature, handoff: { approved, include, discussion }, team: Boolean(scope.team), conversation: key + ':' + current.includeProject,
     scope: { projectId: scope.projectId, team: scope.team }, noteId: scope.note?.id,
     error: failure?.key === key ? failure.message : '',
     reset: () => { if (window.confirm(t.discardChat)) { invalidate(); update(blank()); setFailure(undefined); } },
@@ -114,8 +117,7 @@ export function BrainstormConversation({ chat, busy, chosen, planBlocked, noteTi
   const role = taskText(language);
   const log = useRef<HTMLDivElement>(null);
   const [editing, setEditing] = useState<string>();
-  const goal = chat.rounds.flatMap(round => [round.question, round.reply,
-    ...round.features.map(feature => feature.title + '\n' + feature.body)]).join('\n\n');
+  const goal = chat.handoff.discussion;
   useEffect(() => {
     const node = log.current;
     if (node) node.scrollTop = node.lastElementChild instanceof HTMLElement ? node.lastElementChild.offsetTop : node.scrollHeight;
@@ -124,7 +126,7 @@ export function BrainstormConversation({ chat, busy, chosen, planBlocked, noteTi
     {noteTitle && <p className="brainstorm-note"><span>{t.withNote.replace('{title}', () => noteTitle)}</span>
       {onForgetNote && <button type="button" className="icon-button" disabled={busy} title={t.clear} aria-label={t.clear} onClick={onForgetNote}><X size={15} aria-hidden="true" /></button>}</p>}
     {canPlan && <IdeaTaskPlan scope={chat.scope} inRoom chosen={chosen ?? (chat.noteId ? [chat.noteId] : undefined)}
-      disabled={busy || planBlocked} discussion={goal} onOpenCard={onOpenCard} onApplied={onPlanApplied} />}
+      disabled={busy || planBlocked} handoff={chat.handoff} onOpenCard={onOpenCard} onApplied={onPlanApplied} />}
     <h3 className="idea-agent-title">{t.explore} · {role('brainstorm')}</h3>
     {chat.rounds.length === 0
       ? !chat.team && !noteTitle && <p className="ideas-muted">{t.localHint}</p>

@@ -153,6 +153,11 @@ describe('talking about a whole whiteboard', () => {
     const shop = add('Laden ' + key, { subBoard: true });
     add('Regal', { boardId: shop.id });
     store.createCard({ projectId, columnId, title: 'Teeregal bauen' });
+    const privateColumn = store.snapshot(projectId).columns[1]!.id;
+    store.db.prepare('UPDATE columns SET name = ? WHERE id = ?').run('Note ' + key, privateColumn);
+    store.createCard({ projectId, columnId: privateColumn, title: 'Private column' });
+    const done = store.createCard({ projectId, columnId, title: 'Finished task' });
+    store.db.prepare('UPDATE cards SET completed_at = ? WHERE id = ?').run(new Date().toISOString(), done.id);
     store.createCard({ projectId, columnId, title: 'Teeregal mit ' + key });
     store.setCardArchived({ id: store.createCard({ projectId, columnId, title: 'Teeregal von früher' }).id, archived: true });
     await ask(answer({}), { plan: true, question: 'Was fehlt beim Teeregal?', boardId: shop.id });
