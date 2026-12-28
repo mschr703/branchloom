@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -90,6 +90,35 @@ describe('approving a script of one\'s own', () => {
 });
 
 describe('preparing a new card folder', () => {
+  it('passes no unrelated login, agent bridge or process override to approved scripts', async () => {
+    const { path, log, store, card, approve, lines } = fixture(), one = card();
+    const keys = ['SYNTHETIC_SERVICE_PASSWORD', 'OPENAI_API_KEY', 'BRANCHLOOM_TEAM_TOKEN', 'GIT_SSH_COMMAND'];
+    commit(path, 'tools/env.cjs', `if (${JSON.stringify(keys)}.some(k => process.env[k])) process.exit(8);\n${script(log, 'clean')}`);
+    approve('prepare', 'node tools/env.cjs');
+    try {
+      for (const key of keys) vi.stubEnv(key, 'synthetic');
+      await prepareCardFolder(store, one);
+      expect(lines()[0]).toMatch(/^clean /);
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it('rechecks the approved files between two commands in the same preparation', async () => {
+    const { path, store, card, approve, lines } = fixture(), one = card();
+    commit(path, 'tools/first.cjs', "require('node:fs').appendFileSync('tools/setup.cjs', '// updated');\n");
+    approve('prepare', 'node tools/first.cjs\n' + setup);
+    await expect(prepareCardFolder(store, one)).rejects.toThrow('tools/setup.cjs');
+    expect(lines()).toEqual([]);
+  });
+
+  it('does not execute an approved stop command in a checkout with the wrong branch', async () => {
+    const { store, card, approve, lines } = fixture(), one = card();
+    approve('stop', stop);
+    const tree = ensureCardWorktree(store, one);
+    git(tree.path, 'switch', '-qc', 'unrelated');
+    await expect(runStopScript(store, one)).rejects.toThrow(/Branch|Worktree/i);
+    expect(lines()).toEqual([]);
+  });
+
   it('runs once in a new folder before the first run and never in one that was already in use', async () => {
     const { store, card, approve, lines } = fixture(), old = card('Old');
     ensureCardWorktree(store, old);

@@ -17,10 +17,12 @@ import { assertProjectCanStart } from './project-pause';
 import { discardFolder, removeFolder, removeFolderLater } from './remove-folder';
 import { copyPackages } from './state-copy';
 import { letGoOnceStopped } from './stopped-output';
+import { localGitEnvironment } from './worktree-inspection';
+import { agentProbeEnvironment } from './agent-run-environment';
 
 const MAX_OUTPUT = 8_000;
 const TEST_TIMEOUT_MS = 180_000;
-const SCRIPT_NAME = /^[a-zA-Z0-9:_-]{1,64}$/;
+const SCRIPT_NAME = /^(?!-)[a-zA-Z0-9:_-]{1,64}$/;
 const sha = (value: string) => createHash('sha256').update(value).digest('hex');
 const now = () => new Date().toISOString();
 
@@ -209,7 +211,7 @@ function git(cwd: string, args: string[], emptyHooks: string): string {
   const result = spawnSync('git', ['-c', `core.hooksPath=${emptyHooks}`, '-c', 'core.fsmonitor=false',
     '-c', `core.attributesFile=${process.platform === 'win32' ? 'NUL' : '/dev/null'}`, ...args], {
     cwd, encoding: 'utf8', windowsHide: true, timeout: 30_000,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_NO_REPLACE_OBJECTS: '1',
+    env: { ...localGitEnvironment(),
       GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null' } });
   if (result.error || result.status !== 0) throw new Error('The isolated Git checkout could not be verified.');
   return result.stdout.trim();
@@ -223,6 +225,7 @@ function scriptDefinition(checkout: string, name: string): { body: string; pre: 
 }
 
 export function integrationScriptDefinition(json: string, name: string) {
+  if (!SCRIPT_NAME.test(name)) throw new Error('Only a simple npm script name is allowed.');
   const packageInfo = JSON.parse(json) as { scripts?: Record<string, unknown> };
   const body = packageInfo.scripts?.[name];
   if (typeof body !== 'string' || !body.trim()) throw new Error(`The source commit has no npm script named ${name}.`);
@@ -296,14 +299,6 @@ export function previewIntegrationTestScript(store: StudioStore, cardId: string)
     transferId: prepared.item.transferId };
 }
 
-function testEnvironment(): NodeJS.ProcessEnv {
-  const names = ['PATH', 'Path', 'SystemRoot', 'WINDIR', 'ComSpec', 'TEMP', 'TMP', 'TMPDIR', 'HOME',
-    'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'APPDATA', 'LOCALAPPDATA', 'PROGRAMFILES', 'ProgramFiles(x86)'];
-  const result: NodeJS.ProcessEnv = { CI: '1', NO_COLOR: '1', GIT_TERMINAL_PROMPT: '0' };
-  for (const name of names) if (process.env[name]) result[name] = process.env[name];
-  return result;
-}
-
 function killTree(pid: number | undefined): void {
   if (!pid) return;
   if (process.platform === 'win32') {
@@ -331,10 +326,14 @@ function pathCommand(checkout: string, env: NodeJS.ProcessEnv, fileName: string)
   throw new Error(`A trusted ${fileName} executable could not be found on PATH.`);
 }
 
-/** `script` is the name of one, or what npm should do instead. */
+/** Only the reviewed lifecycle may run. Dependency preparation does not approve any install hooks. */
 export async function runNpm(checkout: string, script: string | string[], timeoutMs: number, signal?: AbortSignal): Promise<{ exitCode: number | null; output: string; timedOut: boolean }> {
+  signal?.throwIfAborted();
+  const install = Array.isArray(script) && script.length === 1 && script[0] === 'ci';
+  const name = typeof script === 'string' ? script : script.length === 2 && script[0] === 'run' ? script[1] : null;
+  if (!install && (!name || !SCRIPT_NAME.test(name))) throw new Error('Select an approved npm script.');
   const windows = process.platform === 'win32';
-  const env = testEnvironment();
+  const env = { ...agentProbeEnvironment('custom'), CI: '1', NO_COLOR: '1', GIT_TERMINAL_PROMPT: '0', NoDefaultCurrentDirectoryInExePath: '1' };
   const npm = pathCommand(checkout, env, windows ? 'npm.cmd' : 'npm');
   // A Windows .cmd shim needs cmd.exe, whose quoting and current-directory
   // lookup could select a member-controlled npm.cmd. Invoke the installed npm
@@ -348,7 +347,9 @@ export async function runNpm(checkout: string, script: string | string[], timeou
       throw new Error('The npm CLI must not come from the member checkout.');
   }
   const command = windows ? pathCommand(checkout, env, 'node.exe') : npm;
-  const wanted = typeof script === 'string' ? ['run', script] : script;
+  const shell = windows ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'cmd.exe') : '/bin/sh';
+  const wanted = ['--prefix', realpathSync.native(checkout), '--workspaces=false', '--script-shell=' + shell,
+    ...(install ? ['ci', '--ignore-scripts', '--no-audit', '--no-fund'] : ['--ignore-scripts=false', 'run', name!])];
   const args = windows ? [npmCli!, ...wanted] : wanted;
   return new Promise((resolveResult) => {
     const child = spawn(command, args, { cwd: checkout, env, windowsHide: true,
@@ -431,6 +432,8 @@ async function testPrepared(store: StudioStore, cardId: string, timeoutMs: numbe
     const copied = dependencyDir && existsSync(dependencyDir) && await copyPackages(dirname(dependencyDir), checkout, signal);
     const scriptHash = script.lifecycleHash;
     const inserted = store.db.transaction(() => {
+      if (scriptDefinition(checkout, scriptName).lifecycleHash !== scriptHash)
+        throw new Error('The npm script changed since its preview. Review and start it again.');
       assertProjectCanStart(store, prepared.item.projectId);
       const fresh = currentPreparedIntegration(store, cardId);
       assertExpectedMemberIntegration(fresh.item, expectedMember);

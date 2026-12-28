@@ -3,7 +3,7 @@ import { existsSync, statfsSync, statSync } from 'node:fs';
 import { freemem } from 'node:os';
 import { dirname } from 'node:path';
 import type { CheckoutSize } from '../shared/worktree-extras';
-import { gitEnvironment } from './worktree-inspection';
+import { localGitEnvironment } from './worktree-inspection';
 
 const MIB = 1024 * 1024;
 const RESERVE = 256 * MIB;
@@ -23,7 +23,7 @@ export function checkoutPaths(paths: unknown): string[] {
 function git(cwd: string, args: string[], input?: string): string {
   const result = spawnSync('git', ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.longpaths=true',
     '-c', 'submodule.recurse=false', '-c', 'maintenance.auto=false', ...args], {
-    cwd, input, env: gitEnvironment(), encoding: 'utf8', windowsHide: true, timeout: 120_000, maxBuffer: 64 * MIB,
+    cwd, input, env: localGitEnvironment(), encoding: 'utf8', windowsHide: true, timeout: 120_000, maxBuffer: 64 * MIB,
   });
   if (result.error || result.status !== 0 || result.stdout.includes('\ufffd'))
     throw new Error('Git konnte die Arbeitskopie nicht vollständig vorbereiten. Prüfe den lokalen Ausgangsstand und die Git-Vorgaben.');

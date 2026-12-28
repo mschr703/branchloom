@@ -11,7 +11,7 @@ import { diffPictures, storedBytes } from './diff-pictures';
 import { withoutHooks } from './divergent-integration';
 import { copyGitIndex } from './git-index-copy';
 import { repositoryKey } from './git-worktree';
-import { integrationScriptDefinition, runNpm } from './integration-evidence';
+import { integrationScriptDefinition, npmScriptApprovalHash, runNpm } from './integration-evidence';
 import { CHANGES, moveForward, OPEN_OVERLAP, openFiles, overlap, projectStamp, readChanges, undecided, type OpenFile } from './open-project-files';
 import { ancestryOf, commitTree, contains, gitBusy, gitIn, line, names, namedBy, NOT_GIT, standingOf, topFiles, treeOf, type Ancestry, type Git, type Standing } from './project-git';
 import { discardFolder, removeFolder } from './remove-folder';
@@ -232,7 +232,7 @@ type Session = Awaited<ReturnType<TeamRemoteClient['checkoutSession']>>;
 interface Place { session: Session; root: string; at: Standing }
 /** What is true right now, and what somebody sees of the result besides that. Only `shown` needs the comparison. */
 type State = Omit<TeamResultLook, keyof DiffPreview>;
-interface Found { stamp: string; sameLocks: boolean; state: State; shown: DiffPreview | null; git: DiffGit; range: string[]; place: Place; source: Source; receipt?: MemberResult; joined: Joined; settings: NodeJS.ProcessEnv }
+interface Found { stamp: string; sameLocks: boolean; testHash?: string; state: State; shown: DiffPreview | null; git: DiffGit; range: string[]; place: Place; source: Source; receipt?: MemberResult; joined: Joined; settings: NodeJS.ProcessEnv }
 
 /**
  * The way of a finished run into the folder of the owner in a cloud project. The team server has no code there, so everything is
@@ -357,7 +357,10 @@ export class TeamResultAdoption {
       // A running agent owns these unsaved files. Keep them out of the owner's view and refuse any write.
       const occupied = !adopted && this.given.occupied(root);
       const kept = adopted || occupied ? [] : openFiles(root), stamp = projectStamp(root, kept);
-      const token = sha(JSON.stringify([input.workspaceId, input.projectId, input.cardId, input.transferId ?? input.runId, root, branch, target, head, stamp, joined.conflicts.length ? joined.conflicts : joined.tree, ...(books ? [books.stamp(input)] : [])]));
+      // Changing test scripts must invalidate the previous preview and any evidence collected for it.
+      const token = sha(JSON.stringify([input.workspaceId, input.projectId, place.session.memberId, this.script(input),
+        input.cardId, input.transferId ?? input.runId, root, branch, target, head, stamp, joined.conflicts.length ? joined.conflicts : joined.tree,
+        ...(books ? [books.stamp(input)] : [])]));
       const shown = view && compared(diff, range, head, view, token);
       const test = !scripts || joined.conflicts.length ? null : this.testOf(input, scripts(target, PACKAGE), scripts(joined.tree, PACKAGE), token);
       // First, because what an agent has open there would look like changes of the owner.
@@ -367,7 +370,8 @@ export class TeamResultAdoption {
         ...(scripts && !test && otherScripts(scripts(joined.tree, PACKAGE)) && { others: true }), ...(kept.length > 0 && { openFiles: true }) };
       if (adopted && books && receipt && receipt.decision !== 'adopted')
         books.arrived(input, { receipt, head, root, branch: branch ?? '', repositoryKey: repositoryKey(place.at.commonDir), token, span: stepWith(git, head, base, target), back: [] });
-      return { adopted, out: out.some(row => row.result_head === head), answer: work({ stamp, sameLocks, state, shown, git: diff, range, place, source: { ...source, head }, receipt, joined, settings }) };
+      const testHash = purpose === 'test' && scripts && test ? scriptIn(scripts(joined.tree, PACKAGE), test.script)?.lifecycleHash : undefined;
+      return { adopted, out: out.some(row => row.result_head === head), answer: work({ stamp, sameLocks, testHash, state, shown, git: diff, range, place, source: { ...source, head }, receipt, joined, settings }) };
     });
     // The server did not hear about it the last time.
     if (result.adopted && receipt && receipt.decision !== 'adopted') await this.tell(input);
@@ -407,7 +411,7 @@ export class TeamResultAdoption {
   /** Another script than the one before, for example because the usual one never ends by itself. */
   async setScript(input: TeamResultTarget, script: string): Promise<void> {
     await this.access(input);
-    if (typeof script !== 'string' || !/^[a-zA-Z0-9:_-]{1,64}$/.test(script)) throw new Error('Only a simple npm script name is allowed.');
+    if (typeof script !== 'string' || !/^(?!-)[a-zA-Z0-9:_-]{1,64}$/.test(script)) throw new Error('Only a simple npm script name is allowed.');
     if (this.given.books) return this.given.books.setScript(input.projectId, script);
     this.given.db.prepare('INSERT INTO team_result_test_scripts (workspace_id, project_id, script_name) VALUES (?, ?, ?) ON CONFLICT(workspace_id, project_id) DO UPDATE SET script_name = excluded.script_name')
       .run(input.workspaceId, input.projectId, script);
@@ -416,24 +420,32 @@ export class TeamResultAdoption {
   /** Runs the test in a copy that is thrown away. It executes the code of the result on this device, so a person starts it. */
   async test(input: TeamResultTarget & { token: string }): Promise<TeamResultTest> {
     const stopper = new AbortController(), startedAt = new Date().toISOString();
-    const { test, folder, checkout, packages, locked } = await this.read(input, null, ({ state, place, source, joined, sameLocks }) => {
+    const { test, folder, checkout, packages, locked, session, selection, approved } = await this.read(input, null, ({ state, place, source, joined, sameLocks, testHash }) => {
       if (state.token !== input.token) throw new Error(RESULT_MOVED);
-      if (!state.test || state.blocker) throw new Error(state.blocker?.reason ?? RESULT_NO_TEST);
+      if (!state.test || state.blocker || !testHash) throw new Error(state.blocker?.reason ?? RESULT_NO_TEST);
       if (state.test.state === 'running') throw new Error('This test is already running.');
       const copy = makeCopy(place, source, joined, sameLocks);
       this.evidence.set(state.token, { state: 'running', output: '', startedAt, stopper });
-      return { test: state.test, ...copy };
+      return { test: state.test, session: place.session, selection: this.script(input), approved: testHash, ...copy };
     }, 'test');
     const { token } = input;
     try {
+      const check = async () => {
+        stopper.signal.throwIfAborted();
+        const current = await this.access(input, session);
+        if (current.memberId !== session.memberId || selection !== this.script(input) ||
+            npmScriptApprovalHash(checkout, test.script) !== approved) throw new Error(RESULT_MOVED);
+      };
       const copied = packages && await copyPackages(packages, checkout, stopper.signal);
+      await check();
       const done = !copied && locked && await runNpm(checkout, ['ci'], TEST_TIMEOUT_MS, stopper.signal);
-      const result = done && done.exitCode !== 0 ? done : await runNpm(checkout, ['run', test.script], TEST_TIMEOUT_MS, stopper.signal);
+      if (done && !done.timedOut && done.exitCode === 0) await check();
+      const result = done && (done.timedOut || done.exitCode !== 0) ? done : await runNpm(checkout, ['run', test.script], TEST_TIMEOUT_MS, stopper.signal);
       if (stopper.signal.aborted) this.evidence.delete(token);
       else this.evidence.set(token, { state: result.exitCode === 0 && !result.timedOut ? 'passed' : 'failed', output: result.output, startedAt, endedAt: new Date().toISOString() });
     } catch (error) {
       this.evidence.delete(token);
-      throw error;
+      if (!stopper.signal.aborted) throw error;
     } finally { discardFolder(folder); }
     const found = this.evidence.get(token);
     return { ...test, state: found?.state ?? 'open', output: found?.output ?? '' };

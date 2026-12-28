@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { SessionRunner } from '../../src/main/cli';
@@ -50,6 +50,17 @@ function fixture(withGit = true) {
 }
 
 describe('per-card Git worktrees', () => {
+  it('rejects a project folder redirected outside this profile before creating a checkout', () => {
+    const { store, project, card, root } = fixture(), elsewhere = join(root, 'elsewhere');
+    try {
+      mkdirSync(elsewhere);
+      mkdirSync(store.worktreeBase, { recursive: true });
+      symlinkSync(elsewhere, join(store.worktreeBase, project.id), 'junction');
+      expect(() => ensureCardWorktree(store, card.id)).toThrow(/Speicherort/);
+      expect(existsSync(join(elsewhere, card.id))).toBe(false);
+    } finally { store.close(); }
+  });
+
   it('runs two cards in distinct worktrees, enforces capacity and releases a stopped slot only after exit', async () => {
     const { store, project, card } = fixture();
     const second = store.createCard({ projectId: project.id, columnId: card.columnId, title: 'Second card' });

@@ -271,6 +271,30 @@ describe('commit-bound integration evidence', () => {
   });
 });
 
+describe('isolating the approved npm check', () => {
+  it('only accepts a simple script name or the installation step and respects pre-cancellation', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'branchloom-command-')); roots.push(root);
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ scripts: { test: 'node -v' } }));
+    for (const command of ['--version', ['run', 'test', '--version'], ['help']])
+      await expect(runNpm(root, command, 10_000)).rejects.toThrow(/command|script/i);
+    await expect(runNpm(root, 'test', 10_000, AbortSignal.abort())).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  it('installs only locked dependencies without install hooks and runs the approved lifecycle with the device shell', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'branchloom-tool-')); roots.push(root);
+    const steps = ['pretest', 'test', 'posttest'];
+    const scripts = Object.fromEntries([...steps, 'postinstall'].map(step => [step, 'node record.cjs ' + step]));
+    writeFileSync(join(root, 'record.cjs'), "require('node:fs').appendFileSync('steps', process.argv[2] + ' ');");
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'fixture', version: '1.0.0', scripts }));
+    writeFileSync(join(root, 'package-lock.json'), JSON.stringify({ lockfileVersion: 3, packages: { '': { name: 'fixture', version: '1.0.0' } } }));
+    expect(await runNpm(root, ['ci'], 60_000)).toMatchObject({ exitCode: 0, timedOut: false });
+    expect(existsSync(join(root, 'steps'))).toBe(false);
+    writeFileSync(join(root, '.npmrc'), 'script-shell=unavailable-shell\nignore-scripts=true\n');
+    expect(await runNpm(root, ['run', 'test'], 60_000)).toMatchObject({ exitCode: 0, timedOut: false });
+    expect(readFileSync(join(root, 'steps'), 'utf8').trim().split(' ')).toEqual(steps);
+  }, 125_000);
+});
+
 describe('stopping a script of the project', () => {
   it.each(['stopped', 'out of time'])('does not wait for something that outlives it and still holds its output, when %s', async how => {
     const root = mkdtempSync(join(tmpdir(), 'branchloom-npm-')), alive = join(root, 'alive'), over = join(root, 'over'), stopper = new AbortController();

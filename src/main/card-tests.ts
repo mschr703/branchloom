@@ -30,7 +30,7 @@ function testCommand(folder: string, name: string | null): TestCommand | null {
 function scriptNames(folder: string): string[] {
   try {
     const { scripts } = JSON.parse(readPackage(folder) ?? '{}') as { scripts?: Record<string, unknown> };
-    return Object.keys(scripts ?? {}).filter(name => typeof scripts![name] === 'string' && /^[a-zA-Z0-9:_-]{1,64}$/.test(name));
+    return Object.keys(scripts ?? {}).filter(name => typeof scripts![name] === 'string' && /^(?!-)[a-zA-Z0-9:_-]{1,64}$/.test(name));
   } catch { return []; }
 }
 
@@ -77,6 +77,8 @@ export interface CardTestStart {
   fingerprint: string;
   /** Nobody clicked. What the work really changed decides. */
   wanted?: (work: FinishedWork) => boolean;
+  /** Automatic approval can be withdrawn while the test copy is being prepared. */
+  stillApproved?: () => boolean;
   /** Called once the place is free again and before anybody else gets it. Null when no test was made. */
   ended?: (test: CardTest | null) => void;
 }
@@ -96,7 +98,7 @@ export class CardTests {
   }
 
   /** Returns once the test runs. False when one is already there. */
-  async start({ projectId, cardId, fingerprint, wanted, ended }: CardTestStart): Promise<boolean> {
+  async start({ projectId, cardId, fingerprint, wanted, stillApproved, ended }: CardTestStart): Promise<boolean> {
     if (this.closed) throw new Error('Branchloom wird gerade beendet.');
     assertAtRest(this.store, projectId, cardId);
     if (this.active.has(cardId)) return false;
@@ -124,18 +126,22 @@ export class CardTests {
           SELECT id FROM card_test_runs WHERE card_id = ? ORDER BY started_at DESC, rowid DESC LIMIT ${KEPT})`).run(cardId, cardId);
       }).immediate();
       made = true;
-      void this.run(id, active, work, command).finally(end);
+      void this.run(id, active, work, command, stillApproved).finally(end);
       return true;
     } catch (error) { end(); throw error; }
   }
 
-  private async run(id: string, active: Active, work: FinishedWork, command: TestCommand): Promise<void> {
+  private async run(id: string, active: Active, work: FinishedWork, command: TestCommand, stillApproved?: () => boolean): Promise<void> {
     const { signal } = active.controller;
     const watch = setInterval(() => { const problem = endsLook(this.store, active.projectId, active.cardId); if (problem) this.cancel(active, problem); }, this.services.every ?? 2_000);
     const outcome = await withWorkCopy(this.store, work, async (folder): Promise<Outcome> => {
-      // The copy holds the version of the card. An agent may have written another command into it.
-      if (testCommand(folder, command.name)?.fingerprint !== command.fingerprint) return without('command');
       signal.throwIfAborted();
+      const problem = endsLook(this.store, active.projectId, active.cardId);
+      if (problem) return without(problem);
+      if (stillApproved && !stillApproved()) return without('stopped');
+      // Check both sides. A card can change the copied script, or the user can change the project while copying.
+      if (testApproval(this.store, active.projectId, null).command?.fingerprint !== command.fingerprint ||
+          testCommand(folder, command.name)?.fingerprint !== command.fingerprint) return without('command');
       const { exitCode, output, timedOut } = await (this.services.run ?? runNpm)(folder, command.name, TIME, signal);
       return { state: exitCode === 0 && !timedOut ? 'passed' : 'failed', problem: null, timeout: timedOut, exitCode, output };
     }).catch(() => without('copy')).finally(() => clearInterval(watch));

@@ -10,7 +10,7 @@ import type { MemberResult, MemberResultAnswer } from '../../src/main/team-membe
 import { prepareTeamMemberBundle } from '../../src/main/team-member-bundle';
 import { TeamMemberDevice } from '../../src/main/team-member-device';
 import { OPEN_OVERLAP } from '../../src/main/open-project-files';
-import { TeamResultAdoption } from '../../src/main/team-result-adoption';
+import { RESULT_MOVED, TeamResultAdoption } from '../../src/main/team-result-adoption';
 import { seenPredecessorCode } from '../../src/main/team-predecessor-code';
 import type { TeamMemberRun } from '../../src/main/team-workspace';
 import type { TeamFinishedCard } from '../../src/shared/team-finished-card';
@@ -523,6 +523,20 @@ it('takes the work of a colleague into a project without a test only after a sep
   expect(look).toMatchObject({ test: null, blocker: null }); expect(look.others).toBeUndefined();
   await expect(f.adoption.adopt({ ...target, token: look.token, confirm: true })).rejects.toThrow('needs an explicit confirmation'); expect(f.head()).toBe(f.base);
   await f.adoption.adopt({ ...target, token: look.token, confirm: true, untested: true }); expect(f.head()).toBe(head);
+});
+
+it('invalidates the preview and the passed check when another test is selected', async () => {
+  const f = await team({ 'package.json': JSON.stringify({ scripts: { test: 'node -v', quality: 'node -v' } }) });
+  const { target } = await f.handOver({ 'new.txt': 'new\n' });
+  const { token } = await f.adoption.look(target);
+  expect((await f.adoption.test({ ...target, token })).state).toBe('passed');
+  await expect(f.adoption.setScript(target, '--version')).rejects.toThrow('script name');
+  await f.adoption.setScript(target, 'quality');
+  const current = await f.adoption.look(target);
+  expect(current.token).not.toBe(token);
+  expect(current.test).toMatchObject({ script: 'quality', state: 'open' });
+  await expect(f.adoption.test({ ...target, token })).rejects.toThrow(RESULT_MOVED);
+  await expect(f.adoption.adopt({ ...target, token: current.token, confirm: true })).rejects.toThrow('has to pass');
 });
 
 it('says when another script of the project could be its test', async () => {

@@ -116,6 +116,26 @@ describe('the test of a finished card', () => {
     expect(await latest()).toMatchObject({ state: 'none', problem: 'command' });
   });
 
+  it('respects approval withdrawn while preparing an automatic check', async () => {
+    await card.run(code);
+    const stillApproved = vi.fn(() => false);
+    await start({ wanted: () => true, stillApproved }); await over();
+    expect(stillApproved).toHaveBeenCalledOnce();
+    expect(runs).toEqual([]);
+    expect(await latest()).toMatchObject({ state: 'none', problem: 'stopped' });
+  });
+
+  it('rechecks the selected test after the work was read and before starting npm', async () => {
+    await card.run(code);
+    await start({ wanted: () => {
+      setIntegrationTestScript(card.store, { projectId: card.projectId, scriptName: 'lint' });
+      return true;
+    } });
+    await over();
+    expect(runs).toEqual([]);
+    expect(await latest()).toMatchObject({ state: 'none', problem: 'command' });
+  });
+
   it('refuses a command that is no longer the one that was shown', async () => {
     await card.run(code);
     const shown = fingerprint();

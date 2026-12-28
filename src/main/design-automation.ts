@@ -303,6 +303,7 @@ export class DesignAutomation {
     // An older test or review of this card is just ending. The place it frees brings this one back.
     const waits = (own: boolean) => { if (!own) stage.running = false; };
     if (stage.kind === 'test') void this.tests.start({ projectId, cardId, fingerprint: tests.command!.fingerprint, wanted: work => this.open.get(cardId) === stage && changesCode(work.files),
+      stillApproved: () => this.open.get(cardId) === stage && this.allowed(cardId, stage),
       ended: test => this.tested(cardId, stage, test) }).then(waits, drop);
     else if (stage.kind === 'test-review') void this.reviews.start({ projectId, cardId, kind: 'test', reviewer: testReviewer!, rules: settings.rules,
       wanted: (work, facts) => this.testsWanted(cardId, stage, work, facts), ended: id => this.testsRead(cardId, stage, id) }).then(waits, drop);

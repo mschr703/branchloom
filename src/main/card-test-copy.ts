@@ -9,6 +9,7 @@ import type { StudioStore } from './store';
 import { checkoutSize, requireFullCopy, reserveCopy } from './worktree-space';
 import { deviceRunCount } from './device-runs';
 import { copyGitIndex } from './git-index-copy';
+import { localGitEnvironment } from './worktree-inspection';
 import { copyPackages } from './state-copy';
 import { removeFolderLater } from './remove-folder';
 
@@ -20,7 +21,7 @@ const PREFIX = 'branchloom-card-test-', named = new RegExp(`^${PREFIX}(\\d+)-`),
 const clear = (folder: string) => rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 
 const git = async (cwd: string, args: string[], environment: Record<string, string> = {}) => (await execFileAsync('git', ['-c', 'core.fsmonitor=false', ...args], {
-  cwd, encoding: 'utf8', timeout: DEADLINE_MS, maxBuffer: 8 * 1024 * 1024, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...environment },
+  cwd, encoding: 'utf8', timeout: DEADLINE_MS, maxBuffer: 8 * 1024 * 1024, windowsHide: true, env: { ...localGitEnvironment(), ...environment },
 })).stdout.trim();
 
 function alive(pid: number): boolean {

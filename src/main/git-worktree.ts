@@ -13,6 +13,7 @@ import { remembered } from './remembered';
 import type { CardWorktree, StudioStore } from './store';
 import { applyFolderExtras, checkoutChoice, checkoutReceipt, standingExtras, withoutLinks } from './worktree-extras';
 import { createCheckout } from './worktree-space';
+import { localGitEnvironment } from './worktree-inspection';
 import { finishRemoval, folderIsBack, removedFolder } from './worktree-removal';
 
 function git(cwd: string, args: string[], timeout = 30_000): string {
@@ -22,7 +23,7 @@ function git(cwd: string, args: string[], timeout = 30_000): string {
     timeout,
     maxBuffer: 2 * 1024 * 1024,
     windowsHide: true,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+    env: localGitEnvironment(),
   });
   if (result.error || result.status !== 0) {
     const detail = String(result.stderr || result.error?.message || 'Git-Aufruf fehlgeschlagen').trim().slice(0, 500);
@@ -67,6 +68,8 @@ export function sameDirectory(first: string, second: string): boolean {
 }
 
 function verifyExisting(record: CardWorktree, project: Standing, expectedPath: string): Standing {
+  if (record.branch !== 'jarvis/card-' + record.cardId || !lstatSync(join(expectedPath, '..')).isDirectory() ||
+      !lstatSync(join(expectedPath, '..', '..')).isDirectory()) throw new Error('Der Worktree-Speicherort oder der Karten-Branch wurde geändert.');
   if (!existsSync(record.path) || lstatSync(record.path).isSymbolicLink() || !statSync(record.path).isDirectory()) throw new Error('Der gespeicherte Worktree fehlt oder wurde ersetzt. Keine Dateien wurden gelöscht.');
   if (!sameDirectory(record.sourceRoot, project.root) || !sameDirectory(record.path, expectedPath)) throw new Error('Der gespeicherte Worktree gehört nicht mehr zu diesem Projekt.');
   const folder = standingIn(record.path);
@@ -80,13 +83,20 @@ export function ensureCardWorktree(store: StudioStore, cardId: string): { path: 
   const card = store.card(cardId);
   const project = store.project(card.projectId);
   const standing = standingIn(project.path), sourceRoot = realpathSync(standing.root);
+  if (![project.id, card.id].every(id => /^[a-zA-Z0-9_-]+$/.test(id))) throw new Error('Ungültiger Worktree-Speicherort.');
   const parent = join(store.worktreeBase, project.id);
   if (within(sourceRoot, parent)) throw new Error('Der Worktree-Speicherort liegt im Projekt-Repository.');
-  mkdirSync(parent, { recursive: true });
+  // Never create a checkout (or even a project directory) through a redirected profile folder.
+  for (const dir of [store.worktreeBase, parent]) {
+    mkdirSync(dir, { recursive: true });
+    if (!lstatSync(dir).isDirectory()) throw new Error('Der Worktree-Speicherort wurde durch eine Verknüpfung ersetzt.');
+  }
   if (within(sourceRoot, realpathSync(parent))) throw new Error('Der Worktree-Speicherort verweist ins Projekt-Repository.');
   const path = join(parent, card.id);
   const branch = `jarvis/card-${card.id}`;
   const old = store.cardWorktree(card.id);
+  if (old && (old.projectId !== project.id || old.cardId !== card.id || old.branch !== branch || old.path !== path))
+    throw new Error('Der gespeicherte Worktree gehört nicht mehr zu dieser Karte.');
   const create = (kept = false) => {
     const choice = checkoutChoice(store, sourceRoot);
     const size = createCheckout({ ...choice, root: sourceRoot, path, branch, kept,
@@ -96,7 +106,7 @@ export function ensureCardWorktree(store: StudioStore, cardId: string): { path: 
   if (old && removedFolder(store, old) && finishRemoval(store, old) === 'removed') {
     if (!sameDirectory(old.sourceRoot, sourceRoot)) throw new Error('Der gespeicherte Worktree gehört nicht mehr zu diesem Projekt.');
     // Branchloom removed this folder and kept its branch. A branch deleted since then starts anew.
-    const kept = spawnSync('git', ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`], { cwd: sourceRoot, windowsHide: true }).status === 0;
+    const kept = spawnSync('git', ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`], { cwd: sourceRoot, env: localGitEnvironment(), windowsHide: true }).status === 0;
     create(kept);
     verifyExisting(old, standing, path);
     applyFolderExtras(store, { cardId, sourceRoot, path });
@@ -220,7 +230,7 @@ export function previewCardWorktreeCleanup(store: StudioStore, cardId: string): 
     .split('\0').some(file => file && !extras.copies.has(file));
   const ancestor = spawnSync('git', ['merge-base', '--is-ancestor', review.sourceHead, review.targetHead], {
     cwd: review.targetPath, timeout: 30_000, maxBuffer: 256 * 1024, windowsHide: true,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+    env: localGitEnvironment(),
   });
   if (ancestor.error || (ancestor.status !== 0 && ancestor.status !== 1)) throw new Error('Git konnte die Übernahme des Worktree-Commits nicht belegen.');
   const mergedIntoTarget = ancestor.status === 0;

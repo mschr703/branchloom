@@ -1,17 +1,18 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { delimiter, isAbsolute, join, posix } from 'node:path';
+import { join, posix, relative } from 'node:path';
 import type { ApproveCardScript, CardScriptsView, ReviewCardScript, RunningCardScript, ScriptFile, ScriptKind, ScriptReview, WaitingCard } from '../shared/card-scripts';
 import { cardBase, readSetting, repositoryOf, writeSetting, type Repository } from './git-defaults';
 import { letGoOnceStopped } from './stopped-output';
 import type { StudioStore } from './store';
-import { gitEnvironment, gitOptions } from './worktree-inspection';
+import { CHECK_BUDGET_MS, gitOptions, localGitEnvironment, verifiedCardWorktree } from './worktree-inspection';
+import { agentProbeEnvironment } from './agent-run-environment';
 
 const MAX_TEXT = 4_000, MAX_STEPS = 20, MAX_FILES = 20, MAX_FILE = 256 * 1024, MAX_OUTPUT = 4_000, LIMIT_MINUTES = 15;
 
 function git(cwd: string, ...args: string[]): string {
-  const result = spawnSync('git', [...gitOptions, ...args], { cwd, env: gitEnvironment(), encoding: 'utf8', timeout: 20_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true });
+  const result = spawnSync('git', [...gitOptions, ...args], { cwd, env: localGitEnvironment(), encoding: 'utf8', timeout: 20_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true });
   if (result.error || result.status !== 0) throw new Error('Git konnte die Dateien des Skripts nicht lesen.');
   return result.stdout;
 }
@@ -178,10 +179,7 @@ function endTree(child: ChildProcess): void {
   else try { process.kill(-child.pid, 'SIGKILL'); } catch { child.kill('SIGKILL'); }
 }
 function environment(): NodeJS.ProcessEnv {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(?:GIT_(?!SSH)|ELECTRON_|BRANCHLOOM_|JARVIS_)/i.test(key)));
-  // A program must come from the device, not from a file of the same name in the repository.
-  for (const key of Object.keys(env)) if (/^path$/i.test(key)) env[key] = env[key]!.split(delimiter).filter(isAbsolute).join(delimiter);
-  return { ...env, GIT_TERMINAL_PROMPT: '0', NoDefaultCurrentDirectoryInExePath: '1' };
+  return { ...agentProbeEnvironment('custom'), GIT_TERMINAL_PROMPT: '0', NoDefaultCurrentDirectoryInExePath: '1' };
 }
 function start(step: string, cwd: string): ChildProcess {
   const options = { cwd, env: environment(), stdio: ['ignore', 'pipe', 'pipe'] as ['ignore', 'pipe', 'pipe'], windowsHide: true };
@@ -189,7 +187,7 @@ function start(step: string, cwd: string): ChildProcess {
   return spawn(join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'cmd.exe'), ['/d', '/s', '/c', `"${step}"`], { ...options, windowsVerbatimArguments: true });
 }
 
-async function runSteps(cardId: string, kind: ScriptKind, steps: string[], cwd: string): Promise<void> {
+async function runSteps(cardId: string, kind: ScriptKind, steps: string[], check: () => Promise<string>): Promise<void> {
   if (running.has(cardId)) throw new Error('Für diese Karte läuft schon ein Skript.');
   let ended: Ending | null = null, child: ChildProcess | null = null, release = () => { /* Nothing runs yet. */ };
   const end = (why: Ending) => { ended ??= why; if (child) endTree(child); release(); }, now = { kind, step: steps[0]! };
@@ -197,6 +195,9 @@ async function runSteps(cardId: string, kind: ScriptKind, steps: string[], cwd: 
   const limit = setTimeout(() => end('late'), LIMIT_MINUTES * 60_000);
   try {
     for (const step of steps) {
+      // The previous command can change the next script, branch or folder. Recheck before every spawn.
+      const cwd = await check();
+      if (ended) throw new Error('Das Skript wurde vor dem nächsten Befehl beendet.');
       let output = '';
       now.step = step;
       const code = await new Promise<number | null>(resolve => {
@@ -218,13 +219,23 @@ async function runSteps(cardId: string, kind: ScriptKind, steps: string[], cwd: 
 export async function runCardScript(store: StudioStore, cardId: string, kind: ScriptKind): Promise<void> {
   const { projectId } = store.card(cardId), project = store.project(projectId), repository = repositoryOf(project.path), script = saved(store, repository.id)[kind], record = store.cardWorktree(cardId);
   if (!script || !record || record.projectId !== projectId) return;
-  const files = changedFiles(store, projectId, repository, kind, script, cardId);
-  if (files.length) {
-    writeSetting(store, waitingKey(cardId), kind);
-    throw new Error(`Das ${kind === 'prepare' ? 'Vorbereitungsskript' : 'Stoppskript'} wurde nicht gestartet. ${files.join(', ')} ist in dieser Karte anders als in der freigegebenen Fassung. Prüfe sie in den Git-Vorgaben des Projekts.`);
-  }
-  store.db.prepare('DELETE FROM settings WHERE key=?').run(waitingKey(cardId));
-  await runSteps(cardId, kind, stepsOf(script.text), join(record.path, prefixOf(project.path)));
+  await runSteps(cardId, kind, stepsOf(script.text), async () => {
+    await verifiedCardWorktree(store, record, repository.root, repository.commonDir, Date.now() + CHECK_BUDGET_MS);
+    const approved = saved(store, repository.id)[kind];
+    if (!approved || approved.text !== script.text ||
+        store.project(projectId).path !== project.path || store.cardWorktree(cardId)?.path !== record.path)
+      throw new Error('Die Skriptfreigabe oder der Arbeitsordner hat sich geändert. Prüfe die Git-Vorgaben des Projekts.');
+    sameRepository(store, { projectId, repositoryId: repository.id });
+    const cwd = join(realpathSync.native(record.path), prefixOf(project.path));
+    if (relative(cwd, realpathSync.native(cwd))) throw new Error('Der Arbeitsordner verweist auf einen anderen Ordner.');
+    const files = changedFiles(store, projectId, repository, kind, approved, cardId);
+    if (files.length) {
+      writeSetting(store, waitingKey(cardId), kind);
+      throw new Error(`Das ${kind === 'prepare' ? 'Vorbereitungsskript' : 'Stoppskript'} wurde nicht gestartet. ${files.join(', ')} ist in dieser Karte anders als in der freigegebenen Fassung. Prüfe sie in den Git-Vorgaben des Projekts.`);
+    }
+    store.db.prepare('DELETE FROM settings WHERE key=?').run(waitingKey(cardId));
+    return cwd;
+  });
 }
 export const runStopScript = (store: StudioStore, cardId: string) => runCardScript(store, cardId, 'stop');
 

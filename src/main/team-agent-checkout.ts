@@ -1,6 +1,7 @@
 import type { TransferGit } from '../shared/team-plan-transfer';
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
+import { agentProbeEnvironment } from './agent-run-environment';
 import { lstat, mkdir, mkdtemp, readFile, realpath, rename, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { emptyTeamCommit, emptyTeamCommitBody } from './team-agent-seed';
@@ -12,7 +13,7 @@ const setupError = 'Die lokale Arbeitskopie konnte nicht eingerichtet werden. Bi
 class CheckoutError extends Error {}
 
 function git(directory: string, args: string[], failure = setupError, input = ''): Promise<string> {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
+  const env = agentProbeEnvironment('custom');
   return new Promise((accept, reject) => {
     const child = execFile('git', ['-C', directory, '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=' + emptyConfig,
       '-c', 'core.logAllRefUpdates=false', ...args], {

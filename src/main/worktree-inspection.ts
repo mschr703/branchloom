@@ -3,17 +3,21 @@ import { lstat, readFile, realpath, stat } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import type { Session } from '../shared/types';
 import type { CardWorktree, StudioStore } from './store';
+import { agentProbeEnvironment } from './agent-run-environment';
 
 const MAX_PATHS = 5_000;
 const MAX_OUTPUT = 2 * 1024 * 1024;
 export const CHECK_BUDGET_MS = 20_000;
 
 // An inherited Git checkout, alternate index or injected config must never retarget a card.
-export function gitEnvironment() {
-  const clean = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
+export function gitEnvironment(source: NodeJS.ProcessEnv = process.env) {
+  const clean = Object.fromEntries(Object.entries(source).filter(([key]) => !/^GIT_/i.test(key)));
   return { ...clean, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1',
     GIT_ALLOW_PROTOCOL: '', GIT_NO_REPLACE_OBJECTS: '1' };
 }
+
+/** Local checkout and test operations need no provider credentials or parent process flags. */
+export const localGitEnvironment = () => gitEnvironment(agentProbeEnvironment('custom'));
 
 export const gitOptions = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null',
   '-c', 'submodule.recurse=false', '-c', 'maintenance.auto=false', '-c', 'gc.auto=0',
@@ -29,7 +33,7 @@ export function git(cwd: string, args: string[], deadline: number, maxBuffer = M
       timeout: Math.min(4_000, remaining),
       maxBuffer,
       windowsHide: true,
-      env: gitEnvironment(),
+      env: localGitEnvironment(),
     }, (error, stdout, stderr) => {
       if (error || (args[0] === 'status' && stderr.trim())) { reject(new Error('Git-Status konnte nicht vollständig gelesen werden.')); return; }
       if (stdout.includes('\uFFFD')) { reject(new Error('Git-Pfadkodierung ist nicht eindeutig.')); return; }
