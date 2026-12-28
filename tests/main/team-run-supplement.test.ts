@@ -25,8 +25,9 @@ import * as profiles from '../../src/main/visual-review-cli';
 
 async function fixture(enabled = true) {
   const dataDirectory = mkdtempSync(join(tmpdir(), 'branchloom-change-'));
-  const store = new StudioStore(join(dataDirectory, 'team.sqlite'));
-  const server = new TeamCoordinatorHttp(store, undefined, Date.now, undefined, null, true);
+  const database = join(dataDirectory, 'team.sqlite');
+  let store = new StudioStore(database);
+  let server = new TeamCoordinatorHttp(store, undefined, Date.now, undefined, null, true);
   const bridge = new TeamAgentBridge();
   onTestFinished(async () => {
     bridge.close(); await server.close(); store.close();
@@ -37,7 +38,14 @@ async function fixture(enabled = true) {
   const credential = readFileSync(credentialFile, 'utf8').trim();
   const scope = { workspaceId, projectId };
   const ownerId = authenticateTeamMember(store.db, credential).id;
-  const coordinatorUrl = await server.start();
+  let coordinatorUrl = await server.start();
+  async function restart() {
+    await server.close();
+    store.close();
+    store = new StudioStore(database);
+    server = new TeamCoordinatorHttp(store, undefined, Date.now, undefined, null, true);
+    coordinatorUrl = await server.start();
+  }
   const client = (memberId: string, token: string) => new TeamRemoteClient({
     get: async () => ({ workspaceId, memberId, credential: token, coordinatorUrl }),
   } as unknown as TeamConnectionStore, {} as TeamJoinAttemptStore);
@@ -75,7 +83,7 @@ async function fixture(enabled = true) {
     await worker.remote.reportMemberRun({ ...report, state: 'running' });
     return exchange;
   };
-  return { store, dataDirectory, columnId, server, scope, credential, bridge, owner, worker, peer, channels, target,
+  return { get store() { return store; }, dataDirectory, columnId, restart, scope, credential, bridge, owner, worker, peer, channels, target,
     manager, offer, release, status, finish, start, report, nextGate };
 }
 
@@ -228,6 +236,49 @@ it('does not disclose or grant the channel to a peer, a replaced client or an or
   await f.channels.member(f.worker.remote, { ...f.release, action: 'decline' });
   await expect(f.channels.member(f.worker.remote, f.release)).rejects.toThrow();
   expect((await f.status()).state).toBe('declined');
+});
+
+it('rejects the exact fetched receipt after access is removed and restored, including after a coordinator restart', async () => {
+  const f = await fixture();
+  const exchange = await f.start();
+  await f.owner.teamRunSupplement(f.offer);
+  await f.channels.member(f.worker.remote, f.release);
+  const fetched = await exchange();
+  if (!('request' in fetched) || !fetched.request) throw Error('Expected the released request');
+  const { requestId, receipt } = fetched.request;
+  const reply = { requestId, receipt, outcome: 'considered' as const, text: 'I checked the required fields.' };
+  const before = await f.status();
+  expect(before).toMatchObject({ state: 'fetched', fetchedAt: expect.any(String), reply: null });
+  setTeamProjectAccess(f.store.db, f.credential, f.scope.projectId, f.worker.id, 'read');
+  setTeamProjectAccess(f.store.db, f.credential, f.scope.projectId, f.worker.id, 'edit');
+  const rejected = async () => {
+    await expect(exchange(reply)).rejects.toThrow();
+    expect(await f.status()).toMatchObject({ state: 'expired', fetchedAt: before.fetchedAt, reply: null, review: null });
+    expect(needsSupplementReview(f.store.db, f.target.runId)).toBe(true);
+    expect(f.nextGate().canStart).toBe(false);
+  };
+  await rejected();
+  await f.restart();
+  await rejected();
+});
+
+it('cannot recreate the worker channel from its last receipt after a worker restart', async () => {
+  const f = await fixture();
+  const exchange = await f.start();
+  await f.owner.teamRunSupplement(f.offer);
+  await f.channels.member(f.worker.remote, f.release);
+  const fetched = await exchange();
+  if (!('request' in fetched) || !fetched.request) throw Error('Expected the released request');
+  const { requestId, receipt } = fetched.request;
+  const reply = { requestId, receipt, outcome: 'considered' as const, text: 'Checked the label.' };
+  f.channels.close(f.target.runId);
+  await expect(exchange(reply)).rejects.toThrow();
+  const replacement = newSupplementProof();
+  await expect(new RunSupplementChannels().register(f.target, f.report.deviceId, replacement.proof,
+    command => f.worker.remote.teamRunSupplementWorker(command), async () => {})).rejects.toThrow();
+  await expect(f.worker.remote.teamRunSupplementWorker({ ...f.target, ...reply, action: 'reply',
+    deviceId: f.report.deviceId, proof: replacement.proof })).rejects.toThrow();
+  expect(await f.status()).toMatchObject({ state: 'fetched', reply: null, review: null });
 });
 
 it.each(['rights','end','backup','withdraw','deadline','pause','stale','stop'] as const)('does not deliver after %s or make an exit code a review', async mode => {
