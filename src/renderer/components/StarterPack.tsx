@@ -20,6 +20,7 @@ import { licenseName } from './SkillReview';
 import { skillLibraryCopy } from './skill-library-copy';
 import { taskText } from './idea-task-language';
 import { RobloxSetup } from './RobloxSetup';
+import { ProjectGitSetup } from './ProjectGitSetup';
 import './starter-pack.css';
 
 interface Props {
@@ -147,11 +148,13 @@ function StarterDialog({ scope, shared, onOpen, onChanged, onExtensions, onPlanW
         {rest && <section><h3>{t('Erste Karten')}</h3>{rest}</section>}
         <div role="group" aria-labelledby={id + 'kind'}><h3 id={id + 'kind'}>{t('Was baust du?')}</h3>
           <div className="starter-kinds">{STARTER_KINDS.map(kind => { const { icon: Icon, name, text } = kinds[kind];
-            return <button key={kind} type="button" onClick={() => choose(kind)}><Icon size={20} strokeWidth={1.7} aria-hidden /><strong>{t(name)}</strong><span>{t(text)}</span></button>; })}</div></div>
+            return <button key={kind} type="button" disabled={busy} onClick={() => choose(kind)}><Icon size={20} strokeWidth={1.7} aria-hidden /><strong>{t(name)}</strong><span>{t(text)}</span></button>; })}</div></div>
         <p>{t('Du bekommst passende Karten, Regeln, Einstellungen und Skills vorgeschlagen. Nichts davon gilt, bevor du es übernimmst.')}</p>
+        {!team && typeof window.studio.projectGitSetup === 'function' && <ProjectGitSetup key={projectId} projectId={projectId}
+          language={t.language} disabled={busy} onSaving={setBusy} onChanged={() => void load()} />}
       </div>
       <footer>
-        <button type="button" className="text-button" onClick={close}>{t('Ohne Startpaket weiter')}</button>
+        <button type="button" className="text-button" onClick={close} disabled={busy}>{t('Ohne Startpaket weiter')}</button>
       </footer>
     </> : place ? <Suggestions {...{ scope, shared, draft, change, place, studio, busy, failed, settle, told, rest, t }} onPlanWithManager={onPlanWithManager && (goal => {
       if (!onPlanWithManager(goal)) return false;

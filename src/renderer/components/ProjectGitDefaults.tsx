@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { CloudDownload, GitBranch, GitPullRequest } from 'lucide-react';
 import { FETCH_MINUTES, type GitDefaults, type GitDefaultsView, type GitFetchProblem } from '../../shared/git-defaults';
+import type { ProjectGitLocation } from '../../shared/project-git-setup';
 import { languageLocale, type LanguagePreference } from '../language';
 import { shownFailure } from '../phrase-book';
 import { gitDefaultsText, messageOf } from './git-defaults-language';
@@ -8,6 +9,7 @@ import { GitUploadSwitch } from './GitUpload';
 import { ProjectCardFolders } from './ProjectCardFolders';
 import { ProjectCardScripts } from './ProjectCardScripts';
 import { ProjectFolderExtras } from './ProjectFolderExtras';
+import { ProjectGitSetup } from './ProjectGitSetup';
 import { SettingGroup, SettingRow, SettingSaved, SettingSelect, SettingSwitch } from './SettingRows';
 import './project-git-defaults.css';
 
@@ -18,6 +20,9 @@ type Part = 'cards' | 'commits' | 'pullRequests' | 'cleanup';
 export function ProjectGitDefaults({ projectId, language = 'de' }: { projectId: string; language?: LanguagePreference }) {
   const t = gitDefaultsText(language);
   const [view, setView] = useState<GitDefaultsView | null>(null);
+  const [location, setLocation] = useState<ProjectGitLocation>();
+  const setup = typeof window.studio.projectGitSetup === 'function';
+  const ready = !setup || location?.status === 'connected' || location?.status === 'team';
   const [busy, setBusy] = useState<'save' | 'fetch' | null>(null);
   const [saved, setSaved] = useState<Part | null>(null);
   const [error, setError] = useState('');
@@ -25,17 +30,21 @@ export function ProjectGitDefaults({ projectId, language = 'de' }: { projectId: 
   const autoFetch = view?.defaults.autoFetch ?? false;
 
   useEffect(() => {
+    setView(null); setError(''); setSaved(null);
+    if (!ready) return;
+    let active = true;
     open.current = true;
-    void window.studio.gitDefaults(projectId).then(next => { if (open.current) setView(next); }, reason => { if (open.current) setError(messageOf(reason)); });
-    return () => { open.current = false; };
-  }, [projectId]);
+    void window.studio.gitDefaults(projectId).then(next => { if (active) setView(next); }, reason => { if (active) setError(messageOf(reason)); });
+    return () => { active = false; open.current = false; };
+  }, [projectId, location, ready]);
 
   // Automatic fetches happen without this page. Only then can something change by itself.
   useEffect(() => {
     if (!autoFetch || busy) return;
-    const timer = setInterval(() => void window.studio.gitDefaults(projectId).then(next => { if (open.current) setView(next); }, () => undefined), 30_000);
-    return () => clearInterval(timer);
-  }, [projectId, autoFetch, busy]);
+    let active = true;
+    const timer = setInterval(() => void window.studio.gitDefaults(projectId).then(next => { if (active) setView(next); }, () => undefined), 30_000);
+    return () => { active = false; clearInterval(timer); };
+  }, [projectId, autoFetch, busy, location]);
 
   async function run(kind: 'save' | 'fetch', part: Part, action: () => Promise<GitDefaultsView>) {
     if (busy) return;
@@ -61,8 +70,9 @@ export function ProjectGitDefaults({ projectId, language = 'de' }: { projectId: 
   const defaults = view?.defaults, fetch = view?.fetch;
   const missing = view?.baseMissing ? defaults!.baseRef!.replace(/^refs\/(?:heads|remotes)\//, '') : null;
   return <section className="project-git-defaults" aria-label={t('title')} aria-busy={busy !== null || undefined}>
+    {setup && <ProjectGitSetup key={projectId} projectId={projectId} language={language} disabled={busy !== null} onRead={setLocation} />}
     {error ? <p className="inline-error" role="alert">{shownFailure(language, error)}</p> : null}
-    {!view && !error ? <p>{t('loading')}</p> : null}
+    {ready && !view && !error ? <p>{t('loading')}</p> : null}
     {view && defaults && fetch ? <>
       <SettingGroup icon={GitBranch} title={t('cards')} action={status('cards')}>
         <SettingRow label={<label htmlFor={`git-base-${projectId}`}>{t('base')}</label>} hint={<span id={`git-base-hint-${projectId}`}>{t('baseHint')}</span>}>

@@ -186,6 +186,7 @@ import { recoverWindow } from './window-recovery';
 import { createEventNotices } from './event-notice-app';
 import { ensureCardWorktree, previewCardWorktreeCleanup, reviewCardWorktree, verifiedCardWorktreePath } from './git-worktree';
 import { gitDefaults, saveGitDefaults, startsInOwnFolder } from './git-defaults';
+import { projectGitSetup } from './project-git-setup';
 import { checkoutChoice, folderExtras, previewFolderExtra, saveFolderExtras } from './worktree-extras';
 import { cardPullRequest, linkCardPullRequest, pullRequestUrl, readCardPullRequest } from './card-pull-request';
 import { cardFolders, FolderCleanupSchedule, removeCardFolder } from './worktree-removal';
@@ -1598,11 +1599,13 @@ function installIpc(): void {
   bind('cardComponentVariantScreenshot', (input: Parameters<StudioAPI['cardComponentVariantScreenshot']>[0]) => cardComponentVariantScreenshot(db, input));
   bind('usageSessions', (input: Parameters<StudioAPI['usageSessions']>[0]) => db.usageSessions(input));
   bind('createProject', (input: { name: string; path: string }) => db.createProject(input));
-  bind('chooseProjectFolder', async () => {
+  const chooseProjectFolder = async () => {
     if (!window || window.isDestroyed()) throw new Error('Das Projektfenster ist nicht verfügbar.');
     const choice = await dialog.showOpenDialog(window, { title: 'Vorhandenen Codeordner auswählen', properties: ['openDirectory'] });
     return choice.canceled ? null : choice.filePaths[0] ?? null;
-  });
+  };
+  bind('chooseProjectFolder', chooseProjectFolder);
+  bind('projectGitSetup', projectGitSetup(db, chooseProjectFolder));
   const copyFilters = [{ name: 'Branchloom · JSON', extensions: ['json'] }];
   bind('saveTeamPlanCopy', async (input: Parameters<StudioAPI['saveTeamPlanCopy']>[0]) => {
     const parent = window;

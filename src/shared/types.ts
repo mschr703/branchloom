@@ -681,6 +681,7 @@ export interface StudioAPI {
   cardComponentVariantScreenshot(input: { cardId: string; variantId: string }): Promise<string>;
   createProject(input: { name: string; path: string }): Promise<Project>;
   chooseProjectFolder(): Promise<string | null>;
+  projectGitSetup(input: import('./project-git-setup').ProjectGitSetupCall): Promise<import('./project-git-setup').ProjectGitSetupResult>;
   saveTeamPlanCopy(input: import('./team-plan-snapshot').TeamPlanSnapshotTarget):
     Promise<{ cards: number; nodes: number; omissions: import('./team-plan-snapshot').TeamPlanOmission[] } | null>;
   openTeamPlanCopy(): Promise<import('./team-plan-snapshot').TeamPlanSnapshot | null>;

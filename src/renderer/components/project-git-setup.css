@@ -1,0 +1,22 @@
+.project-git-setup {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 18px 0;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.starter-body .project-git-setup { padding-bottom: 0; border-top: 1px solid var(--border); }
+.project-git-setup h3 { margin: 0; font-size: 15px; font-weight: 640; scroll-margin-block-start: 68px; }
+.project-git-defaults:has(.project-git-setup[data-preview]) > :not(.project-git-setup) { display: none; }
+.project-git-setup p { margin: 0; color: var(--muted); }
+.project-git-setup bdi { color: var(--text); user-select: text; }
+.project-git-setup p bdi { display: block; }
+.project-git-setup [role='alert'] { color: var(--danger); }
+.project-git-setup > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.project-git-setup button { max-width: 100%; height: auto; white-space: normal; }
+.project-git-setup summary { width: fit-content; padding: 2px 0; cursor: pointer; }
+.project-git-setup summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.project-git-setup details ul { max-height: 150px; overflow: auto; margin: 0; padding: 4px 0 4px 18px; list-style: none; }

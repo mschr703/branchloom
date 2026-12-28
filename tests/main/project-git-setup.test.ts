@@ -1,0 +1,244 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { projectGitSetup } from '../../src/main/project-git-setup';
+import { localSnapshot } from '../../src/main/project-git-snapshot';
+import { npmScriptApprovalHash, setIntegrationTestScript } from '../../src/main/integration-evidence';
+import { saveDevEnvironmentProfile } from '../../src/main/dev-environment';
+import { projectCodexWorkflowAccess, setProjectCodexWorkflowAccess } from '../../src/main/project-agent-rights';
+import { gitDefaults } from '../../src/main/git-defaults';
+import { StudioStore } from '../../src/main/store';
+import type { ProjectGitSetupResult } from '../../src/shared/project-git-setup';
+
+let home: string, path: string, projectId: string, store: StudioStore, setup: ReturnType<typeof projectGitSetup>;
+const choose = vi.fn<() => Promise<string | null>>();
+const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, windowsHide: true, encoding: 'utf8' }).trim();
+const read = () => setup({ projectId, action: 'read' });
+const preview = () => setup({ projectId, action: 'preview' });
+const pick = (folder: string | null) => {
+  choose.mockResolvedValueOnce(folder);
+  return setup({ projectId, action: 'choose' });
+};
+function apply(plan: ProjectGitSetupResult) {
+  if (!('preview' in plan) || !plan.preview) throw Error(JSON.stringify(plan));
+  return setup({ projectId, action: 'apply', token: plan.preview.token });
+}
+function repository(name: string) {
+  const folder = join(home, name);
+  mkdirSync(folder);
+  git(folder, 'init', '-q', '--template=', '-b', 'trunk');
+  return folder;
+}
+
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), 'branchloom-git-setup-'));
+  path = join(home, 'start');
+  mkdirSync(path);
+  store = new StudioStore(join(home, 'local.sqlite'));
+  projectId = store.createProject({ name: 'Board', path }).id;
+  setup = projectGitSetup(store, choose);
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  store.close();
+  rmSync(home, { recursive: true, force: true, maxRetries: 3 });
+});
+
+describe('local project Git setup', () => {
+  it('previews without writing, cancels and creates one empty main commit with no remote', async () => {
+    expect(await read()).toMatchObject({ status: 'plain', path });
+    const first = await preview();
+    expect(first).toMatchObject({ preview: { kind: 'create', included: [], excluded: [] } });
+    expect(readdirSync(path)).toEqual([]);
+    await read();
+    expect(await apply(first)).toEqual({ problem: 'changed' });
+    expect(readdirSync(path)).toEqual([]);
+    const plan = await preview();
+    expect(await apply(plan)).toMatchObject({ status: 'connected', root: path });
+    expect(git(path, 'rev-list', '--count', 'HEAD')).toBe('1');
+    expect(git(path, 'ls-files')).toBe('');
+    expect(git(path, 'remote')).toBe('');
+    expect(gitDefaults(store, projectId).checkedOut).toBe('main');
+    expect(await apply(plan)).toEqual({ problem: 'changed' });
+    expect(await preview()).toEqual({ problem: 'changed' });
+  });
+
+  it('imports only reviewed bytes, preserves user files and respects project ignore rules', async () => {
+    mkdirSync(join(path, 'src'));
+    mkdirSync(join(path, 'node_modules'));
+    const contents = 'erste Zeile\r\nzweite Zeile';
+    writeFileSync(join(path, 'src', 'Grüße 1.txt'), contents);
+    writeFileSync(join(path, '.gitignore'), 'src/local.*\n');
+    writeFileSync(join(path, 'src', 'local.txt'), 'private');
+    writeFileSync(join(path, '.env.local'), 'private');
+    writeFileSync(join(path, 'key.txt'), ['-----BEGIN', 'PRIVATE', 'KEY-----'].join(' '));
+    writeFileSync(join(path, 'asset.bin'), Buffer.from([1, 0, 2]));
+    const plan = await preview();
+    expect(plan).toMatchObject({ preview: { included: ['.gitignore', 'src/Grüße 1.txt'],
+      excluded: expect.arrayContaining(['src/local.txt', '.env.local', 'node_modules/', 'asset.bin', 'key.txt']) } });
+    expect(existsSync(join(path, '.git'))).toBe(false);
+    expect(await apply(plan)).toMatchObject({ status: 'connected' });
+    expect(git(path, 'show', 'HEAD:src/Grüße 1.txt')).toBe(contents);
+    expect(git(path, 'status', '--porcelain')).toBe('');
+    expect(git(path, '-c', 'core.quotePath=false', 'ls-files')).toBe('.gitignore\nsrc/Grüße 1.txt');
+    expect(readFileSync(join(path, '.gitignore'), 'utf8')).toBe('src/local.*\n');
+    expect(readFileSync(join(path, '.env.local'), 'utf8')).toBe('private');
+  });
+
+  it('rejects equal-size edits, new repositories and unreadable folders without partial setup', async () => {
+    writeFileSync(join(path, 'a'), 'one');
+    const before = await preview();
+    writeFileSync(join(path, 'a'), 'two');
+    expect(await apply(before)).toEqual({ problem: 'changed' });
+    expect(readdirSync(path)).toEqual(['a']);
+    const second = await preview();
+    writeFileSync(join(path, '.git'), 'broken checkout');
+    expect(await apply(second)).toEqual({ problem: 'changed' });
+    expect(readFileSync(join(path, '.git'), 'utf8')).toBe('broken checkout');
+    expect(await read()).toMatchObject({ status: 'unavailable' });
+    renameSync(path, path + '-gone');
+    expect(await read()).toMatchObject({ status: 'unavailable' });
+  });
+
+  it('recognises subfolders and connects only the chosen folder to the same board, with a way back', async () => {
+    const repo = repository('existing'), child = join(repo, 'src');
+    mkdirSync(child);
+    writeFileSync(join(child, 'untracked.txt'), 'unchanged');
+    const before = git(repo, 'status', '--porcelain');
+    expect(await pick(null)).toMatchObject({ status: 'plain' });
+    expect(await pick(path)).toEqual({ problem: 'notRepo' });
+    const choice = await pick(child);
+    expect(choice).toMatchObject({ path, preview: { kind: 'connect', path: child, root: repo } });
+    expect(store.project(projectId).path).toBe(path);
+    expect(await apply(choice)).toMatchObject({ status: 'connected', path: child, root: repo, previous: path });
+    expect(store.projects()).toMatchObject([{ id: projectId, path: child, name: 'Board' }]);
+    expect(git(repo, 'status', '--porcelain')).toBe(before);
+    expect(gitDefaults(store, projectId).checkedOut).toBe('trunk');
+    expect(existsSync(join(child, '.git'))).toBe(false);
+    const restore = await projectGitSetup(store, choose)({ projectId, action: 'read' });
+    expect(restore).toMatchObject({ previous: path });
+    expect(await apply(await setup({ projectId, action: 'restore' }))).toMatchObject({ status: 'plain', path });
+  });
+
+  it('never guesses between nested projects, reuses occupied paths or accepts a replaced selection', async () => {
+    const one = repository(join('start', 'one')), two = repository(join('start', 'two'));
+    expect(await preview()).toEqual({ problem: 'nested' });
+    expect(existsSync(join(path, '.git'))).toBe(false);
+    store.createProject({ name: 'First', path: one });
+    expect(await pick(one)).toEqual({ problem: 'inUse' });
+    const plan = await pick(two);
+    renameSync(two, two + '-old');
+    repository(join('start', 'two'));
+    expect(await apply(plan)).toEqual({ problem: 'changed' });
+    expect(store.project(projectId).path).toBe(path);
+  });
+
+  it('never carries full access or automatic starts over to another folder, including during restore', async () => {
+    const repo = repository('other'), plan = await pick(repo);
+    setProjectCodexWorkflowAccess(store, { projectId, mode: 'full', acknowledgeFullAccess: true });
+    expect(await apply(plan)).toEqual({ problem: 'fullAccess' });
+    expect(await pick(repo)).toEqual({ problem: 'fullAccess' });
+    expect(projectCodexWorkflowAccess(store, projectId).mode).toBe('full');
+    expect(store.project(projectId).path).toBe(path);
+    setProjectCodexWorkflowAccess(store, { projectId, mode: 'workspace' });
+    const later = await pick(repo);
+    const automatic = store.db.prepare('UPDATE columns SET auto_start=? WHERE project_id=?');
+    automatic.run(1, projectId);
+    expect(await apply(later)).toEqual({ problem: 'autoStart' });
+    automatic.run(0, projectId);
+    store.setQueueAutoResumeAfterRestart({ projectId, enabled: true });
+    expect(await pick(repo)).toEqual({ problem: 'autoQueue' });
+    store.setQueueAutoResumeAfterRestart({ projectId, enabled: false });
+    store.db.prepare('UPDATE project_queues SET auto_integrate_unreviewed=1 WHERE project_id=?').run(projectId);
+    expect(await pick(repo)).toEqual({ problem: 'autoIntegrate' });
+    store.db.prepare('UPDATE project_queues SET auto_integrate_unreviewed=0 WHERE project_id=?').run(projectId);
+    expect(await apply(await pick(repo))).toMatchObject({ status: 'connected', path: repo });
+    const back = await setup({ projectId, action: 'restore' });
+    store.setQueueAutoResumeIdle({ projectId, enabled: true });
+    expect(await apply(back)).toEqual({ problem: 'autoQueue' });
+    expect(store.project(projectId).path).toBe(repo);
+  });
+
+  it('blocks card tests and page previews even when the new folder uses the exact same command', async () => {
+    const repo = repository('other');
+    for (const dir of [path, repo]) {
+      writeFileSync(join(dir, 'package.json'), JSON.stringify({ scripts: { verify: 'node verify.js' } }));
+      writeFileSync(join(dir, 'verify.js'), dir === repo ? '// other code' : '// approved code');
+    }
+    setIntegrationTestScript(store, { projectId, scriptName: 'verify' });
+    const tests = npmScriptApprovalHash(path, 'verify');
+    expect(npmScriptApprovalHash(repo, 'verify')).toBe(tests);
+    const pages = saveDevEnvironmentProfile(store, { projectId, executable: 'node',
+      args: ['server.js', '--host', '127.0.0.1', '--port', '{port}'], healthPath: '/', healthMarker: 'Ready' }).fingerprint;
+    const save = (tests: string | null, pages: string | null) => store.db.prepare('INSERT OR REPLACE INTO project_design_checks (project_id, revision, settings_json) VALUES (?, 1, ?)')
+      .run(projectId, JSON.stringify({ tests, pages }));
+    save(null, null);
+    const first = await pick(repo);
+    save(tests, null);
+    expect(await apply(first)).toEqual({ problem: 'cardTests' });
+    expect(await pick(repo)).toEqual({ problem: 'cardTests' });
+    save('off', null);
+    const second = await pick(repo);
+    save('off', pages);
+    expect(await apply(second)).toEqual({ problem: 'cardPreview' });
+    expect(await pick(repo)).toEqual({ problem: 'cardPreview' });
+    expect(store.project(projectId).path).toBe(path);
+    save('off', null);
+    expect(await apply(await pick(repo))).toMatchObject({ status: 'connected', path: repo });
+  });
+
+  it('checks queue tests, saved hashes, browser checks and preapproved steps at selection and commit', async () => {
+    const repo = repository('other');
+    writeFileSync(join(path, 'package.json'), JSON.stringify({ scripts: { verify: 'node verify.js' } }));
+    setIntegrationTestScript(store, { projectId, scriptName: 'verify' });
+    saveDevEnvironmentProfile(store, { projectId, executable: 'node',
+      args: ['server.js', '--host', '127.0.0.1', '--port', '{port}'], healthPath: '/', healthMarker: 'Ready' });
+    const enable = { projectId, enabled: true, confirm: true }, disable = { ...enable, enabled: false };
+    const testPlan = await pick(repo);
+    store.setQueueAutoTest(enable);
+    expect(await apply(testPlan)).toEqual({ problem: 'queueTests' });
+    store.db.prepare('UPDATE project_queues SET auto_test=0 WHERE project_id=?').run(projectId);
+    expect(await pick(repo)).toEqual({ problem: 'queueTests' });
+    store.setQueueAutoTest(disable);
+    const qaPlan = await pick(repo);
+    store.setQueueAutoTest(enable);
+    store.setQueueAutoQa(enable);
+    expect(await apply(qaPlan)).toEqual({ problem: 'queuePreview' });
+    expect(await pick(repo)).toEqual({ problem: 'queuePreview' });
+    store.setQueueAutoQa(disable);
+    store.setQueueAutoTest(disable);
+    const stepsPlan = await pick(repo);
+    store.setQueueAutoApproveRouteSteps(enable);
+    expect(await apply(stepsPlan)).toEqual({ problem: 'queueSteps' });
+    expect(await pick(repo)).toEqual({ problem: 'queueSteps' });
+    expect(store.project(projectId).path).toBe(path);
+    store.setQueueAutoApproveRouteSteps(disable);
+    expect(await apply(await pick(repo))).toMatchObject({ status: 'connected', path: repo });
+  });
+
+  it.each(['scratch', 'metadata'])('never publishes or cleans a substituted %s directory', async which => {
+    const { digest } = await localSnapshot(path);
+    let foreign = '';
+    await expect(localSnapshot(path, { digest, check() {
+      const scratch = join(path, readdirSync(path).find(name => name.startsWith('.branchloom-git-'))!);
+      const metadata = join(scratch, '.git');
+      renameSync(which === 'scratch' ? scratch : metadata, join(home, 'original'));
+      mkdirSync(metadata, { recursive: true });
+      foreign = join(metadata, 'foreign.txt');
+      writeFileSync(foreign, 'untouched');
+    } })).rejects.toMatchObject({ problem: 'changed' });
+    expect(existsSync(join(path, '.git'))).toBe(false);
+    expect(readFileSync(foreign, 'utf8')).toBe('untouched');
+  });
+
+  it('blocks a stale preview during ongoing work and distinguishes a missing Git installation', async () => {
+    const plan = await preview();
+    store.db.prepare("INSERT INTO command_terminals(id,project_id,shell,state,started_at) VALUES ('t',?,'shell','running','now')").run(projectId);
+    expect(await apply(plan)).toEqual({ problem: 'busy' });
+    expect(readdirSync(path)).toEqual([]);
+    vi.stubEnv('PATH', '');
+    expect(await read()).toMatchObject({ status: 'noGit' });
+  });
+});

@@ -3,6 +3,8 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProjectGitDefaults } from '../../src/renderer/components/ProjectGitDefaults';
+import { projectProfileUpdates } from '../../src/renderer/project-profile-events';
+import type { StudioAPI } from '../../src/shared/types';
 import type { LanguagePreference } from '../../src/renderer/language';
 import type { GitDefaultsView, GitFetchState, SaveGitDefaults } from '../../src/shared/git-defaults';
 
@@ -25,7 +27,7 @@ beforeEach(() => {
   Object.assign(window, { studio: { gitDefaults: read, saveGitDefaults: write, fetchGitRemote: fetchNow } });
   host = document.body.appendChild(document.createElement('div')); root = createRoot(host);
 });
-afterEach(() => { act(() => root.unmount()); host.remove(); vi.useRealTimers(); });
+afterEach(() => { act(() => root.unmount()); host.remove(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 const render = (language: LanguagePreference = 'de', projectId = 'p1') => act(async () => root.render(<ProjectGitDefaults key={projectId} projectId={projectId} language={language} />));
 const text = () => host.textContent!;
@@ -37,6 +39,115 @@ const choose = (select: HTMLSelectElement, value: string) => act(async () => {
   Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, value); select.dispatchEvent(new Event('change', { bubbles: true }));
 });
 const click = (target: HTMLElement) => act(async () => target.click());
+const press = (label: string) => click([...host.querySelectorAll('button')].find(item => item.textContent === label)!);
+
+describe('Git setup in project settings', () => {
+  const plain = { path: '/synthetic/board', root: null, status: 'plain' } as const;
+  const connected = { path: '/synthetic/shop', root: '/synthetic/shop', status: 'connected' } as const;
+  const setup = () => {
+    const projectGitSetup = vi.fn<StudioAPI['projectGitSetup']>().mockResolvedValue(plain);
+    Object.assign(window.studio, { projectGitSetup });
+    return projectGitSetup;
+  };
+  it('lets the user review and cancel before saving the exact preview and refreshing defaults', async () => {
+    const call = setup(), answer = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    await render();
+    expect(text()).toContain('Ideen kannst du auch ohne Git sammeln.');
+    expect(host.querySelector('[role=alert]')).toBeNull();
+    expect(read).not.toHaveBeenCalled();
+    call.mockResolvedValueOnce({ ...plain, preview: { kind: 'create', token: 'first', included: [], excluded: [] } });
+    await press('Git hier einrichten');
+    expect(text()).toContain('Der erste Commit bleibt leer.');
+    await press('Abbrechen');
+    expect(answer).not.toHaveBeenCalled();
+    call.mockResolvedValueOnce({ ...plain, preview: { kind: 'create', token: 'second', included: ['README.md'], excluded: ['.env'] } });
+    await press('Git hier einrichten');
+    expect(text()).toContain('README.md');
+    expect(document.activeElement).toBe(host.querySelector('.project-git-setup h3'));
+    expect(host.querySelector('details')?.open).toBe(true);
+    expect(text()).toContain('.env');
+    expect(text()).toContain('Es wird nichts hochgeladen.');
+    await press('Ersten Stand speichern');
+    expect(answer).toHaveBeenCalledWith(expect.stringContaining(plain.path));
+    expect(call.mock.lastCall![0].action).toBe('preview');
+    call.mockResolvedValueOnce({ ...connected, root: plain.path, path: plain.path });
+    await press('Ersten Stand speichern');
+    expect(call.mock.lastCall![0]).toEqual({ projectId: 'p1', action: 'apply', token: 'second' });
+    expect(read).toHaveBeenCalledExactlyOnceWith('p1');
+    expect(text()).toContain('Der erste Stand ist lokal gespeichert.');
+    expect(base()).toBeTruthy();
+  });
+
+  it('shows both locations and a subfolder’s root before switching, then offers the previous folder', async () => {
+    const call = setup(), answer = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const changed = vi.fn();
+    projectProfileUpdates.addEventListener('saved', changed, { once: true });
+    await render();
+    const path = '/synthetic/shop/src';
+    call.mockResolvedValueOnce({ ...plain, preview: { kind: 'connect', path, root: connected.root, token: 'selected' } });
+    await press('Vorhandenes Repository auswählen');
+    expect([...host.querySelectorAll('bdi')].map(item => item.textContent)).toEqual([plain.path, path, connected.root]);
+    expect(changed).not.toHaveBeenCalled();
+    call.mockResolvedValueOnce({ ...connected, path, previous: plain.path });
+    await press('Projektordner wechseln');
+    expect(answer).toHaveBeenCalledWith(expect.stringContaining(path));
+    expect(call.mock.lastCall![0]).toEqual({ projectId: 'p1', action: 'apply', token: 'selected' });
+    expect(changed).toHaveBeenCalledOnce();
+    expect(base()).toBeTruthy();
+    expect(text()).toContain('Git-Repository gefunden');
+    expect(text()).toContain('Anderes Repository auswählen');
+    call.mockResolvedValueOnce({ ...connected, path, preview: { kind: 'restore', path: plain.path, root: null, token: 'return' } });
+    await press('Zum vorigen Ordner zurück');
+    await press('Projektordner wechseln');
+    expect(base()).toBeNull();
+    expect(text()).toContain(plain.path);
+  });
+
+  it('distinguishes missing Git, permission issues and a stale preview', async () => {
+    const call = setup().mockResolvedValueOnce({ ...plain, status: 'noGit' }).mockResolvedValueOnce({ ...plain, status: 'unavailable' });
+    await render();
+    expect(text()).toContain('Installiere Git');
+    expect(text()).not.toContain('Git hier einrichten');
+    await press('Noch einmal prüfen');
+    expect(text()).toContain('Zugriff auf Git');
+    await press('Noch einmal prüfen');
+    call.mockResolvedValueOnce({ problem: 'changed' });
+    await press('Git hier einrichten');
+    expect(host.querySelector('[role=alert]')!.textContent).toContain('Vorschau ist nicht mehr aktuell');
+    expect(text()).not.toContain('Ersten Stand speichern');
+  });
+
+  it('explains which project-wide permission needs attention before switching folders', async () => {
+    const call = setup();
+    await render();
+    call.mockResolvedValueOnce({ problem: 'fullAccess' });
+    await press('Vorhandenes Repository auswählen');
+    expect(host.querySelector('[role=alert]')!.textContent).toContain('Projektmodus');
+    call.mockResolvedValueOnce({ problem: 'autoStart' });
+    await press('Vorhandenes Repository auswählen');
+    expect(host.querySelector('[role=alert]')!.textContent).toContain('automatischen Start in den Spalten');
+    for (const [problem, action] of [
+      ['cardTests', 'Test nach der Arbeit'], ['cardPreview', 'Seitenaufruf in drei Fenstergrößen'],
+      ['queueTests', 'automatischen Tests aus'], ['queuePreview', 'automatische Browserprüfung'], ['queueSteps', 'Vorabfreigabe der Agentenschritte'],
+    ] as const) {
+      call.mockResolvedValueOnce({ problem });
+      await press('Vorhandenes Repository auswählen');
+      expect(host.querySelector('[role=alert]')!.textContent).toContain(action);
+    }
+    expect(text()).not.toContain('Projektordner wechseln');
+  });
+
+  it.each(['en', 'fr', 'zh-CN', 'ru'] as const)('translates setup without changing project paths in %s', async language => {
+    const call = setup();
+    await render(language);
+    expect(text()).not.toMatch(/Git hier|Ideen kannst|Vorhandenes/);
+    call.mockResolvedValueOnce({ ...plain, preview: { kind: 'create', token: 'first', included: ['ansehen.txt'], excluded: ['privat.txt'] } });
+    await click(host.querySelectorAll('button')[1]!);
+    expect(text()).toContain('ansehen.txt');
+    expect(text()).toContain(plain.path);
+    expect(text()).not.toMatch(/Vorschau|Ausgeschlossen|Verlauf|\{\d\}/);
+  });
+});
 
 describe('Git defaults of a project', () => {
   it('names the current branch and separates own from fetched branches', async () => {

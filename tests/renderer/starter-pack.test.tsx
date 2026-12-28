@@ -87,6 +87,33 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); restore.forEach(undo => undo()); vi.unstubAllGlobals(); });
 
 describe('a project of one’s own', () => {
+  it('offers the same optional Git setup at the start without requiring a repository to continue', async () => {
+    const plain = { path: '/synthetic/cafe', root: null, status: 'plain' };
+    const projectGitSetup = vi.fn().mockResolvedValue(plain);
+    Object.assign(window.studio, { projectGitSetup });
+    api.gitDefaults.mockRejectedValue(new Error('No repository'));
+    await show();
+    expect(projectGitSetup).toHaveBeenCalledExactlyOnceWith({ projectId: 'cafe', action: 'read' });
+    expect(find('Vorhandenes Repository auswählen')).toBeTruthy();
+    projectGitSetup.mockResolvedValueOnce({ ...plain, preview: { kind: 'create', included: ['site.html'], excluded: ['.env'], token: 'seen' } });
+    await press('Git hier einrichten');
+    expect(dialog()!.textContent).toContain('site.html');
+    expect(dialog()!.textContent).toContain('Es wird nichts hochgeladen.');
+    await press('Abbrechen');
+    await press('Ohne Startpaket weiter');
+    expect(dialog()).toBeNull();
+    expect(projectGitSetup.mock.calls.map(([call]) => call.action)).toEqual(['read', 'preview', 'read']);
+    expect(onChanged).not.toHaveBeenCalled();
+  });
+
+  it('keeps local folder setup out of team projects', async () => {
+    const projectGitSetup = vi.fn();
+    Object.assign(window.studio, { projectGitSetup });
+    await show(cloud);
+    expect(projectGitSetup).not.toHaveBeenCalled();
+    expect(find('Git hier einrichten')).toBeUndefined();
+  });
+
   it('shows everything first and changes nothing before it is accepted', async () => {
     await website();
     expect(summary()).toBe('6 Regeln, 2 Einstellungen und 2 Skills');

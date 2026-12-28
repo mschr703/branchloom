@@ -414,6 +414,7 @@ const studio: StudioAPI = {
   cardComponentVariantScreenshot: (input) => invoke('cardComponentVariantScreenshot', input),
   createProject: (input) => invoke('createProject', input),
   chooseProjectFolder: () => invoke('chooseProjectFolder'),
+  projectGitSetup: (input) => invoke('projectGitSetup', input),
   saveTeamPlanCopy: input => invoke('saveTeamPlanCopy', input),
   openTeamPlanCopy: () => invoke('openTeamPlanCopy'),
   exportProjectPackage: (projectId) => invoke('exportProjectPackage', projectId),
