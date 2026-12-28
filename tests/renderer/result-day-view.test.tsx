@@ -14,7 +14,9 @@ type Props = ComponentProps<typeof ResultOverview>;
 const projectId = 'island', now = new Date(2026, 2, 4, 15, 0);
 /** Minutes before now, on the clock of this device. */
 const ago = (minutes: number) => new Date(now.getTime() - minutes * 60_000).toISOString();
+const currentCard = 'Current card test passed. Version at the end of the run unconfirmed.';
 const DAY = 24 * 60;
+const cardCheck = (state: string, current: boolean | null, startedAt = ago(5)) => ({ projectId, cardId: 'hats', test: { state, current, startedAt } });
 
 interface Run { id: string; title: string; end: number; state?: AgentFeedItem['state']; stage?: 'adopted'; said?: string; open?: string; question?: boolean; limit?: object; tested?: true; report?: string }
 const runs: Run[] = [
@@ -39,7 +41,7 @@ async function mount(options: Partial<Props> = {}, api: Partial<Record<keyof Stu
   const results = given.filter(run => run.state !== 'running').map((run): RunResult => ({ commits: [], commitCount: 0, inProject: run.stage === 'adopted',
     run: { id: run.id, changes: { base: 'a', head: 'b', open: false, files: 1, added: 1, removed: 0 } } as RunResult['run'],
     ...(run.said && { handoff: { notes: { new: run.said, use: 'buyHat()', checked: 'npm test', open: run.open ?? '' } } }), ...(run.tested && { tested: true }) }));
-  const studio = { runResults: vi.fn(async () => structuredClone(results)), approveIntegration: vi.fn(), designCheck: vi.fn(async () => ({ test: { state: 'passed', current: true } })), ...api };
+  const studio = { runResults: vi.fn(async () => structuredClone(results)), approveIntegration: vi.fn(), designCheck: vi.fn(async () => cardCheck('passed', true)), ...api };
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('studio', studio);
   const host = document.body.appendChild(document.createElement('div')), root = createRoot(host);
@@ -71,17 +73,34 @@ it('says in one sentence and three numbers what is finished, what runs and what 
   // The sentence leads, the title of the card stays readable below it.
   const hats = card('hats');
   expect(hats.querySelector('h5')!.textContent).toBe('Players can buy hats in the shop now');
-  for (const text of ['Shop system v2', 'Eight hats', 'Own prices', '+1', 'Still openThe hats have no pictures yet', 'Built, not in the project yet', 'Test passed']) expect(hats.textContent).toContain(text);
+  for (const text of ['Shop system v2', 'Eight hats', 'Own prices', '+1', 'Still openThe hats have no pictures yet', 'Built, not in the project yet', currentCard]) expect(hats.textContent).toContain(text);
   expect(hats.textContent).not.toMatch(/Fourth point|buyHat|npm test/);
 });
 
 it('names a test only after it ran on this work', async () => {
-  const stale = await mount({}, { designCheck: vi.fn(async () => ({ test: { state: 'passed', current: false } })) });
+  const stale = await mount({}, { designCheck: vi.fn(async () => cardCheck('passed', false)) });
   expect(stale.card('hats').textContent).not.toContain('Test');
   expect(stale.studio.designCheck).toHaveBeenCalledExactlyOnceWith({ action: 'card', projectId, cardId: 'hats' });
-  const failed = await mount({}, { designCheck: vi.fn(async () => ({ test: { state: 'failed', current: true } })) });
-  expect(failed.card('hats').textContent).toContain('Test failed');
+  const older = await mount({}, { designCheck: vi.fn(async () => cardCheck('passed', true, ago(19))) });
+  expect(older.card('hats').textContent).toContain('Work changed. Check again.');
+  const failed = await mount({}, { designCheck: vi.fn(async () => cardCheck('failed', true)) });
+  expect(failed.card('hats').textContent).toContain('Current card test failed');
   expect([...failed.card('hats').querySelectorAll('button')].map(entry => entry.textContent)).toEqual(['Take a look', 'Request a change']);
+});
+
+it('rejects a test for a different project or card and a test without a valid start or run end', async () => {
+  const valid = cardCheck('passed', true);
+  for (const answer of [{ ...valid, projectId: 'other' }, { ...valid, cardId: 'rain' },
+    { ...valid, test: { state: 'passed', current: true } }, cardCheck('passed', true, 'unknown')]) {
+    const { card, click, one } = await mount({}, { designCheck: vi.fn(async () => answer) });
+    expect(card('hats').textContent).not.toMatch(/test passed/i);
+    await click('[data-card=hats] button', 'Take a look');
+    expect(one('.result-proofs').textContent).not.toMatch(/test passed/i);
+  }
+  const v = await mount();
+  expect(v.card('hats').textContent).toContain(currentCard);
+  await v.render({ snapshot: { ...v.snapshot, sessions: v.snapshot.sessions.map(session => ({ ...session, endedAt: null })) } });
+  expect(v.card('hats').textContent).not.toMatch(/test passed/i);
 });
 
 it('says the same about a test in full as on the card, and names a missing one only once it has looked', async () => {
@@ -93,9 +112,9 @@ it('says the same about a test in full as on the card, and names a missing one o
     await (id === 'hats' ? click('.result-day-list') : click(`[data-card=${id}] button`, 'Take a look'));
     return [...host.querySelectorAll('.result-technical section')].find(entry => entry.querySelector('h4')?.textContent === 'Checks')?.textContent;
   };
-  const last = (state: string, current: boolean | null) => ({ designCheck: vi.fn(async () => ({ test: { state, current } })) });
-  expect(await checks('hats', {})).toBe('ChecksTest passed');
-  expect(await checks('hats', last('running', true))).toBe('ChecksTest running');
+  const last = (state: string, current: boolean | null) => ({ designCheck: vi.fn(async () => cardCheck(state, current)) });
+  expect(await checks('hats', {})).toBe('Checks' + currentCard);
+  expect(await checks('hats', last('running', true))).toBe('ChecksCard test running. Version at the end of the run unconfirmed.');
   expect(await checks('hats', last('failed', false))).toBe('ChecksTest failedThe card has changed since this test.');
   expect(await checks('hats', { designCheck: vi.fn(async () => { throw Error('Git'); }) })).toBeUndefined();
   expect(await checks('talk', {})).toBe('ChecksNo check recorded for this run');
@@ -103,8 +122,8 @@ it('says the same about a test in full as on the card, and names a missing one o
 });
 
 it('knows the test of the line, also after the adoption, and takes the newest that fits', async () => {
-  const heads = { sourceHead: 'work', targetHead: 'project' };
-  const line = (state: string) => ({ queue: [{ id: 1, projectId, cardId: 'hats', state, ...heads }] as unknown as Props['queue'] });
+  const heads = { cardId: 'hats', sourceHead: 'b', targetHead: 'project', cardFingerprint: 'same-card' };
+  const line = (state: string) => ({ queue: [{ id: 1, projectId, sourceKind: 'local-run', state, integratedHead: state === 'integrated' ? 'merged' : null, ...heads }] as unknown as Props['queue'] });
   const proof = (test: object | null) => ({ integrationEvidence: vi.fn(async () => ({ configuredScript: 'check', review: null, test })) });
   const untested = runs.map(({ tested: _, ...run }) => run);
   const shown = async (options: Partial<Props>, api: object, list = untested) => {
@@ -115,27 +134,74 @@ it('knows the test of the line, also after the adoption, and takes the newest th
   expect(await shown(line('ready'), proof({ state: 'passed', current: true, startedAt: ago(5), ...heads }))).toBe('Test passed');
   // Git no longer counts the prepared work as current once it is in the project.
   expect(await shown(line('integrated'), proof({ state: 'passed', current: false, startedAt: ago(5), ...heads }))).toBe('Test passed');
-  expect(await shown(line('integrated'), proof({ state: 'passed', current: false, startedAt: ago(5), ...heads, sourceHead: 'older' }))).toBe('');
-  expect(await shown(line('ready'), proof({ state: 'interrupted', current: true, startedAt: ago(5), ...heads }))).toBe('');
-  const own = (startedAt: string) => ({ designCheck: vi.fn(async () => ({ test: { state: 'failed', current: true, startedAt } })) });
+  expect(await shown(line('integrated'), proof({ state: 'passed', current: false, startedAt: ago(5), ...heads, sourceHead: 'older' }))).toBe('Work changed. Check again.');
+  expect(await shown(line('integrated'), proof({ state: 'passed', current: false, startedAt: ago(5), ...heads, cardFingerprint: 'different' }))).toBe('Work changed. Check again.');
+  expect(await shown(line('ready'), proof({ state: 'passed', current: true, startedAt: ago(20), ...heads }))).toBe('Work changed. Check again.');
+  expect(await shown(line('ready'), proof({ state: 'interrupted', current: true, startedAt: ago(5), ...heads }))).toBe('No test recorded');
+  const own = (startedAt: string) => ({ designCheck: vi.fn(async () => cardCheck('failed', true, startedAt)) });
   const passed = proof({ state: 'passed', current: true, startedAt: ago(5), ...heads });
-  expect(await shown(line('ready'), { ...passed, ...own(ago(2)) }, runs)).toBe('Test failed');
+  expect(await shown(line('ready'), { ...passed, ...own(ago(2)) }, runs)).toBe('Current card test failed. Version at the end of the run unconfirmed.');
   expect(await shown(line('ready'), { ...passed, ...own(ago(8)) }, runs)).toBe('Test passed');
+});
+
+it('separates a report, a change, a test, a picture and a human review in every language', async () => {
+  const { click, one, render } = await mount({}, pictureApi());
+  await click('[data-card=hats] button', 'Take a look');
+  const panel = () => one('.result-evidence');
+  expect([...panel().querySelectorAll('dt')].map(e => e.textContent)).toEqual(['Report', 'Change', 'Functional test', 'Preview', 'Acceptance']);
+  expect([...panel().querySelectorAll('dd')].map(e => e.textContent)).toEqual(['Mira', '1\u00a0file', currentCard, 'Picture available. Version unconfirmed.', 'No human acceptance recorded']);
+  for (const language of ['de', 'fr', 'ru', 'zh-CN'] as const) {
+    await render({ language });
+    const text = resultDayText(language);
+    expect([...panel().querySelectorAll('dt')].map(e => e.textContent)).toEqual([text('runMessage'), text('change'), text('functionCheck'), text('preview'), text('acceptance')]);
+    expect(panel().textContent).toContain(text('noAcceptance'));
+    expect(panel().textContent).toContain(text('runVersionUnknown'));
+    expect(panel().querySelector('[data-state=passed]')).toBeNull();
+  }
+});
+
+it('never upgrades a matching quote, a browser report or a previous version to a passing test', async () => {
+  const proof = { sessionId: 'hats', agentName: 'Mira', outdated: false, at: ago(12),
+    points: [{ text: 'Checkout works', state: 'shown', source: 'file', where: 'shop.ts', words: 'const label = "Paid"' }] };
+  const get = vi.fn(async () => proof);
+  const v = await mount({}, { cardProof: get, designCheck: vi.fn(async () => cardCheck('passed', false)) });
+  const forRun = (sessionId: string) => v.render({ snapshot: { ...v.snapshot, proofCounts: { hats: { sessionId, shown: 1, of: 1 } } },
+    items: v.items.map(item => item.cardId === 'hats' ? { ...item, qaReportId: 'report' } : item) });
+  await forRun('earlier');
+  expect(v.card('hats').querySelectorAll('.result-proof[data-state=source]')).toHaveLength(1);
+  await forRun('hats');
+  expect(v.card('hats').querySelectorAll('.result-proof[data-state=source]')).toHaveLength(2);
+  expect(v.card('hats').querySelector('.result-proof[data-state=passed]')).toBeNull();
+  await v.click('[data-card=hats] button', 'Take a look');
+  expect(v.one('.result-evidence').textContent).toContain('Work changed. Check again.');
+  expect(v.one('.point-proof-list')?.textContent).toContain('shop.ts');
+  await forRun('earlier');
+  expect(v.host.querySelector('.point-proof-list')).toBeNull();
+});
+
+it('distinguishes a human review of this exact change from trying out the app', async () => {
+  const heads = { cardId: 'hats', sourceHead: 'b', targetHead: 'project', cardFingerprint: 'same-card' };
+  const queue = [{ id: 1, projectId, sourceKind: 'local-run', state: 'ready', ...heads }] as unknown as Props['queue'];
+  const { click, one } = await mount({ queue }, { integrationEvidence: vi.fn(async () => ({
+    test: null, review: { ...heads, current: true, reviewedAt: ago(2) },
+  })) });
+  await click('[data-card=hats] button', 'Take a look');
+  expect(one('.result-evidence').textContent).toContain('A person reviewed the change. Hands-on testing is unconfirmed.');
 });
 
 it('shows a test that ends while the page is open', async () => {
   const visible = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
   onTestFinished(() => visible.mockRestore());
   let testedAt: string | null = null, state = 'failed';
-  const { card, studio } = await mount({}, { deviceRuns: vi.fn(async () => ({ testedAt })), designCheck: vi.fn(async () => ({ test: { state, current: true } })) });
+  const { card, studio } = await mount({}, { deviceRuns: vi.fn(async () => ({ testedAt })), designCheck: vi.fn(async () => cardCheck(state, true)) });
   const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
-  expect(card('hats').textContent).toContain('Test failed');
+  expect(card('hats').textContent).toContain('Current card test failed');
   await wait(20_000);
   // Without news Git is left alone.
   expect([studio.runResults, studio.designCheck].map(read => read.mock.calls.length)).toEqual([1, 1]);
   testedAt = ago(0); state = 'passed';
   await wait(5_000);
-  expect(card('hats').textContent).toContain('Test passed');
+  expect(card('hats').textContent).toContain(currentCard);
   expect([studio.runResults, studio.designCheck].map(read => read.mock.calls.length)).toEqual([2, 2]);
 });
 
@@ -219,7 +285,7 @@ it('opens a card in full, keeps Git and code behind one click and returns to the
   expect(technical.open).toBe(false);
   expect(technical.textContent).toMatch(/View changes.*buyHat\(\).*npm test/);
   const visible = detail.textContent!.replace(technical.textContent!, '');
-  expect(visible).toMatch(/Newaccording to Mira.*Fourth point.*Still open.*no pictures yet.*Test passed/);
+  expect(visible).toMatch(/Newaccording to Mira.*Fourth point.*Still open.*no pictures yet.*Current card test passed/);
   expect(visible).not.toMatch(/buyHat|npm test/);
   await click('.result-back');
   expect(host.querySelector('.result-detail')).toBeNull();
@@ -358,6 +424,9 @@ it('opens the small pictures of a card in the same place', async () => {
   expect(document.activeElement?.textContent).toBe('Show small again');
   await act(async () => (document.activeElement as HTMLElement).click());
   expect(host.textContent).toBe('BeforeAfter');
+  api.resultPictures.mockRejectedValueOnce(new Error('no pictures on this version'));
+  await act(async () => root.render(<CardPictures scope={{ projectId }} cardId="hats" runId="next" language="en" />));
+  expect(host.innerHTML).toBe('');
   await act(async () => root.render(<CardPictures scope={{ projectId }} cardId="boats" runId="boats" language="en" />));
   expect(host.innerHTML).toBe('');
 });

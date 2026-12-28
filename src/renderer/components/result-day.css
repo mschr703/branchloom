@@ -53,9 +53,9 @@
 .project-result-content .result-day-state { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 14px; color: var(--soft); font-size: 13px; }
 .result-day-state > span, .result-proof { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .result-day-state svg, .result-proof svg { flex: none; }
-.result-proof { color: var(--positive); }
+.result-proof { color: var(--soft); }
+.result-proof[data-state=passed] { color: var(--positive); }
 .result-proof[data-state=failed] { color: var(--danger); }
-.result-proof[data-state=partly] { color: var(--soft); }
 .result-day-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; }
 .result-day-sections article > .result-day-actions { grid-column: 1 / -1; margin-top: 2px; }
 

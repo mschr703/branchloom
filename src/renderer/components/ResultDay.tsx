@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { CircleAlert, CircleHelp, Clock, FlaskConical, Globe2, ListChecks, X } from 'lucide-react';
+import { CircleAlert, CircleHelp, Clock, FlaskConical, Globe2, MapPin, X } from 'lucide-react';
 import type { AgentFeedItem } from '../agent-feed-types';
 import type { LanguagePreference } from '../language';
 import { asksTeam, dayEntries, inPeriod, resultPeriods, type DayEntry, type DayGroup, type ResultPeriod } from '../result-day';
@@ -49,15 +49,28 @@ function useMinute() {
   return now;
 }
 
-export const testWords = { running: 'testRuns', passed: 'testPassed', failed: 'testFailed' } as const;
-/** Only a check that has really run is named, and only while it still belongs to this work. */
+const testWords = { running: 'testRuns', passed: 'testPassed', failed: 'testFailed' } as const;
+const cardWords = { running: 'cardTestRuns', passed: 'cardTestPassed', failed: 'cardTestFailed' } as const;
+
+export function testDescription(test: CardTestResult, language: LanguagePreference): string {
+  const t = resultDayText(language);
+  return test.cardOnly && test.current ? `${t(cardWords[test.state])}. ${t('runVersionUnknown')}` : t(testWords[test.state]);
+}
+/** A test must still match this work before its result can be shown as current. */
+export function TestStamp({ test, language }: { test: CardTestResult; language: LanguagePreference }) {
+  const t = resultDayText(language);
+  const known = test.current === true;
+  return <span className="result-proof" data-state={known && !(test.cardOnly && test.state === 'passed') ? test.state : 'unknown'}><FlaskConical size={15} aria-hidden />
+    {known ? testDescription(test, language) : t(test.current === false ? 'retest' : 'uncertainTest')}</span>;
+}
+
 export function Proofs({ card: { row: { item }, proof }, test, language }: { card: ResultCard; test?: CardTestResult | null; language: LanguagePreference }) {
   const t = resultDayText(language), points = pointProofText.useText();
   const looked = item.source === 'local' && !!item.qaReportId && !item.checkFailed;
   return <>
-    {test && (test.current || test.state === 'running') && <span className="result-proof" data-state={test.state}><FlaskConical size={15} aria-hidden />{t(testWords[test.state])}</span>}
-    {looked && <span className="result-proof" data-state="passed"><Globe2 size={15} aria-hidden />{t('looked')}</span>}
-    {proof && <span className="result-proof" data-state={proof.shown === proof.of ? 'passed' : 'partly'}><ListChecks size={15} aria-hidden />{points('{0} von {1} {1|Punkt|Punkten} belegt', proof.shown, proof.of)}</span>}
+    {test && <TestStamp test={test} language={language} />}
+    {looked && <span className="result-proof" data-state="source"><Globe2 size={15} aria-hidden />{t('looked')}</span>}
+    {proof && <span className="result-proof" data-state="source"><MapPin size={15} aria-hidden />{points('Fundstellen für {0} von {1} {1|Punkt|Punkten}', proof.shown, proof.of)}</span>}
   </>;
 }
 

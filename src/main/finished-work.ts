@@ -21,7 +21,7 @@ const MAX_COUNTED_BYTES = 20 * 1024 * 1024;
 const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
 
 /** `path` starts at the project folder, `gitPath` at the repository. They differ when the project is one part of a repository. */
-export interface FinishedFile extends ChangedPath { gitPath: string }
+export interface FinishedFile extends ChangedPath { gitPath: string; previousGitPath?: string }
 export interface FinishedWork {
   cardId: string;
   scope: 'card-worktree' | 'project';
@@ -113,7 +113,7 @@ async function changeOf(read: Git, { cardId, scope, root, prefix, base, now, end
   if (!counted) return { missing: 'unreadable' };
   const status = statusByPath(names);
   const inProject = (gitPath: string) => prefix && gitPath.startsWith(prefix) ? gitPath.slice(prefix.length) : gitPath;
-  const files: FinishedFile[] = counted.map(({ path, added, removed }) => ({ path: inProject(path), gitPath: path, status: status.get(path) ?? 'modified', added, removed }));
+  const files: FinishedFile[] = counted.map(({ path, added, removed }) => ({ path: inProject(path), gitPath: path, ...(status.get(path) ?? { status: 'modified' }), added, removed }));
   const untracked = unknown.split('\0').filter(Boolean);
   const budget = { bytes: MAX_COUNTED_BYTES };
   for (const path of untracked) {
@@ -127,6 +127,37 @@ async function changeOf(read: Git, { cardId, scope, root, prefix, base, now, end
   if (await revision(read, root, 'rev-parse', '--verify', 'HEAD') !== now) return { missing: 'unreadable' };
   return { cardId, scope, root, base, head, open: !!touched || untracked.length > 0, mixed, earlier, files,
     fingerprint: createHash('sha256').update(JSON.stringify([cardId, scope, base, unsaved, contents])).digest('hex') };
+}
+
+/** A claim from one run must start at that run's own clean launch, never the base of its card.
+ * Read a clean end by commit. For open files the checkout must still belong to this run. */
+export async function finishedRunWork(store: StudioStore, sessionId: string): Promise<FinishedWork | null> {
+  const receipt = store.db.prepare(`SELECT s.project_id projectId, s.card_id cardId, s.worktree_path worktree,
+      e.git_scope scope, e.git_head base, g.git_head head, g.git_dirty open, g.file_count files
+    FROM sessions s JOIN session_run_evidence e ON e.session_id = s.id
+    JOIN session_run_git_result g ON g.session_id = s.id JOIN session_run_git_lines l ON l.session_id = s.id
+    WHERE s.id = ? AND s.state <> 'running' AND e.git_scope = g.git_scope
+      AND e.git_dirty = 0 AND g.preexisting_changes = 0 AND l.mixed = 0 AND g.file_count > 0
+      AND (g.git_dirty = 0 OR NOT EXISTS (SELECT 1 FROM sessions newer WHERE newer.project_id = s.project_id
+        AND newer.worktree_path IS s.worktree_path AND newer.rowid > s.rowid))`).get(sessionId) as {
+    projectId: string; cardId: string; worktree: string | null; scope: FinishedWork['scope'];
+    base: string | null; head: string; open: number; files: number;
+  } | undefined;
+  if (!receipt?.base || !COMMIT.test(receipt.base) || !COMMIT.test(receipt.head)) return null;
+  const { projectId, cardId, worktree, scope, base, head, open } = receipt;
+  if (scope !== (worktree ? 'card-worktree' : 'project')) return null;
+  const signal = AbortSignal.timeout(DEADLINE_MS), read = gitReader(signal);
+  try {
+    const project = store.project(projectId);
+    const cwd = worktree ? verifiedCardWorktreePath(store, { projectId, cardId }) : project.path;
+    if (!cwd || (worktree && relative(cwd, await realpath(worktree)))) return null;
+    const root = (await read(cwd, 'rev-parse', '--show-toplevel')).trim();
+    const prefix = (await read(project.path, 'rev-parse', '--show-prefix')).trim();
+    const now = await revision(read, root, 'rev-parse', '--verify', 'HEAD');
+    if (open && now !== head) return null;
+    const work = await changeOf(read, { cardId, scope, root, prefix, base, now, end: open ? null : head, mixed: false, earlier: false }, signal);
+    return 'missing' in work || work.files.length !== receipt.files || work.open !== !!open ? null : work;
+  } catch { return null; }
 }
 
 /** Reads what this card changed, from Git and never from what an agent says about it. Nothing is written and no link is followed. */
@@ -181,14 +212,16 @@ export async function folderWork(cardId: string, folder: string, base: string, d
   } catch { return { missing: 'unreadable' }; }
 }
 
-function statusByPath(raw: string): Map<string, ChangedPath['status']> {
+function statusByPath(raw: string) {
   const parts = raw.split('\0');
-  const result = new Map<string, ChangedPath['status']>();
+  const result = new Map<string, Pick<FinishedFile, 'status' | 'previousGitPath'>>();
   for (let index = 0; index + 1 < parts.length; index += 2) {
     const letter = parts[index]![0];
     // A rename or copy names its old path first.
-    if (letter === 'R' || letter === 'C') index++;
-    result.set(parts[index + 1]!, letter === 'A' ? 'added' : letter === 'D' ? 'deleted' : 'modified');
+    if (letter === 'R' || letter === 'C') {
+      result.set(parts[index + 2]!, { status: 'modified', previousGitPath: parts[index + 1]! });
+      index++;
+    } else result.set(parts[index + 1]!, { status: letter === 'A' ? 'added' : letter === 'D' ? 'deleted' : 'modified' });
   }
   return result;
 }

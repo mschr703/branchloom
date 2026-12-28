@@ -9,5 +9,5 @@
 .point-proof-list > li { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 9px; min-width: 0; font-size: 14px; line-height: 1.45; }
 .point-proof-list > li > div > bdi { overflow-wrap: anywhere; }
 .point-proof-list > li > svg { margin-top: 2px; color: var(--muted); }
-:is(.point-proof-list > li, .card-acceptance-item)[data-state='shown'] > svg { color: var(--positive); }
+:is(.point-proof-list > li, .card-acceptance-item)[data-state='shown'] > svg { color: var(--muted); }
 .point-proof-list > li[data-state='open'] > svg { color: var(--warning); }

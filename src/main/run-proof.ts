@@ -1,13 +1,13 @@
 import { basename } from 'node:path';
 import type Database from 'better-sqlite3';
-import { MAX_OWN_POINTS, MAX_PROOF_POINTS, proofCount, proofLine, type CardProof, type ProofClaim, type ProofCount, type ProofPoint } from '../shared/run-proof';
+import { MAX_OWN_POINTS, MAX_PROOF_POINTS, currentProof, proofLine, type CardProof, type ProofClaim, type ProofCount, type ProofPoint } from '../shared/run-proof';
 import { cardCriteria } from './card-acceptance';
-import { shownFiles } from './design-review-material';
-import { finishedWork, type FinishedFile, type FinishedWork } from './finished-work';
+import { addedLineContains } from './design-review-material';
+import { finishedRunWork, type FinishedFile, type FinishedWork } from './finished-work';
 import { safeReportText } from './local-session-report';
 import { resultPictures } from './result-pictures';
 import { studioLine } from './roblox-studio';
-import { commandRuns, type CommandRun } from './stuck-runs';
+import type { CommandRun } from './open-commands';
 import type { StudioStore } from './store';
 
 export interface AskedPoint { criterionId: string | null; text: string }
@@ -64,28 +64,33 @@ export function readClaims(value: unknown): ProofClaim[] {
 }
 
 export const safeClaims = (claims: readonly ProofClaim[]): ProofClaim[] =>
-  claims.map(claim => ({ ...claim, point: typeof claim.point === 'string' ? safe(claim.point) : claim.point, where: safe(claim.where), words: safe(claim.words) }));
+  claims.map(claim => ({ ...claim, point: typeof claim.point === 'string' ? safe(claim.point) : claim.point, where: safe(claim.where) && !/[\r\n]/.test(claim.where) ? claim.where.trim() : '',
+    words: /[\r\n]/.test(claim.words) ? '' : safe(claim.words) }));
 
 /** Without a request nobody asked for a proof. A later list replaces an earlier one, an empty one does not. */
 export function recordClaims(store: StudioStore, sessionId: string, claims: readonly ProofClaim[]): void {
   const clean = safeClaims(claims);
-  if (clean.length) store.db.prepare('UPDATE run_proofs SET claims_json = ? WHERE session_id = ?').run(JSON.stringify(clean), sessionId);
+  if (clean.length) store.db.prepare('UPDATE run_proofs SET claims_json = ? WHERE session_id = ? AND only_reads = 0 AND points_json IS NULL').run(JSON.stringify(clean), sessionId);
 }
 
-const MIN_WORDS = 4, MIN_COMMAND = 3, MAX_CHANGE = 400_000;
+const MIN_WORDS = 4, MIN_COMMAND = 3;
 
 export interface Places { files: () => Promise<FinishedWork | null>; /** Null in a terminal, whose text is never read. */ commands: CommandRun[] | null; picture: () => boolean; playtest: boolean }
 
 const pathOf = (where: string) => where.replaceAll('\\', '/').replace(/^\.\//, '').replace(/:\d+(?:[-:]\d+)?$/, '');
 function fileAt(work: FinishedWork, where: string): FinishedFile | undefined {
   const path = pathOf(where);
-  return path ? work.files.find(file => file.path === path || file.gitPath === path) ?? work.files.find(file => path.endsWith(`/${file.gitPath}`) || file.gitPath.endsWith(`/${path}`)) : undefined;
+  if (!path) return undefined;
+  const exact = work.files.find(file => file.path === path || file.gitPath === path);
+  if (exact) return exact;
+  const matches = work.files.filter(file => path.endsWith(`/${file.gitPath}`) || file.gitPath.endsWith(`/${path}`));
+  return matches.length === 1 ? matches[0] : undefined;
 }
-/** Only lines that the work added or took away. What stood there before proves nothing. */
+
+/** A deleted line, unchanged context or two unrelated fragments cannot show a new statement. */
 async function inChange(work: FinishedWork, file: FinishedFile, words: string): Promise<boolean> {
-  if (words.length < MIN_WORDS) return false;
-  const [shown] = await shownFiles(work, [file], undefined, MAX_CHANGE);
-  return compact((shown?.text ?? '').split('\n').flatMap(line => /^[+-]/.test(line) ? [line.slice(1)] : []).join('\n')).includes(compact(words).replace(/^[+-]\s*(?=\S)/, ''));
+  const quote = compact(words).replace(/^\+\s*(?=\S)/, '');
+  return quote.length >= MIN_WORDS && addedLineContains(work, file, quote);
 }
 
 type Found = Pick<ProofPoint, 'state' | 'source' | 'where' | 'words' | 'why'>;
@@ -99,38 +104,48 @@ async function lookUp({ state, source, where, words }: ProofClaim, places: Place
     if (source === 'file') return nowhere;
   }
   if (source === 'command' && !places.commands) return { ...nowhere, why: 'unseen' };
-  const wanted = compact(where), run = wanted.length < MIN_COMMAND ? undefined : [...places.commands ?? []].reverse().find(({ command }) => compact(command).includes(wanted));
+  const wanted = where.trim(), quote = compact(words);
+  const run = wanted.length < MIN_COMMAND || /[\r\n]/.test(where) ? undefined
+    : [...places.commands ?? []].reverse().find(({ command }) => command.trim() === wanted);
   if (!run) return nowhere;
   // The last try counts. An earlier one may have been about other code.
-  return { state: run.good && (!words || compact(run.output.join('\n')).includes(compact(words))) ? 'shown' : 'unproven', source: 'command', where, words, ...(!run.good && { why: 'failed' as const }) };
+  return { state: run.good && quote && !/[\r\n]/.test(words) && run.output.some(line => compact(line).includes(quote)) ? 'shown' : 'unproven', source: 'command', where, words, ...(!run.good && { why: 'failed' as const }) };
 }
 
 /** Looks up what an ended run said about its points. Its folder must still be as the run left it. */
-export async function settleProof(store: StudioStore, sessionId: string): Promise<boolean> {
-  const row = store.db.prepare(`SELECT p.asked_json asked, p.required, p.claims_json claims, s.card_id cardId, s.project_id projectId, s.output, s.state, s.exit_code exitCode, e.mode = 'one-shot' AND e.agent_kind IN ('codex', 'claude') AS tells
-    FROM run_proofs p JOIN sessions s ON s.id = p.session_id LEFT JOIN session_run_evidence e ON e.session_id = s.id WHERE p.session_id = ? AND p.points_json IS NULL AND s.state <> 'running'`)
-    .get(sessionId) as { asked: string; required: number; claims: string | null; cardId: string; projectId: string; output: string; state: string; exitCode: number | null; tells: number | null } | undefined;
+export async function settleProof(store: StudioStore, sessionId: string, commands: CommandRun[] | null = null): Promise<boolean> {
+  const row = store.db.prepare(`SELECT p.asked_json asked, p.required, p.claims_json claims, s.card_id cardId, s.project_id projectId, s.output, e.mode = 'one-shot' AND e.agent_kind IN ('codex', 'claude') AS tells
+    FROM run_proofs p JOIN sessions s ON s.id = p.session_id LEFT JOIN session_run_evidence e ON e.session_id = s.id WHERE p.session_id = ? AND p.only_reads = 0 AND p.points_json IS NULL AND s.state = 'exited' AND s.exit_code = 0`)
+    .get(sessionId) as { asked: string; required: number; claims: string | null; cardId: string; projectId: string; output: string; tells: number | null } | undefined;
   if (!row) return false;
   const asked = JSON.parse(row.asked) as AskedPoint[], claims = JSON.parse(row.claims ?? '[]') as ProofClaim[];
-  // Whoever broke off had no chance to say anything.
-  if (!claims.length && (!asked.length || !row.required || row.state !== 'exited' || row.exitCode !== 0)) return false;
+  if (!claims.length && (!asked.length || !row.required)) return false;
   let work: Promise<FinishedWork | null> | undefined;
   const places: Places = {
-    files: () => work ??= finishedWork(store, row.cardId).then(found => 'missing' in found ? null : found),
-    commands: row.tells ? commandRuns(row.output) : null, picture: () => resultPictures(store, { projectId: row.projectId, runs: [{ cardId: row.cardId, runId: sessionId }] }).length > 0,
+    files: () => work ??= finishedRunWork(store, sessionId),
+    commands: row.tells ? commands : null, picture: () => resultPictures(store, { projectId: row.projectId, runs: [{ cardId: row.cardId, runId: sessionId }] }).length > 0,
     playtest: /\d-mal getestet/.test(studioLine(row.output) ?? ''),
   };
   const points = await lookUpPoints(asked, claims, places);
   if (!points.length) return false;
-  store.db.prepare('UPDATE run_proofs SET points_json = ? WHERE session_id = ?').run(JSON.stringify(points), sessionId);
-  return true;
+  // A second runner could have changed the same uncommitted file while Git was reading it.
+  // Recheck ownership after the last await, immediately before saving the result.
+  if (work && (await work)?.open && store.db.prepare(`SELECT 1 FROM sessions s JOIN sessions newer
+      ON newer.project_id = s.project_id AND newer.worktree_path IS s.worktree_path AND newer.rowid > s.rowid
+      WHERE s.id = ? LIMIT 1`).get(sessionId)) {
+    for (const point of points) if (point.source === 'file' && point.state === 'shown') point.state = 'unproven';
+  }
+  return store.db.prepare('UPDATE run_proofs SET points_json = ? WHERE session_id = ? AND only_reads = 0 AND points_json IS NULL')
+    .run(JSON.stringify(points), sessionId).changes === 1;
 }
 
 /** Every point that was asked for, or else those that the agent settled on itself. */
 export async function lookUpPoints(asked: readonly AskedPoint[], claims: readonly ProofClaim[], places: Places): Promise<ProofPoint[]> {
   const points: ProofPoint[] = [];
   if (asked.length) for (const [index, point] of asked.entries()) {
-    const claim = [...claims].reverse().find(item => typeof item.point === 'number' ? item.point === index + 1 : compact(item.point) === compact(point.text));
+    const text = compact(point.text);
+    const unique = !asked.some((other, at) => at !== index && compact(other.text) === text);
+    const claim = [...claims].reverse().find(item => typeof item.point === 'number' ? item.point === index + 1 : unique && compact(item.point) === text);
     points.push({ ...point, ...(claim ? await lookUp(claim, places) : { state: 'silent', source: null, where: '', words: '' }) });
   } else for (const claim of claims) {
     const text = typeof claim.point === 'string' ? claim.point : '';
@@ -139,25 +154,32 @@ export async function lookUpPoints(asked: readonly AskedPoint[], claims: readonl
   return points;
 }
 
-const latest = `SELECT s.card_id, p.points_json, p.session_id, s.ended_at, a.name agent_name,
+const latest = `SELECT s.card_id, p.points_json, p.session_id, s.ended_at, COALESCE(e.agent_name, a.name) agent_name,
     EXISTS (SELECT 1 FROM sessions n LEFT JOIN run_proofs r ON r.session_id = n.id WHERE n.card_id = s.card_id AND (n.started_at, n.rowid) > (s.started_at, s.rowid) AND COALESCE(r.only_reads, 0) = 0) outdated,
     row_number() OVER (PARTITION BY s.card_id ORDER BY s.started_at DESC, s.rowid DESC) place
-  FROM run_proofs p JOIN sessions s ON s.id = p.session_id JOIN agents a ON a.id = s.agent_id WHERE p.points_json IS NOT NULL`;
+  FROM run_proofs p JOIN sessions s ON s.id = p.session_id JOIN agents a ON a.id = s.agent_id
+  LEFT JOIN session_run_evidence e ON e.session_id = s.id
+  WHERE p.only_reads = 0 AND p.points_json IS NOT NULL AND s.state = 'exited' AND s.exit_code = 0`;
 interface Row { card_id: string; points_json: string; session_id: string; ended_at: string; agent_name: string; outdated: number }
+
+const criteriaSql = 'SELECT id, text FROM card_acceptance_criteria WHERE card_id = ? ORDER BY position';
+type Criterion = { id: string; text: string };
 
 export function cardProof(store: StudioStore, cardId: string): CardProof | null {
   const row = store.db.prepare(`SELECT * FROM (${latest} AND s.card_id = ?) WHERE place = 1`).get(cardId) as Row | undefined;
-  return row ? { sessionId: row.session_id, agentName: row.agent_name, at: row.ended_at, outdated: row.outdated === 1, points: JSON.parse(row.points_json) as ProofPoint[] } : null;
+  if (!row) return null;
+  const criteria = store.db.prepare(criteriaSql).all(cardId) as Criterion[];
+  const { points } = currentProof(JSON.parse(row.points_json) as ProofPoint[], criteria);
+  return points.length ? { sessionId: row.session_id, agentName: row.agent_name, at: row.ended_at, outdated: row.outdated === 1, points } : null;
 }
 
 /** For the front of the cards. Only what still belongs to the latest work and to the points as they are now. */
 export function proofCounts(db: Database.Database, projectId: string): Record<string, ProofCount> {
   const rows = db.prepare(`SELECT * FROM (${latest} AND s.project_id = ?) WHERE place = 1 AND outdated = 0`).all(projectId) as Row[];
-  const criteria = db.prepare('SELECT text FROM card_acceptance_criteria WHERE card_id = ?').pluck();
-  return Object.fromEntries(rows.flatMap(({ card_id, points_json }) => {
-    const points = JSON.parse(points_json) as ProofPoint[], now = new Set(criteria.all(card_id) as string[]);
-    if (!now.size) return [[card_id, proofCount(points)]];
-    return points.some(point => now.has(point.text)) ? [[card_id, { shown: points.filter(point => point.state === 'shown' && now.has(point.text)).length, of: now.size }]] : [];
+  const criteria = db.prepare(criteriaSql);
+  return Object.fromEntries(rows.flatMap(({ card_id, points_json, session_id }) => {
+    const { points, count } = currentProof(JSON.parse(points_json) as ProofPoint[], criteria.all(card_id) as Criterion[]);
+    return points.length ? [[card_id, { ...count, sessionId: session_id }]] : [];
   }));
 }
 

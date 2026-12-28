@@ -3,7 +3,7 @@ import { codexTokenUsage, type CodexTokenUsage, type RunReceipt, type RunWorkCou
 import type { CodexEventBatch } from './codex-observed-events';
 import type { CodexUsageLimit } from './codex-usage-limit';
 import { claudeUsageLimit } from './claude-usage-limit';
-import { OpenCommands, type OpenCommand } from './open-commands';
+import { OpenCommands, type CommandEvidence, type OpenCommand } from './open-commands';
 
 /** One line can hold a whole file that the agent wrote or read. */
 const MAX_LINE = 4 * 1024 * 1024;
@@ -74,7 +74,7 @@ export class ClaudeJsonlOutput {
   private readonly work = { commands: 0, fileChanges: 0, tools: 0, subagents: 0 };
 
   /** `keeps`: the conversation of this run may be continued later, so its ID is reported. `commands`: the run was started to run commands too. */
-  constructor(private readonly keeps = false, private readonly commands = false) {}
+  constructor(private readonly keeps = false, private readonly commands = false, private readonly evidence?: CommandEvidence) {}
 
   /** The usage limit that ended the run. Null while it works and after any other end. */
   usageLimit(): CodexUsageLimit | null { return this.answer === null ? this.limit : null; }
@@ -137,13 +137,13 @@ export class ClaudeJsonlOutput {
   }
 
   /** The missing line can be the end of a command, so none counts as running any more. */
-  private lost(): void { this.partial = true; this.changed = true; this.running.forget(); }
+  private lost(): void { this.partial = true; this.changed = true; this.running.forget(); this.evidence?.forget(); }
 
   private line(source: string, end: string): string {
     const text = source.replace(/\r$/, '');
     let event: Fields | null = null;
     if (text.startsWith('{')) {
-      try { event = fields(JSON.parse(text)); } catch { this.running.forget(); /* Shown as it came. It can have been the end of a command. */ }
+      try { event = fields(JSON.parse(text)); } catch { this.running.forget(); this.evidence?.forget(); /* Shown as it came. It can have been the end of a command. */ }
     }
     if (!event || typeof event.type !== 'string') {
       // Kept to the length of a closing answer, which stands at the end.
@@ -196,14 +196,14 @@ export class ClaudeJsonlOutput {
         this.said = part.text.trim();
         display += lines(this.said) + '\r\n';
       } else if (part?.type === 'tool_use') {
-        const shown = this.call(part);
+        const shown = this.call(part, own);
         if (own) display += shown;
       }
     }
     return display;
   }
 
-  private call(part: Fields): string {
+  private call(part: Fields, own: boolean): string {
     const name = label(part.name, 'Werkzeug'), input = fields(part.input) ?? {};
     if (typeof part.id === 'string') {
       if (this.calls.has(part.id)) return '';
@@ -216,6 +216,7 @@ export class ClaudeJsonlOutput {
     if (COMMANDS.has(name)) {
       this.work.commands++;
       this.running.begin(part.id, input.command);
+      if (own) this.evidence?.begin(part.id, input.command);
       return `> ${lines(String(input.command ?? '').slice(0, 2_000))}\r\n`;
     }
     if (EDITS.has(name)) {
@@ -250,6 +251,7 @@ export class ClaudeJsonlOutput {
       const name = this.calls.get(String(part.tool_use_id));
       const command = name !== undefined && COMMANDS.has(name);
       const text = command || part.is_error === true ? resultText(part.content).slice(0, MAX_COMMAND_OUTPUT).trimEnd() : '';
+      if (command) this.evidence?.end(part.tool_use_id, text, part.is_error !== true && !this.refused.has(String(part.tool_use_id)));
       if (text) display += lines(text) + '\r\n';
       const failed = this.refused.has(String(part.tool_use_id)) ? 'abgelehnt' : 'fehlgeschlagen';
       if (command) display += part.is_error === true ? `Befehl ${failed}.\r\n` : 'Befehl beendet.\r\n';

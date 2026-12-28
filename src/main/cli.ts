@@ -45,7 +45,7 @@ import { conversationMessage, recordTold } from './claude-conversation';
 import { noteClaudeRun } from './setup-hints';
 import { ClaudeJsonlOutput, claudeStreamArgs, keepsClaudeConversation, streamsClaude } from './claude-jsonl';
 import { CODEX_PATCH_INCOMPLETE, CodexJsonlOutput } from './codex-jsonl';
-import type { RunSign } from './open-commands';
+import { CommandEvidence, type RunSign } from './open-commands';
 import { recordFinalReport } from './local-session-report';
 import { FINAL_ANSWER, handoffRequests, leavesFinalMessage, readHandoff, recordFinalHandoff } from './run-handoff';
 import { cardCorrections, provenCorrection, readRules, ruleRequests, startCorrects, suggestRules } from './rule-suggestions';
@@ -309,7 +309,7 @@ export class SessionRunner {
 
   private assertCheckoutCaptureComplete(key: string): void {
     if (this.pendingGitCaptures.has(key))
-      throw new Error('Die Git-Ergebnisaufnahme für diesen Checkout läuft noch (höchstens 3 Sekunden). Bitte danach erneut starten.');
+      throw new Error('Die Git-Ergebnisaufnahme für diesen Checkout läuft noch. Bitte danach erneut starten.');
   }
 
   private beginCheckoutCapture(key: string): string {
@@ -754,8 +754,9 @@ export class SessionRunner {
   }
 
   private attachProcess(row: Session, child: AgentProcess, spawned: { executable: string; cwd: string }, writes: 'terminal' | 'codex-json' | 'claude-json' | 'answer' = 'terminal', kept = false, commands = false): void {
-    const claude = writes === 'claude-json' ? new ClaudeJsonlOutput(kept, commands) : null;
-    const decoder = writes === 'codex-json' ? new CodexJsonlOutput(row.codexEphemeral === true && !kept) : claude;
+    const evidence = new CommandEvidence();
+    const claude = writes === 'claude-json' ? new ClaudeJsonlOutput(kept, commands, evidence) : null;
+    const decoder = writes === 'codex-json' ? new CodexJsonlOutput(row.codexEphemeral === true && !kept, undefined, evidence) : claude;
     let canPersistObservedEvents = true;
     const persistObservedEvents = () => {
       const events = decoder?.drainEvents() ?? [];
@@ -898,22 +899,24 @@ export class SessionRunner {
         // Its last changes are saved while Git looks at the folder. The next card gets Studio only after that.
         const studio = this.studioBridge?.finish(row.id).catch(() => null);
         try {
-          captured = await this.recordGitResult(this.store, row.id, checkoutPath);
-          if (captured && !this.disposed) this.emit({ sessionId: row.id, cardId: row.cardId, type: 'evidence', data: 'Git result recorded' });
-        } catch { /* A missing Git snapshot must not turn a finished process into a failed run. */ }
-        finally {
+          try {
+            captured = await this.recordGitResult(this.store, row.id, checkoutPath);
+            if (captured && !this.disposed) this.emit({ sessionId: row.id, cardId: row.cardId, type: 'evidence', data: 'Git result recorded' });
+          } catch { /* A missing Git snapshot must not turn a finished process into a failed run. */ }
+          const inStudio = await studio;
+          if (inStudio && !this.disposed) {
+            const data = `\n[${studioReport(inStudio)}]\n`.replaceAll('\n', '\r\n');
+            this.store.appendOutput(row.id, data);
+            this.emit({ sessionId: row.id, cardId: row.cardId, type: 'output', data });
+          }
+          // Hold the same checkout through the last asynchronous read of a quoted line.
+          if (!this.disposed && await settleProof(this.store, row.id, decoder ? evidence.runs() : null).catch(() => false))
+            this.emit({ sessionId: row.id, cardId: row.cardId, type: 'evidence', data: 'Proof looked up' });
+        } finally {
           try { recordGitCaptureSettled(this.store, row.id, captured); }
           catch { /* Leave the receipt pending and the manual Review gate closed if persistence fails. */ }
           finally { this.endCheckoutCapture(captureKey); this.sessionCheckoutKeys.delete(row.id); }
         }
-        const inStudio = await studio;
-        if (inStudio && !this.disposed) {
-          const data = `\n[${studioReport(inStudio)}]\n`.replaceAll('\n', '\r\n');
-          this.store.appendOutput(row.id, data);
-          this.emit({ sessionId: row.id, cardId: row.cardId, type: 'output', data });
-        }
-        // Nobody else gets this folder before the agent's own words about it are looked up.
-        if (!this.disposed && await settleProof(this.store, row.id).catch(() => false)) this.emit({ sessionId: row.id, cardId: row.cardId, type: 'evidence', data: 'Proof looked up' });
         if (!this.disposed) {
           const moved = settleDirectAutoReview(this.store, row.id);
           if (moved) this.emit({ sessionId: row.id, cardId: row.cardId, type: 'evidence', data: 'Card moved to configured Review column' });

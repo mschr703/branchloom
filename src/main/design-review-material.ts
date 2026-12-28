@@ -44,12 +44,12 @@ export interface ReviewMaterial extends ReviewTask {
 }
 
 /** Reads the change of one file, never through a link. Null means that there is no text to show. */
-async function changeOf(work: FinishedWork, file: FinishedFile): Promise<string | null> {
+async function changeOf(work: FinishedWork, file: FinishedFile, previousGitPath?: string): Promise<string | null> {
   const git = async (...args: string[]) => (await execFileAsync('git', ['-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false', '--literal-pathspecs', ...args], {
     cwd: work.root, encoding: 'utf8', timeout: 10_000, maxBuffer: MAX_READ, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' },
   })).stdout;
   try {
-    const text = await git('diff', '--no-ext-diff', '--no-textconv', '--no-color', '--find-renames', '-U8', work.base, ...(work.open ? [] : [work.head]), '--', file.gitPath);
+    const text = await git('diff', '--no-ext-diff', '--no-textconv', '--no-color', '--find-renames', '-U8', work.base, ...(work.open ? [] : [work.head]), '--', ...(previousGitPath ? [previousGitPath] : []), file.gitPath);
     if (text) {
       if (/^(?:new file )?mode 120000$|^index \S+ 120000$/m.test(text.slice(0, 2_000))) return null;
       const at = text.search(/^@@ /m);
@@ -62,6 +62,16 @@ async function changeOf(work: FinishedWork, file: FinishedFile): Promise<string 
     const content = await readFile(path);
     return content.includes(0) ? null : content.toString('utf8').replace(/\n$/, '').split('\n').map(line => '+' + line).join('\n');
   } catch { return null; }
+}
+
+/** Check a single quoted addition before the display budget shortens long lines.
+ * Only the match leaves this function. Preserve the same file and context safeguards as the review. */
+export async function addedLineContains(work: FinishedWork, file: FinishedFile, quote: string): Promise<boolean> {
+  if (file.status === 'deleted' || file.added === 0) return false;
+  // With only the new path Git reports every line of a renamed file as an addition.
+  const change = await changeOf(work, file, file.previousGitPath);
+  if (!change || scanModelContext([{ field: file.path, text: change }]).length) return false;
+  return change.split('\n').some(line => line.startsWith('+') && line.slice(1).replace(/\s+/g, ' ').includes(quote));
 }
 
 /** Small files stay whole. What they leave over goes to the larger ones. */

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { CodexEventBatch, CodexMachineEvent } from './codex-observed-events';
 import { CodexWorkCounter } from './codex-work-counts';
-import { OpenCommands, type OpenCommand } from './open-commands';
+import { OpenCommands, type CommandEvidence, type OpenCommand } from './open-commands';
 import { codexTokenUsage, type CodexTokenUsage, type RunWorkCounts } from '../shared/usage';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -119,7 +119,7 @@ export class CodexJsonlOutput {
   private readonly running = new OpenCommands();
 
   constructor(private readonly ephemeral = false,
-    private readonly displayEvent?: (event: Record<string, unknown>) => string) {}
+    private readonly displayEvent?: (event: Record<string, unknown>) => string, private readonly evidence?: CommandEvidence) {}
 
   /** One-shot worker receipt, independent of how often the bounded event history was drained. */
   tokenUsage(): CodexTokenUsage | null {
@@ -190,13 +190,18 @@ export class CodexJsonlOutput {
   }
 
   /** The missing line can be the end of a command, so none counts as running any more. */
-  private lost(): void { this.work.lost(); this.running.forget(); }
+  private lost(): void { this.work.lost(); this.running.forget(); this.evidence?.forget(); }
 
   private observeCommand({ type, item }: Record<string, unknown>): void {
-    const { id, type: kind, command } = item && typeof item === 'object' ? item as Record<string, unknown> : {};
+    const { id, type: kind, command, status, exit_code, aggregated_output } = item && typeof item === 'object' ? item as Record<string, unknown> : {};
     if (kind !== 'command_execution') return;
-    if (type === 'item.started') this.running.begin(id, command);
-    else if (type === 'item.completed') this.running.end(id);
+    if (type === 'item.started') {
+      this.running.begin(id, command);
+      this.evidence?.begin(id, command);
+    } else if (type === 'item.completed' || type === 'item.failed') {
+      this.running.end(id);
+      this.evidence?.end(id, aggregated_output, type === 'item.completed' && status !== 'failed' && exit_code === 0, command);
+    }
   }
 
   private line(line: string): { display: string; threadId: string | null } {

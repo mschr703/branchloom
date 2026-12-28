@@ -1,20 +1,20 @@
-import { Circle, CircleAlert, CircleCheck, CircleHelp, type LucideIcon } from 'lucide-react';
+import { Circle, CircleAlert, CircleHelp, MapPin, type LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { proofCount, type CardProof, type ProofPoint } from '../../shared/run-proof';
+import { type ProofCount, type CardProof, type ProofPoint } from '../../shared/run-proof';
 import { watchTime } from './ManagerReport';
 import { pointProofText } from './point-proof-language';
 import './point-proof.css';
 
 type Text = ReturnType<typeof pointProofText.useText>;
 
-/** A round tick: the agent named a place and it is there. The plain tick stays with what the manager has checked. */
-export const proofMarks: Record<ProofPoint['state'], LucideIcon> = { shown: CircleCheck, open: CircleAlert, unproven: CircleHelp, silent: Circle };
+/** A pin marks a located source. A check mark is reserved for an actual check. */
+export const proofMarks: Record<ProofPoint['state'], LucideIcon> = { shown: MapPin, open: CircleAlert, unproven: CircleHelp, silent: Circle };
 
 function told(t: Text, { state, source, where, why }: ProofPoint): ReactNode {
   if (state === 'silent') return t('Der Agent sagt dazu nichts');
   if (state === 'open') return t('Noch offen, sagt der Agent');
   const place = <b><bdi>{where}</bdi></b>;
-  if (state === 'shown') return source === 'command' ? t.rich('{0} lief ohne Fehler', place) : source === 'picture' ? t('Der Agent hat ein Bild gemacht') : source === 'playtest' ? t('Im Spiel getestet') : t.rich('Zu sehen in {0}', place);
+  if (state === 'shown') return source === 'command' ? t.rich('{0} lief ohne Fehler', place) : source === 'picture' ? t('Bild zum Lauf vorhanden') : source === 'playtest' ? t('Spieltest aufgezeichnet') : t.rich('Stelle in {0} gefunden', place);
   if (source === 'picture') return t('Nicht belegt. Es gibt kein Bild von diesem Lauf');
   if (source === 'playtest') return t('Nicht belegt. Im Spiel lief kein Test');
   if (!where) return t('Nicht belegt. Der Agent nennt keine Stelle');
@@ -31,10 +31,10 @@ export function PointProof({ point }: { point: ProofPoint }) {
 }
 
 /** Counted from the points, with the run that they belong to. */
-export function ProofHead({ proof, points = proof.points }: { proof: CardProof; points?: ProofPoint[] }) {
-  const t = pointProofText.useText(), { shown, of } = proofCount(points);
-  return <p className="point-proof-head" title={t('Der Agent nennt zu jedem Punkt eine Stelle, Branchloom hat sie nachgesehen. Ob es gut ist, entscheidest du.')}>
-    <strong>{t('{0} von {1} belegt', shown, of)}</strong> <span><bdi>{t('{0}, {1}', proof.agentName, watchTime(t, proof.at))}</bdi>{proof.outdated ? ` (${t('vor der letzten Arbeit')})` : null}</span></p>;
+export function ProofHead({ proof, count }: { proof: CardProof; count: ProofCount }) {
+  const t = pointProofText.useText(), { shown, of } = count;
+  return <p className="point-proof-head" title={t('Branchloom zählt Fundstellen aus diesem Lauf. Ob die Funktion läuft, erfordert eine eigene Prüfung.')}>
+    <strong>{t('Fundstellen für {0} von {1}', shown, of)}</strong> <span><bdi>{t('{0}, {1}', proof.agentName, watchTime(t, proof.at))}</bdi>{proof.outdated ? ` (${t('vor der letzten Arbeit')})` : null}</span></p>;
 }
 
 export function ProofList({ points }: { points: ProofPoint[] }) {

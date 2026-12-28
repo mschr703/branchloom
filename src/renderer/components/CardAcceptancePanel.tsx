@@ -4,7 +4,7 @@ import type { AgentPreset, Card, CardQaReport } from '../../shared/types';
 import type { ReviewComment } from '../../shared/diff-review';
 import type { CardCriterion, CardCriterionEvidenceKind } from '../../shared/card-acceptance';
 import type { CardWatchCheck } from '../../shared/manager-watch';
-import type { CardProof, ProofCount } from '../../shared/run-proof';
+import { currentProof, type CardProof, type ProofCount } from '../../shared/run-proof';
 import { CriteriaProposals } from './CriteriaProposals';
 import { pointLabel, watchTime } from './ManagerReport';
 import { managerWatchText } from './manager-watch-language';
@@ -67,9 +67,10 @@ export function CardAcceptancePanel({ card, agents, count = 0, proofCount, run, 
   }, [card.id]);
   useEffect(() => {
     let active = true;
+    setProof(null);
     window.studio.cardProof?.(card.id).then(found => { if (active) setProof(found); }, () => undefined);
     return () => { active = false; };
-  }, [card.id, run, proofCount?.shown, proofCount?.of]);
+  }, [card.id, run, proofCount?.sessionId, proofCount?.shown, proofCount?.of]);
   // A run that ends while the card is open has something to show.
   useEffect(() => { if (proofCount) setOpen(true); }, [!proofCount]);
 
@@ -83,16 +84,17 @@ export function CardAcceptancePanel({ card, agents, count = 0, proofCount, run, 
 
   const disabled = busy || Boolean(card.archivedAt), known = loading ? count : criteria.length;
   // Only what the run was asked in these words. A point that somebody changed since has not been shown yet.
-  const about = proof?.points.filter(point => criteria.some(({ text }) => text === point.text)) ?? [];
-  const own = proof && !loading && !criteria.length ? proof.points : [];
+  const { points, count: matched } = currentProof(proof?.points ?? [], criteria);
+  const own = !loading && !criteria.length ? points : [];
+  const summary = loading || !proof ? proofCount : !proof.outdated && points.length ? matched : undefined;
 
   return <details className="card-detail-group card-acceptance" open={open} onToggle={event => { if (event.target === event.currentTarget) setOpen(event.currentTarget.open); }}>
-    <summary>{proofCount ? `${t('Fertig, wenn …')} (${p('{0} von {1} belegt', proofCount.shown, proofCount.of)})` : known ? t('Fertig, wenn … ({0})', known) : t('Fertig, wenn …')}</summary>
+    <summary>{summary ? `${t('Fertig, wenn …')} (${p('Fundstellen für {0} von {1}', summary.shown, summary.of)})` : known ? t('Fertig, wenn … ({0})', known) : t('Fertig, wenn …')}</summary>
     <div className="card-detail-group-content">
       {loading ? <p className="section-copy" role="status">{t('Kriterien werden geladen…')}</p> : <>
-        {proof && about.length ? <ProofHead proof={proof} points={criteria.map(({ text }) => about.find(point => point.text === text) ?? { criterionId: null, text, state: 'silent', source: null, where: '', words: '' })} /> : null}
+        {proof && criteria.length && points.length ? <ProofHead proof={proof} count={matched} /> : null}
         {criteria.length ? <ul className="card-acceptance-list">{criteria.map((criterion) => <CriterionRow key={criterion.id} criterion={criterion} check={check} proof={proof} sources={sources} disabled={disabled} archived={Boolean(card.archivedAt)} onApply={apply} onLoadSources={() => void loadSources()} onOpenEvidence={onOpenEvidence} />)}</ul>
-          : proof && own.length ? <><p className="section-copy">{p('Das hat sich der Agent vorgenommen:')}</p><ProofHead proof={proof} /><ProofList points={own} />
+          : proof && own.length ? <><p className="section-copy">{p('Das hat sich der Agent vorgenommen:')}</p><ProofHead proof={proof} count={matched} /><ProofList points={own} />
             {card.archivedAt ? null : <button type="button" className="secondary-button small card-acceptance-take" disabled={busy} onClick={() => void apply(async () => {
               let saved: CardCriterion[] = [];
               for (const { text } of own) saved = await window.studio.createCardCriterion({ cardId: card.id, text });
@@ -127,7 +129,7 @@ function CriterionRow({ criterion, check, proof, sources, disabled, archived, on
   // Only what the manager proved gets a tick, and only as long as nobody has worked on the card since.
   const watch = point && check && !check.outdated ? point.state : undefined;
   // The words of the agent get their own mark, and the later of both stands in front.
-  const shown = proof?.points.find(item => item.text === criterion.text), agent = shown && !proof!.outdated && !(watch && check!.checkedAt >= proof!.at) ? shown.state : undefined;
+  const shown = proof?.points.find(item => item.criterionId === criterion.id && item.text === criterion.text), agent = shown && !proof!.outdated && !(watch && check!.checkedAt >= proof!.at) ? shown.state : undefined;
   const state = agent ?? watch, Mark = agent ? proofMarks[agent] : watch ? marks[watch] : Circle;
   const page = { passed: t('Seite geprüft, keine Fehler erfasst'), failed: t('Seite geprüft, Fehler gefunden'), error: t('Seitenprüfung nicht beendet') };
   const options = [

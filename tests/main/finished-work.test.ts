@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { addedLineContains } from '../../src/main/design-review-material';
 import { finishedWork, folderWork, type FinishedWork } from '../../src/main/finished-work';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
 import { captureRunGit, recordSessionGitResult, recordSessionLaunch } from '../../src/main/session-evidence';
@@ -64,6 +65,18 @@ describe('what a card really changed', () => {
     expect(work).toMatchObject({ scope: 'card-worktree', base, head: git(path, 'rev-parse', 'HEAD'), open: true, mixed: false });
     expect(short(work)).toEqual([['logo.png', 'added', 0, 0], ['new/view.html', 'added', 2, 0], ['old.css', 'deleted', 0, 4],
       ['page.css', 'modified', 2, 0], ['renamed.tsx', 'modified', 0, 0], ['zone.css', 'added', 1, 0]]);
+  });
+
+  it('finds only new lines when a file moves', async () => {
+    const { path } = ensureCardWorktree(store, cardId);
+    git(path, 'mv', 'moved.tsx', 'renamed.tsx');
+    const before = await read();
+    expect(await addedLineContains(before, before.files[0]!, 'the same long line')).toBe(false);
+    put(path, 'renamed.tsx', lines(30, 'the same long line') + 'a new last line\n');
+    const after = await read(), file = after.files[0]!;
+    expect(file).toMatchObject({ previousGitPath: 'moved.tsx', added: 1 });
+    expect(await addedLineContains(after, file, 'the same long line')).toBe(false);
+    expect(await addedLineContains(after, file, 'a new last line')).toBe(true);
   });
 
   it('ignores what the base branch got in the meantime', async () => {

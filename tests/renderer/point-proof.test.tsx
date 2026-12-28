@@ -17,7 +17,7 @@ import { clearShown, leftInGerman, show } from './shown-language';
 const stamp = '2028-01-01T10:00:00.000Z', later = '2028-01-01T11:00:00.000Z';
 const card = { id: 'till', projectId: 'project', columnId: 'todo', title: 'Till', description: '', priority: 'none', labels: [], position: 0, createdAt: stamp, updatedAt: stamp, archivedAt: null } as Card;
 const criterion = (text: string): CardCriterion => ({ id: text, cardId: 'till', text, position: 0, createdAt: stamp, updatedAt: stamp, evidence: [] });
-const point = (text: string, more: Partial<ProofPoint> = {}): ProofPoint => ({ criterionId: null, text, state: 'shown', source: 'file', where: 'src/till.ts', words: 'const till = 1;', ...more });
+const point = (text: string, more: Partial<ProofPoint> = {}): ProofPoint => ({ criterionId: text, text, state: 'shown', source: 'file', where: 'src/till.ts', words: 'const till = 1;', ...more });
 const every: ProofPoint[] = [point('A'), point('B', { source: 'command', where: 'npm test', words: '12 passed' }), point('C', { source: 'picture', where: '', words: 'Seen: the till' }), point('D', { source: 'playtest', where: '', words: 'Seen: a coin' }),
   point('E', { state: 'unproven' }), point('F', { state: 'unproven', source: 'command', where: 'npm run lint', words: '3 problems', why: 'failed' }), point('G', { state: 'unproven', source: 'command', where: 'npm run e2e', words: '' }), point('M', { state: 'unproven', source: 'command', where: 'npm start', words: '', why: 'unseen' }),
   point('H', { state: 'unproven', source: 'picture', where: '', words: '' }), point('I', { state: 'unproven', source: 'playtest', where: '', words: '' }), point('J', { state: 'unproven', source: null, where: '', words: '' }),
@@ -38,9 +38,9 @@ describe('what an agent showed for the points of a card', () => {
   it('stands under each point with the place, and never looks like a check of the manager', async () => {
     const { host, rows, summary } = await shown(['A', 'E', 'K'], proofOf([point('A'), point('E', { state: 'unproven' }), point('K', { state: 'open', source: null, where: '', words: 'no phone here' })]));
     await vi.waitFor(() => expect(host.querySelectorAll('.point-proof')).toHaveLength(3));
-    expect(summary()).toBe('Fertig, wenn … (1 von 3 belegt)');
-    expect(host.querySelector('.point-proof-head')!.textContent).toMatch(/^1 von 3 belegt Mira, /);
-    expect(rows().map(row => row.querySelector('.point-proof')!.textContent)).toEqual(['Zu sehen in src/till.tsconst till = 1;', 'Nicht belegt. In src/till.ts ist die Stelle nicht zu findenconst till = 1;', 'Noch offen, sagt der Agent: no phone here']);
+    expect(summary()).toBe('Fertig, wenn … (Fundstellen für 1 von 3)');
+    expect(host.querySelector('.point-proof-head')!.textContent).toMatch(/^Fundstellen für 1 von 3 Mira, /);
+    expect(rows().map(row => row.querySelector('.point-proof')!.textContent)).toEqual(['Stelle in src/till.ts gefundenconst till = 1;', 'Nicht belegt. In src/till.ts ist die Stelle nicht zu findenconst till = 1;', 'Noch offen, sagt der Agent: no phone here']);
     expect(rows().map(row => row.dataset.state)).toEqual(['shown', 'unproven', 'open']);
     expect(host.querySelector('[data-state=met]')).toBeNull();
   });
@@ -57,7 +57,7 @@ describe('what an agent showed for the points of a card', () => {
   it('keeps an earlier proof readable but without a mark once somebody worked on the card', async () => {
     const { host, rows, summary } = await shown(['A', 'New'], proofOf([point('A')], { outdated: true }));
     await vi.waitFor(() => expect(host.querySelector('.point-proof-head')!.textContent).toContain('(vor der letzten Arbeit)'));
-    expect(host.querySelector('.point-proof-head')!.textContent).toMatch(/^1 von 2 belegt/);
+    expect(host.querySelector('.point-proof-head')!.textContent).toMatch(/^Fundstellen für 1 von 2/);
     expect(rows().map(row => row.dataset.state)).toEqual([undefined, undefined]);
     expect(summary()).toBe('Fertig, wenn … (2)');
   });
@@ -71,8 +71,18 @@ describe('what an agent showed for the points of a card', () => {
     expect(host.querySelector('.point-proof, .point-proof-head')).toBeNull();
   });
 
-  it('offers the points that an agent settled on itself, and a click keeps them', async () => {
-    const { host, api, rows } = await shown([], proofOf([point('A'), point('K', { state: 'open', words: '' })]));
+  it('keeps marks separate for equal wording, including after a criterion is replaced', async () => {
+    const criteria = ['first', 'second', 'new'].map(id => ({ ...criterion('A'), id }));
+    const { rows, summary } = await shown(['A', 'A', 'A'], proofOf([
+      point('A', { criterionId: 'first' }), point('A', { criterionId: 'second', state: 'open' }),
+      point('A', { criterionId: 'removed' }), point('A', { criterionId: null }),
+    ]), { more: { cardCriteria: async () => criteria } });
+    await vi.waitFor(() => expect(rows().map(row => row.dataset.state)).toEqual(['shown', 'open', undefined]));
+    expect(summary()).toBe('Fertig, wenn … (Fundstellen für 1 von 3)');
+  });
+
+  it('offers only agent-defined points and takes over their wording without inherited proof', async () => {
+    const { host, api, rows, summary } = await shown([], proofOf([point('Removed'), point('A', { criterionId: null }), point('K', { criterionId: null, state: 'open', words: '' })]));
     await vi.waitFor(() => expect(host.textContent).toContain('Das hat sich der Agent vorgenommen:'));
     expect(host.querySelectorAll('.point-proof-list > li')).toHaveLength(2);
     expect(host.textContent).not.toContain('Woran merkst du');
@@ -80,10 +90,11 @@ describe('what an agent showed for the points of a card', () => {
     expect(api.createCardCriterion).not.toHaveBeenCalled();
     await act(async () => take.click());
     expect(api.createCardCriterion.mock.calls.map(([input]) => input)).toEqual([{ cardId: 'till', text: 'A' }, { cardId: 'till', text: 'K' }]);
-    // What was shown for them stays with them.
-    await vi.waitFor(() => expect(rows().map(row => row.dataset.state)).toEqual(['shown', 'open']));
+    await vi.waitFor(() => expect(rows().map(row => row.dataset.state)).toEqual([undefined, undefined]));
+    expect(summary()).toBe('Fertig, wenn … (2)');
+    expect(host.querySelector('.point-proof, .point-proof-head')).toBeNull();
     await clearShown();
-    const old = await shown([], proofOf([point('A')]), { row: { ...card, archivedAt: stamp } });
+    const old = await shown([], proofOf([point('A', { criterionId: null })]), { row: { ...card, archivedAt: stamp } });
     await vi.waitFor(() => expect(old.host.textContent).toContain('Das hat sich der Agent vorgenommen:'));
     expect(old.host.querySelector('.card-acceptance-take')).toBeNull();
   });
@@ -105,7 +116,7 @@ describe('what an agent showed for the points of a card', () => {
     const board = (more: Partial<ProjectSnapshot>) => renderToStaticMarkup(createElement(BoardView, { mutate: async <T,>(action: () => Promise<T>) => action(), snapshot: {
       project: { id: 'project', name: 'Sample', path: '/synthetic', createdAt: stamp }, columns: [{ id: 'todo', projectId: 'project', name: 'To Do', position: 0, autoStart: false, agentId: null, model: null, effort: null }],
       cards: [card], agents: [], sessions: [], workflows: [], notes: [], ...more } as unknown as ProjectSnapshot }));
-    expect(board({ criteriaCounts: { till: 3 }, proofCounts: { till: { shown: 2, of: 3 } } })).toMatch(/class="task-card-points" title="2 von 3 Punkten belegt">.*?<\/svg>2\/3</);
-    expect(board({ proofCounts: { till: { shown: 1, of: 1 } } })).toMatch(/class="task-card-points" data-shown="true" title="1 von 1 Punkt belegt"/);
+    expect(board({ criteriaCounts: { till: 3 }, proofCounts: { till: { shown: 2, of: 3 } } })).toMatch(/class="task-card-points" title="Fundstellen für 2 von 3 Punkten">.*?<\/svg>2\/3</);
+    expect(board({ proofCounts: { till: { shown: 1, of: 1 } } })).toMatch(/class="task-card-points" title="Fundstellen für 1 von 1 Punkt"/);
   });
 });

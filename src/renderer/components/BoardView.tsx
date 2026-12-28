@@ -34,7 +34,7 @@ import { CardPriorityMark } from './CardPriorityMark';
 import { agentOfCard } from '../../shared/card-agent-choice';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Archive, ArrowDown, ArrowRight, ArrowUp, CircleCheck, CircleHelp, Columns3, FileJson2, GripVertical, ListChecks, MessageCircle, Pause, Pencil, Play, Plus, Search, Tag, X } from 'lucide-react';
+import { Archive, ArrowDown, ArrowRight, ArrowUp, CircleCheck, CircleHelp, Columns3, FileJson2, GripVertical, ListChecks, MapPin, MessageCircle, Pause, Pencil, Play, Plus, Search, Tag, X } from 'lucide-react';
 import { columnNameKey, type ColumnPlanEntry } from '../../shared/column-plan';
 import { LocalCardMenu, type LocalCardCommands } from './LocalCardMenu';
 import type { Card, CardPriority, Column, ColumnEffort, ProjectSnapshot } from '../../shared/types';
@@ -958,7 +958,7 @@ function BoardCard({ reportedRun, coordination, language, card, column, columns,
       {folded ? <strong title={card.title}>{card.title}</strong> : <>
       <span className="task-card-grip" aria-hidden="true">{card.archivedAt ? <Archive size={15} /> : <GripVertical size={15} />}</span>
       {workflowSignal ? <BoardWorkflowMarkers language={language} cardId={card.id} signal={workflowSignal} /> : null}
-      <span className="task-card-kicker"><span title={t('cardId', card.id)}>#{card.id.slice(0, 6)}</span>{manager && <span className="task-card-manager">{watchText('Vom Manager')}</span>}{asks ? <span className="task-card-asks" title={cardQuestionText.text(language, '{0} {0|offene Frage|offene Fragen} vor dem Start', asks)}><CircleHelp size={13} aria-hidden="true" />{asks}</span> : null}{proof ? <span className="task-card-points" data-shown={proof.shown === proof.of || undefined} title={proofWords('{0} von {1} {1|Punkt|Punkten} belegt', proof.shown, proof.of)}><ListChecks size={13} aria-hidden="true" />{proof.shown}/{proof.of}</span>
+      <span className="task-card-kicker"><span title={t('cardId', card.id)}>#{card.id.slice(0, 6)}</span>{manager && <span className="task-card-manager">{watchText('Vom Manager')}</span>}{asks ? <span className="task-card-asks" title={cardQuestionText.text(language, '{0} {0|offene Frage|offene Fragen} vor dem Start', asks)}><CircleHelp size={13} aria-hidden="true" />{asks}</span> : null}{proof ? <span className="task-card-points" title={proofWords('Fundstellen für {0} von {1} {1|Punkt|Punkten}', proof.shown, proof.of)}><MapPin size={13} aria-hidden="true" />{proof.shown}/{proof.of}</span>
         : points ? <span className="task-card-points" title={cardWords('Fertig, wenn … ({0})', points)}><ListChecks size={13} aria-hidden="true" />{points}</span> : null}<CardPriorityMark priority={card.priority} label={t(card.priority)} /></span>
       <strong>{card.title}</strong>
       <TeamQuestionHint cardId={card.id} link={coordination} language={language} />

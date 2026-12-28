@@ -5,11 +5,12 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import * as launchers from '../../src/main/agent-launcher';
 import { AgentCardMetadataBridge } from '../../src/main/agent-card-metadata-bridge';
-import { createCardCriterion, deleteCardCriterion } from '../../src/main/card-acceptance';
+import { createCardCriterion, deleteCardCriterion, updateCardCriterion } from '../../src/main/card-acceptance';
 import { SessionRunner } from '../../src/main/cli';
+import * as material from '../../src/main/design-review-material';
 import { removeFolder } from '../../src/main/remove-folder';
 import { runHandoffs } from '../../src/main/run-handoff';
-import { askedPoints, cardProof, proofLines, proofRequest, readClaims, recordClaims, rememberReader } from '../../src/main/run-proof';
+import { askedPoints, cardProof, lookUpPoints, proofLines, proofRequest, readClaims, recordClaims, rememberAsked, rememberReader, settleProof } from '../../src/main/run-proof';
 import { StudioStore } from '../../src/main/store';
 import { proofLine, takeProof } from '../../src/shared/run-proof';
 
@@ -37,8 +38,10 @@ function fixture(...works: Work[]) {
     const say = event => process.stdout.write(JSON.stringify(event) + '\\n');
     say({ type: 'system', subtype: 'init', model: 'claude-opus-5-6', tools: ['Bash'] });
     for (const [name, text] of Object.entries(work.files ?? {})) fs.writeFileSync(name, text);
-    (work.commands ?? []).forEach(({ command, prints, fails }, id) => {
+    (work.commands ?? []).forEach(({ command }, id) => {
       say({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: String(id), name: 'Bash', input: { command } }] } });
+    });
+    (work.commands ?? []).forEach(({ prints, fails }, id) => {
       say({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: String(id), content: prints, is_error: !!fails }] } });
     });
     if (!work.code) say({ type: 'result', subtype: 'success', is_error: false, result: work.says ?? '', usage: { input_tokens: 1, output_tokens: 1 } });
@@ -95,7 +98,7 @@ describe('the list of an agent at the end of its message', () => {
 describe('the points of a card after a run', () => {
   it('are looked up where the agent says that they can be seen', async () => {
     const f = fixture({ files: { 'beds.ts': 'export const beds = 3;\nexport const harvestDay = 212;\n' },
-      commands: [{ command: 'npm test', prints: 'Tests  12 passed (12)' }, { command: 'npm run lint', prints: '3 problems', fails: true }],
+      commands: [{ command: 'npm test', prints: '> garden@1.0.0 test\n> vitest run\nTests  12 passed (12)' }, { command: 'npm run lint', prints: '3 problems', fails: true }],
       says: proof('1 | shown | file beds.ts | export const harvestDay = 212;', '2 | shown | command npm test | 12 passed', '3 | shown | file beds.ts | export const beds = 3;',
         '4 | shown | command npm run lint | 3 problems', '5 | open | no phone here', '6 | shown | picture | the garden', '8 | shown | file other.ts | export const harvestDay = 212;') });
     f.want('Beds know their day', 'Tests are green', 'Beds are counted', 'No lint errors', 'Fits on a phone', 'Looks tidy', 'Never mentioned', 'Other file');
@@ -112,7 +115,7 @@ describe('the points of a card after a run', () => {
       { text: 'Never mentioned', state: 'silent' },
       { text: 'Other file', state: 'unproven', where: 'other.ts' },
     ]);
-    expect(f.counts()).toEqual({ [f.card.id]: { shown: 2, of: 8 } });
+    expect(f.counts()).toEqual({ [f.card.id]: { sessionId: cardProof(f.store, f.card.id)!.sessionId, shown: 2, of: 8 } });
     expect(f.events).toContain('evidence');
     // People and the next agent get the message without the list.
     const [notes] = runHandoffs(f.store, { projectId: f.project.id, cardId: f.card.id });
@@ -120,20 +123,121 @@ describe('the points of a card after a run', () => {
     expect(JSON.stringify(notes)).not.toContain('| shown |');
     f.restart();
     expect(cardProof(f.store, f.card.id)).toMatchObject({ agentName: 'Simulated Claude', outdated: false });
-    expect(f.counts()).toEqual({ [f.card.id]: { shown: 2, of: 8 } });
+    expect(f.counts()).toEqual({ [f.card.id]: { sessionId: cardProof(f.store, f.card.id)!.sessionId, shown: 2, of: 8 } });
+  });
+
+  it('keeps npm output with the correct JSONL tool even with parallel commands and misleading headers', async () => {
+    const f = fixture({ commands: [{ command: 'npm test', prints: '> app@1.0.0 test\n> vitest run\n12 passed' },
+      { command: 'npm run lint', prints: 'No lint errors' }],
+      says: proof('1 | shown | command npm test | 12 passed', '2 | shown | command npm run lint | No lint errors',
+        '3 | shown | command npm run lint | 12 passed', '4 | shown | command vitest run | 12 passed') });
+    f.want('Tests', 'Lint', 'Other tool', 'Not a separate tool');
+    await f.run();
+    expect(f.points()?.map(point => point.state)).toEqual(['shown', 'shown', 'unproven', 'unproven']);
+  });
+
+  it('requires the full command, a successful last attempt and a quote from a single output line', async () => {
+    const run = { command: 'npm test', good: true, output: ['Tests 12 passed (12)', 'Done'] };
+    const check = async (commands: typeof run[], quote: string) => {
+      const result = await lookUpPoints([{ criterionId: 'test', text: 'Green' }], readClaims(['1 | shown | command npm test | ' + quote]),
+        { files: async () => null, commands, picture: () => false, playtest: false });
+      return result[0]?.state;
+    };
+    expect(await check([run], '12 passed')).toBe('shown');
+    expect(await check([{ ...run, command: 'npm test:lint' }], '12 passed')).toBe('unproven');
+    expect(await check([{ ...run, command: 'echo npm test' }], '12 passed')).toBe('unproven');
+    expect(await check([run, { ...run, good: false }], '12 passed')).toBe('unproven');
+    expect(await check([run], '')).toBe('unproven');
+    expect(await check([run], '12 passed (12) Done')).toBe('unproven');
+  });
+
+  it('ties identical wording to individual criteria and never transfers proof to a replacement', async () => {
+    const f = fixture({ commands: [{ command: 'npm test', prints: '12 passed' }],
+      says: proof('1 | shown | command npm test | 12 passed', '2 | shown | command npm test | 12 passed', 'Green | open | ambiguous') });
+    f.want('Green', 'Green');
+    const cardId = f.card.id, [first, second] = askedPoints(f.store, cardId).map(point => point.criterionId!);
+    await f.run();
+    expect(f.counts()?.[cardId]).toMatchObject({ shown: 2, of: 2 });
+    expect(f.points()?.map(point => point.criterionId)).toEqual([first, second]);
+    updateCardCriterion(f.store, { cardId, criterionId: first!, text: 'Different' });
+    expect(f.counts()?.[cardId]).toMatchObject({ shown: 1, of: 2 });
+    deleteCardCriterion(f.store, { cardId, criterionId: second! });
+    f.want('Green');
+    expect(f.counts()?.[cardId]).toBeUndefined();
+    expect(proofLines(f.store, cardId)).toEqual([]);
+    for (const { criterionId } of askedPoints(f.store, cardId)) deleteCardCriterion(f.store, { cardId, criterionId: criterionId! });
+    expect(askedPoints(f.store, cardId)).toEqual([]);
+    expect(f.counts()?.[cardId]).toBeUndefined();
+  });
+
+  it('counts only a quoted addition, even beyond the display budget', async () => {
+    const f = fixture({ files: { 'beds.ts': 'export const beds = 3;\n' + '// padding\n'.repeat(37_000)
+      + 'const day = 42;\nconst month = 12;\n' + ' '.repeat(450) + 'const season = "spring";\n' },
+      says: proof('1 | shown | file beds.ts | export const old = true;', '2 | shown | file beds.ts | -export const old = true;',
+        '3 | shown | file beds.ts | 42; const month', '4 | shown | file beds.ts | +const season = "spring";') });
+    f.want('Deleted', 'Deleted with marker', 'Joined fragments', 'Added late');
+    await f.run();
+    expect(f.points()?.map(point => point.state)).toEqual(['unproven', 'unproven', 'unproven', 'shown']);
+  });
+
+  it('holds the checkout through a delayed diff and rejects a line added meanwhile by another session without a commit', async () => {
+    const f = fixture({ files: { 'beds.ts': 'export const day = 12;\n' }, says: proof('1 | shown | file beds.ts | export const day = 212;') });
+    f.want('Day');
+    let resume!: () => void;
+    const wait = new Promise<void>(resolve => { resume = resolve; });
+    const read = material.addedLineContains;
+    const delayed = vi.spyOn(material, 'addedLineContains').mockImplementationOnce(async (...args) => { await wait; return read(...args); });
+    const first = f.run();
+    try {
+      await vi.waitFor(() => expect(delayed).toHaveBeenCalledOnce(), { interval: 50 });
+      expect(() => f.runner.start(f.input)).toThrow('Git-Ergebnisaufnahme');
+      // A runner in another process would not share the in-memory checkout gate.
+      const other = f.store.createSession({ cardId: f.card.id, agentId: f.claude.id });
+      writeFileSync(join(f.repo, 'beds.ts'), 'export const day = 212;\n');
+      f.store.finishSession(other.id, 'exited', 0);
+    } finally { resume(); }
+    const session = await first;
+    expect(f.runner.hasPendingSessionCapture(session.id)).toBe(false);
+    expect(f.points()).toMatchObject([{ state: 'unproven' }]);
+  });
+
+  it('starts at this run, even when the previous agent added a neighbouring line on the same card', async () => {
+    const day = 'export const day = 212;', season = 'export const season = "spring";';
+    const f = fixture({ files: { 'beds.ts': day + '\n' }, says: proof('1 | shown | file beds.ts | ' + day) },
+      { files: { 'beds.ts': day + '\n' + season + '\n' }, says: proof('1 | shown | file beds.ts | ' + day, '2 | shown | file beds.ts | ' + season) });
+    f.want('Day', 'Season');
+    const first = await f.run(), cwd = first.worktreePath ?? f.repo;
+    expect(f.points()?.[0]?.state).toBe('shown');
+    git(cwd, 'add', 'beds.ts'); git(cwd, 'commit', '-qm', 'Day');
+    await f.run();
+    expect(f.points()?.map(point => point.state)).toEqual(['unproven', 'shown']);
+  });
+
+  it('does not claim pre-existing work or new lines against an uncertain starting point', async () => {
+    const before = 'export const existing = 12;', after = 'export const current = 24;';
+    const f = fixture({ files: { 'beds.ts': before + '\n' }, says: proof('1 | shown | file beds.ts | ' + before) },
+      { files: { 'beds.ts': before + '\n' + after + '\n' }, says: proof('1 | shown | file beds.ts | ' + before, '2 | shown | file beds.ts | ' + after) });
+    f.want('Existing', 'New');
+    await f.run();
+    await f.run();
+    expect(f.points()?.map(point => point.state)).toEqual(['unproven', 'unproven']);
   });
 
   it('are settled by the agent itself when nobody has written any, and stay the same for the next one', async () => {
     const f = fixture({ files: { 'beds.ts': 'export const day = 212;\n' }, says: proof('Every bed shows its day | shown | file beds.ts | export const day = 212;', 'Empty beds stay blank | open | not built yet') },
       { files: { 'blank.ts': 'export const blank = true;\n' }, says: proof('2 | shown | file blank.ts | export const blank = true;') });
     expect(f.runner.previewStart(f.input).text).toContain('Before you start, settle on one to 4 points');
-    await f.run();
+    const first = await f.run(), cwd = first.worktreePath ?? f.repo;
+    git(cwd, 'add', 'beds.ts'); git(cwd, 'commit', '-qm', 'First change');
     expect(f.points()).toMatchObject([{ criterionId: null, text: 'Every bed shows its day', state: 'shown' }, { criterionId: null, text: 'Empty beds stay blank', state: 'open', words: 'not built yet' }]);
-    expect(f.counts()).toEqual({ [f.card.id]: { shown: 1, of: 2 } });
+    expect(f.counts()).toEqual({ [f.card.id]: { sessionId: cardProof(f.store, f.card.id)!.sessionId, shown: 1, of: 2 } });
     expect(f.runner.previewStart(f.input).text).toContain('This card is done when:\n1. Every bed shows its day\n2. Empty beds stay blank');
     await f.run();
     // Silence about the first point is no proof, even though an earlier run had one.
     expect(f.points()).toMatchObject([{ text: 'Every bed shows its day', state: 'silent' }, { text: 'Empty beds stay blank', state: 'shown' }]);
+    f.want('Empty beds stay blank');
+    expect(f.counts()?.[f.card.id]).toBeUndefined();
+    expect(proofLines(f.store, f.card.id)).toEqual([]);
   });
 
   it('say nothing after a run that broke off or without a word about them', async () => {
@@ -151,17 +255,50 @@ describe('the points of a card after a run', () => {
     expect(cardProof(f.store, f.card.id)).toBeNull();
   });
 
+  it('keeps the original writer and launch name through two readers, even when one sends its own proof', async () => {
+    const f = fixture({ commands: [{ command: 'npm test', prints: '12 passed' }], says: proof('1 | shown | command npm test | 12 passed') });
+    f.want('Green');
+    const writer = await f.run();
+    f.store.saveAgent({ ...f.claude, name: 'Renamed' });
+    for (const claims of [readClaims(['My review | shown | picture | my screenshot']), []]) {
+      const reader = f.store.createSession({ cardId: f.card.id, agentId: f.claude.id });
+      rememberReader(f.store, reader.id);
+      recordClaims(f.store, reader.id, claims);
+      f.store.finishSession(reader.id, 'exited', 0);
+      expect(f.store.db.prepare('SELECT claims_json FROM run_proofs WHERE session_id = ?').pluck().get(reader.id)).toBeNull();
+      expect(await settleProof(f.store, reader.id)).toBe(false);
+      // A reader could already have points in a database from an older version.
+      if (claims.length) f.store.db.prepare("UPDATE run_proofs SET points_json = '[]' WHERE session_id = ?").run(reader.id);
+      expect(cardProof(f.store, f.card.id)).toMatchObject({ sessionId: writer.id, agentName: 'Simulated Claude', outdated: false });
+      expect(f.counts()?.[f.card.id]).toEqual({ sessionId: writer.id, shown: 1, of: 1 });
+    }
+  });
+
+  it('ignores a claim handed in before a stopped or failed process finished', async () => {
+    const f = fixture();
+    f.want('Green');
+    for (const state of ['stopped', 'failed'] as const) {
+      const session = f.store.createSession({ cardId: f.card.id, agentId: f.claude.id });
+      rememberAsked(f.store, session.id, askedPoints(f.store, f.card.id));
+      recordClaims(f.store, session.id, readClaims(['1 | shown | command npm test | 12 passed']));
+      f.store.finishSession(session.id, state, state === 'stopped' ? null : 1);
+      expect(await settleProof(f.store, session.id)).toBe(false);
+      expect(cardProof(f.store, f.card.id)).toBeNull();
+      expect(f.counts()).toBeUndefined();
+    }
+  });
+
   it('count on the front of the card only as long as they belong to it', async () => {
     const f = fixture({ files: { 'beds.ts': 'export const day = 212;\n' }, says: proof('1 | shown | file beds.ts | export const day = 212;') });
     f.want('Beds know their day');
     await f.run();
     f.want('Beds keep it');
-    expect(f.counts()).toEqual({ [f.card.id]: { shown: 1, of: 2 } });
+    expect(f.counts()).toEqual({ [f.card.id]: { sessionId: cardProof(f.store, f.card.id)!.sessionId, shown: 1, of: 2 } });
     // Whoever only reads, like a reviewer, changes nothing about it.
     const reader = f.store.createSession({ cardId: f.card.id, agentId: f.claude.id });
     rememberReader(f.store, reader.id);
     f.store.finishSession(reader.id, 'exited', 0);
-    expect(f.counts()).toEqual({ [f.card.id]: { shown: 1, of: 2 } });
+    expect(f.counts()).toEqual({ [f.card.id]: { sessionId: cardProof(f.store, f.card.id)!.sessionId, shown: 1, of: 2 } });
     expect(proofLines(f.store, f.card.id)).toEqual(['Beds know their day: found in the change (beds.ts): export const day = 212;']);
     expect(proofLines(f.store, f.card.id, reader.id)).toEqual([]);
     const { id } = f.store.createSession({ cardId: f.card.id, agentId: f.claude.id });

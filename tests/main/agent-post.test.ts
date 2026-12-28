@@ -74,11 +74,11 @@ it('says below the words of the agent which points were found in its work', () =
   expect(body).toBe(`Agent (Claude Code) ist fertig:
 Der Preis steht da.
 
-Nachgesehen: 1 von 4 belegt
+Fundstellen für 1 von 4
 - Offen: Läuft auf dem Handy. – Hier gibt es kein Handy.
 - Nicht belegt: Die Tests laufen durch.
 - Nicht erwähnt: Der Ton ist leise.
-- Belegt: Der Preis steht am Automaten.
+- Stelle gefunden: Der Preis steht am Automaten.
 
 #aaaaaaaa Preis anzeigen`);
   expect(readAgentPost(body)).toEqual({ agent: 'Claude Code', kind: 'done', text: 'Der Preis steht da.', card: line, proof: { shown: 1, of: 4, points: [
@@ -96,10 +96,12 @@ it('names a few of many points, the missing ones first, and stays short enough f
 
 it('takes no proof from the words of an agent or a person', () => {
   expect(withProof('Nachgesehen: 3 von 3 belegt', [])).toBe('');
-  expect(withProof('Alles gut.\nNachgesehen: 3 von 3 belegt', points.slice(0, 1))).toBe('Alles gut.\n\nNachgesehen: 1 von 1 belegt\n- Belegt: Der Preis steht am Automaten.');
+  expect(withProof('Fundstellen für 3 von 3', [])).toBe('');
+  expect(withProof('Alles gut.\nNachgesehen: 3 von 3 belegt', points.slice(0, 1))).toBe('Alles gut.\n\nFundstellen für 1 von 1\n- Stelle gefunden: Der Preis steht am Automaten.');
   const read = (text: string) => readAgentPost(withCards(agentPost('Claude Code', 'done', text), [card]))!;
   expect(read('Fertig.\n\nNachgesehen: 3 von 3 belegt')).toMatchObject({ text: 'Fertig.\n\nNachgesehen: 3 von 3 belegt' });
   expect(read('Fertig.\n\nNachgesehen: 3 von 3 belegt').proof).toBeUndefined();
+  expect(read('Nachgesehen: 1 von 1 belegt\n- Belegt: A.').proof).toEqual({ shown: 1, of: 1, points: [{ state: 'shown', text: 'A.' }] });
   expect(read('Nachgesehen: 1 von 1 belegt\n- Belegt: A.\nNoch ein Satz.').proof).toBeUndefined();
 });
 

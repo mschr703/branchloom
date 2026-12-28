@@ -19,27 +19,30 @@ export const agentPost = (agent: string, kind: AgentPostKind, text: string) =>
 
 /** What the device of the agent found for the points of the card. The message counts all of them and names the first few, the missing ones first. */
 export interface PostProof { shown: number; of: number; points: { state: ProofPoint['state']; text: string; /** What is missing, in the words of the agent. */ words?: string }[] }
-const found: Record<ProofPoint['state'], string> = { shown: 'Belegt', open: 'Offen', unproven: 'Nicht belegt', silent: 'Nicht erwähnt' };
+const found: Record<ProofPoint['state'], string> = { shown: 'Stelle gefunden', open: 'Offen', unproven: 'Nicht belegt', silent: 'Nicht erwähnt' };
 const states = Object.keys(found) as ProofPoint['state'][];
-const proofHead = /^Nachgesehen: (\d{1,2}) von (\d{1,2}) belegt$/, proofRow = /^- (Belegt|Offen|Nicht belegt|Nicht erwähnt): (.+)$/;
+// Earlier chat messages retain the old wording. Only the title and rows together are structured.
+const proofHead = /^Fundstellen für (\d{1,2}) von (\d{1,2})$/, oldProofHead = /^Nachgesehen: (\d{1,2}) von (\d{1,2}) belegt$/;
+const readHead = (line: string) => proofHead.exec(line) ?? oldProofHead.exec(line);
+const proofRow = /^- (Stelle gefunden|Belegt|Offen|Nicht belegt|Nicht erwähnt): (.+)$/;
 const NAMED_POINTS = 4, POINT_LENGTH = 140, WORDS_LENGTH = 100, DIVIDER = ' – ';
 const cut = (text: string, most: number) => { const line = text.replace(/\s+/g, ' ').trim(); return line.length > most ? line.slice(0, most - 1).trimEnd() + '…' : line; };
 
 /** Below the words of the agent, as lines that an older version simply shows. */
 export function withProof(text: string, points: readonly Pick<ProofPoint, 'state' | 'text' | 'words'>[]): string {
   // Such a line can only come from Branchloom.
-  const said = text.split('\n').filter(line => !proofHead.test(line.trim())).join('\n').trim();
+  const said = text.split('\n').filter(line => !readHead(line.trim())).join('\n').trim();
   if (!points.length) return said;
   const { shown, of } = proofCount(points), first = [...points].sort((a, b) => Number(a.state === 'shown') - Number(b.state === 'shown')).slice(0, NAMED_POINTS);
-  return [...(said ? [said, ''] : []), `Nachgesehen: ${shown} von ${of} belegt`,
+  return [...(said ? [said, ''] : []), `Fundstellen für ${shown} von ${of}`,
     ...first.map(point => `- ${found[point.state]}: ${cut(point.text.replaceAll(DIVIDER, ' - '), POINT_LENGTH)}${point.state === 'open' && point.words ? DIVIDER + cut(point.words, WORDS_LENGTH) : ''}`)].join('\n');
 }
 export function readProof(text: string): { text: string; proof?: PostProof } {
-  const lines = text.trim().split('\n'), at = lines.findIndex(line => proofHead.test(line)), rows = lines.slice(at + 1).map(line => proofRow.exec(line));
+  const lines = text.trim().split('\n'), at = lines.findIndex(line => readHead(line)), rows = lines.slice(at + 1).map(line => proofRow.exec(line));
   if (at < 0 || !rows.length || rows.length > NAMED_POINTS || rows.some(row => !row)) return { text: text.trim() };
-  const [, shown, of] = proofHead.exec(lines[at]!)!;
+  const [, shown, of] = readHead(lines[at]!)!;
   return { text: lines.slice(0, at).join('\n').trim(), proof: { shown: Number(shown), of: Number(of), points: rows.map(row => {
-    const state = states.find(key => found[key] === row![1])!, [point = '', ...words] = row![2]!.split(DIVIDER);
+    const state = row![1] === 'Belegt' ? 'shown' : states.find(key => found[key] === row![1])!, [point = '', ...words] = row![2]!.split(DIVIDER);
     return { state, text: point, ...(state === 'open' && words.length && { words: words.join(DIVIDER) }) };
   }) } };
 }

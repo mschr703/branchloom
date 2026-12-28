@@ -1,15 +1,16 @@
 import { phraseBook } from '../phrase-book';
 
 export const pointProofText = phraseBook({
-  '{0} von {1} belegt': ['{0} of {1} shown', '{0} sur {1} prouvés', '{1} 项中 {0} 项有依据', 'Подтверждено: {0} из {1}'],
-  '{0} von {1} {1|Punkt|Punkten} belegt': ['{0} of {1} {1|point|points} shown', '{0} {1|point|points} sur {1} prouvés', '{1} 个要点中 {0} 个有依据', 'Подтверждено пунктов: {0} из {1}'],
+  'Fundstellen für {0} von {1}': ['Sources found for {0} of {1}', 'Sources trouvées pour {0} sur {1}', '已找到 {0}/{1} 项来源', 'Найдены источники для {0} из {1}'],
+  'Fundstellen für {0} von {1} {1|Punkt|Punkten}': ['Sources found for {0} of {1} {1|point|points}', 'Sources trouvées pour {0} {1|point|points} sur {1}', '已为 {1} 个要点中的 {0} 个找到来源', 'Найдены источники для {0} из {1} пунктов'],
   '{0}, {1}': ['{0}, {1}', '{0}, {1}', '{0}，{1}', '{0}, {1}'],
   'vor der letzten Arbeit': ['before the latest work', 'avant le dernier travail', '在最近一次工作之前', 'до последней работы'],
-  'Der Agent nennt zu jedem Punkt eine Stelle, Branchloom hat sie nachgesehen. Ob es gut ist, entscheidest du.': ['The agent names a place for each point and Branchloom has looked it up. Whether it is good is up to you.', 'L’agent indique un endroit pour chaque point et Branchloom l’a vérifié. C’est à vous de juger si c’est bon.', '智能体为每个要点指出位置，Branchloom 已查看。是否满意由你决定。', 'Агент указывает место для каждого пункта, Branchloom его проверил. Хорошо ли это, решаете вы.'],
-  'Zu sehen in {0}': ['Shown in {0}', 'Visible dans {0}', '见 {0}', 'Видно в {0}'],
+  'Branchloom zählt Fundstellen aus diesem Lauf. Ob die Funktion läuft, erfordert eine eigene Prüfung.': ['Branchloom counts sources found during this run. Functionality needs a separate check.', 'Branchloom compte les sources trouvées pendant cette exécution. Le fonctionnement reste à vérifier séparément.', 'Branchloom 统计的是本次运行中找到的来源。功能需要单独验证。', 'Branchloom считает источники, найденные в этом запуске. Работоспособность проверяется отдельно.'],
+  'Stelle gefunden': ['Source found', 'Source trouvée', '已找到来源', 'Источник найден'],
+  'Stelle in {0} gefunden': ['Source found in {0}', 'Passage trouvé dans {0}', '在 {0} 中找到相关内容', 'Найден фрагмент в {0}'],
   '{0} lief ohne Fehler': ['{0} ran without errors', '{0} s’est terminé sans erreur', '{0} 运行无错误', '{0}: выполнено без ошибок'],
-  'Der Agent hat ein Bild gemacht': ['The agent took a picture', 'L’agent a pris une image', '智能体拍了图片', 'Агент сделал снимок'],
-  'Im Spiel getestet': ['Tested in the game', 'Testé dans le jeu', '已在游戏中测试', 'Проверено в игре'],
+  'Bild zum Lauf vorhanden': ['Picture available for this run', 'Image disponible pour cette exécution', '本次运行有图片', 'Есть снимок запуска'],
+  'Spieltest aufgezeichnet': ['Playtest recorded', 'Test en jeu enregistré', '已记录游戏测试', 'Зафиксирован игровой тест'],
   'Nicht belegt. In {0} ist die Stelle nicht zu finden': ['Not shown. The place cannot be found in {0}', 'Non prouvé. L’endroit est introuvable dans {0}', '无依据。在 {0} 中找不到该位置', 'Не подтверждено. В {0} этого места нет'],
   'Nicht belegt. {0} endete mit einem Fehler': ['Not shown. {0} ended with an error', 'Non prouvé. {0} s’est terminé par une erreur', '无依据。{0} 以错误结束', 'Не подтверждено. {0}: завершено с ошибкой'],
   'Nicht belegt. Der Lauf zeigt das bei {0} nicht': ['Not shown. The run does not show this for {0}', 'Non prouvé. L’exécution ne le montre pas pour {0}', '无依据。运行记录中 {0} 没有显示这一点', 'Не подтверждено. Запуск не показывает этого для {0}'],

@@ -152,7 +152,7 @@ it('shows the order, what is next and what is still missing, counted from the ca
   const { api, calls, rows, panel, click, openCard } = await setup({ cards, goals: [goalOf({ signs: [...booking.signs, 'Man sieht den Stand.'], cards: [{ cardId: 'calendar', signs: [] }, { cardId: 'times', signs: [0] }, { cardId: 'store', signs: [1] }, { cardId: 'money', signs: [1] }, { cardId: 'look', signs: [] }] })],
     board: { cardWaits: { store: [wait('times', 'Zeiten zeigen', 'confirm')], money: [wait('store', 'Zeiten sperren', 'open')] }, managerCards: { look: { because: null, at: '', held: true } }, proofCounts: { times: { shown: 1, of: 2 } } } as unknown as Partial<ProjectSnapshot> });
   await click('Ziel: 2 von 5 fertig');
-  expect(rows('.goal-cards')).toEqual(['KalenderFertig', 'Zeiten zeigenFertig · 1 von 2 belegt', 'Zeiten sperren„Zeiten zeigen“ ist erledigt, Freigabe fehlt noch', 'GeldWartet auf „Zeiten sperren“', 'AnzeigeWartet auf deine Freigabe']);
+  expect(rows('.goal-cards')).toEqual(['KalenderFertig', 'Zeiten zeigenFertig · Fundstellen für 1 von 2', 'Zeiten sperren„Zeiten zeigen“ ist erledigt, Freigabe fehlt noch', 'GeldWartet auf „Zeiten sperren“', 'AnzeigeWartet auf deine Freigabe']);
   expect(rows('.goal-signs')).toEqual(['Man sieht eine freie Zeit.Karten dazu fertig', 'Der Termin bleibt stehen.Noch offen', 'Man sieht den Stand.Noch keine Karte dafür']);
   expect(panel()!.textContent).not.toContain('%');
   await click('Zeiten sperren');

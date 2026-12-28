@@ -28,7 +28,6 @@
 .card-acceptance-create > button { flex: none; }
 :root[data-theme] .card-acceptance-delete { margin: 8px 0 0 -8px; color: var(--danger); }
 :root[data-theme] .task-card-kicker > .task-card-points { display: inline-flex; align-items: center; gap: 3px; margin-left: auto; white-space: nowrap; }
-:root[data-theme] .task-card-kicker > .task-card-points[data-shown] { color: var(--positive); }
 @media (pointer: coarse), (max-width: 480px) {
   .card-acceptance-edit > summary { top: -12px; width: 44px; height: 44px; }
   .card-acceptance-item > div > strong { padding-right: 48px; }

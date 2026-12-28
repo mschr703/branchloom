@@ -77,7 +77,7 @@ export function ProjectGoalsPanel({ id, snapshot, goals, disabled, onOpenCard, o
           <ol className="goal-cards">{state.cards.map(card => <li key={card.id} data-stage={card.stage}>
             {card.stage === 'done' ? <Check size={15} aria-hidden="true" /> : <Circle size={15} aria-hidden="true" />}
             <div>{onOpenCard ? <button type="button" className="goal-card" onClick={() => onOpenCard(card.id)}>{card.title}</button> : <strong>{card.title}</strong>}
-              <small>{card.id === state.next?.id && card.stage === 'open' ? t('Als Nächstes') : stageText(t, card)}{card.proof && <> · {proofText('{0} von {1} belegt', card.proof.shown, card.proof.of)}</>}</small></div>
+              <small>{card.id === state.next?.id && card.stage === 'open' ? t('Als Nächstes') : stageText(t, card)}{card.proof && <> · {proofText('Fundstellen für {0} von {1}', card.proof.shown, card.proof.of)}</>}</small></div>
             <button type="button" className="goal-draft-drop" disabled={locked} title={t('„{0}“ aus dem Ziel nehmen', card.title)} aria-label={t('„{0}“ aus dem Ziel nehmen', card.title)} onClick={() => void run({ action: 'leave', goalId: goal.id, cardId: card.id })}><X size={15} aria-hidden="true" /></button>
           </li>)}</ol>
           {state.signs.length > 0 && <><h4>{t('Daran merkst du es')}</h4>

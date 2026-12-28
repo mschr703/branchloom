@@ -10,7 +10,7 @@ import { projectResultCopy } from './project-result-copy';
 import { NextPlannedCard } from './NextPlannedCard';
 import { feedCopy, reportTeaser } from './agent-feed-copy';
 import { cardTestText } from './card-test-language';
-import { ResultDay, testWords } from './ResultDay';
+import { ResultDay, testDescription } from './ResultDay';
 import { LineCounts, ResultDetail } from './ResultDetail';
 import { resultDayText } from './result-day-language';
 import { groupText, resultReviewText, stageText } from './result-review-language';
@@ -43,7 +43,7 @@ export function ResultFiles({ files, label, total, limit = 4 }: {
   </div>;
 }
 
-/** The check and the adoption that belong to exactly this run. `test` is null when none was found, and undefined
+/** The checks and adoption shown alongside this run. `test` is null when none was found, and undefined
  * when nobody looked, as for an earlier run, or while the answer is missing. Then nothing is said about it. */
 function ResultCheck({ row: { item }, props: { language, teamHistory, onCheck }, test, earlier }: { row: ActivityRow; props: Props; test?: CardTestResult | null; earlier?: boolean }) {
   const local = item.source === 'local';
@@ -54,7 +54,8 @@ function ResultCheck({ row: { item }, props: { language, teamHistory, onCheck },
   const t = resultPreviewCopy(language), report = local && item.qaReportId;
   return <>
     {adopted && <div className="project-result-source">{projectResultCopy(language).adopted}<code>{adopted.commit.slice(0, 12)}</code></div>}
-    {test && <div className="project-result-source" data-failed={test.state === 'failed'}>{resultDayText(language)(testWords[test.state])}
+    {test && <div className="project-result-source" data-failed={test.state === 'failed'}>{testDescription(test, language)}
+      {test.current === null && <span>{resultDayText(language)('uncertainTest')}</span>}
       {test.current === false && <span>{cardTestText.text(language, 'Seit diesem Test hat sich die Karte geändert.')}</span>}</div>}
     {(report || !local || test === null) && <div className="project-result-source" data-failed={local ? item.checkFailed : check?.tone === 'failed'}>
       {report && item.checks ? item.checks : check ?

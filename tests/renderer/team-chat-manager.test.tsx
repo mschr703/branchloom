@@ -420,7 +420,7 @@ it('shows which points of the card were found in the work of an agent', async ()
   const said = withProof('Am Automaten steht jetzt der Preis.', points), f = await show([spoke('done', said)]);
   await f.settle(() => f.host.querySelector('.chat-proof'));
   const proof = f.host.querySelector('.chat-proof')!;
-  expect(proof.querySelector('strong')!.textContent).toBe('2 von 5 belegt');
+  expect(proof.querySelector('strong')!.textContent).toBe('Fundstellen für 2 von 5');
   expect([...proof.querySelectorAll('li')].map(item => item.getAttribute('data-state'))).toEqual(['open', 'unproven', 'silent', 'shown']);
   expect(proof.textContent).toContain('Noch offen, sagt der Agent: Kein Handy hier.');
   expect(proof.textContent).toContain('Dazu 1 weiterer Punkt.');

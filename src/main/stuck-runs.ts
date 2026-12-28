@@ -1,3 +1,4 @@
+import type { CommandRun } from './open-commands';
 import type Database from 'better-sqlite3';
 import { stripVTControlCharacters } from 'node:util';
 
@@ -12,9 +13,7 @@ const ended = /^(?:Befehl beendet \(Exit (-?\d+)\).*|Befehl (fehlgeschlagen|been
 const steady = (text: string) => text.replace(/\b\d+(?:[.,]\d+)?\s?(?:ms|s|sec|seconds|min)\b/g, '#').replace(/\b\d{1,2}:\d{2}(?::\d{2})?(?:[.,]\d+)?\b/g, '#')
   .replace(/\b(?:0x)?[0-9a-f]{8,}\b/gi, '#').replace(/\s+/g, ' ').trim();
 
-/** One command of a run as Branchloom wrote it into the history, with everything it printed. */
-export interface CommandRun { command: string; output: string[]; good: boolean }
-/** Every command of a run that has ended, in its order. */
+/** Approximate display history for stall detection only. Never use it to prove an agent's claims. */
 export function commandRuns(output: string): CommandRun[] {
   const found: CommandRun[] = [];
   let command = '', message: string[] = [];

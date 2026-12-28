@@ -215,11 +215,11 @@ export function ChatCards({ cards, at, from, canStart, next, onOpenCard, onAnswe
 function ChatProof({ proof: { shown, of, points } }: { proof: PostProof }) {
   const t = chatManagerText.useText(), about = pointProofText.useText();
   return <div className="chat-proof">
-    <p className="point-proof-head" title={about('Der Agent nennt zu jedem Punkt eine Stelle, Branchloom hat sie nachgesehen. Ob es gut ist, entscheidest du.')}><strong>{about('{0} von {1} belegt', shown, of)}</strong></p>
+    <p className="point-proof-head" title={about('Branchloom zählt Fundstellen aus diesem Lauf. Ob die Funktion läuft, erfordert eine eigene Prüfung.')}><strong>{about('Fundstellen für {0} von {1}', shown, of)}</strong></p>
     <ul className="point-proof-list">{points.map(({ state, text, words }, index) => {
       const Mark = proofMarks[state];
       return <li key={index} data-state={state}><Mark size={16} aria-hidden="true" /><div><bdi>{text}</bdi>
-        {state === 'shown' ? <span className="sr-only">{t('Belegt')}</span> : <p>{state === 'silent' ? about('Der Agent sagt dazu nichts') : state === 'unproven' ? t('Nicht belegt. In seiner Arbeit war es nicht zu finden.') : <>{about('Noch offen, sagt der Agent')}{words && <>: <bdi>{words}</bdi></>}</>}</p>}</div></li>;
+        {state === 'shown' ? <span className="sr-only">{about('Stelle gefunden')}</span> : <p>{state === 'silent' ? about('Der Agent sagt dazu nichts') : state === 'unproven' ? t('Nicht belegt. In seiner Arbeit war es nicht zu finden.') : <>{about('Noch offen, sagt der Agent')}{words && <>: <bdi>{words}</bdi></>}</>}</p>}</div></li>;
     })}</ul>
     {of > points.length && <p className="point-proof-head">{t('Dazu {0} {0|weiterer Punkt|weitere Punkte}.', of - points.length)}</p>}
   </div>;

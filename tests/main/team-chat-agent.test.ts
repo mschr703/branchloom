@@ -84,7 +84,7 @@ it('says which points of the card were found, to the same people as the words of
   g.members[1]!.canStartAgent = false;
   await g.end({ report: { result, question: null, points } });
   expect(JSON.stringify(g.messages)).not.toMatch(/Nachgesehen|Handy/);
-  expect((await g.list())[0]).toMatchObject({ shared: false, text: expect.stringContaining('Nachgesehen: 1 von 2 belegt') });
+  expect((await g.list())[0]).toMatchObject({ shared: false, text: expect.stringContaining('Fundstellen für 1 von 2') });
 });
 
 it('says that a run has failed without repeating what the program wrote', async () => {

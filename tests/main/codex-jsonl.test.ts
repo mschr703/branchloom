@@ -1,7 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import { CodexJsonlOutput } from '../../src/main/codex-jsonl';
+import { CommandEvidence } from '../../src/main/open-commands';
 
 describe('Codex JSONL output', () => {
+  it('binds parallel command output to its tool ID without trusting npm headers or messages', () => {
+    const evidence = new CommandEvidence(), output = new CodexJsonlOutput(false, undefined, evidence);
+    const feed = (type: string, id: string, more: object) => output.feed(JSON.stringify({ type, item: { type: 'command_execution', id, ...more } }) + '\n');
+    feed('item.started', 'a', { command: 'npm test' });
+    feed('item.started', 'b', { command: 'npm run lint' });
+    feed('item.completed', 'b', { exit_code: 1, aggregated_output: '12 passed' });
+    feed('item.completed', 'a', { exit_code: 0, aggregated_output: '> app@1.0.0 test\n> vitest run\n12 passed' });
+    feed('item.completed', 'other', { command: 'vitest run', exit_code: 0, aggregated_output: '12 passed' });
+    expect(evidence.runs()).toEqual([{ command: 'npm test', output: ['> app@1.0.0 test', '> vitest run', '12 passed'], good: true },
+      { command: 'npm run lint', output: [], good: false }]);
+  });
+
   it('labels an ephemeral thread ID as a local run ID, not a resumable chat', () => {
     const output = new CodexJsonlOutput(true);
     const id = '01a20afb-b90e-7e43-aabe-7d0a76dc3b63';

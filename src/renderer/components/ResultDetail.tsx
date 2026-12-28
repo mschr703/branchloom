@@ -14,7 +14,7 @@ import { hasBlocks } from './BuildingBlocks';
 import { GitUpload } from './GitUpload';
 import { Stamp } from './ResultActivity';
 import { ResultAdoption, RunChanges } from './ResultChanges';
-import { OutcomeList, Proofs, stageReason } from './ResultDay';
+import { OutcomeList, stageReason, TestStamp } from './ResultDay';
 import { ProofList } from './PointProof';
 import { pointProofText } from './point-proof-language';
 import { ResultReport } from './ResultReport';
@@ -29,7 +29,7 @@ import { TakeBack } from './TakeBack';
 import { TakeBackButton } from './TakeBackButton';
 import { TeamRunReport } from './TeamRunReport';
 import { money } from './usage-format';
-import { useCardTest, type CardTestResult } from './use-card-test';
+import { useResultChecks, type CardTestResult } from './use-card-test';
 
 /** Signs keep both numbers readable without their color. */
 export function LineCounts({ added, removed, language }: { added: number; removed: number; language: LanguagePreference }) {
@@ -84,7 +84,7 @@ export function ResultDetail({ card, projectId, language, actions, block, adopti
     setProof(null);
     if (card.proof) window.studio.cardProof?.(card.row.item.cardId).then(found => { if (active) setProof(found); }, () => undefined);
     return () => { active = false; };
-  }, [card.row.item.cardId, card.proof?.shown, card.proof?.of]);
+  }, [card.row.item.cardId, card.row.item.sessionId, card.proof?.shown, card.proof?.of]);
   const { row: { item, provider, report, files, fileCount }, result, session, notes } = facts;
   const adoptable = actions.canAdopt && canAdopt(facts, stage);
   const [adoption, setAdoption] = useState<'open' | 'done' | null>(() => adopting && adoptable ? 'open' : null);
@@ -99,7 +99,7 @@ export function ResultDetail({ card, projectId, language, actions, block, adopti
   const [saving, setSaving] = useState(false), [saved, setSaved] = useState<string>(), b = blockPhrases.speak(language);
   const title = useId(), adoptButton = useRef<HTMLButtonElement>(null), takeBackButton = useRef<HTMLButtonElement>(null);
   const t = resultReviewText(language), d = resultDayText(language), f = feedCopy(language);
-  const test = useCardTest(card, projectId), outcome = cardOutcome(facts, stage);
+  const { test, reviewed, stale } = useResultChecks(card, projectId), outcome = cardOutcome(facts, stage);
   const missing = outcome.question ? [...outcome.open, outcome.question] : outcome.open;
   const run = result?.run, changes = run?.changes, work = run?.work;
   const cost = run && runCost(run);
@@ -160,9 +160,22 @@ export function ResultDetail({ card, projectId, language, actions, block, adopti
       <h4>{d('open')}<span>{d('according', item.agentName)}</span></h4>
       <OutcomeList lines={missing} />
     </section>}
-    <p className="result-proofs"><Proofs card={{ ...card, proof: undefined }} test={test} language={language} /></p>
-    {proof && card.proof && !proof.outdated && <section>
-      <h4>{points('Fertig, wenn')}<span>{points('{0} von {1} belegt', card.proof.shown, card.proof.of)}</span></h4>
+    <dl className="result-evidence">
+      <dt>{d('runMessage')}</dt>
+      <dd>{notes || report ? <bdi>{item.agentName}</bdi> : d('noRecord')}</dd>
+      <dt>{d('change')}</dt>
+      <dd>{count === null ? d('noRecord') : count ? countText('files', count, language) : d('noChange')}
+        {changes?.mixed ? ' · ' + d('mixedChanges') : null}</dd>
+      <dt>{d('functionCheck')}</dt>
+      <dd className="result-proofs">{test ? <TestStamp test={test} language={language} />
+        : d(stale ? 'retest' : test === null && item.source === 'local' ? 'noTest' : 'unavailable')}</dd>
+      <dt>{d('preview')}</dt>
+      <dd>{pictures ? d(stale || pictures.after.source === 'page' ? 'unboundPicture' : 'captured') : item.source === 'local' && item.qaReportId ? d('looked') : d('noRecord')}</dd>
+      <dt>{d('acceptance')}</dt>
+      <dd>{d(reviewed ? 'reviewedChange' : 'noAcceptance')}</dd>
+    </dl>
+    {proof && proof.sessionId === item.sessionId && card.proof && !proof.outdated && <section>
+      <h4>{points('Fertig, wenn')}<span>{points('Fundstellen für {0} von {1}', card.proof.shown, card.proof.of)}</span></h4>
       <ProofList points={proof.points} />
     </section>}
     {!told && reportPart}

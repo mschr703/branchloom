@@ -39,8 +39,7 @@ import { takeProof, type ProofPoint } from '../shared/run-proof';
 import { folderWork } from './finished-work';
 import { memberPoints } from './ready-points';
 import { lookUpPoints, safeClaims } from './run-proof';
-import type { RunSign } from './open-commands';
-import { commandRuns } from './stuck-runs';
+import { CommandEvidence, type RunSign } from './open-commands';
 import type { RunLook } from './team-chat-agent';
 import { seenPredecessorCode } from './team-predecessor-code';
 import { memberCardText, memberStartParts, showsPoints, type MemberStart } from './team-start-package';
@@ -332,6 +331,7 @@ export function runLocalMemberProcess(input: { executable: string; args: string[
   /** The last words of the agent: from its event stream, otherwise what a one-shot program printed. */
   onFinalMessage?: (text: string) => void;
   onClaudeSignIn?: (signIn: 'missing' | 'works') => void;
+  evidence?: CommandEvidence;
   /** Everything it shows, also what no longer fits into the local log. */
   onPrinted?: (text: string) => void;
   /** Its last sign and the command it waits for, as long as it goes on. Null for a program without events. */
@@ -353,8 +353,8 @@ export function runLocalMemberProcess(input: { executable: string; args: string[
     try { input.trace?.launching(input.executable); child = spawn(input.executable, input.args, { cwd: input.cwd, env: marked.env, shell: false,
       detached: process.platform !== 'win32', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); input.trace?.launched(child.pid); }
     catch (error) { reject(error); return; }
-    const claude = input.claudeJson ? new ClaudeJsonlOutput(false, input.commands) : null;
-    const decoder = input.codexJson ? new CodexJsonlOutput(false, input.protectSupplement ? supplementDisplay : undefined) : claude;
+    const claude = input.claudeJson ? new ClaudeJsonlOutput(false, input.commands, input.evidence) : null;
+    const decoder = input.codexJson ? new CodexJsonlOutput(false, input.protectSupplement ? supplementDisplay : undefined, input.evidence) : claude;
     const stdoutUtf8 = new StringDecoder('utf8');
     const stderrUtf8 = new StringDecoder('utf8');
     let emitted = 0;
@@ -500,7 +500,8 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
   const target = { workspaceId: input.workspaceId, projectId: input.projectId,
     runId: run.id, deviceId: input.deviceId };
   const reportTarget = { ...target, expectedMemberId: run.actorId };
-  /** Everything this run printed here. What a command showed is looked up in it. */
+  const evidence = new CommandEvidence();
+  /** Display history for the run monitor. */
   let printed = '';
   let unwatch: (() => void) | undefined;
   const emit = (type: 'state' | 'output' | 'raw', data: string) => {
@@ -755,7 +756,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
             if (talks) said = { message: text, report: { result: clip(left?.new.split('\n').find(line => line.trim())?.trim() ?? '', RESULT_LENGTH) || null,
               question: input.readOnly || step ? null : handoffQuestion(text, QUESTION_LENGTH) } };
           } }),
-          ...(talks && { onPrinted: (text: string) => { printed = (printed + text).slice(-MAX_PRINTED); }, onWatch: (sign: () => RunSign | null) => { unwatch = input.watch?.(run.id, () => ({ output: printed, sign: sign() })); } }),
+          ...(talks && { evidence, onPrinted: (text: string) => { printed = (printed + text).slice(-MAX_PRINTED); }, onWatch: (sign: () => RunSign | null) => { unwatch = input.watch?.(run.id, () => ({ output: printed, sign: sign() })); } }),
           onUsage: (usage, receipt) => input.onUsage?.(run, usage, context, launched && { ...launched, ...receipt, model: receipt?.model ?? launched.model }), onSpawn: () => {
             left = null;
             try { input.onUsage?.(run, null, context, launched); } catch { /* Telemetry is optional. */ }
@@ -835,7 +836,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
       // The folder is as the agent left it. A run with an open question is not finished, so it has nothing to show yet.
       const points = state === 'succeeded' && !report.question && agent && showsPoints({ chat: talks, receive, agentKind: agent.kind, readOnly: input.readOnly, step })
         ? await lookUpPoints(memberPoints(card), safeClaims(takeProof(message).claims), { files: () => folderWork(run.cardId, path, run.baseCommit).then(found => 'missing' in found ? null : found),
-          commands: commandRuns(printed), picture: () => false, playtest }).catch(() => []) : [];
+          commands: evidence.runs(), picture: () => false, playtest }).catch(() => []) : [];
       input.onReport?.({ ...report, ...(points.length && { points }) });
     }
     // Where nobody asks for a handoff, the team server learns nothing about commits either.

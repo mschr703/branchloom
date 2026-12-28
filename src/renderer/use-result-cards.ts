@@ -133,7 +133,8 @@ export function useResultCards(props: ResultCardSource, picked: string | null, b
     const team = inTeam && asking?.expectedMemberId ? { workspaceId: asking.workspaceId, memberId: asking.expectedMemberId } : undefined;
     const explains = !runId || item.state === 'update' || teamRecord === 'reportRights' || inTeam !== !!team || typeof window.studio.runExplanation !== 'function' ? undefined
       : { projectId, cardId: item.cardId, runId, ...(team && { team, revision: revisionOf(item.cardId) }) };
-    return { row, facts, stage: resultStage(facts), teamRecord, explains, pictures: pictures.get(item.cardId), proof: item.source === 'local' ? snapshot?.proofCounts?.[item.cardId] : undefined, completedAt: (remote ? visible : cards).get(item.cardId)?.completedAt };
+    const proof = item.source === 'local' && item.sessionId ? snapshot?.proofCounts?.[item.cardId] : undefined;
+    return { row, facts, stage: resultStage(facts), teamRecord, explains, pictures: pictures.get(item.cardId), proof: proof?.sessionId === item.sessionId ? proof : undefined, completedAt: (remote ? visible : cards).get(item.cardId)?.completedAt };
   });
   const onBoard = remote ? [...visible.values()] : [...cards.values()].filter(card => card.projectId === projectId && !card.archivedAt);
   const byHand = foreign ? [] : onBoard.flatMap(({ id, title, completedAt }): CompletedCard[] => completedAt && !seen.has(id) ? [{ id, title, completedAt }] : []);

@@ -24,7 +24,7 @@ export interface CardProof {
   outdated: boolean;
   points: ProofPoint[];
 }
-export interface ProofCount { shown: number; of: number }
+export interface ProofCount { shown: number; of: number; /** Present on counts from a saved run. */ sessionId?: string }
 
 export const MAX_OWN_POINTS = 4, MAX_PROOF_POINTS = 30;
 const MAX_POINT = 300, MAX_WHERE = 300, MAX_WORDS = 300;
@@ -65,3 +65,12 @@ export function takeProof(message: string): { claims: ProofClaim[]; rest: string
 }
 
 export const proofCount = (points: readonly Pick<ProofPoint, 'state'>[]): ProofCount => ({ shown: points.filter(point => point.state === 'shown').length, of: points.length });
+
+/** Keep agent-defined points separate. A new criterion with the same wording has its own identity. */
+export function currentProof(points: readonly ProofPoint[], criteria: readonly { id: string; text: string }[]) {
+  const matching = criteria.length
+    ? criteria.flatMap(({ id, text }) => points.find(point => point.criterionId === id && point.text === text) ?? [])
+    : points.filter(point => point.criterionId === null);
+  const count = { shown: matching.filter(point => point.state === 'shown').length, of: criteria.length || matching.length };
+  return { points: matching, count };
+}
