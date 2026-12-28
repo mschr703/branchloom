@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { CREATION_DENIED } from '../shared/creations';
 import type { AddCreationFileCall, CreationCall, CreationFormat, CreationScope, CreationsView } from '../shared/creations';
 import { useTeamProjectNews } from './team-project-news';
 
@@ -14,7 +15,12 @@ export function useCreations(scope: CreationScope, host?: string) {
   /** One step after the other, so that an older answer never comes last. */
   const line = useRef<Promise<unknown>>(Promise.resolve());
   const send = useCallback((step: Step) => {
-    const sent = line.current.then(() => window.studio.creations({ ...scope, ...step } as CreationCall)).then(next => { read.current = true; if (live.current) setView(next); return next; });
+    const sent = line.current.then(() => window.studio.creations({ ...scope, ...step } as CreationCall)).then(next => { read.current = true; if (live.current) setView(next); return next; }, reason => {
+      if (live.current && step.action === 'read' && scope.team && reason instanceof Error && reason.message.endsWith(CREATION_DENIED)) {
+        read.current = false; setView(undefined); setError(reason);
+      }
+      throw reason;
+    });
     line.current = sent.catch(() => {});
     return sent;
   }, []);

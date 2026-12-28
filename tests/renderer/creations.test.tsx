@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { CreationStudio } from '../../src/renderer/components/CreationStudio';
+import { creationPhrases } from '../../src/renderer/creations-language';
 import { DesignInspectionView } from '../../src/renderer/components/DesignInspectionView';
 import { SharedDesignView } from '../../src/renderer/components/SharedDesignView';
 import { useTeamProjectNews } from '../../src/renderer/team-project-news';
@@ -28,7 +29,20 @@ const creations = vi.fn(async (call: CreationCall): Promise<CreationsView> => {
   if (call.action === 'draw') { delete view.failure; const from = all().find(({ id }) => id === call.basis); view.asking = from ? { kind: from.file ? 'picture' : 'icon', wish: from.name, change: call.words } : { kind: call.kind ?? 'icon', wish: call.words }; }
   if (call.action === 'cancel') delete view.asking;
   if (call.action === 'forget') view.rounds = view.rounds.filter(({ id }) => id !== call.roundId);
-  if (call.action === 'keep') view.collection.push(painted(call.creationId) ?? kept(call.creationId));
+  if (call.action === 'keep') {
+    view.collection.push(painted(call.creationId) ?? kept(call.creationId));
+    view.folders?.find(folder => folder.id === call.folderId)?.creationIds.push(call.creationId);
+  }
+  if (call.action === 'addCreationFolder') view.folders!.push({ id: call.folderId, parentId: call.parentId, name: call.name, mine: true, creationIds: [] });
+  if (call.action === 'renameCreationFolder') view.folders!.find(folder => folder.id === call.folderId)!.name = call.name;
+  if (call.action === 'removeCreationFolder') view.folders = view.folders!.filter(folder => folder.id !== call.folderId);
+  if (call.action === 'moveCreation') {
+    view.collection.find(item => item.id === call.creationId)!.locationRevision = call.expectedRevision + 1;
+    for (const folder of view.folders!) {
+      folder.creationIds = folder.creationIds.filter(id => id !== call.creationId);
+      if (folder.id === call.folderId) folder.creationIds.push(call.creationId);
+    }
+  }
   if (call.action === 'renameCreation') view.collection = view.collection.map(item => item.id === call.creationId ? { ...item, name: call.name } : item);
   if (call.action === 'removeCreation') view.collection = view.collection.filter(({ id }) => id !== call.creationId);
   if (call.action === 'hangCreation') view.collection = view.collection.map(item => item.id === call.creationId ? { ...item, cards: call.on ? [...item.cards, call.cardId] : item.cards.filter(id => id !== call.cardId) } : item);
@@ -66,6 +80,106 @@ const settles = async (check: () => void) => {
     try { check(); return; } catch (reason) { if (!left) throw reason; }
   }
 };
+
+it('adds and renames a subfolder, keeps a suggestion there and returns to it after preview', async () => {
+  view.folders = [];
+  view.rounds = [round('r1', 'Münze')];
+  const file = vi.fn(async () => null);
+  Object.assign(window.studio, { addCreationFile: file });
+  await show();
+  const field = () => node.querySelector<HTMLInputElement>('.creation-folder-name input')!;
+  const write = async (value: string) => { await type(value, field()); await press('Ordner speichern'); };
+  await press('Neuer Ordner');
+  expect(document.activeElement).toBe(field());
+  await type('abbrechen', field());
+  await act(async () => { field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+  expect(asked('addCreationFolder')).toHaveLength(0);
+  for (const name of ['Zug', 'Wagen']) { await press('Neuer Ordner'); await write(name); }
+  const [parent, child] = view.folders!;
+  expect(child!.parentId).toBe(parent!.id);
+  await press('Ordner umbenennen'); await write('Speisewagen');
+  expect(node.querySelector('.creation-path')!.textContent).toContain('ZugSpeisewagen');
+  await press('Datei hinzufügen');
+  expect(file).toHaveBeenCalledWith({ projectId: 'p', folderId: child!.id });
+  await press('Münze r1a'); await press('In die Sammlung');
+  expect(asked('keep')).toEqual([{ action: 'keep', projectId: 'p', creationId: 'r1a', folderId: child!.id }]);
+  expect(button('Leeren Ordner entfernen')).toBeUndefined();
+  await press('Ordner ausblenden');
+  const tile = node.querySelector<HTMLButtonElement>('[data-creation="r1a"] button')!;
+  const list = node.querySelector('.creation-collection ul')!;
+  list.scrollTop = 42;
+  await act(async () => { tile.click(); });
+  await press('Schließen');
+  expect(document.activeElement).toBe(tile);
+  expect(node.querySelector('.creation-folders')).toBeNull();
+  expect(node.querySelector('.creation-collection ul')!.scrollTop).toBe(42);
+  await press('Ordner einblenden');
+  await press('Ohne Ordner');
+  expect(node.querySelector('[data-creation="r1a"]')).toBeNull();
+  await press('Speisewagen');
+  expect(node.querySelector('[data-creation="r1a"]')).not.toBeNull();
+});
+
+it('moves one linked item by dragging and back from the dialog without changing its card', async () => {
+  view.folders = [{ id: 'a', name: 'Wagen', parentId: null, mine: true, creationIds: [] }];
+  view.collection = [kept('1', { cards: ['c1'] }), kept('2'), kept('3', { mine: false })];
+  await show();
+  const tile = button('Münze 1'), drop = button('Wagen');
+  expect(tile.draggable).toBe(true);
+  expect(button('Münze 3').draggable).toBe(false);
+  const data = new Map<string, string>();
+  const send = (target: HTMLElement, type: string) => act(async () => {
+    target.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }), { dataTransfer: { setData: data.set.bind(data), getData: data.get.bind(data) } }));
+  });
+  await send(drop, 'drop');
+  expect(asked('moveCreation')).toHaveLength(0);
+  await send(tile, 'dragstart'); await send(drop, 'dragover'); await send(drop, 'drop');
+  expect(asked('moveCreation')).toMatchObject([{ creationId: '1', from: null, folderId: 'a', expectedRevision: 0 }]);
+  expect(node.querySelectorAll('.creation-collection li')).toHaveLength(2);
+  await press('Wagen'); await press('Münze 1');
+  const select = dialog().querySelector<HTMLSelectElement>('.creation-location select')!;
+  expect(select.value).toBe('a');
+  await act(async () => { select.value = ''; select.dispatchEvent(new Event('change', { bubbles: true })); });
+  expect(asked('moveCreation')).toHaveLength(1);
+  await press('Verschieben'); await press('Schließen');
+  expect(asked('moveCreation')[1]).toMatchObject({ creationId: '1', from: 'a', folderId: null, expectedRevision: 1 });
+  expect(asked('hangCreation')).toHaveLength(0);
+  expect(button('Münze 1').title).toContain('1 Karte');
+  await press('Wagen'); await press('Leeren Ordner entfernen');
+  expect(view.folders).toEqual([]);
+});
+
+it('removes folder editing after a rights change and the whole view on explicit team access denial', async () => {
+  const team = { workspaceId: 'w', expectedMemberId: 'm' };
+  Object.assign(window.studio, { startTeamBoardWatch: async () => {}, stopTeamBoardWatch: async () => {}, onTeamBoardEvent: () => () => {} });
+  view.collection = [kept('k1')];
+  await show({ scope: { projectId: 'p', team } });
+  expect(button('Neuer Ordner')).toBeUndefined();
+  const refresh = () => act(async () => { vi.mocked(useTeamProjectNews).mock.lastCall![2](); });
+  view.folders = [{ id: 'a', name: 'Zug', parentId: null, mine: true, creationIds: [] }];
+  await refresh();
+  expect(button('Neuer Ordner')).toBeDefined();
+  view.may = false;
+  await refresh();
+  expect(button('Neuer Ordner')).toBeUndefined();
+  expect(button('Münze k1').draggable).toBe(false);
+  await press('Münze k1');
+  expect(dialog().querySelector('.creation-location')).toBeNull();
+  creations.mockRejectedValueOnce(new Error('Dafür fehlt dir das Recht in diesem Projekt.'));
+  await refresh();
+  expect(node.textContent).not.toContain('Zug');
+  expect(node.textContent).not.toContain('Münze k1');
+  expect(node.querySelector('dialog')).toBeNull();
+  expect(node.querySelector('[role="alert"]')!.textContent).toContain('Dafür fehlt dir das Recht');
+});
+
+it('names folder actions and conflicts in each application language', () => {
+  for (const language of ['en', 'fr', 'zh-CN', 'ru'] as const) {
+    const t = creationPhrases.speak(language);
+    for (const key of ['Neuer Ordner', 'Ordner umbenennen', 'Verschieben', 'Leeren Ordner entfernen', 'Die Sammlung hat sich geändert. Prüfe den Ordner noch einmal.'] as const)
+      expect(t(key)).not.toBe(key);
+  }
+});
 
 it('asks for one thing at first and shows the suggestions when they are there', async () => {
   await show();

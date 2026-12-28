@@ -1,13 +1,13 @@
 import type Database from 'better-sqlite3';
-import { checkActions, creationActions, creationAnswers, CREATIONS_AT_ONCE, isCreationId, needActions, type CheckChange, type NeedChange, type SharedCreations, type TeamCreationsRequest } from '../shared/creations';
+import { checkActions, isFolderChange, creationActions, creationAnswers, CREATIONS_AT_ONCE, isCreationId, needActions, type CheckChange, type NeedChange, type SharedCreations, type TeamCreationsRequest } from '../shared/creations';
 import { changeNeeds, projectNeeds } from './card-needs';
 import { cardCheckOverrides, changeChecks, mayPass, projectChecks } from './creation-checks';
 import { changeCreations, creationPictures, projectCreations } from './creations';
+import { changeFolders, FOLDER_DENIED as NOT_PERMITTED, projectFolders } from './creation-folders';
 import { sharedTeamTitle } from './sensitive-content';
 import type { StudioStore } from './store';
 import { requireTeamProjectCapability, teamMemberHasProjectCapability } from './team-workspace';
 
-const NOT_PERMITTED = 'Team member is not permitted for this project action.';
 /** The collection uses the way of the design rules, because every member of the project can already read there. */
 export const asksForCreations = (value: Record<string, unknown> | undefined): value is Record<string, unknown> => (creationActions as readonly unknown[]).includes(value?.action);
 
@@ -21,7 +21,9 @@ export const creationPeople = (db: Database.Database, workspaceId: string, proje
 const isNeed = (request: TeamCreationsRequest): request is TeamCreationsRequest & NeedChange => (needActions as readonly string[]).includes(request.action);
 /** Whoever starts agents or manages cards puts things in and hangs them on cards. Taking something away is up to the owner and to whoever put it there. */
 export function teamCreations(store: StudioStore, credential: string, projectId: string, value: Record<string, unknown>): SharedCreations {
-  const { db } = store, request = value as unknown as TeamCreationsRequest;
+  const { db } = store, input = value as unknown as TeamCreationsRequest;
+  if (input.action === 'keepCreationInFolder' && !isCreationId(input.folderId)) throw new Error('Invalid request body');
+  const request = input.action === 'keepCreationInFolder' ? { ...input, action: 'keepCreation' as const } : input;
   return db.transaction((): SharedCreations => {
     const actor = requireTeamProjectCapability(db, credential, projectId, 'read');
     if (request.expectedMemberId !== actor.id || request.workspaceId !== actor.workspaceId || request.projectId !== projectId) throw new Error(NOT_PERMITTED);
@@ -41,13 +43,21 @@ export function teamCreations(store: StudioStore, credential: string, projectId:
         if (item && !isMine(item.memberId)) throw new Error(NOT_PERMITTED);
       }
       if ((request.action === 'setChecks' || request.action === 'setCardCheck') && !owner || (request.action === 'passCreation' || request.action === 'returnCreation') && !mayPass(store, projectId, actor.id)) throw new Error(NOT_PERMITTED);
-      try { if (isNeed(request)) changeNeeds(store, projectId, request, actor.id); else if (isCheck(request)) changeChecks(store, projectId, request); else changeCreations(store, projectId, request, actor.id); }
-      catch (reason) { throw creationAnswers.includes((reason as Error).message) ? reason : new Error('Invalid request body'); }
+      try {
+        if (isFolderChange(request)) changeFolders(store, projectId, request, actor.id, isMine);
+        else if (isNeed(request)) changeNeeds(store, projectId, request, actor.id);
+        else if (isCheck(request)) changeChecks(store, projectId, request);
+        else changeCreations(store, projectId, request, actor.id);
+      } catch (reason) {
+        const message = (reason as Error).message;
+        throw message === NOT_PERMITTED || creationAnswers.includes(message) ? reason : new Error('Invalid request body');
+      }
     }
     const names = db.prepare('SELECT display_name FROM team_members WHERE id = ?').pluck(), who = (memberId: string | null) => { const by = memberId && names.get(memberId) as string | undefined; return by ? { by: sharedTeamTitle(by) } : {}; };
     const checks = projectChecks(store, projectId, actor.id, owner ? creationPeople(db, actor.workspaceId, projectId) : undefined);
     const cardChecks = checksFor === undefined ? undefined : { cardId: checksFor, overrides: cardCheckOverrides(store, projectId, checksFor), editable: owner && may };
     return { may, checks: { ...checks, may: may && checks.may }, ...(cardChecks && { cardChecks }), items: projectCreations(store, projectId).map(({ memberId, ...item }) => ({ ...item, ...who(memberId), mine: isMine(memberId) })),
+      folders: projectFolders(store, projectId, isMine),
       needs: projectNeeds(store, projectId).map(({ memberId, ...need }) => ({ ...need, ...who(memberId) })), pictures: creationPictures(store, projectId, pictures) };
   }).immediate();
 }

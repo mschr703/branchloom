@@ -1,14 +1,15 @@
 import type Database from 'better-sqlite3';
 import { blockModel } from '../shared/block-model';
-import { checkedSource, CREATION_CARD_GONE, CREATION_GONE, CREATION_LINKS, CREATION_LINKS_FULL, CREATION_NAME, creationLine, CREATIONS_FULL, CREATIONS_MOST, isCreationId, isCreationKind, type Creation, type CreationChange, type Drawn } from '../shared/creations';
+import { checkedSource, FOLDER_CHANGED, CREATION_CARD_GONE, CREATION_GONE, CREATION_LINKS, CREATION_LINKS_FULL, CREATION_NAME, creationLine, CREATIONS_FULL, CREATIONS_MOST, isCreationId, isCreationKind, type Creation, type CreationChange, type Drawn } from '../shared/creations';
 import { readIcon } from '../shared/icon-svg';
 import { fillNeed, moveNeeds, openNeedAgain } from './card-needs';
 import { askForCheck, returnedKind } from './creation-checks';
+import { fileCreation, installCreationFolders } from './creation-folders';
 import type { StudioStore } from './store';
 import { containsKnownCredential } from './team-member-content-scan';
 
 type Store = Pick<StudioStore, 'db'>;
-export type StoredCreation = Pick<Creation, 'id' | 'kind' | 'name' | 'file' | 'roblox' | 'built' | 'waits' | 'notYet' | 'cards'> & { memberId: string | null };
+export type StoredCreation = Pick<Creation, 'id' | 'kind' | 'name' | 'file' | 'roblox' | 'built' | 'waits' | 'notYet' | 'cards' | 'locationRevision'> & { memberId: string | null };
 export type CardCreation = Pick<Creation, 'id' | 'kind' | 'name' | 'svg' | 'file' | 'roblox' | 'model' | 'waits' | 'notYet'>;
 type Row = Pick<Creation, 'id' | 'kind' | 'name'> & { content: string };
 /** Whether somebody still has to say that it fits, and what somebody said instead. */
@@ -33,14 +34,17 @@ export function installCreations(db: Database.Database): void {
     card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE, PRIMARY KEY (creation_id, card_id)
   );
   CREATE INDEX IF NOT EXISTS creation_cards_card ON creation_cards(card_id)`);
+  installCreationFolders(db);
 }
 
 export function projectCreations({ db }: Store, projectId: string): StoredCreation[] {
   const cards = new Map<string, string[]>();
   for (const { creation_id: id, card_id: cardId } of db.prepare(`SELECT l.creation_id, l.card_id FROM creation_cards l JOIN project_creations p ON p.id = l.creation_id WHERE p.project_id = ? ORDER BY l.rowid`).all(projectId) as { creation_id: string; card_id: string }[])
     cards.set(id, [...cards.get(id) ?? [], cardId]);
-  return (db.prepare(`SELECT id, kind, name, CASE WHEN kind = 'icon' OR ${BUILT} THEN '' ELSE content END AS content, ${BUILT} AS built, member_id AS memberId, ${WAITS} FROM project_creations p ${CHECKS} WHERE project_id = ? ORDER BY p.rowid`).all(projectId) as (Checked & { built: number; memberId: string | null })[])
-    .map(({ id, kind, name, content, built, memberId, ...check }) => ({ id, kind, name, ...(content && source(content)), ...(built && { built: true as const }), ...checked(check), cards: cards.get(id) ?? [], memberId }));
+  return (db.prepare(`SELECT id, kind, name, CASE WHEN kind = 'icon' OR ${BUILT} THEN '' ELSE content END AS content, ${BUILT} AS built, member_id AS memberId, ${WAITS},
+    (SELECT revision FROM creation_locations WHERE creation_id = p.id) AS locationRevision
+    FROM project_creations p ${CHECKS} WHERE project_id = ? ORDER BY p.rowid`).all(projectId) as (Checked & { built: number; memberId: string | null; locationRevision: number | null })[])
+    .map(({ id, kind, name, content, built, memberId, locationRevision, ...check }) => ({ id, kind, name, ...(locationRevision && { locationRevision }), ...(content && source(content)), ...(built && { built: true as const }), ...checked(check), cards: cards.get(id) ?? [], memberId }));
 }
 
 /** In the order they were asked for. What is no longer there is left out. */
@@ -72,12 +76,17 @@ export function changeCreations({ db }: Store, projectId: string, change: Creati
       const name = safeName(change.name), content = change.kind === 'icon' ? readIcon(change.svg)
         : change.kind === 'map' || change.kind === 'model' && 'model' in change ? builtModel(change) : sourceText(change);
       // An answer that got lost is asked for once more.
-      if (saved?.kind === change.kind && saved.content === content) return;
+      if (change.folderId !== undefined && (!isCreationId(change.folderId) || change.instead !== undefined)) throw wrong();
+      if (saved?.kind === change.kind && saved.content === content) {
+        if (change.folderId !== undefined && !db.prepare('SELECT 1 FROM creation_locations WHERE creation_id = ? AND folder_id = ?').get(creationId, change.folderId)) throw new Error(FOLDER_CHANGED);
+        return;
+      }
       if (db.prepare('SELECT 1 FROM project_creations WHERE id = ?').get(creationId)) throw wrong();
       if (db.prepare('SELECT count(*) FROM project_creations WHERE project_id = ?').pluck().get(projectId) as number >= CREATIONS_MOST) throw new Error(CREATIONS_FULL);
       db.prepare('INSERT INTO project_creations VALUES (?, ?, ?, ?, ?, ?, ?)').run(creationId, projectId, change.kind, name, content, memberId, new Date().toISOString());
       askForCheck({ db }, projectId, { id: creationId, kind: change.kind }, memberId);
       if (change.instead !== undefined) takePlace({ db }, projectId, change.instead, creationId, change.kind);
+      else if (change.folderId !== undefined) fileCreation({ db }, projectId, creationId, change.folderId);
       return;
     }
     if (!['renameCreation', 'removeCreation', 'hangCreation'].includes(change.action)) throw wrong();
@@ -107,6 +116,7 @@ function takePlace({ db }: Store, projectId: string, old: unknown, creationId: s
   if (!previous) return;
   if (previous !== kind) throw wrong();
   db.prepare('UPDATE creation_cards SET creation_id = ? WHERE creation_id = ?').run(creationId, old);
+  db.prepare('UPDATE creation_locations SET creation_id = ? WHERE creation_id = ?').run(creationId, old);
   moveNeeds({ db }, old, creationId);
   db.prepare('DELETE FROM project_creations WHERE id = ?').run(old);
 }

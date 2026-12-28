@@ -8,6 +8,11 @@ import { startCardCreations } from '../../src/main/creation-files';
 import { CreationService, type CreationParts } from '../../src/main/creation-service';
 import { SessionRunner } from '../../src/main/cli';
 import { decideDesignGuide } from '../../src/main/design-guide';
+import { protectLocalProfile, recoverLocalCopy } from '../../src/main/local-profile-backup';
+import { projectFolders } from '../../src/main/creation-folders';
+import { CreationDesk } from '../../src/main/creation-desk';
+import { OwnFiles, readOwnFile } from '../../src/main/creation-own-files';
+import { TeamRemoteAccessDeniedError } from '../../src/main/team-remote-client';
 import type { PictureCall, PictureRun } from '../../src/main/picture-proposal';
 import { setProjectRunPause } from '../../src/main/project-pause';
 import { decideProjectStyle } from '../../src/main/project-style';
@@ -77,9 +82,95 @@ function fixture() {
     restart() { store.close(); store = new StudioStore(file); service = make(); } };
 }
 
+it('cannot fall back to a flat keep if the host becomes older after the collection was read', async () => {
+  const f = fixture(), folderId = randomUUID(), path = join(f.root, 'Stern.svg');
+  writeFileSync(path, drawing(30));
+  f.teamCreations.mockResolvedValueOnce({ may: true, pictures: [], items: [], folders: [{ id: folderId, parentId: null, name: 'Zug', mine: true, creationIds: [] }] });
+  await expect(f.service.addFile({ ...f.cloud, folderId }, path)).rejects.toThrow('Sammlung hat sich geändert');
+  expect(f.teamCreations.mock.calls.map(([, command]) => command.action)).toEqual(['creations', 'keepCreationInFolder']);
+  expect(f.server.items).toEqual([]);
+});
+
+it('does not expose folder names after the permission check for a picture fails', async () => {
+  const f = fixture();
+  for (const status of [401, 403] as const) {
+    f.teamCreations.mockResolvedValueOnce({ may: true, items: [{ id: CARD, kind: 'icon', name: 'Stern', mine: true, cards: [] }], pictures: [],
+      folders: [{ id: randomUUID(), name: 'Zug', parentId: null, mine: true, creationIds: [CARD] }] }).mockRejectedValueOnce(new TeamRemoteAccessDeniedError(status));
+    await expect(f.call({ action: 'read' }, f.cloud)).rejects.toThrow('Dafür fehlt dir das Recht');
+    expect(f.teamCreations.mock.lastCall![1]).toMatchObject({ action: 'creations', pictures: [CARD] });
+  }
+});
+
+it('leaves a returned picture with its card and folder when writing the new file fails', async () => {
+  const f = fixture(), folderId = randomUUID(), cardId = f.card('Wagen'), path = join(f.root, 'Wagen.png');
+  await f.call({ action: 'addCreationFolder', folderId, parentId: null, name: 'Zug' });
+  writeFileSync(path, picture('before'));
+  const { creationId: before } = await f.service.addFile({ ...f.own, folderId, cardId }, path);
+  f.store.db.prepare("INSERT INTO creation_checks (creation_id, not_yet) VALUES (?, 'Details')").run(before);
+  const old = await f.call({ action: 'read' }), after = randomUUID();
+  writeFileSync(path, picture('after'));
+  const { file, bytes } = await readOwnFile(path);
+  new CreationDesk(f.store).add(f.own, { id: randomUUID(), instead: before, wish: 'Details', icons: [{ id: after, name: 'Neu', file }] }, new Map([[after, bytes]]));
+  const writing = vi.spyOn(OwnFiles.prototype, 'keep').mockImplementationOnce(() => { throw Error('disk full'); });
+  try { await expect(f.call({ action: 'keep', creationId: after })).rejects.toThrow('disk full'); }
+  finally { writing.mockRestore(); }
+  expect(await f.call({ action: 'read' })).toMatchObject({ collection: old.collection, folders: old.folders });
+  expect((await f.service.file({ ...f.own, creationId: before, format: 'file' })).bytes).toEqual(picture('before'));
+  const next = await f.call({ action: 'keep', creationId: after });
+  expect(next).toMatchObject({ collection: [{ id: after, here: true, cards: [cardId] }], folders: [{ id: folderId, creationIds: [after] }] });
+});
+
+it('rechecks the team before exporting or reading content from a previously opened collection', async () => {
+  const f = fixture();
+  f.server.items = [{ id: CARD, kind: 'icon', name: 'Stern', mine: true, cards: [] }];
+  f.server.svgs.set(CARD, readIcon(drawing(40)));
+  const call = { ...f.cloud, creationId: CARD, format: 'svg' as const };
+  expect((await f.service.file(call)).bytes.toString()).toBe(readIcon(drawing(40)));
+  f.teamStyle.mockRejectedValueOnce(new TeamRemoteAccessDeniedError(403));
+  await expect(f.service.file(call)).rejects.toThrow('Dafür fehlt dir das Recht');
+  await f.call({ action: 'read' }, f.cloud);
+  f.teamStyle.mockRejectedValueOnce(new TeamRemoteAccessDeniedError(401));
+  await expect(f.service.content(call)).rejects.toThrow('Dafür fehlt dir das Recht');
+});
+
+it('keeps new suggestions and local files in the chosen folder across a restart', async () => {
+  const f = fixture(), folderId = randomUUID(), path = join(f.root, 'Stern.svg');
+  writeFileSync(path, drawing(30));
+  await f.call({ action: 'addCreationFolder', folderId, parentId: null, name: 'Symbole' });
+  f.answers.push(answer(80, 90));
+  const creationId = (await f.draw('Münze')).rounds[0]!.icons[0]!.id;
+  await f.call({ action: 'keep', creationId, folderId });
+  const file = await f.service.addFile({ ...f.own, folderId }, path);
+  await expect(f.service.addFile({ ...f.own, folderId: randomUUID() }, path)).rejects.toThrow('Sammlung hat sich geändert');
+  f.restart();
+  const view = await f.call({ action: 'read' });
+  expect(view.collection.map(item => item.id)).toEqual([creationId, file.creationId]);
+  expect(view.folders).toEqual([{ id: folderId, parentId: null, mine: true, name: 'Symbole', creationIds: [creationId, file.creationId] }]);
+  expect(readFileSync(path, 'utf8')).toBe(drawing(30));
+  expect(f.asked).toHaveLength(1);
+  await protectLocalProfile(f.root, 'test-folders');
+  await f.call({ action: 'moveCreation', creationId, from: folderId, folderId: null, expectedRevision: 1 });
+  const restored = new StudioStore(recoverLocalCopy(f.root)!.database);
+  try {
+    expect(projectFolders(restored, f.own.projectId)).toEqual(view.folders);
+    expect(projectFolders(f.store, f.own.projectId)[0]!.creationIds).toEqual([file.creationId]);
+  } finally { restored.close(); }
+});
+
+it('keeps an old server flat and never sends folder commands or a misplaced import to it', async () => {
+  const f = fixture(), folderId = randomUUID(), path = join(f.root, 'Stern.svg');
+  writeFileSync(path, drawing(30));
+  expect((await f.call({ action: 'read' }, f.cloud)).folders).toBeUndefined();
+  await expect(f.call({ action: 'addCreationFolder', folderId, parentId: null, name: 'Zug' }, f.cloud)).rejects.toThrow('Sammlung hat sich geändert');
+  await expect(f.service.addFile({ ...f.cloud, folderId }, path)).rejects.toThrow('Sammlung hat sich geändert');
+  expect(f.teamCreations.mock.calls.every(([, change]) => change.action === 'creations')).toBe(true);
+  await f.service.addFile(f.cloud, path);
+  expect((await f.call({ action: 'read' }, f.cloud)).collection[0]!.name).toBe('Stern');
+});
+
 it('has several icons drawn that fit the project and keeps them as suggestions on this device', async () => {
   const f = fixture();
-  expect(await f.call({ action: 'read' })).toEqual({ projectId: f.own.projectId, may: true, paused: false, collection: [], needs: [], checks: { kinds: [], may: true, people: [] }, rounds: [] });
+  expect(await f.call({ action: 'read' })).toEqual({ projectId: f.own.projectId, may: true, paused: false, collection: [], folders: [], needs: [], checks: { kinds: [], may: true, people: [] }, rounds: [] });
   decideDesignGuide(f.store, { ...f.own, workspaceId: null, expectedRevision: 0, action: 'save', draft: { text: 'Klare Kanten.', requestScreenshot: false } });
   decideDesignGuide(f.store, { ...f.own, workspaceId: null, expectedRevision: 1, action: 'approve' });
   decideProjectStyle(f.store, { ...f.own, action: 'useStyle', expectedRevision: 0, card: { ...emptyStyle(), summary: 'Warmer Spielzeughafen', colours: [{ hex: '#e8b04a', name: 'Laterne' }] } });

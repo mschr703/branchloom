@@ -9,6 +9,7 @@ import { useModalDialog } from '../use-modal-dialog';
 import type { useCreations } from '../use-creations';
 import { checkSaid, NotYet } from './CreationChecks';
 import { CreationThing, kindNames, ListenButton } from './CreationThing';
+import { CreationLocation } from './CreationCollection';
 import { ModelStage } from './ModelStage';
 
 const size = (bytes: number) => bytes < 1_000_000 ? `${Math.max(1, Math.round(bytes / 1_000))} KB` : `${(bytes / 1_000_000).toFixed(1)} MB`;
@@ -28,8 +29,8 @@ export function useCardChoices({ projectId, team }: CreationScope, here: readonl
 }
 
 /** One thing the project keeps: what it is called, which cards get it, and everything else that can be done with it. */
-export function CreationDetail({ scope, item, may, cards: known, needs, creations, returnTo, onClose, onPass, onReturn, onImprove, onOpenCard }: {
-  scope: CreationScope; item: Creation; may: boolean; cards?: readonly CardChoice[]; /** What is still missing on cards. */ needs: readonly CardNeed[]; creations: ReturnType<typeof useCreations>; returnTo(): HTMLElement | null | undefined; onClose(): void; /** This person can say that it fits. */ onPass?: () => void; /** Or that it does not fit yet. */ onReturn?: (say?: string) => void; onImprove?: () => void; onOpenCard?: (cardId: string) => void;
+export function CreationDetail({ scope, item, may, cards: known, needs, creations, returnTo, onClose, onPass, onReturn, onImprove, onOpenCard, onLocation }: {
+  scope: CreationScope; item: Creation; may: boolean; cards?: readonly CardChoice[]; /** What is still missing on cards. */ needs: readonly CardNeed[]; creations: ReturnType<typeof useCreations>; returnTo(): HTMLElement | null | undefined; onClose(): void; /** This person can say that it fits. */ onPass?: () => void; /** Or that it does not fit yet. */ onReturn?: (say?: string) => void; onImprove?: () => void; onLocation?: (id: string | null) => void; onOpenCard?: (cardId: string) => void;
 }) {
   const t = creationPhrases.useText(), dialog = useModalDialog(returnTo), { busy, error, run, add, save } = creations, aim = useCreationAim(scope.projectId), [playError, setPlayError] = useState<unknown>();
   const [back, setBack] = useState(false), answer = useRef<HTMLButtonElement>(null), returns = item.waits && item.notYet === undefined && onReturn;
@@ -69,6 +70,8 @@ export function CreationDetail({ scope, item, may, cards: known, needs, creation
         {(item.by || file || item.roblox || parts) && <p className="creation-note">{[parts && t(kindNames[item.kind]), item.by && t('Von {0}', item.by), file && `${file.file}, ${size(file.size)}`, item.roblox && `Roblox ${item.roblox}`, parts && t('{0} {0|Teil|Teile}', placed(parts).length), parts && t('{0} Studs', modelSize(parts).map(side => side.toLocaleString(t.language)).join(' × '))].filter(Boolean).join(' · ')}</p>}
         {file && !item.here && <p className="creation-note">{item.by ? t('Die Datei liegt auf dem Computer von {0}.', item.by) : t.message('Die Datei liegt auf einem anderen Computer.')} <button type="button" className="text-button" disabled={busy} onClick={() => void add({ creationId: item.id })}>{t('Dieselbe Datei hier wählen')}</button></p>}
         {item.waits && (item.notYet !== undefined || !onPass) && <p className="creation-note">{checkSaid(t, item)}</p>}
+        {may && item.mine && onLocation && !!creations.view?.folders?.length &&
+          <CreationLocation item={item} folders={creations.view.folders} creations={creations} onLocation={onLocation} />}
         {item.cards.length > 0 && <section aria-label={t('Hängt an')}><h3>{t('Hängt an')}</h3>
           <ul className="creation-cards">{item.cards.map(cardId => { const title = titles.get(cardId) ?? t('Karte {0}', `#${cardId.slice(0, 6)}`); return <li key={cardId}>
             {onOpenCard ? <button type="button" className="text-button" onClick={() => { onClose(); onOpenCard(cardId); }}>{title}</button> : <span>{title}</span>}

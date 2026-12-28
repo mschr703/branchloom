@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
-import { Check, ChevronLeft, ChevronRight, Download, Hammer, Pencil, Plus, Search, Trash2, Upload, X, type LucideIcon } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Download, Hammer, Pencil, Search, Trash2, Upload, X, type LucideIcon } from 'lucide-react';
 import { isRough } from '../../shared/block-model';
 import { CREATION_WORDS, creationKinds, fitsNeed, ICONS_WANTED, madeKind, MODELS_WANTED, PICTURES_WANTED, type CardNeed, type Creation, type CreationCall, type CreationKind, type CreationScope, type MadeKind, type Suggestion } from '../../shared/creations';
 import type { AgentPreset } from '../../shared/types';
@@ -12,7 +12,8 @@ import { useCreations } from '../use-creations';
 import { ConversationAgentSetup } from './ConversationAgentSetup';
 import { CheckRules, Unchecked } from './CreationChecks';
 import { CreationDetail, useCardChoices, type CardChoice } from './CreationDetail';
-import { CreationThing, kindIcons, kindNames, ListenButton } from './CreationThing';
+import { CreationThing, kindIcons, kindNames } from './CreationThing';
+import { CreationCollection } from './CreationCollection';
 import type { AgentOffer } from './IdeaAgentSetup';
 import { ModelStage } from './ModelStage';
 import './idea-composer.css';
@@ -45,6 +46,8 @@ const makes = {
 } as const satisfies Record<MadeKind, object>;
 function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
   const t = creationPhrases.useText(), creations = useCreations(scope, host), { view, error, busy, asking, run } = creations;
+  const [folder, setFolder] = useState<string | null>(null), current = view?.folders?.find(entry => entry.id === folder);
+  const destination = current ? { folderId: current.id } : {};
   const [words, setWords] = useState(''), [change, setChange] = useState(''), [link, setLink] = useState(''), [at, setAt] = useState<number>(), [picked, setPicked] = useState<Suggestion>(), [open, setOpen] = useState<string>();
   const [wanted, setWanted] = useState<CreationKind>(), [agents, setAgents] = useState<AgentPreset[]>(), [chosen, setChosen] = useState(false), [offer, setOffer] = useState<AgentOffer<unknown> | null>();
   const target = useCreationAim(scope.projectId), [placed, setPlaced] = useState<{ cardId: string; title: string; name: string }>(), [playError, setPlayError] = useState<unknown>(), [allNeeds, setAllNeeds] = useState(false);
@@ -75,7 +78,7 @@ function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
   /** What the buttons below are about. The model on the stage has them without being chosen first. */
   const chosenOne = picked ?? (shown?.model !== undefined ? shown : undefined);
   const onStage = picked && !inRound ? undefined : chosenOne;
-  const inCollection = chosenOne && collection.find(({ id }) => id === chosenOne.id), detail = collection.find(({ id }) => id === open), unchecked = collection.filter(({ waits }) => waits), kept = collection.filter(({ waits }) => !waits);
+  const inCollection = chosenOne && collection.find(({ id }) => id === chosenOne.id), detail = collection.find(({ id }) => id === open), unchecked = collection.filter(({ waits }) => waits);
 
   const missing = (view?.needs ?? []).filter(need => !need.creationId), cards = useCardChoices(scope, here, missing.length > 0 || unchecked.length > 0 || open !== undefined), titles = new Map(cards?.map(card => [card.id, card.title]));
   /** Somebody comes from a card. What is missing there is already in the field. */
@@ -118,7 +121,7 @@ function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
   // Pictures come from one program only. Whoever does not have it is told before writing anything.
   const sounds = kind === 'sound', able = kind !== 'picture' ? agents ?? [] : (agents ?? []).filter(agent => agent.kind === 'codex' && agent.enabled), without = kind === 'picture' && agents !== undefined && !able.length;
   const filesOnly = sounds && !view.robloxSounds;
-  const chooseSound = () => void creations.add({ kind: 'sound', ...(aim && { cardId: aim.cardId, needId: aim.needId }) });
+  const chooseSound = () => void creations.add({ kind: 'sound', ...destination, ...(aim && { cardId: aim.cardId, needId: aim.needId }) });
   const text = picked ? change : words, write = picked ? setChange : setWords, free = !busy && !without && !asking && !view.paused && (chosen || Boolean(offer)), ready = !filesOnly && Boolean(text.trim()) && (sounds ? !busy : free);
   /** With `finer` a rough model is worked out. What stands in the field goes along, but it need not say anything. */
   const draw = async (finer?: true) => {
@@ -140,18 +143,18 @@ function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
   const keep = async (icon: Suggestion) => {
     const from = page.current?.querySelector(`[data-tile="${icon.id}"] img`)?.getBoundingClientRect();
     if (from) flight.current = { id: icon.id, from };
-    if (!await run({ action: 'keep', creationId: icon.id })) flight.current = undefined;
+    if (!await run({ action: 'keep', creationId: icon.id, ...destination })) flight.current = undefined;
   };
   /** From a suggestion to the card that asked for it, in one step. */
   const place = async (icon: Suggestion) => {
     if (!aim || !fitsNeed(aim.kind, madeKind(icon))) return;
     const { cardId, needId, title } = aim;
-    if (!inCollection && !await run({ action: 'keep', creationId: icon.id }) || !await run({ action: 'hangCreation', creationId: icon.id, cardId, on: true, needId })) return;
+    if (!inCollection && !await run({ action: 'keep', creationId: icon.id, ...destination }) || !await run({ action: 'hangCreation', creationId: icon.id, cardId, on: true, needId })) return;
     setPlaced({ cardId, title, name: icon.name }); setPicked(undefined); aimCreation(undefined);
   };
   const addSound = async () => {
     const name = words.trim();
-    if (!await run({ action: 'addSound', link, ...(name && { name }), ...(aim && { cardId: aim.cardId, needId: aim.needId }) })) return;
+    if (!await run({ action: 'addSound', link, ...destination, ...(name && { name }), ...(aim && { cardId: aim.cardId, needId: aim.needId }) })) return;
     if (aim) { setPlaced({ cardId: aim.cardId, title: aim.title, name: name || aim.name }); aimCreation(undefined); }
     setWords(''); setLink('');
   };
@@ -233,22 +236,11 @@ function Studio({ scope, host, cards: here, onOpenCard, onOpenAgents }: Props) {
       {missing.length > NEEDS_SHOWN && !allNeeds && <button type="button" className="text-button" onClick={() => setAllNeeds(true)}>{t('Alle {0} zeigen', missing.length)}</button>}
     </section>}
     {view.checks && <CheckRules checks={view.checks} busy={busy} onChange={(kinds, people) => void run({ action: 'setChecks', kinds, people })} />}
-    <section className="creation-collection" aria-label={t('Sammlung')}>
-        <header><h3>{t('Sammlung')}</h3>{view.may && !view.unsupported && <button type="button" className="icon-button" disabled={busy} aria-label={t('Datei hinzufügen')} title={t('Datei hinzufügen')} onClick={() => void creations.add()}><Plus size={16} aria-hidden /></button>}</header>
-        {view.unsupported ? <p className="creation-note">{t('Der Teamserver kennt diese Sammlung noch nicht. Speichere es so lange als Datei.')}</p> : kept.length ? <ul>{[...kept].reverse().map(item => <li key={item.id} data-creation={item.id}><Kept scope={scope} item={item} t={t} onOpen={() => setOpen(item.id)} />
-          <ListenButton scope={scope} item={item} onOpen={() => listen(item.id)} onError={setPlayError} /></li>)}</ul>
-          : view.may && <p className="creation-note">{t('Was du aufnimmst, liegt hier für alle Karten bereit.')}</p>}
-        {!view.may && !view.unsupported && <p className="creation-note">{t('Aufnehmen kann, wer hier Agenten starten oder Karten verwalten darf.')}</p>}
-    </section></div></div>
-    {detail && <CreationDetail key={detail.id} {...{ scope, cards, needs: missing, creations, returnTo, onOpenCard }} item={detail} may={view.may} onPass={view.checks?.may ? () => void pass(detail.id) : undefined} onReturn={view.checks?.may ? say => void run({ action: 'returnCreation', creationId: detail.id, ...(say && { say }) }) : undefined} onClose={() => setOpen(undefined)} onImprove={improvable(detail) && (() => improve(improvable(detail)!, detail.notYet))} />}
+    <CreationCollection {...{ scope, view, creations, current }} onLocation={setFolder} onOpen={setOpen} onError={setPlayError} />
+    </div></div>
+    {detail && <CreationDetail key={detail.id} onLocation={setFolder} {...{ scope, cards, needs: missing, creations, returnTo, onOpenCard }} item={detail} may={view.may} onPass={view.checks?.may ? () => void pass(detail.id) : undefined} onReturn={view.checks?.may ? say => void run({ action: 'returnCreation', creationId: detail.id, ...(say && { say }) }) : undefined} onClose={() => setOpen(undefined)} onImprove={improvable(detail) && (() => improve(improvable(detail)!, detail.notYet))} />}
   </section>;
 }
 
 /** An icon as it was drawn, a model as it was built, or any picture that lies on this device, also one that somebody took themselves. */
 const improvable = ({ id, kind, name, svg, model, file, here }: Creation): Suggestion | undefined => svg ? { id, name, svg } : model !== undefined ? { id, name, model, ...(kind === 'map' && { map: true as const }) } : kind === 'picture' && file && here ? { id, name, file } : undefined;
-
-function Kept({ scope, item, t, onOpen }: { scope: CreationScope; item: Creation; t: ReturnType<typeof creationPhrases.useText>; onOpen(): void }) {
-  const cards = item.cards.length ? t('Hängt an {0} {0|Karte|Karten}', item.cards.length) : undefined;
-  return <button type="button" aria-haspopup="dialog" aria-label={item.name} title={cards} onClick={onOpen}>
-    <span className="creation-field"><CreationThing scope={scope} item={item} />{cards && <b aria-label={cards}>{item.cards.length}</b>}</span><bdi>{item.name}</bdi></button>;
-}

@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, onTestFinished } from 'vitest';
 import { cardCreations, changeCreations, creationPictures, projectCreations } from '../../src/main/creations';
+import { changeFolders, projectFolders } from '../../src/main/creation-folders';
+import { checkedCreations, FOLDER_LEVELS } from '../../src/shared/creations';
 import { removeFolder } from '../../src/main/remove-folder';
 import { StudioStore } from '../../src/main/store';
 import { readIcon } from '../../src/shared/icon-svg';
@@ -18,6 +20,68 @@ function fixture() {
   const keep = (svg = coin, name = 'Goldmünze', creationId: string = randomUUID()) => { changeCreations(store, projectId, { action: 'keepCreation', creationId, kind: 'icon', name, svg }); return creationId; };
   return { store, projectId, project, card, keep, change: (input: object) => changeCreations(store, projectId, input as never) };
 }
+
+it('files one of three models independently and leaves the project, other cards and source files alone', () => {
+  const f = fixture(), other = f.project('Anderes Projekt'), cardId = f.card('Waggon'), folderId = randomUUID();
+  const ids = ['Tresen', 'Maschine', 'Tasse'].map(name => {
+    const creationId = randomUUID();
+    f.change({ action: 'keepCreation', creationId, kind: 'model', name, file: { file: name + '.glb', size: 15, sha256: 'b'.repeat(64) } });
+    return creationId;
+  });
+  const creationId = ids[1]!;
+  f.change({ action: 'hangCreation', creationId, cardId, on: true });
+  const items = projectCreations(f.store, f.projectId);
+  const add = { action: 'addCreationFolder', parentId: null, folderId, name: 'Küche' } as const;
+  const move = { action: 'moveCreation', creationId, from: null, folderId, expectedRevision: 0 } as const;
+  const remove = { action: 'removeCreationFolder', folderId, previous: add.name } as const;
+  changeFolders(f.store, f.projectId, add);
+  changeFolders(f.store, f.projectId, add);
+  changeFolders(f.store, f.projectId, move);
+  expect(projectCreations(f.store, f.projectId)).toEqual(items.map(item => item.id === creationId ? { ...item, locationRevision: 1 } : item));
+  expect(projectFolders(f.store, f.projectId)[0]!.creationIds).toEqual([creationId]);
+  expect(() => changeFolders(f.store, f.projectId, remove)).toThrow('Sammlung hat sich geändert');
+  const foreign = randomUUID();
+  changeFolders(f.store, other, { ...add, folderId: foreign });
+  expect(() => changeFolders(f.store, other, { ...move, folderId: foreign })).toThrow();
+  expect(() => changeFolders(f.store, f.projectId, { ...move, from: folderId, folderId: foreign, expectedRevision: 1 })).toThrow();
+  expect(() => changeFolders(f.store, other, { ...add, folderId: randomUUID(), parentId: folderId })).toThrow();
+  expect(projectFolders(f.store, f.projectId)[0]!.creationIds).toEqual([creationId]);
+  expect(projectFolders(f.store, other)[0]!.creationIds).toEqual([]);
+  f.change({ action: 'removeCreation', creationId });
+  changeFolders(f.store, f.projectId, remove);
+  expect(projectFolders(f.store, f.projectId)).toEqual([]);
+  f.store.db.prepare('DELETE FROM projects WHERE id = ?').run(other);
+  expect(projectFolders(f.store, other)).toEqual([]);
+});
+
+it('limits depth, refuses duplicate names, secrets and deletion of a parent with children', () => {
+  const f = fixture(), add = (name: string, parentId: string | null = null) => {
+    const folderId = randomUUID();
+    changeFolders(f.store, f.projectId, { action: 'addCreationFolder', folderId, parentId, name });
+    return folderId;
+  };
+  const id = add('Zug');
+  expect(() => add('  zug ')).toThrow('Ordnernamen');
+  for (const bad of ['', 'x'.repeat(41), 'ghp_' + 'a1B2'.repeat(9)]) expect(() => add(bad)).toThrow();
+  let next = id;
+  for (let i = 1; i < FOLDER_LEVELS; i++) next = add('Zug', next);
+  expect(() => add('Zug', next)).toThrow('weiteren Ordner');
+  expect(() => changeFolders(f.store, f.projectId, { action: 'removeCreationFolder', folderId: id, previous: 'Zug' })).toThrow();
+  expect(projectFolders(f.store, f.projectId)).toHaveLength(FOLDER_LEVELS);
+});
+
+it('rejects broken folder trees and ambiguous or foreign assignments on the return path', () => {
+  const item = { id: randomUUID(), name: 'Münze', kind: 'icon', mine: true, cards: [] };
+  const answer = { may: true, items: [item], pictures: [] };
+  const parent = { id: randomUUID(), name: 'Zug', parentId: null, mine: true, creationIds: [] };
+  const child = { ...parent, id: randomUUID(), name: 'Wagen', parentId: parent.id, creationIds: [item.id] };
+  expect(checkedCreations(answer)).toEqual(answer);
+  expect(checkedCreations({ ...answer, folders: [child, parent] }).folders).toEqual([child, parent]);
+  for (const folders of [null, [child], [child, parent, child], [child, { ...parent, parentId: child.id }],
+    [parent, { ...child, mine: 1 }], [parent, { ...child, creationIds: [randomUUID()] }],
+    [{ ...parent, creationIds: [item.id] }, child], [{ ...parent, creationIds: [item.id, item.id] }]])
+    expect(() => checkedCreations({ ...answer, folders })).toThrow();
+});
 
 it('keeps what was chosen for the project and gives it a name', () => {
   const f = fixture(), first = f.keep(), second = f.keep(star, '  Stern \n groß ');

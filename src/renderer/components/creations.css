@@ -96,7 +96,33 @@
 .creation-check-rules label input { flex: none; width: 16px; height: 16px; margin: 0; }
 .creation-check-rules bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .creation-collection { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 12px; }
-.creation-collection > header { display: flex; align-items: center; justify-content: space-between; min-height: 28px; }
+.creation-collection > header { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; min-height: 28px; }
+.creation-collection > header > h3 { margin-inline-end: auto; }
+.creation-collection > header .icon-button { flex: none; width: 30px; height: 30px; }
+.creation-shelf { display: grid; align-items: start; gap: 14px; grid-template-columns: minmax(0, 1fr); }
+.creation-shelf:has(.creation-folders) { grid-template-columns: minmax(118px, 36%) minmax(0, 1fr); }
+.creation-folders { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; max-height: 336px; overflow-y: auto; padding: 3px; }
+.creation-folders button { display: flex; align-items: center; gap: 6px; min-height: 32px; padding: 3px 6px; border: 0; border-radius: 6px; background: transparent; color: var(--text); font: inherit; font-size: 13px; text-align: start; cursor: pointer; }
+.creation-folders button:is(:hover, [aria-current]) { background: var(--surface-2); }
+.creation-folders button[aria-current] { font-weight: 580; }
+.creation-folders button[data-over] { outline: 2px solid var(--focus); outline-offset: -2px; }
+.creation-folders span { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; hyphens: auto; }
+.creation-folders svg, .creation-path svg { flex: none; color: var(--muted); }
+.creation-path, .creation-path > span, .creation-folder-name, .creation-location { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.creation-path { flex-wrap: wrap; font-size: 13px; }
+.creation-path :is(strong, button) { white-space: normal; overflow-wrap: anywhere; font: inherit; text-align: start; }
+.creation-path strong { font-weight: 580; }
+:root[data-theme] .creation-folder-name input { min-width: 0; flex: 1; padding: 6px 8px; margin: 0; font-size: 14px; }
+.creation-location { align-items: end; flex-wrap: wrap; gap: 8px; }
+.creation-location label { display: grid; gap: 6px; flex: 1 1 146px; min-width: 0; margin: 0; color: var(--muted); font-size: 13px; }
+:root[data-theme] .creation-location select { margin: 0; width: 100%; min-width: 0; min-height: 34px; font-size: 14px; text-overflow: ellipsis; }
+@container creations (min-width: 861px) {
+  .creation-columns:has(.creation-collection[data-folders]) { grid-template-columns: minmax(0, 1fr) clamp(340px, 41%, 500px); }
+}
+@container creations (max-width: 340px) {
+  .creation-shelf:has(.creation-folders) { grid-template-columns: minmax(0, 1fr); }
+  .creation-folders { max-height: 148px; }
+}
 .creation-missing { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
 .creation-missing ul { margin: 0; padding: 0; list-style: none; }
 .creation-missing li { display: flex; align-items: center; gap: 2px; }
@@ -115,7 +141,7 @@
 .creation-aim > button { flex: none; }
 .creation-collection ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 14px 10px; margin: 0; padding: 0; list-style: none; }
 .creation-collection li > button:first-child { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; width: 100%; padding: 0; border: 0; border-radius: 12px; background: transparent; color: var(--text); font: inherit; font-size: 13px; line-height: 1.35; text-align: center; cursor: pointer; }
-.creation-collection bdi { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.creation-collection bdi { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; hyphens: auto; text-wrap: balance; }
 .creation-field { position: relative; display: block; box-sizing: border-box; aspect-ratio: 1; padding: 14%; border-radius: 12px; background: var(--surface-2); }
 .creation-collection .creation-field { border: 1px solid var(--border); background: var(--surface); }
 .creation-collection li { position: relative; }
