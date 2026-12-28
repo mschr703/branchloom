@@ -141,7 +141,17 @@ it.each(['on its own', 'packed with the other names'])('keeps nothing where the 
   if (noted !== 'on its own') { git(repo, 'pack-refs', '--all'); removeFolder(join(repo, '.git', 'refs', 'replace')); }
   expect(reviewCardWorktree(store, card!.id)).toMatchObject({ behind: 1, canFastForward: false });
   git(repo, 'replace', '-d', card!.head);
-  expect(reviewCardWorktree(store, card!.id)).toMatchObject({ ahead: 1, behind: 0, targetHead: base });
+  expect(reviewCardWorktree(store, card!.id)).toMatchObject({ ahead: 1, behind: 0, targetHead: base, canFastForward: true });
+});
+
+it('does not trust a replacement that still looks like a fast forward', () => {
+  const { store, repo, cards: [card] } = project({ 'one.txt': 'one\n' });
+  const tree = git(repo, 'rev-parse', card!.head + '^{tree}');
+  const replacement = git(repo, '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid',
+    'commit-tree', tree, '-p', 'HEAD', '-m', 'a substitute with the same parent');
+  git(repo, 'replace', card!.head, replacement);
+  expect(reviewCardWorktree(store, card!.id)).toMatchObject({ ahead: 1, behind: 0, canFastForward: false,
+    blockers: expect.arrayContaining([expect.stringContaining('Ersatzobjekte')]) });
 });
 
 it('looks at files that Git was told to overlook anew with every look', () => {

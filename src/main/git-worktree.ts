@@ -9,21 +9,21 @@ import { cardMergeRow, committedConflicts } from './card-merge';
 import { cardBase, writeSetting } from './git-defaults';
 import { changesBetween, moveForward, OPEN_OVERLAP, openFiles, overlap, projectStamp, undecided, type OpenFile } from './open-project-files';
 import { standingOf, type Standing } from './project-git';
-import { remembered } from './remembered';
+import { historyMayChange, remembered } from './remembered';
 import type { CardWorktree, StudioStore } from './store';
 import { applyFolderExtras, checkoutChoice, checkoutReceipt, standingExtras, withoutLinks } from './worktree-extras';
 import { createCheckout } from './worktree-space';
 import { localGitEnvironment } from './worktree-inspection';
 import { finishRemoval, folderIsBack, removedFolder } from './worktree-removal';
 
-function git(cwd: string, args: string[], timeout = 30_000): string {
+function git(cwd: string, args: string[], timeout = 30_000, env: NodeJS.ProcessEnv = localGitEnvironment()): string {
   const result = spawnSync('git', args, {
     cwd,
     encoding: 'utf8',
     timeout,
     maxBuffer: 2 * 1024 * 1024,
     windowsHide: true,
-    env: localGitEnvironment(),
+    env,
   });
   if (result.error || result.status !== 0) {
     const detail = String(result.stderr || result.error?.message || 'Git-Aufruf fehlgeschlagen').trim().slice(0, 500);
@@ -160,11 +160,16 @@ export function lookAtCard(store: StudioStore, cardId: string): CardLook | null 
   // Files that Git does not know yet are not part of this comparison.
   const uncommittedStat = sourceStatus.some(line => !line.startsWith('?? ')) ? git(record.path, ['diff', 'HEAD', '--no-ext-diff', '--no-textconv', '--stat']).slice(0, 6000) : '';
   const both = <T>(question: string, ask: () => T) => remembered(project.commonDir, question, [targetHead, sourceHead], ask);
-  const [behind = 0, ahead = 0] = both('counts', () => git(targetPath, ['rev-list', '--left-right', '--count', `${targetHead}...${sourceHead}`, '--']).trim().split(/\s+/).map(Number));
+  // Show the history the person sees, even when Git substitutes an object.
+  // Never authorize a merge on that basis. Checkout, tests and writes keep the original objects.
+  const { GIT_NO_REPLACE_OBJECTS: _ignoreReplacements, ...history } = localGitEnvironment();
+  const [behind = 0, ahead = 0] = both('counts', () => git(targetPath, ['rev-list', '--left-right', '--count', `${targetHead}...${sourceHead}`, '--'], 30_000, history).trim().split(/\s+/).map(Number));
   let committedStat = '';
   try { committedStat = both('stat', () => git(targetPath, ['diff', '--no-ext-diff', '--no-textconv', '--stat', `${targetHead}...${sourceHead}`, '--']).slice(0, 6000)); }
   catch { /* No common base; merge is blocked below. */ }
   const blockers: string[] = [];
+  if (historyMayChange(project.commonDir) && git(targetPath, ['for-each-ref', '--count=1', '--format=%(refname)', 'refs/replace/']))
+    blockers.push('Git verwendet Ersatzobjekte. Prüfe die Projekthistorie vor der Übernahme.');
   if (!targetBranch) blockers.push('Ziel-Checkout hat keinen aktiven Branch.');
   if (sourceStatusText) blockers.push('Worktree hat nicht committete Änderungen.');
   if (sourceHead === targetHead) blockers.push('Keine neuen Commits im Worktree.');

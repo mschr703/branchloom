@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -33,7 +33,8 @@ function repository(name: string) {
 }
 
 beforeEach(() => {
-  home = mkdtempSync(join(tmpdir(), 'branchloom-git-setup-'));
+  // Windows may spell TEMP with a short name. The folder picker returns full paths.
+  home = mkdtempSync(join(realpathSync.native(tmpdir()), 'branchloom-git-setup-'));
   path = join(home, 'start');
   mkdirSync(path);
   store = new StudioStore(join(home, 'local.sqlite'));
@@ -47,6 +48,26 @@ afterEach(() => {
 });
 
 describe('local project Git setup', () => {
+  it.runIf(process.platform === 'win32')('accepts a project even when its temporary Git metadata needs long paths', async () => {
+    const deep = join(path, 'p'.repeat(Math.max(1, 225 - path.length)));
+    mkdirSync(deep);
+    writeFileSync(join(deep, 'notes.txt'), 'one');
+    const { digest } = await localSnapshot(deep);
+    await localSnapshot(deep, { digest, check() {} });
+    expect(git(deep, '-c', 'core.longpaths=true', 'show', 'HEAD:notes.txt')).toBe('one');
+    expect(readdirSync(deep).sort()).toEqual(['.git', 'notes.txt']);
+  });
+
+  it('refuses to create a repository in a redirected project folder after preview', async () => {
+    const plan = await preview();
+    const moved = join(home, 'moved');
+    renameSync(path, moved);
+    symlinkSync(moved, path, process.platform === 'win32' ? 'junction' : 'dir');
+    expect(await apply(plan)).toEqual({ problem: 'changed' });
+    expect(await read()).toMatchObject({ status: 'unavailable' });
+    expect(readdirSync(moved)).toEqual([]);
+  });
+
   it('previews without writing, cancels and creates one empty main commit with no remote', async () => {
     expect(await read()).toMatchObject({ status: 'plain', path });
     const first = await preview();
@@ -222,7 +243,7 @@ describe('local project Git setup', () => {
     const { digest } = await localSnapshot(path);
     let foreign = '';
     await expect(localSnapshot(path, { digest, check() {
-      const scratch = join(path, readdirSync(path).find(name => name.startsWith('.branchloom-git-'))!);
+      const scratch = join(path, readdirSync(path).find(name => name.startsWith('.bl-git-'))!);
       const metadata = join(scratch, '.git');
       renameSync(which === 'scratch' ? scratch : metadata, join(home, 'original'));
       mkdirSync(metadata, { recursive: true });

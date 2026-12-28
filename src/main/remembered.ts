@@ -5,7 +5,7 @@ const known = new Map<string, unknown>();
 const MAX_KNOWN = 200, MAX_LIST = 5_000;
 
 /** A copy without its older commits, or with commits that somebody replaced. Git may note a replaced one in a folder or together with its other names. */
-function mayChange(commonDir: string): boolean {
+export function historyMayChange(commonDir: string): boolean {
   if (['shallow', 'info/grafts', 'refs/replace', 'reftable'].some(place => existsSync(join(commonDir, place)))) return true;
   try { return readFileSync(join(commonDir, 'packed-refs'), 'latin1').includes(' refs/replace/'); }
   catch (error) { return (error as NodeJS.ErrnoException).code !== 'ENOENT'; }
@@ -18,7 +18,7 @@ function mayChange(commonDir: string): boolean {
  */
 export function remembered<T>(commonDir: string, question: string, commits: readonly string[], ask: () => T): T {
   if (!commits.every(commit => /^[0-9a-f]{40,64}$/.test(commit))) return ask();
-  if (mayChange(commonDir)) {
+  if (historyMayChange(commonDir)) {
     for (const key of known.keys()) if (key.startsWith(`${commonDir}\0`)) known.delete(key);
     return ask();
   }

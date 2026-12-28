@@ -21,7 +21,9 @@ function run(cwd: string, args: string[], input?: Buffer) {
   const env = { ...gitEnvironment(reviewerEnvironment([])), GIT_CONFIG_NOSYSTEM: '1',
     GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null' };
   return new Promise<string>((resolve, reject) => {
-    const child = execFile(git, [...gitOptions, ...args], { cwd, env, windowsHide: true, timeout: 30_000, maxBuffer: 4 * 1024 * 1024 },
+    // The temporary repository adds several path components below the chosen folder.
+    const options = process.platform === 'win32' ? ['-c', 'core.longpaths=true'] : [];
+    const child = execFile(git, [...gitOptions, ...options, ...args], { cwd, env, windowsHide: true, timeout: 30_000, maxBuffer: 4 * 1024 * 1024 },
       (error, stdout) => error && !(error.code === 1 && args.includes('check-ignore')) ? reject(error) : resolve(stdout));
     child.stdin?.on('error', () => { /* execFile reports a failed command */ }).end(input);
   });
@@ -50,7 +52,10 @@ async function inspect(root: string, scratch: string) {
     }
   }
   await visit(root, '');
-  const ignores = names.length ? await run(root, ['--git-dir=' + join(scratch, '.git'), '--work-tree=' + root,
+  // Git limits the length of an explicit GIT_DIR even when long paths are enabled.
+  const metadata = join(scratch, '.git');
+  const gitDir = dirname(scratch) === root ? relative(root, metadata) : metadata;
+  const ignores = names.length ? await run(root, ['--git-dir=' + gitDir, '--work-tree=.',
     'check-ignore', '--no-index', '-z', '--stdin'], Buffer.from(names.join('\0') + '\0')) : '';
   const ignored = new Set(ignores.split('\0'));
   const hash = createHash('sha256');
@@ -108,7 +113,8 @@ export async function localSnapshot(root: string, apply?: { digest: string; chec
   if (dirname(root) === root || !relative(homedir(), root)) throw new SetupError('access');
   await access(root, constants.R_OK | constants.W_OK);
   // A preview never writes to the project. Publication needs a rename on its own volume.
-  const scratch = await mkdtemp(join(apply ? root : realpathSync.native(tmpdir()), '.branchloom-git-'));
+  // Keep the prefix short. Git for Windows opens .git/config before applying core.longpaths.
+  const scratch = await mkdtemp(join(apply ? root : realpathSync.native(tmpdir()), '.bl-git-'));
   const identity = directoryIdentity(scratch), metadata = join(scratch, '.git');
   if (!identity) throw new SetupError('changed');
   let gitIdentity: string | null = null, published = false;

@@ -34,7 +34,7 @@ const commit = (cwd: string, path: string, text: string) => { put(cwd, path, tex
 const script = (log: string, word: string) => `require('node:fs').appendFileSync(${JSON.stringify(log)}, ${JSON.stringify(`${word} `)} + process.cwd() + '\\n');\n`;
 
 function fixture() {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'branchloom-scripts-')));
+  const root = mkdtempSync(join(realpathSync.native(tmpdir()), 'branchloom-scripts-'));
   roots.push(root);
   mkdirSync(join(root, 'app-data'));
   const path = join(root, 'shop'), log = join(root, 'log.txt');
