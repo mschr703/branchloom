@@ -228,11 +228,14 @@ it('marks names in messages and stresses a message that is meant for this person
 });
 
 it('leaves AM and PM out of the narrow edge beside a continued message', async () => {
-  const chat = await show([message('jonas', 'Look at this'), message('jonas', 'And at that')], { language: 'en' });
+  const messages = [message('jonas', 'Look at this'), message('jonas', 'And at that')];
+  const chat = await show(messages, { language: 'en' });
   const times = [...chat.host.querySelectorAll('.team-discussion-meta time')];
   expect(times[0]!.textContent).toMatch(/^\d+:\d\d\s[AP]M$/u);
   expect(times[1]!.textContent).toMatch(/^\d+:\d\d$/u);
-  expect(times[1]!.getAttribute('title')).toMatch(/[AP]M$/u);
+  const full = new Date(messages[1]!.createdAt).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'long' });
+  expect(times[1]!.getAttribute('title')).toBe(full);
+  expect(times[1]!.getAttribute('aria-label')).toBe(full);
 });
 
 it('knows the authors when the list of members cannot be read', async () => {

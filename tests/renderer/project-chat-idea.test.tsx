@@ -183,9 +183,12 @@ it('discusses the current text as a private editable idea and saves only after a
       .find((button) => button.textContent === 'Im Eingang speichern')!.click(); });
     expect(saveIdea).toHaveBeenCalledWith({ projectId: snapshot.project.id, title: 'Edited title',
       body: 'Edited note', category: 'roadmap', turns: [
-        { role: 'user', text: 'Ich habe Idee X, adde die' },
-        { role: 'assistant', text: 'Which view should own this?' },
+        { role: 'user', text: 'Ich habe Idee X, adde die', sentAt: expect.any(String) },
+        { role: 'assistant', text: 'Which view should own this?', sentAt: expect.any(String) },
       ], createToken: expect.any(String), placementDraft: placement });
+    for (const { sentAt } of saveIdea.mock.calls[0]![0].turns) {
+      expect(new Date(sentAt).toISOString()).toBe(sentAt);
+    }
     expect(createCard).not.toHaveBeenCalled();
     expect(preview.textContent).toContain('Als offene Eingangsnotiz gespeichert');
     await act(async () => { [...preview.querySelectorAll<HTMLButtonElement>('button')]
