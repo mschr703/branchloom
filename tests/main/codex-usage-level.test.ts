@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { codexUsageLevel, leftOver, ownCodexUsage } from '../../src/main/codex-usage-level';
+import { recordSessionLaunch, captureRunGit } from '../../src/main/session-evidence';
 import { recordSessionProcess } from '../../src/main/session-processes';
 import { StudioStore } from '../../src/main/store';
 
@@ -91,6 +92,13 @@ it('finds the conversations of interactive runs on this device and never another
   rmSync(file);
   expect(await left()).toBe(55);
   // A newer run knows its conversation and has the newer reading.
-  run(other, { codexThreadId: B });
+  const secondAgent = store.saveAgent({ name: 'Changeable', kind: 'codex', command: 'codex', args: [], model: null, enabled: true });
+  const second = run(other, { codexThreadId: B, agentId: secondAgent.id });
+  recordSessionLaunch(store, { sessionId: second, agentName: secondAgent.name, agentKind: 'codex', mode: 'interactive',
+    configuredModel: null, configuredEffort: null, profileArgumentCount: 0, sources: [], promptDelivery: 'none', git: captureRunGit(other, 'project') });
   expect(await left()).toBe(10);
+  store.finishSession(second, 'exited', 0);
+  store.saveAgent({ ...secondAgent, kind: 'claude', command: 'claude' });
+  expect(await left()).toBe(10);
+  expect((await ownCodexUsage(store.db)())?.windows[0]?.leftPercent).toBe(10);
 });

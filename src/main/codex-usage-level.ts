@@ -41,7 +41,8 @@ export function ownCodexUsage(db: Database.Database): () => Promise<ProviderUsag
   return async () => {
     const runs = db.prepare(`SELECT s.id, s.codex_thread_id AS known, s.started_at AS startedAt, s.ended_at AS endedAt, p.cwd FROM sessions s
       JOIN agents a ON a.id = s.agent_id JOIN session_processes p ON p.session_id = s.id
-      WHERE a.kind = 'codex' AND (s.codex_ephemeral = 0 OR s.codex_thread_id IS NOT NULL) ORDER BY s.ended_at IS NOT NULL, coalesce(s.ended_at, s.started_at) DESC LIMIT ${LATEST}`)
+      LEFT JOIN session_run_evidence e ON e.session_id = s.id
+      WHERE COALESCE(e.agent_kind, a.kind) = 'codex' AND (s.codex_ephemeral = 0 OR s.codex_thread_id IS NOT NULL) ORDER BY s.ended_at IS NOT NULL, coalesce(s.ended_at, s.started_at) DESC LIMIT ${LATEST}`)
       .all() as Array<{ id: string; known: string | null; startedAt: string; endedAt: string | null; cwd: string }>;
     const kept: typeof ended = new Map();
     let newest: CodexUsageLevel | null = null;

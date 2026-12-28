@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { readingLifetime, type ReserveDetails, type ReserveChoice } from '../../shared/usage-reserve';
 import { languageLocale, type LanguagePreference } from '../language';
+import { settingTitles } from '../settings-search-language';
 import './codex-reserve.css';
 
 const line = (de: string, en: string, fr: string, zh: string, ru: string) => ({ de, en, fr, 'zh-CN': zh, ru });
 const copy = {
-  title: line('Codex · Persönliche Reserve', 'Codex · Personal reserve', 'Codex · Réserve personnelle', 'Codex · 个人保留额度', 'Codex · Личный резерв'),
+  title: settingTitles.codexReserve,
   refresh: line('Messwert neu einlesen', 'Read latest report', 'Relire la mesure', '重新读取', 'Обновить данные'),
   measured: line('Zuletzt gemeldet', 'Last reported', 'Dernière mesure', '上次报告', 'Последний отчёт'),
   hours: line('5 Stunden', '5 hours', '5 heures', '5 小时', '5 часов'),

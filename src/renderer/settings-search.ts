@@ -65,6 +65,7 @@ function entries(source: SettingsSource): Entry[] {
     add('dictationSend', language => voiceText(language).send, w.dictationSend, 'device', { section: 'voice', target: '.voice-send' }),
     add('deviceRuns', language => deviceRunCopy(language).title, w.deviceRuns, 'device', { section: 'runs', target: '.device-run-settings' }),
     add('answerPause', language => answerPauseCopy(language).title, w.answerPause, 'device', { section: 'runs', target: '.answer-pause-settings' }),
+    add('codexReserve', own('codexReserve'), w.codexReserve, 'device', { section: 'runs', target: '.codex-reserve' }),
     add('limitContinue', language => usageLimitCopy(language).title, w.limitContinue, 'device', { section: 'runs', target: '.limit-continue-settings' }),
     add('askFirst', language => cardQuestionText.text(language, 'Vor dem Start nachfragen'), w.askFirst, 'device', { section: 'runs', target: '.ask-before-start-settings' }),
     add('questionJump', language => questionJumpCopy(language).title, w.questionJump, 'device', { section: 'runs', target: '.question-jump-settings' }),

@@ -6,6 +6,7 @@ const anyLanguage = ' Sprache language langue 语言 язык Deutsch English Fr
 
 /** Settings without a shared label elsewhere. */
 export const settingTitles = {
+  codexReserve: line('Codex · Persönliche Reserve', 'Codex · Personal reserve', 'Codex · Réserve personnelle', 'Codex · 个人保留额度', 'Codex · Личный резерв'),
   agents: line('Agentenprofile und Modelle', 'Agent profiles and models', 'Profils et modèles des agents', '智能体配置和模型', 'Профили и модели агентов'),
   workflows: line('Workflow-Regeln und Warteschlange', 'Workflow rules and queue', 'Règles des flux de travail et file', '工作流规则和队列', 'Правила процессов и очередь'),
   effort: line('Modell und Denkstufe je Spalte', 'Model and reasoning effort per column', 'Modèle et effort de raisonnement par colonne', '每列的模型和推理强度', 'Модель и глубина рассуждений для столбца'),
@@ -26,6 +27,7 @@ export const settingWords = {
   speechModel: line('Sprachmodell Whisper Parakeet X-ASR Chinesisch herunterladen Download offline Python Spracherkennung', 'speech model Whisper Parakeet X-ASR Chinese download offline Python voice recognition', 'modèle vocal Whisper Parakeet X-ASR chinois télécharger hors ligne Python', '语音模型 Whisper Parakeet X-ASR 中文 下载 离线 Python', 'модель речи Whisper Parakeet X-ASR китайский загрузить офлайн Python'),
   deviceRuns: line('gleichzeitig parallel Obergrenze Grenze Kapazität Auslastung Plätze Agenten Computer', 'parallel concurrent at the same time limit capacity slots computer load', 'parallèle simultané en même temps limite capacité places ordinateur', '同时 并行 上限 容量 位置 电脑', 'одновременно параллельно предел ограничение мест компьютер нагрузка'),
   answerPause: line('Pause pausieren Frage Antwort warten Wartezeit Minuten still Agent', 'pause question answer waiting time minutes silent agent', 'pause question réponse attente délai minutes silence agent', '暂停 问题 回答 等待 分钟', 'пауза вопрос ответ ожидание минуты агент'),
+  codexReserve: line('Codex Reserve Abo Woche 5 Stunden Kontingent', 'Codex reserve plan week 5 hours quota', 'Codex réserve abonnement semaine 5 heures quota', 'Codex 保留额度 订阅 周 5 小时', 'Codex резерв подписка неделя 5 часов лимит'),
   limitContinue: line('Limit Tariflimit Nutzungslimit Wochenlimit Reset zurückgesetzt automatisch fortsetzen wiederaufnehmen Codex', 'limit usage limit rate limit weekly reset automatically resume continue Codex', 'limite utilisation hebdomadaire réinitialisation reprendre continuer automatiquement Codex', '上限 使用上限 每周 重置 自动 继续 恢复 Codex', 'лимит недельный сброс автоматически возобновить продолжить Codex'),
   askFirst: line('nachfragen unklar unklare Karte Startfrage Manager', 'ask question unclear card start manager', 'demander question carte pas claire lancement manager', '提问 问题 不清楚 卡片 启动 项目经理', 'спрашивать вопрос неясная карточка запуск менеджер'),
   questionJump: line('springen Sprung automatisch wechseln Frage Antwort Agent', 'jump switch automatically question answer agent', 'aller basculer automatiquement question réponse agent', '跳转 切换 自动 问题 回答', 'переход переключение автоматически вопрос ответ агент'),
