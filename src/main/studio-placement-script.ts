@@ -149,6 +149,7 @@ local function matches(obj)
     local i = p:GetAttribute("BranchloomPart")
     local spec = data.parts[i]
     if not spec or seen[i] or p.ClassName ~= "Part" or not p.Anchored or p.Name ~= spec.name
+      or not p.CanCollide or not p.CanQuery or not p.CanTouch or p.CollisionGroup ~= "Default"
       or p.Shape.Name ~= spec.shape or p.Material.Name ~= spec.material or p.Transparency ~= spec.transparency
       or not closeColor(p.Color,Color3.fromHex(spec.color))
       or (p.Size - Vector3.new(table.unpack(spec.size))).Magnitude > 0.001 then return false end
@@ -171,6 +172,10 @@ tags:AddTag(obj, "BranchloomAddition")
 for i, spec in ipairs(data.parts) do
   local p = Instance.new("Part")
   p.Name, p.Anchored = spec.name, true
+  p.CanCollide = true
+  p.CanQuery = true
+  p.CanTouch = true
+  p.CollisionGroup = "Default"
   p.Shape, p.Material = Enum.PartType[spec.shape], Enum.Material[spec.material]
   p.Size, p.CFrame = Vector3.new(table.unpack(spec.size)), origin * CFrame.new(table.unpack(spec.frame))
   p.Color, p.Transparency = Color3.fromHex(spec.color), spec.transparency
