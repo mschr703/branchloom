@@ -43,11 +43,11 @@ export class TaskPlanRecovery {
     this.parts.store.db.prepare('DELETE FROM task_plan_unseen WHERE approval=?').run(approval);
   }
 
-  async requireAccess({ projectId, team }: StarterScope) {
+  async requireAccess({ projectId, team }: StarterScope, append = false) {
     if (!team) { this.parts.store.project(projectId); return; }
     // projectPlanning checks the member and session before and after each network request.
     const current = await this.parts.remote.projectPlanning!({ projectId, workspaceId: team.workspaceId, expectedMemberId: team.expectedMemberId },
-      { action: 'read', source: 'ideas' });
+      append ? { action: 'read', sorting: true } : { action: 'read', source: 'ideas' });
     if (!current.canPlan || !current.canApply) throw Error(PLANNING_CHANGED);
   }
 
@@ -62,7 +62,9 @@ export class TaskPlanRecovery {
       if (!entry && action === 'read') return null;
       if (!entry || !uuid(entry.planId) || action !== 'read' && input.planId !== entry.planId) throw Error(PLANNING_CHANGED);
       const { planId, approval } = entry;
-      await this.requireAccess(scope);
+      // Reading a previous addition needs current board rights, but no open destination for a new card.
+      const addition = !!this.parts.store.db.prepare('SELECT 1 FROM task_plan_appends WHERE approval=?').get(approval);
+      await this.requireAccess(scope, addition);
       let current = this.find(scope, receiptId);
       if (current?.approval !== approval) throw Error(PLANNING_CHANGED);
       let failure: string | undefined;
@@ -71,12 +73,11 @@ export class TaskPlanRecovery {
         // No await between checking the original command and claiming it in StarterPack.
         const result = await this.resume(scope);
         if (result.failure === MANUAL_CARD_UNSUPPORTED || result.failure === MANUAL_COLUMN_REQUIRED) failure = result.failure;
-        await this.requireAccess(scope);
+        await this.requireAccess(scope, addition);
         current = this.find(scope);
         if (current?.approval !== approval) throw Error(PLANNING_CHANGED);
       }
-      const appended = this.parts.store.db.prepare('SELECT 1 FROM task_plan_appends WHERE approval=?').get(approval)
-        ? { appended: true as const } : {};
+      const appended = addition ? { appended: true as const } : {};
       if (current.receipt) {
         const cardIds: unknown = JSON.parse(current.receipt);
         if (!Array.isArray(cardIds) || !cardIds.length || cardIds.length > MAX_STARTER_CARDS ||

@@ -106,6 +106,9 @@ it('recovers the exact team change after a lost reply and restart without creati
   const call = await read();
   expect(await pack.submit(call)).toMatchObject({ failure: expect.any(String) });
   expect(f.store.card(f.card.id).description).toBe(f.card.description + '\n\n' + text);
+  // The committed addition is still readable when there is no longer any manual destination.
+  for (const { id } of f.store.snapshot(f.projectId).columns)
+    f.store.updateColumn({ id, autoStart: true, agentId: f.store.agents()[0]!.id });
   await f.restart();
   const again = open().pack;
   expect(await again.taskTransfer({ ...scope, action: 'read' })).toMatchObject({ state: 'pending', appended: true });
@@ -114,6 +117,26 @@ it('recovers the exact team change after a lost reply and restart without creati
   expect(f.store.snapshot(f.projectId).cards).toHaveLength(1);
   expect(f.store.card(f.card.id).description).toBe(f.card.description + '\n\n' + text);
   expect(f.store.db.prepare('SELECT previous FROM team_card_descriptions WHERE card_id=?').pluck().all(f.card.id)).toEqual([f.card.description]);
+  expect(launch).not.toHaveBeenCalled();
+});
+
+it('keeps an undelivered addition out of the starter pack and refuses it when the column starts agents', async () => {
+  const { f, scope, open, launch } = await shared();
+  const { pack, read } = open(async (address, init) => {
+    if (String(address).endsWith('/card-changes')) throw Error('Disconnected before sending');
+    return fetch(address, init);
+  });
+  const call = await read();
+  expect(await pack.submit(call)).toMatchObject({ failure: expect.any(String) });
+  const again = open().pack;
+  expect(await again.submit({ ...scope, action: 'read' })).toEqual({ cards: [], pendingAppend: true });
+  await expect(again.submit({ ...scope, action: 'create', columnId: '', cards: [], ordered: true })).rejects.toThrow();
+  await expect(again.submit({ ...scope, action: 'drop' })).rejects.toThrow();
+  f.store.updateColumn({ id: f.card.columnId, autoStart: true, agentId: f.store.agents()[0]!.id });
+  expect(await again.taskTransfer({ ...scope, action: 'resume', planId: call.plan.id }))
+    .toMatchObject({ state: 'pending', appended: true });
+  expect(f.store.card(f.card.id).description).toBe(f.card.description);
+  expect(f.store.db.prepare('SELECT count(*) FROM team_card_descriptions').pluck().get()).toBe(0);
   expect(launch).not.toHaveBeenCalled();
 });
 

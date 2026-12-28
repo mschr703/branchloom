@@ -128,7 +128,7 @@ function StarterDialog({ scope, shared, onOpen, onChanged, onExtensions, onPlanW
     return told(result, t('Übernommen: {0}.', t('{0} {0|Karte|Karten}', result.cards.length)));
   }, Object.fromEntries(Object.entries(failed).filter(([part]) => part !== 'cards')));
   const drop = () => window.studio.starterCards({ ...scope, action: 'drop' }).then(() => { setFailed({}); return load(); }, reason => setFailed({ cards: t.message(reason) }));
-  const rest = left && <div className="starter-left">
+  const rest = place?.work.pendingAppend ? <p role="status">{taskText(t.language)('resumeAppend')}</p> : left && <div className="starter-left">
     <p>{t('{0} von {1} Karten sind angelegt. Ein neuer Versuch legt keine doppelt an.', done, left.length)}</p>
     <ul>{left.map(({ key, title, cardId }) => <li key={key} data-there={cardId !== null || undefined}>{title}{cardId !== null && <small>{t('Schon angelegt')}</small>}</li>)}</ul>
     {failed.cards && <p role="alert">{failed.cards}</p>}

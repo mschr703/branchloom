@@ -387,6 +387,17 @@ describe('a project in the cloud', () => {
     expect(goal()).toBeNull(); expect(find('Skills')).toBeUndefined(); expect(summary()).toBe('2 Skills');
   });
 
+  it('leaves a pending description update in Ideas without treating it as missing starter cards', async () => {
+    work = { cards: [], pendingAppend: true };
+    await show(cloud, { first: false });
+    expect(dialog()).toBeNull();
+    await press('Startpaket ansehen');
+    expect(dialog()!.textContent).toContain('Setze sie im Ideenraum fort.');
+    expect(find('Rest anlegen')).toBeUndefined();
+    expect(find('Rest nicht anlegen')).toBeUndefined();
+    expect(created()).toEqual([]);
+  });
+
   it('opens by itself after an interruption and creates or drops the rest', async () => {
     work = { cards: [{ key: 'pages', title: 'Seiten planen', cardId: 'k1' }, { key: 'home', title: 'Startseite bauen', cardId: null }] };
     answer = () => ({ cards: work.cards, failure: 'Der Teamserver ist gerade nicht erreichbar. Prüfe deine Internetverbindung.' });

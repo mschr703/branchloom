@@ -75,7 +75,7 @@ export class StarterPack {
       PRIMARY KEY (project_id, workspace_id, member_id, plan_id)
     )`);
     this.transfers = new TaskPlanRecovery(parts, place => this.work(place),
-      scope => this.cards({ ...scope, action: 'create', columnId: '', cards: [], ordered: true }));
+      scope => this.cards({ ...scope, action: 'create', columnId: '', cards: [], ordered: true }, true));
   }
 
   taskTransfer(input: TaskTransferRequest) {
@@ -123,7 +123,7 @@ export class StarterPack {
     return this.parts.store.db.prepare('SELECT ids_json FROM task_plan_receipts WHERE approval=?').pluck().get(approval);
   }
 
-  async cards(call: StarterCardsCall): Promise<StarterCards> {
+  async cards(call: StarterCardsCall, taskRecovery = false): Promise<StarterCards> {
     const { projectId, team } = call ?? {};
     if (typeof projectId !== 'string' || !UUID.test(projectId) || team !== undefined && (!UUID.test(team?.workspaceId) || !UUID.test(team?.expectedMemberId))) throw new Error('Dieses Projekt gibt es nicht.');
     if (call.action === 'targets') return taskTargets(this.parts, call);
@@ -131,7 +131,7 @@ export class StarterPack {
     if (approval && call.action === 'create') {
       const receipt = this.receiptIds(approval);
       if (typeof receipt === 'string') {
-        await this.transfers.requireAccess(call);
+        await this.transfers.requireAccess(call, !!call.plan?.append);
         const ids = JSON.parse(receipt) as string[];
         // Earlier receipts only know the hash. An exact replay supplies their original identity.
         this.bind(call, approval, true);
@@ -147,8 +147,12 @@ export class StarterPack {
     const left = this.work(place);
     if (call.action !== 'create') {
       if (left?.approval) {
-        await this.transfers.requireAccess(call);
+        await this.transfers.requireAccess(call, !!left.append);
         if (this.creating.has(key) || this.work(place)?.approval !== left.approval) throw Error(PLANNING_CHANGED);
+      }
+      if (left?.append) {
+        if (call.action === 'read') return { cards: [], pendingAppend: true };
+        throw Error(PLANNING_CHANGED);
       }
       if (call.action === 'read') return { cards: left ? shown(left.cards) : [] };
       if (call.action !== 'drop') throw Error(PLANNING_CHANGED);
@@ -169,6 +173,7 @@ export class StarterPack {
       return { cards: [] };
     }
     // A retry can only resume the exact confirmed plan. The recovery dialog explicitly resumes with no new cards.
+    if (left?.append && !approval && !taskRecovery) throw Error(PLANNING_CHANGED);
     if (left && (approval || left.approval && call.cards.length) && approval !== left.approval) throw Error(PLANNING_CHANGED);
     const work: Work = left ?? { approval, attempted: null, columnId: call.columnId, ordered: call.ordered === true, append: call.plan?.append,
       cards: this.checked(call.cards, true, !!approval).map(card => ({ ...card, mutationId: randomUUID() })) };
@@ -176,8 +181,12 @@ export class StarterPack {
     try {
       if (work.approval) {
         const data = await this.parts.remote.projectPlanning!({ projectId, ...team }, { action: 'read', source: 'ideas', whole: true });
-        checkDestination(data, work.columnId, left ? undefined : call.plan!.digest);
         if (work.append && !data.taskAppend) throw Error(PLANNING_CHANGED);
+        // A lost response can outlive the column. The coordinator looks up this exact mutation first.
+        // Without a receipt it still checks the original board, manual column and revision in the write transaction.
+        if (left?.append && (left.attempted || left.cards[0]?.cardId)) {
+          if (!data.canPlan || !data.canApply) await this.transfers.requireAccess(call, true);
+        } else checkDestination(data, work.columnId, left ? undefined : call.plan!.digest);
         if (work.append && !left) {
           if (!this.parts.remote.cardChange) throw Error(PLANNING_CHANGED);
           const board = await this.parts.remote.projectPlanning!({ projectId, ...team }, { action: 'read', whole: true, sorting: true });

@@ -17,6 +17,8 @@ export interface StarterCards { cards: { key: string; title: string; /** `null`:
   preview?: TaskAppendPreview;
   protected?: true;
   unsupported?: true;
+  /** A change to an existing card is only resumed from the task planner. */
+  pendingAppend?: true;
   /** This confirmed plan was refused before any effects. It can be edited and confirmed again. */
   notApplied?: true;
   /** Why the rest could not be created. */ failure?: string;
