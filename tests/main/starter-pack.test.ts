@@ -546,6 +546,8 @@ it('checks current team access before showing or resuming a transfer and never s
   expect(await pack.taskTransfer({ ...read, team: { ...read.team, workspaceId: randomUUID() } })).toBeNull();
   await expect(pack.taskTransfer(acknowledge)).rejects.toThrow('Reload');
   await expect(pack.taskTransfer({ ...resume, planId: randomUUID() })).rejects.toThrow('Reload');
+  // A stale click from a stopped addition cannot resume a new card transfer with the same plan ID.
+  await expect(pack.taskTransfer({ ...resume, deliveryId: randomUUID() })).rejects.toThrow('Reload');
   f.via(async (path, response) => {
     if (path.endsWith('/project-planning')) f.switchMember(randomUUID());
     return response;

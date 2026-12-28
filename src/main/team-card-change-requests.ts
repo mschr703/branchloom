@@ -2,10 +2,11 @@ import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { changedDescription, openPlan } from '../shared/card-change';
 import type { ReferencePreview } from '../shared/card-reference';
+import { validTaskTarget } from '../shared/starter-pack';
 import { ARCHIVE_CHANGED, type ArchiveScope } from '../shared/team-card-archive';
 import { TEAM_CHANGE_AUTHOR, TEAM_CHANGE_DECIDED, TEAM_CHANGE_GONE, TEAM_CHANGE_INVALID, TEAM_CHANGE_LIMIT, TEAM_CHANGE_LIST, TEAM_CHANGE_SENSITIVE,
   type TeamCardChange, type TeamCardChangeCommand, type TeamCardChangeRequest, type TeamCardChangeResult,
-  type TeamCardChanges } from '../shared/team-card-change';
+  type TeamCardChanges, type StopTaskAppend, type TaskAppendOutcome } from '../shared/team-card-change';
 import { DESCRIPTION_MAX } from '../shared/team-card-description';
 import type { Card } from '../shared/types';
 import { isCardReference } from './card-reference-lock';
@@ -54,7 +55,11 @@ export function installTeamCardChanges(db: Database.Database): void {
     UNIQUE(workspace_id, submit_mutation_id),
     UNIQUE(workspace_id, decision_mutation_id));
     CREATE INDEX IF NOT EXISTS team_card_change_requests_by_card
-      ON team_card_change_requests(project_id, card_id, status, created_at);`);
+      ON team_card_change_requests(project_id, card_id, status, created_at);
+    CREATE TABLE IF NOT EXISTS team_task_append_outcomes (
+      workspace_id TEXT NOT NULL, mutation_id TEXT NOT NULL, project_id TEXT NOT NULL,
+      author_id TEXT NOT NULL, card_id TEXT NOT NULL, expected_revision INTEGER NOT NULL,
+      state TEXT NOT NULL CHECK(state IN ('accepted','stopped')), PRIMARY KEY(workspace_id, mutation_id));`);
 }
 
 const select = `SELECT request.*, card.title AS card_title, author.display_name AS author_name, decider.display_name AS decided_by_name
@@ -122,6 +127,49 @@ function replyProtected(db: Database.Database, actor: TeamMember, projectId: str
   return reply.protected_json !== null;
 }
 
+type Delivery = Pick<StopTaskAppend, 'workspaceId' | 'projectId' | 'expectedMemberId' | 'cardId' | 'expectedRevision' | 'mutationId'>;
+function appendOutcome(db: Database.Database, delivery: Delivery): TaskAppendOutcome | undefined {
+  const { workspaceId, mutationId, expectedMemberId, projectId, cardId, expectedRevision } = delivery;
+  const prior = db.prepare(`SELECT project_id, author_id, card_id, expected_revision, state FROM team_task_append_outcomes
+    WHERE workspace_id=? AND mutation_id=?`).get(workspaceId, mutationId) as
+    { project_id: string; author_id: string; card_id: string; expected_revision: number; state: TaskAppendOutcome } | undefined;
+  if (prior && (prior.project_id !== projectId || prior.author_id !== expectedMemberId ||
+    prior.card_id !== cardId || prior.expected_revision !== expectedRevision)) throw Error(ARCHIVE_CHANGED);
+  return prior?.state;
+}
+
+function sealAppend(db: Database.Database, delivery: Delivery, state: TaskAppendOutcome) {
+  const { workspaceId, mutationId, projectId, expectedMemberId, cardId, expectedRevision } = delivery;
+  db.prepare(`INSERT INTO team_task_append_outcomes
+    (workspace_id,mutation_id,project_id,author_id,card_id,expected_revision,state) VALUES (?,?,?,?,?,?,?)`)
+    .run(workspaceId, mutationId, projectId, expectedMemberId, cardId, expectedRevision, state);
+  return state;
+}
+
+/** Takes the same write lock as submit. A late retry can never overtake a confirmed stop. */
+export function stopTaskAppend({ db }: StudioStore, credential: string, input: StopTaskAppend) {
+  return db.transaction(() => {
+    const { workspaceId, projectId, mutationId, cardId, expectedRevision } = input;
+    const actor = sameAccount(requireArchiveManager(db, credential, projectId), input);
+    if (!mayOpenDescriptions(db, actor.id, projectId)) throw Error(DENIED);
+    const known = appendOutcome(db, input);
+    if (known) return known;
+    // Earlier accepted commands can exist without an outcome. An archived card still counts.
+    const prior = db.prepare(`SELECT project_id, author_id, card_id, status, submit_json FROM team_card_change_requests
+      WHERE workspace_id=? AND submit_mutation_id=?`).get(workspaceId, mutationId) as Row | undefined;
+    if (prior) {
+      const saved = JSON.parse(prior.submit_json) as unknown[];
+      const task = saved[7];
+      if (prior.project_id !== projectId || prior.author_id !== actor.id || prior.card_id !== cardId ||
+        prior.status !== 'accepted' || saved[0] !== 'apply' || !validTaskTarget(task) ||
+        task.id !== cardId || task.revision !== expectedRevision) throw Error(ARCHIVE_CHANGED);
+      return sealAppend(db, input, 'accepted');
+    }
+    if (!db.prepare('SELECT 1 FROM cards WHERE id=? AND project_id=?').get(cardId, projectId)) throw Error(ARCHIVE_CHANGED);
+    return sealAppend(db, input, 'stopped');
+  }).immediate();
+}
+
 function submit(store: StudioStore, credential: string, input: Submitted, agentStarterAvailable: boolean): TeamCardChangeResult {
   const { db } = store;
   const { workspaceId, projectId, replyId, change, reason, expectedRevision, mutationId } = input, { cardId } = change;
@@ -131,6 +179,9 @@ function submit(store: StudioStore, credential: string, input: Submitted, agentS
   const command = JSON.stringify([input.action, projectId, replyId, change, reason, expectedRevision,
     input.action === 'apply' && input.expectedAutoStart, ...(task ? [task] : [])]);
   const prior = saved(db, workspaceId, 'submit_mutation_id', mutationId);
+  const delivery = { workspaceId, mutationId, expectedMemberId: actor.id, projectId, cardId, expectedRevision };
+  const outcome = appendOutcome(db, delivery);
+  if (outcome && (outcome !== 'accepted' || !task || !prior)) throw Error(ARCHIVE_CHANGED);
   if (prior) {
     if (prior.author_id !== actor.id || prior.submit_json !== command) throw Error(ARCHIVE_CHANGED);
     return result(db, actor, prior, true);
@@ -154,6 +205,7 @@ function submit(store: StudioStore, credential: string, input: Submitted, agentS
     created_at,submit_mutation_id,submit_json) VALUES (?,?,?,?,?,?,?,?,?,'pending',?,?,?)`).run(id, workspaceId, projectId, cardId, actor.id, replyId,
     JSON.stringify(change), Number(guarded), reason, new Date().toISOString(), mutationId, command);
   if (input.action === 'apply') accept(store, credential, actor, saved(db, workspaceId, 'id', id)!, input, command, agentStarterAvailable, appended);
+  if (task) sealAppend(db, delivery, 'accepted');
   return result(db, actor, saved(db, workspaceId, 'id', id)!, false);
 }
 

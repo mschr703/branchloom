@@ -19,6 +19,7 @@ export interface StarterCards { cards: { key: string; title: string; /** `null`:
   unsupported?: true;
   /** A change to an existing card is only resumed from the task planner. */
   pendingAppend?: true;
+  pendingDeliveryId?: string;
   /** This confirmed plan was refused before any effects. It can be edited and confirmed again. */
   notApplied?: true;
   /** Why the rest could not be created. */ failure?: string;
@@ -39,7 +40,9 @@ export function validTaskTarget(value: unknown): value is TaskTarget {
     Number.isSafeInteger(item.revision) && item.revision >= 0 &&
     [item.board, item.source].every(hash => typeof hash === 'string' && /^[a-f0-9]{64}$/.test(hash));
 }
-export type TaskApproval = { id: string; sourceIds?: string[]; digest: string; confirmed: true; append?: TaskTarget };
+export type TaskApproval = { id: string; sourceIds?: string[]; digest: string; confirmed: true; append?: TaskTarget;
+  /** One explicit confirmation, kept over retries even when the reusable plan ID stays the same. */
+  confirmationId?: string };
 export type StarterCardsCall = StarterScope & ({ action: 'read' | 'drop' } | { action: 'targets'; digest: string; cardId?: string }
   | { action: 'create'; columnId: string; cards: StarterCard[]; plan?: TaskApproval; /** Each card waits for the ones before it. */ ordered: boolean });
 

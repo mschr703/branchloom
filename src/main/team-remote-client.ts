@@ -141,7 +141,8 @@ import { PROJECT_LABEL_REFUSED } from '../shared/project-labels';
 import { checkedReviewCommand, checkedReviewReceipt, checkedReviewSource, type ReviewSource,
   type ReviewTaskCommand } from '../shared/manager-review-task';
 import { openSketch } from '../shared/chat-sketch';
-import { checkedChangeCommand, checkedChangeList, checkedChangeResult, checkedManagerChange, TEAM_CHANGE_INVALID, TEAM_CHANGE_REFUSED,
+import { checkedAppendOutcome, checkedStopTaskAppend, type StopTaskAppend,
+  checkedChangeCommand, checkedChangeList, checkedChangeResult, checkedManagerChange, TEAM_CHANGE_INVALID, TEAM_CHANGE_REFUSED,
   type TeamCardChangeCommand, type TeamCardChangeDecision, type TeamCardChangeResult, type TeamCardChanges } from '../shared/team-card-change';
 import { ARCHIVE_CHANGED, ARCHIVE_INVALID, ARCHIVE_LIMIT, ARCHIVE_LOCKED, ARCHIVE_VERSION, validArchiveStamp,
   checkedArchiveChange, checkedArchivePage, checkedArchiveQuery,
@@ -1560,7 +1561,7 @@ export class TeamRemoteClient {
     return this.projectRead(request, '/v1/projects/' + request.projectId + '/cards/' + request.cardId + '/description', { ...request });
   }
 
-  private cardChangeRequest(command: TeamCardChangeCommand): Promise<unknown> {
+  private cardChangeRequest(command: TeamCardChangeCommand | StopTaskAppend): Promise<unknown> {
     return this.projectRead(command, '/v1/projects/' + command.projectId + '/card-changes', { ...command }, 30_000, 8 * 1024 * 1024);
   }
 
@@ -1573,6 +1574,13 @@ export class TeamRemoteClient {
     const command = checkedChangeCommand(input);
     if (command.action === 'list') throw Error(TEAM_CHANGE_INVALID);
     return checkedChangeResult(await this.cardChangeRequest(command), command);
+  }
+
+  async stopTaskAppend(input: StopTaskAppend) {
+    const command = checkedStopTaskAppend(input);
+    const offers = record(record(await this.projectRead(command, '/v1/workspace'))?.protocolCapabilities);
+    if (offers?.taskAppend !== 1 || offers.taskAppendStop !== 1) return 'unsupported' as const;
+    return checkedAppendOutcome(await this.cardChangeRequest(command), command);
   }
 
   async cardDescription(input: DescriptionTarget): Promise<DescriptionReview> {

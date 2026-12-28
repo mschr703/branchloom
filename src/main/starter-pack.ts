@@ -7,7 +7,7 @@ import { ARCHIVE_CHANGED } from '../shared/team-card-archive';
 import { TEAM_CHANGE_REFUSED } from '../shared/team-card-change';
 import { transferItem, transferOrigin } from './idea-task-sections';
 import { placeOf, TaskPlanRecovery } from './idea-task-plan-recovery';
-import type { TaskTransferRequest } from '../shared/idea-task-plan';
+import type { AsideStatus, TaskTransferRequest } from '../shared/idea-task-plan';
 import { suspiciousTeamPlanText } from './team-plan-snapshot';
 import { createHash, randomUUID } from 'node:crypto';
 import { readdir } from 'node:fs/promises';
@@ -23,7 +23,8 @@ import type { TeamRemoteClient } from './team-remote-client';
 
 export interface StarterPackParts {
   store: StudioStore;
-  remote: Pick<TeamRemoteClient, 'board' | 'createCard' | 'changeTeamRunOrder'> & Partial<Pick<TeamRemoteClient, 'projectPlanning' | 'cardDescription' | 'cardChange'>>;
+  remote: Pick<TeamRemoteClient, 'board' | 'createCard' | 'changeTeamRunOrder'> &
+    Partial<Pick<TeamRemoteClient, 'projectPlanning' | 'cardDescription' | 'cardChange' | 'stopTaskAppend'>>;
   boardChanged(projectId: string): void;
 }
 interface Work { attempted?: string | null; approval?: string; append?: TaskTarget; columnId: string; ordered: boolean; cards: (StarterCard & { mutationId: string; cardId?: string })[] }
@@ -39,6 +40,8 @@ const approvalOf = ({ projectId, team, columnId, cards, plan, ordered }: Create)
       ordered !== true || typeof plan.digest !== 'string' || !plan.digest) throw Error(PLANNING_CHANGED);
   if (plan.sourceIds !== undefined && (!Array.isArray(plan.sourceIds) || plan.sourceIds.length > 80 ||
       !plan.sourceIds.every(id => typeof id === 'string' && UUID.test(id)) || new Set(plan.sourceIds).size !== plan.sourceIds.length))
+    throw Error(PLANNING_CHANGED);
+  if (plan.confirmationId !== undefined && (!plan.append || typeof plan.confirmationId !== 'string' || !UUID.test(plan.confirmationId)))
     throw Error(PLANNING_CHANGED);
   if (plan.append !== undefined && (!validTaskTarget(plan.append) || plan.append.columnId !== columnId ||
       plan.append.source !== plan.digest || cards.length !== 1 || cards[0]?.after?.length !== 0)) throw Error(PLANNING_CHANGED);
@@ -66,6 +69,7 @@ export class StarterPack {
     );
     CREATE TABLE IF NOT EXISTS task_plan_receipts (approval TEXT PRIMARY KEY, ids_json TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS task_plan_appends (approval TEXT PRIMARY KEY);
+    CREATE TABLE IF NOT EXISTS task_plan_stopped (approval TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS task_plan_items (
       identity TEXT NOT NULL, origin TEXT NOT NULL, approval TEXT NOT NULL, position INTEGER NOT NULL,
       PRIMARY KEY(identity, origin), UNIQUE(approval, position)
@@ -75,11 +79,48 @@ export class StarterPack {
       PRIMARY KEY (project_id, workspace_id, member_id, plan_id)
     )`);
     this.transfers = new TaskPlanRecovery(parts, place => this.work(place),
-      scope => this.cards({ ...scope, action: 'create', columnId: '', cards: [], ordered: true }, true));
+      scope => this.cards({ ...scope, action: 'create', columnId: '', cards: [], ordered: true }, true),
+      (scope, approval) => this.setAside(scope, approval));
   }
 
   taskTransfer(input: TaskTransferRequest) {
     return this.transfers.handle(input);
+  }
+
+  /** Resolve one pending change. Never create or resend a card while setting a task aside. */
+  private async setAside(scope: StarterScope, approval: string): Promise<AsideStatus | 'accepted'> {
+    const { remote, store } = this.parts, place = placeOf(scope), key = place.join();
+    const { projectId, team } = scope;
+    const work = this.work(place), card = work?.cards[0];
+    if (!team || !work?.append || work.approval !== approval || work.cards.length !== 1 || !card ||
+        this.creating.has(key) || this.receiptIds(approval)) throw Error(PLANNING_CHANGED);
+    this.creating.add(key);
+    try {
+      const { id: cardId, revision: expectedRevision } = work.append;
+      let state: AsideStatus | 'accepted' = 'uncertain';
+      try {
+        state = await remote.stopTaskAppend?.({ ...team, projectId, cardId, expectedRevision,
+          action: 'stopAppend', confirmed: true, mutationId: card.mutationId }) ?? 'unsupported';
+      } catch { /* No matching response. The item must stay reserved. */ }
+      await this.transfers.requireAccess(scope, true);
+      store.db.transaction(() => {
+        const current = this.work(place);
+        if (current?.approval !== approval || current.cards[0]?.mutationId !== card.mutationId ||
+            this.receiptIds(approval)) throw Error(PLANNING_CHANGED);
+        if (state === 'accepted') this.receipt(approval, [{ cardId }]);
+        else {
+          this.transfers.forget(approval);
+          // An ambiguous outcome only frees the project. Reusing the task would risk duplication.
+          if (state === 'stopped') {
+            store.db.prepare('INSERT INTO task_plan_stopped VALUES (?)').run(approval);
+            for (const table of ['task_plan_items', 'task_plan_appends', 'task_plan_bindings'])
+              store.db.prepare('DELETE FROM ' + table + ' WHERE approval=?').run(approval);
+          }
+        }
+        this.save(place, null);
+      }).immediate();
+      return state;
+    } finally { this.creating.delete(key); }
   }
 
   /** Only a known rejection before any effect lets the dialog edit a new approval. */
@@ -103,6 +144,7 @@ export class StarterPack {
 
   /** A dropped team transfer must not start again under new mutation IDs. */
   private bind(call: Create, approval: string, resume = false) {
+    if (this.parts.store.db.prepare('SELECT 1 FROM task_plan_stopped WHERE approval=?').get(approval)) throw Error(PLANNING_CHANGED);
     const saved = this.parts.store.db.prepare(`INSERT INTO task_plan_bindings (project_id, workspace_id, member_id, plan_id, approval)
       VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`).run(...placeOf(call), call.plan!.id.toLowerCase(), approval);
     if (!saved.changes && (!resume || this.binding(call) !== approval)) throw Error(PLANNING_CHANGED);
@@ -195,6 +237,7 @@ export class StarterPack {
         if (projectPauseRequested(this.parts.store, projectId)) throw Error(PLANNING_CHANGED);
       }
       this.parts.store.db.transaction(() => {
+        if (left?.append && this.work(place)?.approval !== work.approval) throw Error(PLANNING_CHANGED);
         if (approval) this.bind(call, approval, !!left);
         if (work.approval) this.transfers.remember(call, work.approval);
         this.save(place, work);
@@ -280,7 +323,7 @@ export class StarterPack {
           const result = await remote.cardChange!({ projectId, workspaceId, expectedMemberId, action: 'apply', replyId: null,
             change: { cardId: target.id, text: card.description }, reason: 'Task plan', expectedAutoStart: false,
             expectedRevision: target.revision, mutationId: card.mutationId, taskTarget: target });
-          if (result.agentLaunch || result.item.status !== 'accepted' || result.item.cardId !== target.id ||
+          if (this.work(place)?.approval !== work.approval || result.agentLaunch || result.item.status !== 'accepted' || result.item.cardId !== target.id ||
             result.item.change?.text !== card.description || result.revision !== target.revision + 1) throw Error(PLANNING_CHANGED);
           card.cardId = target.id;
           work.attempted = null;
@@ -305,6 +348,7 @@ export class StarterPack {
         // outcome keeps the original mutation ID for an explicit retry.
         const approval = work.approval;
         this.parts.store.db.transaction(() => {
+          if (this.work(place)?.approval !== approval) throw Error(PLANNING_CHANGED);
           this.transfers.forget(approval);
           for (const table of ['task_plan_items', 'task_plan_appends', 'task_plan_bindings'])
             this.parts.store.db.prepare('DELETE FROM ' + table + ' WHERE approval=?').run(approval);
@@ -313,7 +357,8 @@ export class StarterPack {
         return { cards: [], notApplied: true };
       }
       if (!work.approval && refused(reason)) this.save(place, null);
-      return { cards: shown(work.cards), failure: reason instanceof Error ? reason.message : String(reason) };
+      return { cards: shown(work.cards), failure: reason instanceof Error ? reason.message : String(reason),
+        ...(work.append && { pendingDeliveryId: work.cards[0]!.mutationId }) };
     }
     const inOrder = !!work.append || !work.ordered || await this.order(projectId, team, work).then(() => true, () => false);
     if (!inOrder && work.approval) return { cards: shown(work.cards), failure: PLANNING_CHANGED, unordered: true };

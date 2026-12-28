@@ -1,4 +1,4 @@
-import type { TaskTransfer, TaskTransferRequest } from '../shared/idea-task-plan';
+import type { AsideStatus, TaskTransfer, TaskTransferRequest } from '../shared/idea-task-plan';
 import { MAX_STARTER_CARDS, STARTER_TITLE, type StarterCards, type StarterScope } from '../shared/starter-pack';
 import { MANUAL_CARD_UNSUPPORTED, MANUAL_COLUMN_REQUIRED } from './manual-card-column';
 import { PLANNING_CHANGED } from './project-planning-store';
@@ -6,13 +6,14 @@ import type { StarterPackParts } from './starter-pack';
 
 const uuid = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value);
 export const placeOf = ({ projectId, team }: StarterScope) => [projectId, team?.workspaceId ?? '', team?.expectedMemberId ?? ''];
-type Work = { approval?: string; cards: { title: string }[] };
+type Work = { approval?: string; cards: { title: string; mutationId: string }[] };
 type Saved = { planId: string; approval: string; receipt: string | null };
 
 /** One unseen transfer per project and membership. Only the existing approval hash is new on disk. */
 export class TaskPlanRecovery {
   constructor(private readonly parts: StarterPackParts, private readonly work: (place: string[]) => Work | null,
-    private readonly resume: (scope: StarterScope) => Promise<StarterCards>) {
+    private readonly resume: (scope: StarterScope) => Promise<StarterCards>,
+    private readonly setAside: (scope: StarterScope, approval: string) => Promise<AsideStatus | 'accepted'>) {
     parts.store.db.exec('CREATE TABLE IF NOT EXISTS task_plan_unseen (approval TEXT PRIMARY KEY NOT NULL)');
   }
 
@@ -55,7 +56,8 @@ export class TaskPlanRecovery {
     try {
       const { action, projectId, team } = input;
       if (!uuid(projectId) || team !== undefined && (!uuid(team?.workspaceId) || !uuid(team?.expectedMemberId)) ||
-          !['read', 'resume', 'acknowledge'].includes(action) || action !== 'read' && !uuid(input.planId)) throw Error(PLANNING_CHANGED);
+          !['read', 'resume', 'acknowledge', 'setAside'].includes(action) || action !== 'read' && !uuid(input.planId) ||
+          input.action === 'setAside' && input.confirmed !== true) throw Error(PLANNING_CHANGED);
       const scope = { projectId, team };
       const receiptId = action === 'acknowledge' ? input.planId : undefined;
       const entry = this.find(scope, receiptId);
@@ -67,7 +69,20 @@ export class TaskPlanRecovery {
       await this.requireAccess(scope, addition);
       let current = this.find(scope, receiptId);
       if (current?.approval !== approval) throw Error(PLANNING_CHANGED);
+      // The same plan can be confirmed again after a verified stop. A delayed click belongs to its original delivery.
+      const deliveryId = addition && !current.receipt ? this.work(placeOf(scope))?.cards[0]?.mutationId : undefined;
+      if (!current.receipt && (addition && !uuid(deliveryId) || input.action !== 'read' && input.deliveryId !== deliveryId))
+        throw Error(PLANNING_CHANGED);
       let failure: string | undefined;
+      if (action === 'setAside') {
+        if (!team || !addition) throw Error(PLANNING_CHANGED);
+        if (!current.receipt) {
+          const status = await this.setAside(scope, approval);
+          if (status !== 'accepted') return { state: 'aside', planId, appended: true, status };
+          current = this.find(scope);
+          if (current?.approval !== approval || !current.receipt) throw Error(PLANNING_CHANGED);
+        }
+      }
       if (action === 'resume' && !current.receipt) {
         if (!team || this.work(placeOf(scope))?.approval !== approval) throw Error(PLANNING_CHANGED);
         // No await between checking the original command and claiming it in StarterPack.
@@ -89,7 +104,7 @@ export class TaskPlanRecovery {
       if (action === 'acknowledge' || !team || left?.approval !== approval || !left.cards.length ||
           left.cards.length > MAX_STARTER_CARDS || left.cards.some(card => typeof card.title !== 'string' || card.title.length > STARTER_TITLE))
         throw Error(PLANNING_CHANGED);
-      return { state: 'pending', planId, titles: left.cards.map(card => card.title), ...appended, ...(failure && { failure }) };
+      return { state: 'pending', planId, titles: left.cards.map(card => card.title), ...appended, ...(deliveryId && { deliveryId }), ...(failure && { failure }) };
     } catch { throw Error(PLANNING_CHANGED); }
   }
 }

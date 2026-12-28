@@ -93,6 +93,12 @@ async function shared() {
   return { f, scope, open, launch };
 }
 
+async function pendingId(pack: StarterPack, scope: StarterScope) {
+  const pending = await pack.taskTransfer({ ...scope, action: 'read' });
+  if (pending?.state !== 'pending' || !pending.deliveryId) throw Error('Missing pending delivery');
+  return pending.deliveryId;
+}
+
 it('recovers the exact team change after a lost reply and restart without creating a card or starting an agent', async () => {
   const { f, scope, open, launch } = await shared();
   const { pack, read } = open(async (address, init) => {
@@ -112,7 +118,7 @@ it('recovers the exact team change after a lost reply and restart without creati
   await f.restart();
   const again = open().pack;
   expect(await again.taskTransfer({ ...scope, action: 'read' })).toMatchObject({ state: 'pending', appended: true });
-  expect(await again.taskTransfer({ ...scope, action: 'resume', planId: call.plan.id }))
+  expect(await again.taskTransfer({ ...scope, action: 'resume', planId: call.plan.id, deliveryId: await pendingId(again, scope) }))
     .toEqual({ state: 'complete', planId: call.plan.id, appended: true, cardIds: [f.card.id] });
   expect(f.store.snapshot(f.projectId).cards).toHaveLength(1);
   expect(f.store.card(f.card.id).description).toBe(f.card.description + '\n\n' + text);
@@ -133,11 +139,109 @@ it('keeps an undelivered addition out of the starter pack and refuses it when th
   await expect(again.submit({ ...scope, action: 'create', columnId: '', cards: [], ordered: true })).rejects.toThrow();
   await expect(again.submit({ ...scope, action: 'drop' })).rejects.toThrow();
   f.store.updateColumn({ id: f.card.columnId, autoStart: true, agentId: f.store.agents()[0]!.id });
-  expect(await again.taskTransfer({ ...scope, action: 'resume', planId: call.plan.id }))
+  const deliveryId = await pendingId(again, scope);
+  expect(await again.taskTransfer({ ...scope, action: 'resume', planId: call.plan.id, deliveryId }))
     .toMatchObject({ state: 'pending', appended: true });
   expect(f.store.card(f.card.id).description).toBe(f.card.description);
   expect(f.store.db.prepare('SELECT count(*) FROM team_card_descriptions').pluck().get()).toBe(0);
   expect(launch).not.toHaveBeenCalled();
+  const aside = { ...scope, action: 'setAside' as const, confirmed: true as const, planId: call.plan.id, deliveryId };
+  await expect(again.taskTransfer({ ...aside, planId: randomUUID() })).rejects.toThrow();
+  await expect(again.taskTransfer({ ...aside, confirmed: false } as never)).rejects.toThrow();
+  setTeamMemberCodeAccess(f.store.db, f.admin.member.id, false);
+  await expect(again.taskTransfer(aside)).rejects.toThrow();
+  expect(f.store.db.prepare('SELECT count(*) FROM team_task_append_outcomes').pluck().get()).toBe(0);
+  setTeamMemberCodeAccess(f.store.db, f.admin.member.id, true);
+  expect(await again.taskTransfer(aside)).toMatchObject({ state: 'aside', status: 'stopped' });
+  expect(await again.taskTransfer({ ...scope, action: 'read' })).toBeNull();
+});
+
+it.each([true, false])('serializes a delayed delivery and a stop even after restart (delivery first %s)', async delivered => {
+  const { f, scope, open, launch } = await shared();
+  let send!: () => Promise<Response>;
+  const { pack, read } = open(async (address, init) => {
+    if (String(address).endsWith('/card-changes')) {
+      send = () => fetch(f.address() + new URL(String(address)).pathname, { ...init, signal: undefined });
+      throw Error('Delivery pending');
+    }
+    return fetch(address, init);
+  });
+  const call = await read();
+  expect(await pack.submit(call)).toMatchObject({ failure: expect.any(String) });
+  if (delivered) {
+    const early = await send();
+    expect(early.status).toBe(200);
+    await early.text();
+    // An accepted delivery from a coordinator that predates cancellation must still win.
+    f.store.db.prepare('DELETE FROM team_task_append_outcomes').run();
+  }
+  const sent: string[] = [];
+  const again = open(async (address, init) => {
+    if (String(address).endsWith('/card-changes')) sent.push(String(init?.body));
+    return fetch(address, init);
+  }).pack;
+  const deliveryId = await pendingId(again, scope);
+  const response = await again.taskTransfer({ ...scope, action: 'setAside', confirmed: true, planId: call.plan.id, deliveryId });
+  expect(response).toMatchObject(delivered ? { state: 'complete', cardIds: [f.card.id] } : { state: 'aside', status: 'stopped' });
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).not.toContain('bench');
+  await f.restart();
+  const late = await send();
+  expect(late.status).toBe(delivered ? 200 : 409);
+  await late.text();
+  expect(f.store.db.prepare('SELECT count(*) FROM team_card_descriptions').pluck().get()).toBe(Number(delivered));
+  expect(f.store.db.prepare('SELECT state FROM team_task_append_outcomes').pluck().all()).toEqual([delivered ? 'accepted' : 'stopped']);
+  if (!delivered) {
+    expect(await open().pack.submit(call)).toMatchObject({ notApplied: true });
+    const refreshed = { ...call, plan: { ...call.plan, confirmationId: randomUUID() } };
+    const offline = open(async (address, init) => {
+      if (String(address).endsWith('/card-changes')) throw Error('Disconnected');
+      return fetch(address, init);
+    }).pack;
+    expect(await offline.submit(refreshed)).toMatchObject({ failure: expect.any(String) });
+    const current = open().pack;
+    await expect(current.taskTransfer({ ...scope, action: 'setAside', confirmed: true, planId: call.plan.id, deliveryId })).rejects.toThrow();
+    await expect(current.taskTransfer({ ...scope, action: 'resume', planId: call.plan.id, deliveryId })).rejects.toThrow();
+    expect(await current.submit(refreshed)).toMatchObject({ cards: [{ cardId: f.card.id }] });
+  }
+  expect(f.store.card(f.card.id).description).toBe(f.card.description + '\n\n' + text);
+  expect(launch).not.toHaveBeenCalled();
+});
+
+it.each(['unsupported', 'uncertain'] as const)('sets aside only the affected task when a stop is %s', async status => {
+  const { f, scope, open } = await shared();
+  const { pack, read } = open(async (address, init) => {
+    if (String(address).endsWith('/card-changes')) throw Error('Connection interrupted');
+    return fetch(address, init);
+  });
+  const call = await read();
+  expect(await pack.submit(call)).toMatchObject({ failure: expect.any(String) });
+  f.store.updateCard({ id: f.card.id, description: 'Another author' });
+  const regular = open();
+  const deliveryId = await pendingId(regular.pack, scope);
+  expect(await regular.pack.taskTransfer({ ...scope, action: 'resume', planId: call.plan.id, deliveryId })).toMatchObject({ state: 'pending' });
+  let stops = 0;
+  const next = open(async (address, init) => {
+    if (String(address).endsWith('/card-changes')) {
+      stops++;
+      return Response.json({ ...JSON.parse(String(init?.body)), mutationId: randomUUID(), state: 'stopped' });
+    }
+    const response = await fetch(address, init);
+    if (!String(address).endsWith('/v1/workspace') || status !== 'unsupported') return response;
+    const body = await response.json() as { protocolCapabilities: { taskAppendStop?: number } };
+    delete body.protocolCapabilities.taskAppendStop;
+    return Response.json(body);
+  });
+  expect(await next.pack.taskTransfer({ ...scope, action: 'setAside', confirmed: true, planId: call.plan.id, deliveryId }))
+    .toMatchObject({ state: 'aside', status });
+  expect(stops).toBe(status === 'unsupported' ? 0 : 1);
+  expect(await regular.pack.taskTransfer({ ...scope, action: 'read' })).toBeNull();
+  const other = await regular.read();
+  expect(await regular.pack.submit(other)).toMatchObject({ notApplied: true });
+  const unrelated = { ...other, plan: { ...other.plan, id: randomUUID() },
+    cards: [{ ...other.cards[0]!, title: 'Lamp', description: 'Add a lamp' }] };
+  expect(await regular.pack.submit(unrelated)).toMatchObject({ cards: [{ cardId: f.card.id }] });
+  expect(f.store.card(f.card.id).description).toBe('Another author\n\nAdd a lamp');
 });
 
 it('checks the revision inside the team write, preserves someone else’s work, then permits a fresh confirmation', async () => {

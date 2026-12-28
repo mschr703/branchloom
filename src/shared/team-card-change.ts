@@ -64,6 +64,10 @@ export interface TeamCardChangeResult {
   agentLaunch: { state: 'pending' | 'dispatching' | 'started' | 'failed'; agentId: string; sessionId: string | null } | null;
 }
 
+/** Reconcile the original delivery without sending any part of the task a second time. */
+export type StopTaskAppend = ArchiveScope & { action: 'stopAppend'; confirmed: true; cardId: string; expectedRevision: number; mutationId: string };
+export type TaskAppendOutcome = 'accepted' | 'stopped';
+
 const refuse = (): never => { throw Error(TEAM_CHANGE_INVALID); };
 function fields(value: unknown, keys: readonly string[], optional: readonly string[] = []): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value) || keys.some(key => !Object.hasOwn(value, key)) ||
@@ -83,6 +87,20 @@ const body = (max: number) => (value: unknown): string =>
 const stamp = (value: unknown): string => time(value) ? value : refuse();
 const scope = ({ workspaceId, projectId, expectedMemberId }: Record<string, unknown>): ArchiveScope =>
   ({ workspaceId: id(workspaceId), projectId: id(projectId), expectedMemberId: id(expectedMemberId) });
+
+export function checkedStopTaskAppend(value: unknown): StopTaskAppend {
+  const row = fields(value, [...scopeKeys, 'action', 'confirmed', 'cardId', 'expectedRevision', 'mutationId']);
+  if (row.action !== 'stopAppend' || row.confirmed !== true) return refuse();
+  return { ...scope(row), action: 'stopAppend', confirmed: true, cardId: id(row.cardId),
+    expectedRevision: number(row.expectedRevision), mutationId: id(row.mutationId) };
+}
+
+export function checkedAppendOutcome(value: unknown, command: StopTaskAppend): TaskAppendOutcome {
+  const row = fields(value, [...Object.keys(command), 'state']);
+  if (Object.entries(command).some(([key, item]) => row[key] !== item) ||
+      row.state !== 'accepted' && row.state !== 'stopped') return refuse();
+  return row.state;
+}
 
 function plan(value: unknown): CardPlan {
   const { columnId, due, priority } = fields(value, [], ['columnId', 'due', 'priority']);

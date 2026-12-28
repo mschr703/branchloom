@@ -92,8 +92,8 @@ import { deleteTeamRunNotes } from './team-run-notes';
 import { AGENT_CONTEXT_ANSWERS, AGENT_CONTEXT_BYTES, AGENT_RULES_BYTES, CARD_PATHS_BYTES } from '../shared/team-agent-context';
 import { readAgentRules, requireContextOwner, saveAgentRules, setCardPaths, takeAgentContext } from './team-agent-context';
 import { handleTeamCardDescription } from './team-card-description';
-import { handleTeamCardChange } from './team-card-change-requests';
-import { checkedChangeCommand, TEAM_CHANGE_DECIDED, TEAM_CHANGE_GONE, TEAM_CHANGE_LIMIT, TEAM_CHANGE_SENSITIVE } from '../shared/team-card-change';
+import { handleTeamCardChange, stopTaskAppend } from './team-card-change-requests';
+import { checkedChangeCommand, checkedStopTaskAppend, TEAM_CHANGE_DECIDED, TEAM_CHANGE_GONE, TEAM_CHANGE_LIMIT, TEAM_CHANGE_SENSITIVE } from '../shared/team-card-change';
 import { MANUAL_COLUMN_REQUIRED } from './manual-card-column';
 import { TEAM_CARD_CREATE_BYTES } from '../shared/new-card';
 import { checkedDescriptionRequest, DESCRIPTION_VERSION } from '../shared/team-card-description';
@@ -872,7 +872,7 @@ export class TeamCoordinatorHttp {
             ...(access === 'paused' ? { codePaused: true } : {}) }, workspaceName: workspace.name,
           ...(hostedAccount ? { accountId: hostedAccount.accountId } : {}),
           protocolCapabilities: { cardPlanningDueDate: 1, planningRole: 1, ideaAreas: 1, ideaPlacement: 1, cardReferences: 1, boardReferences: 1, ideaList: 1, ideaTransfer: 1, boardSorting: 1, cardKnowledge: 1, runKnowledge: 1, ideaSorting: 1, planningTexts: 1,
-            taskDraft: 1, taskAppend: 1, manualCardCreation: 1, ...(this.hostedAccountsRequired && { agentContext: 1 }), ...(this.resultPickup && { memberResults: 1 }) },
+            taskDraft: 1, taskAppend: 1, taskAppendStop: 1, manualCardCreation: 1, ...(this.hostedAccountsRequired && { agentContext: 1 }), ...(this.resultPickup && { memberResults: 1 }) },
           projects: projects.map((project) => {
           let canEditDraft = true;
           let canManageTask = true;
@@ -1685,10 +1685,12 @@ export class TeamCoordinatorHttp {
       if (cardChanges && request.method === 'POST') {
         const id = cardChanges[1]!;
         if (!UUID.test(id) || request.url !== path || request.headers['content-encoding']) throw Error('Invalid request body');
-        const input = checkedChangeCommand(await body(request, 128 * 1024));
+        const command = await body(request, 128 * 1024);
+        const input = command?.action === 'stopAppend' ? checkedStopTaskAppend(command) : checkedChangeCommand(command);
         if (input.projectId !== id) throw Error('Invalid request body');
         if (input.action !== 'list' && this.allowProjectWrite && !projectRevision?.trim()) throw new ProjectWriteDenied();
         if (this.hostedAccountsRequired) requireHostedAccount(this.store.db, actorCredential);
+        if (input.action === 'stopAppend') return reply(response, 200, { ...input, state: stopTaskAppend(this.store, actorCredential, input) });
         const result = handleTeamCardChange(this.store, actorCredential, input, Boolean(this.startAgent));
         if (input.action === 'list' || 'items' in result || result.repeated || result.revision === null) return reply(response, 200, result);
         const { cardId } = result.item, { agentLaunch } = result;

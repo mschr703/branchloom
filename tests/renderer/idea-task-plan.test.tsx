@@ -207,6 +207,26 @@ it('excludes already transferred items when reopening an overlapping draft and l
   expect(f.starterCards).not.toHaveBeenCalled();
 });
 
+it('asks before setting aside only the active addition and explains an unconfirmed stop', async () => {
+  const planId = crypto.randomUUID(), deliveryId = crypto.randomUUID();
+  let waiting = true;
+  const f = await fixture(true, true, async input => {
+    if (input.action === 'read') return waiting ? { state: 'pending', planId, deliveryId, appended: true, titles: ['Lamp'] } : null;
+    if (input.action !== 'setAside') throw Error();
+    waiting = false;
+    return { state: 'aside', planId, appended: true, status: 'uncertain' };
+  });
+  f.confirm.mockReturnValueOnce(false);
+  await click('Ergänzung beiseitelegen');
+  expect(f.taskTransfer).toHaveBeenCalledOnce();
+  await click('Ergänzung beiseitelegen');
+  expect(f.taskTransfer).toHaveBeenLastCalledWith({ ...f.scope, action: 'setAside', planId, deliveryId, confirmed: true });
+  expect(document.querySelector('.itp-receipt')?.textContent).toContain('Diese Aufgabe bleibt reserviert');
+  expect(f.starterCards).not.toHaveBeenCalled();
+  await click('Zurück zum Entwurf');
+  expect(f.projectPlanning).toHaveBeenCalledOnce();
+});
+
 it('shows a saved receipt in a fresh window and only acknowledges it when the person acts', async () => {
   const planId = crypto.randomUUID();
   const f = await fixture(false, true, async input => input.action === 'read'
